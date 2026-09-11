@@ -66,8 +66,10 @@ describe('Control Center API client', () => {
 
   it('serializes overlapping commands that return authoritative session fragments', async () => {
     let resolveLocale!: (response: Response) => void;
-    const localeResponse = new Promise<Response>((resolve) => {
+    let rejectLocale!: (error: unknown) => void;
+    const localeResponse = new Promise<Response>((resolve, reject) => {
       resolveLocale = resolve;
+      rejectLocale = reject;
     });
     const request = vi
       .fn()
@@ -89,27 +91,35 @@ describe('Control Center API client', () => {
 
     const localeCommand = clients.userControl.chooseLocale('zh');
     const restartCommand = clients.userControl.restartOnboarding();
-    await Promise.resolve();
+    try {
+      await Promise.resolve();
 
-    expect(request).toHaveBeenCalledTimes(1);
-    resolveLocale(
-      new Response(
-        JSON.stringify({
-          userControl: {
-            userId: 'user-1',
-            locale: 'zh',
-            onboardingStep: 'done',
-          },
-        }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
+      expect(request).toHaveBeenCalledTimes(1);
+      resolveLocale(
+        new Response(
+          JSON.stringify({
+            userControl: {
+              userId: 'user-1',
+              locale: 'zh',
+              onboardingStep: 'done',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
 
-    await expect(localeCommand).resolves.toMatchObject({ locale: 'zh' });
-    await expect(restartCommand).resolves.toMatchObject({ onboardingStep: 'bookmark' });
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(request).toHaveBeenNthCalledWith(1, '/api/v1/user-control/locale', expect.objectContaining({ method: 'POST' }));
-    expect(request).toHaveBeenNthCalledWith(2, '/api/v1/user-control/onboarding/restart', expect.objectContaining({ method: 'POST' }));
+      await expect(localeCommand).resolves.toMatchObject({ locale: 'zh' });
+      await expect(restartCommand).resolves.toMatchObject({ onboardingStep: 'bookmark' });
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(request).toHaveBeenNthCalledWith(1, '/api/v1/user-control/locale', expect.objectContaining({ method: 'POST' }));
+      expect(request).toHaveBeenNthCalledWith(2, '/api/v1/user-control/onboarding/restart', expect.objectContaining({ method: 'POST' }));
+    } catch (error) {
+      if (process.platform === 'win32') {
+        rejectLocale(error);
+        await Promise.allSettled([localeCommand, restartCommand]);
+      }
+      throw error;
+    }
   });
 
   it('preserves the server reason code on failed user-control commands', async () => {

@@ -6,7 +6,6 @@ import { RetrievalVectorReceiptSchema } from '../retrieval-vector-receipt.js';
 export const CONTEXT_WORKER_IPC_MAX_BYTES = 128 * 1024;
 export const CONTEXT_WORKER_POOL_DEFAULT_SIZE = 1;
 export const CONTEXT_WORKER_POOL_MAX_SIZE = 2;
-export const CONTEXT_WORKER_RSS_MAX_BYTES = 256 * 1024 * 1024;
 
 const WorkerIdSchema = z.string().min(1).max(256);
 const ContextCandidateRefSchema = z

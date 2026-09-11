@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dataUseScopeAllAny, exactDataUseScope, type DataUseKind, type DataUseScope } from '@sapilume/core/data-lifecycle-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import { catalogAgentFixture, providerAgentFixture } from '../../test-support/agent-fixture';
-import { agentEvidenceSummaries, agentGapCount, agentPermissionSummary } from './agent-presentation';
+import { agentEvidenceSummaries, agentPermissionSummary } from './agent-presentation';
 
 function overview(useKind: DataUseKind, scopes: readonly DataUseScope[]): DataUseOverview {
   return {
@@ -45,15 +45,6 @@ describe('Agent directory presentation from canonical owners', () => {
         registrationId,
       ),
     ).toEqual({ capture: false, historyRead: true, contextDelivery: true });
-  });
-
-  it('uses the complete backend gap projection instead of the paginated issue list', () => {
-    const agent = providerAgentFixture({
-      id: 'codex',
-      displayName: 'Codex',
-      openGapCount: 2,
-    });
-    expect(agentGapCount(agent)).toBe(2);
   });
 
   it('renders only typed catalog evidence without substituting provider claims', () => {

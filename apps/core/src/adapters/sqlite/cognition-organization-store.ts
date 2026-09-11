@@ -195,6 +195,33 @@ export class CognitionOrganizationStore implements CognitionOrganizationReposito
     return this.db.get<{ high: number }>(`SELECT COALESCE(MAX(${column}), 0) AS high FROM ${table} WHERE cognition_id = ?`, cognitionId)?.high ?? 0;
   }
 
+  listTopics(afterId: string, limit: number, suggestedOnly: boolean): readonly CognitionTopic[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 101) throw new CognitionStateCorrupt();
+    return this.db
+      .all<TopicRow>(
+        `SELECT topic_id, display_name, state, suggested_by_operation_id,
+              authorized_by_user_id, created_at_ms, updated_at_ms
+       FROM cg_topics WHERE topic_id > ? AND (? = 0 OR state = 'SUGGESTED')
+       ORDER BY topic_id COLLATE BINARY LIMIT ?`,
+        afterId,
+        suggestedOnly ? 1 : 0,
+        limit,
+      )
+      .map(topicFromRow);
+  }
+
+  listCollections(afterId: string, limit: number): readonly CognitionCollection[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 101) throw new CognitionStateCorrupt();
+    return this.db
+      .all<CollectionRow>(
+        `SELECT collection_id, display_name, authorized_by_user_id, created_at_ms, updated_at_ms
+       FROM cg_collections WHERE collection_id > ? ORDER BY collection_id COLLATE BINARY LIMIT ?`,
+        afterId,
+        limit,
+      )
+      .map(collectionFromRow);
+  }
+
   findTopic(topicId: string): CognitionTopic | null {
     const row = this.db.get<TopicRow>(
       `SELECT topic_id, display_name, state, suggested_by_operation_id,

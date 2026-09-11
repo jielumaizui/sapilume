@@ -3,6 +3,12 @@ import { type BoundedChildProcessInput, type BoundedChildProcessResult, runBound
 import { databaseIntegrityEntrypoint } from '../../composition/paths.js';
 
 export const DATABASE_INTEGRITY_CHECK_DEADLINE_MS = 30_000;
+const WINDOWS_DATABASE_INTEGRITY_BYTES_PER_DEADLINE_WINDOW = 2 * 1024 ** 3;
+
+export function databaseIntegrityCheckDeadlineMs(databaseBytes: number): number {
+  if (process.platform !== 'win32') return DATABASE_INTEGRITY_CHECK_DEADLINE_MS;
+  return DATABASE_INTEGRITY_CHECK_DEADLINE_MS * Math.max(1, Math.ceil(databaseBytes / WINDOWS_DATABASE_INTEGRITY_BYTES_PER_DEADLINE_WINDOW));
+}
 
 export interface DatabaseFileIntegrityOptions {
   readonly deadlineMs: number;

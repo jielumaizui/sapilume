@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { CodexConversationHistoryReader } from './codex-conversation-history-reader.js';
 import {
   CodexNativeHistorySource,
   CodexRolloutUnavailable,
@@ -29,6 +30,89 @@ function threadClient(read: CodexThreadReadClient['read'], list: CodexThreadRead
 }
 
 describe('CodexNativeHistorySource', () => {
+  it.each([
+    { type: 'userMessage', content: [] },
+    { id: 'bad-user', type: 'userMessage', content: 'invalid' },
+    { id: 'bad-user', type: 'userMessage', content: [{ type: 'text' }] },
+    { id: 'bad-agent', type: 'agentMessage', text: 42 },
+    { type: 'agentMessage', text: 'missing identity' },
+  ])('rejects malformed known thread messages without rollout fallback: %j', async (malformed) => {
+    let fallbackCalls = 0;
+    const fallback = rollout();
+    fallback.read = async () => {
+      fallbackCalls += 1;
+      throw new Error('unexpected rollout fallback');
+    };
+    const source = new CodexNativeHistorySource(
+      threadClient(async () => ({
+        thread: {
+          id: input.nativeSessionId,
+          cliVersion: '0.146.0',
+          turns: [
+            {
+              id: 'turn-1',
+              items: [
+                { id: 'user-1', type: 'userMessage', content: [{ type: 'text', text: 'valid prompt' }] },
+                malformed,
+                { id: 'agent-1', type: 'agentMessage', text: 'valid answer' },
+              ],
+            },
+          ],
+        },
+      })),
+      fallback,
+      '0.146.0',
+    );
+    await expect(source.read({ ...input, deadlineAtMs: Date.now() + 10_000 })).rejects.toThrow('CODEX_THREAD_READ_INVALID');
+    const reader = new CodexConversationHistoryReader(source);
+    await expect(
+      reader.describeRanges({
+        ...input,
+        deadlineAtMs: Date.now() + 10_000,
+        cursor: null,
+        maxRanges: 10,
+        maxBytes: 4_096,
+      }),
+    ).rejects.toThrow('CODEX_THREAD_READ_INVALID');
+    await expect(
+      reader.readRangeEvents({
+        ...input,
+        deadlineAtMs: Date.now() + 10_000,
+        nativeRangeKey: 'turn:turn-1',
+        cursor: null,
+        maxEvents: 10,
+        maxBytes: 4_096,
+      }),
+    ).rejects.toThrow('CODEX_THREAD_READ_INVALID');
+    expect(fallbackCalls).toBe(0);
+  });
+
+  it('retains the first valid user message and reports omitted additional messages', async () => {
+    const source = new CodexNativeHistorySource(
+      threadClient(async () => ({
+        thread: {
+          id: input.nativeSessionId,
+          cliVersion: '0.146.0',
+          turns: [
+            {
+              id: 'turn-1',
+              items: [
+                { id: 'user-1', type: 'userMessage', content: [{ type: 'text', text: 'first' }] },
+                { id: 'user-2', type: 'userMessage', content: [{ type: 'text', text: 'second' }] },
+              ],
+            },
+          ],
+        },
+      })),
+      rollout(),
+      '0.146.0',
+    );
+    await expect(source.read({ ...input, deadlineAtMs: Date.now() + 10_000 })).resolves.toMatchObject({
+      source: 'THREAD_READ',
+      turns: [{ userText: 'first', missingReason: 'MULTIPLE_USER_MESSAGES_OMITTED' }],
+    });
+  });
+
   it('unions app-server state rows with official rollout roots and prefers app metadata', async () => {
     const rolloutSource = rollout();
     rolloutSource.listSessions = async () => [
@@ -147,6 +231,7 @@ describe('CodexNativeHistorySource', () => {
             items: [
               { id: 'user-1', type: 'userMessage', content: [{ type: 'text', text: 'exact prompt' }] },
               { id: 'agent-1', type: 'agentMessage', phase: 'final_answer', text: 'exact answer' },
+              { id: 'tool-1', type: 'commandExecution', command: 'isolated fixture' },
             ],
           },
         ],

@@ -22,8 +22,8 @@ export interface SourceParseResult {
 }
 
 /**
- * The bounded office worker seam. Only the pool in office-worker-pool.ts
- * implements it; the main process never loads a parsing library itself.
+ * The bounded Office worker seam implemented by the selected platform pool;
+ * the main process never loads a parsing library itself.
  */
 export interface OfficeParsePort {
   parse(parserId: OfficeParserId, originalBytes: Buffer): Promise<SourceParseResult>;
@@ -36,7 +36,7 @@ export interface OfficeParsePort {
  */
 export interface SourceParser {
   readonly id: SourceParserId;
-  readonly version: 1;
+  readonly version: SourceImportFormat['parserVersion'];
   readonly fileExtensions: readonly string[];
   readonly mediaTypes: readonly string[];
   readonly execution: 'IN_PROCESS' | 'OFFICE_WORKER';
@@ -71,7 +71,7 @@ async function parseInOfficeWorker(parserId: OfficeParserId, originalBytes: Buff
 
 const parsers: readonly SourceParser[] = SOURCE_IMPORT_FORMATS.map((format) => ({
   id: format.parserId,
-  version: 1,
+  version: format.parserVersion,
   fileExtensions: [format.fileExtension],
   mediaTypes: format.mediaTypes,
   execution: format.execution,

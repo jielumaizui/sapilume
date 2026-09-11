@@ -104,8 +104,9 @@ export class HermesNativeHistorySource implements HermesHistorySource {
       timeoutMs,
       signal: input.signal,
     });
+    if (process.platform === 'win32' && result.error !== null) throw result.error;
     assertLive(input);
-    if (result.error !== null) throw new Error(result.error);
+    if (result.error !== null) throw result.error;
     if (result.output === null) throw new Error('HERMES_HISTORY_CLI_NOT_FOUND');
     return parseJsonLines(result.output);
   }

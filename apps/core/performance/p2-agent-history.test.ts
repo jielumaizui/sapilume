@@ -9,6 +9,7 @@ import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-ev
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { SUPPORTED_AGENT_CATALOG } from '../src/modules/user-control/agent-catalog.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+import { productionResourceCleanupPolicy } from '../src/support/resource-cleanup.js';
 
 const RANGE_COUNT = 20_000;
 const PAGE_SIZE = 500;
@@ -19,11 +20,22 @@ const P95_BUDGET_MS = 100;
 const PER_OPERATION_HEAP_DELTA_BUDGET_BYTES = 24 * 1024 * 1024;
 
 const directory = mkdtempSync(join(tmpdir(), 'sapilume-agent-history-performance-'));
-const database = openDatabase(join(directory, 'sapilume.db'), 5_000);
+const database = (() => {
+  try {
+    return openDatabase(join(directory, 'sapilume.db'), 5_000);
+  } catch (error) {
+    if (process.platform !== 'win32') throw error;
+    return productionResourceCleanupPolicy.rethrow(error, 'history performance fixture initialization failed', [
+      () => rmSync(directory, { recursive: true, force: true }),
+    ]);
+  }
+})();
 
 afterAll(() => {
-  database.close();
-  rmSync(directory, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('history performance fixture cleanup failed', [
+    () => database.close(),
+    () => rmSync(directory, { recursive: true, force: true }),
+  ]);
 });
 
 function percentile(samples: readonly number[], value: number): number {

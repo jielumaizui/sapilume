@@ -8,6 +8,7 @@ import { runMigrations } from '../sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { ActivityLog } from '../../support/activity-log.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { materializeAgentConnectorGapMarkers } from './agent-connector-gap-projection.js';
 
 describe('materializeAgentConnectorGapMarkers', () => {
@@ -25,8 +26,7 @@ describe('materializeAgentConnectorGapMarkers', () => {
   });
 
   afterEach(() => {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
+    productionResourceCleanupPolicy.run('gap projection fixture cleanup failed', [() => db.close(), () => rmSync(dir, { recursive: true, force: true })]);
   });
 
   function marker(agentType: string, errorCode: string): string {

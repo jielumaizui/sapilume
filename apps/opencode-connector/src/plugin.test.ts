@@ -24,6 +24,16 @@ interface Call {
   readonly headers: Record<string, string | string[] | undefined>;
 }
 
+function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void; readonly reject: (error: unknown) => void } {
+  let resolve!: () => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('Sapilume OpenCode plugin bridge', () => {
   let root: string;
   let dataDir: string;
@@ -146,7 +156,13 @@ describe('Sapilume OpenCode plugin bridge', () => {
         );
       });
     });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     port = (server.address() as AddressInfo).port;
     writeFileSync(
       join(dataDir, 'control-center.runtime.json'),
@@ -165,6 +181,29 @@ describe('Sapilume OpenCode plugin bridge', () => {
 
   afterEach(async () => {
     vi.useRealTimers();
+    if (process.platform === 'win32') {
+      const failures: unknown[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        if (server !== undefined && server.listening)
+          await new Promise<void>((resolveClose, rejectClose) => {
+            timer = setTimeout(() => rejectClose(new Error('OpenCode fixture server did not close')), 2_000);
+            server.close((error) => (error === undefined ? resolveClose() : rejectClose(error)));
+            server.closeAllConnections();
+          });
+      } catch (error) {
+        failures.push(error);
+      } finally {
+        clearTimeout(timer);
+      }
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'OpenCode plugin fixture cleanup failed');
+      return;
+    }
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     rmSync(root, { recursive: true, force: true });
   });
@@ -392,7 +431,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
     expect(JSON.stringify(markers)).not.toMatch(/private user prompt|visible assistant answer|session-1|user-turn-1|assistant-turn-1/u);
   });
 
-  it('rejects a drifted runtime identity before content access and records one content-free binding gap', async () => {
+  it('rejects a conflicting connector installation identity before content access and records one content-free binding gap', async () => {
     rejectBootstrapIdentity = true;
     const plugin = await hooks();
     let partReads = 0;
@@ -466,6 +505,37 @@ describe('Sapilume OpenCode plugin bridge', () => {
     expect(system).toEqual(['frozen OpenCode Context']);
   });
 
+  it.skipIf(process.platform !== 'win32').each(['ineligible', 'missing-text', 'invalid-identity'] as const)(
+    'invalidates old pending Context when the next user turn is %s',
+    async (failure) => {
+      captureEligible = true;
+      contextEligible = true;
+      const plugin = await hooks();
+      const user = (id: string) => ({
+        message: { id, sessionID: 'session-1', role: 'user' as const, time: { created: 1_000 } },
+        parts: [{ type: 'text', text: `private ${id}` }],
+      });
+      await plugin['chat.message']({ sessionID: 'session-1', messageID: 'turn-1' }, user('turn-1'));
+      if (failure === 'ineligible') {
+        captureEligible = false;
+        contextEligible = false;
+      }
+      const second = user('turn-2');
+      if (failure === 'missing-text') second.parts = [];
+      await plugin['chat.message']({ sessionID: 'session-1', messageID: failure === 'invalid-identity' ? 'wrong-id' : 'turn-2' }, second);
+      const system: string[] = [];
+      await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+      await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+      expect(system).toEqual([]);
+      expect(toasts).toEqual([]);
+      captureEligible = true;
+      contextEligible = true;
+      await plugin['chat.message']({ sessionID: 'session-1', messageID: 'turn-3' }, user('turn-3'));
+      await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+      expect(system).toEqual(['frozen OpenCode Context']);
+    },
+  );
+
   it('serializes concurrent same-session user callbacks before deciding whether a Context transform is pending', async () => {
     captureEligible = true;
     contextEligible = true;
@@ -488,10 +558,26 @@ describe('Sapilume OpenCode plugin bridge', () => {
     });
 
     const first = plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, user('user-turn-1'));
-    await contextRequest;
+    void first.catch(() => undefined);
+    await Promise.race([
+      contextRequest,
+      first.then(
+        () => {
+          throw new Error('first turn settled before its Context request started');
+        },
+        (error) => {
+          throw error;
+        },
+      ),
+    ]);
     const second = plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-2' }, user('user-turn-2'));
-    releaseContextResponse();
-    await Promise.all([first, second]);
+    try {
+      releaseContextResponse();
+      await Promise.all([first, second]);
+    } finally {
+      releaseContextResponse();
+      await Promise.allSettled([first, second]);
+    }
 
     expect(calls.filter((call) => call.path === '/internal/v2/connector/context')).toHaveLength(1);
     expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(2);
@@ -500,6 +586,55 @@ describe('Sapilume OpenCode plugin bridge', () => {
     expect(system).toEqual([]);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('OPENCODE_CONTEXT_TRANSFORM_UNCONSUMED');
+  });
+
+  it.skipIf(process.platform !== 'win32')('does not resurrect pending Context when a delayed session is evicted at the original capacity', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    const plugin = await hooks();
+    const started = deferred();
+    const released = deferred();
+    delayNextContextResponse = async () => {
+      started.resolve();
+      await released.promise;
+    };
+    const first = plugin['chat.message'](
+      { sessionID: 'evicted-session', messageID: 'turn-1' },
+      {
+        message: { id: 'turn-1', sessionID: 'evicted-session', role: 'user', time: { created: 1_000 } },
+        parts: [{ type: 'text', text: 'isolated evicted prompt' }],
+      },
+    );
+    void first.catch(() => undefined);
+    const deadline = setTimeout(() => started.reject(new Error('delayed Context request did not start')), 5_000);
+    try {
+      await Promise.race([
+        started.promise,
+        first.then(() => {
+          throw new Error('first turn ended before Context request');
+        }),
+      ]);
+      clearTimeout(deadline);
+      for (let index = 0; index < 128; index += 1) {
+        await plugin.event({ event: { type: 'session.created', properties: { info: { id: `replacement-${index}` } } } });
+      }
+      expect(
+        calls.some(
+          (call) => call.path === '/internal/v2/connector/session-ended' && (call.body as { nativeSessionId?: string }).nativeSessionId === 'evicted-session',
+        ),
+      ).toBe(true);
+      released.resolve();
+      await first;
+      const system: string[] = [];
+      await plugin['experimental.chat.system.transform']({ sessionID: 'evicted-session' }, { system });
+      await plugin['experimental.chat.system.transform']({ sessionID: 'evicted-session' }, { system });
+      expect(system).toEqual([]);
+      expect(toasts).toEqual([]);
+    } finally {
+      clearTimeout(deadline);
+      released.resolve();
+      await first;
+    }
   });
 
   it('uses the official public session message API only after assistant capture preflight', async () => {
@@ -651,9 +786,10 @@ describe('Sapilume OpenCode plugin bridge', () => {
     bootstrapResponseGate = new Promise<void>((resolve) => {
       releaseBootstrapResponse = resolve;
     });
+    let observeRequest!: (request: Parameters<Parameters<typeof server.on>[1]>[0]) => void;
     const bootstrapRequestsAtCapacity = new Promise<void>((resolve) => {
       let requestCount = 0;
-      const observeRequest = (request: Parameters<Parameters<typeof server.on>[1]>[0]) => {
+      observeRequest = (request) => {
         if (request.url !== '/internal/v2/connector/bootstrap') return;
         requestCount += 1;
         if (requestCount !== 128) return;
@@ -671,13 +807,31 @@ describe('Sapilume OpenCode plugin bridge', () => {
         },
       }),
     );
-    await bootstrapRequestsAtCapacity;
-    releaseBootstrapResponse();
-    await Promise.all(operations);
+    const settled = Promise.all(operations);
+    void settled.catch(() => undefined);
+    try {
+      await Promise.race([
+        bootstrapRequestsAtCapacity,
+        settled.then(
+          () => {
+            throw new Error('session operations settled before bootstrap capacity was reached');
+          },
+          (error) => {
+            throw error;
+          },
+        ),
+      ]);
+      releaseBootstrapResponse();
+      await settled;
 
-    expect(calls.filter((call) => call.path === '/internal/v2/connector/bootstrap')).toHaveLength(128);
-    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
-    expect(markers).toContain('OPENCODE_SESSION_TRACKING_CAPACITY_REACHED');
+      expect(calls.filter((call) => call.path === '/internal/v2/connector/bootstrap')).toHaveLength(128);
+      const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+      expect(markers).toContain('OPENCODE_SESSION_TRACKING_CAPACITY_REACHED');
+    } finally {
+      server.off('request', observeRequest);
+      releaseBootstrapResponse();
+      await Promise.allSettled(operations);
+    }
   });
 
   it('uses generic bootstrap/end routes for native session lifecycle and rejects a mismatched user identity before content access', async () => {

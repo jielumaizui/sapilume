@@ -6,7 +6,17 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
-import { DataUseGrantHistory } from './DataUsePanel';
+import { directoryBindingsClient } from '../../api/directory-bindings-client';
+import { sessionFixture } from '../../test-support/session-fixture';
+import { DataUseGrantHistory, DataUsePanel } from './DataUsePanel';
+
+vi.mock('../../session/SessionProvider', () => ({
+  useSession: () => ({
+    session: sessionFixture(),
+    refresh: async () => undefined,
+    replaceDataUses: () => undefined,
+  }),
+}));
 
 const dataUses: DataUseOverview[] = [{ useKind: 'NEW_CONVERSATION_CAPTURE', generation: 1, grants: [] }];
 
@@ -35,9 +45,105 @@ describe('DataUseGrantHistory', () => {
   });
 
   afterEach(async () => {
-    vi.restoreAllMocks();
-    await act(async () => root.unmount());
-    container.remove();
+    try {
+      await act(async () => root.unmount());
+    } finally {
+      container.remove();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('cancels pending directory and run reads when the panel unmounts', async () => {
+    let resolveBindings!: (value: Awaited<ReturnType<typeof directoryBindingsClient.activeDirectoryBindings>>) => void;
+    let rejectRuns!: (reason: unknown) => void;
+    const bindings = vi.spyOn(directoryBindingsClient, 'activeDirectoryBindings').mockReturnValue(
+      new Promise((done) => {
+        resolveBindings = done;
+      }),
+    );
+    const pendingRuns = new Promise<Awaited<ReturnType<typeof dataLifecycleClient.agentRuns>>>((_done, fail) => {
+      rejectRuns = fail;
+    });
+    const settledRuns = pendingRuns.catch(() => undefined);
+    const runs = vi.spyOn(dataLifecycleClient, 'agentRuns').mockReturnValue(pendingRuns);
+    try {
+      await act(async () => root.render(<DataUsePanel dataUses={dataUses} locale="en" />));
+      const signal = bindings.mock.calls[0]![0]!;
+      expect(signal.aborted).toBe(false);
+      expect(runs.mock.calls[0]![0]).toBe(signal);
+      await act(async () => root.render(null));
+      expect(signal.aborted).toBe(true);
+      await act(async () => {
+        resolveBindings([]);
+        rejectRuns(new Error('late read failure'));
+      });
+      expect(container.textContent).toBe('');
+    } finally {
+      await act(async () => {
+        resolveBindings([]);
+        rejectRuns(new Error('late read failure'));
+        await settledRuns;
+      });
+    }
+  });
+
+  it('aborts a pending history page on unmount and ignores its late result', async () => {
+    let resolve!: (value: Awaited<ReturnType<typeof dataLifecycleClient.dataUseGrantHistory>>) => void;
+    const history = vi.spyOn(dataLifecycleClient, 'dataUseGrantHistory').mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    try {
+      await act(async () => root.render(<DataUseGrantHistory dataUses={dataUses} locale="en" agents={[]} bindingRootPaths={new Map()} />));
+      await act(async () => {
+        container.querySelector('button')!.click();
+      });
+      const signal = history.mock.calls[0]![1]!;
+      expect(signal.aborted).toBe(false);
+      await act(async () => root.render(null));
+      expect(signal.aborted).toBe(true);
+      await act(async () => {
+        resolve({ grants: [historyGrant(99)], nextCursor: null });
+      });
+      expect(container.textContent).not.toContain('history-99');
+    } finally {
+      await act(async () => {
+        resolve({ grants: [historyGrant(99)], nextCursor: null });
+      });
+    }
+  });
+
+  it('replaces a synchronously superseded history read without adopting its late page', async () => {
+    let resolveOld!: (value: Awaited<ReturnType<typeof dataLifecycleClient.dataUseGrantHistory>>) => void;
+    const history = vi
+      .spyOn(dataLifecycleClient, 'dataUseGrantHistory')
+      .mockReturnValueOnce(
+        new Promise((done) => {
+          resolveOld = done;
+        }),
+      )
+      .mockResolvedValueOnce({ grants: [historyGrant(20)], nextCursor: null });
+    try {
+      await act(async () => root.render(<DataUseGrantHistory dataUses={dataUses} locale="en" agents={[]} bindingRootPaths={new Map()} />));
+      await act(async () => {
+        const button = container.querySelector('button')!;
+        button.click();
+        button.click();
+      });
+      expect(history).toHaveBeenCalledTimes(2);
+      expect(history.mock.calls[0]![1]!.aborted).toBe(true);
+      expect(container.textContent).toContain('history-20');
+      await act(async () => {
+        resolveOld({ grants: [historyGrant(99)], nextCursor: null });
+      });
+      expect(container.textContent).toContain('history-20');
+      expect(container.textContent).not.toContain('history-99');
+    } finally {
+      await act(async () => {
+        resolveOld({ grants: [historyGrant(99)], nextCursor: null });
+      });
+    }
   });
 
   it('replaces one bounded history page instead of accumulating revoked rows in the DOM', async () => {

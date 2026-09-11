@@ -68,6 +68,8 @@ export function replaceGeneratedDirectory(staging, destination, backup, operatio
     throw new Error('GENERATED_DIRECTORY_PUBLICATION_PRECONDITION_FAILED');
   }
   const release = acquirePublicationLock(destination);
+  let operationFailed = false;
+  let operationError;
   try {
     const previous = metadata(destination);
     if (previous !== null) {
@@ -92,7 +94,17 @@ export function replaceGeneratedDirectory(staging, destination, backup, operatio
       throw publishError;
     }
     if (previous !== null) rmSync(backup, { recursive: true });
+  } catch (error) {
+    operationFailed = true;
+    operationError = error;
+    throw error;
   } finally {
-    release();
+    try {
+      release();
+    } catch (error) {
+      if (process.platform === 'win32' && operationFailed)
+        throw new AggregateError([operationError, error], 'generated directory publication and lock release failed');
+      throw error;
+    }
   }
 }

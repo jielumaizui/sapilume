@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -139,10 +140,26 @@ async function waitForFile(path) {
   assert.equal(existsSync(path), true, `file ${path} was not created`);
 }
 
-async function waitForChildClose(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
+function trackChild(child) {
+  const record = { child, closed: false, error: undefined };
+  child.once('error', (error) => {
+    record.error = error;
+  });
+  child.once('close', () => {
+    record.closed = true;
+  });
+  externalChildren.push(record);
+  return record;
+}
+
+async function waitForChildClose(record) {
+  const { child } = record;
+  if (record.closed) {
+    if (record.error !== undefined) throw record.error;
+    return;
+  }
   await new Promise((resolveClose, rejectClose) => {
-    const closed = () => finish();
+    const closed = () => finish(record.error);
     const finish = (failure) => {
       clearTimeout(deadline);
       child.off('close', closed);
@@ -155,11 +172,59 @@ async function waitForChildClose(child) {
 }
 
 afterEach(async () => {
-  for (const child of externalChildren.splice(0)) {
-    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
-    await waitForChildClose(child);
+  const failures = [];
+  for (const record of [...externalChildren]) {
+    try {
+      if (!record.closed && record.child.exitCode === null && record.child.signalCode === null) record.child.kill('SIGKILL');
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await waitForChildClose(record);
+    } catch (error) {
+      failures.push(error);
+    }
+    if (record.closed) externalChildren.splice(externalChildren.indexOf(record), 1);
   }
-  for (const path of roots.splice(0)) rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  for (const path of [...roots]) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+      roots.splice(roots.indexOf(path), 1);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'Windows process-owner fixtures did not all clean up');
+});
+
+windowsTest('requires observed close even when exit is already reported', async () => {
+  const child = Object.assign(new EventEmitter(), { pid: 123, exitCode: 0, signalCode: null });
+  const record = trackChild(child);
+  let settled = false;
+  const closing = waitForChildClose(record).then(() => {
+    settled = true;
+  });
+  try {
+    await Promise.resolve();
+    assert.equal(settled, false);
+  } finally {
+    child.emit('close', 0, null);
+    await closing;
+  }
+  assert.equal(settled, true);
+  await waitForChildClose(record);
+});
+
+windowsTest('rejects missing close within the existing deadline', async () => {
+  const child = Object.assign(new EventEmitter(), { pid: 123, exitCode: 0, signalCode: null });
+  const record = trackChild(child);
+  try {
+    await assert.rejects(waitForChildClose(record), /did not close/u);
+    assert.equal(record.closed, false);
+    assert.equal(child.listenerCount('close'), 1);
+  } finally {
+    child.emit('close', 0, null);
+  }
 });
 
 windowsTest('owns and removes a real env-only descendant with no managed path in its command line', async () => {
@@ -191,7 +256,7 @@ windowsTest('does not kill an adjacent-prefix process outside the Job Object', a
     stdio: 'ignore',
     windowsHide: true,
   });
-  externalChildren.push(external);
+  trackChild(external);
   const result = invokeOwner({
     root: base,
     evidence: join(base, 'evidence'),
@@ -304,12 +369,11 @@ windowsTest('abrupt owner cancellation closes the Job Object and the same finali
     args: [workloads.selfPidSleeper, pidPath],
   });
   const owner = spawn('pwsh', invocation.args, { ...invocation.options, stdio: 'ignore' });
-  externalChildren.push(owner);
+  const ownerRecord = trackChild(owner);
   await waitForFile(pidPath);
   const directPid = Number(readFileSync(pidPath, 'utf8'));
-  const ownerClosed = new Promise((resolveClose) => owner.once('close', resolveClose));
   owner.kill('SIGKILL');
-  await ownerClosed;
+  await waitForChildClose(ownerRecord);
   await waitForGone(directPid);
   assert.equal(existsSync(join(evidence, 'process-owner', 'install.intent.json')), true);
   assert.equal(existsSync(join(evidence, 'process-owner', 'install.json')), false);
@@ -323,6 +387,7 @@ windowsTest('abrupt owner cancellation closes the Job Object and the same finali
       env: { ...process.env, SAPILUME_ALLOW_WINDOWS_CI: '1' },
       encoding: 'utf8',
       windowsHide: true,
+      timeout: 15_000,
     },
   );
   assert.notEqual(finalized.status, 0);
@@ -356,6 +421,7 @@ windowsTest('finalizes the exact real clean-owner count for the shared-preflight
       env: { ...process.env, SAPILUME_ALLOW_WINDOWS_CI: '1' },
       encoding: 'utf8',
       windowsHide: true,
+      timeout: 15_000,
     },
   );
   assert.equal(result.status, 0, result.stderr);

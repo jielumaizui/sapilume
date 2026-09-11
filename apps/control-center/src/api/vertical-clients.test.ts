@@ -12,6 +12,49 @@ describe('vertical clients session authentication', () => {
     vi.unstubAllGlobals();
   });
 
+  it.each([null, 'next'])('stops active binding pagination when a late page arrives after cancellation (cursor %s)', async (nextCursor) => {
+    const client = new DirectoryBindingsClient();
+    let resolve!: (value: Awaited<ReturnType<typeof client.directoryBindings>>) => void;
+    const read = vi.spyOn(client, 'directoryBindings').mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    const controller = new AbortController();
+    const reason = new Error('read owner retired');
+    const result = client.activeDirectoryBindings(controller.signal);
+    const rejected = expect(result).rejects.toBe(reason);
+    try {
+      expect(read).toHaveBeenCalledWith({}, controller.signal);
+      controller.abort(reason);
+      resolve({
+        bindings: [
+          {
+            bindingId: 'active-1',
+            rootPath: '/isolated/active-1',
+            state: 'ACTIVE',
+            scanGeneration: 0,
+            grantPermissionId: null,
+            activeSourceCount: 0,
+            createdAtMs: 1,
+            updatedAtMs: 1,
+            latestScan: null,
+          },
+        ],
+        nextCursor,
+      });
+      await rejected;
+      expect(read).toHaveBeenCalledTimes(1);
+      await expect(client.activeDirectoryBindings(controller.signal)).rejects.toBe(reason);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.abort(reason);
+      resolve({ bindings: [], nextCursor: null });
+      await rejected;
+      read.mockRestore();
+    }
+  });
+
   it('follows binding cursors until every ACTIVE row is collected and stops before retired-only pages', async () => {
     const binding = (bindingId: string, state: 'ACTIVE' | 'RETIRED') => ({
       bindingId,
@@ -184,15 +227,20 @@ describe('vertical clients session authentication', () => {
     const client = makeClients().system;
     const pending = client.loadSession();
     const observedFailure = pending.catch((error: unknown) => error);
-    await Promise.resolve();
+    try {
+      await Promise.resolve();
 
-    await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(60_000);
 
-    await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/session/bootstrap', outcomeMayBeCommitted: true });
-    await expect(client.loadSession()).resolves.toMatchObject({ sessionId: 'session-1' });
-    expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/v1/session/bootstrap', '/api/v1/session']);
-    expect(stalled.cancel).toHaveBeenCalledOnce();
-    expect(vi.getTimerCount()).toBe(0);
+      await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/session/bootstrap', outcomeMayBeCommitted: true });
+      await expect(client.loadSession()).resolves.toMatchObject({ sessionId: 'session-1' });
+      expect(request.mock.calls.map(([url]) => url)).toEqual(['/api/v1/session/bootstrap', '/api/v1/session']);
+      expect(stalled.cancel).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      stalled.dispose();
+      await observedFailure;
+    }
   });
 
   it('preserves an invalid browser-session reason instead of treating Core as unreachable', async () => {
@@ -281,19 +329,30 @@ describe('vertical clients session authentication', () => {
 
     const first = client.loadSession();
     const second = client.loadSession();
+    const settled = Promise.allSettled([first, second]);
 
-    await Promise.resolve();
-    expect(request).toHaveBeenCalledTimes(1);
-    resolveRequest(
-      new Response(
-        JSON.stringify({
-          ...sessionFixture(),
-          sessionToken: 'session-token-with-more-than-thirty-two-characters',
+    try {
+      await Promise.resolve();
+      expect(request).toHaveBeenCalledTimes(1);
+      resolveRequest(
+        new Response(
+          JSON.stringify({
+            ...sessionFixture(),
+            sessionToken: 'session-token-with-more-than-thirty-two-characters',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+      await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+    } finally {
+      resolveRequest(
+        new Response(JSON.stringify({ ...sessionFixture(), sessionToken: 'session-token-with-more-than-thirty-two-characters' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
         }),
-        { status: 200, headers: { 'content-type': 'application/json' } },
-      ),
-    );
-    await expect(Promise.all([first, second])).resolves.toHaveLength(2);
+      );
+      await settled;
+    }
   });
 
   it('does not coalesce a refresh across an intervening command', async () => {
@@ -342,18 +401,24 @@ describe('vertical clients session authentication', () => {
     const beforeCommand = clients.system.loadSession();
     const localeCommand = clients.userControl.chooseLocale('zh');
     const afterCommand = clients.system.loadSession();
+    const settled = Promise.allSettled([beforeCommand, localeCommand, afterCommand]);
 
-    expect(afterCommand).not.toBe(beforeCommand);
-    resolveInitialLoad(
-      new Response(JSON.stringify(sessionFixture()), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      }),
-    );
-    await expect(beforeCommand).resolves.toMatchObject({ userControl: { locale: 'en' } });
-    await expect(localeCommand).resolves.toMatchObject({ locale: 'zh' });
-    await expect(afterCommand).resolves.toMatchObject({ userControl: { locale: 'zh' } });
-    expect(request).toHaveBeenCalledTimes(3);
+    try {
+      expect(afterCommand).not.toBe(beforeCommand);
+      resolveInitialLoad(
+        new Response(JSON.stringify(sessionFixture()), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+      await expect(beforeCommand).resolves.toMatchObject({ userControl: { locale: 'en' } });
+      await expect(localeCommand).resolves.toMatchObject({ locale: 'zh' });
+      await expect(afterCommand).resolves.toMatchObject({ userControl: { locale: 'zh' } });
+      expect(request).toHaveBeenCalledTimes(3);
+    } finally {
+      resolveInitialLoad(new Response(JSON.stringify(sessionFixture()), { status: 200, headers: { 'content-type': 'application/json' } }));
+      await settled;
+    }
   });
 
   it('serializes only the same command resource and never freezes unrelated work', async () => {
@@ -374,12 +439,18 @@ describe('vertical clients session authentication', () => {
     const unrelated = transport.enqueueCommand('source:two', async () => {
       order.push('other-start');
     });
+    const settled = Promise.allSettled([first, sameResource, unrelated]);
 
-    await unrelated;
-    expect(order).toEqual(['first-start', 'other-start']);
-    releaseFirst();
-    await Promise.all([first, sameResource]);
-    expect(order).toEqual(['first-start', 'other-start', 'first-end', 'same-start']);
+    try {
+      await unrelated;
+      expect(order).toEqual(['first-start', 'other-start']);
+      releaseFirst();
+      await Promise.all([first, sameResource]);
+      expect(order).toEqual(['first-start', 'other-start', 'first-end', 'same-start']);
+    } finally {
+      releaseFirst();
+      await settled;
+    }
   });
 
   it('uses one owner key for configuration and DataUse commands that can touch the same fact', async () => {
@@ -408,17 +479,23 @@ describe('vertical clients session authentication', () => {
           }),
       ),
     );
-    const pending = new BrowserSessionTransport().command('/api/v1/cognition-commands', {});
+    const controller = new AbortController();
+    const pending = new BrowserSessionTransport().command('/api/v1/cognition-commands', {}, 'POST', controller.signal);
     const observedFailure = pending.catch((error: unknown) => error);
 
-    await vi.advanceTimersByTimeAsync(60_000);
+    try {
+      await vi.advanceTimersByTimeAsync(60_000);
 
-    const failure = await observedFailure;
-    expect(failure).toBeInstanceOf(ApiRequestTimeout);
-    expect(failure).toMatchObject({
-      path: '/api/v1/cognition-commands',
-      outcomeMayBeCommitted: true,
-    });
+      const failure = await observedFailure;
+      expect(failure).toBeInstanceOf(ApiRequestTimeout);
+      expect(failure).toMatchObject({
+        path: '/api/v1/cognition-commands',
+        outcomeMayBeCommitted: true,
+      });
+    } finally {
+      controller.abort();
+      await observedFailure;
+    }
   });
 
   it('preserves an unknown command outcome when the server commits before its socket disconnects', async () => {
@@ -449,14 +526,19 @@ describe('vertical clients session authentication', () => {
     const controller = new AbortController();
     const pending = new BrowserSessionTransport().get('/api/v1/sources', undefined, controller.signal);
     const observedFailure = pending.catch((error: unknown) => error);
-    await Promise.resolve();
-    await Promise.resolve();
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
 
-    controller.abort();
-    await vi.advanceTimersByTimeAsync(15_000);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(15_000);
 
-    await expect(observedFailure).resolves.toMatchObject({ name: 'AbortError' });
-    expect(stalled.cancel).toHaveBeenCalledOnce();
+      await expect(observedFailure).resolves.toMatchObject({ name: 'AbortError' });
+      expect(stalled.cancel).toHaveBeenCalledOnce();
+    } finally {
+      stalled.dispose();
+      await observedFailure;
+    }
   });
 
   it('preserves external cancellation through error response body normalization', async () => {
@@ -465,13 +547,18 @@ describe('vertical clients session authentication', () => {
     const controller = new AbortController();
     const pending = new BrowserSessionTransport().command('/api/v1/backup/create', {}, 'POST', controller.signal);
     const observedFailure = pending.catch((error: unknown) => error);
-    await Promise.resolve();
-    await Promise.resolve();
+    try {
+      await Promise.resolve();
+      await Promise.resolve();
 
-    controller.abort();
+      controller.abort();
 
-    await expect(observedFailure).resolves.toMatchObject({ name: 'AbortError' });
-    expect(stalled.cancel).toHaveBeenCalledOnce();
+      await expect(observedFailure).resolves.toMatchObject({ name: 'AbortError' });
+      expect(stalled.cancel).toHaveBeenCalledOnce();
+    } finally {
+      stalled.dispose();
+      await observedFailure;
+    }
   });
 
   it('keeps the read deadline active until a headers-ready success body is consumed', async () => {
@@ -480,13 +567,18 @@ describe('vertical clients session authentication', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(stalled.response));
     const pending = new BrowserSessionTransport().get('/api/v1/sources');
     const observedFailure = pending.catch((error: unknown) => error);
-    await Promise.resolve();
+    try {
+      await Promise.resolve();
 
-    await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(15_000);
 
-    await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/sources', outcomeMayBeCommitted: false });
-    expect(stalled.cancel).toHaveBeenCalledOnce();
-    expect(vi.getTimerCount()).toBe(0);
+      await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/sources', outcomeMayBeCommitted: false });
+      expect(stalled.cancel).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      stalled.dispose();
+      await observedFailure;
+    }
   });
 
   it('keeps the unknown-commit deadline through an error body and releases the same-resource queue', async () => {
@@ -501,16 +593,21 @@ describe('vertical clients session authentication', () => {
     const first = transport.enqueueCommand('backup', () => transport.command('/api/v1/backup/create', {}));
     const observedFailure = first.catch((error: unknown) => error);
     const next = transport.enqueueCommand('backup', () => transport.command('/api/v1/backup/create', {}));
-    await Promise.resolve();
-    expect(request).toHaveBeenCalledTimes(1);
+    try {
+      await Promise.resolve();
+      expect(request).toHaveBeenCalledTimes(1);
 
-    await vi.advanceTimersByTimeAsync(60_000);
+      await vi.advanceTimersByTimeAsync(60_000);
 
-    await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/backup/create', outcomeMayBeCommitted: true });
-    await expect(next).resolves.toEqual({ settled: true });
-    expect(request).toHaveBeenCalledTimes(2);
-    expect(stalled.cancel).toHaveBeenCalledOnce();
-    expect(vi.getTimerCount()).toBe(0);
+      await expect(observedFailure).resolves.toMatchObject({ path: '/api/v1/backup/create', outcomeMayBeCommitted: true });
+      await expect(next).resolves.toEqual({ settled: true });
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(stalled.cancel).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      stalled.dispose();
+      await Promise.allSettled([first, next]);
+    }
   });
 
   it('bootstraps from the ticket when browser storage is unavailable', async () => {
@@ -669,15 +766,21 @@ describe('vertical clients F1-09 reads', () => {
     vi.stubGlobal('fetch', request);
 
     const pending = makeClients().sources.sources({}, controller.signal);
-    await Promise.resolve();
-    expect(request).toHaveBeenCalledWith(
-      '/api/v1/sources',
-      expect.objectContaining({
-        headers: { 'x-sapilume-web-session': 'session-token-abc' },
-        signal: expect.any(AbortSignal),
-      }),
-    );
-    controller.abort();
-    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    const settled = pending.catch(() => undefined);
+    try {
+      await Promise.resolve();
+      expect(request).toHaveBeenCalledWith(
+        '/api/v1/sources',
+        expect.objectContaining({
+          headers: { 'x-sapilume-web-session': 'session-token-abc' },
+          signal: expect.any(AbortSignal),
+        }),
+      );
+      controller.abort();
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      controller.abort();
+      await settled;
+    }
   });
 });

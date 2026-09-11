@@ -1,11 +1,23 @@
 import { AGENT_CONNECTOR_CONTRACT_VERSION, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import type { CodexSessionEndWatchRequest } from '@sapilume/contracts/codex-connector-extension-contract';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
 import { registerAgentConnectorRoutes } from '../loopback-http/agent-connector-routes.js';
 import { type ProcessStartMarkerProbe, SessionEndWatcher } from './codex-session-end-watcher.js';
 
+const watchers = new Set<SessionEndWatcher>();
+const releases: Array<() => void> = [];
+
+afterEach(async () => {
+  if (process.platform !== 'win32') return;
+  for (const release of releases.splice(0)) release();
+  const closing = [...watchers].map((watcher) => watcher.close());
+  watchers.clear();
+  const settled = await Promise.allSettled(closing);
+  const failures = settled.filter((result): result is PromiseRejectedResult => result.status === 'rejected').map((result) => result.reason);
+  if (failures.length > 0) throw new AggregateError(failures, 'session-end watcher fixture cleanup failed');
+});
 class FakeProbe implements ProcessStartMarkerProbe {
   readonly markers = new Map<number, string>();
   readonly calls: number[][] = [];
@@ -74,6 +86,7 @@ function harness() {
   const watcher = new SessionEndWatcher(probe, 10_000, 2, (request) => {
     ended.push(request);
   });
+  if (process.platform === 'win32') watchers.add(watcher);
   return { probe, ended, watcher };
 }
 
@@ -148,8 +161,16 @@ describe('SessionEndWatcher', () => {
       await watcher.pollNow();
       expect(ended).toHaveLength(1);
     } finally {
-      await app.close();
-      await watcher.close();
+      if (process.platform === 'win32') {
+        try {
+          await app.close();
+        } finally {
+          await watcher.close();
+        }
+      } else {
+        await app.close();
+        await watcher.close();
+      }
     }
   });
 
@@ -158,22 +179,20 @@ describe('SessionEndWatcher', () => {
     probe.markers.set(REQUEST.hostProcess.pid, REQUEST.hostProcess.startedAt);
     const ended: Array<{ connectorInstallationId: string; nativeSessionId: string; reason: string }> = [];
     let releaseHostExit!: () => void;
-    let markHostExitStarted!: () => void;
-    const hostExitStarted = new Promise<void>((resolve) => {
-      markHostExitStarted = resolve;
-    });
     const hostExitReleased = new Promise<void>((resolve) => {
       releaseHostExit = resolve;
+      if (process.platform === 'win32') releases.push(resolve);
     });
     const watcher = new SessionEndWatcher(probe, 10_000, 2, async (request) => {
       ended.push(request);
-      markHostExitStarted();
       await hostExitReleased;
     });
+    if (process.platform === 'win32') watchers.add(watcher);
     await watcher.register(REQUEST);
     probe.markers.delete(REQUEST.hostProcess.pid);
     const polling = watcher.pollNow();
-    await hostExitStarted;
+    void polling.catch(() => undefined);
+    await vi.waitFor(() => expect(ended).toHaveLength(1));
 
     let cancelSettled = false;
     const cancelling = watcher.cancel(REQUEST).then(() => {
@@ -210,6 +229,7 @@ describe('SessionEndWatcher', () => {
         throw new Error('recovery failed');
       },
     );
+    if (process.platform === 'win32') watchers.add(watcher);
     await watcher.register(REQUEST);
     probe.failure = new Error('probe failed');
     await watcher.pollNow();
@@ -312,6 +332,7 @@ describe('SessionEndWatcher', () => {
         recoveries += 1;
       },
     );
+    if (process.platform === 'win32') watchers.add(watcher);
     await watcher.register(REQUEST);
 
     probe.failure = new Error('probe failed');
@@ -347,6 +368,7 @@ describe('SessionEndWatcher', () => {
         recoveries += 1;
       },
     );
+    if (process.platform === 'win32') watchers.add(watcher);
     await watcher.register(REQUEST);
     probe.failure = new Error('probe failed');
     await watcher.pollNow();

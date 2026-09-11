@@ -77,8 +77,8 @@ function startPeakRssMonitor() {
 }
 
 async function loadOwners() {
-  const [database, migrations, paths, archive, archiveCrypto, durable, registry, admission] = await Promise.all([
-    import('../apps/core/dist/adapters/sqlite/database.js'),
+  const [runtime, migrations, paths, archive, archiveCrypto, durable, registry, admission] = await Promise.all([
+    import('../apps/core/dist/composition/core-runtime-platform-policy.js'),
     import('../apps/core/dist/adapters/sqlite/migrations.js'),
     import('../apps/core/dist/composition/paths.js'),
     import('../apps/core/dist/composition/portable-archive-export.js'),
@@ -89,7 +89,7 @@ async function loadOwners() {
   ]);
   const operationRepository = await import('../apps/core/dist/adapters/sqlite/portable-archive-operation-repository.js');
   return {
-    ...database,
+    ...runtime,
     ...migrations,
     ...paths,
     ...archive,
@@ -105,13 +105,20 @@ async function main() {
   requirePublishedNodeRuntime();
   if (process.argv.length !== 2) fail('does not accept arguments');
   const rssMonitor = startPeakRssMonitor();
-  const owners = await loadOwners();
-  const previousUmask = process.umask(0o077);
-  const dataDirectory = mkdtempSync(join(tmpdir(), 'sapilume-p2-portable-performance-data-'));
-  const destinationDirectory = mkdtempSync(join(tmpdir(), 'sapilume-p2-portable-performance-destination-'));
-  const database = owners.openDatabase(join(dataDirectory, 'sapilume.db'), 5_000);
+  let previousUmask = null;
+  let dataDirectory = null;
+  let destinationDirectory = null;
+  let database = null;
+  let runtimePlatformPolicy = null;
   let peakRssBytes = 0;
+  const primaryFailures = [];
   try {
+    const owners = await loadOwners();
+    runtimePlatformPolicy = owners.coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
+    previousUmask = process.umask(0o077);
+    dataDirectory = mkdtempSync(join(tmpdir(), 'sapilume-p2-portable-performance-data-'));
+    destinationDirectory = mkdtempSync(join(tmpdir(), 'sapilume-p2-portable-performance-destination-'));
+    database = runtimePlatformPolicy.database.openDatabase(join(dataDirectory, 'sapilume.db'), 5_000);
     owners.runMigrations(database, owners.defaultMigrationsDir);
     database.run(`INSERT INTO uc_users VALUES ('portable-performance-user', 'en', 'done', 1, 1)`);
     const sourceRows = Array.from({ length: CANONICAL_SOURCES }, (_, index) => {
@@ -141,6 +148,7 @@ async function main() {
                    'portable-content', 0, 0, 1)`,
       );
     });
+    if (process.platform === 'win32') runtimePlatformPolicy.startDatabasePublication(database);
     const admissionGate = new owners.ApplicationAdmissionGate();
     const operationStore = new owners.SqlitePortableArchiveOperationRepository(database);
     const coordinator = new owners.PortableArchiveExportCoordinator({
@@ -161,6 +169,7 @@ async function main() {
       dataDir: dataDirectory,
       sqliteBusyTimeoutMs: 1_000,
       cryptoPolicy: owners.createPortableArchiveCryptoPolicy(),
+      platformPolicy: runtimePlatformPolicy.portableArchive,
     });
     const sampleCut = async (nowMs, verifyArchive) => {
       const heldWriterLease = `portable-performance-held:${randomUUID()}`;
@@ -195,55 +204,75 @@ async function main() {
           }
         },
       });
-      await cutEntered;
-      let lateWriterEntered = false;
-      const lateWriter = admissionGate.enter(lateWriterLease, 'MUTATION').then(() => {
-        lateWriterEntered = true;
-        database.run(`UPDATE uc_users SET updated_at_ms = updated_at_ms + 1 WHERE user_id = 'portable-performance-user'`);
-        admissionGate.leave(lateWriterLease);
-      });
-      await Promise.resolve();
-      if (lateWriterEntered) fail('a concurrent mutation entered during the cut drain');
-      const releasedAt = performance.now();
-      admissionGate.leave(heldWriterLease);
-      const result = await preview;
-      await lateWriter;
-      if (result.totalItems < CANONICAL_SOURCES || exclusiveStartedAt === null || !lateWriterEntered) {
-        fail('the 1000-item cut did not preserve its writer denominator');
-      }
-      if (cutRequestedAt === null) fail('the cut never reached its admission boundary');
-      if (verifyArchive) {
-        const archiveStartedAt = performance.now();
-        const archive = await coordinator.export({
+      void preview.catch(() => undefined);
+      let lateWriter = null;
+      let heldWriterOwned = true;
+      try {
+        await Promise.race([
+          cutEntered,
+          preview.then(
+            () => fail('portable preview settled before entering the cut'),
+            (error) => {
+              throw error;
+            },
+          ),
+        ]);
+        let lateWriterEntered = false;
+        lateWriter = admissionGate.enter(lateWriterLease, 'MUTATION').then(() => {
+          lateWriterEntered = true;
+          try {
+            database.run(`UPDATE uc_users SET updated_at_ms = updated_at_ms + 1 WHERE user_id = 'portable-performance-user'`);
+          } finally {
+            admissionGate.leave(lateWriterLease);
+          }
+        });
+        await Promise.resolve();
+        if (lateWriterEntered) fail('a concurrent mutation entered during the cut drain');
+        const releasedAt = performance.now();
+        admissionGate.leave(heldWriterLease);
+        heldWriterOwned = false;
+        const result = await preview;
+        await lateWriter;
+        if (result.totalItems < CANONICAL_SOURCES || exclusiveStartedAt === null || !lateWriterEntered) {
+          fail('the 1000-item cut did not preserve its writer denominator');
+        }
+        if (cutRequestedAt === null) fail('the cut never reached its admission boundary');
+        if (verifyArchive) {
+          const archiveStartedAt = performance.now();
+          const archive = await coordinator.export({
+            operationId: result.operationId,
+            passphrase: 'portable-performance-passphrase',
+            destinationPath: join(destinationDirectory, `${result.operationId}.sappa`),
+            nowMs: nowMs + 1,
+          });
+          const archiveRoundTripMs = performance.now() - archiveStartedAt;
+          rssMonitor.sample();
+          const completed = operationStore.find(result.operationId);
+          if (archive.bytes < 1 || !/^[0-9a-f]{64}$/u.test(archive.sha256) || completed?.state !== 'COMPLETED' || completed.cleanupState !== 'RELEASED') {
+            fail('the archive writer and independent reader did not complete one exact durable operation');
+          }
+          return {
+            cutDrainMs: exclusiveStartedAt - releasedAt,
+            cutPreparationMs: cutRequestedAt - previewStartedAt,
+            archiveRoundTripMs,
+          };
+        }
+        const cancelled = await coordinator.cancel({
+          userId: 'portable-performance-user',
           operationId: result.operationId,
-          passphrase: 'portable-performance-passphrase',
-          destinationPath: join(destinationDirectory, `${result.operationId}.sappa`),
           nowMs: nowMs + 1,
         });
-        const archiveRoundTripMs = performance.now() - archiveStartedAt;
-        rssMonitor.sample();
-        const completed = operationStore.find(result.operationId);
-        if (archive.bytes < 1 || !/^[0-9a-f]{64}$/u.test(archive.sha256) || completed?.state !== 'COMPLETED' || completed.cleanupState !== 'RELEASED') {
-          fail('the archive writer and independent reader did not complete one exact durable operation');
+        if (cancelled?.state !== 'CANCELLED' || cancelled.cleanupState !== 'RELEASED') {
+          fail('the performance cut did not clean its operation-owned resources');
         }
         return {
           cutDrainMs: exclusiveStartedAt - releasedAt,
           cutPreparationMs: cutRequestedAt - previewStartedAt,
-          archiveRoundTripMs,
         };
+      } finally {
+        if (heldWriterOwned) admissionGate.leave(heldWriterLease);
+        await Promise.allSettled(lateWriter === null ? [preview] : [preview, lateWriter]);
       }
-      const cancelled = await coordinator.cancel({
-        userId: 'portable-performance-user',
-        operationId: result.operationId,
-        nowMs: nowMs + 1,
-      });
-      if (cancelled?.state !== 'CANCELLED' || cancelled.cleanupState !== 'RELEASED') {
-        fail('the performance cut did not clean its operation-owned resources');
-      }
-      return {
-        cutDrainMs: exclusiveStartedAt - releasedAt,
-        cutPreparationMs: cutRequestedAt - previewStartedAt,
-      };
     };
     for (let warmup = 0; warmup < WARMUPS; warmup += 1) await sampleCut(1_000 + warmup * 10, false);
     const samples = [];
@@ -305,12 +334,48 @@ async function main() {
         samples,
       })}\n`,
     );
+  } catch (error) {
+    primaryFailures.push(error);
+    throw error;
   } finally {
-    peakRssBytes = rssMonitor.stop();
-    database.close();
-    rmSync(dataDirectory, { recursive: true, force: true });
-    rmSync(destinationDirectory, { recursive: true, force: true });
-    process.umask(previousUmask);
+    if (process.platform === 'win32') {
+      const cleanupFailures = [];
+      if (database !== null && runtimePlatformPolicy !== null) {
+        try {
+          const retirement = await runtimePlatformPolicy.retireUncomposedStartup(database, { release: () => undefined }, null);
+          cleanupFailures.push(...retirement.failures);
+        } catch (error) {
+          cleanupFailures.push(error);
+        }
+      }
+      for (const cleanup of [
+        () => {
+          peakRssBytes = rssMonitor.stop();
+        },
+        () => {
+          if (dataDirectory !== null) rmSync(dataDirectory, { recursive: true, force: true });
+        },
+        () => {
+          if (destinationDirectory !== null) rmSync(destinationDirectory, { recursive: true, force: true });
+        },
+        () => {
+          if (previousUmask !== null) process.umask(previousUmask);
+        },
+      ]) {
+        try {
+          cleanup();
+        } catch (error) {
+          cleanupFailures.push(error);
+        }
+      }
+      if (cleanupFailures.length > 0) throw new AggregateError([...primaryFailures, ...cleanupFailures], 'Portable performance body or cleanup failed');
+    } else {
+      peakRssBytes = rssMonitor.stop();
+      if (database !== null) database.close();
+      if (dataDirectory !== null) rmSync(dataDirectory, { recursive: true, force: true });
+      if (destinationDirectory !== null) rmSync(destinationDirectory, { recursive: true, force: true });
+      if (previousUmask !== null) process.umask(previousUmask);
+    }
   }
 }
 

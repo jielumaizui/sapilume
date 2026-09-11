@@ -108,3 +108,21 @@ it('sets the disconnect failure immediately and forces a bounded exit only at th
     expect(channel.listenerCount('disconnect')).toBe(0);
   }
 });
+
+it('arms the same bounded exit when the parent disconnected before lifecycle construction', async () => {
+  vi.useFakeTimers();
+  const channel = new FakeIpcProcess();
+  channel.connected = false;
+  const lifecycle = createDatabaseChildProcessIpcLifecycle(channel as unknown as NodeJS.Process);
+  try {
+    expect(channel.exitCode).toBe(70);
+    expect(() => lifecycle.sendProgress({ type: 'progress' })).toThrow('SQLITE_CHILD_PARENT_DISCONNECTED');
+    expect(channel.listenerCount('disconnect')).toBe(0);
+    await vi.advanceTimersByTimeAsync(DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS - 1);
+    expect(channel.exit).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(channel.exit).toHaveBeenCalledExactlyOnceWith(70);
+  } finally {
+    lifecycle.close();
+  }
+});

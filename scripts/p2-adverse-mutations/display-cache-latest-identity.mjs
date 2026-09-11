@@ -1,7 +1,7 @@
 export const mutations = [
   {
     name: 'DisplayCache latest accepts a record bound to another lookup identity',
-    target: 'apps/control-center/src/display-cache/indexed-display-cache.ts',
+    target: 'apps/control-center/src/display-cache/display-cache-policy.ts',
     search:
       '  return (\n' +
       "    (typeof candidate.cacheKey === 'string' && candidate.cacheKey !== cacheKey) ||\n" +

@@ -4,7 +4,7 @@ import { runMcpMain } from './mcp-main.js';
 
 /**
  * `sapilume-codex --hook`: short-lived, stateless Codex Hook bridge.
- * `sapilume-codex --mcp`: stdio MCP bridge exposing `connector_status`.
+ * `sapilume-codex --mcp`: stdio MCP bridge for connector status and explicit cognition commands.
  * Neither opens SQLite, holds business state or writes diagnostics to stdout.
  */
 async function main(): Promise<void> {

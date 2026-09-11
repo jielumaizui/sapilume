@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../../support/resource-cleanup.js';
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,7 +15,10 @@ function fixture(): string {
 }
 
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'Agent fixture directory cleanup failed',
+    directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe('ClaudeCodeInstallationProbe', () => {

@@ -514,6 +514,9 @@ export class SqlitePortableArchiveOperationRepository implements PortableArchive
     if (!validNonnegative(nowMs)) invalidState();
     const operation = this.find(operationId);
     if (operation === null || operation.cleanupState === 'RELEASED') return false;
+    if (operation.state === 'CLEANUP_PENDING') {
+      return operation.cleanupState === 'CLEANUP_PENDING' && operation.publishedFile !== null;
+    }
     if (operation.state === 'PUBLISHING') {
       if (operation.publishedFile === null) return false;
       return this.updateOperation(operationId, 'PUBLISHING', 'CLEANUP_PENDING', nowMs, `cleanup_state = 'CLEANUP_PENDING'`, []);

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'node:fs';
 import { basename, isAbsolute, join, relative, sep } from 'node:path';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 export const WINDOWS_AGENT_CELL_CLI = Object.freeze({
   'claude-code': 'claude.exe',
@@ -26,16 +27,19 @@ interface WindowsAgentCellProbe {
 
 function sha256RegularFile(path: string): string {
   const descriptor = openSync(path, constants.O_RDONLY);
+  let digest: string;
   try {
     const hash = createHash('sha256');
     const chunk = Buffer.allocUnsafe(1024 * 1024);
     for (let count = readSync(descriptor, chunk, 0, chunk.length, null); count > 0; count = readSync(descriptor, chunk, 0, chunk.length, null)) {
       hash.update(chunk.subarray(0, count));
     }
-    return hash.digest('hex');
-  } finally {
-    closeSync(descriptor);
+    digest = hash.digest('hex');
+  } catch (error) {
+    return productionResourceCleanupPolicy.rethrow(error, 'Agent executable hash and close failed', [() => closeSync(descriptor)]);
   }
+  closeSync(descriptor);
+  return digest;
 }
 
 function defaultProbe(): WindowsAgentCellProbe {
@@ -43,7 +47,8 @@ function defaultProbe(): WindowsAgentCellProbe {
     activeSuite: process.env['SAPILUME_WINDOWS_CI_SUITE'],
     runnerTemp: process.env['RUNNER_TEMP'],
     commandPath: (name) => {
-      const result = spawnSync('where.exe', [name], { encoding: 'utf8' });
+      const result = spawnSync('where.exe', [name], { encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true });
+      if (result.error !== undefined) throw result.error;
       const path = result.status === 0 ? result.stdout.split(/\r?\n/u).find((line) => line.length > 0) : undefined;
       return path === undefined ? null : realpathSync.native(path);
     },

@@ -34,6 +34,7 @@ import { applicabilityEquals } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import {
   CognitionHeadConflict,
+  CognitionClaimLost,
   USER_CONFIRMATION_REQUIRED_TYPES,
   cognitionProposalIdentity,
   digestOfStatement,
@@ -471,11 +472,12 @@ export class CognitionAdmissionPolicy {
   deferInterpretForStaleLexicalIndex(operation: CognitionOperationRecord, claimToken: string): void {
     const attempts = operation.retryCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
-      this.terminate(operation, claimToken, {
+      const terminated = this.terminate(operation, claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'COGNITION_LEXICAL_INDEX_STALE',
       });
+      if (!terminated) return;
       this.dependencies.onTerminalFailure?.({
         operationId: operation.operationId,
         errorCode: 'COGNITION_LEXICAL_INDEX_STALE',
@@ -655,7 +657,7 @@ export class CognitionAdmissionPolicy {
   /** Terminal transition + command finalization in the caller's transaction. */
   transitionTerminalLocked(operation: CognitionOperationRecord, claimToken: string, commandId: string | null, finalization: TerminalFinalization): void {
     const now = Date.now();
-    this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
+    const transitioned = this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
       state: finalization.state,
       failureCode: finalization.state === 'completed' ? null : finalization.detailCode,
       resultRevisionId: finalization.resultRevisionId ?? null,
@@ -664,6 +666,7 @@ export class CognitionAdmissionPolicy {
       waitingDeadlineMs: null,
       releaseClaim: true,
     });
+    if (!transitioned) throw new CognitionClaimLost();
     // Automatic coverage work has no explicit command to finalize.
     if (commandId !== null) {
       this.dependencies.repository.finalizeCommand(commandId, {
@@ -675,25 +678,26 @@ export class CognitionAdmissionPolicy {
     }
   }
 
-  terminate(operation: CognitionOperationRecord, claimToken: string, finalization: TerminalFinalization): void {
-    this.dependencies.repository.transact(() => {
+  terminate(operation: CognitionOperationRecord, claimToken: string, finalization: TerminalFinalization): boolean {
+    return this.dependencies.repository.transact(() => {
+      const current = this.repository.getOperation(operation.operationId);
+      if (current?.claimToken !== claimToken) return false;
+      const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
+      this.transitionTerminalLocked(current, claimToken, command?.commandId ?? null, finalization);
       const continueAutomatic =
-        finalization.state === 'failed' && operation.triggerKind === 'AUTOMATIC_WINDOW' && operation.subjectKey !== null && operation.windowPlan !== null;
+        finalization.state === 'failed' && current.triggerKind === 'AUTOMATIC_WINDOW' && current.subjectKey !== null && current.windowPlan !== null;
       if (continueAutomatic) {
         // A model/structural failure of a planned window becomes a HOLE; the
         // contiguous cursor never advances past it, while later ranges keep
         // moving from the immutable scan frontier.
-        recordModelFailureHole(this.repository, operation);
-      }
-      const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
-      this.transitionTerminalLocked(operation, claimToken, command?.commandId ?? null, finalization);
-      if (continueAutomatic) {
+        recordModelFailureHole(this.repository, current);
         this.owner.insertAutomaticOperation(
-          operation.subjectKey!,
-          operation.sourceRevisionId === null ? COGNITION_AUTOMATIC_WINDOW_PRIORITY : COGNITION_MANUAL_FILE_PRIORITY,
-          operation.sourceRevisionId,
+          current.subjectKey!,
+          current.sourceRevisionId === null ? COGNITION_AUTOMATIC_WINDOW_PRIORITY : COGNITION_MANUAL_FILE_PRIORITY,
+          current.sourceRevisionId,
         );
       }
+      return true;
     });
   }
 }

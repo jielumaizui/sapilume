@@ -115,7 +115,7 @@ export interface BeginTurnInput {
 export interface TurnDelivery {
   readonly record: RunCoordinationRecord;
   readonly delivery: ContextDeliveryResult;
-  /** Transient pack content (always null in F0); never persisted in ar_*. */
+  /** Content from the committed Context pack; never persisted in ar_*. */
   readonly content: string | null;
 }
 
@@ -131,13 +131,6 @@ type NoPackDelivery = {
   readonly contextPackIdentity: null;
   readonly durationMs: number;
   readonly content: null;
-};
-
-type PreparedDelivery = {
-  readonly outcome: 'PREPARED' | 'EMPTY';
-  readonly contextPackIdentity: string;
-  readonly durationMs: number;
-  readonly content: string;
 };
 
 export interface RunStopResult {
@@ -267,11 +260,16 @@ export class AgentRuntime {
         return await this.commitNoPack(input.turnId, record, build.delivery, commitDisposition, startedAt, deadlineMs);
       }
       try {
-        return this.context.commit(build.prepared, () => {
+        return this.context.commit(build.prepared, (current) => {
           // Synchronous inside the Pack+Run transaction: session or deletion
           // changes cannot interleave after this check and before commit.
           this.assertCommitAllowed(commitDisposition);
-          return this.repository.insertRunWithDeliveryInContextTransaction(record, build.delivery);
+          return this.repository.insertRunWithDeliveryInContextTransaction(record, {
+            outcome: current.items.length === 0 ? 'EMPTY' : 'PREPARED',
+            contextPackIdentity: current.packIdentity,
+            durationMs: build.durationMs,
+            content: current.renderedContent,
+          });
         });
       } catch (error) {
         if (error instanceof ContextDeadlineExceeded) {
@@ -309,7 +307,7 @@ export class AgentRuntime {
     startedAt: number,
     deadlineMs: number,
   ): Promise<
-    | { readonly prepared: PreparedContextPack; readonly delivery: PreparedDelivery }
+    | { readonly prepared: PreparedContextPack; readonly durationMs: number }
     | { readonly prepared: null; readonly delivery: NoPackDelivery }
     | { readonly timedOut: true }
   > {
@@ -335,12 +333,7 @@ export class AgentRuntime {
       }
       return {
         prepared,
-        delivery: {
-          outcome: prepared.items.length === 0 ? 'EMPTY' : 'PREPARED',
-          contextPackIdentity: prepared.packIdentity,
-          durationMs: Math.trunc(performance.now() - startedAt),
-          content: prepared.renderedContent,
-        },
+        durationMs: Math.trunc(performance.now() - startedAt),
       };
     } catch (error) {
       if (error instanceof ContextDeadlineExceeded) {

@@ -48,8 +48,7 @@ export type ProposalCommitOutcome =
 
 export class CognitionHeadConflict extends Error {}
 
-/** The post-call commit lost its claim to a delete sweep; roll back quietly. */
-export class ClaimLostDuringModelCall extends Error {}
+export class CognitionClaimLost extends Error {}
 
 export function isDirectCognitionCommand(kind: CognitionCommandKind): kind is 'CORRECT' | 'FORGET' {
   return kind === 'CORRECT' || kind === 'FORGET';

@@ -92,28 +92,35 @@ it('rejects graceful shutdown after its bounded close attempts remain fail-close
   const serverClose = vi.fn().mockRejectedValueOnce(firstFailure).mockRejectedValueOnce(terminalFailure);
   const watcherClose = vi.fn(async () => undefined);
   const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
-  owner.attachIngress({ server: { close: serverClose }, watcher: { close: watcherClose } });
-  const shutdown = requireWindowsRunningCoreShutdown(owner.running({ url: 'http://localhost/', port: 43119, dataDir: 'data' }));
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    owner.attachIngress({ server: { close: serverClose }, watcher: { close: watcherClose } });
+    const shutdown = requireWindowsRunningCoreShutdown(owner.running({ url: 'http://localhost/', port: 43119, dataDir: 'data' }));
 
-  shutdown.requestShutdown();
-  shutdown.requestShutdown();
-  const outcome = await Promise.race([
-    shutdown.closed.then(
-      () => ({ kind: 'resolved' as const }),
-      (error: unknown) => ({ kind: 'rejected' as const, error }),
-    ),
-    new Promise<{ readonly kind: 'pending' }>((resolve) => setTimeout(() => resolve({ kind: 'pending' }), 100)),
-  ]);
-  shutdown.requestShutdown();
-  await new Promise<void>((resolve) => setImmediate(resolve));
+    shutdown.requestShutdown();
+    shutdown.requestShutdown();
+    const outcome = await Promise.race([
+      shutdown.closed.then(
+        () => ({ kind: 'resolved' as const }),
+        (error: unknown) => ({ kind: 'rejected' as const, error }),
+      ),
+      new Promise<{ readonly kind: 'pending' }>((resolve) => {
+        timer = setTimeout(() => resolve({ kind: 'pending' }), 100);
+      }),
+    ]);
+    shutdown.requestShutdown();
+    await new Promise<void>((resolve) => setImmediate(resolve));
 
-  expect(outcome).toMatchObject({ kind: 'rejected', error: { errors: [terminalFailure] } });
-  expect(serverClose).toHaveBeenCalledTimes(2);
-  expect(watcherClose).toHaveBeenCalledOnce();
-  expect(retiredClose(stack)).not.toHaveBeenCalled();
-  expect(release).not.toHaveBeenCalled();
-  expect(stderr).toHaveBeenCalledOnce();
-  stderr.mockRestore();
+    expect(outcome).toMatchObject({ kind: 'rejected', error: { errors: [terminalFailure] } });
+    expect(serverClose).toHaveBeenCalledTimes(2);
+    expect(watcherClose).toHaveBeenCalledOnce();
+    expect(retiredClose(stack)).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
+    expect(stderr).toHaveBeenCalledOnce();
+  } finally {
+    clearTimeout(timer);
+    stderr.mockRestore();
+  }
 });
 
 it('never retires the database or releases serialization after failed-listen ingress cleanup is unsettled', async () => {

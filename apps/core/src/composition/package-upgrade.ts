@@ -16,7 +16,7 @@ import {
   ActivePairSchema,
   type InstallationLifecyclePayloadV3,
   InstallationLifecyclePayloadV3Schema,
-  PackageUpgradeFactsV3Schema,
+  PackageUpgradeFactsSchema,
   Sapbk02RollbackReceiptV1Schema,
 } from './installation-lifecycle-contract.js';
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
@@ -25,7 +25,7 @@ import { publishLifecycleOperationArtifact, readLifecycleOperationFacts } from '
 import { materializeVerifiedSapkg01, PackageCandidateInvalid, runPackageCandidateAttestation } from './package-candidate.js';
 import { readVerifiedSapkg01 } from './package-format.js';
 import { acceptPackageTrustPolicyV1, packageTrustPolicySignerV1, parsePackageTrustPolicyV1 } from './package-trust-policy.js';
-import { abortPackageUpgradeBeforeActivation, markPackageUpgradeRepairRequired } from './package-upgrade-activation.js';
+import { abortPackageUpgradeBeforeActivation, finalizePackageUpgradeRollback, markPackageUpgradeRepairRequired } from './package-upgrade-activation.js';
 import { packageUpgradeBindingId, packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
 import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
 
@@ -64,6 +64,9 @@ function updateOperation(
   nowMs: number,
   launcherPatch: Partial<InstallationLifecyclePayloadV3['launcherControl']> = {},
 ): InstallationLifecyclePayloadV3 {
+  if (current.launcherControl.operationControl?.status !== 'RUNNING' || current.launcherControl.operationalHealth === 'REPAIR_REQUIRED') {
+    throw invalid('package operation cannot advance after failure');
+  }
   const operation = patch(packageOperation(current, operationId));
   return InstallationLifecyclePayloadV3Schema.parse({
     ...current,
@@ -324,14 +327,24 @@ async function prepareTrustedPackageUpgradeOnce(input: {
   if (previousExecutableInventoryRef.sha256 !== previousPair.executableInventoryDigest) {
     throw invalid('previous executable inventory does not match the active pair');
   }
-  const facts = PackageUpgradeFactsV3Schema.parse({
-    schema: 'PACKAGE_UPGRADE_FACTS_V3',
+  const targetExecutableInventoryRef =
+    manifest.platform === 'win32'
+      ? {
+          path: 'target-executable-inventory.scj1' as const,
+          contentSchema: 'SAPILUME_EXECUTABLE_GENERATION_V1' as const,
+          bytes: executable.inventoryBytes.length,
+          sha256: createHash('sha256').update(executable.inventoryBytes).digest('hex'),
+        }
+      : null;
+  const facts = PackageUpgradeFactsSchema.parse({
+    schema: manifest.platform === 'win32' ? 'PACKAGE_UPGRADE_FACTS_V4' : 'PACKAGE_UPGRADE_FACTS_V3',
     operationId,
     packageIdentity: accepted.packageIdentity,
     trustIdentity: accepted.trustHighwater,
     previousPair,
     targetPair,
     previousExecutableInventoryRef,
+    ...(targetExecutableInventoryRef === null ? {} : { targetExecutableInventoryRef, migrationSourceArtifact: null }),
     migrationPlanDigest,
   });
   const operationArtifact = publishLifecycleOperationArtifact({
@@ -341,7 +354,7 @@ async function prepareTrustedPackageUpgradeOnce(input: {
     entries: [
       {
         path: 'facts.scj1',
-        contentSchema: 'PACKAGE_UPGRADE_FACTS_V3',
+        contentSchema: facts.schema,
         content: Buffer.from(canonicalJsonScj1(facts, invalid), 'utf8'),
       },
       {
@@ -349,6 +362,15 @@ async function prepareTrustedPackageUpgradeOnce(input: {
         contentSchema: previousExecutableInventoryRef.contentSchema,
         content: previousInventoryBytes,
       },
+      ...(facts.schema === 'PACKAGE_UPGRADE_FACTS_V4'
+        ? [
+            {
+              path: facts.targetExecutableInventoryRef.path,
+              contentSchema: facts.targetExecutableInventoryRef.contentSchema,
+              content: executable.inventoryBytes,
+            },
+          ]
+        : []),
     ],
     platform: manifest.platform,
   });
@@ -434,7 +456,11 @@ async function prepareTrustedPackageUpgradeOnce(input: {
   });
 }
 
-function authenticatedResumeContext(input: UpgradeInput, current: InstallationLifecyclePayloadV3, value: PackageOperation) {
+function authenticatedResumeContext(
+  input: Pick<UpgradeInput, 'packagePath' | 'exactPolicyBytes'>,
+  current: InstallationLifecyclePayloadV3,
+  value: PackageOperation,
+) {
   if (value.phasePayload.operationArtifact === null || value.phasePayload.targetPairRef === null) {
     throw invalid('resumable package operation has no immutable target facts');
   }
@@ -449,7 +475,7 @@ function authenticatedResumeContext(input: UpgradeInput, current: InstallationLi
     packageHighwaters: current.coordinatorPayload.packageHighwaters,
     trustHighwater: current.coordinatorPayload.trustHighwater,
   });
-  const operationFacts = PackageUpgradeFactsV3Schema.parse(
+  const operationFacts = PackageUpgradeFactsSchema.parse(
     readLifecycleOperationFacts({
       descriptor: value.phasePayload.operationArtifact,
       operationId: value.operationId,
@@ -470,6 +496,47 @@ function authenticatedResumeContext(input: UpgradeInput, current: InstallationLi
     throw invalid('resumable package operation differs from authenticated input or artifact facts');
   }
   return Object.freeze({ verifiedPackage, operationFacts });
+}
+
+/** Supplies authenticated missing inventory for an already-attested Windows rollback. */
+export async function resumeTrustedPackageUpgradeRollback(
+  input: Pick<UpgradeInput, 'store' | 'baton' | 'packagePath' | 'exactPolicyBytes' | 'dataGenerationsRoot' | 'backupRoot' | 'nowMs'>,
+): Promise<void> {
+  if (!input.baton.isHeld()) throw invalid('rollback resume requires the lifecycle baton');
+  const current = input.store.readV3();
+  const value = current?.coordinatorPayload.currentOperation;
+  if (
+    current === null ||
+    value?.kind !== 'PACKAGE_UPGRADE' ||
+    value.phasePayload.phase !== 'FINALIZING' ||
+    current.launcherControl.installationState.mode !== 'ACTIVE' ||
+    current.launcherControl.installationState.activePair.platform !== 'win32' ||
+    current.launcherControl.operationControl?.status !== 'ROLLED_BACK' ||
+    current.launcherControl.applicationBarrier.mode !== 'CLOSED'
+  ) {
+    throw invalid('rollback resume requires the existing rollback FINALIZING operation');
+  }
+  const { verifiedPackage, operationFacts } = authenticatedResumeContext(input, current, value);
+  if (operationFacts.targetPair.platform !== 'win32') throw invalid('package inventory recovery is Windows-only');
+  if (operationFacts.schema === 'PACKAGE_UPGRADE_FACTS_V3') {
+    const targetInventory = developmentExecutableContract({
+      platform: verifiedPackage.manifest.platform,
+      arch: verifiedPackage.manifest.arch,
+      files: verifiedPackage.entries,
+    }).inventoryBytes;
+    input.store.migratePackageUpgradeFactsV3ToV4(current.launcherControl.storeRevision, input.baton, {
+      expectedArtifact: value.phasePayload.operationArtifact!,
+      targetInventory,
+    });
+  }
+  await finalizePackageUpgradeRollback({
+    storePath: input.store.path,
+    generationsRoot: dirname(input.dataGenerationsRoot),
+    backupRoot: input.backupRoot,
+    baton: input.baton,
+    operationId: value.operationId,
+    nowMs: input.nowMs ?? Date.now(),
+  });
 }
 
 function assertStoredCandidateReceipt(
@@ -598,55 +665,66 @@ async function resumePackageCandidateAfterMigrate(
 /** One recovery-aware entry: aborts only the exact pre-activation operation before attempting a fresh package transaction. */
 export async function prepareTrustedPackageUpgrade(input: UpgradeInput): Promise<PreparedPackageUpgrade> {
   const boundary = input.store.read();
-  if (boundary?.storeVersion === 3 && boundary.coordinatorPayload.currentOperation?.kind === 'PACKAGE_UPGRADE') {
-    const existing = boundary.coordinatorPayload.currentOperation;
-    if (
-      existing.phasePayload.phase === 'ACTIVATING' &&
-      boundary.launcherControl.launcherView?.activationPhase === 'PREPARED' &&
-      boundary.launcherControl.installationState.mode === 'ACTIVE'
-    ) {
-      const { operationFacts } = authenticatedResumeContext(input, boundary, existing);
-      const view = boundary.launcherControl.launcherView;
-      if (
-        digest(operationFacts.previousPair) !== digest(view.previousPair) ||
-        digest(operationFacts.targetPair) !== digest(view.targetPair) ||
-        boundary.launcherControl.operationControl?.status !== 'RUNNING'
-      ) {
-        throw invalid('prepared launcher view differs from immutable package facts');
-      }
-      return Object.freeze({
-        operationId: existing.operationId,
-        previousPair: operationFacts.previousPair,
-        targetPair: operationFacts.targetPair,
-        packageIdentity: existing.phasePayload.packageIdentity,
-        trustIdentity: existing.phasePayload.trustIdentity,
-      });
-    }
-    if (
-      (existing.phasePayload.phase === 'CANDIDATE_MIGRATING' && existing.phasePayload.candidateReceipts.migrate !== null) ||
-      existing.phasePayload.phase === 'CANDIDATE_ATTESTING' ||
-      existing.phasePayload.phase === 'QUARANTINE_READY'
-    ) {
-      return resumePackageCandidateAfterMigrate(input, boundary, existing);
-    }
-    await abortPackageUpgradeBeforeActivation({
-      storePath: input.store.path,
-      generationsRoot: dirname(input.dataGenerationsRoot),
-      backupRoot: input.backupRoot,
-      baton: input.baton,
-      nowMs: input.nowMs ?? Date.now(),
-      summaryCode: 'PACKAGE_UPGRADE_RECOVERED_PRE_ACTIVATION_ABORT',
-    });
+  if (
+    boundary?.storeVersion === 3 &&
+    boundary.coordinatorPayload.currentOperation?.kind === 'PACKAGE_UPGRADE' &&
+    (boundary.launcherControl.operationControl?.status !== 'RUNNING' || boundary.launcherControl.operationalHealth === 'REPAIR_REQUIRED')
+  ) {
+    throw invalid('failed package operation requires repair before recovery');
   }
   try {
+    if (boundary?.storeVersion === 3 && boundary.coordinatorPayload.currentOperation?.kind === 'PACKAGE_UPGRADE') {
+      const existing = boundary.coordinatorPayload.currentOperation;
+      if (
+        existing.phasePayload.phase === 'ACTIVATING' &&
+        boundary.launcherControl.launcherView?.activationPhase === 'PREPARED' &&
+        boundary.launcherControl.installationState.mode === 'ACTIVE'
+      ) {
+        const { operationFacts } = authenticatedResumeContext(input, boundary, existing);
+        const view = boundary.launcherControl.launcherView;
+        if (
+          digest(operationFacts.previousPair) !== digest(view.previousPair) ||
+          digest(operationFacts.targetPair) !== digest(view.targetPair) ||
+          boundary.launcherControl.operationControl?.status !== 'RUNNING'
+        ) {
+          throw invalid('prepared launcher view differs from immutable package facts');
+        }
+        return Object.freeze({
+          operationId: existing.operationId,
+          previousPair: operationFacts.previousPair,
+          targetPair: operationFacts.targetPair,
+          packageIdentity: existing.phasePayload.packageIdentity,
+          trustIdentity: existing.phasePayload.trustIdentity,
+        });
+      }
+      if (
+        (existing.phasePayload.phase === 'CANDIDATE_MIGRATING' && existing.phasePayload.candidateReceipts.migrate !== null) ||
+        existing.phasePayload.phase === 'CANDIDATE_ATTESTING' ||
+        existing.phasePayload.phase === 'QUARANTINE_READY'
+      ) {
+        return await resumePackageCandidateAfterMigrate(input, boundary, existing);
+      }
+      await abortPackageUpgradeBeforeActivation({
+        storePath: input.store.path,
+        generationsRoot: dirname(input.dataGenerationsRoot),
+        backupRoot: input.backupRoot,
+        baton: input.baton,
+        nowMs: input.nowMs ?? Date.now(),
+        summaryCode: 'PACKAGE_UPGRADE_RECOVERED_PRE_ACTIVATION_ABORT',
+      });
+    }
     return await prepareTrustedPackageUpgradeOnce(input);
   } catch (error) {
     if (error instanceof Error && error.message.includes('TERMINATION_UNCONFIRMED')) {
-      markPackageUpgradeRepairRequired({
-        storePath: input.store.path,
-        baton: input.baton,
-        nowMs: input.nowMs ?? Date.now(),
-      });
+      try {
+        markPackageUpgradeRepairRequired({
+          storePath: input.store.path,
+          baton: input.baton,
+          nowMs: input.nowMs ?? Date.now(),
+        });
+      } catch (stateError) {
+        throw new AggregateError([error, stateError], 'candidate termination and persisting repair-required state both failed');
+      }
       throw error;
     }
     if (!(error instanceof PackageCandidateInvalid)) throw error;

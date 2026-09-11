@@ -284,6 +284,35 @@ describe('portable staging restore', () => {
     });
     expect(database.get(`SELECT status FROM se_exact_quote_index_work`)).toEqual({ status: 'done' });
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
+    if (process.platform === 'win32') {
+      database.transaction(() => {
+        for (const sequence of [2, 9, 10, 11, 99, 100, 1000, 9001]) {
+          const key = `ordering-${sequence}`;
+          database.run(
+            `INSERT INTO cg_topics (topic_id, display_name, state, authorized_by_user_id, created_at_ms, updated_at_ms)
+            VALUES (?, 'Ordering', 'CONFIRMED', 'archive-user', 11, 11)`,
+            key,
+          );
+          database.run(
+            `INSERT INTO cg_topic_memberships (membership_seq, topic_id, cognition_id, created_at_ms)
+            VALUES (?, ?, 'cognition-1', 11)`,
+            sequence,
+            key,
+          );
+          database.run(
+            `INSERT INTO cg_collections (collection_id, display_name, authorized_by_user_id, created_at_ms, updated_at_ms)
+            VALUES (?, 'Ordering', 'archive-user', 11, 11)`,
+            key,
+          );
+          database.run(
+            `INSERT INTO cg_collection_items (item_seq, collection_id, cognition_id, created_at_ms)
+            VALUES (?, ?, 'cognition-1', 11)`,
+            sequence,
+            key,
+          );
+        }
+      });
+    }
 
     const admissionGate = new ApplicationAdmissionGate();
     const reexport = new PortableArchiveExportCoordinator({
@@ -338,6 +367,13 @@ describe('portable staging restore', () => {
       portable_origin_id: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/u),
       created_by_operation_id: null,
     });
+    if (process.platform === 'win32') {
+      expect(second.all('SELECT * FROM cg_topic_memberships ORDER BY membership_seq')).toEqual(
+        database.all('SELECT * FROM cg_topic_memberships ORDER BY membership_seq'),
+      );
+      expect(second.all('SELECT * FROM cg_collection_items ORDER BY item_seq')).toEqual(database.all('SELECT * FROM cg_collection_items ORDER BY item_seq'));
+      expect(second.all('PRAGMA foreign_key_check')).toEqual([]);
+    }
   });
 
   it.each([

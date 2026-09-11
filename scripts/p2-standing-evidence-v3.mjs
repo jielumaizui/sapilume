@@ -408,6 +408,11 @@ export function validatePhysicalEvidenceBody(body, { expected = {}, containingPa
     taskPath: body?.taskSchedulerPath ?? '',
     credentialPrefix: body?.credentialPrefix ?? '',
   });
+  addError(
+    errors,
+    body?.result !== 'PASSED' || COVERAGE_KEYS.every((key) => body?.coverage?.[key]?.status === 'PASSED'),
+    `${label} PASSED result requires all six coverage branches to pass`,
+  );
   return body;
 }
 

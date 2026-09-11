@@ -58,6 +58,7 @@ const suites = [
       'src/adapters/sqlite/global-source-directory.test.ts',
       'src/adapters/loopback-http/directory-bindings-routes.test.ts',
       'src/modules/source-evidence/source-conversation-history.test.ts',
+      'src/modules/source-evidence/source-conversation-history-reader.test.ts',
       'src/adapters/loopback-http/conversation-history-routes.test.ts',
       'src/composition/export-composer.test.ts',
       'src/adapters/loopback-http/export-routes.test.ts',

@@ -214,7 +214,7 @@ export class InstallationLifecycleCoordinator {
         if (canonicalJsonScj1(plannedNow, invalid) !== canonicalJsonScj1(plannedEffects, invalid)) {
           throw invalid('native effect plan changed after the install artifact was frozen');
         }
-        await this.dependencies.externalEffects.applyPreparedPlan(effectApplyPlan, context);
+        await this.dependencies.externalEffects.applyPreparedPlan(effectApplyPlan, context, 'RESUME');
         const credentialRefs = facts['createdCredentialRefs'] as Array<{ service: string; account: string }>;
         for (const { service, account } of credentialRefs) {
           const existing = await this.dependencies.credentials.inspect(service, account);

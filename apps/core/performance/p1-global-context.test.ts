@@ -42,10 +42,26 @@ let context: Context | null = null;
 let executed = false;
 
 afterAll(async () => {
-  await context?.close();
-  if (database?.isOpen) database.close();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-  if (!executed) throw new Error('P1R-06 Context performance denominator did not execute');
+  const failures: unknown[] = [];
+  try {
+    await context?.close();
+  } catch (error) {
+    failures.push(error);
+  }
+  try {
+    if (database?.isOpen) database.close();
+  } catch (error) {
+    failures.push(error);
+  }
+  for (const root of roots.splice(0)) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (!executed) failures.unshift(new Error('P1R-06 Context performance denominator did not execute'));
+  if (failures.length > 0) throw new AggregateError(failures, 'P1R-06 Context performance cleanup failed');
 });
 
 const percentile = (values: readonly number[], fraction: number): number => {
@@ -237,7 +253,6 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
           };
     },
     listCurrentRevisionRefs: () => cognitionRepository.listCurrentRevisionRefs(),
-    revisionIdsWithEvidenceInSource: () => [],
   };
   const lexicalIndex = new CognitionLexicalIndex({
     store: lexicalStore,
@@ -259,22 +274,6 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   const pool = new ContextWorkerPool({
     databasePath: dbPath,
     workerEntryPath: fileURLToPath(new URL('../dist/modules/context/worker/context-worker-entry.js', import.meta.url)),
-  });
-  const selectorProbe = await pool.select({
-    consumer: 'CONTEXT',
-    userId: 'user-1',
-    agentRegistrationId: 'agent-1',
-    contextPermissionGeneration: grant.generation,
-    terms: ['deployment'],
-    evaluatedAtMs: Date.now(),
-    limit: 80,
-    deadlineMs: performance.now() + CONTEXT_DEADLINE_MS,
-    vectorQuery: null,
-    vectorState: 'DISABLED_INDEX',
-  });
-  expect(selectorProbe).toMatchObject({
-    cognitionWatermark: String(cognitionRepository.cognitionHeadIdentity().watermark),
-    candidateRefs: expect.any(Array),
   });
   const contextDatabase = database;
   const credentials = new InMemorySecureCredentialStore();
@@ -336,6 +335,22 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     });
   };
   context = createContext(pool);
+  const selectorProbe = await pool.select({
+    consumer: 'CONTEXT',
+    userId: 'user-1',
+    agentRegistrationId: 'agent-1',
+    contextPermissionGeneration: grant.generation,
+    terms: ['deployment'],
+    evaluatedAtMs: Date.now(),
+    limit: 80,
+    deadlineMs: performance.now() + CONTEXT_DEADLINE_MS,
+    vectorQuery: null,
+    vectorState: 'DISABLED_INDEX',
+  });
+  expect(selectorProbe).toMatchObject({
+    cognitionWatermark: String(cognitionRepository.cognitionHeadIdentity().watermark),
+    candidateRefs: expect.any(Array),
+  });
   const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, CONTEXT_DEADLINE_MS);
   let ordinal = 0;
   const deliver = () =>
@@ -362,14 +377,18 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   }
   const lag = startLagSampler();
   const normalMs: number[] = [];
-  for (let index = 0; index < NORMAL_SAMPLES; index += 1) {
-    const started = performance.now();
-    const delivered = requireCommitted(await deliver());
-    normalMs.push(performance.now() - started);
-    expect(delivered.delivery.outcome).toBe('PREPARED');
-    expect(delivered.content?.length).toBeLessThanOrEqual(2_200);
+  let lagP99Ms: number;
+  try {
+    for (let index = 0; index < NORMAL_SAMPLES; index += 1) {
+      const started = performance.now();
+      const delivered = requireCommitted(await deliver());
+      normalMs.push(performance.now() - started);
+      expect(delivered.delivery.outcome).toBe('PREPARED');
+      expect(delivered.content?.length).toBeLessThanOrEqual(2_200);
+    }
+  } finally {
+    lagP99Ms = lag.stop();
   }
-  const lagP99Ms = lag.stop();
   const normal = {
     p50: percentile(normalMs, 0.5),
     p95: percentile(normalMs, 0.95),

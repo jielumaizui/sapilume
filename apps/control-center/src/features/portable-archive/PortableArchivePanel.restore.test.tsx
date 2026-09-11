@@ -25,7 +25,7 @@ const preview: PortableRestorePreview = {
   source: { platform: 'win32', arch: 'arm64' },
   compatibility: {
     status: 'SUPPORTED',
-    targetDatabaseSchemaVersion: 32,
+    targetDatabaseSchemaVersion: 33,
     connectorVersion: 14,
     ownerSegmentVersion: 1,
   },
@@ -72,6 +72,14 @@ describe('PortableRestoreForm', () => {
   });
 
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      try {
+        await act(async () => root.unmount());
+      } finally {
+        container.remove();
+      }
+      return;
+    }
     await act(async () => root.unmount());
     container.remove();
   });

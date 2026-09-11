@@ -12,7 +12,7 @@ export function streamHasRevisionAfter(dependencies: CognitionDependencies, stat
     afterAcceptanceSeq,
     limit: 1,
   });
-  return window.latestRevision !== null && window.latestRevision.acceptanceSeq > afterAcceptanceSeq;
+  return window.orderGap !== null || (window.latestRevision !== null && window.latestRevision.acceptanceSeq > afterAcceptanceSeq);
 }
 
 /** Clear a remembered prompt tail only after contiguous coverage reaches it. */

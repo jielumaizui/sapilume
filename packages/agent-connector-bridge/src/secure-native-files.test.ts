@@ -1,10 +1,193 @@
 import { describe, expect, it } from 'vitest';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
+  secureNativeFiles,
   WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED,
   WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED,
   isWindowsOfficeSandboxCleanupFailure,
   isWindowsOfficeSandboxRollbackFailure,
 } from './secure-native-files.js';
+
+describe.runIf(process.platform === 'win32')('Windows native UTF-8 file reading', () => {
+  it('enforces the caller byte limit without truncating a multibyte character', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-native-utf8-'));
+    try {
+      const path = join(root, 'data.txt');
+      const content = '中😀';
+      const byteLength = Buffer.byteLength(content);
+      writeFileSync(path, content);
+      expect(() => secureNativeFiles.readFile(path, byteLength - 1)).toThrow(expect.objectContaining({ code: 'CONNECTOR_PATH_TOO_LARGE' }));
+      expect(secureNativeFiles.readFile(path, byteLength).content).toBe(content);
+      expect(readFileSync(path, 'utf8')).toBe(content);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([[0xf0, 0x90, 0x80], [0xed, 0xa0, 0x80], [0xff]])('rejects malformed bytes before string conversion: %j', (...bytes) => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-native-utf8-'));
+    try {
+      const path = join(root, 'data.txt');
+      const content = Buffer.from(bytes);
+      writeFileSync(path, content);
+      expect(() => secureNativeFiles.readFile(path, 1024)).toThrow(expect.objectContaining({ code: 'CONNECTOR_PATH_INVALID_UTF8' }));
+      expect(readFileSync(path)).toEqual(content);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['', '中文😀', '\uFFFD'])('preserves valid UTF-8 content: %j', (content) => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-native-utf8-'));
+    try {
+      const path = join(root, 'data.txt');
+      writeFileSync(path, content);
+      expect(secureNativeFiles.readFile(path, 1024).content).toBe(content);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe.runIf(process.platform === 'win32')('Windows identity-bound directory publication', () => {
+  it('rejects missing and extra publication arguments before opening a path', () => {
+    const publish = secureNativeFiles.publishWindowsDirectoryIfIdentity as (...args: unknown[]) => unknown;
+    for (const args of [[], ['invalid', 'invalid', 1n, 1n, 1n], ['invalid', 'invalid', 1n, 1n, 1n, 1n, true]]) {
+      expect(() => publish(...args)).toThrow('directory publication requires two paths and two identities');
+    }
+  });
+
+  it.each(['none', 'source', 'parent', 'destination'] as const)('publishes only the observed directory with %s replaced', (replaced) => {
+    const scratch = mkdtempSync(join(tmpdir(), 'sapilume-directory-publication-'));
+    try {
+      const parentPath = join(scratch, 'parent');
+      const source = join(parentPath, 'source');
+      const destination = join(parentPath, 'destination');
+      mkdirSync(source, { recursive: true });
+      writeFileSync(join(source, 'owned.txt'), 'owned');
+      const parent = secureNativeFiles.describeDirectory(parentPath, false);
+      const directory = secureNativeFiles.describeDirectory(source, false);
+      if (replaced === 'source' || replaced === 'parent') {
+        const path = replaced === 'source' ? source : parentPath;
+        renameSync(path, `${path}.retained`);
+        mkdirSync(source, { recursive: true });
+        writeFileSync(join(source, 'owned.txt'), 'owned');
+      } else if (replaced === 'destination') {
+        mkdirSync(destination);
+        writeFileSync(join(destination, 'foreign.txt'), 'preserve');
+      }
+      const publish = () => secureNativeFiles.publishWindowsDirectoryIfIdentity(source, destination, directory.dev, directory.ino, parent.dev, parent.ino);
+      if (replaced === 'none') {
+        const published = publish();
+        expect([published.dev, published.ino]).toEqual([directory.dev, directory.ino]);
+        expect(existsSync(source)).toBe(false);
+        expect(readFileSync(join(destination, 'owned.txt'), 'utf8')).toBe('owned');
+      } else {
+        expect(publish).toThrow();
+        expect(readFileSync(join(source, 'owned.txt'), 'utf8')).toBe('owned');
+        if (replaced === 'destination') expect(readFileSync(join(destination, 'foreign.txt'), 'utf8')).toBe('preserve');
+        else {
+          expect(existsSync(destination)).toBe(false);
+          const retainedSource = replaced === 'source' ? `${source}.retained` : join(`${parentPath}.retained`, 'source');
+          expect(readFileSync(join(retainedSource, 'owned.txt'), 'utf8')).toBe('owned');
+        }
+      }
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+});
+
+describe.runIf(process.platform === 'win32')('Windows identity-bound empty directory removal', () => {
+  it('rejects partial parent identity arguments before opening a file', () => {
+    const remove = secureNativeFiles.removeFileIfExact as (...args: unknown[]) => void;
+    for (const args of [[], ['invalid', 'bytes', 1n], ['invalid', 'bytes', 1n, 1n, true]]) {
+      expect(() => remove(...args)).toThrow('exact file removal requires content and optionally a parent identity');
+    }
+  });
+
+  it('preserves identical file bytes when the observed parent directory was replaced', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-file-parent-'));
+    try {
+      const parentPath = join(root, 'parent');
+      const file = join(parentPath, 'owned.txt');
+      mkdirSync(parentPath);
+      writeFileSync(file, 'owned');
+      const parent = secureNativeFiles.describeDirectory(parentPath, false);
+      renameSync(parentPath, `${parentPath}.retained`);
+      mkdirSync(parentPath);
+      writeFileSync(file, 'owned');
+      expect(() => secureNativeFiles.removeFileIfExact(file, 'owned', parent.dev, parent.ino)).toThrow('CONNECTOR_PATH_CHANGED');
+      expect(readFileSync(file, 'utf8')).toBe('owned');
+      expect(readFileSync(join(`${parentPath}.retained`, 'owned.txt'), 'utf8')).toBe('owned');
+      const currentParent = secureNativeFiles.describeDirectory(parentPath, false);
+      expect(() => secureNativeFiles.removeFileIfExact(file, 'foreign', currentParent.dev, currentParent.ino)).toThrow();
+      expect(readFileSync(file, 'utf8')).toBe('owned');
+      secureNativeFiles.removeFileIfExact(file, 'owned', currentParent.dev, currentParent.ino);
+      expect(existsSync(file)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects missing and extra arguments before opening a path', () => {
+    const remove = secureNativeFiles.removeWindowsDirectoryIfIdentity as (...args: unknown[]) => void;
+    for (const args of [[], ['invalid', 1n, 1n, 1n], ['invalid', 1n, 1n, 1n, 1n, true]]) {
+      expect(() => remove(...args)).toThrow('directory removal requires a path and two identities');
+    }
+  });
+
+  it('preserves a nonempty directory and removes it only after its content is gone', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-directory-identity-'));
+    try {
+      const child = join(root, 'child');
+      mkdirSync(child);
+      const parent = secureNativeFiles.describeDirectory(root, false);
+      const directory = secureNativeFiles.describeDirectory(child, false);
+      const marker = join(child, 'keep.txt');
+      writeFileSync(marker, 'keep');
+      const remove = () => secureNativeFiles.removeWindowsDirectoryIfIdentity(child, directory.dev, directory.ino, parent.dev, parent.ino);
+      expect(remove).toThrow();
+      expect(readFileSync(marker, 'utf8')).toBe('keep');
+      rmSync(marker);
+      remove();
+      expect(existsSync(child)).toBe(false);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['directory', 'parent'] as const)('rejects replacement of the %s while preserving both trees', (replaced) => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-directory-replaced-'));
+    try {
+      const parentPath = join(root, 'parent');
+      const child = join(parentPath, 'child');
+      mkdirSync(child, { recursive: true });
+      const parent = secureNativeFiles.describeDirectory(parentPath, false);
+      const directory = secureNativeFiles.describeDirectory(child, false);
+      const originalPath = replaced === 'directory' ? child : parentPath;
+      const retained = `${originalPath}.retained`;
+      renameSync(originalPath, retained);
+      mkdirSync(child, { recursive: true });
+      expect(() => secureNativeFiles.removeWindowsDirectoryIfIdentity(child, directory.dev, directory.ino, parent.dev, parent.ino)).toThrow();
+      expect(existsSync(child)).toBe(true);
+      expect(existsSync(retained)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe.runIf(process.platform === 'win32')('Windows native directory ancestry arguments', () => {
+  it('rejects missing and extra arguments before opening a path', () => {
+    const call = secureNativeFiles.windowsDirectoryIsWithin as (...args: unknown[]) => boolean;
+    for (const args of [[], ['invalid'], ['invalid', 1n, 1n, 'invalid', 1n], ['invalid', 1n, 1n, 'invalid', 1n, 1n, true]]) {
+      expect(() => call(...args)).toThrow('directory ancestry requires two paths and their identities');
+    }
+  });
+});
 
 describe('Windows Office sandbox rollback failure boundary', () => {
   it('accepts only an Error carrying the exact native rollback code', () => {

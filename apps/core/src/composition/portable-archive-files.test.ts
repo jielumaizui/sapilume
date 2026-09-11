@@ -1,14 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runAllCleanups } from '../support/resource-cleanup.js';
+import * as files from './fs-target-discipline.js';
 import { PortableArchiveFileInventoryJournal } from './portable-archive-files.js';
 import { createPortableScratchLeaf } from './portable-scratch-discipline.js';
 
 const roots: string[] = [];
 const journals: PortableArchiveFileInventoryJournal[] = [];
+const liveWriters = new Set<files.OwnerOnlyRegularFileWriter>();
 const invalid = (detail: string): Error => new Error(`invalid: ${detail}`);
 
 function root(): string {
@@ -18,11 +20,16 @@ function root(): string {
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   runAllCleanups('portable archive inventory fixture cleanup failed', [
     ...journals
       .splice(0)
       .reverse()
       .map((journal) => () => journal.discard()),
+    ...[...liveWriters].map((writer) => () => {
+      liveWriters.delete(writer);
+      writer.discard();
+    }),
     ...roots
       .splice(0)
       .reverse()
@@ -43,6 +50,144 @@ function discardJournal(journal: PortableArchiveFileInventoryJournal): void {
 }
 
 describe('portable archive inventory scratch journal', () => {
+  it.each(['complete', 'early-return', 'read-failure'] as const)('settles every sort run and preserves failures on %s', async (outcome) => {
+    const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
+    const journal = journalFor(scratch);
+    for (const ownerId of ['user-control', 'data-lifecycle'] as const) {
+      await journal.append({ kind: 'OWNER_RECORD', ownerId, id: ownerId, totalBytes: 1, fullDigest: 'a'.repeat(64), firstGlobalSequence: 0, partCount: 1 });
+    }
+    const read = files.readOwnerOnlyRegularFileChunks;
+    const primary = new Error('injected sort read failure');
+    if (outcome === 'read-failure') {
+      vi.spyOn(files, 'readOwnerOnlyRegularFileChunks').mockImplementation(async function* (input) {
+        yield* read(input);
+        if (input.expected.path.endsWith('inventory-sort-1-0.bin')) throw primary;
+      });
+    }
+    const unlink = files.unlinkRegularFileNoFollow;
+    const attempted: string[] = [];
+    const cleanupFailures: Error[] = [];
+    vi.spyOn(files, 'unlinkRegularFileNoFollow').mockImplementation((path, identity, fail) => {
+      attempted.push(path);
+      unlink(path, identity, fail);
+      const failure = new Error(`injected unlink completion failure ${attempted.length}`);
+      cleanupFailures.push(failure);
+      throw failure;
+    });
+    const observed: string[] = [];
+    let failure: unknown;
+    try {
+      for await (const entry of journal.entries()) {
+        observed.push(entry.id);
+        if (outcome === 'early-return' && observed.length === 2) break;
+      }
+    } catch (error) {
+      failure = error;
+    }
+    expect(observed).toEqual(['user-control', 'data-lifecycle']);
+    expect(attempted).toEqual([join(scratch.path, 'inventory-sort-1-0.bin'), join(scratch.path, 'inventory-sort-0-0.bin')]);
+    expect(attempted.every((path) => !existsSync(path))).toBe(true);
+    expect(failure).toBeInstanceOf(AggregateError);
+    const errors = (failure as AggregateError).errors;
+    expect(errors).toHaveLength(outcome === 'read-failure' ? 2 : 1);
+    if (outcome === 'read-failure') expect(errors[0]).toBe(primary);
+    expect(errors.at(-1)).toBeInstanceOf(AggregateError);
+    expect((errors.at(-1) as AggregateError).errors).toEqual(cleanupFailures);
+    expect(cleanupFailures).toHaveLength(2);
+    discardJournal(journal);
+    expect(attempted).toHaveLength(2);
+  });
+
+  it.each([0, 2])('discards all five actual writers when writer %i reports a cleanup failure', async (failedIndex) => {
+    const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
+    const create = files.createOwnerOnlyRegularFileWriter;
+    const writers: files.OwnerOnlyRegularFileWriter[] = [];
+    const discarded: number[] = [];
+    const failure = new Error('injected post-close failure');
+    vi.spyOn(files, 'createOwnerOnlyRegularFileWriter').mockImplementation((input) => {
+      const writer = create(input);
+      liveWriters.add(writer);
+      const index = writers.push(writer) - 1;
+      return {
+        ...writer,
+        discard: () => {
+          writer.discard();
+          liveWriters.delete(writer);
+          discarded.push(index);
+          if (index === failedIndex) throw failure;
+        },
+      };
+    });
+    const journal = new PortableArchiveFileInventoryJournal(scratch, invalid);
+    let caught: unknown;
+    try {
+      journal.discard();
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(AggregateError);
+    expect((caught as AggregateError).errors).toEqual([failure]);
+    expect(discarded).toEqual([0, 1, 2, 3, 4]);
+    for (const writer of writers) await expect(writer.write(Buffer.from('x'))).rejects.toThrow();
+  });
+
+  it('preserves creation and discard failures while closing every acquired writer', async () => {
+    const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
+    const create = files.createOwnerOnlyRegularFileWriter;
+    const writers: files.OwnerOnlyRegularFileWriter[] = [];
+    const discarded: number[] = [];
+    const creationFailure = new Error('injected creation failure');
+    const cleanupFailure = new Error('injected discard failure');
+    vi.spyOn(files, 'createOwnerOnlyRegularFileWriter').mockImplementation((input) => {
+      if (writers.length === 3) throw creationFailure;
+      const writer = create(input);
+      liveWriters.add(writer);
+      const index = writers.push(writer) - 1;
+      return {
+        ...writer,
+        discard: () => {
+          writer.discard();
+          liveWriters.delete(writer);
+          discarded.push(index);
+          if (index === 2) throw cleanupFailure;
+        },
+      };
+    });
+    let failure: unknown;
+    try {
+      new PortableArchiveFileInventoryJournal(scratch, invalid);
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(AggregateError);
+    expect((failure as AggregateError).errors).toEqual([creationFailure, cleanupFailure]);
+    expect(discarded).toEqual([2, 1, 0]);
+    for (const writer of writers) await expect(writer.write(Buffer.from('x'))).rejects.toThrow();
+  });
+
+  it('closes the remaining writers after a partial finish fails', async () => {
+    const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
+    const create = files.createOwnerOnlyRegularFileWriter;
+    const writers: files.OwnerOnlyRegularFileWriter[] = [];
+    const failure = new Error('injected finish identity failure');
+    vi.spyOn(files, 'createOwnerOnlyRegularFileWriter').mockImplementation((input) => {
+      const writer = create(input);
+      const index = writers.push(writer) - 1;
+      return {
+        ...writer,
+        finish: () => {
+          const identity = writer.finish();
+          if (index === 2) throw failure;
+          return identity;
+        },
+      };
+    });
+    const journal = journalFor(scratch);
+    await expect(journal.entries()[Symbol.asyncIterator]().next()).rejects.toBe(failure);
+    discardJournal(journal);
+    for (const writer of writers) await expect(writer.write(Buffer.from('x'))).rejects.toThrow();
+  });
+
   it('externally sorts each owner stream into the protocol inventory order without retaining all physical entries in memory', async () => {
     const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
     const journal = journalFor(scratch);

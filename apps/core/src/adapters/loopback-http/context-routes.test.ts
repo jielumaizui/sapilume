@@ -12,10 +12,18 @@ import type { ModelTransport } from '../remote-model/openai-compatible-transport
 
 const running: RunningCore[] = [];
 const tempDirectories: string[] = [];
+const closeRequests: Array<() => Promise<void>> = [];
 
 afterEach(async () => {
   vi.restoreAllMocks();
   const failures: unknown[] = [];
+  for (const closeRequest of closeRequests.splice(0)) {
+    try {
+      await closeRequest();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
   for (const core of running.splice(0).reverse()) {
     try {
       await core.close();
@@ -152,15 +160,10 @@ async function fixture(transport: ModelTransport = modelTransport) {
 describe('Evidence Answer qualification routes', () => {
   it('propagates a disconnected HTTP request into the active qualification model call', async () => {
     let waitForAbort = false;
-    let started!: () => void;
-    const modelCallStarted = new Promise<void>((resolve) => {
-      started = resolve;
-    });
     let activeSignal: AbortSignal | undefined;
     const transport: ModelTransport = async (url, init) => {
       if (!waitForAbort) return modelTransport(url, init);
       activeSignal = init.signal;
-      started();
       return new Promise<Response>((_resolve, reject) => {
         init.signal.addEventListener(
           'abort',
@@ -181,15 +184,31 @@ describe('Evidence Answer qualification routes', () => {
       headers: commandHeaders,
     });
     const requestClosed = new Promise<void>((resolve, reject) => {
-      request.once('error', (error: NodeJS.ErrnoException) => {
-        if (error.code !== 'ECONNRESET') reject(error);
-      });
-      request.once('close', resolve);
+      const onError = (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ECONNRESET') finish(error);
+      };
+      const onClose = () => finish();
+      const finish = (error?: Error) => {
+        clearTimeout(timer);
+        request.off('error', onError);
+        request.off('close', onClose);
+        if (error === undefined) resolve();
+        else reject(error);
+      };
+      const timer = setTimeout(() => finish(new Error('qualification request did not close')), 2_000);
+      request.once('error', onError);
+      request.once('close', onClose);
     });
     void requestClosed.catch(() => undefined);
+    if (process.platform === 'win32') {
+      closeRequests.push(async () => {
+        request.destroy();
+        await requestClosed;
+      });
+    }
     try {
       request.end(JSON.stringify({ modelIdentityKind: 'IMMUTABLE_REVISION' }));
-      await modelCallStarted;
+      await vi.waitFor(() => expect(activeSignal).toBeDefined());
       request.destroy();
 
       await vi.waitFor(() => expect(activeSignal?.aborted).toBe(true));

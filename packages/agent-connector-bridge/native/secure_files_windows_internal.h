@@ -6,6 +6,8 @@
 
 namespace sapilume::secure_files {
 
+std::string format_filetime_utc(const FILETIME& value);
+
 inline constexpr ULONG kFileOpen = 0x00000001;
 inline constexpr ULONG kFileCreate = 0x00000002;
 inline constexpr ULONG kFileOpenIf = 0x00000003;
@@ -34,6 +36,8 @@ static_assert(offsetof(NtRelativeNameInformation, file_name_length) == 16, "NT r
 static_assert(offsetof(NtRelativeNameInformation, file_name) == 20, "NT relative-name ABI drift");
 
 void throw_windows_error(napi_env env, const char* code, const std::string& path, DWORD error);
+bool windows_string_arguments(napi_env env, napi_callback_info info, size_t expected, const char* code,
+                              std::vector<std::string>* values);
 
 class WindowsHandle {
 public:
@@ -121,7 +125,8 @@ bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const ch
 bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const std::wstring& name, ACCESS_MASK access,
              ULONG disposition, ULONG options, const std::string& path, const char* code, WindowsHandle* output,
              ULONG_PTR* creation_information = nullptr,
-             ULONG share_access = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+             ULONG share_access = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+             ULONG object_attributes = OBJ_CASE_INSENSITIVE);
 bool windows_regular_or_missing_at(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path);
 bool open_windows_directory(napi_env env, const std::string& path, bool create, WindowsHandle* output,
                             ACCESS_MASK extra_access = 0);
@@ -133,6 +138,8 @@ bool windows_snapshot(napi_env env, HANDLE file, const std::string& path, Window
 bool bool_argument(napi_env env, napi_value value, bool* output);
 bool bigint_argument(napi_env env, napi_value value, uint64_t* output);
 bool windows_directory_snapshot(napi_env env, HANDLE directory, const std::string& path, WindowsFileSnapshot* output);
+bool windows_expected_directory(napi_env env, HANDLE directory, const std::string& path, napi_value dev, napi_value ino,
+                                WindowsFileSnapshot* output);
 napi_value windows_directory_identity_value(napi_env env, const std::string& path, const WindowsFileSnapshot& snapshot);
 napi_value windows_regular_file_identity_value(napi_env env, const std::string& path,
                                                const WindowsFileSnapshot& snapshot);

@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import type { ChildProcess, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,7 +26,10 @@ class FakeDatabaseChild extends EventEmitter {
 }
 
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'database child fixture cleanup failed',
+    directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  );
 });
 
 it('builds the database child environment from the exact allowlist without NODE_OPTIONS', () => {
@@ -61,20 +65,25 @@ it.runIf(process.platform === 'win32')('spawns one non-detached child with exact
     spawnProcess,
   });
 
-  expect(spawnProcess).toHaveBeenCalledOnce();
-  const [executable, argumentsList, options] = vi.mocked(spawnProcess).mock.calls[0]!;
-  expect(executable).toBe(process.execPath);
-  expect(argumentsList).toEqual(['checkpoint-entry.js', realpathSync.native(sourcePath), identity.dev.toString(), identity.ino.toString(), '100', 'PASSIVE']);
-  expect(options).toMatchObject({
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-    windowsHide: true,
-    detached: false,
-  });
-  expect(Object.keys(options!.env!).sort()).toEqual(Object.keys(windowsDatabaseChildEnvironment()).sort());
-  expect(options!.env).not.toHaveProperty('NODE_OPTIONS');
+  try {
+    expect(spawnProcess).toHaveBeenCalledOnce();
+    const [executable, argumentsList, options] = vi.mocked(spawnProcess).mock.calls[0]!;
+    expect(executable).toBe(process.execPath);
+    expect(argumentsList).toEqual(['checkpoint-entry.js', realpathSync.native(sourcePath), identity.dev.toString(), identity.ino.toString(), '100', 'PASSIVE']);
+    expect(options).toMatchObject({
+      stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+      windowsHide: true,
+      detached: false,
+    });
+    expect(Object.keys(options!.env!).sort()).toEqual(Object.keys(windowsDatabaseChildEnvironment()).sort());
+    expect(options!.env).not.toHaveProperty('NODE_OPTIONS');
 
-  child.close(0);
-  await expect(observed).resolves.toBe('settled');
+    child.close(0);
+    await expect(observed).resolves.toBe('settled');
+  } finally {
+    if (child.exitCode === null) child.close(0);
+    await Promise.allSettled([observed]);
+  }
 });
 
 it('normalizes missing and non-file sources to the stable identity failure', () => {

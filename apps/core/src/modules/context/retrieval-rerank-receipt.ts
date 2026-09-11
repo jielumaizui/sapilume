@@ -16,15 +16,7 @@ export const RetrievalRerankReceiptSchema = z
 
 export function canonicalRetrievalRerankReceiptJson(receipt: RetrievalRerankReceipt): string {
   const value = RetrievalRerankReceiptSchema.parse(receipt);
-  return canonicalJson({
-    profileId: value.profileId,
-    profileGeneration: value.profileGeneration,
-    permissionId: value.permissionId,
-    permissionGeneration: value.permissionGeneration,
-    destinationFingerprint: value.destinationFingerprint,
-    capabilityFingerprint: value.capabilityFingerprint,
-    candidateDigest: value.candidateDigest,
-  });
+  return canonicalJson(value);
 }
 
 export function parseRetrievalRerankReceiptJson(value: string): RetrievalRerankReceipt {

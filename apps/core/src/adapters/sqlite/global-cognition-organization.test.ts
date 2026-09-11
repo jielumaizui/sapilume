@@ -10,6 +10,7 @@ import {
   CognitionOrganizationInvalid,
   contextWatermark,
   createGlobalCognitionTestHarness,
+  insertApplyingOperation,
   insertFinalRevision,
   isStrictApplicabilityNarrowing,
 } from '../../test-support/global-cognition-test-support.js';
@@ -19,6 +20,64 @@ const { setup } = harness;
 afterEach(harness.cleanup);
 
 describe('global Cognition organization', () => {
+  if (process.platform === 'win32') {
+    it('replays an operation topic suggestion without undoing user correction or advancing the watermark', () => {
+      const { database, repository, organizationRepository } = setup();
+      insertApplyingOperation(repository, 'operation-2');
+      insertApplyingOperation(repository, 'operation-3');
+      const organization = new CognitionOrganization(organizationRepository, () => 'user-1');
+      const suggested = organization.suggestTopic(' Original topic ', 'operation-1');
+      expect(suggested).toMatchObject({ state: 'SUGGESTED', authorizedByUserId: null, suggestedByOperationId: 'operation-1' });
+      const corrected = organization.confirmTopic(suggested.topicId, 'User corrected topic');
+      const watermark = contextWatermark(database);
+      expect(organization.suggestTopic('Original topic', 'operation-1')).toEqual(corrected);
+      expect(contextWatermark(database)).toBe(watermark);
+      expect(organization.catalog('TOPICS', null, 100).topics).toEqual([corrected]);
+      expect(organization.suggestTopic('Original topic', 'operation-2').topicId).not.toBe(suggested.topicId);
+      expect(() =>
+        database.transaction(() => {
+          organization.suggestTopic('rolled back suggestion', 'operation-3');
+          throw new Error('MODEL_RESULT_PERSISTENCE_FAILED');
+        }),
+      ).toThrow('MODEL_RESULT_PERSISTENCE_FAILED');
+      expect(organization.catalog('TOPICS', null, 100).topics.map((topic) => topic.displayName)).not.toContain('rolled back suggestion');
+    });
+
+    it('pages existing organizations and binds suggestion cursors to their list kind', () => {
+      const { database, repository, organizationRepository } = setup();
+      insertFinalRevision(repository, 'catalog-cognition', 'catalog-r1', 'WorldClaim');
+      const organization = new CognitionOrganization(organizationRepository, () => 'user-1');
+      const created = database.transaction(() => ({
+        confirmed: organization.createTopic('Confirmed', 'catalog-cognition', 'catalog-topic'),
+        suggested: ['Suggested A', 'Suggested B', 'Suggested C'].map((name) => organization.suggestTopic(name, null)),
+        collections: ['Collection A', 'Collection B', 'Collection C'].map((name, index) =>
+          organization.createCollection(name, 'catalog-cognition', `catalog-collection-${index}`),
+        ),
+      }));
+      const first = organization.catalog('SUGGESTED_TOPICS', null, 2);
+      expect(first.topics).toHaveLength(2);
+      expect(first.collections).toEqual([]);
+      expect(first.nextCursor).not.toBeNull();
+      const second = organization.catalog('SUGGESTED_TOPICS', first.nextCursor, 2);
+      expect(second.topics).toHaveLength(1);
+      expect(second.nextCursor).toBeNull();
+      expect([...first.topics, ...second.topics].map((topic) => topic.topicId)).toEqual(created.suggested.map((topic) => topic.topicId).sort());
+      expect(organization.catalog('TOPICS', null, 100).topics).toHaveLength(4);
+      expect(() => organization.catalog('TOPICS', first.nextCursor, 2)).toThrow(CognitionOrganizationCursorInvalid);
+      expect(() => organization.catalog('COLLECTIONS', first.nextCursor, 2)).toThrow(CognitionOrganizationCursorInvalid);
+      for (const limit of [0, 101, 1.5]) expect(() => organization.catalog('TOPICS', null, limit)).toThrow(CognitionOrganizationCursorInvalid);
+      expect(() => organization.catalog('TOPICS', 'invalid!', 2)).toThrow(CognitionOrganizationCursorInvalid);
+      const collections = organization.catalog('COLLECTIONS', null, 2);
+      const remaining = organization.catalog('COLLECTIONS', collections.nextCursor, 2);
+      expect([...collections.collections, ...remaining.collections].map((collection) => collection.collectionId)).toEqual(
+        created.collections.map((collection) => collection.collectionId).sort(),
+      );
+      expect(remaining.nextCursor).toBeNull();
+      organization.confirmTopic(created.suggested[0]!.topicId, created.suggested[0]!.displayName);
+      expect(organization.catalog('SUGGESTED_TOPICS', null, 100).topics.map((topic) => topic.topicId)).not.toContain(created.suggested[0]!.topicId);
+    });
+  }
+
   it('rolls back an organization mutation when its durable MOC receipt cannot commit', () => {
     const { database, repository, organizationRepository } = setup();
     insertFinalRevision(repository, 'atomic-cognition', 'atomic-r1', 'WorldClaim');

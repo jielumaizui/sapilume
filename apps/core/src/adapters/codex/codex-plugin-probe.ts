@@ -3,10 +3,13 @@ import { lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { parse as parseToml } from 'smol-toml';
+import { assertNonSymlinkDirectory } from '@sapilume/agent-connector-bridge/safe-files';
 import { canonicalJson } from '../../support/canonical-json.js';
 import type { CodexPluginProbe, CodexPluginStatus } from './codex-observation.js';
 import { type CodexPlatformPolicy, createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { CODEX_MARKETPLACE_NAME, CODEX_MCP_SERVER_NAME, CODEX_PLUGIN_ID, CODEX_PLUGIN_NAME } from './codex-plugin-identity.js';
+import { readCodexPluginTemplate } from './codex-plugin-template.js';
 import {
   CODEX_CONFIG_TOML_MAX_BYTES,
   CODEX_PLUGIN_DEFINITION_MAX_BYTES,
@@ -14,8 +17,14 @@ import {
   readCodexProfileLeaf,
 } from './platform/codex-probe-support.js';
 
+export const CODEX_PLUGIN_FILES = {
+  manifest: { path: '.codex-plugin/plugin.json', template: 'plugin.json' },
+  hooks: { path: 'hooks/hooks.json', template: 'hooks.json' },
+  mcp: { path: '.mcp.json', template: 'mcp.json' },
+} as const;
+
 /**
- * Reads the exact TOML sections Sapilume's installer asks Codex to write.
+ * Preserves the POSIX probe's existing section-reading contract.
  * This is deliberately not a general TOML parser: it matches the two known
  * section headers and simple `key = value` lines inside them; anything
  * unexpected makes the probe fail closed instead of guessing.
@@ -61,42 +70,71 @@ function readTomlSection(content: string, sectionHeader: string): Map<string, st
   return found ? values : null;
 }
 
-interface InstalledCacheState {
-  present: boolean;
-  version: string | null;
+function readWindowsTomlSection(document: Record<string, unknown>, groupName: 'marketplaces' | 'plugins', name: string): Map<string, string> | null {
+  if (!Object.hasOwn(document, groupName)) return null;
+  const group = document[groupName];
+  if (group === null || typeof group !== 'object' || Array.isArray(group) || group instanceof Date) throw new Error('invalid Codex TOML group');
+  if (!Object.hasOwn(group, name)) return null;
+  const section = (group as Record<string, unknown>)[name];
+  if (section === null || typeof section !== 'object' || Array.isArray(section) || section instanceof Date) throw new Error('invalid Codex TOML section');
+  const values = new Map<string, string>();
+  for (const [key, value] of Object.entries(section)) {
+    if (groupName === 'plugins' ? key !== 'enabled' || typeof value !== 'boolean' : typeof value !== 'string') {
+      throw new Error('unexpected Codex registration field or value');
+    }
+    values.set(key, String(value));
+  }
+  return values;
 }
 
-function readInstalledCacheState(cachePluginDir: string): InstalledCacheState {
+interface InstalledCacheState {
+  present: boolean;
+  versions: readonly string[];
+}
+
+function readInstalledCacheState(cachePluginDir: string, inspectComplete: boolean): InstalledCacheState {
   try {
     const stat = lstatSync(cachePluginDir);
     if (stat.isSymbolicLink() || !stat.isDirectory()) {
       throw new Error('plugin cache path must be a non-symbolic-link directory');
     }
+    if (inspectComplete) assertNonSymlinkDirectory(cachePluginDir);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return { present: false, version: null };
+      return { present: false, versions: [] };
     }
     throw error;
   }
-  const versions = readdirSync(cachePluginDir, { withFileTypes: true })
+  const entries = readdirSync(cachePluginDir, { withFileTypes: true });
+  if (inspectComplete) {
+    for (const entry of entries) {
+      const metadata = lstatSync(join(cachePluginDir, entry.name));
+      if (!/^\d+\.\d+\.\d+$/.test(entry.name) || metadata.isSymbolicLink() || !metadata.isDirectory()) {
+        throw new CodexProfileLeafInvalid('UNRECOGNIZED_PLUGIN_CACHE_ENTRY');
+      }
+    }
+  }
+  const versions = entries
     .filter((entry) => entry.isDirectory() && /^\d+\.\d+\.\d+$/.test(entry.name))
     .map((entry) => entry.name)
     .sort((left, right) => left.localeCompare(right, undefined, { numeric: true }));
-  return { present: true, version: versions.at(-1) ?? null };
+  return { present: true, versions };
 }
 
 export interface CodexPluginExpectation {
   readonly nodePath: string;
   readonly bridgeMainPath: string;
+  readonly templatesDir?: string;
 }
 
 function definitionDigest(definition: unknown): string {
   return `sha256:${createHash('sha256').update(canonicalJson(definition), 'utf8').digest('hex')}`;
 }
 
-function readJson(path: string): unknown {
+function readJson(path: string): { content: string; value: unknown } {
   try {
-    return JSON.parse(readCodexProfileLeaf(path, CODEX_PLUGIN_DEFINITION_MAX_BYTES)) as unknown;
+    const content = readCodexProfileLeaf(path, CODEX_PLUGIN_DEFINITION_MAX_BYTES);
+    return { content, value: JSON.parse(content) as unknown };
   } catch (error) {
     if (error instanceof CodexProfileLeafInvalid || (error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
     throw new CodexProfileLeafInvalid('INVALID_JSON', error);
@@ -108,21 +146,60 @@ function definitionStatus(
   version: string,
   expected: CodexPluginExpectation | undefined,
   platformPolicy: CodexPlatformPolicy,
+  allowMissing = false,
 ): {
   valid: boolean;
   mcpServerConfigured: boolean;
   digest: string | null;
   error: string | null;
+  files?: Readonly<{ manifest: string | null; hooks: string | null; mcp: string | null }>;
 } {
   try {
-    const manifest = readJson(join(pluginDir, '.codex-plugin', 'plugin.json'));
-    const hooks = readJson(join(pluginDir, 'hooks', 'hooks.json'));
-    const mcp = readJson(join(pluginDir, '.mcp.json'));
-    if (typeof manifest !== 'object' || manifest === null || typeof mcp !== 'object' || mcp === null) {
+    const manifestPath = join(pluginDir, CODEX_PLUGIN_FILES.manifest.path);
+    const hooksPath = join(pluginDir, CODEX_PLUGIN_FILES.hooks.path);
+    const mcpPath = join(pluginDir, CODEX_PLUGIN_FILES.mcp.path);
+    if (platformPolicy.inspectCompletePluginCache) {
+      const directories = [pluginDir, join(pluginDir, '.codex-plugin'), join(pluginDir, 'hooks')];
+      const files = new Set([manifestPath, hooksPath, mcpPath]);
+      for (const directory of directories) {
+        try {
+          assertNonSymlinkDirectory(directory);
+        } catch (error) {
+          if (allowMissing && (error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+          throw error;
+        }
+        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+          const path = join(directory, entry.name);
+          const metadata = lstatSync(path);
+          if (metadata.isSymbolicLink() || (directories.includes(path) ? !metadata.isDirectory() : !files.has(path) || !metadata.isFile())) {
+            throw new CodexProfileLeafInvalid('UNRECOGNIZED_PLUGIN_DEFINITION_ENTRY');
+          }
+        }
+      }
+    }
+    const readDefinition = (path: string) => {
+      try {
+        return readJson(path);
+      } catch (error) {
+        if (allowMissing && (error as NodeJS.ErrnoException).code === 'ENOENT') return { content: null, value: null };
+        throw error;
+      }
+    };
+    const manifestFile = readDefinition(manifestPath);
+    const hooksFile = readDefinition(hooksPath);
+    const mcpFile = readDefinition(mcpPath);
+    const manifest = manifestFile.value;
+    const hooks = hooksFile.value;
+    const mcp = mcpFile.value;
+    if (
+      (manifestFile.content !== null && (typeof manifest !== 'object' || manifest === null)) ||
+      (mcpFile.content !== null && (typeof mcp !== 'object' || mcp === null))
+    ) {
       return { valid: false, mcpServerConfigured: false, digest: null, error: null };
     }
-    const manifestRecord = manifest as Record<string, unknown>;
-    const server = (mcp as Record<string, unknown>)[CODEX_MCP_SERVER_NAME];
+    const manifestRecord = (manifest ?? {}) as Record<string, unknown>;
+    const server =
+      mcpFile.content === null ? { command: expected?.nodePath, args: [expected?.bridgeMainPath] } : (mcp as Record<string, unknown>)[CODEX_MCP_SERVER_NAME];
     if (typeof server !== 'object' || server === null) {
       return { valid: false, mcpServerConfigured: false, digest: null, error: null };
     }
@@ -132,38 +209,55 @@ function definitionStatus(
     if (typeof command !== 'string' || !isAbsolute(command) || typeof bridgeMainPath !== 'string' || !isAbsolute(bridgeMainPath)) {
       return { valid: false, mcpServerConfigured: false, digest: null, error: null };
     }
-    const expectedMcpServer = { command, args: [bridgeMainPath, '--mcp'] };
-    const mcpServerConfigured = isDeepStrictEqual(server, expectedMcpServer);
-    const hookCommand = `"${command}" "${bridgeMainPath}" --hook`;
-    const commandHook = (timeout: number, additionalContextLimit?: number) => ({
-      hooks: [
-        {
-          type: 'command',
-          ...platformPolicy.pluginHookCommand(hookCommand),
-          timeout,
-          ...(additionalContextLimit === undefined ? {} : { additionalContextLimit }),
+    let mcpServerConfigured: boolean;
+    let hooksValid: boolean;
+    let manifestValid: boolean;
+    if (platformPolicy.inspectCompletePluginCache) {
+      const templatesDir = expected?.templatesDir;
+      if (templatesDir === undefined) throw new CodexProfileLeafInvalid('PLUGIN_TEMPLATE_EXPECTATION_MISSING');
+      const layout = { templatesDir, nodePath: command, bridgeMainPath, pluginVersion: version };
+      manifestValid =
+        (allowMissing && manifestFile.content === null) ||
+        isDeepStrictEqual(manifest, JSON.parse(readCodexPluginTemplate('plugin.json', layout, platformPolicy)));
+      mcpServerConfigured = isDeepStrictEqual(mcp, JSON.parse(readCodexPluginTemplate('mcp.json', layout, platformPolicy)));
+      hooksValid = isDeepStrictEqual(hooks, JSON.parse(readCodexPluginTemplate('hooks.json', layout, platformPolicy)));
+    } else {
+      const expectedMcpServer = { command, args: [bridgeMainPath, '--mcp'] };
+      mcpServerConfigured = isDeepStrictEqual(server, expectedMcpServer);
+      const hookCommand = `"${command}" "${bridgeMainPath}" --hook`;
+      const commandHook = (timeout: number, additionalContextLimit?: number) => ({
+        hooks: [
+          {
+            type: 'command',
+            ...platformPolicy.pluginHookCommand(hookCommand),
+            timeout,
+            ...(additionalContextLimit === undefined ? {} : { additionalContextLimit }),
+          },
+        ],
+      });
+      const expectedHooks = {
+        hooks: {
+          SessionStart: [commandHook(10)],
+          UserPromptSubmit: [commandHook(10, 2500)],
+          Stop: [commandHook(10)],
+          SessionEnd: [commandHook(3)],
         },
-      ],
-    });
-    const expectedHooks = {
-      hooks: {
-        SessionStart: [commandHook(10)],
-        UserPromptSubmit: [commandHook(10, 2500)],
-        Stop: [commandHook(10)],
-        SessionEnd: [commandHook(3)],
-      },
-    };
-    const manifestValid =
-      manifestRecord['name'] === CODEX_PLUGIN_NAME &&
-      manifestRecord['version'] === version &&
-      manifestRecord['hooks'] === './hooks/hooks.json' &&
-      manifestRecord['mcpServers'] === './.mcp.json';
-    const valid = manifestValid && mcpServerConfigured && isDeepStrictEqual(hooks, expectedHooks);
+      };
+      hooksValid = isDeepStrictEqual(hooks, expectedHooks);
+      manifestValid =
+        manifestRecord['name'] === CODEX_PLUGIN_NAME &&
+        manifestRecord['version'] === version &&
+        manifestRecord['hooks'] === './hooks/hooks.json' &&
+        manifestRecord['mcpServers'] === './.mcp.json';
+    }
+    const valid =
+      manifestValid && (mcpServerConfigured || (allowMissing && mcpFile.content === null)) && (hooksValid || (allowMissing && hooksFile.content === null));
     return {
       valid,
       mcpServerConfigured,
       digest: valid ? definitionDigest({ manifest, hooks, mcp }) : null,
       error: null,
+      ...(valid ? { files: { manifest: manifestFile.content, hooks: hooksFile.content, mcp: mcpFile.content } } : {}),
     };
   } catch (error) {
     return {
@@ -189,7 +283,7 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
 
   probeCodexPlugin(): Promise<CodexPluginStatus> {
     try {
-      return Promise.resolve(this.probe());
+      return Promise.resolve(this.readState().status);
     } catch (error) {
       return Promise.resolve({
         marketplaceRegistered: false,
@@ -206,9 +300,35 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
     }
   }
 
-  private probe(): CodexPluginStatus {
+  capturePluginState(allowMissing = false): {
+    configuration: { enabled?: boolean } | null;
+    cachePresent: boolean;
+    versions: Array<{ version: string; manifest: string | null; hooks: string | null; mcp: string | null }>;
+  } {
+    if (!this.platformPolicy.inspectCompletePluginCache) throw new CodexProfileLeafInvalid('WINDOWS_PLUGIN_STATE_REQUIRED');
+    const state = this.readState(allowMissing);
+    if (state.status.error !== null) throw new CodexProfileLeafInvalid(state.status.error);
+    return { configuration: state.configuration, cachePresent: state.status.cachePresent, versions: state.versions };
+  }
+
+  private readState(allowMissing = false): {
+    status: CodexPluginStatus;
+    configuration: { enabled?: boolean } | null;
+    versions: Array<{ version: string; manifest: string | null; hooks: string | null; mcp: string | null }>;
+  } {
     const configPath = join(this.codexHome, 'config.toml');
     const cachePluginDir = join(this.codexHome, 'plugins', 'cache', CODEX_MARKETPLACE_NAME, CODEX_PLUGIN_NAME);
+    if (this.platformPolicy.inspectCompletePluginCache) {
+      // Local marketplace add does not create this CLI-managed snapshot, but remove deletes it.
+      const marketplaceCache = join(this.codexHome, '.tmp', 'marketplaces');
+      try {
+        assertNonSymlinkDirectory(marketplaceCache);
+        lstatSync(join(marketplaceCache, CODEX_MARKETPLACE_NAME));
+        throw new CodexProfileLeafInvalid('UNEXPECTED_LOCAL_MARKETPLACE_SNAPSHOT');
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
 
     let configContent = '';
     try {
@@ -222,32 +342,70 @@ export class FileCodexPluginProbe implements CodexPluginProbe {
     let marketplaceSection: Map<string, string> | null;
     let pluginSection: Map<string, string> | null;
     try {
-      marketplaceSection = readTomlSection(configContent, `marketplaces.${CODEX_MARKETPLACE_NAME}`);
-      pluginSection = readTomlSection(configContent, `plugins."${CODEX_PLUGIN_ID}"`);
+      if (this.platformPolicy.inspectCompletePluginCache) {
+        const document = parseToml(configContent, { maxDepth: 64, integersAsBigInt: true });
+        marketplaceSection = readWindowsTomlSection(document, 'marketplaces', CODEX_MARKETPLACE_NAME);
+        pluginSection = readWindowsTomlSection(document, 'plugins', CODEX_PLUGIN_ID);
+      } else {
+        marketplaceSection = readTomlSection(configContent, `marketplaces.${CODEX_MARKETPLACE_NAME}`);
+        pluginSection = readTomlSection(configContent, `plugins."${CODEX_PLUGIN_ID}"`);
+      }
     } catch (error) {
       throw new CodexProfileLeafInvalid('INVALID_TOML', error);
     }
-    const cache = readInstalledCacheState(cachePluginDir);
-    const cachedVersion = cache.version;
-    const definition =
+    if (this.platformPolicy.inspectCompletePluginCache && marketplaceSection !== null) {
+      const sourceType = marketplaceSection.get('source_type');
+      const source = marketplaceSection.get('source');
+      if (
+        [...marketplaceSection.keys()].some((key) => !['source_type', 'source', 'last_updated'].includes(key)) ||
+        (sourceType !== undefined && sourceType !== 'local') ||
+        (source !== undefined && !isAbsolute(source))
+      ) {
+        throw new CodexProfileLeafInvalid('MARKETPLACE_REGISTRATION_CONFLICT');
+      }
+    }
+    const cache = readInstalledCacheState(cachePluginDir, this.platformPolicy.inspectCompletePluginCache);
+    const cachedVersion = cache.versions.at(-1) ?? null;
+    const versions: Array<{ version: string; manifest: string | null; hooks: string | null; mcp: string | null }> = [];
+    if (this.platformPolicy.inspectCompletePluginCache) {
+      for (const version of cache.versions.slice(0, -1)) {
+        const older = definitionStatus(join(cachePluginDir, version), version, this.expected, this.platformPolicy, allowMissing);
+        if (!older.valid || older.error !== null || older.files === undefined) throw new CodexProfileLeafInvalid('INVALID_RETAINED_PLUGIN_CACHE_DEFINITION');
+        versions.push({ version, ...older.files });
+      }
+    }
+    const definition: ReturnType<typeof definitionStatus> =
       cachedVersion === null
         ? { valid: false, mcpServerConfigured: false, digest: null, error: null }
-        : definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, this.platformPolicy);
+        : definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, this.platformPolicy, allowMissing);
+    if (this.platformPolicy.inspectCompletePluginCache && cachedVersion !== null && definition.files !== undefined) {
+      versions.push({ version: cachedVersion, ...definition.files });
+    }
 
     const pluginRegistered = pluginSection !== null;
     const cachePresent = cache.present;
     const pluginInstalled = pluginRegistered && cachedVersion !== null;
-    return {
+    const exposeCacheDefinition = pluginRegistered || this.platformPolicy.inspectCompletePluginCache;
+    const status: CodexPluginStatus = {
       marketplaceRegistered: marketplaceSection !== null,
       marketplaceSource: marketplaceSection?.get('source') ?? null,
       pluginRegistered,
       cachePresent,
       pluginInstalled,
       pluginEnabled: pluginSection?.get('enabled') === 'true',
-      installedVersion: pluginSection === null ? null : cachedVersion,
-      mcpServerConfigured: pluginSection !== null && definition.mcpServerConfigured,
-      definitionDigest: pluginInstalled && definition.valid ? definition.digest : null,
-      error: definition.error,
+      installedVersion: exposeCacheDefinition ? cachedVersion : null,
+      mcpServerConfigured: exposeCacheDefinition && definition.mcpServerConfigured,
+      definitionDigest: exposeCacheDefinition && cachedVersion !== null && definition.valid ? definition.digest : null,
+      error:
+        definition.error ??
+        (this.platformPolicy.inspectCompletePluginCache && cachedVersion !== null && !definition.valid
+          ? 'CODEX_PROFILE_LEAF_INVALID:INVALID_PLUGIN_CACHE_DEFINITION'
+          : null),
+    };
+    return {
+      status,
+      configuration: pluginSection === null ? null : pluginSection.has('enabled') ? { enabled: pluginSection.get('enabled') === 'true' } : {},
+      versions,
     };
   }
 }

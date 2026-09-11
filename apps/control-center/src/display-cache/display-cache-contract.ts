@@ -3,6 +3,7 @@ export type DisplayCacheSpace = 'sources' | 'workshop' | 'hive';
 export interface DisplayCacheKey {
   readonly installation: string;
   readonly userId: string;
+  readonly sessionId: string;
   readonly space: DisplayCacheSpace;
   readonly generation: number;
   readonly permissionGeneration: number;
@@ -37,6 +38,7 @@ export type DisplayCacheDescriptors = Readonly<Record<DisplayCacheSpace, Display
 export interface DisplayCachePurgeInput {
   readonly installation: string;
   readonly userId: string;
+  readonly sessionId: string;
   readonly space?: DisplayCacheSpace;
   readonly queryKey?: string;
   readonly generation?: number;
@@ -45,12 +47,20 @@ export interface DisplayCachePurgeInput {
 }
 
 export interface DisplayCacheBackend {
+  version(): Promise<number>;
   get<T>(key: string): Promise<DisplayCacheRecord<T> | null>;
   latest<T>(lookupKey: string): Promise<DisplayCacheRecord<T> | null>;
   touch<T>(key: string, lastAccessedAtMs: number): Promise<DisplayCacheRecord<T> | null>;
-  put<T>(record: DisplayCacheRecord<T>): Promise<boolean>;
+  put<T>(record: DisplayCacheRecord<T>, expectedVersion: number): Promise<boolean>;
   records(): Promise<DisplayCacheRecord<unknown>[]>;
-  reconcile(installation: string, userId: string, descriptors: DisplayCacheDescriptors, nowMs: number): Promise<void>;
+  reconcile(
+    installation: string,
+    userId: string,
+    sessionId: string,
+    descriptors: DisplayCacheDescriptors,
+    nowMs: number,
+    expectedVersion: number,
+  ): Promise<number | null>;
   purge(input: DisplayCachePurgeInput): Promise<void>;
   evict(force: boolean): Promise<void>;
   delete(keys: readonly string[]): Promise<void>;

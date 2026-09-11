@@ -77,8 +77,10 @@ async function fixture() {
     'content-type': 'application/json',
     'x-sapilume-csrf': session.csrfToken,
   };
-  const destinationRoot = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-export-destination-')));
-  tempDirectories.push(destinationRoot);
+  const createdDestination = mkdtempSync(join(tmpdir(), 'sapilume-export-destination-'));
+  if (process.platform === 'win32') tempDirectories.push(createdDestination);
+  const destinationRoot = realpathSync.native(createdDestination);
+  if (process.platform !== 'win32') tempDirectories.push(destinationRoot);
 
   const cognitionRepository = new SqliteCognitionRepository(core.stack.db, new ReadModelStore(core.stack.db));
   const seedCognitions = (cognitions: readonly CognitionFixtureRecord[]): void =>

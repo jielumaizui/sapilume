@@ -1,5 +1,5 @@
 import { cliProcessInvocation, windowsCliNotFound } from '../agent-connector/cli-process-invocation.js';
-import { runCliProcess } from '../agent-connector/cli-process-runner.js';
+import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 
 export interface HermesCliRunInput {
   readonly executable: string;
@@ -10,18 +10,19 @@ export interface HermesCliRunInput {
 }
 
 export interface HermesCliRunner {
-  run(input: HermesCliRunInput): Promise<{ readonly output: string | null; readonly error: string | null }>;
+  run(input: HermesCliRunInput): Promise<{ readonly output: string | null; readonly error: Error | null }>;
 }
 
 /** The sole process port for Hermes' documented management and export commands. */
 export class ProcessHermesCliRunner implements HermesCliRunner {
-  async run(input: HermesCliRunInput): Promise<{ readonly output: string | null; readonly error: string | null }> {
+  constructor(private readonly processes = new CliProcessRunner()) {}
+  async run(input: HermesCliRunInput): Promise<{ readonly output: string | null; readonly error: Error | null }> {
     const invocation = cliProcessInvocation({
       executable: input.executable,
       args: input.args,
       environment: { ...process.env, HERMES_HOME: input.hermesHome },
     });
-    const { error, stdout, stderr } = await runCliProcess({
+    const { error, stdout, stderr } = await this.processes.run({
       invocation,
       timeoutMs: input.timeoutMs,
       signal: input.signal,
@@ -29,8 +30,6 @@ export class ProcessHermesCliRunner implements HermesCliRunner {
     });
     if (error === null) return { output: stdout, error: null };
     const code = (error as NodeJS.ErrnoException).code;
-    return code === 'ENOENT' || windowsCliNotFound(error as NodeJS.ErrnoException, stderr)
-      ? { output: null, error: null }
-      : { output: null, error: error.message };
+    return code === 'ENOENT' || windowsCliNotFound(error as NodeJS.ErrnoException, stderr) ? { output: null, error: null } : { output: null, error };
   }
 }

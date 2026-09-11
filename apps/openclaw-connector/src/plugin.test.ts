@@ -16,6 +16,20 @@ interface Call {
   readonly body: unknown;
 }
 
+interface EventCall extends Call {
+  readonly body: Readonly<Record<string, unknown>>;
+}
+
+function isEventCall(call: Call, eventKind: string): call is EventCall {
+  return (
+    call.path === '/internal/v2/connector/events' &&
+    typeof call.body === 'object' &&
+    call.body !== null &&
+    !Array.isArray(call.body) &&
+    (call.body as Record<string, unknown>)['eventKind'] === eventKind
+  );
+}
+
 describe('Sapilume OpenClaw native plugin bridge', () => {
   let root: string;
   let dataDir: string;
@@ -121,7 +135,13 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
         response.writeHead(404).end();
       });
     });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     port = (server.address() as AddressInfo).port;
     writeFileSync(
       join(dataDir, 'control-center.runtime.json'),
@@ -138,6 +158,29 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     );
   });
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      const failures: unknown[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        if (server !== undefined && server.listening)
+          await new Promise<void>((resolveClose, rejectClose) => {
+            timer = setTimeout(() => rejectClose(new Error('OpenClaw fixture server did not close')), 2_000);
+            server.close((error) => (error === undefined ? resolveClose() : rejectClose(error)));
+            server.closeAllConnections();
+          });
+      } catch (error) {
+        failures.push(error);
+      } finally {
+        clearTimeout(timer);
+      }
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'OpenClaw plugin fixture cleanup failed');
+      return;
+    }
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     rmSync(root, { recursive: true, force: true });
   });
@@ -217,6 +260,127 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     );
   });
 
+  if (process.platform === 'win32') {
+    it.each([false, true])('bounds fire-and-forget hooks and admits work after release (first callback fails: %s)', async (failFirst) => {
+      captureEligible = true;
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let entered!: () => void;
+      const started = new Promise<void>((resolve) => {
+        entered = resolve;
+      });
+      let firstRead = true;
+      const host = api();
+      createSapilumeOpenClawPlugin({
+        bridgeEnvironment: {
+          dataDir,
+          installationIdPath,
+          bridgeRequestId: () => 'bounded-hook-request',
+          credentialReader: async (service) => {
+            if (firstRead) {
+              firstRead = false;
+              entered();
+              await blocked;
+              if (failFirst) throw new Error('ISOLATED_CREDENTIAL_FAILURE');
+            }
+            return service.includes('agent-binding') ? BINDING : BOOTSTRAP;
+          },
+        },
+      }).register(host as never);
+      const prepare = host.handlers['agent_turn_prepare']!;
+      const end = host.handlers['agent_end']!;
+      const pending: Promise<unknown>[] = [];
+      let bodyReads = 0;
+      let startDeadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        pending.push(prepare({ sessionKey: 'bounded-session', runId: 'first', prompt: 'isolated prompt' } as never, {} as never));
+        await Promise.race([
+          started,
+          new Promise<never>((_resolve, reject) => {
+            startDeadline = setTimeout(() => reject(new Error('FIRST_HOOK_DID_NOT_REACH_CREDENTIAL_READ')), 5_000);
+          }),
+        ]);
+        clearTimeout(startDeadline);
+        for (let index = 0; index < 127; index += 1) {
+          pending.push(end({ sessionKey: 'bounded-session', runId: `unknown-${index}`, success: true } as never, {} as never));
+        }
+        const excess: Promise<unknown>[] = [];
+        for (let index = 0; index < 8; index += 1) {
+          excess.push(
+            end(
+              {
+                sessionKey: 'bounded-session',
+                runId: `excess-${index}`,
+                success: true,
+                get messages() {
+                  bodyReads += 1;
+                  throw new Error('PRIVATE_BODY_MUST_NOT_BE_READ');
+                },
+              } as never,
+              {} as never,
+            ),
+          );
+        }
+        pending.push(...excess);
+        let excessDeadline: ReturnType<typeof setTimeout> | undefined;
+        try {
+          await Promise.race([
+            Promise.all(excess),
+            new Promise<never>((_resolve, reject) => {
+              excessDeadline = setTimeout(() => reject(new Error('EXCESS_HOOKS_REMAIN_QUEUED')), 1_000);
+            }),
+          ]);
+        } finally {
+          clearTimeout(excessDeadline);
+        }
+        expect(bodyReads).toBe(0);
+        expect(diagnostics().filter((entry) => JSON.stringify(entry).includes('OPENCLAW_HOOK_CAPACITY_REACHED'))).toHaveLength(8);
+        expect(JSON.stringify(diagnostics())).not.toContain('PRIVATE_BODY');
+      } finally {
+        clearTimeout(startDeadline);
+        release();
+        await Promise.all(pending);
+      }
+      await prepare({ sessionKey: 'bounded-session', runId: 'after-release', prompt: 'new isolated prompt' } as never, {} as never);
+      expect(calls.filter((call) => call.path === '/internal/v2/connector/events').map((call) => call.body)).toEqual(
+        expect.arrayContaining([expect.objectContaining({ nativeTurnId: 'after-release', eventKind: 'USER_PROMPT_SUBMITTED' })]),
+      );
+    });
+
+    it.each(['denied', 'allowed', 'throws'] as const)('reads OpenClaw terminal content only inside authorized capture: %s', async (mode) => {
+      captureEligible = true;
+      const host = api();
+      extension().register(host as never);
+      const context = { sessionKey: 'agent:main:channel', runId: 'run-1' };
+      await host.handlers['agent_turn_prepare']?.({ ...context, prompt: 'user prompt' } as never, context as never);
+      captureEligible = mode !== 'denied';
+      let reads = 0;
+      const terminalHandler = host.handlers['agent_end'];
+      if (terminalHandler === undefined) throw new Error('agent_end was not registered');
+      await expect(
+        terminalHandler(
+          {
+            ...context,
+            success: true,
+            get messages() {
+              reads += 1;
+              if (mode !== 'allowed') throw new Error('private terminal getter failure');
+              return [{ role: 'assistant', content: 'terminal answer 中文' }];
+            },
+          } as never,
+          context as never,
+        ),
+      ).resolves.toBeUndefined();
+      expect(reads).toBe(mode === 'denied' ? 0 : 1);
+      const terminal = calls.filter((call) => isEventCall(call, 'ASSISTANT_STOP_OBSERVED'));
+      expect(terminal).toHaveLength(mode === 'allowed' ? 1 : 0);
+      if (mode === 'allowed') expect(terminal[0]?.body['payload']).toBe('terminal answer 中文');
+      if (mode === 'throws') expect(diagnostics()).toEqual([expect.objectContaining({ errorCode: 'OPENCLAW_ASSISTANT_CAPTURE_FAILED' })]);
+    });
+  }
+
   it('records exact content-free gaps for rejected user and assistant events but not successful outcomes', async () => {
     captureEligible = true;
     eventOutcomes = ['STALE_AGENT_SESSION', 'CAPTURE_BACKPRESSURE', 'NO_CHANGE_IDEMPOTENT', 'ACCEPTED'];
@@ -247,7 +411,7 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     expect(JSON.stringify(markers)).not.toMatch(/private OpenClaw|agent:main:channel|run-rejected|run-successful/u);
   });
 
-  it('rejects a drifted runtime identity before prompt access and records one content-free binding gap', async () => {
+  it('rejects a conflicting connector installation identity before prompt access and records one content-free binding gap', async () => {
     rejectBootstrapIdentity = true;
     const host = api();
     extension().register(host as never);
@@ -380,13 +544,18 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
   it('records bridge failures as gaps without retaining content and derives its default identity from the canonical Sapilume data path', async () => {
     const previousState = process.env['OPENCLAW_STATE_DIR'];
     const previousData = process.env['SAPILUME_DATA_DIR'];
-    process.env['OPENCLAW_STATE_DIR'] = join(root, 'state');
-    process.env['SAPILUME_DATA_DIR'] = dataDir;
-    expect(defaultOpenClawPluginBridgeEnvironment().installationIdPath).toBe(join(dataDir, 'agent-extensions', 'openclaw', OPENCLAW_INSTALLATION_ID_FILENAME));
-    if (previousState === undefined) delete process.env['OPENCLAW_STATE_DIR'];
-    else process.env['OPENCLAW_STATE_DIR'] = previousState;
-    if (previousData === undefined) delete process.env['SAPILUME_DATA_DIR'];
-    else process.env['SAPILUME_DATA_DIR'] = previousData;
+    try {
+      process.env['OPENCLAW_STATE_DIR'] = join(root, 'state');
+      process.env['SAPILUME_DATA_DIR'] = dataDir;
+      expect(defaultOpenClawPluginBridgeEnvironment().installationIdPath).toBe(
+        join(dataDir, 'agent-extensions', 'openclaw', OPENCLAW_INSTALLATION_ID_FILENAME),
+      );
+    } finally {
+      if (previousState === undefined) delete process.env['OPENCLAW_STATE_DIR'];
+      else process.env['OPENCLAW_STATE_DIR'] = previousState;
+      if (previousData === undefined) delete process.env['SAPILUME_DATA_DIR'];
+      else process.env['SAPILUME_DATA_DIR'] = previousData;
+    }
     captureEligible = true;
     const host = api();
     extension().register(host as never);

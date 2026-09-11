@@ -1,9 +1,40 @@
 import { randomUUID } from 'node:crypto';
 import { join, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { resolveActiveInstallLayout, resolveInstallLayout, resolveWindowsInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
+import {
+  managedAgentPaths,
+  resolveActiveInstallLayout,
+  resolveInstallLayout,
+  resolveWindowsInstallLayout,
+  stableCoreServiceDescriptor,
+} from './install-layout.js';
 
 describe('installation lifecycle layout', () => {
+  if (process.platform === 'win32') {
+    it('keeps managed Agent paths stable across executable and data generation changes', () => {
+      const layout = resolveWindowsInstallLayout(
+        { USERPROFILE: String.raw`D:\isolated\home`, LOCALAPPDATA: String.raw`D:\isolated\local` },
+        String.raw`D:\isolated\sapilume`,
+      );
+      const first = resolveActiveInstallLayout(layout, randomUUID(), randomUUID(), 'win32');
+      const second = resolveActiveInstallLayout(layout, randomUUID(), randomUUID(), 'win32');
+      expect(first.activeExecutableRoot).not.toBe(second.activeExecutableRoot);
+      expect(first.activeDataDir).not.toBe(second.activeDataDir);
+      const paths = managedAgentPaths(first);
+      expect(managedAgentPaths(second)).toEqual(paths);
+      expect(paths.nodePath).toBe(layout.stableRuntimeEntrypointPath);
+      expect(paths.dataDir).toBe(join(layout.controlRoot, 'runtime'));
+      expect(paths.openCodeInstallationIdPath).toBe(join(layout.openCodeConfigDir, 'plugins', '.sapilume-installation-id'));
+      expect(paths.hermesInstallationIdPath).toBe(join(layout.hermesHome, 'plugins', 'sapilume', '.sapilume-installation-id'));
+      expect(paths.clineInstallationIdPath).toBe(join(layout.clineHome, 'plugins', '.sapilume-installation-id'));
+      for (const path of Object.values(paths.assets)) {
+        expect(path.startsWith(layout.externalAssetsRoot + sep)).toBe(true);
+        expect(path).not.toContain(first.activeExecutableRoot);
+        expect(path).not.toContain(first.activeDataDir);
+      }
+    });
+  }
+
   it('keeps control, managed and generation roots as disjoint installation children', () => {
     const installationRoot = resolve('/tmp/sapilume-installation');
     const layout = resolveInstallLayout({ HOME: '/tmp/home' }, installationRoot);

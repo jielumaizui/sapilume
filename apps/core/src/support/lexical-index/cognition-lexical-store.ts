@@ -303,7 +303,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
       conditions.push('cognition_type = ?');
       parameters.push(query.type);
     }
-    return this.readCandidates(conditions, parameters, query.limit, true);
+    return this.readCandidates(conditions, parameters, query.limit);
   }
 
   writtenWatermark(): number {
@@ -313,10 +313,6 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     );
     if (metadata === undefined) throw new CognitionLexicalStoreCorrupt();
     return metadata.watermark;
-  }
-
-  deleteEntriesForRevisions(revisionIds: readonly string[]): void {
-    for (const revisionId of revisionIds) this.deleteEntry(revisionId);
   }
 
   rebuild(revisions: Iterable<{ readonly revisionId: string; readonly cognitionId: string }>, startedAtMs: number): number {
@@ -365,16 +361,11 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     });
   }
 
-  private readCandidates(
-    conditions: readonly string[],
-    parameters: readonly (string | number)[],
-    limit: number,
-    ranked: boolean,
-  ): readonly CognitionLexicalCandidateRef[] {
+  private readCandidates(conditions: readonly string[], parameters: readonly (string | number)[], limit: number): readonly CognitionLexicalCandidateRef[] {
     const rows = this.db.all<unknown>(
       `SELECT revision_id, cognition_id FROM app_cognition_fts
        WHERE ${conditions.join(' AND ')}
-       ORDER BY ${ranked ? 'rank' : 'revision_id'} LIMIT ?`,
+       ORDER BY rank LIMIT ?`,
       ...parameters,
       limit,
     );

@@ -71,6 +71,16 @@ export class CognitionAutomaticWorker {
       afterAcceptanceSeq: scan.scanThroughSeq,
       limit: STREAM_WINDOW_REVISION_READ_LIMIT,
     });
+    if (window.orderGap !== null) {
+      this.repository.transact(() => {
+        this.admission.transitionTerminalLocked(operation, claimToken, null, {
+          state: 'failed',
+          finalResult: 'FAILED',
+          detailCode: 'TURN_ACCEPTANCE_ORDER_UNKNOWN',
+        });
+      });
+      return;
+    }
     const blockingTurnIndex = window.turns.findIndex((turn) => turn.integrity !== 'COMPLETE');
     const eligibleTurns = blockingTurnIndex < 0 ? window.turns : window.turns.slice(0, blockingTurnIndex);
     if (eligibleTurns.length === 0 && blockingTurnIndex >= 0) {
@@ -145,6 +155,15 @@ export class CognitionAutomaticWorker {
     const failureScanThroughSeq = failureTurns.at(-1)?.lastAcceptanceSeq ?? plan.coveredThroughSeq;
     const failureSourceRevisionRefs = failureTurns.flatMap((turn) => turn.revisions.map((revision) => revision.sourceRevisionId));
     this.repository.transact(() => {
+      if (
+        !this.repository.transitionOperation(operation.operationId, claimToken, {
+          state: 'target_resolved',
+          nextRunAtMs: null,
+          waitingDeadlineMs: null,
+          lastErrorCode: null,
+        })
+      )
+        return;
       const startSeq = plan.units[0]?.sequence ?? scan.scanThroughSeq;
       const episode =
         this.repository.getOpenConversationEpisode(state.subjectKey) ??
@@ -172,12 +191,6 @@ export class CognitionAutomaticWorker {
           failureSourceRevisionRefs,
         },
       );
-      this.repository.transitionOperation(operation.operationId, claimToken, {
-        state: 'target_resolved',
-        nextRunAtMs: null,
-        waitingDeadlineMs: null,
-        lastErrorCode: null,
-      });
     });
   }
 
@@ -188,11 +201,12 @@ export class CognitionAutomaticWorker {
     const sourceRevisionId = state.sourceRevisionId;
     const file = this.dependencies.sourceEvidence.readFileDistillationWindow(sourceRevisionId);
     if (file === null) {
-      this.admission.terminate(operation, claimToken, {
+      const terminated = this.admission.terminate(operation, claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'DISTILLATION_SUBJECT_MISSING',
       });
+      if (!terminated) return;
       this.dependencies.onTerminalFailure?.({
         operationId: operation.operationId,
         errorCode: 'DISTILLATION_SUBJECT_MISSING',
@@ -235,6 +249,15 @@ export class CognitionAutomaticWorker {
       return;
     }
     this.repository.transact(() => {
+      if (
+        !this.repository.transitionOperation(operation.operationId, claimToken, {
+          state: 'target_resolved',
+          nextRunAtMs: null,
+          waitingDeadlineMs: null,
+          lastErrorCode: null,
+        })
+      )
+        return;
       this.repository.updateTriggerWindowPlan(
         operation.triggerId,
         plan.units.map((unit) => this.refOfUnit(unit)),
@@ -252,12 +275,6 @@ export class CognitionAutomaticWorker {
           failureSourceRevisionRefs: [sourceRevisionId],
         },
       );
-      this.repository.transitionOperation(operation.operationId, claimToken, {
-        state: 'target_resolved',
-        nextRunAtMs: null,
-        waitingDeadlineMs: null,
-        lastErrorCode: null,
-      });
     });
   }
 
@@ -448,14 +465,6 @@ export class CognitionAutomaticWorker {
     // 'LOST': the sweep owns the terminal transition now.
   }
 
-  // ---- F1-06: shared admission and the dedupe-close commit ----
-
-  /**
-   * Automatic-window admission (design §13.1): the explicit command's user
-   * confirmation does not exist here, so user-typed cognition requires at
-   * least one cited USER span; WorldClaim stays SOURCE_ASSERTED_UNVERIFIED
-   * and the automatic path never expands authorization or applicability.
-   */
   private canonicalUnitOf(revision: {
     readonly sourceRevisionId: string;
     readonly sourceId: string;
@@ -621,15 +630,18 @@ export class CognitionAutomaticWorker {
     this.repository.updateDistillationState(state.subjectKey, { openTailRevisionId: tail.sourceRevisionId }, now);
   }
 
-  private recordStreamIntegrityHole(state: DistillationStateRecord, turn: ConversationStreamWindow['turns'][number], operationId: string): void {
-    if (this.repository.hasCoverageSegment(state.subjectKey, 'HOLE', 'TURN_EVENT_ORDER_INVALID', turn.firstAcceptanceSeq)) return;
+  private recordStreamIntegrityHole(state: DistillationStateRecord, violation: ConversationStreamWindow['turns'][number], operationId: string): void {
+    const firstSeq = violation.firstAcceptanceSeq;
+    const lastSeq = violation.lastAcceptanceSeq;
+    const gapCode = 'TURN_EVENT_ORDER_INVALID';
+    if (this.repository.hasCoverageSegment(state.subjectKey, 'HOLE', gapCode, firstSeq)) return;
     const now = Date.now();
     const episode =
       this.repository.getOpenConversationEpisode(state.subjectKey) ??
       this.repository.createConversationEpisode({
         episodeId: randomUUID(),
         subjectKey: state.subjectKey,
-        startSeq: turn.firstAcceptanceSeq,
+        startSeq: firstSeq,
         processorVersion: state.processorVersion,
         createdAtMs: now,
       });
@@ -640,18 +652,18 @@ export class CognitionAutomaticWorker {
       contractVersion: 'P2_EPISODE_V1',
       channel: 'AUTOMATIC',
       kind: 'HOLE',
-      startSeq: turn.firstAcceptanceSeq,
-      endSeq: turn.lastAcceptanceSeq,
-      scanThroughSeq: turn.lastAcceptanceSeq,
+      startSeq: firstSeq,
+      endSeq: lastSeq,
+      scanThroughSeq: lastSeq,
       partialThroughOrdinal: 0,
-      sourceRevisionRefs: turn.revisions.map((revision) => revision.sourceRevisionId),
-      evidenceSpanRefs: turn.revisions.flatMap((revision) => revision.spans.map((span) => span.evidenceSpanId)),
+      sourceRevisionRefs: violation.revisions.map((revision) => revision.sourceRevisionId),
+      evidenceSpanRefs: violation.revisions.flatMap((revision) => revision.spans.map((span) => span.evidenceSpanId)),
       overlapRevisionRefs: null,
       windowStatus: 'FAILED',
       windowResult: null,
       boundaryReview: null,
       revisitTrigger: null,
-      gapCode: 'TURN_EVENT_ORDER_INVALID',
+      gapCode,
       operationId,
       createdAtMs: now,
     });
@@ -693,8 +705,4 @@ export class CognitionAutomaticWorker {
       releaseClaim: true,
     });
   }
-
-  // ---- shared helpers ----
-
-  /** Current global heads retain exact provenance without a separate visibility scope. */
 }

@@ -19,7 +19,16 @@ function assertLive(input: { readonly signal: AbortSignal; readonly deadlineAtMs
   if (Date.now() >= input.deadlineAtMs) throw new Error('CLINE_HISTORY_DEADLINE');
 }
 function assertSessionId(value: string): void {
-  if (value.length === 0 || value.startsWith('-') || Buffer.byteLength(value, 'utf8') > MAX_SESSION_ID_BYTES) throw new Error('CLINE_HISTORY_SESSION_INVALID');
+  if (
+    value.length === 0 ||
+    value.startsWith('-') ||
+    Buffer.byteLength(value, 'utf8') > MAX_SESSION_ID_BYTES ||
+    value === '.' ||
+    value === '..' ||
+    /[\\/:\0]/u.test(value) ||
+    (process.platform === 'win32' && /[. ]$/u.test(value))
+  )
+    throw new Error('CLINE_HISTORY_SESSION_INVALID');
 }
 function parseJson(content: string, failure: string): unknown {
   try {

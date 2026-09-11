@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { historyEventContentCut } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
   CODEX_HISTORY_READER_ID,
@@ -38,6 +38,10 @@ const call = {
   signal: new AbortController().signal,
   deadlineAtMs: Date.now() + 10_000,
 };
+
+beforeEach(() => {
+  if (process.platform === 'win32') call.deadlineAtMs = Date.now() + 10_000;
+});
 
 describe('CodexConversationHistoryReader', () => {
   it('reads one bounded snapshot per discovery generation and reuses it for paging and import', async () => {

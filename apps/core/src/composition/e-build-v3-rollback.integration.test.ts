@@ -1,3 +1,4 @@
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -14,8 +15,23 @@ import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './sta
 import { applyStableLauncherTransition } from './stable-launcher-store.js';
 import { stableRuntimeContract, stableRuntimeEntrypoint, stableRuntimeExecutablePaths } from './stable-runtime-contract.js';
 
+const ROLLBACK_TEST_TIMEOUT_MS = 30_000;
 const roots: string[] = [];
+const pendingCleanup = new Set<() => void>();
 afterEach(() => {
+  if (process.platform === 'win32') {
+    const cleanups = [...pendingCleanup].reverse();
+    pendingCleanup.clear();
+    runAllCleanups('rollback bootstrap fixture cleanup failed', [
+      ...cleanups,
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
+  pendingCleanup.clear();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 const invalid = (detail: string): Error => new Error(detail);
@@ -81,6 +97,9 @@ describe('repaired E build rollback bootstrap', () => {
         chmodSync(addon, 0o600);
       },
     });
+    const closeDatabase = () => scenario.liveDatabase.close();
+    pendingCleanup.add(() => scenario.baton.release());
+    pendingCleanup.add(closeDatabase);
     const launcher = join(scenario.installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
     mkdirSync(dirname(launcher), { recursive: true, mode: 0o700 });
     copyFileSync(join(repoRoot, 'apps', 'core', 'dist', 'stable-launcher.cjs'), launcher);
@@ -126,7 +145,8 @@ describe('repaired E build rollback bootstrap', () => {
       isolationRoot: scenario.installationRoot,
       isolationToken: isolatedPackageUpgradeToken(scenario.installationRoot),
     });
-    scenario.liveDatabase.close();
+    closeDatabase();
+    pendingCleanup.delete(closeDatabase);
     let stable = readStableLauncherStoreFile(scenario.store.path);
     for (const transition of ['ADVANCE_PREPARED', 'ACTIVATE_TARGET', 'WRITE_TARGET_INTENT', 'HANDLE_TARGET_HARD_CRASH', 'SWITCH_TO_PREVIOUS'] as const) {
       stable = writeStableLauncherStoreFile(
@@ -156,6 +176,7 @@ describe('repaired E build rollback bootstrap', () => {
       cwd: scenario.installationRoot,
       env: { PATH: '', NODE_PATH: '', HOME: scenario.installationRoot },
       encoding: 'utf8',
+      ...(process.platform === 'win32' ? { timeout: ROLLBACK_TEST_TIMEOUT_MS } : {}),
     });
     expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
     expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({

@@ -21,11 +21,14 @@ import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from '../src/composition/stable-launcher-files.js';
 import { applyStableLauncherTransition } from '../src/composition/stable-launcher-store.js';
 import { canonicalJsonScj1 } from '../src/support/canonical-json.js';
+import { runAllCleanups } from '../src/support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../src/test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../src/test-support/package-upgrade-scenario.js';
 import { readSapkgTestFiles, type SapkgTestFile, writeSapkgTestPackage } from '../src/test-support/sapkg-test-package.js';
 
 const roots: string[] = [];
+const databases = new Set<ReturnType<typeof openDatabase>>();
+const batons: InstallationLifecycleLockBaton[] = [];
 const PACKAGE_PERFORMANCE_BUDGETS = Object.freeze(
   process.platform === 'win32'
     ? {
@@ -59,6 +62,22 @@ const PACKAGE_PERFORMANCE_BUDGET_RATIONALE =
       ].join(' ');
 const CLOSED_BARRIER_DOWNTIME_BUDGET_MS = 15_000;
 afterEach(() => {
+  if (process.platform === 'win32') {
+    const ownedDatabases = [...databases];
+    databases.clear();
+    runAllCleanups('package performance fixture cleanup failed', [
+      ...ownedDatabases.map((database) => () => database.close()),
+      ...batons
+        .splice(0)
+        .reverse()
+        .map((baton) => () => baton.release()),
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 const invalid = (detail: string): Error => new Error(detail);
@@ -158,6 +177,8 @@ describe('P2-06F package upgrade performance', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33 },
+        migrationPlan: { schema: 'SAPKG_MIGRATION_PLAN_V1', family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33, steps: [] },
       },
     });
     const rssBefore = process.memoryUsage().rss;
@@ -177,6 +198,7 @@ describe('P2-06F package upgrade performance', () => {
     const dataDir = join(installation, 'generations', 'data', dataGenerationId);
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
+    if (process.platform === 'win32') databases.add(database);
     runMigrations(database, defaultMigrationsDir);
     const activePairBindingId = randomBytes(32).toString('hex');
     database.run(
@@ -191,6 +213,7 @@ describe('P2-06F package upgrade performance', () => {
     );
     database.disableWriteAheadLog();
     database.close();
+    databases.delete(database);
     const pair = ActivePairSchema.parse({
       pairId: randomUUID(),
       executableGenerationId,
@@ -290,6 +313,10 @@ describe('P2-06F package upgrade performance', () => {
     ];
     expect(packageFiles).toHaveLength(1_000);
     const scenario = createPackageUpgradeScenario(created, { packageFiles });
+    if (process.platform === 'win32') {
+      databases.add(scenario.liveDatabase);
+      batons.push(scenario.baton);
+    }
     const timingStore = new BarrierTimingStore(scenario.store.path);
     const prepared = await runIsolatedPackageUpgrade({
       ...scenario.input,
@@ -298,6 +325,7 @@ describe('P2-06F package upgrade performance', () => {
       isolationToken: isolatedPackageUpgradeToken(scenario.installationRoot),
     });
     scenario.liveDatabase.close();
+    databases.delete(scenario.liveDatabase);
     let stable = readStableLauncherStoreFile(scenario.store.path);
     for (const transition of ['ADVANCE_PREPARED', 'ACTIVATE_TARGET'] as const) {
       stable = writeStableLauncherStoreFile(

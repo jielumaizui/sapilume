@@ -12,7 +12,6 @@ inline constexpr char kOfficeSandboxCleanupFailed[] = "WINDOWS_OFFICE_SANDBOX_CL
 inline constexpr char kOfficeSandboxRollbackFailed[] = "WINDOWS_OFFICE_SANDBOX_ROLLBACK_FAILED";
 
 bool office_profile_name(const std::string& name);
-std::string office_process_identity(const FILETIME& value);
 bool dword_value(napi_env env, napi_value value, DWORD* output);
 bool exact_process_parent(napi_env env, DWORD pid, DWORD expected_parent);
 bool exact_process_image(napi_env env, HANDLE process, DWORD pid, const std::wstring& expected_path);

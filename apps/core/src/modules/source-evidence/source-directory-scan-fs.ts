@@ -139,6 +139,7 @@ export async function enumerateDirectory(
   deadlineAtMs: number,
   rootDev: string | null,
   rootIno: string | null,
+  signal: AbortSignal,
 ): Promise<DirectoryEnumeration> {
   const files: ObservedFile[] = [];
   const gaps: string[] = [];
@@ -155,20 +156,26 @@ export async function enumerateDirectory(
     directoryIno: string | null,
   ): Promise<void> => {
     const receiptKey = nfcPrefix === '' ? '.' : nfcPrefix;
-    if (Date.now() > deadlineAtMs) {
+    const canContinue = (): boolean => {
+      signal.throwIfAborted();
+      if (Date.now() <= deadlineAtMs) return true;
       gaps.push(receiptKey);
-      return;
-    }
+      return false;
+    };
+    if (!canContinue()) return;
     let dirents: import('node:fs').Dirent[];
     try {
       dirents = await readdir(absoluteDirectory, { withFileTypes: true });
     } catch {
+      signal.throwIfAborted();
       // Permission loss or an interrupted enumeration is a blocking gap:
       // the ScanCut is incomplete, so nothing observed through it may delete.
       gaps.push(receiptKey);
       return;
     }
+    if (!canContinue()) return;
     const after = await lstat(absoluteDirectory, { bigint: true }).catch(() => null);
+    if (!canContinue()) return;
     if (
       after === null ||
       !after.isDirectory() ||
@@ -179,13 +186,13 @@ export async function enumerateDirectory(
       return;
     }
     for (const dirent of dirents) {
+      if (!canContinue()) return;
       const rawName = dirent.name;
       const nfcName = rawName.normalize('NFC');
       const relativePath = nfcPrefix === '' ? nfcName : `${nfcPrefix}/${nfcName}`;
-      let stats: BigIntStats;
-      try {
-        stats = await lstat(join(absoluteDirectory, rawName), { bigint: true });
-      } catch {
+      const stats = await lstat(join(absoluteDirectory, rawName), { bigint: true }).catch(() => null);
+      if (!canContinue()) return;
+      if (stats === null) {
         gaps.push(relativePath);
         continue;
       }

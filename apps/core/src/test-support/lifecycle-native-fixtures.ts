@@ -8,6 +8,14 @@ import type { LifecycleExternalEffect, LifecycleExternalEffectNativeOwner } from
 import { nativeLockDurability } from '../composition/native-lock-durability.js';
 import { applyStableLauncherTransition } from '../composition/stable-launcher-store.js';
 
+const pendingAttestations: Promise<void>[] = [];
+
+export async function drainLifecycleServiceAttestations(): Promise<void> {
+  const results = await Promise.allSettled(pendingAttestations.splice(0));
+  const failures = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'deferred lifecycle attestations failed');
+}
 export class CompletingLifecycleService implements CoreServiceController {
   readonly serviceKind = 'macos-launch-agent' as const;
   readonly serviceId = 'com.sapilume.lifecycle-test';
@@ -42,9 +50,15 @@ export class CompletingLifecycleService implements CoreServiceController {
     this.loaded = true;
     const operation = new InstallationLifecycleStore(this.storePath).read()?.coordinatorPayload.currentOperation;
     if (operation?.kind === 'BASELINE_ADOPT' && descriptor.programArguments.some((value) => value.includes('stable-launcher'))) {
-      setTimeout(() => {
-        void this.attest(descriptor);
-      }, 0);
+      if (process.platform === 'win32') {
+        const pending = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => this.attest(descriptor));
+        pendingAttestations.push(pending);
+        void pending.catch(() => undefined);
+      } else {
+        setTimeout(() => {
+          void this.attest(descriptor);
+        }, 0);
+      }
       return;
     }
     await this.attest(descriptor);

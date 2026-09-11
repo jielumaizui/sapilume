@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteContextRepository } from '../../adapters/sqlite/context-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
@@ -12,6 +13,7 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { AgentRuntime } from '../agent-runtime/agent-runtime.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import { CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
@@ -340,8 +342,10 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer'], outputB
 }
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('Context fixture cleanup failed', [
+    ...databases.map(() => () => databases.pop()?.close()),
+    ...directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 describe('global Context owner', () => {
@@ -450,7 +454,7 @@ describe('global Context owner', () => {
     expect(answerSignal).toBe(signal);
   });
 
-  it('persists cited answers and downgrades a stale qualification before delivery', async () => {
+  it('persists cited answers and downgrades a stale qualification before freezing the pack', async () => {
     let current = true;
     const answer = {
       kind: 'ANSWER' as const,
@@ -504,6 +508,39 @@ describe('global Context owner', () => {
       }),
     ).toMatchObject({ truncated: false, content: expect.stringContaining('blue policy') });
     expect(stale.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_evidence_answer_claims')?.count).toBe(0);
+    if (process.platform === 'win32') {
+      current = true;
+      const committed = harness(evidenceAnswer);
+      committed.setRevisions([revision('runtime-answer')]);
+      const prepare = committed.context.prepare.bind(committed.context);
+      const spy = vi.spyOn(committed.context, 'prepare').mockImplementation(async (input) => {
+        const result = await prepare(input);
+        expect(result.renderedContent).toContain('evidence:span-1');
+        current = false;
+        return result;
+      });
+      try {
+        const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(committed.database), committed.context, 1_500);
+        const input = { ...request(), turnId: 'runtime-stale-answer' };
+        const first = await runtime.beginTurnAndDeliverContext(input, () => 'ALLOWED');
+        expect(first).toHaveProperty('content');
+        if (!('content' in first)) throw new Error('expected a committed delivery');
+        expect(first.content).toContain('blue policy runtime-answer');
+        expect(first.content).not.toContain('evidence:span-1');
+        expect(first.delivery.contextPackIdentity).not.toBeNull();
+        const frozen = committed.context.readFrozen({
+          runId: first.record.runId,
+          nativeTurnId: input.nativeTurnId,
+          packIdentity: first.delivery.contextPackIdentity!,
+        });
+        expect(frozen?.content).toBe(first.content);
+        expect(await runtime.findRunForTurn(input.turnId)).toEqual(first);
+        expect(await runtime.beginTurnAndDeliverContext(input, () => 'ALLOWED')).toEqual(first);
+        expect(spy).toHaveBeenCalledTimes(1);
+      } finally {
+        spy.mockRestore();
+      }
+    }
   });
 
   it('rejects an answer citing evidence outside the prepared pack before persistence', async () => {

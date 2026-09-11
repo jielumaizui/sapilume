@@ -112,7 +112,7 @@ export function registerPortableRestoreRoutes(context: PortableRestoreRouteConte
           source: result.archive.producer,
           compatibility: {
             status: 'SUPPORTED',
-            targetDatabaseSchemaVersion: 32,
+            targetDatabaseSchemaVersion: 33,
             connectorVersion: 14,
             ownerSegmentVersion: 1,
           },

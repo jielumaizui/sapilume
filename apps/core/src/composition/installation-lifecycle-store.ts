@@ -22,6 +22,8 @@ import {
   InstallationLifecycleFileV3Schema,
   InstallationLifecyclePayloadSchema,
   InstallationLifecyclePayloadV3Schema,
+  PackageUpgradeFactsV3Schema,
+  PackageUpgradeFactsV4Schema,
   parseCurrentInstallationLifecyclePayload,
 } from './installation-lifecycle-contract.js';
 import {
@@ -33,6 +35,7 @@ import {
   PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPT_BYTES,
   PACKAGE_UPGRADE_MAX_CANDIDATE_RECEIPTS_BYTES,
 } from './installation-lifecycle-limits.js';
+import { publishLifecycleOperationArtifact, readLifecycleOperationEntry, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 
 export class InstallationLifecycleStoreInvalid extends Error {
   readonly code = 'INSTALLATION_LIFECYCLE_STORE_INVALID';
@@ -146,6 +149,9 @@ function assertPackageUpgradeTransition(current: InstallationLifecyclePayloadV3,
   }
   if (after.kind !== 'PACKAGE_UPGRADE' || after.operationId !== before.operationId) {
     throw invalid('package operation identity changed before terminal receipt');
+  }
+  if (current.launcherControl.operationControl?.status === 'FAILED' && next.launcherControl.operationControl?.status === 'RUNNING') {
+    throw invalid('failed package operation cannot return to RUNNING');
   }
 
   const beforePhase = before.phasePayload;
@@ -402,6 +408,99 @@ export class InstallationLifecycleStore {
       throw invalid('v3 CAS publication did not reopen at the next revision');
     }
     return reopened;
+  }
+
+  /** Rebinds only authenticated Windows package facts; all operation progress is preserved. */
+  migratePackageUpgradeFactsV3ToV4(
+    expectedRevision: number,
+    baton: InstallationLifecycleLockBaton,
+    input: {
+      readonly expectedArtifact: NonNullable<
+        NonNullable<InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']>['phasePayload']['operationArtifact']
+      >;
+      readonly targetInventory: Uint8Array;
+    },
+  ): InstallationLifecyclePayloadV3 {
+    this.requireBaton(baton);
+    const current = this.readV3();
+    if (current === null || current.launcherControl.storeRevision !== expectedRevision) {
+      throw new InstallationLifecycleStoreConflict(expectedRevision, current?.launcherControl.storeRevision ?? null);
+    }
+    const operation = current.coordinatorPayload.currentOperation;
+    if (
+      operation?.kind !== 'PACKAGE_UPGRADE' ||
+      current.launcherControl.applicationBarrier.mode !== 'CLOSED' ||
+      current.launcherControl.operationControl?.status !== 'ROLLED_BACK' ||
+      operation.phasePayload.phase !== 'FINALIZING' ||
+      current.launcherControl.installationState.mode !== 'ACTIVE' ||
+      current.launcherControl.installationState.activePair.platform !== 'win32' ||
+      sha256(canonicalJsonScj1(current.launcherControl.installationState.activePair, invalid)) !== operation.phasePayload.previousPairRef.pairSha256 ||
+      operation.phasePayload.targetPairRef === null ||
+      !sameExact(operation.phasePayload.operationArtifact, input.expectedArtifact)
+    ) {
+      throw invalid('package facts migration requires the exact rollback FINALIZING operation under its closed barrier');
+    }
+    const artifactInput = {
+      descriptor: input.expectedArtifact,
+      operationId: operation.operationId,
+      kind: operation.kind,
+      operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+    };
+    const legacy = PackageUpgradeFactsV3Schema.parse(readLifecycleOperationFacts(artifactInput));
+    if (
+      legacy.targetPair.platform !== 'win32' ||
+      input.expectedArtifact.rootIdentity.platform !== 'win32' ||
+      sha256(canonicalJsonScj1(legacy.previousPair, invalid)) !== operation.phasePayload.previousPairRef.pairSha256 ||
+      sha256(canonicalJsonScj1(legacy.targetPair, invalid)) !== operation.phasePayload.targetPairRef.pairSha256 ||
+      !sameExact(legacy.packageIdentity, operation.phasePayload.packageIdentity) ||
+      !sameExact(legacy.trustIdentity, operation.phasePayload.trustIdentity)
+    ) {
+      throw invalid('legacy package facts do not bind the same Windows operation');
+    }
+    const targetInventory = Buffer.from(input.targetInventory);
+    const facts = PackageUpgradeFactsV4Schema.parse({
+      ...legacy,
+      schema: 'PACKAGE_UPGRADE_FACTS_V4',
+      migrationSourceArtifact: input.expectedArtifact,
+      targetExecutableInventoryRef: {
+        path: 'target-executable-inventory.scj1',
+        contentSchema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+        bytes: targetInventory.length,
+        sha256: createHash('sha256').update(targetInventory).digest('hex'),
+      },
+    });
+    const previousInventory = readLifecycleOperationEntry({
+      ...artifactInput,
+      entryRef: legacy.previousExecutableInventoryRef,
+      contentSchema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+    });
+    const replacement = publishLifecycleOperationArtifact({
+      operationId: operation.operationId,
+      kind: operation.kind,
+      operationsRoot: artifactInput.operationsRoot,
+      platform: 'win32',
+      entries: [
+        { path: 'facts.scj1', contentSchema: facts.schema, content: Buffer.from(canonicalJsonScj1(facts, invalid), 'utf8') },
+        { path: legacy.previousExecutableInventoryRef.path, contentSchema: legacy.previousExecutableInventoryRef.contentSchema, content: previousInventory },
+        { path: facts.targetExecutableInventoryRef.path, contentSchema: facts.targetExecutableInventoryRef.contentSchema, content: targetInventory },
+      ],
+    });
+    if (!sameExact(readLifecycleOperationFacts({ ...artifactInput, descriptor: replacement }), facts) || !sameExact(this.readV3(), current)) {
+      throw invalid('package facts migration changed before its binding CAS');
+    }
+    const migrated = InstallationLifecyclePayloadV3Schema.parse({
+      ...current,
+      launcherControl: { ...current.launcherControl, storeRevision: expectedRevision + 1 },
+      coordinatorPayload: {
+        ...current.coordinatorPayload,
+        currentOperation: { ...operation, phasePayload: { ...operation.phasePayload, operationArtifact: replacement } },
+      },
+    });
+    replaceUtf8RegularFileNoFollow(this.path, encodeV3(migrated));
+    fsyncDirectory(dirname(this.path));
+    const reopened = this.readV3();
+    if (!sameExact(reopened, migrated)) throw invalid('package facts migration did not reopen exactly');
+    return migrated;
   }
 
   /** Strict one-time v1 → v2 CAS; v1 bytes remain untouched on every rejection. */

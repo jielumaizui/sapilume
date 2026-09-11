@@ -18,6 +18,7 @@ import {
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
+  waitForLauncherOpen,
   waitForProcessMessage,
 } from './process-message';
 
@@ -82,47 +83,7 @@ export async function openControlCenter(
     env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
-    let adapterUrl: string | null = null;
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'browser-open') {
-        if (adapterUrl !== null || message.url === undefined) {
-          cleanup();
-          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-          return;
-        }
-        adapterUrl = message.url;
-      } else if (message.type === 'launcher-done') {
-        if (adapterUrl === null || message.canonicalUrl === undefined) {
-          cleanup();
-          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-          return;
-        }
-        cleanup();
-        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-      } else if (message.type === 'fatal') {
-        cleanup();
-        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectOpen(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
+  const opened = await waitForLauncherOpen(child);
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   const initialUrl = new URL(opened.openedUrl);
   initialUrl.pathname = initialPath;

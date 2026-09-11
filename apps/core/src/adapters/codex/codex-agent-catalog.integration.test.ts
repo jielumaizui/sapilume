@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { openDatabase, type SqliteDatabase } from '../sqlite/database.js';
 import { runMigrations } from '../sqlite/migrations.js';
 import { SqliteUserControlRepository } from '../sqlite/user-control-repository.js';
@@ -134,8 +135,7 @@ describe('LocalAgentGateway catalog sync', () => {
   });
 
   afterEach(() => {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
+    productionResourceCleanupPolicy.run('Codex catalog fixture cleanup failed', [() => db?.close(), () => rmSync(dir, { recursive: true, force: true })]);
   });
 
   function gatewayWith(probe: CodexInstallationProbe, pluginProbe: CodexPluginProbe = pluginProbeReturning(PLUGIN_NOT_INSTALLED)): LocalAgentGateway {
@@ -319,18 +319,24 @@ describe('LocalAgentGateway catalog sync', () => {
     });
 
     const first = gateway.syncCatalog({ initialDeploymentSync: true });
-    await firstStarted;
-    const second = gateway.syncCatalog({ initialDeploymentSync: false });
-    await Promise.resolve();
-    expect(probeCount).toBe(1);
+    let second: Promise<unknown> | null = null;
+    try {
+      await firstStarted;
+      second = gateway.syncCatalog({ initialDeploymentSync: false });
+      await Promise.resolve();
+      expect(probeCount).toBe(1);
 
-    releaseFirst();
-    await Promise.all([first, second]);
-    expect(events).toEqual(['first-started', 'first-finished', 'second-started']);
-    expect(codexProvider(gateway)).toMatchObject({
-      preference: 'disabled',
-      observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },
-    });
+      releaseFirst();
+      await Promise.all([first, second]);
+      expect(events).toEqual(['first-started', 'first-finished', 'second-started']);
+      expect(codexProvider(gateway)).toMatchObject({
+        preference: 'disabled',
+        observed: { state: 'CONNECTING', reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' } },
+      });
+    } finally {
+      releaseFirst();
+      await Promise.allSettled(second === null ? [first] : [first, second]);
+    }
   });
 
   it('does not publish a new observed catalog when its commit participant fails', async () => {
@@ -627,6 +633,24 @@ describe('LocalAgentGateway catalog sync', () => {
         version: null,
         configured: false,
       },
+    });
+  });
+
+  it('reports an unregistered Windows cache as missing without advertising its MCP as configured', async () => {
+    const gateway = gatewayWith(
+      probeReturning(CLI_COMPATIBLE),
+      pluginProbeReturning({
+        ...PLUGIN_INSTALLED,
+        pluginRegistered: false,
+        pluginInstalled: false,
+        pluginEnabled: false,
+      }),
+    );
+    await gateway.syncCatalog({ initialDeploymentSync: true });
+    expect(codexProvider(gateway).observed).toMatchObject({
+      state: 'CONNECTING',
+      reason: { code: 'CODEX_PLUGIN_NOT_INSTALLED' },
+      integration: { installed: false, configured: false, version: PLUGIN_INSTALLED.installedVersion },
     });
   });
 

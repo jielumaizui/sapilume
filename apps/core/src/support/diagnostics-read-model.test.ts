@@ -1,5 +1,6 @@
+import { productionResourceCleanupPolicy } from './resource-cleanup.js';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,9 +24,15 @@ import {
 } from './diagnostics-read-model.js';
 
 const tempDirs: string[] = [];
+const databases: ReturnType<typeof openDatabase>[] = [];
 
 afterEach(() => {
-  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('diagnostics-read-model.test.ts fixture cleanup failed', [
+    ...databases.splice(0).map((database) => () => {
+      if (database.isOpen) database.close();
+    }),
+    ...tempDirs.map(() => () => rmSync(tempDirs.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 function packageFile(contents: string): URL {
@@ -40,6 +47,7 @@ function databaseHarness(): SqliteDatabase {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-diagnostics-'));
   tempDirs.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+  if (process.platform === 'win32') databases.push(database);
   runMigrations(database, defaultMigrationsDir);
   return database;
 }
@@ -51,6 +59,7 @@ function installedHarness(childEntrypoint: string) {
   const temporaryRoot = join(dataRoot, 'diagnostic-temp');
   mkdirSync(temporaryRoot);
   const database = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+  if (process.platform === 'win32') databases.push(database);
   runMigrations(database, defaultMigrationsDir);
   const activePairBindingId = randomBytes(32).toString('hex');
   const installationId = randomUUID();
@@ -90,12 +99,19 @@ function installedHarness(childEntrypoint: string) {
   return { database, dataRoot, temporaryRoot, diagnostics, cutReads: () => cutReads };
 }
 
-async function waitForRunDirectory(temporaryRoot: string): Promise<void> {
+async function waitForHangPoint(temporaryRoot: string): Promise<void> {
   for (let attempt = 0; attempt < 200; attempt += 1) {
-    if (readdirSync(temporaryRoot).length === 1) return;
+    const runs = readdirSync(temporaryRoot);
+    if (runs.length === 1) {
+      const marker = join(temporaryRoot, runs[0]!, 'diagnostic-hang-BEFORE_OUTPUT.json');
+      if (existsSync(marker)) {
+        expect(JSON.parse(readFileSync(marker, 'utf8'))).toMatchObject({ point: 'BEFORE_OUTPUT', pid: expect.any(Number) });
+        return;
+      }
+    }
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
-  throw new Error('TEST_DIAGNOSTIC_RUN_DID_NOT_START');
+  throw new Error('TEST_DIAGNOSTIC_CHILD_DID_NOT_REACH_HANG_POINT');
 }
 
 describe('installed core version diagnostics', () => {
@@ -221,6 +237,7 @@ describe('global diagnostics owner summaries', () => {
     const temporaryRoot = join(dataRoot, 'diagnostic-temp');
     mkdirSync(temporaryRoot);
     const database = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.push(database);
     runMigrations(database, defaultMigrationsDir);
     const installationId = randomUUID();
     const activePairBindingId = randomBytes(32).toString('hex');
@@ -286,7 +303,7 @@ describe('global diagnostics owner summaries', () => {
     });
     const second = expect(secondCall).rejects.toThrow(DiagnosticsFullRunCancelled);
     try {
-      await waitForRunDirectory(harness.temporaryRoot);
+      await waitForHangPoint(harness.temporaryRoot);
       expect(harness.cutReads()).toBe(1);
       expect(readdirSync(harness.temporaryRoot)).toHaveLength(1);
       controllers[0].abort();
@@ -310,15 +327,17 @@ describe('global diagnostics owner summaries', () => {
     const controllers = Array.from({ length: DIAGNOSTIC_FULL_RUN_MAXIMUM_CALLERS }, () => new AbortController());
     const calls = controllers.map((controller) => harness.diagnostics.fullRecheck(controller.signal));
     try {
-      await waitForRunDirectory(harness.temporaryRoot);
+      await waitForHangPoint(harness.temporaryRoot);
       await expect(harness.diagnostics.fullRecheck(new AbortController().signal)).rejects.toThrow(DiagnosticsFullRunBusy);
       expect(harness.cutReads()).toBe(1);
     } finally {
       for (const controller of controllers) controller.abort();
       await Promise.allSettled(calls);
-      expect(readdirSync(harness.temporaryRoot)).toEqual([]);
-      expect(boundedChildProcessUnconfirmedPids()).toEqual([]);
-      harness.database.close();
+      productionResourceCleanupPolicy.run('diagnostics capacity fixture cleanup failed', [
+        () => expect(readdirSync(harness.temporaryRoot)).toEqual([]),
+        () => expect(boundedChildProcessUnconfirmedPids()).toEqual([]),
+        () => harness.database.close(),
+      ]);
     }
   });
 });

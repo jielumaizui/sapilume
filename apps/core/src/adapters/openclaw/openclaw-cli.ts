@@ -1,5 +1,5 @@
 import { cliProcessInvocation } from '../agent-connector/cli-process-invocation.js';
-import { runCliProcess } from '../agent-connector/cli-process-runner.js';
+import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 
 export interface OpenClawCommandResult {
   readonly exitCode: number;
@@ -19,7 +19,7 @@ export interface OpenClawCommandRunner {
 export const processOpenClawCommandRunner: OpenClawCommandRunner = {
   async run(input) {
     const invocation = cliProcessInvocation({ executable: input.executable, args: input.args, environment: input.environment });
-    const { error, stdout, stderr } = await runCliProcess({ invocation, timeoutMs: input.timeoutMs, maxBuffer: 4 * 1024 * 1024 });
+    const { error, stdout, stderr } = await new CliProcessRunner().run({ invocation, timeoutMs: input.timeoutMs, maxBuffer: 4 * 1024 * 1024 });
     const exitCode = (error as (NodeJS.ErrnoException & { code?: number }) | null)?.code;
     if (error !== null && typeof exitCode !== 'number') throw error;
     return {

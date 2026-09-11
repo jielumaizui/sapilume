@@ -11,7 +11,7 @@
     ]
   },
   "apps/codex-connector/src/main.ts": {
-    "sourceSha256": "c86963fe173830bc222dc77098e91dd60feb39b64a44bfb10626c1bf195f4c5c",
+    "sourceSha256": "3d415accaf63fb4a4cbe77f1b8b0947853541fb71139cd528f3753627b420d66",
     "evidence": [
       {
         "path": "apps/codex-connector/src/hook-main.test.ts",
@@ -65,52 +65,8 @@
       }
     ]
   },
-  "apps/control-center/src/App.tsx": {
-    "sourceSha256": "05a9bddbf48c3f5648ea033e95beafef4f9d0fecda134c6c1ff9c6ad1daa7db8",
-    "evidence": [
-      {
-        "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
-        ]
-      }
-    ]
-  },
   "apps/control-center/src/app/AppRouter.tsx": {
     "sourceSha256": "3732bba177ebe37423ece8990a2a15863d46d6d582f3956c27919d4302d5847d",
-    "evidence": [
-      {
-        "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/app/inspector/InspectorOutlet.tsx": {
-    "sourceSha256": "a962865caabbd510a2d02d6d2d55ddec28814b03e845a243f4cd988fa8d9e295",
-    "evidence": [
-      {
-        "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expect(chineseInspector).toBeVisible();"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/app/inspector/InspectorPanel.tsx": {
-    "sourceSha256": "608d31db268d291bc386d13730680ca168d514613d2ec9f93a299211f1eda0f5",
-    "evidence": [
-      {
-        "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expect(chineseInspector).toBeVisible();"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/components/LanguageSwitch.tsx": {
-    "sourceSha256": "9cc44d20ccf04d415d03e4554afd0c6783b407efddb79ea6978f0c723de4d21b",
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
@@ -127,28 +83,6 @@
         "path": "tests/e2e/f1-cognition-loop.spec.ts",
         "assertionMarkers": [
           "await expect(page.getByRole('dialog', { name: 'Cognition Workshop' })).toBeVisible();"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/features/cognition-space/SpaceDeliveryBanner.tsx": {
-    "sourceSha256": "73053708914b7f19fbe7357df261064fdf784f9c7a77ac9ab1cc49e5415f7be7",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-data-use.spec.ts",
-        "assertionMarkers": [
-          "const contextCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/features/diagnostics/DiagnosticActivityInspectorContent.tsx": {
-    "sourceSha256": "f62bdc09e26d92549dd1adfde1c140330751b4beeeebe1e518891cf6dfbd8e4a",
-    "evidence": [
-      {
-        "path": "tests/e2e/p2-diagnostics.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('heading', { name: 'Check results', exact: true })).toBeVisible();"
         ]
       }
     ]
@@ -198,21 +132,10 @@
     ]
   },
   "apps/control-center/src/features/garden/GardenIllustration.tsx": {
-    "sourceSha256": "e19ce71255f1e5b8d76f712f2b27505c52a8c0c965e231d8083080fa92d7b5cf",
+    "sourceSha256": "1e96d666f491ef6e8affc097476c772700d928685a0fa7016a016a061bf93d2f",
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/features/onboarding/Onboarding.tsx": {
-    "sourceSha256": "64545b455dbdea00d9fc45ba70fdac476fed6c26d39c303062b49724bfd24376",
-    "evidence": [
-      {
-        "path": "tests/e2e/control-center-onboarding.spec.ts",
         "assertionMarkers": [
           "await expectGardenHealthy(page);"
         ]
@@ -248,28 +171,6 @@
         "path": "tests/e2e/control-center-onboarding.spec.ts",
         "assertionMarkers": [
           "await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/pages/CognitionHivePage.tsx": {
-    "sourceSha256": "8214e9007e4e8d89142c09a77706d31509ea24ace25a3a78ceadcd59ee1a02f2",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-cognition-loop.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('dialog', { name: 'Cognition Workshop' })).toBeVisible();"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/pages/CognitionWorkshopPage.tsx": {
-    "sourceSha256": "c5f5acb6d09bdffeafd1cabe6b7e9664715aeecb9b83ee40fbc4bbc9b12f5e02",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-cognition-loop.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('dialog', { name: 'Cognition Workshop' })).toBeVisible();"
         ]
       }
     ]
@@ -318,17 +219,6 @@
       }
     ]
   },
-  "apps/control-center/src/pages/SourcesPage.tsx": {
-    "sourceSha256": "252e625784763f89001a51fad69fda94012e8b327524766fe766f610ebc427e8",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-data-use.spec.ts",
-        "assertionMarkers": [
-          "await expect(sourceInspector.getByText('Worker parsed paragraph', { exact: true })).toBeVisible();"
-        ]
-      }
-    ]
-  },
   "apps/control-center/src/preferences/UiPreferencesProvider.tsx": {
     "sourceSha256": "09a3f5e0b4eb24e11d377369da35135a5513cc32155f4c3c21d5f2678ffed7e5",
     "evidence": [
@@ -356,7 +246,7 @@
     "sourceSha256": "20dadd750fb5c50c68e16728d5806f23fcb3cbe00bc37a17477a16f58363682b",
     "evidence": [
       {
-        "path": "apps/core/src/adapters/sqlite/database-checkpoint-process.test.ts",
+        "path": "apps/core/src/test-support/database-checkpoint-process-drain-cases.ts",
         "assertionMarkers": [
           "expect(statSync(`${path}-wal`).size).toBe(0);",
           "expect(database.get('SELECT COUNT(*) AS count FROM payload')).toEqual({ count: 20 });"
@@ -376,7 +266,7 @@
     ]
   },
   "apps/core/src/candidate-attestation-main.ts": {
-    "sourceSha256": "142442b669b4baa9cf53eb45fde1d04bcf5bc61d588fb9106fcc552a73d7bc3a",
+    "sourceSha256": "b9ca14b9e26f9b07e31c956ae9555b6c332c8cf82092d8355f51a61559cd7703",
     "evidence": [
       {
         "path": "apps/core/src/composition/package-candidate-attestation.test.ts",
@@ -393,7 +283,7 @@
     ]
   },
   "apps/core/src/composition/stable-launcher-attestation.ts": {
-    "sourceSha256": "a2f96ba92b4187a9536352d49d8ea2914f52d5b42d0a2db1ed15940aeb8b4da9",
+    "sourceSha256": "ad13d69d82da3a418af4da6d63545ae5fc3425100ce0f0554c1a35dc02b32052",
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",

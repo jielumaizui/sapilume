@@ -5,12 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import {
-  isWindowsOfficeSandboxCleanupFailure,
-  secureNativeFiles,
-  WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED,
-  type WindowsOfficeSandboxProcessPin,
-} from './secure-native-files.js';
+import { secureNativeFiles, WINDOWS_OFFICE_SANDBOX_CLEANUP_FAILED, type WindowsOfficeSandboxProcessPin } from './secure-native-files.js';
 
 const nativeWindowsCi = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1';
 const launcherPath = fileURLToPath(new URL('../build/Release/windows_office_sandbox_launcher.exe', import.meta.url));
@@ -425,18 +420,6 @@ function removeOwnerRoot(path: string): void {
   rmSync(path, { force: true, recursive: true, maxRetries: 100, retryDelay: 50 });
 }
 
-async function deleteProfileEventually(profile: string, workspace: string): Promise<void> {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    try {
-      secureNativeFiles.deleteWindowsOfficeSandboxProfile(profile, workspace);
-      return;
-    } catch (error) {
-      if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === 39) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-  }
-}
-
 async function waitForExit(child: HarnessChild, timeoutMs: number): Promise<number | null> {
   return (await waitForHarnessClose(child, timeoutMs)).code;
 }
@@ -529,8 +512,8 @@ async function finishNativeOfficeFixture(fixture: NativeOfficeFixture, primary?:
   let profileClean = !fixture.profileCreated;
   if (processesSettled && fixture.profileCreated) {
     for (const cleanup of fixture.beforeProfileDelete ?? []) await attempt(cleanup);
-    await attempt(async () => {
-      await deleteProfileEventually(fixture.profile, fixture.workspace);
+    await attempt(() => {
+      secureNativeFiles.deleteWindowsOfficeSandboxProfile(fixture.profile, fixture.workspace);
       profileClean = true;
     });
   } else if (!processesSettled) {
@@ -581,8 +564,9 @@ describe.skipIf(!nativeWindowsCi)('Windows Office sandbox native workspace', () 
       ],
     };
     await runNativeOfficeFixture(fixture, async () => {
-      expect(secureNativeFiles.createWindowsOfficeSandboxProfile(name, workspace)).toBe(workspace);
+      const createdWorkspace = secureNativeFiles.createWindowsOfficeSandboxProfile(name, workspace);
       fixture.profileCreated = true;
+      expect(createdWorkspace).toBe(workspace);
       expect(secureNativeFiles.assertWindowsOfficeSandboxWorkspace(name, workspace)).toBe(workspace);
 
       foreignAce = true;
@@ -669,9 +653,9 @@ describe.skipIf(!nativeWindowsCi)('Windows Office sandbox native workspace', () 
           label,
           { expectedParentPid: process.pid, profileName: name },
         );
-      const preReady = launch('pre-ready exact-termination sandbox launcher');
-      await terminateHarnessChild(preReady);
-      expect(preReady.settled).toBe(true);
+      fixture.child = launch('pre-ready exact-termination sandbox launcher');
+      await terminateHarnessChild(fixture.child);
+      expect(fixture.child.settled).toBe(true);
 
       fixture.child = launch('exact-termination sandbox launcher');
       fixture.workerPid = await waitForHarnessMessage(fixture.child, 5_000, (message) => workerPidFrom(message, 'exact-termination worker'));
@@ -790,9 +774,9 @@ worker.once('message', (message) => process.send?.(
       profileCreated: false,
       workspace: firstWorkspace,
       afterCleanup: [
-        async () => {
+        () => {
           mkdirSync(firstRoot, { recursive: true });
-          await deleteProfileEventually(name, firstWorkspace);
+          secureNativeFiles.deleteWindowsOfficeSandboxProfile(name, firstWorkspace);
           removeOwnerRoot(firstRoot);
         },
       ],
@@ -813,8 +797,9 @@ worker.once('message', (message) => process.send?.(
       workspace: replacementWorkspace,
     };
     await runNativeOfficeFixture(replacement, async () => {
-      expect(secureNativeFiles.createWindowsOfficeSandboxProfile(name, replacementWorkspace)).toBe(replacementWorkspace);
+      const createdWorkspace = secureNativeFiles.createWindowsOfficeSandboxProfile(name, replacementWorkspace);
       replacement.profileCreated = true;
+      expect(createdWorkspace).toBe(replacementWorkspace);
     });
   });
 

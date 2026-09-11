@@ -455,6 +455,7 @@ describe('online backup/restore through the loopback API', () => {
     let reprobe: ReturnType<typeof http> | undefined;
     let restore: ReturnType<typeof http> | undefined;
     let queuedRead: ReturnType<typeof http> | undefined;
+    let waitingTimer: ReturnType<typeof setTimeout> | undefined;
     try {
       reprobe = http('POST', `${session.base}/api/v1/agents/reprobe`, session.headers, '{}');
       void reprobe.catch(() => undefined);
@@ -467,10 +468,13 @@ describe('online backup/restore through the loopback API', () => {
 
       const early = await Promise.race([
         Promise.all([restore, queuedRead]).then(() => 'settled' as const),
-        new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 50)),
+        new Promise<'waiting'>((resolve) => {
+          waitingTimer = setTimeout(() => resolve('waiting'), 50);
+        }),
       ]);
       expect(early).toBe('waiting');
     } finally {
+      if (process.platform === 'win32') clearTimeout(waitingTimer);
       blockProbe = false;
       releaseProbe.resolve();
       await Promise.allSettled([reprobe, restore, queuedRead].filter((pending) => pending !== undefined));

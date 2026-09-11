@@ -1,5 +1,5 @@
 import { win32 } from 'node:path';
-import { runCliProcess } from '../agent-connector/cli-process-runner.js';
+import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 
 const WINDOWS_CODEX_SCRIPT = Buffer.from(
   `
@@ -83,6 +83,7 @@ export interface CodexCliRunner {
 
 export interface CodexCliFailed {
   readonly processErrorCode?: string | number;
+  readonly processSettlement?: Promise<void>;
 }
 
 export class CodexCliFailed extends Error {
@@ -94,6 +95,9 @@ export class CodexCliFailed extends Error {
     if (processFailure !== undefined) {
       Object.defineProperty(this, 'cause', { configurable: true, value: processFailure });
       if (processFailure.code !== undefined) Object.defineProperty(this, 'processErrorCode', { configurable: true, value: processFailure.code });
+      if ('processSettlement' in processFailure && processFailure.processSettlement instanceof Promise) {
+        Object.defineProperty(this, 'processSettlement', { configurable: true, value: processFailure.processSettlement });
+      }
     }
   }
 }
@@ -110,7 +114,7 @@ export class ProcessCodexCliRunner implements CodexCliRunner {
 
   run(args: string[], codexHome: string): Promise<string> {
     const invocation = codexProcessInvocation({ args, codexHome, executable: this.executable });
-    return runCliProcess({ invocation, timeoutMs: this.timeoutMs, maxBuffer: 1024 * 1024 }).then(({ error, stdout, stderr }) => {
+    return new CliProcessRunner().run({ invocation, timeoutMs: this.timeoutMs, maxBuffer: 1024 * 1024 }).then(({ error, stdout, stderr }) => {
       if (error !== null) {
         const processFailure = error as Error & { readonly code?: string | number | undefined };
         if (isProcessCleanupFailure(processFailure)) throw new CodexCliFailed(args, processFailure.message, processFailure);
@@ -132,18 +136,20 @@ export async function probeCodexCliVersion(input: {
       codexHome: input.codexHome,
       executable: input.executable,
     });
-    return runCliProcess({ invocation, timeoutMs: input.timeoutMs, maxBuffer: 1024 * 1024 }).then(({ error, stdout }) =>
-      error === null
-        ? { versionOutput: stdout, error: null }
-        : (error as NodeJS.ErrnoException).code === 'ENOENT'
-          ? { versionOutput: null, error: null }
-          : { versionOutput: null, error: error.message },
-    );
+    return new CliProcessRunner()
+      .run({ invocation, timeoutMs: input.timeoutMs, maxBuffer: 1024 * 1024 })
+      .then(({ error, stdout }) =>
+        error === null
+          ? { versionOutput: stdout, error: null }
+          : (error as NodeJS.ErrnoException).code === 'ENOENT'
+            ? { versionOutput: null, error: null }
+            : { versionOutput: null, error: error.message },
+      );
   }
 
   const invocation = codexProcessInvocation({ args: [], codexHome: input.codexHome });
   const args = invocation.args.map((argument, index) => (index === invocation.args.length - 1 ? WINDOWS_CODEX_VERSION_SCRIPT : argument));
-  return runCliProcess({ invocation: { ...invocation, args }, timeoutMs: input.timeoutMs, maxBuffer: 1024 * 1024 }).then(({ error, stdout }) => {
+  return new CliProcessRunner().run({ invocation: { ...invocation, args }, timeoutMs: input.timeoutMs, maxBuffer: 1024 * 1024 }).then(({ error, stdout }) => {
     if (error !== null) return { versionOutput: null, error: error.message };
     try {
       const parsed = JSON.parse(stdout) as { found?: unknown; output?: unknown };

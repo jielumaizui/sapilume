@@ -160,7 +160,7 @@ export const HERMES_PLUGIN_NOT_PROBED: HermesPluginStatus = {
   error: 'plugin probe has not run',
 };
 
-function compareVersions(left: string, right: string): number | null {
+export function compareHermesVersions(left: string, right: string): number | null {
   const leftParts = /^(\d+)\.(\d+)\.(\d+)$/u.exec(left);
   const rightParts = /^(\d+)\.(\d+)\.(\d+)$/u.exec(right);
   if (leftParts === null || rightParts === null) return null;
@@ -205,8 +205,7 @@ export function hermesObservedState(
     return result('ERROR', 'HERMES_PROBE_FAILED');
   }
   if (detection.cli.version === null) return result('WAITING_FOR_AGENT', 'HERMES_NOT_FOUND');
-  const versionOrder = compareVersions(detection.cli.version, policy.minSupportedVersion);
-  if (versionOrder === null || versionOrder < 0) return result('INCOMPATIBLE', 'HERMES_VERSION_UNSUPPORTED');
+  if ((compareHermesVersions(detection.cli.version, policy.minSupportedVersion) ?? -1) < 0) return result('INCOMPATIBLE', 'HERMES_VERSION_UNSUPPORTED');
   if (plugin.damaged) return result('ERROR', 'HERMES_PLUGIN_DAMAGED');
   if (!plugin.configured) return result('CONNECTING', 'HERMES_PLUGIN_NOT_CONFIGURED');
   if (plugin.definitionDigest === null || detection.installationId === null) {

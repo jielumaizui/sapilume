@@ -50,8 +50,22 @@ export function withoutClaudeCodeSapilumeHookCommand(value: unknown, expectation
   return { ...entry, hooks: retained };
 }
 
-export function isExpectedClaudeCodeHook(value: unknown, expectation: ClaudeCodeHookExpectation, event: ClaudeCodeHookEvent): boolean {
+function isExpectedClaudeCodeHook(value: unknown, expectation: ClaudeCodeHookExpectation, event: ClaudeCodeHookEvent): boolean {
   return canonicalJson(value) === canonicalJson(claudeCodeExpectedHook(expectation, event));
+}
+
+export function claudeCodeHookOwnership(hooks: unknown, expectation: ClaudeCodeHookExpectation): 'ABSENT' | 'EXACT' | 'PARTIAL_CONFLICT' {
+  if (typeof hooks !== 'object' || hooks === null || Array.isArray(hooks)) return 'ABSENT';
+  const eventStates = CLAUDE_CODE_HOOK_EVENTS.map((event) => {
+    const entries = (hooks as Record<string, unknown>)[event];
+    const ownedEntries = Array.isArray(entries) ? entries.filter((entry) => isClaudeCodeSapilumeHookEntry(entry, expectation)) : [];
+    return {
+      ownedEntryCount: ownedEntries.length,
+      exact: Array.isArray(entries) && ownedEntries.length === 1 && entries.filter((entry) => isExpectedClaudeCodeHook(entry, expectation, event)).length === 1,
+    };
+  });
+  if (eventStates.every((event) => event.exact)) return 'EXACT';
+  return eventStates.some((event) => event.ownedEntryCount > 0) ? 'PARTIAL_CONFLICT' : 'ABSENT';
 }
 
 export function claudeCodeHookDefinitionDigest(expectation: ClaudeCodeHookExpectation): string {

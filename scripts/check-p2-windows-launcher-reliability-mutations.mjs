@@ -90,10 +90,10 @@ export const WINDOWS_LAUNCHER_RELIABILITY_MUTATIONS = [
     'kOfficeCleanupMaxEntries = SIZE_MAX',
   ],
   [
-    'Office workspace cleanup loses its exact missing-path classifier',
+    'Office workspace cleanup refuses an exception classified as a missing path',
     'packages/agent-connector-bridge/native/secure_files_windows_office_support.cc',
-    'bool take_missing_office_path_exception(napi_env env) {',
-    'bool ignore_missing_office_path_exception(napi_env env) {',
+    '  if (!missing)\n    napi_throw(env, failure);\n  return missing;',
+    '  if (!missing)\n    napi_throw(env, failure);\n  return false;',
   ],
   [
     'Office workspace cleanup rejects a missing parent path',
@@ -212,10 +212,10 @@ export const WINDOWS_LAUNCHER_RELIABILITY_MUTATIONS = [
     'does not prove exact profile retirement after its workspace parent is absent',
   ],
   [
-    'Office native integration retries an untyped cleanup failure',
+    'Office native integration regains a cleanup retry outside the production owner',
     'packages/agent-connector-bridge/src/windows-office-sandbox.windows-ci.integration.test.ts',
-    'if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === 39) throw error;',
-    'if (attempt === 39) throw error;',
+    '      secureNativeFiles.deleteWindowsOfficeSandboxProfile(fixture.profile, fixture.workspace);\n',
+    '      deleteProfileEventually(fixture.profile, fixture.workspace);\n',
   ],
   [
     'Office worker test teardown regains fail-fast cleanup',

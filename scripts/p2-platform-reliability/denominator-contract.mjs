@@ -224,11 +224,7 @@ export function checkPlatformDenominatorContract(context) {
   requireText(commandWorker, '  seedCognitionFixtures({\n    database: stack.db,', 'E2E export worker bypasses the canonical batched seeder');
   if (commandWorker.includes('INSERT INTO cg_triggers')) fail('E2E export worker restores a handwritten Cognition seeder');
   for (const [path, text, detail] of [
-    [
-      'tests/e2e/owned-browser-profile.ts',
-      '() => operations.removeProfile?.(profile) ?? rmSync(profile, { recursive: true, force: true })',
-      'owned E2E browser profile loses exact removal',
-    ],
+    ['tests/e2e/owned-browser-profile.ts', '() => rmSync(profile, { recursive: true, force: true })', 'owned E2E browser profile loses exact removal'],
     [
       'tests/e2e/f1-model-profile.spec.ts',
       '    const port = await listenOnLoopback(this.server);\n',

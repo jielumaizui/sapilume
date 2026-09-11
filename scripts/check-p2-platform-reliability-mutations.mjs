@@ -3,7 +3,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:f
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 
-import { isWindowsProcessStartupFailure, runWithWindowsProcessStartupRecovery } from './p2-gate-runtime.mjs';
+import { isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 import { PLATFORM_RELIABILITY_MUTATIONS } from './p2-platform-reliability/mutation-manifest.mjs';
 
 const SOURCE_ROOT = resolve(import.meta.dirname, '..');
@@ -32,13 +32,11 @@ function replaceExactly(source, search, replacement, name) {
 }
 
 function check(root) {
-  return runWithWindowsProcessStartupRecovery(() =>
-    spawnSync(process.execPath, [join(root, 'scripts/check-p2-platform-reliability.mjs'), '--root', root], {
-      cwd: root,
-      encoding: 'utf8',
-      maxBuffer: 1024 * 1024,
-    }),
-  );
+  return spawnSync(process.execPath, [join(root, 'scripts/check-p2-platform-reliability.mjs'), '--root', root], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 1024 * 1024,
+  });
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'sapilume-platform-mutations-'));
@@ -53,7 +51,7 @@ try {
   const baseline = check(scratch);
   if (baseline.error !== undefined) throw new Error(`isolated baseline launcher failed: ${baseline.error.message}`);
   if (isWindowsProcessStartupFailure(baseline)) {
-    throw new Error('isolated baseline failed to initialize with Windows status 0xC0000142 after one bounded recovery attempt');
+    throw new Error('isolated baseline failed to initialize with Windows status 0xC0000142');
   }
   if (baseline.status !== 0) throw new Error(`isolated baseline failed\n${baseline.stdout}\n${baseline.stderr}`);
   for (const [name, target, search, replacement] of PLATFORM_RELIABILITY_MUTATIONS) {
@@ -64,7 +62,7 @@ try {
     writeFileSync(path, original);
     if (mutated.error !== undefined) throw new Error(`${name}: checker launcher failed: ${mutated.error.message}`);
     if (isWindowsProcessStartupFailure(mutated)) {
-      throw new Error(`${name}: checker failed to initialize with Windows status 0xC0000142 after one bounded recovery attempt`);
+      throw new Error(`${name}: checker failed to initialize with Windows status 0xC0000142`);
     }
     const output = `${mutated.stdout}${mutated.stderr}`;
     if (mutated.status === 0) {
@@ -96,7 +94,7 @@ runP2SourceAdverseMutationGate([
   {
     name: 'DACL seal failure leaks the opened output handle',
     target: 'apps/core/src/composition/backup-archive.ts',
-    search: '    await handle.close();\n',
+    search: '      await handle.close();\n',
     replacement: '',
     suite: 'src/composition/backup-archive.test.ts',
     testNamePattern: 'closes a newly opened output when Windows owner-only sealing fails',
@@ -104,7 +102,7 @@ runP2SourceAdverseMutationGate([
   {
     name: 'native Windows error detail is discarded at the connector boundary',
     target: 'packages/agent-connector-bridge/src/safe-files.ts',
-    search: '  throw new ConnectorPathRejected(code, path, nativeError?.message);\n',
+    search: "  throw new ConnectorPathRejected(code, path, nativeError?.message, process.platform === 'win32' ? error : undefined);\n",
     replacement: '  throw new ConnectorPathRejected(code, path);\n',
     package: '@sapilume/agent-connector-bridge',
     suite: 'src/safe-files-error.test.ts',
@@ -144,6 +142,22 @@ if (process.platform === 'win32') {
       search: '        stableLauncher: replacedStableLauncher,\n',
       replacement: '',
       suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+    },
+    {
+      name: 'Windows verified exchange creates a replacement connection',
+      target: 'packages/agent-connector-bridge/src/core-client.ts',
+      search: 'if (socket !== undefined) {',
+      replacement: 'if (false) {',
+      package: '@sapilume/agent-connector-bridge',
+      suite: 'src/core-client.test.ts',
+    },
+    {
+      name: 'Windows exchange accepts the wrong runtime identity',
+      target: 'packages/agent-connector-bridge/src/core-client.ts',
+      search: 'parsed.data.runtimeId !== input.runtimeId ||',
+      replacement: '',
+      package: '@sapilume/agent-connector-bridge',
+      suite: 'src/core-client.test.ts',
     },
     {
       name: 'Windows connector data root ignores the explicit home directory owner',

@@ -13,7 +13,7 @@ import {
 } from './source-evidence-row-codec.js';
 import { SOURCE_COLUMNS } from './source-evidence-sql.js';
 
-/** Source identity and mutable organization leaf; no other table family is writable here. */
+/** Source identity and mutable organization persistence, with ReadModelStore change receipts. */
 export abstract class SqliteSourceOrganizationRepository {
   constructor(
     protected readonly db: SqliteDatabase,

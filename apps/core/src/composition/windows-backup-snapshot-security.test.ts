@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,7 +8,10 @@ import { windowsBackupSnapshotSecurity } from './windows-backup-snapshot-securit
 
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'fixture directory cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe.runIf(process.platform === 'win32')('Windows rollback snapshot security', () => {

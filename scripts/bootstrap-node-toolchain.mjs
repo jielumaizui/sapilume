@@ -36,7 +36,11 @@ function fail(message) {
 }
 
 function checkedCommand(commandName, argumentsList) {
-  const result = spawnSync(commandName, argumentsList, { encoding: 'utf8', maxBuffer: 64 * 1024 });
+  const result = spawnSync(commandName, argumentsList, {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024,
+    ...(process.platform === 'win32' ? { timeout: 10_000, windowsHide: true } : {}),
+  });
   if (result.error !== undefined || result.status !== 0) {
     fail(`published runtime check failed: ${result.error?.message ?? result.stderr.trim()}`);
   }
@@ -97,9 +101,11 @@ function copyRegularFileNoFollow(source, destination, mode) {
   const before = lstatSync(source, { bigint: true });
   if (!before.isFile() || before.isSymbolicLink()) fail('archive extraction produced a non-regular file');
   const input = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW);
-  const output = openSync(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
-  const buffer = Buffer.allocUnsafe(64 * 1024);
+  let output;
+  const failures = [];
   try {
+    output = openSync(destination, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+    const buffer = Buffer.allocUnsafe(64 * 1024);
     for (;;) {
       const read = readSync(input, buffer);
       if (read === 0) break;
@@ -112,9 +118,21 @@ function copyRegularFileNoFollow(source, destination, mode) {
     }
     chmodSync(destination, mode);
     fsyncSync(output);
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    closeSync(input);
-    closeSync(output);
+    for (const descriptor of [input, output]) {
+      if (descriptor === undefined) continue;
+      try {
+        closeSync(descriptor);
+      } catch (error) {
+        if (process.platform !== 'win32') throw error;
+        failures.push(error);
+      }
+    }
+    if (failures.length > 1) throw new AggregateError(failures, 'toolchain copy failed and file handles could not be closed');
+    if (failures.length === 1) throw failures[0];
   }
   const after = lstatSync(source, { bigint: true });
   if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size) {
@@ -130,11 +148,20 @@ function fileDescriptor(path, modeClass) {
 
 function writeRegular(path, bytes, mode) {
   const descriptor = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, mode);
+  const failures = [];
   try {
     writeSync(descriptor, bytes);
     fsyncSync(descriptor);
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    closeSync(descriptor);
+    try {
+      closeSync(descriptor);
+    } catch (error) {
+      if (process.platform === 'win32' && failures.length > 0) throw new AggregateError([...failures, error], 'toolchain write and close failed');
+      throw error;
+    }
   }
 }
 

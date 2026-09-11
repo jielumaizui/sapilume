@@ -1,9 +1,10 @@
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { windowsAgentCellCommand } from '../../test-support/windows-agent-cell.js';
-import { CodexAppServerThreadClient } from './codex-app-server-thread-client.js';
+import { CodexAppServerClient } from './codex-app-server-client.js';
 import { createCodexPlatformPolicy } from './codex-platform-policy.js';
 
 const formalCodexCell =
@@ -14,8 +15,12 @@ if (formalCodexCell && cellCommand === null) throw new Error('CODEX_APP_SERVER_W
 const directories: string[] = [];
 
 afterEach(() => {
-  while (directories.length > 0)
-    rmSync(directories.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
+  const cleanups: Array<() => void> = [];
+  while (directories.length > 0) {
+    const directory = directories.pop()!;
+    cleanups.push(() => rmSync(directory, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 }));
+  }
+  productionResourceCleanupPolicy.run('Codex app-server fixture cleanup failed', cleanups);
 });
 
 describe.skipIf(!formalCodexCell && !localOptIn)('real isolated Codex app-server', () => {
@@ -24,7 +29,7 @@ describe.skipIf(!formalCodexCell && !localOptIn)('real isolated Codex app-server
   }, async () => {
     const codexHome = mkdtempSync(join(tmpdir(), 'sapilume-codex-app-server-real-'));
     directories.push(codexHome);
-    const pages = await new CodexAppServerThreadClient({
+    const pages = await new CodexAppServerClient({
       codexHome,
       ...(cellCommand === null ? {} : { executable: cellCommand.executable }),
       processLifecycle: createCodexPlatformPolicy().processLifecycle,

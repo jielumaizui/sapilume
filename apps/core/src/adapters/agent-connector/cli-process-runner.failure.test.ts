@@ -14,9 +14,10 @@ vi.mock('node:child_process', () => ({
 
 vi.mock('./windows-process-tree.js', () => ({
   terminateWindowsProcessTree: processMocks.terminateTree,
+  WINDOWS_PROCESS_TREE_SETTLEMENT_MAX_MS: 6_000,
 }));
 
-import { runCliProcess } from './cli-process-runner.js';
+import { CliProcessRunner } from './cli-process-runner.js';
 
 function controlledChild(): {
   readonly child: EventEmitter & Record<string, unknown>;
@@ -58,6 +59,84 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('Windows CLI instance ownership', () => {
+  it('retains close and error observation after the bounded result returns', async () => {
+    vi.useFakeTimers();
+    const fixture = controlledChild();
+    fixture.kill.mockImplementation(() => false);
+    processMocks.spawn.mockReturnValue(fixture.child);
+    processMocks.terminateTree.mockResolvedValue(undefined);
+    const owner = new CliProcessRunner();
+    const request = owner.run({ invocation: { executable: 'synthetic.exe', args: [], env: {} }, timeoutMs: 1, maxBuffer: 1024, platform: 'win32' });
+    try {
+      await vi.advanceTimersByTimeAsync(6_001);
+      const result = await request;
+      expect(result.error?.message).toBe('AGENT_CLI_PROCESS_CLOSE_TIMEOUT');
+      const processSettlement = (result.error as Error & { readonly processSettlement?: Promise<void> }).processSettlement;
+      expect(processSettlement).toBeInstanceOf(Promise);
+      let settled = false;
+      void processSettlement!.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      expect(fixture.child.listenerCount('close')).toBe(1);
+      expect(() => fixture.child.emit('error', new Error('late child error'))).not.toThrow();
+      expect(() => fixture.stderr.emit('error', new Error('late pipe error'))).not.toThrow();
+      await expect(owner.close()).rejects.toThrow('AGENT_CLI_OWNER_CLOSE_FAILED');
+      await expect(owner.close()).rejects.toThrow('AGENT_CLI_OWNER_CLOSE_FAILED');
+      expect(processMocks.terminateTree).toHaveBeenCalledOnce();
+      fixture.close();
+      await processSettlement;
+      expect(settled).toBe(true);
+      await expect(owner.close()).resolves.toBeUndefined();
+      expect(fixture.child.listenerCount('error')).toBe(0);
+      expect(fixture.stderr.listenerCount('error')).toBe(0);
+      expect(fixture.child.listenerCount('close')).toBe(0);
+      const afterRetirement = owner.run({ invocation: { executable: 'synthetic.exe', args: [], env: {} }, timeoutMs: 1, maxBuffer: 1024, platform: 'win32' });
+      expect(processMocks.spawn).toHaveBeenCalledOnce();
+      expect((await afterRetirement).error?.message).toBe('AGENT_CLI_OWNER_CLOSED');
+    } finally {
+      fixture.close();
+      await owner.close();
+    }
+  });
+
+  it('retires only its own children and shares an in-flight close attempt', async () => {
+    const first = controlledChild();
+    const second = controlledChild();
+    second.child['pid'] = 43_002;
+    processMocks.spawn.mockReturnValueOnce(first.child).mockReturnValueOnce(second.child);
+    processMocks.terminateTree.mockResolvedValue(undefined);
+    const oldOwner = new CliProcessRunner();
+    const newOwner = new CliProcessRunner();
+    const input = { invocation: { executable: 'synthetic.exe', args: [], env: {} }, timeoutMs: 10_000, maxBuffer: 1024, platform: 'win32' as const };
+    const oldRequest = oldOwner.run(input);
+    const newRequest = newOwner.run(input);
+    try {
+      const closing = oldOwner.close();
+      expect(oldOwner.close()).toBe(closing);
+      expect(processMocks.terminateTree.mock.calls).toEqual([[43_001, true]]);
+      first.close();
+      await closing;
+      await oldRequest;
+      expect(second.child.listenerCount('close')).toBe(1);
+      const newClosing = newOwner.close();
+      second.close();
+      await newClosing;
+      await newRequest;
+      expect(processMocks.terminateTree.mock.calls).toEqual([
+        [43_001, true],
+        [43_002, true],
+      ]);
+    } finally {
+      first.close();
+      second.close();
+      await Promise.all([oldOwner.close(), newOwner.close()]);
+    }
+  });
+});
+
 describe('POSIX CLI runner baseline delegation', () => {
   it('passes pre-aborted and invalid budgets through the unchanged execFile envelope', async () => {
     const controller = new AbortController();
@@ -68,7 +147,7 @@ describe('POSIX CLI runner baseline delegation', () => {
       callback(baselineError, 'baseline stdout', 'baseline stderr');
     });
 
-    const result = await runCliProcess({
+    const result = await new CliProcessRunner().run({
       invocation: { executable: 'baseline-command', args: ['--version'], env: { BASELINE: '1' } },
       timeoutMs: 0,
       maxBuffer: 0,
@@ -86,7 +165,7 @@ describe('Windows CLI runner failure settlement', () => {
     const controller = new AbortController();
     controller.abort();
 
-    const result = await runCliProcess({
+    const result = await new CliProcessRunner().run({
       invocation: { executable: 'must-not-run.exe', args: [], env: {} },
       timeoutMs: 10_000,
       maxBuffer: 1_024,
@@ -104,7 +183,7 @@ describe('Windows CLI runner failure settlement', () => {
     [{ timeoutMs: 10_000, maxBuffer: 0 }, 'AGENT_CLI_MAX_BUFFER_INVALID'],
     [{ timeoutMs: 10_000, maxBuffer: Number.POSITIVE_INFINITY }, 'AGENT_CLI_MAX_BUFFER_INVALID'],
   ] as const)('does not spawn when the Windows process budget is invalid: %j', async (budget, expectedError) => {
-    const result = await runCliProcess({
+    const result = await new CliProcessRunner().run({
       invocation: { executable: 'must-not-run.exe', args: [], env: {} },
       ...budget,
       platform: 'win32',
@@ -120,7 +199,7 @@ describe('Windows CLI runner failure settlement', () => {
       throw spawnFailure;
     });
 
-    const result = await runCliProcess({
+    const result = await new CliProcessRunner().run({
       invocation: { executable: 'missing.exe', args: [], env: {} },
       timeoutMs: 10_000,
       maxBuffer: 1_024,
@@ -144,7 +223,7 @@ describe('Windows CLI runner failure settlement', () => {
       return realNow();
     });
 
-    const run = runCliProcess({
+    const run = new CliProcessRunner().run({
       invocation: { executable: 'synthetic.exe', args: [], env: {} },
       timeoutMs: 50,
       maxBuffer: 1_024,
@@ -166,15 +245,17 @@ describe('Windows CLI runner failure settlement', () => {
     processMocks.spawn.mockReturnValue(fixture.child);
     processMocks.terminateTree.mockResolvedValue(undefined);
     let settled = false;
-    const run = runCliProcess({
-      invocation: { executable: 'synthetic.exe', args: [], env: {} },
-      timeoutMs: 10_000,
-      maxBuffer: 1_024,
-      platform: 'win32',
-    }).then((result) => {
-      settled = true;
-      return result;
-    });
+    const run = new CliProcessRunner()
+      .run({
+        invocation: { executable: 'synthetic.exe', args: [], env: {} },
+        timeoutMs: 10_000,
+        maxBuffer: 1_024,
+        platform: 'win32',
+      })
+      .then((result) => {
+        settled = true;
+        return result;
+      });
 
     fixture[streamName].emit('error', new Error(`synthetic ${streamName} failure`));
     await new Promise((resolve) => setImmediate(resolve));
@@ -198,7 +279,7 @@ describe('Windows CLI runner failure settlement', () => {
     processMocks.spawn.mockReturnValue(fixture.child);
     processMocks.terminateTree.mockRejectedValue(new Error('synthetic helper failure'));
 
-    const run = runCliProcess({
+    const run = new CliProcessRunner().run({
       invocation: { executable: 'synthetic.exe', args: [], env: {} },
       timeoutMs: 10_000,
       maxBuffer: 1_024,
@@ -217,15 +298,17 @@ describe('Windows CLI runner failure settlement', () => {
     fixture.child['pid'] = undefined;
     processMocks.spawn.mockReturnValue(fixture.child);
     let settled = false;
-    const run = runCliProcess({
-      invocation: { executable: 'missing.exe', args: [], env: {} },
-      timeoutMs: 10_000,
-      maxBuffer: 1_024,
-      platform: 'win32',
-    }).then((result) => {
-      settled = true;
-      return result;
-    });
+    const run = new CliProcessRunner()
+      .run({
+        invocation: { executable: 'missing.exe', args: [], env: {} },
+        timeoutMs: 10_000,
+        maxBuffer: 1_024,
+        platform: 'win32',
+      })
+      .then((result) => {
+        settled = true;
+        return result;
+      });
 
     fixture.child.emit('error', Object.assign(new Error('synthetic spawn failure'), { code: 'ENOENT' }));
     await new Promise((resolve) => setImmediate(resolve));
@@ -249,7 +332,7 @@ describe('Windows CLI runner failure settlement', () => {
         }),
     );
     const controller = new AbortController();
-    const run = runCliProcess({
+    const run = new CliProcessRunner().run({
       invocation: { executable: 'synthetic.exe', args: [], env: {} },
       timeoutMs: 10_000,
       maxBuffer: 1_024,
@@ -281,7 +364,7 @@ describe('Windows CLI runner failure settlement', () => {
         }),
     );
     const controller = new AbortController();
-    const run = runCliProcess({
+    const run = new CliProcessRunner().run({
       invocation: { executable: 'synthetic.exe', args: [], env: {} },
       timeoutMs: 10_000,
       maxBuffer: 1_024,

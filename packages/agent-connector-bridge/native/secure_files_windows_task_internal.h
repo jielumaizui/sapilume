@@ -78,7 +78,6 @@ struct WindowsTaskDescription {
   bool no_logon_trigger_repetition = false;
 };
 
-inline constexpr wchar_t kCredentialMutationMutex[] = L"Local\\Sapilume.CredentialManager.Mutation";
 inline constexpr wchar_t kCoreTaskMutationMutex[] = L"Local\\Sapilume.CoreTask.Mutation";
 
 bool task_error(napi_env env, const char* code, const std::string& definition_ref, HRESULT result);
@@ -92,7 +91,6 @@ bool describe_task(napi_env env, const std::string& definition_ref, IRegisteredT
                    WindowsTaskDescription* output);
 bool exact_task(const WindowsTaskDescription& actual, const std::string& program, const std::string& arguments,
                 const std::string& working_directory, const std::string& metadata);
-bool native_task_arguments(napi_env env, napi_callback_info info, size_t expected, std::vector<std::string>* values);
 bool populate_task_definition(napi_env env, const std::vector<std::string>& values, ITaskService* service,
                               const std::string& ref);
 

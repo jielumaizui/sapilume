@@ -256,7 +256,6 @@ export async function readExactResponse(response, expectedBytes) {
       const { done, value } = await reader.read();
       if (done) break;
       if (receivedBytes + value.byteLength > expectedBytes) {
-        await reader.cancel();
         fail('download exceeded its pre-pinned byte count');
       }
       chunks.push(Buffer.from(value));
@@ -265,7 +264,14 @@ export async function readExactResponse(response, expectedBytes) {
     if (receivedBytes !== expectedBytes) fail('downloaded artifact did not match its pre-pinned byte count');
     return Buffer.concat(chunks, receivedBytes);
   } catch (error) {
+    try {
+      await reader.cancel();
+    } catch (cleanupError) {
+      if (cleanupError !== error) throw new AggregateError([error, cleanupError], 'download failed and response cancellation failed');
+    }
     failDownloadTransport(error);
+  } finally {
+    reader.releaseLock();
   }
 }
 
@@ -292,16 +298,16 @@ async function downloadExactToFile(url, output, expectedBytes, expectedSha256) {
     fail('download advertised byte count did not match its pre-pinned byte count');
   }
   if (response.body === null) fail('download response body was unavailable');
-  const descriptor = openSync(output, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
-  const digest = createHash('sha256');
   const reader = response.body.getReader();
+  let descriptor;
   let receivedBytes = 0;
   try {
+    descriptor = openSync(output, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+    const digest = createHash('sha256');
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       if (receivedBytes + value.byteLength > expectedBytes) {
-        await reader.cancel();
         fail('download exceeded its pre-pinned byte count');
       }
       const chunk = Buffer.from(value);
@@ -314,9 +320,24 @@ async function downloadExactToFile(url, output, expectedBytes, expectedSha256) {
     }
     fsyncSync(descriptor);
   } catch (error) {
-    closeSync(descriptor);
-    rmSync(output, { force: true });
+    const failures = [error];
+    const cleanups = [() => reader.cancel()];
+    if (descriptor !== undefined)
+      cleanups.push(
+        () => closeSync(descriptor),
+        () => rmSync(output, { force: true }),
+      );
+    for (const cleanup of cleanups) {
+      try {
+        await cleanup();
+      } catch (cleanupError) {
+        if (cleanupError !== error) failures.push(cleanupError);
+      }
+    }
+    if (failures.length > 1) throw new AggregateError(failures, 'download failed and resource cleanup was incomplete');
     failDownloadTransport(error);
+  } finally {
+    reader.releaseLock();
   }
   closeSync(descriptor);
 }
@@ -328,10 +349,17 @@ function checkedFile(path) {
 }
 
 function removeInstallationStaging(paths) {
+  const failures = [];
   for (const path of paths) {
-    rmSync(path, { recursive: true, force: true });
-    if (existsSync(path)) fail('Agent installation staging cleanup did not settle');
+    try {
+      rmSync(path, { recursive: true, force: true });
+      if (existsSync(path)) fail('Agent installation staging cleanup did not settle');
+    } catch (error) {
+      failures.push(error);
+    }
   }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'Agent installation staging cleanup failed');
 }
 
 function run(executable, args, environment = process.env) {
@@ -532,18 +560,27 @@ async function main() {
   if (runnerTemp === undefined || process.env.GITHUB_PATH === undefined) fail('runner paths are unavailable');
   const prefix = join(runnerTemp, 'sapilume-agent-cli');
   mkdirSync(prefix, { recursive: false, mode: 0o700 });
-  if (suite === 'claude-code') {
-    await installClaude(prefix);
-    return;
+  try {
+    if (suite === 'claude-code') {
+      await installClaude(prefix);
+      return;
+    }
+    if (suite === 'hermes') {
+      if (process.env.HERMES_HOME === undefined) fail('HERMES_HOME is unavailable');
+      await installHermes(prefix);
+      return;
+    }
+    const pin = agentPackagePin(suite);
+    if (pin === null) fail('suite has no package pin');
+    await installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchive, nodeImportLibrary);
+  } catch (error) {
+    try {
+      removeInstallationStaging([prefix]);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Agent installation failed and its directory cleanup was incomplete');
+    }
+    throw error;
   }
-  if (suite === 'hermes') {
-    if (process.env.HERMES_HOME === undefined) fail('HERMES_HOME is unavailable');
-    await installHermes(prefix);
-    return;
-  }
-  const pin = agentPackagePin(suite);
-  if (pin === null) fail('suite has no package pin');
-  await installPackage(suite, pin, prefix, nodeArchive, nodeHeadersArchive, nodeImportLibrary);
 }
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

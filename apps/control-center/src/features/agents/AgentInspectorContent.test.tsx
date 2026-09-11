@@ -13,7 +13,7 @@ import { AgentInspectorContent } from './AgentInspectorContent';
 const agent: ProviderAgentListEntry = providerAgentFixture({
   id: 'codex',
   displayName: 'Codex',
-  openGapCount: 1,
+  openGapCount: 2,
   observed: {
     state: 'DETACHED',
     reason: null,
@@ -42,8 +42,11 @@ describe('AgentInspectorContent', () => {
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
+    try {
+      await act(async () => root.unmount());
+    } finally {
+      container.remove();
+    }
   });
 
   const renderInspector = async (inspectedAgent: ProviderAgentListEntry, dataUses: readonly DataUseOverview[] = session.dataUses): Promise<void> => {
@@ -59,7 +62,7 @@ describe('AgentInspectorContent', () => {
     expect(container.textContent).toContain('Not configured');
     expect(container.textContent).toContain('Implementation or verification pending');
     expect(container.textContent).toContain('New conversation captureNot granted');
-    expect(container.textContent).toContain('open gaps1');
+    expect(container.textContent).toContain('open gaps2');
     expect(container.textContent).toContain('tui / vtest-v1');
   });
 

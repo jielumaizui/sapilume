@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -483,104 +483,128 @@ describe('portable restore lifecycle activation owner', () => {
     await expect(accept(value)).rejects.toThrow('already ended as ROLLED_BACK');
   });
 
-  it('resumes success after manifest-last artifact cleanup has already removed the facts', async () => {
-    const value = fixture();
-    await accept(value);
-    transition(value, 'ADVANCE_PREPARED');
-    transition(value, 'ACTIVATE_TARGET');
-    transition(value, 'WRITE_TARGET_INTENT', randomUUID());
-    const current = value.store.read()!;
-    value.store.compareAndSwap(current.launcherControl.storeRevision, value.baton, (payload) => {
-      const operation = payload.coordinatorPayload.currentOperation;
-      if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') throw new Error('portable operation required');
-      return {
-        ...payload,
-        launcherControl: {
-          ...payload.launcherControl,
-          storeRevision: payload.launcherControl.storeRevision + 1,
-          launcherView: null,
-        },
-        coordinatorPayload: {
-          ...payload.coordinatorPayload,
-          currentOperation: {
-            ...operation,
-            phasePayload: {
-              ...operation.phasePayload,
-              phase: 'FINALIZING',
-              activationReceipt: activationReceipt(value, 30),
+  it.each(process.platform === 'win32' ? ['entry-prefix', 'manifest-last'] : ['entry-prefix'])(
+    'resumes success after manifest-last artifact cleanup has already removed the facts (%s)',
+    async (crashEdge) => {
+      const value = fixture();
+      await accept(value);
+      transition(value, 'ADVANCE_PREPARED');
+      transition(value, 'ACTIVATE_TARGET');
+      transition(value, 'WRITE_TARGET_INTENT', randomUUID());
+      const current = value.store.read()!;
+      value.store.compareAndSwap(current.launcherControl.storeRevision, value.baton, (payload) => {
+        const operation = payload.coordinatorPayload.currentOperation;
+        if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') throw new Error('portable operation required');
+        return {
+          ...payload,
+          launcherControl: {
+            ...payload.launcherControl,
+            storeRevision: payload.launcherControl.storeRevision + 1,
+            launcherView: null,
+          },
+          coordinatorPayload: {
+            ...payload.coordinatorPayload,
+            currentOperation: {
+              ...operation,
+              phasePayload: {
+                ...operation.phasePayload,
+                phase: 'FINALIZING',
+                activationReceipt: activationReceipt(value, 30),
+              },
             },
           },
-        },
-      };
-    });
-    const finalizing = value.store.read()!;
-    const operation = finalizing.coordinatorPayload.currentOperation;
-    if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') throw new Error('portable operation required');
-    if (process.platform === 'win32') writeFileSync(join(value.previousPair.dataDir, 'sapilume.db-journal'), 'crash journal');
-    removeLifecycleDataGeneration(value.previousPair, { generationsRoot: value.generationsRoot });
-    unlinkSync(join(operation.phasePayload.operationArtifact.root, 'facts.scj1'));
-
-    finalizePortableRestoreActivation({
-      storePath: value.storePath,
-      baton: value.baton,
-      operationId: value.operationId,
-      nowMs: 31,
-    });
-
-    expect(value.store.read()!.coordinatorPayload.terminalReceipts.at(-1)?.outcome).toBe('COMPLETED');
-    expect(existsSync(operation.phasePayload.operationArtifact.root)).toBe(false);
-    expect(existsSync(value.previousPair.dataDir)).toBe(false);
-  });
-
-  it('resumes rollback when target cleanup completed before the FINALIZING phase CAS', async () => {
-    const value = fixture();
-    await accept(value);
-    transition(value, 'ADVANCE_PREPARED');
-    transition(value, 'ACTIVATE_TARGET');
-    transition(value, 'WRITE_TARGET_INTENT', randomUUID());
-    transition(value, 'HANDLE_TARGET_HARD_CRASH');
-    transition(value, 'SWITCH_TO_PREVIOUS');
-    transition(value, 'WRITE_PREVIOUS_INTENT', randomUUID());
-    const current = value.store.read()!;
-    value.store.compareAndSwap(current.launcherControl.storeRevision, value.baton, (payload) => {
-      const operation = payload.coordinatorPayload.currentOperation;
+        };
+      });
+      const finalizing = value.store.read()!;
+      const operation = finalizing.coordinatorPayload.currentOperation;
       if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') throw new Error('portable operation required');
-      return {
-        ...payload,
-        launcherControl: {
-          ...payload.launcherControl,
-          storeRevision: payload.launcherControl.storeRevision + 1,
-          launcherView: null,
-          operationControl: {
-            operationId: value.operationId,
-            kindToken: 'PORTABLE_RESTORE_ACTIVATION',
-            status: 'ROLLED_BACK',
-            updatedAtMs: 40,
-          },
-        },
-        coordinatorPayload: {
-          ...payload.coordinatorPayload,
-          currentOperation: {
-            ...operation,
-            phasePayload: { ...operation.phasePayload, phase: 'RESTART_VERIFYING' },
-          },
-        },
-      };
-    });
-    removeLifecycleDataGeneration(value.targetPair, { generationsRoot: value.generationsRoot });
+      if (process.platform === 'win32') writeFileSync(join(value.previousPair.dataDir, 'sapilume.db-journal'), 'crash journal');
+      removeLifecycleDataGeneration(value.previousPair, { generationsRoot: value.generationsRoot });
+      unlinkSync(join(operation.phasePayload.operationArtifact.root, 'facts.scj1'));
+      if (crashEdge === 'manifest-last') {
+        const artifact = operation.phasePayload.operationArtifact;
+        for (const name of readdirSync(artifact.root)) {
+          if (name !== 'manifest.scj1') rmSync(join(artifact.root, name), { recursive: true });
+        }
+        unlinkSync(artifact.manifestPath);
+        expect(readdirSync(artifact.root)).toEqual([]);
+      }
 
-    finalizePortableRestoreRollback({
-      storePath: value.storePath,
-      generationsRoot: value.generationsRoot,
-      baton: value.baton,
-      operationId: value.operationId,
-      nowMs: 41,
-    });
+      finalizePortableRestoreActivation({
+        storePath: value.storePath,
+        baton: value.baton,
+        operationId: value.operationId,
+        nowMs: 31,
+      });
 
-    expect(value.store.read()!.coordinatorPayload.terminalReceipts.at(-1)?.outcome).toBe('ROLLED_BACK');
-    expect(existsSync(value.targetPair.dataDir)).toBe(false);
-    expect(existsSync(value.previousPair.dataDir)).toBe(true);
-  });
+      expect(value.store.read()!.coordinatorPayload.terminalReceipts.at(-1)?.outcome).toBe('COMPLETED');
+      expect(existsSync(operation.phasePayload.operationArtifact.root)).toBe(false);
+      expect(existsSync(value.previousPair.dataDir)).toBe(false);
+    },
+  );
+
+  it.each(process.platform === 'win32' ? ['before-finalizing', 'manifest-last'] : ['before-finalizing'])(
+    'resumes rollback when target cleanup completed before the FINALIZING phase CAS (%s)',
+    async (crashEdge) => {
+      const value = fixture();
+      await accept(value);
+      transition(value, 'ADVANCE_PREPARED');
+      transition(value, 'ACTIVATE_TARGET');
+      transition(value, 'WRITE_TARGET_INTENT', randomUUID());
+      transition(value, 'HANDLE_TARGET_HARD_CRASH');
+      transition(value, 'SWITCH_TO_PREVIOUS');
+      transition(value, 'WRITE_PREVIOUS_INTENT', randomUUID());
+      const current = value.store.read()!;
+      value.store.compareAndSwap(current.launcherControl.storeRevision, value.baton, (payload) => {
+        const operation = payload.coordinatorPayload.currentOperation;
+        if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') throw new Error('portable operation required');
+        return {
+          ...payload,
+          launcherControl: {
+            ...payload.launcherControl,
+            storeRevision: payload.launcherControl.storeRevision + 1,
+            launcherView: null,
+            operationControl: {
+              operationId: value.operationId,
+              kindToken: 'PORTABLE_RESTORE_ACTIVATION',
+              status: 'ROLLED_BACK',
+              updatedAtMs: 40,
+            },
+          },
+          coordinatorPayload: {
+            ...payload.coordinatorPayload,
+            currentOperation: {
+              ...operation,
+              phasePayload: { ...operation.phasePayload, phase: crashEdge === 'manifest-last' ? 'FINALIZING' : 'RESTART_VERIFYING' },
+            },
+          },
+        };
+      });
+      removeLifecycleDataGeneration(value.targetPair, { generationsRoot: value.generationsRoot });
+      if (crashEdge === 'manifest-last') {
+        const operation = value.store.read()!.coordinatorPayload.currentOperation;
+        if (operation?.kind !== 'PORTABLE_RESTORE_ACTIVATION') throw new Error('portable operation required');
+        const artifact = operation.phasePayload.operationArtifact;
+        for (const name of readdirSync(artifact.root)) {
+          if (name !== 'manifest.scj1') rmSync(join(artifact.root, name), { recursive: true });
+        }
+        unlinkSync(artifact.manifestPath);
+        expect(readdirSync(artifact.root)).toEqual([]);
+      }
+
+      finalizePortableRestoreRollback({
+        storePath: value.storePath,
+        generationsRoot: value.generationsRoot,
+        baton: value.baton,
+        operationId: value.operationId,
+        nowMs: 41,
+      });
+
+      expect(value.store.read()!.coordinatorPayload.terminalReceipts.at(-1)?.outcome).toBe('ROLLED_BACK');
+      expect(existsSync(value.targetPair.dataDir)).toBe(false);
+      expect(existsSync(value.previousPair.dataDir)).toBe(true);
+    },
+  );
 
   it('refuses to reactivate a HANDED_OFF old row when the lifecycle owner is absent', async () => {
     const value = fixture();

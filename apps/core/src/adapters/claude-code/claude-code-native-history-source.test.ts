@@ -1,11 +1,15 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ClaudeCodeNativeHistorySource } from './claude-code-native-history-source.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 
 const directories: string[] = [];
 const call = { signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
+beforeEach(() => {
+  if (process.platform === 'win32') call.deadlineAtMs = Date.now() + 10_000;
+});
 
 function fixture(): { readonly projectsDir: string; readonly write: (name: string, lines: unknown[]) => string } {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-claude-native-history-'));
@@ -23,7 +27,10 @@ function fixture(): { readonly projectsDir: string; readonly write: (name: strin
 }
 
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'Claude history fixture cleanup failed',
+    directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe('ClaudeCodeNativeHistorySource', () => {
@@ -154,4 +161,60 @@ describe('ClaudeCodeNativeHistorySource', () => {
       }),
     ).rejects.toThrow('CLAUDE_CODE_HISTORY_DISCOVERY_STACK_LIMIT');
   }, 120_000);
+
+  it.skipIf(process.platform !== 'win32')('preserves all 20000 turns in one transcript in their original order', async () => {
+    const files = fixture();
+    const entries = Array.from({ length: 20_000 }, (_, index) => ({
+      type: index % 2 === 0 ? 'user' : 'assistant',
+      sessionId: 'large-session',
+      uuid: `entry-${index}`,
+      message: { content: `原文-${index}` },
+    }));
+    files.write('large.jsonl', entries);
+    const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
+    const input = { signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
+    await expect(source.listSessions(input)).resolves.toHaveLength(1);
+    const snapshot = await source.read({ ...input, nativeSessionId: 'large-session' });
+    expect(snapshot.turns).toEqual(
+      entries.map((entry) => ({
+        turnId: entry.uuid,
+        role: entry.type === 'user' ? 'USER' : 'ASSISTANT',
+        text: entry.message.content,
+        occurredAtMs: null,
+        missingReason: null,
+      })),
+    );
+  });
+
+  it.skipIf(process.platform !== 'win32').each([0, 10_000, 19_999])(
+    'rejects a repeated turn from position %i at the end of one large transcript',
+    async (position) => {
+      const files = fixture();
+      const entries = Array.from({ length: 20_000 }, (_, index) => ({
+        type: 'user',
+        sessionId: 'large-session',
+        uuid: `entry-${index}`,
+        message: { content: `prompt-${index}` },
+      }));
+      files.write('duplicate.jsonl', [...entries, entries[position]!]);
+      await expect(
+        new ClaudeCodeNativeHistorySource(files.projectsDir).listSessions({
+          signal: new AbortController().signal,
+          deadlineAtMs: Date.now() + 10_000,
+        }),
+      ).rejects.toThrow('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
+    },
+  );
+
+  it.skipIf(process.platform !== 'win32').each([false, true])('keeps turn identity scoped to its session (same-session duplicate: %s)', async (duplicate) => {
+    const files = fixture();
+    const entry = { type: 'user', sessionId: 'one', uuid: 'shared-id', message: { content: 'prompt' } };
+    files.write('mixed.jsonl', [entry, { ...entry, sessionId: 'two' }, ...(duplicate ? [entry] : [])]);
+    await expect(
+      new ClaudeCodeNativeHistorySource(files.projectsDir).listSessions({
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 10_000,
+      }),
+    ).rejects.toThrow(duplicate ? 'CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID' : 'CLAUDE_CODE_TRANSCRIPT_SESSION_AMBIGUOUS');
+  });
 });

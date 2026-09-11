@@ -26,33 +26,6 @@ if (
   throw new Error('backup performance process requires exact paths, installation identity and port');
 }
 
-const notDetectedProbe = {
-  probeCodex: () =>
-    Promise.resolve({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
-};
-const noPluginProbe = {
-  probeCodexPlugin: () =>
-    Promise.resolve({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-};
-
 const platform = new FakePlatformAdapter(dataDir);
 const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : platform.kind);
 const databaseSwitch = runtimePlatformPolicy.databaseSwitch;
@@ -111,8 +84,6 @@ try {
       platform,
       port: controlCenterPort,
       autoOpen: false,
-      codexProbe: notDetectedProbe,
-      codexPluginProbe: noPluginProbe,
       runtimePlatformPolicy,
     });
     try {

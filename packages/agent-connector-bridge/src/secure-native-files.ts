@@ -50,7 +50,8 @@ interface SecureNativeFiles {
   replaceFileIfExact(path: string, expectedContent: string, content: string): void;
   replaceOwnerOnlyFile(path: string, content: string): void;
   createFileIfMissingOrExact(path: string, content: string): boolean;
-  removeFileIfExact(path: string, content: string): void;
+  /** Optional parent identity is supported on Windows. */
+  removeFileIfExact(path: string, content: string, ...parentIdentity: [] | [dev: bigint, ino: bigint]): void;
   describeDirectory(path: string, ownerOnly: boolean): NativeDirectoryIdentity;
   describePublishDirectory(path: string): NativeDirectoryIdentity;
   ensureOwnerOnlyDirectory(path: string): NativeDirectoryIdentity;
@@ -64,6 +65,15 @@ interface SecureNativeFiles {
     parentIno: bigint,
   ): NativeDirectoryIdentity;
   ensureOwnerOnlyScratchDirectory(path: string): NativeDirectoryIdentity;
+  /** Windows-only sibling publication: source and parent identities must match; destination must be absent. */
+  publishWindowsDirectoryIfIdentity(
+    stagingPath: string,
+    destinationPath: string,
+    dev: bigint,
+    ino: bigint,
+    parentDev: bigint,
+    parentIno: bigint,
+  ): NativeDirectoryIdentity;
   createOwnerOnlyScratchDirectory(parentPath: string, dev: bigint, ino: bigint, leafName: string): NativeDirectoryIdentity;
   describeOwnerOnlyScratchDirectory(path: string): NativeDirectoryIdentity;
   describeOwnerOnlyRegularFile(path: string, requireSingleLink: boolean): NativeRegularFileIdentity;
@@ -86,11 +96,14 @@ interface SecureNativeFiles {
     parentIno: bigint,
   ): NativeRegularFileIdentity;
   availableBytes(path: string): bigint;
+  windowsDirectoryIsWithin(path: string, dev: bigint, ino: bigint, ancestorPath: string, ancestorDev: bigint, ancestorIno: bigint): boolean;
   ownerOnlyDirectoryEntries(path: string, maxEntries: number): readonly string[];
   ownerOnlyScratchDirectoryEntries(path: string, maxEntries: number): readonly string[];
   syncDirectory(path: string): void;
   syncRegularFile(path: string): void;
   removeOwnerOnlyDirectory(path: string, dev: bigint, ino: bigint, parentDev: bigint, parentIno: bigint): void;
+  /** Windows-only, nonrecursive removal; both directory identities must still match and the directory must be empty. */
+  removeWindowsDirectoryIfIdentity(path: string, dev: bigint, ino: bigint, parentDev: bigint, parentIno: bigint): void;
   removeOwnerOnlyScratchDirectory(path: string, dev: bigint, ino: bigint, parentDev: bigint, parentIno: bigint): void;
   sealWindowsOwnerOnlyPath(path: string, directory: boolean): void;
   assertWindowsOwnerOnlyPath(path: string, directory: boolean): void;

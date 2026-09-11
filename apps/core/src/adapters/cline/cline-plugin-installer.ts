@@ -18,8 +18,8 @@ import { FileClinePluginProbe } from './cline-plugin-probe.js';
 
 export class ClinePluginInstallFailed extends Error {
   readonly code = 'CLINE_PLUGIN_INSTALL_FAILED';
-  constructor(detail: string) {
-    super(`Sapilume Cline plugin installation failed: ${detail}`);
+  constructor(detail: string, options?: ErrorOptions) {
+    super(`Sapilume Cline plugin installation failed: ${detail}`, options);
   }
 }
 
@@ -127,22 +127,28 @@ export class ClinePluginInstaller {
         if (!observed.configured || observed.definitionDigest === null || observed.error !== null)
           throw new ClinePluginInstallFailed(observed.error ?? 'written plugin entry could not be verified');
       } catch (error) {
+        const rollbackFailures: unknown[] = [];
         for (let index = definitions.length - 1; index >= 0; index -= 1) {
           if (!existed[index]) {
             const [definition] = definitions[index]!;
             try {
               removeUtf8RegularFileIfExact(definition.path, definition.content);
-            } catch {
-              /* Preserve concurrently changed bytes. */
+            } catch (rollbackError) {
+              if (process.platform === 'win32') rollbackFailures.push(rollbackError);
             }
           }
+        }
+        if (rollbackFailures.length > 0) {
+          throw new ClinePluginInstallFailed('installation failed and created objects could not be rolled back', {
+            cause: new AggregateError([error, ...rollbackFailures], 'Cline installation rollback failed'),
+          });
         }
         throw error;
       }
       return expected.installationId;
     } catch (error) {
       if (error instanceof ClinePluginInstallFailed) throw error;
-      throw new ClinePluginInstallFailed(error instanceof Error ? error.message : String(error));
+      throw new ClinePluginInstallFailed(error instanceof Error ? error.message : String(error), process.platform === 'win32' ? { cause: error } : undefined);
     }
   }
   uninstall(): void {
@@ -156,7 +162,7 @@ export class ClinePluginInstaller {
       if (this.residue().length > 0) throw new ClinePluginInstallFailed('uninstall left Sapilume-owned residue');
     } catch (error) {
       if (error instanceof ClinePluginInstallFailed) throw error;
-      throw new ClinePluginInstallFailed(error instanceof Error ? error.message : String(error));
+      throw new ClinePluginInstallFailed(error instanceof Error ? error.message : String(error), process.platform === 'win32' ? { cause: error } : undefined);
     }
   }
   residue(): readonly string[] {

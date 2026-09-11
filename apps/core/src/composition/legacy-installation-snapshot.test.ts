@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
@@ -11,7 +12,10 @@ const temporaryRoot = (): string => {
   return root;
 };
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'fixture directory cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe('legacy installation snapshot', () => {

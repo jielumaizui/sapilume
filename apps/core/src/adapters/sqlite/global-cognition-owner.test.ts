@@ -5,6 +5,7 @@ import { distillationSubjectKey } from '../../modules/cognition/cognition-contra
 import { TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
 import { CognitionRelationPolicy } from '../../modules/cognition/cognition-relation-policy.js';
 import { CognitionSourceProvenancePolicy } from '../../modules/cognition/cognition-source-provenance-policy.js';
+import { CognitionClaimLost } from '../../modules/cognition/cognition-orchestration-internals.js';
 import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
@@ -167,6 +168,33 @@ describe('global Cognition owner', () => {
     const reclaimed = repository.claimDue(first.leaseUntilMs, 1, 1_000)[0]!;
     expect(reclaimed.operationId).toBe(first.operationId);
     expect(reclaimed.claimToken).not.toBe(first.claimToken);
+  });
+
+  it.skipIf(process.platform !== 'win32')('rolls back prior transaction writes when terminal CAS loses its claim and preserves the new claimant', () => {
+    const { database, repository } = setup();
+    const first = repository.getOperation('operation-1')!;
+    if (first.claimToken === null || first.leaseUntilMs === null) throw new Error('fixture operation must start claimed');
+    repository.transitionOperation(first.operationId, first.claimToken, { state: 'target_resolved', nextRunAtMs: null });
+    expect(repository.recoverExpiredClaims(first.leaseUntilMs, 'COGNITION_OPERATION_LEASE_EXPIRED')).toBe(1);
+    const second = repository.claimDue(first.leaseUntilMs, 1, 1_000)[0]!;
+    const current = repository.getOperation(first.operationId)!;
+    const admission = new CognitionAdmissionPolicy(
+      { repository } as unknown as CognitionDependencies,
+      {} as CognitionOrchestrationOwnerPort,
+      {} as CognitionSourceProvenancePolicy,
+    );
+    const finalization = { state: 'failed', finalResult: 'FAILED', detailCode: 'TEST_TERMINAL_FAILURE' } as const;
+    expect(() =>
+      repository.transact(() => {
+        database.run('UPDATE cg_operations SET last_error_code = ? WHERE operation_id = ?', 'SHOULD_ROLL_BACK', first.operationId);
+        admission.transitionTerminalLocked(first, first.claimToken!, null, finalization);
+      }),
+    ).toThrow(CognitionClaimLost);
+    expect(repository.getOperation(first.operationId)).toEqual(current);
+    expect(admission.terminate(first, first.claimToken, finalization)).toBe(false);
+    expect(repository.getOperation(first.operationId)).toEqual(current);
+    expect(admission.terminate(current, second.claimToken, finalization)).toBe(true);
+    expect(repository.getOperation(first.operationId)).toMatchObject({ state: 'failed', claimToken: null, failureCode: 'TEST_TERMINAL_FAILURE' });
   });
 
   it('admits only one non-terminal direct command per cognition target', () => {

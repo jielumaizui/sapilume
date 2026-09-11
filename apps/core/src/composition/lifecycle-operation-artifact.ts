@@ -21,7 +21,7 @@ import {
 import {
   type InstallationLifecyclePayload,
   type InstallationLifecyclePayloadV3,
-  PackageUpgradeFactsV3Schema,
+  PackageUpgradeFactsSchema,
   PortableRestoreFactsV2Schema,
 } from './installation-lifecycle-contract.js';
 import {
@@ -38,13 +38,39 @@ import {
   validateCredentialObservation,
   validateEntryRef,
 } from './lifecycle-operation-artifact-validation.js';
-
 export { LifecycleOperationArtifactInvalid, type ReadLifecycleAction } from './lifecycle-operation-artifact-contract.js';
-
 type Operation = NonNullable<
   InstallationLifecyclePayload['coordinatorPayload']['currentOperation'] | InstallationLifecyclePayloadV3['coordinatorPayload']['currentOperation']
 >;
 type Artifact = NonNullable<Operation['phasePayload']['operationArtifact']>;
+const PACKAGE_FACTS_MIGRATION_SUFFIX = '.package-facts-v4';
+function assertOperationArtifactPaths(input: {
+  readonly descriptor: Artifact;
+  readonly operationId: string;
+  readonly kind: Operation['kind'];
+  readonly operationsRoot: string;
+}): void {
+  const originalRoot = join(input.operationsRoot, input.operationId);
+  const migrated =
+    input.kind === 'PACKAGE_UPGRADE' &&
+    input.descriptor.rootIdentity.platform === 'win32' &&
+    input.descriptor.root === `${originalRoot}${PACKAGE_FACTS_MIGRATION_SUFFIX}`;
+  if ((!migrated && input.descriptor.root !== originalRoot) || input.descriptor.manifestPath !== join(input.descriptor.root, 'manifest.scj1')) {
+    throw invalid('artifact paths are not bound to the operation root');
+  }
+}
+function assertMigrationSourceAbsent(input: Parameters<typeof assertOperationArtifactPaths>[0]): void {
+  const originalRoot = join(input.operationsRoot, input.operationId);
+  if (input.descriptor.root === originalRoot) return;
+  assertOperationArtifactPaths(input);
+  try {
+    lstatSync(originalRoot);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  throw invalid('migrated artifact cleanup has not removed its original source');
+}
 const MAX_MANIFEST_BYTES = 1024 * 1024;
 const MAX_ENTRY_BYTES = 512 * 1024 ** 2;
 const MAX_TOTAL_BYTES = 1024 ** 3;
@@ -71,9 +97,8 @@ const ALLOWED_SCHEMAS = Object.freeze({
   REPAIR: new Set(['REPAIR_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1', 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1']),
   UNINSTALL: new Set(['UNINSTALL_FACTS_V1', 'LIFECYCLE_ACTION_PLAN_V1', 'LIFECYCLE_ACTION_STATE_BYTES_V1', 'LIFECYCLE_CREDENTIAL_ACCOUNT_OBSERVATION_V1']),
   PORTABLE_RESTORE_ACTIVATION: new Set(['PORTABLE_RESTORE_FACTS_V2']),
-  PACKAGE_UPGRADE: new Set(['PACKAGE_UPGRADE_FACTS_V3', 'SAPILUME_EXECUTABLE_GENERATION_V1']),
+  PACKAGE_UPGRADE: new Set(['PACKAGE_UPGRADE_FACTS_V3', 'PACKAGE_UPGRADE_FACTS_V4', 'SAPILUME_EXECUTABLE_GENERATION_V1']),
 });
-
 const FACT_KEYS = Object.freeze({
   BASELINE_ADOPT: [
     'schema',
@@ -116,10 +141,10 @@ const FACT_KEYS = Object.freeze({
   ],
 } satisfies Record<Operation['kind'], readonly string[]>);
 
-function factsSchema(kind: Operation['kind']): string {
-  if (kind === 'PORTABLE_RESTORE_ACTIVATION') return 'PORTABLE_RESTORE_FACTS_V2';
-  if (kind === 'PACKAGE_UPGRADE') return 'PACKAGE_UPGRADE_FACTS_V3';
-  return `${kind}_FACTS_V1`;
+function factsSchemas(kind: Operation['kind']): readonly string[] {
+  if (kind === 'PORTABLE_RESTORE_ACTIVATION') return ['PORTABLE_RESTORE_FACTS_V2'];
+  if (kind === 'PACKAGE_UPGRADE') return ['PACKAGE_UPGRADE_FACTS_V3', 'PACKAGE_UPGRADE_FACTS_V4'];
+  return [`${kind}_FACTS_V1`];
 }
 
 function validateFactsContent(
@@ -132,7 +157,16 @@ function validateFactsContent(
   const parsed = parseCanonicalJsonScj1(content, invalid, { maximumBytes });
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw invalid('facts body is not an object');
   const value = parsed as Record<string, unknown>;
-  if (!exactKeys(value, FACT_KEYS[kind]) || value['schema'] !== factsSchema(kind) || value['operationId'] !== operationId) {
+  const factKeys =
+    kind === 'PACKAGE_UPGRADE' && value['schema'] === 'PACKAGE_UPGRADE_FACTS_V4'
+      ? [...FACT_KEYS[kind], 'targetExecutableInventoryRef', 'migrationSourceArtifact']
+      : FACT_KEYS[kind];
+  if (
+    !exactKeys(value, factKeys) ||
+    !factsSchemas(kind).includes(String(value['schema'])) ||
+    value['operationId'] !== operationId ||
+    entries.find(({ path }) => path === 'facts.scj1')?.contentSchema !== value['schema']
+  ) {
     throw invalid('facts body is not the exact operation contract');
   }
   if (kind === 'PORTABLE_RESTORE_ACTIVATION') {
@@ -171,18 +205,24 @@ function validateFactsContent(
     return Object.freeze(facts.data);
   }
   if (kind === 'PACKAGE_UPGRADE') {
-    const facts = PackageUpgradeFactsV3Schema.safeParse(value);
+    const facts = PackageUpgradeFactsSchema.safeParse(value);
     if (!facts.success) throw invalid(`package upgrade facts are invalid: ${facts.error.issues[0]?.message ?? 'unknown issue'}`);
+    const hasTargetInventory = facts.data.schema === 'PACKAGE_UPGRADE_FACTS_V4';
     if (
-      entries.length > 2 ||
+      entries.length > (hasTargetInventory ? 3 : 2) ||
       entries.some(
-        ({ path, contentSchema }) => path !== 'facts.scj1' && (path !== 'executable-inventory.scj1' || contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1'),
+        ({ path, contentSchema }) =>
+          path !== 'facts.scj1' &&
+          (!['executable-inventory.scj1', ...(hasTargetInventory ? ['target-executable-inventory.scj1'] : [])].includes(path) ||
+            contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1'),
       )
     ) {
       throw invalid('package upgrade artifact contains an unrelated entry');
     }
     validateEntryRef(facts.data.previousExecutableInventoryRef, entries, 'SAPILUME_EXECUTABLE_GENERATION_V1');
-    if (entries.length !== 2) throw invalid('package upgrade artifact must contain facts and the previous executable inventory');
+    if (facts.data.schema === 'PACKAGE_UPGRADE_FACTS_V4')
+      validateEntryRef(facts.data.targetExecutableInventoryRef, entries, 'SAPILUME_EXECUTABLE_GENERATION_V1');
+    if (entries.length !== (hasTargetInventory ? 3 : 2)) throw invalid('package upgrade artifact must contain facts and its exact executable inventories');
     return Object.freeze(facts.data);
   }
   if (kind === 'INSTALL' && !['FRESH', 'RETAINED_REINSTALL', 'FRESH_REINSTALL'].includes(String(value['installMode']))) {
@@ -295,12 +335,23 @@ export function publishLifecycleOperationArtifact(input: {
       sha256: createHash('sha256').update(entry.content).digest('hex'),
     };
   });
-  const expectedFactsSchema = factsSchema(input.kind);
-  if (entries.filter(({ path, contentSchema }) => path === 'facts.scj1' && contentSchema === expectedFactsSchema).length !== 1) {
+  const expectedFactsSchemas = factsSchemas(input.kind);
+  if (entries.filter(({ path, contentSchema }) => path === 'facts.scj1' && expectedFactsSchemas.includes(contentSchema)).length !== 1) {
     throw invalid('entries do not contain the one canonical facts entry');
   }
   const factsInput = byPath.get(parseArtifactPathV1('facts.scj1', invalid).pathComparisonKey)!;
-  validateFactsContent(Buffer.from(factsInput.content).toString('utf8'), factsInput.content.length, input.operationId, input.kind, entries);
+  const facts = validateFactsContent(Buffer.from(factsInput.content).toString('utf8'), factsInput.content.length, input.operationId, input.kind, entries);
+  if (facts['schema'] === 'PACKAGE_UPGRADE_FACTS_V4' && input.platform !== 'win32') {
+    throw invalid('package facts V4 requires the Windows artifact owner');
+  }
+  const migrationSource =
+    input.kind === 'PACKAGE_UPGRADE' && facts['schema'] === 'PACKAGE_UPGRADE_FACTS_V4' ? (facts['migrationSourceArtifact'] as Artifact | null) : null;
+  if (migrationSource !== null) {
+    if (input.platform !== 'win32' || migrationSource.root !== join(input.operationsRoot, input.operationId)) {
+      throw invalid('package facts migration source is not the original Windows operation artifact');
+    }
+    assertOperationArtifactPaths({ ...input, descriptor: migrationSource });
+  }
   const claimedStates = new Set<string>();
   for (const manifestEntry of entries.filter(({ contentSchema }) => contentSchema === 'LIFECYCLE_ACTION_PLAN_V1')) {
     const source = byPath.get(parseArtifactPathV1(manifestEntry.path, invalid).pathComparisonKey)!;
@@ -328,7 +379,7 @@ export function publishLifecycleOperationArtifact(input: {
   if (manifestBytes.length > MAX_MANIFEST_BYTES) throw invalid('manifest exceeds its byte bound');
   secureNativeFiles.ensureOwnerOnlyDirectory(input.operationsRoot);
   const parent = directoryIdentity(input.operationsRoot, invalid);
-  const destinationPath = join(parent.path, operationLeaf.path);
+  const destinationPath = join(parent.path, `${operationLeaf.path}${migrationSource === null ? '' : PACKAGE_FACTS_MIGRATION_SUFFIX}`);
   if (!secureNativeFiles.ownerOnlyLeafIsAbsent(destinationPath, BigInt(parent.dev), BigInt(parent.ino))) {
     const manifestPath = join(destinationPath, 'manifest.scj1');
     const existingManifest = readUtf8RegularFileNoFollow(manifestPath, MAX_MANIFEST_BYTES);
@@ -428,8 +479,8 @@ function parseManifest(content: string, operationId: string, kind: Operation['ki
     invalid,
   );
   if (ordered.some((item, index) => item.path !== entries[index]?.path)) throw invalid('manifest entries are not canonically sorted');
-  const expectedFacts = factsSchema(kind);
-  if (entries.filter(({ path, contentSchema }) => path === 'facts.scj1' && contentSchema === expectedFacts).length !== 1) {
+  const expectedFacts = factsSchemas(kind);
+  if (entries.filter(({ path, contentSchema }) => path === 'facts.scj1' && expectedFacts.includes(contentSchema)).length !== 1) {
     throw invalid('manifest does not contain its one canonical facts entry');
   }
   return entries;
@@ -441,8 +492,12 @@ export function discoverLifecycleOperationArtifact(input: {
   readonly kind: Operation['kind'];
   readonly operationsRoot: string;
   readonly platform?: 'darwin' | 'win32' | undefined;
+  readonly packageFactsMigration?: true;
 }): Artifact | null {
-  const root = join(input.operationsRoot, input.operationId);
+  if (input.packageFactsMigration === true && (input.kind !== 'PACKAGE_UPGRADE' || input.platform !== 'win32')) {
+    throw invalid('facts migration discovery is only valid for Windows package operations');
+  }
+  const root = join(input.operationsRoot, `${input.operationId}${input.packageFactsMigration === true ? PACKAGE_FACTS_MIGRATION_SUFFIX : ''}`);
   try {
     const metadata = lstatSync(root);
     if (!metadata.isDirectory() || metadata.isSymbolicLink()) throw invalid('unbound operation root is not a direct directory');
@@ -470,10 +525,8 @@ export function attestLifecycleOperationArtifact(input: {
   readonly kind: Operation['kind'];
   readonly operationsRoot: string;
 }): readonly ManifestEntry[] {
-  const expectedRoot = join(input.operationsRoot, input.operationId);
-  if (input.descriptor.root !== expectedRoot || input.descriptor.manifestPath !== join(expectedRoot, 'manifest.scj1')) {
-    throw invalid('artifact paths are not bound to the operation root');
-  }
+  assertOperationArtifactPaths(input);
+  const expectedRoot = input.descriptor.root;
   verifyRootIdentityV1(expectedRoot, input.descriptor.rootIdentity, invalid);
   const manifest = readUtf8RegularFileNoFollow(input.descriptor.manifestPath, MAX_MANIFEST_BYTES);
   if (
@@ -500,7 +553,21 @@ export function attestLifecycleOperationArtifact(input: {
     },
   ].sort((left, right) => parseArtifactPathV1(left.path, invalid).pathComparisonKey.localeCompare(parseArtifactPathV1(right.path, invalid).pathComparisonKey));
   if (canonicalJsonScj1(actual, invalid) !== canonicalJsonScj1(expected, invalid)) throw invalid('artifact tree differs from its manifest denominator');
-  parseFacts(expectedRoot, entries, input.operationId, input.kind);
+  const facts = parseFacts(expectedRoot, entries, input.operationId, input.kind);
+  if (input.kind === 'PACKAGE_UPGRADE') {
+    const parsed = PackageUpgradeFactsSchema.parse(facts);
+    if (parsed.schema === 'PACKAGE_UPGRADE_FACTS_V4' && input.descriptor.rootIdentity.platform !== 'win32') {
+      throw invalid('package facts V4 requires a Windows root identity');
+    }
+    const source = parsed.schema === 'PACKAGE_UPGRADE_FACTS_V4' ? parsed.migrationSourceArtifact : null;
+    const originalRoot = join(input.operationsRoot, input.operationId);
+    if (
+      expectedRoot !== `${originalRoot}${source === null ? '' : PACKAGE_FACTS_MIGRATION_SUFFIX}` ||
+      (source !== null && (source.root !== originalRoot || source.manifestPath !== join(originalRoot, 'manifest.scj1')))
+    ) {
+      throw invalid('package facts migration is not bound to its original artifact');
+    }
+  }
   validateActionPlansFromDisk(expectedRoot, entries);
   return entries;
 }
@@ -549,12 +616,14 @@ export function lifecycleOperationArtifactState(input: {
     attestLifecycleOperationArtifact(input);
     return 'INTACT';
   } catch (error) {
-    if (!(error instanceof LifecycleOperationArtifactInvalid)) throw error;
+    if (!(error instanceof LifecycleOperationArtifactInvalid) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    assertOperationArtifactPaths(input);
     let manifest: ReturnType<typeof readUtf8RegularFileNoFollow>;
     try {
       manifest = readUtf8RegularFileNoFollow(input.descriptor.manifestPath, MAX_MANIFEST_BYTES);
     } catch (manifestError) {
       if ((manifestError as NodeJS.ErrnoException).code !== 'ENOENT') throw manifestError;
+      verifyRootIdentityV1(input.descriptor.root, input.descriptor.rootIdentity, invalid);
       const root = ownerOnlyDirectoryIdentity(input.descriptor.root, invalid);
       if (secureNativeFiles.ownerOnlyDirectoryEntries(root.path, 1).length === 0) return 'CLEANING';
       throw error;
@@ -626,15 +695,13 @@ export function removeLifecycleOperationArtifact(input: {
   try {
     lstatSync(input.descriptor.root);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      assertMigrationSourceAbsent(input);
+      return;
+    }
     throw error;
   }
-  if (
-    input.descriptor.root !== join(input.operationsRoot, input.operationId) ||
-    input.descriptor.manifestPath !== join(input.descriptor.root, 'manifest.scj1')
-  ) {
-    throw invalid('artifact paths are not bound to the operation root');
-  }
+  assertOperationArtifactPaths(input);
   verifyRootIdentityV1(input.descriptor.root, input.descriptor.rootIdentity, invalid);
   let manifest: ReturnType<typeof readUtf8RegularFileNoFollow>;
   try {
@@ -645,6 +712,7 @@ export function removeLifecycleOperationArtifact(input: {
     if (secureNativeFiles.ownerOnlyDirectoryEntries(root.path, 1025).length !== 0) {
       throw invalid('recoverable cleanup lost its manifest before all entries');
     }
+    assertMigrationSourceAbsent(input);
     const operations = directoryIdentity(input.operationsRoot, invalid);
     secureNativeFiles.removeOwnerOnlyDirectory(root.path, BigInt(root.dev), BigInt(root.ino), BigInt(operations.dev), BigInt(operations.ino));
     return;
@@ -676,6 +744,19 @@ export function removeLifecycleOperationArtifact(input: {
       throw invalid('recoverable cleanup found a foreign or changed entry');
     }
   }
+  if (
+    input.kind === 'PACKAGE_UPGRADE' &&
+    input.descriptor.root !== join(input.operationsRoot, input.operationId) &&
+    actual.some(({ path }) => path === 'facts.scj1')
+  ) {
+    const facts = PackageUpgradeFactsSchema.parse(parseFacts(root.path, entries, input.operationId, input.kind));
+    const source = facts.schema === 'PACKAGE_UPGRADE_FACTS_V4' ? facts.migrationSourceArtifact : null;
+    if (source === null || source.root !== join(input.operationsRoot, input.operationId)) {
+      throw invalid('migrated package cleanup has no original artifact binding');
+    }
+    removeLifecycleOperationArtifact({ ...input, descriptor: source });
+  }
+  assertMigrationSourceAbsent(input);
   for (const { path: relative } of actual) {
     if (relative === 'manifest.scj1') continue;
     const path = join(root.path, ...parseArtifactPathV1(relative, invalid).components);

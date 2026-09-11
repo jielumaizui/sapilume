@@ -484,34 +484,36 @@ export class SqliteDataLifecycleRepository extends SqliteDataUseGrantRepository 
       failedAtMs: number;
     },
   ): void {
-    const row = this.db.get<{ operation_id: string }>(
-      `SELECT operation_id FROM dl_lifecycle_participant_results
-       WHERE claim_token = ? AND status = 'processing'`,
-      claimToken,
-    );
-    if (row === undefined) return;
-    if (
-      this.db.run(
-        `UPDATE dl_lifecycle_participant_results
-       SET status = ?, attempts = attempts + 1, due_at_ms = ?, last_error_code = ?,
-           claim_token = NULL, lease_until_ms = NULL, failed_at_ms = ?
-       WHERE claim_token = ? AND status = 'processing'`,
-        input.terminal ? 'failed' : 'pending',
-        input.nextRetryAtMs ?? input.failedAtMs,
-        input.errorCode,
-        input.terminal ? input.failedAtMs : null,
+    this.db.transaction(() => {
+      const row = this.db.get<{ operation_id: string }>(
+        `SELECT operation_id FROM dl_lifecycle_participant_results
+         WHERE claim_token = ? AND status = 'processing'`,
         claimToken,
-      ).changes !== 1
-    )
-      throw new DataLifecycleStateCorrupt();
-    this.db.run(
-      `UPDATE dl_lifecycle_operations
-       SET status = ?, failed_at_ms = ?, completed_at_ms = NULL
-       WHERE operation_id = ?`,
-      input.terminal ? 'FAILED' : 'PARTIAL',
-      input.terminal ? input.failedAtMs : null,
-      row.operation_id,
-    );
+      );
+      if (row === undefined) return;
+      if (
+        this.db.run(
+          `UPDATE dl_lifecycle_participant_results
+         SET status = ?, attempts = attempts + 1, due_at_ms = ?, last_error_code = ?,
+             claim_token = NULL, lease_until_ms = NULL, failed_at_ms = ?
+         WHERE claim_token = ? AND status = 'processing'`,
+          input.terminal ? 'failed' : 'pending',
+          input.nextRetryAtMs ?? input.failedAtMs,
+          input.errorCode,
+          input.terminal ? input.failedAtMs : null,
+          claimToken,
+        ).changes !== 1
+      )
+        throw new DataLifecycleStateCorrupt();
+      this.db.run(
+        `UPDATE dl_lifecycle_operations
+         SET status = ?, failed_at_ms = ?, completed_at_ms = NULL
+         WHERE operation_id = ?`,
+        input.terminal ? 'FAILED' : 'PARTIAL',
+        input.terminal ? input.failedAtMs : null,
+        row.operation_id,
+      );
+    });
   }
 
   renewClaim(claimToken: string, leaseUntilMs: number): boolean {

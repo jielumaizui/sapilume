@@ -6,13 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { type Browser, expect, type Page, test } from '@playwright/test';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
+  runE2EWithCleanup,
   freePort,
-  type ProcessMessage,
   runE2ECleanup,
   shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
+  waitForLauncherOpen,
   waitForProcessMessage,
 } from './process-message';
 
@@ -65,47 +66,7 @@ async function openControlCenter(page: Page): Promise<void> {
     env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
-    let adapterUrl: string | null = null;
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'browser-open') {
-        if (adapterUrl !== null || message.url === undefined) {
-          cleanup();
-          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-          return;
-        }
-        adapterUrl = message.url;
-      } else if (message.type === 'launcher-done') {
-        if (adapterUrl === null || message.canonicalUrl === undefined) {
-          cleanup();
-          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-          return;
-        }
-        cleanup();
-        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-      } else if (message.type === 'fatal') {
-        cleanup();
-        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectOpen(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
+  const opened = await waitForLauncherOpen(child);
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   await page.goto(opened.openedUrl);
   await expect(page).toHaveURL(canonicalUrl);
@@ -161,72 +122,78 @@ test('directory authorization, scans, outcomes and retire run through the browse
   writeFileSync(join(fixtureRoot, 'notes.exe'), 'MZ synthetic');
 
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/sources');
-  await expect(page.getByRole('heading', { name: 'Directories', exact: true })).toBeVisible();
-  await expect(page.getByText('No directory is bound yet.', { exact: true })).toBeVisible();
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      await navigateTo(page, '/sources');
+      await expect(page.getByRole('heading', { name: 'Directories', exact: true })).toBeVisible();
+      await expect(page.getByText('No directory is bound yet.', { exact: true })).toBeVisible();
 
-  // Consent flow: path → bounded preview → confirm.
-  await page.getByLabel('Directory path', { exact: true }).fill(fixtureRoot);
-  await page.getByRole('button', { name: 'Preview directory', exact: true }).click();
-  const preview = page.getByTestId('directory-preview');
-  await expect(preview).toBeVisible();
-  await expect(preview).toContainText('Total files');
-  await expect(preview).toContainText('unsupported 1');
-  await page.getByRole('button', { name: 'Authorize and bind', exact: true }).click();
+      // Consent flow: path → bounded preview → confirm.
+      await page.getByLabel('Directory path', { exact: true }).fill(fixtureRoot);
+      await page.getByRole('button', { name: 'Preview directory', exact: true }).click();
+      const preview = page.getByTestId('directory-preview');
+      await expect(preview).toBeVisible();
+      await expect(preview).toContainText('Total files');
+      await expect(preview).toContainText('unsupported 1');
+      await page.getByRole('button', { name: 'Authorize and bind', exact: true }).click();
 
-  // The first scan drains through the MAINTENANCE lane; the summary reports it.
-  const summary = page.getByTestId('directory-scan-summary');
-  await expect(summary).toContainText('new 2', { timeout: 30_000 });
-  await expect(summary).toContainText('unsupported 1');
+      // The first scan drains through the MAINTENANCE lane; the summary reports it.
+      const summary = page.getByTestId('directory-scan-summary');
+      await expect(summary).toContainText('new 2', { timeout: 30_000 });
+      await expect(summary).toContainText('unsupported 1');
 
-  // Imported files are ordinary Sources.
-  await expect(page.getByRole('button', { name: /alpha\.md/ })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByRole('button', { name: /beta\.md/ })).toBeVisible();
+      // Imported files are ordinary Sources.
+      await expect(page.getByRole('button', { name: /alpha\.md/ })).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByRole('button', { name: /beta\.md/ })).toBeVisible();
 
-  // A content change becomes CHANGED on the next scan.
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  writeFileSync(join(fixtureRoot, 'alpha.md'), '# alpha revised\n');
-  await page.getByRole('button', { name: 'Scan now', exact: true }).click();
-  await expect(summary).toContainText('#2', { timeout: 30_000 });
-  await expect(summary).toContainText('changed 1');
+      // A content change becomes CHANGED on the next scan.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      writeFileSync(join(fixtureRoot, 'alpha.md'), '# alpha revised\n');
+      await page.getByRole('button', { name: 'Scan now', exact: true }).click();
+      await expect(summary).toContainText('#2', { timeout: 30_000 });
+      await expect(summary).toContainText('changed 1');
 
-  // A deletion drains through the Source deletion chain inside a complete cut:
-  // the row stays visible with its honest CONTENT_REMOVED lifecycle.
-  rmSync(join(fixtureRoot, 'beta.md'));
-  await page.getByRole('button', { name: 'Scan now', exact: true }).click();
-  await expect(summary).toContainText('#3', { timeout: 30_000 });
-  await expect(summary).toContainText('deleted 1');
-  await expect(page.getByRole('button', { name: /beta\.md/ })).toContainText('CONTENT_REMOVED', {
-    timeout: 30_000,
-  });
+      // A deletion drains through the Source deletion chain inside a complete cut:
+      // the row stays visible with its honest CONTENT_REMOVED lifecycle.
+      rmSync(join(fixtureRoot, 'beta.md'));
+      await page.getByRole('button', { name: 'Scan now', exact: true }).click();
+      await expect(summary).toContainText('#3', { timeout: 30_000 });
+      await expect(summary).toContainText('deleted 1');
+      await expect(page.getByRole('button', { name: /beta\.md/ })).toContainText('CONTENT_REMOVED', {
+        timeout: 30_000,
+      });
 
-  // Entry-level outcomes are visible with honest bilingual reasons.
-  await page.getByRole('button', { name: 'Show entries', exact: true }).click();
-  await expect(page.getByText('Unsupported (not imported)', { exact: true })).toBeVisible();
-  await expect(page.getByText('Missing, deleted', { exact: true })).toBeVisible();
-  await expect(page.getByText('Change imported', { exact: true })).toBeVisible();
+      // Entry-level outcomes are visible with honest bilingual reasons.
+      await page.getByRole('button', { name: 'Show entries', exact: true }).click();
+      await expect(page.getByText('Unsupported (not imported)', { exact: true })).toBeVisible();
+      await expect(page.getByText('Missing, deleted', { exact: true })).toBeVisible();
+      await expect(page.getByText('Change imported', { exact: true })).toBeVisible();
 
-  // Retire previews the drain denominator, then executes on confirm.
-  await page.getByRole('button', { name: 'Retire binding', exact: true }).click();
-  await expect(page.getByText(/Retiring drains these Sources/)).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm retire', exact: true }).click();
-  await expect(page.getByText('Retired', { exact: true })).toBeVisible({ timeout: 30_000 });
-  // The Sources projection follows within one maintenance pass; re-navigating
-  // refetches the list until the drained lifecycle is visible.
-  await expect
-    .poll(
-      async () => {
-        await navigateTo(page, '/');
-        await navigateTo(page, '/sources');
-        return page
-          .getByRole('button', { name: /alpha\.md/ })
-          .textContent()
-          .catch(() => null);
-      },
-      { timeout: 30_000, intervals: [500, 1_000, 2_000] },
-    )
-    .toContain('CONTENT_REMOVED');
-  await context.close();
+      // Retire previews the drain denominator, then executes on confirm.
+      await page.getByRole('button', { name: 'Retire binding', exact: true }).click();
+      await expect(page.getByText(/Retiring drains these Sources/)).toBeVisible();
+      await page.getByRole('button', { name: 'Confirm retire', exact: true }).click();
+      await expect(page.getByText('Retired', { exact: true })).toBeVisible({ timeout: 30_000 });
+      // The Sources projection follows within one maintenance pass; re-navigating
+      // refetches the list until the drained lifecycle is visible.
+      await expect
+        .poll(
+          async () => {
+            await navigateTo(page, '/');
+            await navigateTo(page, '/sources');
+            return page
+              .getByRole('button', { name: /alpha\.md/ })
+              .textContent()
+              .catch(() => null);
+          },
+          { timeout: 30_000, intervals: [500, 1_000, 2_000] },
+        )
+        .toContain('CONTENT_REMOVED');
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });

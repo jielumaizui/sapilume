@@ -5,8 +5,9 @@ export class ConnectorPathRejected extends Error {
     readonly code: string,
     path: string,
     nativeMessage?: string,
+    nativeCause?: unknown,
   ) {
-    super(nativeMessage ?? `${code}: ${path}`);
+    super(nativeMessage ?? `${code}: ${path}`, nativeCause === undefined ? undefined : { cause: nativeCause });
     this.name = 'ConnectorPathRejected';
   }
 }
@@ -23,11 +24,11 @@ function translateNativePathError(error: unknown, path: string): never {
   const candidate = nativeError?.code;
   const code = typeof candidate === 'string' ? candidate : 'CONNECTOR_PATH_OPERATION_FAILED';
   if (code === 'ENOENT') {
-    const missing = new Error(`ENOENT: ${path}`) as NodeJS.ErrnoException;
+    const missing = new Error(`ENOENT: ${path}`, process.platform === 'win32' ? { cause: error } : undefined) as NodeJS.ErrnoException;
     missing.code = 'ENOENT';
     throw missing;
   }
-  throw new ConnectorPathRejected(code, path, nativeError?.message);
+  throw new ConnectorPathRejected(code, path, nativeError?.message, process.platform === 'win32' ? error : undefined);
 }
 
 /** Rejects a directory that cannot be reached solely through real directory handles. */
@@ -90,7 +91,7 @@ export function replaceUtf8RegularFileNoFollow(path: string, content: string): v
   }
 }
 
-/** Replaces one regular file only while its complete bytes still equal the caller's snapshot. */
+/** Checks the complete snapshot, then atomically publishes; unrelated writers are not covered by an OS-level compare-and-swap. */
 export function replaceUtf8RegularFileIfExact(path: string, expectedContent: string, content: string): void {
   try {
     secureNativeFiles.replaceFileIfExact(path, expectedContent, content);
@@ -127,9 +128,13 @@ export function removeUtf8RegularFileIfExact(path: string, content: string): voi
 }
 
 /** Deletes exact owned bytes and treats an already-absent file as completed. */
-export function removeUtf8RegularFileIfMissingOrExact(path: string, content: string): void {
+export function removeUtf8RegularFileIfMissingOrExact(path: string, content: string, expectedParent?: Readonly<{ dev: bigint; ino: bigint }>): void {
   try {
-    secureNativeFiles.removeFileIfExact(path, content);
+    if (expectedParent === undefined) secureNativeFiles.removeFileIfExact(path, content);
+    else {
+      if (process.platform !== 'win32') throw new Error('parent-bound file removal requires Windows');
+      secureNativeFiles.removeFileIfExact(path, content, expectedParent.dev, expectedParent.ino);
+    }
   } catch (error) {
     if (error instanceof Error && (error as NodeJS.ErrnoException).code === 'ENOENT') return;
     translateNativePathError(error, path);

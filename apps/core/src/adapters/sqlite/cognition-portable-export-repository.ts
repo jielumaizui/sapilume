@@ -176,7 +176,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       current_statement_utf8_bytes: number | null;
     }>(`
       SELECT cognition_id, current_revision_id, lifecycle_state, created_at_ms, current_statement_utf8_bytes
-      FROM cg_cognitions ORDER BY cognition_id COLLATE BINARY
+      FROM cg_cognitions ORDER BY json_array(cognition_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.cognition_id, 4096) ||
@@ -217,7 +217,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       SELECT cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
              applicability_json, allowed_influence_json, temporal_validity, effective_from_ms,
              expires_at_ms, uncertainty, assertion_status, lifecycle_state, created_at_ms
-      FROM cg_revisions ORDER BY cognitive_revision_id COLLATE BINARY
+      FROM cg_revisions ORDER BY json_array(cognitive_revision_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.cognitive_revision_id, 4096) ||
@@ -269,7 +269,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
     }>(`
       SELECT cognitive_revision_id, parent_revision_id, relation, created_at_ms
       FROM cg_revision_parents
-      ORDER BY cognitive_revision_id COLLATE BINARY, parent_revision_id COLLATE BINARY, relation COLLATE BINARY
+      ORDER BY json_array(cognitive_revision_id, parent_revision_id, relation) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.cognitive_revision_id, 4096) ||
@@ -297,7 +297,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
     }>(`
       SELECT cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal
       FROM cg_revision_evidence
-      ORDER BY cognitive_revision_id COLLATE BINARY, evidence_span_id COLLATE BINARY, link_role COLLATE BINARY
+      ORDER BY json_array(cognitive_revision_id, evidence_span_id, link_role) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.cognitive_revision_id, 4096) ||
@@ -328,7 +328,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       created_at_ms: number;
     }>(`
       SELECT relation_id, from_revision_id, to_revision_id, relation_type, explanation, lifecycle_state, created_at_ms
-      FROM cg_relations ORDER BY relation_id COLLATE BINARY
+      FROM cg_relations ORDER BY json_array(relation_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.relation_id, 4096) ||
@@ -365,7 +365,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       SELECT topic_id, display_name, state, authorized_by_user_id,
              CASE WHEN suggested_by_operation_id IS NULL AND portable_origin_id IS NULL THEN 0 ELSE 1 END AS requires_origin_alias,
              created_at_ms, updated_at_ms
-      FROM cg_topics ORDER BY topic_id COLLATE BINARY
+      FROM cg_topics ORDER BY json_array(topic_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.topic_id, 4096) ||
@@ -397,7 +397,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       created_at_ms: number;
     }>(`
       SELECT membership_seq, topic_id, cognition_id, created_at_ms
-      FROM cg_topic_memberships ORDER BY membership_seq
+      FROM cg_topic_memberships ORDER BY json_array(membership_seq) COLLATE BINARY
     `)) {
       if (
         !validPositive(row.membership_seq) ||
@@ -424,7 +424,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       updated_at_ms: number;
     }>(`
       SELECT collection_id, display_name, authorized_by_user_id, created_at_ms, updated_at_ms
-      FROM cg_collections ORDER BY collection_id COLLATE BINARY
+      FROM cg_collections ORDER BY json_array(collection_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.collection_id, 4096) ||
@@ -451,7 +451,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       cognition_id: string;
       created_at_ms: number;
     }>(`
-      SELECT item_seq, collection_id, cognition_id, created_at_ms FROM cg_collection_items ORDER BY item_seq
+      SELECT item_seq, collection_id, cognition_id, created_at_ms FROM cg_collection_items ORDER BY json_array(item_seq) COLLATE BINARY
     `)) {
       if (!validPositive(row.item_seq) || !boundedText(row.collection_id, 4096) || !boundedText(row.cognition_id, 4096) || !validNonnegative(row.created_at_ms))
         throw new CognitionStateCorrupt();
@@ -472,7 +472,7 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
     }>(`
       SELECT parent_collection_id, child_collection_id, created_at_ms
       FROM cg_collection_edges
-      ORDER BY parent_collection_id COLLATE BINARY, child_collection_id COLLATE BINARY
+      ORDER BY json_array(parent_collection_id, child_collection_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.parent_collection_id, 4096) ||

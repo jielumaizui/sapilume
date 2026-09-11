@@ -8,6 +8,7 @@ import {
   type CognitionModelRequest,
 } from '../../modules/cognition/cognition-model-port.js';
 import { ALLOWED_INFLUENCES, COGNITION_RELATION_JUDGMENT_KINDS, COGNITION_TYPES } from '../../modules/cognition/cognition-domain-contract.js';
+import { COGNITION_ORGANIZATION_NAME_MAX_BYTES } from '../../modules/cognition/cognition-organization-contract.js';
 
 /**
  * The structured-output contract of the OpenAI-compatible adapter (F1-04,
@@ -84,6 +85,17 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
   additionalProperties: false,
   required: ['interpretations'],
   properties: {
+    topicSuggestions: {
+      anyOf: [
+        {
+          type: 'array',
+          maxItems: COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS,
+          uniqueItems: true,
+          items: { type: 'string', minLength: 1, maxLength: COGNITION_ORGANIZATION_NAME_MAX_BYTES },
+        },
+        { type: 'null' },
+      ],
+    },
     interpretations: {
       type: 'array',
       minItems: 0,

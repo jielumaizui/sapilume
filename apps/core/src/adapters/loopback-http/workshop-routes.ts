@@ -5,6 +5,11 @@ import {
   CognitionDeliveryExceptionRequestSchema,
   CognitionOrganizationCreateRequestSchema,
   CognitionOrganizationResponseSchema,
+  CognitionOrganizationNameRequestSchema,
+  CognitionTopicSchema,
+  CognitionCollectionSchema,
+  CognitionOrganizationMutationResponseSchema,
+  CognitionOrganizationCatalogResponseSchema,
   WorkshopDetailResponseSchema,
   WorkshopQualityFindingResponseSchema,
   WorkshopResponseSchema,
@@ -302,6 +307,87 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
     }
   });
 
+  app.get('/api/v1/cognition-organization-catalog', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const query = z
+      .object({
+        kind: z.enum(['TOPICS', 'SUGGESTED_TOPICS', 'COLLECTIONS']),
+        cursor: z.string().min(1).max(COGNITION_ORGANIZATION_CURSOR_MAX_CHARS).optional(),
+        limit: z.coerce.number().int().min(1).max(COGNITION_ORGANIZATION_PAGE_MAX).default(COGNITION_ORGANIZATION_PAGE_DEFAULT),
+      })
+      .strict()
+      .safeParse(request.query);
+    if (!query.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_CURSOR_INVALID');
+    try {
+      return CognitionOrganizationCatalogResponseSchema.parse(
+        options.cognition.organizationCatalog(query.data.kind, query.data.cursor ?? null, query.data.limit),
+      );
+    } catch (error) {
+      if (error instanceof CognitionOrganizationCursorInvalid) return sendError(reply, 400, error.code);
+      throw error;
+    }
+  });
+
+  app.patch('/api/v1/topics/:topicId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = topicParams.omit({ cognitionId: true }).safeParse(request.params);
+    const body = CognitionOrganizationNameRequestSchema.safeParse(request.body);
+    if (!params.success || !body.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
+    try {
+      return CognitionTopicSchema.parse(options.cognition.confirmTopic(params.data.topicId, body.data.displayName));
+    } catch (error) {
+      return organizationFailure(reply, error);
+    }
+  });
+
+  app.patch('/api/v1/collections/:collectionId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = collectionParams.omit({ cognitionId: true }).safeParse(request.params);
+    const body = CognitionOrganizationNameRequestSchema.safeParse(request.body);
+    if (!params.success || !body.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
+    try {
+      return CognitionCollectionSchema.parse(options.cognition.renameCollection(params.data.collectionId, body.data.displayName));
+    } catch (error) {
+      return organizationFailure(reply, error);
+    }
+  });
+
+  app.delete('/api/v1/collections/:collectionId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = collectionParams.omit({ cognitionId: true }).safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
+    try {
+      options.cognition.deleteCollection(params.data.collectionId);
+      return CognitionOrganizationMutationResponseSchema.parse({ applied: true });
+    } catch (error) {
+      return organizationFailure(reply, error);
+    }
+  });
+
+  const collectionEdgeParams = z.object({ parentCollectionId: z.string().min(1).max(256), childCollectionId: z.string().min(1).max(256) }).strict();
+  app.put('/api/v1/collections/:parentCollectionId/children/:childCollectionId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = collectionEdgeParams.safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
+    try {
+      options.cognition.nestCollection(params.data.parentCollectionId, params.data.childCollectionId);
+      return CognitionOrganizationMutationResponseSchema.parse({ applied: true });
+    } catch (error) {
+      return organizationFailure(reply, error);
+    }
+  });
+  app.delete('/api/v1/collections/:parentCollectionId/children/:childCollectionId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = collectionEdgeParams.safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
+    try {
+      options.cognition.unnestCollection(params.data.parentCollectionId, params.data.childCollectionId);
+      return CognitionOrganizationMutationResponseSchema.parse({ applied: true });
+    } catch (error) {
+      return organizationFailure(reply, error);
+    }
+  });
+
   app.post('/api/v1/cognitions/:cognitionId/topics', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const params = cognitionParams.safeParse(request.params);
@@ -309,6 +395,18 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
     if (!params.success || !body.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
     try {
       options.cognition.createTopic(body.data.displayName, params.data.cognitionId, body.data.idempotencyKey);
+      return CognitionOrganizationResponseSchema.parse(options.cognition.cognitionOrganization(params.data.cognitionId));
+    } catch (error) {
+      return organizationFailure(reply, error);
+    }
+  });
+
+  app.put('/api/v1/cognitions/:cognitionId/topics/:topicId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = topicParams.safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
+    try {
+      options.cognition.addTopicMembership(params.data.topicId, params.data.cognitionId);
       return CognitionOrganizationResponseSchema.parse(options.cognition.cognitionOrganization(params.data.cognitionId));
     } catch (error) {
       return organizationFailure(reply, error);
@@ -334,6 +432,18 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
     if (!params.success || !body.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
     try {
       options.cognition.createCollection(body.data.displayName, params.data.cognitionId, body.data.idempotencyKey);
+      return CognitionOrganizationResponseSchema.parse(options.cognition.cognitionOrganization(params.data.cognitionId));
+    } catch (error) {
+      return organizationFailure(reply, error);
+    }
+  });
+
+  app.put('/api/v1/cognitions/:cognitionId/collections/:collectionId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = collectionParams.safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'COGNITION_ORGANIZATION_INVALID');
+    try {
+      options.cognition.addCollectionItem(params.data.collectionId, params.data.cognitionId);
       return CognitionOrganizationResponseSchema.parse(options.cognition.cognitionOrganization(params.data.cognitionId));
     } catch (error) {
       return organizationFailure(reply, error);

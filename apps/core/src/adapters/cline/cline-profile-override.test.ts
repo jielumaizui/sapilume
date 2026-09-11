@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -13,7 +14,10 @@ import { ClineInstallationProbe } from './platform/cline-probe.js';
 const INSTALLATION_ID = 'a10a6f37-0934-51fb-8d68-a66eb20f6148';
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  productionResourceCleanupPolicy.run(
+    'Agent fixture directory cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })),
+  );
 });
 
 describe('Cline profile override', () => {

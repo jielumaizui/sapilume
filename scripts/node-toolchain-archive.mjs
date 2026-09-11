@@ -28,14 +28,23 @@ export function sha256File(path) {
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   const hash = createHash('sha256');
   const buffer = Buffer.allocUnsafe(64 * 1024);
+  const failures = [];
   try {
     for (;;) {
       const bytes = readSync(descriptor, buffer);
       if (bytes === 0) return hash.digest('hex');
       hash.update(buffer.subarray(0, bytes));
     }
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    closeSync(descriptor);
+    try {
+      closeSync(descriptor);
+    } catch (error) {
+      if (process.platform === 'win32' && failures.length > 0) throw new AggregateError([...failures, error], 'artifact hash and close failed');
+      throw error;
+    }
   }
 }
 
@@ -69,7 +78,11 @@ export function archiveTools() {
 }
 
 function command(commandName, args, fail) {
-  const result = spawnSync(commandName, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  const result = spawnSync(commandName, args, {
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    ...(process.platform === 'win32' ? { timeout: 60_000, windowsHide: true } : {}),
+  });
   if (result.error !== undefined || result.status !== 0) {
     fail(`archive inspection failed: ${result.error?.message ?? result.stderr.trim()}`);
   }
@@ -316,18 +329,44 @@ export function extractTarSelection(archive, compressionFlag, selection, destina
   const { tar } = archiveTools();
   const selectionPath = `${destination}/.selection`;
   const descriptor = openSync(selectionPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  const failures = [];
   try {
-    writeSync(descriptor, `${selection.join('\n')}\n`);
-    fsyncSync(descriptor);
+    try {
+      writeSync(descriptor, `${selection.join('\n')}\n`);
+      fsyncSync(descriptor);
+    } catch (error) {
+      failures.push(error);
+      throw error;
+    } finally {
+      try {
+        closeSync(descriptor);
+      } catch (error) {
+        if (process.platform === 'win32' && failures.length > 0) {
+          throw new AggregateError([...failures, error], 'archive selection write and close failed');
+        }
+        throw error;
+      }
+    }
+    const result = spawnSync(tar, [`-x${compressionFlag}f`, archive, '-C', destination, '-T', selectionPath], {
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+      ...(process.platform === 'win32' ? { timeout: 60_000, windowsHide: true } : {}),
+    });
+    if (process.platform !== 'win32') unlinkSync(selectionPath);
+    if (result.error !== undefined || result.status !== 0) {
+      fail(`archive extraction failed: ${result.error?.message ?? result.stderr.trim()}`);
+    }
+  } catch (error) {
+    failures.splice(0, failures.length, error);
+    throw error;
   } finally {
-    closeSync(descriptor);
-  }
-  const result = spawnSync(tar, [`-x${compressionFlag}f`, archive, '-C', destination, '-T', selectionPath], {
-    encoding: 'utf8',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  unlinkSync(selectionPath);
-  if (result.error !== undefined || result.status !== 0) {
-    fail(`archive extraction failed: ${result.error?.message ?? result.stderr.trim()}`);
+    if (process.platform === 'win32') {
+      try {
+        unlinkSync(selectionPath);
+      } catch (error) {
+        if (failures.length > 0) throw new AggregateError([...failures, error], 'archive extraction and selection cleanup failed');
+        throw error;
+      }
+    }
   }
 }

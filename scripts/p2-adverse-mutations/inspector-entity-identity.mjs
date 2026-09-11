@@ -1,10 +1,22 @@
 const modelReturn = '  return writeInspectorDescriptor(new URLSearchParams(), descriptor).toString();';
 
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Inspector keeps Source quotes across the owner read revision',
+          target: 'apps/control-center/src/app/inspector/InspectorOutlet.tsx',
+          search: '<InspectorPanel key={`${inspectorDescriptorIdentity(descriptor)}:${revision}`} />',
+          replacement: '<InspectorPanel key={inspectorDescriptorIdentity(descriptor)} />',
+          package: '@sapilume/control-center',
+          suite: 'src/app/inspector/InspectorOutlet.test.tsx',
+        },
+      ]
+    : []),
   {
     name: 'Inspector outlet reuses state after descriptor identity changes',
     target: 'apps/control-center/src/app/inspector/InspectorOutlet.tsx',
-    search: '<InspectorPanel key={inspectorDescriptorIdentity(descriptor)} />',
+    search: '<InspectorPanel key={`${inspectorDescriptorIdentity(descriptor)}:${revision}`} />',
     replacement: '<InspectorPanel />',
     package: '@sapilume/core',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
@@ -13,7 +25,7 @@ export const mutations = [
   {
     name: 'Inspector outlet keys state only by entity kind',
     target: 'apps/control-center/src/app/inspector/InspectorOutlet.tsx',
-    search: '<InspectorPanel key={inspectorDescriptorIdentity(descriptor)} />',
+    search: '<InspectorPanel key={`${inspectorDescriptorIdentity(descriptor)}:${revision}`} />',
     replacement: '<InspectorPanel key={descriptor.kind} />',
     package: '@sapilume/core',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',

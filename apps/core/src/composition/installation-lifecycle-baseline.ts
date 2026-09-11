@@ -84,8 +84,7 @@ export class InstallationLifecycleBaselineEngine {
   }
 
   async execute(): Promise<void> {
-    if (this.dependencies.materializer.prepareBaseline === undefined || this.dependencies.materializer.prepareBaseline === undefined)
-      throw invalid('production baseline materializer is absent');
+    if (this.dependencies.materializer.prepareBaseline === undefined) throw invalid('production baseline materializer is absent');
     const existing = this.store.read();
     const existingOperation = existing?.coordinatorPayload.currentOperation;
     if (

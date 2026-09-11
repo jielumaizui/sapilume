@@ -18,14 +18,6 @@ export function checkP2BuildReliabilityContract(root, fail) {
   requireText(receipt, 'relative(repositoryRoot, real)', 'build receipt containment is not platform-native');
   requireText(
     receipt,
-    [
-      "  ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),",
-      "  'apps/core/dist/development-executable/package.json',",
-    ].join('\n'),
-    'build receipt can reuse a missing or drifted canonical Office worker',
-  );
-  requireText(
-    receipt,
     ["      ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),", '    ],'].join('\n'),
     'build receipt graph omits the canonical Office worker',
   );
@@ -83,9 +75,18 @@ export function checkP2BuildReliabilityContract(root, fail) {
   requireText(generationTest, "process.platform === 'win32' ? 60_000 : 25_000", 'development executable smoke lacks a Windows cold-start budget');
   requireText(
     generationTest,
-    "test('packaged Windows Office worker is the canonical Core bundle', { skip: process.platform !== 'win32' }, () => {",
-    'packaged Windows Office worker identity lacks executable evidence',
+    [
+      '  assert.deepEqual(',
+      "    readFileSync(join(sourceRoot, 'core', 'worker', 'office-worker-entry.js')),",
+      "    readFileSync(join(repoRoot, 'apps', 'core', 'dist', 'modules', 'source-evidence', 'worker', 'office-worker-entry.js')),",
+      '  );',
+    ].join('\n'),
+    'packaged Windows Office worker test omits the exact byte comparison',
   );
-  requireText(generationTest, 'SAPILUME_DEVELOPMENT_SMOKE_STAGE:', 'development executable smoke timeout lacks stage diagnostics');
+  requireText(
+    generationTest,
+    "const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_STAGE:' + value + '\\\\n');",
+    'development executable smoke stage diagnostic emission is absent',
+  );
   requireText(generationTest, 'USERPROFILE: profilesRoot', 'development executable smoke can fall back to the Windows runner profile');
 }

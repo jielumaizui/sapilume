@@ -1,4 +1,24 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'lost terminal claim rolls back preceding cognition writes',
+          target: 'apps/core/src/modules/cognition/cognition-admission-policy.ts',
+          search: '    if (!transitioned) throw new CognitionClaimLost();',
+          replacement: '    void transitioned;',
+          suite: 'src/adapters/sqlite/global-cognition-owner.test.ts',
+          testNamePattern: 'rolls back prior transaction writes',
+        },
+        {
+          name: 'stale automatic failure cannot finalize the new claimant',
+          target: 'apps/core/src/modules/cognition/cognition-admission-policy.ts',
+          search: '      if (current?.claimToken !== claimToken) return false;',
+          replacement: '      if (current === null) return false;\n      claimToken = current.claimToken ?? claimToken;',
+          suite: 'src/adapters/sqlite/global-cognition-episode-owner.test.ts',
+          testNamePattern: 'old automatic claimant.*permanent',
+        },
+      ]
+    : []),
   {
     name: 'consolidation transition omits the Quality invalidation owner',
     target: 'apps/core/src/adapters/sqlite/cognition-operation-store.ts',

@@ -133,21 +133,20 @@ it('retires both the live stack and every restore-transferred target before rele
 
 it('cleans every retained committed database artifact before releasing serialization', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-retired-database-'));
-  const artifact = join(directory, 'sapilume.db.pre-restore-committed');
-  for (const path of windowsSqliteFileSetPaths(artifact)) writeFileSync(path, path === artifact ? 'main' : path);
-  const releaseSerialization = vi.fn();
-  const stack = stackOwner();
-  const retirement = new WindowsCoreRuntimeRetirement({
-    clearRuntime: vi.fn(),
-    server: { close: vi.fn(async () => undefined) },
-    watcher: { close: vi.fn(async () => undefined) },
-    currentStack: () => stack,
-    cleanupRetiredDatabaseArtifact: cleanupRetiredWindowsDatabaseArtifact,
-    releaseSerialization,
-  });
-  retirement.retainRetiredDatabaseArtifact(artifact);
-
   try {
+    const artifact = join(directory, 'sapilume.db.pre-restore-committed');
+    for (const path of windowsSqliteFileSetPaths(artifact)) writeFileSync(path, path === artifact ? 'main' : path);
+    const releaseSerialization = vi.fn();
+    const stack = stackOwner();
+    const retirement = new WindowsCoreRuntimeRetirement({
+      clearRuntime: vi.fn(),
+      server: { close: vi.fn(async () => undefined) },
+      watcher: { close: vi.fn(async () => undefined) },
+      currentStack: () => stack,
+      cleanupRetiredDatabaseArtifact: cleanupRetiredWindowsDatabaseArtifact,
+      releaseSerialization,
+    });
+    retirement.retainRetiredDatabaseArtifact(artifact);
     expect(retirement.state()).toMatchObject({ retiredArtifactsClean: false, terminalSafe: false });
     await retirement.close();
     for (const path of windowsSqliteFileSetPaths(artifact)) expect(existsSync(path)).toBe(false);

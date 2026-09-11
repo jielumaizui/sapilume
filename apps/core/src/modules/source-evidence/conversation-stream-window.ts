@@ -21,6 +21,10 @@ export function conversationStreamWindow(input: {
     nativeSessionId: input.nativeSessionId,
     afterAcceptanceSeq: input.afterAcceptanceSeq,
   };
+  const orderGap = input.repository.findStreamOrderGap(query);
+  if (orderGap !== null) {
+    return { orderGap: { code: 'ACCEPTANCE_ORDER_UNKNOWN', ...orderGap }, turns: [], pageComplete: false, latestRevision: null };
+  }
   const revisions = input.repository.findStreamRevisionsAfter({ ...query, limit: input.limit + 1 });
   const groups = new Map<string, ConversationStreamWindowTurn>();
   for (const revision of revisions) {
@@ -67,6 +71,7 @@ export function conversationStreamWindow(input: {
   const latest = input.repository.findLatestStreamRevision(query);
   const lastVisible = visibleTurns.at(-1)?.lastAcceptanceSeq ?? input.afterAcceptanceSeq;
   return {
+    orderGap: null,
     turns: visibleTurns,
     pageComplete: latest === null || lastVisible >= latest.acceptanceSeq,
     latestRevision:

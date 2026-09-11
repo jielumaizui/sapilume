@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
@@ -14,7 +14,12 @@ const entry = resolve(import.meta.dirname, 'check-p2-standing-consistency.mjs');
 const rootModuleUrl = pathToFileURL(resolve(import.meta.dirname, 'p2-standing-blueprint-root.mjs')).href;
 
 function git(root, args) {
-  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
+  const result = spawnSync('git', args, {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+    ...(process.platform === 'win32' ? { timeout: 30_000 } : {}),
+  });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
 }
 
@@ -50,7 +55,14 @@ test('produces the same verified root identity from callers at different checkou
       `import { inspectBlueprintRoot } from ${JSON.stringify(rootModuleUrl)};`,
       `process.stdout.write(JSON.stringify(inspectBlueprintRoot(${JSON.stringify(root)})));`,
     ].join('\n');
-    const outputs = callers.map((cwd) => spawnSync(process.execPath, ['--input-type=module', '-e', source], { cwd, encoding: 'utf8', windowsHide: true }));
+    const outputs = callers.map((cwd) =>
+      spawnSync(process.execPath, ['--input-type=module', '-e', source], {
+        cwd,
+        encoding: 'utf8',
+        windowsHide: true,
+        ...(process.platform === 'win32' ? { timeout: 30_000 } : {}),
+      }),
+    );
     outputs.forEach((result) => {
       assert.equal(result.status, 0, result.stderr);
     });
@@ -68,11 +80,98 @@ test('produces the same verified root identity from callers at different checkou
 
 test('rejects a missing or wrong root before the standing test child can start', () => {
   for (const args of [['--run-tests'], ['--run-tests', '--blueprint-root', resolve('missing-blueprint-root')]]) {
-    const result = spawnSync(process.execPath, [entry, ...args], { encoding: 'utf8', windowsHide: true });
+    const result = spawnSync(process.execPath, [entry, ...args], {
+      encoding: 'utf8',
+      windowsHide: true,
+      ...(process.platform === 'win32' ? { timeout: 30_000 } : {}),
+    });
     assert.notEqual(result.status, 0);
     assert.match(`${result.stdout}${result.stderr}`, /P2_STANDING_BLUEPRINT_ROOT_(?:REQUIRED|INVALID)/u);
     assert.doesNotMatch(`${result.stdout}${result.stderr}`, /tests [0-9]+|P2_STANDING_BLUEPRINT_ROOT_RECEIPT_V1/u);
   }
+});
+
+test('Windows standing entry reads the current support decision and cannot substitute the retired decision', { skip: process.platform !== 'win32' }, () => {
+  withBlueprintFixture((root) => {
+    const repositoryRoot = resolve(import.meta.dirname, '..');
+    const productReadme = readFileSync(join(repositoryRoot, 'README.md'), 'utf8');
+    const projection = productReadme.match(/当前(?:产品)?(?:\s+standing|执行投影)[：:]\s*`([^`\r\n]+)`/u)?.[1];
+    assert.ok(projection, 'product README must expose the current standing for this path-selection fixture');
+    const [currentSlice, nextSlice, migration, connector] = projection.split(' / ');
+    const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repositoryRoot, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+    assert.equal(head.status, 0, head.stderr);
+    writeFileSync(
+      join(root, 'manifest.json'),
+      JSON.stringify({
+        status: {
+          phase: currentSlice,
+          product_source: currentSlice,
+          current_slice: currentSlice,
+          next_slice: nextSlice,
+          migration: `${migration.replace('SAPILUME_GLOBAL_V1_', 'SAPILUME_GLOBAL_V1_MIGRATIONS_')}_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY`,
+          connector_contract: connector,
+          current_product_head: head.stdout.trim(),
+        },
+      }),
+    );
+    const currentDecision = '00-入口与当前架构/2026-08-23-Sapilume-Windows-x64唯一支持与ARM64退出裁决-v1.md';
+    const retiredDecision = '00-入口与当前架构/2026-08-22-Sapilume-Windows-x64正式支持与ARM64兼容性预览裁决-v1.md';
+    const currentText = `> 当前执行投影：\`${projection}\`\nP2_06I_CLOSURE_PREDICATE_V3\n`;
+    const write = (path, text) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+    };
+    for (const path of [
+      'README.md',
+      'AGENTS.md',
+      'CONTEXT.md',
+      currentDecision,
+      '00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md',
+      '00-入口与当前架构/2026-08-10-Sapilume-P1重构重启与旧GCS-01退役裁决-v1.md',
+      '02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md',
+      '02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md',
+      '03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md',
+      '03-P2实施计划/2026-08-17-Sapilume-P2完整执行交接-v3.md',
+      '03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md',
+      '90-来源与完整性/来源清单.md',
+    ])
+      write(path, currentText);
+    for (const path of [
+      '01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md',
+      '01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md',
+      '04-P2执行证据/P2-00/README.md',
+    ])
+      write(path, 'CURRENT_STANDING_SUPERSEDES_THIS_POINT_IN_TIME_SECTION\n');
+    const run = () =>
+      spawnSync(process.execPath, [entry, '--blueprint-root', root], {
+        cwd: repositoryRoot,
+        encoding: 'utf8',
+        windowsHide: true,
+        timeout: 30_000,
+      });
+
+    write(retiredDecision, 'HISTORICAL_ONLY\nP2_06I_CLOSURE_PREDICATE_V2\n');
+    const baseline = run();
+    assert.equal(baseline.status, 0, baseline.stderr);
+    rmSync(join(root, retiredDecision));
+    const withoutHistory = run();
+    assert.equal(withoutHistory.status, 0, withoutHistory.stderr);
+
+    write(retiredDecision, currentText);
+    write(currentDecision, '> 当前执行投影：`WRONG`\nP2_06I_CLOSURE_PREDICATE_V2\n');
+    const tampered = run();
+    assert.equal(tampered.status, 1, tampered.stderr);
+    const errors = JSON.parse(tampered.stderr).errors;
+    assert.deepEqual(errors, [
+      'windowsSupportDecision does not project the canonical standing from its current projection',
+      'windowsSupportDecision does not reference only P2_06I_CLOSURE_PREDICATE_V3',
+    ]);
+    rmSync(join(root, currentDecision));
+    const missing = run();
+    assert.equal(missing.status, 1, missing.stderr);
+    assert.match(missing.stderr, /ENOENT/u);
+    assert.ok(missing.stderr.replaceAll('\\', '/').includes(currentDecision));
+  });
 });
 
 test('kills removal of the explicit blueprint root from the formal denominator', () => {

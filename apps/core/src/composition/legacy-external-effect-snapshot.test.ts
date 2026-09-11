@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -40,7 +41,10 @@ class EffectOwner implements LifecycleExternalEffectNativeOwner {
 
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'fixture directory cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe('legacy external-effect snapshot', () => {

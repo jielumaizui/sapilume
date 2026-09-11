@@ -1,4 +1,32 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'cognition checks the grant after credential resolution',
+          target: 'apps/core/src/modules/cognition/cognition-remote-permission-fence.ts',
+          search: `  const model = await dependencies.modelResolver(snapshot);
+  const eligibility = dependencies.dataLifecycle.checkEligibility({
+    useKind: 'MODEL_PROCESSING',
+    userId: dependencies.userId(),
+    scope: snapshot.permissionScope,
+  });`,
+          replacement: `  const [model, eligibility] = await Promise.all([
+    dependencies.modelResolver(snapshot),
+    dependencies.dataLifecycle.checkEligibility({ useKind: 'MODEL_PROCESSING', userId: dependencies.userId(), scope: snapshot.permissionScope }),
+  ]);`,
+          suite: 'src/adapters/sqlite/global-cognition-episode-owner.test.ts',
+          testNamePattern: 'persisted grant after credential resolution',
+        },
+        {
+          name: 'credential settlement rechecks the exact current model profile',
+          target: 'apps/core/src/composition/cognition-model-resolver.ts',
+          search: '    const current = dependencies.profiles().find((candidate) => candidate.profileId === profile.profileId);',
+          replacement: '    const current = profile;',
+          suite: 'src/composition/cognition-model-resolver.test.ts',
+          testNamePattern: 'rechecks the selected profile after credential settlement',
+        },
+      ]
+    : []),
   {
     name: 'model profile editor retains a dirty draft across role identity',
     target: 'apps/control-center/src/features/settings/model-profile-editor.ts',

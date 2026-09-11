@@ -121,6 +121,7 @@ export interface PortableArchiveOperationStore {
   complete(operationId: string, nowMs: number): boolean;
   cancel(operationId: string, nowMs: number): boolean;
   expire(operationId: string, nowMs: number): boolean;
+  /** True also confirms an existing published, unreleased CLEANUP_PENDING receipt. */
   markCleanupPending(operationId: string, nowMs: number): boolean;
   markResourcesReleased(operationId: string, nowMs: number): boolean;
   fail(operationId: string, reasonCode: string, nowMs: number): boolean;

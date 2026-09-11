@@ -54,6 +54,14 @@ describe('ContextEvidenceLinks', () => {
   });
 
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      try {
+        await act(async () => root.unmount());
+      } finally {
+        container.remove();
+      }
+      return;
+    }
     await act(async () => root.unmount());
     container.remove();
   });

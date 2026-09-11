@@ -4,7 +4,18 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { outputClosureManifest } from './build-output-closure.mjs';
-import { canReuseReceipt, outputReceipts, requiredOutputs } from './build-with-receipt.mjs';
+import { canReuseReceipt, outputReceipts, runtimeProducts } from './build-with-receipt.mjs';
+
+function writeRuntimeProducts(root) {
+  for (const product of runtimeProducts) {
+    const paths = product.kind === 'GRAPH' ? product.entries : ['package.json', 'candidate/main.mjs', 'core/main.mjs'].map((leaf) => `${product.root}/${leaf}`);
+    for (const relativePath of paths) {
+      const path = join(root, relativePath);
+      mkdirSync(dirname(path), { recursive: true });
+      writeFileSync(path, `built:${relativePath}\n`);
+    }
+  }
+}
 
 test('build receipt refuses reuse when a required platform output is missing or changed', () => {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-build-receipt-'));
@@ -16,14 +27,10 @@ test('build receipt refuses reuse when a required platform output is missing or 
         'apps/core/dist/adapters/sqlite/database-checkpoint-entry.js',
         'packages/agent-connector-bridge/build/Release/windows_office_sandbox_launcher.exe',
       ]) {
-        assert.ok(requiredOutputs.includes(windowsOutput));
+        assert.ok(runtimeProducts.some((product) => product.kind === 'GRAPH' && product.entries.includes(windowsOutput)));
       }
     }
-    for (const relativePath of requiredOutputs) {
-      const path = join(root, relativePath);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, `built:${relativePath}\n`);
-    }
+    writeRuntimeProducts(root);
     const receipt = {
       schema: 'SAPILUME_BUILD_RECEIPT_V2',
       inputDigest: 'inputs',
@@ -45,11 +52,7 @@ test('build receipt refuses reuse when a required platform output is missing or 
 test('build receipt binds UI chunks, Core dependencies and the complete executable generation without treating arbitrary dist files as runtime', () => {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-build-closure-'));
   try {
-    for (const relativePath of requiredOutputs) {
-      const path = join(root, relativePath);
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, `built:${relativePath}\n`);
-    }
+    writeRuntimeProducts(root);
     const uiChunk = join(root, 'apps/control-center/dist/assets/ui.js');
     mkdirSync(dirname(uiChunk), { recursive: true });
     writeFileSync(uiChunk, "import{ui}from'./ui-dependency.js';export{ui};\n");

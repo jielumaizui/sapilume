@@ -1,7 +1,7 @@
 {
   "name": "sapilume",
   "version": "__SAPILUME_PLUGIN_VERSION__",
-  "description": "Sapilume Codex connector: lifecycle Hook boundary and the connector_status MCP tool.",
+  "description": "Sapilume Codex connector: lifecycle Hooks and connector_status, cognition_command, cognition_command_status MCP tools.",
   "hooks": "./hooks/hooks.json",
   "mcpServers": "./.mcp.json",
   "interface": {

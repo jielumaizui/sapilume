@@ -3,15 +3,69 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
-import { acquireBaselineLegacyLockPair, runBaselineDatabaseScope } from './installation-lifecycle-baseline-support.js';
+import {
+  acquireBaselineLegacyLockPair,
+  finishResourceScope,
+  releaseHeldResources,
+  runBaselineDatabaseScope,
+} from './installation-lifecycle-baseline-support.js';
 import { acquireInstallerOperationLock } from './installer-operation-lock.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'baseline resource fixture cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe('baseline resource scope', () => {
+  it.skipIf(process.platform !== 'win32')('checks all resources after isHeld fails and preserves primary and cleanup error order', () => {
+    const primary = new Error('baseline work failed');
+    const identity = new Error('first lock identity rejected');
+    const release = new Error('second lock release failed');
+    const calls: string[] = [];
+    const failures = releaseHeldResources([
+      {
+        isHeld: () => {
+          calls.push('first-check');
+          throw identity;
+        },
+        release: () => {
+          throw new Error('unverified lock must not be released');
+        },
+      },
+      null,
+      {
+        isHeld: () => {
+          calls.push('second-check');
+          return true;
+        },
+        release: () => {
+          calls.push('second-release');
+          throw release;
+        },
+      },
+      {
+        isHeld: () => {
+          calls.push('third-check');
+          return true;
+        },
+        release: () => {
+          calls.push('third-release');
+        },
+      },
+    ]);
+    expect(calls).toEqual(['first-check', 'second-check', 'second-release', 'third-check', 'third-release']);
+    expect(failures).toEqual([identity, release]);
+    expect(() => finishResourceScope({ error: primary }, failures, 'baseline cleanup failed')).toThrow(
+      expect.objectContaining({
+        errors: [primary, identity, release],
+      }),
+    );
+  });
+
   it('releases the Core lock when the installer lock acquisition fails', () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-baseline-lock-scope-'));
     roots.push(root);
@@ -24,8 +78,11 @@ describe('baseline resource scope', () => {
       blocker.release();
     }
     const reacquired = acquireCoreInstanceLock(dataDir);
-    expect(reacquired.isHeld()).toBe(true);
-    reacquired.release();
+    try {
+      expect(reacquired.isHeld()).toBe(true);
+    } finally {
+      reacquired.release();
+    }
   });
 
   it('keeps the second acquisition failure first when releasing the first lock also fails', () => {

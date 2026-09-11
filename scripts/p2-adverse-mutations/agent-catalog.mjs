@@ -12,6 +12,59 @@ const posixMutations =
       ];
 
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Windows Core passes its managed layout to the rebuilt stack',
+          target: 'apps/core/src/composition/root.ts',
+          search: 'managedInstallLayout: options.managedInstallLayout,',
+          replacement: 'managedInstallLayout: undefined,',
+          suite: 'src/composition/root-agent-adapter-composition.test.ts',
+          testNamePattern: 'uses the managed layout through the default Codex',
+        },
+        {
+          name: 'Windows database stack passes managed paths to Agent adapters',
+          target: 'apps/core/src/composition/core-stack.ts',
+          search: 'managedInstallLayout: deps.managedInstallLayout,',
+          replacement: 'managedInstallLayout: undefined,',
+          suite: 'src/composition/root-agent-adapter-composition.test.ts',
+          testNamePattern: 'uses the managed layout through the default Codex',
+        },
+      ]
+    : []),
+  ...(process.platform === 'win32'
+    ? ['cline', 'hermes', 'opencode'].map((agent) => ({
+        name: `Windows ${agent} catalog default requires a supported version`,
+        target: `apps/core/src/adapters/${agent}/${agent}-agent-adapter.ts`,
+        search: "process.platform !== 'win32' ||",
+        replacement: 'true ||',
+        suite: 'src/composition/root-agent-adapter-composition.test.ts',
+        testNamePattern: 'uses native Agent version policies for Windows catalog defaults',
+      }))
+    : []),
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Windows openclaw catalog default requires a supported version',
+          target: 'apps/core/src/adapters/openclaw/openclaw-platform-composition.ts',
+          search: '    requireSupportedVersionForDefaultPreference: windows,',
+          replacement: '    requireSupportedVersionForDefaultPreference: false,',
+          suite: 'src/composition/root-agent-adapter-composition.test.ts',
+          testNamePattern: 'uses native Agent version policies for Windows catalog defaults',
+        },
+      ]
+    : []),
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Agent binding revalidates installation after credential await',
+          target: 'apps/core/src/adapters/agent-connector/agent-connector-binding.ts',
+          search: '!this.matchesExpectedInstallation(request.connectorInstallationId) ||',
+          replacement: 'false ||',
+          suite: 'src/adapters/agent-connector/agent-connector-binding.integration.test.ts',
+        },
+      ]
+    : []),
   {
     name: 'Agent catalog duplicate descriptor rejection',
     target: 'apps/core/src/modules/user-control/agent-catalog.ts',
@@ -121,11 +174,11 @@ export const mutations = [
   },
   {
     name: 'Agent gap display consumes the complete backend projection',
-    target: 'apps/control-center/src/features/agents/agent-presentation.ts',
-    search: '  return agent.provider.openGapCount;',
-    replacement: '  return 0;',
+    target: 'apps/control-center/src/features/agents/AgentInspectorContent.tsx',
+    search: '  const gaps = provider.openGapCount;',
+    replacement: '  const gaps = 0;',
     package: '@sapilume/control-center',
-    suite: 'src/features/agents/agent-presentation.test.ts',
+    suite: 'src/features/agents/AgentInspectorContent.test.tsx',
   },
   {
     name: 'Agent evidence display never substitutes an adapter claim for catalog evidence',

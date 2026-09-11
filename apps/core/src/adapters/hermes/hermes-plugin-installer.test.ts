@@ -5,6 +5,7 @@ import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-conn
 import { afterEach, describe, expect, it } from 'vitest';
 import { hermesPluginEntrySource } from './hermes-plugin-definition.js';
 import { HermesPluginInstaller, HermesPluginInstallFailed } from './hermes-plugin-installer.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 
 const directories: string[] = [];
 const expectation = {
@@ -19,8 +20,8 @@ function directory(): string {
   directories.push(value);
   return value;
 }
-function runner(calls: string[]) {
-  let enabled = false;
+function runner(calls: string[], initialEnabled = false) {
+  let enabled = initialEnabled;
   return {
     run: async ({ args }: { readonly args: readonly string[] }) => {
       calls.push(args.join(' '));
@@ -44,10 +45,240 @@ class FailingIdentityHermesPluginInstaller extends HermesPluginInstaller {
   }
 }
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  runAllCleanups(
+    'Hermes installer fixture cleanup failed',
+    directories
+      .splice(0)
+      .reverse()
+      .map((path) => () => rmSync(path, { recursive: true, force: true })),
+  );
 });
 
 describe('HermesPluginInstaller', () => {
+  it.skipIf(process.platform !== 'win32').each([
+    [0, false],
+    [0, true],
+    [1, false],
+    [1, true],
+    [2, false],
+    [2, true],
+    [3, false],
+    [3, true],
+  ] as const)('restores serialized native prestate with a new installer (files %s, enabled %s)', async (mask, enabled) => {
+    const home = directory();
+    const calls: string[] = [];
+    const cli = runner(calls, enabled);
+    const expected = {
+      ...expectation,
+      nodePath: join(home, 'runtime', 'node.exe'),
+      bridgeMainPath: join(home, 'bridge', 'main.js'),
+      dataDir: join(home, 'data'),
+      installationIdPath: join(home, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
+    };
+    const installer = new HermesPluginInstaller(home, expected, { runner: cli });
+    mkdirSync(installer.pluginDir(), { recursive: true });
+    const files = installer.pluginDefinition().files;
+    for (const [index, file] of files.entries()) if ((mask & (1 << index)) !== 0) writeFileSync(file.path, file.content);
+    installer.applyInstallationIdentity();
+    const beforeState = await installer.capturePluginState();
+    expect(beforeState).toBe(`HERMES_PLUGIN_STATE_V1:${mask}:${enabled ? 1 : 0}`);
+    await installer.applyPluginDefinition();
+    expect(await installer.queryPluginDefinition()).toBe(true);
+    const recovered = new HermesPluginInstaller(home, expected, { runner: cli });
+    await recovered.restorePluginState(beforeState);
+    for (const [index, file] of files.entries()) {
+      if ((mask & (1 << index)) !== 0) expect(readFileSync(file.path, 'utf8')).toBe(file.content);
+      else expect(existsSync(file.path)).toBe(false);
+    }
+    expect(await recovered.capturePluginState()).toBe(beforeState);
+    expect(readFileSync(recovered.installationIdPath(), 'utf8')).toBe(`${expected.installationId}\n`);
+    const callsBeforeInvalidState = calls.length;
+    await expect(recovered.restorePluginState('HERMES_PLUGIN_STATE_V1:4:1')).rejects.toThrow('invalid native plugin prestate');
+    expect(calls).toHaveLength(callsBeforeInvalidState);
+  });
+
+  it.skipIf(process.platform !== 'win32')('keeps foreign rollback residue while cleaning the other created file and preserving the failure chain', async () => {
+    const home = directory();
+    const primary = new Error('failed after native publication');
+    const calls: string[] = [];
+    class FailedRepair extends HermesPluginInstaller {
+      override applyInstallationIdentity(): void {
+        super.applyInstallationIdentity();
+        expect(existsSync(this.entryPath())).toBe(true);
+        writeFileSync(this.manifestPath(), 'concurrent foreign manifest');
+        throw primary;
+      }
+    }
+    const installer = new FailedRepair(
+      home,
+      {
+        ...expectation,
+        nodePath: join(home, 'runtime', 'node.exe'),
+        bridgeMainPath: join(home, 'bridge', 'main.js'),
+        dataDir: join(home, 'data'),
+        installationIdPath: join(home, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
+      },
+      { runner: runner(calls) },
+    );
+    let failure: unknown;
+    try {
+      await installer.installOrRepair();
+    } catch (error) {
+      failure = error;
+    }
+    expect(failure).toBeInstanceOf(HermesPluginInstallFailed);
+    const cause = (failure as HermesPluginInstallFailed).cause;
+    expect(cause).toBeInstanceOf(AggregateError);
+    expect((cause as AggregateError).errors[0]).toBe(primary);
+    expect((cause as AggregateError).errors).toHaveLength(2);
+    expect(readFileSync(installer.manifestPath(), 'utf8')).toBe('concurrent foreign manifest');
+    expect(existsSync(installer.entryPath())).toBe(false);
+    expect(existsSync(installer.installationIdPath())).toBe(false);
+    expect(calls).toContain('plugins disable sapilume');
+  });
+
+  it.skipIf(process.platform !== 'win32').each([
+    [1, false, false],
+    [1, false, true],
+    [1, true, false],
+    [1, true, true],
+    [2, false, false],
+    [2, false, true],
+    [2, true, false],
+    [2, true, true],
+  ] as const)('restores partial installation after a failed repair (files %s, enabled %s, identity %s)', async (mask, enabled, identityPresent) => {
+    const home = directory();
+    const calls: string[] = [];
+    const cli = runner(calls, enabled);
+    const expected = {
+      ...expectation,
+      nodePath: join(home, 'runtime', 'node.exe'),
+      bridgeMainPath: join(home, 'bridge', 'main.js'),
+      dataDir: join(home, 'data'),
+      installationIdPath: join(home, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
+    };
+    const installer = new HermesPluginInstaller(home, expected, { runner: cli });
+    mkdirSync(installer.pluginDir(), { recursive: true });
+    const { files } = installer.pluginDefinition();
+    for (const [index, file] of files.entries()) if ((mask & (1 << index)) !== 0) writeFileSync(file.path, file.content);
+    if (identityPresent) installer.applyInstallationIdentity();
+    const beforeEnabled = await cli.run({ args: ['plugins', 'list', '--enabled', '--user', '--json'] });
+    const failing = new FailingIdentityHermesPluginInstaller(home, expected, { runner: cli });
+    await expect(failing.installOrRepair()).rejects.toThrow('injected post-publication failure');
+    for (const [index, file] of files.entries()) {
+      if ((mask & (1 << index)) !== 0) expect(readFileSync(file.path, 'utf8')).toBe(file.content);
+      else expect(existsSync(file.path)).toBe(false);
+    }
+    expect(existsSync(installer.installationIdPath())).toBe(identityPresent);
+    if (identityPresent) expect(readFileSync(installer.installationIdPath(), 'utf8')).toBe(`${expected.installationId}\n`);
+    expect(await cli.run({ args: ['plugins', 'list', '--enabled', '--user', '--json'] })).toEqual(beforeEnabled);
+    expect(calls.filter((call) => call === 'plugins disable sapilume')).toHaveLength(enabled ? 0 : 1);
+    await expect(installer.installOrRepair()).resolves.toBe(expected.installationId);
+    expect(await installer.queryPluginDefinition()).toBe(true);
+    expect(installer.queryInstallationIdentity()).toBe(true);
+  });
+
+  it.skipIf(process.platform !== 'win32').each([
+    [0, false],
+    [0, true],
+    [1, false],
+    [1, true],
+    [2, false],
+    [2, true],
+    [3, false],
+    [3, true],
+  ] as const)('distinguishes cleanup presence from readiness (files %s, enabled %s)', async (mask, enabled) => {
+    const home = directory();
+    const calls: string[] = [];
+    const installer = new HermesPluginInstaller(
+      home,
+      {
+        ...expectation,
+        nodePath: join(home, 'runtime', 'node.exe'),
+        bridgeMainPath: join(home, 'bridge', 'main.js'),
+        dataDir: join(home, 'data'),
+        installationIdPath: join(home, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
+      },
+      { runner: runner(calls, enabled) },
+    );
+    mkdirSync(installer.pluginDir(), { recursive: true });
+    for (const [index, file] of installer.pluginDefinition().files.entries()) {
+      if ((mask & (1 << index)) !== 0) writeFileSync(file.path, file.content);
+    }
+    expect(await installer.queryPluginCleanupState()).toBe(mask === 0 && !enabled ? 'ABSENT' : mask === 3 && enabled ? 'EXACT' : 'PARTIAL_CONFLICT');
+    await installer.removePluginDefinition();
+    expect(await installer.queryPluginCleanupState()).toBe('ABSENT');
+    expect(calls.filter((call) => call === 'plugins disable sapilume')).toHaveLength(mask !== 0 || enabled ? 1 : 0);
+  });
+
+  it.skipIf(process.platform !== 'win32')('does not infer absent enablement from an unavailable CLI', async () => {
+    const home = directory();
+    const installer = new HermesPluginInstaller(home, expectation, { runner: { run: async () => ({ output: null, error: null }) } });
+    await expect(installer.queryPluginCleanupState()).rejects.toThrow('Hermes enablement could not be observed');
+  });
+
+  it.skipIf(process.platform !== 'win32').each([1, 2, 3])('removes a verified remaining plugin file set without deleting the identity (%s)', async (mask) => {
+    const home = directory();
+    const calls: string[] = [];
+    const installer = new HermesPluginInstaller(
+      home,
+      {
+        ...expectation,
+        nodePath: join(home, 'runtime', 'node.exe'),
+        bridgeMainPath: join(home, 'bridge', 'main.js'),
+        dataDir: join(home, 'data'),
+        installationIdPath: join(home, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
+      },
+      { runner: runner(calls) },
+    );
+    mkdirSync(installer.pluginDir(), { recursive: true });
+    const { files } = installer.pluginDefinition();
+    for (const [index, file] of files.entries()) if ((mask & (1 << index)) !== 0) writeFileSync(file.path, file.content);
+    installer.applyInstallationIdentity();
+    writeFileSync(join(installer.pluginDir(), 'user-note.txt'), 'preserve unrelated file');
+    await installer.removePluginDefinition();
+    expect(files.map(({ path }) => existsSync(path))).toEqual([false, false]);
+    expect(readFileSync(installer.installationIdPath(), 'utf8')).toBe(`${expectation.installationId}\n`);
+    expect(readFileSync(join(installer.pluginDir(), 'user-note.txt'), 'utf8')).toBe('preserve unrelated file');
+    expect(calls).toEqual(['plugins disable sapilume']);
+  });
+
+  it.skipIf(process.platform !== 'win32').each([0, 1])(
+    'checks the entire native definition before publishing any file (foreign file %s)',
+    async (foreignIndex) => {
+      const home = directory();
+      const calls: string[] = [];
+      const installer = new HermesPluginInstaller(
+        home,
+        {
+          ...expectation,
+          nodePath: join(home, 'runtime', 'node.exe'),
+          bridgeMainPath: join(home, 'bridge', 'main.js'),
+          dataDir: join(home, 'data'),
+          installationIdPath: join(home, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
+        },
+        { runner: runner(calls) },
+      );
+      mkdirSync(installer.pluginDir(), { recursive: true });
+      const { files } = installer.pluginDefinition();
+      const foreign = files[foreignIndex]!;
+      writeFileSync(foreign.path, 'foreign native definition');
+      await expect(installer.applyPluginDefinition()).rejects.toThrow('refusing to overwrite non-Sapilume plugin file');
+      expect(readFileSync(foreign.path, 'utf8')).toBe('foreign native definition');
+      expect(existsSync(files[1 - foreignIndex]!.path)).toBe(false);
+      expect(calls).toEqual([]);
+      await expect(installer.queryPluginCleanupState()).rejects.toThrow('plugin file is not Sapilume-owned');
+      await expect(installer.removePluginDefinition()).rejects.toThrow('plugin file is not Sapilume-owned');
+      await expect(installer.capturePluginState()).rejects.toThrow('plugin file is not Sapilume-owned');
+      await expect(installer.restorePluginState('HERMES_PLUGIN_STATE_V1:0:0')).rejects.toThrow('plugin file is not Sapilume-owned');
+      installer.applyInstallationIdentity();
+      await expect(installer.uninstall()).rejects.toThrow('plugin file is not Sapilume-owned');
+      expect(readFileSync(installer.installationIdPath(), 'utf8')).toBe(`${expectation.installationId}\n`);
+      expect(readFileSync(foreign.path, 'utf8')).toBe('foreign native definition');
+      expect(calls).toEqual([]);
+    },
+  );
+
   it('writes, enables, verifies, disables, and removes only the exact native plugin files', async () => {
     const home = directory();
     const calls: string[] = [];
@@ -63,7 +294,50 @@ describe('HermesPluginInstaller', () => {
     expect(installer.residue()).toEqual([]);
     expect(existsSync(installer.entryPath())).toBe(false);
     expect(readFileSync(join(installer.pluginDir(), 'user-note.txt'), 'utf8')).toBe('leave me');
-    expect(calls).toEqual(['plugins list --enabled --user --json', 'plugins enable sapilume --no-allow-tool-override', 'plugins disable sapilume']);
+    expect(calls).toEqual(
+      process.platform === 'win32'
+        ? [
+            'plugins list --enabled --user --json',
+            'plugins enable sapilume --no-allow-tool-override',
+            'plugins list --enabled --user --json',
+            'plugins disable sapilume',
+            'plugins list --enabled --user --json',
+          ]
+        : ['plugins list --enabled --user --json', 'plugins enable sapilume --no-allow-tool-override', 'plugins disable sapilume'],
+    );
+  });
+
+  it.skipIf(process.platform !== 'win32')('rejects a successful disable response when native enablement remains', async () => {
+    const home = directory();
+    const calls: string[] = [];
+    const cli = runner(calls);
+    const installer = new HermesPluginInstaller(
+      home,
+      {
+        ...expectation,
+        nodePath: join(home, 'runtime', 'node.exe'),
+        bridgeMainPath: join(home, 'bridge', 'main.js'),
+        dataDir: join(home, 'data'),
+        installationIdPath: join(home, 'plugins', 'sapilume', HERMES_INSTALLATION_ID_FILENAME),
+      },
+      {
+        runner: {
+          run: async (input) => {
+            if (input.args[1] === 'disable') {
+              calls.push(input.args.join(' '));
+              return { output: 'ok', error: null };
+            }
+            return cli.run(input);
+          },
+        },
+      },
+    );
+    await installer.installOrRepair();
+    await expect(installer.uninstall()).rejects.toThrow('uninstall left native plugin enablement residue');
+    expect(installer.residue()).toEqual([]);
+    expect(existsSync(installer.installationIdPath())).toBe(false);
+    expect(await installer.queryPluginCleanupState()).toBe('PARTIAL_CONFLICT');
+    expect(calls.filter((call) => call === 'plugins disable sapilume')).toHaveLength(1);
   });
 
   it('refuses a foreign plugin, invalid runtime path, or symlink without mutating another owner', async () => {

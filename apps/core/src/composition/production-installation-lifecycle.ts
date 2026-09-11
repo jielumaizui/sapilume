@@ -1,6 +1,8 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { CodexAppServerClient } from '../adapters/codex/codex-app-server-client.js';
 import { ProcessCodexCliRunner } from '../adapters/codex/codex-cli-process.js';
+import { createCodexPlatformPolicy } from '../adapters/codex/codex-platform-policy.js';
 import { ProcessHermesCliRunner } from '../adapters/hermes/hermes-cli.js';
 import { config } from '../config.js';
 import type { InstallLifecyclePlatformAdapter } from '../platform/platform-adapter.js';
@@ -78,11 +80,18 @@ export function createProductionLifecycleExternalEffectRegistries(layout: Instal
   readonly managed: ReturnType<typeof createProductionLifecycleExternalEffects>;
   readonly legacy: ReturnType<typeof createProductionLifecycleExternalEffects>;
 } {
+  const cliTimeoutMs = config.codexCliMutationTimeoutMs.value;
+  const codexPlatformPolicy = createCodexPlatformPolicy();
   const shared = {
     layout,
-    codexRunner: new ProcessCodexCliRunner(config.codexCliMutationTimeoutMs.value),
+    codexRunner: new ProcessCodexCliRunner(cliTimeoutMs),
+    codexPluginConfigurationRestorer: async (codexHome: string, value: { readonly enabled?: boolean } | null): Promise<void> => {
+      const deadlineAtMs = Date.now() + cliTimeoutMs;
+      const client = new CodexAppServerClient({ codexHome, processLifecycle: codexPlatformPolicy.processLifecycle });
+      await client.restorePluginConfiguration({ value, deadlineAtMs, signal: AbortSignal.timeout(cliTimeoutMs) });
+    },
     hermesRunner: new ProcessHermesCliRunner(),
-    cliTimeoutMs: config.codexCliMutationTimeoutMs.value,
+    cliTimeoutMs,
   };
   return Object.freeze({
     managed: createProductionLifecycleExternalEffects(shared),
@@ -159,7 +168,11 @@ export class ProductionInstallationLifecycle {
       return;
     }
     if (operation?.kind === 'INSTALL') {
-      if (current.launcherControl.operationControl?.status === 'FAILED' || current.launcherControl.operationalHealth === 'REPAIR_REQUIRED') {
+      if (
+        current.launcherControl.operationControl?.status === 'FAILED' ||
+        current.launcherControl.operationControl?.status === 'ROLLED_BACK' ||
+        current.launcherControl.operationalHealth === 'REPAIR_REQUIRED'
+      ) {
         await this.coordinator().rollbackInterruptedInstall();
         throw invalid('interrupted install rolled back; run install again to begin a new transaction');
       } else {

@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import { describe, expect, it, vi } from 'vitest';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { openDatabase, openTransientScratchDatabase, SqliteDatabase } from './database.js';
-import { DATABASE_INTEGRITY_CHECK_DEADLINE_MS, databaseFileIntegrityOk } from './database-integrity.js';
+import { DATABASE_INTEGRITY_CHECK_DEADLINE_MS, databaseFileIntegrityOk, databaseIntegrityCheckDeadlineMs } from './database-integrity.js';
 import { openWindowsDatabase, openWindowsTransientScratchDatabase } from './windows-sqlite-database.js';
 
 function closeOpenDatabase(database: SqliteDatabase | undefined): void {
@@ -39,6 +39,14 @@ describe('databaseFileIntegrityOk', () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  it.runIf(process.platform === 'win32')('scales the bounded deadline with Windows full-file work above 2 GiB', () => {
+    const gib = 1024 ** 3;
+    expect(databaseIntegrityCheckDeadlineMs(1)).toBe(30_000);
+    expect(databaseIntegrityCheckDeadlineMs(2 * gib)).toBe(30_000);
+    expect(databaseIntegrityCheckDeadlineMs(2 * gib + 1)).toBe(60_000);
+    expect(databaseIntegrityCheckDeadlineMs(8 * gib)).toBe(120_000);
   });
 
   it('forwards the caller deadline and cancellation signal to the bounded child owner', async () => {

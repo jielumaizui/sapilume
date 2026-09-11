@@ -125,7 +125,7 @@ describe('vNext Agent connector routes', () => {
     }
   });
 
-  it('closes a real SessionEnd before surfacing a finite observation-retirement failure', async () => {
+  it('dispatches SessionEnd to the connector port before surfacing an observation-retirement failure', async () => {
     let closeCount = 0;
     const port: AgentConnectorPort = {
       ...connector(),

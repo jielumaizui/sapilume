@@ -1,10 +1,12 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { type OnlineSummaryFacts, OnlineSummaryFactsSchema } from '../support/diagnostic-facts.js';
 import { DiagnosticsFullRunCancelled, type DiagnosticsReadModel, type OnlineDiagnosticsFullReceipt } from '../support/diagnostics-read-model.js';
 import {
   createManagedDestination,
   createOwnerOnlyRegularFileWriter,
+  findOwnerOnlyRegularFile,
   publishRegularFileNoFollow,
   readOwnerOnlyRegularFileChunks,
   unlinkPublishedStagingRegularFileNoFollow,
@@ -173,6 +175,7 @@ export class SupportBundleService {
     const prepared = this.pending.get(input.previewId);
     if (prepared === undefined) throw invalid('preview is absent or expired');
     const { bytes, preview } = prepared;
+    this.pending.delete(input.previewId);
     const destination = createManagedDestination({
       dataDir: this.dataDir,
       requested: input.destinationPath,
@@ -180,13 +183,13 @@ export class SupportBundleService {
       requiredExtension: '.json',
       invalid,
     });
-    this.pending.delete(input.previewId);
     const staging = createOwnerOnlyRegularFileWriter({
       parent: destination.parent,
       leafName: `.sapilume-support-${randomUUID()}.tmp`,
       invalid,
     });
     let staged: ReturnType<typeof staging.finish> | null = null;
+    let published = false;
     try {
       for (let offset = 0; offset < bytes.length; offset += 1024 * 1024) {
         await staging.write(bytes.subarray(offset, Math.min(bytes.length, offset + 1024 * 1024)));
@@ -197,19 +200,43 @@ export class SupportBundleService {
       const verified = Buffer.concat(reopened);
       if (!verified.equals(bytes)) throw invalid('independent reopen differs');
       scanSupportBundle(verified);
-      const published = publishRegularFileNoFollow({
+      const publishedFile = publishRegularFileNoFollow({
         stagingPath: staged.path,
         stagingIdentity: staged,
         destination,
         invalid,
       });
-      unlinkPublishedStagingRegularFileNoFollow(staged.path, published, invalid);
+      published = true;
+      unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid);
       staged = null;
-      return { path: published.path, bytes: published.size, preview };
+      return { path: publishedFile.path, bytes: publishedFile.size, preview };
     } catch (error) {
-      if (staged === null) staging.discard();
-      else unlinkRegularFileNoFollow(staged.path, staged, invalid);
-      throw error;
+      if (process.platform === 'win32' && published) throw error;
+      if (process.platform === 'win32' && staged !== null) {
+        let destinationFile: ReturnType<typeof findOwnerOnlyRegularFile> = null;
+        try {
+          destinationFile = findOwnerOnlyRegularFile(destination.path, invalid, { ownerOnly: true });
+        } catch {
+          // A pre-existing foreign destination is not this operation's cleanup target.
+        }
+        if (
+          destinationFile !== null &&
+          destinationFile.dev === staged.dev &&
+          destinationFile.ino === staged.ino &&
+          destinationFile.size === staged.size &&
+          destinationFile.mtimeNs === staged.mtimeNs
+        ) {
+          return productionResourceCleanupPolicy.rethrow(error, 'support bundle failed after publication and staging cleanup failed', [
+            () => unlinkPublishedStagingRegularFileNoFollow(staged!.path, destinationFile!, invalid),
+          ]);
+        }
+      }
+      return productionResourceCleanupPolicy.rethrow(error, 'support bundle failed and staging cleanup failed', [
+        () => {
+          if (staged === null) staging.discard();
+          else unlinkRegularFileNoFollow(staged.path, staged, invalid);
+        },
+      ]);
     }
   }
 }

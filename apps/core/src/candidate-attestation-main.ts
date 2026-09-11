@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from './support/canonical-json.js';
 import { parseArtifactPathV1 } from './composition/artifact-path-v1.js';
+import { productionResourceCleanupPolicy } from './support/resource-cleanup.js';
 
 const invalid = (detail: string): Error => new Error(`CANDIDATE_ATTESTATION_INVALID: ${detail}`);
 const sha256 = (bytes: string | Buffer): string => createHash('sha256').update(bytes).digest('hex');
@@ -98,8 +99,8 @@ function expectedIdentity(encoded: string): unknown {
 function hashRegularFile(path: string, maximumBytes = 512 * 1024 ** 2): { readonly bytes: number; readonly sha256: string; readonly mode: number } {
   const before = lstatSync(path, { bigint: true });
   if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1n || before.size > BigInt(maximumBytes)) throw invalid('regular file identity');
-  const fd = openCandidateBootstrapRegularFile(path);
   const hash = createHash('sha256');
+  const fd = openCandidateBootstrapRegularFile(path);
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs)
@@ -111,9 +112,10 @@ function hashRegularFile(path: string, maximumBytes = 512 * 1024 ** 2): { readon
       hash.update(chunk.subarray(0, count));
       position += count;
     }
-  } finally {
-    closeSync(fd);
+  } catch (error) {
+    return productionResourceCleanupPolicy.rethrow(error, 'candidate file hash failed and its handle could not be closed', [() => closeSync(fd)]);
   }
+  closeSync(fd);
   const after = lstatSync(path, { bigint: true });
   if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeNs !== before.mtimeNs)
     throw invalid('regular file changed');
@@ -126,12 +128,13 @@ function readRegularFileExact(path: string, maximumBytes: number): Buffer {
     throw invalid('bounded regular file identity');
   }
   const fd = openCandidateBootstrapRegularFile(path);
+  let bytes: Buffer;
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs) {
       throw invalid('bounded regular file drift');
     }
-    const bytes = Buffer.alloc(Number(before.size));
+    bytes = Buffer.alloc(Number(before.size));
     for (let position = 0; position < bytes.length; ) {
       const count = readSync(fd, bytes, position, bytes.length - position, position);
       if (count <= 0) throw invalid('bounded regular file read');
@@ -141,10 +144,11 @@ function readRegularFileExact(path: string, maximumBytes: number): Buffer {
     if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeNs !== before.mtimeNs) {
       throw invalid('bounded regular file changed');
     }
-    return bytes;
-  } finally {
-    closeSync(fd);
+  } catch (error) {
+    return productionResourceCleanupPolicy.rethrow(error, 'candidate file read failed and its handle could not be closed', [() => closeSync(fd)]);
   }
+  closeSync(fd);
+  return bytes;
 }
 
 function attestUiBootstrap(root: string, relative: string, expectedDigest: string): void {
@@ -343,7 +347,7 @@ function run(): void {
   const databasePath = join(dataRoot, 'sapilume.db');
   let migration: null | { fromSchema: number; toSchema: number; appliedMigrationDigest: string } = null;
   let uiSmoke: null | { indexSha256: string; health: 'PASSED'; ui: 'PASSED' } = null;
-  let observedRestoreEpoch: number;
+  let observedRestoreEpoch!: number;
   if (input.phase === 'MIGRATE') {
     noJournal(dataRoot);
     const database = new DatabaseSync(databasePath, { timeout: 5_000 });
@@ -366,8 +370,8 @@ function run(): void {
         } catch (error) {
           try {
             database.exec('ROLLBACK');
-          } catch {
-            /* original failure remains authoritative */
+          } catch (rollbackError) {
+            if (process.platform === 'win32') throw new AggregateError([error, rollbackError], 'candidate migration failed and rollback failed');
           }
           throw error;
         }
@@ -376,9 +380,10 @@ function run(): void {
       observedRestoreEpoch = assertDatabase(database, input['schema-family'], schemaVersion, restoreEpoch).restore_epoch;
       database.exec('PRAGMA wal_checkpoint(TRUNCATE)');
       migration = { fromSchema, toSchema: schemaVersion, appliedMigrationDigest: input['migration-plan-digest'] };
-    } finally {
-      database.close();
+    } catch (error) {
+      productionResourceCleanupPolicy.rethrow(error, 'candidate migration failed and its database could not be closed', [() => database.close()]);
     }
+    database.close();
     noJournal(dataRoot);
   } else {
     noJournal(dataRoot);
@@ -389,9 +394,10 @@ function run(): void {
       database.exec('PRAGMA query_only=ON');
       observedRestoreEpoch = assertDatabase(database, input['schema-family'], schemaVersion, restoreEpoch).restore_epoch;
       assertCandidateDataBinding(database, input['data-generation-id'], input['active-pair-binding-id']);
-    } finally {
-      database.close();
+    } catch (error) {
+      productionResourceCleanupPolicy.rethrow(error, 'candidate attestation failed and its database could not be closed', [() => database.close()]);
     }
+    database.close();
     noJournal(dataRoot);
     attestUiBootstrap(executableRoot, input['ui-root-relative'], inventory.uiIndexDigest);
     uiSmoke = { indexSha256: inventory.uiIndexDigest, health: 'PASSED', ui: 'PASSED' };

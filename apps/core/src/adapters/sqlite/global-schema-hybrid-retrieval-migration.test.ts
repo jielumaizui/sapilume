@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,8 +12,12 @@ describe('migration 0017 hybrid retrieval trace', () => {
   let root: string | null = null;
 
   afterEach(() => {
-    database?.close();
-    if (root !== null) rmSync(root, { recursive: true, force: true });
+    productionResourceCleanupPolicy.run('hybrid migration fixture cleanup failed', [
+      () => database?.close(),
+      () => {
+        if (root !== null) rmSync(root, { recursive: true, force: true });
+      },
+    ]);
   });
 
   it('marks existing frozen packs honestly and requires one content-free trace per new pack', () => {

@@ -23,8 +23,11 @@ import { FileOpenClawPluginProbe } from './openclaw-plugin-probe.js';
 
 export class OpenClawPluginInstallFailed extends Error {
   readonly code = 'OPENCLAW_PLUGIN_INSTALL_FAILED';
-  constructor(detail: string) {
-    super(`Sapilume OpenClaw plugin installation failed: ${detail}`);
+  constructor(detail: string | Error) {
+    super(
+      `Sapilume OpenClaw plugin installation failed: ${detail instanceof Error ? detail.message : detail}`,
+      detail instanceof Error ? { cause: detail } : undefined,
+    );
   }
 }
 
@@ -68,6 +71,11 @@ interface OpenClawPublicationState {
   readonly hooks: Readonly<{ allowConversationAccess: boolean; allowPromptInjection: boolean }> | null;
 }
 
+export interface OpenClawPluginRootState {
+  readonly schema: 'OPENCLAW_PLUGIN_ROOT_STATE_V1';
+  readonly presentFiles: readonly string[];
+}
+
 /**
  * Owns one linked package under Sapilume data and one documented OpenClaw
  * registration. It never edits the profile JSON directly and never copies a
@@ -100,6 +108,42 @@ export class OpenClawPluginInstaller {
           .map(([path, content]) => Object.freeze({ path, content })),
       ),
     });
+  }
+
+  capturePluginRootState(): OpenClawPluginRootState {
+    const presentFiles = this.pluginRootDefinition().files.flatMap(({ path, content }) => {
+      const current = optionalFile(path, 64 * 1024);
+      if (current === null) return [];
+      if (current !== content) throw new OpenClawPluginInstallFailed(`plugin file is not Sapilume-owned: ${path}`);
+      return [path];
+    });
+    return Object.freeze({ schema: 'OPENCLAW_PLUGIN_ROOT_STATE_V1', presentFiles: Object.freeze(presentFiles) });
+  }
+
+  restorePluginRootState(value: unknown): void {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+      throw new OpenClawPluginInstallFailed('plugin root state is not bound to the owned file set');
+    }
+    const state = value as OpenClawPluginRootState;
+    const files = this.pluginRootDefinition().files;
+    if (
+      Object.keys(state).sort().join(',') !== 'presentFiles,schema' ||
+      state.schema !== 'OPENCLAW_PLUGIN_ROOT_STATE_V1' ||
+      !Array.isArray(state.presentFiles) ||
+      new Set(state.presentFiles).size !== state.presentFiles.length ||
+      state.presentFiles.some((path) => !files.some((file) => file.path === path)) ||
+      files.filter(({ path }) => state.presentFiles.includes(path)).some(({ path }, index) => state.presentFiles[index] !== path)
+    )
+      throw new OpenClawPluginInstallFailed('plugin root state is not bound to the owned file set');
+    const current = this.capturePluginRootState();
+    if (state.presentFiles.length > 0) ensureNonSymlinkDirectory(this.pluginRoot());
+    for (const { path, content } of files) {
+      if (state.presentFiles.includes(path)) createUtf8RegularFileIfMissingOrExact(path, content);
+      else if (current.presentFiles.includes(path)) removeUtf8RegularFileIfExact(path, content);
+    }
+    if (JSON.stringify(this.capturePluginRootState().presentFiles) !== JSON.stringify(state.presentFiles)) {
+      throw new OpenClawPluginInstallFailed('plugin root restoration did not reproduce its owned file state');
+    }
   }
 
   registrationDefinition(): Readonly<{ objectRef: string; root: string }> {

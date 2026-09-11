@@ -19,7 +19,18 @@ function validateProgress(previousCursor: string | null, nextCursor: string | nu
   }
 }
 
-export async function callHistoryReader<T>(signal: AbortSignal, deadlineAtMs: number, call: (callSignal: AbortSignal) => Promise<T>): Promise<T> {
+export async function callHistoryReader<T>(
+  signal: AbortSignal,
+  deadlineAtMs: number,
+  call: (callSignal: AbortSignal) => Promise<T>,
+  cancellationSettlementMs?: number,
+): Promise<T> {
+  if (
+    cancellationSettlementMs !== undefined &&
+    (!Number.isSafeInteger(cancellationSettlementMs) || cancellationSettlementMs < 1 || cancellationSettlementMs > 0x7fff_ffff)
+  ) {
+    throw new RangeError('HISTORY_READER_CANCELLATION_BUDGET_INVALID');
+  }
   if (signal.aborted) throw new ConversationHistoryReaderCancelled();
   const controller = new AbortController();
   let deadlineExpired = false;
@@ -48,7 +59,41 @@ export async function callHistoryReader<T>(signal: AbortSignal, deadlineAtMs: nu
     throw deadlineExpired ? new ConversationHistoryReaderDeadline() : new ConversationHistoryReaderCancelled();
   }
   try {
-    return await Promise.race([call(controller.signal), interrupted]);
+    const running = call(controller.signal);
+    try {
+      const result = await Promise.race([running, interrupted]);
+      if (cancellationSettlementMs !== undefined && controller.signal.aborted) throw new ConversationHistoryReaderCancelled();
+      return result;
+    } catch (error) {
+      if (cancellationSettlementMs === undefined || !controller.signal.aborted) throw error;
+      const interruption = deadlineExpired ? new ConversationHistoryReaderDeadline() : new ConversationHistoryReaderCancelled();
+      let settlementTimer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const result = await Promise.race([
+          running.then(
+            () => ({ kind: 'SETTLED' as const }),
+            (failure: unknown) => ({ kind: 'FAILED' as const, failure }),
+          ),
+          new Promise<{ kind: 'TIMEOUT' }>((resolve) => {
+            settlementTimer = setTimeout(() => resolve({ kind: 'TIMEOUT' }), cancellationSettlementMs);
+          }),
+        ]);
+        if (result.kind === 'TIMEOUT') {
+          throw new AggregateError([interruption], 'HISTORY_READER_CANCELLATION_UNSETTLED');
+        }
+        if (result.kind === 'FAILED') {
+          const failure = result.failure;
+          if (failure instanceof Error && (failure.name === 'AbortError' || (failure as NodeJS.ErrnoException).code === 'ABORT_ERR')) {
+            Object.defineProperty(interruption, 'cause', { value: failure });
+          } else {
+            throw new AggregateError([interruption, failure], 'HISTORY_READER_CANCELLATION_FAILED');
+          }
+        }
+        throw interruption;
+      } finally {
+        if (settlementTimer !== undefined) clearTimeout(settlementTimer);
+      }
+    }
   } finally {
     clearTimeout(timer);
     signal.removeEventListener('abort', abort);

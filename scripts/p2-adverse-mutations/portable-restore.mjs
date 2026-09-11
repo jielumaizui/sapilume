@@ -1,4 +1,44 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Windows candidate retirement owns a partially started stack',
+          target: 'apps/core/src/composition/windows-online-backup-restore.ts',
+          search: 'primary instanceof CoreStackStartupFailure ? primary.coreStack : stack',
+          replacement: 'stack',
+          suite: 'src/composition/online-backup-restore.test.ts',
+          testNamePattern: 'retires a partially started candidate before rollback|retains a partially started fallback',
+        },
+        {
+          name: 'Windows adoption preserves the current database before its first move',
+          target: 'apps/core/src/composition/windows-database-switch.ts',
+          search: ' || (hadCurrent && !currentMoved)',
+          replacement: '',
+          suite: 'src/composition/windows-database-switch.test.ts',
+        },
+        {
+          name: 'Windows move publishes its main file after sidecars',
+          target: 'apps/core/src/composition/windows-database-switch.ts',
+          search: "[...WINDOWS_SQLITE_SIDECAR_SUFFIXES, '']",
+          replacement: "['', ...WINDOWS_SQLITE_SIDECAR_SUFFIXES]",
+          suite: 'src/composition/windows-database-switch.test.ts',
+        },
+        {
+          name: 'Windows online restore preserves staging after unsafe file rollback',
+          target: 'apps/core/src/composition/windows-online-backup-restore.ts',
+          search: 'if (!windowsDatabaseFileRollbackBlocked(error)) {',
+          replacement: 'if (true) {',
+          suite: 'src/composition/online-backup-restore.test.ts',
+        },
+        {
+          name: 'Windows online restore refuses fallback for split database files',
+          target: 'apps/core/src/composition/windows-online-backup-restore.ts',
+          search: 'if (windowsDatabaseFileRollbackBlocked(error)) {',
+          replacement: 'if (false) {',
+          suite: 'src/composition/online-backup-restore.test.ts',
+        },
+      ]
+    : []),
   {
     name: 'portable restore migration preserves the Source user cardinality owner',
     target: 'db/global-migrations/0031_portable_restore.sql',
@@ -30,8 +70,8 @@ export const mutations = [
   {
     name: 'portable restored Cognition remains in the canonical re-export path',
     target: 'apps/core/src/adapters/sqlite/cognition-portable-export-repository.ts',
-    search: '      FROM cg_cognitions ORDER BY cognition_id COLLATE BINARY',
-    replacement: '      FROM cg_cognitions WHERE 0 ORDER BY cognition_id COLLATE BINARY',
+    search: '      FROM cg_cognitions ORDER BY json_array(cognition_id) COLLATE BINARY',
+    replacement: '      FROM cg_cognitions WHERE 0 ORDER BY json_array(cognition_id) COLLATE BINARY',
     suite: 'src/composition/portable-staging-restore.test.ts',
   },
   {

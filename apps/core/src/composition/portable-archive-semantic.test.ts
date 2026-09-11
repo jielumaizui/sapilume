@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -143,7 +144,10 @@ function sqliteRelationships(): SqlitePortableArchiveRelationshipIndex {
 }
 
 afterEach(() => {
-  while (relationshipRoots.length > 0) rmSync(relationshipRoots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'portable semantic fixture cleanup failed',
+    relationshipRoots.map(() => () => rmSync(relationshipRoots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 function recordId(ownerId: string, recordType: string, tuple: unknown): string {
@@ -890,6 +894,11 @@ describe('SAPPA01 semantic writer', () => {
       write: async (bytes) => {
         archiveParts.push(Buffer.from(bytes));
       },
+    }).catch((error: unknown) => {
+      if (process.platform === 'win32') {
+        productionResourceCleanupPolicy.rethrow(error, 'portable archive write and relationship cleanup failed', [() => writeRelationships.close()]);
+      }
+      throw error;
     });
     writeRelationships.close();
     const readRelationships = sqliteRelationships();

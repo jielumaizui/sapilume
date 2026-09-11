@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -100,8 +101,10 @@ describe('RerankerStage exact-purpose InputCut', () => {
   });
 
   afterEach(() => {
-    database.close();
-    rmSync(directory, { recursive: true, force: true });
+    productionResourceCleanupPolicy.run('Context stage fixture cleanup failed', [
+      () => database.close(),
+      () => rmSync(directory, { recursive: true, force: true }),
+    ]);
   });
 
   const selection = (): PreRerankCandidateSelection => ({

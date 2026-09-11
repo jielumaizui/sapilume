@@ -10,7 +10,7 @@ import {
   normalizeMutationTestOutput,
   replaceMutationTargetExactly,
 } from './p2-adverse-mutation-runner.mjs';
-import { isWindowsProcessStartupFailure, runWithWindowsProcessStartupRecovery } from './p2-gate-runtime.mjs';
+import { isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 
 test('links every materialized workspace dependency root without a package-specific allowlist', () => {
   const repositoryRoot = mkdtempSync(join(tmpdir(), 'sapilume-mutation-dependencies-'));
@@ -63,50 +63,13 @@ test('mutation baseline evidence requires at least one executable passing test',
   assert.match(normalizeMutationTestOutput('\u001b[31mTests  1 failed\u001b[39m'), /Tests\s+\d+ failed/u);
 });
 
-test('Windows DLL initialization recovery is exact and bounded', () => {
-  const startupFailure = { status: -1073741502 };
-  assert.equal(isWindowsProcessStartupFailure(startupFailure, 'win32'), true);
-  assert.equal(isWindowsProcessStartupFailure(startupFailure, 'darwin'), false);
-  assert.equal(isWindowsProcessStartupFailure({ status: 1 }, 'win32'), false);
-
-  let recoveredAttempts = 0;
-  const recovered = runWithWindowsProcessStartupRecovery(
-    () => {
-      recoveredAttempts += 1;
-      return recoveredAttempts === 1 ? startupFailure : { status: 0 };
-    },
-    'win32',
-    0,
-  );
-  assert.equal(recoveredAttempts, 2);
-  assert.equal(recovered.status, 0);
-
-  let persistentAttempts = 0;
-  const persistent = runWithWindowsProcessStartupRecovery(
-    () => {
-      persistentAttempts += 1;
-      return startupFailure;
-    },
-    'win32',
-    0,
-  );
-  assert.equal(persistentAttempts, 2);
-  assert.equal(isWindowsProcessStartupFailure(persistent, 'win32'), true);
-
-  for (const [platform, status] of [
-    ['win32', 1],
-    ['darwin', -1073741502],
-  ]) {
-    let attempts = 0;
-    const result = runWithWindowsProcessStartupRecovery(
-      () => {
-        attempts += 1;
-        return { status };
-      },
-      platform,
-      0,
-    );
-    assert.equal(attempts, 1);
-    assert.equal(result.status, status);
+test('recognizes Windows DLL initialization failure without treating ordinary test failures as startup failures', () => {
+  for (const status of [-1073741502, 0xc0000142]) {
+    assert.equal(isWindowsProcessStartupFailure({ status }, 'win32'), true);
+    assert.equal(isWindowsProcessStartupFailure({ status, error: new Error('launcher failure') }, 'win32'), true);
+    assert.equal(isWindowsProcessStartupFailure({ status }, 'darwin'), false);
+  }
+  for (const status of [0, 1, 124, null, undefined]) {
+    assert.equal(isWindowsProcessStartupFailure({ status }, 'win32'), false);
   }
 });

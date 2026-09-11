@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { discoveryClient } from '../../api/discovery-client';
 import { globalReadState } from '../../display-cache/global-read-state';
+import { sessionCacheRevision } from '../../session/session-state';
 import { useReadModelConvergence } from '../../display-cache/use-read-model-convergence';
 import { translate as t } from '../../i18n';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
@@ -24,10 +25,13 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
       return false;
     }
   });
-  const [summary, setSummary] = useState<GardenSummaryResponse | null>(null);
-  const [summaryError, setSummaryError] = useState<unknown | null>(null);
+  const [summarySnapshot, setSummary] = useState<{ revision: string; value: GardenSummaryResponse } | null>(null);
+  const [summaryFailure, setSummaryError] = useState<{ revision: string; value: unknown } | null>(null);
   const [summaryBusy, setSummaryBusy] = useState(false);
-  const convergence = useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, 'garden-summary');
+  const revision = sessionCacheRevision(session, 'garden');
+  const summary = summarySnapshot?.revision === revision ? summarySnapshot.value : null;
+  const summaryError = summaryFailure?.revision === revision ? summaryFailure.value : null;
+  const convergence = useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, revision);
   const locale = session?.userControl.locale ?? 'en';
 
   useEffect(() => {
@@ -43,15 +47,15 @@ export function GardenExperience({ eyebrow }: { eyebrow: string }) {
     void discoveryClient
       .gardenSummary(controller.signal)
       .then(
-        (next) => active && setSummary(next),
-        (failure) => active && !controller.signal.aborted && setSummaryError(failure),
+        (next) => active && setSummary({ revision, value: next }),
+        (failure) => active && !controller.signal.aborted && setSummaryError({ revision, value: failure }),
       )
       .finally(() => active && setSummaryBusy(false));
     return () => {
       active = false;
       controller.abort();
     };
-  }, [convergence.revision, convergence.visible]);
+  }, [convergence.revision, convergence.visible, revision]);
   useEffect(() => {
     try {
       window.localStorage.setItem('sapilume.garden.manual-pause.v1', manualPause ? '1' : '0');

@@ -1,3 +1,9 @@
+import type { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
+import type { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
+import type { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
+import type { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
+import type { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
+import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
 import type { ClaudeCodeHistorySource } from '../adapters/claude-code/claude-code-conversation-history-reader.js';
 import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
 import type { ClineHistorySource } from '../adapters/cline/cline-conversation-history-reader.js';
@@ -12,12 +18,47 @@ import type { OpenClawInstallationProbe, OpenClawPluginProbe } from '../adapters
 import type { OpenCodeHistorySource } from '../adapters/opencode/opencode-conversation-history-reader.js';
 import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { SqliteInstallationRepository, SqliteSettingsRepository } from '../adapters/sqlite/installation-repository.js';
+import type { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
+import type { ApplicationCommandRouter } from '../application/application-command-router.js';
+import type { ConfigurationCatalog } from '../application/configuration-catalog.js';
+import type { ModelProfileService } from '../application/model-profiles.js';
+import type { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
+import type { SourceDirectorySyncService } from '../application/source-directory-sync.js';
+import type { SourceIngestion } from '../application/source-ingestion.js';
+import type { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
+import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import type { Cognition } from '../modules/cognition/cognition.js';
+import type { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
+import type { CognitionQuality } from '../modules/cognition/cognition-quality.js';
+import type { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
+import type { Context } from '../modules/context/context.js';
+import type { ContextConfiguration } from '../modules/context/context-configuration.js';
+import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import type { UserControl } from '../modules/user-control/user-control.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type { ActivityLog } from '../support/activity-log.js';
 import type { OnlineDiagnosticLifecycle } from '../support/diagnostics-read-model.js';
+import type { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
+import type { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
+import type { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
+import type { NeedsAttention } from '../support/needs-attention.js';
+import type { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
+import type { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
+import type { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
+import type { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
+import type { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
+import type { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
+import type { ReadModelStore } from '../support/read-models/read-model-store.js';
+import type { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import type { CoreStackLifecycle } from './core-stack-lifecycle.js';
+import type { HumanReadableExportCoordinator } from './export-composer.js';
+import type { SupportBundleService } from './support-bundle.js';
+import type { ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
 import type { PortableArchiveExportCoordinator } from './portable-archive-export.js';
 import type { PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import type { ReadModelPublicationStrategy } from './read-model-publication.js';
@@ -38,12 +79,66 @@ export interface CoreStackLifecycleFactoryInput {
   readonly humanReadableExport: AsyncStoppable;
   readonly context: AsyncClosable;
   readonly officeParsePool: AsyncClosable;
+  readonly cliProcesses: AsyncClosable;
 }
 
 export type CoreStackLifecycleFactory = (input: CoreStackLifecycleFactoryInput) => CoreStackLifecycle;
 
+/** Every database-bound object, rebuilt atomically when a restore swaps the file. */
+export interface CoreStack extends CoreStackLifecycle {
+  db: SqliteDatabase;
+  installations: SqliteInstallationRepository;
+  settings: SqliteSettingsRepository;
+  sessions: SqliteWebSessionRepository;
+  userControl: UserControl;
+  dataLifecycle: DataLifecycle;
+  sourceEvidence: SourceEvidence;
+  sourceIngestion: SourceIngestion;
+  sourceDeletionCommands: SourceDeletionCommandCoordinator;
+  sourceDirectorySync: SourceDirectorySyncService;
+  humanReadableExport: HumanReadableExportCoordinator;
+  portableArchive: PortableArchiveExportCoordinator;
+  configurationCatalog: ConfigurationCatalog;
+  modelProfiles: ModelProfileService;
+  cognition: Cognition;
+  cognitionQuality: CognitionQuality;
+  context: Context;
+  contextConfiguration: ContextConfiguration;
+  cognitionConfiguration: CognitionConfiguration;
+  /** Support lexical projection adapter (rebuildable FTS). */
+  cognitionLexicalIndex: CognitionLexicalIndex;
+  cognitionVectorGeneration: CognitionVectorGeneration;
+  sourceLibraryReadModel: SourceLibraryReadModel;
+  cognitionWorkshopReadModel: CognitionWorkshopReadModel;
+  cognitionHiveReadModel: CognitionHiveReadModel;
+  cognitionMocReadModel: CognitionMocReadModel;
+  globalDiscoveryReadModel: GlobalDiscoveryReadModel;
+  readModelStore: ReadModelStore;
+  readModelStatus: ReadModelStatusReader;
+  readModelMaintenance: ReadModelMaintenance;
+  commandRouter: ApplicationCommandRouter;
+  agentGateway: LocalAgentGateway;
+  codexAdapter: CodexAgentAdapter;
+  claudeCodeAdapter: ClaudeCodeAgentAdapter;
+  openCodeAdapter: OpenCodeAgentAdapter;
+  hermesAdapter: HermesAgentAdapter;
+  clineAdapter: ClineAgentAdapter;
+  openClawAdapter: OpenClawAgentAdapter;
+  conversationHistoryDiscovery: ConversationHistoryDiscovery;
+  agentRuntime: AgentRuntime;
+  ownerWorkRegistry: OwnerWorkRegistry;
+  durableWorkRunner: DurableWorkRunner;
+  activityLog: ActivityLog;
+  needsAttention: NeedsAttention;
+  diagnosticsReadModel: DiagnosticsReadModel;
+  supportBundle: SupportBundleService;
+  /** Rebuilds Needs Attention from authoritative owner failures at boot/rebind. */
+  synchronizeFailureProjection(): void;
+}
+
 /** Explicit construction inputs for the one rebuildable database-bound stack. */
 export interface CoreStackDeps {
+  readonly managedInstallLayout?: import('./install-layout.js').InstallLayout | undefined;
   readonly database: SqliteDatabase;
   readonly portableArchivePlatformPolicy: PortableArchivePlatformPolicy;
   readonly readModelPublication: ReadModelPublicationStrategy;
@@ -78,4 +173,5 @@ export interface CoreStackDeps {
   readonly modelTransport?: ModelTransport | undefined;
   /** Platform composition owns lifecycle capabilities; the shared stack never downcasts its database. */
   readonly createLifecycle?: CoreStackLifecycleFactory | undefined;
+  readonly readerCancellationSettlementMs?: number | undefined;
 }

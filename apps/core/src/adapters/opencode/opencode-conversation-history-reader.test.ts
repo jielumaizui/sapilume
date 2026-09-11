@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { HISTORY_EVENT_PAGE_MAX_BYTES, historyEventContentCut } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
   OPENCODE_HISTORY_READER_ID,
@@ -9,6 +9,10 @@ import {
 } from './opencode-conversation-history-reader.js';
 
 const call = { nativeSessionId: 'session-1', signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
+
+beforeEach(() => {
+  if (process.platform === 'win32') call.deadlineAtMs = Date.now() + 10_000;
+});
 
 function source(): OpenCodeHistorySource {
   return {

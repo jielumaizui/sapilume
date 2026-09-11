@@ -60,7 +60,12 @@ export function checkP2WindowsLauncherReliability(root, fail) {
   if (nativeWindowsBasic.indexOf(seal) > nativeWindowsBasic.indexOf(publish)) {
     fail('Windows replacement seals the stable file only after publication');
   }
-  requireText(backupArchive, 'await handle.close();\n    throw error;', 'owner-only output leaks its handle when DACL sealing fails');
+  requireText(backupArchive, 'await handle.close();', 'owner-only output leaks its handle when DACL sealing fails');
+  requireText(
+    backupArchive,
+    "throw new BackupArchiveHandleClosureFailed(error, [{ owner: 'destination', error: closeError }]);",
+    'owner-only output loses the sealing failure when close also fails',
+  );
   if ((backupArchive.match(/openOwnerOnlyOutputFile\(\{/gmu) ?? []).length !== 2) {
     fail('backup archive and restore do not share the owner-only output handle owner');
   }
@@ -94,7 +99,7 @@ export function checkP2WindowsLauncherReliability(root, fail) {
   }
   if (
     officeSandboxLauncher.indexOf('_close(channel_fd)') < officeSandboxLauncher.indexOf('CreateProcessW(') ||
-    officeSandboxLauncher.indexOf('_close(channel_fd)') > officeSandboxLauncher.indexOf('WaitForSingleObject(process.hProcess')
+    officeSandboxLauncher.indexOf('_close(channel_fd)') > officeSandboxLauncher.indexOf('WaitForMultipleObjects(2, wait_handles')
   ) {
     fail('Office worker launcher does not release its inherited IPC copy after child creation');
   }
@@ -234,6 +239,11 @@ export function checkP2WindowsLauncherReliability(root, fail) {
   );
   requireText(
     officeSandboxNative,
+    '  if (!missing)\n    napi_throw(env, failure);\n  return missing;',
+    'Office missing-path classifier must restore other exceptions and return the exact classification',
+  );
+  requireText(
+    officeSandboxNative,
     'return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;',
     'Office workspace cleanup does not accept both exact Windows missing-path results',
   );
@@ -322,11 +332,9 @@ export function checkP2WindowsLauncherReliability(root, fail) {
     'deletes the exact profile after its owned workspace parent is already absent',
     'Office native integration does not prove missing-parent profile retirement',
   );
-  requireText(
-    officeSandboxNativeCi,
-    'if (!isWindowsOfficeSandboxCleanupFailure(error) || attempt === 39) throw error;',
-    'Office native integration retries an error outside the typed cleanup contract',
-  );
+  if (officeSandboxNativeCi.includes('deleteProfileEventually')) {
+    fail('Office native integration regained a cleanup retry outside the production owner');
+  }
   requireText(
     officeWorkerTests,
     'await Promise.allSettled(testPools.splice(0).map((pool) => pool.close()))',

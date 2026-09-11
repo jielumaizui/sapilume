@@ -16,6 +16,7 @@ import {
   CONNECTOR_HAS_EARLIER_SUFFIX,
   CONNECTOR_INBOX_SELECT,
   CONNECTOR_PENDING_VOLUME_SQL,
+  CONNECTOR_TURN_FACTS_SELECT,
   DUE_CONNECTOR_INBOX_SQL,
   FINISH_CONNECTOR_INBOX_SQL,
   LATEST_FAILED_CONNECTOR_SQL,
@@ -28,19 +29,11 @@ import {
 /** SQLite SourceEvidence leaf for ConnectorTurn and durable inbox state. */
 export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistoryRepository {
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null {
-    return (
-      this.db.get<ConnectorTurnSourceFacts>(
-        `SELECT connector_turn_id AS connectorTurnId,
-              acceptance_seq AS acceptanceSeq,
-              stop_cycle AS stopCycle,
-              origin,
-              source_revision_id AS sourceRevisionId
-       FROM se_connector_turns AS turn
-       JOIN se_connector_inbox AS inbox USING (connector_turn_id)
-       WHERE connector_turn_id = ?`,
-        connectorTurnId,
-      ) ?? null
-    );
+    return this.db.get<ConnectorTurnSourceFacts>(`${CONNECTOR_TURN_FACTS_SELECT} WHERE connector_turn_id = ?`, connectorTurnId) ?? null;
+  }
+
+  findConnectorTurnForRevision(sourceRevisionId: string): ConnectorTurnSourceFacts | null {
+    return this.db.get<ConnectorTurnSourceFacts>(`${CONNECTOR_TURN_FACTS_SELECT} WHERE source_revision_id = ?`, sourceRevisionId) ?? null;
   }
 
   findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null {
@@ -187,7 +180,7 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
            WHERE earlier_turn.agent_registration_id = candidate_turn.agent_registration_id
              AND earlier_turn.connector_installation_id = candidate_turn.connector_installation_id
              AND earlier_turn.native_session_id = candidate_turn.native_session_id
-             AND earlier_inbox.acceptance_seq < se_connector_inbox.acceptance_seq
+             AND earlier_turn.acceptance_seq < candidate_turn.acceptance_seq
              AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
          )
        RETURNING inbox_id, claim_token`,
@@ -251,9 +244,10 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
     return this.db.run(
       `DELETE FROM se_connector_inbox
        WHERE inbox_id IN (
-         SELECT inbox_id FROM se_connector_inbox
-         WHERE status IN ('committed', 'discarded', 'failed') AND processed_at_ms < ?
-         ORDER BY processed_at_ms, acceptance_seq LIMIT ?
+         SELECT inbox.inbox_id FROM se_connector_inbox AS inbox
+         JOIN se_connector_turns AS turn USING (connector_turn_id)
+         WHERE inbox.status IN ('committed', 'discarded', 'failed') AND inbox.processed_at_ms < ?
+         ORDER BY inbox.processed_at_ms, turn.acceptance_seq LIMIT ?
        )`,
       beforeMs,
       limit,

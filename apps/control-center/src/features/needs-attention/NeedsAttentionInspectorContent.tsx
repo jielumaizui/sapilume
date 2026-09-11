@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { NEEDS_ATTENTION_REGISTRY, type NeedsAttentionReasonEntry } from '@sapilume/core/needs-attention-contract';
 import type { NeedsAttentionIssue } from '@sapilume/core/control-center/system-contract';
@@ -21,6 +21,16 @@ export function NeedsAttentionInspectorContent({ issue, locale, onDismissed }: {
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown | null>(null);
+  const lifetime = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    void issue.issueId;
+    lifetime.current = {};
+    setBusy(false);
+    setFailure(null);
+    return () => {
+      lifetime.current = null;
+    };
+  }, [issue.issueId]);
   const entry = (NEEDS_ATTENTION_REGISTRY as Record<string, NeedsAttentionReasonEntry>)[issue.code]?.[locale];
   const quality = issue.target?.kind === 'COGNITION_QUALITY_FINDING' ? issue.target : null;
   const qualityReason =
@@ -38,6 +48,8 @@ export function NeedsAttentionInspectorContent({ issue, locale, onDismissed }: {
   };
 
   const dismiss = async () => {
+    const owner = lifetime.current;
+    if (owner === null) return;
     setBusy(true);
     setFailure(null);
     try {
@@ -48,12 +60,14 @@ export function NeedsAttentionInspectorContent({ issue, locale, onDismissed }: {
           throw error;
         }
       }
+      if (lifetime.current !== owner) return;
       await refresh();
+      if (lifetime.current !== owner) return;
       onDismissed();
     } catch (error) {
-      setFailure(() => error);
+      if (lifetime.current === owner) setFailure(() => error);
     } finally {
-      setBusy(false);
+      if (lifetime.current === owner) setBusy(false);
     }
   };
 

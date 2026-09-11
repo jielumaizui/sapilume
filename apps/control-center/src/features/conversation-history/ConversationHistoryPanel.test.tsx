@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiCommandError } from '../../api/transport';
+import { ApiCommandError, ApiCommandOutcomeUnknown } from '../../api/transport';
 import { ConversationHistoryPanel } from './ConversationHistoryPanel';
 
 const mocks = vi.hoisted(() => ({
@@ -13,24 +13,36 @@ const mocks = vi.hoisted(() => ({
   discoverRanges: vi.fn(),
   createHistoryImportPreview: vi.fn(),
   confirmHistoryImportPreview: vi.fn(),
+  requestHistoryImport: vi.fn(),
+  observeDurableOperation: vi.fn(),
 }));
 
 vi.mock('../../api/conversation-history-client', () => ({
   conversationHistoryClient: {
     ...mocks,
-    requestHistoryImport: vi.fn(),
+    requestHistoryImport: mocks.requestHistoryImport,
     createHistoryImportPreview: mocks.createHistoryImportPreview,
     confirmHistoryImportPreview: mocks.confirmHistoryImportPreview,
     historyImportOperation: vi.fn(),
   },
 }));
+vi.mock('../durable-operation-observation', () => ({ observeDurableOperation: mocks.observeDurableOperation }));
+
+const releasePending: Array<() => Promise<unknown>> = [];
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
     resolve = done;
+    reject = fail;
   });
-  return { promise, resolve };
+  const settled = promise.catch(() => undefined);
+  releasePending.push(() => {
+    reject(new Error('history fixture disposed'));
+    return settled;
+  });
+  return { promise, resolve, reject };
 }
 
 const stream = {
@@ -54,7 +66,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     showModalDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'showModal');
     closeDescriptor = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, 'close');
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
@@ -75,13 +87,100 @@ describe('ConversationHistoryPanel refresh ownership', () => {
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
+    const failures: unknown[] = [];
+    try {
+      await act(async () => root.unmount());
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await act(async () => {
+        await Promise.all(releasePending.splice(0).map((release) => release()));
+      });
+    } catch (error) {
+      failures.push(error);
+    }
     container.remove();
-    if (showModalDescriptor === undefined) delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).showModal;
-    else Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModalDescriptor);
-    if (closeDescriptor === undefined) delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).close;
-    else Object.defineProperty(HTMLDialogElement.prototype, 'close', closeDescriptor);
+    for (const [key, descriptor] of [
+      ['showModal', showModalDescriptor],
+      ['close', closeDescriptor],
+    ] as const) {
+      try {
+        if (descriptor === undefined) delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>)[key];
+        else Object.defineProperty(HTMLDialogElement.prototype, key, descriptor);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'history fixture cleanup failed');
   });
+
+  it.each(['success', 'unknown', 'conflict', 'observer', 'terminal', 'agent-change'] as const)(
+    'does not refresh or observe a retired panel after import %s',
+    async (outcome) => {
+      const { promise: pending, resolve: complete, reject } = deferred<unknown>();
+      const operation = { operationId: 'operation-1', state: 'PENDING', plannedEventCount: 1, importedEventCount: 0 };
+      mocks.requestHistoryImport.mockReturnValue(outcome === 'observer' ? Promise.resolve({ operation }) : pending);
+      mocks.observeDurableOperation.mockReturnValue(pending);
+      mocks.conversationHistoryStreams.mockResolvedValue({ streams: [stream], nextCursor: null });
+      mocks.conversationHistoryStream.mockResolvedValue({
+        stream,
+        nextCursor: null,
+        totalRanges: 1,
+        ranges: [
+          {
+            historyRangeId: 'range-1',
+            nativeRangeKey: 'turn:1',
+            rangeSeq: 1,
+            fidelity: 'ORIGINAL_COMPLETE',
+            missingReason: null,
+            compressionSource: null,
+            estimatedLossNote: null,
+            plannedEventCount: 1,
+            importedEventCount: 0,
+            importState: 'PENDING',
+            importOperationId: null,
+          },
+        ],
+      });
+      await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
+      const submit = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Import this range');
+      if (submit === undefined) throw new Error('history import button missing');
+      await act(async () => submit.click());
+      expect(mocks.requestHistoryImport).toHaveBeenCalledTimes(1);
+      if (outcome === 'terminal') {
+        await act(async () => complete({ operation: { ...operation, state: 'COMPLETED' } }));
+        expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(2);
+        expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(2);
+        expect(mocks.observeDurableOperation).not.toHaveBeenCalled();
+        return;
+      }
+      if (outcome === 'agent-change') {
+        mocks.conversationHistoryStreams.mockResolvedValue({ streams: [], nextCursor: null });
+        await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-cline', displayName: 'Cline' }]} />));
+        expect(container.querySelector('select')?.value).toBe('agent-cline');
+      } else {
+        await act(async () => root.render(null));
+      }
+      const lists = mocks.conversationHistoryStreams.mock.calls.length;
+      const details = mocks.conversationHistoryStream.mock.calls.length;
+      if (outcome === 'observer') expect(mocks.observeDurableOperation.mock.calls[0]?.[0].signal.aborted).toBe(true);
+      await act(async () => {
+        if (outcome === 'success' || outcome === 'agent-change') complete({ operation });
+        else if (outcome === 'observer') complete({ kind: 'FINAL', receipt: { operation: { ...operation, state: 'COMPLETED' } } });
+        else
+          reject(
+            outcome === 'unknown'
+              ? new ApiCommandOutcomeUnknown(`/api/v1/conversation-history/streams/${stream.historyStreamId}/imports`, new Error('response lost'))
+              : new ApiCommandError('HISTORY_IMPORT_PREVIEW_INVALID', 409, undefined),
+          );
+      });
+      expect(mocks.observeDurableOperation).toHaveBeenCalledTimes(outcome === 'observer' ? 1 : 0);
+      expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(lists);
+      expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(details);
+      if (outcome === 'agent-change') expect(container.querySelector('[data-testid="history-import-operation"]')).toBeNull();
+    },
+  );
 
   it('never lets an older refresh overwrite the snapshot loaded after a command', async () => {
     const oldRefresh = deferred<{ streams: never[]; nextCursor: null }>();
@@ -280,6 +379,55 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     expect(sessionSelect?.querySelector('option[value="stream-new"]')).toBeNull();
   });
 
+  it('keeps a replacement stream page busy when the cancelled range page rejects', async () => {
+    const range = {
+      historyRangeId: 'range-0',
+      nativeRangeKey: 'turn:0',
+      rangeSeq: 0,
+      fidelity: 'ORIGINAL_COMPLETE' as const,
+      missingReason: null,
+      compressionSource: null,
+      estimatedLossNote: null,
+      plannedEventCount: 1,
+      importedEventCount: 0,
+      importState: 'PENDING' as const,
+      importOperationId: null,
+    };
+    const { promise: pendingRange, reject: rejectRange } = deferred<never>();
+    const pendingStreams = deferred<{ streams: (typeof stream)[]; nextCursor: string | null }>();
+    mocks.conversationHistoryStreams.mockResolvedValueOnce({ streams: [stream], nextCursor: 'streams-next' }).mockReturnValueOnce(pendingStreams.promise);
+    mocks.conversationHistoryStream
+      .mockResolvedValueOnce({ stream, ranges: [range], nextCursor: 'ranges-next', totalRanges: 2 })
+      .mockReturnValueOnce(pendingRange);
+    try {
+      await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />));
+      const first = container.querySelector<HTMLElement>('[data-testid="history-range-turn:0"]');
+      const more = container.querySelector<HTMLButtonElement>('[data-testid="history-streams-load-more"]');
+      if (first === null || more === null) throw new Error('missing history pagination controls');
+      await act(async () => {
+        first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+        more.click();
+      });
+      expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(2);
+      expect(mocks.conversationHistoryStream).toHaveBeenCalledTimes(2);
+      expect(mocks.conversationHistoryStream.mock.calls[1]?.[2].aborted).toBe(true);
+      await act(async () => {
+        rejectRange(new Error('cancelled range failed late'));
+        await pendingRange.catch(() => undefined);
+      });
+      expect(more.disabled).toBe(true);
+      expect(container.textContent).not.toContain('cancelled range failed late');
+      await act(async () => pendingStreams.resolve({ streams: [], nextCursor: null }));
+      expect(container.querySelector('select')?.disabled).toBe(false);
+    } finally {
+      await act(async () => {
+        rejectRange(new Error('fixture range cleanup'));
+        pendingStreams.resolve({ streams: [], nextCursor: null });
+        await Promise.allSettled([pendingRange, pendingStreams.promise]);
+      });
+    }
+  });
+
   it('loads every required range page for End while keeping the rendered window bounded', async () => {
     const range = (index: number) => ({
       historyRangeId: `range-${index}`,
@@ -326,7 +474,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     expect(container.querySelectorAll('[data-testid^="history-range-"]').length).toBeLessThanOrEqual(8);
   });
 
-  it('allows a preview to close while the trailing command refresh is still pending', async () => {
+  it.each(['close', 'success', 'conflict', 'unknown'] as const)('keeps compressed preview lifetime bounded for %s', async (outcome) => {
     const refresh = deferred<{ streams: [typeof stream]; nextCursor: null }>();
     const compressedRange = {
       historyRangeId: 'range-compressed',
@@ -385,6 +533,30 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     if (review === undefined) throw new Error('missing compressed history review button');
     await act(async () => review.click());
     await act(async () => vi.waitFor(() => expect(container.querySelector('dialog[open]')).not.toBeNull()));
+    if (outcome !== 'close') {
+      await act(async () => refresh.resolve({ streams: [stream], nextCursor: null }));
+      const { promise: pending, resolve: complete, reject } = deferred<unknown>();
+      mocks.confirmHistoryImportPreview.mockReturnValue(pending);
+      const confirm = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Confirm compressed import');
+      if (confirm === undefined) throw new Error('missing compressed confirmation');
+      expect(confirm.disabled).toBe(false);
+      await act(async () => confirm.click());
+      expect(mocks.confirmHistoryImportPreview).toHaveBeenCalledExactlyOnceWith('request-1');
+      const reads = mocks.conversationHistoryStreams.mock.calls.length;
+      await act(async () => root.render(null));
+      await act(async () => {
+        if (outcome === 'success') complete({ operation: { operationId: 'operation-1', state: 'PENDING', plannedEventCount: 3, importedEventCount: 0 } });
+        else
+          reject(
+            outcome === 'conflict'
+              ? new ApiCommandError('HISTORY_IMPORT_PREVIEW_INVALID', 409, undefined)
+              : new ApiCommandOutcomeUnknown('/api/v1/conversation-history/import-previews/request-1/confirm', new Error('response lost')),
+          );
+      });
+      expect(mocks.observeDurableOperation).not.toHaveBeenCalled();
+      expect(mocks.conversationHistoryStreams).toHaveBeenCalledTimes(reads);
+      return;
+    }
     const cancel = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Cancel');
     if (cancel === undefined) throw new Error('missing history preview cancel button');
     expect(cancel.disabled).toBe(false);

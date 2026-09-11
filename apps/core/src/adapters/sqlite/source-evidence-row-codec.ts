@@ -338,6 +338,8 @@ export function connectorInboxFromRow(row: ConnectorInboxRow | undefined): Sourc
   const status = row.status;
   const terminal = ['committed', 'discarded', 'failed'].includes(status);
   if (
+    !Number.isSafeInteger(row.acceptance_seq) ||
+    row.acceptance_seq < 1 ||
     (eventKind !== 'USER_PROMPT_SUBMITTED' && eventKind !== 'ASSISTANT_STOP_OBSERVED') ||
     !['accepted', 'running', 'retry_wait', 'committed', 'discarded', 'failed'].includes(status) ||
     (row.payload === null) !== terminal

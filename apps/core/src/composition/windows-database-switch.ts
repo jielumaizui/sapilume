@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import {
   removeWindowsSqliteFileSet,
   removeWindowsSqliteFileSetAsync,
-  WINDOWS_SQLITE_FILE_SUFFIXES,
+  WINDOWS_SQLITE_SIDECAR_SUFFIXES,
   windowsSqliteFileSetPaths,
 } from '../adapters/sqlite/windows-sqlite-physical-files.js';
 import { fsyncDirectory } from './fs-target-discipline.js';
@@ -19,9 +19,12 @@ export interface WindowsDatabaseSwitchFileSystem {
 
 function moveFileSet(source: string, target: string): void {
   if (!existsSync(source)) throw new Error(`database file is missing: ${source}`);
+  if (windowsSqliteFileSetPaths(target).some((path) => existsSync(path))) throw new Error(`database move target is occupied: ${target}`);
   const moved: string[] = [];
   try {
-    for (const suffix of WINDOWS_SQLITE_FILE_SUFFIXES) {
+    // The main file marks a complete move; interrupted sidecar moves retain
+    // it at the source so startup cannot mistake a partial target for a set.
+    for (const suffix of [...WINDOWS_SQLITE_SIDECAR_SUFFIXES, '']) {
       if (!existsSync(`${source}${suffix}`)) continue;
       renameSync(`${source}${suffix}`, `${target}${suffix}`);
       moved.push(suffix);
@@ -36,7 +39,7 @@ function moveFileSet(source: string, target: string): void {
       }
     }
     if (failures.length === 1) throw error;
-    throw new AggregateError(failures, 'database file-set move and rollback both failed');
+    throw Object.assign(new AggregateError(failures, 'database file-set move and rollback both failed'), { databaseFileRollbackSafe: false });
   }
 }
 
@@ -49,26 +52,13 @@ export const windowsDatabaseSwitchFileSystem: WindowsDatabaseSwitchFileSystem = 
   syncDirectory: fsyncDirectory,
 };
 
-async function removeIndependentFileSets(basePaths: readonly string[], fileSystem: WindowsDatabaseSwitchFileSystem): Promise<void> {
-  const failures: unknown[] = [];
-  for (const basePath of basePaths) {
-    try {
-      await fileSystem.removeFileSet(basePath);
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, 'restore switch preparation cleanup failed');
-}
-
 function assertFileSetHasMain(basePath: string, fileSystem: WindowsDatabaseSwitchFileSystem): void {
   if (fileSystem.fileSetExists(basePath) && !fileSystem.mainExists(basePath)) {
     throw new Error(`database file set has sidecars without its main file: ${basePath}`);
   }
 }
 
-function rollbackBlocked(error: unknown): boolean {
+export function windowsDatabaseFileRollbackBlocked(error: unknown): boolean {
   const pending = [error];
   const visited = new Set<object>();
   while (pending.length > 0) {
@@ -101,12 +91,20 @@ export async function adoptStagedDatabaseOnWindows(
   const parent = dirname(dbPath);
   const preRestore = `${dbPath}.pre-restore`;
   const committedRetired = `${dbPath}.pre-restore-committed`;
-  await removeIndependentFileSets([preRestore, committedRetired], fileSystem);
+  if (fileSystem.fileSetExists(preRestore))
+    throw Object.assign(new Error('database precommit recovery is required before adoption'), { databaseFileRollbackSafe: false });
   assertFileSetHasMain(dbPath, fileSystem);
   const hadCurrent = fileSystem.mainExists(dbPath);
+  if (!hadCurrent && fileSystem.fileSetExists(committedRetired))
+    throw Object.assign(new Error('committed database is missing while its retired files remain'), { databaseFileRollbackSafe: false });
+  await fileSystem.removeFileSet(committedRetired);
+  let currentMoved = false;
   let validation: WindowsAdoptedDatabaseValidation | void = undefined;
   try {
-    if (hadCurrent) fileSystem.moveFileSet(dbPath, preRestore);
+    if (hadCurrent) {
+      fileSystem.moveFileSet(dbPath, preRestore);
+      currentMoved = true;
+    }
     fileSystem.moveFileSet(stagingPath, dbPath);
     fileSystem.syncDirectory(parent);
     validation = await validate(dbPath);
@@ -116,16 +114,18 @@ export async function adoptStagedDatabaseOnWindows(
     }
   } catch (error) {
     const failures: unknown[] = [error];
-    if (rollbackBlocked(error)) throw error;
     if (validation !== undefined) {
       try {
         failures.push(...(await validation.rollback()));
       } catch (rollbackError) {
         failures.push(rollbackError);
-        if (rollbackBlocked(rollbackError)) {
+        if (windowsDatabaseFileRollbackBlocked(rollbackError)) {
           throw new AggregateError(failures, 'restore candidate retirement failed before file rollback');
         }
       }
+    }
+    if (windowsDatabaseFileRollbackBlocked(error) || (hadCurrent && !currentMoved)) {
+      throw failures.length === 1 ? error : new AggregateError(failures, 'restore switch failed before safe file rollback');
     }
     try {
       if (hadCurrent && !fileSystem.fileSetExists(preRestore) && fileSystem.fileSetExists(committedRetired)) {
@@ -141,7 +141,7 @@ export async function adoptStagedDatabaseOnWindows(
     } catch (rollbackError) {
       failures.push(rollbackError);
     }
-    throw failures.length === 1 ? error : new AggregateError(failures, 'restore switch rollback failed');
+    throw failures.length === 1 ? error : Object.assign(new AggregateError(failures, 'restore switch rollback failed'), { databaseFileRollbackSafe: false });
   }
 
   let cleanupError: unknown;
@@ -163,6 +163,8 @@ export function recoverInterruptedWindowsSwitch(dbPath: string, fileSystem: Wind
   const committedRetired = `${dbPath}.pre-restore-committed`;
   if (fileSystem.fileSetExists(preRestore)) {
     assertFileSetHasMain(preRestore, fileSystem);
+    if (fileSystem.fileSetExists(committedRetired)) throw new Error('database retirement is split between precommit and committed paths');
+    assertFileSetHasMain(dbPath, fileSystem);
     fileSystem.removeFileSetSync(dbPath);
     fileSystem.moveFileSet(preRestore, dbPath);
     fileSystem.removeFileSetSync(committedRetired);
@@ -170,6 +172,7 @@ export function recoverInterruptedWindowsSwitch(dbPath: string, fileSystem: Wind
     return;
   }
   if (fileSystem.fileSetExists(committedRetired)) {
+    if (!fileSystem.mainExists(dbPath)) throw new Error('committed database is missing while its retired files remain');
     fileSystem.removeFileSetSync(committedRetired);
     fileSystem.syncDirectory(dirname(dbPath));
   }

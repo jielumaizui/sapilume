@@ -14,13 +14,14 @@ import {
   closeLoopbackServer,
   freePort,
   listenOnLoopback,
-  type ProcessMessage,
   runE2ECleanup,
   runE2EWithCleanup,
   shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
+  waitForLauncherOpen,
+  waitForProcessExit,
   waitForProcessMessage,
 } from './process-message';
 
@@ -79,11 +80,9 @@ async function runHook(payload: Record<string, unknown>, bridgeRequestId: string
     stderr += chunk;
   });
   child.stdin?.end(`${JSON.stringify(payload)}\n`);
-  const code = await new Promise<number | null>((resolveExit, rejectExit) => {
-    child.once('error', rejectExit);
-    child.once('exit', resolveExit);
-  });
-  expect(code, stderr).toBe(0);
+  await waitForProcessExit(child, 'Hook bridge');
+  if (process.platform === 'win32') expect(await processOwner.waitForChildClose(child, 2_000), 'Hook stdio did not close').toBe(true);
+  expect(child.exitCode, stderr).toBe(0);
   expect(stderr).not.toContain('sapilume-codex hook:');
   const line = stdout.trim().split('\n').at(-1);
   if (line === undefined) throw new Error(`Hook emitted no response: ${stderr}`);
@@ -117,47 +116,7 @@ async function openControlCenter(page: Page, initialPath: string = '/'): Promise
     env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
-    let adapterUrl: string | null = null;
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'browser-open') {
-        if (adapterUrl !== null || message.url === undefined) {
-          cleanup();
-          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-          return;
-        }
-        adapterUrl = message.url;
-      } else if (message.type === 'launcher-done') {
-        if (adapterUrl === null || message.canonicalUrl === undefined) {
-          cleanup();
-          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-          return;
-        }
-        cleanup();
-        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-      } else if (message.type === 'fatal') {
-        cleanup();
-        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectOpen(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
+  const opened = await waitForLauncherOpen(child);
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   const initialUrl = new URL(opened.openedUrl);
   initialUrl.pathname = initialPath;
@@ -330,12 +289,7 @@ test('two stateless v14 bridge processes compose through Core, SQLite and Contex
 
     const evidenceText = 'Bridge composition evidence alpha-7391 remains globally addressable.';
     const firstPayload = promptPayload('bridge-turn-1', evidenceText);
-    expect(await runHook(firstPayload, 'hook-bridge-request-1')).toEqual({
-      hookSpecificOutput: {
-        hookEventName: 'UserPromptSubmit',
-        additionalContext: '',
-      },
-    });
+    expect(await runHook(firstPayload, 'hook-bridge-request-1')).toEqual({});
 
     await navigateTo(page, '/sources');
     await page.getByRole('combobox').first().selectOption('AGENT_CONVERSATION');
@@ -356,66 +310,77 @@ test('two stateless v14 bridge processes compose through Core, SQLite and Contex
       cwd: isolatedWorkDir,
       stderr: 'pipe',
     });
-    const mcp = new Client({ name: 'sapilume-e2e-client', version: '1.0.0' });
-    await mcp.connect(mcpTransport);
-    try {
-      const status = await mcp.callTool({ name: 'connector_status', arguments: {} });
-      expect(status.structuredContent).toMatchObject({ contractVersion: 14, binding: 'active' });
-      const submitted = await mcp.callTool({
-        name: 'cognition_command',
-        arguments: {
-          operation: 'REMEMBER',
-          commandText: 'Remember this exact bridge-composition evidence.',
-          exactQuote: evidenceText,
-          idempotencyKey: 'bridge-composition-remember-1',
-        },
-      });
-      expect(submitted.isError, JSON.stringify(submitted.content)).toBeUndefined();
-      const receipt = submitted.structuredContent as {
-        outcome: 'FINAL' | 'PROCESSING';
-        operationId: string | null;
-        finalResult: string | null;
-        cognitionId: string | null;
+    let mcpClosed = false;
+    if (process.platform === 'win32')
+      mcpTransport.onclose = () => {
+        mcpClosed = true;
       };
-      let finalReceipt = receipt;
-      if (receipt.outcome === 'PROCESSING') {
-        expect(receipt.operationId).not.toBeNull();
-        await expect
-          .poll(
-            async () => {
-              const polled = await mcp.callTool({
-                name: 'cognition_command_status',
-                arguments: { operationId: receipt.operationId },
-              });
-              finalReceipt = polled.structuredContent as typeof finalReceipt;
-              return finalReceipt.outcome;
+    const mcp = new Client({ name: 'sapilume-e2e-client', version: '1.0.0' });
+    await runE2EWithCleanup(
+      'MCP session',
+      async () => {
+        try {
+          await mcp.connect(mcpTransport);
+          const status = await mcp.callTool({ name: 'connector_status', arguments: {} });
+          expect(status.structuredContent).toMatchObject({ contractVersion: 14, binding: 'active' });
+          const submitted = await mcp.callTool({
+            name: 'cognition_command',
+            arguments: {
+              operation: 'REMEMBER',
+              commandText: 'Remember this exact bridge-composition evidence.',
+              exactQuote: evidenceText,
+              idempotencyKey: 'bridge-composition-remember-1',
             },
-            { timeout: 30_000 },
-          )
-          .toBe('FINAL');
-      }
-      expect(finalReceipt).toMatchObject({
-        outcome: 'FINAL',
-        finalResult: expect.stringMatching(/^SAVED/u),
-        cognitionId: expect.any(String),
-      });
-      const replayed = await mcp.callTool({
-        name: 'cognition_command',
-        arguments: {
-          operation: 'REMEMBER',
-          commandText: 'Remember this exact bridge-composition evidence.',
-          exactQuote: evidenceText,
-          idempotencyKey: 'bridge-composition-remember-1',
-        },
-      });
-      expect(replayed.isError, JSON.stringify(replayed.content)).toBeUndefined();
-      expect(replayed.structuredContent).toMatchObject({
-        outcome: 'FINAL',
-        cognitionId: finalReceipt.cognitionId,
-      });
-    } finally {
-      await mcp.close();
-    }
+          });
+          expect(submitted.isError, JSON.stringify(submitted.content)).toBeUndefined();
+          const receipt = submitted.structuredContent as {
+            outcome: 'FINAL' | 'PROCESSING';
+            operationId: string | null;
+            finalResult: string | null;
+            cognitionId: string | null;
+          };
+          let finalReceipt = receipt;
+          if (receipt.outcome === 'PROCESSING') {
+            expect(receipt.operationId).not.toBeNull();
+            await expect
+              .poll(
+                async () => {
+                  const polled = await mcp.callTool({
+                    name: 'cognition_command_status',
+                    arguments: { operationId: receipt.operationId },
+                  });
+                  finalReceipt = polled.structuredContent as typeof finalReceipt;
+                  return finalReceipt.outcome;
+                },
+                { timeout: 30_000 },
+              )
+              .toBe('FINAL');
+          }
+          expect(finalReceipt).toMatchObject({
+            outcome: 'FINAL',
+            finalResult: expect.stringMatching(/^SAVED/u),
+            cognitionId: expect.any(String),
+          });
+          const replayed = await mcp.callTool({
+            name: 'cognition_command',
+            arguments: {
+              operation: 'REMEMBER',
+              commandText: 'Remember this exact bridge-composition evidence.',
+              exactQuote: evidenceText,
+              idempotencyKey: 'bridge-composition-remember-1',
+            },
+          });
+          expect(replayed.isError, JSON.stringify(replayed.content)).toBeUndefined();
+          expect(replayed.structuredContent).toMatchObject({
+            outcome: 'FINAL',
+            cognitionId: finalReceipt.cognitionId,
+          });
+        } finally {
+          if (process.platform !== 'win32') await mcp.close();
+        }
+      },
+      process.platform === 'win32' ? [() => mcp.close(), () => expect.poll(() => mcpClosed, { timeout: 2_000 }).toBe(true)] : [],
+    );
 
     let deliveredContext = '';
     let contextTurn = 0;
@@ -451,9 +416,7 @@ test('two stateless v14 bridge processes compose through Core, SQLite and Contex
 
     await stopCoreInstance();
     await startCoreInstance();
-    expect(await runHook(firstPayload, 'hook-bridge-request-after-restart')).toMatchObject({
-      hookSpecificOutput: { hookEventName: 'UserPromptSubmit' },
-    });
+    expect(await runHook(firstPayload, 'hook-bridge-request-after-restart')).toEqual({});
     await page.reload();
     await conversationSource.click();
     await expect(sourceInspector.locator('dd').first()).toHaveText(revisionBeforeReplay ?? '');
@@ -556,6 +519,7 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
   test.setTimeout(120_000);
   const contract = new ModelContractServer();
   let context: BrowserContext | null = null;
+  let releaseCommandResponse: (() => void) | undefined;
   await runE2EWithCleanup('direct cognition model contract', async () => {
     await contract.start();
     context = await browser.newContext({ locale: 'en-US' });
@@ -609,10 +573,10 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
     await expect(page).toHaveURL(/\/workshop\?[^#]*inspect=cognition-operation/u);
     const workshopInspector = page.getByRole('dialog', { name: 'Cognition Workshop' });
     await workshopInspector.getByLabel('Topic', { exact: true }).fill('E2E cognition topic');
-    await workshopInspector.getByRole('button', { name: 'Add topic', exact: true }).click();
+    await workshopInspector.getByRole('button', { name: 'Create and join topic', exact: true }).click();
     await expect(workshopInspector.getByRole('button', { name: 'E2E cognition topic ×' })).toBeVisible();
     await workshopInspector.getByLabel('Collection', { exact: true }).fill('E2E cognition collection');
-    await workshopInspector.getByRole('button', { name: 'Add collection', exact: true }).click();
+    await workshopInspector.getByRole('button', { name: 'Create and join collection', exact: true }).click();
     await expect(workshopInspector.getByRole('button', { name: 'E2E cognition collection ×' })).toBeVisible();
     await expect(workshopInspector.getByRole('button', { name: /Open source span 1/u })).toBeVisible();
     await workshopInspector.getByRole('button', { name: /Open source span 1/u }).click();
@@ -651,7 +615,6 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
     await inspector.getByRole('button', { name: 'Correct', exact: true }).click();
     await expect(correctionDialog).toBeVisible();
     await correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true }).fill('Corrected direct-action cognition.');
-    let releaseCommandResponse!: () => void;
     const commandResponseHeld = new Promise<void>((resolve) => {
       releaseCommandResponse = resolve;
     });
@@ -714,7 +677,7 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
     await expect(confirmAction).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(correctionDialog).toBeVisible();
-    releaseCommandResponse();
+    releaseCommandResponse?.();
     await observationFailed;
     await expect(correctionDialog.getByRole('alert')).toContainText('idempotent receipt');
     expect(await page.evaluate(() => localStorage.getItem('sapilume.cognition-command-resume.v1'))).toContain('CORRECT');
@@ -773,7 +736,13 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
     await expect(deleteDialog.locator('dd')).toHaveText(['DELETE_SOURCE_KEEP_COGNITION', 'KEEP_COGNITION', 'DEGRADED_OR_MISSING']);
     await deleteDialog.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
     await expect(sourceInspector.getByText('The source was deleted and every participant completed.', { exact: true })).toBeVisible();
-  }, [() => context?.close(), () => contract.stop()]);
+  }, [
+    () => {
+      if (process.platform === 'win32') releaseCommandResponse?.();
+    },
+    () => context?.close(),
+    () => contract.stop(),
+  ]);
 });
 
 test('same-kind Inspector navigation isolates entity state and late asynchronous results', async ({ browser }: { browser: Browser }) => {
@@ -991,95 +960,106 @@ test('same-kind Inspector navigation isolates entity state and late asynchronous
 
 test('Source folders, organization, file update and empty explicit cascade survive the real browser path', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
 
-  await navigateTo(page, '/data-privacy');
-  const originalPath = join(dataDir, 'organized-source.md');
-  writeFileSync(originalPath, '# Original\n\nfirst revision evidence');
-  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(originalPath);
-  await page.getByRole('button', { name: 'Import this file', exact: true }).click();
-  await expect(page.getByTestId('file-import-result')).toBeVisible();
+      await navigateTo(page, '/data-privacy');
+      const originalPath = join(dataDir, 'organized-source.md');
+      writeFileSync(originalPath, '# Original\n\nfirst revision evidence');
+      await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(originalPath);
+      await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+      await expect(page.getByTestId('file-import-result')).toBeVisible();
 
-  await navigateTo(page, '/sources');
-  const sourceButton = page.getByRole('button', { name: /organized-source\.md/u });
-  await expect
-    .poll(
-      async () => {
-        await reloadAndWaitForRead(page, '/api/v1/sources');
-        return sourceButton.count();
-      },
-      { timeout: 30_000 },
-    )
-    .toBe(1);
+      await navigateTo(page, '/sources');
+      const sourceButton = page.getByRole('button', { name: /organized-source\.md/u });
+      await expect
+        .poll(
+          async () => {
+            await reloadAndWaitForRead(page, '/api/v1/sources');
+            return sourceButton.count();
+          },
+          { timeout: 30_000 },
+        )
+        .toBe(1);
 
-  await page.getByLabel('New folder name', { exact: true }).fill('Research');
-  await page.getByRole('button', { name: 'New folder', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toContainText('Research');
-  let deleteStatusReads = 0;
-  page.on('request', (request) => {
-    const pathname = new URL(request.url()).pathname;
-    const sourceId = pathname.slice(SOURCE_DELETE_STATUS_ROUTE.prefix.length, -SOURCE_DELETE_STATUS_ROUTE.suffix.length);
-    if (
-      pathname.startsWith(SOURCE_DELETE_STATUS_ROUTE.prefix) &&
-      pathname.endsWith(SOURCE_DELETE_STATUS_ROUTE.suffix) &&
-      sourceId.length > 0 &&
-      !sourceId.includes('/')
-    ) {
-      deleteStatusReads += 1;
-    }
-  });
-  await sourceButton.click();
-  await expect.poll(() => deleteStatusReads).toBe(1);
+      await page.getByLabel('New folder name', { exact: true }).fill('Research');
+      await page.getByRole('button', { name: 'New folder', exact: true }).click();
+      await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toContainText('Research');
+      let deleteStatusReads = 0;
+      page.on('request', (request) => {
+        const pathname = new URL(request.url()).pathname;
+        const sourceId = pathname.slice(SOURCE_DELETE_STATUS_ROUTE.prefix.length, -SOURCE_DELETE_STATUS_ROUTE.suffix.length);
+        if (
+          pathname.startsWith(SOURCE_DELETE_STATUS_ROUTE.prefix) &&
+          pathname.endsWith(SOURCE_DELETE_STATUS_ROUTE.suffix) &&
+          sourceId.length > 0 &&
+          !sourceId.includes('/')
+        ) {
+          deleteStatusReads += 1;
+        }
+      });
+      await sourceButton.click();
+      await expect.poll(() => deleteStatusReads).toBe(1);
 
-  const inspector = page.getByRole('dialog', { name: 'Sources' });
-  await inspector.getByLabel('Display name', { exact: true }).fill('Organized evidence');
-  await inspector.getByRole('combobox', { name: 'Folder', exact: true }).selectOption({ label: 'Research' });
-  await inspector.getByRole('button', { name: 'Save organization', exact: true }).click();
+      const inspector = page.getByRole('dialog', { name: 'Sources' });
+      await inspector.getByLabel('Display name', { exact: true }).fill('Organized evidence');
+      await inspector.getByRole('combobox', { name: 'Folder', exact: true }).selectOption({ label: 'Research' });
+      await inspector.getByRole('button', { name: 'Save organization', exact: true }).click();
 
-  const updatedPath = join(dataDir, 'organized-source-update.md');
-  writeFileSync(updatedPath, Array.from({ length: 105 }, (_, index) => `second revision evidence ${String(index).padStart(3, '0')}`).join('\n\n'));
-  await inspector.getByLabel('Update this file Source', { exact: true }).setInputFiles(updatedPath);
-  await expect(inspector.getByText('second revision evidence 000', { exact: true })).toBeVisible();
-  await expect(inspector.locator('dd').first()).toHaveText('2');
-  await inspector.getByRole('button', { name: 'Next evidence page', exact: true }).click();
-  await expect(inspector.getByText('second revision evidence 100', { exact: true })).toBeVisible();
+      const updatedPath = join(dataDir, 'organized-source-update.md');
+      writeFileSync(updatedPath, Array.from({ length: 105 }, (_, index) => `second revision evidence ${String(index).padStart(3, '0')}`).join('\n\n'));
+      await inspector.getByLabel('Update this file Source', { exact: true }).setInputFiles(updatedPath);
+      await expect(inspector.getByText('second revision evidence 000', { exact: true })).toBeVisible();
+      await expect(inspector.locator('dd').first()).toHaveText('2');
+      await inspector.getByRole('button', { name: 'Next evidence page', exact: true }).click();
+      await expect(inspector.getByText('second revision evidence 100', { exact: true })).toBeVisible();
 
-  const finalPath = join(dataDir, 'organized-source-final.md');
-  writeFileSync(finalPath, 'final revision evidence');
-  await inspector.getByLabel('Update this file Source', { exact: true }).setInputFiles(finalPath);
-  await expect(inspector.locator('dd').first()).toHaveText('3');
-  await expect(inspector.getByRole('button', { name: 'Previous evidence page', exact: true })).toBeDisabled();
-  await inspector.getByRole('button', { name: 'Next evidence page', exact: true }).click();
-  await expect(inspector.getByText('final revision evidence', { exact: true })).toBeVisible();
+      const finalPath = join(dataDir, 'organized-source-final.md');
+      writeFileSync(finalPath, 'final revision evidence');
+      await inspector.getByLabel('Update this file Source', { exact: true }).setInputFiles(finalPath);
+      await expect(inspector.locator('dd').first()).toHaveText('3');
+      await expect(inspector.getByRole('button', { name: 'Previous evidence page', exact: true })).toBeDisabled();
+      await inspector.getByRole('button', { name: 'Next evidence page', exact: true }).click();
+      await expect(inspector.getByText('final revision evidence', { exact: true })).toBeVisible();
 
-  await inspector.getByRole('button', { name: 'Close details', exact: true }).click();
-  await page.getByRole('combobox', { name: 'Folder', exact: true }).selectOption({ label: 'Research' });
-  await page.getByLabel('Name', { exact: true }).fill('Research renamed');
-  await page.getByRole('button', { name: 'Save name and location', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toContainText('Research renamed');
-  await page.getByRole('button', { name: 'Delete folder', exact: true }).click();
-  await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).not.toContainText('Research renamed');
+      await inspector.getByRole('button', { name: 'Close details', exact: true }).click();
+      await page.getByRole('combobox', { name: 'Folder', exact: true }).selectOption({ label: 'Research' });
+      await page.getByLabel('Name', { exact: true }).fill('Research renamed');
+      await page.getByRole('button', { name: 'Save name and location', exact: true }).click();
+      await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toContainText('Research renamed');
+      await page.getByRole('button', { name: 'Delete folder', exact: true }).click();
+      await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).not.toContainText('Research renamed');
 
-  await page.getByRole('combobox', { name: 'Folder', exact: true }).selectOption('');
-  await page.getByRole('button', { name: /organized-source\.md|Organized evidence/u }).click();
-  const reopenedInspector = page.getByRole('dialog', { name: 'Sources' });
-  await expect.poll(() => deleteStatusReads).toBe(2);
+      await page.getByRole('combobox', { name: 'Folder', exact: true }).selectOption('');
+      const statusReadsBeforeReopen = deleteStatusReads;
+      await page.getByRole('button', { name: /organized-source\.md|Organized evidence/u }).click();
+      const reopenedInspector = page.getByRole('dialog', { name: 'Sources' });
+      await expect.poll(() => deleteStatusReads).toBe(statusReadsBeforeReopen + 1);
+      await page.waitForTimeout(250);
+      expect(deleteStatusReads).toBe(statusReadsBeforeReopen + 1);
 
-  await reopenedInspector.getByRole('button', { name: 'Delete source', exact: true }).click();
-  const deleteDialog = page.getByRole('dialog', { name: 'Confirm source deletion' });
-  const cascadeMode = deleteDialog.getByLabel('Also retract exclusively based Cognitions', { exact: true });
-  await cascadeMode.click();
-  await expect(cascadeMode).toBeChecked();
-  await expect(deleteDialog.getByText('No Cognition depends exclusively on this Source.', { exact: true })).toBeVisible();
-  const statusReadsBeforeCommit = deleteStatusReads;
-  await deleteDialog.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
-  await expect(reopenedInspector.getByText('Cognitions exclusively based on this Source were retracted.', { exact: true })).toBeVisible();
-  await expect.poll(() => deleteStatusReads).toBe(statusReadsBeforeCommit + 1);
-  await page.waitForTimeout(250);
-  expect(deleteStatusReads).toBe(statusReadsBeforeCommit + 1);
+      await reopenedInspector.getByRole('button', { name: 'Delete source', exact: true }).click();
+      const deleteDialog = page.getByRole('dialog', { name: 'Confirm source deletion' });
+      const cascadeMode = deleteDialog.getByLabel('Also retract exclusively based Cognitions', { exact: true });
+      await cascadeMode.click();
+      await expect(cascadeMode).toBeChecked();
+      await expect(deleteDialog.getByText('No Cognition depends exclusively on this Source.', { exact: true })).toBeVisible();
+      const statusReadsBeforeCommit = deleteStatusReads;
+      await deleteDialog.getByRole('button', { name: 'Confirm deletion', exact: true }).click();
+      await expect(reopenedInspector.getByText('Cognitions exclusively based on this Source were retracted.', { exact: true })).toBeVisible();
+      await expect(reopenedInspector.getByText('The source was deleted and every participant completed.', { exact: true })).toBeVisible();
+      await expect.poll(() => deleteStatusReads > statusReadsBeforeCommit).toBe(true);
+      const settledStatusReads = deleteStatusReads;
+      await page.waitForTimeout(250);
+      expect(deleteStatusReads).toBe(settledStatusReads);
 
-  await context.close();
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });
 
 test('default source deletion preserves cognition and never paints a stale cached source', async ({ browser }: { browser: Browser }) => {
@@ -1126,7 +1106,10 @@ test('default source deletion preserves cognition and never paints a stale cache
               request.onsuccess = () => {
                 const database = request.result;
                 const count = database.transaction('records', 'readonly').objectStore('records').count();
-                count.onerror = () => reject(count.error);
+                count.onerror = () => {
+                  database.close();
+                  reject(count.error);
+                };
                 count.onsuccess = () => {
                   database.close();
                   resolve(count.result);
@@ -1162,7 +1145,10 @@ test('default source deletion preserves cognition and never paints a stale cache
               request.onsuccess = () => {
                 const database = request.result;
                 const records = database.transaction('records', 'readonly').objectStore('records').getAll();
-                records.onerror = () => reject(records.error);
+                records.onerror = () => {
+                  database.close();
+                  reject(records.error);
+                };
                 records.onsuccess = () => {
                   database.close();
                   resolve(

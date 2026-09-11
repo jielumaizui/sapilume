@@ -1,11 +1,14 @@
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { cacheResponse } from './read-model-cache';
+import { sessionCacheRevision } from '../session/session-state';
+import { cacheResponse, readCachedResponse } from './read-model-cache';
 
 const cache = vi.hoisted(() => ({
   loadSession: vi.fn(),
   reconcile: vi.fn(),
   write: vi.fn(),
+  version: vi.fn(),
+  readMatching: vi.fn(),
 }));
 
 vi.mock('../api/system-client', () => ({
@@ -13,7 +16,7 @@ vi.mock('../api/system-client', () => ({
 }));
 
 vi.mock('./indexed-display-cache', () => ({
-  displayCache: { reconcile: cache.reconcile, write: cache.write },
+  displayCache: { reconcile: cache.reconcile, write: cache.write, version: cache.version, readMatching: cache.readMatching },
 }));
 
 const descriptor = (ownerWatermark: number): ControlCenterSession['readModels']['workshop'] => ({
@@ -36,9 +39,13 @@ const cacheDescriptor = (readModel: ReturnType<typeof descriptor>) => ({
   watermark: readModel.ownerWatermark,
 });
 
-function session(workshop: ReturnType<typeof descriptor>, identity: { readonly installationId?: string; readonly userId?: string } = {}): ControlCenterSession {
+function session(
+  workshop: ReturnType<typeof descriptor>,
+  identity: { readonly installationId?: string; readonly userId?: string; readonly sessionId?: string } = {},
+): ControlCenterSession {
   return {
     installationId: identity.installationId ?? 'installation-1',
+    sessionId: identity.sessionId ?? 'session-1',
     userControl: { userId: identity.userId ?? 'user-1' },
     readModels: {
       sources: descriptor(1),
@@ -49,8 +56,98 @@ function session(workshop: ReturnType<typeof descriptor>, identity: { readonly i
 }
 
 describe('read-model display-cache write adoption', () => {
+  it('invalidates transient read revisions on session rotation but preserves them on CSRF rotation', () => {
+    const first = { ...session(descriptor(1)), sessionId: 'first' };
+    const second = { ...first, sessionId: 'second' };
+    for (const space of ['sources', 'workshop', 'hive'] as const) {
+      expect(sessionCacheRevision(second, space)).not.toBe(sessionCacheRevision(first, space));
+      expect(sessionCacheRevision({ ...first, csrfToken: 'rotated' }, space)).toBe(sessionCacheRevision(first, space));
+    }
+  });
+
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    cache.version.mockResolvedValue(7);
+    cache.reconcile.mockResolvedValue(8);
+  });
+
+  it.each(['hit', 'invalidated', 'missing'] as const)('confirms a cache batch once and rejects partial or invalidated snapshots: %s', async (state) => {
+    const responses = ['left', 'right'].map((tile) => ({ readModel: descriptor(1), tile }));
+    cache.version.mockResolvedValueOnce(7).mockResolvedValue(state === 'invalidated' ? 9 : 8);
+    cache.loadSession.mockResolvedValue(session(descriptor(1)));
+    cache.readMatching.mockResolvedValueOnce({ value: responses[0] }).mockResolvedValueOnce(state === 'missing' ? null : { value: responses[1] });
+    const schema = { safeParse: (value: unknown) => ({ success: true as const, data: value as (typeof responses)[number] }) };
+    const result = await readCachedResponse(schema, 'hive', ['left', 'right']);
+    expect(result).toEqual(state === 'hit' ? responses.map((value) => ({ value })) : null);
+    expect(cache.loadSession).toHaveBeenCalledTimes(1);
+    expect(cache.reconcile).toHaveBeenCalledTimes(1);
+    expect(cache.readMatching.mock.calls).toEqual([
+      [expect.objectContaining({ space: 'hive', queryKey: 'left', watermark: 1 }), 8],
+      [expect.objectContaining({ space: 'hive', queryKey: 'right', watermark: 1 }), 8],
+    ]);
+  });
+
+  it.each(['read', 'write'] as const)('captures the confirmation version before the %s network request', async (operation) => {
+    let release!: (version: number) => void;
+    const pendingVersion = new Promise<number>((resolve) => {
+      release = resolve;
+    });
+    let versionRequested = false;
+    if (operation === 'write') cache.version.mockResolvedValueOnce(5);
+    cache.version.mockImplementationOnce(() => {
+      versionRequested = true;
+      return pendingVersion;
+    });
+    cache.write.mockResolvedValue(false);
+    cache.readMatching.mockResolvedValue(null);
+    cache.loadSession.mockResolvedValue(session(descriptor(7)));
+    const request =
+      operation === 'read'
+        ? readCachedResponse(
+            { safeParse: (value: unknown) => ({ success: true as const, data: value as { readModel: ReturnType<typeof descriptor> } }) },
+            'workshop',
+            'all',
+          )
+        : cacheResponse(session(descriptor(7)), 'workshop', 'all', { readModel: descriptor(7) });
+    const settled = request.catch(() => undefined);
+    try {
+      await vi.waitFor(() => expect(versionRequested).toBe(true));
+      expect(cache.loadSession).not.toHaveBeenCalled();
+      release(7);
+      await request;
+      expect(cache.loadSession).toHaveBeenCalledOnce();
+      expect(cache.reconcile).toHaveBeenCalledWith('installation-1', 'user-1', 'session-1', expect.any(Object), 7);
+      if (operation === 'read') expect(cache.readMatching).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'session-1' }), 8);
+      else expect(cache.write).toHaveBeenLastCalledWith(expect.any(Object), expect.any(Object), 8);
+    } finally {
+      release(7);
+      await settled;
+    }
+  });
+
+  it.each(['read', 'write'] as const)('stops %s adoption on a version conflict without fetching a new token', async (operation) => {
+    cache.write.mockResolvedValue(false);
+    cache.loadSession.mockResolvedValue(session(descriptor(7)));
+    cache.reconcile.mockResolvedValue(null);
+    if (operation === 'read') {
+      await expect(readCachedResponse({ safeParse: () => ({ success: false as const }) }, 'workshop', 'all')).resolves.toBeNull();
+      expect(cache.write).not.toHaveBeenCalled();
+      expect(cache.readMatching).not.toHaveBeenCalled();
+    } else {
+      await cacheResponse(session(descriptor(7)), 'workshop', 'all', { readModel: descriptor(7) });
+      expect(cache.write).toHaveBeenCalledOnce();
+    }
+    expect(cache.version).toHaveBeenCalledTimes(operation === 'read' ? 1 : 2);
+    expect(cache.loadSession).toHaveBeenCalledOnce();
+    expect(cache.reconcile).toHaveBeenCalledOnce();
+  });
+
+  it('does not write across a confirmed session rotation with identical generations', async () => {
+    cache.write.mockResolvedValue(false);
+    cache.loadSession.mockResolvedValue(session(descriptor(7), { sessionId: 'session-2' }));
+    await cacheResponse(session(descriptor(7)), 'workshop', 'all', { readModel: descriptor(7) });
+    expect(cache.write).toHaveBeenCalledOnce();
+    expect(cache.reconcile).toHaveBeenCalledWith('installation-1', 'user-1', 'session-2', expect.any(Object), 7);
   });
 
   it('reconciles a stale condition once before storing the still-current response', async () => {
@@ -60,24 +157,30 @@ describe('read-model display-cache write adoption', () => {
     const response = { readModel: current, rows: [{ operationId: 'operation-1' }] };
     cache.write.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
     cache.loadSession.mockResolvedValue(confirmedSession);
-    cache.reconcile.mockResolvedValue(undefined);
 
     await cacheResponse(initialSession, 'workshop', 'all', response);
 
     expect(cache.write).toHaveBeenCalledTimes(2);
     expect(cache.loadSession).toHaveBeenCalledTimes(1);
-    expect(cache.reconcile).toHaveBeenCalledWith('installation-1', 'user-1', {
-      sources: cacheDescriptor(descriptor(1)),
-      workshop: cacheDescriptor(current),
-      hive: cacheDescriptor(descriptor(1)),
-    });
+    expect(cache.reconcile).toHaveBeenCalledWith(
+      'installation-1',
+      'user-1',
+      'session-1',
+      {
+        sources: cacheDescriptor(descriptor(1)),
+        workshop: cacheDescriptor(current),
+        hive: cacheDescriptor(descriptor(1)),
+      },
+      7,
+    );
+    expect(cache.write).toHaveBeenNthCalledWith(1, expect.any(Object), response, 7);
+    expect(cache.write).toHaveBeenNthCalledWith(2, expect.any(Object), response, 8);
   });
 
   it('does not retry an obsolete response after the server condition advances', async () => {
     const response = { readModel: descriptor(7), rows: [{ operationId: 'operation-1' }] };
     cache.write.mockResolvedValueOnce(false);
     cache.loadSession.mockResolvedValue(session(descriptor(8)));
-    cache.reconcile.mockResolvedValue(undefined);
 
     await cacheResponse(session(descriptor(6)), 'workshop', 'all', response);
 
@@ -91,7 +194,6 @@ describe('read-model display-cache write adoption', () => {
     const response = { readModel: current, rows: [{ operationId: 'operation-1' }] };
     cache.write.mockResolvedValueOnce(false);
     cache.loadSession.mockResolvedValue(session(current, { installationId: 'installation-2' }));
-    cache.reconcile.mockResolvedValue(undefined);
 
     await cacheResponse(session(descriptor(6)), 'workshop', 'all', response);
 
@@ -105,7 +207,6 @@ describe('read-model display-cache write adoption', () => {
     const response = { readModel: current, rows: [{ operationId: 'operation-1' }] };
     cache.write.mockResolvedValueOnce(false);
     cache.loadSession.mockResolvedValue(session(current, { userId: 'user-2' }));
-    cache.reconcile.mockResolvedValue(undefined);
 
     await cacheResponse(session(descriptor(6)), 'workshop', 'all', response);
 

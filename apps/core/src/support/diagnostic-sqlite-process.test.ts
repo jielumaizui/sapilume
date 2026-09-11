@@ -1,6 +1,8 @@
+import { productionResourceCleanupPolicy } from './resource-cleanup.js';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer, request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,8 +17,15 @@ import { canonicalJsonScj1 } from './canonical-json.js';
 import { runDiagnosticSqliteChild } from './diagnostic-runner.js';
 
 const roots: string[] = [];
+const databases: ReturnType<typeof openDatabase>[] = [];
+const REAL_CHILD_HANG_DEADLINE_MS = process.platform === 'win32' ? 1_000 : 100;
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('diagnostic-sqlite-process.test.ts fixture cleanup failed', [
+    ...databases.splice(0).map((database) => () => {
+      if (database.isOpen) database.close();
+    }),
+    ...roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 describe('compiled diagnostic SQLite process isolation', () => {
@@ -29,6 +38,7 @@ describe('compiled diagnostic SQLite process isolation', () => {
     mkdirSync(temporary);
     const dataRoot = realpathSync.native(dataRootCreated);
     const db = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.push(db);
     runMigrations(db, defaultMigrationsDir);
     const installationId = randomUUID();
     const activePairBindingId = randomBytes(32).toString('hex');
@@ -73,6 +83,7 @@ describe('compiled diagnostic SQLite process isolation', () => {
     mkdirSync(temporary);
     const dataRoot = realpathSync.native(created);
     const db = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.push(db);
     runMigrations(db, defaultMigrationsDir);
     db.close();
     const childEntrypoint = join(repoRootDir, 'apps', 'core', 'src', 'test-support', 'diagnostic-sqlite-hang-child.mjs');
@@ -101,63 +112,93 @@ describe('compiled diagnostic SQLite process isolation', () => {
     if (address === null || typeof address === 'string') throw new Error('TEST_HTTP_SERVER_INVALID');
     try {
       for (const point of ['NATIVE_CALL', 'BEFORE_OUTPUT', 'AFTER_OUTPUT']) {
+        let childPid: number | undefined;
         let timerAdvanced = false;
         const timer = setTimeout(() => {
           timerAdvanced = true;
         }, 10);
-        const httpResponse = new Promise<string>((resolve, reject) => {
-          setTimeout(() => {
-            const outgoing = httpRequest({ host: '127.0.0.1', port: address.port }, (incoming) => {
-              const chunks: Buffer[] = [];
-              incoming.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-              incoming.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-            });
-            outgoing.on('error', reject);
-            outgoing.end();
-          }, 10);
-        });
-        const [result, response] = await Promise.all([
-          runBoundedChildProcess({
-            command: process.execPath,
-            arguments: [
-              '--permission',
-              '--allow-addons',
-              '--disable-warning=SecurityWarning',
-              `--allow-fs-read=${repoRootDir}`,
-              `--allow-fs-read=${dataRoot}`,
-              `--allow-fs-read=${temporary}`,
-              `--allow-fs-write=${temporary}`,
-              childEntrypoint,
-            ],
-            cwd: repoRootDir,
-            environment: {
-              SAPILUME_DIAGNOSTIC_TEST_HANG_POINT: point,
-              HOME: temporary,
-              USERPROFILE: temporary,
-              TMP: temporary,
-              TEMP: temporary,
-              PATH: '',
-              LANG: 'C',
-              LC_ALL: 'C',
-              TZ: 'UTC',
-              NODE_PATH: '',
-              NODE_OPTIONS: '',
-            },
-            stdin: request,
-            deadlineMs: 100,
-            stdoutLimitBytes: 256 * 1024,
-            stderrLimitBytes: 64 * 1024,
-            terminationConfirmationMs: 2_000,
-          }),
-          httpResponse,
-        ]);
-        clearTimeout(timer);
-        expect(result, point).toMatchObject({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true });
-        expect(timerAdvanced, point).toBe(true);
-        expect(response, point).toBe('alive');
+        try {
+          const httpResponse = new Promise<string>((resolve, reject) => {
+            setTimeout(() => {
+              const outgoing = httpRequest({ host: '127.0.0.1', port: address.port }, (incoming) => {
+                const chunks: Buffer[] = [];
+                incoming.once('error', reject);
+                incoming.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
+                incoming.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+              });
+              outgoing.setTimeout(2_000, () => outgoing.destroy(new Error('diagnostic responsiveness request timed out')));
+              outgoing.on('error', reject);
+              outgoing.end();
+            }, 10);
+          });
+          const outcomes = await Promise.allSettled([
+            runBoundedChildProcess(
+              {
+                command: process.execPath,
+                arguments: [
+                  '--permission',
+                  '--allow-addons',
+                  '--disable-warning=SecurityWarning',
+                  `--allow-fs-read=${repoRootDir}`,
+                  `--allow-fs-read=${dataRoot}`,
+                  `--allow-fs-read=${temporary}`,
+                  `--allow-fs-write=${temporary}`,
+                  childEntrypoint,
+                ],
+                cwd: repoRootDir,
+                environment: {
+                  SAPILUME_DIAGNOSTIC_TEST_HANG_POINT: point,
+                  HOME: temporary,
+                  USERPROFILE: temporary,
+                  TMP: temporary,
+                  TEMP: temporary,
+                  PATH: '',
+                  LANG: 'C',
+                  LC_ALL: 'C',
+                  TZ: 'UTC',
+                  NODE_PATH: '',
+                  NODE_OPTIONS: '',
+                },
+                stdin: request,
+                deadlineMs: REAL_CHILD_HANG_DEADLINE_MS,
+                stdoutLimitBytes: 256 * 1024,
+                stderrLimitBytes: 64 * 1024,
+                terminationConfirmationMs: 2_000,
+              },
+              {
+                spawn: (command, args, options) => {
+                  const child = spawn(command, args, options);
+                  childPid = child.pid;
+                  return child;
+                },
+              },
+            ),
+            httpResponse,
+          ]);
+          const failures = outcomes.filter((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected');
+          if (failures.length > 0)
+            throw new AggregateError(
+              failures.map((outcome) => outcome.reason),
+              'diagnostic child and responsiveness probe failed',
+            );
+          const [childOutcome, httpOutcome] = outcomes;
+          if (childOutcome.status !== 'fulfilled' || httpOutcome.status !== 'fulfilled') throw new Error('diagnostic outcomes did not settle successfully');
+          const result = childOutcome.value;
+          const response = httpOutcome.value;
+          expect(result, point).toMatchObject({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true });
+          const reached = JSON.parse(readFileSync(join(temporary, `diagnostic-hang-${point}.json`), 'utf8'));
+          expect(reached, point).toMatchObject({ point, pid: expect.any(Number) });
+          expect(reached.pid, point).toBeGreaterThan(0);
+          expect(reached.pid, point).toBe(childPid);
+          expect(timerAdvanced, point).toBe(true);
+          expect(response, point).toBe('alive');
+        } finally {
+          clearTimeout(timer);
+        }
       }
     } finally {
       server.close();
+      if (process.platform === 'win32') server.closeAllConnections();
       await once(server, 'close');
     }
   });
@@ -171,6 +212,7 @@ describe('compiled diagnostic SQLite process isolation', () => {
     mkdirSync(temporary);
     const dataRoot = realpathSync.native(created);
     const db = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.push(db);
     runMigrations(db, defaultMigrationsDir);
     db.close();
     const controller = new AbortController();
@@ -195,9 +237,17 @@ describe('compiled diagnostic SQLite process isolation', () => {
       deadlineMs: 30_000,
       signal: controller.signal,
     });
-    setTimeout(() => controller.abort(new Error('DIAGNOSTIC_RUN_CANCELLED')), 100);
-
-    await expect(completion).rejects.toMatchObject({ code: 'ABORTED' });
+    const cancelled = expect(completion).rejects.toMatchObject({ code: 'ABORTED' });
+    try {
+      const marker = join(temporary, 'diagnostic-hang-BEFORE_OUTPUT.json');
+      for (let attempt = 0; attempt < 200 && !existsSync(marker); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(JSON.parse(readFileSync(marker, 'utf8'))).toMatchObject({ point: 'BEFORE_OUTPUT', pid: expect.any(Number) });
+    } finally {
+      controller.abort(new Error('DIAGNOSTIC_RUN_CANCELLED'));
+      await cancelled;
+    }
     expect(boundedChildProcessUnconfirmedPids()).toEqual([]);
   });
 });

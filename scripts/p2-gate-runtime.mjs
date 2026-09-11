@@ -11,8 +11,6 @@ const P2_GATE_COMMAND_CLEANUP_TIMEOUT_MS = 30_000;
 const P2_GATE_OWNER_OUTER_OVERHEAD_MS = 10_000;
 const P2_GATE_OWNER_MAX_DEADLINE_MS = 2_147_483_647 - P2_GATE_COMMAND_CLEANUP_TIMEOUT_MS - P2_GATE_OWNER_OUTER_OVERHEAD_MS;
 const WINDOWS_DLL_INITIALIZATION_FAILED = 0xc0000142;
-const WINDOWS_PROCESS_STARTUP_RECOVERY_DELAY_MS = 2_000;
-const WINDOWS_PROCESS_STARTUP_RECOVERY_WAIT = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 
 function fail(code, message) {
   throw new Error(`${code}: ${message}`);
@@ -32,18 +30,6 @@ function requireLockedNativeHeaders(code) {
 
 export function isWindowsProcessStartupFailure(result, platform = process.platform) {
   return platform === 'win32' && typeof result.status === 'number' && result.status >>> 0 === WINDOWS_DLL_INITIALIZATION_FAILED;
-}
-
-export function runWithWindowsProcessStartupRecovery(
-  execute,
-  platform = process.platform,
-  recoveryDelayMilliseconds = WINDOWS_PROCESS_STARTUP_RECOVERY_DELAY_MS,
-) {
-  const result = execute();
-  if (!isWindowsProcessStartupFailure(result, platform)) return result;
-  process.stderr.write(`P2_WINDOWS_PROCESS_STARTUP_RECOVERY: child exited 0xC0000142; retrying once after ${recoveryDelayMilliseconds} ms\n`);
-  Atomics.wait(WINDOWS_PROCESS_STARTUP_RECOVERY_WAIT, 0, 0, recoveryDelayMilliseconds);
-  return execute();
 }
 
 export function createP2GateRuntime(input) {
@@ -83,6 +69,8 @@ export function createP2GateRuntime(input) {
     }
     const receiptRoot = mkdtempSync(join(tmpdir(), 'sapilume-p2-gate-command-'));
     const receiptPath = join(receiptRoot, 'process-receipt.json');
+    let outcome;
+    let failure;
     try {
       const result = spawnSync(
         'pwsh',
@@ -149,25 +137,38 @@ export function createP2GateRuntime(input) {
               receiptReadFailure === undefined ? '' : `: ${receiptReadFailure.message}`
             }`,
           );
-      return { ...result, error: result.error ?? receiptError, gateReceipt: receipt };
-    } finally {
-      rmSync(receiptRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      const error =
+        result.error !== undefined && receiptError !== undefined
+          ? new AggregateError([result.error, receiptError], `${input.errorCode}: launcher and cleanup receipt both failed`)
+          : (result.error ?? receiptError);
+      outcome = { ...result, error, gateReceipt: receipt };
+    } catch (error) {
+      failure = error;
     }
+    try {
+      rmSync(receiptRoot, { recursive: true, force: true });
+    } catch (cleanupError) {
+      if (outcome === undefined) throw new AggregateError([failure, cleanupError], `${input.errorCode}: command and receipt cleanup both failed`);
+      outcome.error =
+        outcome.error === undefined
+          ? cleanupError
+          : new AggregateError([outcome.error, cleanupError], `${input.errorCode}: command evidence and receipt cleanup both failed`);
+    }
+    if (outcome === undefined) throw failure;
+    return outcome;
   };
   const run = (argumentsList, options = {}) =>
-    runWithWindowsProcessStartupRecovery(() =>
-      process.platform === 'win32'
-        ? windowsOwned(argumentsList, options)
-        : spawnSync(nodeExecutable, argumentsList, {
-            ...commonOptions(options),
-            timeout: options.timeoutMs ?? P2_GATE_COMMAND_TIMEOUT_MS,
-          }),
-    );
+    process.platform === 'win32'
+      ? windowsOwned(argumentsList, options)
+      : spawnSync(nodeExecutable, argumentsList, {
+          ...commonOptions(options),
+          timeout: options.timeoutMs ?? P2_GATE_COMMAND_TIMEOUT_MS,
+        });
   const checked = (...argumentsList) => {
     const result = run(argumentsList);
     if (result.error !== undefined) fail(input.errorCode, result.error.message);
     if (isWindowsProcessStartupFailure(result)) {
-      fail(input.errorCode, 'child process failed to initialize with Windows status 0xC0000142 after one bounded recovery attempt');
+      fail(input.errorCode, 'child process failed to initialize with Windows status 0xC0000142');
     }
     return result.status === 0;
   };

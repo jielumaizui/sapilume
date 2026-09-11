@@ -1,16 +1,42 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import type { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { SupportBundleService } from './support-bundle.js';
 import { scanSupportBundle } from './support-redaction.js';
 
+const publicationFault = vi.hoisted(() => ({ afterLink: null as Error | null, stagingCleanup: null as Error | null }));
+vi.mock('./fs-target-discipline.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./fs-target-discipline.js')>();
+  return {
+    ...actual,
+    publishRegularFileNoFollow: (input: Parameters<typeof actual.publishRegularFileNoFollow>[0]) => {
+      const published = actual.publishRegularFileNoFollow(input);
+      if (publicationFault.afterLink !== null) throw publicationFault.afterLink;
+      return published;
+    },
+    unlinkPublishedStagingRegularFileNoFollow: (...args: Parameters<typeof actual.unlinkPublishedStagingRegularFileNoFollow>) => {
+      if (publicationFault.stagingCleanup !== null) throw publicationFault.stagingCleanup;
+      return actual.unlinkPublishedStagingRegularFileNoFollow(...args);
+    },
+  };
+});
+
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
-  vi.useRealTimers();
+  productionResourceCleanupPolicy.run('support bundle fixture cleanup failed', [
+    ...roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+    () => {
+      publicationFault.afterLink = null;
+      publicationFault.stagingCleanup = null;
+    },
+    () => {
+      vi.useRealTimers();
+    },
+  ]);
 });
 
 function diagnostics(): DiagnosticsReadModel {
@@ -89,6 +115,28 @@ function diagnostics(): DiagnosticsReadModel {
 }
 
 describe('redacted support bundle', () => {
+  it('retains a published bundle and consumes its token when the response is lost', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-lost-response-'));
+    roots.push(root);
+    const dataDir = join(root, 'data');
+    const output = join(root, 'managed');
+    mkdirSync(dataDir);
+    mkdirSync(output);
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const preview = await service.preview();
+    const destinationPath = join(output, 'support.json');
+    const lost = new Error('response lost after create completed');
+    await expect(
+      service.create({ previewId: preview.previewId, destinationPath }).then(() => {
+        throw lost;
+      }),
+    ).rejects.toBe(lost);
+    const published = readFileSync(destinationPath);
+    expect(() => scanSupportBundle(published)).not.toThrow();
+    await expect(service.create({ previewId: preview.previewId, destinationPath })).rejects.toThrow('preview is absent or expired');
+    expect(readFileSync(destinationPath)).toEqual(published);
+  });
+
   it('previews then independently scans and atomically publishes one bounded SCJ1 file', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-support-bundle-'));
     roots.push(root);
@@ -121,6 +169,85 @@ describe('redacted support bundle', () => {
     );
   });
 
+  it.runIf(process.platform === 'win32')('preserves a foreign destination and removes staging after a pre-link failure', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-pre-link-'));
+    roots.push(root);
+    const dataDir = join(root, 'data');
+    const output = join(root, 'managed');
+    mkdirSync(dataDir);
+    mkdirSync(output);
+    const destinationPath = join(output, 'support.json');
+    writeFileSync(destinationPath, 'foreign');
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const preview = await service.preview();
+
+    await expect(service.create({ previewId: preview.previewId, destinationPath })).rejects.toThrow();
+    expect(readFileSync(destinationPath, 'utf8')).toBe('foreign');
+    expect(readdirSync(output).filter((leaf) => leaf.startsWith('.sapilume-support-'))).toEqual([]);
+    await expect(service.create({ previewId: preview.previewId, destinationPath: join(output, 'retry.json') })).rejects.toThrow('preview is absent or expired');
+  });
+
+  it.runIf(process.platform === 'win32')('preserves publication and removes staging when the native result is lost after linking', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-after-link-'));
+    roots.push(root);
+    const dataDir = join(root, 'data');
+    const output = join(root, 'managed');
+    mkdirSync(dataDir);
+    mkdirSync(output);
+    const destinationPath = join(output, 'support.json');
+    const failure = new Error('native result lost after link');
+    publicationFault.afterLink = failure;
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const preview = await service.preview();
+
+    await expect(service.create({ previewId: preview.previewId, destinationPath })).rejects.toBe(failure);
+    expect(() => scanSupportBundle(readFileSync(destinationPath))).not.toThrow();
+    expect(readdirSync(output).filter((leaf) => leaf.startsWith('.sapilume-support-'))).toEqual([]);
+    await expect(service.create({ previewId: preview.previewId, destinationPath: join(output, 'retry.json') })).rejects.toThrow('preview is absent or expired');
+  });
+
+  it.runIf(process.platform === 'win32')('keeps the published file and reports a staging cleanup failure once', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-cleanup-failure-'));
+    roots.push(root);
+    const dataDir = join(root, 'data');
+    const output = join(root, 'managed');
+    mkdirSync(dataDir);
+    mkdirSync(output);
+    const destinationPath = join(output, 'support.json');
+    const cleanupFailure = new Error('staging cleanup failed');
+    publicationFault.stagingCleanup = cleanupFailure;
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const preview = await service.preview();
+
+    await expect(service.create({ previewId: preview.previewId, destinationPath })).rejects.toBe(cleanupFailure);
+    expect(() => scanSupportBundle(readFileSync(destinationPath))).not.toThrow();
+    expect(readdirSync(output).filter((leaf) => leaf.startsWith('.sapilume-support-'))).toHaveLength(1);
+    await expect(service.create({ previewId: preview.previewId, destinationPath: join(output, 'retry.json') })).rejects.toThrow('preview is absent or expired');
+  });
+
+  it.runIf(process.platform === 'win32')('preserves the publication failure first when the linked staging cleanup also fails', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-after-link-cleanup-failure-'));
+    roots.push(root);
+    const dataDir = join(root, 'data');
+    const output = join(root, 'managed');
+    mkdirSync(dataDir);
+    mkdirSync(output);
+    const destinationPath = join(output, 'support.json');
+    const publicationFailure = new Error('native result lost after link');
+    const cleanupFailure = new Error('staging cleanup failed');
+    publicationFault.afterLink = publicationFailure;
+    publicationFault.stagingCleanup = cleanupFailure;
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const preview = await service.preview();
+
+    await expect(service.create({ previewId: preview.previewId, destinationPath })).rejects.toMatchObject({
+      name: 'AggregateError',
+      errors: [publicationFailure, cleanupFailure],
+    });
+    expect(() => scanSupportBundle(readFileSync(destinationPath))).not.toThrow();
+    expect(readdirSync(output).filter((leaf) => leaf.startsWith('.sapilume-support-'))).toHaveLength(1);
+  });
+
   it('keeps all eight valid preview tokens consumable in arbitrary order', async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-support-capacity-'));
     roots.push(root);
@@ -138,6 +265,19 @@ describe('redacted support bundle', () => {
     }
     await expect(service.create({ previewId: previews[3]!.previewId, destinationPath: join(output, 'repeat.json') })).rejects.toThrow(
       'preview is absent or expired',
+    );
+  });
+
+  it.runIf(process.platform === 'win32')('rejects a support bundle target inside data through a case alias', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-support-ancestry-'));
+    roots.push(root);
+    const dataDir = join(root, 'Data');
+    const nested = join(dataDir, 'Output');
+    mkdirSync(nested, { recursive: true });
+    const service = new SupportBundleService(diagnostics(), dataDir);
+    const preview = await service.preview();
+    await expect(service.create({ previewId: preview.previewId, destinationPath: join(nested.toUpperCase(), 'support.json') })).rejects.toThrow(
+      'custom destination must be outside',
     );
   });
 

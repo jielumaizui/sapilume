@@ -1,4 +1,4 @@
-import { lstatSync, realpathSync } from 'node:fs';
+import { lstatSync, realpathSync, renameSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { openDiagnosticReadonlyDatabase } from '../../dist/adapters/sqlite/diagnostic-readonly-database.js';
@@ -35,14 +35,24 @@ const file = lstatSync(databasePath);
 if (!file.isFile() || file.isSymbolicLink() || realpathSync.native(databasePath) !== databasePath) {
   throw new Error('TEST_DATABASE_INVALID');
 }
+const markReached = () => {
+  const temporary = process.env['TMP'];
+  if (!temporary) throw new Error('TEST_TEMP_ROOT_MISSING');
+  const marker = join(temporary, `diagnostic-hang-${point}.json`);
+  writeFileSync(`${marker}.pending`, JSON.stringify({ point, pid: process.pid }), { flag: 'wx', mode: 0o600 });
+  renameSync(`${marker}.pending`, marker);
+};
 if (point === 'NATIVE_CALL') {
   const db = openDiagnosticReadonlyDatabase(databasePath, 5_000);
+  markReached();
   db.get(`WITH RECURSIVE endless(value) AS (
     VALUES(1) UNION ALL SELECT value + 1 FROM endless
   ) SELECT sum(value) FROM endless`);
   db.close();
+  throw new Error('TEST_NATIVE_HANG_RETURNED');
 }
-if (point === 'AFTER_OUTPUT') process.stdout.write('{}');
+if (point === 'AFTER_OUTPUT') writeSync(1, '{}');
+markReached();
 await new Promise(() => {
   setInterval(() => undefined, 1_000);
 });

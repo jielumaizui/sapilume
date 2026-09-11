@@ -97,6 +97,14 @@ export class CognitionConsolidationWorker {
       return;
     }
     this.dependencies.repository.transact(() => {
+      if (
+        !this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
+          state: 'target_resolved',
+          nextRunAtMs: null,
+          lastErrorCode: null,
+        })
+      )
+        return;
       this.dependencies.repository.updateTriggerTargetRefs(
         operation.triggerId,
         cut.evidenceSpanRefs[0]?.sourceRevisionId ?? null,
@@ -104,11 +112,6 @@ export class CognitionConsolidationWorker {
         [],
         operation.observedDeletionGeneration,
       );
-      this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
-        state: 'target_resolved',
-        nextRunAtMs: null,
-        lastErrorCode: null,
-      });
     });
   }
 

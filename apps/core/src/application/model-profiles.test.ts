@@ -77,7 +77,8 @@ class SmokeContractServer {
           response.end(JSON.stringify(responseBody));
         };
         if (this.script.mode === 'slow') {
-          setTimeout(() => write(200, chatCompletion('{"interpretations":[]}')), 500);
+          const timer = setTimeout(() => write(200, chatCompletion('{"interpretations":[]}')), 500);
+          if (process.platform === 'win32') response.once('close', () => clearTimeout(timer));
           return;
         }
         if (this.script.mode === 'error') {
@@ -119,13 +120,26 @@ class SmokeContractServer {
         );
       });
     });
-    await new Promise<void>((resolveListen) => this.server?.listen(0, '127.0.0.1', resolveListen));
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') this.server?.once('error', rejectListen);
+      this.server?.listen(0, '127.0.0.1', () => {
+        this.server?.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     const address = this.server.address() as AddressInfo;
     this.baseUrl = `https://127.0.0.1:${address.port}`;
   }
 
   async stop(): Promise<void> {
-    await new Promise<void>((resolveClose) => this.server?.close(() => resolveClose()));
+    if (process.platform === 'win32' && !this.server?.listening) return;
+    await new Promise<void>((resolveClose, rejectClose) => {
+      this.server?.close((error) => {
+        if (process.platform === 'win32' && error !== undefined) rejectClose(error);
+        else resolveClose();
+      });
+      if (process.platform === 'win32') this.server?.closeAllConnections();
+    });
   }
 }
 
@@ -187,6 +201,18 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
   });
 
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      const failures: unknown[] = [];
+      for (const cleanup of [() => server?.stop(), () => db?.close(), () => rmSync(dir, { recursive: true, force: true })]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'model profile fixture cleanup failed');
+      return;
+    }
     await server.stop();
     db.close();
     rmSync(dir, { recursive: true, force: true });

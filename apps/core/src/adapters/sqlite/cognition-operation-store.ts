@@ -53,7 +53,7 @@ const ProposalRecordSchema = z
   })
   .strict();
 
-/** SQLite adapter for Cognition; it only touches cg_* tables. */
+/** Persists Cognition operations and their read-model invalidations atomically. */
 export class CognitionOperationStore {
   constructor(
     protected readonly db: SqliteDatabase,

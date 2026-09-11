@@ -2,12 +2,78 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import { createGlobalCognitionTestHarness, insertFinalRevision } from '../../test-support/global-cognition-test-support.js';
 import { SqliteCognitionPortableExportRepository } from './cognition-portable-export-repository.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import { createPortableOwnerCodecs } from '../../composition/portable-owner-records.js';
+import { freezePortableExportOrigins } from '../../composition/portable-export-origins.js';
+import { collectPortableOriginFacts } from '../../composition/portable-owner-registry.js';
+import { SqliteUserControlPortableExportRepository } from './user-control-portable-export-repository.js';
+import { SqliteDataLifecyclePortableExportRepository } from './data-lifecycle-portable-export-repository.js';
+import { SqliteSourceEvidencePortableExportRepository } from './source-evidence-portable-export-repository.js';
 
 const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
 afterEach(harness.cleanup);
 
 describe('Cognition portable export snapshot port', () => {
+  it.skipIf(process.platform !== 'win32')('orders numeric and escaped text keys by the complete canonical JSON tuple', () => {
+    const { database, repository } = setup();
+    const sequences = [1, 2, 9, 10, 11, 99, 100, 1000, 9001];
+    database.transaction(() => {
+      database.run(`INSERT INTO cg_topics (topic_id, display_name, state, suggested_by_operation_id, authorized_by_user_id, created_at_ms, updated_at_ms)
+        VALUES ('ordering-topic', 'Ordering', 'SUGGESTED', 'operation-1', 'user-1', 1, 1)`);
+      database.run(`INSERT INTO cg_collections (collection_id, display_name, authorized_by_user_id, created_at_ms, updated_at_ms)
+        VALUES ('ordering-collection', 'Ordering', 'user-1', 1, 1)`);
+      for (const sequence of sequences) {
+        const cognitionId = `ordering-cognition-${sequence}`;
+        insertFinalRevision(repository, cognitionId, `ordering-revision-${sequence}`, 'WorldClaim');
+        database.run(
+          'INSERT INTO cg_topic_memberships (membership_seq, topic_id, cognition_id, created_at_ms) VALUES (?, ?, ?, ?)',
+          sequence,
+          'ordering-topic',
+          cognitionId,
+          1,
+        );
+        database.run(
+          'INSERT INTO cg_collection_items (item_seq, collection_id, cognition_id, created_at_ms) VALUES (?, ?, ?, ?)',
+          sequence,
+          'ordering-collection',
+          cognitionId,
+          1,
+        );
+      }
+    });
+    const canonicalOrder = <T extends string | number>(values: readonly T[]) =>
+      [...values].sort((left, right) => Buffer.compare(Buffer.from(canonicalJsonScj1([left])), Buffer.from(canonicalJsonScj1([right]))));
+    const subject = new SqliteCognitionPortableExportRepository(database);
+    expect([...subject.topicMemberships()].map((row) => row.membershipSeq)).toEqual(canonicalOrder(sequences));
+    expect([...subject.collectionItems()].map((row) => row.itemSeq)).toEqual(canonicalOrder(sequences));
+    const keys = ['a', 'a0', 'a"', 'a\\', 'a\n', 'a\t', 'a😀', 'a𐀀'];
+    for (const key of keys)
+      database.run(
+        'INSERT INTO cg_collections (collection_id, display_name, authorized_by_user_id, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?)',
+        key,
+        'Ordering',
+        'user-1',
+        1,
+        1,
+      );
+    expect([...subject.collections()].map((row) => row.collectionId)).toEqual(canonicalOrder([...keys, 'ordering-collection']));
+    const sources = {
+      cognition: subject,
+      userControl: new SqliteUserControlPortableExportRepository(database),
+      dataLifecycle: new SqliteDataLifecyclePortableExportRepository(database),
+      sourceEvidence: new SqliteSourceEvidencePortableExportRepository(database),
+    };
+    const codecs = createPortableOwnerCodecs();
+    const origins = freezePortableExportOrigins({ originAliasKey: Buffer.alloc(32, 1), facts: collectPortableOriginFacts(codecs, sources) });
+    const records = [...codecs.find((codec) => codec.ownerId === 'cognition')!.records(sources, origins)];
+    for (const type of ['COLLECTION_ITEM', 'TOPIC_MEMBERSHIP']) {
+      expect(records.filter((record) => record.recordType === type).map((record) => JSON.parse(record.primaryKeyScj1.toString('utf8')))).toEqual(
+        canonicalOrder(sequences).map((sequence) => [sequence]),
+      );
+    }
+  });
+
   it('streams canonical cognition records and sends operation provenance only to the coordinator', () => {
     const { database, repository } = setup();
     insertFinalRevision(repository, 'cognition-1', 'revision-1', 'WorldClaim');

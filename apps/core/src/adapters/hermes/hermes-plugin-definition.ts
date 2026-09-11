@@ -82,6 +82,7 @@ export function hermesPluginEntrySource(expectation: HermesPluginExpectation): s
     '            [NODE_PATH, BRIDGE_MAIN_PATH],',
     '            input=json.dumps(request, separators=(",", ":")),',
     '            text=True,',
+    '            encoding="utf-8",',
     '            capture_output=True,',
     '            timeout=BRIDGE_TIMEOUT_SECONDS,',
     '            check=False,',

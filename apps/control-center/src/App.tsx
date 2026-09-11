@@ -7,6 +7,7 @@ import { Onboarding } from './features/onboarding/Onboarding';
 import { detectInitialLocale, translate as t, type Locale } from './i18n';
 import { UiPreferencesProvider } from './preferences/UiPreferencesProvider';
 import { SessionProvider, useSession } from './session/SessionProvider';
+import { sessionIdentity } from './session/session-state';
 import styles from './app/application-gate.module.css';
 
 function Application() {
@@ -40,10 +41,10 @@ function Application() {
     return <main className={styles.gate}>{t('loading', locale)}</main>;
   }
   if (session.userControl.onboardingStep !== 'done') {
-    return <Onboarding locale={locale} step={session.userControl.onboardingStep} />;
+    return <Onboarding key={sessionIdentity(session)} locale={locale} step={session.userControl.onboardingStep} />;
   }
   return (
-    <BrowserRouter>
+    <BrowserRouter key={sessionIdentity(session)}>
       <InspectorProvider>
         <AppRouter />
         <InspectorOutlet />

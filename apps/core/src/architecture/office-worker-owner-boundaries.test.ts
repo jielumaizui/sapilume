@@ -52,11 +52,13 @@ describe('Office worker platform owners', () => {
     expect(native).toContain('settle_office_process_pin(env, pin, kOfficeSandboxCleanupFailed)');
     expect(launcher).toContain('PROC_THREAD_ATTRIBUTE_HANDLE_LIST');
     expect(launcher).toContain('_close(channel_fd) == 0');
-    expect(launcher).toContain('WaitForSingleObject(process.hProcess, INFINITE)');
+    expect(launcher).toContain("WaitForSingleObject(process, 5'000)");
+    expect(launcher).toContain('OFFICE_SANDBOX_PROCESS_UNSETTLED');
+    expect(launcher).not.toContain('WaitForSingleObject(process.hProcess, INFINITE)');
     expect(nativeCi).toContain("stream.on('error', error)");
     expect(nativeCi).toContain("stream.off('error', error)");
     expect(nativeCi).not.toContain("process.kill(pid, 'SIGKILL')");
-    expect(nativeCi).toContain("const preReady = launch('pre-ready exact-termination sandbox launcher')");
+    expect(nativeCi).toContain("fixture.child = launch('pre-ready exact-termination sandbox launcher')");
   });
 
   it('keeps Office retirement classification in the Windows Office owner', () => {

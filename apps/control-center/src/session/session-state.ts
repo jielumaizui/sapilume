@@ -2,6 +2,24 @@ import type { AgentsCommandResponse, ControlCenterSession } from '@sapilume/core
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { UserControlState } from '@sapilume/core/user-control-contract';
 
+/** Identity of transient browser work; ordinary snapshot refreshes do not change it. */
+export function sessionIdentity(session: ControlCenterSession | null): string {
+  return session === null ? 'no-session' : JSON.stringify([session.installationId, session.userControl.userId, session.sessionId]);
+}
+
+export function sessionCacheRevision(session: ControlCenterSession | null, space: keyof ControlCenterSession['readModels']): string {
+  if (session === null) return 'no-session';
+  const descriptor = session.readModels[space];
+  return [
+    sessionIdentity(session),
+    descriptor.displayCacheGeneration,
+    descriptor.permissionGeneration,
+    descriptor.deletionGeneration,
+    descriptor.schemaVersion,
+    descriptor.ownerWatermark,
+  ].join(':');
+}
+
 export function replaceUserControl(current: ControlCenterSession, userControl: UserControlState): ControlCenterSession {
   return { ...current, userControl };
 }

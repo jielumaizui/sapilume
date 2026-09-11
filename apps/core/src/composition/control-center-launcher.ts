@@ -1,4 +1,5 @@
 import { request as httpRequest, type IncomingMessage } from 'node:http';
+import { CoreClientError, windowsVerifiedLoopbackJson } from '@sapilume/agent-connector-bridge/core-client';
 import { ControlCenterOpenTicketResponseSchema } from '../adapters/loopback-http/contracts/system.js';
 import { config } from '../config.js';
 import type { PlatformAdapter } from '../platform/platform-adapter.js';
@@ -244,14 +245,49 @@ export async function openControlCenter(options: OpenControlCenterOptions, platf
   if (!runtime) {
     throw new ControlCenterRuntimeMissing();
   }
-  // A stale descriptor may point at an unrelated process after port reuse.
-  // Prove the exact runtime before any bearer credential leaves its native store.
-  await verifyRuntimeIdentity(runtime);
-  const bootstrapCredential = await platform.credentials.read(CONTROL_CENTER_BOOTSTRAP_SERVICE, runtime.bootstrapCredentialAccount);
-  if (!bootstrapCredential) {
-    throw new ControlCenterBootstrapCredentialMissing();
+  let openUrl: string;
+  if (process.platform === 'win32') {
+    const canonical = new URL(runtime.canonicalUrl);
+    let response: Awaited<ReturnType<typeof windowsVerifiedLoopbackJson>>;
+    try {
+      response = await windowsVerifiedLoopbackJson({
+        port: runtime.port,
+        runtimeId: runtime.runtimeId,
+        timeoutMs: config.controlCenterOpenTimeoutMs.value,
+        maxResponseBytes: MAX_CONTROL_RESPONSE_BYTES,
+        prepare: async () => {
+          const bootstrapCredential = await platform.credentials.read(CONTROL_CENTER_BOOTSTRAP_SERVICE, runtime.bootstrapCredentialAccount);
+          if (!bootstrapCredential) throw new ControlCenterBootstrapCredentialMissing();
+          return {
+            method: 'POST',
+            path: '/api/v1/session/open-ticket',
+            headers: {
+              host: canonical.host,
+              'x-sapilume-bootstrap': bootstrapCredential,
+              'content-length': '0',
+            },
+          };
+        },
+      });
+    } catch (error) {
+      if (error instanceof CoreClientError && error.code === 'CORE_RUNTIME_IDENTITY_MISMATCH') throw new ControlCenterRuntimeIdentityMismatch();
+      if (error instanceof CoreClientError && error.code === 'CORE_RESPONSE_TOO_LARGE') throw new ControlCenterOpenTicketResponseInvalid();
+      if (error instanceof CoreClientError) throw new ControlCenterCoreUnavailable(runtime.canonicalUrl, error);
+      throw error;
+    }
+    if (response.status === 401) throw new ControlCenterBootstrapCredentialRejected();
+    if (response.status !== 200) throw new ControlCenterOpenTicketFailed(response.status);
+    const parsed = ControlCenterOpenTicketResponseSchema.safeParse(response.body);
+    if (!parsed.success) throw new ControlCenterOpenTicketResponseInvalid();
+    const target = new URL(parsed.data.openUrl);
+    if (target.origin !== canonical.origin || !target.hash.startsWith('#sapilume-bootstrap=')) throw new ControlCenterOpenTicketResponseInvalid();
+    openUrl = target.href;
+  } else {
+    await verifyRuntimeIdentity(runtime);
+    const bootstrapCredential = await platform.credentials.read(CONTROL_CENTER_BOOTSTRAP_SERVICE, runtime.bootstrapCredentialAccount);
+    if (!bootstrapCredential) throw new ControlCenterBootstrapCredentialMissing();
+    openUrl = await requestBrowserOpenUrl(runtime, bootstrapCredential);
   }
-  const openUrl = await requestBrowserOpenUrl(runtime, bootstrapCredential);
   try {
     await platform.openBrowser(openUrl);
   } catch (error) {

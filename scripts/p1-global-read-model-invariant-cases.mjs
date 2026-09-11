@@ -112,11 +112,13 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   );
   assert.match(failures(shrunkSample).join('\n'), /runner denominator/);
 
-  const shrunkConcurrentClaimDenominator = p1r07Fixture();
-  shrunkConcurrentClaimDenominator['apps/core/performance/p1-global-projection.test.ts'] = shrunkConcurrentClaimDenominator[
-    'apps/core/performance/p1-global-projection.test.ts'
-  ].replace('CONCURRENT_CLAIM_TARGET_PER_LOOP = 25_000', 'CONCURRENT_CLAIM_TARGET_PER_LOOP = 2_500');
-  assert.match(failures(shrunkConcurrentClaimDenominator).join('\n'), /runner denominator/);
+  for (const invalidDenominator of ['25_000', '2_500', "process.platform === 'win32' ? 2_500 : 2_500", "process.platform === 'win32' ? 25_000 : 25_000"]) {
+    const changedClaimDenominator = p1r07Fixture();
+    changedClaimDenominator['apps/core/performance/p1-global-projection.test.ts'] = changedClaimDenominator[
+      'apps/core/performance/p1-global-projection.test.ts'
+    ].replace("CONCURRENT_CLAIM_TARGET_PER_LOOP = process.platform === 'win32' ? 25_000 : 2_500", `CONCURRENT_CLAIM_TARGET_PER_LOOP = ${invalidDenominator}`);
+    assert.match(failures(changedClaimDenominator).join('\n'), /runner denominator/);
+  }
 
   const desynchronizedProcessingTotal = p1r07Fixture();
   desynchronizedProcessingTotal['apps/core/performance/p1-global-projection.test.ts'] = desynchronizedProcessingTotal[
@@ -222,11 +224,23 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   );
   assert.match(failures(samplerCleanupInColdClock).join('\n'), /denominator/);
 
+  const sourceSamplerDropsPrimaryFailure = p1r07Fixture();
+  sourceSamplerDropsPrimaryFailure['apps/core/performance/p1-global-source.test.ts'] = sourceSamplerDropsPrimaryFailure[
+    'apps/core/performance/p1-global-source.test.ts'
+  ].replace("throw new AggregateError([...failures, error], 'source convergence and RSS sampler both failed');", 'throw error;');
+  assert.match(failures(sourceSamplerDropsPrimaryFailure).join('\n'), /denominator/);
+
   const unboundedBindProbe = p1r07Fixture();
   unboundedBindProbe['apps/core/performance/read-model-performance-runtime.ts'] = unboundedBindProbe[
     'apps/core/performance/read-model-performance-runtime.ts'
   ].replace('if (settled) return;', '');
   assert.match(failures(unboundedBindProbe).join('\n'), /denominator/);
+
+  const bindPublishesBeforeSocketClose = p1r07Fixture();
+  bindPublishesBeforeSocketClose['apps/core/performance/read-model-performance-runtime.ts'] = bindPublishesBeforeSocketClose[
+    'apps/core/performance/read-model-performance-runtime.ts'
+  ].replace("activeSocket.once('close', () => { clearTimeout(closeTimeout); });", 'clearTimeout(closeTimeout);');
+  assert.match(failures(bindPublishesBeforeSocketClose).join('\n'), /denominator/);
 
   const baselineIncrementalHivePublication = p1r07Fixture();
   baselineIncrementalHivePublication['apps/core/performance/p1-global-hive.test.ts'] = baselineIncrementalHivePublication[
@@ -295,10 +309,19 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   ].replace("!== 'CURRENT'", "!== 'FAILED'");
   assert.match(failures(cachesUpdating).join('\n'), /bounded owner\/cache production path/);
 
+  const cacheRevisionOmitsSessionIdentity = p1r07Fixture();
+  cacheRevisionOmitsSessionIdentity['apps/control-center/src/session/session-state.ts'] = cacheRevisionOmitsSessionIdentity[
+    'apps/control-center/src/session/session-state.ts'
+  ].replace('return [sessionIdentity(session),', 'return [session.installationId,');
+  assert.match(failures(cacheRevisionOmitsSessionIdentity).join('\n'), /bounded owner\/cache production path/);
+
   const abandonsStaleConditionRecovery = p1r07Fixture();
   abandonsStaleConditionRecovery['apps/control-center/src/display-cache/read-model-cache.ts'] = abandonsStaleConditionRecovery[
     'apps/control-center/src/display-cache/read-model-cache.ts'
-  ].replace('if (await displayCache.write(key, response)) return;', 'if (!(await displayCache.write(key, response))) return;');
+  ].replace(
+    'if (await displayCache.write(key, response, await displayCache.version())) return;',
+    'if (!(await displayCache.write(key, response, await displayCache.version()))) return;',
+  );
   assert.match(failures(abandonsStaleConditionRecovery).join('\n'), /bounded owner\/cache production path/);
 
   const discardsStoredOutcome = p1r07Fixture();
@@ -313,17 +336,32 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   ].replace('return stored;', 'return true;');
   assert.match(failures(fabricatesStoredOutcome).join('\n'), /bounded owner\/cache production path/);
 
-  const crossesInstallationIdentity = p1r07Fixture();
-  crossesInstallationIdentity['apps/control-center/src/display-cache/read-model-cache.ts'] = crossesInstallationIdentity[
+  const crossesSessionIdentity = p1r07Fixture();
+  crossesSessionIdentity['apps/control-center/src/display-cache/read-model-cache.ts'] = crossesSessionIdentity[
     'apps/control-center/src/display-cache/read-model-cache.ts'
-  ].replace('confirmed.installationId !== session.installationId ||', 'false ||');
-  assert.match(failures(crossesInstallationIdentity).join('\n'), /bounded owner\/cache production path/);
+  ].replace('sessionIdentity(confirmed) !== sessionIdentity(session) ||', 'false ||');
+  assert.match(failures(crossesSessionIdentity).join('\n'), /bounded owner\/cache production path/);
 
-  const crossesUserIdentity = p1r07Fixture();
-  crossesUserIdentity['apps/control-center/src/display-cache/read-model-cache.ts'] = crossesUserIdentity[
+  const capturesVersionAfterResponse = p1r07Fixture();
+  capturesVersionAfterResponse['apps/control-center/src/display-cache/read-model-cache.ts'] = capturesVersionAfterResponse[
     'apps/control-center/src/display-cache/read-model-cache.ts'
-  ].replace('confirmed.userControl.userId !== session.userControl.userId ||', 'false ||');
-  assert.match(failures(crossesUserIdentity).join('\n'), /bounded owner\/cache production path/);
+  ].replace(
+    'const version = await displayCache.version();\nconst confirmed = await systemClient.loadSession();',
+    'const confirmed = await systemClient.loadSession();\nconst version = await displayCache.version();',
+  );
+  assert.match(failures(capturesVersionAfterResponse).join('\n'), /bounded owner\/cache production path/);
+
+  for (const [search, replacement] of [
+    ['reconcileSessionCache(confirmed, version)', 'reconcileSessionCache(confirmed, await displayCache.version())'],
+    ['if (adoptedVersion === null) return;', ''],
+    ['await displayCache.write(key, response, adoptedVersion);', 'await displayCache.write(key, response, version);'],
+  ]) {
+    const unboundAdoption = p1r07Fixture();
+    unboundAdoption['apps/control-center/src/display-cache/read-model-cache.ts'] = unboundAdoption[
+      'apps/control-center/src/display-cache/read-model-cache.ts'
+    ].replace(search, replacement);
+    assert.match(failures(unboundAdoption).join('\n'), /bounded owner\/cache production path/);
+  }
 
   const duplicateWireOwner = p1r07Fixture();
   duplicateWireOwner['apps/core/src/adapters/loopback-http/hive-routes.ts'] =

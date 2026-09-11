@@ -50,8 +50,10 @@ function cacheRecordSpace(entry: Record<string, unknown>): unknown {
 }
 
 function sourceConditionDescriptor(entry: Record<string, unknown> | undefined): unknown {
-  if (entry === undefined || typeof entry.descriptors !== 'object' || entry.descriptors === null) return undefined;
-  return Reflect.get(entry.descriptors, 'sources');
+  if (entry === undefined || typeof entry.snapshot !== 'object' || entry.snapshot === null) return undefined;
+  const descriptors = Reflect.get(entry.snapshot, 'descriptors');
+  if (typeof descriptors !== 'object' || descriptors === null) return undefined;
+  return Reflect.get(descriptors, 'sources');
 }
 
 function cacheRecordContainsSource(entry: Record<string, unknown>, displayName: string): boolean {
@@ -144,7 +146,14 @@ test('first visit exposes and persists language choices from the bookmark step',
     });
     response.end('ok');
   });
-  await new Promise<void>((resolve) => attacker.listen(attackerPort, '127.0.0.1', resolve));
+  await new Promise<void>((resolve, reject) => {
+    const onError = (error: Error) => reject(error);
+    attacker.once('error', onError);
+    attacker.listen(attackerPort, '127.0.0.1', () => {
+      attacker.off('error', onError);
+      resolve();
+    });
+  });
   try {
     const attackerUrl = new URL(canonicalUrl);
     attackerUrl.port = String(attackerPort);
@@ -162,7 +171,21 @@ test('first visit exposes and persists language choices from the bookmark step',
     expect(headers['cookie']).toBeUndefined();
     expect(headers['x-sapilume-web-session']).toBeUndefined();
   } finally {
-    await new Promise<void>((resolve) => attacker.close(() => resolve()));
+    const closed = new Promise<void>((resolve, reject) => {
+      attacker.close((error) => (error === undefined ? resolve() : reject(error)));
+    });
+    attacker.closeAllConnections();
+    let closeDeadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        closed,
+        new Promise<never>((_resolve, reject) => {
+          closeDeadline = setTimeout(() => reject(new Error('attacker server did not close')), 2_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(closeDeadline);
+    }
   }
 
   await page.getByRole('button', { name: '我知道了，继续 / Got it, continue', exact: true }).click();
@@ -497,6 +520,7 @@ test('DisplayCache rejects a mismatched latest pointer without deleting the poin
               const pointedLookupKey = [
                 key.installation,
                 key.userId,
+                key.sessionId,
                 key.space,
                 key.queryKey,
                 key.generation,
@@ -803,16 +827,16 @@ test('global search renders a cited Evidence Answer as an accessible real DOM su
   await context.close();
 });
 
-test('the display cache recovers after a future external version without using old records', async ({ browser }: { browser: Browser }) => {
+test('the display cache falls back after a future external version without deleting it or using old records', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   const page = await context.newPage();
   await openReadyControlCenter(page);
   await navigateTo(page, '/sources');
   await expect(page.getByText('The global cognition space has no sources yet.', { exact: true })).toBeVisible();
 
-  await page.evaluate(
+  const futureVersion = await page.evaluate(
     () =>
-      new Promise<void>((resolve, reject) => {
+      new Promise<number>((resolve, reject) => {
         const blockerRequest = indexedDB.open('sapilume-display-cache');
         blockerRequest.onerror = () => reject(blockerRequest.error);
         blockerRequest.onsuccess = () => {
@@ -823,8 +847,9 @@ test('the display cache recovers after a future external version without using o
           upgrade.onblocked = () => window.setTimeout(() => blocker.close(), 50);
           upgrade.onsuccess = () => {
             blocker.close();
+            const version = upgrade.result.version;
             upgrade.result.close();
-            resolve();
+            resolve(version);
           };
         };
       }),
@@ -836,17 +861,19 @@ test('the display cache recovers after a future external version without using o
   await expect
     .poll(() =>
       page.evaluate(
-        async () =>
+        async (expectedVersion) =>
           new Promise<boolean>((resolve, reject) => {
             const request = indexedDB.open('sapilume-display-cache');
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const database = request.result;
-              const recovered = database.version === 3 && database.objectStoreNames.contains('records') && database.objectStoreNames.contains('latest');
+              const retained =
+                database.version === expectedVersion && database.objectStoreNames.contains('records') && database.objectStoreNames.contains('latest');
               database.close();
-              resolve(recovered);
+              resolve(retained);
             };
           }),
+        futureVersion,
       ),
     )
     .toBe(true);
@@ -909,7 +936,7 @@ test('a blocked display-cache upgrade falls through to the network and later rec
           }),
       ),
     )
-    .toBe(3);
+    .toBe(4);
   await context.close();
 });
 

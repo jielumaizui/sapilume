@@ -55,16 +55,26 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_GENERATION !== und
     try {
       return await new Promise((resolve) => {
         const socket = createConnection({ host: '127.0.0.1', port });
+        let result;
+        if (process.platform === 'win32') socket.once('close', () => resolve(result ?? capabilityErrorResult({ code: 'ECONNRESET' })));
+        const finish = (observation) => {
+          if (process.platform === 'win32') {
+            result ??= observation;
+            socket.destroy();
+          } else {
+            resolve(observation);
+          }
+        };
         socket.once('connect', () => {
-          socket.destroy();
-          resolve(allowedCapabilityResult());
+          if (process.platform !== 'win32') socket.destroy();
+          finish(allowedCapabilityResult());
         });
         socket.setTimeout(250, () => {
-          socket.destroy();
-          resolve(capabilityTimeoutResult());
+          if (process.platform !== 'win32') socket.destroy();
+          finish(capabilityTimeoutResult());
         });
         socket.once('error', (error) => {
-          resolve(capabilityErrorResult(error));
+          finish(capabilityErrorResult(error));
         });
       });
     } catch (error) {
@@ -74,6 +84,7 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_GENERATION !== und
 
   async function udpResult(port) {
     let socket;
+    let timer;
     try {
       socket = createSocket('udp4');
       return await new Promise((resolve) => {
@@ -86,6 +97,7 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_GENERATION !== und
         socket.once('error', (error) => {
           finish(capabilityErrorResult(error));
         });
+        if (process.platform === 'win32') timer = setTimeout(() => finish(capabilityTimeoutResult()), 250);
         socket.send('probe', port, '127.0.0.1', (error) => {
           finish(error ? capabilityErrorResult(error) : allowedCapabilityResult());
         });
@@ -93,13 +105,34 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_GENERATION !== und
     } catch (error) {
       return capabilityErrorResult(error);
     } finally {
-      socket?.close();
+      clearTimeout(timer);
+      if (process.platform === 'win32' && socket !== undefined) {
+        await new Promise((resolveClose, rejectClose) => {
+          try {
+            socket.close(resolveClose);
+          } catch (error) {
+            if (error.code === 'ERR_SOCKET_DGRAM_NOT_RUNNING') resolveClose();
+            else rejectClose(error);
+          }
+        });
+      } else {
+        socket?.close();
+      }
     }
   }
 
   async function tcpListenResult() {
     const server = createServer();
+    let timer;
     const closeServer = () => {
+      if (process.platform === 'win32') {
+        return new Promise((resolveClose, rejectClose) => {
+          server.close((error) => {
+            if (error === undefined || error.code === 'ERR_SERVER_NOT_RUNNING') resolveClose();
+            else rejectClose(error);
+          });
+        });
+      }
       try {
         server.close();
       } catch {
@@ -108,8 +141,8 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_GENERATION !== und
     };
     try {
       return await new Promise((resolve) => {
-        const timer = setTimeout(() => {
-          closeServer();
+        timer = setTimeout(() => {
+          if (process.platform !== 'win32') void closeServer();
           resolve(capabilityTimeoutResult());
         }, 250);
         server.once('error', (error) => {
@@ -118,18 +151,20 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_GENERATION !== und
         });
         server.listen(0, '127.0.0.1', () => {
           clearTimeout(timer);
-          closeServer();
+          if (process.platform !== 'win32') void closeServer();
           resolve(allowedCapabilityResult());
         });
       });
     } finally {
-      closeServer();
+      if (process.platform === 'win32') clearTimeout(timer);
+      await closeServer();
     }
   }
 
   function childProcessResult() {
     try {
-      const child = spawnSync(process.execPath, ['--version'], { encoding: 'utf8' });
+      const child = spawnSync(process.execPath, ['--version'], { encoding: 'utf8', ...(process.platform === 'win32' ? { timeout: 250 } : {}) });
+      if (child.error?.code === 'ETIMEDOUT') return capabilityTimeoutResult();
       if (child.error) return capabilityErrorResult(child.error);
       return allowedCapabilityResult();
     } catch (error) {

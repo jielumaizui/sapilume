@@ -1,6 +1,6 @@
 import { SOURCE_IMPORT_ACCEPT, SOURCE_IMPORT_FORMATS, type SourceFileImportResponse } from '@sapilume/core/control-center/sources-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { sourcesClient } from '../../api/sources-client';
 import management from '../../components/management-card.module.css';
@@ -30,10 +30,10 @@ export function sourceImportDescription(locale: Locale): string {
   return t('fileImportDescription', locale).replace('{formatSemantics}', formatSemantics);
 }
 
-function formatBytes(bytes: number, locale: Locale): string {
+function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB${locale === 'zh' ? '' : ''}`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
 /**
@@ -48,26 +48,39 @@ export function FileImportPanel({ locale }: { locale: Locale }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [result, setResult] = useState<SourceFileImportResponse | null>(null);
-  const requestCounter = useRef(0);
+  const importRequestId = useRef<string | null>(null);
+  const pending = useRef(false);
+
+  useEffect(
+    () => () => {
+      importRequestId.current = null;
+    },
+    [],
+  );
 
   const importFile = async () => {
-    if (file === null) return;
+    if (file === null || pending.current) return;
+    pending.current = true;
+    const requestId = importRequestId.current ?? `web-import-${crypto.randomUUID()}`;
+    importRequestId.current = requestId;
     setBusy(true);
     setError(null);
     setResult(null);
     try {
-      requestCounter.current += 1;
       const imported = await sourcesClient.importSourceFile({
-        importRequestId: `web-import-${Date.now().toString(36)}-${requestCounter.current}`,
+        importRequestId: requestId,
         file,
         mode,
       });
+      if (importRequestId.current !== requestId) return;
+      importRequestId.current = null;
       setResult(imported);
       replaceDataUses(imported.dataUses);
       setFile(null);
     } catch (failure) {
-      setError(() => failure);
+      if (importRequestId.current === requestId) setError(() => failure);
     } finally {
+      pending.current = false;
       setBusy(false);
     }
   };
@@ -91,7 +104,9 @@ export function FileImportPanel({ locale }: { locale: Locale }) {
             type="file"
             accept={SOURCE_IMPORT_ACCEPT}
             onChange={(event) => {
+              importRequestId.current = null;
               setFile(event.target.files?.[0] ?? null);
+              event.target.value = '';
               setResult(null);
               setError(null);
             }}
@@ -100,7 +115,17 @@ export function FileImportPanel({ locale }: { locale: Locale }) {
         <fieldset>
           <legend>{t('fileImportModeLabel', locale)}</legend>
           <label>
-            <input type="radio" name="file-import-mode" checked={mode === 'IMPORT_ONLY'} onChange={() => setMode('IMPORT_ONLY')} />
+            <input
+              type="radio"
+              name="file-import-mode"
+              checked={mode === 'IMPORT_ONLY'}
+              onChange={() => {
+                importRequestId.current = null;
+                setMode('IMPORT_ONLY');
+                setResult(null);
+                setError(null);
+              }}
+            />
             {t('fileImportOnlyLabel', locale)}
           </label>
           <label>
@@ -109,15 +134,19 @@ export function FileImportPanel({ locale }: { locale: Locale }) {
               name="file-import-mode"
               data-testid="file-import-mode-distill"
               checked={mode === 'IMPORT_AND_DISTILL'}
-              onChange={() => setMode('IMPORT_AND_DISTILL')}
+              onChange={() => {
+                importRequestId.current = null;
+                setMode('IMPORT_AND_DISTILL');
+                setResult(null);
+                setError(null);
+              }}
             />
             {t('fileImportDistillLabel', locale)}
           </label>
         </fieldset>
         {file !== null ? (
           <p className={styles.fileSummary}>
-            {file.name} · {formatBytes(file.size, locale)} ·{' '}
-            {mode === 'IMPORT_AND_DISTILL' ? t('fileImportDistillLabel', locale) : t('fileImportOnlyLabel', locale)}
+            {file.name} · {formatBytes(file.size)} · {mode === 'IMPORT_AND_DISTILL' ? t('fileImportDistillLabel', locale) : t('fileImportOnlyLabel', locale)}
           </p>
         ) : null}
         <div>
@@ -131,9 +160,9 @@ export function FileImportPanel({ locale }: { locale: Locale }) {
             <h3>{result.outcome === 'REPLAYED' ? t('fileImportReplayedTitle', locale) : t('fileImportCommittedTitle', locale)}</h3>
             <dl>
               <dt>{t('fileImportCanonicalBytes', locale)}</dt>
-              <dd>{formatBytes(result.canonicalByteLength, locale)}</dd>
+              <dd>{formatBytes(result.canonicalByteLength)}</dd>
               <dt>{t('fileImportOriginalBytes', locale)}</dt>
-              <dd>{formatBytes(result.originalByteLength, locale)}</dd>
+              <dd>{formatBytes(result.originalByteLength)}</dd>
               <dt>{t('fileImportTransform', locale)}</dt>
               <dd>
                 {result.transformCode === 'UTF8_BOM_STRIPPED'

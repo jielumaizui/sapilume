@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,10 @@ import { corePackageDir, repoRootDir } from './paths.js';
 const roots: string[] = [];
 
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'fixture directory cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 function runtimeSource(): string {

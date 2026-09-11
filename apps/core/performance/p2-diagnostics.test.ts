@@ -12,9 +12,23 @@ import { defaultMigrationsDir, repoRootDir } from '../src/composition/paths.js';
 import { SupportBundleService } from '../src/composition/support-bundle.js';
 import { ActivityLog } from '../src/support/activity-log.js';
 import { DIAGNOSTIC_OPERATION_COUNTS_SQL, DiagnosticsReadModel } from '../src/support/diagnostics-read-model.js';
+import { runAllCleanups } from '../src/support/resource-cleanup.js';
 
 const roots: string[] = [];
+const databases = new Set<ReturnType<typeof openDatabase>>();
 afterEach(() => {
+  if (process.platform === 'win32') {
+    const ownedDatabases = [...databases];
+    databases.clear();
+    runAllCleanups('diagnostics performance fixture cleanup failed', [
+      ...ownedDatabases.map((database) => () => database.close()),
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -99,6 +113,7 @@ describe('P2-06G diagnostics performance', () => {
     const temporaryRoot = join(dataRoot, 'diagnostics');
     mkdirSync(temporaryRoot);
     const database = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.add(database);
     runMigrations(database, defaultMigrationsDir);
     const installationId = randomUUID();
     const activePairBindingId = randomBytes(32).toString('hex');
@@ -156,6 +171,7 @@ describe('P2-06G diagnostics performance', () => {
       destinationPath: join(supportOutput, 'support.json'),
     });
     const rssDeltaBytes = Math.max(0, process.memoryUsage().rss - rssBefore);
+    databases.delete(database);
     database.close();
     expect(full.status).toBe('PASS');
     expect(summaryP95Ms).toBeLessThanOrEqual(50);

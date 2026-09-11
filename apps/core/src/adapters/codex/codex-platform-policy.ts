@@ -14,6 +14,8 @@ export interface CodexPluginHookCommand {
 }
 
 export interface CodexPlatformPolicy {
+  readonly verifyMarketplaceTreeOwnership: boolean;
+  readonly inspectCompletePluginCache: boolean;
   readonly processLifecycle: CodexAppServerProcessLifecycle;
   readonly supportedThreadCliVersion: SupportedCodexThreadCliVersion;
   createInstallationProbe(timeoutMs: number): CodexInstallationProbe;
@@ -30,6 +32,8 @@ function posixInstallationPlatform(platform: NodeJS.Platform): 'darwin' | 'linux
 export function createCodexPlatformPolicy(platform: NodeJS.Platform = process.platform): CodexPlatformPolicy {
   if (platform === 'win32') {
     return {
+      verifyMarketplaceTreeOwnership: true,
+      inspectCompletePluginCache: true,
       processLifecycle: new WindowsCodexAppServerProcessLifecycle(),
       supportedThreadCliVersion: '0.146.0',
       createInstallationProbe: (timeoutMs) => new WindowsCodexProbe(timeoutMs),
@@ -38,6 +42,8 @@ export function createCodexPlatformPolicy(platform: NodeJS.Platform = process.pl
     };
   }
   return {
+    verifyMarketplaceTreeOwnership: false,
+    inspectCompletePluginCache: false,
     processLifecycle: new PosixCodexAppServerProcessLifecycle(),
     supportedThreadCliVersion: '0.147.0',
     createInstallationProbe: (timeoutMs) => new PosixCodexProbe(timeoutMs, { platform: posixInstallationPlatform(platform) }),

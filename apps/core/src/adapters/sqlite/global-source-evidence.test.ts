@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -75,8 +76,10 @@ async function convergeExactQuoteIndex(work: SourceExactQuoteIndexWork): Promise
 }
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('SQLite fixture cleanup failed', [
+    ...databases.map(() => () => databases.pop()!.close()),
+    ...directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 describe('global SourceEvidence owner', () => {

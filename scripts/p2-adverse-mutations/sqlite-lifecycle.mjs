@@ -17,7 +17,7 @@ export const mutations =
           search: 'const results = await Promise.allSettled(pending.map((owner) => Promise.resolve().then(owner.retire)));',
           replacement: 'const results = await Promise.all(pending.map((owner) => Promise.resolve().then(owner.retire)));',
           suite: lifecycleSuite,
-          testNamePattern: 'does not drain or close the database while a Windows child process is unsettled',
+          testNamePattern: 'does not drain or close the database while Windows .* is unsettled',
         },
         {
           name: 'Windows database close requires every owner artifact cleanup receipt',

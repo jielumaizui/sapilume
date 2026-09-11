@@ -1,4 +1,40 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'CLI owner retains a child after its bounded result settles',
+          target: 'apps/core/src/adapters/agent-connector/cli-process-runner.ts',
+          search: '        settled = true;',
+          replacement: '        settled = true;\n        this.children.delete(owned);',
+          suite: 'src/adapters/agent-connector/cli-process-runner.failure.test.ts',
+          testNamePattern: 'retains close and error observation after the bounded result returns',
+        },
+        {
+          name: 'CLI owner rejects commands after retirement',
+          target: 'apps/core/src/adapters/agent-connector/cli-process-runner.ts',
+          search: "    if (this.retired) return Promise.resolve({ error: processError('AGENT_CLI_OWNER_CLOSED'), stdout: '', stderr: '' });",
+          replacement: '    void this.retired;',
+          suite: 'src/adapters/agent-connector/cli-process-runner.failure.test.ts',
+          testNamePattern: 'retains close and error observation after the bounded result returns',
+        },
+      ]
+    : []),
+  {
+    name: 'Bounded Codex decodes UTF-8 across stdout chunks',
+    target: 'apps/core/src/adapters/codex/codex-app-server-client.ts',
+    search: 'input.decoder.decode(chunk, { stream: true })',
+    replacement: "chunk.toString('utf8')",
+    suite: 'src/adapters/codex/codex-app-server-thread-client.failure.test.ts',
+    testNamePattern: 'handles UTF-8 transport',
+  },
+  {
+    name: 'Bounded Codex rejects an incomplete final UTF-8 sequence',
+    target: 'apps/core/src/adapters/codex/codex-app-server-client.ts',
+    search: '        input.decoder?.decode();',
+    replacement: '        void input.decoder;',
+    suite: 'src/adapters/codex/codex-app-server-thread-client.failure.test.ts',
+    testNamePattern: 'handles UTF-8 transport',
+  },
   {
     name: 'POSIX CLI keeps the baseline execFile envelope ahead of Windows admission',
     target: 'apps/core/src/adapters/agent-connector/cli-process-runner.ts',
@@ -9,7 +45,7 @@ export const mutations = [
   },
   {
     name: 'Bounded Codex session rejects post-terminal request registration',
-    target: 'apps/core/src/adapters/codex/codex-app-server-thread-client.ts',
+    target: 'apps/core/src/adapters/codex/codex-app-server-client.ts',
     search: '    assertRunning();',
     replacement: '    void phase;',
     suite: 'src/adapters/codex/codex-app-server-thread-client.failure.test.ts',
@@ -60,7 +96,7 @@ export const mutations = [
   },
   {
     name: 'Bounded Codex session removes every owned stdout listener',
-    target: 'apps/core/src/adapters/codex/codex-app-server-thread-client.ts',
+    target: 'apps/core/src/adapters/codex/codex-app-server-client.ts',
     search: "    child.stdout.off('data', stdoutData);",
     replacement: '    void stdoutData;',
     suite: 'src/adapters/codex/codex-app-server-thread-client.test.ts',
@@ -97,6 +133,22 @@ export const mutations = [
     replacement: '        if (false) throw new CodexCliFailed(args, processFailure.message, processFailure);',
     suite: 'src/adapters/codex/codex-cli-process.test.ts',
     testNamePattern: 'preserves the canonical Windows cleanup code and cause even when stderr is nonempty',
+  },
+  {
+    name: 'Windows CLI close timeout exposes only the exact child-close settlement',
+    target: 'apps/core/src/adapters/agent-connector/cli-process-runner.ts',
+    search: '      const processSettlement = closed.then(() => undefined);',
+    replacement: '      const processSettlement = Promise.resolve();',
+    suite: 'src/adapters/agent-connector/cli-process-runner.failure.test.ts',
+    testNamePattern: 'retains close and error observation after the bounded result returns',
+  },
+  {
+    name: 'Codex CLI consumer forwards the exact late-close settlement',
+    target: 'apps/core/src/adapters/codex/codex-cli-process.ts',
+    search: "      if ('processSettlement' in processFailure && processFailure.processSettlement instanceof Promise) {",
+    replacement: '      if (false) {',
+    suite: 'src/adapters/codex/codex-cli-process.test.ts',
+    testNamePattern: 'forwards the exact late-close settlement with a Windows cleanup failure',
   },
   {
     name: 'Windows CLI invocation recognizes drive and UNC exact paths with win32 semantics',
@@ -144,7 +196,7 @@ export const mutations = [
   },
   {
     name: 'Bounded Codex cleanup drains post-result stdout without parsing it',
-    target: 'apps/core/src/adapters/codex/codex-app-server-thread-client.ts',
+    target: 'apps/core/src/adapters/codex/codex-app-server-client.ts',
     search: "    if (phase === 'running' && terminalError === null) reader.stdoutData(chunk);",
     replacement: '    if (terminalError === null) reader.stdoutData(chunk);',
     suite: 'src/adapters/codex/codex-app-server-thread-client.test.ts',
@@ -152,7 +204,7 @@ export const mutations = [
   },
   {
     name: 'Bounded Codex cleanup failures remain deduplicated and capped',
-    target: 'apps/core/src/adapters/codex/codex-app-server-thread-client.ts',
+    target: 'apps/core/src/adapters/codex/codex-app-server-client.ts',
     search: '    if (cleanupFailureKeys.has(key) || cleanupFailures.length >= WINDOWS_SESSION_CLEANUP_FAILURE_MAX) return;',
     replacement: '    if (false) return;',
     suite: 'src/adapters/codex/codex-app-server-thread-client.test.ts',
@@ -199,10 +251,13 @@ export const mutations = [
     testNamePattern: 'bounds cached plugin definition leaf',
   },
   {
-    name: 'Codex profile probe rejects invalid UTF-8 bytes',
+    name: 'Codex profile probe preserves invalid UTF-8 rejection from its file owner',
     target: 'apps/core/src/adapters/codex/platform/codex-probe-support.ts',
-    search: "  if (Buffer.byteLength(result.content, 'utf8') !== result.identity.size) throw new CodexProfileLeafInvalid('INVALID_UTF8');",
-    replacement: '  void result.identity;',
+    search:
+      process.platform === 'win32'
+        ? "    if (nativeCode === 'CONNECTOR_PATH_INVALID_UTF8') throw new CodexProfileLeafInvalid('INVALID_UTF8', error);"
+        : "  if (Buffer.byteLength(result.content, 'utf8') !== result.identity.size) throw new CodexProfileLeafInvalid('INVALID_UTF8');",
+    replacement: process.platform === 'win32' ? "    if (nativeCode === 'CONNECTOR_PATH_INVALID_UTF8') return '';" : '  void result.identity;',
     suite: 'src/adapters/codex/platform/windows-codex-probe.test.ts',
     testNamePattern: 'rejects non-regular, linked, or invalid UTF-8 leaves',
   },

@@ -31,7 +31,7 @@ import type {
 
 export interface ConnectorTurnSourceFacts {
   readonly connectorTurnId: string;
-  readonly acceptanceSeq: number;
+  readonly acceptanceSeq: number | null;
   readonly stopCycle: number | null;
   readonly origin: import('./source-evidence-contract.js').ConversationOrigin;
   readonly sourceRevisionId: string | null;
@@ -193,7 +193,7 @@ export interface SourceExactQuoteIndexRepository {
   findCandidates(quote: string): ExactQuoteCandidate[];
 }
 
-/** Directory binding/scan persistence seam; implementations touch only se_directory_* tables. */
+/** SourceEvidence-owned directory binding and scan persistence seam. */
 export interface SourceDirectoryRepository {
   findDirectoryBinding(bindingId: string): DirectoryBindingRecord | null;
   findDirectoryBindingByRoot(userId: string, rootPath: string): DirectoryBindingRecord | null;
@@ -250,7 +250,7 @@ export interface SourceDirectoryRepository {
   recoverExpiredDirectoryScanClaims(nowMs: number): number;
 }
 
-/** SourceEvidence persistence seam; implementations may only access se_* tables. */
+/** SourceEvidence persistence seam, including its projection watermark and change receipt integration. */
 export interface SourceEvidenceRepository extends SourceDirectoryRepository, SourceHistoryRepository {
   readonly exactQuoteIndex: SourceExactQuoteIndexRepository;
   transact<T>(operation: () => T): T;
@@ -294,6 +294,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   }): SourceFolderRecord[] | null;
 
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null;
+  findConnectorTurnForRevision(sourceRevisionId: string): ConnectorTurnSourceFacts | null;
   findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null;
   findConnectorInboxByIdentity(identity: ConnectorEventIdentity): SourceConnectorInboxRecord | null;
   insertConnectorAcceptance(input: SourceConnectorAcceptanceInput): SourceConnectorInboxRecord;
@@ -324,6 +325,11 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     afterAcceptanceSeq: number;
     limit: number;
   }): Array<SourceRevisionRecord & { acceptanceSeq: number; stopCycle: number | null }>;
+  findStreamOrderGap(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+  }): { sourceRevisionId: string; sourceId: string } | null;
   findLatestStreamRevision(input: {
     agentRegistrationId: string;
     connectorInstallationId: string;

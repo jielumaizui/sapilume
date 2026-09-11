@@ -1,3 +1,4 @@
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,7 +11,21 @@ import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './sta
 import { acknowledgeStableRollbackBootstrap, attestStableCoreService } from './stable-core-bootstrap.js';
 
 const roots: string[] = [];
+const pendingCleanup = new Set<() => void>();
 afterEach(() => {
+  if (process.platform === 'win32') {
+    const cleanups = [...pendingCleanup].reverse();
+    pendingCleanup.clear();
+    runAllCleanups('rollback bootstrap fixture cleanup failed', [
+      ...cleanups,
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
+  pendingCleanup.clear();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -68,12 +83,16 @@ describe('stable cross-version Core bootstrap', () => {
     const created = mkdtempSync(join(tmpdir(), 'sapilume-e-v3-bootstrap-'));
     roots.push(created);
     const scenario = createPackageUpgradeScenario(created);
+    const closeDatabase = () => scenario.liveDatabase.close();
+    pendingCleanup.add(() => scenario.baton.release());
+    pendingCleanup.add(closeDatabase);
     await runIsolatedPackageUpgrade({
       ...scenario.input,
       isolationRoot: scenario.installationRoot,
       isolationToken: isolatedPackageUpgradeToken(scenario.installationRoot),
     });
-    scenario.liveDatabase.close();
+    closeDatabase();
+    pendingCleanup.delete(closeDatabase);
     let stable = readStableLauncherStoreFile(scenario.store.path);
     for (const transition of ['ADVANCE_PREPARED', 'ACTIVATE_TARGET', 'WRITE_TARGET_INTENT', 'HANDLE_TARGET_HARD_CRASH', 'SWITCH_TO_PREVIOUS'] as const) {
       stable = writeStableLauncherStoreFile(

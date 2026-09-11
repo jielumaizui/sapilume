@@ -17,7 +17,8 @@ import { developmentExecutableContract, developmentExecutablePaths } from './dev
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 import {
   InstallationLifecyclePayloadV3Schema,
-  PackageUpgradeFactsV3Schema,
+  PackageUpgradeFactsSchema,
+  PackageUpgradeFactsV4Schema,
   ActivationReceiptSchema,
   type ActivePair,
   type ActivationReceipt,
@@ -34,7 +35,7 @@ import {
 import { removeLifecycleDataGeneration, removeLifecycleExecutable } from './lifecycle-owned-artifact-cleanup.js';
 import { appendLifecycleTerminalReceipt } from './lifecycle-terminal-receipts.js';
 import { inspectPortableArchiveFile } from './portable-archive-file-identity.js';
-import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity } from './fs-target-discipline.js';
+import { directoryIdentity, fsyncDirectory, ownerOnlyDirectoryIdentity, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import { removeOwnedArtifactTree } from './artifact-materializer.js';
 import { packageUpgradeDerivedUuid } from './package-upgrade-identity.js';
 
@@ -109,7 +110,7 @@ function operation(current: InstallationLifecyclePayloadV3, operationId: string)
 
 function facts(current: InstallationLifecyclePayloadV3, value: PackageOperation) {
   if (value.phasePayload.operationArtifact === null) throw invalid('operation artifact is absent');
-  const parsed = PackageUpgradeFactsV3Schema.parse(
+  const parsed = PackageUpgradeFactsSchema.parse(
     readLifecycleOperationFacts({
       descriptor: value.phasePayload.operationArtifact,
       operationId: value.operationId,
@@ -178,7 +179,7 @@ function removeUncommittedRollbackBackup(backupRoot: string, operationId: string
   );
 }
 
-function currentExecutableInventory(pair: ActivePair): Buffer {
+function attestedExecutableInventory(pair: ActivePair): Buffer {
   const inventory = developmentExecutableContract({
     platform: pair.platform,
     arch: pair.arch,
@@ -239,6 +240,9 @@ export async function abortPackageUpgradeBeforeActivation(input: {
   const current = store.readV3();
   const value = current?.coordinatorPayload.currentOperation;
   if (current === null || value?.kind !== 'PACKAGE_UPGRADE') return false;
+  if (current.launcherControl.operationControl?.status !== 'RUNNING' || current.launcherControl.operationalHealth === 'REPAIR_REQUIRED') {
+    throw invalid('failed package operation cannot remove candidate artifacts');
+  }
   if (
     current.launcherControl.installationState.mode !== 'ACTIVE' ||
     digest(current.launcherControl.installationState.activePair) !== value.phasePayload.previousPairRef.pairSha256 ||
@@ -544,7 +548,7 @@ export async function finalizePackageUpgradeRollback(input: {
   if (value.phasePayload.phase !== 'FINALIZING' || value.phasePayload.activationReceipt !== null) {
     throw invalid('rollback finalization phase is invalid');
   }
-  const descriptor = value.phasePayload.operationArtifact!;
+  let descriptor = value.phasePayload.operationArtifact!;
   const artifactState = lifecycleOperationArtifactState({
     descriptor,
     operationId: value.operationId,
@@ -552,9 +556,64 @@ export async function finalizePackageUpgradeRollback(input: {
     operationsRoot: current.coordinatorPayload.roots.operationsRoot,
   });
   if (artifactState === 'INTACT') {
-    const exactFacts = facts(current, value);
+    let exactFacts = facts(current, value);
+    if (exactFacts.targetPair.platform === 'win32' && exactFacts.schema !== 'PACKAGE_UPGRADE_FACTS_V4') {
+      let targetInventory: Buffer;
+      try {
+        const migration = discoverLifecycleOperationArtifact({
+          operationId: value.operationId,
+          kind: value.kind,
+          operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+          platform: 'win32',
+          packageFactsMigration: true,
+        });
+        if (migration !== null) {
+          const migrationInput = {
+            descriptor: migration,
+            operationId: value.operationId,
+            kind: value.kind,
+            operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+          };
+          const migrationFacts = PackageUpgradeFactsV4Schema.parse(readLifecycleOperationFacts(migrationInput));
+          if (digest(migrationFacts.migrationSourceArtifact) !== digest(descriptor)) throw invalid('unbound migration has a different source artifact');
+          targetInventory = Buffer.from(
+            readLifecycleOperationEntry({
+              ...migrationInput,
+              entryRef: migrationFacts.targetExecutableInventoryRef,
+              contentSchema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+            }),
+          );
+        } else {
+          verifyRootIdentityV1(exactFacts.targetPair.executableRoot, exactFacts.targetPair.executableRootIdentity, invalid);
+          targetInventory = attestedExecutableInventory(exactFacts.targetPair);
+        }
+      } catch (error) {
+        throw new Error(
+          'PACKAGE_UPGRADE_ACTIVATION_INVALID: legacy Windows rollback requires an intact target or its exact signed package supplied to resume',
+          { cause: error },
+        );
+      }
+      current = store.migratePackageUpgradeFactsV3ToV4(current.launcherControl.storeRevision, input.baton, {
+        expectedArtifact: descriptor,
+        targetInventory,
+      });
+      value = operation(current, input.operationId);
+      descriptor = value.phasePayload.operationArtifact!;
+      exactFacts = facts(current, value);
+    }
+    const targetInventory =
+      exactFacts.schema === 'PACKAGE_UPGRADE_FACTS_V4'
+        ? readLifecycleOperationEntry({
+            descriptor,
+            operationId: value.operationId,
+            kind: value.kind,
+            operationsRoot: current.coordinatorPayload.roots.operationsRoot,
+            entryRef: exactFacts.targetExecutableInventoryRef,
+            contentSchema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+          })
+        : null;
     removeLifecycleDataGeneration(exactFacts.targetPair, { generationsRoot: input.generationsRoot });
-    removeLifecycleExecutable(exactFacts.targetPair, currentExecutableInventory(exactFacts.targetPair), {
+    removeLifecycleExecutable(exactFacts.targetPair, targetInventory ?? attestedExecutableInventory(exactFacts.targetPair), {
       generationsRoot: input.generationsRoot,
     });
     await removeRollbackBackup(input.backupRoot, value.phasePayload.backupReceipt!);

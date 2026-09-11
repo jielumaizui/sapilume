@@ -3,6 +3,7 @@ import { execFile } from 'node:child_process';
 const WINDOWS_PID_MAX = 0xffff_ffff;
 const WINDOWS_PROCESS_TREE_TERMINATION_MAX_MS = 5_000;
 const WINDOWS_TASKKILL_HELPER_CLOSE_MAX_MS = 1_000;
+export const WINDOWS_PROCESS_TREE_SETTLEMENT_MAX_MS = WINDOWS_PROCESS_TREE_TERMINATION_MAX_MS + WINDOWS_TASKKILL_HELPER_CLOSE_MAX_MS;
 
 export interface WindowsTaskkillProcess {
   kill(signal?: NodeJS.Signals | number): boolean;

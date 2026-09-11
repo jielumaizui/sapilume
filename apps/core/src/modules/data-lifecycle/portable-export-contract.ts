@@ -26,6 +26,6 @@ export interface PortableDeletionTombstone {
  */
 export interface DataLifecyclePortableExportReadPort {
   restoreEpoch(): PortableRestoreEpoch;
-  deletionGenerations(): Iterable<PortableDeletionGeneration>;
-  deletionTombstones(): Iterable<PortableDeletionTombstone>;
+  deletionGenerations(order: 'record' | 'key'): Iterable<PortableDeletionGeneration>;
+  deletionTombstones(order: 'record' | 'key'): Iterable<PortableDeletionTombstone>;
 }

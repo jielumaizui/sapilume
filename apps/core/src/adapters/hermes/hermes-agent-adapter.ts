@@ -6,6 +6,7 @@ import {
   HERMES_PLUGIN_NOT_PROBED,
   hermesObservedState,
   hermesProviderIntegration,
+  compareHermesVersions,
   type HermesPluginStatus,
   type HermesProbeResult,
   type HermesProbes,
@@ -33,7 +34,11 @@ export class HermesAgentAdapter extends NativePluginAgentAdapter {
       this.probePlugin(this.adapterDependencies.probes.plugin),
     ]);
     const observation: AgentProviderObservation = {
-      usable: detection.installationIdError === null && detection.cli.version !== null && detection.cli.error === null,
+      usable:
+        detection.installationIdError === null &&
+        detection.cli.version !== null &&
+        detection.cli.error === null &&
+        (process.platform !== 'win32' || (compareHermesVersions(detection.cli.version, HERMES_COMPATIBILITY_POLICY.minSupportedVersion) ?? -1) >= 0),
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: plugin.definitionDigest,

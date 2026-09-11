@@ -5,15 +5,25 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HISTORY_READER_CALL_TIMEOUT_MS } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import { PosixCodexAppServerProcessLifecycle } from './codex-app-server-process-lifecycle.js';
-import { CodexAppServerThreadClient } from './codex-app-server-thread-client.js';
+import { CodexAppServerClient } from './codex-app-server-client.js';
 import { createCodexPlatformPolicy } from './codex-platform-policy.js';
 import { WindowsCodexAppServerProcessLifecycle } from './platform/windows-codex-app-server-process-lifecycle.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 
 const directories: string[] = [];
 const TERMINAL_PROTOCOL_TEST_HARD_FENCE_MS = process.platform === 'win32' ? HISTORY_READER_CALL_TIMEOUT_MS + 3_000 : 1_000;
 afterEach(() => {
-  while (directories.length > 0)
-    rmSync(directories.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
+  if (process.platform === 'win32') {
+    runAllCleanups('app-server fixture cleanup failed', [
+      ...directories
+        .splice(0)
+        .reverse()
+        .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+      () => vi.restoreAllMocks(),
+    ]);
+    return;
+  }
+  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true, maxRetries: 0, retryDelay: 100 });
   vi.restoreAllMocks();
 });
 
@@ -93,7 +103,46 @@ function testLifecycle(sessionSettlement: 'baseline-posix' | 'bounded-windows') 
   } as const;
 }
 
-describe('CodexAppServerThreadClient', () => {
+describe('CodexAppServerClient', () => {
+  it.skipIf(process.platform !== 'win32')('preserves Chinese and emoji from a child writing UTF-8 in separate byte writes', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-codex-app-server-utf8-'));
+    directories.push(directory);
+    const script = join(directory, 'split-utf8-server.mjs');
+    const closedMarker = join(directory, 'closed');
+    const text = '中文😀𠮷';
+    writeFileSync(
+      script,
+      `
+      import { writeFileSync } from 'node:fs';
+      import readline from 'node:readline';
+      import { setTimeout } from 'node:timers/promises';
+      const lines = readline.createInterface({ input: process.stdin });
+      for await (const line of lines) {
+        const message = JSON.parse(line);
+        if (message.method === 'initialize') process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n');
+        if (message.method === 'thread/read') {
+          const bytes = Buffer.from(JSON.stringify({ id: message.id, result: { text: ${JSON.stringify(text)} } }) + '\\n');
+          for (let offset = 0; offset < bytes.length; offset += 1) {
+            await new Promise((resolve, reject) => process.stdout.write(bytes.subarray(offset, offset + 1), (error) => error ? reject(error) : resolve()));
+            await setTimeout(1);
+          }
+        }
+      }
+      writeFileSync(${JSON.stringify(closedMarker)}, 'closed');
+      `,
+    );
+    const client = new CodexAppServerClient({
+      executable: process.execPath,
+      codexHome: directory,
+      args: [script],
+      processLifecycle: testLifecycle('bounded-windows'),
+    });
+    await expect(
+      client.read({ nativeSessionId: 'utf8', signal: new AbortController().signal, deadlineAtMs: Date.now() + HISTORY_READER_CALL_TIMEOUT_MS }),
+    ).resolves.toEqual({ text });
+    expect(readFileSync(closedMarker, 'utf8')).toBe('closed');
+  });
+
   it('uses the platform reader budget for child startup and protocol work', () => {
     expect(HISTORY_READER_CALL_TIMEOUT_MS).toBe(process.platform === 'win32' ? 15_000 : 5_000);
   });
@@ -124,7 +173,7 @@ describe('CodexAppServerThreadClient', () => {
       }
     `,
     );
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -139,6 +188,48 @@ describe('CodexAppServerThreadClient', () => {
       { archived: false, page: { data: [{ id: 'active' }], nextCursor: null } },
       { archived: true, page: { data: [{ id: 'archived' }], nextCursor: null } },
     ]);
+  });
+
+  it.each([null, {}, { enabled: false }, { enabled: true }])('restores only the owned plugin config through public JSON-RPC (%j)', async (value) => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-codex-config-'));
+    directories.push(directory);
+    const script = join(directory, 'config-server.mjs');
+    const requestPath = join(directory, 'request.json');
+    const closedMarker = join(directory, 'closed');
+    writeFileSync(
+      script,
+      `
+      import { writeFileSync } from 'node:fs';
+      import readline from 'node:readline';
+      for await (const line of readline.createInterface({ input: process.stdin })) {
+        const message = JSON.parse(line);
+        if (message.method === 'initialize') process.stdout.write(JSON.stringify({ id: message.id, result: {} }) + '\\n');
+        else if (message.method === 'config/value/write') {
+          writeFileSync(${JSON.stringify(requestPath)}, JSON.stringify(message.params));
+          process.stdout.write(
+            JSON.stringify({
+              id: message.id,
+              result: { status: 'ok', version: 'saved', filePath: ${JSON.stringify(join(directory, 'config.toml'))} },
+            }) + '\\n',
+          );
+        }
+      }
+      writeFileSync(${JSON.stringify(closedMarker)}, 'closed');
+    `,
+    );
+    const client = new CodexAppServerClient({
+      executable: process.execPath,
+      codexHome: directory,
+      args: [script],
+      processLifecycle: testLifecycle('bounded-windows'),
+    });
+    await client.restorePluginConfiguration({ value, signal: new AbortController().signal, deadlineAtMs: Date.now() + HISTORY_READER_CALL_TIMEOUT_MS });
+    expect(JSON.parse(readFileSync(requestPath, 'utf8'))).toEqual({
+      keyPath: 'plugins."sapilume@sapilume-local"',
+      value,
+      mergeStrategy: 'replace',
+    });
+    expect(readFileSync(closedMarker, 'utf8')).toBe('closed');
   });
 
   it('initializes stdio then issues the exact thread/read request', async () => {
@@ -172,7 +263,7 @@ describe('CodexAppServerThreadClient', () => {
       writeFileSync(${JSON.stringify(closedMarker)}, 'closed');
     `,
     );
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -205,7 +296,7 @@ describe('CodexAppServerThreadClient', () => {
     `,
     );
     let listeners: Record<string, number> | null = null;
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -261,7 +352,7 @@ describe('CodexAppServerThreadClient', () => {
       if (calls === 2) return 1_100;
       return realNow();
     });
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -296,7 +387,7 @@ describe('CodexAppServerThreadClient', () => {
       }
     `,
     );
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -334,7 +425,7 @@ describe('CodexAppServerThreadClient', () => {
       }
     `,
     );
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -370,7 +461,7 @@ describe('CodexAppServerThreadClient', () => {
     `,
     );
     const cleanupFailure = new Error('synthetic cleanup failure');
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -420,7 +511,7 @@ describe('CodexAppServerThreadClient', () => {
     `,
     );
     let ownedChild: ChildProcessWithoutNullStreams | null = null;
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -472,7 +563,7 @@ describe('CodexAppServerThreadClient', () => {
       }
     `,
     );
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -514,7 +605,7 @@ describe('CodexAppServerThreadClient', () => {
     `,
     );
     const controller = new AbortController();
-    const client = new CodexAppServerThreadClient({
+    const client = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -525,11 +616,33 @@ describe('CodexAppServerThreadClient', () => {
       signal: controller.signal,
       deadlineAtMs: Date.now() + HISTORY_READER_CALL_TIMEOUT_MS,
     });
-    await waitForFile(pidFile);
-    controller.abort();
-    await expect(request).rejects.toThrow('CODEX_THREAD_READ_CANCELLED');
-    const pid = Number(readFileSync(pidFile, 'utf8'));
-    await waitForProcessExit(pid);
+    if (process.platform === 'win32') void request.catch(() => undefined);
+    let primaryFailure: unknown;
+    let failed = false;
+    try {
+      await waitForFile(pidFile);
+      controller.abort();
+      await expect(request).rejects.toThrow('CODEX_THREAD_READ_CANCELLED');
+      const pid = Number(readFileSync(pidFile, 'utf8'));
+      await waitForProcessExit(pid);
+    } catch (error) {
+      failed = true;
+      primaryFailure = error;
+      throw error;
+    } finally {
+      if (process.platform === 'win32') {
+        controller.abort();
+        try {
+          await settleWithin(
+            request.catch(() => undefined),
+            TERMINAL_PROTOCOL_TEST_HARD_FENCE_MS,
+          );
+        } catch (error) {
+          if (failed) throw new AggregateError([primaryFailure, error], 'app-server assertion and request settlement failed');
+          throw error;
+        }
+      }
+    }
   });
 
   it.skipIf(process.platform === 'win32')('terminates the owned POSIX app-server process group', async () => {
@@ -550,7 +663,7 @@ describe('CodexAppServerThreadClient', () => {
     `,
     );
     const controller = new AbortController();
-    const request = new CodexAppServerThreadClient({
+    const request = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -585,7 +698,7 @@ describe('CodexAppServerThreadClient', () => {
     `,
     );
     const controller = new AbortController();
-    const request = new CodexAppServerThreadClient({
+    const request = new CodexAppServerClient({
       executable: process.execPath,
       codexHome: directory,
       args: [script],
@@ -595,10 +708,30 @@ describe('CodexAppServerThreadClient', () => {
       signal: controller.signal,
       deadlineAtMs: Date.now() + 10_000,
     });
-    await waitForFile(pidsFile);
-    const pids = JSON.parse(readFileSync(pidsFile, 'utf8')) as number[];
-    controller.abort();
-    await expect(request).rejects.toThrow('CODEX_THREAD_READ_CANCELLED');
-    await Promise.all(pids.map(waitForProcessExit));
+    void request.catch(() => undefined);
+    let primaryFailure: unknown;
+    let failed = false;
+    try {
+      await waitForFile(pidsFile);
+      const pids = JSON.parse(readFileSync(pidsFile, 'utf8')) as number[];
+      controller.abort();
+      await expect(request).rejects.toThrow('CODEX_THREAD_READ_CANCELLED');
+      await Promise.all(pids.map(waitForProcessExit));
+    } catch (error) {
+      failed = true;
+      primaryFailure = error;
+      throw error;
+    } finally {
+      controller.abort();
+      try {
+        await settleWithin(
+          request.catch(() => undefined),
+          TERMINAL_PROTOCOL_TEST_HARD_FENCE_MS,
+        );
+      } catch (error) {
+        if (failed) throw new AggregateError([primaryFailure, error], 'app-server assertion and request settlement failed');
+        throw error;
+      }
+    }
   });
 });

@@ -44,7 +44,9 @@ export class DirectoryBindingsClient {
     const seenCursors = new Set<string>();
     let cursor: string | undefined;
     for (;;) {
+      signal?.throwIfAborted();
       const page = await this.directoryBindings(cursor === undefined ? {} : { cursor }, signal);
+      signal?.throwIfAborted();
       bindings.push(...page.bindings.filter((binding) => binding.state === 'ACTIVE'));
       if (page.nextCursor === null || page.bindings.some((binding) => binding.state !== 'ACTIVE')) return bindings;
       if (page.bindings.length === 0 || seenCursors.has(page.nextCursor)) throw new Error('DIRECTORY_BINDING_CURSOR_NO_PROGRESS');

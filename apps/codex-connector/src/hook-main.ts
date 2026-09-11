@@ -17,6 +17,7 @@ import {
   type AgentConnectorPreflightResponse,
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorCapabilityFingerprint,
+  agentConnectorContextForInjection,
 } from '@sapilume/contracts/agent-connector-contract';
 import type { CodexHostProcessIdentity } from '@sapilume/contracts/codex-connector-extension-contract';
 import { type CodexHookMetadata, CodexPayloadInvalid, type DeferredCodexContentHook, deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
@@ -157,7 +158,7 @@ export async function reportSessionStart(event: SessionStartEvent, environment: 
         },
         bindingSecret,
       );
-      return replay.contextText;
+      return agentConnectorContextForInjection(replay);
     },
   );
 }
@@ -341,7 +342,7 @@ export async function evaluateUserPrompt(
             },
             bindingSecret,
           );
-          contextText = delivery.contextText;
+          contextText = agentConnectorContextForInjection(delivery);
         } catch (deliveryError) {
           recordGapMarker(environment, event.kind, deliveryError instanceof CoreClientError ? deliveryError.code : 'CONTEXT_DELIVERY_TIMEOUT');
         }

@@ -86,7 +86,7 @@ export class FileHermesPluginProbe implements HermesPluginProbe {
         hermesHome,
         timeoutMs: this.options.timeoutMs ?? 10_000,
       });
-      if (result.error !== null) return { configured: false, definitionDigest: null, damaged: false, error: result.error };
+      if (result.error !== null) return { configured: false, definitionDigest: null, damaged: false, error: result.error.message };
       if (result.output === null) return { configured: false, definitionDigest: null, damaged: false, error: 'Hermes CLI was not found' };
       if (!enabledPluginNames(result.output).includes(HERMES_SAPILUME_PLUGIN_NAME)) {
         return { configured: false, definitionDigest: null, damaged: false, error: null };

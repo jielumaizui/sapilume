@@ -6,13 +6,14 @@ import { fileURLToPath } from 'node:url';
 import { type Browser, expect, type Page, test } from '@playwright/test';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
+  runE2EWithCleanup,
   freePort,
-  type ProcessMessage,
   runE2ECleanup,
   shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
+  waitForLauncherOpen,
   waitForProcessMessage,
 } from './process-message';
 
@@ -65,47 +66,7 @@ async function openControlCenter(page: Page, initialPath: string = '/'): Promise
     env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
-    let adapterUrl: string | null = null;
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'browser-open') {
-        if (adapterUrl !== null || message.url === undefined) {
-          cleanup();
-          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-          return;
-        }
-        adapterUrl = message.url;
-      } else if (message.type === 'launcher-done') {
-        if (adapterUrl === null || message.canonicalUrl === undefined) {
-          cleanup();
-          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-          return;
-        }
-        cleanup();
-        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-      } else if (message.type === 'fatal') {
-        cleanup();
-        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectOpen(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
+  const opened = await waitForLauncherOpen(child);
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   const initialUrl = new URL(opened.openedUrl);
   initialUrl.pathname = initialPath;
@@ -161,30 +122,36 @@ test.afterEach(async () => {
 
 test('a real markdown file imports through Data & privacy with honest facts', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
 
-  await navigateTo(page, '/data-privacy');
-  await expect(page.getByRole('heading', { name: 'Import a file', exact: true })).toBeVisible();
+      await navigateTo(page, '/data-privacy');
+      await expect(page.getByRole('heading', { name: 'Import a file', exact: true })).toBeVisible();
 
-  const text = '# F1 import\n\nfirst paragraph 世界\n\nsecond paragraph\n';
-  const filePath = join(dataDir, 'synthetic-import.md');
-  writeFileSync(filePath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]));
-  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
-  await expect(page.getByText('Import only', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+      const text = '# F1 import\n\nfirst paragraph 世界\n\nsecond paragraph\n';
+      const filePath = join(dataDir, 'synthetic-import.md');
+      writeFileSync(filePath, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from(text, 'utf8')]));
+      await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
+      await expect(page.getByText('Import only', { exact: true })).toBeVisible();
+      await page.getByRole('button', { name: 'Import this file', exact: true }).click();
 
-  const result = page.getByTestId('file-import-result');
-  await expect(result).toBeVisible();
-  await expect(result.getByText('Imported as a source', { exact: true })).toBeVisible();
-  await expect(result.getByText('UTF-8 BOM stripped', { exact: true })).toBeVisible();
-  await expect(result.getByText('Original size', { exact: true })).toBeVisible();
+      const result = page.getByTestId('file-import-result');
+      await expect(result).toBeVisible();
+      await expect(result.getByText('Imported as a source', { exact: true })).toBeVisible();
+      await expect(result.getByText('UTF-8 BOM stripped', { exact: true })).toBeVisible();
+      await expect(result.getByText('Original size', { exact: true })).toBeVisible();
 
-  // The operation-scoped authorization shows up as a scoped grant, not a toggle.
-  const manualCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
-  await manualCard.locator('summary', { hasText: 'Technical details' }).click();
-  await expect(manualCard.getByText(/Scoped grants 1/)).toBeVisible();
-  await context.close();
+      // The operation-scoped authorization shows up as a scoped grant, not a toggle.
+      const manualCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
+      await manualCard.locator('summary', { hasText: 'Technical details' }).click();
+      await expect(manualCard.getByText(/Scoped grants 1/)).toBeVisible();
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });
 
 /**
@@ -261,174 +228,201 @@ function minimalDocx(paragraphs: readonly string[]): Buffer {
 
 test('a real docx file imports through the bounded office worker with parsed facts', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
 
-  await navigateTo(page, '/data-privacy');
-  const filePath = join(dataDir, 'synthetic-import.docx');
-  writeFileSync(filePath, minimalDocx(['Worker parsed paragraph', 'Second worker paragraph']));
-  await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
-  await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+      await navigateTo(page, '/data-privacy');
+      const filePath = join(dataDir, 'synthetic-import.docx');
+      writeFileSync(filePath, minimalDocx(['Worker parsed paragraph', 'Second worker paragraph']));
+      await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
+      await page.getByRole('button', { name: 'Import this file', exact: true }).click();
 
-  const result = page.getByTestId('file-import-result');
-  await expect(result).toBeVisible();
-  await expect(result.getByText('Imported as a source', { exact: true })).toBeVisible();
-  await expect(result.getByText('Parsed text extraction', { exact: true })).toBeVisible();
+      const result = page.getByTestId('file-import-result');
+      await expect(result).toBeVisible();
+      await expect(result.getByText('Imported as a source', { exact: true })).toBeVisible();
+      await expect(result.getByText('Parsed text extraction', { exact: true })).toBeVisible();
 
-  // The Inspector shows the representation facts (parser and version).
-  await navigateTo(page, '/sources');
-  const sourceButton = page.getByRole('button', { name: /synthetic-import\.docx/u });
-  await expect(sourceButton).toBeVisible();
-  await sourceButton.click();
-  const sourceInspector = page.getByRole('dialog', { name: 'Sources' });
-  await expect(sourceInspector.getByText('docx v1', { exact: true })).toBeVisible();
-  await expect(sourceInspector.getByText('Worker parsed paragraph', { exact: true })).toBeVisible();
-  await context.close();
+      // The Inspector shows the representation facts (parser and version).
+      await navigateTo(page, '/sources');
+      const sourceButton = page.getByRole('button', { name: /synthetic-import\.docx/u });
+      await expect(sourceButton).toBeVisible();
+      await sourceButton.click();
+      const sourceInspector = page.getByRole('dialog', { name: 'Sources' });
+      await expect(sourceInspector.getByText('docx v1', { exact: true })).toBeVisible();
+      await expect(sourceInspector.getByText('Worker parsed paragraph', { exact: true })).toBeVisible();
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });
 
 test('the six data uses stay independent and grant/revoke persists across reload', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/data-privacy');
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      await navigateTo(page, '/data-privacy');
 
-  const captureCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'New conversation capture', exact: true }) });
-  const contextCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });
-  const historyCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Conversation history read', exact: true }) });
-  const manualCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
-  const modelCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Cognition model processing', exact: true }) });
-  const directoryCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Directory sync', exact: true }) });
+      const captureCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'New conversation capture', exact: true }) });
+      const contextCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Context delivery', exact: true }) });
+      const historyCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Conversation history read', exact: true }) });
+      const manualCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Manual file import', exact: true }) });
+      const modelCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Cognition model processing', exact: true }) });
+      const directoryCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Directory sync', exact: true }) });
 
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
-  // Capture has one standing toggle; Context and history are Agent-scoped.
-  // File, model and directory uses never acquire a broad toggle.
-  await expect(manualCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
-  await expect(modelCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
-  await expect(directoryCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
+      // Capture has one standing toggle; Context and history are Agent-scoped.
+      // File, model and directory uses never acquire a broad toggle.
+      await expect(manualCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
+      await expect(modelCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
+      await expect(directoryCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
 
-  await captureCard.getByRole('button', { name: 'Turn on', exact: true }).click();
-  await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
-  await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
-  await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
+      await captureCard.getByRole('button', { name: 'Turn on', exact: true }).click();
+      await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
+      await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
+      await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(5);
 
-  await page.reload();
-  await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
-  await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
+      await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
 
-  await captureCard.getByRole('button', { name: 'Turn off', exact: true }).click();
-  await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
+      await captureCard.getByRole('button', { name: 'Turn off', exact: true }).click();
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
 
-  const contextToggle = contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true });
-  await contextToggle.click();
-  await expect(contextCard.getByText('On', { exact: true })).toBeVisible();
-  await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
-  await expect(contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
-  await page.reload();
-  await expect(contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
-  await contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true }).click();
-  await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
-  await page.reload();
-  await expect(contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true })).toBeEnabled();
+      const contextToggle = contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true });
+      await contextToggle.click();
+      await expect(contextCard.getByText('On', { exact: true })).toBeVisible();
+      await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
+      await expect(contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
+      await page.reload();
+      await expect(contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
+      await contextCard.getByRole('button', { name: 'Codex · Turn off', exact: true }).click();
+      await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true })).toBeEnabled();
 
-  const historyToggle = historyCard.getByRole('button', { name: 'Codex · Turn on', exact: true });
-  await historyToggle.click();
-  await expect(historyCard.getByText('On', { exact: true })).toBeVisible();
-  await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
-  await page.reload();
-  await expect(historyCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
-  await historyCard.getByRole('button', { name: 'Codex · Turn off', exact: true }).click();
-  await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
-  await context.close();
+      const historyToggle = historyCard.getByRole('button', { name: 'Codex · Turn on', exact: true });
+      await historyToggle.click();
+      await expect(historyCard.getByText('On', { exact: true })).toBeVisible();
+      await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
+      await page.reload();
+      await expect(historyCard.getByRole('button', { name: 'Codex · Turn off', exact: true })).toBeEnabled();
+      await historyCard.getByRole('button', { name: 'Codex · Turn off', exact: true }).click();
+      await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });
 
 test('Settings saves the file limit and surfaces a CAS conflict at the field', async ({ browser }: { browser: Browser }) => {
   const contextA = await browser.newContext({ locale: 'en-US' });
-  const pageA = await contextA.newPage();
-  await openReadyControlCenter(pageA);
-  await navigateTo(pageA, '/settings');
+  let contextB: Awaited<ReturnType<Browser['newContext']>> | undefined;
+  await runE2EWithCleanup(
+    'configuration browser contexts',
+    async () => {
+      const pageA = await contextA.newPage();
+      await openReadyControlCenter(pageA);
+      await navigateTo(pageA, '/settings');
 
-  const fileCardA = pageA.locator('[data-configuration-key="file.max_size_mib"]');
-  const input = fileCardA.getByRole('spinbutton', { name: 'File import limit', exact: true });
-  await expect(input).toHaveValue('');
-  await expect(fileCardA).toContainText(/Revision\s*0/);
+      const fileCardA = pageA.locator('[data-configuration-key="file.max_size_mib"]');
+      const input = fileCardA.getByRole('spinbutton', { name: 'File import limit', exact: true });
+      await expect(input).toHaveValue('');
+      await expect(fileCardA).toContainText(/Revision\s*0/);
 
-  // A second browser page holds a stale revision of the same entry.
-  const contextB = await browser.newContext({ locale: 'en-US' });
-  const pageB = await contextB.newPage();
-  await openControlCenter(pageB, '/settings');
-  const fileCardB = pageB.locator('[data-configuration-key="file.max_size_mib"]');
-  const inputB = fileCardB.getByRole('spinbutton', { name: 'File import limit', exact: true });
-  await expect(inputB).toHaveValue('');
+      // A second browser page holds a stale revision of the same entry.
+      contextB = await browser.newContext({ locale: 'en-US' });
+      const pageB = await contextB.newPage();
+      await openControlCenter(pageB, '/settings');
+      const fileCardB = pageB.locator('[data-configuration-key="file.max_size_mib"]');
+      const inputB = fileCardB.getByRole('spinbutton', { name: 'File import limit', exact: true });
+      await expect(inputB).toHaveValue('');
 
-  await input.fill('5');
-  await fileCardA.getByRole('button', { name: 'Check & save', exact: true }).click();
-  await expect(fileCardA).toContainText(/Revision\s*1/);
-  await expect(fileCardA).toContainText(/Effective\s*5/);
+      await input.fill('5');
+      await fileCardA.getByRole('button', { name: 'Check & save', exact: true }).click();
+      await expect(fileCardA).toContainText(/Revision\s*1/);
+      await expect(fileCardA).toContainText(/Effective\s*5/);
 
-  await inputB.fill('7');
-  await fileCardB.getByRole('button', { name: 'Check & save', exact: true }).click();
-  const conflict = pageB.getByTestId('configuration-catalog-error');
-  await expect(conflict).toBeVisible();
-  await expect(conflict).toContainText('CONFIGURATION_REVISION_CONFLICT');
-  // The losing page keeps the old confirmed value until it reloads.
-  await expect(fileCardA).toContainText(/Effective\s*5/);
+      await inputB.fill('7');
+      await fileCardB.getByRole('button', { name: 'Check & save', exact: true }).click();
+      const conflict = pageB.getByTestId('configuration-catalog-error');
+      await expect(conflict).toBeVisible();
+      await expect(conflict).toContainText('CONFIGURATION_REVISION_CONFLICT');
+      // The losing page keeps the old confirmed value until it reloads.
+      await expect(fileCardA).toContainText(/Effective\s*5/);
 
-  await conflict.getByRole('button', { name: 'Reload', exact: true }).click();
-  await expect(fileCardB).toContainText(/Effective\s*5/);
+      await conflict.getByRole('button', { name: 'Reload', exact: true }).click();
+      await expect(fileCardB).toContainText(/Effective\s*5/);
 
-  // Out-of-range values are rejected with the error at the field.
-  await input.fill('0');
-  await fileCardA.getByRole('button', { name: 'Check & save', exact: true }).click();
-  await expect(pageA.getByTestId('configuration-catalog-error')).toContainText('CONFIGURATION_VALUE_INVALID');
-  await expect(fileCardA).toContainText(/Effective\s*5/);
+      // Out-of-range values are rejected with the error at the field.
+      await input.fill('0');
+      await fileCardA.getByRole('button', { name: 'Check & save', exact: true }).click();
+      await expect(pageA.getByTestId('configuration-catalog-error')).toContainText('CONFIGURATION_VALUE_INVALID');
+      await expect(fileCardA).toContainText(/Effective\s*5/);
 
-  // Previously missing Cognition and Context keys use the same typed owner,
-  // persistence and history path as the original file setting.
-  const roundsCard = pageA.locator('[data-configuration-key="cognition.interpretation.max_rounds"]');
-  await roundsCard.getByRole('spinbutton', { name: 'Interpretation rounds', exact: true }).fill('2');
-  await roundsCard.getByRole('button', { name: 'Check & save', exact: true }).click();
-  await expect(roundsCard).toContainText(/Effective\s*2/);
+      // Previously missing Cognition and Context keys use the same typed owner,
+      // persistence and history path as the original file setting.
+      const roundsCard = pageA.locator('[data-configuration-key="cognition.interpretation.max_rounds"]');
+      await roundsCard.getByRole('spinbutton', { name: 'Interpretation rounds', exact: true }).fill('2');
+      await roundsCard.getByRole('button', { name: 'Check & save', exact: true }).click();
+      await expect(roundsCard).toContainText(/Effective\s*2/);
 
-  const contextItemsCard = pageA.locator('[data-configuration-key="context.max_items"]');
-  await contextItemsCard.getByRole('spinbutton', { name: 'Maximum Context items', exact: true }).fill('12');
-  await contextItemsCard.getByRole('button', { name: 'Check & save', exact: true }).click();
-  await expect(contextItemsCard).toContainText(/Effective\s*12/);
-  await contextItemsCard.getByRole('button', { name: 'Show history', exact: true }).click();
-  await expect(contextItemsCard.getByText(/Accepted/)).toBeVisible();
-  await expect(contextItemsCard).toContainText(/Auto\s*→\s*12/);
+      const contextItemsCard = pageA.locator('[data-configuration-key="context.max_items"]');
+      await contextItemsCard.getByRole('spinbutton', { name: 'Maximum Context items', exact: true }).fill('12');
+      await contextItemsCard.getByRole('button', { name: 'Check & save', exact: true }).click();
+      await expect(contextItemsCard).toContainText(/Effective\s*12/);
+      await contextItemsCard.getByRole('button', { name: 'Show history', exact: true }).click();
+      await expect(contextItemsCard.getByText(/Accepted/)).toBeVisible();
+      await expect(contextItemsCard).toContainText(/Auto\s*→\s*12/);
 
-  await pageA.reload();
-  await expect(pageA.locator('[data-configuration-key="cognition.interpretation.max_rounds"]')).toContainText(/Effective\s*2/);
-  await expect(pageA.locator('[data-configuration-key="context.max_items"]')).toContainText(/Effective\s*12/);
-  await contextA.close();
-  await contextB.close();
+      await pageA.reload();
+      await expect(pageA.locator('[data-configuration-key="cognition.interpretation.max_rounds"]')).toContainText(/Effective\s*2/);
+      await expect(pageA.locator('[data-configuration-key="context.max_items"]')).toContainText(/Effective\s*12/);
+      if (process.platform !== 'win32') {
+        await contextA.close();
+        await contextB.close();
+      }
+    },
+    process.platform === 'win32' ? [() => contextB?.close(), () => contextA.close()] : [],
+  );
 });
 
 test('Settings saves the LLM candidate and never echoes the secret', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/settings');
-  const card = page.getByTestId('model-profile-llm');
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      await navigateTo(page, '/settings');
+      const card = page.getByTestId('model-profile-llm');
 
-  await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill('https://models.example.com/v1/chat/completions');
-  await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
-  await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('set');
-  const secret = 'sk-e2e-synthetic-secret-9f8e7d6c';
-  await card.getByRole('textbox', { name: 'New credential (stored in isolated E2E credential broker only)', exact: true }).fill(secret);
-  await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
+      await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill('https://models.example.com/v1/chat/completions');
+      await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
+      await card.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('set');
+      const secret = 'sk-e2e-synthetic-secret-9f8e7d6c';
+      await card.getByRole('textbox', { name: 'New credential (stored in isolated E2E credential broker only)', exact: true }).fill(secret);
+      await card.getByRole('button', { name: 'Save candidate', exact: true }).click();
 
-  await expect(card.getByText('Candidate saved.', { exact: true })).toBeVisible();
-  await expect(card.getByText(/Destination: models\.example\.com:443/)).toBeVisible();
-  await expect(card.getByText(/Profile generation: 1/)).toBeVisible();
+      await expect(card.getByText('Candidate saved.', { exact: true })).toBeVisible();
+      await expect(card.getByText(/Destination: models\.example\.com:443/)).toBeVisible();
+      await expect(card.getByText(/Profile generation: 1/)).toBeVisible();
 
-  // The secret never appears anywhere on the page after saving.
-  await expect(page.getByText(secret)).toHaveCount(0);
-  await expect(card.getByText(/Set \(fingerprint sha256:/)).toBeVisible();
+      // The secret never appears anywhere on the page after saving.
+      await expect(page.getByText(secret)).toHaveCount(0);
+      await expect(card.getByText(/Set \(fingerprint sha256:/)).toBeVisible();
 
-  await page.reload();
-  await expect(page.getByTestId('model-profile-llm').getByText(/Set \(fingerprint sha256:/)).toBeVisible();
-  await expect(page.getByText(secret)).toHaveCount(0);
-  await context.close();
+      await page.reload();
+      await expect(page.getByTestId('model-profile-llm').getByText(/Set \(fingerprint sha256:/)).toBeVisible();
+      await expect(page.getByText(secret)).toHaveCount(0);
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });

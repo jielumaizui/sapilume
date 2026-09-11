@@ -113,6 +113,7 @@ test('download response owner bounds streamed bytes before buffering an artifact
   );
   await assert.rejects(readExactResponse(oversized, exact.length), /exceeded its pre-pinned byte count/u);
   assert.equal(cancelled, true);
+  assert.equal(oversized.body.locked, false);
 
   const interrupted = new Response(
     new ReadableStream({
@@ -124,6 +125,29 @@ test('download response owner bounds streamed bytes before buffering an artifact
     }),
   );
   await assert.rejects(readExactResponse(interrupted, exact.length), /P2_WINDOWS_AGENT_INSTALL_FAILED: download transport failed.*BODY_TIMEOUT/u);
+  assert.equal(interrupted.body.locked, false);
+});
+
+test('download response preserves byte-limit and cancellation failures and releases its reader', async () => {
+  const cancellationFailure = new Error('response cancellation failed');
+  const response = new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(Buffer.alloc(2));
+      },
+      cancel() {
+        throw cancellationFailure;
+      },
+    }),
+  );
+  await assert.rejects(readExactResponse(response, 1), (error) => {
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.match(error.errors[0].message, /exceeded its pre-pinned byte count/u);
+    assert.equal(error.errors[1], cancellationFailure);
+    return true;
+  });
+  assert.equal(response.body.locked, false);
 });
 
 test('pinned artifact downloads follow bounded HTTPS redirects without permitting protocol downgrade', async () => {

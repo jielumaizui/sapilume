@@ -33,6 +33,19 @@ describe('readonly Context candidate selection', () => {
   });
 
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      const results = await Promise.allSettled(pools.splice(0).map(async (pool) => pool.close()));
+      const failures: unknown[] = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+      for (const cleanup of [() => database?.close(), () => rmSync(directory, { recursive: true, force: true })]) {
+        try {
+          cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'Context worker selection fixture cleanup failed');
+      return;
+    }
     await Promise.all(pools.splice(0).map((pool) => pool.close()));
     database.close();
     rmSync(directory, { recursive: true, force: true });

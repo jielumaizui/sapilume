@@ -1,7 +1,28 @@
 import { describe, expect, it } from 'vitest';
+import { secureNativeFiles } from './secure-native-files.js';
 import { WindowsCredentialManager, WindowsDesktopUnavailable, windowsCredentialTargetName } from './windows-desktop.js';
 
 describe('Windows desktop native boundary', () => {
+  it.runIf(process.platform === 'win32')('rejects incorrect native argument counts in the owning subsystem', () => {
+    const entries = [
+      ['readWindowsCredential', 1, 'WINDOWS_CREDENTIAL_INVALID'],
+      ['inspectWindowsCredential', 1, 'WINDOWS_CREDENTIAL_INVALID'],
+      ['createWindowsCredential', 2, 'WINDOWS_CREDENTIAL_INVALID'],
+      ['deleteWindowsCredential', 1, 'WINDOWS_CREDENTIAL_INVALID'],
+      ['describeWindowsCoreTask', 1, 'WINDOWS_CORE_SERVICE_INVALID'],
+      ['installWindowsCoreTask', 5, 'WINDOWS_CORE_SERVICE_INVALID'],
+      ['replaceWindowsCoreTaskIfExact', 9, 'WINDOWS_CORE_SERVICE_INVALID'],
+      ['runWindowsCoreTask', 5, 'WINDOWS_CORE_SERVICE_INVALID'],
+      ['stopWindowsCoreTask', 5, 'WINDOWS_CORE_SERVICE_INVALID'],
+      ['removeWindowsCoreTaskIfExact', 5, 'WINDOWS_CORE_SERVICE_INVALID'],
+    ] as const;
+    for (const [name, count, code] of entries) {
+      for (const actualCount of [count - 1, count + 1]) {
+        expect(() => Reflect.apply(secureNativeFiles[name], undefined, Array<string>(actualCount).fill(''))).toThrow(code);
+      }
+    }
+  });
+
   it('has one deterministic Credential Manager target formatter', () => {
     expect(windowsCredentialTargetName('service/name', 'account with space')).toBe('Sapilume/service%2Fname/account%20with%20space');
   });

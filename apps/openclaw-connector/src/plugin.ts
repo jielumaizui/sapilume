@@ -17,6 +17,7 @@ import {
   type AgentConnectorPreflightResponse,
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorCapabilityFingerprint,
+  agentConnectorContextForInjection,
 } from '@sapilume/contracts/agent-connector-contract';
 import { OPENCLAW_INSTALLATION_ID_PATTERN, openClawInstallationIdPathForDataDir } from '@sapilume/contracts/openclaw-connector-extension-contract';
 
@@ -26,6 +27,7 @@ const OPENCLAW_CONNECTOR_IDENTITY = {
   capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'openclaw', surfaceId: 'im-gateway' }),
 } as const;
 const MAX_TRACKED_TURNS = 128;
+const MAX_PENDING_HOOKS = 128;
 const MAX_VISIBLE_MESSAGE_PARTS = 4_096;
 
 export interface OpenClawPluginBridgeEnvironment {
@@ -214,7 +216,7 @@ class OpenClawPluginBridge {
   async captureUser(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<string | null> {
     let contextText: string | null = null;
     if (prepared.decision.contextEligible) {
-      contextText = (
+      contextText = agentConnectorContextForInjection(
         await prepared.client.deliverContext(
           {
             ...OPENCLAW_CONNECTOR_IDENTITY,
@@ -225,8 +227,8 @@ class OpenClawPluginBridge {
             cwdHint: null,
           },
           prepared.bindingSecret,
-        )
-      ).contextText;
+        ),
+      );
     }
     if (prepared.decision.captureEligible) {
       const acceptance = await prepared.client.event(
@@ -256,7 +258,7 @@ class OpenClawPluginBridge {
     return contextText;
   }
 
-  async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<void> {
+  async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, event: OpenClawAgentEndEvent): Promise<void> {
     const decision = await prepared.client.preflight(
       {
         ...OPENCLAW_CONNECTOR_IDENTITY,
@@ -269,6 +271,16 @@ class OpenClawPluginBridge {
       prepared.bindingSecret,
     );
     if (!decision.captureEligible) return;
+    const payload = terminalAssistantText(event.messages);
+    if (payload === null) {
+      gap(
+        this.environment,
+        'ASSISTANT_STOP_OBSERVED',
+        new Error('OpenClaw terminal assistant visible text is unavailable'),
+        'OPENCLAW_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE',
+      );
+      return;
+    }
     const acceptance = await prepared.client.event(
       {
         schemaVersion: 2,
@@ -316,16 +328,23 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
   const bridge = new OpenClawPluginBridge(environment);
   const turns = new Map<string, TrackedTurn>();
   let serial = Promise.resolve();
-  const enqueue = async <T>(operation: () => Promise<T>): Promise<T> => {
+  let pendingHooks = 0;
+  const enqueue = async <T>(eventKind: string, operation: () => Promise<T>): Promise<T | undefined> => {
+    if (process.platform === 'win32' && pendingHooks >= MAX_PENDING_HOOKS) {
+      gap(environment, eventKind, new Error('OpenClaw hook capacity reached'), 'OPENCLAW_HOOK_CAPACITY_REACHED');
+      return;
+    }
+    pendingHooks += 1;
     const previous = serial;
     let release!: () => void;
     serial = new Promise<void>((resolve) => {
       release = resolve;
     });
-    await previous;
     try {
+      await previous;
       return await operation();
     } finally {
+      pendingHooks -= 1;
       release();
     }
   };
@@ -335,7 +354,7 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
     description: 'Delivers Sapilume Context and captures consented OpenClaw IM/Gateway turns.',
     register(api): void {
       api.on('agent_turn_prepare', (event, context) =>
-        enqueue(async () => {
+        enqueue('USER_PROMPT_SUBMITTED', async () => {
           const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
           const nativeTurnId = matchingIdentifier(event.runId, context.runId);
           if (nativeSessionId === null || nativeTurnId === null) {
@@ -385,7 +404,7 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
         }),
       );
       api.on('agent_end', (event, context) =>
-        enqueue(async () => {
+        enqueue('ASSISTANT_STOP_OBSERVED', async () => {
           const nativeTurnId = matchingIdentifier(event.runId, context.runId);
           if (nativeTurnId === null) return;
           const tracked = turns.get(nativeTurnId);
@@ -401,25 +420,15 @@ export function createSapilumeOpenClawPlugin(options: OpenClawPluginFactoryOptio
             );
             return;
           }
-          const payload = terminalAssistantText(event.messages);
-          if (payload === null) {
-            gap(
-              environment,
-              'ASSISTANT_STOP_OBSERVED',
-              new Error('OpenClaw terminal assistant visible text is unavailable'),
-              'OPENCLAW_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE',
-            );
-            return;
-          }
           try {
-            await bridge.captureAssistant(tracked.prepared, nativeSessionId, nativeTurnId, payload);
+            await bridge.captureAssistant(tracked.prepared, nativeSessionId, nativeTurnId, event);
           } catch (error) {
             gap(environment, 'ASSISTANT_STOP_OBSERVED', error, 'OPENCLAW_ASSISTANT_CAPTURE_FAILED');
           }
         }),
       );
       api.on('session_end', (event, context) =>
-        enqueue(async () => {
+        enqueue('SESSION_ENDED', async () => {
           const nativeSessionId = matchingIdentifier(event.sessionKey, context.sessionKey);
           if (nativeSessionId === null) {
             gap(environment, 'SESSION_ENDED', new Error('OpenClaw session end has no exact sessionKey'), 'OPENCLAW_SESSION_ID_UNAVAILABLE');

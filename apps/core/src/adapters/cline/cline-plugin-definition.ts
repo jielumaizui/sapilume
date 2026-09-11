@@ -13,20 +13,16 @@ export interface ClinePluginExpectation {
   readonly installationId: string;
 }
 
-function quoted(value: string): string {
-  return JSON.stringify(value);
-}
-
 /** One public Cline plugin module. It has no state except the Core client held by its host process. */
 export function clinePluginSource(expectation: ClinePluginExpectation): string {
   return [
     SAPILUME_CLINE_PLUGIN_HEADER,
-    `import { createSapilumeClinePlugin } from ${quoted(pathToFileURL(expectation.bridgePluginPath).href)};`,
+    `import { createSapilumeClinePlugin } from ${JSON.stringify(pathToFileURL(expectation.bridgePluginPath).href)};`,
     [
       'export default createSapilumeClinePlugin({ bridgeEnvironment: { dataDir: ',
-      quoted(expectation.dataDir),
+      JSON.stringify(expectation.dataDir),
       ', installationIdPath: ',
-      quoted(expectation.installationIdPath),
+      JSON.stringify(expectation.installationIdPath),
       ' } });',
     ].join(''),
     '',
@@ -37,7 +33,8 @@ export function clinePluginSource(expectation: ClinePluginExpectation): string {
 export function clineSessionShutdownHookSource(expectation: ClinePluginExpectation): string {
   return [
     '// Sapilume-owned Cline SessionShutdown hook',
-    `import { CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES, handleClineSessionShutdownPayload } from ${quoted(pathToFileURL(expectation.bridgePluginPath).href)};`,
+    'import { CLINE_SESSION_SHUTDOWN_PAYLOAD_MAX_BYTES, handleClineSessionShutdownPayload } from ' +
+      `${JSON.stringify(pathToFileURL(expectation.bridgePluginPath).href)};`,
     'let raw = "";',
     'let bytes = 0;',
     'let overflow = false;',
@@ -53,9 +50,9 @@ export function clineSessionShutdownHookSource(expectation: ClinePluginExpectati
     '    if (overflow) { process.exitCode = 1; return; }',
     [
       '    const outcome = await handleClineSessionShutdownPayload(raw, { dataDir: ',
-      quoted(expectation.dataDir),
+      JSON.stringify(expectation.dataDir),
       ', installationIdPath: ',
-      quoted(expectation.installationIdPath),
+      JSON.stringify(expectation.installationIdPath),
       ', bridgeRequestId: () => "cline-session-shutdown" });',
     ].join(''),
     '    if (outcome !== "SESSION_ENDED") process.exitCode = 1;',

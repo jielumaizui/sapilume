@@ -40,7 +40,7 @@ export function modelProfileEditor(profile: ModelProfileView | null, role: Model
     dirty: false,
     draft:
       profile === null
-        ? { ...EMPTY_DRAFT, dimension: role === 'EMBEDDING' ? '1536' : EMPTY_DRAFT.dimension }
+        ? { ...EMPTY_DRAFT }
         : {
             endpointUrl: profile.endpointUrl,
             modelId: profile.modelId,

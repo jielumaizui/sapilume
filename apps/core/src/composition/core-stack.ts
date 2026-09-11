@@ -1,11 +1,5 @@
 import { modelProfileCredentialAccount, modelProfileCredentialService } from '@sapilume/contracts/credential-account';
-import type { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
-import type { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
-import type { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
-import type { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
-import type { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
-import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import { OpenAiCompatibleEvidenceAnswerAdapter } from '../adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
@@ -64,24 +58,16 @@ import { ActivityLog } from '../support/activity-log.js';
 import { type ActivitySupportProjection, recordActivityWithAttention } from '../support/activity-log-support.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
 import { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
-import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
-import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
 import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
 import { NeedsAttention } from '../support/needs-attention.js';
-import type { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
-import type { CognitionMocReadModel } from '../support/read-models/cognition-moc-read-model.js';
-import type { CognitionWorkshopReadModel } from '../support/read-models/cognition-workshop-read-model.js';
-import type { GlobalDiscoveryReadModel } from '../support/read-models/global-discovery-read-model.js';
 import type { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
-import type { ReadModelStatusReader } from '../support/read-models/read-model-status.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
-import type { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
 import { buildAgentAdapterStack } from './agent-adapter-stack.js';
 import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
 import { createCognitionModelResolver } from './cognition-model-resolver.js';
-import type { CoreStackDeps } from './core-stack-contract.js';
-import { type CoreStackLifecycle, createCoreStackLifecycle } from './core-stack-lifecycle.js';
+import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
+import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import { buildOwnerWorkRunner } from './core-stack-owner-work.js';
 import { HumanReadableExportCoordinator } from './export-composer.js';
 import { buildFailureProjection } from './failure-projection.js';
@@ -89,63 +75,13 @@ import { createOfficeParseWorkerPool } from './office-parse-worker-pool-composit
 import { createPortableArchive } from './portable-archive-stack.js';
 import { buildReadModelStack } from './read-model-stack.js';
 import { buildRetrievalStack } from './retrieval-stack.js';
-import { buildConversationHistoryStack, type ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
+import { buildConversationHistoryStack } from './source-conversation-history-stack.js';
+import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
 import { createSourceEvidencePersistenceComposition } from './source-evidence-persistence-composition.js';
 import { createSourceExactQuoteOwner } from './source-exact-quote-index-composition.js';
 import { SupportBundleService } from './support-bundle.js';
 
-/** Every database-bound object, rebuilt atomically when a restore swaps the file. */
-export interface CoreStack extends CoreStackLifecycle {
-  db: SqliteDatabase;
-  installations: SqliteInstallationRepository;
-  settings: SqliteSettingsRepository;
-  sessions: SqliteWebSessionRepository;
-  userControl: UserControl;
-  dataLifecycle: DataLifecycle;
-  sourceEvidence: SourceEvidence;
-  sourceIngestion: SourceIngestion;
-  sourceDeletionCommands: SourceDeletionCommandCoordinator;
-  sourceDirectorySync: SourceDirectorySyncService;
-  humanReadableExport: HumanReadableExportCoordinator;
-  portableArchive: ReturnType<typeof createPortableArchive>;
-  configurationCatalog: ConfigurationCatalog;
-  modelProfiles: ModelProfileService;
-  cognition: Cognition;
-  cognitionQuality: CognitionQuality;
-  context: Context;
-  contextConfiguration: ContextConfiguration;
-  cognitionConfiguration: CognitionConfiguration;
-  /** Support lexical projection adapter (rebuildable FTS). */
-  cognitionLexicalIndex: CognitionLexicalIndex;
-  cognitionVectorGeneration: CognitionVectorGeneration;
-  sourceLibraryReadModel: SourceLibraryReadModel;
-  cognitionWorkshopReadModel: CognitionWorkshopReadModel;
-  cognitionHiveReadModel: CognitionHiveReadModel;
-  cognitionMocReadModel: CognitionMocReadModel;
-  globalDiscoveryReadModel: GlobalDiscoveryReadModel;
-  readModelStore: ReadModelStore;
-  readModelStatus: ReadModelStatusReader;
-  readModelMaintenance: ReadModelMaintenance;
-  commandRouter: ApplicationCommandRouter;
-  agentGateway: LocalAgentGateway;
-  codexAdapter: CodexAgentAdapter;
-  claudeCodeAdapter: ClaudeCodeAgentAdapter;
-  openCodeAdapter: OpenCodeAgentAdapter;
-  hermesAdapter: HermesAgentAdapter;
-  clineAdapter: ClineAgentAdapter;
-  openClawAdapter: OpenClawAgentAdapter;
-  conversationHistoryDiscovery: ConversationHistoryDiscovery;
-  agentRuntime: AgentRuntime;
-  ownerWorkRegistry: OwnerWorkRegistry;
-  durableWorkRunner: DurableWorkRunner;
-  activityLog: ActivityLog;
-  needsAttention: NeedsAttention;
-  diagnosticsReadModel: DiagnosticsReadModel;
-  supportBundle: SupportBundleService;
-  /** Rebuilds Needs Attention from authoritative owner failures at boot/rebind. */
-  synchronizeFailureProjection(): void;
-}
-
+export type { CoreStack } from './core-stack-contract.js';
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
 
 function buildEvidenceAnswer(input: {
@@ -276,18 +212,22 @@ function prepareOwnerWork(input: {
   input.sourceExactQuoteIndex.rebuildIfFailed(nowMs);
 }
 
-function startRetrievalWorker(
-  stack: CoreStack,
-  worker: ReturnType<typeof buildRetrievalStack>['worker'],
-  officeParsePool: ReturnType<typeof createOfficeParseWorkerPool>,
-): CoreStack {
+export class CoreStackStartupFailure extends Error {
+  constructor(
+    readonly coreStack: CoreStack,
+    cause: unknown,
+  ) {
+    super('CORE_STACK_STARTUP_FAILED', { cause });
+    this.name = 'CoreStackStartupFailure';
+  }
+}
+
+function startRetrievalWorker(stack: CoreStack, worker: ReturnType<typeof buildRetrievalStack>['worker']): CoreStack {
   try {
     worker.start();
     return stack;
   } catch (error) {
-    worker.shutdown();
-    officeParsePool.shutdown();
-    throw error;
+    throw new CoreStackStartupFailure(stack, error);
   }
 }
 
@@ -553,7 +493,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
+  const cliProcesses = new CliProcessRunner();
   const history = buildConversationHistoryStack({
+    readerCancellationSettlementMs: deps.readerCancellationSettlementMs,
+    processes: cliProcesses,
     sourceEvidence,
     userControl,
     dataLifecycle,
@@ -620,6 +563,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, () => configurationCatalog.effectiveContextHardTimeoutMs());
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
+    managedInstallLayout: deps.managedInstallLayout,
     database,
     requestedDataDir: deps.requestedDataDir,
     installationId: deps.installationId,
@@ -738,6 +682,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status, deps.diagnosticsLifecycle);
   const supportBundle = new SupportBundleService(diagnosticsReadModel, deps.requestedDataDir);
   const lifecycle = (deps.createLifecycle ?? createCoreStackLifecycle)({
+    cliProcesses,
     database,
     durableWorkRunner,
     portableArchive,
@@ -794,5 +739,5 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     synchronizeFailureProjection: failureProjection.synchronize,
     ...lifecycle,
   };
-  return startRetrievalWorker(stack, retrieval.worker, officeParsePool);
+  return startRetrievalWorker(stack, retrieval.worker);
 }

@@ -4,7 +4,7 @@ import type { PortableArchivePreview, PortableArchiveStatus } from '@sapilume/co
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiCommandError, ApiRequestTimeout } from '../../api/transport';
+import { ApiCommandError, ApiCommandOutcomeUnknown, ApiRequestTimeout } from '../../api/transport';
 import { PortableArchivePanel } from './PortableArchivePanel';
 
 const mocks = vi.hoisted(() => ({
@@ -82,25 +82,95 @@ function buttonWithText(container: HTMLElement, text: string): HTMLButtonElement
   return button;
 }
 
+const releasePending: Array<() => Promise<unknown>> = [];
+
+function deferred<T>(signal?: AbortSignal) {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  const abort = () => reject(signal?.reason);
+  const settled = promise.catch(() => undefined).finally(() => signal?.removeEventListener('abort', abort));
+  if (signal?.aborted) abort();
+  else signal?.addEventListener('abort', abort, { once: true });
+  releasePending.push(() => {
+    reject(new Error('portable archive fixture disposed'));
+    return settled;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('PortableArchivePanel', () => {
   let container: HTMLDivElement;
   let root: Root;
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     mocks.preview.mockResolvedValue({ preview });
     mocks.start.mockResolvedValue({ status: status('COMPLETED') });
-    mocks.status.mockImplementation(() => new Promise(() => {}));
+    mocks.status.mockImplementation((_operationId: string, signal?: AbortSignal) => deferred<{ status: PortableArchiveStatus }>(signal).promise);
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
+    const failures: unknown[] = [];
+    try {
+      await act(async () => root.unmount());
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await act(async () => {
+        await Promise.all(releasePending.splice(0).map((release) => release()));
+      });
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      container.remove();
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'portable archive fixture cleanup failed');
   });
+
+  it.each(['start', 'cancel'].flatMap((action) => ['success', 'unknown', 'conflict'].map((outcome) => ({ action, outcome }))))(
+    'starts no observation after unmount during $action $outcome',
+    async ({ action, outcome }) => {
+      const { promise: pending, resolve, reject } = deferred<{ status: PortableArchiveStatus }>();
+      mocks.start.mockReturnValue(action === 'start' ? pending : Promise.resolve({ status: status('CUT_READY') }));
+      mocks.cancel.mockReturnValue(pending);
+      await act(async () => root.render(<PortableArchivePanel locale="en" />));
+      await act(async () => {
+        setInputValue(input(container, 'text'), '/safe/archive.sappa');
+        container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+      });
+      await act(async () => {
+        setInputValue(input(container, 'password'), 'a safe passphrase');
+        container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+      });
+      if (action === 'cancel') await act(async () => buttonWithText(container, 'Cancel archive').click());
+      expect(action === 'start' ? mocks.start : mocks.cancel).toHaveBeenCalledTimes(1);
+      const reads = mocks.status.mock.calls.length;
+      await act(async () => root.render(null));
+      await act(async () => {
+        if (outcome === 'success') resolve({ status: status('ENCRYPTING') });
+        else
+          reject(
+            outcome === 'unknown'
+              ? new ApiCommandOutcomeUnknown(
+                  action === 'start' ? `/api/v1/portable-archives/${operationId}/start` : `/api/v1/portable-archives/${operationId}/cancel`,
+                  new Error('response lost'),
+                )
+              : new ApiCommandError('PORTABLE_ARCHIVE_NOT_CANCELLABLE', 409, undefined),
+          );
+      });
+      expect(mocks.status).toHaveBeenCalledTimes(reads);
+      expect(container.textContent).toBe('');
+    },
+  );
 
   it('requires an exact Core preview before collecting a passphrase and sends it once to start', async () => {
     await act(async () => root.render(<PortableArchivePanel locale="en" />));
@@ -133,6 +203,28 @@ describe('PortableArchivePanel', () => {
       destinationPath: '/safe/archive.sappa',
     });
     expect(container.querySelector('#portable-archive-passphrase')).toBeNull();
+  });
+
+  it('aborts an in-flight reconciliation and never starts its next attempt after unmount', async () => {
+    const { promise: pending, reject: failRead } = deferred<unknown>();
+    mocks.start.mockRejectedValue(new ApiCommandOutcomeUnknown(`/api/v1/portable-archives/${operationId}/start`, new Error('response lost')));
+    mocks.status.mockReturnValue(pending);
+    await act(async () => root.render(<PortableArchivePanel locale="en" />));
+    await act(async () => {
+      setInputValue(input(container, 'text'), '/safe/archive.sappa');
+      container.querySelector<HTMLFormElement>('form')?.requestSubmit();
+    });
+    await act(async () => {
+      setInputValue(input(container, 'password'), 'a safe passphrase');
+      container.querySelector<HTMLFormElement>('[data-testid="portable-archive-preview"]')?.requestSubmit();
+    });
+    expect(mocks.status).toHaveBeenCalledTimes(1);
+    const signal = mocks.status.mock.calls[0]?.[1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    await act(async () => root.render(null));
+    expect(signal.aborted).toBe(true);
+    await act(async () => failRead(new Error('late status failure')));
+    expect(mocks.status).toHaveBeenCalledTimes(1);
   });
 
   it('offers cancellation only during encryption, not while verification is authoritative', async () => {
@@ -217,7 +309,7 @@ describe('PortableArchivePanel', () => {
 
   it('reconciles a stale encryption cancellation against the Core-authoritative terminal state', async () => {
     mocks.start.mockResolvedValue({ status: status('ENCRYPTING') });
-    mocks.status.mockImplementationOnce(() => new Promise(() => {}));
+    mocks.status.mockImplementationOnce((_operationId: string, signal?: AbortSignal) => deferred<{ status: PortableArchiveStatus }>(signal).promise);
     mocks.status.mockResolvedValue({
       status: {
         ...status('COMPLETED'),
@@ -245,7 +337,7 @@ describe('PortableArchivePanel', () => {
     });
 
     expect(mocks.cancel).toHaveBeenCalledWith(operationId);
-    expect(mocks.status).toHaveBeenCalledWith(operationId);
+    expect(mocks.status).toHaveBeenCalledWith(operationId, expect.any(AbortSignal));
     expect(container.textContent).toContain('The archive was verified and published.');
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
@@ -276,8 +368,12 @@ describe('PortableArchivePanel', () => {
     expect(mocks.status).not.toHaveBeenCalled();
   });
 
-  it('reconciles a timed-out start against the same durable operation and renders the full final receipt', async () => {
-    mocks.start.mockRejectedValue(new ApiRequestTimeout(`/api/v1/portable-archives/${operationId}/start`, true));
+  it.each([
+    new ApiRequestTimeout(`/api/v1/portable-archives/${operationId}/start`, true),
+    new ApiCommandOutcomeUnknown(`/api/v1/portable-archives/${operationId}/start`, new Error('response lost')),
+    new ApiCommandError('INTERNAL_ERROR', 500, undefined),
+  ])('reconciles an uncertain start against the same durable operation and renders the full final receipt: %s', async (error) => {
+    mocks.start.mockRejectedValue(error);
     mocks.status.mockResolvedValue({
       status: {
         ...status('COMPLETED'),
@@ -298,7 +394,8 @@ describe('PortableArchivePanel', () => {
       await Promise.resolve();
     });
 
-    expect(mocks.status).toHaveBeenCalledWith(operationId);
+    expect(mocks.status).toHaveBeenCalledWith(operationId, expect.any(AbortSignal));
+    expect(mocks.start).toHaveBeenCalledTimes(1);
     const receipt = container.querySelector('[data-testid="portable-archive-receipt-facts"]');
     expect(receipt?.textContent).toContain('SAPPA01 v1');
     expect(receipt?.textContent).toContain(preview.cutDigest);

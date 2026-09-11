@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import { matchPath } from 'react-router';
 import type { StringKey } from '../i18n';
 import type { PageEntryProps } from '../pages/page-entry';
-import type { RouteId, RoutePath } from './route-paths';
+import { pathForRoute, type RouteId, type RoutePath } from './route-paths';
 
 export type NavigationGroup = 'today' | 'cognition' | 'run' | 'system';
 
@@ -27,7 +27,7 @@ export const NAVIGATION_GROUP_LABEL_KEYS: Readonly<Record<NavigationGroup, Strin
 export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
   {
     id: 'sources',
-    path: '/sources',
+    path: pathForRoute('sources'),
     group: 'cognition',
     labelKey: 'navigationSources',
     titleKey: 'sourcesTitle',
@@ -37,7 +37,7 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
   },
   {
     id: 'workshop',
-    path: '/workshop',
+    path: pathForRoute('workshop'),
     group: 'cognition',
     labelKey: 'navigationWorkshop',
     titleKey: 'workshopTitle',
@@ -47,7 +47,7 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
   },
   {
     id: 'hive',
-    path: '/hive',
+    path: pathForRoute('hive'),
     group: 'cognition',
     labelKey: 'navigationHive',
     titleKey: 'hiveTitle',
@@ -57,7 +57,7 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
   },
   {
     id: 'garden',
-    path: '/',
+    path: pathForRoute('garden'),
     group: 'today',
     labelKey: 'navigationGarden',
     titleKey: 'gardenTitle',
@@ -67,7 +67,7 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
   },
   {
     id: 'agents',
-    path: '/agents',
+    path: pathForRoute('agents'),
     group: 'run',
     labelKey: 'navigationAgents',
     titleKey: 'agentsTitle',
@@ -77,7 +77,7 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
   },
   {
     id: 'dataPrivacy',
-    path: '/data-privacy',
+    path: pathForRoute('dataPrivacy'),
     group: 'system',
     labelKey: 'dataPrivacyTitle',
     titleKey: 'dataPrivacyTitle',
@@ -87,7 +87,7 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
   },
   {
     id: 'settings',
-    path: '/settings',
+    path: pathForRoute('settings'),
     group: 'system',
     labelKey: 'settingsTitle',
     titleKey: 'settingsTitle',
@@ -97,7 +97,7 @@ export const CONTROL_CENTER_ROUTES: readonly ControlCenterRoute[] = [
   },
   {
     id: 'system',
-    path: '/system',
+    path: pathForRoute('system'),
     group: 'system',
     labelKey: 'systemTitle',
     titleKey: 'systemTitle',

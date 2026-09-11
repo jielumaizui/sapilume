@@ -45,7 +45,7 @@ import {
 } from './source-evidence-sql.js';
 import { SqliteSourceExactQuoteIndexRepository } from './source-exact-quote-index-repository.js';
 
-/** SQLite SourceEvidence adapter. Every statement is confined to se_* tables. */
+/** SQLite SourceEvidence adapter, including Source projection watermark reads. */
 export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorRepository implements SourceEvidenceRepository {
   readonly exactQuoteIndex: SqliteSourceExactQuoteIndexRepository;
 
@@ -132,15 +132,14 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
       `SELECT ${REVISION_COLUMNS.split(',')
         .map((column) => `revision.${column.trim()}`)
         .join(', ')},
-              inbox.acceptance_seq, turn.stop_cycle
+              turn.acceptance_seq, turn.stop_cycle
        FROM se_connector_turns AS turn
-       JOIN se_connector_inbox AS inbox USING (connector_turn_id)
        JOIN se_source_revisions AS revision ON revision.source_revision_id = turn.source_revision_id
        WHERE turn.agent_registration_id = ?
          AND turn.connector_installation_id = ?
          AND turn.native_session_id = ?
-         AND inbox.acceptance_seq > ?
-       ORDER BY inbox.acceptance_seq ${descending ? 'DESC' : 'ASC'}
+         AND turn.acceptance_order_known = 1 AND turn.acceptance_seq > ?
+       ORDER BY turn.acceptance_seq ${descending ? 'DESC' : 'ASC'}
        LIMIT ?`,
       input.agentRegistrationId,
       input.connectorInstallationId,
@@ -153,6 +152,25 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
       acceptanceSeq: row.acceptance_seq,
       stopCycle: row.stop_cycle,
     }));
+  }
+
+  findStreamOrderGap(input: { agentRegistrationId: string; connectorInstallationId: string; nativeSessionId: string }): {
+    sourceRevisionId: string;
+    sourceId: string;
+  } | null {
+    return (
+      this.db.get<{ sourceRevisionId: string; sourceId: string }>(
+        `SELECT revision.source_revision_id AS sourceRevisionId, revision.source_id AS sourceId
+       FROM se_connector_turns AS turn
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = turn.source_revision_id
+       WHERE turn.agent_registration_id = ? AND turn.connector_installation_id = ?
+         AND turn.native_session_id = ? AND turn.acceptance_order_known = 0
+       ORDER BY turn.connector_turn_id LIMIT 1`,
+        input.agentRegistrationId,
+        input.connectorInstallationId,
+        input.nativeSessionId,
+      ) ?? null
+    );
   }
 
   insertRevision(input: {
@@ -364,7 +382,20 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   }
 
   findLatestSpanJoinByRole(role: 'AGENT_GENERATED'): EvidenceSpanJoin | null {
-    return this.spanJoins('evidence.role = ?', [role], 'inbox.acceptance_seq DESC, span.start_utf8_byte DESC', 1)[0] ?? null;
+    return (
+      this.spanJoins(
+        `evidence.role = ? AND turn.acceptance_order_known = 1
+       AND NOT EXISTS (
+         SELECT 1 FROM se_connector_turns AS unordered_turn
+         JOIN se_evidence AS unordered_evidence USING (source_revision_id)
+         JOIN se_evidence_spans AS unordered_span USING (evidence_id)
+         WHERE unordered_turn.acceptance_order_known = 0 AND unordered_evidence.role = ?
+       )`,
+        [role, role],
+        'turn.acceptance_seq DESC, span.start_utf8_byte DESC',
+        1,
+      )[0] ?? null
+    );
   }
 
   findImportByRequestId(importRequestId: string): FileImportReceipt | null {

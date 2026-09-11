@@ -554,19 +554,8 @@ function rankCandidates(
   relation: readonly RankedCandidate[],
   continuous: readonly RankedCandidate[],
 ): readonly { revisionId: string; cognitionId: string }[] {
-  const combined = new Map<string, RankedCandidate>();
-  for (const lane of [lexical, vector, relation, continuous]) {
-    for (const candidate of lane) {
-      const current = combined.get(candidate.revisionId);
-      combined.set(candidate.revisionId, {
-        revisionId: candidate.revisionId,
-        cognitionId: candidate.cognitionId,
-        score: (current?.score ?? 0) + candidate.score,
-      });
-    }
-  }
-  if (combined.size === 0) return [];
-  const candidates = [...combined.values()].sort((left, right) => right.score - left.score || left.revisionId.localeCompare(right.revisionId));
+  const candidates = mergeLaneScores(lexical, vector, relation, continuous);
+  if (candidates.length === 0) return [];
   return db
     .all<{ revision_id: string; cognition_id: string }>(
       `WITH ranked AS (

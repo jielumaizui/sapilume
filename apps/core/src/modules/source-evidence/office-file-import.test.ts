@@ -109,7 +109,7 @@ afterEach(async () => {
   }
   for (const directory of directories.splice(0).reverse()) {
     try {
-      rmSync(directory, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
+      rmSync(directory, { recursive: true, force: true });
     } catch (error) {
       failures.push(error);
     }
@@ -437,7 +437,7 @@ describe('office file import owner chain', () => {
     expect(
       readdirSync(pool.stagingDir(), { recursive: true })
         .map(String)
-        .filter((name) => /(?:^|\/)(?:in|out|loc)-/.test(name)),
+        .filter((name) => /(?:^|[\\/])(?:in|out|loc)-/.test(name)),
     ).toEqual([]);
   }, 30_000);
 
@@ -468,7 +468,7 @@ describe('office file import owner chain', () => {
     expect(
       readdirSync(pool.stagingDir(), { recursive: true })
         .map(String)
-        .filter((name) => /(?:^|\/)(?:in|out|loc)-/.test(name)),
+        .filter((name) => /(?:^|[\\/])(?:in|out|loc)-/.test(name)),
     ).toEqual([]);
   }, 30_000);
 });

@@ -1,9 +1,10 @@
 import type { PortableArchivePreview, PortableArchiveStatus } from '@sapilume/core/control-center/portable-archive-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { portableArchiveClient } from '../../api/portable-archive-client';
-import { ApiCommandError, ApiRequestTimeout } from '../../api/transport';
+import { ApiCommandError, ApiCommandOutcomeUnknown, ApiRequestTimeout } from '../../api/transport';
+import { commandWasDefinitelyRejected } from '../../api/command-error';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
@@ -167,16 +168,27 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
   const [failure, setFailure] = useState<unknown>(null);
   const presentation = archivePresentation(status, reconciliationNeeded);
   const running = presentation.kind === 'ACTIVE';
+  const lifetime = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => {
+      controller.abort();
+      lifetime.current = null;
+    };
+  }, []);
 
   const reconcileStatus = useCallback(async (operationId: string, signal?: AbortSignal): Promise<PortableArchiveStatus | null> => {
-    if (signal?.aborted) return null;
+    signal = signal ?? lifetime.current?.signal;
+    if (signal === undefined || signal.aborted) return null;
     setReconciling(true);
     setFailure(null);
     let lastFailure: unknown = null;
     try {
       for (let attempt = 0; attempt < RETRIEVAL_ATTEMPTS; attempt += 1) {
         try {
-          const response = signal === undefined ? await portableArchiveClient.status(operationId) : await portableArchiveClient.status(operationId, signal);
+          if (signal.aborted) return null;
+          const response = await portableArchiveClient.status(operationId, signal);
           const next = response.status;
           if (signal?.aborted) return null;
           setStatus(next);
@@ -202,6 +214,7 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
     const poll = async (): Promise<void> => {
       try {
         const next = (await portableArchiveClient.status(preview.operationId, controller.signal)).status;
+        if (controller.signal.aborted) return;
         setStatus(next);
         if (archivePresentation(next, false).kind === 'ACTIVE' && !controller.signal.aborted) timer = setTimeout(() => void poll(), 250);
       } catch {
@@ -231,39 +244,47 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
   };
 
   const createPreview = async (): Promise<void> => {
+    const signal = lifetime.current?.signal;
+    if (signal === undefined || signal.aborted) return;
     setPreviewing(true);
     setFailure(null);
     setStatus(null);
     setReconciliationNeeded(false);
     try {
       const next = (await portableArchiveClient.preview()).preview;
+      if (signal.aborted) return;
       setPreview(next);
     } catch (error) {
+      if (signal.aborted) return;
       setPreview(null);
       setFailure(error);
     } finally {
-      setPreviewing(false);
+      if (!signal.aborted) setPreviewing(false);
     }
   };
 
   const start = async (): Promise<void> => {
-    if (preview === null) return;
+    const signal = lifetime.current?.signal;
+    if (preview === null || signal === undefined || signal.aborted) return;
     setFailure(null);
     const submittedPassphrase = passphrase;
     setPassphrase('');
     try {
-      setStatus(
-        (
-          await portableArchiveClient.start({
-            operationId: preview.operationId,
-            passphrase: submittedPassphrase,
-            destinationPath,
-          })
-        ).status,
-      );
+      const response = await portableArchiveClient.start({
+        operationId: preview.operationId,
+        passphrase: submittedPassphrase,
+        destinationPath,
+      });
+      if (signal.aborted) return;
+      setStatus(response.status);
     } catch (error) {
-      if (error instanceof ApiRequestTimeout && error.outcomeMayBeCommitted) {
-        await reconcileStatus(preview.operationId);
+      if (signal.aborted) return;
+      if (
+        error instanceof ApiCommandOutcomeUnknown ||
+        (error instanceof ApiRequestTimeout && error.outcomeMayBeCommitted) ||
+        (error instanceof ApiCommandError && !commandWasDefinitelyRejected(error))
+      ) {
+        await reconcileStatus(preview.operationId, signal);
         return;
       }
       setFailure(error);
@@ -271,13 +292,17 @@ export function PortableArchivePanel({ locale }: { locale: Locale }) {
   };
 
   const cancel = async (): Promise<void> => {
-    if (preview === null) return;
+    const signal = lifetime.current?.signal;
+    if (preview === null || signal === undefined || signal.aborted) return;
     setPassphrase('');
     try {
-      setStatus((await portableArchiveClient.cancel(preview.operationId)).status);
+      const response = await portableArchiveClient.cancel(preview.operationId);
+      if (signal.aborted) return;
+      setStatus(response.status);
     } catch (error) {
+      if (signal.aborted) return;
       if (error instanceof ApiCommandError && error.code === 'PORTABLE_ARCHIVE_NOT_CANCELLABLE') {
-        await reconcileStatus(preview.operationId);
+        await reconcileStatus(preview.operationId, signal);
         return;
       }
       setFailure(error);

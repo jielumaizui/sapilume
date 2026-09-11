@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -86,8 +87,10 @@ function command(overrides: Partial<ImportManualFileCommand> = {}): ImportManual
 }
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('source ingestion fixture cleanup failed', [
+    ...databases.map(() => () => databases.pop()?.close()),
+    ...directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 describe('global SourceIngestion composition', () => {
@@ -249,6 +252,30 @@ describe('global SourceIngestion composition', () => {
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_sources')?.count).toBe(1);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_import_receipts')?.count).toBe(1);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM dl_data_use_grants')?.count).toBe(1);
+  });
+
+  it('replays a committed import after its response is lost, while a new intent creates a new Source', async () => {
+    const { database, ingestion, enqueueCount } = harness();
+    const input = command({ mode: 'IMPORT_AND_DISTILL' });
+    await expect(
+      (async () => {
+        await ingestion.importManualFile(input);
+        throw new Error('response lost after commit');
+      })(),
+    ).rejects.toThrow('response lost after commit');
+
+    const replay = await ingestion.importManualFile(input);
+    expect(replay.outcome).toBe('REPLAYED');
+    expect(replay.distillationOperationId).toBe('distillation-1');
+    expect(enqueueCount()).toBe(1);
+    for (const table of ['se_sources', 'se_import_receipts', 'dl_data_use_grants'] as const) {
+      expect(database.get<{ count: number }>(`SELECT count(*) AS count FROM ${table}`)?.count).toBe(1);
+    }
+    const next = await ingestion.importManualFile({ ...input, importRequestId: 'explicit-new-import' });
+    expect(next.outcome).toBe('COMMITTED');
+    expect(next.sourceId).not.toBe(replay.sourceId);
+    expect(enqueueCount()).toBe(2);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM se_sources')?.count).toBe(2);
   });
 
   it('freezes the original distillation terminal result on replay without enqueuing again', async () => {

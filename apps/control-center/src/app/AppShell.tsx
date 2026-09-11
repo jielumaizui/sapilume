@@ -8,6 +8,7 @@ import { translate as t } from '../i18n';
 import { type InspectorDescriptor, parseInspectorDescriptor, writeInspectorDescriptor } from '../inspector/inspector-model';
 import { useUiPreferences } from '../preferences/UiPreferencesProvider';
 import { useSession } from '../session/SessionProvider';
+import { sessionCacheRevision } from '../session/session-state';
 import styles from './app-shell.module.css';
 import { EvidenceAnswerResults } from './EvidenceAnswerResults';
 import { retrievalDegradationMessage } from './retrieval-degradation';
@@ -88,9 +89,12 @@ export function AppShell() {
   const [localeBusy, setLocaleBusy] = useState(false);
   const [localeError, setLocaleError] = useState<unknown | null>(null);
   const [query, setQuery] = useState('');
-  const [searchResponse, setSearchResponse] = useState<GlobalSearchResponse | null>(null);
+  const [searchSnapshot, setSearchResponse] = useState<{ revision: string; value: GlobalSearchResponse } | null>(null);
   const [searchBusy, setSearchBusy] = useState(false);
-  const [searchError, setSearchError] = useState<unknown | null>(null);
+  const [searchFailure, setSearchError] = useState<{ revision: string; value: unknown } | null>(null);
+  const searchRevision = JSON.stringify([query.trim(), ...(['sources', 'workshop', 'hive'] as const).map((space) => sessionCacheRevision(session, space))]);
+  const searchResponse = searchSnapshot?.revision === searchRevision ? searchSnapshot.value : null;
+  const searchError = searchFailure?.revision === searchRevision ? searchFailure.value : null;
   const locale = session?.userControl.locale ?? 'en';
   const currentRoute = routeForPath(location.pathname);
   const inspectorOpen = parseInspectorDescriptor(new URLSearchParams(location.search)) !== null;
@@ -130,8 +134,8 @@ export function AppShell() {
       void import('../api/discovery-client')
         .then(({ discoveryClient }) => discoveryClient.search(normalized, controller.signal))
         .then(
-          (response) => !controller.signal.aborted && setSearchResponse(response),
-          (failure) => !controller.signal.aborted && setSearchError(failure),
+          (response) => !controller.signal.aborted && setSearchResponse({ revision: searchRevision, value: response }),
+          (failure) => !controller.signal.aborted && setSearchError({ revision: searchRevision, value: failure }),
         )
         .finally(() => !controller.signal.aborted && setSearchBusy(false));
     }, 180);
@@ -139,7 +143,7 @@ export function AppShell() {
       globalThis.clearTimeout(timeout);
       controller.abort();
     };
-  }, [query]);
+  }, [query, searchRevision]);
 
   if (session === null) return null;
 

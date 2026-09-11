@@ -63,7 +63,10 @@ export function freePort(): Promise<number> {
     const server = createServer();
     server.listen(0, '127.0.0.1', () => {
       const port = (server.address() as AddressInfo).port;
-      server.close(() => resolve(port));
+      server.close((error) => {
+        if (process.platform === 'win32' && error !== undefined) reject(error);
+        else resolve(port);
+      });
     });
     server.on('error', reject);
   });

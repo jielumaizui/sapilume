@@ -11,16 +11,12 @@ export interface OpenCodePluginExpectation {
   readonly installationId: string;
 }
 
-function quoted(value: string): string {
-  return JSON.stringify(value);
-}
-
 /** The one owned host entry point; OpenCode discovers this file in its documented global plugin directory. */
 export function openCodePluginSource(expectation: OpenCodePluginExpectation): string {
   return [
     SAPILUME_OPENCODE_PLUGIN_HEADER,
-    `import { createSapilumeOpenCodePlugin } from ${quoted(pathToFileURL(expectation.bridgePluginPath).href)};`,
-    `export default createSapilumeOpenCodePlugin({ bridgeEnvironment: { installationIdPath: ${quoted(expectation.installationIdPath)} } });`,
+    `import { createSapilumeOpenCodePlugin } from ${JSON.stringify(pathToFileURL(expectation.bridgePluginPath).href)};`,
+    `export default createSapilumeOpenCodePlugin({ bridgeEnvironment: { installationIdPath: ${JSON.stringify(expectation.installationIdPath)} } });`,
     '',
   ].join('\n');
 }

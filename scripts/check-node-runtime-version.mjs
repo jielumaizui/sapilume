@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, constants, lstatSync, openSync, readFileSync, readSync, readdirSync } from 'node:fs';
+import { lstatSync, readFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,6 +16,7 @@ import {
   toolchainInventoryBytes,
 } from './node-toolchain-contract.mjs';
 import { requirePublishedNodeRuntime } from './node-toolchain-runtime.mjs';
+import { sha256File } from './node-toolchain-archive.mjs';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -25,21 +26,6 @@ function fail(message) {
 
 function sha256Bytes(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
-}
-
-function sha256File(path) {
-  const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  const hash = createHash('sha256');
-  const buffer = Buffer.allocUnsafe(64 * 1024);
-  try {
-    for (;;) {
-      const bytes = readSync(descriptor, buffer);
-      if (bytes === 0) return hash.digest('hex');
-      hash.update(buffer.subarray(0, bytes));
-    }
-  } finally {
-    closeSync(descriptor);
-  }
 }
 
 function fileDescriptor(root, path, modeClass) {
@@ -106,19 +92,27 @@ function receiptBytes(receipt) {
   return Buffer.from(fields.join(''), 'utf8');
 }
 
-async function runPnpmVersion(nodeExecutable, pnpmEntrypoint) {
+export async function runPnpmVersion(nodeExecutable, pnpmEntrypoint) {
   let networkHits = 0;
-  const sentinel = createServer(() => {
+  let primaryFailure;
+  const sentinel = createServer((_request, response) => {
     networkHits += 1;
+    if (process.platform === 'win32') {
+      response.writeHead(503, { Connection: 'close' });
+      response.end();
+    }
   });
-  await new Promise((resolveListen, rejectListen) => {
-    sentinel.once('error', rejectListen);
-    sentinel.listen(0, '127.0.0.1', resolveListen);
-  });
-  const address = sentinel.address();
-  if (address === null || typeof address === 'string') fail('network sentinel could not bind a loopback port');
-  const proxy = `http://127.0.0.1:${address.port}`;
   try {
+    await new Promise((resolveListen, rejectListen) => {
+      sentinel.once('error', rejectListen);
+      sentinel.listen(0, '127.0.0.1', () => {
+        sentinel.off('error', rejectListen);
+        resolveListen();
+      });
+    });
+    const address = sentinel.address();
+    if (address === null || typeof address === 'string') fail('network sentinel could not bind a loopback port');
+    const proxy = `http://127.0.0.1:${address.port}`;
     const result = await new Promise((resolveResult, rejectResult) => {
       const child = spawn(nodeExecutable, [pnpmEntrypoint, '--version'], {
         cwd: REPO_ROOT,
@@ -135,25 +129,85 @@ async function runPnpmVersion(nodeExecutable, pnpmEntrypoint) {
           COREPACK_HOME: '',
         },
         stdio: ['ignore', 'pipe', 'pipe'],
+        ...(process.platform === 'win32' ? { windowsHide: true } : {}),
       });
       let stdout = '';
       let stderr = '';
+      let outputBytes = 0;
+      let failure;
+      let closeDeadline;
+      const stop = (error) => {
+        failure ??= error;
+        if (closeDeadline !== undefined) return;
+        clearTimeout(deadline);
+        closeDeadline = setTimeout(() => {
+          rejectResult(new AggregateError([failure, new Error('pnpm version child did not close within 2 seconds')], 'pnpm version cleanup failed'));
+        }, 2_000);
+        if (child.pid !== undefined && child.exitCode === null && child.signalCode === null && !child.kill()) {
+          failure = new AggregateError([failure, new Error('pnpm version child termination was not accepted')], 'pnpm version termination failed');
+        }
+      };
+      const deadline = process.platform === 'win32' ? setTimeout(() => stop(new Error('pnpm version check exceeded 10 seconds')), 10_000) : undefined;
       child.stdout.on('data', (chunk) => {
+        if (process.platform === 'win32') {
+          outputBytes += chunk.length;
+          if (outputBytes > 64 * 1024) {
+            stop(new Error('pnpm version output exceeded 64 KiB'));
+            return;
+          }
+        }
         stdout += String(chunk);
       });
       child.stderr.on('data', (chunk) => {
+        if (process.platform === 'win32') {
+          outputBytes += chunk.length;
+          if (outputBytes > 64 * 1024) {
+            stop(new Error('pnpm version output exceeded 64 KiB'));
+            return;
+          }
+        }
         stderr += String(chunk);
       });
-      child.once('error', rejectResult);
-      child.once('close', (code) => resolveResult({ code, stdout, stderr }));
+      child.once('error', (error) => {
+        if (process.platform === 'win32') stop(error);
+        else rejectResult(error);
+      });
+      child.once('close', (code) => {
+        clearTimeout(deadline);
+        clearTimeout(closeDeadline);
+        if (failure !== undefined) rejectResult(failure);
+        else resolveResult({ code, stdout, stderr });
+      });
     });
     if (result.code !== 0 || result.stdout !== `${PNPM_VERSION}\n`) {
       fail(`published pnpm did not report its exact version: ${result.stderr.trim()}`);
     }
     await new Promise((resolveTurn) => setImmediate(resolveTurn));
     if (networkHits !== 0) fail('published pnpm attempted network access during the version self-check');
+  } catch (error) {
+    primaryFailure = error;
+    throw error;
   } finally {
-    await new Promise((resolveClose) => sentinel.close(resolveClose));
+    if (process.platform === 'win32') {
+      if (sentinel.listening) {
+        try {
+          await new Promise((resolveClose, rejectClose) => {
+            const deadline = setTimeout(() => rejectClose(new Error('pnpm network sentinel did not close within 2 seconds')), 2_000);
+            sentinel.close((error) => {
+              clearTimeout(deadline);
+              if (error === undefined) resolveClose();
+              else rejectClose(error);
+            });
+            sentinel.closeAllConnections();
+          });
+        } catch (error) {
+          if (primaryFailure !== undefined) throw new AggregateError([primaryFailure, error], 'pnpm version check and sentinel cleanup failed');
+          throw error;
+        }
+      }
+    } else {
+      await new Promise((resolveClose) => sentinel.close(resolveClose));
+    }
   }
 }
 
@@ -222,7 +276,9 @@ async function main() {
   process.stdout.write(`${receiptBytes(receipt).toString('utf8')}\n`);
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-  process.exitCode = 1;
-});
+if (resolve(process.argv[1] ?? '') === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}

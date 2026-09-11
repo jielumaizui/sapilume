@@ -1,197 +1,42 @@
 import type {
   DisplayCacheBackend,
-  DisplayCacheDescriptor,
   DisplayCacheDescriptors,
   DisplayCacheKey,
   DisplayCachePurgeInput,
   DisplayCacheRecord,
   DisplayCacheSpace,
 } from './display-cache-contract';
+import {
+  advanceCondition,
+  CACHE_CONDITION_KEY,
+  CACHE_ENTRY_MAX_BYTES,
+  CACHE_HIGH_BYTES,
+  CACHE_HIGH_RECORDS,
+  CACHE_LOW_BYTES,
+  CACHE_LOW_RECORDS,
+  CACHE_TTL_MS,
+  conditionAccepts,
+  conditionVersion,
+  descriptorMatches,
+  displayCacheCondition,
+  displayCacheKey,
+  displayCacheLookupKey,
+  encodedBytes,
+  INITIAL_CACHE_CONDITION,
+  isDisplayCacheRecord,
+  isQuotaExceeded,
+  latestPointerMismatches,
+  purgeMatches,
+  type DisplayCacheCondition,
+} from './display-cache-policy';
+
+export { displayCacheKey } from './display-cache-policy';
 
 const CACHE_DATABASE = 'sapilume-display-cache';
-const CACHE_DATABASE_VERSION = 3;
+const CACHE_DATABASE_VERSION = 4;
 const CACHE_OPEN_TIMEOUT_MS = 250;
 const CACHE_STORE = 'records';
 const CACHE_LATEST_STORE = 'latest';
-const CACHE_CONDITION_KEY = '\u0000sapilume-display-cache-condition';
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1_000;
-const CACHE_MAX_RECORDS = 2_048;
-const CACHE_MAX_BYTES = 64 * 1024 * 1024;
-const CACHE_HIGH_RECORDS = Math.floor(CACHE_MAX_RECORDS * 0.75);
-const CACHE_LOW_RECORDS = Math.floor(CACHE_MAX_RECORDS * 0.5);
-const CACHE_HIGH_BYTES = Math.floor(CACHE_MAX_BYTES * 0.75);
-const CACHE_LOW_BYTES = Math.floor(CACHE_MAX_BYTES * 0.5);
-const CACHE_ENTRY_MAX_BYTES: Readonly<Record<DisplayCacheSpace, number>> = {
-  sources: 512 * 1024,
-  workshop: 512 * 1024,
-  hive: 2 * 1024 * 1024,
-};
-
-interface DisplayCacheCondition {
-  readonly lookupKey: typeof CACHE_CONDITION_KEY;
-  readonly kind: 'DISPLAY_CACHE_CONDITION';
-  readonly installation: string;
-  readonly userId: string;
-  readonly descriptors: DisplayCacheDescriptors;
-}
-
-function isDisplayCacheDescriptor(value: unknown): value is DisplayCacheDescriptor {
-  if (typeof value !== 'object' || value === null) return false;
-  const descriptor = value as Partial<DisplayCacheDescriptor>;
-  return (
-    Number.isSafeInteger(descriptor.generation) &&
-    descriptor.generation! >= 0 &&
-    Number.isSafeInteger(descriptor.permissionGeneration) &&
-    descriptor.permissionGeneration! >= 0 &&
-    Number.isSafeInteger(descriptor.deletionGeneration) &&
-    descriptor.deletionGeneration! >= 0 &&
-    Number.isSafeInteger(descriptor.schemaVersion) &&
-    descriptor.schemaVersion! >= 1 &&
-    Number.isSafeInteger(descriptor.watermark) &&
-    descriptor.watermark! >= 0
-  );
-}
-
-function isDisplayCacheCondition(value: unknown): value is DisplayCacheCondition {
-  if (typeof value !== 'object' || value === null) return false;
-  const condition = value as Partial<DisplayCacheCondition>;
-  return (
-    condition.lookupKey === CACHE_CONDITION_KEY &&
-    condition.kind === 'DISPLAY_CACHE_CONDITION' &&
-    typeof condition.installation === 'string' &&
-    condition.installation.length > 0 &&
-    typeof condition.userId === 'string' &&
-    condition.userId.length > 0 &&
-    typeof condition.descriptors === 'object' &&
-    condition.descriptors !== null &&
-    isDisplayCacheDescriptor(condition.descriptors.sources) &&
-    isDisplayCacheDescriptor(condition.descriptors.workshop) &&
-    isDisplayCacheDescriptor(condition.descriptors.hive)
-  );
-}
-
-function displayCacheCondition(installation: string, userId: string, descriptors: DisplayCacheDescriptors): DisplayCacheCondition {
-  return {
-    lookupKey: CACHE_CONDITION_KEY,
-    kind: 'DISPLAY_CACHE_CONDITION',
-    installation,
-    userId,
-    descriptors,
-  };
-}
-
-function descriptorMatches(key: DisplayCacheKey, descriptor: DisplayCacheDescriptor): boolean {
-  return (
-    key.generation === descriptor.generation &&
-    key.permissionGeneration === descriptor.permissionGeneration &&
-    key.deletionGeneration === descriptor.deletionGeneration &&
-    key.schemaVersion === descriptor.schemaVersion &&
-    key.watermark === descriptor.watermark
-  );
-}
-
-function conditionAccepts(condition: DisplayCacheCondition, key: DisplayCacheKey): boolean {
-  return condition.installation === key.installation && condition.userId === key.userId && descriptorMatches(key, condition.descriptors[key.space]);
-}
-
-function purgeMatches(record: DisplayCacheRecord<unknown>, input: DisplayCachePurgeInput): boolean {
-  return (
-    record.key.installation === input.installation &&
-    record.key.userId === input.userId &&
-    (input.space === undefined || record.key.space === input.space) &&
-    (input.queryKey === undefined || record.key.queryKey === input.queryKey) &&
-    (input.generation === undefined || record.key.generation === input.generation) &&
-    (input.permissionGeneration === undefined || record.key.permissionGeneration === input.permissionGeneration) &&
-    (input.deletionGeneration === undefined || record.key.deletionGeneration === input.deletionGeneration)
-  );
-}
-
-export function displayCacheKey(key: DisplayCacheKey): string {
-  return [
-    key.installation,
-    key.userId,
-    key.space,
-    key.queryKey,
-    key.generation,
-    key.permissionGeneration,
-    key.deletionGeneration,
-    key.schemaVersion,
-    key.watermark,
-    key.layoutVersion ?? 'none',
-  ].join('\u0000');
-}
-
-function displayCacheLookupKey(key: Omit<DisplayCacheKey, 'layoutVersion'>): string {
-  return [
-    key.installation,
-    key.userId,
-    key.space,
-    key.queryKey,
-    key.generation,
-    key.permissionGeneration,
-    key.deletionGeneration,
-    key.schemaVersion,
-    key.watermark,
-  ].join('\u0000');
-}
-
-function encodedBytes(value: unknown): number {
-  return new TextEncoder().encode(JSON.stringify(value)).byteLength;
-}
-
-function isQuotaExceeded(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'name' in error && error.name === 'QuotaExceededError';
-}
-
-function isDisplayCacheKey(value: unknown): value is DisplayCacheKey {
-  if (typeof value !== 'object' || value === null) return false;
-  const key = value as Partial<DisplayCacheKey>;
-  return (
-    typeof key.installation === 'string' &&
-    key.installation.length > 0 &&
-    typeof key.userId === 'string' &&
-    key.userId.length > 0 &&
-    (key.space === 'sources' || key.space === 'workshop' || key.space === 'hive') &&
-    typeof key.queryKey === 'string' &&
-    Number.isSafeInteger(key.generation) &&
-    key.generation! >= 0 &&
-    Number.isSafeInteger(key.permissionGeneration) &&
-    key.permissionGeneration! >= 0 &&
-    Number.isSafeInteger(key.deletionGeneration) &&
-    key.deletionGeneration! >= 0 &&
-    Number.isSafeInteger(key.schemaVersion) &&
-    key.schemaVersion! >= 1 &&
-    Number.isSafeInteger(key.watermark) &&
-    key.watermark! >= 0 &&
-    (key.layoutVersion === null || (Number.isSafeInteger(key.layoutVersion) && key.layoutVersion! >= 1))
-  );
-}
-
-function isDisplayCacheRecord(value: unknown): value is DisplayCacheRecord<unknown> {
-  if (typeof value !== 'object' || value === null) return false;
-  const record = value as Partial<DisplayCacheRecord<unknown>>;
-  return (
-    isDisplayCacheKey(record.key) &&
-    record.cacheKey === displayCacheKey(record.key) &&
-    record.lookupKey === displayCacheLookupKey(record.key) &&
-    Number.isSafeInteger(record.byteSize) &&
-    record.byteSize! >= 0 &&
-    Number.isSafeInteger(record.storedAtMs) &&
-    Number.isSafeInteger(record.lastAccessedAtMs) &&
-    Number.isSafeInteger(record.expiresAtMs) &&
-    record.expiresAtMs! > record.storedAtMs!
-  );
-}
-
-function latestPointerMismatches(record: unknown, lookupKey: string, cacheKey: string): boolean {
-  if (typeof record !== 'object' || record === null) return false;
-  const candidate = record as { readonly cacheKey?: unknown; readonly lookupKey?: unknown };
-  return (
-    (typeof candidate.cacheKey === 'string' && candidate.cacheKey !== cacheKey) ||
-    (typeof candidate.lookupKey === 'string' && candidate.lookupKey !== lookupKey)
-  );
-}
-
 export class DisplayCacheEntryTooLarge extends Error {
   constructor(
     readonly byteSize: number,
@@ -205,7 +50,11 @@ export class DisplayCacheEntryTooLarge extends Error {
 export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
   private readonly entries = new Map<string, DisplayCacheRecord<unknown>>();
   private readonly latestEntries = new Map<string, string>();
-  private condition: DisplayCacheCondition | null = null;
+  private condition: DisplayCacheCondition = INITIAL_CACHE_CONDITION;
+
+  async version(): Promise<number> {
+    return conditionVersion(this.condition);
+  }
 
   async get<T>(key: string): Promise<DisplayCacheRecord<T> | null> {
     return (this.entries.get(key) as DisplayCacheRecord<T> | undefined) ?? null;
@@ -230,8 +79,8 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     return touched;
   }
 
-  async put<T>(record: DisplayCacheRecord<T>): Promise<boolean> {
-    if (this.condition !== null && !conditionAccepts(this.condition, record.key)) return false;
+  async put<T>(record: DisplayCacheRecord<T>, expectedVersion: number): Promise<boolean> {
+    if (conditionVersion(this.condition) !== expectedVersion || !conditionAccepts(this.condition, record.key)) return false;
     for (const entry of this.entries.values()) {
       if (
         entry.expiresAtMs <= record.storedAtMs ||
@@ -252,15 +101,25 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     return [...this.entries.values()];
   }
 
-  async reconcile(installation: string, userId: string, descriptors: DisplayCacheDescriptors, nowMs: number): Promise<void> {
-    const condition = displayCacheCondition(installation, userId, descriptors);
+  async reconcile(
+    installation: string,
+    userId: string,
+    sessionId: string,
+    descriptors: DisplayCacheDescriptors,
+    nowMs: number,
+    expectedVersion: number,
+  ): Promise<number | null> {
+    if (conditionVersion(this.condition) !== expectedVersion) return null;
+    const condition = displayCacheCondition(installation, userId, sessionId, descriptors, advanceCondition(this.condition).version);
     this.condition = condition;
     for (const record of this.entries.values()) {
       if (!isDisplayCacheRecord(record) || record.expiresAtMs <= nowMs || !conditionAccepts(condition, record.key)) this.deleteEntry(record);
     }
+    return condition.version;
   }
 
   async purge(input: DisplayCachePurgeInput): Promise<void> {
+    this.condition = advanceCondition(this.condition);
     for (const record of this.entries.values()) {
       if (!isDisplayCacheRecord(record) || purgeMatches(record, input)) this.deleteEntry(record);
     }
@@ -270,6 +129,7 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
     const records = [...this.entries.values()].filter(isDisplayCacheRecord);
     let bytes = records.reduce((total, record) => total + record.byteSize, 0);
     if (!force && records.length <= CACHE_HIGH_RECORDS && bytes <= CACHE_HIGH_BYTES) return;
+    this.condition = advanceCondition(this.condition);
     const ordered = records.slice().sort((left, right) => left.lastAccessedAtMs - right.lastAccessedAtMs || left.cacheKey.localeCompare(right.cacheKey));
     const targetRecords = force ? Math.floor(records.length / 2) : CACHE_LOW_RECORDS;
     const targetBytes = force ? Math.floor(bytes / 2) : CACHE_LOW_BYTES;
@@ -290,6 +150,7 @@ export class InMemoryDisplayCacheBackend implements DisplayCacheBackend {
   }
 
   async clear(): Promise<void> {
+    this.condition = advanceCondition(this.condition);
     this.entries.clear();
     this.latestEntries.clear();
   }
@@ -308,8 +169,35 @@ function deleteIndexedRecord(store: IDBObjectStore, latest: IDBObjectStore, reco
   };
 }
 
+function advanceIndexedCondition(latest: IDBObjectStore, transaction: IDBTransaction, reject: (error: unknown) => void): void {
+  const request = latest.get(CACHE_CONDITION_KEY);
+  request.onsuccess = () => {
+    try {
+      latest.put(advanceCondition(request.result));
+    } catch (error) {
+      reject(error);
+      transaction.abort();
+    }
+  };
+}
+
 export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
   private dbPromise: Promise<IDBDatabase> | null = null;
+
+  async version(): Promise<number> {
+    const db = await this.open();
+    return new Promise((resolve, reject) => {
+      const request = db.transaction(CACHE_LATEST_STORE, 'readonly').objectStore(CACHE_LATEST_STORE).get(CACHE_CONDITION_KEY);
+      request.onsuccess = () => {
+        try {
+          resolve(conditionVersion(request.result));
+        } catch (error) {
+          reject(error);
+        }
+      };
+      request.onerror = () => reject(request.error);
+    });
+  }
 
   async get<T>(key: string): Promise<DisplayCacheRecord<T> | null> {
     const db = await this.open();
@@ -370,7 +258,7 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
     });
   }
 
-  async put<T>(record: DisplayCacheRecord<T>): Promise<boolean> {
+  async put<T>(record: DisplayCacheRecord<T>, expectedVersion: number): Promise<boolean> {
     const db = await this.open();
     return new Promise((resolve, reject) => {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
@@ -380,7 +268,14 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
       let stored = false;
       conditionRequest.onsuccess = () => {
         const persistedCondition = conditionRequest.result as unknown;
-        if (persistedCondition !== undefined && (!isDisplayCacheCondition(persistedCondition) || !conditionAccepts(persistedCondition, record.key))) return;
+        try {
+          if (conditionVersion(persistedCondition) !== expectedVersion) return;
+          if (!conditionAccepts(persistedCondition as DisplayCacheCondition, record.key)) return;
+        } catch (error) {
+          reject(error);
+          transaction.abort();
+          return;
+        }
         const records = store.getAll();
         records.onsuccess = () => {
           for (const candidate of records.result as unknown[]) {
@@ -423,30 +318,50 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
     });
   }
 
-  async reconcile(installation: string, userId: string, descriptors: DisplayCacheDescriptors, nowMs: number): Promise<void> {
+  async reconcile(
+    installation: string,
+    userId: string,
+    sessionId: string,
+    descriptors: DisplayCacheDescriptors,
+    nowMs: number,
+    expectedVersion: number,
+  ): Promise<number | null> {
     const db = await this.open();
-    const condition = displayCacheCondition(installation, userId, descriptors);
-    await new Promise<void>((resolve, reject) => {
+    return new Promise<number | null>((resolve, reject) => {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
       const store = transaction.objectStore(CACHE_STORE);
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
-      latest.put(condition);
-      const records = store.getAll();
-      records.onsuccess = () => {
-        for (const candidate of records.result as unknown[]) {
-          if (!isDisplayCacheRecord(candidate)) {
-            const invalid = candidate as Partial<DisplayCacheRecord<unknown>>;
-            if (typeof invalid.cacheKey === 'string') {
-              if (typeof invalid.lookupKey === 'string') {
-                deleteIndexedRecord(store, latest, invalid as Pick<DisplayCacheRecord<unknown>, 'cacheKey' | 'lookupKey'>);
-              } else store.delete(invalid.cacheKey);
-            }
-            continue;
-          }
-          if (candidate.expiresAtMs <= nowMs || !conditionAccepts(condition, candidate.key)) deleteIndexedRecord(store, latest, candidate);
+      let adoptedVersion: number | null = null;
+      const request = latest.get(CACHE_CONDITION_KEY);
+      request.onsuccess = () => {
+        let condition: DisplayCacheCondition;
+        try {
+          if (conditionVersion(request.result) !== expectedVersion) return;
+          condition = displayCacheCondition(installation, userId, sessionId, descriptors, advanceCondition(request.result).version);
+        } catch (error) {
+          reject(error);
+          transaction.abort();
+          return;
         }
+        latest.put(condition);
+        adoptedVersion = condition.version;
+        const records = store.getAll();
+        records.onsuccess = () => {
+          for (const candidate of records.result as unknown[]) {
+            if (!isDisplayCacheRecord(candidate)) {
+              const invalid = candidate as Partial<DisplayCacheRecord<unknown>>;
+              if (typeof invalid.cacheKey === 'string') {
+                if (typeof invalid.lookupKey === 'string') {
+                  deleteIndexedRecord(store, latest, invalid as Pick<DisplayCacheRecord<unknown>, 'cacheKey' | 'lookupKey'>);
+                } else store.delete(invalid.cacheKey);
+              }
+              continue;
+            }
+            if (candidate.expiresAtMs <= nowMs || !conditionAccepts(condition, candidate.key)) deleteIndexedRecord(store, latest, candidate);
+          }
+        };
       };
-      transaction.oncomplete = () => resolve();
+      transaction.oncomplete = () => resolve(adoptedVersion);
       transaction.onerror = () => reject(transaction.error);
       transaction.onabort = () => reject(transaction.error);
     });
@@ -458,6 +373,7 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
       const transaction = db.transaction([CACHE_STORE, CACHE_LATEST_STORE], 'readwrite');
       const store = transaction.objectStore(CACHE_STORE);
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
+      advanceIndexedCondition(latest, transaction, reject);
       const records = store.getAll();
       records.onsuccess = () => {
         for (const candidate of records.result as unknown[]) {
@@ -488,6 +404,7 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
         const records = (request.result as unknown[]).filter(isDisplayCacheRecord);
         let bytes = records.reduce((total, record) => total + record.byteSize, 0);
         if (!force && records.length <= CACHE_HIGH_RECORDS && bytes <= CACHE_HIGH_BYTES) return;
+        advanceIndexedCondition(latest, transaction, reject);
         const ordered = records.slice().sort((left, right) => left.lastAccessedAtMs - right.lastAccessedAtMs || left.cacheKey.localeCompare(right.cacheKey));
         const targetRecords = force ? Math.floor(records.length / 2) : CACHE_LOW_RECORDS;
         const targetBytes = force ? Math.floor(bytes / 2) : CACHE_LOW_BYTES;
@@ -540,8 +457,14 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
       const latest = transaction.objectStore(CACHE_LATEST_STORE);
       const condition = latest.get(CACHE_CONDITION_KEY);
       condition.onsuccess = () => {
-        latest.clear();
-        if (isDisplayCacheCondition(condition.result)) latest.put(condition.result);
+        try {
+          const next = advanceCondition(condition.result);
+          latest.clear();
+          latest.put(next);
+        } catch (error) {
+          reject(error);
+          transaction.abort();
+        }
       };
       transaction.oncomplete = () => resolve();
       transaction.onerror = () => reject(transaction.error);
@@ -551,11 +474,11 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
 
   private open(): Promise<IDBDatabase> {
     if (this.dbPromise !== null) return this.dbPromise;
-    this.dbPromise = this.openDatabase(false);
+    this.dbPromise = this.openDatabase();
     return this.dbPromise;
   }
 
-  private openDatabase(recovered: boolean): Promise<IDBDatabase> {
+  private openDatabase(): Promise<IDBDatabase> {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(CACHE_DATABASE, CACHE_DATABASE_VERSION);
       let settled = false;
@@ -584,12 +507,13 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
         store.createIndex('generation', [
           'key.installation',
           'key.userId',
+          'key.sessionId',
           'key.space',
           'key.generation',
           'key.permissionGeneration',
           'key.deletionGeneration',
         ]);
-        database.createObjectStore(CACHE_LATEST_STORE, { keyPath: 'lookupKey' });
+        database.createObjectStore(CACHE_LATEST_STORE, { keyPath: 'lookupKey' }).put(INITIAL_CACHE_CONDITION);
       };
       request.onsuccess = () => {
         const database = request.result;
@@ -610,23 +534,8 @@ export class IndexedDbDisplayCacheBackend implements DisplayCacheBackend {
         settled = true;
         globalThis.clearTimeout(timeout);
         this.dbPromise = null;
-        if (!recovered && request.error?.name === 'VersionError') {
-          const recovery = this.deleteDatabase().then(() => this.openDatabase(true));
-          this.dbPromise = recovery;
-          resolve(recovery);
-          return;
-        }
         reject(request.error);
       };
-    });
-  }
-
-  private deleteDatabase(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const request = indexedDB.deleteDatabase(CACHE_DATABASE);
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
-      request.onblocked = () => reject(new Error('DISPLAY_CACHE_RESET_BLOCKED'));
     });
   }
 }
@@ -636,6 +545,10 @@ export class IndexedDisplayCache {
     private readonly backend: DisplayCacheBackend,
     private readonly nowMs: () => number = () => Date.now(),
   ) {}
+
+  version(): Promise<number> {
+    return this.backend.version();
+  }
 
   async read<T>(key: DisplayCacheKey): Promise<DisplayCacheRecord<T> | null> {
     const cacheKey = displayCacheKey(key);
@@ -660,17 +573,21 @@ export class IndexedDisplayCache {
     return touched;
   }
 
-  async readMatching<T>(input: {
-    readonly installation: string;
-    readonly userId: string;
-    readonly space: DisplayCacheSpace;
-    readonly queryKey: string;
-    readonly generation: number;
-    readonly permissionGeneration: number;
-    readonly deletionGeneration: number;
-    readonly schemaVersion: number;
-    readonly watermark: number;
-  }): Promise<DisplayCacheRecord<T> | null> {
+  async readMatching<T>(
+    input: {
+      readonly installation: string;
+      readonly userId: string;
+      readonly sessionId: string;
+      readonly space: DisplayCacheSpace;
+      readonly queryKey: string;
+      readonly generation: number;
+      readonly permissionGeneration: number;
+      readonly deletionGeneration: number;
+      readonly schemaVersion: number;
+      readonly watermark: number;
+    },
+    expectedVersion: number,
+  ): Promise<DisplayCacheRecord<T> | null> {
     const match = await this.backend.latest<T>(displayCacheLookupKey(input));
     if (match === null) return null;
     if (!isDisplayCacheRecord(match)) {
@@ -679,10 +596,11 @@ export class IndexedDisplayCache {
       }
       return null;
     }
-    return this.read<T>(match.key);
+    const record = await this.read<T>(match.key);
+    return (await this.backend.version()) === expectedVersion ? record : null;
   }
 
-  async write<T>(key: DisplayCacheKey, value: T): Promise<boolean> {
+  async write<T>(key: DisplayCacheKey, value: T, expectedVersion: number): Promise<boolean> {
     const byteSize = encodedBytes(value);
     const limit = CACHE_ENTRY_MAX_BYTES[key.space];
     if (byteSize > limit) throw new DisplayCacheEntryTooLarge(byteSize, limit);
@@ -699,26 +617,33 @@ export class IndexedDisplayCache {
     };
     let stored: boolean;
     try {
-      stored = await this.backend.put(record);
+      stored = await this.backend.put(record, expectedVersion);
     } catch (error) {
       if (!isQuotaExceeded(error)) throw error;
-      await this.backend.evict(true);
       try {
-        stored = await this.backend.put(record);
-      } catch (retryError) {
-        if (!isQuotaExceeded(retryError)) throw retryError;
+        await this.backend.evict(true);
+      } catch (cleanupError) {
+        if (!isQuotaExceeded(cleanupError)) throw cleanupError;
         await this.backend.clear();
-        stored = await this.backend.put(record);
       }
+      return false;
     }
     if (stored) await this.backend.evict(false);
     return stored;
   }
 
-  async reconcile(installation: string, userId: string, descriptors: DisplayCacheDescriptors): Promise<void> {
+  async reconcile(
+    installation: string,
+    userId: string,
+    sessionId: string,
+    descriptors: DisplayCacheDescriptors,
+    expectedVersion: number,
+  ): Promise<number | null> {
     const nowMs = this.nowMs();
-    await this.backend.reconcile(installation, userId, descriptors, nowMs);
+    const adoptedVersion = await this.backend.reconcile(installation, userId, sessionId, descriptors, nowMs, expectedVersion);
+    if (adoptedVersion === null) return null;
     await this.backend.evict(false);
+    return adoptedVersion;
   }
 
   async purge(input: DisplayCachePurgeInput): Promise<void> {

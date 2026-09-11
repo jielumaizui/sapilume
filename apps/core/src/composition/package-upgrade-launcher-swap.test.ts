@@ -1,3 +1,4 @@
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -14,7 +15,26 @@ import type { InstallationLifecycleStore } from './installation-lifecycle-store.
 import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
 
 const roots: string[] = [];
+const scenarios: Array<ReturnType<typeof createPackageUpgradeScenario>> = [];
 afterEach(() => {
+  if (process.platform === 'win32') {
+    runAllCleanups('package upgrade fixture cleanup failed', [
+      ...scenarios
+        .splice(0)
+        .reverse()
+        .flatMap((scenario) => [
+          () => {
+            if (scenario.liveDatabase.isOpen) scenario.liveDatabase.close();
+          },
+          () => scenario.baton.release(),
+        ]),
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -133,6 +153,7 @@ describe.skipIf(process.platform !== 'win32')('package upgrade stable launcher r
     const created = mkdtempSync(join(tmpdir(), 'sapilume-launcher-swap-success-'));
     roots.push(created);
     const scenario = createPackageUpgradeScenario(created);
+    if (process.platform === 'win32') scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database } = scenario;
     const launcherPath = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
     const previousLauncher = readFileSync(launcherPath, 'utf8');
@@ -176,6 +197,7 @@ describe.skipIf(process.platform !== 'win32')('package upgrade stable launcher r
     const created = mkdtempSync(join(tmpdir(), 'sapilume-launcher-swap-rollback-'));
     roots.push(created);
     const scenario = createPackageUpgradeScenario(created);
+    if (process.platform === 'win32') scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database, previousPair } = scenario;
     const launcherPath = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
     const previousLauncher = readFileSync(launcherPath, 'utf8');
@@ -214,6 +236,7 @@ describe.skipIf(process.platform !== 'win32')('package upgrade stable launcher r
     const created = mkdtempSync(join(tmpdir(), 'sapilume-launcher-swap-foreign-'));
     roots.push(created);
     const scenario = createPackageUpgradeScenario(created);
+    if (process.platform === 'win32') scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database } = scenario;
     const launcherPath = join(installationRoot, 'control', 'launcher', 'sapilume-stable-launcher.cjs');
     const previousLauncher = readFileSync(launcherPath, 'utf8');

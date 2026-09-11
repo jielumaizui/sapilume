@@ -44,6 +44,25 @@ export function createCognitionModelResolver(dependencies: CognitionModelResolve
 
     const credentialSecret = profile.credentialRef === null ? null : await dependencies.readCredential(profile.credentialRef);
     if (profile.credentialRef !== null && credentialSecret === null) return null;
+    const current = dependencies.profiles().find((candidate) => candidate.profileId === profile.profileId);
+    if (
+      current === undefined ||
+      current.role !== 'LLM' ||
+      current.state !== 'active' ||
+      current.generation !== profile.generation ||
+      current.credentialRef !== profile.credentialRef ||
+      current.credentialFingerprint !== profile.credentialFingerprint ||
+      current.adapterKind !== profile.adapterKind ||
+      current.endpointUrl !== profile.endpointUrl ||
+      current.modelId !== profile.modelId ||
+      current.capabilityFingerprint !== profile.capabilityFingerprint ||
+      modelDestinationFingerprint(current.destination) !== modelDestinationFingerprint(profile.destination) ||
+      current.limits.kind !== 'LLM' ||
+      current.limits.inputBudgetTokens !== profile.limits.inputBudgetTokens ||
+      current.limits.outputBudgetTokens !== profile.limits.outputBudgetTokens ||
+      current.limits.timeoutMs !== profile.limits.timeoutMs
+    )
+      return null;
 
     return {
       adapter: dependencies.adapterFor({

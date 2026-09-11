@@ -12,6 +12,25 @@ import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.
 const directories: string[] = [];
 const cores: RunningCore[] = [];
 afterEach(async () => {
+  if (process.platform === 'win32') {
+    const failures: unknown[] = [];
+    for (const core of cores.splice(0).reverse()) {
+      try {
+        await core.close();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    for (const root of directories.splice(0).reverse()) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'diagnostics routes fixture cleanup failed');
+    return;
+  }
   while (cores.length > 0) await cores.pop()?.close();
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });

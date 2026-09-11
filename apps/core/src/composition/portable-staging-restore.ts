@@ -36,7 +36,7 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
     SELECT schema_family AS family, payload_kind AS kind, schema_version AS version, restore_epoch AS epoch
     FROM sl_schema_metadata WHERE metadata_id = 1
   `);
-  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 32, epoch: 0 })) {
+  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 33, epoch: 0 })) {
     throw new Error('PORTABLE_STAGING_SCHEMA_INVALID');
   }
   for (const table of [
@@ -135,7 +135,7 @@ export function verifyPortableOwnerReferences(database: SqliteDatabase): void {
 
 export function verifyPortableAutoincrementSeeds(database: SqliteDatabase): void {
   const primaryKeys = new Map<string, string>([
-    ['se_connector_inbox', 'acceptance_seq'],
+    ['se_connector_turns', 'acceptance_seq'],
     ['ct_evidence_qa_qualifications', 'qualification_sequence'],
     ['cg_topic_memberships', 'membership_seq'],
     ['cg_collection_items', 'item_seq'],
@@ -146,18 +146,19 @@ export function verifyPortableAutoincrementSeeds(database: SqliteDatabase): void
     ['app_cognition_moc_memberships', 'membership_seq'],
   ]);
   const rows = database.all<{ name: string; seq: number }>('SELECT name, seq FROM sqlite_sequence ORDER BY name');
+  const sequenceOwners = new Set(rows.map(({ name }) => name));
   for (const row of rows) {
     const key = primaryKeys.get(row.name);
-    if (
-      key === undefined ||
-      database.get<{ maximum: number }>(`SELECT COALESCE(MAX(${key}), 0) AS maximum FROM ${row.name}`)?.maximum !== row.seq ||
-      row.seq < 1
-    )
+    const maximum = key === undefined ? undefined : database.get<{ maximum: number }>(`SELECT COALESCE(MAX(${key}), 0) AS maximum FROM ${row.name}`)?.maximum;
+    // SQLite records the greatest AUTOINCREMENT value ever allocated. Empty
+    // INSERT...SELECT statements may materialize zero; deletes and failed
+    // UPSERT attempts may leave a valid gap above MAX(id).
+    if (key === undefined || maximum === undefined || !Number.isSafeInteger(maximum) || !Number.isSafeInteger(row.seq) || row.seq < 0 || maximum > row.seq)
       throw new Error('PORTABLE_STAGING_SEQUENCE_INVALID');
   }
   for (const [table, key] of primaryKeys) {
     const maximum = database.get<{ maximum: number }>(`SELECT COALESCE(MAX(${key}), 0) AS maximum FROM ${table}`)?.maximum;
-    if (maximum === undefined || maximum > 0 !== rows.some(({ name }) => name === table)) {
+    if (maximum === undefined || !Number.isSafeInteger(maximum) || (maximum > 0 && !sequenceOwners.has(table))) {
       throw new Error('PORTABLE_STAGING_SEQUENCE_INVALID');
     }
   }
@@ -202,7 +203,7 @@ export async function restorePortableArchiveToStaging(input: {
       },
       signal: input.signal,
     });
-    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 32) {
+    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 33) {
       throw new Error('PORTABLE_ARCHIVE_SCHEMA_UNSUPPORTED');
     }
     sourceEvidence.finalize(archive.cutCreatedAtMs);

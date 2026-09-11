@@ -287,6 +287,11 @@ export const AgentConnectorContextDeliveryResponseSchema = z
   });
 export type AgentConnectorContextDeliveryResponse = z.infer<typeof AgentConnectorContextDeliveryResponseSchema>;
 
+/** Frozen EMPTY packs remain replayable, but only PREPARED content belongs in an Agent host prompt. */
+export function agentConnectorContextForInjection(response: AgentConnectorContextDeliveryResponse): string | null {
+  return response.outcome === 'PREPARED' ? response.contextText : null;
+}
+
 export const AgentConnectorStatusResponseSchema = z
   .object({
     contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),

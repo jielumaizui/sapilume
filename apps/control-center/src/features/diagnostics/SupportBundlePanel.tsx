@@ -2,6 +2,7 @@ import type { SupportBundleCreateResponse, SupportBundlePreview } from '@sapilum
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { useEffect, useState } from 'react';
 import { diagnosticsClient } from '../../api/diagnostics-client';
+import { commandErrorText, commandWasDefinitelyRejected } from '../../api/command-error';
 import primitives from '../../components/primitives.module.css';
 import styles from './diagnostics.module.css';
 
@@ -19,7 +20,7 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
           creating: '正在创建…',
           change: '修改目标 / 重新预览',
           created: '支持包已创建',
-          failed: '支持包未创建；现有数据未被更改。',
+          unknown: '无法确认支持包是否已创建。请先检查保存位置；再次创建需要重新预览。',
         }
       : {
           eyebrow: 'Privacy protected',
@@ -32,13 +33,13 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
           creating: 'Creating…',
           change: 'Change destination / preview again',
           created: 'Support bundle created',
-          failed: 'No bundle was created; existing data was not changed.',
+          unknown: 'The bundle creation outcome is unknown. Check the save location before creating a fresh preview.',
         };
   const [preview, setPreview] = useState<SupportBundlePreview | null>(null);
   const [destinationPath, setDestinationPath] = useState('');
   const [created, setCreated] = useState<SupportBundleCreateResponse | null>(null);
   const [busy, setBusy] = useState<'preview' | 'create' | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   useEffect(() => {
     if (preview === null) return;
@@ -55,12 +56,12 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
 
   const loadPreview = async () => {
     setBusy('preview');
-    setFailed(false);
+    setFailure(null);
     setCreated(null);
     try {
       setPreview(await diagnosticsClient.previewSupportBundle());
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailure(commandErrorText(error, locale));
     } finally {
       setBusy(null);
     }
@@ -73,11 +74,11 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
     // or offers a second create with a consumed token.
     setPreview(null);
     setBusy('create');
-    setFailed(false);
+    setFailure(null);
     try {
       setCreated(await diagnosticsClient.createSupportBundle(previewId, destinationPath.trim()));
-    } catch {
-      setFailed(true);
+    } catch (error) {
+      setFailure(commandWasDefinitelyRejected(error) ? commandErrorText(error, locale) : copy.unknown);
     } finally {
       setBusy(null);
     }
@@ -122,7 +123,7 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
             onClick={() => {
               setPreview(null);
               setCreated(null);
-              setFailed(false);
+              setFailure(null);
             }}
           >
             {copy.change}
@@ -134,7 +135,7 @@ export function SupportBundlePanel({ locale }: { locale: Locale }) {
           {copy.created}: <code>{created.path}</code> ({created.bytes} bytes)
         </p>
       )}
-      {failed ? <p role="alert">{copy.failed}</p> : null}
+      {failure === null ? null : <p role="alert">{failure}</p>}
     </section>
   );
 }

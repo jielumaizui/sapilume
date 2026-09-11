@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { appendFileSync, mkdtempSync, openSync, closeSync, rmSync, truncateSync, writeSync } from 'node:fs';
 import { generateKeyPairSync } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -8,8 +9,21 @@ import { sapkgPublicReferencePrivateKey } from '../test-support/sapkg-reference-
 import { readVerifiedSapkg01 } from './package-format.js';
 
 const roots: string[] = [];
+
+function overwritePackageBytes(path: string, bytes: Buffer, offset: number): void {
+  const descriptor = openSync(path, 'r+');
+  try {
+    writeSync(descriptor, bytes, 0, bytes.length, offset);
+  } catch (error) {
+    productionResourceCleanupPolicy.rethrow(error, 'package fixture write and descriptor cleanup failed', [() => closeSync(descriptor)]);
+  }
+  closeSync(descriptor);
+}
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'fixture directory cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe('SAPKG01 authenticated package reader', () => {
@@ -41,9 +55,7 @@ describe('SAPKG01 authenticated package reader', () => {
     expect(() => readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: wrong })).toThrow('signature is invalid');
 
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
-    const fd = openSync(built.packagePath, 'r+');
-    writeSync(fd, Buffer.from('X'), 0, 1, verified.entries[0]!.contentOffset);
-    closeSync(fd);
+    overwritePackageBytes(built.packagePath, Buffer.from('X'), verified.entries[0]!.contentOffset);
     expect(() => readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey })).toThrow('entry digest differs');
 
     const clean = writeSapkgTestPackage({ root });
@@ -100,11 +112,9 @@ describe('SAPKG01 authenticated package reader', () => {
     );
 
     const oversizedManifest = writeSapkgTestPackage({ root });
-    let descriptor = openSync(oversizedManifest.packagePath, 'r+');
     const manifestLength = Buffer.alloc(4);
     manifestLength.writeUInt32BE(1024 * 1024 + 1);
-    writeSync(descriptor, manifestLength, 0, manifestLength.length, 8);
-    closeSync(descriptor);
+    overwritePackageBytes(oversizedManifest.packagePath, manifestLength, 8);
     expect(() => readVerifiedSapkg01({ packagePath: oversizedManifest.packagePath, signerPublicKey: oversizedManifest.publicKey })).toThrow(
       'manifest length is outside its bound',
     );
@@ -114,11 +124,9 @@ describe('SAPKG01 authenticated package reader', () => {
       packagePath: unsafeEntry.packagePath,
       signerPublicKey: unsafeEntry.publicKey,
     });
-    descriptor = openSync(unsafeEntry.packagePath, 'r+');
     const unsafeLength = Buffer.alloc(8);
     unsafeLength.writeBigUInt64BE(BigInt(Number.MAX_SAFE_INTEGER) + 1n);
-    writeSync(descriptor, unsafeLength, 0, unsafeLength.length, verified.entries[0]!.contentOffset - 8);
-    closeSync(descriptor);
+    overwritePackageBytes(unsafeEntry.packagePath, unsafeLength, verified.entries[0]!.contentOffset - 8);
     expect(() => readVerifiedSapkg01({ packagePath: unsafeEntry.packagePath, signerPublicKey: unsafeEntry.publicKey })).toThrow(
       'entry length is not a safe integer',
     );

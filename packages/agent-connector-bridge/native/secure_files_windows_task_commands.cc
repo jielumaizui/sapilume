@@ -6,7 +6,7 @@ namespace sapilume::secure_files {
 
 napi_value windows_install_core_task(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 5, &values))
+  if (!windows_string_arguments(env, info, 5, "WINDOWS_CORE_SERVICE_INVALID", &values))
     return nullptr;
   ComApartment apartment;
   if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
@@ -36,7 +36,7 @@ napi_value windows_install_core_task(napi_env env, napi_callback_info info) {
 
 napi_value windows_replace_core_task_if_exact(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 9, &values))
+  if (!windows_string_arguments(env, info, 9, "WINDOWS_CORE_SERVICE_INVALID", &values))
     return nullptr;
   ComApartment apartment;
   if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
@@ -76,7 +76,7 @@ napi_value windows_replace_core_task_if_exact(napi_env env, napi_callback_info i
 
 napi_value windows_run_core_task(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 5, &values))
+  if (!windows_string_arguments(env, info, 5, "WINDOWS_CORE_SERVICE_INVALID", &values))
     return nullptr;
   ComApartment apartment;
   if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
@@ -117,7 +117,7 @@ napi_value windows_run_core_task(napi_env env, napi_callback_info info) {
 
 napi_value windows_stop_core_task(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 5, &values))
+  if (!windows_string_arguments(env, info, 5, "WINDOWS_CORE_SERVICE_INVALID", &values))
     return nullptr;
   ComApartment apartment;
   if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
@@ -156,7 +156,7 @@ napi_value windows_stop_core_task(napi_env env, napi_callback_info info) {
 
 napi_value windows_remove_core_task_if_exact(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 5, &values))
+  if (!windows_string_arguments(env, info, 5, "WINDOWS_CORE_SERVICE_INVALID", &values))
     return nullptr;
   ComApartment apartment;
   if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {

@@ -13,6 +13,18 @@ const requiredPaths = Object.freeze([
 ]);
 
 afterEach(() => {
+  if (process.platform === 'win32') {
+    const failures = [];
+    for (const root of roots.splice(0).reverse()) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'script fixture cleanup failed');
+    return;
+  }
   while (roots.length > 0) rmSync(roots.pop(), { recursive: true, force: true });
 });
 

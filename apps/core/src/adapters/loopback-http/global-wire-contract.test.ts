@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { ContextPackExplanationResponseSchema, EvidenceAnswerQualificationStatusResponseSchema } from './contracts/context.js';
 import { DataUseGrantCommandSchema } from './contracts/data-lifecycle.js';
 import { GlobalSearchResponseSchema } from './contracts/discovery.js';
-import { HiveTileResponseSchema } from './contracts/hive.js';
+import { CognitionDetailResponseSchema, HiveTileResponseSchema } from './contracts/hive.js';
 import { ReadModelMetaSchema } from './contracts/read-model.js';
 import {
   CreateSourceFolderCommandSchema,
@@ -90,6 +90,39 @@ const retrievalTrace = {
 } as const;
 
 describe('Project-free multi-Agent connector wire', () => {
+  it.skipIf(process.platform !== 'win32').each([
+    [{ kind: 'STANDING' }, true],
+    [{ kind: 'EFFECTIVE_FROM', effectiveFromMs: 10 }, true],
+    [{ kind: 'EXPIRES_AT', expiresAtMs: 20 }, true],
+    [{ kind: 'EFFECTIVE_DURING', effectiveFromMs: 10, expiresAtMs: 20 }, true],
+    [{ kind: 'EFFECTIVE_DURING', effectiveFromMs: 20, expiresAtMs: 20 }, false],
+    [{ kind: 'EFFECTIVE_DURING', effectiveFromMs: 21, expiresAtMs: 20 }, false],
+    [{ kind: 'EFFECTIVE_FROM', effectiveFromMs: -1 }, false],
+    [{ kind: 'EXPIRES_AT', expiresAtMs: Number.MAX_SAFE_INTEGER + 1 }, false],
+    [{ kind: 'EFFECTIVE_WINDOW', effectiveFromMs: 10, expiresAtMs: 20 }, false],
+  ])('validates Hive detail temporal validity %j', (temporalValidity, accepted) => {
+    const detail = {
+      cognitionId: 'cognition-1',
+      cognitiveRevisionId: 'revision-1',
+      statement: 'canonical statement',
+      type: 'WorldClaim',
+      applicability: { summary: 'fixture', activities: [], objects: [], toolsTechnologies: [], environments: [], audiences: [] },
+      allowedInfluence: ['RETRIEVAL'],
+      temporalValidity,
+      uncertainty: 0,
+      assertion: 'AUTO_DERIVED',
+      provenanceHealth: 'HEALTHY',
+      sourceIds: [],
+      createdByOperationId: null,
+      evidenceRefs: [],
+      contextPackId: null,
+      quality: { freshness: 'FRESH', findings: [], findingCount: 0, findingsTruncated: false, evaluatedAtMs: 0 },
+    };
+    const result = CognitionDetailResponseSchema.safeParse(detail);
+    expect(result.success).toBe(accepted);
+    if (result.success) expect(result.data.temporalValidity).toEqual(temporalValidity);
+  });
+
   it('uses the shared v2 wire without Project resolution fields', () => {
     expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(14);
 

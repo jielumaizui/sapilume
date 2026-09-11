@@ -36,9 +36,24 @@ function waitForLoopbackBind(port: number, startedAtMs: number, signal: AbortSig
       settled = true;
       clearTimeout(timeout);
       if (retry !== undefined) clearTimeout(retry);
-      socket?.destroy();
+      const activeSocket = socket;
       socket = undefined;
       signal.removeEventListener('abort', aborted);
+      if (process.platform === 'win32' && activeSocket !== undefined) {
+        const closeTimeout = setTimeout(() => {
+          const cleanupError = new Error('isolated Core bind socket did not close');
+          reject(error === undefined ? cleanupError : new AggregateError([error, cleanupError], 'isolated Core bind and socket cleanup failed'));
+        }, 1_000);
+        activeSocket.once('close', (hadError: boolean) => {
+          clearTimeout(closeTimeout);
+          if (error !== undefined) reject(error);
+          else if (hadError) reject(new Error('isolated Core bind socket closed with an error'));
+          else resolve(elapsedMs!);
+        });
+        activeSocket.destroy();
+        return;
+      }
+      activeSocket?.destroy();
       if (error !== undefined) reject(error);
       else resolve(elapsedMs!);
     };
@@ -55,6 +70,14 @@ function waitForLoopbackBind(port: number, startedAtMs: number, signal: AbortSig
         finish(undefined, elapsedMs);
       });
       activeSocket.once('error', () => {
+        if (process.platform === 'win32') {
+          activeSocket.once('close', () => {
+            if (socket === activeSocket) socket = undefined;
+            if (!settled) retry = setTimeout(probe, 5);
+          });
+          activeSocket.destroy();
+          return;
+        }
         activeSocket.destroy();
         if (socket === activeSocket) socket = undefined;
         if (!settled) retry = setTimeout(probe, 5);
@@ -160,6 +183,83 @@ function closeIsolatedChild(child: ChildProcess, stderr: readonly Buffer[]): Pro
   });
 }
 
+function ownWindowsIsolatedChild(child: ChildProcess, stderr: readonly Buffer[]): (failedStartup: boolean) => Promise<void> {
+  let childClosed = false;
+  let closeCode: number | null = null;
+  let childError: Error | undefined;
+  const observeError = (error: Error): void => {
+    childError ??= error;
+  };
+  child.on('error', observeError);
+  const closed = new Promise<void>((resolve) =>
+    child.once('close', (code) => {
+      childClosed = true;
+      closeCode = code;
+      child.off('error', observeError);
+      resolve();
+    }),
+  );
+  let closing: Promise<void> | undefined;
+  return (failedStartup) => {
+    if (closing !== undefined) return closing;
+    closing = new Promise<void>((resolve, reject) => {
+      const failures: unknown[] = [];
+      let settled = false;
+      let force: NodeJS.Timeout | undefined;
+      let deadline: NodeJS.Timeout | undefined;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        if (force !== undefined) clearTimeout(force);
+        if (deadline !== undefined) clearTimeout(deadline);
+        if (childError !== undefined) failures.unshift(childError);
+        if (!childClosed) failures.push(new Error('isolated Core child did not close'));
+        else if (!failedStartup && closeCode !== 0) {
+          failures.push(new Error(`isolated Core shutdown failed (${closeCode}): ${Buffer.concat(stderr).toString('utf8')}`));
+        }
+        if (failures.length === 0) resolve();
+        else reject(failures.length === 1 ? failures[0] : new AggregateError(failures, 'isolated Core child cleanup failed'));
+      };
+      const kill = (signal: NodeJS.Signals): void => {
+        if (childClosed || child.exitCode !== null || child.signalCode !== null) return;
+        try {
+          if (!child.kill(signal)) failures.push(new Error(`isolated Core ${signal} was rejected`));
+        } catch (error) {
+          failures.push(error);
+        }
+      };
+      if (childClosed) {
+        finish();
+        return;
+      }
+      void closed.then(finish);
+      const exited = child.exitCode !== null || child.signalCode !== null;
+      force = setTimeout(
+        () => {
+          kill('SIGKILL');
+          deadline = setTimeout(finish, 1_000);
+        },
+        exited ? 0 : failedStartup ? 1_000 : 15_000,
+      );
+      if (exited) return;
+      if (failedStartup) kill('SIGTERM');
+      else {
+        try {
+          child.send('close', (error) => {
+            if (error == null || settled) return;
+            failures.push(error);
+            kill('SIGTERM');
+          });
+        } catch (error) {
+          failures.push(error);
+          kill('SIGTERM');
+        }
+      }
+    });
+    return closing;
+  };
+}
+
 function childRequest<T>(
   child: ChildProcess,
   request: Record<string, unknown>,
@@ -210,6 +310,7 @@ async function finishIsolatedCoreStartup(
   port: number,
   startedAtMs: number,
   bindMs: Promise<number>,
+  closeWindowsChild?: (failedStartup: boolean) => Promise<void>,
 ): Promise<IsolatedCore> {
   const ready = await new Promise<{ canonicalUrl: string; openUrl: string }>((resolve, reject) => {
     const cleanup = () => {
@@ -264,7 +365,7 @@ async function finishIsolatedCoreStartup(
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new Error('isolated Core returned invalid RSS');
         return value;
       }),
-    close: () => closeIsolatedChild(child, stderr),
+    close: () => (closeWindowsChild === undefined ? closeIsolatedChild(child, stderr) : closeWindowsChild(false)),
   };
 }
 
@@ -288,16 +389,25 @@ export async function startIsolatedCore(dataDir: string): Promise<IsolatedCore> 
     },
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
   });
+  const stderr: Buffer[] = [];
+  const closeWindowsChild = process.platform === 'win32' ? ownWindowsIsolatedChild(child, stderr) : undefined;
+  child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
   const startupAbort = new AbortController();
   const bindMs = waitForLoopbackBind(port, startedAtMs, startupAbort.signal);
-  const stderr: Buffer[] = [];
-  child.stderr?.on('data', (chunk: Buffer) => stderr.push(chunk));
+  if (process.platform === 'win32') void bindMs.catch(() => undefined);
   try {
-    return await finishIsolatedCoreStartup(child, stderr, dataDir, port, startedAtMs, bindMs);
+    return await finishIsolatedCoreStartup(child, stderr, dataDir, port, startedAtMs, bindMs, closeWindowsChild);
   } catch (error) {
     startupAbort.abort();
     await bindMs.catch(() => undefined);
-    await terminateFailedStartup(child);
+    if (closeWindowsChild === undefined) await terminateFailedStartup(child);
+    else {
+      try {
+        await closeWindowsChild(true);
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'isolated Core startup and child cleanup both failed');
+      }
+    }
     throw error;
   }
 }
@@ -374,17 +484,32 @@ export async function measureConcurrentHttp(
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   })();
+  if (process.platform === 'win32') void samplingLoop.catch(() => undefined);
   const samples: number[] = [];
   let maxResponseBytes = 0;
-  await core.startLagMeasurement();
+  if (process.platform !== 'win32') await core.startLagMeasurement();
+  let measurementFailed = false;
+  let measurementError: unknown;
   try {
+    if (process.platform === 'win32') await core.startLagMeasurement();
     for (let group = 0; group < sampleGroups; group += 1) {
       maxResponseBytes = Math.max(maxResponseBytes, await runGroup(true, samples));
       await new Promise<void>((resolve) => setImmediate(resolve));
     }
+  } catch (error) {
+    measurementFailed = true;
+    measurementError = error;
+    throw error;
   } finally {
     sampling = false;
-    await samplingLoop;
+    try {
+      await samplingLoop;
+    } catch (samplingError) {
+      if (process.platform === 'win32' && measurementFailed) {
+        throw new AggregateError([measurementError, samplingError], 'isolated Core measurement and RSS sampling both failed');
+      }
+      throw samplingError;
+    }
   }
   return {
     samples,

@@ -20,6 +20,7 @@ import {
 import { COGNITION_INTERPRETATION_MAX_ROUNDS_KEY, COGNITION_SEMANTIC_REBASE_MAX_KEY } from './cognition-configuration.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
+import type { CognitionOrganization } from './cognition-organization.js';
 import type { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
 import type { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
 import type { CognitionConsolidationWorker } from './cognition-consolidation-worker.js';
@@ -31,7 +32,7 @@ import { cognitionRemotePermissionStillValid } from './cognition-remote-permissi
 import { cognitionModelPermissionScope, cognitionModelPurposeFor, freezeCognitionModelPermission } from './cognition-model-permission.js';
 import { ExactQuoteIndexUnavailable, ExactQuoteTooShort } from '../source-evidence/source-evidence-values.js';
 import {
-  ClaimLostDuringModelCall,
+  CognitionClaimLost,
   CognitionHeadConflict,
   type CognitionOrchestrationOwnerPort,
   isDirectCognitionCommand,
@@ -51,53 +52,59 @@ export class CognitionExplicitCoordinator {
     private readonly direct: CognitionDirectCommandCoordinator,
     private readonly relations: CognitionRelationPolicy,
     private readonly provenance: CognitionSourceProvenancePolicy,
+    private readonly organization: CognitionOrganization,
   ) {}
 
   async driveClaimed(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
-    for (let guard = 0; guard < DRIVE_PASS_STATE_GUARD; guard += 1) {
-      if (guard > 0) await scheduler.yield();
-      const current = this.dependencies.repository.getOperation(claim.workId);
-      if (current === null || current.claimToken !== claim.claimToken) {
-        return;
-      }
-      const consolidating = current.operationKind === 'CONSOLIDATION';
-      const automatic = !consolidating && current.triggerKind === 'AUTOMATIC_WINDOW';
-      const command = automatic || consolidating ? null : this.dependencies.repository.findCommandByOperationId(current.operationId);
-      switch (current.state) {
-        case 'received':
-        case 'waiting_for_evidence':
-          if (automatic) {
-            this.automatic.planWindowPhase(claim.claimToken, current);
-          } else if (consolidating) {
-            this.consolidation.preparePhase(claim.claimToken, current);
-          } else if (command !== null && isDirectCognitionCommand(command.kind)) {
-            this.direct.applyDirectCommandPhase(claim.claimToken, current);
-          } else {
-            await this.resolveTargetPhase(claim.claimToken, current);
-          }
-          continue;
-        case 'target_resolved':
-          await this.interpretPhase(claim, current, signal);
-          continue;
-        case 'retry_pending':
-          if (!resumeSuccessfulModelOutput(this.dependencies.repository, current.operationId, claim.claimToken))
-            await this.interpretPhase(claim, current, signal);
-          continue;
-        case 'applying':
-          if (!(await cognitionRemotePermissionStillValid(this.dependencies, this.admission, current))) return;
-          if (automatic) {
-            this.automatic.applyAutomaticPhase(claim.claimToken, current);
-          } else if (consolidating) {
-            this.consolidation.applyPhase(claim, current);
-          } else {
-            this.applyPhase(claim.claimToken, current);
-          }
-          continue;
-        default:
+    try {
+      for (let guard = 0; guard < DRIVE_PASS_STATE_GUARD; guard += 1) {
+        if (guard > 0) await scheduler.yield();
+        const current = this.dependencies.repository.getOperation(claim.workId);
+        if (current === null || current.claimToken !== claim.claimToken) {
           return;
+        }
+        const consolidating = current.operationKind === 'CONSOLIDATION';
+        const automatic = !consolidating && current.triggerKind === 'AUTOMATIC_WINDOW';
+        const command = automatic || consolidating ? null : this.dependencies.repository.findCommandByOperationId(current.operationId);
+        switch (current.state) {
+          case 'received':
+          case 'waiting_for_evidence':
+            if (automatic) {
+              this.automatic.planWindowPhase(claim.claimToken, current);
+            } else if (consolidating) {
+              this.consolidation.preparePhase(claim.claimToken, current);
+            } else if (command !== null && isDirectCognitionCommand(command.kind)) {
+              this.direct.applyDirectCommandPhase(claim.claimToken, current);
+            } else {
+              await this.resolveTargetPhase(claim.claimToken, current);
+            }
+            continue;
+          case 'target_resolved':
+            await this.interpretPhase(claim, current, signal);
+            continue;
+          case 'retry_pending':
+            if (!resumeSuccessfulModelOutput(this.dependencies.repository, current.operationId, claim.claimToken))
+              await this.interpretPhase(claim, current, signal);
+            continue;
+          case 'applying':
+            if (!(await cognitionRemotePermissionStillValid(this.dependencies, this.admission, current))) return;
+            if (automatic) {
+              this.automatic.applyAutomaticPhase(claim.claimToken, current);
+            } else if (consolidating) {
+              this.consolidation.applyPhase(claim, current);
+            } else {
+              this.applyPhase(claim.claimToken, current);
+            }
+            continue;
+          default:
+            return;
+        }
       }
+      throw new CognitionWorkInvariantViolation(claim.workId);
+    } catch (error) {
+      if (error instanceof CognitionClaimLost) return;
+      throw error;
     }
-    throw new CognitionWorkInvariantViolation(claim.workId);
   }
 
   private async resolveTargetPhase(claimToken: string, operation: CognitionOperationRecord): Promise<void> {
@@ -130,6 +137,15 @@ export class CognitionExplicitCoordinator {
         return;
       }
       this.dependencies.repository.transact(() => {
+        if (
+          !this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
+            state: 'target_resolved',
+            nextRunAtMs: null,
+            waitingDeadlineMs: null,
+            lastErrorCode: null,
+          })
+        )
+          return;
         this.dependencies.repository.updateTriggerTargetRefs(
           operation.triggerId,
           refs[0]?.sourceRevisionId ?? null,
@@ -137,12 +153,6 @@ export class CognitionExplicitCoordinator {
           [],
           operation.observedDeletionGeneration,
         );
-        this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
-          state: 'target_resolved',
-          nextRunAtMs: null,
-          waitingDeadlineMs: null,
-          lastErrorCode: null,
-        });
       });
     };
     const hint = command.targetHint;
@@ -238,11 +248,12 @@ export class CognitionExplicitCoordinator {
     }
     const maxRounds = this.dependencies.configuration.effective(COGNITION_INTERPRETATION_MAX_ROUNDS_KEY);
     if (operation.interpretationRounds >= maxRounds) {
-      this.admission.terminate(operation, claim.claimToken, {
+      const terminated = this.admission.terminate(operation, claim.claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: 'COGNITION_INTERPRETATION_ROUNDS_EXHAUSTED',
       });
+      if (!terminated) return;
       this.dependencies.onTerminalFailure?.({
         operationId: operation.operationId,
         errorCode: 'COGNITION_INTERPRETATION_ROUNDS_EXHAUSTED',
@@ -327,12 +338,15 @@ export class CognitionExplicitCoordinator {
     }
     if (operation.operationKind === 'CONSOLIDATION' && requestCandidates.length === 0) return;
     const request = this.admission.buildModelRequest(command, operation, spansBundle, round, requestCandidates);
-    this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
-      state: 'interpreting',
-      interpretationRounds: round,
-      permissionSnapshot: snapshot,
-      lastErrorCode: null,
-    });
+    if (
+      !this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
+        state: 'interpreting',
+        interpretationRounds: round,
+        permissionSnapshot: snapshot,
+        lastErrorCode: null,
+      })
+    )
+      return;
     const startedAtMs = Date.now();
     const startedAtMonotonicMs = performance.now();
     const deadlineMs = startedAtMs + model.timeoutMs;
@@ -355,7 +369,7 @@ export class CognitionExplicitCoordinator {
           state: 'applying',
         });
         if (!transitioned) {
-          throw new ClaimLostDuringModelCall();
+          throw new CognitionClaimLost();
         }
         this.dependencies.repository.insertModelCall(
           cognitionModelCallRecord(
@@ -382,6 +396,7 @@ export class CognitionExplicitCoordinator {
             },
           ),
         );
+        for (const displayName of batch.topicSuggestions ?? []) this.organization.suggestTopic(displayName, operation.operationId);
         for (const interpretation of batch.interpretations) {
           this.dependencies.repository.insertInterpretation({
             interpretationId: randomUUID(),
@@ -404,13 +419,22 @@ export class CognitionExplicitCoordinator {
         }
       });
     } catch (error) {
-      if (error instanceof ClaimLostDuringModelCall) {
+      if (error instanceof CognitionClaimLost) {
         return;
       }
       const latencyMs = Math.trunc(performance.now() - startedAtMonotonicMs);
       if (error instanceof CognitionModelTransientFailure || error instanceof CognitionModelCallAborted) {
         const aborted = error instanceof CognitionModelCallAborted;
         this.dependencies.repository.transact(() => {
+          if (
+            !this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
+              state: 'retry_pending',
+              nextRunAtMs: Date.now() + this.dependencies.retryPolicy.delayMs(round, operation.operationId),
+              lastErrorCode: error.code,
+              releaseClaim: true,
+            })
+          )
+            return;
           this.dependencies.repository.insertModelCall(
             cognitionModelCallRecord({
               modelCallId: randomUUID(),
@@ -429,17 +453,19 @@ export class CognitionExplicitCoordinator {
               createdAtMs: Date.now(),
             }),
           );
-          this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
-            state: 'retry_pending',
-            nextRunAtMs: Date.now() + this.dependencies.retryPolicy.delayMs(round, operation.operationId),
-            lastErrorCode: error.code,
-            releaseClaim: true,
-          });
         });
         return;
       }
       if (error instanceof CognitionModelPermanentFailure) {
-        this.dependencies.repository.transact(() => {
+        const terminated = this.dependencies.repository.transact(() => {
+          if (
+            !this.admission.terminate(operation, claim.claimToken, {
+              state: 'failed',
+              finalResult: 'FAILED',
+              detailCode: error.code,
+            })
+          )
+            return false;
           this.dependencies.repository.insertModelCall(
             cognitionModelCallRecord({
               modelCallId: randomUUID(),
@@ -458,12 +484,9 @@ export class CognitionExplicitCoordinator {
               createdAtMs: Date.now(),
             }),
           );
+          return true;
         });
-        this.admission.terminate(operation, claim.claimToken, {
-          state: 'failed',
-          finalResult: 'FAILED',
-          detailCode: error.code,
-        });
+        if (!terminated) return;
         this.dependencies.onTerminalFailure?.({
           operationId: operation.operationId,
           errorCode: error.code,

@@ -60,7 +60,7 @@ export interface OfficeParseWorkerPoolOptions {
 }
 
 /**
- * Core-owned bounded office parser pool (P2-01B). Every parse runs in a
+ * Core-owned non-Windows office parser pool. Every parse runs in a
  * child process with a minimal environment, a memory cap and Node's deny-by-
  * default permission model. Each child can read/write only its private
  * staging directory plus immutable runtime code; network, child process,

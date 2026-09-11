@@ -1,5 +1,5 @@
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -14,14 +14,309 @@ import {
   readWindowsCredentialManagerCredential,
   withDesktopCoreAvailability,
   withWindowsCoreStart,
+  windowsVerifiedLoopbackJson,
 } from './core-client.js';
+
+interface ReceivedCoreRequest {
+  readonly path: string;
+  readonly method: string | undefined;
+  readonly headers: IncomingHttpHeaders;
+  readonly body: string;
+}
 
 describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
   const directories: string[] = [];
   const servers: Server[] = [];
 
+  if (process.platform === 'win32') {
+    it('sends the sensitive body on exactly the health-verified connection', async () => {
+      const requests: { path: string; socket: unknown; body: string; credential: string | undefined }[] = [];
+      let connections = 0;
+      const server = createServer((request, response) => {
+        let body = '';
+        request.on('data', (chunk: Buffer) => {
+          body += chunk.toString('utf8');
+        });
+        request.on('end', () => {
+          requests.push({ path: request.url!, socket: request.socket, body, credential: request.headers['x-test-secret'] as string | undefined });
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(request.url === '/health/live' ? { status: 'ok', runtimeId: 'same-runtime' } : { accepted: true }));
+        });
+      });
+      server.on('connection', () => {
+        connections += 1;
+      });
+      servers.push(server);
+      await new Promise<void>((resolveListen, rejectListen) => {
+        server.once('error', rejectListen);
+        server.listen(0, '127.0.0.1', resolveListen);
+      });
+      const prepare = vi.fn(async () => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' }, body: 'isolated-body' }));
+      await expect(windowsVerifiedLoopbackJson({ port: (server.address() as AddressInfo).port, runtimeId: 'same-runtime', prepare })).resolves.toMatchObject({
+        status: 200,
+        body: { accepted: true },
+      });
+      expect(prepare).toHaveBeenCalledTimes(1);
+      expect(connections).toBe(1);
+      expect(requests.map(({ path }) => path)).toEqual(['/health/live', '/sensitive']);
+      expect(requests[0]!.socket).toBe(requests[1]!.socket);
+      expect(requests[0]!.credential).toBeUndefined();
+      expect(requests[0]!.body).toBe('');
+      expect(requests[1]).toMatchObject({ credential: 'isolated-secret', body: 'isolated-body' });
+    });
+
+    it('isolates concurrent verified exchanges and their credentials', async () => {
+      const bySocket = new Map<unknown, string[]>();
+      const server = createServer((request, response) => {
+        request.resume();
+        const requests = bySocket.get(request.socket) ?? [];
+        requests.push(request.url === '/health/live' ? 'health' : `${request.url}:${String(request.headers['x-test-secret'])}`);
+        bySocket.set(request.socket, requests);
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify(request.url === '/health/live' ? { status: 'ok', runtimeId: 'concurrent-runtime' } : { accepted: true }));
+      });
+      servers.push(server);
+      await new Promise<void>((resolveListen, rejectListen) => {
+        server.once('error', rejectListen);
+        server.listen(0, '127.0.0.1', resolveListen);
+      });
+      const results = await Promise.allSettled(
+        ['a', 'b'].map((id) =>
+          windowsVerifiedLoopbackJson({
+            port: (server.address() as AddressInfo).port,
+            runtimeId: 'concurrent-runtime',
+            prepare: async () => ({ method: 'POST', path: `/${id}`, headers: { 'x-test-secret': `isolated-${id}` } }),
+          }),
+        ),
+      );
+      for (const result of results) expect(result).toMatchObject({ status: 'fulfilled', value: { status: 200 } });
+      expect(bySocket.size).toBe(2);
+      expect([...bySocket.values()].sort((a, b) => a[1]!.localeCompare(b[1]!))).toEqual([
+        ['health', '/a:isolated-a'],
+        ['health', '/b:isolated-b'],
+      ]);
+    });
+
+    it('does not replace a connection when health explicitly closes it', async () => {
+      const paths: string[] = [];
+      let connections = 0;
+      const server = createServer((request, response) => {
+        paths.push(request.url!);
+        request.resume();
+        response.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: 'closing-runtime' }));
+      });
+      server.on('connection', () => {
+        connections += 1;
+      });
+      servers.push(server);
+      await new Promise<void>((resolveListen, rejectListen) => {
+        server.once('error', rejectListen);
+        server.listen(0, '127.0.0.1', resolveListen);
+      });
+      await expect(
+        windowsVerifiedLoopbackJson({
+          port: (server.address() as AddressInfo).port,
+          runtimeId: 'closing-runtime',
+          prepare: async () => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' }, body: 'isolated-body' }),
+        }),
+      ).rejects.toBeInstanceOf(CoreClientError);
+      expect(paths).toEqual(['/health/live']);
+      expect(connections).toBe(1);
+    });
+
+    it('keeps the total deadline while credential preparation is pending and cannot send after expiry', async () => {
+      const { port, calls } = await serveCoreResponses(() => ({ status: 200, body: JSON.stringify({ status: 'ok', runtimeId: 'deadline-runtime' }) }));
+      let release!: () => void;
+      const pending = new Promise<void>((resolvePending) => {
+        release = resolvePending;
+      });
+      let preparation: Promise<{ method: string; path: string; headers: Record<string, string> }> | undefined;
+      const prepare = vi.fn(() => {
+        preparation = pending.then(() => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' } }));
+        return preparation;
+      });
+      try {
+        await expect(windowsVerifiedLoopbackJson({ port, runtimeId: 'deadline-runtime', timeoutMs: 500, prepare })).rejects.toMatchObject({
+          code: 'CORE_UNREACHABLE',
+        });
+        expect(prepare).toHaveBeenCalledTimes(1);
+        expect(calls()).toBe(1);
+      } finally {
+        release();
+        await preparation;
+      }
+      // The transport's continuation runs before this check; late preparation
+      // must observe the expired exchange instead of opening another socket.
+      expect(calls()).toBe(1);
+    });
+
+    it.each(['health', 'sensitive'] as const)('rejects a truncated %s response and closes its connection', async (stage) => {
+      let connectionClosed: Promise<void> | undefined;
+      const server = createServer((request, response) => {
+        request.resume();
+        const isHealth = request.url === '/health/live';
+        const body = JSON.stringify(isHealth ? { status: 'ok', runtimeId: 'truncated-runtime' } : { accepted: true });
+        const truncate = isHealth === (stage === 'health');
+        response.writeHead(200, {
+          'content-type': 'application/json',
+          'content-length': String(Buffer.byteLength(body) + (truncate ? 10 : 0)),
+          ...(truncate ? { connection: 'close' } : {}),
+        });
+        response.end(body);
+      });
+      server.on('connection', (socket) => {
+        connectionClosed = new Promise<void>((resolveClose) => socket.once('close', () => resolveClose()));
+      });
+      servers.push(server);
+      await new Promise<void>((resolveListen, rejectListen) => {
+        server.once('error', rejectListen);
+        server.listen(0, '127.0.0.1', resolveListen);
+      });
+      const prepare = vi.fn(async () => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' } }));
+      await expect(
+        windowsVerifiedLoopbackJson({ port: (server.address() as AddressInfo).port, runtimeId: 'truncated-runtime', prepare }),
+      ).rejects.toBeInstanceOf(CoreClientError);
+      expect(prepare).toHaveBeenCalledTimes(stage === 'health' ? 0 : 1);
+      expect(connectionClosed).toBeDefined();
+      let closeDeadline: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          connectionClosed,
+          new Promise<never>((_resolve, reject) => {
+            closeDeadline = setTimeout(() => reject(new Error('TEST_SERVER_CONNECTION_CLOSE_UNCONFIRMED')), 1_000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(closeDeadline);
+      }
+    });
+
+    it.each(['health', 'sensitive'] as const)('bounds the %s response without retaining excess bytes', async (stage) => {
+      const { port } = await serveCoreResponses((path) => ({
+        status: 200,
+        body:
+          (path === '/health/live') === (stage === 'health')
+            ? JSON.stringify('x'.repeat(1024))
+            : JSON.stringify({ status: 'ok', runtimeId: 'bounded-runtime' }),
+      }));
+      const prepare = vi.fn(async () => ({ method: 'POST', path: '/sensitive', headers: {} }));
+      await expect(windowsVerifiedLoopbackJson({ port, runtimeId: 'bounded-runtime', maxResponseBytes: 128, prepare })).rejects.toMatchObject({
+        code: 'CORE_RESPONSE_TOO_LARGE',
+      });
+      expect(prepare).toHaveBeenCalledTimes(stage === 'health' ? 0 : 1);
+    });
+
+    it.each(['not-json', JSON.stringify({ status: 'ok', runtimeId: 'foreign-runtime' })])(
+      'rejects unverified health before preparing credentials: %s',
+      async (healthBody) => {
+        const { port, calls } = await serveCoreResponses(() => ({ status: 200, body: healthBody }));
+        const prepare = vi.fn(async () => ({ method: 'POST', path: '/sensitive', headers: { 'x-test-secret': 'isolated-secret' } }));
+        await expect(windowsVerifiedLoopbackJson({ port, runtimeId: 'expected-runtime', prepare })).rejects.toMatchObject({
+          code: 'CORE_RUNTIME_IDENTITY_MISMATCH',
+        });
+        expect(prepare).not.toHaveBeenCalled();
+        expect(calls()).toBe(1);
+      },
+    );
+
+    it('never sends a retained bootstrap secret to a replacement listener on the original port', async () => {
+      const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-takeover-'));
+      directories.push(dataDir);
+      const secret = 'isolated-bootstrap-secret-that-must-not-reach-replacement';
+      const original = createServer((request, response) => {
+        request.resume();
+        response.writeHead(200, { 'content-type': 'application/json', connection: 'close' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: 'original-runtime' }));
+      });
+      servers.push(original);
+      await new Promise<void>((resolveListen, rejectListen) => {
+        if (process.platform === 'win32') original.once('error', rejectListen);
+        original.listen(0, '127.0.0.1', () => {
+          if (process.platform === 'win32') original.off('error', rejectListen);
+          resolveListen();
+        });
+      });
+      const port = (original.address() as AddressInfo).port;
+      writeFileSync(
+        join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
+        JSON.stringify({
+          schemaVersion: 2,
+          runtimeId: 'original-runtime',
+          installationId: 'test-installation',
+          bootstrapCredentialAccount: 'test-account',
+          pid: process.pid,
+          parentPid: process.ppid,
+          port,
+          canonicalUrl: `http://sapilume.test:${port}/`,
+          startedAtMs: 0,
+        }),
+      );
+      const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => secret });
+      await new Promise<void>((resolveClose, rejectClose) => {
+        const timer = setTimeout(() => rejectClose(new Error('original fixture server did not close')), 2_000);
+        original.close((error) => {
+          clearTimeout(timer);
+          if (error === undefined) resolveClose();
+          else rejectClose(error);
+        });
+        original.closeAllConnections();
+      });
+      servers.splice(servers.indexOf(original), 1);
+      const received: string[] = [];
+      const replacement = createServer((request, response) => {
+        received.push(JSON.stringify(request.rawHeaders));
+        request.on('data', (chunk: Buffer) => received.push(chunk.toString('utf8')));
+        request.on('end', () => {
+          response.writeHead(request.url === '/health/live' ? 200 : 401, { 'content-type': 'application/json', connection: 'close' });
+          response.end(
+            JSON.stringify(request.url === '/health/live' ? { status: 'ok', runtimeId: 'replacement-runtime' } : { error: { code: 'UNAUTHORIZED' } }),
+          );
+        });
+      });
+      servers.push(replacement);
+      await new Promise<void>((resolveListen, rejectListen) => {
+        if (process.platform === 'win32') replacement.once('error', rejectListen);
+        replacement.listen(port, '127.0.0.1', () => {
+          if (process.platform === 'win32') replacement.off('error', rejectListen);
+          resolveListen();
+        });
+      });
+      await expect(client.status('codex')).rejects.toBeInstanceOf(CoreClientError);
+      expect(received.join('\n')).not.toContain(secret);
+      expect(received.join('\n')).not.toContain('x-sapilume-connector-bootstrap');
+    });
+  }
+
   afterEach(async () => {
     vi.unstubAllGlobals();
+    if (process.platform === 'win32') {
+      const failures: unknown[] = [];
+      for (const cleanup of [
+        ...servers.splice(0).map((server) => async () => {
+          if (!server.listening) return;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await new Promise<void>((resolve, reject) => {
+              timer = setTimeout(() => reject(new Error('Core client fixture server did not close')), 2_000);
+              server.close((error) => (error === undefined ? resolve() : reject(error)));
+              server.closeAllConnections();
+            });
+          } finally {
+            clearTimeout(timer);
+          }
+        }),
+        ...directories.splice(0).map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+      ]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'Core client fixture cleanup failed');
+      return;
+    }
     for (const server of servers.splice(0)) {
       await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     }
@@ -35,20 +330,34 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
   // captured by a real loopback server there; POSIX keeps the fetch stub.
   async function serveCoreResponses(
     responder: (path: string) => { readonly status: number; readonly body: string },
-  ): Promise<{ readonly port: number; readonly calls: () => number }> {
+  ): Promise<{ readonly port: number; readonly calls: () => number; readonly requests: readonly ReceivedCoreRequest[] }> {
     let calls = 0;
+    const requests: ReceivedCoreRequest[] = [];
     const server = createServer((request, response) => {
       calls += 1;
-      request.resume();
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      request.on('data', (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > 64 * 1024) request.destroy();
+        else chunks.push(chunk);
+      });
       request.on('end', () => {
+        requests.push({ path: request.url ?? '', method: request.method, headers: { ...request.headers }, body: Buffer.concat(chunks).toString('utf8') });
         const answered = responder((request.url ?? '').split('?')[0] ?? '');
         response.writeHead(answered.status, { 'content-type': 'application/json' });
         response.end(answered.body);
       });
     });
     servers.push(server);
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
-    return { port: (server.address() as AddressInfo).port, calls: () => calls };
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
+    return { port: (server.address() as AddressInfo).port, calls: () => calls, requests };
   }
 
   it('rejects a symlinked descriptor before it can contact another runtime', async () => {
@@ -246,7 +555,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       ['/extension', { extension: 'ok' }],
     ]);
     let port = 23_117;
-    let loopback: { readonly calls: () => number } | null = null;
+    let loopback: { readonly calls: () => number; readonly requests: readonly ReceivedCoreRequest[] } | null = null;
     let fetchSpy: ReturnType<typeof vi.fn> | undefined;
     if (process.platform === 'win32') {
       const served = await serveCoreResponses((path) => {
@@ -297,7 +606,37 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     ).resolves.toEqual({ extension: 'ok' });
     expect(credentialReader).toHaveBeenCalledWith(expect.any(String), 'bootstrap-account');
     if (process.platform === 'win32') {
-      expect(loopback?.calls()).toBe(9);
+      const operations = [
+        ['/internal/v2/connector/status/codex', 'GET', 'bootstrap'],
+        ['/internal/v2/connector/bootstrap', 'POST', 'bootstrap'],
+        ['/internal/v2/connector/session-ended', 'POST', 'bootstrap'],
+        ['/internal/v2/connector/preflight', 'POST', 'binding'],
+        ['/internal/v2/connector/events', 'POST', 'binding'],
+        ['/internal/v2/connector/context', 'POST', 'binding'],
+        ['/internal/v2/connector/context/replay', 'POST', 'binding'],
+        ['/extension', 'POST', 'bootstrap'],
+      ] as const;
+      const requests = loopback!.requests;
+      expect(requests.map((request) => request.path)).toEqual(['/health/live', ...operations.flatMap(([path]) => ['/health/live', path])]);
+      expect(loopback!.calls()).toBe(requests.length);
+      for (const health of requests.filter((request) => request.path === '/health/live')) {
+        expect(health.method).toBe('GET');
+        expect(health.body).toBe('');
+        expect(Object.keys(health.headers).filter((name) => name.startsWith('x-sapilume-'))).toEqual([]);
+      }
+      for (const [index, [path, method, auth]] of operations.entries()) {
+        const request = requests[2 + index * 2]!;
+        expect(request.path).toBe(path);
+        expect(request.method).toBe(method);
+        expect(request.body).toBe(method === 'POST' ? '{}' : '');
+        expect(request.headers['content-type']).toBe(method === 'POST' ? 'application/json' : undefined);
+        const authName = auth === 'bootstrap' ? 'x-sapilume-connector-bootstrap' : 'x-sapilume-agent-binding';
+        const versionName = path === '/extension' ? 'x-sapilume-extension' : 'x-sapilume-contract-version';
+        expect(Object.fromEntries(Object.entries(request.headers).filter(([name]) => name.startsWith('x-sapilume-')))).toEqual({
+          [authName]: auth === 'bootstrap' ? 'x'.repeat(32) : 'binding-secret',
+          [versionName]: path === '/extension' ? '1' : '14',
+        });
+      }
     } else {
       expect(fetchSpy).toHaveBeenCalledTimes(9);
     }
@@ -383,9 +722,24 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
     const listener = createServer();
-    await new Promise<void>((resolveListen) => listener.listen(0, '127.0.0.1', resolveListen));
+    servers.push(listener);
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') listener.once('error', rejectListen);
+      listener.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') listener.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     const port = (listener.address() as AddressInfo).port;
-    await new Promise<void>((resolveClose) => listener.close(() => resolveClose()));
+    await new Promise<void>((resolveClose, rejectClose) => {
+      const timer = setTimeout(() => rejectClose(new Error('listener fixture server did not close')), 2_000);
+      listener.close((error) => {
+        clearTimeout(timer);
+        if (error === undefined) resolveClose();
+        else rejectClose(error);
+      });
+      listener.closeAllConnections();
+    });
     writeFileSync(
       join(dataDir, RUNTIME_DESCRIPTOR_FILENAME),
       JSON.stringify({

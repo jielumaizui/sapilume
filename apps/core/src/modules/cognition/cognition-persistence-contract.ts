@@ -667,8 +667,6 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   enumerateExportableRevisions(input: { readonly afterRevisionId: string | null; readonly limit: number }): CognitionExportRevisionPage;
   /** Cognition revision ids whose BASIS cites any of these Source revisions. */
   revisionIdsWithBasisIn(sourceRevisionIds: readonly string[]): readonly string[];
-  /** Cognition revision ids whose BASIS or SUPPORT cites any Source revision. */
-  revisionIdsWithEvidenceIn(sourceRevisionIds: readonly string[]): readonly string[];
   /** A DEFERRED-held proposal identity converges to the commit that produced it. */
   commitExistingProposal(proposalId: string, cognitionId: string, changedAtMs: number): boolean;
 }

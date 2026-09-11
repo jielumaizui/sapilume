@@ -17,12 +17,16 @@ import {
   isHermesPluginExpectationAbsolute,
 } from './hermes-plugin-definition.js';
 import { enabledPluginNames } from './hermes-plugin-probe.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 
 export class HermesPluginInstallFailed extends Error {
   readonly code = 'HERMES_PLUGIN_INSTALL_FAILED';
 
-  constructor(detail: string) {
-    super(`Sapilume Hermes plugin installation failed: ${detail}`);
+  constructor(detail: string | Error) {
+    super(
+      `Sapilume Hermes plugin installation failed: ${detail instanceof Error ? detail.message : detail}`,
+      detail instanceof Error ? { cause: detail } : undefined,
+    );
   }
 }
 
@@ -86,14 +90,17 @@ export class HermesPluginInstaller {
     if (!isHermesPluginExpectationAbsolute(this.expectation)) {
       throw new HermesPluginInstallFailed('plugin expectation requires absolute runtime paths');
     }
-    ensureNonSymlinkDirectory(this.hermesHome);
-    ensureNonSymlinkDirectory(join(this.hermesHome, 'plugins'));
-    ensureNonSymlinkDirectory(this.pluginDir());
-    for (const { path, content } of this.pluginDefinition().files) {
+    const { files } = this.pluginDefinition();
+    for (const { path, content } of files) {
       const current = optionalRegularFile(path, 256 * 1024);
       if (current !== null && current !== content) {
         throw new HermesPluginInstallFailed(`refusing to overwrite non-Sapilume plugin file: ${path}`);
       }
+    }
+    ensureNonSymlinkDirectory(this.hermesHome);
+    ensureNonSymlinkDirectory(join(this.hermesHome, 'plugins'));
+    ensureNonSymlinkDirectory(this.pluginDir());
+    for (const { path, content } of files) {
       createUtf8RegularFileIfMissingOrExact(path, content);
     }
   }
@@ -120,22 +127,59 @@ export class HermesPluginInstaller {
     return this.pluginEnabled();
   }
 
-  private queryPluginFiles(): boolean {
-    let present = false;
-    for (const { path, content } of this.pluginDefinition().files) {
-      const current = optionalRegularFile(path, 256 * 1024);
-      if (current !== null) present = true;
-      if (current !== null && current !== content) throw new HermesPluginInstallFailed(`plugin file is not Sapilume-owned: ${path}`);
+  async queryPluginCleanupState(): Promise<'ABSENT' | 'EXACT' | 'PARTIAL_CONFLICT'> {
+    const files = this.observePluginFiles();
+    const present = files.filter((file) => file.present).length;
+    const enabled = await this.pluginEnabled(true);
+    if (present === 0 && !enabled) return 'ABSENT';
+    return present === files.length && enabled ? 'EXACT' : 'PARTIAL_CONFLICT';
+  }
+
+  async capturePluginState(): Promise<string> {
+    const mask = this.observePluginFiles().reduce((value, file, index) => value | (file.present ? 1 << index : 0), 0);
+    return `HERMES_PLUGIN_STATE_V1:${mask}:${(await this.pluginEnabled(true)) ? 1 : 0}`;
+  }
+
+  async restorePluginState(beforeState: string): Promise<void> {
+    const match = /^HERMES_PLUGIN_STATE_V1:([0-3]):([01])$/u.exec(beforeState);
+    if (match === null) throw new HermesPluginInstallFailed('invalid native plugin prestate');
+    const mask = Number(match[1]);
+    const enabled = match[2] === '1';
+    const files = this.observePluginFiles();
+    const currentEnabled = await this.pluginEnabled(true);
+    if (!enabled && currentEnabled) await this.disablePlugin();
+    if (mask !== 0) {
+      ensureNonSymlinkDirectory(this.hermesHome);
+      ensureNonSymlinkDirectory(join(this.hermesHome, 'plugins'));
+      ensureNonSymlinkDirectory(this.pluginDir());
+      for (const [index, file] of files.entries()) {
+        if ((mask & (1 << index)) !== 0) createUtf8RegularFileIfMissingOrExact(file.path, file.content);
+      }
     }
-    if (!present) return false;
-    if (this.pluginDefinition().files.some(({ path }) => optionalRegularFile(path, 256 * 1024) === null))
-      throw new HermesPluginInstallFailed('plugin files are incomplete');
+    this.removeCreatedPluginFiles(files.filter((_file, index) => (mask & (1 << index)) === 0));
+    if (enabled && !currentEnabled) await this.enablePlugin();
+    if ((await this.capturePluginState()) !== beforeState) throw new HermesPluginInstallFailed('native plugin prestate was not restored');
+  }
+
+  private queryPluginFiles(): boolean {
+    const files = this.observePluginFiles();
+    if (files.every((file) => !file.present)) return false;
+    if (files.some((file) => !file.present)) throw new HermesPluginInstallFailed('plugin files are incomplete');
     return true;
   }
 
-  private async pluginEnabled(): Promise<boolean> {
+  private observePluginFiles(): readonly Readonly<{ path: string; content: string; present: boolean }>[] {
+    return this.pluginDefinition().files.map((file) => {
+      const current = optionalRegularFile(file.path, 256 * 1024);
+      if (current !== null && current !== file.content) throw new HermesPluginInstallFailed(`plugin file is not Sapilume-owned: ${file.path}`);
+      return { ...file, present: current !== null };
+    });
+  }
+
+  private async pluginEnabled(requireObservation = false): Promise<boolean> {
     const result = await this.run(['plugins', 'list', '--enabled', '--user', '--json']);
     if (result.error !== null) throw new HermesPluginInstallFailed(result.error);
+    if (requireObservation && result.output === null) throw new HermesPluginInstallFailed('Hermes enablement could not be observed');
     return result.output !== null && enabledPluginNames(result.output).includes(HERMES_SAPILUME_PLUGIN_NAME);
   }
 
@@ -149,20 +193,29 @@ export class HermesPluginInstaller {
   async removePluginDefinition(): Promise<void> {
     const definition = this.pluginDefinition();
     const present = definition.files.map(({ path }) => optionalRegularFile(path, 256 * 1024));
-    if (present.every((content) => content === null)) return;
+    if (present.every((content) => content === null)) {
+      if (process.platform === 'win32' && (await this.pluginEnabled(true))) await this.disablePlugin();
+      return;
+    }
     for (let index = 0; index < definition.files.length; index += 1) {
+      if (process.platform === 'win32' && present[index] === null) continue;
       if (present[index] !== definition.files[index]!.content) {
         throw new HermesPluginInstallFailed(`plugin file is not Sapilume-owned: ${definition.files[index]!.path}`);
       }
     }
     await this.disablePlugin();
-    for (const { path, content } of definition.files) removeUtf8RegularFileIfExact(path, content);
+    for (const [index, { path, content }] of definition.files.entries()) {
+      if (process.platform === 'win32' && present[index] === null) continue;
+      removeUtf8RegularFileIfExact(path, content);
+    }
   }
 
-  private removeCreatedPluginFiles(): void {
-    for (const { path, content } of this.pluginDefinition().files) {
+  private removeCreatedPluginFiles(files: readonly Readonly<{ path: string; content: string }>[]): void {
+    const cleanups = files.map(({ path, content }) => () => {
       if (optionalRegularFile(path, 256 * 1024) !== null) removeUtf8RegularFileIfExact(path, content);
-    }
+    });
+    if (process.platform === 'win32') runAllCleanups('created Hermes plugin files could not be removed', cleanups);
+    else for (const cleanup of cleanups) cleanup();
   }
 
   private async disablePlugin(): Promise<void> {
@@ -179,7 +232,7 @@ export class HermesPluginInstaller {
   }
 
   async installOrRepair(): Promise<string> {
-    let removeCreatedFiles = false;
+    let createdFiles: readonly Readonly<{ path: string; content: string }>[] = [];
     let disableCreatedEnablement = false;
     let removeCreatedIdentity = false;
     try {
@@ -190,9 +243,12 @@ export class HermesPluginInstaller {
         throw new HermesPluginInstallFailed('plugin expectation must use this plugin directory identity path');
       }
       const identityPresent = this.queryInstallationIdentity();
-      const filesPresent = this.queryPluginFiles();
-      const enabled = await this.pluginEnabled();
-      removeCreatedFiles = !filesPresent;
+      const files = this.observePluginFiles();
+      if (process.platform !== 'win32' && files.some((file) => file.present) && files.some((file) => !file.present)) {
+        throw new HermesPluginInstallFailed('plugin files are incomplete');
+      }
+      const enabled = await this.pluginEnabled(process.platform === 'win32');
+      createdFiles = files.filter((file) => !file.present);
       disableCreatedEnablement = !enabled;
       this.applyPluginFiles();
       if (!enabled) await this.enablePlugin();
@@ -215,17 +271,16 @@ export class HermesPluginInstaller {
           rollbackFailures.push(rollbackError);
         }
       }
-      if (removeCreatedFiles) {
+      if (createdFiles.length > 0) {
         try {
-          this.removeCreatedPluginFiles();
+          this.removeCreatedPluginFiles(createdFiles);
         } catch (rollbackError) {
           rollbackFailures.push(rollbackError);
         }
       }
       if (rollbackFailures.length > 0) {
-        throw new HermesPluginInstallFailed(
-          new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back').message,
-        );
+        const failure = new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back');
+        throw new HermesPluginInstallFailed(process.platform === 'win32' ? failure : failure.message);
       }
       if (error instanceof HermesPluginInstallFailed) throw error;
       throw new HermesPluginInstallFailed(error instanceof Error ? error.message : String(error));
@@ -234,10 +289,17 @@ export class HermesPluginInstaller {
 
   async uninstall(): Promise<void> {
     try {
+      if (process.platform === 'win32') {
+        this.queryInstallationIdentity();
+        await this.queryPluginCleanupState();
+      }
       this.removeInstallationIdentity();
       await this.removePluginDefinition();
       const residue = this.residue();
       if (residue.length > 0) throw new HermesPluginInstallFailed(`uninstall left Sapilume-owned residue: ${residue.join(', ')}`);
+      if (process.platform === 'win32' && (await this.queryPluginCleanupState()) !== 'ABSENT') {
+        throw new HermesPluginInstallFailed('uninstall left native plugin enablement residue');
+      }
     } catch (error) {
       if (error instanceof HermesPluginInstallFailed) throw error;
       throw new HermesPluginInstallFailed(error instanceof Error ? error.message : String(error));

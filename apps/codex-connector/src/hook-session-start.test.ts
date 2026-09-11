@@ -119,7 +119,13 @@ describe('hook bridge SessionStart handshake', () => {
         );
       });
     });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     port = (server.address() as AddressInfo).port;
 
     writeFileSync(
@@ -138,6 +144,26 @@ describe('hook bridge SessionStart handshake', () => {
   });
 
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      const failures: unknown[] = [];
+      try {
+        if (server?.listening) {
+          await new Promise<void>((resolveClose, rejectClose) => {
+            server.close((error) => (error ? rejectClose(error) : resolveClose()));
+            server.closeAllConnections();
+          });
+        }
+      } catch (error) {
+        failures.push(error);
+      }
+      try {
+        rmSync(dir, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'hook SessionStart fixture cleanup failed');
+      return;
+    }
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     rmSync(dir, { recursive: true, force: true });
   });
@@ -385,7 +411,7 @@ server.listen(${port}, '127.0.0.1', () => {
 
   it('does not restart a managed core while uninstall owns shutdown', async () => {
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
-    server = createServer(); // placeholder for afterEach
+    if (process.platform !== 'win32') server = createServer();
     writeFileSync(join(dataDir, CORE_UNINSTALL_MARKER_FILENAME), 'uninstalling\n');
     const plistPath = join(dir, 'com.sapilume.core.plist');
     writeFileSync(plistPath, '<plist/>');

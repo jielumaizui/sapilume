@@ -30,7 +30,11 @@ interface PendingRequest {
 
 interface WorkerSlot {
   readonly child: ChildProcess;
+  readonly closed: Promise<void>;
   readonly generation: number;
+  exited: boolean;
+  killTimer: NodeJS.Timeout | null;
+  readonly terminationFailures: unknown[];
   pending: PendingRequest | null;
   retiring: boolean;
   faulted: boolean;
@@ -81,6 +85,8 @@ export class ContextWorkerPool {
   private consecutiveUnexpectedExits = 0;
   private replenishmentBlocked = false;
   private restartNotBeforeMs = 0;
+  private windowsCloseAttempt: Promise<void> | null = null;
+  private readonly replenishmentFailures: unknown[] = [];
 
   constructor(private readonly options: ContextWorkerPoolOptions) {
     this.entryPath = options.workerEntryPath ?? fileURLToPath(new URL('./worker/context-worker-entry.js', import.meta.url));
@@ -207,6 +213,10 @@ export class ContextWorkerPool {
   }
 
   async close(): Promise<void> {
+    if (process.platform === 'win32') {
+      this.windowsCloseAttempt ??= this.closeWindows();
+      return this.windowsCloseAttempt;
+    }
     const slots = [...this.slots];
     this.shutdown();
     await Promise.all(
@@ -219,7 +229,31 @@ export class ContextWorkerPool {
     );
   }
 
-  /** Starts deterministic child retirement synchronously for constructor rollback. */
+  private async closeWindows(): Promise<void> {
+    const slots = [...this.slots];
+    this.shutdown();
+    const results = await Promise.allSettled(
+      slots.map(async (slot) => {
+        let deadline: NodeJS.Timeout | undefined;
+        try {
+          await Promise.race([
+            slot.closed,
+            new Promise<never>((_resolve, reject) => {
+              deadline = setTimeout(() => reject(new Error('CONTEXT_WORKER_CLOSE_TIMEOUT')), 5_000);
+            }),
+          ]);
+        } catch (error) {
+          throw new AggregateError([error, ...slot.terminationFailures], 'CONTEXT_WORKER_TERMINATION_FAILED');
+        } finally {
+          clearTimeout(deadline);
+        }
+      }),
+    );
+    const failures = [...this.replenishmentFailures, ...results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []))];
+    if (failures.length > 0) throw new AggregateError(failures, 'CONTEXT_WORKER_RETIREMENT_FAILED');
+  }
+
+  /** Initiates retirement; close() owns asynchronous settlement. */
   shutdown(): void {
     if (this.closing) return;
     this.closing = true;
@@ -249,7 +283,11 @@ export class ContextWorkerPool {
     });
     const slot: WorkerSlot = {
       child,
+      closed: new Promise<void>((resolve) => child.once('close', () => resolve())),
       generation: this.nextGeneration,
+      exited: false,
+      killTimer: null,
+      terminationFailures: [],
       pending: null,
       retiring: false,
       faulted: false,
@@ -258,10 +296,17 @@ export class ContextWorkerPool {
     this.slots.add(slot);
     child.on('message', (message: unknown) => this.receive(slot, message));
     child.once('error', (error) => this.fail(slot, new ContextSelectionUnavailable(error)));
-    // `exit` releases capacity promptly; `close` also covers spawn errors that
-    // never produce an exit event. `exited` is idempotent across both signals.
+    // Exit releases service capacity; Windows retains ownership until close.
     child.once('exit', () => this.exited(slot));
-    child.once('close', () => this.exited(slot));
+    child.once('close', () => {
+      this.exited(slot);
+      if (process.platform === 'win32') {
+        clearTimeout(slot.killTimer ?? undefined);
+        slot.killTimer = null;
+        this.slots.delete(slot);
+        this.replenishAfterRetirement();
+      }
+    });
     return slot;
   }
 
@@ -271,7 +316,7 @@ export class ContextWorkerPool {
     const remainingMs = deadlineMs - this.deadlineNowMs();
     if (remainingMs <= 0) throw new ContextDeadlineExceeded();
     let slot = [...this.slots].find((candidate) => candidate.pending === null && !candidate.retiring);
-    if (slot === undefined && this.activeSlotCount() < this.maxSize) slot = this.spawn();
+    if (slot === undefined && this.activeSlotCount() < this.maxSize && this.canSpawn()) slot = this.spawn();
     if (slot === undefined) throw new ContextSelectionUnavailable();
     return { slot, remainingMs };
   }
@@ -326,7 +371,7 @@ export class ContextWorkerPool {
     slot.retiring = true;
     pending.reject(new ContextDeadlineExceeded());
     this.terminate(slot);
-    this.replenish();
+    this.replenishAfterRetirement();
   }
 
   private fail(slot: WorkerSlot, error: ContextSelectionUnavailable): void {
@@ -344,7 +389,8 @@ export class ContextWorkerPool {
   }
 
   private exited(slot: WorkerSlot): void {
-    if (!this.slots.has(slot)) return;
+    if (!this.slots.has(slot) || slot.exited) return;
+    slot.exited = true;
     const pending = slot.pending;
     const unexpected = !slot.retiring || slot.faulted;
     if (pending !== null) {
@@ -352,7 +398,8 @@ export class ContextWorkerPool {
       pending.reject(new ContextSelectionUnavailable());
     }
     slot.pending = null;
-    this.slots.delete(slot);
+    if (process.platform === 'win32') slot.retiring = true;
+    else this.slots.delete(slot);
     if (unexpected) {
       this.consecutiveUnexpectedExits += 1;
       if (this.consecutiveUnexpectedExits >= 2) {
@@ -360,7 +407,7 @@ export class ContextWorkerPool {
         this.restartNotBeforeMs = this.deadlineNowMs() + ContextWorkerPool.RESTART_BACKOFF_MS;
       }
     }
-    this.replenish();
+    this.replenishAfterRetirement();
   }
 
   private activeSlotCount(): number {
@@ -373,11 +420,46 @@ export class ContextWorkerPool {
 
   private replenish(): void {
     if (this.closing || this.replenishmentBlocked) return;
-    while (this.activeSlotCount() < this.defaultSize) this.spawn();
+    while (this.activeSlotCount() < this.defaultSize && this.canSpawn()) this.spawn();
+  }
+
+  private replenishAfterRetirement(): void {
+    if (process.platform !== 'win32') {
+      this.replenish();
+      return;
+    }
+    try {
+      this.replenish();
+    } catch (error) {
+      this.replenishmentFailures.push(error);
+      this.shutdown();
+    }
+  }
+
+  private canSpawn(): boolean {
+    // Permit one retiring generation alongside the live pool, never unlimited replacements.
+    return process.platform !== 'win32' || this.slots.size < this.maxSize * 2;
   }
 
   private terminate(slot: WorkerSlot): void {
     if (slot.child.exitCode !== null || slot.child.signalCode !== null) return;
+    if (process.platform === 'win32') {
+      if (slot.killTimer !== null) return;
+      const kill = (signal: NodeJS.Signals): void => {
+        try {
+          if (!slot.child.kill(signal)) slot.terminationFailures.push(new Error(`CONTEXT_WORKER_${signal}_FAILED`));
+        } catch (error) {
+          slot.terminationFailures.push(error);
+        }
+      };
+      kill('SIGTERM');
+      slot.killTimer = setTimeout(() => {
+        slot.killTimer = null;
+        if (slot.child.exitCode === null && slot.child.signalCode === null) kill('SIGKILL');
+      }, 100);
+      slot.killTimer.unref();
+      return;
+    }
     slot.child.kill('SIGTERM');
     const kill = setTimeout(() => {
       if (slot.child.exitCode === null && slot.child.signalCode === null) {

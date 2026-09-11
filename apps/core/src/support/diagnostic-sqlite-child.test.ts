@@ -1,3 +1,4 @@
+import { runAllCleanups } from './resource-cleanup.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFileSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,7 +18,23 @@ import {
 } from './diagnostic-sqlite-child.js';
 
 const directories: string[] = [];
+const databases: Array<ReturnType<typeof openDatabase>> = [];
 afterEach(() => {
+  if (process.platform === 'win32') {
+    runAllCleanups('diagnostic SQLite fixture cleanup failed', [
+      ...databases
+        .splice(0)
+        .reverse()
+        .map((database) => () => {
+          if (database.isOpen) database.close();
+        }),
+      ...directories
+        .splice(0)
+        .reverse()
+        .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+    ]);
+    return;
+  }
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
@@ -26,6 +43,7 @@ function harness(): { request: DiagnosticSqliteCheckRequest } {
   directories.push(createdRoot);
   const dataRoot = realpathSync.native(createdRoot);
   const db = openDatabase(join(dataRoot, 'sapilume.db'), 1_000);
+  if (process.platform === 'win32') databases.push(db);
   runMigrations(db, defaultMigrationsDir);
   const installationId = randomUUID();
   const dataGenerationId = randomUUID();
@@ -81,6 +99,7 @@ describe('read-only diagnostic SQLite child', () => {
     const { request } = harness();
     const databasePath = join(request.dataRoot, request.databaseRelative);
     const db = openDatabase(databasePath, 1_000);
+    if (process.platform === 'win32') databases.push(db);
     db.exec(`
       CREATE TABLE diagnostic_fk_parent (id INTEGER PRIMARY KEY);
       CREATE TABLE diagnostic_fk_child (
@@ -131,6 +150,7 @@ describe('read-only diagnostic SQLite child', () => {
       }),
     ).toThrow();
     const db = openDatabase(join(request.dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.push(db);
     db.run("DELETE FROM app_projection_watermarks WHERE projection_kind = 'GARDEN'");
     db.close();
     expect(executeDiagnosticSqliteCheck({ ...request, checkId: 'OWNER_INVARIANTS' })).toMatchObject({
@@ -143,6 +163,7 @@ describe('read-only diagnostic SQLite child', () => {
   it('reports rebuildable read-model lag without treating the projection as authority corruption', () => {
     const { request } = harness();
     const db = openDatabase(join(request.dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.push(db);
     db.run(
       "UPDATE app_projection_watermarks SET latest_written_owner_watermark = 1, backlog_count = 1, readiness = 'UPDATING' WHERE projection_kind = 'SOURCES'",
     );
@@ -157,6 +178,7 @@ describe('read-only diagnostic SQLite child', () => {
   it('fails pins that outlive their operation-owned readable cut', () => {
     const { request } = harness();
     const db = openDatabase(join(request.dataRoot, 'sapilume.db'), 1_000);
+    if (process.platform === 'win32') databases.push(db);
     db.exec(`
       INSERT INTO uc_users VALUES ('diagnostic-user', 'en', 'done', 1, 1);
       INSERT INTO dl_portable_archive_operations (

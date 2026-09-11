@@ -382,8 +382,6 @@ export interface CognitionLexicalProjectionPort {
     readonly revisionId: string;
     readonly cognitionId: string;
   }[];
-  /** Revisions whose BASIS or SUPPORT evidence belongs to one Source. */
-  revisionIdsWithEvidenceInSource(sourceId: string): readonly string[];
 }
 
 /**
@@ -438,11 +436,9 @@ export interface CurrentCognitionRevision {
   }[];
 }
 
-/** Context's narrow explanation read. It receives the same current-head and
- * tombstone judgment as Context build, never direct cg_* or se_* SQL. */
 /**
- * The narrow bulk read Context (F1-08) uses to confirm current heads after
- * the lexical candidate query. `cg_cognitions.current_revision_id` is the
+ * Context's bulk current-head read for retrieval and explanation, without
+ * direct cg_* or se_* SQL. `cg_cognitions.current_revision_id` is the
  * only current-head truth — there is no current projection table — and every
  * requested revision is re-judged here: a revision that is not the current
  * head of an ACTIVE cognition, is deleted, or whose basis sits behind a

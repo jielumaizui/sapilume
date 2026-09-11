@@ -139,7 +139,3 @@ export function agentPermissionSummary(
     contextDelivery: eligible(dataUses, 'CONTEXT_DELIVERY', agentRegistrationId),
   };
 }
-
-export function agentGapCount(agent: ProviderAgentListEntry): number {
-  return agent.provider.openGapCount;
-}

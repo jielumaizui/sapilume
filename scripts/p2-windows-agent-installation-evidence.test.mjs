@@ -28,10 +28,24 @@ test('binds the executable bytes and complete installed tree, excluding only its
   }
 });
 
-test('rejects executable and dependency mutations independently', async () => {
+test('rejects executable and dependency mutations independently', async (t) => {
   const { createHash } = await import('node:crypto');
+  const roots = [];
+  if (process.platform === 'win32')
+    t.after(() => {
+      const failures = [];
+      for (const root of roots) {
+        try {
+          rmSync(root, { recursive: true, force: true });
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'Agent evidence fixture cleanup failed');
+    });
   const make = () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-installed-agent-'));
+    if (process.platform === 'win32') roots.push(root);
     const executable = join(root, 'codex.cmd');
     const source = Buffer.from('frozen dependency graph\n');
     writeFileSync(executable, 'pinned executable\n');
@@ -50,7 +64,9 @@ test('rejects executable and dependency mutations independently', async () => {
     writeFileSync(join(dependencyMutation.root, 'node_modules', 'dependency', 'index.js'), 'export default 2;\n');
     assert.throws(() => verifyWindowsAgentCellDescriptor(dependencyMutation.root, dependencyMutation.expected), /complete installed tree/u);
   } finally {
-    rmSync(executableMutation.root, { recursive: true, force: true });
-    rmSync(dependencyMutation.root, { recursive: true, force: true });
+    if (process.platform !== 'win32') {
+      rmSync(executableMutation.root, { recursive: true, force: true });
+      rmSync(dependencyMutation.root, { recursive: true, force: true });
+    }
   }
 });

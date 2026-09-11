@@ -21,6 +21,7 @@ function readStableRegularFile(path, maximumBytes) {
     throw new Error('manifest is not a bounded nofollow regular file');
   }
   const descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const failures = [];
   try {
     const opened = fstatSync(descriptor, { bigint: true });
     if (!opened.isFile() || !sameIdentity(before, opened)) throw new Error('manifest identity changed before read');
@@ -35,8 +36,16 @@ function readStableRegularFile(path, maximumBytes) {
       throw new Error('manifest identity changed during read');
     }
     return bytes;
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    closeSync(descriptor);
+    try {
+      closeSync(descriptor);
+    } catch (error) {
+      if (process.platform === 'win32' && failures.length > 0) throw new AggregateError([...failures, error], 'file operation and handle close failed');
+      throw error;
+    }
   }
 }
 

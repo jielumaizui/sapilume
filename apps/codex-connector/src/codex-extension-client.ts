@@ -88,4 +88,4 @@ export class CodexExtensionClient {
   }
 }
 
-export { CoreClientError, defaultConnectorDataDir, defaultCredentialReader as readKeychainCredential, type CredentialReader };
+export { CoreClientError, defaultConnectorDataDir, type CredentialReader };

@@ -10,7 +10,6 @@ interface ClosableBrowserContext {
 interface OwnedBrowserProfileOperations<Context extends ClosableBrowserContext> {
   readonly createProfile?: () => string;
   readonly launch: (profile: string) => Promise<Context>;
-  readonly removeProfile?: (profile: string) => void | Promise<void>;
 }
 
 export async function withOwnedBrowserProfile<Context extends ClosableBrowserContext, Result>(
@@ -24,6 +23,6 @@ export async function withOwnedBrowserProfile<Context extends ClosableBrowserCon
   await runE2EWithCleanup(label, async () => {
     context = await operations.launch(profile);
     result = await body(context);
-  }, [() => context?.close(), () => operations.removeProfile?.(profile) ?? rmSync(profile, { recursive: true, force: true })]);
+  }, [() => context?.close(), () => rmSync(profile, { recursive: true, force: true })]);
   return result;
 }

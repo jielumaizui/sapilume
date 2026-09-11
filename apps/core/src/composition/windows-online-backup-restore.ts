@@ -18,7 +18,7 @@ import {
   stageRestoredDatabase,
 } from './backup-restore.js';
 import type { CoreStack } from './core-stack.js';
-import { recordActivityWithAttention } from './core-stack.js';
+import { CoreStackStartupFailure, recordActivityWithAttention } from './core-stack.js';
 import type { CoreStackLifecycle } from './core-stack-lifecycle.js';
 import {
   retireUnattachedWindowsDatabase,
@@ -27,7 +27,7 @@ import {
   type WindowsDatabaseRetirementReceipt,
   windowsDatabaseReplacementDisposition,
 } from './windows-core-stack-lifecycle.js';
-import { adoptStagedDatabaseOnWindows } from './windows-database-switch.js';
+import { adoptStagedDatabaseOnWindows, windowsDatabaseFileRollbackBlocked } from './windows-database-switch.js';
 
 interface LiveCoreStack {
   stack: CoreStack;
@@ -130,7 +130,7 @@ async function closeCandidateAndRethrow(
 ): Promise<never> {
   let cleanupFailures: readonly unknown[];
   try {
-    cleanupFailures = await retireDatabaseCandidate(restoreSwitch, stack, database);
+    cleanupFailures = await retireDatabaseCandidate(restoreSwitch, primary instanceof CoreStackStartupFailure ? primary.coreStack : stack, database);
   } catch (error) {
     throw new AggregateError([primary, error], message);
   }
@@ -268,16 +268,22 @@ export function createWindowsOnlineBackupRestore(input: {
             cleanupFailures.push(closeError);
           }
         }
-        try {
-          input.backupDeps.physicalFiles.cleanupDatabaseFileSet(staged.stagingPath);
-        } catch (cleanupError) {
-          cleanupFailures.push(cleanupError);
+        if (!windowsDatabaseFileRollbackBlocked(error)) {
+          try {
+            input.backupDeps.physicalFiles.cleanupDatabaseFileSet(staged.stagingPath);
+          } catch (cleanupError) {
+            cleanupFailures.push(cleanupError);
+          }
         }
         const restoreError =
           cleanupFailures.length === 0 ? error : new AggregateError([error, ...cleanupFailures], 'restore failed and staging cleanup was incomplete');
         const unsafeCandidate = unsafeCandidateRetirement(error);
         if (unsafeCandidate !== null) {
           if (unsafeCandidate.candidate !== null) input.retainRetirementTarget(unsafeCandidate.candidate);
+          input.scheduleFailClosedShutdown();
+          throw new RestoreSwitchFailed(restoreError);
+        }
+        if (windowsDatabaseFileRollbackBlocked(error)) {
           input.scheduleFailClosedShutdown();
           throw new RestoreSwitchFailed(restoreError);
         }

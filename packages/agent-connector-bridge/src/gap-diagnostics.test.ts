@@ -16,6 +16,18 @@ function directory(): string {
 }
 
 afterEach(() => {
+  if (process.platform === 'win32') {
+    const failures: unknown[] = [];
+    for (const directory of directories.splice(0).reverse()) {
+      try {
+        rmSync(directory, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'gap diagnostics fixture cleanup failed');
+    return;
+  }
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
@@ -119,14 +131,11 @@ describe('appendAgentConnectorGapMarker', () => {
     };
     const binding = fileURLToPath(new URL('../build/Release/secure_files.node', import.meta.url));
     const child = "require(process.argv[1]).appendBoundedFile(process.argv[2], Buffer.from(process.argv[3], 'base64').toString('utf8'), 262144, 131072)";
-    execFileSync(process.execPath, [
-      '--input-type=commonjs',
-      '--eval',
-      child,
-      binding,
-      diagnostics,
-      Buffer.from(`${JSON.stringify(childRecord)}\n`).toString('base64'),
-    ]);
+    execFileSync(
+      process.execPath,
+      ['--input-type=commonjs', '--eval', child, binding, diagnostics, Buffer.from(`${JSON.stringify(childRecord)}\n`).toString('base64')],
+      { timeout: 5_000 },
+    );
 
     expect(readFileSync(diagnostics, 'utf8')).toContain('child-process');
     expect(readdirSync(dataDir).some((name) => name.startsWith('platform-diagnostics.jsonl.pending-'))).toBe(false);

@@ -19,6 +19,7 @@ import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-reposito
 import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 export const broadApplicability: ApplicabilityProfile = {
   summary: 'all coding work',
@@ -28,6 +29,30 @@ export const broadApplicability: ApplicabilityProfile = {
   environments: [],
   audiences: [],
 };
+
+export function insertApplyingOperation(repository: SqliteCognitionRepository, operationId: string): void {
+  repository.insertOperation({
+    operationId,
+    operationKind: 'INTERPRETATION',
+    triggerId: 'trigger-1',
+    state: 'applying',
+    inputDigest: 'input-digest',
+    permissionSnapshot: null,
+    interpretationRounds: 1,
+    retryCount: 0,
+    nextRunAtMs: null,
+    waitingDeadlineMs: null,
+    lastErrorCode: null,
+    claimToken: `claim-${operationId.replace(/^operation-/u, '')}`,
+    claimedAtMs: 1,
+    leaseUntilMs: 10,
+    resultRevisionId: null,
+    failureCode: null,
+    createdAtMs: 1,
+    updatedAtMs: 1,
+    terminalAtMs: null,
+  });
+}
 
 export function createGlobalCognitionTestHarness() {
   const directories: string[] = [];
@@ -79,32 +104,14 @@ export function createGlobalCognitionTestHarness() {
       requestIdFingerprint: null,
       subjectKey: null,
     });
-    repository.insertOperation({
-      operationId: 'operation-1',
-      operationKind: 'INTERPRETATION',
-      triggerId: 'trigger-1',
-      state: 'applying',
-      inputDigest: 'input-digest',
-      permissionSnapshot: null,
-      interpretationRounds: 1,
-      retryCount: 0,
-      nextRunAtMs: null,
-      waitingDeadlineMs: null,
-      lastErrorCode: null,
-      claimToken: 'claim-1',
-      claimedAtMs: 1,
-      leaseUntilMs: 10,
-      resultRevisionId: null,
-      failureCode: null,
-      createdAtMs: 1,
-      updatedAtMs: 1,
-      terminalAtMs: null,
-    });
+    insertApplyingOperation(repository, 'operation-1');
     return { database, repository, organizationRepository, workshopRepository };
   };
   const cleanup = (): void => {
-    while (databases.length > 0) databases.pop()?.close();
-    while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+    productionResourceCleanupPolicy.run('global cognition fixture cleanup failed', [
+      ...databases.map(() => () => databases.pop()!.close()),
+      ...directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+    ]);
   };
   return { cleanup, setup };
 }

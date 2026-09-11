@@ -80,6 +80,31 @@ function appendIncrementalComponent(database: SqliteDatabase, store: ReadModelSt
 }
 
 afterAll(async () => {
+  if (process.platform === 'win32') {
+    const failures: unknown[] = [];
+    const cleanups = [
+      () => hotCore?.close(),
+      () => starCore?.close(),
+      ...databases
+        .splice(0)
+        .reverse()
+        .map((database) => () => database.close()),
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ];
+    for (const cleanup of cleanups) {
+      try {
+        await cleanup();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (!executed) failures.push(new Error('P1R-07 Hive performance denominator did not execute'));
+    if (failures.length > 0) throw new AggregateError(failures, 'Hive performance fixture cleanup failed');
+    return;
+  }
   await hotCore?.close();
   await starCore?.close();
   while (databases.length > 0) databases.pop()?.close();
@@ -276,7 +301,9 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
         await core.close();
       }
     } catch (error) {
-      await core.close().catch(() => undefined);
+      await core.close().catch((cleanupError: unknown) => {
+        if (process.platform === 'win32') throw new AggregateError([error, cleanupError], 'Hive performance and Core cleanup failed');
+      });
       throw error;
     }
     if (run !== HIVE_COLD_SAMPLES) {
@@ -407,14 +434,19 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   const incrementalSamples: number[] = [];
   const lag = monitorEventLoopDelay({ resolution: 1 });
   lag.enable();
-  for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
-    const started = performance.now();
-    appendIncrementalComponent(database, store, sample);
-    const claim = maintenance.claimDue(Number.MAX_SAFE_INTEGER - 60_000, 1)[0];
-    if (claim === undefined) throw new Error('incremental Hive receipt was not claimable');
-    await maintenance.executeClaim(claim, new AbortController().signal);
-    incrementalSamples.push(performance.now() - started);
-    await new Promise<void>((resolve) => setImmediate(resolve));
+  try {
+    for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
+      const started = performance.now();
+      appendIncrementalComponent(database, store, sample);
+      const claim = maintenance.claimDue(Number.MAX_SAFE_INTEGER - 60_000, 1)[0];
+      if (claim === undefined) throw new Error('incremental Hive receipt was not claimable');
+      await maintenance.executeClaim(claim, new AbortController().signal);
+      incrementalSamples.push(performance.now() - started);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+  } catch (error) {
+    if (process.platform === 'win32') lag.disable();
+    throw error;
   }
   lag.disable();
   const incremental = {

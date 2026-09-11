@@ -287,7 +287,7 @@ export const WorkshopDetailResponseSchema = z
 export type WorkshopDetailResponse = z.infer<typeof WorkshopDetailResponseSchema>;
 
 const CognitionOrganizationNameSchema = z.string().min(1).max(512);
-const CognitionTopicSchema = z
+export const CognitionTopicSchema = z
   .object({
     topicId: WorkshopIdSchema,
     displayName: CognitionOrganizationNameSchema,
@@ -298,7 +298,7 @@ const CognitionTopicSchema = z
     updatedAtMs: z.number().int().nonnegative(),
   })
   .strict();
-const CognitionCollectionSchema = z
+export const CognitionCollectionSchema = z
   .object({
     collectionId: WorkshopIdSchema,
     displayName: CognitionOrganizationNameSchema,
@@ -326,7 +326,14 @@ export const CognitionOrganizationResponseSchema = z
   })
   .strict();
 export type CognitionOrganizationResponse = z.infer<typeof CognitionOrganizationResponseSchema>;
-const CognitionOrganizationNameRequestSchema = z
+export const CognitionOrganizationCatalogResponseSchema = z
+  .object({
+    topics: z.array(CognitionTopicSchema).max(COGNITION_ORGANIZATION_PAGE_MAX),
+    collections: z.array(CognitionCollectionSchema).max(COGNITION_ORGANIZATION_PAGE_MAX),
+    nextCursor: z.string().min(1).max(COGNITION_ORGANIZATION_CURSOR_MAX_CHARS).nullable(),
+  })
+  .strict();
+export const CognitionOrganizationNameRequestSchema = z
   .object({
     displayName: CognitionOrganizationNameSchema,
   })
@@ -334,6 +341,7 @@ const CognitionOrganizationNameRequestSchema = z
 export const CognitionOrganizationCreateRequestSchema = CognitionOrganizationNameRequestSchema.extend({
   idempotencyKey: z.string().min(1).max(512),
 }).strict();
+export const CognitionOrganizationMutationResponseSchema = z.object({ applied: z.literal(true) }).strict();
 export const CognitionDeliveryExceptionRequestSchema = z
   .object({
     decision: z.enum(['INHERIT', 'ALLOW', 'DENY']),

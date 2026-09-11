@@ -38,6 +38,7 @@ function revision(input: {
 
 function read(revisions: readonly StreamRevision[], limit: number) {
   const repository = {
+    findStreamOrderGap: () => null,
     findStreamRevisionsAfter: (input: { afterAcceptanceSeq: number; limit: number }) =>
       revisions.filter((entry) => entry.acceptanceSeq > input.afterAcceptanceSeq).slice(0, input.limit),
     findLatestStreamRevision: () => revisions.at(-1) ?? null,
@@ -55,6 +56,33 @@ function read(revisions: readonly StreamRevision[], limit: number) {
 }
 
 describe('conversation stream coverage projection', () => {
+  if (process.platform === 'win32')
+    it('reports missing historical order before consulting even an advanced cursor', () => {
+      const gap = { sourceRevisionId: 'historical-revision', sourceId: 'historical-source' };
+      const repository = {
+        findStreamOrderGap: () => gap,
+        findStreamRevisionsAfter: () => {
+          throw new Error('must not plan across missing order');
+        },
+        findLatestStreamRevision: () => {
+          throw new Error('must not infer completeness from the known tail');
+        },
+      } as unknown as SourceEvidenceRepository;
+      expect(
+        conversationStreamWindow({
+          repository,
+          agentRegistrationId: 'agent',
+          connectorInstallationId: 'installation',
+          nativeSessionId: 'session',
+          afterAcceptanceSeq: 100_000,
+          limit: 1,
+          readSpans: () => {
+            throw new Error('must not render guessed order');
+          },
+        }),
+      ).toEqual({ orderGap: { code: 'ACCEPTANCE_ORDER_UNKNOWN', ...gap }, turns: [], pageComplete: false, latestRevision: null });
+    });
+
   it('uses one lookahead revision so a page boundary cannot split a complete turn', () => {
     const window = read(
       [

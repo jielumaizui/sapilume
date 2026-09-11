@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AgentConnectorBinding } from './agent-connector-binding.js';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { openDatabase, type SqliteDatabase } from '../sqlite/database.js';
 import { runMigrations } from '../sqlite/migrations.js';
@@ -24,6 +25,7 @@ import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { AgentProviderRegistry } from '../../gateway/local-agent-gateway/agent-provider-registry.js';
 import { CodexAgentAdapter } from '../codex/codex-agent-adapter.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 
 const IDENTITY = {
   agentType: 'codex',
@@ -66,22 +68,19 @@ class ControllableCredentialStore extends InMemorySecureCredentialStore {
 
 class DeferredContextPort extends DeterministicContextPort {
   private releasePrepare!: () => void;
-  private markStarted!: () => void;
+  private prepareStarted = false;
   private readonly permit = new Promise<void>((resolve) => {
     this.releasePrepare = resolve;
   });
-  private readonly started = new Promise<void>((resolve) => {
-    this.markStarted = resolve;
-  });
 
   override async prepare(request: Parameters<DeterministicContextPort['prepare']>[0]) {
-    this.markStarted();
+    this.prepareStarted = true;
     await this.permit;
     return super.prepare(request);
   }
 
   waitForPrepare(): Promise<void> {
-    return this.started;
+    return vi.waitFor(() => expect(this.prepareStarted).toBe(true));
   }
 
   release(): void {
@@ -161,8 +160,10 @@ describe('shared Agent connector binding', () => {
   });
 
   afterEach(() => {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
+    productionResourceCleanupPolicy.run('Agent connector binding fixture cleanup failed', [
+      () => db?.close(),
+      () => rmSync(dir, { recursive: true, force: true }),
+    ]);
   });
 
   it('creates one binding, opens concurrent native sessions, and closes only the observed session', async () => {
@@ -184,6 +185,88 @@ describe('shared Agent connector binding', () => {
       }).state,
     ).toBe('DETACHED');
   });
+
+  if (process.platform === 'win32') {
+    for (const operation of ['create', 'read'] as const) {
+      it.each(['installation', 'digest', 'disabled', 'unchanged'] as const)(
+        `revalidates binding observation after credential ${operation}: %s`,
+        async (change) => {
+          let installationId: string = IDENTITY.connectorInstallationId;
+          let digest = 'sha256:initial';
+          const observeHistorySession = vi.fn();
+          const bindingOwner = new AgentConnectorBinding({
+            agentType: CODEX_AGENT_TYPE,
+            surfaceId: 'tui',
+            userControl,
+            sessions,
+            credentials,
+            database: db,
+            bindingCredentialAccount: () => 'binding-test-codex',
+            observedIntegrationDigest: () => digest,
+            expectedInstallationId: () => installationId,
+            observeHistorySession,
+            purgeClosedTurnRuntimeState: () => {},
+          });
+          const request = { ...IDENTITY, nativeSessionId: 'race-session', lifecycleSource: 'STARTUP' as const };
+          if (operation === 'read') {
+            await bindingOwner.bootstrap(request);
+            gateway.beginCoreEpoch();
+            observeHistorySession.mockClear();
+          }
+          const previousBinding = userControl.getActiveLocalAgentBinding(registrationId());
+          let release!: () => void;
+          const permit = new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          let reached = false;
+          const originalCreate = credentials.create.bind(credentials);
+          const originalRead = credentials.read.bind(credentials);
+          const spy =
+            operation === 'create'
+              ? vi.spyOn(credentials, 'create').mockImplementationOnce(async (...args) => {
+                  await originalCreate(...args);
+                  reached = true;
+                  await permit;
+                })
+              : vi.spyOn(credentials, 'read').mockImplementationOnce(async (...args) => {
+                  const secret = await originalRead(...args);
+                  reached = true;
+                  await permit;
+                  return secret;
+                });
+          const pending = bindingOwner.bootstrap(request);
+          try {
+            const deadline = Date.now() + 5_000;
+            while (!reached && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+            expect(reached).toBe(true);
+            if (change === 'installation') installationId = 'installation-refreshed';
+            if (change === 'digest') digest = 'sha256:refreshed';
+            if (change === 'disabled') userControl.setAgentConnectionPreference(registrationId(), 'disabled');
+            release();
+            expect(await pending).toMatchObject({
+              outcome: change === 'unchanged' ? 'CONNECTED' : change === 'disabled' ? 'AGENT_DISABLED' : 'REBIND_REQUIRED',
+            });
+            if (change === 'unchanged') {
+              expect(observeHistorySession).toHaveBeenCalledOnce();
+              return;
+            }
+            expect(observeHistorySession).not.toHaveBeenCalled();
+            expect(sessions.findOpen(registrationId())).toBeNull();
+            expect(userControl.getActiveLocalAgentBinding(registrationId())).toEqual(previousBinding);
+            if (operation === 'create') {
+              expect(await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, 'binding-test-codex')).toBeNull();
+            }
+            userControl.setAgentConnectionPreference(registrationId(), 'enabled');
+            if (change === 'installation' && previousBinding !== null) await bindingOwner.rebindAgent(registrationId());
+            expect(await bindingOwner.bootstrap({ ...request, connectorInstallationId: installationId })).toMatchObject({ outcome: 'CONNECTED' });
+          } finally {
+            release();
+            await pending.finally(() => spy.mockRestore());
+          }
+        },
+      );
+    }
+  }
 
   it('keeps a binding across epoch restart but requires an explicit rebind for a different installation', async () => {
     const first = await bootstrap();
@@ -269,12 +352,17 @@ describe('shared Agent connector binding', () => {
     const first = await bootstrap();
     const account = first.bindingKeychainAccount!;
     let releaseRead!: () => void;
+    let markReadStarted!: () => void;
     const gate = new Promise<void>((resolve) => {
       releaseRead = resolve;
+    });
+    const readStarted = new Promise<void>((resolve) => {
+      markReadStarted = resolve;
     });
     const inner = credentials;
     const gated: SecureCredentialStore = {
       read: async (service, target) => {
+        markReadStarted();
         await gate;
         return inner.read(service, target);
       },
@@ -314,11 +402,17 @@ describe('shared Agent connector binding', () => {
     });
     await gateway.syncCatalog({ initialDeploymentSync: false });
     const pending = bootstrap('native-session-race');
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    userControl.setAgentConnectionPreference(registrationId(), 'disabled');
-    gateway.handlePreferenceDisabled(registrationId());
-    releaseRead();
-    await expect(pending).resolves.toMatchObject({ outcome: 'AGENT_DISABLED', sessionGeneration: null });
+    const settled = pending.catch(() => undefined);
+    try {
+      await readStarted;
+      userControl.setAgentConnectionPreference(registrationId(), 'disabled');
+      gateway.handlePreferenceDisabled(registrationId());
+      releaseRead();
+      await expect(pending).resolves.toMatchObject({ outcome: 'AGENT_DISABLED', sessionGeneration: null });
+    } finally {
+      releaseRead();
+      await settled;
+    }
     expect(sessions.findOpen(registrationId())).toBeNull();
   });
 
@@ -412,15 +506,21 @@ describe('shared Agent connector binding', () => {
       secret ?? undefined,
       new AbortController().signal,
     );
-    await deferredContext.waitForPrepare();
-    dataLifecycle.revokeGrant(grant.permissionId);
-    deferredContext.release();
+    const settled = pending.catch(() => undefined);
+    try {
+      await deferredContext.waitForPrepare();
+      dataLifecycle.revokeGrant(grant.permissionId);
+      deferredContext.release();
 
-    await expect(pending).resolves.toMatchObject({
-      outcome: 'REJECTED',
-      contextText: null,
-      contextPackIdentity: null,
-    });
+      await expect(pending).resolves.toMatchObject({
+        outcome: 'REJECTED',
+        contextText: null,
+        contextPackIdentity: null,
+      });
+    } finally {
+      deferredContext.release();
+      await settled;
+    }
     expect(
       runtime.findLatestOpenRunForSession({
         agentRegistrationId: registrationId(),

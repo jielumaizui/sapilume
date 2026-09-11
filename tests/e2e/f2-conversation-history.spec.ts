@@ -7,13 +7,14 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
 import { type ConversationHistoryEvent, historyEventContentCut } from '../../apps/core/src/modules/source-evidence/source-conversation-history-contract.js';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
+  runE2EWithCleanup,
   freePort,
-  type ProcessMessage,
   runE2ECleanup,
   shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
+  waitForLauncherOpen,
   waitForProcessMessage,
 } from './process-message';
 
@@ -146,47 +147,7 @@ async function openControlCenter(page: Page): Promise<void> {
     env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
-    let adapterUrl: string | null = null;
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'browser-open') {
-        if (adapterUrl !== null || message.url === undefined) {
-          cleanup();
-          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-          return;
-        }
-        adapterUrl = message.url;
-      } else if (message.type === 'launcher-done') {
-        if (adapterUrl === null || message.canonicalUrl === undefined) {
-          cleanup();
-          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-          return;
-        }
-        cleanup();
-        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-      } else if (message.type === 'fatal') {
-        cleanup();
-        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectOpen(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
+  const opened = await waitForLauncherOpen(child);
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   await page.goto(opened.openedUrl);
   await expect(page).toHaveURL(canonicalUrl);
@@ -238,55 +199,61 @@ test.afterEach(async () => {
 test('conversation history fidelity and the compressed gate are honest in the browser', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(120_000);
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  const seeded = waitForProcessMessage(coreProcess!, 'history-seeded');
-  coreProcess!.send?.({ type: 'seed-history' });
-  await seeded;
-  await navigateTo(page, '/sources');
-  // The catalog now exposes both real adapters. This fixture seeds a Codex
-  // stream, so select that actual stream owner instead of relying on catalog
-  // order to choose an unrelated Claude Code surface.
-  await page
-    .getByRole('region', { name: 'Conversation history', exact: true })
-    .getByRole('combobox', { name: 'Agent', exact: true })
-    .selectOption({ label: 'Codex' });
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      const seeded = waitForProcessMessage(coreProcess!, 'history-seeded');
+      coreProcess!.send?.({ type: 'seed-history' });
+      await seeded;
+      await navigateTo(page, '/sources');
+      // The catalog now exposes both real adapters. This fixture seeds a Codex
+      // stream, so select that actual stream owner instead of relying on catalog
+      // order to choose an unrelated Claude Code surface.
+      await page
+        .getByRole('region', { name: 'Conversation history', exact: true })
+        .getByRole('combobox', { name: 'Agent', exact: true })
+        .selectOption({ label: 'Codex' });
 
-  // The one top-level history panel lists registered streams independently of
-  // whether their conversation Source has already been imported.
-  const originalRange = page.getByTestId('history-range-rollout-0');
-  const compressedRange = page.getByTestId('history-range-compacted');
-  const unavailableRange = page.getByTestId('history-range-lost');
-  await expect(originalRange).toBeVisible({ timeout: 30_000 });
-  await expect(originalRange).toContainText('Original (complete)');
-  await expect(originalRange).toContainText('Pending import');
-  await expect(compressedRange).toContainText('Compressed');
-  await expect(compressedRange).toContainText('Awaiting confirmation');
-  await expect(unavailableRange).toContainText('Unavailable');
-  await expect(unavailableRange).toContainText('Skipped (unavailable)');
-  await expect(unavailableRange).toContainText('native log segment rotated away');
-  // UNAVAILABLE never offers an import action.
-  await expect(unavailableRange.getByRole('button')).toHaveCount(0);
+      // The one top-level history panel lists registered streams independently of
+      // whether their conversation Source has already been imported.
+      const originalRange = page.getByTestId('history-range-rollout-0');
+      const compressedRange = page.getByTestId('history-range-compacted');
+      const unavailableRange = page.getByTestId('history-range-lost');
+      await expect(originalRange).toBeVisible({ timeout: 30_000 });
+      await expect(originalRange).toContainText('Original (complete)');
+      await expect(originalRange).toContainText('Pending import');
+      await expect(compressedRange).toContainText('Compressed');
+      await expect(compressedRange).toContainText('Awaiting confirmation');
+      await expect(unavailableRange).toContainText('Unavailable');
+      await expect(unavailableRange).toContainText('Skipped (unavailable)');
+      await expect(unavailableRange).toContainText('native log segment rotated away');
+      // UNAVAILABLE never offers an import action.
+      await expect(unavailableRange.getByRole('button')).toHaveCount(0);
 
-  // ORIGINAL ranges import on command through the MAINTENANCE lane.
-  await originalRange.getByRole('button', { name: 'Import this range', exact: true }).click();
-  await expect(originalRange).toContainText('Imported', { timeout: 30_000 });
-  await expect(originalRange).toContainText('events 2/2');
+      // ORIGINAL ranges import on command through the MAINTENANCE lane.
+      await originalRange.getByRole('button', { name: 'Import this range', exact: true }).click();
+      await expect(originalRange).toContainText('Imported', { timeout: 30_000 });
+      await expect(originalRange).toContainText('events 2/2');
 
-  // COMPRESSED ranges only import through the preview → confirm gate; the
-  // dialog shows every display fact and the honest no-content-before-confirm
-  // copy.
-  await compressedRange.getByRole('button', { name: 'Review compressed import', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Confirm compressed history import', exact: true });
-  await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText('reads and shows no range content before you confirm');
-  await expect(dialog).toContainText('native compaction marker');
-  await expect(dialog).toContainText('tool outputs folded into the summary');
-  await expect(dialog).toContainText('e2e-session');
-  await dialog.getByRole('button', { name: 'Confirm compressed import', exact: true }).click();
-  await expect(compressedRange).toContainText('Imported', { timeout: 30_000 });
-  // The fidelity stays honestly COMPRESSED after the confirmed import.
-  await expect(compressedRange).toContainText('Compressed');
-  await expect(compressedRange).toContainText('events 1/1');
-  await context.close();
+      // COMPRESSED ranges only import through the preview → confirm gate; the
+      // dialog shows every display fact and the honest no-content-before-confirm
+      // copy.
+      await compressedRange.getByRole('button', { name: 'Review compressed import', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Confirm compressed history import', exact: true });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText('reads and shows no range content before you confirm');
+      await expect(dialog).toContainText('native compaction marker');
+      await expect(dialog).toContainText('tool outputs folded into the summary');
+      await expect(dialog).toContainText('e2e-session');
+      await dialog.getByRole('button', { name: 'Confirm compressed import', exact: true }).click();
+      await expect(compressedRange).toContainText('Imported', { timeout: 30_000 });
+      // The fidelity stays honestly COMPRESSED after the confirmed import.
+      await expect(compressedRange).toContainText('Compressed');
+      await expect(compressedRange).toContainText('events 1/1');
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });

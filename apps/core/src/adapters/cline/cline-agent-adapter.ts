@@ -33,7 +33,11 @@ export class ClineAgentAdapter extends NativePluginAgentAdapter {
       this.probePlugin(this.adapterDependencies.probes.plugin),
     ]);
     const observation: AgentProviderObservation = {
-      usable: detection.installationIdError === null && detection.cli.version !== null && detection.cli.error === null,
+      usable:
+        detection.installationIdError === null &&
+        detection.cli.version !== null &&
+        detection.cli.error === null &&
+        (process.platform !== 'win32' || detection.cli.version === CLINE_COMPATIBILITY_POLICY.exactSupportedVersion),
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: plugin.definitionDigest,

@@ -147,15 +147,19 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
       throw new ConversationHistoryReaderDrift(stream.historyStreamId);
     }
     const deadlineAtMs = Date.now() + HISTORY_READER_CALL_TIMEOUT_MS;
-    const reported = await callHistoryReader(input.signal ?? new AbortController().signal, deadlineAtMs, (signal) =>
-      reader.describeRanges({
-        nativeSessionId: stream.nativeSessionId,
-        cursor: stream.cursorJson,
-        signal,
-        deadlineAtMs,
-        maxRanges: HISTORY_RANGE_PAGE_MAX_RANGES,
-        maxBytes: HISTORY_RANGE_PAGE_MAX_BYTES,
-      }),
+    const reported = await callHistoryReader(
+      input.signal ?? new AbortController().signal,
+      deadlineAtMs,
+      (signal) =>
+        reader.describeRanges({
+          nativeSessionId: stream.nativeSessionId,
+          cursor: stream.cursorJson,
+          signal,
+          deadlineAtMs,
+          maxRanges: HISTORY_RANGE_PAGE_MAX_RANGES,
+          maxBytes: HISTORY_RANGE_PAGE_MAX_BYTES,
+        }),
+      ports.readerCancellationSettlementMs,
     );
     const report = validateHistoryRangePage(reported, stream.cursorJson, HISTORY_RANGE_PAGE_MAX_BYTES);
     this.repository.transact(() => {
@@ -434,16 +438,20 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
           readerReportInvalid(`the event stream exceeds the ${HISTORY_IMPORT_MAX_BUFFERED_BYTES} byte import budget`);
         }
         const maxBytes = Math.min(HISTORY_EVENT_PAGE_MAX_BYTES, ports.inboxLimits.maxPendingPayloadBytes, remainingBytes);
-        const reported = await callHistoryReader(signal, deadlineAtMs, (callSignal) =>
-          reader.readRangeEvents({
-            nativeSessionId: stream.nativeSessionId,
-            nativeRangeKey: range.nativeRangeKey,
-            cursor,
-            signal: callSignal,
-            deadlineAtMs,
-            maxEvents: HISTORY_EVENT_PAGE_MAX_EVENTS,
-            maxBytes,
-          }),
+        const reported = await callHistoryReader(
+          signal,
+          deadlineAtMs,
+          (callSignal) =>
+            reader.readRangeEvents({
+              nativeSessionId: stream.nativeSessionId,
+              nativeRangeKey: range.nativeRangeKey,
+              cursor,
+              signal: callSignal,
+              deadlineAtMs,
+              maxEvents: HISTORY_EVENT_PAGE_MAX_EVENTS,
+              maxBytes,
+            }),
+          ports.readerCancellationSettlementMs,
         );
         const { page, bytes: pageBytes } = validateHistoryEventPage(reported, cursor, maxBytes);
         if (reportedEventCount + page.events.length > range.plannedEventCount) {

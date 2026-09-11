@@ -1,12 +1,29 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteDataLifecyclePortableExportRepository } from './data-lifecycle-portable-export-repository.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
 
 describe('DataLifecycle portable export snapshot port', () => {
+  it.skipIf(process.platform !== 'win32')('orders compound deletion keys by escaped canonical tuple bytes', () => {
+    const database = databaseAt(join(temporaryDirectory(), 'portable-deletion-order.db'));
+    runMigrations(database, defaultMigrationsDir);
+    const keys = ['a', 'a0', 'a"', 'a\\', 'a\n', 'a\t', 'a😀', 'a𐀀'];
+    const tuples = (['source', 'USER'] as const).flatMap((type) => keys.map((key) => [type, key] as const));
+    database.transaction(() => {
+      for (const [type, key] of tuples) database.run('INSERT INTO dl_deletion_generations VALUES (?, ?, ?, ?)', type, key, 1, 1);
+    });
+    const expected = [...tuples].sort((left, right) => Buffer.compare(Buffer.from(canonicalJsonScj1(left)), Buffer.from(canonicalJsonScj1(right))));
+    const subject = new SqliteDataLifecyclePortableExportRepository(database);
+    expect([...subject.deletionGenerations('record')].map((row) => [row.targetType, row.targetKey])).toEqual(expected);
+    const originOrder = [...tuples].sort((left, right) => Buffer.compare(Buffer.from(left.join('\0')), Buffer.from(right.join('\0'))));
+    expect(originOrder).not.toEqual(expected);
+    expect([...subject.deletionGenerations('key')].map((row) => [row.targetType, row.targetKey])).toEqual(originOrder);
+  });
+
   it('exports only restore epoch and deterministic deletion facts', () => {
     const database = databaseAt(join(temporaryDirectory(), 'portable-data-lifecycle.db'));
     runMigrations(database, defaultMigrationsDir);
@@ -25,11 +42,11 @@ describe('DataLifecycle portable export snapshot port', () => {
     const subject = new SqliteDataLifecyclePortableExportRepository(database);
 
     expect(subject.restoreEpoch()).toEqual({ restoreEpoch: 5 });
-    expect([...subject.deletionGenerations()]).toEqual([
+    expect([...subject.deletionGenerations('record')]).toEqual([
       { targetType: 'USER', targetKey: 'user-1', generation: 1, updatedAtMs: 11 },
       { targetType: 'source', targetKey: 'source-1', generation: 3, updatedAtMs: 10 },
     ]);
-    expect([...subject.deletionTombstones()]).toEqual([
+    expect([...subject.deletionTombstones('record')]).toEqual([
       {
         tombstoneId: 'tombstone-1',
         targetType: 'source',

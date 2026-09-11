@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const coreRoot = resolve(import.meta.dirname, '../../..');
@@ -9,7 +10,62 @@ function read(relativePath: string): string {
   return readFileSync(resolve(repoRoot, relativePath), 'utf8');
 }
 
+function inspectSyntax(source: string, inspect: (node: ts.Node) => void): void {
+  const file = ts.createSourceFile('architecture.ts', source, ts.ScriptTarget.Latest, true);
+  const visit = (node: ts.Node): void => {
+    inspect(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+}
+
+function classInheritance(source: string): string[] {
+  const edges: string[] = [];
+  inspectSyntax(source, (node) => {
+    if (!ts.isClassDeclaration(node) && !ts.isClassExpression(node)) return;
+    for (const clause of node.heritageClauses ?? []) {
+      if (clause.token === ts.SyntaxKind.ExtendsKeyword) edges.push(clause.getText());
+    }
+  });
+  return edges;
+}
+
+function sourceConfigurationImports(source: string): string[] {
+  const bindings: string[] = [];
+  inspectSyntax(source, (node) => {
+    if (!ts.isImportDeclaration(node) || !ts.isStringLiteral(node.moduleSpecifier) || !node.moduleSpecifier.text.includes('source-evidence')) return;
+    const named = node.importClause?.namedBindings;
+    if (named === undefined || !ts.isNamedImports(named)) return;
+    for (const element of named.elements) {
+      const name = (element.propertyName ?? element.name).text;
+      if (['ConfigurationStore', 'ConfigurationRevisionConflict', 'ConfigurationValueInvalid'].includes(name)) bindings.push(name);
+    }
+  });
+  return bindings;
+}
+
 describe('P1R-01 architecture boundary', () => {
+  it('distinguishes actual inheritance and import sources from comments, strings and adjacent imports', () => {
+    expect(
+      classInheritance(`// class Ignored extends Base {}
+      const text = 'class AlsoIgnored extends Base {}';
+      class Plain implements Shape {}
+    `),
+    ).toEqual([]);
+    expect(classInheritance('class Derived<T> extends Factory<T> {} const Hidden = class extends Base {};')).toEqual(['extends Factory<T>', 'extends Base']);
+    expect(
+      sourceConfigurationImports(`
+      import type { ConfigurationStore } from './configuration-store.js';
+      import { SourceEvidence } from './source-evidence.js';
+      const text = "import { ConfigurationStore } from './source-evidence.js'";
+    `),
+    ).toEqual([]);
+    expect(sourceConfigurationImports(`import type { ConfigurationStore as Store, ConfigurationValueInvalid } from './source-evidence-contract.js';`)).toEqual([
+      'ConfigurationStore',
+      'ConfigurationValueInvalid',
+    ]);
+  });
+
   it('composes cognition orchestration without production inheritance', () => {
     const productionFiles = [
       'apps/core/src/modules/cognition/cognition.ts',
@@ -18,12 +74,7 @@ describe('P1R-01 architecture boundary', () => {
       'apps/core/src/modules/cognition/cognition-direct-command-coordinator.ts',
       'apps/core/src/modules/cognition/cognition-explicit-coordinator.ts',
     ];
-    const inheritance = productionFiles.flatMap((file) =>
-      [...read(file).matchAll(/\bclass\s+\w+\s+extends\s+\w+/g)].map((match) => ({
-        file,
-        edge: match[0],
-      })),
-    );
+    const inheritance = productionFiles.flatMap((file) => classInheritance(read(file)).map((edge) => ({ file, edge })));
 
     expect(inheritance).toEqual([]);
     for (const removed of [
@@ -49,13 +100,23 @@ describe('P1R-01 architecture boundary', () => {
       'apps/core/src/application/configuration-catalog.ts',
     ];
 
-    expect(sourceContract).not.toMatch(/interface ConfigurationStore/);
-    expect(sourceContract).not.toMatch(/class ConfigurationRevisionConflict/);
-    expect(sourceOwner).not.toMatch(/export (?:type )?\{[^}]*Configuration(?:Store|Value)/);
+    const misplacedDeclarations: string[] = [];
+    inspectSyntax(sourceContract, (node) => {
+      if (ts.isInterfaceDeclaration(node) && node.name.text === 'ConfigurationStore') misplacedDeclarations.push(node.name.text);
+      if (ts.isClassDeclaration(node) && node.name?.text === 'ConfigurationRevisionConflict') misplacedDeclarations.push(node.name.text);
+    });
+    expect(misplacedDeclarations).toEqual([]);
+    const misplacedExports: string[] = [];
+    inspectSyntax(sourceOwner, (node) => {
+      if (!ts.isExportDeclaration(node) || node.exportClause === undefined || !ts.isNamedExports(node.exportClause)) return;
+      for (const element of node.exportClause.elements) {
+        const name = (element.propertyName ?? element.name).text;
+        if (/^Configuration(?:Store|Value)/u.test(name)) misplacedExports.push(name);
+      }
+    });
+    expect(misplacedExports).toEqual([]);
     for (const file of production) {
-      expect(read(file), file).not.toMatch(
-        /import[\s\S]*?Configuration(?:Store|RevisionConflict|ValueInvalid)[\s\S]*?from ['"][^'"]*source-evidence[^'"]*['"]/,
-      );
+      expect(sourceConfigurationImports(read(file)), file).toEqual([]);
     }
   });
 

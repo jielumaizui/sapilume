@@ -1,10 +1,57 @@
 #include "secure_files_windows_internal.h"
 
+#include <climits>
+#include <cstdio>
 #include <mutex>
 
 #ifdef _WIN32
 
 namespace sapilume::secure_files {
+
+// FILETIME is a 100ns tick count since 1601-01-01T00:00:00Z. The process lock
+// owner contract stores the PowerShell 'O' round-trip format of the UTC
+// creation time: yyyy-MM-ddTHH:mm:ss.fffffffZ, exactly seven fraction digits.
+// The retired CIM owner only had microsecond precision: Win32_Process.CreationDate
+// is a CIM DATETIME with a six-digit fraction, so its seventh 'O'-format digit
+// was always '0'. Match that exact precision (truncate the 100ns digit) so an
+// identity written by the retired owner still compares equal for the same live
+// process. The calendar fields come from FileTimeToSystemTime; the fraction is
+// computed from the raw tick count so no microsecond precision is lost through
+// the SYSTEMTIME millisecond field.
+std::string format_filetime_utc(const FILETIME& value) {
+  const uint64_t raw_ticks = (static_cast<uint64_t>(value.dwHighDateTime) << 32) | value.dwLowDateTime;
+  const uint64_t ticks = raw_ticks - raw_ticks % 10;
+  const uint64_t fraction = ticks % 10'000'000;
+  SYSTEMTIME parts{};
+  if (!FileTimeToSystemTime(&value, &parts))
+    return {};
+  char buffer[40];
+  const int written =
+      std::snprintf(buffer, sizeof(buffer), "%04u-%02u-%02uT%02u:%02u:%02u.%07lluZ", parts.wYear, parts.wMonth,
+                    parts.wDay, parts.wHour, parts.wMinute, parts.wSecond, static_cast<unsigned long long>(fraction));
+  if (written < 0 || static_cast<size_t>(written) >= sizeof(buffer))
+    return {};
+  return std::string(buffer, static_cast<size_t>(written));
+}
+
+bool windows_string_arguments(napi_env env, napi_callback_info info, size_t expected, const char* code,
+                              std::vector<std::string>* values) {
+  std::vector<napi_value> args(expected + 1);
+  size_t count = args.size();
+  if (napi_get_cb_info(env, info, &count, args.data(), nullptr, nullptr) != napi_ok || count != expected) {
+    throw_error(env, code, std::string(code) + ": invalid argument count");
+    return false;
+  }
+  values->clear();
+  values->reserve(expected);
+  for (size_t index = 0; index < expected; ++index) {
+    std::string value;
+    if (!string_argument(env, args[index], &value))
+      return false;
+    values->push_back(std::move(value));
+  }
+  return true;
+}
 
 namespace {
 
@@ -257,8 +304,13 @@ napi_value windows_read_file(napi_env env, napi_callback_info info) {
     return nullptr;
   std::string content;
   WindowsFileSnapshot snapshot{};
-  if (!read_windows_file(env, file.get(), path, limit, &content, &snapshot))
+  if (!read_windows_file(env, file.get(), path, std::min<uint32_t>(limit, INT_MAX), &content, &snapshot))
     return nullptr;
+  if (!content.empty() && MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, content.data(),
+                                              static_cast<int>(content.size()), nullptr, 0) == 0) {
+    throw_error(env, "CONNECTOR_PATH_INVALID_UTF8", "file is not valid UTF-8");
+    return nullptr;
+  }
   napi_value result;
   napi_create_object(env, &result);
   napi_value value;
@@ -352,10 +404,17 @@ bool discard_windows_replace_temporary(napi_env env, HANDLE file, const std::str
     return true;
   const DWORD error = GetLastError();
   bool pending = false;
-  napi_value ignored = nullptr;
+  napi_value primary = nullptr;
   if (napi_is_exception_pending(env, &pending) == napi_ok && pending)
-    napi_get_and_clear_last_exception(env, &ignored);
+    napi_get_and_clear_last_exception(env, &primary);
   throw_windows_error(env, "CONNECTOR_PATH_TEMPORARY_CLEANUP_FAILED", path, error);
+  if (primary != nullptr) {
+    napi_value cleanup = nullptr;
+    if (napi_get_and_clear_last_exception(env, &cleanup) == napi_ok) {
+      napi_set_named_property(env, primary, "cleanupError", cleanup);
+      napi_throw(env, primary);
+    }
+  }
   return false;
 }
 
@@ -554,25 +613,37 @@ napi_value windows_create_file_if_missing_or_exact(napi_env env, napi_callback_i
   std::wstring leaf;
   if (!open_windows_parent(env, path, &parent, &leaf))
     return nullptr;
-  WindowsHandle file;
-  ULONG_PTR creation_information = 0;
-  if (!nt_open(env, nt_create_file(), parent.get(), leaf,
-               FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpenIf,
-               kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file, &creation_information,
-               kStableBytesShareAccess) ||
-      !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE"))
+  bool absent = false;
+  if (!windows_leaf_is_absent(env, parent.get(), leaf, path, &absent))
     return nullptr;
-  if (creation_information == kFileCreated) {
-    if (!write_windows_file(env, file.get(), path, content))
+  WindowsHandle file;
+  if (absent) {
+    if (!open_windows_replace_temporary(env, parent.get(), leaf, path,
+                                        FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE | DELETE, &file))
       return nullptr;
+    if (!write_windows_file(env, file.get(), path, content)) {
+      discard_windows_replace_temporary(env, file.get(), path);
+      return nullptr;
+    }
     if (!FlushFileBuffers(file.get())) {
       throw_windows_error(env, "CONNECTOR_PATH_WRITE_FAILED", path, GetLastError());
+      discard_windows_replace_temporary(env, file.get(), path);
+      return nullptr;
+    }
+    if (!nt_set_relative_name(env, file.get(), parent.get(), leaf, false, kNtFileRenameInformation, path,
+                              "CONNECTOR_PATH_CONTENT_MISMATCH")) {
+      discard_windows_replace_temporary(env, file.get(), path);
       return nullptr;
     }
     napi_value result;
     napi_get_boolean(env, true, &result);
     return result;
   }
+  if (!nt_open(env, nt_create_file(), parent.get(), leaf, FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file, nullptr,
+               kStableBytesShareAccess) ||
+      !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NOT_REGULAR_FILE"))
+    return nullptr;
   std::string actual;
   WindowsFileSnapshot snapshot{};
   if (!read_windows_file(env, file.get(), path, static_cast<uint32_t>(content.size()), &actual, &snapshot))
@@ -587,16 +658,25 @@ napi_value windows_create_file_if_missing_or_exact(napi_env env, napi_callback_i
 }
 
 napi_value windows_remove_file_if_exact(napi_env env, napi_callback_info info) {
-  napi_value args[2];
-  size_t count = 2;
+  napi_value args[4];
+  size_t count = 0;
+  napi_get_cb_info(env, info, &count, nullptr, nullptr, nullptr);
+  if (count != 2 && count != 4) {
+    throw_error(env, "CONNECTOR_PATH_ARGUMENT_INVALID",
+                "exact file removal requires content and optionally a parent identity");
+    return nullptr;
+  }
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   std::string content;
-  if (count != 2 || !string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
+  if (!string_argument(env, args[0], &path) || !content_argument(env, args[1], &content))
     return nullptr;
   WindowsHandle parent;
   std::wstring leaf;
   if (!open_windows_parent(env, path, &parent, &leaf))
+    return nullptr;
+  WindowsFileSnapshot parent_snapshot{};
+  if (count == 4 && !windows_expected_directory(env, parent.get(), path, args[2], args[3], &parent_snapshot))
     return nullptr;
   WindowsHandle file;
   if (!nt_open(env, nt_create_file(), parent.get(), leaf, DELETE | FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,

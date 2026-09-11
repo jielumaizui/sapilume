@@ -108,7 +108,7 @@ function validateExecutableBaselines(root, mutations) {
     if (baseline.error !== undefined) {
       failures.push(`${names.join(', ')}: baseline launcher failed: ${baseline.error.message}`);
     } else if (isWindowsProcessStartupFailure(baseline)) {
-      failures.push(`${names.join(', ')}: baseline process failed to initialize with Windows status 0xC0000142 after one bounded recovery attempt`);
+      failures.push(`${names.join(', ')}: baseline process failed to initialize with Windows status 0xC0000142`);
     } else if (baseline.status !== 0) {
       failures.push(`${names.join(', ')}: isolated baseline failed\n${output}`);
     } else if (executableMutationBaselinePassCount(output) === 0) {
@@ -234,7 +234,7 @@ function runMutationGate(mutations, buildPackages) {
       const output = normalizeMutationTestOutput(`${mutated.stdout}\n${mutated.stderr}`);
       const failurePattern = mutation.failurePattern ?? /Tests\s+\d+ failed/u;
       if (isWindowsProcessStartupFailure(mutated)) {
-        throw new Error(`${mutation.name}: mutation test process failed to initialize with Windows status 0xC0000142 after one bounded recovery attempt`);
+        throw new Error(`${mutation.name}: mutation test process failed to initialize with Windows status 0xC0000142`);
       }
       if (mutated.status === 0) {
         throw new Error(`${mutation.name}: mutation survived without an executable test failure\n${output}`);

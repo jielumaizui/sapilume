@@ -7,29 +7,6 @@ import { outputClosureManifest } from './build-output-closure.mjs';
 
 const repositoryRoot = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const receiptPath = process.env.SAPILUME_BUILD_RECEIPT_PATH;
-export const requiredOutputs = [
-  'apps/claude-code-connector/dist/main.js',
-  'apps/cline-connector/dist/plugin.js',
-  'apps/codex-connector/dist/main.js',
-  'apps/control-center/dist/index.html',
-  'apps/core/dist/main.js',
-  ...(process.platform === 'win32'
-    ? ['apps/core/dist/adapters/sqlite/database-backup-entry.js', 'apps/core/dist/adapters/sqlite/database-checkpoint-entry.js']
-    : []),
-  'apps/core/dist/modules/context/worker/context-worker-entry.js',
-  ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),
-  'apps/core/dist/development-executable/package.json',
-  'apps/core/dist/development-executable/candidate/main.mjs',
-  'apps/core/dist/development-executable/core/main.mjs',
-  'apps/hermes-connector/dist/main.js',
-  'apps/openclaw-connector/dist/plugin.js',
-  'apps/opencode-connector/dist/plugin.js',
-  'packages/agent-connector-bridge/build/Release/secure_files.node',
-  ...(process.platform === 'win32' ? ['packages/agent-connector-bridge/build/Release/windows_office_sandbox_launcher.exe'] : []),
-  'packages/agent-connector-bridge/dist/core-client.js',
-  'packages/contracts/dist/agent-connector-contract.js',
-];
-
 export const runtimeProducts = [
   { product: 'claude-code-connector', kind: 'GRAPH', entries: ['apps/claude-code-connector/dist/main.js'] },
   { product: 'cline-connector', kind: 'GRAPH', entries: ['apps/cline-connector/dist/plugin.js'] },

@@ -2,15 +2,31 @@ import { createHash, randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
 import { lifecycleTestMaterializer as materializer } from '../test-support/lifecycle-install-materializer-fixture.js';
-import { CompletingLifecycleService, SecondaryLifecycleEffectOwner, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import {
+  ArmedInstallCredentialStore,
+  ArmedInstallEffectOwner,
+  BaselineHardCrashLifecycleService,
+  BootstrapRequiredLifecycleService,
+  CrashAfterServiceRemoval,
+  DefinitionPresentWithoutRegistrationService,
+  FailingStableUnloadService,
+  FailOnceCredentialDeleteStore,
+  HardCrashLifecycleService,
+  RetirementDriftLifecycleEffectOwner,
+} from '../test-support/installation-lifecycle-coordinator-fixtures.js';
+import {
+  drainLifecycleServiceAttestations,
+  CompletingLifecycleService,
+  SecondaryLifecycleEffectOwner,
+  TestLifecycleEffectOwner,
+} from '../test-support/lifecycle-native-fixtures.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
 import { CONNECTOR_BOOTSTRAP_SERVICE, CONTROL_CENTER_BOOTSTRAP_SERVICE } from './control-center-credential.js';
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
@@ -24,20 +40,33 @@ import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.
 import { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { legacyBootstrapCredentialAccount } from './legacy-credential-account.js';
 import { runArtifactDeletionWithProgress } from './lifecycle-artifact-deletion-progress.js';
-import { type LifecycleExternalEffect, LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
+import { LifecycleExternalEffectRegistry } from './lifecycle-external-effects.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { defaultMigrationsDir } from './paths.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
+import * as lifecycleArtifact from './lifecycle-operation-artifact.js';
+import { ProductionInstallationLifecycle } from './production-installation-lifecycle.js';
 
 const roots: string[] = [];
-afterEach(() => {
-  runAllCleanups(
-    'installation lifecycle coordinator fixture cleanup failed',
-    roots
-      .splice(0)
-      .reverse()
-      .map((root) => () => rmSync(root, { recursive: true, force: true })),
-  );
+afterEach(async () => {
+  const failures: unknown[] = [];
+  try {
+    await drainLifecycleServiceAttestations();
+  } catch (error) {
+    failures.push(error);
+  }
+  try {
+    runAllCleanups(
+      'installation lifecycle coordinator fixture cleanup failed',
+      roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    );
+  } catch (error) {
+    failures.push(error);
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'lifecycle attestation and directory cleanup failed');
 });
 
 const digest = (value: string): string => createHash('sha256').update(Buffer.from(value)).digest('hex');
@@ -51,220 +80,6 @@ const HOST_PLATFORM: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32'
  * the exact host value 0o666 there.
  */
 const expectedMode = (posix: number): number => (process.platform === 'win32' ? 0o666 : posix);
-
-class FailingLifecycleEffectOwner extends TestLifecycleEffectOwner {
-  private failed = false;
-  override apply(expected: LifecycleExternalEffect): Promise<void> {
-    if (!this.failed) {
-      this.failed = true;
-      return Promise.reject(new Error('simulated native effect crash'));
-    }
-    return super.apply(expected);
-  }
-}
-
-class ArmedInstallEffectOwner extends TestLifecycleEffectOwner {
-  private failNextApply = false;
-
-  armFailure(): void {
-    this.failNextApply = true;
-  }
-
-  override apply(expected: LifecycleExternalEffect): Promise<void> {
-    if (this.failNextApply) {
-      this.failNextApply = false;
-      return Promise.reject(new Error('simulated reinstall effect crash'));
-    }
-    return super.apply(expected);
-  }
-}
-
-class ArmedInstallCredentialStore extends InMemorySecureCredentialStore {
-  private failCreateAt: number | null = null;
-  private armedCreateIndex = 0;
-
-  armFailure(index: number): void {
-    this.failCreateAt = index;
-    this.armedCreateIndex = 0;
-  }
-
-  override create(service: string, account: string, secret: string): Promise<void> {
-    if (this.failCreateAt !== null) {
-      const index = this.armedCreateIndex;
-      this.armedCreateIndex += 1;
-      if (index === this.failCreateAt) {
-        this.failCreateAt = null;
-        return Promise.reject(new Error(`simulated reinstall credential ${index} crash`));
-      }
-    }
-    return super.create(service, account, secret);
-  }
-}
-
-class RetirementDriftLifecycleEffectOwner extends FailingLifecycleEffectOwner {
-  private driftInjected = false;
-
-  constructor(
-    objectRef: string,
-    private readonly lifecycleStorePath: string,
-  ) {
-    super(objectRef);
-  }
-
-  override query(objectRef: string): Promise<LifecycleExternalEffect | null> {
-    const phase = new InstallationLifecycleStore(this.lifecycleStorePath).read()?.coordinatorPayload.currentOperation?.phasePayload.phase;
-    if (!this.driftInjected && phase === 'LEGACY_RETIRING') {
-      this.driftInjected = true;
-      return Promise.resolve(null);
-    }
-    return super.query(objectRef);
-  }
-}
-
-class FailingStableUnloadService extends CompletingLifecycleService {
-  private failedStableUnload = false;
-  override unload(descriptor?: CoreServiceDescriptor): Promise<void> {
-    if (!this.failedStableUnload && descriptor?.programArguments.some((value) => value.includes('stable-launcher')) === true) {
-      this.failedStableUnload = true;
-      return Promise.reject(new Error('simulated supervisor crash after target attestation'));
-    }
-    return super.unload();
-  }
-}
-
-class BootstrapRequiredLifecycleService extends CompletingLifecycleService {
-  private unloaded = false;
-
-  override install(descriptor: CoreServiceDescriptor): Promise<void> {
-    this.unloaded = false;
-    this.seedInstalled(descriptor);
-    return Promise.resolve();
-  }
-
-  override async kickstart(): Promise<void> {
-    if (this.unloaded) throw new Error('test service must be bootstrapped after unload');
-    await super.kickstart();
-  }
-
-  override async unload(): Promise<void> {
-    this.unloaded = true;
-    await super.unload();
-  }
-}
-
-class DefinitionPresentWithoutRegistrationService extends CompletingLifecycleService {
-  installCalls = 0;
-  kickstartCalls = 0;
-
-  override async install(descriptor: CoreServiceDescriptor): Promise<void> {
-    this.installCalls += 1;
-    if (this.installCalls === 1) {
-      this.seedInstalled(descriptor);
-      await this.unload();
-      throw new Error('simulated bootstrap failure after definition write');
-    }
-    await super.install(descriptor);
-  }
-
-  override async kickstart(): Promise<void> {
-    this.kickstartCalls += 1;
-    throw new Error('registration-absent recovery must bootstrap instead of kickstart');
-  }
-}
-
-class FailOnceCredentialDeleteStore extends InMemorySecureCredentialStore {
-  private failed = false;
-  override delete(service: string, account: string): Promise<void> {
-    if (!this.failed) {
-      this.failed = true;
-      return Promise.reject(new Error('simulated credential cleanup crash'));
-    }
-    return super.delete(service, account);
-  }
-}
-
-class CrashAfterServiceRemoval extends CompletingLifecycleService {
-  private failed = false;
-  override async uninstall(_descriptor?: CoreServiceDescriptor): Promise<void> {
-    await super.uninstall();
-    if (!this.failed) {
-      this.failed = true;
-      throw new Error('simulated crash after service removal');
-    }
-  }
-}
-
-class HardCrashLifecycleService extends CompletingLifecycleService {
-  override async install(descriptor: CoreServiceDescriptor): Promise<void> {
-    this.seedInstalled(descriptor);
-    const baton = acquireInstallationLifecycleLock(join(this.root, 'control'), 'CORE', nativeLockDurability);
-    try {
-      const store = new InstallationLifecycleStore(this.storePath);
-      const beforeIntent = store.read()!;
-      const attemptId = randomUUID();
-      const withIntent = store.compareAndSwap(beforeIntent.launcherControl.storeRevision, baton, (value) => ({
-        ...value,
-        launcherControl: applyStableLauncherTransition({
-          control: value.launcherControl,
-          transition: 'WRITE_TARGET_INTENT',
-          nowMs: 10,
-          attemptId,
-        }),
-      }));
-      store.compareAndSwap(withIntent.launcherControl.storeRevision, baton, (value) => ({
-        ...value,
-        launcherControl: applyStableLauncherTransition({
-          control: value.launcherControl,
-          transition: 'HANDLE_TARGET_HARD_CRASH',
-          nowMs: 11,
-        }),
-      }));
-    } finally {
-      baton.release();
-    }
-  }
-}
-
-class BaselineHardCrashLifecycleService extends CompletingLifecycleService {
-  override async install(descriptor: CoreServiceDescriptor): Promise<void> {
-    if (!descriptor.programArguments.some((value) => value.includes('stable-launcher'))) {
-      this.seedInstalled(descriptor);
-      return;
-    }
-    this.seedInstalled(descriptor);
-    setTimeout(() => {
-      this.crashTarget();
-    }, 0);
-  }
-
-  private crashTarget(): void {
-    const baton = acquireInstallationLifecycleLock(join(this.root, 'control'), 'CORE', nativeLockDurability);
-    try {
-      const store = new InstallationLifecycleStore(this.storePath);
-      const beforeIntent = store.read()!;
-      const attemptId = randomUUID();
-      const withIntent = store.compareAndSwap(beforeIntent.launcherControl.storeRevision, baton, (value) => ({
-        ...value,
-        launcherControl: applyStableLauncherTransition({
-          control: value.launcherControl,
-          transition: 'WRITE_TARGET_INTENT',
-          nowMs: 10,
-          attemptId,
-        }),
-      }));
-      store.compareAndSwap(withIntent.launcherControl.storeRevision, baton, (value) => ({
-        ...value,
-        launcherControl: applyStableLauncherTransition({
-          control: value.launcherControl,
-          transition: 'HANDLE_TARGET_HARD_CRASH',
-          nowMs: 11,
-        }),
-      }));
-    } finally {
-      baton.release();
-    }
-  }
-}
 
 describe('installation lifecycle coordinator', () => {
   it('rejects a nonempty fresh root before creating lifecycle control or native effects', async () => {
@@ -687,6 +502,72 @@ describe('installation lifecycle coordinator', () => {
     expect(readFileSync(join(root, 'control', 'runtime', 'platform-diagnostics.jsonl'), 'utf8')).toBe('{}\n');
   });
 
+  it.skipIf(process.platform !== 'win32').each([
+    ['retained', 'before-artifact-cleanup'],
+    ['retained', 'after-artifact-cleanup'],
+    ['fresh', 'before-artifact-cleanup'],
+    ['fresh', 'after-artifact-cleanup'],
+  ] as const)(
+    'finishes a rolled-back %s reinstall through production install after %s',
+    async (mode, crashEdge) => {
+      const root = mkdtempSync(join(tmpdir(), 'sapilume-reinstall-rollback-terminal-'));
+      roots.push(root);
+      const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);
+      const service = new CompletingLifecycleService(root, layout.lifecycleStorePath);
+      const effect = new ArmedInstallEffectOwner();
+      const coordinator = new InstallationLifecycleCoordinator(layout, {
+        launcher: service,
+        credentials: new InMemorySecureCredentialStore(),
+        materializer: materializer(layout),
+        externalEffects: new LifecycleExternalEffectRegistry([effect]),
+        controlCenterPort: 43119,
+        terminalTimeoutMs: 1_000,
+        terminalPollIntervalMs: 1,
+      });
+      await coordinator.install();
+      await coordinator.uninstallRetainingData();
+      if (mode === 'fresh') {
+        const deletion = coordinator.planDeleteData();
+        coordinator.deleteData(deletion.authorizationDigest);
+      }
+      const store = new InstallationLifecycleStore(layout.lifecycleStorePath);
+      const sourceState = store.read()!.launcherControl.installationState;
+      effect.armFailure();
+      await expect(mode === 'fresh' ? coordinator.reinstallFresh() : coordinator.reinstallRetained()).rejects.toThrow('simulated reinstall effect crash');
+      const remove = lifecycleArtifact.removeLifecycleOperationArtifact;
+      const crash = vi.spyOn(lifecycleArtifact, 'removeLifecycleOperationArtifact').mockImplementation((input) => {
+        if (crashEdge === 'after-artifact-cleanup') remove(input);
+        throw new Error('SIMULATED_REINSTALL_ROLLBACK_CLEANUP_CRASH');
+      });
+      try {
+        await expect(coordinator.rollbackInterruptedInstall()).rejects.toThrow('SIMULATED_REINSTALL_ROLLBACK_CLEANUP_CRASH');
+      } finally {
+        crash.mockRestore();
+      }
+      const rolledBack = store.read()!;
+      expect(rolledBack.launcherControl.operationControl?.status).toBe('ROLLED_BACK');
+      const operationId = rolledBack.coordinatorPayload.currentOperation!.operationId;
+      const production = Object.create(ProductionInstallationLifecycle.prototype) as ProductionInstallationLifecycle;
+      Reflect.set(production, 'store', store);
+      Reflect.set(production, 'coordinator', () => coordinator);
+      const resume = vi.spyOn(coordinator, 'resumeInterruptedInstall');
+      try {
+        await expect(production.install()).rejects.toThrow('interrupted install rolled back; run install again');
+        expect(resume).not.toHaveBeenCalled();
+      } finally {
+        resume.mockRestore();
+      }
+      const final = store.read()!;
+      expect(final.launcherControl.installationState).toEqual(sourceState);
+      expect(final.launcherControl.operationControl).toBeNull();
+      expect(final.coordinatorPayload.currentOperation).toBeNull();
+      expect(final.coordinatorPayload.terminalReceipts.filter((receipt) => receipt.operationId === operationId)).toMatchObject([
+        { outcome: 'ROLLED_BACK', summaryCode: mode === 'retained' ? 'RETAINED_REINSTALL_ROLLED_BACK' : 'FRESH_REINSTALL_ROLLED_BACK' },
+      ]);
+    },
+    15_000,
+  );
+
   it.each([
     ['retained', 'effect', null],
     ['retained', 'credential-0', 0],
@@ -740,7 +621,16 @@ describe('installation lifecycle coordinator', () => {
       stateSha256: expect.stringMatching(/^[0-9a-f]{64}$/u),
     });
 
-    await new InstallationLifecycleCoordinator(layout, dependencies).resumeInterruptedInstall();
+    const resumedApply = vi.spyOn(effect, 'apply');
+    try {
+      await new InstallationLifecycleCoordinator(layout, {
+        ...dependencies,
+        externalEffects: new LifecycleExternalEffectRegistry([effect]),
+      }).resumeInterruptedInstall();
+      if (process.platform === 'win32') expect(resumedApply).toHaveBeenCalledTimes(failureStage === 'effect' ? 1 : 0);
+    } finally {
+      resumedApply.mockRestore();
+    }
 
     const recovered = new InstallationLifecycleStore(layout.lifecycleStorePath).read()!;
     expect(recovered.coordinatorPayload.currentOperation).toBeNull();

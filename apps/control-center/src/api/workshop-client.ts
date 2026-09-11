@@ -1,6 +1,10 @@
 import {
   BrowserCognitionCommandResponseSchema,
   CognitionOrganizationResponseSchema,
+  CognitionTopicSchema,
+  CognitionCollectionSchema,
+  CognitionOrganizationMutationResponseSchema,
+  CognitionOrganizationCatalogResponseSchema,
   WorkshopDetailResponseSchema,
   WorkshopResponseSchema,
   WorkshopQualityFindingResponseSchema,
@@ -91,6 +95,57 @@ export class WorkshopClient {
     );
   }
 
+  organizationCatalog(
+    input: { kind: 'TOPICS' | 'SUGGESTED_TOPICS' | 'COLLECTIONS'; cursor?: string | undefined; limit?: number | undefined },
+    signal?: AbortSignal,
+  ) {
+    return this.transport.read(CognitionOrganizationCatalogResponseSchema, '/api/v1/cognition-organization-catalog', queryOf(input), signal);
+  }
+
+  confirmTopic(topicId: string, displayName: string) {
+    return this.transport.enqueueCommand(`topic:${topicId}`, async () =>
+      CognitionTopicSchema.parse(await this.transport.command(`/api/v1/topics/${encodeURIComponent(topicId)}`, { displayName }, 'PATCH')),
+    );
+  }
+
+  renameCollection(collectionId: string, displayName: string) {
+    return this.transport.enqueueCommand(`collection:${collectionId}`, async () =>
+      CognitionCollectionSchema.parse(await this.transport.command(`/api/v1/collections/${encodeURIComponent(collectionId)}`, { displayName }, 'PATCH')),
+    );
+  }
+
+  deleteCollection(collectionId: string) {
+    return this.transport.enqueueCommand(`collection:${collectionId}`, async () =>
+      CognitionOrganizationMutationResponseSchema.parse(
+        await this.transport.command(`/api/v1/collections/${encodeURIComponent(collectionId)}`, undefined, 'DELETE'),
+      ),
+    );
+  }
+
+  nestCollection(parentCollectionId: string, childCollectionId: string) {
+    return this.transport.enqueueCommand(`collection:${parentCollectionId}`, async () =>
+      CognitionOrganizationMutationResponseSchema.parse(
+        await this.transport.command(
+          `/api/v1/collections/${encodeURIComponent(parentCollectionId)}/children/${encodeURIComponent(childCollectionId)}`,
+          undefined,
+          'PUT',
+        ),
+      ),
+    );
+  }
+
+  unnestCollection(parentCollectionId: string, childCollectionId: string) {
+    return this.transport.enqueueCommand(`collection:${parentCollectionId}`, async () =>
+      CognitionOrganizationMutationResponseSchema.parse(
+        await this.transport.command(
+          `/api/v1/collections/${encodeURIComponent(parentCollectionId)}/children/${encodeURIComponent(childCollectionId)}`,
+          undefined,
+          'DELETE',
+        ),
+      ),
+    );
+  }
+
   createTopic(cognitionId: string, displayName: string, idempotencyKey: string): Promise<CognitionOrganizationResponse> {
     return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () =>
       CognitionOrganizationResponseSchema.parse(
@@ -106,6 +161,14 @@ export class WorkshopClient {
     return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () =>
       CognitionOrganizationResponseSchema.parse(
         await this.transport.command(`/api/v1/cognitions/${encodeURIComponent(cognitionId)}/topics/${encodeURIComponent(topicId)}`, undefined, 'DELETE'),
+      ),
+    );
+  }
+
+  addTopic(cognitionId: string, topicId: string): Promise<CognitionOrganizationResponse> {
+    return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () =>
+      CognitionOrganizationResponseSchema.parse(
+        await this.transport.command(`/api/v1/cognitions/${encodeURIComponent(cognitionId)}/topics/${encodeURIComponent(topicId)}`, undefined, 'PUT'),
       ),
     );
   }
@@ -129,6 +192,14 @@ export class WorkshopClient {
           undefined,
           'DELETE',
         ),
+      ),
+    );
+  }
+
+  addCollection(cognitionId: string, collectionId: string): Promise<CognitionOrganizationResponse> {
+    return this.transport.enqueueCommand(`cognition:${cognitionId}`, async () =>
+      CognitionOrganizationResponseSchema.parse(
+        await this.transport.command(`/api/v1/cognitions/${encodeURIComponent(cognitionId)}/collections/${encodeURIComponent(collectionId)}`, undefined, 'PUT'),
       ),
     );
   }

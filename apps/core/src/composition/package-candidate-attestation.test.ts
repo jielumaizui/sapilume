@@ -14,18 +14,30 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from './paths.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 const roots: string[] = [];
 afterEach(() => {
+  if (process.platform === 'win32') {
+    productionResourceCleanupPolicy.run(
+      'candidate fixture cleanup failed',
+      roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    );
+    return;
+  }
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
 describe('verified SAPKG01 candidate', () => {
   it('publishes only authenticated package ranges through the shared artifact owner', () => {
     const source = mkdtempSync(join(tmpdir(), 'sapilume-package-source-'));
+    roots.push(source);
     const createdInstallation = mkdtempSync(join(tmpdir(), 'sapilume-package-installation-'));
+    roots.push(createdInstallation);
     const installation = realpathSync.native(createdInstallation);
-    roots.push(source, createdInstallation);
     const built = writeSapkgTestPackage({ root: source });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
 
@@ -50,9 +62,10 @@ describe('verified SAPKG01 candidate', () => {
       throw new Error('test platform is outside the F contract');
     }
     const source = mkdtempSync(join(tmpdir(), 'sapilume-package-source-'));
+    roots.push(source);
     const createdInstallation = mkdtempSync(join(tmpdir(), 'sapilume-package-installation-'));
+    roots.push(createdInstallation);
     const installation = realpathSync.native(createdInstallation);
-    roots.push(source, createdInstallation);
     const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
     const executableSource = join(repoRoot, 'apps', 'core', 'dist', 'development-executable');
     const files = readSapkgTestFiles(executableSource);
@@ -75,6 +88,8 @@ describe('verified SAPKG01 candidate', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33 },
+        migrationPlan: { schema: 'SAPKG_MIGRATION_PLAN_V1', family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33, steps: [] },
       },
     });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
@@ -90,19 +105,23 @@ describe('verified SAPKG01 candidate', () => {
     const dataDir = join(installation, 'generations', 'data', dataGenerationId);
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const database = openDatabase(join(dataDir, 'sapilume.db'), 5_000);
-    runMigrations(database, defaultMigrationsDir);
-    database.run('UPDATE sl_schema_metadata SET restore_epoch = 5 WHERE metadata_id = 1');
-    database.run(
-      `INSERT INTO app_installations
-      (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
-      VALUES (?, ?, ?, ?, ?)`,
-      randomUUID(),
-      43119,
-      1,
-      randomUUID(),
-      randomBytes(32).toString('hex'),
-    );
-    database.disableWriteAheadLog();
+    try {
+      runMigrations(database, defaultMigrationsDir);
+      database.run('UPDATE sl_schema_metadata SET restore_epoch = 5 WHERE metadata_id = 1');
+      database.run(
+        `INSERT INTO app_installations
+        (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
+        VALUES (?, ?, ?, ?, ?)`,
+        randomUUID(),
+        43119,
+        1,
+        randomUUID(),
+        randomBytes(32).toString('hex'),
+      );
+      database.disableWriteAheadLog();
+    } catch (error) {
+      productionResourceCleanupPolicy.rethrow(error, 'candidate fixture setup failed and its database could not be closed', [() => database.close()]);
+    }
     database.close();
     const entrypoint = verified.entries.find(({ path }) => path === built.manifest.entrypointRelative)!;
     const candidate = verified.entries.find(({ path }) => path === built.manifest.candidateAttestationEntrypointRelative)!;
@@ -159,7 +178,7 @@ describe('verified SAPKG01 candidate', () => {
       challenge: randomBytes(32).toString('base64url'),
     });
 
-    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 32, toSchema: 32 }, uiSmoke: null });
+    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 33, toSchema: 33 }, uiSmoke: null });
     expect(migrated.restoreEpoch).toBe(5);
     expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
     await expect(

@@ -1,4 +1,56 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Context Windows exit callback retains replacement startup failure',
+          target: 'apps/core/src/modules/context/context-worker-pool.ts',
+          search: '      this.replenishmentFailures.push(error);',
+          replacement: '',
+          suite: 'src/modules/context/context-worker-pool-retirement.test.ts',
+          testNamePattern: 'owns a replacement fork failure from an exit callback',
+        },
+        {
+          name: 'Context Windows ownership survives exit until close',
+          target: 'apps/core/src/modules/context/context-worker-pool.ts',
+          search: "    if (process.platform === 'win32') slot.retiring = true;",
+          replacement: "    if (process.platform === 'win32') { slot.retiring = true; this.slots.delete(slot); }",
+          suite: 'src/modules/context/context-worker-pool-retirement.test.ts',
+          testNamePattern: 'waits for close even when exit already released service capacity',
+        },
+        {
+          name: 'Context Windows retirement awaits actual close',
+          target: 'apps/core/src/modules/context/context-worker-pool.ts',
+          search: '          slot.closed,',
+          replacement: '          Promise.resolve(),',
+          suite: 'src/modules/context/context-worker-pool-retirement.test.ts',
+          testNamePattern: 'keeps database replacement unsafe when the actual pool cannot confirm close',
+        },
+        {
+          name: 'Context Windows replacement keeps a bounded retired generation',
+          target: 'apps/core/src/modules/context/context-worker-pool.ts',
+          search: "return process.platform !== 'win32' || this.slots.size < this.maxSize * 2;",
+          replacement: 'return true;',
+          suite: 'src/modules/context/context-worker-pool-retirement.test.ts',
+          testNamePattern: 'bounds replacements after repeated',
+        },
+        {
+          name: 'Context Windows retirement preserves termination failures on timeout',
+          target: 'apps/core/src/modules/context/context-worker-pool.ts',
+          search: "throw new AggregateError([error, ...slot.terminationFailures], 'CONTEXT_WORKER_TERMINATION_FAILED');",
+          replacement: "throw new AggregateError([error], 'CONTEXT_WORKER_TERMINATION_FAILED');",
+          suite: 'src/modules/context/context-worker-pool-retirement.test.ts',
+          testNamePattern: 'bounds missing close and preserves every kill failure across repeated close',
+        },
+        {
+          name: 'Windows startup retirement receives the partially constructed stack',
+          target: 'apps/core/src/composition/root.ts',
+          search: 'error instanceof CoreStackStartupFailure ? error.coreStack : builtStack',
+          replacement: 'builtStack',
+          suite: 'src/composition/root.test.ts',
+          testNamePattern: 'retires the constructed stack after retrieval worker startup throws',
+        },
+      ]
+    : []),
   {
     name: 'Context packaging exact SourceEvidence purpose',
     target: 'apps/core/src/modules/context/context-evidence-packager.ts',

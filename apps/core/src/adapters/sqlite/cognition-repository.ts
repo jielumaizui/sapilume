@@ -728,18 +728,4 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       )
       .map((row) => row.cognitive_revision_id);
   }
-
-  revisionIdsWithEvidenceIn(sourceRevisionIds: readonly string[]): readonly string[] {
-    if (sourceRevisionIds.length === 0) {
-      return [];
-    }
-    const placeholders = sourceRevisionIds.map(() => '?').join(', ');
-    return this.db
-      .all<{ cognitive_revision_id: string }>(
-        `SELECT DISTINCT cognitive_revision_id FROM cg_revision_evidence
-         WHERE source_revision_id IN (${placeholders})`,
-        ...sourceRevisionIds,
-      )
-      .map((row) => row.cognitive_revision_id);
-  }
 }

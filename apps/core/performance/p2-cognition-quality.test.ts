@@ -10,6 +10,7 @@ import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { CognitionQuality } from '../src/modules/cognition/cognition-quality.js';
 import { NeedsAttention } from '../src/support/needs-attention.js';
+import { productionResourceCleanupPolicy } from '../src/support/resource-cleanup.js';
 import { CognitionHiveReadModel } from '../src/support/read-models/cognition-hive-read-model.js';
 import { CognitionMocReadModel } from '../src/support/read-models/cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from '../src/support/read-models/cognition-workshop-read-model.js';
@@ -33,9 +34,10 @@ const MOC_PAGE_P99_BUDGET_MS = 40;
 const MOC_PAGE_RESPONSE_BUDGET_BYTES = 64 * 1024;
 const MOC_PAGE_RSS_BUDGET_BYTES = 32 * 1024 * 1024;
 const directory = mkdtempSync(join(tmpdir(), 'sapilume-quality-performance-'));
-const database = openDatabase(join(directory, 'sapilume.db'), 5_000);
+let database: ReturnType<typeof openDatabase>;
 
 beforeAll(() => {
+  database = openDatabase(join(directory, 'sapilume.db'), 5_000);
   runMigrations(database, defaultMigrationsDir);
   database.run("INSERT INTO uc_users VALUES ('quality-user','en','done',1,1)");
   database.run(
@@ -94,7 +96,9 @@ beforeAll(() => {
          cognitive_revision_id,cognition_id,revision_no,statement,cognition_type,
          applicability_json,allowed_influence_json,temporal_validity,expires_at_ms,
          uncertainty,assertion_status,created_by_operation_id,lifecycle_state,created_at_ms
-       ) VALUES (?,?,1,?,'WorldClaim','{}','["RETRIEVAL"]','EFFECTIVE_WINDOW',?,
+       ) VALUES (?,?,1,?,'WorldClaim',
+                 '{"summary":"quality fixture","activities":[],"objects":[],"toolsTechnologies":[],"environments":[],"audiences":[]}',
+                 '["RETRIEVAL"]','EXPIRES_AT',?,
                  0.1,'AUTO_DERIVED','quality-operation','ACTIVE',1)`,
       revisionRows,
     );
@@ -109,8 +113,10 @@ beforeAll(() => {
 }, 30_000);
 
 afterAll(() => {
-  database.close();
-  rmSync(directory, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('quality performance fixture cleanup failed', [
+    () => database?.close(),
+    () => rmSync(directory, { recursive: true, force: true }),
+  ]);
 });
 
 function maintenanceFor(readModels: ReadModelStore): ReadModelMaintenance {
@@ -216,18 +222,21 @@ describe('P2-03D quality and global projection performance', () => {
     for (let warmup = 0; warmup < 3; warmup += 1) moc.nodes({ limit: 100, cursor: null });
     const rssBefore = process.memoryUsage().rss;
     const lag = monitorEventLoopDelay({ resolution: 1 });
-    lag.enable();
-    await new Promise<void>((resolve) => setImmediate(resolve));
     const samples: number[] = [];
     let responseBytes = 0;
-    for (let sample = 0; sample < 30; sample += 1) {
-      const started = performance.now();
-      const page = moc.nodes({ limit: 100, cursor: null });
-      samples.push(performance.now() - started);
-      responseBytes = Math.max(responseBytes, Buffer.byteLength(JSON.stringify(page)));
+    lag.enable();
+    try {
       await new Promise<void>((resolve) => setImmediate(resolve));
+      for (let sample = 0; sample < 30; sample += 1) {
+        const started = performance.now();
+        const page = moc.nodes({ limit: 100, cursor: null });
+        samples.push(performance.now() - started);
+        responseBytes = Math.max(responseBytes, Buffer.byteLength(JSON.stringify(page)));
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    } finally {
+      lag.disable();
     }
-    lag.disable();
     const metrics = {
       runtime: `${process.platform}-${process.arch}-node-${process.version}`,
       corpusNodes: MOC_NODES,

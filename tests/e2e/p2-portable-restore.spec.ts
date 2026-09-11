@@ -12,79 +12,13 @@ import { applyStableLauncherTransition } from '../../apps/core/dist/composition/
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../apps/core/dist/platform/platform-adapter.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
 import { urlHttp } from '../../apps/core/src/test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../apps/core/src/test-support/isolated-agent-probes.mjs';
 import { acquireE2EInstalledCore } from './installed-core-lifecycle.mjs';
 import { freePort } from './process-message';
 
 const PASSPHRASE = 'portable restore browser passphrase';
 const UI_BUILD = resolve('apps/control-center/dist');
 const E2E_RUNTIME_PLATFORM_POLICY = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
-const ISOLATED_AGENT_PROBES = {
-  codexProbe: {
-    probeCodex: async () => ({
-      cli: { version: null, error: null },
-      desktop: { version: null, error: null },
-      ideExtensionDetected: false,
-      ideExtensionError: null,
-      codexInstallationId: null,
-      codexInstallationIdError: null,
-    }),
-  },
-  codexPluginProbe: {
-    probeCodexPlugin: async () => ({
-      marketplaceRegistered: false,
-      marketplaceSource: null,
-      pluginRegistered: false,
-      cachePresent: false,
-      pluginInstalled: false,
-      pluginEnabled: false,
-      installedVersion: null,
-      mcpServerConfigured: false,
-      definitionDigest: null,
-      error: null,
-    }),
-  },
-  claudeCodeProbe: {
-    probeClaudeCode: async () => ({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
-  },
-  claudeCodeHookProbe: {
-    probeClaudeCodeHooks: async () => ({ configured: false, definitionDigest: null, error: null }),
-  },
-  openCodeProbe: {
-    probeOpenCode: async () => ({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
-  },
-  openCodePluginProbe: {
-    probeOpenCodePlugin: async () => ({ configured: false, definitionDigest: null, error: null }),
-  },
-  hermesProbe: {
-    probeHermes: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
-  },
-  hermesPluginProbe: {
-    probeHermesPlugin: async () => ({ configured: false, definitionDigest: null, damaged: false, error: null }),
-  },
-  clineProbe: {
-    probeCline: async () => ({ cli: { version: null, error: null }, installationId: null, installationIdError: null }),
-  },
-  clinePluginProbe: { probeClinePlugin: async () => ({ configured: false, definitionDigest: null, error: null }) },
-  openClawProbe: {
-    probeOpenClaw: async () => ({
-      cli: { version: null, error: null },
-      installationId: null,
-      installationIdError: null,
-    }),
-  },
-  openClawPluginProbe: {
-    probeOpenClawPlugin: async () => ({ configured: false, definitionDigest: null, error: null }),
-  },
-};
-
 const delay = (milliseconds: number): Promise<void> => new Promise((resolveDelay) => setTimeout(resolveDelay, milliseconds));
 
 async function createSourceArchive(root: string): Promise<{ archivePath: string; userId: string; sourceId: string }> {
@@ -209,6 +143,8 @@ test('restores a real fresh installation through session UI and lifecycle activa
   test.setTimeout(180_000);
   const root = mkdtempSync(join(tmpdir(), 'sapilume-p2-06d-e2e-'));
   const running = new Set<RunningCore>();
+  let primaryFailure: unknown;
+  let failed = false;
   let lifecycle: Awaited<ReturnType<typeof createEmptyLifecycleTarget>> | null = null;
   try {
     const source = await createSourceArchive(root);
@@ -329,9 +265,27 @@ test('restores a real fresh installation through session UI and lifecycle activa
     const reopened = await openControlCenter({ runtimeRoot: join(target.layout.controlRoot, 'runtime') }, target.platformAdapter);
     await page.goto(reopened.openUrl);
     await expect(page.locator('[data-garden-hero]')).toBeVisible();
+  } catch (error) {
+    primaryFailure = error;
+    failed = true;
   } finally {
-    await Promise.allSettled([...running].map((core) => core.close()));
-    if (lifecycle?.lifecycle.baton.isHeld()) lifecycle.release();
-    rmSync(root, { recursive: true, force: true });
+    const cleanupFailures: unknown[] = [];
+    const coreSettlements = await Promise.allSettled([...running].map((core) => core.close()));
+    cleanupFailures.push(...coreSettlements.filter((result): result is PromiseRejectedResult => result.status === 'rejected').map((result) => result.reason));
+    try {
+      if (lifecycle?.lifecycle.baton.isHeld()) lifecycle.release();
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      cleanupFailures.push(error);
+    }
+    if (failed) {
+      if (cleanupFailures.length > 0) throw new AggregateError([primaryFailure, ...cleanupFailures], 'portable restore E2E and cleanup failed');
+      throw primaryFailure;
+    }
+    if (cleanupFailures.length > 0) throw new AggregateError(cleanupFailures, 'portable restore E2E cleanup failed');
   }
 });

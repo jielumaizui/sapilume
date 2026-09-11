@@ -46,6 +46,7 @@ import {
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import {
+  codexPluginTemplatesDir,
   defaultClaudeCodeBridgeMainPath,
   defaultClineBridgePluginPath,
   defaultCodexBridgeMainPath,
@@ -54,8 +55,10 @@ import {
   defaultOpenCodeBridgePluginPath,
 } from './paths.js';
 import type { ConversationHistoryStack } from './source-conversation-history-stack.js';
+import { managedAgentPaths, type InstallLayout } from './install-layout.js';
 
 export interface AgentAdapterStackDeps {
+  readonly managedInstallLayout?: InstallLayout | undefined;
   readonly database: SqliteDatabase;
   readonly requestedDataDir: string;
   readonly installationId: string;
@@ -98,16 +101,19 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     inboxMaxPendingPayloadBytes: config.inboxMaxPendingPayloadBytes.value,
   };
   const codexPlatformPolicy = createCodexPlatformPolicy();
+  const layout = deps.managedInstallLayout;
+  const managed = layout === undefined ? undefined : managedAgentPaths(layout);
   const codexAdapter = new CodexAgentAdapter({
     probes: {
       installation: deps.codexProbe ?? codexPlatformPolicy.createInstallationProbe(config.codexProbeTimeoutMs.value),
       plugin:
         deps.codexPluginProbe ??
         new FileCodexPluginProbe(
-          undefined,
+          layout?.codexHome,
           {
-            nodePath: process.execPath,
-            bridgeMainPath: defaultCodexBridgeMainPath,
+            nodePath: managed?.nodePath ?? process.execPath,
+            bridgeMainPath: managed?.assets['codex-connector/main.js'] ?? defaultCodexBridgeMainPath,
+            templatesDir: managed?.assets['codex-marketplace'] ?? layout?.templatesDir ?? codexPluginTemplatesDir,
           },
           codexPlatformPolicy,
         ),
@@ -128,9 +134,9 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
       installation: deps.claudeCodeProbe ?? new NativeClaudeCodeInstallationProbe(config.codexProbeTimeoutMs.value),
       hooks:
         deps.claudeCodeHookProbe ??
-        new FileClaudeCodeHookProbe(undefined, {
-          nodePath: process.execPath,
-          bridgeMainPath: defaultClaudeCodeBridgeMainPath,
+        new FileClaudeCodeHookProbe(layout?.claudeCodeHome, {
+          nodePath: managed?.nodePath ?? process.execPath,
+          bridgeMainPath: managed?.assets['claude-code-connector/main.js'] ?? defaultClaudeCodeBridgeMainPath,
         }),
     },
     userControl: deps.userControl,
@@ -149,9 +155,9 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
       installation: deps.openCodeProbe ?? new NativeOpenCodeInstallationProbe(config.codexProbeTimeoutMs.value),
       plugin:
         deps.openCodePluginProbe ??
-        new FileOpenCodePluginProbe(undefined, {
-          bridgePluginPath: defaultOpenCodeBridgePluginPath,
-          installationIdPath: join(defaultOpenCodePluginDir(), '.sapilume-installation-id'),
+        new FileOpenCodePluginProbe(managed?.openCodePluginDir, {
+          bridgePluginPath: managed?.assets['opencode-connector/plugin.js'] ?? defaultOpenCodeBridgePluginPath,
+          installationIdPath: managed?.openCodeInstallationIdPath ?? join(defaultOpenCodePluginDir(), '.sapilume-installation-id'),
           installationId: deps.installationId,
         }),
     },
@@ -166,19 +172,23 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     limits,
     database: deps.database,
   });
-  const hermesPluginDir = defaultHermesPluginDir();
+  const hermesPluginDir = managed?.hermesPluginDir ?? defaultHermesPluginDir();
   const hermesAdapter = new HermesAgentAdapter({
     probes: {
       installation: deps.hermesProbe ?? new NativeHermesInstallationProbe(config.codexProbeTimeoutMs.value),
       plugin:
         deps.hermesPluginProbe ??
-        new FileHermesPluginProbe(hermesPluginDir, {
-          nodePath: process.execPath,
-          bridgeMainPath: defaultHermesBridgeMainPath,
-          dataDir: deps.requestedDataDir,
-          installationIdPath: join(hermesPluginDir, HERMES_INSTALLATION_ID_FILENAME),
-          installationId: deps.installationId,
-        }),
+        new FileHermesPluginProbe(
+          hermesPluginDir,
+          {
+            nodePath: managed?.nodePath ?? process.execPath,
+            bridgeMainPath: managed?.assets['hermes-connector/main.js'] ?? defaultHermesBridgeMainPath,
+            dataDir: managed?.dataDir ?? deps.requestedDataDir,
+            installationIdPath: managed?.hermesInstallationIdPath ?? join(hermesPluginDir, HERMES_INSTALLATION_ID_FILENAME),
+            installationId: deps.installationId,
+          },
+          { hermesHome: layout?.hermesHome },
+        ),
     },
     userControl: deps.userControl,
     sessions: deps.sessions,
@@ -191,16 +201,16 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     limits,
     database: deps.database,
   });
-  const clinePluginDir = defaultClinePluginDir();
+  const clinePluginDir = managed?.clinePluginDir ?? defaultClinePluginDir();
   const clineAdapter = new ClineAgentAdapter({
     probes: {
       installation: deps.clineProbe ?? new NativeClineInstallationProbe(config.codexProbeTimeoutMs.value),
       plugin:
         deps.clinePluginProbe ??
         new FileClinePluginProbe(clinePluginDir, {
-          bridgePluginPath: defaultClineBridgePluginPath,
-          dataDir: deps.requestedDataDir,
-          installationIdPath: join(clinePluginDir, CLINE_INSTALLATION_ID_FILENAME),
+          bridgePluginPath: managed?.assets['cline-connector/plugin.js'] ?? defaultClineBridgePluginPath,
+          dataDir: managed?.dataDir ?? deps.requestedDataDir,
+          installationIdPath: managed?.clineInstallationIdPath ?? join(clinePluginDir, CLINE_INSTALLATION_ID_FILENAME),
           installationId: deps.installationId,
         }),
     },
@@ -215,19 +225,23 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
     limits,
     database: deps.database,
   });
-  const openClawPluginRoot = defaultOpenClawPluginRoot(deps.requestedDataDir);
-  const openClawDefaults = createOpenClawPlatformComposition({
+  const openClawPluginRoot = managed?.openClawPluginRoot ?? defaultOpenClawPluginRoot(deps.requestedDataDir);
+  const openClawPlatform = createOpenClawPlatformComposition({
     timeoutMs: config.codexProbeTimeoutMs.value,
-    dataDir: deps.requestedDataDir,
+    dataDir: managed?.dataDir ?? deps.requestedDataDir,
     pluginRoot: openClawPluginRoot,
-    bridgePluginPath: defaultOpenClawBridgePluginPath,
+    bridgePluginPath: managed?.assets['openclaw-connector/plugin.js'] ?? defaultOpenClawBridgePluginPath,
+    ...(layout === undefined
+      ? {}
+      : { environment: { ...process.env, OPENCLAW_STATE_DIR: layout.openClawStateDir, OPENCLAW_CONFIG_PATH: layout.openClawConfigPath } }),
     installationId: deps.installationId,
-  }).probes;
+  });
   const openClawAdapter = new OpenClawAgentAdapter({
     probes: {
-      installation: deps.openClawProbe ?? openClawDefaults.installation,
-      plugin: deps.openClawPluginProbe ?? openClawDefaults.plugin,
+      installation: deps.openClawProbe ?? openClawPlatform.probes.installation,
+      plugin: deps.openClawPluginProbe ?? openClawPlatform.probes.plugin,
     },
+    requireSupportedVersionForDefaultPreference: openClawPlatform.requireSupportedVersionForDefaultPreference,
     userControl: deps.userControl,
     sessions: deps.sessions,
     credentials: deps.credentials,

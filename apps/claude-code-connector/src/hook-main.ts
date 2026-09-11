@@ -17,6 +17,7 @@ import {
   type AgentConnectorPreflightResponse,
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorCapabilityFingerprint,
+  agentConnectorContextForInjection,
 } from '@sapilume/contracts/agent-connector-contract';
 import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/claude-code-connector-extension-contract';
 import { ClaudeCodePayloadInvalid, type DeferredClaudeCodeUserPrompt, deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata } from './claude-code-codec.js';
@@ -218,7 +219,7 @@ export async function evaluateClaudeCodeUserPrompt(
           },
           secret,
         );
-        contextText = delivery.contextText;
+        contextText = agentConnectorContextForInjection(delivery);
       } catch (error) {
         recordGapMarker(environment, event.kind, error instanceof CoreClientError ? error.code : 'CONTEXT_DELIVERY_FAILED');
       }

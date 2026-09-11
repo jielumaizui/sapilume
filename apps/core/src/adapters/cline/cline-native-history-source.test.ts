@@ -1,12 +1,20 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import * as safeFiles from '@sapilume/agent-connector-bridge/safe-files';
+import { conversationHistoryHarness } from '../../test-support/conversation-history-fixture.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
+import { createClineHistoryIntegration } from './cline-history-integration.js';
 import { ClineNativeHistorySource } from './cline-native-history-source.js';
 
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  vi.restoreAllMocks();
+  runAllCleanups(
+    'Cline history fixture cleanup failed',
+    roots.splice(0).map((root) => () => rmSync(root, { recursive: true, force: true })),
+  );
 });
 function fixture(): { root: string; sessions: string } {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-cline-history-'));
@@ -31,14 +39,92 @@ function fixture(): { root: string; sessions: string } {
   );
   return { root, sessions };
 }
-const call = { signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
+const call = () => ({ signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 });
 describe('ClineNativeHistorySource', () => {
+  it.each(['../outside', '..\\outside', 'C:outside'])(
+    'blocks live-observed session %j at discovery without reading outside the root',
+    async (nativeSessionId) => {
+      const { root, sessions } = fixture();
+      const messagesPath = join(root, 'outside', 'messages.json');
+      mkdirSync(join(root, 'outside'));
+      writeFileSync(messagesPath, JSON.stringify({ sessionId: nativeSessionId, messages: [] }));
+      writeFileSync(join(root, 'outside.json'), JSON.stringify({ session_id: nativeSessionId, messages_path: messagesPath }));
+      const { database, history, readers } = conversationHistoryHarness();
+      database.run("UPDATE uc_agent_registrations SET agent_type = 'cline' WHERE agent_registration_id = 'agent-1'");
+      const integration = createClineHistoryIntegration({
+        history,
+        userId: () => 'user-1',
+        source: new ClineNativeHistorySource({ sessionsDir: sessions }),
+        registration: () => ({ agentType: 'cline', connectorInstallationId: 'installation-1' }),
+      });
+      readers.set(`${integration.reader.readerId}@${integration.reader.readerVersion}`, integration.reader);
+      integration.observeSession({ agentRegistrationId: 'agent-1', connectorInstallationId: 'installation-1', nativeSessionId });
+      const stream = history.listHistoryStreams('user-1')[0];
+      if (stream === undefined) throw new Error('live observation did not register the stream');
+      const read = vi.spyOn(safeFiles, 'readUtf8RegularFileNoFollow');
+      await expect(history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false })).rejects.toThrow('CLINE_HISTORY_SESSION_INVALID');
+      expect(read).not.toHaveBeenCalled();
+      expect(history.historyStream(stream.historyStreamId)).toEqual(stream);
+      expect(history.listHistoryRanges(stream.historyStreamId)).toEqual([]);
+      expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_sources')?.count).toBe(0);
+    },
+  );
+
+  it('accepts an exact messages file in a regular nested session directory', async () => {
+    const { sessions } = fixture();
+    const nested = join(sessions, 'session-1', 'messages');
+    mkdirSync(nested);
+    const messagesPath = join(nested, 'exact.json');
+    writeFileSync(
+      messagesPath,
+      JSON.stringify({ sessionId: 'session-1', messages: [{ id: 'nested-1', role: 'user', content: [{ type: 'text', text: 'nested prompt' }] }] }),
+    );
+    writeFileSync(join(sessions, 'session-1', 'session-1.json'), JSON.stringify({ session_id: 'session-1', messages_path: messagesPath }));
+    await expect(
+      new ClineNativeHistorySource({ sessionsDir: sessions }).read({
+        nativeSessionId: 'session-1',
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 10_000,
+      }),
+    ).resolves.toMatchObject({ turns: [{ text: 'nested prompt' }] });
+  });
+
+  it.each([
+    '.',
+    '..',
+    '../outside',
+    '..\\outside',
+    'C:outside',
+    'C:\\outside',
+    '/outside',
+    '\\outside',
+    'session-1\0',
+    ...(process.platform === 'win32' ? ['session-1.', 'session-1 '] : []),
+  ])('rejects session path %j before filesystem access', async (nativeSessionId) => {
+    const { root, sessions } = fixture();
+    const outside = join(root, 'outside');
+    mkdirSync(outside);
+    const messagesPath = join(outside, 'messages.json');
+    writeFileSync(messagesPath, JSON.stringify({ sessionId: nativeSessionId, messages: [] }));
+    writeFileSync(join(root, 'outside.json'), JSON.stringify({ session_id: nativeSessionId, messages_path: messagesPath }));
+    const source = new ClineNativeHistorySource({ sessionsDir: sessions });
+    await expect(source.read({ nativeSessionId: 'session-1', signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 })).resolves.toMatchObject(
+      { nativeSessionId: 'session-1' },
+    );
+    const read = vi.spyOn(safeFiles, 'readUtf8RegularFileNoFollow');
+    const invalidSource = new ClineNativeHistorySource({ sessionsDir: `${sessions}\0` });
+    await expect(invalidSource.read({ nativeSessionId, signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 })).rejects.toThrow(
+      'CLINE_HISTORY_SESSION_INVALID',
+    );
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it('reads only session manifest plus its exact public messages path, never a Cline database', async () => {
     const { root, sessions } = fixture();
     writeFileSync(join(root, 'sessions.db'), 'private cache must not be opened');
     const source = new ClineNativeHistorySource({ sessionsDir: sessions });
-    await expect(source.listSessions(call)).resolves.toEqual([{ nativeSessionId: 'session-1', updatedAtMs: 2_000 }]);
-    await expect(source.read({ ...call, nativeSessionId: 'session-1' })).resolves.toEqual({
+    await expect(source.listSessions(call())).resolves.toEqual([{ nativeSessionId: 'session-1', updatedAtMs: 2_000 }]);
+    await expect(source.read({ ...call(), nativeSessionId: 'session-1' })).resolves.toEqual({
       nativeSessionId: 'session-1',
       source: 'SESSION_MESSAGES',
       turns: [
@@ -65,7 +151,7 @@ describe('ClineNativeHistorySource', () => {
     const { root, sessions } = fixture();
     writeFileSync(join(sessions, 'session-1', 'session-1.json'), JSON.stringify({ session_id: 'session-1', messages_path: join(root, 'outside.json') }));
     const source = new ClineNativeHistorySource({ sessionsDir: sessions });
-    await expect(source.read({ ...call, nativeSessionId: 'session-1' })).rejects.toThrow('CLINE_SESSION_MANIFEST_INVALID');
+    await expect(source.read({ ...call(), nativeSessionId: 'session-1' })).rejects.toThrow('CLINE_SESSION_MANIFEST_INVALID');
     writeFileSync(
       join(sessions, 'session-1', 'session-1.json'),
       JSON.stringify({
@@ -76,9 +162,9 @@ describe('ClineNativeHistorySource', () => {
     );
     const unsafe = join(sessions, 'unsafe');
     symlinkSync(join(sessions, 'session-1'), unsafe);
-    await expect(source.listSessions(call)).resolves.toEqual([{ nativeSessionId: 'session-1', updatedAtMs: 2_000 }]);
+    await expect(source.listSessions(call())).resolves.toEqual([{ nativeSessionId: 'session-1', updatedAtMs: 2_000 }]);
     const aborted = new AbortController();
     aborted.abort();
-    await expect(source.listSessions({ ...call, signal: aborted.signal })).rejects.toThrow('CLINE_HISTORY_CANCELLED');
+    await expect(source.listSessions({ ...call(), signal: aborted.signal })).rejects.toThrow('CLINE_HISTORY_CANCELLED');
   });
 });

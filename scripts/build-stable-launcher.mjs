@@ -12,6 +12,8 @@ const requireFromCore = createRequire(join(coreRoot, 'package.json'));
 const { build } = requireFromCore('esbuild');
 
 mkdirSync(dirname(output), { recursive: true });
+let buildFailed = false;
+let buildError;
 try {
   await build({
     entryPoints: [join(coreRoot, 'src', 'composition', 'stable-launcher-main.ts')],
@@ -38,6 +40,15 @@ try {
       sha256: createHash('sha256').update(bytes).digest('hex'),
     })}\n`,
   );
+} catch (error) {
+  buildFailed = true;
+  buildError = error;
+  throw error;
 } finally {
-  rmSync(temporary, { force: true });
+  try {
+    rmSync(temporary, { force: true });
+  } catch (error) {
+    if (process.platform === 'win32' && buildFailed) throw new AggregateError([buildError, error], 'stable launcher build and temporary file cleanup failed');
+    throw error;
+  }
 }

@@ -17,6 +17,7 @@ import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js
 import { ActivityLog } from '../../support/activity-log.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
@@ -109,8 +110,12 @@ function harness(options: { failFirstSourceCleanup?: boolean; maxAttempts?: numb
 }
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('global data lifecycle fixture cleanup failed', [
+    ...databases.splice(0).map((database) => () => {
+      if (database.isOpen) database.close();
+    }),
+    ...directories.splice(0).map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+  ]);
 });
 
 describe('global DataLifecycle owner', () => {
@@ -385,7 +390,7 @@ describe('global DataLifecycle owner', () => {
     database.run(legacyInsert, 'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2);
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32,
+      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(`SELECT name FROM pragma_table_info('dl_data_use_grants')`).map((column) => column.name)).toEqual([
@@ -630,8 +635,10 @@ describe('global DataLifecycle owner', () => {
         assertion_status, created_by_operation_id, lifecycle_state, created_at_ms
       )
       SELECT printf('preview-revision-%04d', value), printf('preview-cognition-%04d', value),
-             1, 'statement', 'WorldClaim', '{}', '[]', 'CURRENT', 0,
-             'ASSERTED', 'preview-operation', 'ACTIVE', 1
+             1, 'statement', 'WorldClaim',
+             '{"summary":"preview fixture","activities":[],"objects":[],"toolsTechnologies":[],"environments":[],"audiences":[]}',
+             '[]', 'STANDING', 0,
+             'AUTO_DERIVED', 'preview-operation', 'ACTIVE', 1
       FROM sequence;
       UPDATE cg_cognitions
       SET current_revision_id = replace(cognition_id, 'cognition', 'revision');
@@ -693,6 +700,56 @@ describe('global DataLifecycle owner', () => {
       database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM dl_source_deletion_preview_items WHERE preview_id = 'rolled-back-preview'`)?.count,
     ).toBe(0);
   });
+
+  it.skipIf(process.platform !== 'win32').each([false, true])(
+    'rolls back both claim failure writes when the operation update fails (terminal: %s)',
+    async (terminal) => {
+      const { database, sourceEvidence, dataLifecycleRepository: repository } = harness();
+      const imported = await commitFileFixture(sourceEvidence, {
+        importRequestId: 'atomic-failure-import',
+        fileOriginId: 'atomic-failure-origin',
+        userId: 'user-1',
+        mode: 'IMPORT_ONLY',
+        displayName: 'atomic-failure.md',
+        permissionGeneration: 1,
+        originalBytes: Buffer.from('atomic claim fixture'),
+        target: null,
+        receivedAtMs: 1,
+      });
+      repository.createSourceDeletion({
+        operationId: 'atomic-failure',
+        operationKind: 'DELETE_SOURCE_KEEP_COGNITION',
+        sourceId: imported.sourceId,
+        sourceGeneration: 1,
+        deletionGeneration: 1,
+        participantNames: ['source'],
+        nowMs: 1,
+      });
+      const claim = repository.claimDue(1, 1, 1_000)[0]!;
+      expect(claim).toBeDefined();
+      const participantBefore = database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId);
+      const operationBefore = database.get('SELECT * FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId);
+      database.exec(`CREATE TEMP TRIGGER reject_operation_failure BEFORE UPDATE ON dl_lifecycle_operations
+      WHEN NEW.operation_id = 'atomic-failure' BEGIN SELECT RAISE(ABORT, 'synthetic second write failure'); END`);
+      const input = { errorCode: 'SYNTHETIC_FAILURE', nextRetryAtMs: terminal ? null : 10, terminal, failedAtMs: 2 };
+      expect(() => repository.failClaim(claim.claimToken, input)).toThrow('synthetic second write failure');
+      expect(database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual(participantBefore);
+      expect(database.get('SELECT * FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId)).toEqual(operationBefore);
+      database.exec('DROP TRIGGER reject_operation_failure');
+      repository.failClaim(claim.claimToken, input);
+      expect(database.get('SELECT status, attempts, claim_token FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual({
+        status: terminal ? 'failed' : 'pending',
+        attempts: 1,
+        claim_token: null,
+      });
+      expect(database.get('SELECT status FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId)).toEqual({
+        status: terminal ? 'FAILED' : 'PARTIAL',
+      });
+      const settled = database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId);
+      repository.failClaim(claim.claimToken, input);
+      expect(database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual(settled);
+    },
+  );
 
   it('resumes durable physical Source cleanup after an owner restart', async () => {
     const { database, sourceEvidence, coordinator, cleanupAttempts } = harness({ failFirstSourceCleanup: true });

@@ -35,7 +35,14 @@ import { exclusiveSourceDeletionSnapshot } from './cognition-source-deletion.js'
 import { CognitionOrganization } from './cognition-organization.js';
 import { CognitionWorkshop } from './cognition-workshop.js';
 import type { CognitionWorkshopDetail } from './cognition-workshop-contract.js';
-import type { CognitionCollection, CognitionDeliveryException, CognitionOrganizationView, CognitionTopic } from './cognition-organization-contract.js';
+import type {
+  CognitionCollection,
+  CognitionDeliveryException,
+  CognitionOrganizationView,
+  CognitionTopic,
+  CognitionOrganizationCatalogKind,
+  CognitionOrganizationCatalogPage,
+} from './cognition-organization-contract.js';
 import type { CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
 
 export type { CognitionDependencies } from './cognition-dependencies.js';
@@ -131,6 +138,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     this.automatic = new CognitionAutomaticWorker(dependencies, owner, this.admission, this.relations, this.provenance);
     this.consolidation = new CognitionConsolidationWorker(dependencies, this.admission, this.relations, this.provenance);
     this.direct = new CognitionDirectCommandCoordinator(dependencies, this.admission);
+    this.organization = new CognitionOrganization(dependencies.organizationRepository, dependencies.userId);
     this.explicit = new CognitionExplicitCoordinator(
       dependencies,
       owner,
@@ -140,13 +148,17 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       this.direct,
       this.relations,
       this.provenance,
+      this.organization,
     );
     this.contextReads = new CognitionContextReadFacade({
       repository: dependencies.repository,
       sourceEvidence: dependencies.sourceEvidence,
     });
-    this.organization = new CognitionOrganization(dependencies.organizationRepository, dependencies.userId);
     this.workshop = new CognitionWorkshop(dependencies.workshopRepository);
+  }
+
+  organizationCatalog(kind: CognitionOrganizationCatalogKind, cursor: string | null, limit: number): CognitionOrganizationCatalogPage {
+    return this.organization.catalog(kind, cursor, limit);
   }
 
   createTopic(displayName: string, cognitionId: string, idempotencyKey: string): CognitionTopic {
@@ -157,11 +169,39 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     this.organization.removeTopicMembership(topicId, cognitionId);
   }
 
+  addTopicMembership(topicId: string, cognitionId: string): void {
+    this.organization.addTopicMembership(topicId, cognitionId);
+  }
+
+  confirmTopic(topicId: string, displayName: string): CognitionTopic {
+    return this.organization.confirmTopic(topicId, displayName);
+  }
+
   createCollection(displayName: string, cognitionId: string | null, idempotencyKey: string): CognitionCollection {
     return this.organization.createCollection(displayName, cognitionId, idempotencyKey);
   }
   removeCollectionItem(collectionId: string, cognitionId: string): void {
     this.organization.removeCollectionItem(collectionId, cognitionId);
+  }
+
+  addCollectionItem(collectionId: string, cognitionId: string): void {
+    this.organization.addCollectionItem(collectionId, cognitionId);
+  }
+
+  renameCollection(collectionId: string, displayName: string): CognitionCollection {
+    return this.organization.renameCollection(collectionId, displayName);
+  }
+
+  nestCollection(parentCollectionId: string, childCollectionId: string): void {
+    this.organization.nestCollection(parentCollectionId, childCollectionId);
+  }
+
+  unnestCollection(parentCollectionId: string, childCollectionId: string): void {
+    this.organization.unnestCollection(parentCollectionId, childCollectionId);
+  }
+
+  deleteCollection(collectionId: string): void {
+    this.organization.deleteCollection(collectionId);
   }
 
   setDeliveryException(cognitionId: string, agentRegistrationId: string, decision: CognitionDeliveryException): void {
@@ -562,11 +602,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return this.dependencies.repository.enumerateExportableRevisions(input);
   }
 
-  /** Projection invalidation facts for revisions citing the Source. */
-  revisionIdsWithEvidenceInSource(sourceId: string): readonly string[] {
-    return this.repository.revisionIdsWithEvidenceIn(this.dependencies.sourceEvidence.listSourceRevisionIds(sourceId));
-  }
-
   // ---- CognitionReadPort (F1-07; the F1-08 Context seam) ----
 
   /**
@@ -662,11 +697,12 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     }
     const attempts = row.retryCount + 1;
     if (attempts >= this.dependencies.retryPolicy.maxAttempts) {
-      this.admission.terminate(row, claim.claimToken, {
+      const terminated = this.admission.terminate(row, claim.claimToken, {
         state: 'failed',
         finalResult: 'FAILED',
         detailCode: failure.errorCode,
       });
+      if (!terminated) return;
       this.dependencies.onTerminalFailure?.({
         operationId: row.operationId,
         errorCode: failure.errorCode,

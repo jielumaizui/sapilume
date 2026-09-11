@@ -15,7 +15,7 @@ const confirmBody = JSON.stringify({
 function deferred(): { readonly promise: Promise<void>; readonly resolve: () => void } {
   let resolve = (): void => {};
   const promise = new Promise<void>((resolvePromise) => {
-    resolve = resolvePromise;
+    resolve = vi.fn(resolvePromise);
   });
   return { promise, resolve };
 }
@@ -57,13 +57,17 @@ async function beginConfirmRequest(port: number): Promise<{ readonly close: () =
   pending.on('socket', (socket) => {
     clientSocket = socket;
   });
-  pending.on('error', resolveClosed);
+  pending.on('error', () => {
+    if (process.platform !== 'win32') resolveClosed();
+  });
   pending.on('close', resolveClosed);
   pending.end(confirmBody);
   return {
     close: async () => {
-      clientSocket?.destroy();
-      await closed;
+      if (process.platform === 'win32') pending.destroy();
+      else clientSocket?.destroy();
+      if (process.platform === 'win32') await vi.waitFor(() => expect(pending.closed).toBe(true));
+      else await closed;
     },
   };
 }
@@ -77,10 +81,11 @@ describe('portable restore routes', () => {
       await releaseConfirm.promise;
       return { operationId, state: 'ACCEPTED_FOR_RESTART', reconnect: true };
     });
+    let request: Awaited<ReturnType<typeof beginConfirmRequest>> | undefined;
     await app.listen({ host: '127.0.0.1', port: 0 });
     try {
-      const request = await beginConfirmRequest((app.server.address() as AddressInfo).port);
-      await confirmStarted.promise;
+      request = await beginConfirmRequest((app.server.address() as AddressInfo).port);
+      await vi.waitFor(() => expect(confirmStarted.resolve).toHaveBeenCalled());
       await request.close();
       expect(finishAcceptedResponse).not.toHaveBeenCalled();
 
@@ -89,7 +94,16 @@ describe('portable restore routes', () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(finishAcceptedResponse).toHaveBeenCalledTimes(1);
     } finally {
-      await app.close();
+      if (process.platform === 'win32') {
+        releaseConfirm.resolve();
+        try {
+          await request?.close();
+        } finally {
+          await app.close();
+        }
+      } else {
+        await app.close();
+      }
     }
   });
 
@@ -103,17 +117,27 @@ describe('portable restore routes', () => {
       confirmSettled.resolve();
       throw new PortableArchiveRestoreError('fixture rejection');
     });
+    let request: Awaited<ReturnType<typeof beginConfirmRequest>> | undefined;
     await app.listen({ host: '127.0.0.1', port: 0 });
     try {
-      const request = await beginConfirmRequest((app.server.address() as AddressInfo).port);
-      await confirmStarted.promise;
+      request = await beginConfirmRequest((app.server.address() as AddressInfo).port);
+      await vi.waitFor(() => expect(confirmStarted.resolve).toHaveBeenCalled());
       await request.close();
       releaseConfirm.resolve();
-      await confirmSettled.promise;
+      await vi.waitFor(() => expect(confirmSettled.resolve).toHaveBeenCalled());
       await new Promise<void>((resolve) => setImmediate(resolve));
       expect(finishAcceptedResponse).not.toHaveBeenCalled();
     } finally {
-      await app.close();
+      if (process.platform === 'win32') {
+        releaseConfirm.resolve();
+        try {
+          await request?.close();
+        } finally {
+          await app.close();
+        }
+      } else {
+        await app.close();
+      }
     }
   });
 });

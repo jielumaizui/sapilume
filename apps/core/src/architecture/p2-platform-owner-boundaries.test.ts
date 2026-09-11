@@ -69,6 +69,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const bridge = readFileSync(join(repositoryRoot, 'packages/agent-connector-bridge/src/core-client.ts'), 'utf8');
     const credentials = readFileSync(join(repositoryRoot, 'packages/contracts/src/credential-account.ts'), 'utf8');
     const effects = readFileSync(join(repositoryRoot, 'apps/core/src/composition/production-lifecycle-external-effects.ts'), 'utf8');
+    const layout = readFileSync(join(repositoryRoot, 'apps/core/src/composition/install-layout.ts'), 'utf8');
     const offlineRestore = readFileSync(join(repositoryRoot, 'apps/core/src/composition/offline-restore.ts'), 'utf8');
     const databaseSwitchPolicy = readFileSync(join(repositoryRoot, 'apps/core/src/composition/database-switch-platform-policy.ts'), 'utf8');
     const codexMcp = readFileSync(join(repositoryRoot, 'apps/codex-connector/src/mcp-main.ts'), 'utf8');
@@ -78,7 +79,8 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(main).toContain("openControlCenter({ runtimeRoot: join(layout.controlRoot, 'runtime') }");
     expect(bridge).toContain("'Sapilume', 'control', 'runtime'");
     expect(bridge).toContain('readConnectorRuntimeDescriptor');
-    expect(effects).toContain("join(input.layout.controlRoot, 'runtime')");
+    expect(layout).toContain("dataDir: join(layout.controlRoot, 'runtime')");
+    expect(effects).toContain('legacy ? input.layout.dataDir : managed.dataDir');
     expect(effects).not.toContain('context.pair.dataDir');
     expect(credentials).not.toMatch(/export function (?:bootstrap|agentBinding)CredentialAccount/u);
     expect(codexMcp).toContain('installationAgentBindingCredentialAccountV2');
@@ -253,8 +255,8 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsService).toContain('await this.restartTask(task)');
     expect(windowsNative).toContain('TASK_CREATE : TASK_CREATE_OR_UPDATE');
     expect(windowsTaskContract).toContain('Sapilume.CoreTask.Mutation');
-    expect(windowsTaskContract).toContain('Sapilume.CredentialManager.Mutation');
-    expect(windowsNative.match(/Sapilume\.CredentialManager\.Mutation/gu)).toBeNull();
+    expect(windowsTaskContract).not.toContain('Sapilume.CredentialManager.Mutation');
+    expect(windowsNative.match(/Sapilume\.CredentialManager\.Mutation/gu)).toHaveLength(1);
     expect(windowsNative).toContain('put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW)');
     expect(windowsNative).toContain('put_ExecutionTimeLimit(execution_time_limit.get())');
     expect(windowsNative).toContain('trigger.get()->put_ExecutionTimeLimit(trigger_time_limit.get())');
@@ -365,7 +367,9 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(inspector.match(/sourceDeleteStatus\(result\.sourceId\)/gu)).toHaveLength(1);
     expect(oracle).toContain("import { SOURCE_DELETE_STATUS_ROUTE } from '../../apps/control-center/src/api/sources-client'");
     expect(oracle).toContain('await expect.poll(() => deleteStatusReads).toBe(1)');
-    expect(oracle).toContain('await expect.poll(() => deleteStatusReads).toBe(statusReadsBeforeCommit + 1)');
+    expect(oracle).toContain('await expect.poll(() => deleteStatusReads).toBe(statusReadsBeforeReopen + 1)');
+    expect(oracle).toContain('await expect.poll(() => deleteStatusReads > statusReadsBeforeCommit).toBe(true)');
+    expect(oracle).toContain('expect(deleteStatusReads).toBe(settledStatusReads)');
     expect(oracle).not.toContain('/deletion-status');
   });
 
@@ -440,8 +444,8 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(backup).not.toMatch(/const closeConfirmation = \(\) => \{\s*if \(busy\) return;/u);
     expect(directoryClient).toContain("await this.transport.command('/api/v1/directory-bindings/preview', { rootPath }, 'POST', signal)");
     expect(directoryPanel).toContain('const previewRequest = useRef<AbortController | null>(null);');
-    expect(directoryPanel).toContain('const bindingsEpoch = useRef(0);');
-    expect(directoryPanel).toContain('const entriesEpoch = useRef(0);');
+    expect(directoryPanel).toContain('bindingsRequest.current !== controller || controller.signal.aborted');
+    expect(directoryPanel).toContain('entriesRequest.current !== controller || expandedIdRef.current !== bindingId || controller.signal.aborted');
     expect(directoryPanel).toContain('if (retireEpoch.current === epoch)');
     expect(directoryRoutes).toContain("'requireWebSession' | 'requestSignal'");
     expect(directoryRoutes).toContain('signal: requestSignal(request)');
@@ -454,10 +458,10 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(configurationClient).toContain('queryOf({ key, cursor: input.cursor ?? undefined, limit: input.limit }),\n      signal,');
     expect(configurationClient).toContain("this.transport.read(ConfigurationCatalogResponseSchema, '/api/v1/configuration/catalog', undefined, signal)");
     expect(configurationPanel).toContain('const catalogRequest = useRef<AbortController | null>(null);');
-    expect(configurationPanel).toContain('catalogRequest.current !== controller || catalogEpoch.current !== epoch');
+    expect(configurationPanel).toContain('catalogRequest.current !== controller || controller.signal.aborted');
     expect(configurationPanel).toContain('const historyRequest = useRef<AbortController | null>(null);');
     expect(configurationPanel).toContain('historyKeyRef.current !== key');
-    expect(configurationPanel).toContain('historyEpoch.current !== epoch');
+    expect(configurationPanel).toContain('historyRequest.current !== controller || historyKeyRef.current !== key || controller.signal.aborted');
   });
 
   it('binds every Inspector state and asynchronous result to the complete descriptor identity', () => {
@@ -466,7 +470,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const oracle = readFileSync(join(repositoryRoot, 'tests/e2e/f1-cognition-loop.spec.ts'), 'utf8');
 
     expect(model).toContain('return writeInspectorDescriptor(new URLSearchParams(), descriptor).toString();');
-    expect(outlet).toContain('<InspectorPanel key={inspectorDescriptorIdentity(descriptor)} />');
+    expect(outlet).toContain('<InspectorPanel key={`${inspectorDescriptorIdentity(descriptor)}:${revision}`} />');
     expect(oracle).toContain("'Late A context turn'");
     expect(oracle).toContain("expect(Object.keys(storedCommands)).toEqual(['cognition-b'])");
     expect(oracle).toContain("await expect(correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true })).toHaveValue('A local draft')");
@@ -495,18 +499,21 @@ describe('P2-06 platform-service ownership boundary', () => {
 
   it('keeps DisplayCache generation adoption and physical cleanup inside one storage owner', () => {
     const cache = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/indexed-display-cache.ts'), 'utf8');
+    const policy = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/display-cache-policy.ts'), 'utf8');
     const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/indexed-display-cache.test.ts'), 'utf8');
     const e2e = readFileSync(join(repositoryRoot, 'tests/e2e/control-center-onboarding.spec.ts'), 'utf8');
 
-    expect(cache).toContain("const CACHE_CONDITION_KEY = '\\u0000sapilume-display-cache-condition';");
+    expect(policy).toContain("export const CACHE_CONDITION_KEY = '\\u0000sapilume-display-cache-condition';");
+    expect(cache).not.toContain('const CACHE_CONDITION_KEY =');
+    expect(cache).toContain("} from './display-cache-policy';");
     expect(cache).toContain('const touched = await this.backend.touch<T>(cacheKey, nowMs);');
     expect(cache).toContain('if (touched === null) return null;');
     expect(cache).not.toContain('await this.backend.put(accessed);');
-    expect(cache).toContain('if (this.condition !== null && !conditionAccepts(this.condition, record.key)) return false;');
-    expect(cache).toContain(
-      'if (persistedCondition !== undefined && (!isDisplayCacheCondition(persistedCondition) || !conditionAccepts(persistedCondition, record.key))) return;',
-    );
-    expect(cache).toContain('await this.backend.reconcile(installation, userId, descriptors, nowMs);');
+    expect(cache).toContain('if (conditionVersion(this.condition) !== expectedVersion || !conditionAccepts(this.condition, record.key)) return false;');
+    expect(cache).toContain('if (!conditionAccepts(persistedCondition as DisplayCacheCondition, record.key)) return;');
+    expect(cache).toContain('if (conditionVersion(persistedCondition) !== expectedVersion) return;');
+    expect(cache).toContain('if (conditionVersion(request.result) !== expectedVersion) return;');
+    expect(cache).toContain('await this.backend.reconcile(installation, userId, sessionId, descriptors, nowMs, expectedVersion);');
     expect(cache).toContain('await this.backend.purge(input);');
     expect(cache).not.toContain('const existing = await this.records();');
     expect(cache).not.toMatch(/tombstone/iu);
@@ -519,10 +526,12 @@ describe('P2-06 platform-service ownership boundary', () => {
 
   it('binds every DisplayCache latest pointer to the requested lookup identity', () => {
     const cache = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/indexed-display-cache.ts'), 'utf8');
+    const policy = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/display-cache-policy.ts'), 'utf8');
     const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/display-cache/indexed-display-cache.test.ts'), 'utf8');
     const e2e = readFileSync(join(repositoryRoot, 'tests/e2e/control-center-onboarding.spec.ts'), 'utf8');
 
-    expect(cache.match(/latestPointerMismatches\(/gu)).toHaveLength(3);
+    expect(policy.match(/export function latestPointerMismatches\(/gu)).toHaveLength(1);
+    expect(cache.match(/latestPointerMismatches\(/gu)).toHaveLength(2);
     expect(cache).toContain("const transaction = db.transaction([CACHE_LATEST_STORE, CACHE_STORE], 'readwrite');");
     expect(cache).toContain('if (record === undefined || latestPointerMismatches(record, lookupKey, cacheKey)) {');
     expect(cache).toContain('if (candidate === undefined || latestPointerMismatches(candidate, lookupKey, cacheKey)) {');
@@ -580,14 +589,14 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(hook).toContain("document.addEventListener('visibilitychange', update)");
     expect(hook).toContain('[busy, queryIdentity, readiness, revision, visible]');
     expect(hook).not.toContain('setInterval');
-    expect(sources).toContain('useReadModelConvergence(data?.readModel.readiness ?? null, busy, resetKey)');
+    expect(sources).toContain('useReadModelConvergence(data?.readModel.readiness ?? null, busy || commandBusy, resetKey)');
     expect(workshop).toContain('useReadModelConvergence(data?.readModel.readiness ?? null, busy, resetKey)');
     expect(sources).toContain('if (!convergence.visible)');
     expect(workshop).toContain('if (!convergence.visible)');
     expect(hive).toContain('tileBusy || listBusy,');
     expect(hive).toContain("`${cacheRevision}:${tileKey ?? 'no-tile'}`");
     expect(hive.match(/if \(!convergence\.visible/gu)).toHaveLength(2);
-    expect(garden).toContain("useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, 'garden-summary')");
+    expect(garden).toContain('useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, revision)');
     expect(garden).toContain('if (!convergence.visible)');
     expect(garden).toContain('.finally(() => active && setSummaryBusy(false));');
     expect(oracle).toContain('lets a 400ms healthy read settle before scheduling the next poll');
@@ -778,6 +787,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(readModelStack).toContain('receiptBatchLimits: input.publication.receiptBatchLimits');
     expect(coreStack).toContain('const readModelPublication = deps.readModelPublication;');
     expect(coreStack).toContain('const readModelStore = new ReadModelStore(database);');
+    expect(coreStack).toContain('processes: cliProcesses,');
     expect(coreStack).not.toContain('process.platform');
     expect(commandRouter).not.toContain('process.platform');
     expect(commandRouter).toContain('this.dependencies.foregroundPublisher.markNotificationDelivered(view.commandId)');
@@ -887,8 +897,10 @@ describe('P2-06 platform-service ownership boundary', () => {
 
     expect(integrity).toContain("from '../../composition/bounded-child-process.js'");
     expect(integrity).not.toMatch(/node:child_process|\bspawn\s*\(/u);
-    expect(backup).toContain('databaseFileIntegrityOk(snapshotPath, integrityCheckOptions(signal))');
-    expect(backup).toContain('databaseFileIntegrityOk(stagingPath, integrityCheckOptions(signal))');
+    expect(integrity).toContain("if (process.platform !== 'win32') return DATABASE_INTEGRITY_CHECK_DEADLINE_MS;");
+    expect(backup).toContain('deadlineMs: databaseIntegrityCheckDeadlineMs(statSync(databasePath).size)');
+    expect(backup).toContain('databaseFileIntegrityOk(snapshotPath, integrityCheckOptions(snapshotPath, signal))');
+    expect(backup).toContain('databaseFileIntegrityOk(stagingPath, integrityCheckOptions(stagingPath, signal))');
     expect(boundedChild).toContain("const onAbort = (): void => terminate('ABORT');");
     expect(boundedChild).toContain("child.once('close'");
     expect(routes).toContain('signal: requestSignal(request)');
@@ -973,7 +985,7 @@ describe('P2-06 platform-service ownership boundary', () => {
 
     expect(profileOwner).toContain('await runE2EWithCleanup(label');
     expect(profileOwner).toContain('context = await operations.launch(profile);');
-    expect(profileOwner).toContain('() => operations.removeProfile?.(profile) ?? rmSync(profile');
+    expect(profileOwner).toContain('() => rmSync(profile');
     expect(operations).toContain('await withOwnedBrowserProfile(');
     expect(operations).toContain("'real Chrome 150% profile'");
     expect(operations).not.toContain("mkdtempSync(join(tmpdir(), 'sapilume-browser-zoom-')");
@@ -1015,9 +1027,9 @@ describe('P2-06 platform-service ownership boundary', () => {
     const backup = readFileSync(join(repositoryRoot, 'apps/core/src/adapters/sqlite/database-backup.test.ts'), 'utf8');
     const portableFormat = readFileSync(join(repositoryRoot, 'apps/core/src/composition/portable-archive-format.test.ts'), 'utf8');
 
-    expect(backup.match(/await withOwnedTestChild\(/gu)).toHaveLength(2);
-    expect(backup).toContain('function waitForChildSettlement(');
-    expect(backup).toContain("new Error('test child settlement deadline expired')");
+    expect(backup.match(/resources\.trackChild\(/gu)).toHaveLength(2);
+    expect(backup.match(/resources\.waitForChildClose\(/gu)).toHaveLength(2);
+    expect(backup).not.toMatch(/withOwnedTestChild|waitForChildSettlement/u);
     expect(portableFormat).toContain('const VECTOR_CHILD_DEADLINE_MS = 10_000;');
     expect(portableFormat).toContain('const VECTOR_CHILD_OUTPUT_LIMIT_BYTES = 1024 * 1024;');
     expect(portableFormat).toContain('resources.trackChild(');

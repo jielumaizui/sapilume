@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +14,10 @@ function temporaryDirectory(): string {
 }
 
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'file fixture cleanup failed',
+    directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  );
 });
 
 it('removes the complete Windows SQLite physical file set', () => {

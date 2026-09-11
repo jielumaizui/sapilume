@@ -134,7 +134,7 @@ describe('shared local Agent gateway boundary', () => {
     ]);
     expect(sharedAdapter).toContain('expectedInstallationId: () => this.requireObservation().installationId');
     expect(service).toContain('expectedInstallationId: dependencies.expectedInstallationId');
-    expect(binding.match(/matchesExpectedInstallation\(/gu)).toHaveLength(5);
+    expect(binding.match(/matchesExpectedInstallation\(/gu)).toHaveLength(6);
     for (const owner of runtimeOwners) {
       expect(owner.match(/client\.bootstrap\(/gu)).toHaveLength(owner.match(/requireConnectorInstallationIdentity\(handshake\)/gu)?.length ?? 0);
     }
@@ -274,9 +274,11 @@ describe('shared local Agent gateway boundary', () => {
     expect(runner).toContain("child.kill('SIGKILL')");
     expect(runner).toContain('AGENT_CLI_STDOUT_ERROR');
     expect(runner).toContain('AGENT_CLI_STDERR_ERROR');
-    expect(runner).toContain("finish(cleanupFailure('AGENT_CLI_PROCESS_CLOSE_TIMEOUT'");
+    expect(runner).toContain("finish(unsettledFailure('AGENT_CLI_PROCESS_CLOSE_TIMEOUT'");
     expect(runner).toContain("finish(cleanupFailure('AGENT_CLI_PROCESS_TERMINATION_FAILED'");
-    expect(runner.match(/\.off\(/gu)).toHaveLength(6);
+    expect(runner).toContain("child.once('close', childClosed);");
+    expect(runner).toContain('this.children.delete(owned);');
+    expect(runner).toContain("child.on('error', childError);");
   });
 
   it('keeps OpenClaw Windows registration and config observation behind its Windows owner', () => {
@@ -285,6 +287,8 @@ describe('shared local Agent gateway boundary', () => {
     const windowsInstaller = readFileSync(join(coreRoot, 'adapters/openclaw/windows-openclaw-plugin-installer.ts'), 'utf8');
     const windowsObservation = readFileSync(join(coreRoot, 'adapters/openclaw/windows-openclaw-plugin-observation.ts'), 'utf8');
     const composition = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-platform-composition.ts'), 'utf8');
+    const historyReader = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-conversation-history-reader.ts'), 'utf8');
+    const nativeHistory = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-native-history-source.ts'), 'utf8');
     const agentStack = readFileSync(join(coreRoot, 'composition/agent-adapter-stack.ts'), 'utf8');
     const effects = readFileSync(join(coreRoot, 'composition/production-lifecycle-external-effects.ts'), 'utf8');
     const platformSelectors = productionFiles(join(coreRoot, 'adapters', 'openclaw'))
@@ -296,10 +300,16 @@ describe('shared local Agent gateway boundary', () => {
     expect(windowsInstaller).toContain('async residue(): Promise<readonly string[]>');
     expect(windowsObservation).toContain("['config', 'get', 'plugins', '--json']");
     expect(platformSelectors).toEqual(['adapters/openclaw/openclaw-platform-composition.ts']);
-    expect(composition).toContain("const windows = (input.platform ?? process.platform) === 'win32';");
+    expect(composition).toContain('export function openClawWindowsPlatform(platform: NodeJS.Platform = process.platform)');
+    expect(composition).toContain("return platform === 'win32';");
+    expect(composition).toContain('const windows = openClawWindowsPlatform(input.platform);');
     expect(composition).toContain('lifecycle: windows ? new WindowsOpenClawPluginInstaller');
     expect(composition).toContain('plugin: windows ? new WindowsOpenClawPluginProbe');
+    expect(composition).toContain('requireSupportedVersionForDefaultPreference: windows');
+    expect(historyReader).toContain('if (openClawWindowsPlatform()) assertOpenClawHistoryLive(control);');
+    expect(nativeHistory).toContain('if (openClawWindowsPlatform()) assertOpenClawHistoryLive(input);');
     expect(agentStack).toContain('createOpenClawPlatformComposition({');
+    expect(agentStack).toContain('requireSupportedVersionForDefaultPreference: openClawPlatform.requireSupportedVersionForDefaultPreference');
     expect(effects).toContain('createOpenClawPlatformComposition({');
   });
 
@@ -310,7 +320,7 @@ describe('shared local Agent gateway boundary', () => {
     const windows = readFileSync(join(coreRoot, 'adapters/codex/platform/windows-codex-app-server-process-lifecycle.ts'), 'utf8');
     const integration = readFileSync(join(adapterRoot, 'codex-history-integration.ts'), 'utf8');
     const nativeHistory = readFileSync(join(adapterRoot, 'codex-native-history-source.ts'), 'utf8');
-    const threadClient = readFileSync(join(adapterRoot, 'codex-app-server-thread-client.ts'), 'utf8');
+    const threadClient = readFileSync(join(adapterRoot, 'codex-app-server-client.ts'), 'utf8');
     const sessionObservation = readFileSync(join(adapterRoot, 'codex-session-end-observation.ts'), 'utf8');
     const pluginInstaller = readFileSync(join(adapterRoot, 'codex-plugin-installer.ts'), 'utf8');
     const pluginProbe = readFileSync(join(adapterRoot, 'codex-plugin-probe.ts'), 'utf8');
@@ -369,7 +379,7 @@ describe('shared local Agent gateway boundary', () => {
     expect(threadClient).toContain('const remaining = input.deadlineAtMs - Date.now();');
     expect(windowsCi).toContain("const cellCommand = formalCodexCell ? windowsAgentCellCommand('codex') : null;");
     expect(windowsCi).toContain("expect(initial.cli).toEqual({ version: '0.146.0', error: null });");
-    expect(windowsCi).toContain('const completion = runCliProcess({');
+    expect(windowsCi).toContain('const completion = new CliProcessRunner().run({');
     expect(windowsCi).toContain('function observeRunCompletion<T>(run: Promise<T>)');
     expect(windowsCi).toContain('async function requireRunResult<T>');
     expect(windowsCi).toContain('function assertExpectedFormalCliSettlement(result: CliProcessResult)');

@@ -28,6 +28,18 @@ function codexEvidence() {
 }
 
 afterEach(() => {
+  if (process.platform === 'win32') {
+    const failures = [];
+    for (const root of roots.splice(0)) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'script fixture cleanup failed');
+    return;
+  }
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 

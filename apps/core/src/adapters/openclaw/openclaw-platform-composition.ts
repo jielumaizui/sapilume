@@ -14,6 +14,7 @@ export type OpenClawPluginLifecycle = OpenClawPluginInstaller | WindowsOpenClawP
 export interface OpenClawPlatformComposition {
   readonly lifecycle: OpenClawPluginLifecycle;
   readonly probes: Readonly<{ installation: OpenClawInstallationProbe; plugin: OpenClawPluginProbe }>;
+  readonly requireSupportedVersionForDefaultPreference: boolean;
 }
 
 function definedOpenClawOptions(input: {
@@ -35,7 +36,11 @@ function definedOpenClawOptions(input: {
   };
 }
 
-/** The sole platform selection point for OpenClaw installation, observation, and external effects. */
+/** The sole platform selection point for OpenClaw platform-specific behavior. */
+export function openClawWindowsPlatform(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'win32';
+}
+
 export function createOpenClawPlatformComposition(input: {
   readonly bridgePluginPath: string;
   readonly dataDir: string;
@@ -54,7 +59,7 @@ export function createOpenClawPlatformComposition(input: {
     installationId: input.installationId,
   };
   const options = definedOpenClawOptions(input);
-  const windows = (input.platform ?? process.platform) === 'win32';
+  const windows = openClawWindowsPlatform(input.platform);
   return Object.freeze({
     lifecycle: windows ? new WindowsOpenClawPluginInstaller(expectation, options) : new OpenClawPluginInstaller(expectation, options),
     probes: Object.freeze({
@@ -65,5 +70,6 @@ export function createOpenClawPlatformComposition(input: {
       }),
       plugin: windows ? new WindowsOpenClawPluginProbe(expectation, options) : new FileOpenClawPluginProbe(expectation, options),
     }),
+    requireSupportedVersionForDefaultPreference: windows,
   });
 }

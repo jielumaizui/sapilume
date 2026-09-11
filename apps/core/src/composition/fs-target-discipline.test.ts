@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, parse } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runAllCleanups } from '../support/resource-cleanup.js';
+import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
 import { walkArtifactFilesV1 } from './artifact-tree.js';
+import { createExportDestination } from './export-target.js';
 import {
   createManagedDestination,
   createOwnerOnlyRegularFileWriter,
@@ -40,6 +41,131 @@ function root(): string {
 
 const invalid = (detail: string): Error => new Error(`invalid: ${detail}`);
 const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
+
+describe.runIf(process.platform === 'win32')('Windows destination directory ancestry', () => {
+  it('applies the same containment rule to the human-readable export target owner', () => {
+    const base = root();
+    const dataDir = join(base, 'Data');
+    const outside = join(base, 'Data-other');
+    mkdirSync(dataDir);
+    mkdirSync(outside);
+    expect(() => createExportDestination(dataDir, join(dataDir.toUpperCase(), 'export'))).toThrow('custom destination must be outside');
+    expect(createExportDestination(dataDir, join(outside, 'export')).path).toBe(join(outside, 'export'));
+  });
+  it('rejects the same directory and descendants through differently cased paths, but accepts prefix siblings', () => {
+    const base = root();
+    const dataDir = join(base, 'Data');
+    const child = join(dataDir, 'Child');
+    const sibling = join(base, 'Data-other');
+    mkdirSync(child, { recursive: true });
+    mkdirSync(sibling);
+    for (const requested of [
+      join(dataDir, 'export.scj1'),
+      join(child, 'export.scj1'),
+      join(dataDir.toUpperCase(), 'export.scj1'),
+      join(child.toUpperCase(), 'export.scj1'),
+      `${child.replaceAll('\\', '/')}/export.scj1`,
+    ]) {
+      expect(() =>
+        createManagedDestination({
+          dataDir,
+          requested,
+          defaultPath: () => {
+            throw new Error('custom target must not use a default');
+          },
+          invalid,
+        }),
+      ).toThrow('custom destination must be outside');
+    }
+    expect(
+      createManagedDestination({
+        dataDir,
+        requested: join(sibling, 'export.scj1'),
+        defaultPath: () => {
+          throw new Error('custom target must not use a default');
+        },
+        invalid,
+      }).path,
+    ).toBe(join(sibling, 'export.scj1'));
+  });
+
+  it('rejects stale directory identities instead of returning an outside result', () => {
+    const base = root();
+    const dataDir = join(base, 'Data');
+    const outside = join(base, 'Outside');
+    mkdirSync(dataDir);
+    mkdirSync(outside);
+    const data = directoryIdentity(dataDir, invalid);
+    const destination = directoryIdentity(outside, invalid);
+    expect(
+      secureNativeFiles.windowsDirectoryIsWithin(outside, BigInt(destination.dev), BigInt(destination.ino), dataDir, BigInt(data.dev), BigInt(data.ino)),
+    ).toBe(false);
+    expect(() =>
+      secureNativeFiles.windowsDirectoryIsWithin(outside, BigInt(destination.dev), BigInt(destination.ino) + 1n, dataDir, BigInt(data.dev), BigInt(data.ino)),
+    ).toThrow();
+    expect(() =>
+      secureNativeFiles.windowsDirectoryIsWithin(outside, BigInt(destination.dev), BigInt(destination.ino), dataDir, BigInt(data.dev), BigInt(data.ino) + 1n),
+    ).toThrow();
+  });
+
+  it('recognizes the volume root as an ancestor without a textual prefix assumption', () => {
+    const directory = root();
+    const volumeRoot = parse(directory).root;
+    const volume = directoryIdentity(volumeRoot, invalid);
+    const child = directoryIdentity(directory, invalid);
+    expect(
+      secureNativeFiles.windowsDirectoryIsWithin(directory, BigInt(child.dev), BigInt(child.ino), volumeRoot, BigInt(volume.dev), BigInt(volume.ino)),
+    ).toBe(true);
+    expect(
+      secureNativeFiles.windowsDirectoryIsWithin(volumeRoot, BigInt(volume.dev), BigInt(volume.ino), directory, BigInt(child.dev), BigInt(child.ino)),
+    ).toBe(false);
+    expect(
+      secureNativeFiles.windowsDirectoryIsWithin(volumeRoot, BigInt(volume.dev), BigInt(volume.ino), volumeRoot, BigInt(volume.dev), BigInt(volume.ino)),
+    ).toBe(true);
+  });
+
+  it('releases ancestry handles so an isolated ancestor can be renamed after success or rejection', () => {
+    const base = root();
+    const tree = join(base, 'Tree');
+    const leaf = join(tree, 'Nested', 'Leaf');
+    const other = join(base, 'Other');
+    mkdirSync(leaf, { recursive: true });
+    mkdirSync(other);
+    const parent = directoryIdentity(other, invalid);
+    const child = directoryIdentity(leaf, invalid);
+    for (const stale of [false, true]) {
+      const inspect = () =>
+        secureNativeFiles.windowsDirectoryIsWithin(
+          leaf,
+          BigInt(child.dev),
+          BigInt(child.ino),
+          other,
+          BigInt(parent.dev),
+          BigInt(parent.ino) + (stale ? 1n : 0n),
+        );
+      if (stale) expect(inspect).toThrow();
+      else expect(inspect()).toBe(false);
+      const moved = join(base, 'Moved');
+      renameSync(tree, moved);
+      renameSync(moved, tree);
+    }
+  });
+
+  it('keeps an unsupported extended input path fail-closed without changing the native path protocol', () => {
+    const directory = root();
+    const identity = directoryIdentity(directory, invalid);
+    expect(() =>
+      secureNativeFiles.windowsDirectoryIsWithin(
+        `\\\\?\\${directory}`,
+        BigInt(identity.dev),
+        BigInt(identity.ino),
+        directory,
+        BigInt(identity.dev),
+        BigInt(identity.ino),
+      ),
+    ).toThrow();
+  });
+});
 
 afterEach(() => {
   runAllCleanups(
@@ -342,11 +468,13 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
   it('discards an unfinished owner-only file through the same pinned owner', async () => {
     const parent = directoryIdentity(root(), invalid);
     const writer = createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable-abort', invalid });
-
-    await writer.write(Buffer.from('incomplete'));
-    writer.discard();
-
-    expect(existsSync(join(parent.path, '.portable-abort'))).toBe(false);
+    try {
+      await writer.write(Buffer.from('incomplete'));
+      writer.discard();
+      expect(existsSync(join(parent.path, '.portable-abort'))).toBe(false);
+    } catch (error) {
+      cleanupAndRethrow(error, 'unfinished writer test and cleanup failed', [() => writer.discard()]);
+    }
   });
 
   it('never finishes or discards a replacement of the file created by its held descriptor', async () => {
@@ -354,16 +482,25 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     const path = join(parent.path, '.portable-replaced');
     const displaced = join(parent.path, '.portable-displaced');
     const writer = createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable-replaced', invalid });
-    await writer.write(Buffer.from('owned bytes'));
-    renameSync(path, displaced);
-    writeFileSync(path, 'replacement bytes', { mode: 0o600 });
-    if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, false);
-    else chmodSync(path, 0o600);
+    let discardReached = false;
+    try {
+      await writer.write(Buffer.from('owned bytes'));
+      renameSync(path, displaced);
+      writeFileSync(path, 'replacement bytes', { mode: 0o600 });
+      if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, false);
+      else chmodSync(path, 0o600);
 
-    expect(() => writer.finish()).toThrow('invalid:');
-    expect(() => writer.discard()).toThrow('invalid:');
-    expect(readFileSync(path, 'utf8')).toBe('replacement bytes');
-    expect(readFileSync(displaced, 'utf8')).toBe('owned bytes');
+      expect(() => writer.finish()).toThrow('invalid:');
+      expect(() => {
+        discardReached = true;
+        writer.discard();
+      }).toThrow('invalid:');
+      expect(readFileSync(path, 'utf8')).toBe('replacement bytes');
+      expect(readFileSync(displaced, 'utf8')).toBe('owned bytes');
+    } catch (error) {
+      if (!discardReached) cleanupAndRethrow(error, 'replaced writer test and cleanup failed', [() => writer.discard()]);
+      throw error;
+    }
   });
 
   it('rejects a replaced post-create path before returning a persistable identity', () => {
@@ -371,14 +508,23 @@ describe('SAPILUME_OWNER_ONLY_V1 filesystem discipline', () => {
     const path = join(parent.path, '.portable-created');
     const displaced = join(parent.path, '.portable-created-displaced');
     const writer = createOwnerOnlyRegularFileWriter({ parent, leafName: '.portable-created', invalid });
-    renameSync(path, displaced);
-    writeFileSync(path, 'replacement bytes', { mode: 0o600 });
-    if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, false);
-    else chmodSync(path, 0o600);
+    let discardReached = false;
+    try {
+      renameSync(path, displaced);
+      writeFileSync(path, 'replacement bytes', { mode: 0o600 });
+      if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, false);
+      else chmodSync(path, 0o600);
 
-    expect(() => writer.createdIdentity()).toThrow('invalid:');
-    expect(() => writer.discard()).toThrow('invalid:');
-    expect(readFileSync(path, 'utf8')).toBe('replacement bytes');
+      expect(() => writer.createdIdentity()).toThrow('invalid:');
+      expect(() => {
+        discardReached = true;
+        writer.discard();
+      }).toThrow('invalid:');
+      expect(readFileSync(path, 'utf8')).toBe('replacement bytes');
+    } catch (error) {
+      if (!discardReached) cleanupAndRethrow(error, 'created identity test and cleanup failed', [() => writer.discard()]);
+      throw error;
+    }
   });
 
   it('persists a non-existent portable target as one identity-checked filesystem binding', () => {

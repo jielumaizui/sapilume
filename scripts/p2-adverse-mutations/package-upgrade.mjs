@@ -1,4 +1,64 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'rollback uses persistent target inventory after partial deletion',
+          target: 'apps/core/src/composition/package-upgrade-activation.ts',
+          search: '    removeLifecycleExecutable(exactFacts.targetPair, targetInventory ?? attestedExecutableInventory(exactFacts.targetPair), {',
+          replacement: '    removeLifecycleExecutable(exactFacts.targetPair, attestedExecutableInventory(exactFacts.targetPair), {',
+          suite: 'src/composition/package-upgrade-crash.test.ts',
+          testNamePattern: 'resumes rollback FINALIZING',
+        },
+        {
+          name: 'migration target inventory remains bound to the historical pair digest',
+          target: 'apps/core/src/composition/installation-lifecycle-schema-foundation.ts',
+          search: '    facts.targetExecutableInventoryRef.sha256 !== facts.targetPair.executableInventoryDigest ||',
+          replacement: '    false ||',
+          suite: 'src/composition/package-upgrade-store-contract.test.ts',
+          testNamePattern: 'migrates exact legacy facts',
+        },
+        {
+          name: 'migrated artifact cleanup removes its exact historical source first',
+          target: 'apps/core/src/composition/lifecycle-operation-artifact.ts',
+          search: '    removeLifecycleOperationArtifact({ ...input, descriptor: source });',
+          replacement: '    void source;',
+          suite: 'src/composition/package-upgrade-store-contract.test.ts',
+          testNamePattern: 'migrates exact legacy facts',
+        },
+      ]
+    : []),
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'resumed candidate failure reaches the package failure owner',
+          target: 'apps/core/src/composition/package-upgrade.ts',
+          search: '        return await resumePackageCandidateAfterMigrate(input, boundary, existing);',
+          replacement: '        return resumePackageCandidateAfterMigrate(input, boundary, existing);',
+          suite: 'src/composition/package-upgrade-crash.test.ts',
+          testNamePattern: 'unconfirmed termination during resumed preparation',
+        },
+        {
+          name: 'failed package operation cannot be reactivated by store CAS',
+          target: 'apps/core/src/composition/installation-lifecycle-store.ts',
+          search: "    throw invalid('failed package operation cannot return to RUNNING');",
+          replacement: '    void next;',
+          suite: 'src/composition/package-upgrade-store-contract.test.ts',
+          testNamePattern: 'sole CAS owner',
+        },
+      ]
+    : []),
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Package FINALIZING recovers the missing-manifest cleanup edge',
+          target: 'apps/core/src/composition/lifecycle-operation-artifact.ts',
+          search: "    if (!(error instanceof LifecycleOperationArtifactInvalid) && (error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;",
+          replacement: '    if (!(error instanceof LifecycleOperationArtifactInvalid)) throw error;',
+          suite: 'src/composition/package-upgrade-crash.test.ts',
+          testNamePattern: 'performs manifest-last cleanup once',
+        },
+      ]
+    : []),
   {
     name: 'package content digest authentication',
     target: 'apps/core/src/composition/package-format.ts',

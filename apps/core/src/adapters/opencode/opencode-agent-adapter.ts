@@ -6,6 +6,7 @@ import {
   OPENCODE_PLUGIN_NOT_PROBED,
   openCodeObservedState,
   openCodeProviderIntegration,
+  compareOpenCodeVersions,
   type OpenCodePluginStatus,
   type OpenCodeProbeResult,
   type OpenCodeProbes,
@@ -33,7 +34,11 @@ export class OpenCodeAgentAdapter extends NativePluginAgentAdapter {
       this.probePlugin(this.adapterDependencies.probes.plugin),
     ]);
     const observation: AgentProviderObservation = {
-      usable: detection.installationIdError === null && detection.cli.version !== null && detection.cli.error === null,
+      usable:
+        detection.installationIdError === null &&
+        detection.cli.version !== null &&
+        detection.cli.error === null &&
+        (process.platform !== 'win32' || (compareOpenCodeVersions(detection.cli.version, OPENCODE_COMPATIBILITY_POLICY.minSupportedVersion) ?? -1) >= 0),
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: plugin.definitionDigest,

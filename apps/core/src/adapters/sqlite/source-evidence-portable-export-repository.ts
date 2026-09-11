@@ -188,7 +188,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
     for (const row of this.db.iterate<SourceRow>(`
       SELECT source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
              connector_installation_id, native_session_id, source_generation, lifecycle_state, created_at_ms
-      FROM se_sources ORDER BY source_id COLLATE BINARY
+      FROM se_sources ORDER BY json_array(source_id) COLLATE BINARY
     `)) {
       const source = sourceFromRow(row);
       if (source === null) throw new SourceEvidenceStateCorrupt();
@@ -209,7 +209,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
              revision_kind, completeness, origin, content_id, cwd_hint, native_turn_id,
              permission_generation_observed, deletion_generation_observed,
              occurred_at_ms, captured_at_ms, committed_at_ms
-      FROM se_source_revisions ORDER BY source_revision_id COLLATE BINARY
+      FROM se_source_revisions ORDER BY json_array(source_revision_id) COLLATE BINARY
     `)) {
       const revision = requireRevisionRow(row);
       yield {
@@ -245,7 +245,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
       SELECT representation_id, source_revision_id, parser_id, parser_version,
              input_byte_length, input_sha256, output_content_object_id, output_sha256,
              warnings_json, created_at_ms
-      FROM se_source_representations ORDER BY representation_id COLLATE BINARY
+      FROM se_source_representations ORDER BY json_array(representation_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.representation_id, 512) ||
@@ -281,7 +281,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
              evidence.role, evidence.fragment_ordinal, evidence.agent_registration_id, evidence.created_at_ms
       FROM se_evidence AS evidence
       JOIN se_source_revisions AS revision ON revision.source_revision_id = evidence.source_revision_id
-      ORDER BY evidence.evidence_id COLLATE BINARY
+      ORDER BY json_array(evidence.evidence_id) COLLATE BINARY
     `)) {
       const evidence = evidenceFromRow(row);
       if (evidence === null || !boundedText(row.source_id, 512)) throw new SourceEvidenceStateCorrupt();
@@ -300,7 +300,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
     for (const row of this.db.iterate<SpanRow>(`
       SELECT evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
              quote_sha256, line_start, line_end, created_at_ms
-      FROM se_evidence_spans ORDER BY evidence_span_id COLLATE BINARY
+      FROM se_evidence_spans ORDER BY json_array(evidence_span_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.evidence_span_id, 512) ||
@@ -328,7 +328,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
     }
   }
 
-  *contentMetadata(): Iterable<PortableContentMetaRecord> {
+  *contentMetadata(order: 'record' | 'key'): Iterable<PortableContentMetaRecord> {
     for (const row of this.db.iterate<{
       content_id: string;
       sha256: string;
@@ -339,7 +339,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
     }>(`
       SELECT content_id, sha256, byte_length, created_at_ms, removed_at_ms,
              CASE WHEN payload IS NULL THEN 0 ELSE 1 END AS has_payload
-      FROM se_content_objects ORDER BY content_id COLLATE BINARY
+      FROM se_content_objects ORDER BY ${order === 'record' ? 'json_array(content_id)' : 'content_id'} COLLATE BINARY
     `)) {
       const hasPayload = row.has_payload === 1;
       if (
@@ -413,7 +413,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
   *folders(): Iterable<PortableSourceFolderRecord> {
     for (const row of this.db.iterate<SourceFolderRow>(`
       SELECT folder_id, parent_folder_id, display_name, folder_revision, created_at_ms, updated_at_ms
-      FROM se_source_folders ORDER BY folder_id COLLATE BINARY
+      FROM se_source_folders ORDER BY json_array(folder_id) COLLATE BINARY
     `)) {
       const folder = sourceFolderFromRow(row);
       if (folder === null) throw new SourceEvidenceStateCorrupt();
@@ -431,7 +431,7 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
   *organizations(): Iterable<PortableSourceOrganizationRecord> {
     for (const row of this.db.iterate<SourceOrganizationRow>(`
       SELECT source_id, display_name, folder_id, observed_path_hint, organization_revision, updated_at_ms
-      FROM se_source_organizations ORDER BY source_id COLLATE BINARY
+      FROM se_source_organizations ORDER BY json_array(source_id) COLLATE BINARY
     `)) {
       const organization = sourceOrganizationFromRow(row);
       if (organization === null) throw new SourceEvidenceStateCorrupt();

@@ -96,6 +96,7 @@
     "jszip": "3.10.1",
     "linkedom": "0.18.13",
     "pdfjs-dist": "6.2.108",
+    "smol-toml": "1.8.0",
     "sqlite-vec": "0.1.9",
     "zod": "^4.4.3"
   },

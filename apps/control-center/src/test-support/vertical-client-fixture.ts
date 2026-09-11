@@ -24,12 +24,23 @@ export class MemoryStorage {
   }
 }
 
-export function stalledJsonResponse(status: number = 200): { readonly response: Response; readonly cancel: ReturnType<typeof vi.fn> } {
+export function stalledJsonResponse(status: number = 200): {
+  readonly response: Response;
+  readonly cancel: ReturnType<typeof vi.fn>;
+  readonly dispose: () => void;
+} {
   const cancel = vi.fn();
-  const body = new ReadableStream<Uint8Array>({ cancel });
+  let controller!: ReadableStreamDefaultController<Uint8Array>;
+  const body = new ReadableStream<Uint8Array>({
+    start: (value) => {
+      controller = value;
+    },
+    cancel,
+  });
   return {
     response: new Response(body, { status, headers: { 'content-type': 'application/json' } }),
     cancel,
+    dispose: () => controller.error(new Error('response fixture disposed')),
   };
 }
 

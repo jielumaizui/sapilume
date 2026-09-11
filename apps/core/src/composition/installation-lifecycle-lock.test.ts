@@ -1,13 +1,17 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { acquireInstallationLifecycleLock, InstallationLifecycleInProgress } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
+import { cleanupAndRethrow, runAllCleanups, productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'lifecycle lock fixture cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe('shared installation lifecycle lock', () => {
@@ -17,12 +21,18 @@ describe('shared installation lifecycle lock', () => {
     const controlRoot = join(installationRoot, 'control');
     mkdirSync(controlRoot, { mode: 0o700 });
     const core = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
-
-    expect(() => acquireInstallationLifecycleLock(controlRoot, 'INSTALLER', nativeLockDurability)).toThrow(InstallationLifecycleInProgress);
-    expect(existsSync(join(controlRoot, 'installation-lifecycle.lock'))).toBe(true);
-    core.release();
+    try {
+      expect(() => acquireInstallationLifecycleLock(controlRoot, 'INSTALLER', nativeLockDurability)).toThrow(InstallationLifecycleInProgress);
+      expect(existsSync(join(controlRoot, 'installation-lifecycle.lock'))).toBe(true);
+    } finally {
+      core.release();
+    }
     const installer = acquireInstallationLifecycleLock(controlRoot, 'INSTALLER', nativeLockDurability);
-    installer.release();
+    try {
+      expect(installer.isHeld()).toBe(true);
+    } finally {
+      installer.release();
+    }
     expect(existsSync(join(controlRoot, 'installation-lifecycle.lock'))).toBe(false);
   });
 
@@ -37,7 +47,16 @@ describe('shared installation lifecycle lock', () => {
     rmSync(lockRoot, { recursive: true });
 
     const baton = acquireInstallationLifecycleLock(controlRoot, 'CORE', nativeLockDurability);
-    writeFileSync(join(lockRoot, 'owner.json'), '{}', { mode: 0o600 });
-    expect(() => baton.isHeld()).toThrow('exact lock-owner contract');
+    const ownerPath = join(lockRoot, 'owner.json');
+    const original = readFileSync(ownerPath);
+    const cleanup = [() => writeFileSync(ownerPath, original, { mode: 0o600 }), () => baton.release()];
+    try {
+      writeFileSync(ownerPath, '{}', { mode: 0o600 });
+      expect(() => baton.isHeld()).toThrow('exact lock-owner contract');
+    } catch (error) {
+      cleanupAndRethrow(error, 'lock-owner rejection and fixture release failed', cleanup);
+    }
+    runAllCleanups('exact lock-owner fixture restoration and release failed', cleanup);
+    expect(existsSync(lockRoot)).toBe(false);
   });
 });

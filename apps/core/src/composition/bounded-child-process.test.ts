@@ -63,10 +63,13 @@ describe('bounded child process supervisor', () => {
       stdoutLimitBytes: 1024,
       signal: controller.signal,
     });
-    setTimeout(() => controller.abort(), 50);
-
-    await expect(completion).resolves.toMatchObject({ status: 'ABORTED', terminationConfirmed: true });
-    expect(boundedChildProcessUnconfirmedPids()).toEqual([]);
+    const timer = setTimeout(() => controller.abort(), 50);
+    try {
+      await expect(completion).resolves.toMatchObject({ status: 'ABORTED', terminationConfirmed: true });
+      expect(boundedChildProcessUnconfirmedPids()).toEqual([]);
+    } finally {
+      if (process.platform === 'win32') clearTimeout(timer);
+    }
   });
 
   it('stops reading and terminates a real child as soon as stdout crosses its cap', async () => {
@@ -102,6 +105,8 @@ describe('bounded child process supervisor', () => {
         arguments: ['--input-type=module', '-e', script],
         deadlineMs: 100,
         stdoutLimitBytes: 1024,
+      }).finally(() => {
+        if (process.platform === 'win32') clearTimeout(timer);
       });
       clearTimeout(timer);
       expect(result, hangPoint).toMatchObject({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true });

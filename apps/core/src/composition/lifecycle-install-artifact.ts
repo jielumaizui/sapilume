@@ -4,6 +4,7 @@ import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import type { PreparedFreshInstall } from './development-fresh-install-materializer.js';
 import type { InstallLayout } from './install-layout.js';
 import { type InstallationLifecyclePayload, InstallationLifecyclePayloadSchema } from './installation-lifecycle-contract.js';
+import { ExternalEffectSchema } from './installation-lifecycle-schema-foundation.js';
 import { buildLifecycleActionPlan, credentialPresenceState, lifecycleStateBytes } from './lifecycle-action-plan.js';
 import { lifecycleArtifactEntryRef, scj1Bytes, sha256Bytes } from './lifecycle-artifact-entry.js';
 import type { LifecycleExternalEffect, LifecycleExternalEffectApplyEntry } from './lifecycle-external-effects.js';
@@ -24,11 +25,41 @@ export function decodeInstallExternalEffectApplyPlan(actions: readonly ReadLifec
         if (action.after === null || (action.actionKind !== 'REGISTER' && action.actionKind !== 'REPLACE')) {
           throw invalid('external effect action is invalid');
         }
-        if (action.actionKind === 'REPLACE' && (action.before === null || !Buffer.from(action.before).equals(Buffer.from(action.after)))) {
-          throw invalid('preserved external effect states differ');
+        if (process.platform === 'win32' && action.actionKind === 'REGISTER') {
+          throw invalid('legacy external effect registration has no persisted absence evidence');
         }
-        const effect = parseCanonicalJsonScj1(Buffer.from(action.after).toString('utf8'), invalid) as LifecycleExternalEffect;
+        if (
+          process.platform !== 'win32' &&
+          action.actionKind === 'REPLACE' &&
+          (action.before === null || !Buffer.from(action.before).equals(Buffer.from(action.after)))
+        )
+          throw invalid('preserved external effect states differ');
+        const parsed = parseCanonicalJsonScj1(Buffer.from(action.after).toString('utf8'), invalid);
+        const effect = process.platform === 'win32' ? ExternalEffectSchema.parse(parsed) : (parsed as LifecycleExternalEffect);
         if (effect.objectRef !== action.objectRef) throw invalid('external effect state object ref differs from its action');
+        if (action.actionKind === 'REPLACE') {
+          if (action.before === null) throw invalid('external effect prestate is absent');
+          if (!Buffer.from(action.before).equals(Buffer.from(action.after))) {
+            const before = parseCanonicalJsonScj1(Buffer.from(action.before).toString('utf8'), invalid);
+            if (process.platform !== 'win32' || before === null || typeof before !== 'object' || Array.isArray(before))
+              throw invalid('external effect prestate is invalid');
+            const state = before as Record<string, unknown>;
+            if (Object.keys(state).sort().join(',') === 'effect,schema' && state['schema'] === 'EXTERNAL_EFFECT_ABSENT_PRESTATE_V1') {
+              if (!scj1(state['effect']).equals(scj1(effect))) throw invalid('external effect absence prestate differs from its definition');
+              return Object.freeze({ effect, disposition: 'REGISTER' as const });
+            }
+            if (
+              Object.keys(state).sort().join(',') !== 'effect,nativeState,schema' ||
+              state['schema'] !== 'EXTERNAL_EFFECT_NATIVE_PRESTATE_V1' ||
+              typeof state['nativeState'] !== 'string' ||
+              state['nativeState'].length === 0 ||
+              Buffer.byteLength(state['nativeState']) > 256 * 1024 ||
+              !scj1(state['effect']).equals(scj1(effect))
+            )
+              throw invalid('external effect prestate differs from its definition');
+            return Object.freeze({ effect, disposition: 'REPLACE' as const, beforeState: state['nativeState'] });
+          }
+        }
         return Object.freeze({ effect, disposition: action.actionKind === 'REGISTER' ? 'REGISTER' : 'PRESERVE' });
       }),
   );
@@ -147,12 +178,31 @@ export function publishInstallOperationArtifact(input: {
       objectRef: `${service}\u0000${account}`,
       after: credentialPresenceState(service, account, 'PRESENT'),
     })),
-    ...input.effectApplyPlan.map(({ effect, disposition }) => ({
+    ...input.effectApplyPlan.map((entry) => ({
       ownerKind: 'EXTERNAL_EFFECT' as const,
-      actionKind: disposition === 'REGISTER' ? ('REGISTER' as const) : ('REPLACE' as const),
-      objectRef: effect.objectRef,
-      ...(disposition === 'PRESERVE' ? { before: lifecycleStateBytes(scj1(effect)) } : {}),
-      after: lifecycleStateBytes(scj1(effect)),
+      actionKind: entry.disposition === 'REGISTER' && process.platform !== 'win32' ? ('REGISTER' as const) : ('REPLACE' as const),
+      objectRef: entry.effect.objectRef,
+      ...(entry.disposition === 'REGISTER' && process.platform !== 'win32'
+        ? {}
+        : {
+            before: lifecycleStateBytes(
+              scj1(
+                entry.disposition === 'REGISTER'
+                  ? {
+                      schema: 'EXTERNAL_EFFECT_ABSENT_PRESTATE_V1',
+                      effect: entry.effect,
+                    }
+                  : entry.disposition === 'PRESERVE'
+                    ? entry.effect
+                    : {
+                        schema: 'EXTERNAL_EFFECT_NATIVE_PRESTATE_V1',
+                        effect: entry.effect,
+                        nativeState: entry.beforeState,
+                      },
+              ),
+            ),
+          }),
+      after: lifecycleStateBytes(scj1(entry.effect)),
     })),
     {
       ownerKind: 'SERVICE',

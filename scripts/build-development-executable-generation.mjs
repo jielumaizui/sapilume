@@ -185,7 +185,7 @@ async function bundle(entryPoint, outfile, assetRelative, plugins = [], executab
       js: "import { createRequire as __sapilumeCreateRequire } from 'node:module'; const require = __sapilumeCreateRequire(import.meta.url);",
     },
     sourcemap: false,
-    legalComments: 'none',
+    legalComments: platform === 'win32' ? 'inline' : 'none',
     charset: 'utf8',
     metafile: true,
     logLevel: 'silent',

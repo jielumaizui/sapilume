@@ -3,6 +3,7 @@ import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs';
 import { z } from 'zod';
 import { parseCanonicalJsonScj1 } from '../support/canonical-json.js';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { parseArtifactPathV1, validateArtifactPathSetV1 } from './fs-target-discipline.js';
 
 const PACKAGE_MAGIC = Buffer.from('SAPKG01\0', 'ascii');
@@ -206,6 +207,7 @@ export function readVerifiedSapkg01(input: {
   const packageBytes = Number(before.size);
   if (!Number.isSafeInteger(packageBytes)) throw invalid('package length is unsafe');
   const fd = openRegularFileNoFollowSync(input.packagePath);
+  let result: VerifiedSapkg01;
   const fullHash = createHash('sha256');
   const contentHash = createHash('sha256');
   let position = 0;
@@ -278,7 +280,7 @@ export function readVerifiedSapkg01(input: {
     if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeNs !== before.mtimeNs) {
       throw invalid('package identity changed during verification');
     }
-    return Object.freeze({
+    result = Object.freeze({
       manifest,
       manifestSha256: manifestDigest.toString('hex'),
       contentRoot: actualContentRoot.toString('hex'),
@@ -287,7 +289,9 @@ export function readVerifiedSapkg01(input: {
       signerPublicKey: signerJwk.x,
       entries: Object.freeze(entries),
     });
-  } finally {
-    closeSync(fd);
+  } catch (error) {
+    return productionResourceCleanupPolicy.rethrow(error, 'package verification and close failed', [() => closeSync(fd)]);
   }
+  closeSync(fd);
+  return result;
 }

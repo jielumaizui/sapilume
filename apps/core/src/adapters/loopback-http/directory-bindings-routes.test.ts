@@ -73,8 +73,10 @@ async function fixture() {
     'content-type': 'application/json',
     'x-sapilume-csrf': session.csrfToken,
   };
-  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-directory-root-')));
-  tempDirectories.push(root);
+  const createdRoot = mkdtempSync(join(tmpdir(), 'sapilume-directory-root-'));
+  if (process.platform === 'win32') tempDirectories.push(createdRoot);
+  const root = realpathSync.native(createdRoot);
+  if (process.platform !== 'win32') tempDirectories.push(root);
   return { core, readHeaders, commandHeaders, root };
 }
 
@@ -241,15 +243,18 @@ describe('directory binding routes', () => {
     // by scan generation 3, so a confirm carrying the stale expectation is
     // rejected with the current count.
     writeFileSync(join(root, 'late.md'), '# late\n');
+    let thirdScanCompleted = false;
     for (let attempt = 0; attempt < 100; attempt += 1) {
-      const response = await http({
-        port: core.port,
-        path: `/api/v1/directory-bindings/${bindingId}/scans`,
-        method: 'POST',
-        headers: commandHeaders,
-        body: JSON.stringify({ confirm: true }),
-      });
-      expect(response.status).toBe(200);
+      if (process.platform !== 'win32') {
+        const response = await http({
+          port: core.port,
+          path: `/api/v1/directory-bindings/${bindingId}/scans`,
+          method: 'POST',
+          headers: commandHeaders,
+          body: JSON.stringify({ confirm: true }),
+        });
+        expect(response.status).toBe(200);
+      }
       const current = JSON.parse(
         (
           await http({
@@ -259,9 +264,24 @@ describe('directory binding routes', () => {
           })
         ).body,
       ).binding;
-      if (current.latestScan !== null && current.latestScan.scanGeneration >= 3 && current.latestScan.state === 'COMPLETED') break;
+      if (process.platform === 'win32' && current.latestScan?.scanGeneration === 2 && current.latestScan.state === 'COMPLETED') {
+        const response = await http({
+          port: core.port,
+          path: `/api/v1/directory-bindings/${bindingId}/scans`,
+          method: 'POST',
+          headers: commandHeaders,
+          body: JSON.stringify({ confirm: true }),
+        });
+        expect(response.status).toBe(200);
+        expect(JSON.parse(response.body).scan.scanGeneration).toBe(3);
+      }
+      if (current.latestScan !== null && current.latestScan.scanGeneration >= 3 && current.latestScan.state === 'COMPLETED') {
+        thirdScanCompleted = true;
+        break;
+      }
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    if (process.platform === 'win32') expect(thirdScanCompleted).toBe(true);
     const drifted = await http({
       port: core.port,
       path: `/api/v1/directory-bindings/${bindingId}/retire`,
@@ -316,17 +336,23 @@ describe('directory binding routes', () => {
       headers: readHeaders,
     });
     expect(JSON.parse(sourceDetail.body)).toMatchObject({ lifecycleState: 'CONTENT_REMOVED' });
-    // The library projection follows within one maintenance pass.
-    await new Promise((resolve) => setTimeout(resolve, 1_000));
-    const projected = await http({
-      port: core.port,
-      path: '/api/v1/sources',
-      headers: readHeaders,
-    });
-    expect((JSON.parse(projected.body).rows as Array<{ lifecycleState: string }>).map((row) => row.lifecycleState)).toEqual([
-      'CONTENT_REMOVED',
-      'CONTENT_REMOVED',
-    ]);
+    const expectRemovedProjection = async () => {
+      const projected = await http({
+        port: core.port,
+        path: '/api/v1/sources',
+        headers: readHeaders,
+      });
+      expect((JSON.parse(projected.body).rows as Array<{ lifecycleState: string }>).map((row) => row.lifecycleState)).toEqual([
+        'CONTENT_REMOVED',
+        'CONTENT_REMOVED',
+      ]);
+    };
+    if (process.platform === 'win32') {
+      await vi.waitFor(expectRemovedProjection, { timeout: 1_000, interval: 50 });
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await expectRemovedProjection();
+    }
 
     const rejectedScan = await http({
       port: core.port,
@@ -444,6 +470,7 @@ describe('directory binding routes', () => {
       expect(body.cursorState).toBe('CURRENT');
       expect(body.entries).toHaveLength(1);
       observed.push(body.entries[0]!.relativePath);
+      if (process.platform === 'win32') expect(observed).toEqual(paths.slice(0, observed.length));
       if (firstCursor === null) firstCursor = body.nextCursor;
       cursor = body.nextCursor;
     } while (cursor !== null);

@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { observeDatabaseBackupProcess, parseDatabaseBackupMessage } from './database-backup-process.js';
 import { WindowsDatabaseChildUnreapedError } from './database-child-process-supervisor.js';
 
@@ -15,12 +15,21 @@ class FakeBackupChild extends EventEmitter {
   }
 }
 
+const observations = new Map<FakeBackupChild, Promise<void>>();
+
+afterEach(async () => {
+  const pending = [...observations];
+  observations.clear();
+  for (const [child] of pending) if (child.exitCode === null) child.close(0);
+  await Promise.allSettled(pending.map(([, observed]) => observed));
+});
+
 function start(
   child: FakeBackupChild,
   onResourceUsage = vi.fn(),
   onProgress: ((progress: { totalPages: number; remainingPages: number }) => void) | undefined = undefined,
 ): Promise<void> {
-  return observeDatabaseBackupProcess(
+  const observed = observeDatabaseBackupProcess(
     child as unknown as ChildProcess,
     {
       onProgress,
@@ -28,6 +37,11 @@ function start(
     },
     1_000,
   );
+  if (process.platform === 'win32') {
+    observations.set(child, observed);
+    void observed.catch(() => undefined);
+  }
+  return observed;
 }
 
 it('requires exactly one terminal complete message plus exit zero', async () => {
@@ -104,8 +118,8 @@ it('rejects non-positive peak RSS and every invalid progress bound', () => {
 
 it('does not equate a backup kill request with process settlement', async () => {
   vi.useFakeTimers();
+  const child = new FakeBackupChild();
   try {
-    const child = new FakeBackupChild();
     const observed = observeDatabaseBackupProcess(child as unknown as ChildProcess, { onProgress: undefined, onResourceUsage: undefined }, 10, 50);
     let outcomeSettled = false;
     void observed.catch(() => {
@@ -118,14 +132,15 @@ it('does not equate a backup kill request with process settlement', async () => 
     child.close(0);
     await expect(observed).rejects.toThrow('SQLITE_BACKUP_PROCESS_TIMEOUT');
   } finally {
+    if (process.platform === 'win32' && child.exitCode === null) child.close(0);
     vi.useRealTimers();
   }
 });
 
 it('returns a bounded backup failure with an exact late-reap fence', async () => {
   vi.useFakeTimers();
+  const child = new FakeBackupChild();
   try {
-    const child = new FakeBackupChild();
     const observed = observeDatabaseBackupProcess(child as unknown as ChildProcess, { onProgress: undefined, onResourceUsage: undefined }, 10, 50);
     const outcome = observed.catch((error: unknown) => error);
     await vi.advanceTimersByTimeAsync(60);
@@ -144,6 +159,7 @@ it('returns a bounded backup failure with an exact late-reap fence', async () =>
     await Promise.resolve();
     expect(reaped).toBe(true);
   } finally {
+    if (process.platform === 'win32' && child.exitCode === null) child.close(0);
     vi.useRealTimers();
   }
 });

@@ -39,6 +39,7 @@ function descriptor(path, modeClass) {
   };
 }
 
+const failures = [];
 try {
   mkdirSync(extractionRoot, { recursive: false, mode: 0o700 });
   mkdirSync(stagingRoot, { recursive: false, mode: 0o700 });
@@ -86,7 +87,18 @@ try {
       files: files.length,
     })}\n`,
   );
+} catch (error) {
+  failures.push(error);
+  throw error;
 } finally {
-  rmSync(stagingRoot, { recursive: true, force: true });
-  rmSync(extractionRoot, { recursive: true, force: true });
+  for (const path of [stagingRoot, extractionRoot]) {
+    try {
+      rmSync(path, { recursive: true, force: true });
+    } catch (error) {
+      if (process.platform !== 'win32') throw error;
+      failures.push(error);
+    }
+  }
+  if (failures.length > 1) throw new AggregateError(failures, 'stable runtime build failed and cleanup was incomplete');
+  if (failures.length === 1) throw failures[0];
 }

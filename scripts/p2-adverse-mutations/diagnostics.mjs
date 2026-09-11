@@ -1,4 +1,17 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'support bundle unknown creation does not claim no file was published',
+          target: 'apps/control-center/src/features/diagnostics/SupportBundlePanel.tsx',
+          search: 'setFailure(commandWasDefinitelyRejected(error) ? commandErrorText(error, locale) : copy.unknown);',
+          replacement: "setFailure(commandWasDefinitelyRejected(error) ? commandErrorText(error, locale) : 'No bundle was created');",
+          package: '@sapilume/control-center',
+          suite: 'src/features/diagnostics/SupportBundlePanel.test.tsx',
+          testNamePattern: 'clears the submitted token and presents the actual certainty',
+        },
+      ]
+    : []),
   {
     name: 'offline doctor Agent-profile isolation',
     target: 'apps/core/src/composition/doctor.ts',

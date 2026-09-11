@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WorkshopDetailResponse } from '@sapilume/core/control-center/workshop-contract';
 import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import { workshopClient } from '../../api/workshop-client';
+import { hiveClient } from '../../api/hive-client';
 import { commandErrorText } from '../../api/command-error';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
@@ -329,28 +330,125 @@ function CognitionOrganizationSection({
   const [error, setError] = useState<unknown | null>(null);
   const topicRequestId = useRef<string | null>(null);
   const collectionRequestId = useRef<string | null>(null);
+  const organizationEpoch = useRef(0);
+  const organizationCommandPending = useRef(false);
+  const [catalogKind, setCatalogKind] = useState<'TOPICS' | 'SUGGESTED_TOPICS' | 'COLLECTIONS'>('TOPICS');
+  const [catalogCursor, setCatalogCursor] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<Awaited<ReturnType<typeof workshopClient.organizationCatalog>> | null>(null);
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
+  const [selectedOrganizationId, setSelectedOrganizationId] = useState('');
+  const [suggestedName, setSuggestedName] = useState('');
+  const [collectionEditName, setCollectionEditName] = useState('');
+  const [childCollectionId, setChildCollectionId] = useState('');
+  const [childCatalogCursor, setChildCatalogCursor] = useState<string | null>(null);
+  const [childCatalog, setChildCatalog] = useState<Awaited<ReturnType<typeof workshopClient.organizationCatalog>> | null>(null);
+  const [relationCursor, setRelationCursor] = useState<string | null>(null);
+  const [collectionDetail, setCollectionDetail] = useState<Awaited<ReturnType<typeof hiveClient.cognitionMocNode>> | null>(null);
+
+  useEffect(() => {
+    void cognitionId;
+    void catalogRefresh;
+    const controller = new AbortController();
+    setChildCatalog(null);
+    setChildCollectionId('');
+    if (catalogKind === 'COLLECTIONS' && selectedOrganizationId !== '') {
+      void workshopClient.organizationCatalog({ kind: 'COLLECTIONS', cursor: childCatalogCursor ?? undefined }, controller.signal).then(
+        (page) => {
+          if (!controller.signal.aborted) setChildCatalog(page);
+        },
+        (failure) => {
+          if (!controller.signal.aborted) setError(failure);
+        },
+      );
+    }
+    return () => controller.abort();
+  }, [cognitionId, catalogKind, selectedOrganizationId, childCatalogCursor, catalogRefresh]);
+
+  useEffect(() => {
+    void cognitionId;
+    void catalogRefresh;
+    const controller = new AbortController();
+    setCollectionDetail(null);
+    if (catalogKind === 'COLLECTIONS' && selectedOrganizationId !== '') {
+      void hiveClient.cognitionMocNode('COLLECTION', selectedOrganizationId, { collectionRelationCursor: relationCursor ?? undefined }, controller.signal).then(
+        (detail) => {
+          if (!controller.signal.aborted) setCollectionDetail(detail);
+        },
+        (failure) => {
+          if (!controller.signal.aborted) setError(failure);
+        },
+      );
+    }
+    return () => controller.abort();
+  }, [cognitionId, catalogKind, selectedOrganizationId, relationCursor, catalogRefresh]);
+
+  useEffect(() => {
+    void cognitionId;
+    void catalogRefresh;
+    const controller = new AbortController();
+    setCatalog(null);
+    void workshopClient.organizationCatalog({ kind: catalogKind, cursor: catalogCursor ?? undefined }, controller.signal).then(
+      (page) => {
+        if (controller.signal.aborted) return;
+        setCatalog(page);
+        setSelectedOrganizationId((current) =>
+          page.topics.some((topic) => topic.topicId === current) || page.collections.some((collection) => collection.collectionId === current) ? current : '',
+        );
+      },
+      (failure) => {
+        if (!controller.signal.aborted) setError(failure);
+      },
+    );
+    return () => controller.abort();
+  }, [cognitionId, catalogKind, catalogCursor, catalogRefresh]);
 
   useEffect(() => {
     const controller = new AbortController();
+    organizationEpoch.current += 1;
+    organizationCommandPending.current = false;
+    setBusy(false);
     setOrganization(null);
     setError(null);
-    void workshopClient
-      .cognitionOrganization(cognitionId, {}, controller.signal)
-      .then(setOrganization, (failure) => !controller.signal.aborted && setError(failure));
-    return () => controller.abort();
+    topicRequestId.current = null;
+    collectionRequestId.current = null;
+    setTopicName('');
+    setCollectionName('');
+    void workshopClient.cognitionOrganization(cognitionId, {}, controller.signal).then(
+      (value) => {
+        if (!controller.signal.aborted) setOrganization(value);
+      },
+      (failure) => !controller.signal.aborted && setError(failure),
+    );
+    return () => {
+      organizationEpoch.current += 1;
+      controller.abort();
+    };
   }, [cognitionId]);
 
-  const command = async (operation: () => Promise<NonNullable<typeof organization>>): Promise<boolean> => {
+  const command = async (operation: () => Promise<unknown>): Promise<boolean> => {
+    if (organizationCommandPending.current) return false;
+    const epoch = organizationEpoch.current;
+    organizationCommandPending.current = true;
     setBusy(true);
     setError(null);
     try {
-      setOrganization(await operation());
+      await operation();
+      if (epoch !== organizationEpoch.current) return false;
+      const next = await workshopClient.cognitionOrganization(cognitionId);
+      if (epoch !== organizationEpoch.current) return false;
+      setOrganization(next);
+      setRelationCursor(null);
+      setCatalogCursor(null);
+      setCatalogRefresh((revision) => revision + 1);
       return true;
     } catch (failure) {
-      setError(failure);
+      if (epoch === organizationEpoch.current) setError(failure);
       return false;
     } finally {
-      setBusy(false);
+      if (epoch === organizationEpoch.current) {
+        organizationCommandPending.current = false;
+        setBusy(false);
+      }
     }
   };
   const createTopic = (event: FormEvent) => {
@@ -376,13 +474,16 @@ function CognitionOrganizationSection({
     });
   };
   const loadMore = async () => {
-    if (organization === null || organization.nextCursor === null) return;
+    if (organizationCommandPending.current || organization === null || organization.nextCursor === null) return;
+    const epoch = organizationEpoch.current;
+    organizationCommandPending.current = true;
     setBusy(true);
     setError(null);
     try {
       const next = await workshopClient.cognitionOrganization(cognitionId, {
         cursor: organization.nextCursor,
       });
+      if (epoch !== organizationEpoch.current) return;
       setOrganization((current) =>
         current === null
           ? next
@@ -395,9 +496,12 @@ function CognitionOrganizationSection({
             },
       );
     } catch (failure) {
-      setError(failure);
+      if (epoch === organizationEpoch.current) setError(failure);
     } finally {
-      setBusy(false);
+      if (epoch === organizationEpoch.current) {
+        organizationCommandPending.current = false;
+        setBusy(false);
+      }
     }
   };
 
@@ -421,7 +525,7 @@ function CognitionOrganizationSection({
             />
             <div className={inspector.actionRow}>
               <button type="submit" disabled={busy || topicName.trim() === ''}>
-                {locale === 'zh' ? '添加主题' : 'Add topic'}
+                {locale === 'zh' ? '新建主题并加入' : 'Create and join topic'}
               </button>
               {organization.topics.map((topic) => (
                 <button
@@ -448,7 +552,7 @@ function CognitionOrganizationSection({
             />
             <div className={inspector.actionRow}>
               <button type="submit" disabled={busy || collectionName.trim() === ''}>
-                {locale === 'zh' ? '添加集合' : 'Add collection'}
+                {locale === 'zh' ? '新建集合并加入' : 'Create and join collection'}
               </button>
               {organization.collections.map((collection) => (
                 <button
@@ -462,6 +566,188 @@ function CognitionOrganizationSection({
               ))}
             </div>
           </form>
+          <div className={inspector.dialogForm}>
+            <label htmlFor={`organization-kind-${cognitionId}`}>{locale === 'zh' ? '选择已有整理项' : 'Choose an existing organization'}</label>
+            <select
+              id={`organization-kind-${cognitionId}`}
+              value={catalogKind}
+              disabled={busy}
+              onChange={(event) => {
+                setCatalogKind(event.target.value as typeof catalogKind);
+                setCatalogCursor(null);
+                setSelectedOrganizationId('');
+                setRelationCursor(null);
+              }}
+            >
+              <option value="TOPICS">{locale === 'zh' ? '已有主题' : 'Existing topics'}</option>
+              <option value="COLLECTIONS">{locale === 'zh' ? '已有集合' : 'Existing collections'}</option>
+              <option value="SUGGESTED_TOPICS">{locale === 'zh' ? '待确认主题建议' : 'Topic suggestions to review'}</option>
+            </select>
+            <select
+              aria-label={locale === 'zh' ? '整理项' : 'Organization'}
+              value={selectedOrganizationId}
+              disabled={busy || catalog === null}
+              onChange={(event) => {
+                setSelectedOrganizationId(event.target.value);
+                setRelationCursor(null);
+                setChildCollectionId('');
+                setChildCatalogCursor(null);
+                setSuggestedName(catalog?.topics.find((topic) => topic.topicId === event.target.value)?.displayName ?? '');
+                setCollectionEditName(catalog?.collections.find((collection) => collection.collectionId === event.target.value)?.displayName ?? '');
+              }}
+            >
+              <option value="">{locale === 'zh' ? '请选择' : 'Select an item'}</option>
+              {catalog?.topics.map((topic) => (
+                <option key={topic.topicId} value={topic.topicId}>
+                  {topic.displayName}
+                </option>
+              ))}
+              {catalog?.collections.map((collection) => (
+                <option key={collection.collectionId} value={collection.collectionId}>
+                  {collection.displayName}
+                </option>
+              ))}
+            </select>
+            {catalogKind === 'SUGGESTED_TOPICS' ? (
+              <>
+                <label htmlFor={`suggested-topic-${cognitionId}`}>{locale === 'zh' ? '确认或修正名称' : 'Confirm or correct the name'}</label>
+                <input
+                  id={`suggested-topic-${cognitionId}`}
+                  value={suggestedName}
+                  disabled={busy || selectedOrganizationId === ''}
+                  onChange={(event) => setSuggestedName(event.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={busy || selectedOrganizationId === '' || suggestedName.trim() === ''}
+                  onClick={() => void command(() => workshopClient.confirmTopic(selectedOrganizationId, suggestedName))}
+                >
+                  {locale === 'zh' ? '确认主题' : 'Confirm topic'}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={busy || selectedOrganizationId === ''}
+                onClick={() =>
+                  void command(() =>
+                    catalogKind === 'TOPICS'
+                      ? workshopClient.addTopic(cognitionId, selectedOrganizationId)
+                      : workshopClient.addCollection(cognitionId, selectedOrganizationId),
+                  )
+                }
+              >
+                {locale === 'zh' ? '加入所选整理项' : 'Join selected organization'}
+              </button>
+            )}
+            {catalogKind === 'COLLECTIONS' && selectedOrganizationId !== '' && catalog !== null ? (
+              <>
+                <label htmlFor={`rename-collection-${cognitionId}`}>{locale === 'zh' ? '集合名称' : 'Collection name'}</label>
+                <input
+                  id={`rename-collection-${cognitionId}`}
+                  value={collectionEditName}
+                  disabled={busy}
+                  onChange={(event) => setCollectionEditName(event.target.value)}
+                />
+                <button
+                  type="button"
+                  disabled={busy || collectionEditName.trim() === ''}
+                  onClick={() => void command(() => workshopClient.renameCollection(selectedOrganizationId, collectionEditName))}
+                >
+                  {locale === 'zh' ? '保存名称' : 'Save name'}
+                </button>
+                <label htmlFor={`child-collection-${cognitionId}`}>{locale === 'zh' ? '添加子集合' : 'Add child collection'}</label>
+                <select
+                  id={`child-collection-${cognitionId}`}
+                  value={childCollectionId}
+                  disabled={busy || childCatalog === null}
+                  onChange={(event) => setChildCollectionId(event.target.value)}
+                >
+                  <option value="">{locale === 'zh' ? '请选择' : 'Select a collection'}</option>
+                  {childCatalog?.collections
+                    .filter((collection) => collection.collectionId !== selectedOrganizationId)
+                    .map((collection) => (
+                      <option key={collection.collectionId} value={collection.collectionId}>
+                        {collection.displayName}
+                      </option>
+                    ))}
+                </select>
+                <button type="button" disabled={busy || childCatalog?.nextCursor == null} onClick={() => setChildCatalogCursor(childCatalog!.nextCursor)}>
+                  {locale === 'zh' ? '下一页可选子集合' : 'Next child collections page'}
+                </button>
+                <button type="button" disabled={busy || childCatalogCursor === null} onClick={() => setChildCatalogCursor(null)}>
+                  {locale === 'zh' ? '返回子集合首页' : 'First child collections page'}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || childCollectionId === ''}
+                  onClick={() => void command(() => workshopClient.nestCollection(selectedOrganizationId, childCollectionId))}
+                >
+                  {locale === 'zh' ? '嵌套集合' : 'Nest collection'}
+                </button>
+                {collectionDetail === null ? (
+                  <p>{locale === 'zh' ? '正在读取集合关系…' : 'Loading collection relations…'}</p>
+                ) : (
+                  <>
+                    {collectionDetail.readModel.readiness !== 'CURRENT' ? (
+                      <p role="status">{locale === 'zh' ? '集合关系正在同步，请刷新后核对。' : 'Collection relations are updating. Refresh to verify.'}</p>
+                    ) : null}
+                    {collectionDetail.collectionRelations.rows.map((relation) => (
+                      <div key={`${relation.direction}:${relation.collectionId}`}>
+                        <span>
+                          {relation.direction === 'PARENT' ? (locale === 'zh' ? '父集合：' : 'Parent: ') : locale === 'zh' ? '子集合：' : 'Child: '}
+                          {relation.displayName}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={busy || collectionDetail.readModel.readiness !== 'CURRENT'}
+                          onClick={() =>
+                            void command(() =>
+                              relation.direction === 'PARENT'
+                                ? workshopClient.unnestCollection(relation.collectionId, selectedOrganizationId)
+                                : workshopClient.unnestCollection(selectedOrganizationId, relation.collectionId),
+                            )
+                          }
+                        >
+                          {locale === 'zh' ? '解除嵌套' : 'Unnest'}
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      disabled={busy || collectionDetail.collectionRelations.nextCursor === null}
+                      onClick={() => setRelationCursor(collectionDetail.collectionRelations.nextCursor)}
+                    >
+                      {locale === 'zh' ? '下一页关系' : 'Next relations page'}
+                    </button>
+                  </>
+                )}
+                <button type="button" disabled={busy} onClick={() => void command(() => workshopClient.deleteCollection(selectedOrganizationId))}>
+                  {locale === 'zh' ? '删除集合（保留认知内容）' : 'Delete collection (keep cognition content)'}
+                </button>
+              </>
+            ) : null}
+            {catalog === null ? (
+              <p>{locale === 'zh' ? '正在读取…' : 'Loading…'}</p>
+            ) : (
+              <p>{locale === 'zh' ? '显示当前页，列表可能随其他操作变化。' : 'Showing the current page; other changes may update the list.'}</p>
+            )}
+            <div className={inspector.actionRow}>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setCatalogCursor(null);
+                  setCatalogRefresh((revision) => revision + 1);
+                }}
+              >
+                {locale === 'zh' ? '刷新列表' : 'Refresh list'}
+              </button>
+              <button type="button" disabled={busy || catalog?.nextCursor == null} onClick={() => setCatalogCursor(catalog!.nextCursor)}>
+                {locale === 'zh' ? '下一页' : 'Next page'}
+              </button>
+            </div>
+          </div>
           {agents.map((agent) => {
             const loadedDecision = organization.deliveryExceptions.find((entry) => entry.agentRegistrationId === agent.agentRegistrationId)?.decision;
             const decision = loadedDecision ?? (organization.nextCursor === null ? 'INHERIT' : 'NOT_LOADED');

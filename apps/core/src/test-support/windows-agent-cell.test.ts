@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,7 +43,10 @@ function codexCell(): { readonly runnerTemp: string; readonly executable: string
 }
 
 afterEach(() => {
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'file fixture cleanup failed',
+    roots.splice(0).map((root) => () => rmSync(root, { recursive: true, force: true })),
+  );
 });
 
 describe('Windows Agent CI cell ownership', () => {

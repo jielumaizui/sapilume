@@ -56,8 +56,8 @@ export const EXPORT_STRINGS = {
     en: 'This preview expired; create it again.',
   },
   exportFailedConsumed: {
-    zh: '该预览已经导出过一次，请重新生成预览。',
-    en: 'This preview was already exported; create a fresh preview.',
+    zh: '该预览已被消费，不能再次使用；这不代表导出成功。请检查目标位置后重新预览。',
+    en: 'This preview was consumed and cannot be reused; this does not prove export success. Check the destination before creating a fresh preview.',
   },
   exportFailedRequestConflict: {
     zh: '同一请求的内容选择与预览不一致，请重新生成预览。',
@@ -92,7 +92,7 @@ export const EXPORT_STRINGS = {
     en: 'No export is currently running.',
   },
   exportFailedInterrupted: {
-    zh: '导出被 Core 重启打断，未发布任何文件，请重试。',
-    en: 'The export was interrupted by a Core restart; nothing was published — please retry.',
+    zh: '当前没有可查询的导出结果，无法确认文件是否已发布。请先检查目标位置；再次导出需要重新预览。',
+    en: 'No export result is available; publication is unknown. Check the destination before creating a fresh preview.',
   },
 } as const;

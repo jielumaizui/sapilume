@@ -227,8 +227,6 @@ export const STRINGS = {
     en: 'After confirmation, this source stops contributing to Context immediately and cognition is re-evaluated as shown below.',
   },
   sourceDeleteAffected: { zh: '受影响的认知', en: 'Affected cognition' },
-  sourceDeleteSuccessors: { zh: '保留有效基础后更新', en: 'Updated with remaining basis' },
-  sourceDeleteRetractions: { zh: '失去全部基础后撤回', en: 'Retracted after losing all basis' },
   sourceDeleteContextStopped: {
     zh: 'Context 已从删除屏障提交时起停止使用此来源。',
     en: 'Context stops using this source from the committed deletion barrier onward.',

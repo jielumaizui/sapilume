@@ -15,6 +15,8 @@ const fixtures: HttpFixture[] = [];
 async function fixture(listener: RequestListener): Promise<HttpFixture> {
   const server = createServer(listener);
   const sockets = new Set<Socket>();
+  const value = { server, sockets, port: 0 };
+  if (process.platform === 'win32') fixtures.push(value);
   server.on('connection', (socket) => {
     sockets.add(socket);
     socket.once('close', () => sockets.delete(socket));
@@ -25,26 +27,39 @@ async function fixture(listener: RequestListener): Promise<HttpFixture> {
   });
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('TEST_HTTP_FIXTURE_ADDRESS_INVALID');
-  const value = { server, sockets, port: address.port };
-  fixtures.push(value);
+  value.port = address.port;
+  if (process.platform !== 'win32') fixtures.push(value);
   return value;
 }
 
 async function closeFixture(value: HttpFixture): Promise<void> {
   const index = fixtures.indexOf(value);
-  if (index >= 0) fixtures.splice(index, 1);
+  if (process.platform !== 'win32' && index >= 0) fixtures.splice(index, 1);
   const closed = [...value.sockets].map((socket) => once(socket, 'close'));
   await new Promise<void>((resolve, reject) => value.server.close((error) => (error === undefined ? resolve() : reject(error))));
   await Promise.all(closed);
   expect(value.sockets.size).toBe(0);
+  if (process.platform === 'win32' && index >= 0) fixtures.splice(index, 1);
 }
 
 afterEach(async () => {
   const pending = fixtures.splice(0);
+  const failures: unknown[] = [];
   for (const value of pending) {
     for (const socket of value.sockets) socket.destroy();
-    await new Promise<void>((resolve) => value.server.close(() => resolve()));
+    if (process.platform === 'win32') {
+      try {
+        if (value.server.listening) {
+          await new Promise<void>((resolve, reject) => value.server.close((error) => (error === undefined ? resolve() : reject(error))));
+        }
+      } catch (error) {
+        failures.push(error);
+      }
+    } else {
+      await new Promise<void>((resolve) => value.server.close(() => resolve()));
+    }
   }
+  if (failures.length > 0) throw new AggregateError(failures, 'HTTP fixture cleanup failed');
 });
 
 describe('bounded shared test HTTP owner', () => {

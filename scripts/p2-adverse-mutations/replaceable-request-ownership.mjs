@@ -1,4 +1,156 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'formal directory scan drops its admitted cancellation signal',
+          target: 'apps/core/src/modules/source-evidence/source-directory-scan-reconcile.ts',
+          search: 'rootStats.dev, rootStats.ino, signal);',
+          replacement: 'rootStats.dev, rootStats.ino, new AbortController().signal);',
+          suite: 'src/adapters/sqlite/global-source-directory.test.ts',
+          testNamePattern: 'preserves prior sources when formal scan enumeration reaches abort',
+        },
+        {
+          name: 'directory enumeration ignores its absolute deadline',
+          target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
+          search: '      if (Date.now() <= deadlineAtMs) return true;',
+          replacement: '      if (true) return true;',
+          suite: 'src/adapters/sqlite/global-source-directory.test.ts',
+          testNamePattern: 'bounds flat scan enumeration',
+        },
+        {
+          name: 'directory enumeration starts another I/O after its listing is obsolete',
+          target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
+          search: '    if (!canContinue()) return;\n    const after = await lstat(absoluteDirectory',
+          replacement: '    const after = await lstat(absoluteDirectory',
+          suite: 'src/adapters/sqlite/global-source-directory.test.ts',
+          testNamePattern: 'bounds flat scan enumeration after read completes',
+        },
+        {
+          name: 'directory enumeration accepts a late entry stat into the frozen cut',
+          target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
+          search: '      if (!canContinue()) return;\n      if (stats === null)',
+          replacement: '      if (stats === null)',
+          suite: 'src/adapters/sqlite/global-source-directory.test.ts',
+          testNamePattern: 'bounds flat scan enumeration after entry-stat completes',
+        },
+      ]
+    : []),
+  ...(process.platform === 'win32'
+    ? [
+        ['settings/ConfigurationCatalogPanel', 'does not refresh history after unmount'],
+        ['directory-sync/DirectorySyncPanel', 'starts no reads or observer after unmount'],
+        ['conversation-history/ConversationHistoryPanel', 'does not refresh or observe a retired panel|keeps compressed preview lifetime bounded'],
+      ].map(([feature, testNamePattern]) => ({
+        name: `${feature} rejects command feedback after its lifetime ends`,
+        target: `apps/control-center/src/features/${feature}.tsx`,
+        search: '      lifetime.current = null;',
+        replacement: '      void lifetime.current;',
+        package: '@sapilume/control-center',
+        suite: `src/features/${feature}.test.tsx`,
+        testNamePattern,
+      }))
+    : []),
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'dismiss refresh completion cannot close a replacement Inspector',
+          target: 'apps/control-center/src/features/needs-attention/NeedsAttentionInspectorContent.tsx',
+          search: '      await refresh();\n      if (lifetime.current !== owner) return;',
+          replacement: '      await refresh();',
+          package: '@sapilume/control-center',
+          suite: 'src/features/needs-attention/NeedsAttentionInspectorContent.test.tsx',
+          testNamePattern: 'keeps dismissal bound to its issue while waiting for refresh',
+        },
+        {
+          name: 'portable reconciliation is cancelled with its component',
+          target: 'apps/control-center/src/features/portable-archive/PortableArchivePanel.tsx',
+          search: '      controller.abort();\n      lifetime.current = null;',
+          replacement: '      lifetime.current = null;',
+          package: '@sapilume/control-center',
+          suite: 'src/features/portable-archive/PortableArchivePanel.test.tsx',
+          testNamePattern: 'aborts an in-flight reconciliation',
+        },
+      ]
+    : []),
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'DataUse grant history loses cancellation on unmount',
+          target: 'apps/control-center/src/features/data-use/DataUsePanel.tsx',
+          search: `  useEffect(
+    () => () => {
+      historyRequest.current?.abort();
+    },
+    [],
+  );`,
+          replacement: '  useEffect(() => () => {}, []);',
+          package: '@sapilume/control-center',
+          suite: 'src/features/data-use/DataUsePanel.test.tsx',
+          testNamePattern: 'aborts a pending history page on unmount',
+        },
+        {
+          name: 'DataUse panel fails to cancel admitted directory and run reads',
+          target: 'apps/control-center/src/features/data-use/DataUsePanel.tsx',
+          search: 'return () => controller.abort();',
+          replacement: 'return () => {};',
+          package: '@sapilume/control-center',
+          suite: 'src/features/data-use/DataUsePanel.test.tsx',
+          testNamePattern: 'cancels pending directory and run reads',
+        },
+        {
+          name: 'Active binding pagination consumes a late page after its signal is aborted',
+          target: 'apps/control-center/src/api/directory-bindings-client.ts',
+          search: '      signal?.throwIfAborted();\n      bindings.push',
+          replacement: '      bindings.push',
+          package: '@sapilume/control-center',
+          suite: 'src/api/vertical-clients.test.ts',
+          testNamePattern: 'stops active binding pagination when a late page arrives',
+        },
+      ]
+    : []),
+  ...(process.platform === 'win32'
+    ? ['SourcesPage', 'CognitionWorkshopPage'].map((page) => ({
+        name: `${page} leaves continuous pagination running after its read owner retires`,
+        target: `apps/control-center/src/pages/${page}.tsx`,
+        search: '      controller.abort();\n      if (readRequest.current === controller) readRequest.current = null;',
+        replacement: '      if (readRequest.current === controller) readRequest.current = null;',
+        package: '@sapilume/control-center',
+        suite: `src/pages/${page}.test.tsx`,
+      }))
+    : []),
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Source End pagination omits the active read signal',
+          target: 'apps/control-center/src/pages/SourcesPage.tsx',
+          search: 'await sourcesClient.sources(sourceQuery(current.nextCursor), signal)',
+          replacement: 'await sourcesClient.sources(sourceQuery(current.nextCursor))',
+          package: '@sapilume/control-center',
+          suite: 'src/pages/SourcesPage.test.tsx',
+          testNamePattern: 'cancels the entire End pagination chain',
+        },
+        {
+          name: 'Workshop End pagination omits the active read signal',
+          target: 'apps/control-center/src/pages/CognitionWorkshopPage.tsx',
+          search:
+            '        const next = await workshopClient.cognitionOperations(\n' +
+            '          {\n' +
+            '            cursor: current.nextCursor,\n' +
+            '            states: state || undefined,\n' +
+            '          },\n' +
+            '          signal,\n' +
+            '        );',
+          replacement:
+            '        const next = await workshopClient.cognitionOperations({\n' +
+            '          cursor: current.nextCursor,\n' +
+            '          states: state || undefined,\n' +
+            '        });',
+          package: '@sapilume/control-center',
+          suite: 'src/pages/CognitionWorkshopPage.test.tsx',
+          testNamePattern: 'does not request another page',
+        },
+      ]
+    : []),
   {
     name: 'Source delete preview accepts a late response after close',
     target: 'apps/control-center/src/features/sources/SourceInspectorContent.tsx',
@@ -56,8 +208,7 @@ export const mutations = [
   {
     name: 'directory entry read accepts an older expanded binding',
     target: 'apps/control-center/src/features/directory-sync/DirectorySyncPanel.tsx',
-    search:
-      'if (entriesRequest.current !== controller || entriesEpoch.current !== epoch || expandedIdRef.current !== bindingId || controller.signal.aborted) return;',
+    search: 'if (entriesRequest.current !== controller || expandedIdRef.current !== bindingId || controller.signal.aborted) return;',
     replacement: 'if (false) return;',
     package: '@sapilume/control-center',
     suite: 'src/features/directory-sync/DirectorySyncPanel.test.tsx',
@@ -67,7 +218,7 @@ export const mutations = [
     name: 'directory page append survives a newer observer refresh',
     target: 'apps/control-center/src/features/directory-sync/DirectorySyncPanel.tsx',
     search:
-      '      const response = await directoryBindingsClient.directoryBindings({ cursor }, controller.signal);\n      if (bindingsRequest.current !== controller || bindingsEpoch.current !== epoch || controller.signal.aborted) return;',
+      '      const response = await directoryBindingsClient.directoryBindings({ cursor }, controller.signal);\n      if (bindingsRequest.current !== controller || controller.signal.aborted) return;',
     replacement: '      const response = await directoryBindingsClient.directoryBindings({ cursor }, controller.signal);',
     package: '@sapilume/control-center',
     suite: 'src/features/directory-sync/DirectorySyncPanel.test.tsx',
@@ -122,8 +273,7 @@ export const mutations = [
   {
     name: 'configuration history accepts a response for an obsolete key',
     target: 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx',
-    search:
-      'if (historyRequest.current !== controller || historyEpoch.current !== epoch || historyKeyRef.current !== key || controller.signal.aborted) return;',
+    search: 'if (historyRequest.current !== controller || historyKeyRef.current !== key || controller.signal.aborted) return;',
     replacement: 'if (false) return;',
     package: '@sapilume/control-center',
     suite: 'src/features/settings/ConfigurationCatalogPanel.test.tsx',
@@ -132,8 +282,7 @@ export const mutations = [
   {
     name: 'configuration history publishes an obsolete request failure',
     target: 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx',
-    search:
-      'if (historyRequest.current === controller && historyEpoch.current === epoch && !controller.signal.aborted && !preserveError) setError(() => failure);',
+    search: 'if (historyRequest.current === controller && !controller.signal.aborted && !preserveError) setError(() => failure);',
     replacement: 'if (true) setError(() => failure);',
     package: '@sapilume/control-center',
     suite: 'src/features/settings/ConfigurationCatalogPanel.test.tsx',
@@ -142,7 +291,7 @@ export const mutations = [
   {
     name: 'configuration catalog accepts an obsolete conflict reload after a newer commit',
     target: 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx',
-    search: 'if (catalogRequest.current !== controller || catalogEpoch.current !== epoch || controller.signal.aborted) return;',
+    search: 'if (catalogRequest.current !== controller || controller.signal.aborted) return;',
     replacement: 'if (false) return;',
     package: '@sapilume/control-center',
     suite: 'src/features/settings/ConfigurationCatalogPanel.test.tsx',
@@ -151,7 +300,7 @@ export const mutations = [
   {
     name: 'configuration catalog swallows the current request failure',
     target: 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx',
-    search: 'if (catalogRequest.current === controller && catalogEpoch.current === epoch && !controller.signal.aborted) setError(() => failure);',
+    search: 'if (catalogRequest.current === controller && !controller.signal.aborted) setError(() => failure);',
     replacement: 'if (false) setError(() => failure);',
     package: '@sapilume/control-center',
     suite: 'src/features/settings/ConfigurationCatalogPanel.test.tsx',
@@ -169,8 +318,12 @@ export const mutations = [
   {
     name: 'configuration command leaves a conflict reload active',
     target: 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx',
-    search: '  const save = async (entry: ConfigurationEntryView) => {\n    catalogRequest.current?.abort();',
-    replacement: '  const save = async (entry: ConfigurationEntryView) => {',
+    search:
+      '  const save = async (entry: ConfigurationEntryView) => {\n' +
+      '    const owner = lifetime.current;\n' +
+      '    if (owner === null) return;\n' +
+      '    catalogRequest.current?.abort();',
+    replacement: '  const save = async (entry: ConfigurationEntryView) => {\n    const owner = lifetime.current;\n    if (owner === null) return;',
     package: '@sapilume/control-center',
     suite: 'src/features/settings/ConfigurationCatalogPanel.test.tsx',
     testNamePattern: 'cancels an obsolete conflict reload before a newer configuration command can commit',
@@ -337,7 +490,7 @@ export const mutations = [
     name: 'configuration history swallows the current rejection',
     target: 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx',
     search:
-      '      setHistoryPage({ key, revisions: page.revisions, cursor, nextCursor: page.nextCursor, previousCursors });\n    } catch (failure) {\n      if (historyRequest.current === controller && historyEpoch.current === epoch && !controller.signal.aborted && !preserveError) setError(() => failure);',
+      '      setHistoryPage({ key, revisions: page.revisions, cursor, nextCursor: page.nextCursor, previousCursors });\n    } catch (failure) {\n      if (historyRequest.current === controller && !controller.signal.aborted && !preserveError) setError(() => failure);',
     replacement:
       '      setHistoryPage({ key, revisions: page.revisions, cursor, nextCursor: page.nextCursor, previousCursors });\n    } catch (failure) {\n      if (false) setError(() => failure);',
     package: '@sapilume/control-center',
@@ -348,7 +501,7 @@ export const mutations = [
     name: 'configuration obsolete catalog rejection publishes an error',
     target: 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx',
     search:
-      '      applyCatalog(catalog);\n    } catch (failure) {\n      if (catalogRequest.current === controller && catalogEpoch.current === epoch && !controller.signal.aborted) setError(() => failure);',
+      '      applyCatalog(catalog);\n    } catch (failure) {\n      if (catalogRequest.current === controller && !controller.signal.aborted) setError(() => failure);',
     replacement: '      applyCatalog(catalog);\n    } catch (failure) {\n      if (true) setError(() => failure);',
     package: '@sapilume/control-center',
     suite: 'src/features/settings/ConfigurationCatalogPanel.test.tsx',

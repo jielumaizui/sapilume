@@ -25,12 +25,20 @@ async function unusedLoopbackPort() {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolveListen);
   });
-  const address = server.address();
-  assert.notEqual(address, null);
-  assert.equal(typeof address, 'object');
-  const port = address.port;
-  await new Promise((resolveClose, reject) => server.close((error) => (error === undefined ? resolveClose() : reject(error))));
-  return port;
+  try {
+    const address = server.address();
+    assert.notEqual(address, null);
+    assert.equal(typeof address, 'object');
+    const port = address.port;
+    if (process.platform !== 'win32') {
+      await new Promise((resolveClose, reject) => server.close((error) => (error === undefined ? resolveClose() : reject(error))));
+    }
+    return port;
+  } finally {
+    if (process.platform === 'win32') {
+      await new Promise((resolveClose, reject) => server.close((error) => (error === undefined ? resolveClose() : reject(error))));
+    }
+  }
 }
 
 const childSource = `
@@ -119,8 +127,9 @@ test('relocated generation starts health and UI with repo reads denied', { timeo
     assert.equal(existsSync(join(sourceRoot, 'core', 'database-backup-entry.js')), false);
     assert.equal(existsSync(join(sourceRoot, 'core', 'database-checkpoint-entry.js')), false);
   }
-  const sandbox = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-development-generation-')));
+  let sandbox = mkdtempSync(join(tmpdir(), 'sapilume-development-generation-'));
   try {
+    sandbox = realpathSync.native(sandbox);
     const copiedRoot = join(sandbox, 'generation');
     const dataDir = join(sandbox, 'data');
     const coreLockArbitrationPath = join(sandbox, '.data.sapilume-core-lock.arbitration');

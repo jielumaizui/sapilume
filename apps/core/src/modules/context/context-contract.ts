@@ -182,8 +182,8 @@ export interface ContextCandidateSelectorPort {
     readonly userId: string;
     readonly agentRegistrationId: string;
     readonly contextPermissionGeneration: number;
-    /** Transient query content. It may leave Core only under an exact
-     * EMBEDDING_QUERY grant and is never sent to the readonly child or stored. */
+    /** Transient query content. Outbound embedding or reranking requires the
+     * corresponding exact EMBEDDING_QUERY or RERANK grant. Never sent to the readonly child or stored. */
     readonly queryText: string;
     readonly terms: readonly string[];
     readonly evaluatedAtMs: number;

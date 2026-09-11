@@ -1,20 +1,30 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { runAllCleanups } from '../support/resource-cleanup.js';
+import { TestProcessResourceOwner } from '../test-support/test-process-resource-owner.js';
 import { acquireCoreInstanceLock, CoreInstanceLockInvalid } from './core-instance-lock.js';
 import { acquireInstallationLifecycleLock, InstallationLifecycleLockInvalid } from './installation-lifecycle-lock.js';
 import { nativeLockDurability } from './native-lock-durability.js';
 import { acquireProcessDirectoryLock } from './process-directory-lock.js';
 
 const roots: string[] = [];
+const processes = new TestProcessResourceOwner();
+
+afterEach(() => processes.close());
 
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  runAllCleanups(
+    'Windows process identity fixture cleanup failed',
+    roots
+      .splice(0)
+      .reverse()
+      .map((root) => () => rmSync(root, { recursive: true, force: true })),
+  );
 });
 
 /**
@@ -30,9 +40,11 @@ function cimOracleProcessIdentity(pid: number): string | null {
   const result = spawnSync(
     join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', query],
-    { encoding: 'utf8', env: { ...process.env, SAPILUME_LOCK_PID: String(pid) }, windowsHide: true },
+    { encoding: 'utf8', env: { ...process.env, SAPILUME_LOCK_PID: String(pid) }, windowsHide: true, timeout: 5_000 },
   );
-  if (result.error !== undefined || result.status !== 0) return null;
+  if (result.error !== undefined) throw result.error;
+  if (result.status === 3) return null;
+  if (result.status !== 0) throw new Error(`CIM process identity query failed: ${result.status}: ${result.stderr}`);
   const identity = result.stdout.trim();
   return identity.length > 0 ? identity : null;
 }
@@ -55,15 +67,10 @@ describe.skipIf(process.platform !== 'win32')('Windows native process identity',
   });
 
   it('matches the retired CIM oracle byte-for-byte for a live child process', async () => {
-    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' });
-    const closed = once(child, 'close');
-    try {
-      expect(child.pid).toBeTypeOf('number');
-      expect(secureNativeFiles.windowsProcessIdentity(child.pid!)).toBe(cimOracleProcessIdentity(child.pid!));
-    } finally {
-      child.kill('SIGKILL');
-      await closed;
-    }
+    const child = processes.trackChild(spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore' }));
+    expect(child.pid).toBeTypeOf('number');
+    expect(secureNativeFiles.windowsProcessIdentity(child.pid!)).toBe(cimOracleProcessIdentity(child.pid!));
+    await processes.stopChild(child);
   });
 
   it('returns one identical identity across repeated native queries', () => {
@@ -75,7 +82,7 @@ describe.skipIf(process.platform !== 'win32')('Windows native process identity',
   });
 
   it('returns null for an exited child process instead of a stale identity', () => {
-    const exited = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
+    const exited = spawnSync(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore', timeout: 5_000 });
     expect(exited.status).toBe(0);
     expect(secureNativeFiles.windowsProcessIdentity(exited.pid)).toBeNull();
     expect(secureNativeFiles.windowsProcessRecord(exited.pid)).toBeNull();
@@ -84,7 +91,7 @@ describe.skipIf(process.platform !== 'win32')('Windows native process identity',
   it('returns null for a child that exited with the real exit code 259', () => {
     // 259 is STILL_ACTIVE as a sentinel, but it is also a legitimate real exit
     // code; liveness must come from the waitable handle, never the exit code.
-    const exited = spawnSync(process.execPath, ['-e', 'process.exit(259)'], { stdio: 'ignore' });
+    const exited = spawnSync(process.execPath, ['-e', 'process.exit(259)'], { stdio: 'ignore', timeout: 5_000 });
     expect(exited.status).toBe(259);
     expect(secureNativeFiles.windowsProcessIdentity(exited.pid)).toBeNull();
     expect(secureNativeFiles.windowsProcessRecord(exited.pid)).toBeNull();

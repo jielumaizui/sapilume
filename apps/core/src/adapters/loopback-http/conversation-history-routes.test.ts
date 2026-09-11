@@ -20,6 +20,25 @@ const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
 
 afterEach(async () => {
+  if (process.platform === 'win32') {
+    const failures: unknown[] = [];
+    for (const core of runningCores.splice(0).reverse()) {
+      try {
+        await core.close();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    for (const root of tempDirectories.splice(0).reverse()) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'history routes fixture cleanup failed');
+    return;
+  }
   while (runningCores.length > 0) await runningCores.pop()?.close();
   while (tempDirectories.length > 0) rmSync(tempDirectories.pop()!, { recursive: true, force: true });
 });

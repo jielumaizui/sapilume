@@ -16,7 +16,7 @@ function sourceSection(source, start, end, fail) {
 }
 
 export function checkPlatformFilesystemContract(context) {
-  const { fail, listDirectory, read, requireCount, requireText } = context;
+  const { fail, read, requireCount, requireText } = context;
   const nativeHeaders = read('packages/agent-connector-bridge/native/secure_files_common.h');
   const nativeDesktop = read('packages/agent-connector-bridge/native/secure_files_windows_desktop.cc');
   const nativePosixBase = read('packages/agent-connector-bridge/native/secure_files_posix_base.cc');
@@ -24,22 +24,47 @@ export function checkPlatformFilesystemContract(context) {
   const nativeWindowsCredentials = read('packages/agent-connector-bridge/native/secure_files_windows_credentials.cc');
   const nativeWindowsBasic = read('packages/agent-connector-bridge/native/secure_files_windows_basic.cc');
   const nativeWindowsInternal = read('packages/agent-connector-bridge/native/secure_files_windows_internal.h');
-  const nativeWindowsOwner = read('packages/agent-connector-bridge/native/secure_files_windows_owner.cc');
+  const nativeWindowsOwnerSource = read('packages/agent-connector-bridge/native/secure_files_windows_owner.cc');
+  const nativeWindowsOwner = [nativeWindowsOwnerSource, read('packages/agent-connector-bridge/native/secure_files_windows_storage.cc')].join('\n');
   const nativeWindowsSecurity = read('packages/agent-connector-bridge/native/secure_files_windows_security.cc');
-  const nativeWindowsToken = read('packages/agent-connector-bridge/native/secure_files_windows_token.cc');
   const nativeBinding = read('packages/agent-connector-bridge/binding.gyp');
   const nativeApi = read('packages/agent-connector-bridge/native/secure_files.cc');
   const nativeTypes = read('packages/agent-connector-bridge/src/secure-native-files.ts');
-  const noFollowOwner = read('apps/core/src/platform/open-regular-file-no-follow.ts');
   const fsTargetDiscipline = read('apps/core/src/composition/fs-target-discipline.ts');
-  const artifactMaterializer = read('apps/core/src/composition/artifact-materializer.ts');
-  const portableArchiveExport = read('apps/core/src/composition/portable-archive-export.ts');
-  const backupRestore = read('apps/core/src/composition/backup-restore.ts');
-  const supportBundle = read('apps/core/src/composition/support-bundle.ts');
-  const stableLauncherMain = read('apps/core/src/composition/stable-launcher-main.ts');
-  const stableLauncherFiles = read('apps/core/src/composition/stable-launcher-files.ts');
-  const packageCandidate = read('apps/core/src/composition/package-candidate.ts');
-  const installationReset = read('apps/core/src/composition/installation-reset.ts');
+  requireText(
+    fsTargetDiscipline,
+    "if (hash.digest('hex') !== expected.contentSha256) throw invalid('regular file content changed');",
+    'regular artifact content verification omits the expected digest comparison',
+  );
+  const directoryAncestry = sourceSection(nativeWindowsOwner, 'napi_value windows_directory_is_within(', 'napi_value windows_available_bytes(', fail);
+  for (const required of [
+    'if (count != 6)',
+    'windows_expected_directory(env, directory.get(), path, args[1], args[2], &expected)',
+    'windows_expected_directory(env, ancestor.get(), ancestor_path, args[4], args[5], &ancestor_snapshot)',
+    'FILE_NAME_NORMALIZED | VOLUME_NAME_NT',
+    'if (length > 32 * 1024)',
+    'nullptr, FILE_SHARE_READ | FILE_SHARE_WRITE, 0)',
+    '!reparse_free(env, next.get(), path, "CONNECTOR_PATH_NOT_DIRECTORY")',
+    'chain.push_back(std::move(next));',
+    'current.dev == ancestor_snapshot.dev && current.ino == ancestor_snapshot.ino',
+    'current.dev != expected.dev || current.ino != expected.ino',
+  ])
+    requireText(directoryAncestry, required, `Windows directory ancestry loses a handle/identity boundary: ${required}`);
+  requireText(nativeWindowsSecurity, 'attributes.Attributes = object_attributes;', 'canonical Windows ancestry cannot request exact component lookup');
+  requireText(nativeWindowsInternal, 'ULONG object_attributes = OBJ_CASE_INSENSITIVE', 'existing Windows native name lookup default changed');
+  requireText(nativeApi, '"windowsDirectoryIsWithin", nullptr, windows_directory_is_within', 'Windows directory ancestry native binding is absent');
+  requireText(
+    nativeTypes,
+    'windowsDirectoryIsWithin(path: string, dev: bigint, ino: bigint, ancestorPath: string, ancestorDev: bigint, ancestorIno: bigint): boolean;',
+    'Windows ancestry loses expected directory identity arguments',
+  );
+  const destinationOwner = fsTargetDiscipline.slice(fsTargetDiscipline.indexOf('export function createManagedDestination('));
+  requireText(
+    destinationOwner,
+    'secureNativeFiles.windowsDirectoryIsWithin(parent.path, BigInt(parent.dev), BigInt(parent.ino), data.path, BigInt(data.dev), BigInt(data.ino))',
+    'custom Windows destination bypasses native ancestry',
+  );
+  requireText(destinationOwner, ': inside(parent.path, data.path)', 'POSIX destination containment baseline changed');
 
   const windowsHeaderOffset = nativeHeaders.indexOf('#include <windows.h>');
   for (const dependentHeader of ['#include <aclapi.h>', '#include <taskschd.h>', '#include <winternl.h>']) {
@@ -76,9 +101,8 @@ export function checkPlatformFilesystemContract(context) {
   }
   if (nativeWindowsCredentials.includes('constexpr wchar_t kCoreTaskMutationMutex')) fail('Windows task mutation mutex has a duplicate definition');
   requireText(nativeWindowsCredentials, '#include <wincred.h>', 'Credential Manager declarations are not owned by their consumer');
-  if ((nativeWindowsCredentials.match(/kCredentialMutationMutex/gmu) ?? []).length !== 2) {
-    fail('Credential Manager must consume, not redefine, the shared mutation owner');
-  }
+  requireText(nativeWindowsCredentials, 'constexpr wchar_t kCredentialMutationMutex[]', 'Credential Manager must own its mutation mutex name');
+  if (nativeWindowsCredentials.includes('secure_files_windows_task_internal.h')) fail('Credential Manager must not depend on Task Scheduler internals');
   requireText(
     nativeWindowsCredentials,
     'WINDOWS_CREDENTIAL_INVALID: credential secret must not be empty',
@@ -136,6 +160,112 @@ export function checkPlatformFilesystemContract(context) {
   }
   requireText(nativeWindowsOwner, 'kNtFileLinkInformation', 'hard-link publication bypasses the NT relative-name owner');
   requireText(nativeWindowsBasic, 'kNtFileRenameInformation', 'atomic replace bypasses the NT relative-name owner');
+  const windowsUtf8Read = sourceSection(nativeWindowsBasic, 'napi_value windows_read_file(', 'napi_value windows_open_regular_file_no_follow(', fail);
+  requireText(
+    windowsUtf8Read,
+    'MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, content.data(),',
+    'Windows file reading permits UTF-8 replacement before validation',
+  );
+  requireText(
+    windowsUtf8Read,
+    'read_windows_file(env, file.get(), path, std::min<uint32_t>(limit, INT_MAX), &content, &snapshot)',
+    'Windows UTF-8 reading does not cap allocation at the decoder limit',
+  );
+  if (windowsUtf8Read.indexOf('MultiByteToWideChar(') > windowsUtf8Read.indexOf('napi_create_string_utf8(')) {
+    fail('Windows UTF-8 validation runs after lossy string creation');
+  }
+  const windowsFileRemoval = sourceSection(nativeWindowsBasic, 'napi_value windows_remove_file_if_exact(', '} // namespace sapilume::secure_files', fail);
+  requireText(windowsFileRemoval, 'if (count != 2 && count != 4)', 'Windows exact removal accepts an incomplete parent identity');
+  requireText(
+    windowsFileRemoval,
+    'if (count == 4 && !windows_expected_directory(env, parent.get(), path, args[2], args[3], &parent_snapshot))',
+    'Windows exact removal ignores the supplied parent identity',
+  );
+  if (windowsFileRemoval.indexOf('windows_expected_directory(') > windowsFileRemoval.indexOf('nt_open(')) {
+    fail('Windows exact removal opens its leaf before checking the supplied parent identity');
+  }
+  requireText(windowsFileRemoval, 'kStableBytesShareAccess', 'Windows exact removal permits concurrent content replacement');
+  requireText(windowsFileRemoval, 'if (actual != content)', 'Windows exact removal omits its content comparison');
+  const windowsDirectoryRemoval = sourceSection(
+    nativeWindowsOwner,
+    'napi_value windows_remove_directory_profile(',
+    'napi_value windows_remove_owner_only_directory(',
+    fail,
+  );
+  requireText(windowsDirectoryRemoval, 'if (count != 5)', 'Windows directory removal accepts incomplete identities');
+  for (const identity of [
+    'windows_expected_directory(env, parent.get(), path, args[3], args[4], &parent_snapshot)',
+    'windows_expected_directory(env, directory.get(), path, args[1], args[2], &snapshot)',
+  ]) {
+    requireText(windowsDirectoryRemoval, identity, 'Windows directory removal omits a required identity check');
+    if (windowsDirectoryRemoval.indexOf(identity) > windowsDirectoryRemoval.indexOf('SetFileInformationByHandle(')) {
+      fail('Windows directory removal checks identity after deletion');
+    }
+  }
+  requireText(windowsDirectoryRemoval, 'reparse_free(env, directory.get(), path,', 'Windows directory removal follows a reparse point');
+  requireText(
+    windowsDirectoryRemoval,
+    'policy == WindowsDirectoryRemovalPolicy::Scratch &&\n         !verify_windows_scratch_directory_dacl(',
+    'Windows scratch removal loses its DACL check',
+  );
+  requireText(
+    windowsDirectoryRemoval,
+    'policy == WindowsDirectoryRemovalPolicy::OwnerOnly &&\n         !verify_windows_owner_only_dacl(',
+    'Windows owner-only removal loses its DACL check',
+  );
+  requireText(
+    windowsDirectoryRemoval,
+    'SetFileInformationByHandle(directory.get(), FileDispositionInfo, &disposition, sizeof(disposition))',
+    'Windows directory removal bypasses nonrecursive handle deletion',
+  );
+  requireText(
+    nativeWindowsOwner,
+    'return windows_remove_directory_profile(env, info, WindowsDirectoryRemovalPolicy::Identity);',
+    'Windows identity removal bypasses the shared directory owner',
+  );
+  requireText(nativeApi, '"removeWindowsDirectoryIfIdentity", nullptr, windows_remove_directory_if_identity,', 'Windows identity removal is not exported');
+  requireText(
+    nativeTypes,
+    'removeWindowsDirectoryIfIdentity(path: string, dev: bigint, ino: bigint, parentDev: bigint, parentIno: bigint): void;',
+    'Windows directory removal loses its two-identity contract',
+  );
+  const windowsDirectoryPublication = sourceSection(
+    nativeWindowsOwner,
+    'napi_value windows_publish_directory(',
+    'napi_value windows_publish_owner_only_directory(',
+    fail,
+  );
+  for (const required of [
+    'windows_expected_directory(env, staging_parent.get(), staging_path, args[4], args[5],',
+    'windows_expected_directory(env, destination_parent.get(), destination_path, args[4], args[5],',
+    'windows_expected_directory(env, staging.get(), staging_path, args[2], args[3],',
+    'windows_expected_directory(env, published.get(), destination_path, args[2], args[3],',
+    'nt_set_relative_name(env, staging.get(), destination_parent.get(), destination_leaf, false,',
+    'owner_only && !verify_windows_owner_only_dacl(env, destination_parent.get(), destination_path)',
+    'owner_only && !verify_windows_owner_only_dacl(env, staging.get(), staging_path)',
+    'owner_only && !verify_windows_owner_only_dacl(env, published.get(), destination_path)',
+  ])
+    requireText(windowsDirectoryPublication, required, 'Windows directory publication loses its identity, no-replace or DACL contract');
+  requireText(nativeWindowsOwner, 'return windows_publish_directory(env, info, true);', 'Owner-only publication bypasses its DACL policy');
+  requireText(nativeWindowsOwner, 'return windows_publish_directory(env, info, false);', 'Identity publication bypasses the shared publication owner');
+  requireText(
+    nativeApi,
+    '"publishWindowsDirectoryIfIdentity", nullptr, windows_publish_directory_if_identity,',
+    'Windows identity publication is not exported',
+  );
+  const windowsCreateOwner = sourceSection(
+    nativeWindowsBasic,
+    'napi_value windows_create_file_if_missing_or_exact(',
+    'napi_value windows_remove_file_if_exact(',
+    fail,
+  );
+  if (windowsCreateOwner.includes('kFileOpenIf')) fail('Windows conditional create can expose a partially written final file');
+  requireText(windowsCreateOwner, 'open_windows_replace_temporary(', 'Windows conditional create bypasses its existing staging owner');
+  requireText(
+    windowsCreateOwner,
+    'parent.get(), leaf, false, kNtFileRenameInformation, path,',
+    'Windows conditional create can overwrite a competing publisher',
+  );
   const windowsReplacementOwner = sourceSection(
     nativeWindowsBasic,
     'std::wstring windows_replace_temporary_name(',
@@ -172,12 +302,37 @@ export function checkPlatformFilesystemContract(context) {
   if (/bool windows_leaf_is_absent[\s\S]*?WindowsHandle file;[\s\S]*?WindowsHandle file\(raw\);/u.test(nativeWindowsOwner)) {
     fail('windows_leaf_is_absent retains a duplicate file handle declaration');
   }
-  if ((`${nativeWindowsSecurity}\n${nativeWindowsOwner}`.match(/FILE_SHARE_READ \| FILE_SHARE_WRITE(?! \| FILE_SHARE_DELETE)/gu) ?? []).length > 0) {
+  if ((`${nativeWindowsSecurity}\n${nativeWindowsOwnerSource}`.match(/FILE_SHARE_READ \| FILE_SHARE_WRITE(?! \| FILE_SHARE_DELETE)/gu) ?? []).length > 0) {
     fail('Windows native read handles can block atomic replacement');
   }
   if (nativeWindowsSecurity.includes('if (directory && (error == ERROR_ACCESS_DENIED || error == ERROR_INVALID_FUNCTION))')) {
     fail('Windows directory durability silently accepts a failed flush');
   }
+  checkPlatformFilesystemDurabilityContract(context);
+}
+
+function checkPlatformFilesystemDurabilityContract(context) {
+  const { fail, listDirectory, read, requireCount, requireText } = context;
+  const nativePosixBase = read('packages/agent-connector-bridge/native/secure_files_posix_base.cc');
+  const nativeWindowsBasic = read('packages/agent-connector-bridge/native/secure_files_windows_basic.cc');
+  const nativeWindowsOwner = [
+    read('packages/agent-connector-bridge/native/secure_files_windows_owner.cc'),
+    read('packages/agent-connector-bridge/native/secure_files_windows_storage.cc'),
+  ].join('\n');
+  const nativeWindowsSecurity = read('packages/agent-connector-bridge/native/secure_files_windows_security.cc');
+  const nativeWindowsToken = read('packages/agent-connector-bridge/native/secure_files_windows_token.cc');
+  const nativeApi = read('packages/agent-connector-bridge/native/secure_files.cc');
+  const nativeTypes = read('packages/agent-connector-bridge/src/secure-native-files.ts');
+  const noFollowOwner = read('apps/core/src/platform/open-regular-file-no-follow.ts');
+  const fsTargetDiscipline = read('apps/core/src/composition/fs-target-discipline.ts');
+  const artifactMaterializer = read('apps/core/src/composition/artifact-materializer.ts');
+  const portableArchiveExport = read('apps/core/src/composition/portable-archive-export.ts');
+  const backupRestore = read('apps/core/src/composition/backup-restore.ts');
+  const supportBundle = read('apps/core/src/composition/support-bundle.ts');
+  const stableLauncherMain = read('apps/core/src/composition/stable-launcher-main.ts');
+  const stableLauncherFiles = read('apps/core/src/composition/stable-launcher-files.ts');
+  const packageCandidate = read('apps/core/src/composition/package-candidate.ts');
+  const installationReset = read('apps/core/src/composition/installation-reset.ts');
   requireText(nativeWindowsOwner, 'open_windows_directory(env, path, false, &directory, FILE_WRITE_DATA)', 'Windows directory flush lacks write access');
   requireText(nativeWindowsOwner, 'FILE_READ_ATTRIBUTES | FILE_WRITE_DATA | SYNCHRONIZE', 'Windows regular-file flush lacks write access');
   requireText(
@@ -188,8 +343,8 @@ export function checkPlatformFilesystemContract(context) {
   requireCount(
     nativeWindowsOwner,
     'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL | FILE_WRITE_DATA)',
-    2,
-    'Windows directory-creation flush denominator lacks parent write access',
+    3,
+    'Windows exact-create flush denominator lacks parent write access',
   );
   requireCount(
     nativeWindowsOwner,
@@ -215,6 +370,36 @@ export function checkPlatformFilesystemContract(context) {
   }
   requireText(nativeWindowsSecurity, 'const int descriptor = uv_open_osfhandle(raw);', 'Windows native handle bypasses the Node libuv descriptor owner');
   if (/\b_open_osfhandle\s*\(/u.test(nativeWindowsSecurity)) fail('Windows native addon retains a private-CRT descriptor path');
+  const windowsDescriptorTransfer = sourceSection(nativeWindowsSecurity, 'bool windows_native_descriptor(', 'bool flush_windows_handle(', fail);
+  requireText(windowsDescriptorTransfer, 'const HANDLE raw = handle->get();', 'Windows descriptor transfer releases its handle before libuv accepts it');
+  if (windowsDescriptorTransfer.indexOf('handle->release();') < windowsDescriptorTransfer.indexOf('if (descriptor == -1)')) {
+    fail('Windows descriptor transfer loses rollback ownership on conversion failure');
+  }
+  const windowsCreateRollback = sourceSection(
+    nativeWindowsOwner,
+    'bool rollback_created_windows_object(',
+    'napi_value windows_create_owner_only_directory(',
+    fail,
+  );
+  for (const required of [
+    'napi_get_and_clear_last_exception(env, &primary)',
+    'SetFileInformationByHandle(created->get(), FileDispositionInfo, &discard, sizeof(discard))',
+    'CloseHandle(raw)',
+    'FlushFileBuffers(parent)',
+    'napi_set_named_property(env, primary, "cleanupError", cleanup)',
+  ])
+    requireText(windowsCreateRollback, required, `Windows failed-create rollback loses its exact owner or causal error: ${required}`);
+  for (const [start, end, label] of [
+    ['napi_value windows_create_owner_only_directory(', 'napi_value windows_publish_directory(', 'owner-only directory'],
+    ['napi_value windows_create_owner_only_scratch_directory(', 'napi_value windows_describe_owner_only_regular_file(', 'scratch directory'],
+    ['napi_value windows_create_owner_only_regular_file(', 'napi_value windows_create_owner_only_scratch_regular_file(', 'owner-only regular file'],
+    ['napi_value windows_create_owner_only_scratch_regular_file(', 'bool windows_dacl_is_protected(', 'scratch regular file'],
+  ]) {
+    const creation = sourceSection(nativeWindowsOwner, start, end, fail);
+    requireText(creation, 'DELETE |', `Windows ${label} create handle cannot roll back its exact object`);
+    requireCount(creation, 'rollback_created_windows_object(env, &', 2, `Windows ${label} post-create failure denominator is incomplete`);
+  }
+  requireCount(nativeWindowsOwner, 'rollback_created_windows_object(env, &', 8, 'Windows exact failed-create rollback denominator drifted');
   for (const [start, end, name] of [
     ['napi_value windows_lock_regular_file_no_follow(', 'napi_value windows_assert_directory(', 'locked-file no-follow owner'],
     ['napi_value windows_open_regular_file_no_follow(', 'napi_value windows_append_bounded_file(', 'regular-file no-follow owner'],
@@ -248,13 +433,22 @@ export function checkPlatformFilesystemContract(context) {
     'staging cleanup can remove same-identity rewritten content',
   );
   requireText(nativeWindowsOwner, 'FILE_SHARE_READ | FILE_SHARE_DELETE', 'Windows content verification does not deny concurrent writes on its held descriptor');
-  for (const [source, detail] of [
-    [portableArchiveExport, 'portable archive export'],
-    [backupRestore, 'backup publication'],
-    [supportBundle, 'support bundle publication'],
+  for (const [source, detail, cleanup] of [
+    [portableArchiveExport, 'portable archive export', 'unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid)'],
+    [backupRestore, 'backup publication', 'unlinkPublishedStagingRegularFileNoFollow(archiveTemporary, publishedFile, backupInvalid)'],
+    [supportBundle, 'support bundle publication', 'unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid)'],
   ]) {
-    requireText(source, 'unlinkPublishedStagingRegularFileNoFollow(', `${detail} reuses the pre-link staging identity during cleanup`);
+    requireText(source, cleanup, `${detail} reuses the pre-link staging identity during cleanup`);
   }
+  for (const required of [
+    'findOwnerOnlyRegularFile(destination.path, invalid, { ownerOnly: true })',
+    'destinationFile.dev === staged.dev',
+    'destinationFile.ino === staged.ino',
+    'destinationFile.size === staged.size',
+    'destinationFile.mtimeNs === staged.mtimeNs',
+    'unlinkPublishedStagingRegularFileNoFollow(staged!.path, destinationFile!, invalid)',
+  ])
+    requireText(supportBundle, required, `support bundle cannot recover an exact publication whose native result was lost: ${required}`);
   for (const path of [
     'apps/core/src/composition/artifact-materializer.ts',
     'apps/core/src/composition/artifact-tree.ts',

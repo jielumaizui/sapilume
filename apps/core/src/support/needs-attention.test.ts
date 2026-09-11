@@ -6,6 +6,7 @@ import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.j
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { NeedsAttention, NeedsAttentionCursorInvalid } from './needs-attention.js';
+import { productionResourceCleanupPolicy } from './resource-cleanup.js';
 
 describe('NeedsAttention owner-state synchronization', () => {
   let dir: string;
@@ -20,8 +21,7 @@ describe('NeedsAttention owner-state synchronization', () => {
   });
 
   afterEach(() => {
-    db.close();
-    rmSync(dir, { recursive: true, force: true });
+    productionResourceCleanupPolicy.run('needs attention fixture cleanup failed', [() => db.close(), () => rmSync(dir, { recursive: true, force: true })]);
   });
 
   it('preserves a dismissal until authoritative detail changes, then resolves on recovery', () => {

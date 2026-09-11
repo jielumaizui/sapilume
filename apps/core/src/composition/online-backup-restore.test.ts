@@ -6,7 +6,7 @@ import {
   runRestoreExclusive,
   unsafeRetirement,
 } from '../test-support/windows-online-backup-restore-test-support.js';
-import type { CoreStack } from './core-stack.js';
+import { CoreStackStartupFailure, type CoreStack } from './core-stack.js';
 import { createOnlineBackupRestore } from './online-backup-restore.js';
 
 type WindowsRestoreHarness = ReturnType<typeof createWindowsRestoreHarness>;
@@ -287,6 +287,53 @@ it('transfers an unsafe candidate to root retirement and never reopens a fallbac
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
 });
 
+it.each([false, true])('retires a partially started candidate before rollback (unsettled: %s)', async (unsettled) => {
+  const harness = createWindowsRestoreHarness();
+  const startupFailure = new CoreStackStartupFailure(harness.candidate.stack, new Error('SECOND_WORKER_FORK_FAILED'));
+  harness.buildStack.mockImplementationOnce(() => {
+    throw startupFailure;
+  });
+  harness.restoreSwitch.retireStackDatabase
+    .mockImplementationOnce(async (_stack, database) => completeRetirement(database))
+    .mockImplementationOnce(async (_stack, database) =>
+      unsettled ? unsafeRetirement(new Error('CONTEXT_WORKER_CLOSE_TIMEOUT')) : completeRetirement(database),
+    );
+
+  await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
+  expect(harness.restoreSwitch.retireStackDatabase).toHaveBeenCalledWith(harness.candidate.stack, harness.candidateDatabase.database);
+  expect(harness.candidate.beginEpoch).not.toHaveBeenCalled();
+  if (unsettled) {
+    expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.candidate.stack);
+    expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
+    expect(harness.restoreSwitch.open).toHaveBeenCalledOnce();
+    expect(harness.candidateDatabase.database.isOpen).toBe(true);
+    expect(harness.publishLiveStack).not.toHaveBeenCalled();
+  } else {
+    expect(harness.candidateDatabase.database.isOpen).toBe(false);
+    expect(harness.publishLiveStack).toHaveBeenCalledWith(harness.fallback.stack);
+    expect(harness.retainRetirementTarget).not.toHaveBeenCalled();
+  }
+});
+
+it('retains a partially started fallback whose Context children cannot retire', async () => {
+  const harness = createWindowsRestoreHarness();
+  harness.restoreSwitch.adopt.mockRejectedValueOnce(new Error('ADOPTION_FAILED'));
+  harness.restoreSwitch.open.mockReset().mockReturnValue(harness.fallbackDatabase.database);
+  harness.buildStack.mockImplementationOnce(() => {
+    throw new CoreStackStartupFailure(harness.fallback.stack, new Error('FALLBACK_WORKER_FORK_FAILED'));
+  });
+  harness.restoreSwitch.retireStackDatabase
+    .mockImplementationOnce(async (_stack, database) => completeRetirement(database))
+    .mockResolvedValueOnce(unsafeRetirement(new Error('CONTEXT_WORKER_CLOSE_TIMEOUT')));
+
+  await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
+  expect(harness.restoreSwitch.retireStackDatabase).toHaveBeenCalledWith(harness.fallback.stack, harness.fallbackDatabase.database);
+  expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.fallback.stack);
+  expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
+  expect(harness.fallbackDatabase.database.isOpen).toBe(true);
+  expect(harness.publishLiveStack).not.toHaveBeenCalled();
+});
+
 it('refuses file rollback when a closed candidate has no closed-WAL receipt', async () => {
   const harness = createWindowsRestoreHarness();
   const validationFailure = new Error('CATALOG_SYNC_FAILED');
@@ -305,6 +352,20 @@ it('refuses file rollback when a closed candidate has no closed-WAL receipt', as
   expect(harness.retainRetirementTarget).toHaveBeenCalledWith(harness.candidate.stack);
   expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
   expect(harness.publishLiveStack).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('retains split database files and refuses fallback after unsafe adoption (nested error: %s)', async (nested) => {
+  const harness = createWindowsRestoreHarness();
+  const split = Object.assign(new Error('FILE_SET_ROLLBACK_INCOMPLETE'), { databaseFileRollbackSafe: false });
+  harness.restoreSwitch.adopt.mockRejectedValueOnce(nested ? new AggregateError([split], 'adoption failed') : split);
+
+  await expect(restore(harness)).rejects.toMatchObject({ code: 'RESTORE_SWITCH_FAILED' });
+  expect(harness.cleanupStaged).not.toHaveBeenCalled();
+  expect(harness.restoreSwitch.open).not.toHaveBeenCalled();
+  expect(harness.buildStack).not.toHaveBeenCalled();
+  expect(harness.old.start).not.toHaveBeenCalled();
+  expect(harness.publishLiveStack).not.toHaveBeenCalled();
+  expect(harness.scheduleFailClosedShutdown).toHaveBeenCalledOnce();
 });
 
 it('publishes fallback once after an adoption failure before validation', async () => {

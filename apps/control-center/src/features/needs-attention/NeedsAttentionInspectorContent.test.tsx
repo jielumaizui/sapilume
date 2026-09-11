@@ -4,12 +4,32 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { InspectorProvider } from '../../inspector/InspectorProvider';
+import { InspectorProvider, useInspector } from '../../inspector/InspectorProvider';
+import { systemClient } from '../../api/system-client';
 import { NeedsAttentionInspectorContent } from './NeedsAttentionInspectorContent';
 
+const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 vi.mock('../../session/SessionProvider', () => ({
-  useSession: () => ({ refresh: vi.fn() }),
+  useSession: () => ({ refresh }),
 }));
+
+function DismissScenario() {
+  const { descriptor, openInspector, closeInspector } = useInspector();
+  return (
+    <>
+      <button onClick={() => openInspector({ kind: 'needs-attention', id: 'issue-1' })}>First issue</button>
+      <button onClick={() => openInspector({ kind: 'needs-attention', id: 'issue-2' })}>Second issue</button>
+      {descriptor?.kind === 'needs-attention' ? (
+        <NeedsAttentionInspectorContent
+          issue={{ issueId: descriptor.id, code: 'UNKNOWN', objectKey: descriptor.id, detail: descriptor.id, activeFromMs: 0, updatedAtMs: 1 }}
+          locale="en"
+          onDismissed={closeInspector}
+        />
+      ) : null}
+      <CurrentLocation />
+    </>
+  );
+}
 
 function CurrentLocation() {
   const location = useLocation();
@@ -25,12 +45,56 @@ describe('NeedsAttentionInspectorContent', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
+    refresh.mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.restoreAllMocks();
+    try {
+      await act(async () => root.unmount());
+    } finally {
+      container.remove();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each(['command', 'refresh', 'current'] as const)('keeps dismissal bound to its issue while waiting for %s', async (stage) => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const dismiss = vi.spyOn(systemClient, 'dismissNeedsAttention').mockReturnValue(stage === 'refresh' ? Promise.resolve() : pending);
+    if (stage === 'refresh') refresh.mockReturnValue(pending);
+    try {
+      await act(async () =>
+        root.render(
+          <MemoryRouter initialEntries={['/system']}>
+            <InspectorProvider>
+              <DismissScenario />
+            </InspectorProvider>
+          </MemoryRouter>,
+        ),
+      );
+      const click = async (label: string) => {
+        const button = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label);
+        if (button === undefined) throw new Error(`missing ${label}`);
+        await act(async () => button.click());
+      };
+      await click('First issue');
+      await click('Dismiss');
+      expect(dismiss).toHaveBeenCalledExactlyOnceWith('issue-1');
+      if (stage === 'refresh') expect(refresh).toHaveBeenCalledTimes(1);
+      if (stage !== 'current') await click('Second issue');
+      await act(async () => finish());
+      expect(container.querySelector('output')?.getAttribute('data-location')).toBe(
+        stage === 'current' ? '/system' : '/system?inspect=needs-attention&issueId=issue-2',
+      );
+      expect(refresh).toHaveBeenCalledTimes(stage === 'command' ? 0 : 1);
+    } finally {
+      await act(async () => {
+        finish();
+        await pending;
+      });
+    }
   });
 
   it('renders the typed reason and opens the first related cognition without raw JSON', async () => {

@@ -17,6 +17,18 @@ function fixtureTranscript(lines: unknown[]): { readonly claudeDir: string; read
 }
 
 afterEach(() => {
+  if (process.platform === 'win32') {
+    const failures: unknown[] = [];
+    for (const directory of directories.splice(0).reverse()) {
+      try {
+        rmSync(directory, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'Claude transcript fixture cleanup failed');
+    return;
+  }
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 

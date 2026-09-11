@@ -1,3 +1,4 @@
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +13,26 @@ import { applyStableLauncherTransition } from './stable-launcher-store.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
 
 const roots: string[] = [];
+const scenarios: Array<ReturnType<typeof createPackageUpgradeScenario>> = [];
 afterEach(() => {
+  if (process.platform === 'win32') {
+    runAllCleanups('package upgrade fixture cleanup failed', [
+      ...scenarios
+        .splice(0)
+        .reverse()
+        .flatMap((scenario) => [
+          () => {
+            if (scenario.liveDatabase.isOpen) scenario.liveDatabase.close();
+          },
+          () => scenario.baton.release(),
+        ]),
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 const digest = (value: unknown): string =>
@@ -24,6 +44,7 @@ async function preparedScenario(prefix: string) {
   const created = mkdtempSync(join(tmpdir(), prefix));
   roots.push(created);
   const scenario = createPackageUpgradeScenario(created);
+  if (process.platform === 'win32') scenarios.push(scenario);
   const prepared = await runIsolatedPackageUpgrade({
     ...scenario.input,
     isolationRoot: scenario.installationRoot,

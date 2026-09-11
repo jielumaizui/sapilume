@@ -7,10 +7,6 @@ import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-te
 
 const QUERY_CHILD_RESERVE_MS = 250;
 
-export interface GlobalSearchSelection {
-  readonly selection: ContextCandidateSelection;
-}
-
 type RetrievalWorkerPort = Pick<ContextWorkerPool, 'select' | 'recheck' | 'close'>;
 type EmbeddingQueryPort = Pick<EmbeddingQueryStage, 'prepare'>;
 type RerankerPort = Pick<RerankerStage, 'rerank'>;

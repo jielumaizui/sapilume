@@ -167,20 +167,21 @@ function validatePhysicalCells(snapshot, errors) {
   return records;
 }
 
-function matchingRemoteEnvironment(environment, receipt) {
+function matchingRemoteEnvironment(environment, receipt, observed) {
   return (
     exactKeys(environment, ['jobId', 'kind', 'matrixArch', 'runId', 'runnerImage', 'runnerOs', 'workflowId']) &&
     environment.kind === 'REMOTE_CI' &&
-    ['workflowId', 'matrixArch', 'runId', 'jobId', 'runnerImage', 'runnerOs'].every((key) => environment[key] === receipt[key])
+    ['workflowId', 'matrixArch', 'runnerImage', 'runnerOs'].every((key) => environment[key] === receipt[key]) &&
+    (!observed || ['runId', 'jobId'].every((key) => environment[key] === receipt[key]))
   );
 }
 
-function matchingPhysicalEnvironment(environment, evidence) {
+function matchingPhysicalEnvironment(environment, evidence, observed) {
   return (
     exactKeys(environment, ['arch', 'cellId', 'kind', 'machineId', 'osBuild', 'osVersion', 'roots']) &&
     environment.kind === 'PHYSICAL' &&
     ['cellId', 'machineId', 'osVersion', 'osBuild', 'arch'].every((key) => environment[key] === evidence[key]) &&
-    exactEqual(environment.roots, evidence.roots)
+    (!observed || exactEqual(environment.roots, evidence.roots))
   );
 }
 
@@ -196,13 +197,23 @@ function validateFindingSource(bytes, refPath, entry, snapshot, errors, label) {
   const before = errors.length;
   if (body.schema === 'WINDOWS_REMOTE_CELL_RECEIPT_V1') {
     validateRemoteReceiptBody(body, { containingPath: refPath, snapshot, errors, label });
-    if (errors.length !== before || !matchingRemoteEnvironment(entry.environment, body)) return null;
-    return { commit: body.fullCommit, result: body.result };
+    if (errors.length !== before) return null;
+    return {
+      commit: body.fullCommit,
+      result: body.result,
+      observedEnvironment: matchingRemoteEnvironment(entry.environment, body, true),
+      retestEnvironment: matchingRemoteEnvironment(entry.environment, body, false),
+    };
   }
   if (body.schema === 'WINDOWS_PHYSICAL_CELL_EVIDENCE_V1') {
     validatePhysicalEvidenceBody(body, { containingPath: refPath, snapshot, errors, label });
-    if (errors.length !== before || !matchingPhysicalEnvironment(entry.environment, body)) return null;
-    return { commit: body.fullCommit, result: body.result };
+    if (errors.length !== before) return null;
+    return {
+      commit: body.fullCommit,
+      result: body.result,
+      observedEnvironment: matchingPhysicalEnvironment(entry.environment, body, true),
+      retestEnvironment: matchingPhysicalEnvironment(entry.environment, body, false),
+    };
   }
   return null;
 }
@@ -251,7 +262,7 @@ function validateFinding(entry, indexPath, testedCommit, snapshot, errors, posit
     .filter(Boolean);
   addError(
     errors,
-    sources.some((source) => source.commit === entry?.observedCommit),
+    sources.some((source) => source.observedEnvironment && source.commit === entry?.observedCommit),
     `${label} has no matching observed-commit source`,
   );
   if (TERMINAL_FINDING_STATUSES.includes(entry?.status)) {
@@ -261,14 +272,14 @@ function validateFinding(entry, indexPath, testedCommit, snapshot, errors, posit
     }
     addError(
       errors,
-      sources.some((source) => source.commit === testedCommit && source.result === 'PASSED'),
+      sources.some((source) => source.retestEnvironment && source.commit === testedCommit && source.result === 'PASSED'),
       `${label} has no matching PASSED retest source`,
     );
   } else if (entry?.status === 'RETEST_FAILED') {
     addError(errors, COMMIT_PATTERN.test(entry?.retestCommit ?? ''), `${label} failed retest commit is malformed`);
     addError(
       errors,
-      sources.some((source) => source.commit === entry?.retestCommit && source.result === 'FAILED'),
+      sources.some((source) => source.retestEnvironment && source.commit === entry?.retestCommit && source.result === 'FAILED'),
       `${label} has no matching FAILED retest source`,
     );
   } else {

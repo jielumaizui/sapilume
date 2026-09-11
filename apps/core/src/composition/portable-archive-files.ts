@@ -1,4 +1,5 @@
 import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
 import { settleAsyncIterators } from './async-iterator-settlement.js';
 import {
   createOwnerOnlyRegularFileWriter,
@@ -204,14 +205,11 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
         writers.push(createOwnerOnlyRegularFileWriter({ parent: scratch.identity, leafName, scratch: true, invalid }));
       }
     } catch (error) {
-      for (const writer of writers.reverse()) {
-        try {
-          writer.discard();
-        } catch {
-          /* the operation cleanup path records a failed discard */
-        }
-      }
-      throw error;
+      cleanupAndRethrow(
+        error,
+        'portable inventory creation and cleanup failed',
+        writers.reverse().map((writer) => () => writer.discard()),
+      );
     }
     this.writers = writers;
   }
@@ -229,22 +227,30 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
   async *entries(): AsyncIterable<PortableArchiveInventoryEntry> {
     if (this.entriesStarted) throw this.invalid('portable inventory entries may only be consumed once');
     this.entriesStarted = true;
-    if (this.identities === null) this.identities = this.writers.map((writer) => writer.finish());
+    const failures: unknown[] = [];
     try {
+      if (this.identities === null) this.identities = this.writers.map((writer) => writer.finish());
       for (const [groupIndex, identity] of this.identities.entries()) {
         yield* this.sortedEntries(identity, groupIndex);
       }
+    } catch (error) {
+      failures.push(error);
+      throw error;
     } finally {
-      this.removeSortRuns();
+      try {
+        this.removeSortRuns();
+      } catch (error) {
+        throw new AggregateError([...failures, error], 'portable inventory iteration cleanup failed');
+      }
     }
   }
 
   /** Releases unsealed journal files before the operation owner cleans its leaf. */
   discard(): void {
-    if (this.identities === null) {
-      for (const writer of this.writers) writer.discard();
-    }
-    this.removeSortRuns();
+    runAllCleanups('portable inventory discard failed', [
+      ...(this.identities === null ? this.writers.map((writer) => () => writer.discard()) : []),
+      () => this.removeSortRuns(),
+    ]);
   }
 
   private async *sortedEntries(source: RegularFileIdentity, groupIndex: number): AsyncIterable<PortableArchiveInventoryEntry> {
@@ -270,12 +276,7 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
         runs.push(identity);
         this.sortRuns.push(identity);
       } catch (error) {
-        try {
-          writer.discard();
-        } catch {
-          /* operation cleanup verifies the scratch denominator */
-        }
-        throw error;
+        cleanupAndRethrow(error, 'portable inventory sort write and cleanup failed', [() => writer.discard()]);
       } finally {
         for (const value of values) {
           value.bytes.fill(0);
@@ -328,9 +329,12 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
   }
 
   private removeSortRuns(): void {
-    while (this.sortRuns.length > 0) {
-      const run = this.sortRuns.pop()!;
-      unlinkRegularFileNoFollow(run.path, run, this.invalid);
-    }
+    runAllCleanups(
+      'portable inventory sort cleanup failed',
+      this.sortRuns
+        .splice(0)
+        .reverse()
+        .map((run) => () => unlinkRegularFileNoFollow(run.path, run, this.invalid)),
+    );
   }
 }

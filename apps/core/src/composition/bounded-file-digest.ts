@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, readSync } from 'node:fs';
 import { openRegularFileNoFollowSync } from '../platform/open-regular-file-no-follow.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 export interface BoundedRegularFileDigest {
   readonly bytes: number;
@@ -15,6 +16,7 @@ export function hashBoundedRegularFileNoFollow(path: string, maximumBytes: numbe
     throw invalid('target is not one bounded single-link regular file');
   }
   const descriptor = openRegularFileNoFollowSync(path);
+  let result: BoundedRegularFileDigest;
   try {
     const opened = fstatSync(descriptor, { bigint: true });
     if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs)
@@ -35,8 +37,10 @@ export function hashBoundedRegularFileNoFollow(path: string, maximumBytes: numbe
     const after = fstatSync(descriptor, { bigint: true });
     if (after.dev !== opened.dev || after.ino !== opened.ino || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs)
       throw invalid('regular file changed while hashing');
-    return Object.freeze({ bytes: Number(opened.size), sha256: hash.digest('hex') });
-  } finally {
-    closeSync(descriptor);
+    result = Object.freeze({ bytes: Number(opened.size), sha256: hash.digest('hex') });
+  } catch (error) {
+    return productionResourceCleanupPolicy.rethrow(error, 'regular file hashing and close failed', [() => closeSync(descriptor)]);
   }
+  closeSync(descriptor);
+  return result;
 }

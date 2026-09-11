@@ -3,6 +3,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it } from 'vitest';
+import { runAllCleanups } from '../src/support/resource-cleanup.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { EXCLUSIVE_SOURCE_CANDIDATE_PAGE_SQL, EXCLUSIVE_SOURCE_CTE } from '../src/adapters/sqlite/cognition-source-deletion-repository.js';
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
@@ -119,8 +120,17 @@ function reportSourcePerformanceBudgets(): void {
 }
 
 afterAll(async () => {
-  if (database?.isOpen) database.close();
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  if (process.platform === 'win32') {
+    runAllCleanups('Source performance fixture cleanup failed', [
+      () => {
+        if (database?.isOpen) database.close();
+      },
+      ...roots.splice(0).map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+  } else {
+    if (database?.isOpen) database.close();
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  }
   if (expectedPerformanceCase !== undefined && (executedPerformanceCases.size !== 1 || !executedPerformanceCases.has(expectedPerformanceCase))) {
     throw new Error(`expected performance case ${expectedPerformanceCase}, executed ${[...executedPerformanceCases].join(', ') || 'none'}`);
   }
@@ -262,8 +272,11 @@ async function waitForSourceDerivation(
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   })();
-  await core.startLagMeasurement();
+  if (process.platform === 'win32') void samplingLoop.catch(() => undefined);
+  if (process.platform !== 'win32') await core.startLagMeasurement();
+  const failures: unknown[] = [];
   try {
+    if (process.platform === 'win32') await core.startLagMeasurement();
     for (;;) {
       const readiness = await sourceReadinessThroughHttp(core);
       maxResponseBytes = Math.max(maxResponseBytes, readiness.bytes);
@@ -319,9 +332,19 @@ async function waitForSourceDerivation(
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     elapsedMs = performance.now() - core.startedAtMs;
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
     sampling = false;
-    await samplingLoop;
+    try {
+      await samplingLoop;
+    } catch (error) {
+      if (process.platform === 'win32' && failures.length > 0) {
+        throw new AggregateError([...failures, error], 'source convergence and RSS sampler both failed');
+      }
+      throw error;
+    }
   }
   return {
     elapsedMs,
@@ -470,6 +493,7 @@ async function measureIsolatedImportSample(
   maxHealthResponseBytes: number;
 }> {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-source-import-sample-'));
+  if (process.platform === 'win32') roots.push(root);
   const dataDir = join(root, 'data');
   const core = await startIsolatedCore(dataDir);
   try {
@@ -505,10 +529,25 @@ async function measureIsolatedImportSample(
         if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
       }
     })();
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    const started = performance.now();
-    const imported = await importFile(core, payload, `sample-${ordinal}-timed`);
-    const elapsedMs = performance.now() - started;
+    if (process.platform === 'win32') void samplingLoop.catch(() => undefined);
+    let imported: Awaited<ReturnType<typeof importFile>>;
+    let elapsedMs: number;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const started = performance.now();
+      imported = await importFile(core, payload, `sample-${ordinal}-timed`);
+      elapsedMs = performance.now() - started;
+    } catch (error) {
+      if (process.platform === 'win32') {
+        sampling = false;
+        try {
+          await samplingLoop;
+        } catch (samplingError) {
+          throw new AggregateError([error, samplingError], 'Source import and sampling failed');
+        }
+      }
+      throw error;
+    }
     sampling = false;
     await samplingLoop;
     const lagMs = await core.readLagP99Ms();

@@ -1,6 +1,9 @@
 import { homedir } from 'node:os';
 import { join, resolve, win32 } from 'node:path';
 import { defaultClineHome } from '@sapilume/agent-connector-bridge/cline-profile-paths';
+import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
+import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import type { CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { defaultMacosCoreServiceLocation } from '@sapilume/agent-connector-bridge/macos-core-service';
 import { defaultWindowsCoreServiceLocation } from '@sapilume/agent-connector-bridge/windows-core-service';
@@ -60,6 +63,34 @@ export interface InstallLayout {
 export interface ActiveInstallLayout extends InstallLayout {
   readonly activeExecutableRoot: string;
   readonly activeDataDir: string;
+}
+
+/** Stable Agent paths shared by managed installation and runtime observation. */
+export function managedAgentPaths(layout: InstallLayout) {
+  const openCodePluginDir = join(layout.openCodeConfigDir, 'plugins');
+  const hermesPluginDir = join(layout.hermesHome, 'plugins', 'sapilume');
+  const clinePluginDir = join(layout.clineHome, 'plugins');
+  return {
+    openCodePluginDir,
+    openCodeInstallationIdPath: join(openCodePluginDir, OPENCODE_INSTALLATION_ID_FILENAME),
+    hermesPluginDir,
+    hermesInstallationIdPath: join(hermesPluginDir, HERMES_INSTALLATION_ID_FILENAME),
+    clinePluginDir,
+    clineInstallationIdPath: join(clinePluginDir, CLINE_INSTALLATION_ID_FILENAME),
+    nodePath: layout.stableRuntimeEntrypointPath,
+    dataDir: join(layout.controlRoot, 'runtime'),
+    codexMarketplace: join(layout.controlRoot, 'codex-marketplace'),
+    openClawPluginRoot: join(layout.controlRoot, 'openclaw-plugin'),
+    assets: {
+      'codex-marketplace': join(layout.externalAssetsRoot, 'codex-marketplace'),
+      'codex-connector/main.js': join(layout.externalAssetsRoot, 'codex-connector', 'main.js'),
+      'claude-code-connector/main.js': join(layout.externalAssetsRoot, 'claude-code-connector', 'main.js'),
+      'opencode-connector/plugin.js': join(layout.externalAssetsRoot, 'opencode-connector', 'plugin.js'),
+      'hermes-connector/main.js': join(layout.externalAssetsRoot, 'hermes-connector', 'main.js'),
+      'cline-connector/plugin.js': join(layout.externalAssetsRoot, 'cline-connector', 'plugin.js'),
+      'openclaw-connector/plugin.js': join(layout.externalAssetsRoot, 'openclaw-connector', 'plugin.js'),
+    },
+  };
 }
 
 /** Native service bytes are stable across every executable/data pair change. */

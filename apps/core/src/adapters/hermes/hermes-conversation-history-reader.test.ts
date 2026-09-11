@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   HERMES_HISTORY_READER_ID,
   HERMES_HISTORY_READER_VERSION,
@@ -8,6 +8,10 @@ import {
 } from './hermes-conversation-history-reader.js';
 
 const call = { nativeSessionId: 'session-1', signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
+
+beforeEach(() => {
+  if (process.platform === 'win32') call.deadlineAtMs = Date.now() + 10_000;
+});
 
 function source(): HermesHistorySource {
   return {

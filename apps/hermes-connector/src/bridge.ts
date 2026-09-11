@@ -16,6 +16,7 @@ import {
   AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH,
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorCapabilityFingerprint,
+  agentConnectorContextForInjection,
 } from '@sapilume/contracts/agent-connector-contract';
 import { HERMES_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { z } from 'zod';
@@ -199,7 +200,7 @@ async function handleUserTurn(
     );
     let contextText: string | null = null;
     if (decision.contextEligible) {
-      contextText = (
+      contextText = agentConnectorContextForInjection(
         await connected.client.deliverContext(
           {
             ...HERMES_CONNECTOR_IDENTITY,
@@ -210,8 +211,8 @@ async function handleUserTurn(
             cwdHint: null,
           },
           connected.bindingSecret,
-        )
-      ).contextText;
+        ),
+      );
     }
     if (decision.captureEligible) {
       const acceptance = await connected.client.event(

@@ -1,4 +1,24 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'AgentRuntime delivers the final committed Context content',
+          target: 'apps/core/src/modules/agent-runtime/agent-runtime.ts',
+          search: '            content: current.renderedContent,',
+          replacement: '            content: build.prepared.renderedContent,',
+          suite: 'src/modules/context/global-context.test.ts',
+          testNamePattern: 'persists cited answers and downgrades a stale qualification before freezing the pack',
+        },
+        {
+          name: 'Discovery final eligibility uses the current clock instead of the historical trace',
+          target: 'apps/core/src/support/read-models/global-discovery-read-model.ts',
+          search: '      const evaluatedAtMs = this.nowMs();',
+          replacement: '      const evaluatedAtMs = selection.retrievalTrace.evaluatedAtMs;',
+          suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+          testNamePattern: 'rechecks temporal expiry using the current clock',
+        },
+      ]
+    : []),
   {
     name: 'shared remote model serialized input budget',
     target: 'apps/core/src/adapters/remote-model/openai-compatible-transport.ts',

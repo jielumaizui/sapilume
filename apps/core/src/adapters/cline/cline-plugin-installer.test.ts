@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -9,7 +10,12 @@ import { FileClinePluginProbe } from './cline-plugin-probe.js';
 
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('Agent fixture cleanup failed', [
+    () => {
+      if (process.platform === 'win32') vi.restoreAllMocks();
+    },
+    ...roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  ]);
 });
 function make(): { readonly root: string; readonly pluginDir: string; readonly installer: ClinePluginInstaller } {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-cline-installer-'));

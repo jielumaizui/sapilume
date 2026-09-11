@@ -1,9 +1,10 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import { CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
+import { drainLifecycleServiceAttestations, CompletingLifecycleService, TestLifecycleEffectOwner } from '../test-support/lifecycle-native-fixtures.js';
 import { DevelopmentFreshInstallMaterializer } from './development-fresh-install-materializer.js';
 import { resolveInstallLayout } from './install-layout.js';
 import { InstallationLifecycleCoordinator } from './installation-lifecycle-coordinator.js';
@@ -22,8 +23,23 @@ const roots: string[] = [];
 // Lifecycle performance remains owned by the separate frozen performance gate.
 const FILESYSTEM_INTEGRATION_TIMEOUT_MS = 15_000;
 
-afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+afterEach(async () => {
+  const failures: unknown[] = [];
+  try {
+    await drainLifecycleServiceAttestations();
+  } catch (error) {
+    failures.push(error);
+  }
+  try {
+    productionResourceCleanupPolicy.run(
+      'fixture directory cleanup failed',
+      roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+    );
+  } catch (error) {
+    failures.push(error);
+  }
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, 'lifecycle attestation and directory cleanup failed');
 });
 
 function testRuntimeRoot(): string {

@@ -4,7 +4,7 @@ import { type ConfigurationEntryView, type ConfigurationRevisionView, F1_CONFIGU
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiCommandError } from '../../api/transport';
+import { ApiCommandError, ApiCommandOutcomeUnknown } from '../../api/transport';
 import { userControlClient } from '../../api/user-control-client';
 import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
 
@@ -45,12 +45,19 @@ function revisions(start: number, count: number, key: ConfigurationRevisionView[
   });
 }
 
+const releasePending: Array<() => Promise<unknown>> = [];
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
   const promise = new Promise<T>((done, fail) => {
     resolve = done;
     reject = fail;
+  });
+  const settled = promise.catch(() => undefined);
+  releasePending.push(() => {
+    reject(new Error('configuration fixture disposed'));
+    return settled;
   });
   return { promise, reject, resolve };
 }
@@ -74,10 +81,66 @@ describe('ConfigurationCatalogPanel history paging', () => {
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.restoreAllMocks();
+    const failures: unknown[] = [];
+    try {
+      await act(async () => root.unmount());
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await act(async () => {
+        await Promise.all(releasePending.splice(0).map((release) => release()));
+      });
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      container.remove();
+      vi.restoreAllMocks();
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'configuration fixture cleanup failed');
   });
+
+  it.each(['save', 'reset'].flatMap((action) => ['success', 'conflict', 'unknown'].map((outcome) => ({ action, outcome }))))(
+    'does not refresh history after unmount during $action $outcome',
+    async ({ action, outcome }) => {
+      const command = deferred<ConfigurationEntryView[]>();
+      const mutation =
+        action === 'save'
+          ? vi.spyOn(userControlClient, 'changeConfiguration').mockReturnValue(command.promise)
+          : vi.spyOn(userControlClient, 'resetConfiguration').mockReturnValue(command.promise);
+      const history = vi.spyOn(userControlClient, 'configurationHistory').mockResolvedValue({ revisions: [], nextCursor: null });
+      await act(async () => root.render(<ConfigurationCatalogPanel locale="en" />));
+      const article = container.querySelector<HTMLElement>('[data-configuration-key]');
+      if (article === null) throw new Error('configuration card missing');
+      await act(async () => button(article, 'Show history').click());
+      expect(history).toHaveBeenCalledTimes(1);
+      if (action === 'save') {
+        const input = article.querySelector('input');
+        if (input === null) throw new Error('configuration input missing');
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(input, '2');
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+      }
+      const submit = article.querySelectorAll('button')[action === 'save' ? 0 : 1];
+      if (submit === undefined) throw new Error('configuration command missing');
+      await act(async () => submit.click());
+      expect(mutation).toHaveBeenCalledTimes(1);
+      await act(async () => root.render(null));
+      await act(async () => {
+        if (outcome === 'success') command.resolve([...CATALOG]);
+        else
+          command.reject(
+            outcome === 'conflict'
+              ? new ApiCommandError('CONFIGURATION_REVISION_CONFLICT', 409, undefined)
+              : new ApiCommandOutcomeUnknown(action === 'save' ? '/api/v1/configuration/changes' : '/api/v1/configuration/reset', new Error('response lost')),
+          );
+      });
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(userControlClient.configurationCatalog).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toBe('');
+    },
+  );
 
   it('keeps one bounded page in the DOM while every history page remains reachable', async () => {
     const pages = new Map<string | null, { revisions: ConfigurationRevisionView[]; nextCursor: string | null }>([

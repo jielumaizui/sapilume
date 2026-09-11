@@ -26,6 +26,8 @@ describe('P2-06G diagnostics owner boundaries', () => {
     expect(child).not.toMatch(/TEST_NATIVE_HANG|SAPILUME_DIAGNOSTIC_TEST/gu);
     const hangFixture = source('test-support/diagnostic-sqlite-hang-child.mjs');
     expect(hangFixture).toContain("z.enum(['NATIVE_CALL', 'BEFORE_OUTPUT', 'AFTER_OUTPUT'])");
+    expect(hangFixture).toContain('JSON.stringify({ point, pid: process.pid })');
+    expect(hangFixture).toContain("if (point === 'AFTER_OUTPUT') writeSync(1, '{}');");
     expect(child.match(/assertBoundCut\(/gu)).toHaveLength(5);
     expect(child).toContain('dl_portable_archive_operations');
     expect(child).toContain('dl_portable_restore_operations');

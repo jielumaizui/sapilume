@@ -10,13 +10,13 @@ import {
   closeLoopbackServer,
   freePort,
   listenOnLoopback,
-  type ProcessMessage,
   runE2ECleanup,
   runE2EWithCleanup,
   shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
+  waitForLauncherOpen,
   waitForProcessMessage,
 } from './process-message';
 
@@ -77,47 +77,7 @@ async function openControlCenter(page: Page, initialPath: string = '/'): Promise
     env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
-    let adapterUrl: string | null = null;
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'browser-open') {
-        if (adapterUrl !== null || message.url === undefined) {
-          cleanup();
-          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-          return;
-        }
-        adapterUrl = message.url;
-      } else if (message.type === 'launcher-done') {
-        if (adapterUrl === null || message.canonicalUrl === undefined) {
-          cleanup();
-          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-          return;
-        }
-        cleanup();
-        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-      } else if (message.type === 'fatal') {
-        cleanup();
-        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectOpen(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
+  const opened = await waitForLauncherOpen(child);
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   const initialUrl = new URL(opened.openedUrl);
   initialUrl.pathname = initialPath;
@@ -451,15 +411,21 @@ test('a failing smoke renders its code in place and never activates', async ({ b
 
 test('a remote candidate explains its exact grant requirement before any real processing', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/settings');
-  const card = page.getByTestId('model-profile-llm');
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      await navigateTo(page, '/settings');
+      const card = page.getByTestId('model-profile-llm');
 
-  await saveCandidate(card, 'https://models.example.com/v1/chat/completions');
-  await expect(card.getByTestId('model-profile-state')).toContainText('models.example.com:443');
-  await expect(card.getByTestId('model-remote-grant-notice')).toBeVisible();
-  await context.close();
+      await saveCandidate(card, 'https://models.example.com/v1/chat/completions');
+      await expect(card.getByTestId('model-profile-state')).toContainText('models.example.com:443');
+      await expect(card.getByTestId('model-remote-grant-notice')).toBeVisible();
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });
 
 test('a non-HTTPS endpoint is refused before any wire call', async ({ browser }: { browser: Browser }) => {

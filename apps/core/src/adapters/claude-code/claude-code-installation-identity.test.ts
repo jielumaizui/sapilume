@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -19,12 +19,25 @@ describe('Claude Code installation identity', () => {
     const claudeDir = join(root, 'claude');
     mkdirSync(claudeDir);
     const foreign = join(root, 'foreign-id');
-    writeFileSync(foreign, 'sapilume-claude-test-installation');
+    const identity = process.platform === 'win32' ? '37b24b36-40f5-4db7-a282-703218be22bb' : 'sapilume-claude-test-installation';
+    writeFileSync(foreign, identity);
+    if (process.platform === 'win32') {
+      const normal = join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);
+      writeFileSync(normal, identity);
+      expect(probeClaudeCodeInstallationId(claudeDir)).toEqual({ value: identity, error: null });
+      unlinkSync(normal);
+    }
     symlinkSync(foreign, join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME));
     expect(probeClaudeCodeInstallationId(claudeDir)).toMatchObject({ value: null });
 
+    if (process.platform === 'win32') {
+      const normal = join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME);
+      unlinkSync(normal);
+      writeFileSync(normal, identity);
+      expect(probeClaudeCodeInstallationId(claudeDir)).toEqual({ value: identity, error: null });
+    }
     const rootLink = join(root, 'claude-link');
-    symlinkSync(claudeDir, rootLink);
+    symlinkSync(claudeDir, rootLink, process.platform === 'win32' ? 'junction' : undefined);
     expect(probeClaudeCodeInstallationId(rootLink)).toMatchObject({ value: null });
   });
 });

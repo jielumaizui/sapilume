@@ -3,6 +3,7 @@ import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { EVIDENCE_ANSWER_MODEL_PURPOSE } from '../modules/context/evidence-answer-model-port.js';
 import { buildProfileSmokeRequest, type CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
 import { COGNITION_CONSOLIDATION_MODEL_PURPOSE, COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../modules/cognition/cognition-contract.js';
+import { MIN_EFFECTIVE_INPUT_TOKENS, distillationAutoTargetTokens } from '../modules/cognition/distillation-configuration.js';
 import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
 import { EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, type EmbeddingModelPort } from '../modules/context/embedding-model-port.js';
 import { createOpaqueModelRequestAliases } from '../modules/context/opaque-model-request-alias.js';
@@ -139,33 +140,6 @@ const MODEL_PURPOSES_BY_ROLE = {
 
 export function modelPurposesForProfileRole(role: ModelRole): readonly ModelProcessingPurpose[] {
   return MODEL_PURPOSES_BY_ROLE[role];
-}
-
-/** AUTO token formula (plan §9.5): the F1-06 distillation.* keys own the constants. */
-export {
-  AUTO_OUTPUT_RESERVE_TOKENS,
-  AUTO_SYSTEM_RESERVE_TOKENS,
-  AUTO_TARGET_INPUT_CAP_TOKENS,
-  MIN_EFFECTIVE_INPUT_TOKENS,
-  distillationAutoTargetTokens,
-} from '../modules/cognition/distillation-configuration.js';
-import {
-  AUTO_OUTPUT_RESERVE_TOKENS,
-  AUTO_SYSTEM_RESERVE_TOKENS,
-  MIN_EFFECTIVE_INPUT_TOKENS,
-  distillationAutoTargetTokens,
-} from '../modules/cognition/distillation-configuration.js';
-
-/**
- * The AUTO effective input of a context window under the given reserves
- * (defaults until a distillation.* override exists).
- */
-export function effectiveAutoInputTokens(
-  contextWindowTokens: number,
-  systemReserveTokens: number = AUTO_SYSTEM_RESERVE_TOKENS,
-  outputReserveTokens: number = AUTO_OUTPUT_RESERVE_TOKENS,
-): number {
-  return distillationAutoTargetTokens(contextWindowTokens, systemReserveTokens, outputReserveTokens);
 }
 
 function fingerprintOf(secret: string): string {
@@ -434,7 +408,9 @@ export class ModelProfileService {
     }
     if (profile.limits.kind === 'LLM') {
       const reserves = this.dependencies.distillationReserves();
-      if (effectiveAutoInputTokens(profile.limits.inputBudgetTokens, reserves.systemReserveTokens, reserves.outputReserveTokens) < MIN_EFFECTIVE_INPUT_TOKENS) {
+      if (
+        distillationAutoTargetTokens(profile.limits.inputBudgetTokens, reserves.systemReserveTokens, reserves.outputReserveTokens) < MIN_EFFECTIVE_INPUT_TOKENS
+      ) {
         throw new ModelContextCapabilityInsufficient(input.profileId);
       }
     }

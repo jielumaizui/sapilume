@@ -10,6 +10,7 @@ function invalid(message) {
 
 function hashFile(path) {
   const descriptor = openSync(path, constants.O_RDONLY);
+  const failures = [];
   try {
     const before = fstatSync(descriptor, { bigint: true });
     if (!before.isFile()) invalid('inventory entry is not a regular file');
@@ -25,8 +26,16 @@ function hashFile(path) {
       invalid('regular file changed while its inventory was computed');
     }
     return Object.freeze({ bytes, sha256: hash.digest('hex') });
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    closeSync(descriptor);
+    try {
+      closeSync(descriptor);
+    } catch (error) {
+      if (process.platform === 'win32' && failures.length > 0) throw new AggregateError([...failures, error], 'file operation and handle close failed');
+      throw error;
+    }
   }
 }
 
@@ -131,11 +140,20 @@ export function writeWindowsAgentCellDescriptor(prefix, executable, identity) {
   const bytes = Buffer.from(`${JSON.stringify(descriptor)}\n`, 'utf8');
   const output = join(prefix, DESCRIPTOR_RELATIVE);
   const handle = openSync(output, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  const failures = [];
   try {
     if (writeSync(handle, bytes) !== bytes.length) invalid('Agent cell descriptor write was short');
     fsyncSync(handle);
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    closeSync(handle);
+    try {
+      closeSync(handle);
+    } catch (error) {
+      if (process.platform === 'win32' && failures.length > 0) throw new AggregateError([...failures, error], 'file operation and handle close failed');
+      throw error;
+    }
   }
   return descriptor;
 }

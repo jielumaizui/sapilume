@@ -147,16 +147,6 @@ export class NeedsAttention {
     );
   }
 
-  /** Reconciles a derived issue family before its current authoritative rows are reopened. */
-  resolveAllForCode(code: NeedsAttentionCode): void {
-    this.db.run(
-      `UPDATE app_needs_attention SET state = 'resolved', updated_at_ms = ?
-       WHERE code = ? AND state != 'resolved'`,
-      Date.now(),
-      code,
-    );
-  }
-
   countOpen(code: NeedsAttentionCode, objectKeys: readonly string[]): number {
     const uniqueKeys = [...new Set(objectKeys)];
     if (uniqueKeys.length === 0) return 0;

@@ -51,7 +51,7 @@ export interface ContextConfigurationView {
   readonly updatedAtMs: number | null;
 }
 
-/** Typed owner commands for Context's first real configuration consumers. */
+/** Typed owner commands for Context build and retention configuration. */
 export class ContextConfiguration {
   constructor(private readonly store: ConfigurationStore) {}
 

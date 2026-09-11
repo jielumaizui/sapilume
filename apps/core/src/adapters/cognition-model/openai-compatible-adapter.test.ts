@@ -4,7 +4,7 @@ import { createServer } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, deflateSync, gzipSync } from 'node:zlib';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildProfileSmokeRequest,
   COGNITION_MODEL_MAX_STRUCTURED_REPAIRS,
@@ -33,6 +33,7 @@ import {
  */
 
 const FIXTURES_DIR = fileURLToPath(new URL('../../../test-fixtures/cognition-model', import.meta.url));
+const controllers: AbortController[] = [];
 
 function fixtureText(name: string): string {
   return readFileSync(`${FIXTURES_DIR}/${name}`, 'utf8');
@@ -133,6 +134,8 @@ class ContractServer {
 
   async start(): Promise<void> {
     this.server = createServer(loopbackHttpsCertificate(), (request: IncomingMessage, response: ServerResponse) => {
+      let responseTimer: ReturnType<typeof setTimeout> | undefined;
+      if (process.platform === 'win32') response.once('close', () => clearTimeout(responseTimer));
       const chunks: Buffer[] = [];
       request.on('data', (chunk: Buffer) => chunks.push(chunk));
       request.on('end', () => {
@@ -178,7 +181,7 @@ class ContractServer {
               chunkIndex += 1;
               observation.bytesWritten += chunk.byteLength;
               response.write(chunk);
-              setTimeout(writeNext, scripted.chunkDelayMs ?? 0);
+              responseTimer = setTimeout(writeNext, scripted.chunkDelayMs ?? 0);
             };
             writeNext();
             return;
@@ -186,20 +189,35 @@ class ContractServer {
           response.end(typeof scripted.body === 'string' || Buffer.isBuffer(scripted.body) ? scripted.body : JSON.stringify(scripted.body));
         };
         if (scripted.delayMs !== undefined) {
-          setTimeout(write, scripted.delayMs);
+          responseTimer = setTimeout(write, scripted.delayMs);
         } else {
           write();
         }
       });
     });
-    await new Promise<void>((resolveListen) => {
-      this.server?.listen(0, '127.0.0.1', resolveListen);
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') this.server?.once('error', rejectListen);
+      this.server?.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') this.server?.off('error', rejectListen);
+        resolveListen();
+      });
     });
     const address = this.server.address() as AddressInfo;
     this.baseUrl = `https://127.0.0.1:${address.port}`;
   }
 
   async stop(): Promise<void> {
+    if (process.platform === 'win32') {
+      const server = this.server;
+      if (server?.listening) {
+        await new Promise<void>((resolveClose, rejectClose) => {
+          server.close((error) => (error ? rejectClose(error) : resolveClose()));
+          server.closeAllConnections();
+        });
+      }
+      this.server = null;
+      return;
+    }
     await new Promise<void>((resolveClose) => this.server?.close(() => resolveClose()));
     this.server = null;
   }
@@ -244,7 +262,9 @@ function callOptions(deadlineMs = Date.now() + 10_000): {
   deadlineMs: number;
   signal: AbortSignal;
 } {
-  return { deadlineMs, signal: new AbortController().signal };
+  const controller = new AbortController();
+  if (process.platform === 'win32') controllers.push(controller);
+  return { deadlineMs, signal: controller.signal };
 }
 
 const COMPRESSION_CASES = [
@@ -290,6 +310,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   });
 
   afterEach(async () => {
+    for (const controller of controllers.splice(0)) controller.abort();
     await server.stop();
   });
 
@@ -704,7 +725,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   it('maps a deadline overrun to a bounded transient timeout', async () => {
     server.respondWith([{ status: 200, body: chatCompletion(fixtureText('valid-batch.json')), delayMs: 500 }]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const failure = await adapter.interpret(smokeRequest(), { deadlineMs: Date.now() + 100, signal: new AbortController().signal }).catch((e: unknown) => e);
+    const failure = await adapter.interpret(smokeRequest(), { deadlineMs: Date.now() + 100, signal: callOptions().signal }).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(CognitionModelTransientFailure);
     expect((failure as CognitionModelTransientFailure).code).toBe('MODEL_REQUEST_TIMEOUT');
     expect(server.recorded.length).toBeGreaterThanOrEqual(1);
@@ -750,10 +771,17 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(failure).toBeInstanceOf(CognitionModelPermanentFailure);
     expect((failure as CognitionModelPermanentFailure).code).toBe('MODEL_RESPONSE_TOO_LARGE');
     expect(server.recorded).toHaveLength(1);
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    expect(server.streamedResponses).toHaveLength(1);
-    expect(server.streamedResponses[0]?.closedEarly).toBe(true);
-    expect(server.streamedResponses[0]?.bytesWritten).toBeLessThan(4 * 1024 * 1024);
+    const expectClosed = () => {
+      expect(server.streamedResponses).toHaveLength(1);
+      expect(server.streamedResponses[0]?.closedEarly).toBe(true);
+      expect(server.streamedResponses[0]?.bytesWritten).toBeLessThan(4 * 1024 * 1024);
+    };
+    if (process.platform === 'win32') {
+      await vi.waitFor(expectClosed, { timeout: 25, interval: 1 });
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      expectClosed();
+    }
   });
 
   it.each(COMPRESSION_CASES)('propagates an interrupted partial $encoding body and closes the complete transport chain', async ({ encoding, compress }) => {
@@ -771,13 +799,19 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     const events: string[] = [];
     const transport = loopbackHttpsTransport((event) => events.push(event));
 
-    const response = await within(transport(`${server.baseUrl}/v1/chat/completions`, testTransportInit(new AbortController().signal)));
+    const response = await within(transport(`${server.baseUrl}/v1/chat/completions`, testTransportInit(callOptions().signal)));
     await expect(within(response.text())).rejects.toThrow();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-errored']);
-    expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
-    expect(server.streamedResponses).toEqual([expect.objectContaining({ completed: false, closedEarly: true })]);
+    const expectClosed = () => {
+      expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-errored']);
+      expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
+      expect(server.streamedResponses).toEqual([expect.objectContaining({ completed: false, closedEarly: true })]);
+    };
+    if (process.platform === 'win32') {
+      await vi.waitFor(expectClosed, { timeout: 10, interval: 1 });
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expectClosed();
+    }
   });
 
   it('propagates caller abort after response headers into the decoder and Web body exactly once', async () => {
@@ -793,6 +827,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     ]);
     const events: string[] = [];
     const controller = new AbortController();
+    if (process.platform === 'win32') controllers.push(controller);
     const response = await within(
       loopbackHttpsTransport((event) => events.push(event))(`${server.baseUrl}/v1/chat/completions`, testTransportInit(controller.signal)),
     );
@@ -800,11 +835,17 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     const bodyResult = within(response.text());
     controller.abort();
     await expect(bodyResult).rejects.toThrow('sapilume-test-transport-abort');
-    await new Promise((resolve) => setTimeout(resolve, 10));
-
-    expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-errored']);
-    expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
-    expect(server.streamedResponses).toEqual([expect.objectContaining({ completed: false, closedEarly: true })]);
+    const expectClosed = () => {
+      expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-errored']);
+      expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
+      expect(server.streamedResponses).toEqual([expect.objectContaining({ completed: false, closedEarly: true })]);
+    };
+    if (process.platform === 'win32') {
+      await vi.waitFor(expectClosed, { timeout: 10, interval: 1 });
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expectClosed();
+    }
   });
 
   it.each(COMPRESSION_CASES)('decodes a complete $encoding response and settles normally exactly once', async ({ encoding, compress }) => {
@@ -822,13 +863,20 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     ]);
     const events: string[] = [];
     const response = await within(
-      loopbackHttpsTransport((event) => events.push(event))(`${server.baseUrl}/v1/chat/completions`, testTransportInit(new AbortController().signal)),
+      loopbackHttpsTransport((event) => events.push(event))(`${server.baseUrl}/v1/chat/completions`, testTransportInit(callOptions().signal)),
     );
 
     await expect(within(response.text())).resolves.toBe(expected);
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-closed']);
-    expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
+    const expectClosed = () => {
+      expect(events.filter((event) => event.startsWith('body-'))).toEqual(['body-closed']);
+      expect(events).toEqual(expect.arrayContaining(['decoder-closed', 'request-closed', 'response-closed']));
+    };
+    if (process.platform === 'win32') {
+      await vi.waitFor(expectClosed, { timeout: 10, interval: 1 });
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expectClosed();
+    }
   });
 
   it('applies the decoded-byte cap after every supported content encoding', async () => {
@@ -922,7 +970,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     const failure = await adapter
       .interpret(smokeRequest(), {
         deadlineMs: Date.now() + 120,
-        signal: new AbortController().signal,
+        signal: callOptions().signal,
       })
       .catch((e: unknown) => e);
 
@@ -936,6 +984,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     server.respondWith([{ status: 200, body: chatCompletion(fixtureText('valid-batch.json')) }]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
     const controller = new AbortController();
+    if (process.platform === 'win32') controllers.push(controller);
     controller.abort();
     const failure = await adapter.interpret(smokeRequest(), { deadlineMs: Date.now() + 10_000, signal: controller.signal }).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(CognitionModelCallAborted);

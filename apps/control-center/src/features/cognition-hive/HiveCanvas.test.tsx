@@ -68,6 +68,16 @@ describe('HiveCanvas pointer ownership', () => {
   });
 
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      try {
+        await act(async () => root.unmount());
+      } finally {
+        container.remove();
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+      }
+      return;
+    }
     await act(async () => root.unmount());
     container.remove();
     vi.unstubAllGlobals();

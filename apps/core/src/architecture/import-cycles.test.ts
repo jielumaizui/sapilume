@@ -1,6 +1,7 @@
-import { readdirSync, statSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, extname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const SOURCE_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -16,16 +17,14 @@ function productionTypescriptFiles(directory: string): string[] {
 }
 
 function relativeImports(source: string): readonly string[] {
-  const specifiers = new Set<string>();
-  const staticImport = /\b(?:import|export)\s+(?:type\s+)?(?:[^'";]*?\s+from\s+)?['"]([^'"]+)['"]/g;
-  const dynamicImport = /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-  for (const pattern of [staticImport, dynamicImport]) {
-    for (const match of source.matchAll(pattern)) {
-      const specifier = match[1];
-      if (specifier?.startsWith('.')) specifiers.add(specifier);
-    }
-  }
-  return [...specifiers];
+  return [
+    ...new Set(
+      ts
+        .preProcessFile(source, true, true)
+        .importedFiles.map(({ fileName }) => fileName)
+        .filter((specifier) => specifier.startsWith('.')),
+    ),
+  ];
 }
 
 function resolveTypescriptImport(importer: string, specifier: string, known: ReadonlySet<string>): string | null {
@@ -83,13 +82,40 @@ function stronglyConnectedComponents(graph: ReadonlyMap<string, readonly string[
 }
 
 describe('Core import architecture', () => {
-  it('keeps production modules acyclic, including type-only dependencies', async () => {
+  it('reads actual import syntax without inventing dependencies from comments or strings', () => {
+    expect(
+      relativeImports(`
+      // import ignored from './comment.js';
+      const text = "export * from './string.js'";
+      import { first } from './first.js';
+      import type { Shape } from './shape.js';
+      import './side-effect.js';
+      export { value } from './value.js';
+      export type { Other } from './other.js';
+      const lazy = import('./lazy.js');
+      type Imported = import('./type.js').Imported;
+      import external = require('./external.js');
+      import { second } from './first.js';
+      import { packageValue } from 'package-name';
+    `),
+    ).toEqual(['./first.js', './shape.js', './side-effect.js', './value.js', './other.js', './lazy.js', './type.js', './external.js']);
+    expect(
+      stronglyConnectedComponents(
+        new Map([
+          ['a', ['b']],
+          ['b', ['a']],
+          ['c', []],
+        ]),
+      ),
+    ).toEqual([['b', 'a'], ['c']]);
+  });
+
+  it('keeps production modules acyclic, including type-only dependencies', () => {
     const files = productionTypescriptFiles(SOURCE_ROOT);
     const known = new Set(files);
     const graph = new Map<string, readonly string[]>();
     for (const file of files) {
-      const source = await import('node:fs/promises').then(({ readFile }) => readFile(file, 'utf8'));
-      const dependencies = relativeImports(source).flatMap((specifier) => {
+      const dependencies = relativeImports(readFileSync(file, 'utf8')).flatMap((specifier) => {
         const target = resolveTypescriptImport(file, specifier, known);
         return target === null ? [] : [target];
       });

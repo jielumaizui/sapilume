@@ -1,6 +1,6 @@
 import type { DirectoryBindingPreviewResponse, DirectoryBindingView, DirectoryEntryView } from '@sapilume/core/control-center/directory-bindings-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useId, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { directoryBindingsClient } from '../../api/directory-bindings-client';
 import { ApiCommandError } from '../../api/transport';
@@ -148,19 +148,18 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
   const scanObserver = useRef<AbortController | null>(null);
   const previewRequest = useRef<AbortController | null>(null);
   const bindingsRequest = useRef<AbortController | null>(null);
-  const bindingsEpoch = useRef(0);
   const entriesRequest = useRef<AbortController | null>(null);
-  const entriesEpoch = useRef(0);
+  const lifetime = useRef<object | null>(null);
 
   const loadBindings = useCallback(async () => {
+    if (lifetime.current === null) return;
     bindingsRequest.current?.abort();
     const controller = new AbortController();
     bindingsRequest.current = controller;
-    const epoch = ++bindingsEpoch.current;
     setBusy((current) => (current === 'bindings-more' ? null : current));
     try {
       const response = await directoryBindingsClient.directoryBindings({}, controller.signal);
-      if (bindingsRequest.current !== controller || bindingsEpoch.current !== epoch || controller.signal.aborted) return;
+      if (bindingsRequest.current !== controller || controller.signal.aborted) return;
       setBindings(response.bindings);
       setBindingsCursor(response.nextCursor);
       setListError(null);
@@ -177,11 +176,10 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     bindingsRequest.current?.abort();
     const controller = new AbortController();
     bindingsRequest.current = controller;
-    const epoch = ++bindingsEpoch.current;
     setBusy('bindings-more');
     try {
       const response = await directoryBindingsClient.directoryBindings({ cursor }, controller.signal);
-      if (bindingsRequest.current !== controller || bindingsEpoch.current !== epoch || controller.signal.aborted) return;
+      if (bindingsRequest.current !== controller || controller.signal.aborted) return;
       setBindings((current) => [...(current ?? []), ...response.bindings]);
       setBindingsCursor(response.nextCursor);
       setListError(null);
@@ -195,9 +193,12 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     }
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    lifetime.current = {};
     void loadBindings();
     return () => {
+      lifetime.current = null;
+      retireEpoch.current += 1;
       scanObserver.current?.abort();
       scanObserver.current = null;
       previewRequest.current?.abort();
@@ -209,8 +210,10 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     };
   }, [loadBindings]);
 
-  const invalidateSources = async () => {
+  const invalidateSources = async (owner: object) => {
+    if (lifetime.current !== owner) return;
     if (session !== null) await purgeSessionCacheSpace(session, 'sources').catch(() => undefined);
+    if (lifetime.current !== owner) return;
     await refresh().catch(() => undefined);
   };
 
@@ -239,25 +242,31 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
   };
 
   const runBind = async () => {
+    const owner = lifetime.current;
+    if (owner === null) return;
     setBusy('bind');
     setCommandError(null);
     try {
       const result = await directoryBindingsClient.bindDirectory({ rootPath: previewPath });
+      if (lifetime.current !== owner) return;
       replaceDataUses(result.dataUses);
       setPreview(null);
       setPath('');
       setNotice(t('directoryBindNotice', locale));
       await loadBindings();
-      await invalidateSources();
+      await invalidateSources(owner);
+      if (lifetime.current !== owner) return;
       observeScan(result.binding.bindingId, result.scan.operationId);
     } catch (failure) {
-      setCommandError(() => failure);
+      if (lifetime.current === owner) setCommandError(() => failure);
     } finally {
-      setBusy(null);
+      if (lifetime.current === owner) setBusy(null);
     }
   };
 
   const observeScan = (bindingId: string, operationId: string) => {
+    const owner = lifetime.current;
+    if (owner === null) return;
     scanObserver.current?.abort();
     const controller = new AbortController();
     scanObserver.current = controller;
@@ -272,9 +281,11 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
       onTransientError: () => undefined,
     })
       .then(async (observation) => {
-        if (observation.kind !== 'FINAL') return;
+        if (observation.kind !== 'FINAL' || scanObserver.current !== controller || controller.signal.aborted) return;
         await loadBindings();
-        await invalidateSources();
+        if (scanObserver.current !== controller || controller.signal.aborted) return;
+        await invalidateSources(owner);
+        if (scanObserver.current !== controller || controller.signal.aborted) return;
         if (shouldReloadEntries(expandedIdRef.current, bindingId)) {
           await loadEntries(bindingId, null);
         }
@@ -283,21 +294,27 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
   };
 
   const runScan = async (bindingId: string) => {
+    const owner = lifetime.current;
+    if (owner === null) return;
     setBusy(`scan:${bindingId}`);
     setCommandError(null);
     try {
       const result = await directoryBindingsClient.requestDirectoryScan(bindingId);
+      if (lifetime.current !== owner) return;
       setNotice(t('directoryScanRequested', locale));
       await loadBindings();
+      if (lifetime.current !== owner) return;
       observeScan(bindingId, result.scan.operationId);
     } catch (failure) {
-      setCommandError(() => failure);
+      if (lifetime.current === owner) setCommandError(() => failure);
     } finally {
-      setBusy(null);
+      if (lifetime.current === owner) setBusy(null);
     }
   };
 
   const runRetirePreview = async (bindingId: string) => {
+    const owner = lifetime.current;
+    if (owner === null) return;
     const epoch = ++retireEpoch.current;
     setBusy(`retire:${bindingId}`);
     setCommandError(null);
@@ -307,24 +324,27 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     } catch (failure) {
       if (retireEpoch.current === epoch) setCommandError(() => failure);
     } finally {
-      setBusy(null);
+      if (lifetime.current === owner) setBusy(null);
     }
   };
 
   const runRetireConfirm = async () => {
-    if (retireTarget === null) return;
+    const owner = lifetime.current;
+    if (retireTarget === null || owner === null) return;
     const target = retireTarget;
     const epoch = retireEpoch.current;
     setBusy(`retire:${target.bindingId}`);
     setCommandError(null);
     try {
       const result = await directoryBindingsClient.retireDirectoryBinding(target.bindingId, true, target.drainSourceCount);
+      if (lifetime.current !== owner) return;
       if (!result.executed) throw new Error('DIRECTORY_RETIRE_NOT_EXECUTED');
       if (retireEpoch.current === epoch) setRetireTarget(null);
       setNotice(t('directoryRetiredNotice', locale));
       await loadBindings();
-      await invalidateSources();
+      await invalidateSources(owner);
     } catch (failure) {
+      if (lifetime.current !== owner) return;
       // The drain denominator moved since the preview: refresh it and keep
       // the confirmation open for an honest re-decision.
       if (failure instanceof ApiCommandError && failure.status === 409) {
@@ -341,18 +361,18 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
         if (retireEpoch.current === epoch) setCommandError(() => failure);
       }
     } finally {
-      setBusy(null);
+      if (lifetime.current === owner) setBusy(null);
     }
   };
 
   const loadEntries = async (bindingId: string, cursor: string | null) => {
+    if (lifetime.current === null) return;
     entriesRequest.current?.abort();
     const controller = new AbortController();
     entriesRequest.current = controller;
-    const epoch = ++entriesEpoch.current;
     try {
       const detail = await directoryBindingsClient.directoryBinding(bindingId, cursor === null ? {} : { cursor }, controller.signal);
-      if (entriesRequest.current !== controller || entriesEpoch.current !== epoch || expandedIdRef.current !== bindingId || controller.signal.aborted) return;
+      if (entriesRequest.current !== controller || expandedIdRef.current !== bindingId || controller.signal.aborted) return;
       setEntries((current) => (cursor === null || detail.cursorState === 'STALE_RESTARTED' ? detail.entries : [...current, ...detail.entries]));
       setEntriesCursor(detail.nextCursor);
       setEntriesTotal(detail.totalEntries);
@@ -368,7 +388,6 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     if (expandedIdRef.current === bindingId) {
       entriesRequest.current?.abort();
       entriesRequest.current = null;
-      entriesEpoch.current += 1;
       expandedIdRef.current = null;
       setExpandedId(null);
       setEntries([]);
@@ -393,17 +412,22 @@ export function DirectorySyncPanel({ locale }: { locale: Locale }) {
     entriesRequest.current?.abort();
     const controller = new AbortController();
     entriesRequest.current = controller;
-    const epoch = ++entriesEpoch.current;
     try {
       while (targetIndex >= current.length && cursor !== null) {
         if (seen.has(cursor)) throw new Error('DIRECTORY_ENTRY_CURSOR_LOOP');
         seen.add(cursor);
         const detail = await directoryBindingsClient.directoryBinding(bindingId, { cursor }, controller.signal);
-        if (entriesRequest.current !== controller || entriesEpoch.current !== epoch || expandedIdRef.current !== bindingId || controller.signal.aborted) {
+        if (entriesRequest.current !== controller || expandedIdRef.current !== bindingId || controller.signal.aborted) {
           return { outcome: 'CANCELLED' };
         }
-        current = detail.cursorState === 'STALE_RESTARTED' ? detail.entries : [...current, ...detail.entries];
-        if (detail.cursorState === 'STALE_RESTARTED') seen.clear();
+        if (detail.cursorState === 'STALE_RESTARTED') {
+          setEntries(detail.entries);
+          setEntriesCursor(detail.nextCursor);
+          setEntriesTotal(detail.totalEntries);
+          setEntriesError(null);
+          return { outcome: 'CANCELLED' };
+        }
+        current = [...current, ...detail.entries];
         cursor = detail.nextCursor;
       }
       setEntries(current);

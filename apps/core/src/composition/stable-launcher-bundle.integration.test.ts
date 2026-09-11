@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -26,7 +27,10 @@ const host = {
 };
 const roots: string[] = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 });
+  productionResourceCleanupPolicy.run(
+    'fixture directory cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true, maxRetries: process.platform === 'win32' ? 5 : 0, retryDelay: 100 })),
+  );
 });
 
 describe('bundled stable launcher', () => {
@@ -137,6 +141,7 @@ describe('bundled stable launcher', () => {
       cwd: emptyCwd,
       env: { PATH: '', NODE_PATH: '', HOME: emptyCwd },
       encoding: 'utf8',
+      ...(process.platform === 'win32' ? { timeout: 5_000 } : {}),
     });
     expect({ status: result.status, stderr: result.stderr, stdout: result.stdout }).toEqual({
       status: 0,
@@ -169,6 +174,7 @@ describe('bundled stable launcher', () => {
       cwd: installationRoot,
       env: { PATH: '', NODE_PATH: '', HOME: installationRoot },
       encoding: 'utf8',
+      ...(process.platform === 'win32' ? { timeout: 5_000 } : {}),
     });
     expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });
     expect(JSON.parse(readFileSync(marker, 'utf8'))).toEqual({ pairId: activePair.pairId, attempt: null });
@@ -267,6 +273,7 @@ describe('bundled stable launcher', () => {
       cwd: installationRoot,
       env: environment,
       encoding: 'utf8',
+      ...(process.platform === 'win32' ? { timeout: 5_000 } : {}),
     });
     expect({ status: targetRun.status, stderr: targetRun.stderr }).toEqual({ status: 0, stderr: '' });
     const targetReceipt = JSON.parse(readFileSync(targetMarker, 'utf8')) as { pairId: string; attempt: string | null };
@@ -276,6 +283,7 @@ describe('bundled stable launcher', () => {
       cwd: installationRoot,
       env: environment,
       encoding: 'utf8',
+      ...(process.platform === 'win32' ? { timeout: 5_000 } : {}),
     });
     expect({ status: rollbackRun.status, stderr: rollbackRun.stderr }).toEqual({ status: 0, stderr: '' });
     const previousReceipt = JSON.parse(readFileSync(previousMarker, 'utf8')) as {

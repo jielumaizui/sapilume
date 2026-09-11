@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiCommandError } from '../../api/transport';
+import { ApiCommandError, ApiCommandOutcomeUnknown } from '../../api/transport';
 import { DirectorySyncPanel } from './DirectorySyncPanel';
 
 const mocks = vi.hoisted(() => ({
@@ -37,12 +37,19 @@ vi.mock('../../session/SessionProvider', () => ({
   useSession: () => ({ refresh: mocks.refresh, replaceDataUses: mocks.replaceDataUses, session: null }),
 }));
 
+const releasePending: Array<() => Promise<unknown>> = [];
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason: unknown) => void;
   const promise = new Promise<T>((done, fail) => {
     resolve = done;
     reject = fail;
+  });
+  const settled = promise.catch(() => undefined);
+  releasePending.push(() => {
+    reject(new Error('directory fixture disposed'));
+    return settled;
   });
   return { promise, resolve, reject };
 }
@@ -89,7 +96,7 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
 
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-    vi.clearAllMocks();
+    vi.resetAllMocks();
     mocks.refresh.mockResolvedValue(undefined);
     mocks.directoryBindings.mockResolvedValue({ bindings: [binding('binding-a', 'C:\\notes-a'), binding('binding-b', 'C:\\notes-b')], nextCursor: null });
     mocks.observeDurableOperation.mockResolvedValue({ kind: 'PAUSED', reason: 'AUTOMATIC_WINDOW_EXHAUSTED' });
@@ -99,8 +106,90 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
+    const failures: unknown[] = [];
+    try {
+      await act(async () => root.unmount());
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await act(async () => {
+        await Promise.all(releasePending.splice(0).map((release) => release()));
+      });
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      container.remove();
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'directory fixture cleanup failed');
+  });
+
+  it.each(['bind', 'scan'].flatMap((action) => ['success', 'conflict', 'unknown'].map((outcome) => ({ action, outcome }))))(
+    'starts no reads or observer after unmount during $action $outcome',
+    async ({ action, outcome }) => {
+      const pending = deferred<unknown>();
+      const command = action === 'bind' ? mocks.bindDirectory : mocks.requestDirectoryScan;
+      command.mockReturnValue(pending.promise);
+      await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+      if (action === 'bind') {
+        mocks.previewDirectoryBinding.mockResolvedValue({
+          rootPath: 'C:\\new',
+          identityAvailable: true,
+          existingBindingId: null,
+          totalFiles: 1,
+          totalDirectories: 0,
+          supportedFiles: 1,
+          unsupportedFiles: 0,
+          oversizeFiles: 0,
+          unreadableDirectories: 0,
+          truncated: false,
+        });
+        const input = container.querySelector<HTMLInputElement>('input[aria-label="Directory path"]');
+        if (input === null) throw new Error('directory path missing');
+        await act(async () => enterPath(input, 'C:\\new'));
+        await act(async () => button(container, 'Preview directory').click());
+        const confirm = container.querySelector<HTMLButtonElement>('[data-testid="directory-preview"] button');
+        if (confirm === null) throw new Error('binding confirmation missing');
+        await act(async () => confirm.click());
+      } else {
+        await act(async () => button(container, 'Scan now').click());
+      }
+      expect(command).toHaveBeenCalledTimes(1);
+      await act(async () => root.render(null));
+      await act(async () => {
+        if (outcome === 'success') pending.resolve({ binding: binding('binding-a', 'C:\\new'), dataUses: [], scan: { operationId: 'scan-1' } });
+        else
+          pending.reject(
+            outcome === 'conflict'
+              ? new ApiCommandError('CONFLICT', 409, undefined)
+              : new ApiCommandOutcomeUnknown(
+                  action === 'bind' ? '/api/v1/directory-bindings' : '/api/v1/directory-bindings/binding-a/scans',
+                  new Error('response lost'),
+                ),
+          );
+      });
+      expect(mocks.directoryBindings).toHaveBeenCalledTimes(1);
+      expect(mocks.directoryBinding).not.toHaveBeenCalled();
+      expect(mocks.observeDurableOperation).not.toHaveBeenCalled();
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      expect(mocks.replaceDataUses).not.toHaveBeenCalled();
+    },
+  );
+
+  it('ignores a scan observer FINAL delivered after unmount', async () => {
+    const pending = deferred<{ kind: 'FINAL' }>();
+    mocks.requestDirectoryScan.mockResolvedValue({ scan: { operationId: 'scan-1' } });
+    mocks.observeDurableOperation.mockReturnValue(pending.promise);
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Scan now').click());
+    expect(mocks.observeDurableOperation).toHaveBeenCalledTimes(1);
+    const signal = mocks.observeDurableOperation.mock.calls[0]?.[0].signal as AbortSignal;
+    const calls = mocks.directoryBindings.mock.calls.length;
+    await act(async () => root.render(null));
+    expect(signal.aborted).toBe(true);
+    await act(async () => pending.resolve({ kind: 'FINAL' }));
+    expect(mocks.directoryBindings).toHaveBeenCalledTimes(calls);
+    expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
   it('aborts an obsolete path preview and ignores its late result', async () => {
@@ -198,6 +287,36 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
     expect(container.textContent).not.toContain('a.md');
   });
 
+  it('ends stale virtual navigation at the fresh page and uses its cursor on the next intent', async () => {
+    const detail = { binding: binding('binding-a', 'C:\\notes-a'), totalEntries: 3 };
+    mocks.directoryBinding
+      .mockResolvedValueOnce({ ...detail, entries: [entry('old.md')], cursorState: 'CURRENT', nextCursor: 'old-page' })
+      .mockResolvedValueOnce({ ...detail, entries: [entry('fresh.md')], cursorState: 'STALE_RESTARTED', nextCursor: 'fresh-page' })
+      .mockRejectedValue(new Error('navigation must not restart itself'));
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Show entries', 0).click());
+    const first = container.querySelector<HTMLElement>('[data-virtual-index="0"]');
+    if (first === null) throw new Error('missing directory entry');
+    await act(async () => first.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    expect(mocks.directoryBinding).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toContain('fresh.md');
+    expect(container.textContent).not.toContain('old.md');
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[role="list"]')?.getAttribute('aria-busy')).toBe('false');
+    mocks.directoryBinding.mockResolvedValueOnce({
+      ...detail,
+      entries: [entry('second.md'), entry('last.md')],
+      cursorState: 'CURRENT',
+      nextCursor: null,
+    });
+    const fresh = container.querySelector<HTMLElement>('[data-virtual-index="0"]');
+    if (fresh === null) throw new Error('missing fresh directory entry');
+    await act(async () => fresh.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    expect(mocks.directoryBinding).toHaveBeenCalledTimes(3);
+    expect(mocks.directoryBinding).toHaveBeenLastCalledWith('binding-a', { cursor: 'fresh-page' }, expect.any(AbortSignal));
+    expect(container.textContent).toContain('last.md');
+  });
+
   it('drops an obsolete page append when a scan observer replaces the binding list', async () => {
     const first = binding('binding-a', 'C:\\first');
     const refreshed = binding('binding-a', 'C:\\refreshed');
@@ -241,6 +360,23 @@ describe('DirectorySyncPanel replaceable request ownership', () => {
     await act(async () => confirm.reject(new ApiCommandError('DIRECTORY_RETIRE_STALE', 409, undefined)));
     expect(mocks.retireDirectoryBinding).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alertdialog"]')).toBeNull();
+  });
+
+  it.each(['success', 'conflict'] as const)('does not refresh a retired binding after unmount with %s', async (outcome) => {
+    const pending = deferred<unknown>();
+    mocks.retireDirectoryBinding.mockResolvedValueOnce({ executed: false, drainSourceCount: 1 }).mockReturnValueOnce(pending.promise);
+    await act(async () => root.render(<DirectorySyncPanel locale="en" />));
+    await act(async () => button(container, 'Retire binding').click());
+    await act(async () => button(container, 'Confirm retire').click());
+    expect(mocks.retireDirectoryBinding).toHaveBeenCalledTimes(2);
+    await act(async () => root.render(null));
+    await act(async () => {
+      if (outcome === 'success') pending.resolve({ executed: true, drainSourceCount: 1 });
+      else pending.reject(new ApiCommandError('DIRECTORY_RETIRE_STALE', 409, undefined));
+    });
+    expect(mocks.retireDirectoryBinding).toHaveBeenCalledTimes(2);
+    expect(mocks.directoryBindings).toHaveBeenCalledTimes(1);
+    expect(mocks.refresh).not.toHaveBeenCalled();
   });
 
   it('publishes a failure from the current binding list request', async () => {

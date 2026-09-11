@@ -1,13 +1,14 @@
 import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import { type SourceFolder, type SourceLibraryResponse, SourceLibraryResponseSchema } from '@sapilume/core/control-center/sources-contract';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { commandErrorText } from '../api/command-error';
 import { sourcesClient } from '../api/sources-client';
 import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
 import { type VirtualLoadToIndexResult, VirtualWindow } from '../components/VirtualWindow';
 import { globalReadState } from '../display-cache/global-read-state';
-import { cacheResponse, purgeSessionCacheSpace, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
+import { cacheResponse, purgeSessionCacheSpace, readCachedResponse } from '../display-cache/read-model-cache';
+import { sessionCacheRevision } from '../session/session-state';
 import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
@@ -29,21 +30,37 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const [originAgentId, setOriginAgentId] = useState('');
   const [receivedAfter, setReceivedAfter] = useState('');
   const [receivedBefore, setReceivedBefore] = useState('');
-  const [folders, setFolders] = useState<readonly SourceFolder[]>([]);
+  const [folderSnapshot, setFolders] = useState<{ revision: string; value: readonly SourceFolder[] } | null>(null);
   const [newFolderName, setNewFolderName] = useState('');
   const [editFolderName, setEditFolderName] = useState('');
   const [folderParentId, setFolderParentId] = useState('');
-  const [data, setData] = useState<SourceLibraryResponse | null>(null);
-  const [queryError, setQueryError] = useState<unknown | null>(null);
+  const [dataSnapshot, setData] = useState<{ revision: string; value: SourceLibraryResponse } | null>(null);
+  const [queryFailure, setQueryError] = useState<{ revision: string; value: unknown } | null>(null);
+  const [folderFailure, setFolderError] = useState<{ revision: string; value: unknown } | null>(null);
   const [commandError, setCommandError] = useState<unknown | null>(null);
   const [cacheError, setCacheError] = useState<unknown | null>(null);
   const [busy, setBusy] = useState(false);
-  const requestEpoch = useRef(0);
+  const [commandBusy, setCommandBusy] = useState(false);
+  const folderCommand = useRef<AbortController | null>(null);
+  const selectedFolderId = useRef('');
+  const readRequest = useRef<AbortController | null>(null);
   const cacheRevision = sessionCacheRevision(session, 'sources');
   const queryKey = [kind || 'all', coverage || 'all', folderId || 'all', originAgentId || 'all', receivedAfter || 'start', receivedBefore || 'end'].join(':');
   const resetKey = `${cacheRevision}:${queryKey}`;
-  const convergence = useReadModelConvergence(data?.readModel.readiness ?? null, busy, resetKey);
-  const lastResetKey = useRef<string | null>(null);
+  const folders = folderSnapshot?.revision === cacheRevision ? folderSnapshot.value : [];
+  const data = dataSnapshot?.revision === resetKey ? dataSnapshot.value : null;
+  const queryError = queryFailure?.revision === resetKey ? queryFailure.value : folderFailure?.revision === cacheRevision ? folderFailure.value : null;
+  const convergence = useReadModelConvergence(data?.readModel.readiness ?? null, busy || commandBusy, resetKey);
+  useLayoutEffect(() => {
+    void cacheRevision;
+    setCommandBusy(false);
+    setCommandError(null);
+    setCacheError(null);
+    return () => {
+      folderCommand.current?.abort();
+      folderCommand.current = null;
+    };
+  }, [cacheRevision]);
   const sourceQuery = useCallback(
     (cursor?: string) => ({
       cursor,
@@ -56,44 +73,44 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     }),
     [coverage, folderId, kind, originAgentId, receivedAfter, receivedBefore],
   );
-  const invalidateSourcesCache = async () => {
-    if (session === null) return;
+  const invalidateSourcesCache = async (signal: AbortSignal) => {
+    if (session === null || signal.aborted) return;
     try {
       await purgeSessionCacheSpace(session, 'sources');
-      setCacheError(null);
+      if (!signal.aborted) setCacheError(null);
     } catch (failure) {
-      setCacheError(failure);
+      if (!signal.aborted) setCacheError(failure);
     }
-    await refresh().catch(() => undefined);
+    if (!signal.aborted) await refresh().catch(() => undefined);
   };
 
   const loadInitial = useCallback(
-    async (signal?: AbortSignal) => {
-      const epoch = requestEpoch.current;
+    async (signal: AbortSignal) => {
       setBusy(true);
       setQueryError(null);
       try {
         if (session !== null) {
           const cached = await readCachedResponse(SourceLibraryResponseSchema, 'sources', queryKey).catch(() => null);
-          if (cached !== null && epoch === requestEpoch.current) setData(cached.value);
+          if (signal.aborted) return;
+          if (cached !== null) setData({ revision: resetKey, value: cached.value });
         }
         const next = await sourcesClient.sources(sourceQuery(), signal);
-        if (epoch !== requestEpoch.current) return;
+        if (signal.aborted) return;
         if (session !== null) {
           void cacheResponse(session, 'sources', queryKey, next).catch(() => undefined);
         }
-        setData(next);
+        setData({ revision: resetKey, value: next });
       } catch (failure) {
-        if (!signal?.aborted && epoch === requestEpoch.current) setQueryError(failure);
+        if (!signal.aborted) setQueryError({ revision: resetKey, value: failure });
       } finally {
-        if (epoch === requestEpoch.current) setBusy(false);
+        if (!signal.aborted) setBusy(false);
       }
     },
-    [queryKey, session, sourceQuery],
+    [queryKey, session, sourceQuery, resetKey],
   );
   const loadToIndex = async (targetIndex: number): Promise<VirtualLoadToIndexResult> => {
-    const epoch = requestEpoch.current;
-    if (data === null) return { outcome: 'CANCELLED' };
+    const signal = readRequest.current?.signal;
+    if (data === null || signal === undefined || signal.aborted) return { outcome: 'CANCELLED' };
     if (targetIndex < data.rows.length) return { outcome: 'REACHED' };
     setBusy(true);
     setQueryError(null);
@@ -101,47 +118,50 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     const seenCursors = new Set<string>();
     try {
       while (targetIndex >= current.rows.length && current.nextCursor !== null) {
+        if (signal.aborted) return { outcome: 'CANCELLED' };
         if (seenCursors.has(current.nextCursor)) throw new Error('SOURCE_CURSOR_LOOP');
         seenCursors.add(current.nextCursor);
-        const next = await sourcesClient.sources(sourceQuery(current.nextCursor));
-        if (epoch !== requestEpoch.current) return { outcome: 'CANCELLED' };
+        const next = await sourcesClient.sources(sourceQuery(current.nextCursor), signal);
+        if (signal.aborted) return { outcome: 'CANCELLED' };
         current = { ...next, rows: [...current.rows, ...next.rows] };
       }
-      setData(current);
+      setData({ revision: resetKey, value: current });
       return targetIndex < current.rows.length
         ? { outcome: 'REACHED' }
         : { outcome: 'END', lastIndex: current.rows.length === 0 ? null : current.rows.length - 1 };
     } catch (failure) {
-      if (epoch === requestEpoch.current) setQueryError(failure);
+      if (signal.aborted) return { outcome: 'CANCELLED' };
+      setQueryError({ revision: resetKey, value: failure });
       throw failure;
     } finally {
-      if (epoch === requestEpoch.current) setBusy(false);
+      if (!signal.aborted) setBusy(false);
     }
   };
 
   useEffect(() => {
     void convergence.revision;
-    requestEpoch.current += 1;
-    if (lastResetKey.current !== resetKey) {
-      lastResetKey.current = resetKey;
-      setData(null);
-    }
+    void resetKey;
     if (!convergence.visible) {
       setBusy(false);
       return undefined;
     }
     const controller = new AbortController();
+    readRequest.current = controller;
     void loadInitial(controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (readRequest.current === controller) readRequest.current = null;
+    };
   }, [convergence.revision, convergence.visible, loadInitial, resetKey]);
   useEffect(() => {
     const controller = new AbortController();
+    setFolderError(null);
     void sourcesClient
       .sourceFolders(controller.signal)
-      .then((response) => setFolders(response.folders))
-      .catch((failure) => !controller.signal.aborted && setQueryError(failure));
+      .then((response) => !controller.signal.aborted && setFolders({ revision: cacheRevision, value: response.folders }))
+      .catch((failure) => !controller.signal.aborted && setFolderError({ revision: cacheRevision, value: failure }));
     return () => controller.abort();
-  }, []);
+  }, [cacheRevision]);
   const folderOptions = useMemo(() => {
     const children = new Map<string | null, SourceFolder[]>();
     for (const folder of folders) {
@@ -181,31 +201,40 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     });
   }, [folderOptions, folders, selectedFolder]);
   const selectFolder = (nextFolderId: string) => {
+    selectedFolderId.current = nextFolderId;
     const selected = folders.find((folder) => folder.folderId === nextFolderId);
     setFolderId(nextFolderId);
     setEditFolderName(selected?.displayName ?? '');
     setFolderParentId(selected?.parentFolderId ?? '');
   };
   const createFolder = async () => {
-    if (newFolderName.trim().length === 0) return;
-    setBusy(true);
+    if (newFolderName.trim().length === 0 || folderCommand.current !== null) return;
+    const controller = new AbortController();
+    folderCommand.current = controller;
+    setCommandBusy(true);
     setCommandError(null);
     try {
       const created = await sourcesClient.createSourceFolder({
         parentFolderId: folderId || null,
         displayName: newFolderName.trim(),
       });
-      setFolders((current) => [...current, created]);
-      setNewFolderName('');
+      if (controller.signal.aborted) return;
+      setFolders((current) => (current?.revision === cacheRevision ? { ...current, value: [...current.value, created] } : current));
+      setNewFolderName((current) => (current === newFolderName ? '' : current));
     } catch (failure) {
-      setCommandError(failure);
+      if (!controller.signal.aborted) setCommandError(failure);
     } finally {
-      setBusy(false);
+      if (folderCommand.current === controller) {
+        folderCommand.current = null;
+        setCommandBusy(false);
+      }
     }
   };
   const updateFolder = async () => {
-    if (selectedFolder === undefined || editFolderName.trim().length === 0) return;
-    setBusy(true);
+    if (selectedFolder === undefined || editFolderName.trim().length === 0 || folderCommand.current !== null) return;
+    const controller = new AbortController();
+    folderCommand.current = controller;
+    setCommandBusy(true);
     setCommandError(null);
     try {
       const updated = await sourcesClient.updateSourceFolder({
@@ -214,39 +243,66 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
         displayName: editFolderName.trim(),
         expectedFolderRevision: selectedFolder.folderRevision,
       });
-      setFolders((current) => current.map((folder) => (folder.folderId === updated.folderId ? updated : folder)));
-      await invalidateSourcesCache();
+      if (controller.signal.aborted) return;
+      setFolders((current) =>
+        current?.revision === cacheRevision
+          ? {
+              ...current,
+              value: current.value.map((folder) => (folder.folderId === updated.folderId ? updated : folder)),
+            }
+          : current,
+      );
+      await invalidateSourcesCache(controller.signal);
     } catch (failure) {
-      setCommandError(failure);
+      if (!controller.signal.aborted) setCommandError(failure);
     } finally {
-      setBusy(false);
+      if (folderCommand.current === controller) {
+        folderCommand.current = null;
+        setCommandBusy(false);
+      }
     }
   };
   const deleteFolder = async () => {
-    if (selectedFolder === undefined) return;
-    setBusy(true);
+    if (selectedFolder === undefined || folderCommand.current !== null) return;
+    const controller = new AbortController();
+    folderCommand.current = controller;
+    setCommandBusy(true);
     setCommandError(null);
     try {
       const deleted = await sourcesClient.deleteSourceFolder({
         folderId: selectedFolder.folderId,
         expectedFolderRevision: selectedFolder.folderRevision,
       });
+      if (controller.signal.aborted) return;
       const parentFolderId = selectedFolder.parentFolderId;
-      setFolders((current) => mergeDeletedSourceFolder(current, selectedFolder.folderId, deleted));
+      setFolders((current) =>
+        current?.revision === cacheRevision
+          ? {
+              ...current,
+              value: mergeDeletedSourceFolder(current.value, selectedFolder.folderId, deleted),
+            }
+          : current,
+      );
       setData((current) =>
-        current === null
-          ? null
+        current === null || current.revision !== resetKey
+          ? current
           : {
               ...current,
-              rows: current.rows.map((row) => (row.folderId === selectedFolder.folderId ? { ...row, folderId: parentFolderId } : row)),
+              value: {
+                ...current.value,
+                rows: current.value.rows.map((row) => (row.folderId === selectedFolder.folderId ? { ...row, folderId: parentFolderId } : row)),
+              },
             },
       );
-      await invalidateSourcesCache();
-      selectFolder(parentFolderId ?? '');
+      if (selectedFolderId.current === selectedFolder.folderId) selectFolder(parentFolderId ?? '');
+      await invalidateSourcesCache(controller.signal);
     } catch (failure) {
-      setCommandError(failure);
+      if (!controller.signal.aborted) setCommandError(failure);
     } finally {
-      setBusy(false);
+      if (folderCommand.current === controller) {
+        folderCommand.current = null;
+        setCommandBusy(false);
+      }
     }
   };
   const rows = useMemo(() => data?.rows ?? [], [data]);
@@ -322,7 +378,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
               <span className={space.muted}>{locale === 'zh' ? '新文件夹名称' : 'New folder name'}</span>
               <input value={newFolderName} maxLength={512} onChange={(event) => setNewFolderName(event.target.value)} />
             </label>
-            <button type="button" disabled={busy || newFolderName.trim().length === 0} onClick={() => void createFolder()}>
+            <button type="button" disabled={busy || commandBusy || newFolderName.trim().length === 0} onClick={() => void createFolder()}>
               {locale === 'zh' ? (folderId ? '新建子文件夹' : '新建文件夹') : folderId ? 'New child' : 'New folder'}
             </button>
             {selectedFolder === undefined ? null : (
@@ -343,10 +399,10 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                     ))}
                   </select>
                 </label>
-                <button type="button" disabled={busy || editFolderName.trim().length === 0} onClick={() => void updateFolder()}>
+                <button type="button" disabled={busy || commandBusy || editFolderName.trim().length === 0} onClick={() => void updateFolder()}>
                   {locale === 'zh' ? '保存名称和位置' : 'Save name and location'}
                 </button>
-                <button type="button" disabled={busy} onClick={() => void deleteFolder()}>
+                <button type="button" disabled={busy || commandBusy} onClick={() => void deleteFolder()}>
                   {locale === 'zh' ? '删除文件夹' : 'Delete folder'}
                 </button>
               </>

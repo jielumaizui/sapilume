@@ -35,7 +35,7 @@ function argument(args, name, fallback) {
 export function readClassificationRegistry(path) {
   const registry = JSON.parse(readFileSync(path, 'utf8'));
   invariant(registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', 'registry schema');
-  invariant(registry?.schemaVersion === 32, 'registry schema version');
+  invariant(registry?.schemaVersion === 33, 'registry schema version');
   invariant(Array.isArray(registry.objects), 'registry objects');
   const names = new Set();
   for (const entry of registry.objects) {
@@ -67,12 +67,13 @@ export function readClassificationRegistry(path) {
 
 function buildCurrentSchema(migrationsDir) {
   const database = new Database(':memory:');
-  database.pragma('foreign_keys = ON');
+  if (process.platform !== 'win32') database.pragma('foreign_keys = ON');
   try {
+    if (process.platform === 'win32') database.pragma('foreign_keys = ON');
     const migrations = readdirSync(migrationsDir)
       .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/u.test(name))
       .sort();
-    invariant(migrations.length === 32, `expected 32 migrations, found ${migrations.length}`);
+    invariant(migrations.length === 33, `expected 33 migrations, found ${migrations.length}`);
     migrations.forEach((name, index) => {
       invariant(Number(name.slice(0, 4)) === index + 1, `migration sequence at ${name}`);
       const sql = readFileSync(join(migrationsDir, name), 'utf8');
@@ -92,6 +93,14 @@ function buildCurrentSchema(migrationsDir) {
     invariant(database.pragma('foreign_keys', { simple: true }) === 1, 'foreign keys disabled');
     return database;
   } catch (error) {
+    if (process.platform === 'win32') {
+      try {
+        database.close();
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'Schema construction and database cleanup failed');
+      }
+      throw error;
+    }
     database.close();
     throw error;
   }
@@ -159,7 +168,7 @@ export function checkClassification({ registryPath = DEFAULT_REGISTRY, migration
         JSON.stringify({
           schemaFamily: 'sapilume-global-v1',
           payloadKind: 'RUNTIME',
-          schemaVersion: 32,
+          schemaVersion: 33,
           restoreEpoch: 0,
         }),
       'current schema metadata seed',

@@ -2,13 +2,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
-import {
-  CLAUDE_CODE_HOOK_EVENTS,
-  type ClaudeCodeHookExpectation,
-  claudeCodeHookDefinitionDigest,
-  isClaudeCodeSapilumeHookEntry,
-  isExpectedClaudeCodeHook,
-} from './claude-code-hook-definition.js';
+import { type ClaudeCodeHookExpectation, claudeCodeHookDefinitionDigest, claudeCodeHookOwnership } from './claude-code-hook-definition.js';
 import type { ClaudeCodeHookProbe, ClaudeCodeHookStatus } from './claude-code-observation.js';
 
 export type { ClaudeCodeHookExpectation } from './claude-code-hook-definition.js';
@@ -26,7 +20,7 @@ export class FileClaudeCodeHookProbe implements ClaudeCodeHookProbe {
       const settingsPath = join(this.claudeDir, 'settings.json');
       let content: string;
       try {
-        if (!existsSync(settingsPath)) {
+        if (process.platform !== 'win32' && !existsSync(settingsPath)) {
           return Promise.resolve({ configured: false, definitionDigest: null, ownership: 'ABSENT', error: null });
         }
         content = readUtf8RegularFileNoFollow(settingsPath, 4 * 1024 * 1024).content;
@@ -52,29 +46,18 @@ export class FileClaudeCodeHookProbe implements ClaudeCodeHookProbe {
         });
       }
       const hooks = (parsed as Record<string, unknown>)['hooks'];
-      if (typeof hooks !== 'object' || hooks === null || Array.isArray(hooks)) {
-        return Promise.resolve({ configured: false, definitionDigest: null, ownership: 'ABSENT', error: null });
-      }
-      const eventStates = CLAUDE_CODE_HOOK_EVENTS.map((event) => {
-        const entries = (hooks as Record<string, unknown>)[event];
-        const ownedEntries = Array.isArray(entries) ? entries.filter((entry) => isClaudeCodeSapilumeHookEntry(entry, this.expectation!)) : [];
-        return {
-          ownedEntryCount: ownedEntries.length,
-          exact:
-            Array.isArray(entries) &&
-            ownedEntries.length === 1 &&
-            entries.filter((entry) => isExpectedClaudeCodeHook(entry, this.expectation!, event)).length === 1,
-        };
-      });
-      const ownedEntryCount = eventStates.reduce((total, event) => total + event.ownedEntryCount, 0);
-      const configured = eventStates.every((event) => event.exact);
+      const ownership = claudeCodeHookOwnership(hooks, this.expectation);
+      const configured = ownership === 'EXACT';
       return Promise.resolve({
         configured,
         definitionDigest: configured ? claudeCodeHookDefinitionDigest(this.expectation) : null,
-        ownership: configured ? 'EXACT' : ownedEntryCount === 0 ? 'ABSENT' : 'PARTIAL_CONFLICT',
+        ownership,
         error: null,
       });
     } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return Promise.resolve({ configured: false, definitionDigest: null, ownership: 'ABSENT', error: null });
+      }
       return Promise.resolve({
         configured: false,
         definitionDigest: null,

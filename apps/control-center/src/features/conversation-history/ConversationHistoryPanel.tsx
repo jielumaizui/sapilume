@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   ConversationHistoryRangeView,
   ConversationHistoryStreamView,
@@ -69,6 +69,21 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
   const streamsRef = useRef<readonly ConversationHistoryStreamView[] | null>(null);
   const streamNextCursorRef = useRef<string | null>(null);
   const selectedStreamIdRef = useRef<string | null>(null);
+  const lifetime = useRef<object | null>(null);
+  useLayoutEffect(() => {
+    void agentRegistrationId;
+    lifetime.current = {};
+    setBusy(false);
+    setPreview(null);
+    setOperation(null);
+    return () => {
+      lifetime.current = null;
+      refreshController.current?.abort();
+      refreshController.current = null;
+      operationController.current?.abort();
+      operationController.current = null;
+    };
+  }, [agentRegistrationId]);
 
   useEffect(() => {
     if (!agents.some((agent) => agent.agentRegistrationId === agentRegistrationId)) {
@@ -78,6 +93,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
 
   const refresh = useCallback(
     async (preferredStreamId: string | null) => {
+      if (lifetime.current === null) return;
       refreshController.current?.abort();
       const controller = new AbortController();
       refreshController.current = controller;
@@ -97,6 +113,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
         const retainedStreams = streamsRef.current;
         const retainedNextCursor = streamNextCursorRef.current;
         const listed = await conversationHistoryClient.conversationHistoryStreams({ agentRegistrationId, limit: 50 }, controller.signal);
+        if (controller.signal.aborted) return;
         let removedStreamId: string | null = null;
         let detail = null;
         if (preferredStreamId !== null) {
@@ -107,6 +124,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
             else throw failure;
           }
         }
+        if (controller.signal.aborted) return;
         if (detail === null) {
           const fallback = listed.streams[0] ?? null;
           detail =
@@ -149,30 +167,30 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
     setSelectedStreamId(null);
     setSelectedStream(null);
     void refresh(null);
-    return () => refreshController.current?.abort();
   }, [refresh]);
-  useEffect(() => () => operationController.current?.abort(), []);
 
-  const runCommand = async (command: () => Promise<void>) => {
+  const runCommand = async (command: (owner: object) => Promise<void>) => {
+    const owner = lifetime.current;
+    if (owner === null) return;
     setBusy(true);
     setError(null);
     try {
-      await command();
+      await command(owner);
+      if (lifetime.current !== owner) return;
       await refresh(selectedStreamIdRef.current);
     } catch (failure) {
-      setError(failure);
+      if (lifetime.current === owner) setError(failure);
     } finally {
-      setBusy(false);
+      if (lifetime.current === owner) setBusy(false);
     }
   };
 
-  const watchOperation = (watched: HistoryImportOperationView) => {
+  const watchOperation = (watched: HistoryImportOperationView, owner: object) => {
+    if (lifetime.current !== owner) return;
     setOperation(watched);
     operationController.current?.abort();
-    if (historyOperationIsTerminal(watched.state)) {
-      void refresh(selectedStreamIdRef.current);
-      return;
-    }
+    operationController.current = null;
+    if (historyOperationIsTerminal(watched.state)) return;
     const controller = new AbortController();
     operationController.current = controller;
     void observeDurableOperation({
@@ -186,27 +204,28 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
       },
       onTransientError: () => undefined,
     }).then((result) => {
-      if (result.kind !== 'FINAL') return;
+      if (result.kind !== 'FINAL' || lifetime.current !== owner || operationController.current !== controller || controller.signal.aborted) return;
       setOperation(result.receipt.operation);
       void refresh(selectedStreamIdRef.current);
     });
   };
 
   const importRange = (streamId: string, historyRangeId: string) =>
-    runCommand(async () => {
+    runCommand(async (owner) => {
       const requested = await conversationHistoryClient.requestHistoryImport(streamId, [historyRangeId]);
-      watchOperation(requested.operation);
+      watchOperation(requested.operation, owner);
     });
 
   const confirmPreview = () => {
     if (preview === null) return;
-    void runCommand(async () => {
+    void runCommand(async (owner) => {
       try {
         const confirmed = await conversationHistoryClient.confirmHistoryImportPreview(preview.requestId);
+        if (lifetime.current !== owner) return;
         setPreview(null);
-        watchOperation(confirmed.operation);
+        watchOperation(confirmed.operation, owner);
       } catch (failure) {
-        if (failure instanceof ApiCommandError && failure.code === 'HISTORY_IMPORT_PREVIEW_INVALID') setPreview(null);
+        if (lifetime.current === owner && failure instanceof ApiCommandError && failure.code === 'HISTORY_IMPORT_PREVIEW_INVALID') setPreview(null);
         throw failure;
       }
     });
@@ -262,10 +281,11 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
       }
       return targetIndex < ranges.length ? { outcome: 'REACHED' } : { outcome: 'END', lastIndex: ranges.length === 0 ? null : ranges.length - 1 };
     } catch (failure) {
-      if (epoch === refreshEpoch.current) setError(failure);
+      if (epoch !== refreshEpoch.current || controller.signal.aborted) return { outcome: 'CANCELLED' };
+      setError(failure);
       throw failure;
     } finally {
-      if (epoch === refreshEpoch.current) setBusy(false);
+      if (epoch === refreshEpoch.current && !controller.signal.aborted) setBusy(false);
     }
   };
 
@@ -398,12 +418,12 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
                       type="button"
                       disabled={busy}
                       onClick={() =>
-                        void runCommand(async () => {
+                        void runCommand(async (owner) => {
                           const created = await conversationHistoryClient.createHistoryImportPreview(
                             selectedStream.stream.historyStreamId,
                             crypto.randomUUID(),
                           );
-                          setPreview(created.preview);
+                          if (lifetime.current === owner) setPreview(created.preview);
                         })
                       }
                     >

@@ -1,4 +1,4 @@
-import { type ChildProcess, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -39,50 +39,8 @@ function cleanupDatabaseFixture(message: string, directory: string, databases: R
   runAllCleanups(message, [...databases.map((database) => () => closeOpenDatabase(database)), () => removeTemporaryDirectory(directory)]);
 }
 
-const TEST_CHILD_SETTLEMENT_DEADLINE_MS = DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS + 1_000;
-const IPC_DISCONNECT_TEST_LIFECYCLE_DEADLINE_MS = TEST_CHILD_SETTLEMENT_DEADLINE_MS + 5_000;
-
-function waitForChildSettlement(
-  child: ChildProcess,
-  deadlineMs = TEST_CHILD_SETTLEMENT_DEADLINE_MS,
-): Promise<{ readonly code: number | null; readonly signal: NodeJS.Signals | null }> {
-  return new Promise((resolve, reject) => {
-    const finish = (result: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | Error): void => {
-      clearTimeout(timer);
-      child.off('error', onError);
-      child.off('exit', onSettlement);
-      child.off('close', onSettlement);
-      if (result instanceof Error) reject(result);
-      else resolve(result);
-    };
-    const onError = (error: Error): void => finish(error);
-    const onSettlement = (code: number | null, signal: NodeJS.Signals | null): void => finish({ code, signal });
-    const timer = setTimeout(() => finish(new Error('test child settlement deadline expired')), deadlineMs);
-    child.once('error', onError);
-    child.once('exit', onSettlement);
-    child.once('close', onSettlement);
-  });
-}
-
-async function withOwnedTestChild<T>(create: () => ChildProcess, body: (child: ChildProcess) => Promise<T>): Promise<T> {
-  const resources = new TestProcessResourceOwner();
-  let primaryFailure: unknown;
-  let primaryFailed = false;
-  try {
-    return await body(resources.trackChild(create()));
-  } catch (error) {
-    primaryFailed = true;
-    primaryFailure = error;
-    throw error;
-  } finally {
-    try {
-      await resources.close();
-    } catch (cleanupFailure) {
-      if (primaryFailed) throw new AggregateError([primaryFailure, cleanupFailure], 'database backup child fixture cleanup failed');
-      throw cleanupFailure;
-    }
-  }
-}
+const TEST_CHILD_CLOSE_DEADLINE_MS = DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS + 1_000;
+const IPC_DISCONNECT_TEST_LIFECYCLE_DEADLINE_MS = TEST_CHILD_CLOSE_DEADLINE_MS + 5_000;
 
 function fakeLargeBackupDriver(sourcePath: string): { readonly driver: Database.Database; readonly isOpen: () => boolean } {
   writeFileSync(sourcePath, 'source');
@@ -220,36 +178,37 @@ describe('SqliteDatabase backup', () => {
           leafName: 'snapshot.db',
           invalid: (detail) => new Error(detail),
         });
-        await withOwnedTestChild(
-          () =>
-            spawn(
-              process.execPath,
-              [
-                databaseBackupEntrypoint,
-                identity.path,
-                identity.dev.toString(),
-                identity.ino.toString(),
-                target.path,
-                target.dev.toString(),
-                target.ino.toString(),
-                String(target.size),
-                target.mtimeNs.toString(),
-                target.changeNs.toString(),
-                '0',
-                '1',
-              ],
-              {
-                stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-                windowsHide: true,
-              },
-            ),
-          async (child) => {
-            const closed = waitForChildSettlement(child);
-            void closed.catch(() => undefined);
-            child.disconnect();
-            await expect(closed).resolves.toEqual({ code: 70, signal: null });
-          },
+        const resources = new TestProcessResourceOwner();
+        const child = resources.trackChild(
+          spawn(
+            process.execPath,
+            [
+              databaseBackupEntrypoint,
+              identity.path,
+              identity.dev.toString(),
+              identity.ino.toString(),
+              target.path,
+              target.dev.toString(),
+              target.ino.toString(),
+              String(target.size),
+              target.mtimeNs.toString(),
+              target.changeNs.toString(),
+              '0',
+              '1',
+            ],
+            {
+              stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+              windowsHide: true,
+            },
+          ),
         );
+        try {
+          child.disconnect();
+          expect(await resources.waitForChildClose(child, TEST_CHILD_CLOSE_DEADLINE_MS)).toBe(true);
+          expect({ code: child.exitCode, signal: child.signalCode }).toEqual({ code: 70, signal: null });
+        } finally {
+          await resources.close();
+        }
       } finally {
         cleanupDatabaseFixture('backup IPC disconnect fixture cleanup failed', directory, [source]);
       }
@@ -270,31 +229,34 @@ describe('SqliteDatabase backup', () => {
         leafName: 'snapshot.db',
         invalid: (detail) => new Error(detail),
       });
-      await withOwnedTestChild(
-        () =>
-          spawn(
-            process.execPath,
-            [
-              databaseBackupEntrypoint,
-              identity.path,
-              identity.dev.toString(),
-              identity.ino.toString(),
-              target.path,
-              target.dev.toString(),
-              target.ino.toString(),
-              String(target.size),
-              target.mtimeNs.toString(),
-              target.changeNs.toString(),
-              '0',
-              '1',
-              'EXTRA',
-            ],
-            { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true },
-          ),
-        async (child) => {
-          await expect(waitForChildSettlement(child)).resolves.toEqual({ code: 64, signal: null });
-        },
+      const resources = new TestProcessResourceOwner();
+      const child = resources.trackChild(
+        spawn(
+          process.execPath,
+          [
+            databaseBackupEntrypoint,
+            identity.path,
+            identity.dev.toString(),
+            identity.ino.toString(),
+            target.path,
+            target.dev.toString(),
+            target.ino.toString(),
+            String(target.size),
+            target.mtimeNs.toString(),
+            target.changeNs.toString(),
+            '0',
+            '1',
+            'EXTRA',
+          ],
+          { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true },
+        ),
       );
+      try {
+        expect(await resources.waitForChildClose(child, TEST_CHILD_CLOSE_DEADLINE_MS)).toBe(true);
+        expect({ code: child.exitCode, signal: child.signalCode }).toEqual({ code: 64, signal: null });
+      } finally {
+        await resources.close();
+      }
     } finally {
       cleanupDatabaseFixture('backup extra argument fixture cleanup failed', directory, [source]);
     }
@@ -488,6 +450,8 @@ describe('SqliteDatabase backup', () => {
     let snapshot: SqliteDatabase | undefined;
     let concurrentWriter: NodeJS.Timeout | undefined;
     let concurrentWrites = 0;
+    let concurrentWriteFailure: unknown;
+    let concurrentWriteFailed = false;
     let primaryFailure: unknown;
     let primaryFailed = false;
     try {
@@ -510,10 +474,18 @@ describe('SqliteDatabase backup', () => {
           concurrentWriter = undefined;
           return;
         }
-        activeSource.run('INSERT INTO sample (value) VALUES (?)', Buffer.alloc(128 * 1024, concurrentWrites));
-        concurrentWrites += 1;
+        try {
+          activeSource.run('INSERT INTO sample (value) VALUES (?)', Buffer.alloc(128 * 1024, concurrentWrites));
+          concurrentWrites += 1;
+        } catch (error) {
+          concurrentWriteFailed = true;
+          concurrentWriteFailure = error;
+          clearInterval(concurrentWriter);
+          concurrentWriter = undefined;
+        }
       }, 1);
       await activeSource.backup(snapshotPath, undefined, (residentBytes) => workerResidentBytes.push(residentBytes));
+      if (concurrentWriteFailed) throw concurrentWriteFailure;
       snapshot = openWindowsDatabase(snapshotPath, 5_000);
 
       expect(snapshot.get<{ bytes: number }>('SELECT length(value) AS bytes FROM sample WHERE id = 1')).toEqual({ bytes: 64 * 1024 * 1024 });
@@ -522,7 +494,10 @@ describe('SqliteDatabase backup', () => {
       expect(Math.max(...workerResidentBytes)).toBeLessThanOrEqual(256 * 1024 * 1024);
     } catch (error) {
       primaryFailed = true;
-      primaryFailure = error;
+      primaryFailure =
+        concurrentWriteFailed && error !== concurrentWriteFailure
+          ? new AggregateError([error, concurrentWriteFailure], 'live WAL backup and concurrent write failed')
+          : error;
     } finally {
       const cleanupFailures: unknown[] = [];
       if (concurrentWriter !== undefined) clearInterval(concurrentWriter);

@@ -6,9 +6,26 @@ import {
   type CodexCognitionCommandResponse,
   type CodexCognitionCommandStatusResponse,
 } from '@sapilume/contracts/codex-connector-extension-contract';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { CoreClientError } from '@sapilume/agent-connector-bridge/core-client';
 import { buildConnectorMcpServer, type ConnectorMcpHandlers } from './mcp-main.js';
+
+const connections: Array<{ close(): Promise<void> }> = [];
+
+afterEach(async () => {
+  const results = await Promise.allSettled(
+    connections
+      .splice(0)
+      .reverse()
+      .map(async (connection) => connection.close()),
+  );
+  const failures = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+  if (failures.length > 0)
+    throw new AggregateError(
+      failures.map((result) => result.reason),
+      'MCP fixture cleanup failed',
+    );
+});
 
 function statusPayload(): AgentConnectorStatusResponse {
   return {
@@ -32,8 +49,10 @@ function handlers(overrides: Partial<ConnectorMcpHandlers> = {}): ConnectorMcpHa
 }
 
 async function connectClient(server: ReturnType<typeof buildConnectorMcpServer>) {
+  if (process.platform === 'win32') connections.push(server);
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: 'test-client', version: '0.0.0' });
+  if (process.platform === 'win32') connections.push(client);
   await server.connect(serverTransport);
   await client.connect(clientTransport);
   return client;

@@ -38,7 +38,7 @@ import { coreStackServerOptions } from './control-center-stack-binding.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { rotateCoreLogs } from './core-log-rotation.js';
 import { type CoreRuntimePlatformPolicy, coreRuntimePlatformPolicyFor } from './core-runtime-platform-policy.js';
-import { buildCoreStack, type CoreStack } from './core-stack.js';
+import { buildCoreStack, CoreStackStartupFailure, type CoreStack } from './core-stack.js';
 import { ensureOwnedBootstrapCredential, requireOwnedBootstrapCredential } from './credential-ownership.js';
 import { sweepExportStagingDirectories } from './export-composer.js';
 import { enforceOwnerOnlyUmask } from './fs-target-discipline.js';
@@ -61,6 +61,7 @@ const AUTO_OPEN_SETTING_KEY = 'control_center.auto_opened_at_ms';
 const AGENT_CATALOG_SYNC_SETTING_KEY = 'agent_catalog.initial_sync_completed_at_ms';
 
 export interface StartCoreOptions {
+  managedInstallLayout?: import('./install-layout.js').InstallLayout | undefined;
   dataDir?: string | undefined;
   port?: number | undefined;
   platform?: PlatformAdapter | undefined;
@@ -124,10 +125,12 @@ function createCoreStackBuilder(input: {
       portableArchivePlatformPolicy: input.runtimePlatformPolicy.portableArchive,
       readModelPublication: input.runtimePlatformPolicy.readModelPublication,
       createLifecycle: input.runtimePlatformPolicy.createStackLifecycle,
+      readerCancellationSettlementMs: input.runtimePlatformPolicy.readerCancellationSettlementMs,
       admissionGate: input.admissionGate,
       databasePath: input.dbPath,
       installationId: input.installationId,
       requestedDataDir: input.requestedDataDir,
+      managedInstallLayout: options.managedInstallLayout,
       diagnosticsLifecycle:
         lifecycle === undefined
           ? undefined
@@ -620,9 +623,10 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
 
     throw new ControlCenterPortConflict(candidatePorts);
   } catch (error) {
+    const primary = error instanceof CoreStackStartupFailure ? error.cause : error;
     const retirement =
       runtimeComposition === null
-        ? await runtimePlatformPolicy.retireUncomposedStartup(db, instanceLock, builtStack)
+        ? await runtimePlatformPolicy.retireUncomposedStartup(db, instanceLock, error instanceof CoreStackStartupFailure ? error.coreStack : builtStack)
         : await runtimeComposition.retireStartupFailure();
     const cleanupErrors = [...retirement.failures];
     if (retirement.credentialCleanupSafe && !installationPersisted) {
@@ -635,8 +639,8 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       }
     }
     if (cleanupErrors.length > 0) {
-      throw new AggregateError([error, ...cleanupErrors], 'CORE_START_AND_RESOURCE_CLEANUP_FAILED');
+      throw new AggregateError([primary, ...cleanupErrors], 'CORE_START_AND_RESOURCE_CLEANUP_FAILED');
     }
-    throw error;
+    throw primary;
   }
 }

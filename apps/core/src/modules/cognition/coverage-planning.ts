@@ -94,15 +94,15 @@ export function planStreamWindow(input: {
     // resumes the split path, never merges as a whole canonical unit again.
     return chunkOversizedTurn(input, first);
   }
-  const firstTokens = turnTokens(first, input.partialThroughOrdinal, input.splitRevision);
-  if (firstTokens > input.targetTokens || effectiveUnitCount(first, input.partialThroughOrdinal, input.splitRevision) > input.maxSpans) {
+  const firstTokens = turnTokens(first);
+  if (firstTokens > input.targetTokens || first.revisions.length > input.maxSpans) {
     return chunkOversizedTurn(input, first);
   }
   const picked: CoverageTurnFacts[] = [first];
   let tokens = firstTokens;
   let spans = first.revisions.length;
   for (const turn of turns.slice(1)) {
-    const nextTokens = turnTokens(turn, 0, input.splitRevision);
+    const nextTokens = turnTokens(turn);
     if (tokens + nextTokens > input.targetTokens || spans + turn.revisions.length > input.maxSpans) {
       break;
     }
@@ -165,32 +165,8 @@ export function planFileWindow(input: {
   return { kind: 'WINDOW', units: picked, coveredCount: picked.length };
 }
 
-function turnTokens(turn: CoverageTurnFacts, partialThroughOrdinal: number, splitRevision: (unit: CoverageUnitFacts) => readonly CoverageUnitFacts[]): number {
-  return effectiveUnits(turn, partialThroughOrdinal, splitRevision).reduce((sum, unit) => sum + unit.estimatedTokens, 0);
-}
-
-function effectiveUnitCount(
-  turn: CoverageTurnFacts,
-  partialThroughOrdinal: number,
-  splitRevision: (unit: CoverageUnitFacts) => readonly CoverageUnitFacts[],
-): number {
-  return effectiveUnits(turn, partialThroughOrdinal, splitRevision).length;
-}
-
-/** The turn's remaining units: a mid-split first revision contributes only
- * its uncovered paragraph units; an oversized later revision stays its whole
- * canonical unit for the merge estimate (it is split only when chunking). */
-function effectiveUnits(
-  turn: CoverageTurnFacts,
-  partialThroughOrdinal: number,
-  splitRevision: (unit: CoverageUnitFacts) => readonly CoverageUnitFacts[],
-): readonly CoverageUnitFacts[] {
-  const first = turn.revisions[0];
-  if (first === undefined || partialThroughOrdinal === 0) {
-    return turn.revisions;
-  }
-  const rest = splitRevision(first).slice(partialThroughOrdinal);
-  return [...rest, ...turn.revisions.slice(1)];
+function turnTokens(turn: CoverageTurnFacts): number {
+  return turn.revisions.reduce((sum, unit) => sum + unit.estimatedTokens, 0);
 }
 
 /**

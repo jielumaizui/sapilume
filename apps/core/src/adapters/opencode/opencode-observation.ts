@@ -162,7 +162,7 @@ export const OPENCODE_PLUGIN_NOT_PROBED: OpenCodePluginStatus = {
   error: 'plugin probe has not run',
 };
 
-function compareVersions(left: string, right: string): number | null {
+export function compareOpenCodeVersions(left: string, right: string): number | null {
   const leftParts = /^(\d+)\.(\d+)\.(\d+)$/.exec(left);
   const rightParts = /^(\d+)\.(\d+)\.(\d+)$/.exec(right);
   if (leftParts === null || rightParts === null) return null;
@@ -207,13 +207,12 @@ export function openCodeObservedState(
     return result('ERROR', 'OPENCODE_PROBE_FAILED');
   }
   if (detection.cli.version === null) return result('WAITING_FOR_AGENT', 'OPENCODE_NOT_FOUND');
-  const versionOrder = compareVersions(detection.cli.version, policy.minSupportedVersion);
-  if (versionOrder === null || versionOrder < 0) return result('INCOMPATIBLE', 'OPENCODE_VERSION_UNSUPPORTED');
+  if ((compareOpenCodeVersions(detection.cli.version, policy.minSupportedVersion) ?? -1) < 0) return result('INCOMPATIBLE', 'OPENCODE_VERSION_UNSUPPORTED');
   if (!plugin.configured) return result('CONNECTING', 'OPENCODE_PLUGIN_NOT_CONFIGURED');
   if (plugin.definitionDigest === null) return result('ERROR', 'OPENCODE_PLUGIN_DAMAGED');
   if (detection.installationId === null) return result('ERROR', 'OPENCODE_PLUGIN_DAMAGED');
   if (link.binding === null) return result('CONNECTING', 'OPENCODE_REBIND_REQUIRED');
-  if (detection.installationId !== null && link.binding.agentInstallationId !== detection.installationId) {
+  if (link.binding.agentInstallationId !== detection.installationId) {
     return result('REBIND_REQUIRED', 'BINDING_CONFLICT');
   }
   if (link.binding.observedPluginDefinitionDigest !== plugin.definitionDigest) {

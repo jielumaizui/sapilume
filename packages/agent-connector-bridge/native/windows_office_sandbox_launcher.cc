@@ -9,10 +9,22 @@
 #include <io.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 #include <vector>
 
 namespace {
+
+void terminate_sandbox(HANDLE job, HANDLE process, UINT reason) {
+  if (!TerminateJobObject(job, reason))
+    std::fprintf(stderr, "OFFICE_SANDBOX_JOB_TERMINATION_FAILED:%lu\n", GetLastError());
+  if (WaitForSingleObject(process, 0) != WAIT_OBJECT_0 && !TerminateProcess(process, reason))
+    std::fprintf(stderr, "OFFICE_SANDBOX_PROCESS_TERMINATION_FAILED:%lu\n", GetLastError());
+  const DWORD settled = WaitForSingleObject(process, 5'000);
+  if (settled != WAIT_OBJECT_0)
+    std::fprintf(stderr, "OFFICE_SANDBOX_PROCESS_UNSETTLED:%lu:%lu\n", settled,
+                 settled == WAIT_FAILED ? GetLastError() : ERROR_TIMEOUT);
+}
 
 HANDLE open_parent_process() {
   const DWORD self = GetCurrentProcessId();
@@ -397,9 +409,7 @@ int wmain(int argc, wchar_t** argv) {
       launch_error = 75;
   }
   if (launch_error != 0) {
-    TerminateJobObject(job, static_cast<UINT>(launch_error));
-    TerminateProcess(process.hProcess, static_cast<UINT>(launch_error));
-    WaitForSingleObject(process.hProcess, INFINITE);
+    terminate_sandbox(job, process.hProcess, static_cast<UINT>(launch_error));
     if (parent_process != nullptr)
       CloseHandle(parent_process);
     CloseHandle(process.hThread);
@@ -415,15 +425,16 @@ int wmain(int argc, wchar_t** argv) {
   CloseHandle(process.hThread);
   const HANDLE wait_handles[] = {process.hProcess, parent_process};
   const DWORD completed = WaitForMultipleObjects(2, wait_handles, FALSE, INFINITE);
-  if (completed == WAIT_OBJECT_0 + 1) {
-    TerminateJobObject(job, 76);
-    WaitForSingleObject(process.hProcess, INFINITE);
-  } else if (completed != WAIT_OBJECT_0) {
-    TerminateJobObject(job, 77);
-    WaitForSingleObject(process.hProcess, INFINITE);
-  }
   DWORD exit_code = 72;
-  GetExitCodeProcess(process.hProcess, &exit_code);
+  if (completed == WAIT_OBJECT_0 + 1) {
+    exit_code = 76;
+    terminate_sandbox(job, process.hProcess, exit_code);
+  } else if (completed != WAIT_OBJECT_0) {
+    exit_code = 77;
+    terminate_sandbox(job, process.hProcess, exit_code);
+  } else {
+    GetExitCodeProcess(process.hProcess, &exit_code);
+  }
   CloseHandle(parent_process);
   CloseHandle(process.hProcess);
   CloseHandle(job);

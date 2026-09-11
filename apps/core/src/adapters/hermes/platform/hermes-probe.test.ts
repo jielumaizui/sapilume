@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../../../support/resource-cleanup.js';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,7 +13,12 @@ function directory(): string {
   return value;
 }
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  const cleanups: Array<() => void> = [];
+  while (directories.length > 0) {
+    const directory = directories.pop()!;
+    cleanups.push(() => rmSync(directory, { recursive: true, force: true }));
+  }
+  productionResourceCleanupPolicy.run('Hermes probe fixture cleanup failed', cleanups);
 });
 
 describe('HermesInstallationProbe', () => {
@@ -48,6 +54,7 @@ describe('HermesInstallationProbe', () => {
     ).resolves.toMatchObject({ cli: { version: null, error: expect.stringMatching(/unparseable/u) } });
     await expect(
       new HermesInstallationProbe(1_000, {
+        ...(process.platform === 'win32' ? { hermesHome: directory() } : {}),
         versionRunner: async () => ({ output: null, error: null }),
       }).probeHermes(),
     ).resolves.toMatchObject({ cli: { version: null, error: null } });

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import {
   assertNonSymlinkDirectory,
@@ -12,6 +12,8 @@ import {
 import {
   CLAUDE_CODE_HOOK_EVENTS,
   type ClaudeCodeHookExpectation,
+  claudeCodeHookCommand,
+  claudeCodeHookOwnership,
   claudeCodeExpectedHook,
   claudeCodeHookDefinitionDigest,
   isClaudeCodeSapilumeHookEntry,
@@ -19,6 +21,7 @@ import {
 } from './claude-code-hook-definition.js';
 import { FileClaudeCodeHookProbe } from './claude-code-hook-probe.js';
 import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-installation-identity.js';
+import { canonicalJson, canonicalJsonScj1 } from '../../support/canonical-json.js';
 
 const SETTINGS_FILENAME = 'settings.json';
 
@@ -30,7 +33,7 @@ export class ClaudeCodeHookInstallFailed extends Error {
   }
 }
 
-export type ClaudeCodeHookOwnership = 'ABSENT' | 'EXACT' | 'PARTIAL_CONFLICT';
+export type ClaudeCodeHookOwnership = ReturnType<typeof claudeCodeHookOwnership>;
 
 export interface ClaudeCodeSettingsFiles {
   read(path: string, maxBytes: number): string | null;
@@ -90,6 +93,7 @@ function updatedSettings(
     }
     const retained: unknown[] = ((entries as unknown[] | undefined) ?? []).flatMap((entry): unknown[] => {
       const repaired = withoutClaudeCodeSapilumeHookCommand(entry, expectation);
+      if (process.platform === 'win32' && repaired === entry) return [entry];
       if (repaired !== entry) changed = true;
       return repaired === null ? [] : [repaired];
     });
@@ -104,6 +108,75 @@ function updatedSettings(
   if (Object.keys(hooks).length === 0) delete next['hooks'];
   else next['hooks'] = hooks;
   return { settings: next, changed };
+}
+
+interface ClaudeHookGroupState {
+  readonly index: number;
+  readonly retainedIndex: number | null;
+  readonly shell: string | null;
+  readonly commands: readonly { readonly index: number; readonly value: string }[];
+}
+
+interface ClaudeHookState {
+  readonly schema: 'CLAUDE_HOOK_STATE_V1';
+  readonly events: readonly {
+    readonly present: boolean;
+    readonly foreignDigest: string;
+    readonly groups: readonly ClaudeHookGroupState[];
+  }[];
+}
+
+/** Only owned commands and their positions are persisted; foreign entries remain in settings. */
+function captureHookState(settings: Record<string, unknown>, expectation: ClaudeCodeHookExpectation): string {
+  const hooks = settings['hooks'];
+  if (typeof hooks !== 'object' || hooks === null || Array.isArray(hooks)) {
+    throw new ClaudeCodeHookInstallFailed('hook prestate requires an existing hooks object');
+  }
+  const command = claudeCodeHookCommand(expectation);
+  const state: ClaudeHookState = {
+    schema: 'CLAUDE_HOOK_STATE_V1',
+    events: CLAUDE_CODE_HOOK_EVENTS.map((event) => {
+      const entries = (hooks as Record<string, unknown>)[event];
+      if (entries !== undefined && !Array.isArray(entries)) throw new ClaudeCodeHookInstallFailed('hook event prestate is invalid');
+      const foreign: unknown[] = [];
+      const groups: ClaudeHookGroupState[] = [];
+      for (const [index, value] of ((entries ?? []) as unknown[]).entries()) {
+        const retained = withoutClaudeCodeSapilumeHookCommand(value, expectation);
+        if (retained !== value) {
+          const entry = value as Record<string, unknown>;
+          const commands: Array<{ index: number; value: string }> = [];
+          for (const [commandIndex, hook] of (entry['hooks'] as unknown[]).entries()) {
+            if (typeof hook !== 'object' || hook === null || Array.isArray(hook) || (hook as Record<string, unknown>)['command'] !== command) continue;
+            const owned = hook as Record<string, unknown>;
+            if (
+              Object.keys(owned).some((key) => !['type', 'command', 'timeout'].includes(key)) ||
+              (owned['type'] !== undefined && typeof owned['type'] !== 'string') ||
+              (owned['timeout'] !== undefined && (typeof owned['timeout'] !== 'number' || !Number.isFinite(owned['timeout'])))
+            ) {
+              throw new ClaudeCodeHookInstallFailed('owned hook has unsupported prestate fields');
+            }
+            commands.push({ index: commandIndex, value: canonicalJson(owned) });
+          }
+          let shell: string | null = null;
+          if (retained === null) {
+            if (
+              Object.keys(entry).some((key) => key !== 'hooks' && key !== 'matcher') ||
+              (entry['matcher'] !== undefined && typeof entry['matcher'] !== 'string')
+            ) {
+              throw new ClaudeCodeHookInstallFailed('owned hook group has unsupported prestate fields');
+            }
+            shell = canonicalJson(entry['matcher'] === undefined ? {} : { matcher: entry['matcher'] });
+          }
+          groups.push({ index, retainedIndex: retained === null ? null : foreign.length, shell, commands });
+        }
+        if (retained !== null || retained === value) foreign.push(retained);
+      }
+      return { present: entries !== undefined, foreignDigest: createHash('sha256').update(canonicalJson(foreign)).digest('hex'), groups };
+    }),
+  };
+  const encoded = canonicalJsonScj1(state);
+  if (Buffer.byteLength(encoded) > 256 * 1024) throw new ClaudeCodeHookInstallFailed('hook prestate exceeds its byte bound');
+  return encoded;
 }
 
 function readOwnedInstallationId(path: string): string | null {
@@ -183,6 +256,86 @@ export class ClaudeCodeHookInstaller {
     const ownership = observed.ownership ?? (observed.configured ? 'EXACT' : 'ABSENT');
     if (ownership === 'EXACT' && observed.definitionDigest !== this.hookDefinition().definitionDigest) return 'PARTIAL_CONFLICT';
     return ownership;
+  }
+
+  async captureHooksState(): Promise<string> {
+    if (process.platform !== 'win32') throw new ClaudeCodeHookInstallFailed('hook prestate is Windows-only');
+    const content = this.settingsFiles.read(this.hookDefinition().path, 4 * 1024 * 1024);
+    if (content === null) throw new ClaudeCodeHookInstallFailed('hook prestate settings are absent');
+    return captureHookState(parseSettings(content), this.expectation);
+  }
+
+  async restoreHooksState(beforeState: string): Promise<void> {
+    if (process.platform !== 'win32') throw new ClaudeCodeHookInstallFailed('hook prestate is Windows-only');
+    if (Buffer.byteLength(beforeState) > 256 * 1024) throw new ClaudeCodeHookInstallFailed('hook prestate exceeds its byte bound');
+    const before = JSON.parse(beforeState) as ClaudeHookState;
+    if (before?.schema !== 'CLAUDE_HOOK_STATE_V1' || !Array.isArray(before.events) || before.events.length !== CLAUDE_CODE_HOOK_EVENTS.length) {
+      throw new ClaudeCodeHookInstallFailed('hook prestate schema is invalid');
+    }
+    const settingsPath = this.hookDefinition().path;
+    const content = this.settingsFiles.read(settingsPath, 4 * 1024 * 1024);
+    if (content === null) throw new ClaudeCodeHookInstallFailed('hook settings disappeared before restoration');
+    const current = parseSettings(content);
+    if (captureHookState(current, this.expectation) === beforeState) return;
+    if (claudeCodeHookOwnership(current['hooks'], this.expectation) !== 'EXACT')
+      throw new ClaudeCodeHookInstallFailed('hook definition changed before restoration');
+    const next = updatedSettings(current, this.expectation, false).settings;
+    const hooks = { ...(next['hooks'] as Record<string, unknown> | undefined) };
+    for (const [eventIndex, event] of CLAUDE_CODE_HOOK_EVENTS.entries()) {
+      const state = before.events[eventIndex]!;
+      const foreign = (hooks[event] ?? []) as unknown[];
+      if (createHash('sha256').update(canonicalJson(foreign)).digest('hex') !== state.foreignDigest) {
+        throw new ClaudeCodeHookInstallFailed('foreign hook entries changed before restoration');
+      }
+      const entries = [...foreign];
+      if (!Array.isArray(state.groups)) throw new ClaudeCodeHookInstallFailed('hook prestate groups are invalid');
+      let previousIndex = -1;
+      for (const group of state.groups) {
+        if (!Number.isSafeInteger(group.index) || group.index <= previousIndex || group.index > entries.length || !Array.isArray(group.commands)) {
+          throw new ClaudeCodeHookInstallFailed('hook prestate group position is invalid');
+        }
+        previousIndex = group.index;
+        let entry: Record<string, unknown>;
+        if (group.retainedIndex === null) {
+          if (typeof group.shell !== 'string') throw new ClaudeCodeHookInstallFailed('hook prestate group shell is absent');
+          entry = { ...parseSettings(group.shell), hooks: [] };
+          entries.splice(group.index, 0, entry);
+        } else {
+          if (
+            !Number.isSafeInteger(group.retainedIndex) ||
+            group.retainedIndex < 0 ||
+            group.shell !== null ||
+            entries[group.index] !== foreign[group.retainedIndex]
+          ) {
+            throw new ClaudeCodeHookInstallFailed('hook prestate retained group differs');
+          }
+          entry = { ...(entries[group.index] as Record<string, unknown>) };
+          entries[group.index] = entry;
+        }
+        const commands = [...(entry['hooks'] as unknown[])];
+        let previousCommand = -1;
+        for (const restored of group.commands) {
+          if (
+            !Number.isSafeInteger(restored.index) ||
+            restored.index <= previousCommand ||
+            restored.index > commands.length ||
+            typeof restored.value !== 'string'
+          ) {
+            throw new ClaudeCodeHookInstallFailed('hook prestate command position is invalid');
+          }
+          previousCommand = restored.index;
+          commands.splice(restored.index, 0, JSON.parse(restored.value));
+        }
+        entry['hooks'] = commands;
+      }
+      if (state.present) hooks[event] = entries;
+      else delete hooks[event];
+    }
+    next['hooks'] = hooks;
+    // Re-encoding checks every persisted field and the exact owned command before publication.
+    if (captureHookState(next, this.expectation) !== beforeState) throw new ClaudeCodeHookInstallFailed('hook prestate cannot be reconstructed exactly');
+    this.settingsFiles.replace(settingsPath, content, `${JSON.stringify(next, null, 2)}\n`);
+    if ((await this.captureHooksState()) !== beforeState) throw new ClaudeCodeHookInstallFailed('restored hook prestate differs');
   }
 
   queryInstallationIdentity(installationId: string): boolean {

@@ -6,18 +6,21 @@ import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.j
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { ActivityLog } from './activity-log.js';
+import { productionResourceCleanupPolicy } from './resource-cleanup.js';
 import { recordActivityAfterCommit, type ActivitySupportProjection } from './activity-log-support.js';
 
 let dir: string | null = null;
 let db: SqliteDatabase | null = null;
 
 afterEach(() => {
-  if (db?.isOpen) {
-    db.close();
-  }
-  if (dir !== null) {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  productionResourceCleanupPolicy.run('activity log fixture cleanup failed', [
+    () => {
+      if (db?.isOpen) db.close();
+    },
+    () => {
+      if (dir !== null) rmSync(dir, { recursive: true, force: true });
+    },
+  ]);
   db = null;
   dir = null;
 });

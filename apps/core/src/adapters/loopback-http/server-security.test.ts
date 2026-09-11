@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -12,6 +13,11 @@ import { freePort, loopbackHttp as http, type TestHttpResult } from '../../test-
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { buildControlCenterServer, NonLoopbackBindRejected } from './server.js';
 import type { ControlCenterServerOptions } from './server-dependencies.js';
+import { CognitionOrganization } from '../../modules/cognition/cognition-organization.js';
+import { CognitionOrganizationStore } from '../sqlite/cognition-organization-store.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { SqliteCognitionRepository } from '../sqlite/cognition-repository.js';
+import { insertFinalRevision } from '../../test-support/global-cognition-test-support.js';
 
 const tempDirectories: string[] = [];
 const runningCores: RunningCore[] = [];
@@ -262,6 +268,194 @@ describe('Control Center loopback HTTP boundary', () => {
     });
     expect(changed.status).toBe(200);
     expect(JSON.parse(changed.body)).toMatchObject({ userControl: { locale: 'zh' } });
+
+    if (process.platform === 'win32') {
+      const parent = core.stack.cognition.createCollection('HTTP parent', null, 'http-parent-collection');
+      const child = core.stack.cognition.createCollection('HTTP child', null, 'http-child-collection');
+      const generations = core.stack.db.get('SELECT * FROM dl_owner_generation_watermarks WHERE metadata_id = 1');
+      const requestOrganization = (path: string, method: 'PATCH' | 'PUT' | 'DELETE', body: unknown = {}) => {
+        const payload = JSON.stringify(body);
+        return http({
+          port: core.port,
+          path,
+          method,
+          headers: {
+            ...authorizedHeaders,
+            'content-type': 'application/json',
+            'content-length': String(Buffer.byteLength(payload)),
+          },
+          body: payload,
+        });
+      };
+      const rename = await requestOrganization(`/api/v1/collections/${parent.collectionId}`, 'PATCH', { displayName: 'HTTP renamed parent' });
+      expect(rename.status, rename.body).toBe(200);
+      expect(core.stack.db.get('SELECT display_name FROM cg_collections WHERE collection_id = ?', parent.collectionId)).toEqual({
+        display_name: 'HTTP renamed parent',
+      });
+      const edgePath = `/api/v1/collections/${parent.collectionId}/children/${child.collectionId}`;
+      for (let replay = 0; replay < 2; replay += 1) {
+        const nested = await requestOrganization(edgePath, 'PUT');
+        expect(nested.status, nested.body).toBe(200);
+      }
+      expect(
+        core.stack.db.all('SELECT parent_collection_id, child_collection_id FROM cg_collection_edges WHERE parent_collection_id = ?', parent.collectionId),
+      ).toEqual([{ parent_collection_id: parent.collectionId, child_collection_id: child.collectionId }]);
+      const cycle = await requestOrganization(`/api/v1/collections/${child.collectionId}/children/${parent.collectionId}`, 'PUT');
+      expect(cycle.status, cycle.body).toBe(409);
+      expect(JSON.parse(cycle.body)).toEqual({ error: { code: 'COGNITION_ORGANIZATION_CONFLICT' } });
+      const unnested = await requestOrganization(edgePath, 'DELETE');
+      expect(unnested.status, unnested.body).toBe(200);
+      expect(core.stack.db.all('SELECT * FROM cg_collection_edges WHERE parent_collection_id = ?', parent.collectionId)).toEqual([]);
+      const nestedAgain = await requestOrganization(edgePath, 'PUT');
+      expect(nestedAgain.status, nestedAgain.body).toBe(200);
+      const removed = await requestOrganization(`/api/v1/collections/${parent.collectionId}`, 'DELETE');
+      expect(removed.status, removed.body).toBe(200);
+      expect(core.stack.db.get('SELECT collection_id FROM cg_collections WHERE collection_id = ?', parent.collectionId)).toBeUndefined();
+      expect(core.stack.db.get('SELECT collection_id FROM cg_collections WHERE collection_id = ?', child.collectionId)).toEqual({
+        collection_id: child.collectionId,
+      });
+      expect(core.stack.db.all('SELECT * FROM cg_collection_edges WHERE parent_collection_id = ?', parent.collectionId)).toEqual([]);
+      expect(core.stack.db.get('SELECT * FROM dl_owner_generation_watermarks WHERE metadata_id = 1')).toEqual(generations);
+      const catalog = await http({ port: core.port, path: '/api/v1/cognition-organization-catalog?kind=COLLECTIONS&limit=1', headers: sessionHeaders });
+      expect(catalog.status, catalog.body).toBe(200);
+      expect(JSON.parse(catalog.body)).toMatchObject({ topics: [], collections: [{ collectionId: child.collectionId }], nextCursor: null });
+      const currentUser = core.stack.db.get<{ user_id: string }>('SELECT user_id FROM uc_users LIMIT 1')!;
+      const organizations = new CognitionOrganization(
+        new CognitionOrganizationStore(core.stack.db, new ReadModelStore(core.stack.db)),
+        () => currentUser.user_id,
+      );
+      const cognitionRepository = new SqliteCognitionRepository(core.stack.db, new ReadModelStore(core.stack.db));
+      core.stack.db.transaction(() => {
+        const digest = createHash('sha256').update('test').digest('hex');
+        core.stack.db.run(
+          `INSERT INTO se_sources (source_id, user_id, source_kind, stable_origin_key, source_generation, lifecycle_state, created_at_ms)
+          VALUES ('source-1', ?, 'FILE', ?, 1, 'ACTIVE', 1)`,
+          currentUser.user_id,
+          Buffer.from('http-organization-source'),
+        );
+        core.stack.db.run(
+          `INSERT INTO se_content_objects (content_id, sha256, byte_length, payload, created_at_ms)
+          VALUES ('content-1', ?, 4, ?, 1)`,
+          digest,
+          Buffer.from('test'),
+        );
+        core.stack.db.run(`INSERT INTO se_source_revisions (source_revision_id, source_id, revision_seq, revision_kind, completeness, content_id,
+          permission_generation_observed, deletion_generation_observed, committed_at_ms)
+          VALUES ('source-revision-1', 'source-1', 1, 'FILE_IMPORTED', 'COMPLETE', 'content-1', 0, 0, 1)`);
+        core.stack.db.run(`INSERT INTO se_evidence (evidence_id, source_revision_id, role, fragment_ordinal, created_at_ms)
+          VALUES ('evidence-1', 'source-revision-1', 'DOCUMENT', 0, 1)`);
+        core.stack.db.run(
+          `INSERT INTO se_evidence_spans (evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte, quote_sha256, created_at_ms)
+          VALUES ('span-1', 'evidence-1', 0, 4, ?, 1)`,
+          digest,
+        );
+        cognitionRepository.insertTrigger({
+          triggerId: 'trigger-1',
+          kind: 'EXPLICIT_COMMAND',
+          sourceRevisionId: 'source-revision-1',
+          observedDeletionGeneration: 0,
+          processorVersion: 'http-organization-fixture',
+          priority: 1,
+          createdAtMs: 1,
+          requestIdFingerprint: null,
+          subjectKey: null,
+        });
+        cognitionRepository.insertOperation({
+          operationId: 'operation-1',
+          operationKind: 'INTERPRETATION',
+          triggerId: 'trigger-1',
+          state: 'applying',
+          inputDigest: 'http-organization-fixture',
+          permissionSnapshot: null,
+          interpretationRounds: 1,
+          retryCount: 0,
+          nextRunAtMs: null,
+          waitingDeadlineMs: null,
+          lastErrorCode: null,
+          claimToken: 'http-fixture-claim',
+          claimedAtMs: Date.now(),
+          leaseUntilMs: Date.now() + 60_000,
+          resultRevisionId: null,
+          failureCode: null,
+          createdAtMs: 1,
+          updatedAtMs: 1,
+          terminalAtMs: null,
+        });
+        insertFinalRevision(cognitionRepository, 'http-organized-cognition', 'http-organized-revision', 'WorldClaim');
+      });
+      const contentBefore = core.stack.db.get('SELECT * FROM se_content_objects WHERE content_id = ?', 'content-1');
+      const revisionBefore = core.stack.db.get('SELECT * FROM cg_revisions WHERE cognitive_revision_id = ?', 'http-organized-revision');
+      const sourceBefore = core.stack.db.get('SELECT * FROM se_sources WHERE source_id = ?', 'source-1');
+      const otherCollection = core.stack.cognition.createCollection('HTTP other collection', null, 'http-other-collection');
+      for (const collection of [child, otherCollection]) {
+        for (let replay = 0; replay < 2; replay += 1) {
+          const joined = await requestOrganization(`/api/v1/cognitions/http-organized-cognition/collections/${collection.collectionId}`, 'PUT');
+          expect(joined.status, joined.body).toBe(200);
+        }
+      }
+      expect(
+        core.stack.db.all('SELECT collection_id FROM cg_collection_items WHERE cognition_id = ? ORDER BY collection_id', 'http-organized-cognition'),
+      ).toEqual([child.collectionId, otherCollection.collectionId].sort().map((collection_id) => ({ collection_id })));
+      const deletedMembershipCollection = await requestOrganization(`/api/v1/collections/${otherCollection.collectionId}`, 'DELETE');
+      expect(deletedMembershipCollection.status, deletedMembershipCollection.body).toBe(200);
+      expect(core.stack.db.all('SELECT collection_id FROM cg_collection_items WHERE cognition_id = ?', 'http-organized-cognition')).toEqual([
+        { collection_id: child.collectionId },
+      ]);
+      expect(core.stack.db.get('SELECT * FROM se_content_objects WHERE content_id = ?', 'content-1')).toEqual(contentBefore);
+      expect(core.stack.db.get('SELECT * FROM se_sources WHERE source_id = ?', 'source-1')).toEqual(sourceBefore);
+      expect(core.stack.db.get('SELECT * FROM cg_revisions WHERE cognitive_revision_id = ?', 'http-organized-revision')).toEqual(revisionBefore);
+      const suggested = organizations.suggestTopic('HTTP suggested topic', null);
+      expect(suggested.authorizedByUserId).toBeNull();
+      const suggestedBefore = await http({ port: core.port, path: '/api/v1/cognition-organization-catalog?kind=SUGGESTED_TOPICS', headers: sessionHeaders });
+      expect(suggestedBefore.status, suggestedBefore.body).toBe(200);
+      expect(JSON.parse(suggestedBefore.body).topics).toEqual([
+        expect.objectContaining({ topicId: suggested.topicId, state: 'SUGGESTED', authorizedByUserId: null }),
+      ]);
+      const topicPath = `/api/v1/topics/${suggested.topicId}`;
+      const unauthorizedConfirmation = await http({
+        port: core.port,
+        path: topicPath,
+        method: 'PATCH',
+        headers: { ...jsonHeaders, origin: canonical.origin },
+        body: JSON.stringify({ displayName: 'Untrusted rename' }),
+      });
+      expect(unauthorizedConfirmation.status, unauthorizedConfirmation.body).toBe(401);
+      expect(core.stack.db.get('SELECT state, authorized_by_user_id FROM cg_topics WHERE topic_id = ?', suggested.topicId)).toEqual({
+        state: 'SUGGESTED',
+        authorized_by_user_id: null,
+      });
+      for (let replay = 0; replay < 2; replay += 1) {
+        const corrected = await requestOrganization(topicPath, 'PATCH', { displayName: 'User corrected HTTP topic' });
+        expect(corrected.status, corrected.body).toBe(200);
+        expect(JSON.parse(corrected.body)).toMatchObject({ topicId: suggested.topicId, state: 'CORRECTED', authorizedByUserId: currentUser.user_id });
+      }
+      const suggestedAfter = await http({ port: core.port, path: '/api/v1/cognition-organization-catalog?kind=SUGGESTED_TOPICS', headers: sessionHeaders });
+      expect(suggestedAfter.status, suggestedAfter.body).toBe(200);
+      expect(JSON.parse(suggestedAfter.body).topics).toEqual([]);
+      expect(core.stack.db.get('SELECT display_name, state, authorized_by_user_id FROM cg_topics WHERE topic_id = ?', suggested.topicId)).toEqual({
+        display_name: 'User corrected HTTP topic',
+        state: 'CORRECTED',
+        authorized_by_user_id: currentUser.user_id,
+      });
+      const secondTopic = core.stack.cognition.createTopic('HTTP second topic', 'http-organized-cognition', 'http-second-topic');
+      const topicMembershipPath = `/api/v1/cognitions/http-organized-cognition/topics/${suggested.topicId}`;
+      for (let replay = 0; replay < 2; replay += 1) {
+        const joinedTopic = await requestOrganization(topicMembershipPath, 'PUT');
+        expect(joinedTopic.status, joinedTopic.body).toBe(200);
+      }
+      expect(core.stack.db.all('SELECT topic_id FROM cg_topic_memberships WHERE cognition_id = ? ORDER BY topic_id', 'http-organized-cognition')).toEqual(
+        [suggested.topicId, secondTopic.topicId].sort().map((topic_id) => ({ topic_id })),
+      );
+      const removedTopicMembership = await requestOrganization(topicMembershipPath, 'DELETE');
+      expect(removedTopicMembership.status, removedTopicMembership.body).toBe(200);
+      expect(core.stack.db.all('SELECT topic_id FROM cg_topic_memberships WHERE cognition_id = ?', 'http-organized-cognition')).toEqual([
+        { topic_id: secondTopic.topicId },
+      ]);
+      expect(core.stack.db.get('SELECT topic_id FROM cg_topics WHERE topic_id = ?', suggested.topicId)).toEqual({ topic_id: suggested.topicId });
+      expect(core.stack.db.get('SELECT * FROM cg_revisions WHERE cognitive_revision_id = ?', 'http-organized-revision')).toEqual(revisionBefore);
+      expect(core.stack.db.get('SELECT * FROM se_content_objects WHERE content_id = ?', 'content-1')).toEqual(contentBefore);
+      expect(core.stack.db.get('SELECT * FROM dl_owner_generation_watermarks WHERE metadata_id = 1')).toEqual(generations);
+    }
 
     const legacyProjectCommand = await http({
       port: core.port,

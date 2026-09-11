@@ -15,14 +15,25 @@ const SMALL_BUDGET = {
 
 function fixture(records, assets, html = '') {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-bundle-budget-'));
-  mkdirSync(join(root, '.vite'));
-  mkdirSync(join(root, 'assets'));
-  writeFileSync(join(root, '.vite', 'manifest.json'), JSON.stringify(records));
-  writeFileSync(join(root, 'index.html'), html);
-  for (const [file, content] of Object.entries(assets)) {
-    writeFileSync(join(root, 'assets', file), content);
+  try {
+    mkdirSync(join(root, '.vite'));
+    mkdirSync(join(root, 'assets'));
+    writeFileSync(join(root, '.vite', 'manifest.json'), JSON.stringify(records));
+    writeFileSync(join(root, 'index.html'), html);
+    for (const [file, content] of Object.entries(assets)) {
+      writeFileSync(join(root, 'assets', file), content);
+    }
+    return root;
+  } catch (error) {
+    if (process.platform === 'win32') {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (cleanupError) {
+        throw new AggregateError([error, cleanupError], 'bundle fixture initialization and cleanup failed');
+      }
+    }
+    throw error;
   }
-  return root;
 }
 
 function withFixture(records, assets, run, html = '') {

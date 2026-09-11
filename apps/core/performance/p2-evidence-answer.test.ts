@@ -74,15 +74,20 @@ it('serializes and validates a fixed 100-span Evidence Answer workload locally',
   const rssBefore = process.memoryUsage().rss;
   const lag = monitorEventLoopDelay({ resolution: 1 });
   lag.enable();
-  await new Promise<void>((resolve) => setImmediate(resolve));
   const samples: number[] = [];
-  for (let sample = 0; sample < SAMPLES; sample += 1) {
-    const started = performance.now();
-    const result = await execute();
-    samples.push(performance.now() - started);
-    expect(result.output).toMatchObject({ kind: 'ANSWER' });
+  try {
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    for (let sample = 0; sample < SAMPLES; sample += 1) {
+      const started = performance.now();
+      const result = await execute();
+      samples.push(performance.now() - started);
+      expect(result.output).toMatchObject({ kind: 'ANSWER' });
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  } catch (error) {
+    if (process.platform === 'win32') lag.disable();
+    throw error;
   }
-  await new Promise<void>((resolve) => setImmediate(resolve));
   lag.disable();
 
   expect(percentile(samples, 0.95)).toBeLessThan(LOCAL_P95_BUDGET_MS);

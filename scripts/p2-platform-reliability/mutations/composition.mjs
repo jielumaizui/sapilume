@@ -176,8 +176,8 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'Windows formal gate bypasses its Job Object owner',
       'scripts/p2-gate-runtime.mjs',
-      '        ? windowsOwned(argumentsList, options)\n',
-      '        ? spawnSync(nodeExecutable, argumentsList, commonOptions(options))\n',
+      '      ? windowsOwned(argumentsList, options)\n',
+      '      ? spawnSync(nodeExecutable, argumentsList, commonOptions(options))\n',
     ],
   },
   {
@@ -329,8 +329,8 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'Codex marketplace rendering drops the selected platform policy',
       'apps/core/src/adapters/codex/codex-plugin-installer.ts',
-      'content = renderPlatformTemplate(sourceRelative, content, this.platformPolicy);',
-      "content = renderPlatformTemplate(sourceRelative, content, createCodexPlatformPolicy('darwin'));",
+      'const content = readCodexPluginTemplate(sourceRelative, this.layout, this.platformPolicy);',
+      "const content = readCodexPluginTemplate(sourceRelative, this.layout, createCodexPlatformPolicy('darwin'));",
     ],
   },
   {
@@ -338,8 +338,8 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'Codex plugin definition probe drops the selected platform policy',
       'apps/core/src/adapters/codex/codex-plugin-probe.ts',
-      'definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, this.platformPolicy)',
-      "definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, createCodexPlatformPolicy('darwin'))",
+      'definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, this.platformPolicy, allowMissing)',
+      "definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, createCodexPlatformPolicy('darwin'), allowMissing)",
     ],
   },
   {

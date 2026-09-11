@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
 import { ClaudeCodeHookInstaller } from '../adapters/claude-code/claude-code-hook-installer.js';
 import { clineInstallationIdForDataDir } from '../adapters/cline/cline-plugin-definition.js';
 import { ClinePluginInstaller } from '../adapters/cline/cline-plugin-installer.js';
 import type { CodexCliRunner } from '../adapters/codex/codex-cli-process.js';
-import { CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
+import { createCodexPlatformPolicy } from '../adapters/codex/codex-platform-policy.js';
+import { type CodexPluginConfigurationRestorer, CodexPluginInstaller } from '../adapters/codex/codex-plugin-installer.js';
 import type { HermesCliRunner } from '../adapters/hermes/hermes-cli.js';
 import { hermesInstallationIdForDataDir } from '../adapters/hermes/hermes-plugin-definition.js';
 import { HermesPluginInstaller } from '../adapters/hermes/hermes-plugin-installer.js';
@@ -16,7 +16,7 @@ import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-
 import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import type { InstallLayout } from './install-layout.js';
+import { managedAgentPaths, type InstallLayout } from './install-layout.js';
 import {
   type LifecycleExternalEffect,
   type LifecycleExternalEffectCleanupState,
@@ -32,6 +32,9 @@ interface EffectDefinition {
   readonly effect: LifecycleExternalEffect;
   readonly apply: () => void | Promise<void>;
   readonly query: () => boolean | LifecycleExternalEffectCleanupState | Promise<boolean | LifecycleExternalEffectCleanupState>;
+  readonly queryCleanupState?: (() => LifecycleExternalEffectCleanupState | Promise<LifecycleExternalEffectCleanupState>) | undefined;
+  readonly captureState?: (() => Promise<string>) | undefined;
+  readonly restoreState?: ((beforeState: string) => Promise<void>) | undefined;
   readonly remove: () => void | Promise<void>;
   readonly removeRetired?: (() => void | Promise<void>) | undefined;
 }
@@ -40,6 +43,7 @@ function owner(
   kind: LifecycleExternalEffect['kind'],
   define: (context: LifecycleExternalEffectContext) => EffectDefinition,
   supportsRetiredCleanup = false,
+  supportsNativePrestate = false,
 ): LifecycleExternalEffectNativeOwner {
   const cleanupState = (observed: boolean | LifecycleExternalEffectCleanupState): LifecycleExternalEffectCleanupState =>
     typeof observed === 'boolean' ? (observed ? 'EXACT' : 'ABSENT') : observed;
@@ -64,11 +68,25 @@ function owner(
     queryCleanupState: async (objectRef: string, context: LifecycleExternalEffectContext) => {
       const definition = define(context);
       if (objectRef !== definition.effect.objectRef) throw invalid(`${kind} object ref differs`);
-      return cleanupState(await definition.query());
+      return definition.queryCleanupState === undefined ? cleanupState(await definition.query()) : definition.queryCleanupState();
     },
     remove: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
       await exact(expected, context).remove();
     },
+    ...(supportsNativePrestate
+      ? {
+          captureState: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
+            const definition = exact(expected, context);
+            if (definition.captureState === undefined) throw invalid(`${kind} native prestate owner is absent`);
+            return definition.captureState();
+          },
+          restoreState: async (expected: LifecycleExternalEffect, beforeState: string, context: LifecycleExternalEffectContext) => {
+            const definition = exact(expected, context);
+            if (definition.restoreState === undefined) throw invalid(`${kind} native prestate owner is absent`);
+            await definition.restoreState(beforeState);
+          },
+        }
+      : {}),
     ...(supportsRetiredCleanup
       ? {
           removeRetired: async (expected: LifecycleExternalEffect, context: LifecycleExternalEffectContext) => {
@@ -85,12 +103,14 @@ function owner(
 export function createProductionLifecycleExternalEffects(input: {
   readonly layout: InstallLayout;
   readonly codexRunner: CodexCliRunner;
+  readonly codexPluginConfigurationRestorer?: CodexPluginConfigurationRestorer | undefined;
   readonly hermesRunner?: HermesCliRunner | undefined;
   readonly openClawRunner?: OpenClawCommandRunner | undefined;
   readonly cliTimeoutMs: number;
   readonly surface?: 'managed' | 'legacy' | undefined;
 }): LifecycleExternalEffectRegistry {
   const legacy = input.surface === 'legacy';
+  const managed = managedAgentPaths(input.layout);
   const legacyAssets = {
     'codex-marketplace': input.layout.templatesDir,
     'codex-connector/main.js': input.layout.bridgeMainPath,
@@ -100,13 +120,12 @@ export function createProductionLifecycleExternalEffects(input: {
     'cline-connector/plugin.js': input.layout.clineBridgePluginPath,
     'openclaw-connector/plugin.js': input.layout.openClawBridgePluginPath,
   } as const;
-  const asset = (relative: keyof typeof legacyAssets): string =>
-    legacy ? legacyAssets[relative] : join(input.layout.externalAssetsRoot, ...relative.split('/'));
-  const codexMarketplace = legacy ? join(input.layout.dataDir, 'codex-marketplace') : join(input.layout.controlRoot, 'codex-marketplace');
-  const nodePath = legacy ? input.layout.nodePath : input.layout.stableRuntimeEntrypointPath;
+  const asset = (relative: keyof typeof legacyAssets): string => (legacy ? legacyAssets[relative] : managed.assets[relative]);
+  const codexMarketplace = legacy ? join(input.layout.dataDir, 'codex-marketplace') : managed.codexMarketplace;
+  const nodePath = legacy ? input.layout.nodePath : managed.nodePath;
   // New bridges consume only the lifecycle-owned runtime/diagnostics root.
   // The active data generation remains Core-private and is never a discovery fallback.
-  const effectDataDir = (_context: LifecycleExternalEffectContext): string => (legacy ? input.layout.dataDir : join(input.layout.controlRoot, 'runtime'));
+  const effectDataDir = (_context: LifecycleExternalEffectContext): string => (legacy ? input.layout.dataDir : managed.dataDir);
   const codex = () =>
     new CodexPluginInstaller(
       {
@@ -115,6 +134,8 @@ export function createProductionLifecycleExternalEffects(input: {
         bridgeMainPath: asset('codex-connector/main.js'),
       },
       input.codexRunner,
+      createCodexPlatformPolicy(),
+      input.codexPluginConfigurationRestorer,
     );
   const claude = () =>
     new ClaudeCodeHookInstaller(input.layout.claudeCodeHome, {
@@ -124,7 +145,10 @@ export function createProductionLifecycleExternalEffects(input: {
   const openCode = (context: LifecycleExternalEffectContext) =>
     new OpenCodePluginInstaller(input.layout.openCodeConfigDir, {
       bridgePluginPath: asset('opencode-connector/plugin.js'),
-      installationIdPath: join(input.layout.openCodeConfigDir, 'plugins', 'sapilume-installation-id'),
+      installationIdPath:
+        !legacy && process.platform === 'win32'
+          ? managed.openCodeInstallationIdPath
+          : join(input.layout.openCodeConfigDir, 'plugins', 'sapilume-installation-id'),
       installationId: legacy ? openCodeInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
     });
   const hermes = (context: LifecycleExternalEffectContext) =>
@@ -134,23 +158,26 @@ export function createProductionLifecycleExternalEffects(input: {
         nodePath,
         bridgeMainPath: asset('hermes-connector/main.js'),
         dataDir: effectDataDir(context),
-        installationIdPath: join(input.layout.hermesHome, 'plugins', 'sapilume', 'sapilume-installation-id'),
+        installationIdPath:
+          !legacy && process.platform === 'win32'
+            ? managed.hermesInstallationIdPath
+            : join(input.layout.hermesHome, 'plugins', 'sapilume', 'sapilume-installation-id'),
         installationId: legacy ? hermesInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
       },
       { runner: input.hermesRunner, timeoutMs: input.cliTimeoutMs },
     );
   const cline = (context: LifecycleExternalEffectContext) =>
-    new ClinePluginInstaller(join(input.layout.clineHome, 'plugins'), {
+    new ClinePluginInstaller(managed.clinePluginDir, {
       bridgePluginPath: asset('cline-connector/plugin.js'),
       dataDir: effectDataDir(context),
-      installationIdPath: join(input.layout.clineHome, 'plugins', CLINE_INSTALLATION_ID_FILENAME),
+      installationIdPath: managed.clineInstallationIdPath,
       installationId: legacy ? clineInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
     });
   const openClaw = (context: LifecycleExternalEffectContext) =>
     createOpenClawPlatformComposition({
       bridgePluginPath: asset('openclaw-connector/plugin.js'),
       dataDir: effectDataDir(context),
-      pluginRoot: legacy ? defaultOpenClawPluginRoot(input.layout.dataDir) : join(input.layout.controlRoot, 'openclaw-plugin'),
+      pluginRoot: legacy ? defaultOpenClawPluginRoot(input.layout.dataDir) : managed.openClawPluginRoot,
       installationId: legacy ? openClawInstallationIdForDataDir(input.layout.dataDir) : context.installationId,
       environment: {
         ...process.env,
@@ -173,11 +200,19 @@ export function createProductionLifecycleExternalEffects(input: {
           effect: effect('codex-marketplace', definition.objectRef, definition),
           apply: () => adapter.applyMarketplace(input.layout.codexHome, codexMarketplace),
           query: () => adapter.queryMarketplace(input.layout.codexHome, codexMarketplace),
+          ...(process.platform === 'win32'
+            ? {
+                queryCleanupState: () => adapter.queryMarketplaceCleanupState(input.layout.codexHome, codexMarketplace),
+                captureState: () => adapter.captureMarketplaceState(input.layout.codexHome, codexMarketplace),
+                restoreState: (beforeState: string) => adapter.restoreMarketplaceState(input.layout.codexHome, codexMarketplace, beforeState),
+              }
+            : {}),
           remove: () => adapter.removeMarketplace(input.layout.codexHome, codexMarketplace),
           removeRetired: () => adapter.removeRetiredMarketplace(input.layout.codexHome, codexMarketplace),
         };
       },
       true,
+      process.platform === 'win32',
     ),
     owner(
       'codex-plugin',
@@ -188,22 +223,41 @@ export function createProductionLifecycleExternalEffects(input: {
           effect: effect('codex-plugin', definition.objectRef, definition),
           apply: () => adapter.applyPlugin(input.layout.codexHome),
           query: () => adapter.queryPlugin(input.layout.codexHome),
+          ...(process.platform === 'win32'
+            ? {
+                queryCleanupState: () => adapter.queryPluginCleanupState(input.layout.codexHome),
+                captureState: () => adapter.capturePluginState(input.layout.codexHome),
+                restoreState: (beforeState: string) => adapter.restorePluginState(input.layout.codexHome, beforeState),
+              }
+            : {}),
           remove: () => adapter.removePlugin(input.layout.codexHome),
-          removeRetired: () => adapter.removeRetiredPlugin(input.layout.codexHome),
+          removeRetired: () => adapter.removePlugin(input.layout.codexHome),
         };
       },
       true,
+      process.platform === 'win32',
     ),
-    owner('claude-code-hooks', () => {
-      const adapter = claude();
-      const definition = adapter.hookDefinition();
-      return {
-        effect: effect('claude-code-hooks', definition.path, definition),
-        apply: () => adapter.applyHooks(),
-        query: () => adapter.queryHooks(),
-        remove: () => adapter.removeHooks(),
-      };
-    }),
+    owner(
+      'claude-code-hooks',
+      () => {
+        const adapter = claude();
+        const definition = adapter.hookDefinition();
+        return {
+          effect: effect('claude-code-hooks', definition.path, definition),
+          apply: () => adapter.applyHooks(),
+          query: () => adapter.queryHooks(),
+          remove: () => adapter.removeHooks(),
+          ...(process.platform === 'win32'
+            ? {
+                captureState: () => adapter.captureHooksState(),
+                restoreState: (beforeState: string) => adapter.restoreHooksState(beforeState),
+              }
+            : {}),
+        };
+      },
+      false,
+      process.platform === 'win32',
+    ),
     owner('claude-code-installation-identity', (context) => {
       const adapter = claude();
       const definition = adapter.installationIdentityDefinition(context.installationId);
@@ -234,16 +288,28 @@ export function createProductionLifecycleExternalEffects(input: {
         remove: () => adapter.removeInstallationIdentity(),
       };
     }),
-    owner('hermes-plugin', (context) => {
-      const adapter = hermes(context);
-      const definition = adapter.pluginDefinition();
-      return {
-        effect: effect('hermes-plugin', definition.objectRef, definition),
-        apply: () => adapter.applyPluginDefinition(),
-        query: () => adapter.queryPluginDefinition(),
-        remove: () => adapter.removePluginDefinition(),
-      };
-    }),
+    owner(
+      'hermes-plugin',
+      (context) => {
+        const adapter = hermes(context);
+        const definition = adapter.pluginDefinition();
+        return {
+          effect: effect('hermes-plugin', definition.objectRef, definition),
+          apply: () => adapter.applyPluginDefinition(),
+          query: () => adapter.queryPluginDefinition(),
+          ...(process.platform === 'win32'
+            ? {
+                queryCleanupState: () => adapter.queryPluginCleanupState(),
+                captureState: () => adapter.capturePluginState(),
+                restoreState: (beforeState: string) => adapter.restorePluginState(beforeState),
+              }
+            : {}),
+          remove: () => adapter.removePluginDefinition(),
+        };
+      },
+      false,
+      process.platform === 'win32',
+    ),
     owner('hermes-installation-identity', (context) => {
       const adapter = hermes(context);
       const definition = adapter.installationIdentityDefinition();
@@ -284,26 +350,58 @@ export function createProductionLifecycleExternalEffects(input: {
         remove: () => adapter.removeInstallationIdentity(),
       };
     }),
-    owner('openclaw-plugin-root', (context) => {
-      const adapter = openClaw(context);
-      const definition = adapter.pluginRootDefinition();
-      return {
-        effect: effect('openclaw-plugin-root', definition.objectRef, definition),
-        apply: () => adapter.applyPluginRoot(),
-        query: () => adapter.queryPluginRoot(),
-        remove: () => adapter.removePluginRoot(),
-      };
-    }),
-    owner('openclaw-plugin-registration', (context) => {
-      const adapter = openClaw(context);
-      const definition = adapter.registrationDefinition();
-      return {
-        effect: effect('openclaw-plugin-registration', definition.objectRef, definition),
-        apply: () => adapter.applyRegistration(),
-        query: () => adapter.queryRegistration(),
-        remove: () => adapter.removeRegistration(),
-      };
-    }),
+    owner(
+      'openclaw-plugin-root',
+      (context) => {
+        const adapter = openClaw(context);
+        const definition = adapter.pluginRootDefinition();
+        return {
+          effect: effect('openclaw-plugin-root', definition.objectRef, definition),
+          apply: () => adapter.applyPluginRoot(),
+          query: () => adapter.queryPluginRoot(),
+          ...(process.platform === 'win32'
+            ? {
+                queryCleanupState: (): LifecycleExternalEffectCleanupState => {
+                  const count = adapter.capturePluginRootState().presentFiles.length;
+                  return count === 0 ? 'ABSENT' : count === definition.files.length ? 'EXACT' : 'PARTIAL_CONFLICT';
+                },
+                captureState: async () => canonicalJsonScj1(adapter.capturePluginRootState(), invalid),
+                restoreState: async (beforeState: string) => adapter.restorePluginRootState(JSON.parse(beforeState)),
+              }
+            : {}),
+          remove: () => adapter.removePluginRoot(),
+        };
+      },
+      false,
+      process.platform === 'win32',
+    ),
+    owner(
+      'openclaw-plugin-registration',
+      (context) => {
+        const adapter = openClaw(context);
+        const definition = adapter.registrationDefinition();
+        return {
+          effect: effect('openclaw-plugin-registration', definition.objectRef, definition),
+          apply: () => adapter.applyRegistration(),
+          query: () => ('queryRegistrationCleanupState' in adapter ? adapter.queryRegistrationCleanupState() : adapter.queryRegistration()),
+          remove: () => adapter.removeRegistration(),
+          ...(process.platform === 'win32'
+            ? {
+                captureState: async () => {
+                  if (!('captureRegistrationState' in adapter)) throw invalid('Windows OpenClaw registration state owner is absent');
+                  return canonicalJsonScj1(await adapter.captureRegistrationState(), invalid);
+                },
+                restoreState: async (beforeState: string) => {
+                  if (!('restoreRegistrationState' in adapter)) throw invalid('Windows OpenClaw registration state owner is absent');
+                  await adapter.restoreRegistrationState(JSON.parse(beforeState));
+                },
+              }
+            : {}),
+        };
+      },
+      false,
+      process.platform === 'win32',
+    ),
     owner('openclaw-installation-identity', (context) => {
       const adapter = openClaw(context);
       const definition = adapter.installationIdentityDefinition();

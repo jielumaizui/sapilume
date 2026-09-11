@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, toNamespacedPath } from 'node:path';
 import Database from 'better-sqlite3';
 import { expect, it, vi } from 'vitest';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { checkpointDatabaseFileOnWindows, parseDatabaseCheckpointResult } from './database-checkpoint-process.js';
 import { WindowsSqliteDatabase } from './windows-sqlite-database.js';
 
@@ -16,7 +17,8 @@ function checkpointResult(busy = 0, log = 0, checkpointed = 0) {
 
 it.runIf(process.platform === 'win32')('stops after a second incomplete result and requires explicit recovery before another write', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-incomplete-'));
-  const driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+  let driver: Database.Database | null = null;
+  let database: WindowsSqliteDatabase | null = null;
   let passiveCalls = 0;
   let complete = false;
   const checkpoint = vi.fn(async (_path: string, _timeout: number, mode: 'PASSIVE' | 'TRUNCATE') => {
@@ -24,52 +26,69 @@ it.runIf(process.platform === 'win32')('stops after a second incomplete result a
     passiveCalls += 1;
     return complete ? checkpointResult() : checkpointResult(0, 2, 1);
   });
-  const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
   try {
-    database.enableWriteAheadLog();
-    database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-    database.enableAutomaticWriteAheadLogCheckpoints();
-    database.run('INSERT INTO payload VALUES (1)');
+    driver = new Database(toNamespacedPath(join(directory, 'writer.db')));
+    const openedDatabase = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
+    database = openedDatabase;
+    openedDatabase.enableWriteAheadLog();
+    openedDatabase.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+    openedDatabase.enableAutomaticWriteAheadLogCheckpoints();
+    openedDatabase.run('INSERT INTO payload VALUES (1)');
 
-    await expect(database.waitForWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_BURST_EXHAUSTED');
+    await expect(openedDatabase.waitForWriteAheadLogCheckpoint()).rejects.toThrow('SQLITE_CHECKPOINT_BURST_EXHAUSTED');
     expect(passiveCalls).toBe(2);
     await Promise.resolve();
     expect(passiveCalls).toBe(2);
-    expect(database.transaction(() => database.all('SELECT id FROM payload'))).toEqual([{ id: 1 }]);
-    expect(() => database.transaction(() => database.run('INSERT INTO payload VALUES (2)'))).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
+    expect(openedDatabase.transaction(() => openedDatabase.all('SELECT id FROM payload'))).toEqual([{ id: 1 }]);
+    expect(() => openedDatabase.transaction(() => openedDatabase.run('INSERT INTO payload VALUES (2)'))).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
     expect(passiveCalls).toBe(2);
 
     complete = true;
-    expect(() => database.run('INSERT INTO payload VALUES (2)')).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
-    await database.waitForWriteAheadLogCheckpoint();
+    expect(() => openedDatabase.run('INSERT INTO payload VALUES (2)')).toThrow('SQLITE_CHECKPOINT_RECOVERY_REQUIRED');
+    await openedDatabase.waitForWriteAheadLogCheckpoint();
     expect(passiveCalls).toBe(3);
-    database.run('INSERT INTO payload VALUES (2)');
-    await database.waitForWriteAheadLogCheckpoint();
+    openedDatabase.run('INSERT INTO payload VALUES (2)');
+    await openedDatabase.waitForWriteAheadLogCheckpoint();
     expect(passiveCalls).toBe(4);
-    await database.drainWriteAheadLogCheckpoint();
-  } finally {
-    database.close();
-    removeTestDirectory(directory);
+    await openedDatabase.drainWriteAheadLogCheckpoint();
+  } catch (error) {
+    productionResourceCleanupPolicy.rethrow(error, 'checkpoint recovery fixture and cleanup failed', [
+      () => {
+        if (database !== null) database.close();
+        else driver?.close();
+      },
+      () => removeTestDirectory(directory),
+    ]);
   }
+  productionResourceCleanupPolicy.run('checkpoint recovery fixture cleanup failed', [
+    () => {
+      if (database !== null) database.close();
+      else driver?.close();
+    },
+    () => removeTestDirectory(directory),
+  ]);
 });
 
 it.runIf(process.platform === 'win32')('rejects a checkpoint child connection that is not already in WAL mode', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-policy-'));
   const path = join(directory, 'delete-journal.db');
-  const database = new Database(toNamespacedPath(path));
+  let database: Database.Database | null = null;
   try {
+    database = new Database(toNamespacedPath(path));
     database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
-  } finally {
     database.close();
-  }
-  try {
+    database = null;
     await expect(checkpointDatabaseFileOnWindows(path, 1_000, 'PASSIVE')).rejects.toThrow('SQLITE_CHECKPOINT_PROCESS_FAILED');
-  } finally {
-    removeTestDirectory(directory);
+  } catch (error) {
+    productionResourceCleanupPolicy.rethrow(error, 'checkpoint policy fixture and cleanup failed', [
+      () => database?.close(),
+      () => removeTestDirectory(directory),
+    ]);
   }
+  productionResourceCleanupPolicy.run('checkpoint policy fixture cleanup failed', [() => database?.close(), () => removeTestDirectory(directory)]);
 });
 
-it.runIf(process.platform === 'win32')('observes a checkpoint child failure only after the child is reaped', async () => {
+it.runIf(process.platform === 'win32')('rejects a missing checkpoint source before spawning a child', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-failure-'));
   try {
     await expect(checkpointDatabaseFileOnWindows(join(directory, 'missing.db'), 100, 'PASSIVE')).rejects.toThrow('SQLITE_CHILD_SOURCE_IDENTITY_INVALID');

@@ -7,7 +7,7 @@ import { runAllCleanups } from '../support/resource-cleanup.js';
 import { removeAuthorizedArtifactTree, removeOwnedArtifactTree, type AuthorizedArtifactTreeDeletionProgress } from './artifact-materializer.js';
 import type { ArtifactFileV1 } from './artifact-tree.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
-import { directoryIdentity, ownerOnlyDirectoryIdentity, verifyRootIdentityV1, type RootIdentityV1 } from './fs-target-discipline.js';
+import { directoryIdentity, ownerOnlyDirectoryIdentity, verifyRootIdentityV1 } from './fs-target-discipline.js';
 import type { InstallLayout } from './install-layout.js';
 import type { ActivePair, InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
 import { cleanupEmptyPortableScratchRoot } from './portable-scratch-discipline.js';
@@ -111,8 +111,4 @@ export function removeLifecycleManagedOutputs(layout: InstallLayout, expectedInv
     ? ownerOnlyDirectoryIdentity(layout.managedOutputRoot, invalid)
     : { path: layout.managedOutputRoot, dev: 0n, ino: 0n };
   removeAuthorizedArtifactTree(root, directoryIdentity(layout.installationRoot, invalid), files, transientProgress(progress));
-}
-
-export function assertRootIdentity(path: string, identity: RootIdentityV1): void {
-  verifyRootIdentityV1(path, identity, invalid);
 }

@@ -134,16 +134,28 @@ export class DistillationConfiguration {
 
   /** Owner typed command: validates range + cross-field rules, persists with a CAS. */
   configure(key: DistillationConfigurationKey, value: number, expectedRevision: number): number {
-    const bounds = DISTILLATION_KEY_BOUNDS[key];
-    if (!Number.isInteger(value) || value < bounds.hardMinimum || value > bounds.hardMaximum) {
-      throw new ConfigurationValueInvalid(key, `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`);
-    }
-    this.assertValidProposedConfiguration(key, value);
-    return this.requireStore().saveValue({
-      key,
-      valueJson: JSON.stringify(value),
-      expectedRevision,
-      applyMode: 'NEXT_OPERATION',
+    return this.configureBatch([{ key, value, expectedRevision }])[0]!;
+  }
+
+  configureBatch(changes: readonly { key: DistillationConfigurationKey; value: number; expectedRevision: number }[]): number[] {
+    const first = changes[0];
+    if (first === undefined) return [];
+    const store = this.requireStore();
+    return store.transact(() => {
+      const proposedValues = new Map<DistillationConfigurationKey, number>();
+      for (const { key, value } of changes) {
+        if (proposedValues.has(key)) throw new ConfigurationValueInvalid(key, 'duplicate key in configuration batch');
+        proposedValues.set(key, value);
+      }
+      this.assertValidProposedConfiguration(first.key, first.value, proposedValues);
+      return changes.map(({ key, value, expectedRevision }) =>
+        store.saveValue({
+          key,
+          valueJson: JSON.stringify(value),
+          expectedRevision,
+          applyMode: 'NEXT_OPERATION',
+        }),
+      );
     });
   }
 
@@ -193,13 +205,24 @@ export class DistillationConfiguration {
   }
 
   /** Validates every cross-field invariant against the state after this command. */
-  private assertValidProposedConfiguration(changedKey: DistillationConfigurationKey, changedValue: number | null): void {
+  private assertValidProposedConfiguration(
+    changedKey: DistillationConfigurationKey,
+    changedValue: number | null,
+    proposedValues: ReadonlyMap<DistillationConfigurationKey, number> = new Map(),
+  ): void {
     const saved = new Map<DistillationConfigurationKey, number | null>(
       DISTILLATION_CONFIGURATION_KEY_LIST.map((key) => {
         const stored = this.requireStore().readValue(key);
         return [key, this.parseSaved(key, stored?.valueJson ?? null)];
       }),
     );
+    for (const [key, value] of proposedValues) {
+      const bounds = DISTILLATION_KEY_BOUNDS[key];
+      if (!Number.isInteger(value) || value < bounds.hardMinimum || value > bounds.hardMaximum) {
+        throw new ConfigurationValueInvalid(key, `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`);
+      }
+      saved.set(key, value);
+    }
     saved.set(changedKey, changedValue);
     const systemReserveTokens = saved.get(DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY) ?? AUTO_SYSTEM_RESERVE_TOKENS;
     const outputReserveTokens = saved.get(DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY) ?? AUTO_OUTPUT_RESERVE_TOKENS;

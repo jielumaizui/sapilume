@@ -145,7 +145,7 @@ export async function runDirectoryReconcile(
     return;
   }
 
-  const observed = await enumerateDirectory(binding.rootPath, operation.deadlineAtMs, rootStats.dev, rootStats.ino);
+  const observed = await enumerateDirectory(binding.rootPath, operation.deadlineAtMs, rootStats.dev, rootStats.ino, signal);
   const observedFileByPath = new Map(observed.files.map((file) => [file.relativePath, file] as const));
   const observedPaths = new Set([...observedFileByPath.keys(), ...observed.unsupported, ...observed.gaps]);
   const priorByPath = new Map<string, DirectoryReconcileEntry>();

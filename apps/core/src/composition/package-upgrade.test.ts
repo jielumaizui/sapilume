@@ -9,13 +9,31 @@ import { writeSapkgTestPackage } from '../test-support/sapkg-test-package.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
 import { developmentExecutableContract } from './development-executable-contract.js';
+import { PackageUpgradeFactsSchema, PackageUpgradeFactsV3Schema, PackageUpgradeFactsV4Schema } from './installation-lifecycle-contract.js';
+import { readLifecycleOperationEntry, readLifecycleOperationFacts } from './lifecycle-operation-artifact.js';
 import { attestStableCoreActivation } from './lifecycle-activation.js';
 import { applyStableLauncherTransition } from './stable-launcher-store.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 const roots: string[] = [];
+const scenarios: Array<ReturnType<typeof createPackageUpgradeScenario>> = [];
+const additionalDatabases: Array<ReturnType<typeof openDatabase>> = [];
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('package upgrade fixture cleanup failed', [
+    ...additionalDatabases.splice(0).map((database) => () => {
+      if (database.isOpen) database.close();
+    }),
+    ...scenarios.splice(0).flatMap((scenario) => [
+      () => {
+        if (scenario.liveDatabase.isOpen) scenario.liveDatabase.close();
+      },
+      () => {
+        if (scenario.baton.isHeld()) scenario.baton.release();
+      },
+    ]),
+    ...roots.splice(0).map((root) => () => rmSync(root, { recursive: true, force: true })),
+  ]);
 });
 class OwnedService implements CoreServiceController {
   readonly serviceKind = process.platform === 'win32' ? ('windows-task' as const) : ('macos-launch-agent' as const);
@@ -68,6 +86,7 @@ describe('trusted package upgrade coordinator', () => {
     const created = mkdtempSync(join(tmpdir(), 'sapilume-package-upgrade-'));
     roots.push(created);
     const scenario = createPackageUpgradeScenario(created);
+    scenarios.push(scenario);
     const { installationRoot, store, baton, liveDatabase: database, previousPair: previous } = scenario;
     const controlRoot = join(installationRoot, 'control');
     const files = scenario.packageFiles;
@@ -154,6 +173,39 @@ describe('trusted package upgrade coordinator', () => {
       buildIdentity: executableContract.buildIdentity,
       executableInventoryDigest: executableContract.executableInventoryDigest,
     });
+    if (process.platform === 'win32') {
+      const operation = current?.coordinatorPayload.currentOperation;
+      if (operation?.kind !== 'PACKAGE_UPGRADE' || operation.phasePayload.operationArtifact === null) throw new Error('package artifact is absent');
+      const artifact = {
+        descriptor: operation.phasePayload.operationArtifact,
+        operationId: operation.operationId,
+        kind: operation.kind,
+        operationsRoot: current!.coordinatorPayload.roots.operationsRoot,
+      };
+      const facts = PackageUpgradeFactsV4Schema.parse(readLifecycleOperationFacts(artifact));
+      const targetInventory = readLifecycleOperationEntry({
+        ...artifact,
+        entryRef: facts.targetExecutableInventoryRef,
+        contentSchema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+      });
+      expect(Buffer.from(targetInventory)).toEqual(Buffer.from(executableContract.inventoryBytes));
+      expect(facts.targetExecutableInventoryRef.sha256).toBe(prepared.targetPair.executableInventoryDigest);
+      expect(facts.previousExecutableInventoryRef.sha256).toBe(previous.executableInventoryDigest);
+      expect(facts.migrationSourceArtifact).toBeNull();
+      expect(PackageUpgradeFactsV3Schema.safeParse(facts).success).toBe(false);
+      for (const changed of [
+        { ...facts, targetExecutableInventoryRef: undefined },
+        { ...facts, migrationSourceArtifact: undefined },
+        { ...facts, schema: 'PACKAGE_UPGRADE_FACTS_V3' },
+        { ...facts, extra: true },
+        { ...facts, targetExecutableInventoryRef: { ...facts.targetExecutableInventoryRef, sha256: '0'.repeat(64) } },
+        { ...facts, targetExecutableInventoryRef: { ...facts.targetExecutableInventoryRef, path: 'executable-inventory.scj1' } },
+        { ...facts, targetExecutableInventoryRef: { ...facts.targetExecutableInventoryRef, contentSchema: 'SAPILUME_RUNTIME_INVENTORY_V1' } },
+      ])
+        expect(PackageUpgradeFactsSchema.safeParse(changed).success).toBe(false);
+      const { targetExecutableInventoryRef: _target, migrationSourceArtifact: _source, ...legacy } = facts;
+      expect(PackageUpgradeFactsV3Schema.safeParse({ ...legacy, schema: 'PACKAGE_UPGRADE_FACTS_V3' }).success).toBe(true);
+    }
     let stable = readStableLauncherStoreFile(store.path);
     for (const transition of ['ADVANCE_PREPARED', 'ACTIVATE_TARGET'] as const) {
       stable = writeStableLauncherStoreFile(
@@ -220,6 +272,7 @@ describe('trusted package upgrade coordinator', () => {
     expect(() => lstatSync(previous.dataDir)).toThrow();
 
     const activeDatabase = openDatabase(join(prepared.targetPair.dataDir, 'sapilume.db'), 5_000);
+    additionalDatabases.push(activeDatabase);
     const built2 = writeSapkgTestPackage({
       root: packageRoot,
       files,
@@ -229,6 +282,8 @@ describe('trusted package upgrade coordinator', () => {
         arch: process.arch,
         buildIdentity: executableContract.buildIdentity,
         uiRootRelative: 'control-center',
+        databaseSchema: built.manifest.databaseSchema,
+        migrationPlan: built.manifest.migrationPlan,
         buildSequence: 2,
         policyEpoch: 1,
         packageId: 'package-2',

@@ -2,7 +2,7 @@ import { hasAgentProvider, type ProviderAgentListEntry } from '@sapilume/core/ag
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { directoryBindingsClient } from '../../api/directory-bindings-client';
@@ -128,19 +128,33 @@ export function DataUseGrantHistory({
   const [historyPageIndex, setHistoryPageIndex] = useState(0);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<unknown | null>(null);
+  const historyRequest = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      historyRequest.current?.abort();
+    },
+    [],
+  );
 
   const loadHistoryPage = async (pageIndex: number, cursor: string | undefined) => {
+    historyRequest.current?.abort();
+    const controller = new AbortController();
+    historyRequest.current = controller;
     setHistoryLoading(true);
     setHistoryError(null);
     try {
-      const page = await dataLifecycleClient.dataUseGrantHistory(cursor);
+      const page = await dataLifecycleClient.dataUseGrantHistory(cursor, controller.signal);
+      if (controller.signal.aborted) return;
       setHistoryPage(page.grants);
       setHistoryNextCursor(page.nextCursor);
       setHistoryPageIndex(pageIndex);
     } catch (failure) {
-      setHistoryError(failure);
+      if (!controller.signal.aborted) setHistoryError(failure);
     } finally {
-      setHistoryLoading(false);
+      if (historyRequest.current === controller) {
+        historyRequest.current = null;
+        if (!controller.signal.aborted) setHistoryLoading(false);
+      }
     }
   };
 
@@ -211,26 +225,17 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
   const agents = session?.agents.filter(hasAgentProvider) ?? [];
 
   useEffect(() => {
-    let active = true;
-    void directoryBindingsClient.activeDirectoryBindings().then(
-      (bindings) => active && setBindingRootPaths(bindingRootPathById(bindings)),
+    const controller = new AbortController();
+    void directoryBindingsClient.activeDirectoryBindings(controller.signal).then(
+      (bindings) => !controller.signal.aborted && setBindingRootPaths(bindingRootPathById(bindings)),
       () => undefined,
     );
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  useEffect(() => {
-    let active = true;
     setRunError(null);
-    void dataLifecycleClient.agentRuns().then(
-      (response) => active && setRuns(response.runs),
-      (failure) => active && setRunError(failure),
+    void dataLifecycleClient.agentRuns(controller.signal).then(
+      (response) => !controller.signal.aborted && setRuns(response.runs),
+      (failure) => !controller.signal.aborted && setRunError(failure),
     );
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, []);
 
   const run = async (operation: () => Promise<readonly DataUseOverview[]>, useKind: string) => {

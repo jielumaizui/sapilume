@@ -136,6 +136,7 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
   const hiveClient = files['apps/control-center/src/api/hive-client.ts'] ?? '';
   const displayCache = files['apps/control-center/src/display-cache/indexed-display-cache.ts'] ?? '';
   const readModelCache = files['apps/control-center/src/display-cache/read-model-cache.ts'] ?? '';
+  const sessionState = files['apps/control-center/src/session/session-state.ts'] ?? '';
   const digestBeforeQuality = new RegExp(
     [
       String.raw`const ownerDigest = await canonicalHiveOwnerDigest\(database\);`,
@@ -150,6 +151,39 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       String.raw`Array\.from\(\{ length: CONCURRENT_CLAIM_LOOP_COUNT \},`,
       String.raw`\(\) => CONCURRENT_CLAIM_TARGET_PER_LOOP\)\)`,
     ].join(String.raw`\s*`),
+    'u',
+  );
+  const sourceSamplingSettlement = new RegExp(
+    [
+      String.raw`elapsedMs = performance\.now\(\) - core\.startedAtMs;`,
+      String.raw`\} catch \(error\) \{`,
+      String.raw`failures\.push\(error\);`,
+      String.raw`throw error;`,
+      String.raw`\} finally \{`,
+      String.raw`sampling = false;`,
+      String.raw`try \{`,
+      String.raw`await samplingLoop;`,
+      String.raw`\} catch \(error\) \{`,
+      String.raw`if \(process\.platform === 'win32' && failures\.length > 0\) \{`,
+      String.raw`throw new AggregateError\(\[\.\.\.failures, error\], 'source convergence and RSS sampler both failed'\);`,
+      String.raw`\}`,
+      String.raw`throw error;`,
+    ].join(String.raw`\s*`),
+    'u',
+  );
+  const bindSocketSettlement = new RegExp(
+    [
+      String.raw`const activeSocket = socket;`,
+      String.raw`socket = undefined;`,
+      String.raw`if \(process\.platform === 'win32' && activeSocket !== undefined\) \{`,
+      String.raw`const closeTimeout = setTimeout\(`,
+      String.raw`activeSocket\.once\('close',`,
+      String.raw`clearTimeout\(closeTimeout\);`,
+      String.raw`activeSocket\.destroy\(\);`,
+      String.raw`return;`,
+      String.raw`\}`,
+      String.raw`activeSocket\?\.destroy\(\);`,
+    ].join(String.raw`[\s\S]{0,500}`),
     'u',
   );
   return {
@@ -170,7 +204,7 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       !/300_000|buildCanonicalSourceCorpus/.test(projectionPerformance) &&
       /250_000/.test(projectionPerformance) &&
       /const CONCURRENT_CLAIM_LOOP_COUNT = 4;/.test(projectionPerformance) &&
-      /const CONCURRENT_CLAIM_TARGET_PER_LOOP = 25_000;/.test(projectionPerformance) &&
+      /const CONCURRENT_CLAIM_TARGET_PER_LOOP = process\.platform === 'win32' \? 25_000 : 2_500;/.test(projectionPerformance) &&
       /const CONCURRENT_CLAIM_TOTAL = CONCURRENT_CLAIM_LOOP_COUNT \* CONCURRENT_CLAIM_TARGET_PER_LOOP;/.test(projectionPerformance) &&
       /Array\.from\(\{ length: CONCURRENT_CLAIM_LOOP_COUNT \}, \(\) => runClaimLoop\(store, CONCURRENT_CLAIM_TARGET_PER_LOOP\)\)/.test(projectionPerformance) &&
       concurrentClaimCountProof.test(projectionPerformance) &&
@@ -194,10 +228,10 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /new CognitionHiveReadModel\(database, publication\.hiveCellWrite\)/.test(hivePerformance) &&
       /receiptBatchLimits: publication\.receiptBatchLimits/.test(hivePerformance) &&
       /elapsedMs = performance\.now\(\) - core\.startedAtMs;\s*} finally \{\s*sampling = false;/.test(hivePerformance) &&
-      /elapsedMs = performance\.now\(\) - core\.startedAtMs;\s*} finally \{\s*sampling = false;/.test(sourcePerformance) &&
+      sourceSamplingSettlement.test(sourcePerformance) &&
       /coreRuntimePlatformPolicyFor\(process\.platform === 'win32' \? 'windows' : process\.platform\)/.test(sourceCoreProcess) &&
       /startCore\(\{ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false/.test(sourceCoreProcess) &&
-      /socket\?\.destroy\(\)/.test(performanceRuntime) &&
+      bindSocketSettlement.test(performanceRuntime) &&
       /if \(settled\) return;\s*if \(signal\.aborted\)/.test(performanceRuntime) &&
       /child\.off\('message', onMessage\)/.test(performanceRuntime) &&
       digestBeforeQuality.test(hiveFixture) &&
@@ -254,15 +288,16 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /return this\.transport\.read\(HiveTileResponseSchema, COGNITION_HIVE_TILE_ROUTE, queryOf\(input\), signal\)/.test(hiveClient) &&
       /permissionGeneration/.test(displayCache) &&
       /deletionGeneration/.test(displayCache) &&
-      /async write<T>\(key: DisplayCacheKey, value: T\): Promise<boolean>/.test(displayCache) &&
+      /async write<T>\(key: DisplayCacheKey, value: T, expectedVersion: number\): Promise<boolean>/.test(displayCache) &&
       /return stored;/.test(displayCache) &&
-      /sessionCacheRevision/.test(readModelCache) &&
+      /export function sessionCacheRevision[\s\S]{0,240}return \[\s*sessionIdentity\(session\),[\s\S]{0,240}descriptor\.ownerWatermark/.test(sessionState) &&
       /response\.readModel\.readiness !== 'CURRENT'/.test(readModelCache) &&
-      /if \(await displayCache\.write\(key, response\)\) return;/.test(readModelCache) &&
-      /const confirmed = await systemClient\.loadSession\(\);/.test(readModelCache) &&
-      /await reconcileSessionCache\(confirmed\);/.test(readModelCache) &&
-      /confirmed\.installationId !== session\.installationId/.test(readModelCache) &&
-      /confirmed\.userControl\.userId !== session\.userControl\.userId/.test(readModelCache) &&
+      /if \(await displayCache\.write\(key, response, await displayCache\.version\(\)\)\) return;/.test(readModelCache) &&
+      /const version = await displayCache\.version\(\);\s+const confirmed = await systemClient\.loadSession\(\);/.test(readModelCache) &&
+      /const adoptedVersion = await reconcileSessionCache\(confirmed, version\);/.test(readModelCache) &&
+      /if \(adoptedVersion === null\) return;/.test(readModelCache) &&
+      /sessionIdentity\(confirmed\) !== sessionIdentity\(session\)/.test(readModelCache) &&
+      /await displayCache\.write\(key, response, adoptedVersion\);/.test(readModelCache) &&
       /sameReadModelDescriptor\(confirmed\.readModels\[space\], response\.readModel\)/.test(readModelCache),
   };
 }

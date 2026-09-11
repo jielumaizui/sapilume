@@ -136,10 +136,7 @@ export class InstallationLifecycleInstallRollback {
         throw invalid('source installation state differs from the INSTALL phase');
       }
       const context = { installationId: current.launcherControl.installationId };
-      const effects = decodeInstallExternalEffectApplyPlan(actions)
-        .filter(({ disposition }) => disposition === 'REGISTER')
-        .map(({ effect }) => effect);
-      await this.dependencies.externalEffects.remove(effects, context);
+      await this.dependencies.externalEffects.rollbackPreparedPlan(decodeInstallExternalEffectApplyPlan(actions), context);
 
       const credentialRefs = facts['createdCredentialRefs'];
       if (!Array.isArray(credentialRefs)) throw invalid('created credential refs are invalid');

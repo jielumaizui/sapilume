@@ -138,7 +138,7 @@ export function lifecycleTestMaterializer(layout: ReturnType<typeof resolveInsta
         platform: HOST_PLATFORM,
         arch: HOST_ARCH,
         schemaFamily: 'sapilume-global-v1',
-        schemaVersion: 32,
+        schemaVersion: 33,
         restoreEpoch: 0,
       },
       stableRuntime: runtime.descriptor,

@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 
 import { validateP206IClosurePredicateV3 } from './p2-standing-closure-predicate-v3.mjs';
 import {
   canonicalStandingFromManifest,
+  isFirstParentAncestor,
   SUPERSEDED_MARKER,
   validateP2Standing,
   validateRestoreSchemaClassification,
@@ -184,17 +189,16 @@ function closedReliabilityFixture(files, testedCommit) {
   };
 }
 
-function closedSnapshot() {
-  const testedCommit = 'a'.repeat(40);
-  const closureCommit = 'b'.repeat(40);
+function closedSnapshot({ testedCommit = 'a'.repeat(40), closureCommit = 'b'.repeat(40) } = {}) {
   const files = new Map();
   const reliability = closedReliabilityFixture(files, testedCommit);
+  reliability.closureProductCommit = closureCommit;
   const status = {
     phase: 'P2_06I_WINDOWS_VALIDATION_CLOSED_PROJECTED',
     product_source: 'P2_06I_WINDOWS_VALIDATION_CLOSED_PROJECTED',
     current_slice: 'P2_06I_WINDOWS_VALIDATION_CLOSED',
     next_slice: 'NEXT_SLICE_NOT_STARTED',
-    migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0032_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
+    migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0033_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
     connector_contract: 'CONNECTOR_V14',
     current_product_head: closureCommit.slice(0, 7),
     p2_06_reliability: reliability,
@@ -203,7 +207,7 @@ function closedSnapshot() {
   return {
     manifest: { status },
     productHead: closureCommit,
-    migrationIds: Array.from({ length: 32 }, (_, index) => index + 1),
+    migrationIds: Array.from({ length: 33 }, (_, index) => index + 1),
     connectorVersion: 14,
     connectorRuntime: {
       sharedContract: 'AGENT_CONNECTOR_CONTRACT_VERSION',
@@ -215,7 +219,7 @@ function closedSnapshot() {
       sha256: 'd'.repeat(64),
       registry: {
         schema: 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1',
-        schemaVersion: 32,
+        schemaVersion: 33,
         objects: [
           { objectName: 'seed', category: 'SEED_FROM_CURRENT_BUILD' },
           { objectName: 'bootstrap', category: 'TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE' },
@@ -374,7 +378,7 @@ test('binds each portable restore schema category to the exact design registry c
   const binding = {
     expectedSha256: digest,
     sha256: digest,
-    registry: { schema: 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', schemaVersion: 32, objects },
+    registry: { schema: 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', schemaVersion: 33, objects },
     design,
   };
   assert.deepEqual(validateRestoreSchemaClassification(binding), []);
@@ -565,7 +569,7 @@ test('projects P2-06I CLOSED only from one fully valid bounded V3 evidence set',
   assert.deepEqual(validateP2Standing(snapshot), []);
   assert.equal(
     canonicalStandingFromManifest(snapshot.manifest.status, { p206iClosed: true }),
-    'P2_06I_WINDOWS_VALIDATION_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0032 / CONNECTOR_V14',
+    'P2_06I_WINDOWS_VALIDATION_CLOSED / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0033 / CONNECTOR_V14',
   );
 });
 
@@ -659,6 +663,139 @@ test('rejects a findings index with a correctly projected open finding', () => {
   assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /still contain an open status/u);
 });
 
+for (const kind of ['REMOTE_CI', 'PHYSICAL']) {
+  test(`matches ${kind} finding provenance exactly while accepting a distinct valid retest`, (t) => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-standing-provenance-'));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const hooks = join(root, 'hooks');
+    mkdirSync(hooks);
+    const config = join(root, 'empty-git-config');
+    writeFileSync(config, '');
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')));
+    env.GIT_CONFIG_NOSYSTEM = '1';
+    env.GIT_CONFIG_GLOBAL = config;
+    const git = (...args) =>
+      execFileSync(
+        'git',
+        [
+          '-c',
+          'user.name=Standing Fixture',
+          '-c',
+          'user.email=standing@example.invalid',
+          '-c',
+          'commit.gpgsign=false',
+          '-c',
+          `core.hooksPath=${hooks}`,
+          ...args,
+        ],
+        { cwd: root, env, encoding: 'utf8', timeout: 15_000, maxBuffer: 1024 * 1024 },
+      ).trim();
+    git('init', '-q');
+    const commit = (content) => {
+      writeFileSync(join(root, 'README.md'), content);
+      git('add', 'README.md');
+      git('commit', '-q', '-m', content);
+      return git('rev-parse', 'HEAD');
+    };
+    const observedCommit = commit('observed');
+    const testedCommit = commit('repaired');
+    const closureCommit = commit('closure documentation');
+    const snapshot = closedSnapshot({ testedCommit, closureCommit });
+    snapshot.closure.isFirstParentAncestor = (ancestor, descendant, strict) => isFirstParentAncestor(root, ancestor, descendant, strict);
+    snapshot.closure.productCommitsSinceTested = () => [{ commit: closureCommit, parentCount: 1, paths: ['README.md'] }];
+    const reliability = snapshot.manifest.status.p2_06_reliability;
+    const sourcePath =
+      kind === 'REMOTE_CI' ? remoteCell(snapshot, 'p2-codex-windows').receiptPath : reliability.windows_physical_evidence.windows_11_x64.evidencePath;
+    const retest = JSON.parse(snapshot.fixtureEvidence.get(sourcePath).toString('utf8'));
+    const observed = structuredClone(retest);
+    observed.fullCommit = observedCommit;
+    observed.result = 'FAILED';
+    let environment;
+    if (kind === 'REMOTE_CI') {
+      observed.runId = '111111';
+      observed.jobId = '1111';
+      observed.runUrl = 'https://github.com/example/sapilume/actions/runs/111111/job/1111';
+      environment = Object.fromEntries(['workflowId', 'matrixArch', 'runId', 'jobId', 'runnerImage', 'runnerOs'].map((key) => [key, observed[key]]));
+    } else {
+      observed.roots = {
+        installationRoot: 'D:\\SapilumeValidation\\old-run\\install',
+        tempRoot: 'D:\\SapilumeValidation\\old-run\\temp',
+        agentFixtureRoots: ['D:\\SapilumeValidation\\old-run\\agents'],
+      };
+      observed.coverage.ui.status = 'FAILED';
+      environment = Object.fromEntries(['cellId', 'machineId', 'osVersion', 'osBuild', 'arch', 'roots'].map((key) => [key, observed[key]]));
+    }
+    environment.kind = kind;
+    const observedPath = `04-P2执行证据/P2-06I/test/${kind}-observed.scj1.json`;
+    const retestPath = `04-P2执行证据/P2-06I/test/${kind}-retest.scj1.json`;
+    const writeFinding = ({
+      current = retest,
+      original = observed,
+      originalEnvironment = environment,
+      omitObserved = false,
+      status = 'VERIFIED_FIXED',
+    } = {}) => {
+      const refs = [];
+      for (const [path, body] of [
+        [observedPath, original],
+        [retestPath, current],
+      ]) {
+        const stored = putScj1(snapshot.fixtureEvidence, path, body);
+        if (path !== observedPath || !omitObserved) refs.push({ path, bytes: stored.bytes.length, sha256: stored.digest });
+      }
+      refs.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
+      const stored = putScj1(snapshot.fixtureEvidence, reliability.windows_findings.indexPath, {
+        schema: 'WINDOWS_FINDINGS_INDEX_V1',
+        testedProductCommit: testedCommit,
+        entries: [
+          {
+            findingId: 'WIN-P2-06I-001',
+            observedCommit,
+            environment: originalEnvironment,
+            steps: ['exercise the original owning cell'],
+            expected: 'the operation passes',
+            actual: 'original failure and a separate retest',
+            evidenceRefs: refs,
+            suspectedOwner: 'Windows fixture owner',
+            severity: 'MAJOR',
+            status,
+            retestCommit: testedCommit,
+          },
+        ],
+      });
+      reliability.windows_findings.indexDigest = stored.digest;
+      for (const key of Object.keys(reliability.windows_findings.statusCounts)) reliability.windows_findings.statusCounts[key] = key === status ? 1 : 0;
+    };
+    writeFinding();
+    assert.deepEqual(validateP206IClosurePredicateV3(snapshot), []);
+    writeFinding({ omitObserved: true });
+    assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /no matching observed-commit source/u);
+    const changedEnvironment = structuredClone(environment);
+    if (kind === 'REMOTE_CI') changedEnvironment.runId = '999999';
+    else changedEnvironment.roots.tempRoot = 'D:\\SapilumeValidation\\different\\temp';
+    writeFinding({ originalEnvironment: changedEnvironment });
+    assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /no matching observed-commit source/u);
+    const wrongEnvironment = structuredClone(retest);
+    if (kind === 'REMOTE_CI') wrongEnvironment.runnerImage = 'windows-2022';
+    else wrongEnvironment.machineId = 'different-machine';
+    writeFinding({ current: wrongEnvironment });
+    assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /no matching PASSED retest source/u);
+    writeFinding({ current: { ...retest, fullCommit: observedCommit } });
+    assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /no matching PASSED retest source/u);
+    writeFinding({ current: { ...retest, result: 'FAILED' }, status: 'RETEST_FAILED' });
+    const failed = validateP206IClosurePredicateV3(snapshot).join('\n');
+    assert.match(failed, /still contain an open status/u);
+    assert.doesNotMatch(failed, /no matching FAILED retest source/u);
+    if (kind === 'PHYSICAL') {
+      const dirty = structuredClone(retest);
+      dirty.coverage.cleanup.status = 'FAILED';
+      dirty.coverage.cleanup.residuals = [{ kind: 'SCAN_FAILURE', phase: 'ENUMERATE_PATHS', errorCode: 'EACCES' }];
+      writeFinding({ current: dirty });
+      assert.match(validateP206IClosurePredicateV3(snapshot).join('\n'), /PASSED result requires all six coverage branches/u);
+    }
+  });
+}
+
 test('rejects a closure commit range that changes production code', () => {
   const snapshot = closedSnapshot();
   snapshot.closure.productCommitsSinceTested = () => [{ commit: snapshot.productHead, parentCount: 1, paths: ['apps/core/src/main.ts'] }];
@@ -679,7 +816,7 @@ test('rejects release publication overreach while P2-06I is still in progress', 
     currentSlice: 'P2_06I_WINDOWS_VALIDATION_IN_PROGRESS',
     nextSlice: 'NEXT_SLICE_NOT_STARTED',
   });
-  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0032_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0033_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
   status.p2_06_reliability.local_slice_status = {
     A: 'CLOSED',
     B: 'LOCAL_VERIFIED',
@@ -710,7 +847,7 @@ test('rejects release publication overreach while P2-06I is still in progress', 
   status.p2_06_reliability.release_boundary = closed.manifest.status.p2_06_reliability.release_boundary;
   status.p2_06_reliability.release_boundary.release_publication = 'COMPLETED';
   const snapshot = reliabilitySnapshot(status);
-  snapshot.migrationIds = Array.from({ length: 32 }, (_, index) => index + 1);
+  snapshot.migrationIds = Array.from({ length: 33 }, (_, index) => index + 1);
   snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
   assert.match(validateP2Standing(snapshot).join('\n'), /release boundary overreaches validation scope/u);
 });

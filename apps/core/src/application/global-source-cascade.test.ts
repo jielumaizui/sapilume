@@ -1,3 +1,4 @@
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -42,8 +43,10 @@ function headSetDigest(heads: ReadonlyArray<readonly [string, string]>): string 
 }
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()!.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('source cascade fixture cleanup failed', [
+    ...databases.map(() => () => databases.pop()!.close()),
+    ...directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 it('maps short quotes, rejects preview drift, then atomically retracts the exact exclusive set', async () => {

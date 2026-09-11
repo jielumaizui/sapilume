@@ -1,0 +1,497 @@
+// @vitest-environment happy-dom
+
+import { act, useLayoutEffect } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SourceLibraryResponse, SourceFoldersResponse } from '@sapilume/core/control-center/sources-contract';
+import { sessionFixture } from '../test-support/session-fixture';
+import SourcesPage from './SourcesPage';
+import { ApiCommandError } from '../api/transport';
+
+const mocks = vi.hoisted(() => ({
+  sources: vi.fn(),
+  sourceFolders: vi.fn(),
+  openInspector: vi.fn(),
+  createSourceFolder: vi.fn(),
+  updateSourceFolder: vi.fn(),
+  deleteSourceFolder: vi.fn(),
+  refresh: vi.fn(),
+  purge: vi.fn(),
+}));
+let currentSession = sessionFixture();
+vi.mock('../session/SessionProvider', () => ({ useSession: () => ({ session: currentSession, refresh: mocks.refresh }) }));
+vi.mock('../inspector/InspectorProvider', () => ({ useInspector: () => ({ openInspector: mocks.openInspector }) }));
+vi.mock('../api/sources-client', () => ({
+  sourcesClient: {
+    sources: mocks.sources,
+    sourceFolders: mocks.sourceFolders,
+    createSourceFolder: mocks.createSourceFolder,
+    updateSourceFolder: mocks.updateSourceFolder,
+    deleteSourceFolder: mocks.deleteSourceFolder,
+  },
+}));
+vi.mock('../display-cache/read-model-cache', async (original) => ({
+  ...(await original<typeof import('../display-cache/read-model-cache')>()),
+  readCachedResponse: async () => null,
+  cacheResponse: async () => undefined,
+  purgeSessionCacheSpace: mocks.purge,
+}));
+vi.mock('../features/conversation-history/ConversationHistoryPanel', () => ({ ConversationHistoryPanel: () => null }));
+vi.mock('../features/directory-sync/DirectorySyncPanel', () => ({ DirectorySyncPanel: () => null }));
+
+const releasePending: Array<() => Promise<unknown>> = [];
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  const settled = promise.catch(() => undefined);
+  releasePending.push(() => {
+    reject(new Error('Sources fixture disposed'));
+    return settled;
+  });
+  return { promise, resolve, reject };
+}
+
+function sourcePage(index: number, nextCursor: string | null, totalCount = 3): SourceLibraryResponse {
+  return {
+    rows: [
+      {
+        sourceId: `source-${index}`,
+        sourceKind: 'FILE',
+        originAgentId: null,
+        latestRevisionId: `revision-${index}`,
+        latestRevisionSeq: 1,
+        latestRevisionKind: 'FILE_IMPORT',
+        displayName: index === 1 ? 'Private old Source' : `Page ${index}`,
+        folderId: 'folder-1',
+        folderPath: 'Private old folder',
+        organizationRevision: 1,
+        receivedAtMs: 1,
+        sourceGeneration: 1,
+        lifecycleState: 'ACTIVE',
+        evidenceSpanCount: 1,
+        referencedOperationCount: 0,
+        coverageState: 'PROCESSED',
+      },
+    ],
+    totalCount,
+    nextCursor,
+    exactQuoteReadiness: 'CURRENT',
+    readModel: currentSession.readModels.sources,
+  };
+}
+
+describe('SourcesPage read revision', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    currentSession = sessionFixture();
+    mocks.sources.mockReset();
+    mocks.sourceFolders.mockReset();
+    mocks.openInspector.mockReset();
+    mocks.createSourceFolder.mockReset();
+    mocks.updateSourceFolder.mockReset();
+    mocks.deleteSourceFolder.mockReset();
+    mocks.refresh.mockReset().mockResolvedValue(undefined);
+    mocks.purge.mockReset().mockResolvedValue(undefined);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(async () => {
+    const failures: unknown[] = [];
+    try {
+      await act(async () => root.unmount());
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await act(async () => {
+        await Promise.all(releasePending.splice(0).map((release) => release()));
+      });
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      container.remove();
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'Sources fixture cleanup failed');
+  });
+
+  const renderPage = () => root.render(<SourcesPage eyebrow="Sources" title="Sources" displayTitle="Sources" gardenPath="/" dataPrivacyPath="/data-privacy" />);
+  const requestEnd = () => container.querySelector('[role="list"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+  const field = (name: string) => {
+    const control = [...container.querySelectorAll('label')].find((label) => label.querySelector('span')?.textContent === name)?.querySelector('input, select');
+    if (!(control instanceof HTMLInputElement) && !(control instanceof HTMLSelectElement)) throw new Error(`missing field ${name}`);
+    return control;
+  };
+  const changeField = (name: string, value: string) => {
+    const control = field(name);
+    if (control instanceof HTMLInputElement) {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(control, value);
+      control.dispatchEvent(new Event('input', { bubbles: true }));
+    } else {
+      control.value = value;
+      control.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  };
+  const clickCommand = (name: string) => {
+    const button = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === name);
+    if (button === undefined || button.disabled) throw new Error(`unavailable command ${name}`);
+    button.click();
+  };
+  const folder = { folderId: 'folder-1', parentFolderId: null, displayName: 'First folder', folderRevision: 1 };
+  const prepareFolders = () => {
+    mocks.sources.mockResolvedValue({ ...sourcePage(2, null), rows: [], totalCount: 0 });
+    mocks.sourceFolders.mockResolvedValue({ folders: [folder, { ...folder, folderId: 'folder-2', displayName: 'Second folder' }] });
+  };
+
+  it.each(
+    ['create', 'update', 'delete'].flatMap((action) =>
+      ['session', 'unmount'].flatMap((cut) => ['success', 'conflict'].map((outcome) => ({ action, cut, outcome }))),
+    ),
+  )('ignores retired folder command $action $outcome after $cut', async ({ action, cut, outcome }) => {
+    prepareFolders();
+    const pending = deferred<unknown>();
+    const command = action === 'create' ? mocks.createSourceFolder : action === 'update' ? mocks.updateSourceFolder : mocks.deleteSourceFolder;
+    command.mockReturnValue(pending.promise);
+    try {
+      await act(async () => renderPage());
+      await act(async () => changeField('Folder', 'folder-1'));
+      await act(async () => changeField('New folder name', 'Submitted name'));
+      await act(async () => clickCommand(action === 'create' ? 'New child' : action === 'update' ? 'Save name and location' : 'Delete folder'));
+      expect(command).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        if (cut === 'unmount') root.render(null);
+        else {
+          currentSession = { ...currentSession, sessionId: 'replacement-session' };
+          renderPage();
+        }
+      });
+      if (cut === 'session') await act(async () => changeField('New folder name', 'Current draft'));
+      await act(async () => {
+        if (outcome === 'conflict') pending.reject(new ApiCommandError('SOURCE_FOLDER_REVISION_CONFLICT', 409, undefined));
+        else pending.resolve(action === 'delete' ? { reparentedFolders: [] } : { ...folder, displayName: 'Old command result' });
+        await pending.promise.catch(() => undefined);
+      });
+      expect(mocks.purge).not.toHaveBeenCalled();
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.textContent).not.toContain('Old command result');
+      if (cut === 'session') expect(field('New folder name').value).toBe('Current draft');
+    } finally {
+      await act(async () => {
+        pending.resolve({ ...folder, reparentedFolders: [] });
+        await pending.promise.catch(() => undefined);
+      });
+    }
+  });
+
+  it('preserves a newer create draft when the submitted folder commits', async () => {
+    prepareFolders();
+    const pending = deferred<unknown>();
+    mocks.createSourceFolder.mockReturnValue(pending.promise);
+    try {
+      await act(async () => renderPage());
+      await act(async () => changeField('New folder name', 'Submitted'));
+      await act(async () => clickCommand('New folder'));
+      await act(async () => changeField('New folder name', 'New draft'));
+      await act(async () => pending.resolve({ ...folder, folderId: 'created', displayName: 'Submitted' }));
+      expect(field('New folder name').value).toBe('New draft');
+      expect(container.textContent).toContain('Submitted');
+    } finally {
+      await act(async () => {
+        pending.resolve(folder);
+        await pending.promise;
+      });
+    }
+  });
+
+  it('preserves a newer folder selection while invalidating a completed delete', async () => {
+    prepareFolders();
+    const pending = deferred<unknown>();
+    mocks.deleteSourceFolder.mockReturnValue(pending.promise);
+    try {
+      await act(async () => renderPage());
+      await act(async () => changeField('Folder', 'folder-1'));
+      await act(async () => clickCommand('Delete folder'));
+      await act(async () => changeField('Folder', 'folder-2'));
+      await act(async () => pending.resolve({ reparentedFolders: [] }));
+      expect(field('Folder').value).toBe('folder-2');
+      expect(field('Name').value).toBe('Second folder');
+      expect(mocks.purge).toHaveBeenCalledExactlyOnceWith(currentSession, 'sources');
+      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => {
+        pending.resolve({ reparentedFolders: [] });
+        await pending.promise;
+      });
+    }
+  });
+
+  it('does not refresh the retired session after its cache purge settles', async () => {
+    prepareFolders();
+    const purge = deferred<void>();
+    mocks.purge.mockReturnValue(purge.promise);
+    mocks.updateSourceFolder.mockResolvedValue({ ...folder, folderRevision: 2 });
+    try {
+      await act(async () => renderPage());
+      await act(async () => changeField('Folder', 'folder-1'));
+      await act(async () => clickCommand('Save name and location'));
+      expect(mocks.purge).toHaveBeenCalledTimes(1);
+      await act(async () => {
+        currentSession = { ...currentSession, sessionId: 'new-session' };
+        renderPage();
+      });
+      await act(async () => purge.resolve());
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    } finally {
+      await act(async () => {
+        purge.resolve();
+        await purge.promise;
+      });
+    }
+  });
+
+  it('sends the active Source filters and renders the current nested folder path', async () => {
+    const parent = { ...folder, folderId: 'parent', displayName: 'Parent' };
+    const child = { ...folder, folderId: 'child', parentFolderId: parent.folderId, displayName: 'Child' };
+    const filtered = sourcePage(1, null, 1);
+    mocks.sources.mockResolvedValue({
+      ...filtered,
+      rows: [{ ...filtered.rows[0]!, displayName: null, folderId: child.folderId }],
+    });
+    mocks.sourceFolders.mockResolvedValue({ folders: [parent, child] });
+
+    await act(async () => renderPage());
+    await act(async () => {
+      changeField('Sources', 'FILE');
+      changeField('Processing status', 'FAILED');
+      changeField('Folder', child.folderId);
+      changeField('Received after', '2026-09-10T08:00');
+      changeField('Received before', '2026-09-10T09:00');
+    });
+
+    expect(mocks.sources.mock.calls.at(-1)?.[0]).toMatchObject({
+      sourceKind: 'FILE',
+      coverageState: 'FAILED',
+      folderId: child.folderId,
+      receivedAfterMs: Date.parse('2026-09-10T08:00'),
+      receivedBeforeMs: Date.parse('2026-09-10T09:00'),
+    });
+    expect(container.textContent).toContain('FILE');
+    expect(container.textContent).toContain('Parent / Child');
+  });
+
+  it('installs a delete response before the next child CAS command without refetching folders', async () => {
+    const parent = { ...folder, folderId: 'parent', displayName: 'Parent' };
+    const child = { ...folder, folderId: 'child', parentFolderId: parent.folderId, displayName: 'Child' };
+    const other = { ...folder, folderId: 'other', displayName: 'Other' };
+    const page = sourcePage(1, null, 2);
+    mocks.sources.mockResolvedValue({
+      ...page,
+      rows: [
+        { ...page.rows[0]!, folderId: parent.folderId },
+        { ...page.rows[0]!, sourceId: 'source-other', folderId: other.folderId },
+      ],
+    });
+    mocks.sourceFolders.mockResolvedValue({ folders: [parent, child, other] });
+    mocks.deleteSourceFolder.mockResolvedValue({
+      deleted: true,
+      reparentedFolders: [{ ...child, parentFolderId: null, folderRevision: 2 }],
+    });
+    mocks.updateSourceFolder.mockResolvedValue({ ...child, parentFolderId: null, displayName: 'Renamed child', folderRevision: 3 });
+
+    await act(async () => renderPage());
+    await act(async () => changeField('Folder', parent.folderId));
+    await act(async () => clickCommand('Delete folder'));
+
+    expect(mocks.deleteSourceFolder).toHaveBeenCalledExactlyOnceWith({ folderId: parent.folderId, expectedFolderRevision: 1 });
+    expect(mocks.sourceFolders).toHaveBeenCalledTimes(1);
+    expect(field('Folder').value).toBe('');
+    expect(container.textContent).toContain('Unfiled');
+    expect(container.textContent).toContain('Other');
+
+    await act(async () => changeField('Folder', child.folderId));
+    await act(async () => changeField('Name', 'Renamed child'));
+    await act(async () => clickCommand('Save name and location'));
+    expect(mocks.updateSourceFolder).toHaveBeenCalledExactlyOnceWith({
+      folderId: child.folderId,
+      parentFolderId: null,
+      displayName: 'Renamed child',
+      expectedFolderRevision: 2,
+    });
+    expect(field('Name').value).toBe('Renamed child');
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['create', 'update', 'delete'] as const)('publishes a current %s failure and releases the folder command owner', async (action) => {
+    prepareFolders();
+    const command = action === 'create' ? mocks.createSourceFolder : action === 'update' ? mocks.updateSourceFolder : mocks.deleteSourceFolder;
+    command.mockRejectedValue(new ApiCommandError('SOURCE_FOLDER_REVISION_CONFLICT', 409, undefined));
+    await act(async () => renderPage());
+    await act(async () => changeField('Folder', folder.folderId));
+    await act(async () => changeField('New folder name', 'Current name'));
+
+    const label = action === 'create' ? 'New child' : action === 'update' ? 'Save name and location' : 'Delete folder';
+    await act(async () => clickCommand(label));
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => clickCommand(label));
+    expect(command).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports a cache purge failure, still refreshes, and permits the next folder command', async () => {
+    prepareFolders();
+    mocks.updateSourceFolder.mockResolvedValue({ ...folder, displayName: 'Renamed', folderRevision: 2 });
+    mocks.purge.mockRejectedValueOnce(new Error('cache purge failed'));
+    await act(async () => renderPage());
+    await act(async () => changeField('Folder', folder.folderId));
+    await act(async () => changeField('Name', 'Renamed'));
+
+    await act(async () => clickCommand('Save name and location'));
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('browser cache cleanup failed');
+
+    await act(async () => clickCommand('Save name and location'));
+    expect(mocks.updateSourceFolder).toHaveBeenCalledTimes(2);
+    expect(mocks.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['unmount', 'filter'] as const)('cancels the entire End pagination chain on %s', async (change) => {
+    const second = deferred<SourceLibraryResponse>();
+    mocks.sourceFolders.mockResolvedValue({ folders: [] });
+    mocks.sources.mockImplementation((input: { cursor?: string; sourceKind?: string }) => {
+      if (input.cursor === 'second') return second.promise;
+      if (input.cursor !== undefined) throw new Error('cancelled pagination requested another page');
+      return Promise.resolve(input.sourceKind === 'FILE' ? { ...sourcePage(1, null), rows: [], totalCount: 0 } : sourcePage(1, 'second'));
+    });
+    await act(async () => {
+      renderPage();
+    });
+    await act(async () => {
+      requestEnd();
+    });
+    const pagination = mocks.sources.mock.calls.find(([input]) => input.cursor === 'second')!;
+    expect(pagination).toBeDefined();
+    const signal = pagination[1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    await act(async () => {
+      if (change === 'unmount') root.render(null);
+      else {
+        const filter = container.querySelector('select')!;
+        filter.value = 'FILE';
+        filter.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    });
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      second.resolve(sourcePage(2, 'third'));
+    });
+    expect(mocks.sources.mock.calls.filter(([input]) => input.cursor !== undefined)).toHaveLength(1);
+    expect(container.textContent).not.toContain('Page 2');
+  });
+
+  it('loads End through the final page after a failed attempt and a filter refresh', async () => {
+    mocks.sourceFolders.mockResolvedValue({ folders: [] });
+    let fail = true;
+    mocks.sources.mockImplementation((input: { cursor?: string }) => {
+      if (input.cursor === undefined) return Promise.resolve(sourcePage(1, 'second'));
+      if (input.cursor === 'second') {
+        if (fail) {
+          fail = false;
+          return Promise.reject(new Error('temporary read failure'));
+        }
+        return Promise.resolve(sourcePage(2, 'third'));
+      }
+      if (input.cursor === 'third') return Promise.resolve(sourcePage(3, null));
+      throw new Error('unexpected cursor');
+    });
+    await act(async () => {
+      renderPage();
+    });
+    await act(async () => {
+      requestEnd();
+    });
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    await act(async () => {
+      const filter = container.querySelector('select')!;
+      filter.value = 'FILE';
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => {
+      requestEnd();
+    });
+    expect(container.textContent).toContain('Page 3');
+    expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(3);
+  });
+
+  it.each(['session', 'permissionGeneration', 'deletionGeneration', 'displayCacheGeneration'] as const)(
+    'removes old Source rows and folder options at commit when %s changes',
+    async (changed) => {
+      const first = sourcePage(1, null, 1);
+      const sourcePending = deferred<SourceLibraryResponse>();
+      const folderPending = deferred<SourceFoldersResponse>();
+      mocks.sources.mockResolvedValueOnce(first).mockReturnValue(sourcePending.promise);
+      mocks.sourceFolders
+        .mockResolvedValueOnce({ folders: [{ folderId: 'folder-1', parentFolderId: null, displayName: 'Private old folder', folderRevision: 1 }] })
+        .mockReturnValue(folderPending.promise);
+      const commits: string[] = [];
+      function ObserveCommit({ changed }: { changed: boolean }) {
+        useLayoutEffect(() => {
+          if (changed) commits.push(container.textContent ?? '');
+        }, [changed]);
+        return null;
+      }
+      const render = (changed: boolean) =>
+        root.render(
+          <>
+            <SourcesPage eyebrow="Sources" title="Sources" displayTitle="Sources" gardenPath="/" dataPrivacyPath="/data-privacy" />
+            <ObserveCommit changed={changed} />
+          </>,
+        );
+      await act(async () => {
+        render(false);
+      });
+      expect(container.textContent).toContain('Private old Source');
+      expect(container.textContent).toContain('Private old folder');
+      currentSession = { ...currentSession, csrfToken: 'rotated' };
+      await act(async () => {
+        render(false);
+      });
+      expect(container.textContent).toContain('Private old Source');
+      expect(mocks.sourceFolders).toHaveBeenCalledTimes(1);
+      currentSession =
+        changed === 'session'
+          ? { ...currentSession, sessionId: 'next-session' }
+          : {
+              ...currentSession,
+              readModels: {
+                ...currentSession.readModels,
+                sources: {
+                  ...currentSession.readModels.sources,
+                  [changed]: currentSession.readModels.sources[changed] + 1,
+                },
+              },
+            };
+      await act(async () => {
+        render(true);
+      });
+      expect(commits).toHaveLength(1);
+      expect(commits[0]).not.toContain('Private old Source');
+      expect(commits[0]).not.toContain('Private old folder');
+      expect(mocks.sourceFolders).toHaveBeenCalledTimes(2);
+      expect(mocks.sourceFolders.mock.calls[0]![0].aborted).toBe(true);
+      await act(async () => {
+        sourcePending.resolve({ ...first, rows: [], totalCount: 0, readModel: currentSession.readModels.sources });
+        folderPending.resolve({ folders: [] });
+      });
+      expect(container.textContent).not.toContain('Private old Source');
+      expect(container.textContent).not.toContain('Private old folder');
+    },
+  );
+});

@@ -135,6 +135,16 @@ describe('ModelProfileCard', () => {
   });
 
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      try {
+        await act(async () => root.unmount());
+      } finally {
+        container.remove();
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+      }
+      return;
+    }
     vi.useRealTimers();
     await act(async () => root.unmount());
     container.remove();

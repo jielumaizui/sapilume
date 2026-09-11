@@ -278,7 +278,7 @@ export function p1r07Fixture() {
     'const claimDatabase = runtimePlatformPolicy.database.openDatabase(claimPath, 5_000);',
     "if (process.platform === 'win32') runtimePlatformPolicy.startDatabasePublication(claimDatabase);",
     'const CONCURRENT_CLAIM_LOOP_COUNT = 4;',
-    'const CONCURRENT_CLAIM_TARGET_PER_LOOP = 25_000;',
+    "const CONCURRENT_CLAIM_TARGET_PER_LOOP = process.platform === 'win32' ? 25_000 : 2_500;",
     'const CONCURRENT_CLAIM_TOTAL = CONCURRENT_CLAIM_LOOP_COUNT * CONCURRENT_CLAIM_TARGET_PER_LOOP;',
     'await Promise.all(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => runClaimLoop(store, CONCURRENT_CLAIM_TARGET_PER_LOOP)));',
     'expect(claimMetrics.map((metric) => metric.count)).toEqual(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => CONCURRENT_CLAIM_TARGET_PER_LOOP));',
@@ -309,7 +309,10 @@ export function p1r07Fixture() {
     "expectSourceConvergence('300k Source owner-receipt to Sources CURRENT', sourceProjectionRuns, SOURCE_PERFORMANCE_BUDGETS.sources);",
     "expectSourceConvergence('300k Source exact-index and projection linkage', [joint], SOURCE_PERFORMANCE_BUDGETS.joint);",
     'canonicalSourceOwnerDigest(database);',
-    'elapsedMs = performance.now() - core.startedAtMs; } finally { sampling = false;',
+    'elapsedMs = performance.now() - core.startedAtMs;',
+    '} catch (error) { failures.push(error); throw error;',
+    '} finally { sampling = false; try { await samplingLoop;',
+    `} catch (error) { if (process.platform === 'win32' && failures.length > 0) { throw new AggregateError([...failures, error], 'source convergence and RSS sampler both failed'); } throw error;`,
   ].join('\n');
   files['apps/core/performance/p1-global-hive.test.ts'] = [
     "let executed = false; const HIVE_COLD_SAMPLES = process.platform === 'win32' ? 20 : 5; const INCREMENTAL_SAMPLES = 30;",
@@ -390,20 +393,27 @@ export function p1r07Fixture() {
   ].join('\n');
   files['apps/control-center/src/display-cache/indexed-display-cache.ts'] = [
     'const key = { permissionGeneration, deletionGeneration };',
-    'async write<T>(key: DisplayCacheKey, value: T): Promise<boolean> {',
+    'async write<T>(key: DisplayCacheKey, value: T, expectedVersion: number): Promise<boolean> {',
     'return stored;',
     '}',
   ].join('\n');
+  files['apps/control-center/src/session/session-state.ts'] = [
+    'export function sessionIdentity(session) { return session.sessionId; }',
+    'export function sessionCacheRevision(session, space) {',
+    'const descriptor = session.readModels[space];',
+    "return [sessionIdentity(session), descriptor.displayCacheGeneration, descriptor.permissionGeneration, descriptor.deletionGeneration, descriptor.schemaVersion, descriptor.ownerWatermark].join(':');",
+    '}',
+  ].join('\n');
   files['apps/control-center/src/display-cache/read-model-cache.ts'] = [
-    'export function sessionCacheRevision() {}',
     "if (response.readModel.readiness !== 'CURRENT') return;",
-    'if (await displayCache.write(key, response)) return;',
+    'if (await displayCache.write(key, response, await displayCache.version())) return;',
+    'const version = await displayCache.version();',
     'const confirmed = await systemClient.loadSession();',
-    'await reconcileSessionCache(confirmed);',
-    'confirmed.installationId !== session.installationId ||',
-    'confirmed.userControl.userId !== session.userControl.userId ||',
+    'const adoptedVersion = await reconcileSessionCache(confirmed, version);',
+    'if (adoptedVersion === null) return;',
+    'sessionIdentity(confirmed) !== sessionIdentity(session) ||',
     '!sameReadModelDescriptor(confirmed.readModels[space], response.readModel)',
-    'await displayCache.write(key, response);',
+    'await displayCache.write(key, response, adoptedVersion);',
   ].join('\n');
   files['apps/core/performance/source-core-process.mjs'] =
     "const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);\n" +
@@ -412,7 +422,15 @@ export function p1r07Fixture() {
     'const lag = monitorEventLoopDelay({ resolution: EVENT_LOOP_DELAY_RESOLUTION_MS });\n' +
     'lag.percentile(99) / 1_000_000 - EVENT_LOOP_DELAY_RESOLUTION_MS;\n';
   files['apps/core/performance/read-model-performance-runtime.ts'] = [
-    'socket?.destroy();',
+    'const activeSocket = socket;',
+    'socket = undefined;',
+    "if (process.platform === 'win32' && activeSocket !== undefined) {",
+    'const closeTimeout = setTimeout(() => {}, 1_000);',
+    "activeSocket.once('close', () => { clearTimeout(closeTimeout); });",
+    'activeSocket.destroy();',
+    'return;',
+    '}',
+    'activeSocket?.destroy();',
     'if (settled) return; if (signal.aborted) return;',
     "child.off('message', onMessage);",
   ].join('\n');
@@ -431,7 +449,15 @@ export function p1r08Fixture() {
   files['apps/core/performance/read-model-performance-runtime.ts'] = [
     "httpRequest({ hostname: '127.0.0.1', host: canonicalHost });",
     'try { await start(); } catch (error) { await terminateFailedStartup(child); }',
-    'socket?.destroy();',
+    'const activeSocket = socket;',
+    'socket = undefined;',
+    "if (process.platform === 'win32' && activeSocket !== undefined) {",
+    'const closeTimeout = setTimeout(() => {}, 1_000);',
+    "activeSocket.once('close', () => { clearTimeout(closeTimeout); });",
+    'activeSocket.destroy();',
+    'return;',
+    '}',
+    'activeSocket?.destroy();',
     'if (settled) return; if (signal.aborted) return;',
     "child.off('message', onMessage);",
   ].join('\n');

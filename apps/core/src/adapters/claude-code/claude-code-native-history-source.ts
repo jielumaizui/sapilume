@@ -121,13 +121,23 @@ function readSnapshot(
   }
   const { content: body } = snapshot;
   const sessions = new Map<string, ClaudeCodeTranscriptTurn[]>();
+  const windowsTurnIds = process.platform === 'win32' ? new Map<string, Set<string>>() : undefined;
   for (const line of body.split('\n')) {
     assertLive(input);
     if (line.trim().length === 0) continue;
     const parsed = turnFromLine(line);
     if (parsed === null) continue;
     const turns = sessions.get(parsed.sessionId) ?? [];
-    if (turns.some(({ turnId }) => turnId === parsed.turn.turnId)) {
+    let duplicate: boolean;
+    if (windowsTurnIds !== undefined) {
+      const ids = windowsTurnIds.get(parsed.sessionId) ?? new Set<string>();
+      duplicate = ids.has(parsed.turn.turnId);
+      ids.add(parsed.turn.turnId);
+      windowsTurnIds.set(parsed.sessionId, ids);
+    } else {
+      duplicate = turns.some(({ turnId }) => turnId === parsed.turn.turnId);
+    }
+    if (duplicate) {
       throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
     }
     turns.push(parsed.turn);

@@ -18,8 +18,8 @@ import { FileOpenCodePluginProbe } from './opencode-plugin-probe.js';
 export class OpenCodePluginInstallFailed extends Error {
   readonly code = 'OPENCODE_PLUGIN_INSTALL_FAILED';
 
-  constructor(detail: string) {
-    super(`Sapilume OpenCode plugin installation failed: ${detail}`);
+  constructor(detail: string, options?: ErrorOptions) {
+    super(`Sapilume OpenCode plugin installation failed: ${detail}`, options);
   }
 }
 
@@ -172,12 +172,14 @@ export class OpenCodePluginInstaller {
         }
       }
       if (rollbackFailures.length > 0) {
-        throw new OpenCodePluginInstallFailed(
-          new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back').message,
-        );
+        const failure = new AggregateError([error, ...rollbackFailures], 'installation failed and created objects could not be rolled back');
+        throw new OpenCodePluginInstallFailed(failure.message, process.platform === 'win32' ? { cause: failure } : undefined);
       }
       if (error instanceof OpenCodePluginInstallFailed) throw error;
-      throw new OpenCodePluginInstallFailed(error instanceof Error ? error.message : String(error));
+      throw new OpenCodePluginInstallFailed(
+        error instanceof Error ? error.message : String(error),
+        process.platform === 'win32' ? { cause: error } : undefined,
+      );
     }
   }
 
@@ -191,7 +193,10 @@ export class OpenCodePluginInstaller {
       if (residual.length > 0) throw new OpenCodePluginInstallFailed(`uninstall left Sapilume-owned residue: ${residual.join(', ')}`);
     } catch (error) {
       if (error instanceof OpenCodePluginInstallFailed) throw error;
-      throw new OpenCodePluginInstallFailed(error instanceof Error ? error.message : String(error));
+      throw new OpenCodePluginInstallFailed(
+        error instanceof Error ? error.message : String(error),
+        process.platform === 'win32' ? { cause: error } : undefined,
+      );
     }
   }
 
@@ -216,7 +221,10 @@ export class OpenCodePluginInstaller {
       return residual;
     } catch (error) {
       if (error instanceof OpenCodePluginInstallFailed) throw error;
-      throw new OpenCodePluginInstallFailed(error instanceof Error ? error.message : String(error));
+      throw new OpenCodePluginInstallFailed(
+        error instanceof Error ? error.message : String(error),
+        process.platform === 'win32' ? { cause: error } : undefined,
+      );
     }
   }
 }

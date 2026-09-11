@@ -5,7 +5,8 @@ import { hiveClient } from '../api/hive-client';
 import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
 import { globalReadState } from '../display-cache/global-read-state';
-import { cacheResponse, readCachedResponse, sessionCacheRevision } from '../display-cache/read-model-cache';
+import { cacheResponse, readCachedResponse } from '../display-cache/read-model-cache';
+import { sessionCacheRevision } from '../session/session-state';
 import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import { CognitionMocPanel } from '../features/cognition-hive/CognitionMocPanel';
 import { HiveCanvas } from '../features/cognition-hive/HiveCanvas';
@@ -34,10 +35,9 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   const { resolvedTheme } = useUiPreferences();
   const { openInspector } = useInspector();
   const locale = session?.userControl.locale ?? 'en';
-  const [tile, setTile] = useState<HiveTileResponse | null>(null);
-  const [renderedTileKey, setRenderedTileKey] = useState<string | null>(null);
-  const [list, setList] = useState<CognitionListResponse | null>(null);
-  const [error, setError] = useState<unknown | null>(null);
+  const [tileSnapshot, setTile] = useState<{ revision: string; key: string; value: HiveTileResponse } | null>(null);
+  const [listSnapshot, setList] = useState<{ revision: string; value: CognitionListResponse } | null>(null);
+  const [errorSnapshot, setError] = useState<{ revision: string; value: unknown } | null>(null);
   const [scale, setScale] = useState(1);
   const [pan, setPan] = useState({ x: INITIAL_VIEWPORT.width / 2, y: INITIAL_VIEWPORT.height / 2 });
   const [viewport, setViewport] = useState<HiveViewport | null>(null);
@@ -46,6 +46,10 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
   const [listBusy, setListBusy] = useState(false);
   const listEpoch = useRef(0);
   const cacheRevision = sessionCacheRevision(session, 'hive');
+  const tile = tileSnapshot?.revision === cacheRevision ? tileSnapshot.value : null;
+  const renderedTileKey = tileSnapshot?.revision === cacheRevision ? tileSnapshot.key : null;
+  const list = listSnapshot?.revision === cacheRevision ? listSnapshot.value : null;
+  const error = errorSnapshot?.revision === cacheRevision ? errorSnapshot.value : null;
   const tileWindow = useMemo(() => (viewport === null ? null : visibleHiveTileWindow(viewport, scale, pan)), [viewport, scale, pan]);
   const tileKey = useMemo(() => (tileWindow === null ? null : hiveQueryKey(tileWindow)), [tileWindow]);
   const convergence = useReadModelConvergence(
@@ -69,10 +73,9 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
       try {
         const batches = hiveTileBatches(tileWindow);
         if (session !== null) {
-          const cached = await Promise.all(batches.map((batch) => readCachedResponse(HiveTileResponseSchema, 'hive', hiveQueryKey(batch)).catch(() => null)));
-          if (active && cached.every((entry) => entry !== null)) {
-            setTile(mergeHiveTileBatches(cached.map((entry) => entry!.value)));
-            setRenderedTileKey(tileKey);
+          const cached = await readCachedResponse(HiveTileResponseSchema, 'hive', batches.map(hiveQueryKey)).catch(() => null);
+          if (active && cached !== null) {
+            setTile({ revision: cacheRevision, key: tileKey, value: mergeHiveTileBatches(cached.map((entry) => entry.value)) });
           }
         }
         const responses = await Promise.all(
@@ -82,13 +85,12 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
         );
         if (!active) return;
         const next = mergeHiveTileBatches(responses);
-        setTile(next);
-        setRenderedTileKey(tileKey);
+        setTile({ revision: cacheRevision, key: tileKey, value: next });
         if (session !== null) {
           void Promise.all(responses.map((response, index) => cacheResponse(session, 'hive', hiveQueryKey(batches[index]!), response))).catch(() => undefined);
         }
       } catch (failure) {
-        if (active && !controller.signal.aborted) setError(failure);
+        if (active && !controller.signal.aborted) setError({ revision: cacheRevision, value: failure });
       } finally {
         if (active) setTileBusy(false);
       }
@@ -99,19 +101,31 @@ export default function CognitionHivePage({ eyebrow, title, displayTitle }: Page
     };
   }, [cacheRevision, convergence.revision, convergence.visible, session, tileKey, tileWindow]);
 
-  const loadList = useCallback(async (cursor?: string, signal?: AbortSignal) => {
-    const epoch = listEpoch.current;
-    setListBusy(true);
-    try {
-      const next = await hiveClient.cognitions({ cursor, limit: 100 }, signal);
-      if (epoch !== listEpoch.current) return;
-      setList((current) => (cursor === undefined ? next : { ...next, rows: [...(current?.rows ?? []), ...next.rows] }));
-    } catch (failure) {
-      if (!signal?.aborted && epoch === listEpoch.current) setError(failure);
-    } finally {
-      if (epoch === listEpoch.current) setListBusy(false);
-    }
-  }, []);
+  const loadList = useCallback(
+    async (cursor?: string, signal?: AbortSignal) => {
+      const epoch = listEpoch.current;
+      setListBusy(true);
+      try {
+        const next = await hiveClient.cognitions({ cursor, limit: 100 }, signal);
+        if (epoch !== listEpoch.current) return;
+        setList((current) => ({
+          revision: cacheRevision,
+          value:
+            cursor === undefined
+              ? next
+              : {
+                  ...next,
+                  rows: [...(current?.revision === cacheRevision ? current.value.rows : []), ...next.rows],
+                },
+        }));
+      } catch (failure) {
+        if (!signal?.aborted && epoch === listEpoch.current) setError({ revision: cacheRevision, value: failure });
+      } finally {
+        if (epoch === listEpoch.current) setListBusy(false);
+      }
+    },
+    [cacheRevision],
+  );
   useEffect(() => {
     void cacheRevision;
     void convergence.revision;

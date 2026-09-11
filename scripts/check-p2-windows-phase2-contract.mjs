@@ -48,8 +48,21 @@ export function checkP2WindowsPhase2Contract(root, fail) {
   requireText(coreClient, 'function windowsLoopbackJson(', 'Windows connector loopback transport has no single node:http owner');
   requireText(
     coreClient,
-    'const win32Response = await windowsLoopbackJson({\n        port: this.port,',
-    'Windows connector request path bypasses the node:http loopback transport',
+    'const win32Response = await windowsVerifiedLoopbackJson({\n        port: this.port,',
+    'Windows connector request bypasses the health-verified connection owner',
+  );
+  requireText(coreClient, 'runtimeId: this.runtimeId,', 'Windows connector drops its descriptor runtime identity');
+  requireText(coreClient, 'if (socket !== undefined) {', 'Windows verified exchange permits a replacement connection');
+  requireText(coreClient, 'expectedSocket: socket,', 'Windows sensitive request loses the verified socket identity');
+  requireText(
+    read('apps/core/src/composition/control-center-launcher.ts'),
+    'await windowsVerifiedLoopbackJson({',
+    'Windows launcher bypasses the verified connection owner',
+  );
+  requireText(
+    read('apps/core/src/composition/control-center-launcher.ts'),
+    'port: runtime.port,\n        runtimeId: runtime.runtimeId,',
+    'Windows launcher drops its descriptor runtime identity',
   );
   requireText(
     coreClient,
@@ -60,8 +73,15 @@ export function checkP2WindowsPhase2Contract(root, fail) {
     'Windows runtime identity verification bypasses the node:http loopback transport',
   );
   const exportTarget = read('apps/core/src/composition/export-target.ts');
-  requireText(exportTarget, 'secureNativeFiles.syncRegularFile(path)', 'export staging fsync bypasses the native owner');
-  if (exportTarget.includes('O_RDONLY')) fail('export staging fsync reopens a read-only handle that Windows rejects');
+  const targetDiscipline = read('apps/core/src/composition/fs-target-discipline.ts');
+  const fileSync = targetDiscipline.match(/export function fsyncFile\([\s\S]*?\n\}/)?.[0] ?? '';
+  requireText(fileSync, 'secureNativeFiles.syncRegularFile(path)', 'export staging fsync bypasses the native owner');
+  if (fileSync.includes('O_RDONLY')) fail('export staging fsync reopens a read-only handle that Windows rejects');
+  requireText(
+    read('apps/core/src/composition/export-composer.ts'),
+    "fsyncDirectory, fsyncFile, sameDirectory } from './fs-target-discipline.js'",
+    'export does not use the shared file durability owner',
+  );
   requireText(exportTarget, 'const relative = posix.join(subdirectory, fileName);', 'export manifest paths are not portable POSIX paths');
   requireText(
     read('apps/core/src/composition/lifecycle-operation-artifact-parent.ts'),
@@ -96,12 +116,12 @@ export function checkP2WindowsPhase2Contract(root, fail) {
   }
   requireText(
     read('apps/core/src/adapters/codex/codex-plugin-probe.ts'),
-    "|'[^']*'",
-    'Codex TOML parser rejects the literal string form the official CLI writes on Windows',
+    'parseToml(configContent, { maxDepth: 64, integersAsBigInt: true })',
+    'Windows Codex registration parsing bypasses bounded complete TOML parsing',
   );
   requireText(
-    read('apps/core/src/adapters/codex/codex-plugin-installer.ts'),
-    'content.replaceAll(placeholder, JSON.stringify(resolveValue(this.layout)).slice(1, -1))',
+    read('apps/core/src/adapters/codex/codex-plugin-template.ts'),
+    'content.replaceAll(placeholder, JSON.stringify(resolveValue(layout)).slice(1, -1))',
     'Codex marketplace render does not JSON-escape placeholder values',
   );
   requireText(
@@ -204,7 +224,7 @@ export function checkP2WindowsPhase2Contract(root, fail) {
     "expect(initial.cli).toEqual({ version: '0.146.0', error: null });",
     'Codex Windows integration does not prove the exact pinned CLI',
   );
-  requireText(codexWindowsCi, 'const completion = runCliProcess({', 'Codex Windows integration bypasses the canonical CLI lifecycle');
+  requireText(codexWindowsCi, 'const completion = new CliProcessRunner().run({', 'Codex Windows integration bypasses the canonical CLI lifecycle');
   requireText(
     codexWindowsCi,
     'function observeRunCompletion<T>(run: Promise<T>)',

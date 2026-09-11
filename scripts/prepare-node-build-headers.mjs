@@ -80,6 +80,8 @@ function main() {
   }
   const extractionRoot = process.platform === 'win32' ? parent : staging;
   let published = false;
+  let preparationFailed = false;
+  let preparationError;
   try {
     const selected = entries.filter((entry) => entry.name.startsWith(`${root}/include/node/`) && entry.type === '-').map((entry) => entry.name);
     if (selected.length === 0) fail('approved Node headers artifact has no headers');
@@ -101,9 +103,22 @@ function main() {
     published = true;
     safeDirectory(destination, 'published header root changed identity');
     process.stdout.write(`${JSON.stringify({ schema: 'NODE_BUILD_HEADERS_V2', headersRoot: destination })}\n`);
+  } catch (error) {
+    preparationFailed = true;
+    preparationError = error;
+    throw error;
   } finally {
-    if (!published && existsSync(destination)) rmSync(destination, { recursive: true, force: true });
-    if (process.platform !== 'win32' && existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+    try {
+      if (!published && existsSync(destination)) rmSync(destination, { recursive: true, force: true });
+      if (process.platform !== 'win32' && existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+    } catch (error) {
+      if (process.platform === 'win32' && preparationFailed) {
+        const preparationDetail = preparationError instanceof Error ? preparationError.message : String(preparationError);
+        const cleanupDetail = error instanceof Error ? error.message : String(error);
+        throw new AggregateError([preparationError, error], `${preparationDetail}; header cleanup failed: ${cleanupDetail}`);
+      }
+      throw error;
+    }
   }
 }
 

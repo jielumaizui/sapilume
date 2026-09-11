@@ -1,3 +1,4 @@
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,6 +16,7 @@ import { nativeLockDurability } from './native-lock-durability.js';
 import { InstallationLifecycleStore, InstallationLifecycleStoreConflict, installationLifecycleStoreCodec } from './installation-lifecycle-store.js';
 
 const roots: string[] = [];
+const batons: ReturnType<typeof acquireInstallationLifecycleLock>[] = [];
 
 function temporaryRoot(): string {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-store-'));
@@ -23,6 +25,20 @@ function temporaryRoot(): string {
 }
 
 afterEach(() => {
+  if (process.platform === 'win32') {
+    runAllCleanups('lifecycle store fixture cleanup failed', [
+      ...batons
+        .splice(0)
+        .reverse()
+        .map((baton) => () => baton.release()),
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
+  batons.length = 0;
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -51,6 +67,7 @@ describe('InstallationLifecycleStore', () => {
     const store = new InstallationLifecycleStore(path);
     const initial = payload(root);
     const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    batons.push(baton);
 
     expect(store.create(initial, baton)).toEqual(initial);
     const exactBytes = readFileSync(path, 'utf8');
@@ -80,6 +97,7 @@ describe('InstallationLifecycleStore', () => {
     const store = new InstallationLifecycleStore(path);
     const initial = payload(root);
     const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    batons.push(baton);
     store.create(initial, baton);
 
     expect(() => installationLifecycleStoreCodec.encode({ ...initial, extra: true } as InstallationLifecyclePayload)).toThrow('contract failed');
@@ -121,6 +139,7 @@ describe('InstallationLifecycleStore', () => {
     const legacy = v1Bytes(payload(root, 'ACTIVE'));
     writeFileSync(path, legacy, { mode: 0o600 });
     const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    batons.push(baton);
     const store = new InstallationLifecycleStore(path);
 
     const migrated = store.migrateV1ToV2(0, baton);
@@ -136,6 +155,7 @@ describe('InstallationLifecycleStore', () => {
     const path = join(root, 'installation-lifecycle.json');
     const store = new InstallationLifecycleStore(path);
     const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    batons.push(baton);
     const initial = payload(root, 'ACTIVE');
     store.create(initial, baton);
 
@@ -171,6 +191,7 @@ describe('InstallationLifecycleStore', () => {
     const path = join(root, 'installation-lifecycle.json');
     const store = new InstallationLifecycleStore(path);
     const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    batons.push(baton);
     const initial = payload(root, 'ACTIVE');
     const operationId = randomUUID();
     const activeV2: InstallationLifecyclePayload = {
@@ -217,6 +238,7 @@ describe('InstallationLifecycleStore', () => {
     const path = join(root, 'installation-lifecycle.json');
     const store = new InstallationLifecycleStore(path);
     const baton = acquireInstallationLifecycleLock(root, 'INSTALLER', nativeLockDurability);
+    batons.push(baton);
     const initial = payload(root, 'ACTIVE');
 
     const revisionConflict = v1Bytes(initial);

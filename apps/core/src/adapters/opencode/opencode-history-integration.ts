@@ -7,12 +7,15 @@ import {
   OpenCodeConversationHistoryReader,
   type OpenCodeHistorySource,
 } from './opencode-conversation-history-reader.js';
-import { OpenCodeNativeHistorySource } from './opencode-native-history-source.js';
+import { OpenCodeNativeHistorySource, ProcessOpenCodeCliRunner } from './opencode-native-history-source.js';
+import type { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 
 export function createOpenCodeHistoryIntegration(input: {
   readonly history: SourceEvidence['conversationHistory'];
   readonly userId: () => string;
   readonly source?: OpenCodeHistorySource | undefined;
+  readonly processes?: CliProcessRunner | undefined;
+  readonly readerCancellationSettlementMs?: number | undefined;
   readonly registration: (agentRegistrationId: string) => {
     readonly agentType: string;
     readonly connectorInstallationId: string | null;
@@ -24,6 +27,6 @@ export function createOpenCodeHistoryIntegration(input: {
     surfaceId: 'tui',
     readerId: OPENCODE_HISTORY_READER_ID,
     readerVersion: OPENCODE_HISTORY_READER_VERSION,
-    reader: new OpenCodeConversationHistoryReader(input.source ?? new OpenCodeNativeHistorySource()),
+    reader: new OpenCodeConversationHistoryReader(input.source ?? new OpenCodeNativeHistorySource({ runner: new ProcessOpenCodeCliRunner(input.processes) })),
   });
 }

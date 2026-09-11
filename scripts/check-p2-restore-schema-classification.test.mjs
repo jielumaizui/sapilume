@@ -28,6 +28,18 @@ function mutatedRegistry(mutate) {
 }
 
 test.afterEach(() => {
+  if (process.platform === 'win32') {
+    const failures = [];
+    for (const root of directories.splice(0).reverse()) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'script fixture cleanup failed');
+    return;
+  }
   while (directories.length > 0) rmSync(directories.pop(), { recursive: true, force: true });
 });
 

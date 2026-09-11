@@ -8,9 +8,24 @@ import { acquireInstallationLifecycleLock } from '../src/composition/installatio
 import { InstallationLifecycleStore } from '../src/composition/installation-lifecycle-store.js';
 import { nativeLockDurability } from '../src/composition/native-lock-durability.js';
 import { inspectStableLaunch } from '../src/composition/stable-launcher-main.js';
+import { runAllCleanups } from '../src/support/resource-cleanup.js';
 
 const roots: string[] = [];
+const batons: Array<ReturnType<typeof acquireInstallationLifecycleLock>> = [];
 afterEach(() => {
+  if (process.platform === 'win32') {
+    runAllCleanups('lifecycle performance fixture cleanup failed', [
+      ...batons
+        .splice(0)
+        .reverse()
+        .map((baton) => () => baton.release()),
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
@@ -27,6 +42,7 @@ describe('P2-06E lifecycle performance', () => {
     mkdirSync(controlRoot, { recursive: true, mode: 0o700 });
     const store = new InstallationLifecycleStore(join(controlRoot, 'installation-lifecycle.json'));
     const baton = acquireInstallationLifecycleLock(controlRoot, 'INSTALLER', nativeLockDurability);
+    if (process.platform === 'win32') batons.push(baton);
     store.create(lifecyclePayloadFixture(installationRoot, 'ACTIVE'), baton);
 
     const casMs: number[] = [];

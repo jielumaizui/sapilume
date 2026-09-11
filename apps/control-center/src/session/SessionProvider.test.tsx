@@ -4,12 +4,16 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { systemClient } from '../api/system-client';
+import { ApiCommandError } from '../api/transport';
 import { reconcileSessionCache } from '../display-cache/read-model-cache';
 import { sessionFixture } from '../test-support/session-fixture';
 import { SessionProvider, useSession } from './SessionProvider';
 
+const cacheVersion = vi.hoisted(() => vi.fn());
+vi.mock('../display-cache/indexed-display-cache', () => ({ displayCache: { version: cacheVersion } }));
+
 vi.mock('../display-cache/read-model-cache', () => ({
-  reconcileSessionCache: vi.fn().mockResolvedValue(undefined),
+  reconcileSessionCache: vi.fn().mockResolvedValue(8),
 }));
 
 const issue = (index: number) => ({
@@ -57,12 +61,19 @@ function Probe() {
   );
 }
 
+const releasePending: Array<() => Promise<unknown>> = [];
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
   const promise = new Promise<T>((next, fail) => {
     resolve = next;
     reject = fail;
+  });
+  const settled = promise.catch(() => undefined);
+  releasePending.push(() => {
+    reject(new Error('session fixture disposed'));
+    return settled;
   });
   return { promise, resolve, reject };
 }
@@ -77,14 +88,130 @@ describe('SessionProvider attention and revalidation owner', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    vi.mocked(reconcileSessionCache).mockReset().mockResolvedValue(undefined);
+    vi.mocked(reconcileSessionCache).mockReset().mockResolvedValue(8);
+    cacheVersion.mockReset().mockResolvedValue(7);
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.useRealTimers();
-    vi.restoreAllMocks();
+    const failures: unknown[] = [];
+    try {
+      await act(async () => root.unmount());
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      await act(async () => {
+        await Promise.all(releasePending.splice(0).map((release) => release()));
+      });
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      container.remove();
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'session fixture cleanup failed');
+  });
+
+  it('loads the authoritative session when the pre-request cache version is unavailable', async () => {
+    cacheVersion.mockRejectedValueOnce(new Error('DISPLAY_CACHE_OPEN_TIMEOUT'));
+    const load = vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture());
+    await act(async () => {
+      root.render(
+        <SessionProvider>
+          <Probe />
+        </SessionProvider>,
+      );
+    });
+    expect(load).toHaveBeenCalledOnce();
+    expect(container.querySelector('output')?.dataset.loadState).toBe('ready');
+    expect(container.querySelector('output')?.dataset.cacheMaintenanceFailed).toBe('true');
+    expect(reconcileSessionCache).not.toHaveBeenCalled();
+  });
+
+  it('starts no session request when a pending cache version arrives after unmount', async () => {
+    const pending = deferred<number>();
+    cacheVersion.mockReturnValueOnce(pending.promise);
+    const load = vi.spyOn(systemClient, 'loadSession').mockResolvedValue(sessionFixture());
+    try {
+      await act(async () => {
+        root.render(
+          <SessionProvider>
+            <Probe />
+          </SessionProvider>,
+        );
+      });
+      expect(cacheVersion).toHaveBeenCalledOnce();
+      await act(async () => {
+        root.render(null);
+      });
+      await act(async () => pending.resolve(7));
+      expect(load).not.toHaveBeenCalled();
+      expect(reconcileSessionCache).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => pending.resolve(7));
+    }
+  });
+
+  it('captures a cache version before loading the session and carries it to maintenance', async () => {
+    const pending = deferred<number>();
+    cacheVersion.mockReturnValueOnce(pending.promise);
+    const load = vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture());
+    try {
+      await act(async () => {
+        root.render(
+          <SessionProvider>
+            <Probe />
+          </SessionProvider>,
+        );
+      });
+      expect(cacheVersion).toHaveBeenCalledOnce();
+      expect(load).not.toHaveBeenCalled();
+      await act(async () => pending.resolve(19));
+      expect(load).toHaveBeenCalledOnce();
+      expect(reconcileSessionCache).toHaveBeenCalledWith(expect.any(Object), 19);
+      expect(container.querySelector('output')?.dataset.loadState).toBe('ready');
+    } finally {
+      await act(async () => pending.resolve(19));
+    }
+  });
+
+  it('rejects all old-session command slices without invalidating a current refresh', async () => {
+    let current!: ReturnType<typeof useSession>;
+    function Capture() {
+      current = useSession();
+      return null;
+    }
+    const first = sessionFixture();
+    const second = { ...first, sessionId: 'rotated-session' };
+    const refreshed = { ...second, userControl: { ...second.userControl, locale: 'zh' as const } };
+    const pending = deferred<typeof refreshed>();
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(first).mockResolvedValueOnce(second).mockReturnValueOnce(pending.promise);
+    await act(async () => {
+      root.render(
+        <SessionProvider>
+          <Capture />
+        </SessionProvider>,
+      );
+    });
+    const old = current;
+    await act(async () => {
+      await current.refresh();
+    });
+    expect(current.session?.sessionId).toBe(second.sessionId);
+    let refresh!: Promise<void>;
+    await act(async () => {
+      refresh = current.refresh();
+      old.replaceUserControl({ ...first.userControl, locale: 'zh' });
+      old.replaceAgents({ agents: [], needsAttention: { issues: [issue(99)], totalCount: 1, nextCursor: null }, diagnostics: first.diagnostics });
+      old.replaceDataUses([]);
+    });
+    expect(current.session).toEqual(second);
+    await act(async () => {
+      pending.resolve(refreshed);
+      await refresh;
+    });
+    expect(current.session).toEqual(refreshed);
   });
 
   it('deduplicates concurrent load-more and rejects its response after a refresh cut', async () => {
@@ -129,8 +256,121 @@ describe('SessionProvider attention and revalidation owner', () => {
     expect(container.querySelector('output')?.getAttribute('data-count')).toBe('1');
   });
 
+  it('shares the handled invalid-cursor result across same-epoch callers and refreshes once', async () => {
+    let current!: ReturnType<typeof useSession>;
+    function Capture() {
+      current = useSession();
+      return null;
+    }
+    const first = {
+      ...sessionFixture(),
+      needsAttention: { issues: [issue(0)], totalCount: 2, nextCursor: 'page-two' },
+    };
+    const refreshed = {
+      ...first,
+      needsAttention: { issues: [issue(100)], totalCount: 1, nextCursor: null },
+    };
+    const loadSession = vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(first).mockResolvedValueOnce(refreshed);
+    const nextPage = deferred<Awaited<ReturnType<typeof systemClient.needsAttention>>>();
+    const loadMore = vi.spyOn(systemClient, 'needsAttention').mockReturnValue(nextPage.promise);
+    await act(async () =>
+      root.render(
+        <SessionProvider>
+          <Capture />
+        </SessionProvider>,
+      ),
+    );
+
+    const firstResult = current.loadMoreNeedsAttention();
+    const duplicateResult = current.loadMoreNeedsAttention();
+    expect(loadMore).toHaveBeenCalledOnce();
+    await act(async () => nextPage.reject(new ApiCommandError('NEEDS_ATTENTION_CURSOR_INVALID', 400, undefined)));
+
+    await expect(Promise.all([firstResult, duplicateResult])).resolves.toEqual([false, false]);
+    expect(loadSession).toHaveBeenCalledTimes(2);
+    expect(current.session).toEqual(refreshed);
+  });
+
+  it('starts a new same-cursor request after an epoch change and keeps it owned after the old request settles', async () => {
+    let current!: ReturnType<typeof useSession>;
+    function Capture() {
+      current = useSession();
+      return null;
+    }
+    const initial = {
+      ...sessionFixture(),
+      needsAttention: { issues: [issue(0)], totalCount: 3, nextCursor: 'page-two' },
+    };
+    vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(initial);
+    const stalePage = deferred<Awaited<ReturnType<typeof systemClient.needsAttention>>>();
+    const currentPage = deferred<Awaited<ReturnType<typeof systemClient.needsAttention>>>();
+    const loadMore = vi.spyOn(systemClient, 'needsAttention').mockReturnValueOnce(stalePage.promise).mockReturnValueOnce(currentPage.promise);
+    await act(async () =>
+      root.render(
+        <SessionProvider>
+          <Capture />
+        </SessionProvider>,
+      ),
+    );
+
+    const staleResult = current.loadMoreNeedsAttention();
+    await act(async () => current.replaceUserControl({ ...initial.userControl, locale: 'zh' }));
+    const currentResult = current.loadMoreNeedsAttention();
+    expect(loadMore).toHaveBeenCalledTimes(2);
+
+    await act(async () => stalePage.resolve({ issues: [issue(1)], totalCount: 3, nextCursor: null }));
+    await expect(staleResult).resolves.toBe(false);
+    const duplicateResult = current.loadMoreNeedsAttention();
+    expect(loadMore).toHaveBeenCalledTimes(2);
+
+    await act(async () => currentPage.resolve({ issues: [issue(2)], totalCount: 3, nextCursor: null }));
+    await expect(Promise.all([currentResult, duplicateResult])).resolves.toEqual([true, true]);
+    expect(current.session?.needsAttention.issues.map(({ issueId }) => issueId)).toEqual(['issue-0', 'issue-2']);
+  });
+
+  it.each(['refresh', 'unmount'] as const)('does not refresh from an old cursor failure after %s', async (cut) => {
+    const first = {
+      ...sessionFixture(),
+      needsAttention: { issues: [issue(0)], totalCount: 2, nextCursor: 'page-two' },
+    };
+    const refreshed = {
+      ...sessionFixture(),
+      needsAttention: { issues: [issue(100)], totalCount: 1, nextCursor: null },
+    };
+    const loadSession = vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(first).mockResolvedValue(refreshed);
+    const nextPage = deferred<Awaited<ReturnType<typeof systemClient.needsAttention>>>();
+    vi.spyOn(systemClient, 'needsAttention').mockReturnValue(nextPage.promise);
+    try {
+      await act(async () =>
+        root.render(
+          <SessionProvider>
+            <Probe />
+          </SessionProvider>,
+        ),
+      );
+      await act(async () => (container.querySelectorAll('button')[0] as HTMLButtonElement).click());
+      if (cut === 'refresh') {
+        await act(async () => (container.querySelectorAll('button')[1] as HTMLButtonElement).click());
+      } else {
+        await act(async () => root.render(null));
+      }
+      const callsBeforeFailure = loadSession.mock.calls.length;
+      await act(async () => {
+        nextPage.reject(new ApiCommandError('NEEDS_ATTENTION_CURSOR_INVALID', 409, undefined));
+        await nextPage.promise.catch(() => undefined);
+      });
+      expect(loadSession).toHaveBeenCalledTimes(callsBeforeFailure);
+      if (cut === 'refresh') expect(container.querySelector('output')?.getAttribute('data-count')).toBe('1');
+    } finally {
+      await act(async () => {
+        nextPage.resolve({ issues: [], totalCount: 0, nextCursor: null });
+        await nextPage.promise.catch(() => undefined);
+      });
+    }
+  });
+
   it('publishes a confirmed session before background cache maintenance settles', async () => {
-    const maintenance = deferred<void>();
+    const maintenance = deferred<number | null>();
     vi.mocked(reconcileSessionCache).mockReturnValueOnce(maintenance.promise);
     vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture());
 
@@ -148,12 +388,12 @@ describe('SessionProvider attention and revalidation owner', () => {
     expect(container.querySelector('output')?.getAttribute('data-locale')).toBe('en');
     expect(container.querySelector('output')?.getAttribute('data-cache-maintenance-failed')).toBe('false');
 
-    await act(async () => maintenance.resolve());
+    await act(async () => maintenance.resolve(8));
   });
 
   it('reports only the latest confirmed session cache-maintenance outcome', async () => {
-    const staleMaintenance = deferred<void>();
-    vi.mocked(reconcileSessionCache).mockReturnValueOnce(staleMaintenance.promise).mockResolvedValueOnce(undefined);
+    const staleMaintenance = deferred<number | null>();
+    vi.mocked(reconcileSessionCache).mockReturnValueOnce(staleMaintenance.promise).mockResolvedValueOnce(8);
     vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture()).mockResolvedValueOnce(sessionFixture());
 
     await act(async () => {
@@ -195,7 +435,7 @@ describe('SessionProvider attention and revalidation owner', () => {
   });
 
   it('clears the cache-maintenance diagnostic after the next confirmed maintenance succeeds', async () => {
-    vi.mocked(reconcileSessionCache).mockRejectedValueOnce(new Error('cache unavailable')).mockResolvedValueOnce(undefined);
+    vi.mocked(reconcileSessionCache).mockRejectedValueOnce(new Error('cache unavailable')).mockResolvedValueOnce(8);
     vi.spyOn(systemClient, 'loadSession').mockResolvedValueOnce(sessionFixture()).mockResolvedValueOnce(sessionFixture());
 
     await act(async () => {

@@ -19,6 +19,7 @@ import {
   type AgentConnectorPreflightResponse,
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorCapabilityFingerprint,
+  agentConnectorContextForInjection,
 } from '@sapilume/contracts/agent-connector-contract';
 import { CLINE_INSTALLATION_ID_FILENAME, CLINE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/cline-connector-extension-contract';
 
@@ -84,7 +85,6 @@ interface PreparedTurn {
 interface TrackedTurn {
   readonly prepared: PreparedTurn;
   readonly contextText: string | null;
-  readonly payload: string;
 }
 
 export function defaultClinePluginBridgeEnvironment(environment: NodeJS.ProcessEnv = process.env): ClinePluginBridgeEnvironment {
@@ -179,7 +179,7 @@ class ClinePluginBridge {
   async captureUser(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<string | null> {
     let contextText: string | null = null;
     if (prepared.decision.contextEligible)
-      contextText = (
+      contextText = agentConnectorContextForInjection(
         await prepared.client.deliverContext(
           {
             ...CLINE_CONNECTOR_IDENTITY,
@@ -190,8 +190,8 @@ class ClinePluginBridge {
             cwdHint: null,
           },
           prepared.bindingSecret,
-        )
-      ).contextText;
+        ),
+      );
     if (prepared.decision.captureEligible) {
       const acceptance = await prepared.client.event(
         {
@@ -219,7 +219,7 @@ class ClinePluginBridge {
     }
     return contextText;
   }
-  async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string, occurredAtMs: number): Promise<void> {
+  async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, assistantMessage: ClineMessage): Promise<void> {
     const decision = await prepared.client.preflight(
       {
         ...CLINE_CONNECTOR_IDENTITY,
@@ -232,6 +232,11 @@ class ClinePluginBridge {
       prepared.bindingSecret,
     );
     if (!decision.captureEligible) return;
+    const payload = visibleText(assistantMessage.content);
+    if (payload === null) {
+      this.recordGap('ASSISTANT_STOP_OBSERVED', new Error('Cline assistant visible text unavailable'), 'CLINE_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE');
+      return;
+    }
     const acceptance = await prepared.client.event(
       {
         schemaVersion: 2,
@@ -247,7 +252,7 @@ class ClinePluginBridge {
         gap: null,
         cwdHint: null,
         payload,
-        occurredAtMs,
+        occurredAtMs: assistantMessage.createdAt,
         capturedAtMs: Date.now(),
       },
       prepared.bindingSecret,
@@ -315,7 +320,6 @@ export function createSapilumeClinePlugin(options: ClinePluginFactoryOptions = {
           tracked = {
             prepared,
             contextText: await bridge.captureUser(prepared, nativeSessionId, user.id, payload),
-            payload,
           };
           turns.set(user.id, tracked);
         } catch (error) {
@@ -356,13 +360,8 @@ export function createSapilumeClinePlugin(options: ClinePluginFactoryOptions = {
       const tracked = turns.get(user.id);
       if (tracked === undefined) return;
       turns.delete(user.id);
-      const payload = visibleText(assistantMessage.content);
-      if (payload === null) {
-        bridge.recordGap('ASSISTANT_STOP_OBSERVED', new Error('Cline assistant visible text unavailable'), 'CLINE_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE');
-        return;
-      }
       try {
-        await bridge.captureAssistant(tracked.prepared, nativeSessionId, user.id, payload, assistantMessage.createdAt);
+        await bridge.captureAssistant(tracked.prepared, nativeSessionId, user.id, assistantMessage);
       } catch (error) {
         bridge.recordGap('ASSISTANT_STOP_OBSERVED', error, 'CLINE_ASSISTANT_CAPTURE_FAILED');
       }

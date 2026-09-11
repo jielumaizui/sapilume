@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { utf8ByteLength } from './cognition-domain-contract.js';
 import {
   COGNITION_ORGANIZATION_CURSOR_MAX_CHARS,
+  COGNITION_ORGANIZATION_NAME_MAX_BYTES,
   COGNITION_ORGANIZATION_PAGE_DEFAULT,
   COGNITION_ORGANIZATION_PAGE_MAX,
   CognitionOrganizationConflict,
@@ -13,9 +14,17 @@ import {
   type CognitionOrganizationRepository,
   type CognitionOrganizationView,
   type CognitionTopic,
+  type CognitionOrganizationCatalogKind,
+  type CognitionOrganizationCatalogPage,
 } from './cognition-organization-contract.js';
 
-const ORGANIZATION_NAME_MAX_BYTES = 512;
+const catalogCursorSchema = z
+  .object({
+    version: z.literal(1),
+    kind: z.enum(['TOPICS', 'SUGGESTED_TOPICS', 'COLLECTIONS']),
+    afterId: z.string().min(1).max(256),
+  })
+  .strict();
 const organizationCursorSchema = z
   .object({
     version: z.literal(1),
@@ -64,6 +73,31 @@ export class CognitionOrganization {
     };
   }
 
+  catalog(kind: CognitionOrganizationCatalogKind, cursor: string | null, limit: number): CognitionOrganizationCatalogPage {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > COGNITION_ORGANIZATION_PAGE_MAX) throw new CognitionOrganizationCursorInvalid();
+    let afterId = '';
+    if (cursor !== null) {
+      try {
+        if (cursor.length > COGNITION_ORGANIZATION_CURSOR_MAX_CHARS || !/^[A-Za-z0-9_-]+$/u.test(cursor)) throw new CognitionOrganizationCursorInvalid();
+        const bytes = Buffer.from(cursor, 'base64url');
+        if (bytes.toString('base64url') !== cursor) throw new CognitionOrganizationCursorInvalid();
+        const decoded = catalogCursorSchema.parse(JSON.parse(bytes.toString('utf8')));
+        if (decoded.kind !== kind) throw new CognitionOrganizationCursorInvalid();
+        afterId = decoded.afterId;
+      } catch {
+        throw new CognitionOrganizationCursorInvalid();
+      }
+    }
+    const topics = kind === 'COLLECTIONS' ? [] : this.repository.listTopics(afterId, limit + 1, kind === 'SUGGESTED_TOPICS');
+    const collections = kind === 'COLLECTIONS' ? this.repository.listCollections(afterId, limit + 1) : [];
+    const nextId = topics.length > limit ? topics[limit - 1]!.topicId : collections.length > limit ? collections[limit - 1]!.collectionId : null;
+    return {
+      topics: topics.slice(0, limit),
+      collections: collections.slice(0, limit),
+      nextCursor: nextId === null ? null : Buffer.from(JSON.stringify({ version: 1, kind, afterId: nextId }), 'utf8').toString('base64url'),
+    };
+  }
+
   createTopic(displayName: string, cognitionId: string, idempotencyKey: string): CognitionTopic {
     const nowMs = Date.now();
     const userId = this.currentUserId();
@@ -103,9 +137,15 @@ export class CognitionOrganization {
 
   suggestTopic(displayName: string, suggestedByOperationId: string | null): CognitionTopic {
     const nowMs = Date.now();
+    const normalizedName = organizationName(displayName);
     const topic: CognitionTopic = {
-      topicId: randomUUID(),
-      displayName: organizationName(displayName),
+      topicId:
+        suggestedByOperationId === null
+          ? randomUUID()
+          : createHash('sha256')
+              .update(JSON.stringify(['TOPIC_SUGGESTION', suggestedByOperationId, normalizedName]), 'utf8')
+              .digest('hex'),
+      displayName: normalizedName,
       state: 'SUGGESTED',
       suggestedByOperationId,
       authorizedByUserId: null,
@@ -113,6 +153,8 @@ export class CognitionOrganization {
       updatedAtMs: nowMs,
     };
     return this.repository.transact(() => {
+      const existing = this.repository.findTopic(topic.topicId);
+      if (existing !== null) return existing;
       this.repository.insertTopic(topic, null);
       this.repository.advanceContextWatermark();
       return topic;
@@ -326,7 +368,7 @@ export class CognitionOrganization {
 
 function organizationName(value: string): string {
   const name = value.trim();
-  if (name.length === 0 || utf8ByteLength(name) > ORGANIZATION_NAME_MAX_BYTES) {
+  if (name.length === 0 || utf8ByteLength(name) > COGNITION_ORGANIZATION_NAME_MAX_BYTES) {
     throw new CognitionOrganizationInvalid('names must be 1—512 UTF-8 bytes after trimming');
   }
   return name;

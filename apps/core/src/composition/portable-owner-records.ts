@@ -235,7 +235,7 @@ function* userControlOriginFacts(port: UserControlPortableExportReadPort): Itera
 }
 
 function* dataLifecycleDefinitions(port: DataLifecyclePortableExportReadPort): Iterable<PortableRecordDefinition> {
-  for (const generation of port.deletionGenerations()) {
+  for (const generation of port.deletionGenerations('record')) {
     yield definition('DELETION_GENERATION', [generation.targetType, generation.targetKey], {
       generation: generation.generation,
       targetKey: generation.targetKey,
@@ -243,7 +243,7 @@ function* dataLifecycleDefinitions(port: DataLifecyclePortableExportReadPort): I
       updatedAtMs: generation.updatedAtMs,
     });
   }
-  for (const tombstone of port.deletionTombstones()) {
+  for (const tombstone of port.deletionTombstones('record')) {
     yield definition('DELETION_TOMBSTONE', [tombstone.tombstoneId], {
       createdAtMs: tombstone.createdAtMs,
       generation: tombstone.generation,
@@ -259,7 +259,7 @@ function* dataLifecycleDefinitions(port: DataLifecyclePortableExportReadPort): I
 }
 
 function* dataLifecycleOriginFacts(port: DataLifecyclePortableExportReadPort): Iterable<PortableExportOriginFact> {
-  for (const generation of port.deletionGenerations()) {
+  for (const generation of port.deletionGenerations('key')) {
     yield {
       ownerId: 'data-lifecycle',
       key: `DELETION_GENERATION\0${generation.targetType}\0${generation.targetKey}`,
@@ -267,7 +267,7 @@ function* dataLifecycleOriginFacts(port: DataLifecyclePortableExportReadPort): I
       generation,
     };
   }
-  for (const tombstone of port.deletionTombstones()) {
+  for (const tombstone of port.deletionTombstones('key')) {
     yield {
       ownerId: 'data-lifecycle',
       key: `DELETION_TOMBSTONE\0${tombstone.tombstoneId}`,
@@ -278,7 +278,7 @@ function* dataLifecycleOriginFacts(port: DataLifecyclePortableExportReadPort): I
 }
 
 function* sourceEvidenceDefinitions(port: SourceEvidencePortableExportReadPort, origins: PortableExportOrigins): Iterable<PortableRecordDefinition> {
-  for (const content of port.contentMetadata()) {
+  for (const content of port.contentMetadata('record')) {
     yield definition('CONTENT_META', [content.contentId], {
       byteLength: content.byteLength,
       contentId: content.contentId,

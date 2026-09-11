@@ -1,5 +1,6 @@
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ConversationHistoryRegistrationInvalid } from '../../modules/source-evidence/source-conversation-history-contract.js';
+import { callHistoryReader } from '../../modules/source-evidence/source-conversation-history-reader.js';
 
 interface HistorySessionReader {
   listSessions(input: {
@@ -16,6 +17,7 @@ export function createNativeHistoryIntegration<Reader extends HistorySessionRead
   readonly readerId: string;
   readonly readerVersion: number;
   readonly reader: Reader;
+  readonly readerCancellationSettlementMs?: number | undefined;
   readonly history: SourceEvidence['conversationHistory'];
   readonly userId: () => string;
   readonly registration: (agentRegistrationId: string) => {
@@ -49,7 +51,15 @@ export function createNativeHistoryIntegration<Reader extends HistorySessionRead
       }
       const userId = input.userId();
       input.history.assertHistoryReadAuthorized({ userId, agentRegistrationId: discovery.agentRegistrationId });
-      const sessions = await input.reader.listSessions(discovery);
+      const sessions =
+        input.readerCancellationSettlementMs === undefined
+          ? await input.reader.listSessions(discovery)
+          : await callHistoryReader(
+              discovery.signal,
+              discovery.deadlineAtMs,
+              (signal) => input.reader.listSessions({ ...discovery, signal }),
+              input.readerCancellationSettlementMs,
+            );
       for (const session of sessions) {
         register(
           {

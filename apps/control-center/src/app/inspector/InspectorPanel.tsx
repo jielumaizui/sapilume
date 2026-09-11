@@ -67,10 +67,11 @@ export function InspectorPanel() {
     };
     document.body.style.overflow = 'hidden';
     document.addEventListener('keydown', closeOnEscape);
-    requestAnimationFrame(() => closeButton.current?.focus());
+    const focusFrame = requestAnimationFrame(() => closeButton.current?.focus());
     return () => {
       document.body.style.overflow = previousOverflow;
       document.removeEventListener('keydown', closeOnEscape);
+      cancelAnimationFrame(focusFrame);
     };
   }, [closeInspector, descriptor]);
 

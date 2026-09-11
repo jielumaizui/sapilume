@@ -84,14 +84,21 @@ export class TestProcessResourceOwner {
       throw new Error('POSIX process-group ownership is unavailable on Windows');
     }
     let closed = false;
+    let exited = false;
+    const ownedIpcChannel = process.platform === 'win32' && child.connected;
     const done = () => {
       closed = true;
     };
-    child.once('exit', done);
+    child.once('exit', () => {
+      exited = true;
+      if (process.platform !== 'win32') done();
+    });
     child.once('close', done);
-    child.once('error', done);
+    child.once('error', () => {
+      if (process.platform !== 'win32') done();
+    });
     this.children.set(child, {
-      isClosed: () => closed,
+      isClosed: () => closed || (ownedIpcChannel && exited && !child.connected && (child.pid === undefined || !processExists(child.pid))),
       processGroupId: ownsProcessGroup ? (child.pid ?? null) : null,
     });
     return child;
@@ -101,7 +108,7 @@ export class TestProcessResourceOwner {
     this.runtimeDataDirs.add(dataDir);
   }
 
-  private async waitForChildClose(child: ChildProcess, timeoutMs: number): Promise<boolean> {
+  async waitForChildClose(child: ChildProcess, timeoutMs: number): Promise<boolean> {
     const resource = this.children.get(child);
     if (resource === undefined) return true;
     return waitUntil(() => {
@@ -120,11 +127,16 @@ export class TestProcessResourceOwner {
   }
 
   async stopChild(child: ChildProcess): Promise<void> {
-    this.signalChild(child, 'SIGTERM');
-    if (!(await this.waitForChildClose(child, 2_000))) {
-      this.signalChild(child, 'SIGKILL');
+    const resource = this.children.get(child);
+    if (resource === undefined) return;
+    const closed = resource.isClosed() && (resource.processGroupId === null || !processExists(-resource.processGroupId));
+    if (!closed) {
+      this.signalChild(child, 'SIGTERM');
       if (!(await this.waitForChildClose(child, 2_000))) {
-        throw new Error(`test child ${child.pid ?? 'unknown'} did not close`);
+        this.signalChild(child, 'SIGKILL');
+        if (!(await this.waitForChildClose(child, 2_000))) {
+          throw new Error(`test child ${child.pid ?? 'unknown'} did not close`);
+        }
       }
     }
     this.children.delete(child);

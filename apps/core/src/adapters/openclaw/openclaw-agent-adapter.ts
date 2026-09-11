@@ -2,6 +2,7 @@ import type { AgentProviderObservation } from '../../gateway/local-agent-gateway
 import { OPENCLAW_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { NativePluginAgentAdapter, type NativePluginAgentAdapterDependencies } from '../agent-connector/native-plugin-agent-adapter.js';
 import {
+  OPENCLAW_COMPATIBILITY_POLICY,
   OPENCLAW_PLUGIN_NOT_PROBED,
   openClawObservedState,
   openClawProviderIntegration,
@@ -19,6 +20,7 @@ const failedDetection = (message: string): OpenClawProbeResult => ({
 
 export interface OpenClawAgentAdapterDependencies extends NativePluginAgentAdapterDependencies {
   readonly probes: Partial<OpenClawProbes>;
+  readonly requireSupportedVersionForDefaultPreference: boolean;
 }
 
 export class OpenClawAgentAdapter extends NativePluginAgentAdapter {
@@ -32,7 +34,11 @@ export class OpenClawAgentAdapter extends NativePluginAgentAdapter {
       this.probePlugin(this.adapterDependencies.probes.plugin),
     ]);
     const observation: AgentProviderObservation = {
-      usable: detection.installationIdError === null && detection.cli.version !== null && detection.cli.error === null,
+      usable:
+        detection.installationIdError === null &&
+        detection.cli.version !== null &&
+        detection.cli.error === null &&
+        (!this.adapterDependencies.requireSupportedVersionForDefaultPreference || detection.cli.version === OPENCLAW_COMPATIBILITY_POLICY.exactVersion),
       installationId: detection.installationId,
       installationIdError: detection.installationIdError,
       definitionDigest: plugin.definitionDigest,

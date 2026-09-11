@@ -10,9 +10,10 @@ import { Cognition } from '../../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../../modules/cognition/cognition-configuration.js';
 import { cognitionModelPermissionScope } from '../../modules/cognition/cognition-model-permission.js';
 import type { CognitionInterpretationBatch, CognitionModelPort, CognitionModelRequest } from '../../modules/cognition/cognition-model-port.js';
-import { CognitionModelPermanentFailure } from '../../modules/cognition/cognition-model-port.js';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
 import { DISTILLATION_TARGET_INPUT_TOKENS_KEY, DistillationConfiguration } from '../../modules/cognition/distillation-configuration.js';
-import type { DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { DataLifecycle, type DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { createFixtureBoundedDriver } from '../../test-support/fixture-bounded-driver.js';
@@ -28,6 +29,16 @@ import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js'
 
 const databases: SqliteDatabase[] = [];
 const directories: string[] = [];
+
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void; readonly reject: (error: unknown) => void } {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
 
 afterEach(() => {
   runAllCleanups('global cognition episode fixture cleanup failed', [
@@ -238,6 +249,273 @@ function setup(respond: (request: CognitionModelRequest, call: number) => Cognit
 }
 
 describe('P2-03A Cognition episode owner', () => {
+  it.skipIf(process.platform !== 'win32').each([false, true])(
+    'reports unknown stream order without fabricating coverage (existing episode: %s)',
+    async (existingEpisode) => {
+      const harness = setup(() => {
+        throw new Error('unknown order must not reach the model');
+      });
+      const prompt = harness.commit('unknown-order-turn', 'USER_PROMPT_SUBMITTED', 'prompt');
+      harness.commit('unknown-order-turn', 'ASSISTANT_STOP_OBSERVED', 'reply');
+      const state = harness.database.get<{ subject_key: string; processor_version: string }>(
+        'SELECT subject_key, processor_version FROM cg_distillation_states',
+      )!;
+      if (existingEpisode) {
+        harness.database.run('UPDATE cg_distillation_states SET contiguous_covered_through_seq = 100 WHERE subject_key = ?', state.subject_key);
+        harness.repository.createConversationEpisode({
+          episodeId: 'existing-episode',
+          subjectKey: state.subject_key,
+          startSeq: 50,
+          processorVersion: state.processor_version,
+          createdAtMs: 1,
+        });
+      }
+      const episodes = harness.database.all('SELECT * FROM cg_conversation_episodes ORDER BY episode_seq');
+      const coverage = harness.database.all('SELECT * FROM cg_coverage_segments ORDER BY segment_id');
+      const scan = harness.repository.coverageScanProgress(state.subject_key);
+      harness.database.run(
+        `UPDATE se_connector_turns SET acceptance_seq = -1, acceptance_order_known = 0 WHERE source_revision_id = ?`,
+        prompt.sourceRevisionId,
+      );
+      await harness.drain();
+      expect(harness.requests).toEqual([]);
+      expect(harness.database.all('SELECT * FROM cg_conversation_episodes ORDER BY episode_seq')).toEqual(episodes);
+      expect(harness.database.all('SELECT * FROM cg_coverage_segments ORDER BY segment_id')).toEqual(coverage);
+      expect(harness.repository.coverageScanProgress(state.subject_key)).toEqual(scan);
+      const failed = harness.database.get<{ operation_id: string; state: string; due_at_ms: number | null; claim_token: string | null }>(
+        `SELECT operation_id, state, due_at_ms, claim_token FROM cg_operations WHERE failure_code = 'TURN_ACCEPTANCE_ORDER_UNKNOWN'`,
+      );
+      expect(failed).toMatchObject({ state: 'failed', due_at_ms: null, claim_token: null });
+      expect(harness.cognition.inspectOperation(failed!.operation_id)?.operation.terminalReasonCode).toBe('TURN_ACCEPTANCE_ORDER_UNKNOWN');
+    },
+  );
+
+  it.skipIf(process.platform !== 'win32').each([
+    ['pre-egress', 3, 'revoked'],
+    ['post-model', 4, 'revoked'],
+    ['applying', 5, 'revoked'],
+    ['pre-egress', 3, 'regranted'],
+    ['post-model', 4, 'regranted'],
+    ['applying', 5, 'regranted'],
+    ['pre-egress', 3, 'unchanged'],
+    ['post-model', 4, 'unchanged'],
+    ['applying', 5, 'unchanged'],
+  ] as const)('rechecks the persisted grant after credential resolution at %s (%s, %s)', async (_stage, resolverCall, change) => {
+    const harness = setup((request) => (request.windowBoundaryConstraint === 'MUST_KEEP_OPEN' ? keepOpen('GRANT_FENCE') : closed('GRANT_FENCE')));
+    harness.commit('turn-grant', 'USER_PROMPT_SUBMITTED', Array.from({ length: 32 }, (_, index) => `${index} ${'x'.repeat(637)}`).join('\n\n'));
+    harness.commit('turn-grant', 'ASSISTANT_STOP_OBSERVED', 'final answer');
+    const model = await harness.dependencies.modelResolver();
+    const lifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(harness.database, new ReadModelStore(harness.database)));
+    const grantInput = {
+      useKind: 'MODEL_PROCESSING' as const,
+      userId: 'user-1',
+      scope: cognitionModelPermissionScope(model),
+      retentionPolicy: 'KEEP_UNTIL_USER_DELETES' as const,
+    };
+    const grant = lifecycle.grantUse(grantInput);
+    const started = deferred<void>();
+    const settled = deferred<void>();
+    let calls = 0;
+    const owner = new Cognition({
+      ...harness.dependencies,
+      dataLifecycle: lifecycle,
+      modelResolver: async () => {
+        calls += 1;
+        if (calls === resolverCall) {
+          started.resolve();
+          await settled.promise;
+        }
+        return model;
+      },
+    });
+    const claim = owner.claimDue(Date.now() + 60_000, 1)[0]!;
+    const running = owner.executeClaim(claim, new AbortController().signal);
+    void running.catch(() => undefined);
+    const deadline = setTimeout(() => started.reject(new Error('permission fence was not reached within 5 seconds')), 5_000);
+    try {
+      await Promise.race([
+        started.promise,
+        running.then(() => {
+          throw new Error('claim completed before the selected permission fence');
+        }),
+      ]);
+      clearTimeout(deadline);
+      if (change !== 'unchanged') lifecycle.revokeGrant(grant.permissionId);
+      if (change === 'regranted') {
+        const nextGrant = lifecycle.grantUse(grantInput);
+        expect(nextGrant.permissionId).not.toBe(grant.permissionId);
+        expect(nextGrant.generation).toBeGreaterThan(grant.generation);
+      }
+      settled.resolve();
+      await running;
+      const operation = harness.repository.getOperation(claim.workId)!;
+      if (change === 'unchanged') {
+        expect(operation).toMatchObject({ state: 'completed', claimToken: null });
+        expect(harness.requests).toHaveLength(1);
+      } else {
+        expect(operation).toMatchObject({ state: 'failed', claimToken: null, failureCode: 'MODEL_PERMISSION_SNAPSHOT_STALE' });
+        expect(harness.requests).toHaveLength(resolverCall === 3 ? 0 : 1);
+        expect(harness.repository.successfulModelOutput(claim.workId) !== null).toBe(resolverCall === 5);
+        expect(
+          harness.database.get<{ count: number }>(
+            'SELECT COUNT(*) AS count FROM cg_coverage_segments WHERE operation_id = ? AND kind = ?',
+            claim.workId,
+            'COVERED',
+          ),
+        ).toEqual({ count: 0 });
+      }
+    } finally {
+      clearTimeout(deadline);
+      settled.resolve();
+      await running;
+    }
+  });
+
+  it.skipIf(process.platform !== 'win32').each(['NOT_FOUND', 'AMBIGUOUS', 'UNIQUE'] as const)(
+    'preserves the new explicit claimant when the old quote resolver returns %s',
+    async (outcome) => {
+      const harness = setup(() => {
+        throw new Error('quote-only claim recovery must not call a model');
+      });
+      const quote = 'The isolated orchard has exactly three trees.';
+      harness.commit('turn-quote', 'USER_PROMPT_SUBMITTED', 'Describe the orchard.');
+      harness.commit('turn-quote', 'ASSISTANT_STOP_OBSERVED', quote);
+      const span = harness.sourceEvidence.findLatestRoleSpan('AGENT_GENERATED');
+      if (span === null) throw new Error('quote fixture has no eligible span');
+      const command = harness.cognition.submit({
+        kind: 'REMEMBER',
+        channel: 'BROWSER',
+        commandText: 'Remember the orchard count.',
+        callerIdempotencyKey: 'quote-claim-recovery',
+        agentRegistrationId: null,
+        targetHint: { kind: 'EXACT_QUOTE', quote },
+      });
+      const started = deferred<void>();
+      const settle = deferred<void>();
+      const resolver = vi
+        .spyOn(harness.sourceEvidence, 'resolveExactQuote')
+        .mockResolvedValue({ outcome: 'AMBIGUOUS' })
+        .mockImplementationOnce(async () => {
+          started.resolve();
+          await settle.promise;
+          return outcome === 'UNIQUE' ? { outcome, span } : { outcome };
+        });
+      const first = harness.cognition.claimDue(Date.now(), 1)[0]!;
+      expect(first.workId).toBe(command.operationId);
+      const running = harness.cognition.executeClaim(first, new AbortController().signal);
+      void running.catch(() => undefined);
+      const deadline = setTimeout(() => started.reject(new Error('quote resolution did not start within 5 seconds')), 5_000);
+      try {
+        await Promise.race([
+          started.promise,
+          running.then(() => {
+            throw new Error('claim finished before quote resolution');
+          }),
+        ]);
+        clearTimeout(deadline);
+        const held = harness.repository.getOperation(first.workId)!;
+        expect(harness.cognition.recoverExpiredClaims(held.leaseUntilMs!)).toBe(1);
+        const second = harness.cognition.claimDue(held.leaseUntilMs!, 1)[0]!;
+        expect(second.workId).toBe(command.operationId);
+        expect(second.claimToken).not.toBe(first.claimToken);
+        const tables = harness.database.all<{ name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table' AND name GLOB 'cg_*' ORDER BY name");
+        const snapshot = () =>
+          tables.map(({ name }) => ({
+            name,
+            rows: harness.database
+              .all(`SELECT * FROM "${name.replaceAll('"', '""')}"`)
+              .map((row) => JSON.stringify(row))
+              .sort(),
+          }));
+        const before = snapshot();
+        settle.resolve();
+        await running;
+        expect(snapshot()).toEqual(before);
+        await harness.cognition.executeClaim(second, new AbortController().signal);
+        expect(resolver).toHaveBeenCalledTimes(2);
+        expect(harness.repository.getOperation(command.operationId)).toMatchObject({ state: 'needs_target', claimToken: null });
+        expect(harness.repository.findCommandByOperationId(command.operationId)).toMatchObject({
+          finalResult: 'NEEDS_TARGET',
+          finalDetailCode: 'TARGET_QUOTE_AMBIGUOUS',
+        });
+        expect(harness.requests).toHaveLength(0);
+      } finally {
+        clearTimeout(deadline);
+        settle.resolve();
+        try {
+          await running;
+        } finally {
+          resolver.mockRestore();
+        }
+      }
+    },
+  );
+
+  it.skipIf(process.platform !== 'win32').each(['success', 'transient', 'permanent', 'aborted'] as const)(
+    'ignores the old automatic claimant after lease recovery when its model returns %s',
+    async (outcome) => {
+      const batchFor = (request: CognitionModelRequest) =>
+        request.windowBoundaryConstraint === 'MUST_KEEP_OPEN' ? keepOpen('CLAIM_RECOVERY') : closed('CLAIM_RECOVERY');
+      const harness = setup(batchFor);
+      harness.commit('turn-claim', 'USER_PROMPT_SUBMITTED', Array.from({ length: 32 }, (_, index) => `${index} ${'x'.repeat(637)}`).join('\n\n'));
+      harness.commit('turn-claim', 'ASSISTANT_STOP_OBSERVED', 'final answer');
+      const model = await harness.dependencies.modelResolver();
+      const started = deferred<void>();
+      const settle = deferred<void>();
+      const interpret = vi.spyOn(model.adapter, 'interpret').mockImplementationOnce(async (request) => {
+        started.resolve();
+        await settle.promise;
+        if (outcome === 'transient') throw new CognitionModelTransientFailure('MODEL_NETWORK_TRANSIENT', 'controlled stale failure');
+        if (outcome === 'permanent') throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'controlled stale failure');
+        if (outcome === 'aborted') throw new CognitionModelCallAborted();
+        return { batch: batchFor(request), httpAttempts: 1, repairsUsed: 0 };
+      });
+      const first = harness.cognition.claimDue(Date.now() + 60_000, 1)[0]!;
+      const running = harness.cognition.executeClaim(first, new AbortController().signal);
+      void running.catch(() => undefined);
+      const deadline = setTimeout(() => started.reject(new Error('model entry was not reached within 5 seconds')), 5_000);
+      try {
+        await Promise.race([
+          started.promise,
+          running.then(() => {
+            throw new Error('claim finished without model entry');
+          }),
+        ]);
+        clearTimeout(deadline);
+        const held = harness.repository.getOperation(first.workId)!;
+        expect(held.leaseUntilMs).not.toBeNull();
+        expect(harness.cognition.recoverExpiredClaims(held.leaseUntilMs!)).toBe(1);
+        const second = harness.cognition.claimDue(held.leaseUntilMs!, 1)[0]!;
+        expect(second.workId).toBe(first.workId);
+        expect(second.claimToken).not.toBe(first.claimToken);
+        const tables = harness.database.all<{ name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table' AND name GLOB 'cg_*' ORDER BY name");
+        const snapshot = () =>
+          tables.map(({ name }) => ({
+            name,
+            rows: harness.database
+              .all(`SELECT * FROM "${name.replaceAll('"', '""')}"`)
+              .map((row) => JSON.stringify(row))
+              .sort(),
+          }));
+        const before = snapshot();
+        settle.resolve();
+        await running;
+        expect(snapshot()).toEqual(before);
+        await harness.cognition.executeClaim(second, new AbortController().signal);
+        expect(interpret).toHaveBeenCalledTimes(2);
+        expect(harness.repository.getOperation(second.workId)).toMatchObject({ state: 'completed', claimToken: null });
+      } finally {
+        clearTimeout(deadline);
+        settle.resolve();
+        try {
+          await running;
+        } finally {
+          interpret.mockRestore();
+        }
+      }
+    },
+  );
+
   it('isolates an invalid Windows group-admission request while durably claiming its valid neighbor', async () => {
     const harness = setup(() => closed('UNUSED'));
     const publisher = new WindowsCognitionForegroundPublisher(harness.cognition, harness.database);

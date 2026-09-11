@@ -662,8 +662,17 @@ export function createManagedDestination(input: {
   const parent = publicationDirectoryIdentity(dirname(destination), invalid);
   const data = directoryIdentity(input.dataDir, invalid);
   const managed = input.requested === undefined;
-  if (!managed && inside(parent.path, data.path)) {
-    throw invalid('custom destination must be outside the Sapilume data directory');
+  if (!managed) {
+    let withinData: boolean;
+    try {
+      withinData =
+        process.platform === 'win32'
+          ? secureNativeFiles.windowsDirectoryIsWithin(parent.path, BigInt(parent.dev), BigInt(parent.ino), data.path, BigInt(data.dev), BigInt(data.ino))
+          : inside(parent.path, data.path);
+    } catch (error) {
+      return rejectFilesystemError(error, invalid, 'destination directory ancestry cannot be established');
+    }
+    if (withinData) throw invalid('custom destination must be outside the Sapilume data directory');
   }
   // A publisher that renames a staged directory into place cannot cross
   // filesystems; the cross-device case is rejected here with the typed

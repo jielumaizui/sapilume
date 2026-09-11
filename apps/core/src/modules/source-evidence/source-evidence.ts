@@ -548,12 +548,14 @@ export class SourceEvidence {
       source.nativeSessionId === null
     )
       return null;
+    const turn = this.repository.findConnectorTurnForRevision(sourceRevisionId);
+    if (turn === null || turn.acceptanceSeq === null) return null;
     return {
       sourceKind: 'AGENT_CONVERSATION',
       agentRegistrationId: source.originAgentId,
       connectorInstallationId: source.connectorInstallationId,
       nativeSessionId: source.nativeSessionId,
-      acceptanceSeq: revision.revisionSeq,
+      acceptanceSeq: turn.acceptanceSeq,
     };
   }
 

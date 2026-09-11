@@ -206,13 +206,13 @@ function main() {
     fail('verified Node runtime and headers archives are required before a command that may build native addons');
   }
   const buildRoot = mkdtempSync(join(tmpdir(), 'sapilume-locked-node-gyp-'));
-  const shimDirectory = join(buildRoot, 'bin');
-  mkdirSync(shimDirectory, { mode: 0o700 });
-  const shim = nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint);
-  const nodeGypShimPath = join(shimDirectory, shim.filename);
-  const lockedPnpmShim = pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint);
-  const pnpmShimPath = join(shimDirectory, lockedPnpmShim.filename);
   try {
+    const shimDirectory = join(buildRoot, 'bin');
+    mkdirSync(shimDirectory, { mode: 0o700 });
+    const shim = nodeGypShim(process.platform, nodeExecutable, nodeGypEntrypoint);
+    const nodeGypShimPath = join(shimDirectory, shim.filename);
+    const lockedPnpmShim = pnpmShim(process.platform, nodeExecutable, pnpmEntrypoint);
+    const pnpmShimPath = join(shimDirectory, lockedPnpmShim.filename);
     writeFileSync(nodeGypShimPath, shim.bytes, { mode: 0o700, flag: 'wx' });
     chmodSync(nodeGypShimPath, 0o700);
     writeFileSync(pnpmShimPath, lockedPnpmShim.bytes, { mode: 0o700, flag: 'wx' });

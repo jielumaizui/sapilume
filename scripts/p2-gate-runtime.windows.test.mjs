@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import childProcess, { spawnSync } from 'node:child_process';
+import fileSystem, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -79,6 +80,93 @@ function runtime() {
   return createP2GateRuntime({ repositoryRoot, errorCode: 'P2_GATE_RUNTIME_TEST_FAILED', requireNativeHeaders: false });
 }
 
+windowsTest('does not replay a command after a Windows startup failure', (t) => {
+  const gate = runtime();
+  const launchError = new Error('initial launcher failure');
+  for (const error of [undefined, launchError]) {
+    const spawn = t.mock.method(childProcess, 'spawnSync', () => ({ status: -1073741502, error }));
+    syncBuiltinESMExports();
+    try {
+      const result = gate.nodeResult(['synthetic-not-launched.cjs'], { timeoutMs: 1000, stdio: 'pipe' });
+      assert.equal(spawn.mock.callCount(), 1);
+      assert.equal(result.status, -1073741502);
+      if (error === undefined) assert.match(result.error.message, /cleanup receipt is missing or invalid/u);
+      else {
+        assert.ok(result.error instanceof AggregateError);
+        assert.equal(result.error.errors[0], launchError);
+        assert.match(result.error.errors[1].message, /cleanup receipt is missing or invalid/u);
+      }
+    } finally {
+      spawn.mock.restore();
+      syncBuiltinESMExports();
+    }
+  }
+});
+
+windowsTest('keeps a startup failure with valid synthetic cleanup evidence without replaying it', (t) => {
+  const gate = runtime();
+  const spawn = t.mock.method(childProcess, 'spawnSync', (_command, args) => {
+    const receiptPath = args[args.indexOf('-ReceiptPath') + 1];
+    writeFileSync(
+      receiptPath,
+      JSON.stringify({
+        schema: 'P2_GATE_PROCESS_RECEIPT_V1',
+        ownerKind: 'WINDOWS_JOB_OBJECT',
+        deadlineMilliseconds: 1000,
+        cleanupDeadlineMilliseconds: 30000,
+        directProcessId: 123,
+        directExitCode: 0xc0000142,
+        totalOwnedProcessCount: 1,
+        activeBeforeCleanup: 0,
+        activeAfterCleanup: 0,
+        cleanupStatus: 'PASS',
+        timedOut: false,
+        workloadStatus: 'FAIL',
+      }),
+    );
+    return { status: -1073741502 };
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = gate.nodeResult(['synthetic-not-launched.cjs'], { timeoutMs: 1000, stdio: 'pipe' });
+    assert.equal(spawn.mock.callCount(), 1);
+    assert.equal(result.status, -1073741502);
+    assert.equal(result.error, undefined);
+    assert.equal(result.gateReceipt.workloadStatus, 'FAIL');
+  } finally {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+windowsTest('preserves launcher, receipt and receipt-directory cleanup failures', (t) => {
+  const gate = runtime();
+  const launchError = new Error('initial launcher failure');
+  const cleanupError = new Error('receipt directory cleanup failed');
+  const spawn = t.mock.method(childProcess, 'spawnSync', () => ({ status: -1073741502, error: launchError }));
+  const remove = t.mock.method(fileSystem, 'rmSync', (path) => {
+    roots.push(path);
+    throw cleanupError;
+  });
+  syncBuiltinESMExports();
+  try {
+    const result = gate.nodeResult(['synthetic-not-launched.cjs'], { timeoutMs: 1000, stdio: 'pipe' });
+    assert.equal(spawn.mock.callCount(), 1);
+    assert.equal(remove.mock.callCount(), 1);
+    assert.equal(result.status, -1073741502);
+    assert.ok(result.error instanceof AggregateError);
+    assert.equal(result.error.errors[1], cleanupError);
+    const executionFailure = result.error.errors[0];
+    assert.ok(executionFailure instanceof AggregateError);
+    assert.equal(executionFailure.errors[0], launchError);
+    assert.match(executionFailure.errors[1].message, /cleanup receipt is missing or invalid/u);
+  } finally {
+    remove.mock.restore();
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 function processIsAlive(pid) {
   try {
     process.kill(pid, 0);
@@ -97,13 +185,14 @@ async function waitForGone(pid) {
 function portAcceptsConnection(port) {
   return new Promise((resolveConnection) => {
     const socket = connect({ host: '127.0.0.1', port });
-    const finish = (accepted) => {
+    let accepted = false;
+    socket.once('close', () => resolveConnection(accepted));
+    socket.setTimeout(250, () => socket.destroy());
+    socket.once('connect', () => {
+      accepted = true;
       socket.destroy();
-      resolveConnection(accepted);
-    };
-    socket.setTimeout(250, () => finish(false));
-    socket.once('connect', () => finish(true));
-    socket.once('error', () => finish(false));
+    });
+    socket.once('error', () => socket.destroy());
   });
 }
 
@@ -125,7 +214,16 @@ function assertCleanReceipt(result, expectedStatus, expectedWorkloadStatus) {
 }
 
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop(), { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  const failures = [];
+  for (const root of [...roots]) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+      roots.splice(roots.indexOf(root), 1);
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'Windows gate fixtures did not all clean up');
 });
 
 windowsTest('kills a grandchild listener and held file before returning a timeout receipt', async () => {

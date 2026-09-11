@@ -1,8 +1,8 @@
 import { type ChildProcess, execFileSync, spawn } from 'node:child_process';
-import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, linkSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   appendBoundedUtf8RegularFileNoFollow,
   assertNonSymlinkDirectory,
@@ -20,11 +20,45 @@ import {
 import { secureNativeFiles } from './secure-native-files.js';
 
 const directories: string[] = [];
+const children = new Map<ChildProcess, { closed: boolean; error?: Error }>();
 
 function directory(): string {
   const value = mkdtempSync(join(tmpdir(), 'sapilume-connector-safe-files-'));
   directories.push(value);
   return value;
+}
+
+async function waitForFixtureReady(child: ChildProcess, label: string): Promise<() => Promise<void>> {
+  const state: { closed: boolean; error?: Error } = { closed: false };
+  children.set(child, state);
+  const onLateError = (error: Error) => {
+    state.error = error;
+  };
+  child.on('error', onLateError);
+  child.once('close', () => {
+    state.closed = true;
+    child.off('error', onLateError);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const finish = (error?: Error) => {
+      clearTimeout(timer);
+      child.stdout?.off('data', onData);
+      child.off('error', finish);
+      child.off('close', onClose);
+      if (error === undefined) resolve();
+      else reject(error);
+    };
+    const onData = (chunk: Buffer) => finish(chunk.toString('utf8').includes('READY') ? undefined : new Error(label + ' returned invalid readiness output'));
+    const onClose = () => finish(new Error(label + ' closed before readiness'));
+    const timer = setTimeout(() => finish(new Error(label + ' readiness timed out')), 5_000);
+    child.stdout?.once('data', onData);
+    child.once('error', finish);
+    child.once('close', onClose);
+  });
+  return async () => {
+    await vi.waitFor(() => expect(state.closed, label + ' close').toBe(true), { timeout: 5_000 });
+    if (state.error !== undefined) throw state.error;
+  };
 }
 
 async function holdWritableFile(path: string): Promise<{ readonly child: ChildProcess; readonly release: () => Promise<void> }> {
@@ -44,24 +78,13 @@ async function holdWritableFile(path: string): Promise<{ readonly child: ChildPr
     ],
     { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true },
   );
-  const closed = new Promise<void>((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code) => (code === 0 ? resolve() : reject(new Error(`writer holder exited ${code}`))));
-  });
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('writer holder readiness timed out')), 5_000);
-    child.stdout?.once('data', (chunk: Buffer) => {
-      clearTimeout(timer);
-      if (chunk.toString('utf8').includes('READY')) resolve();
-      else reject(new Error('writer holder returned invalid readiness output'));
-    });
-    child.once('error', reject);
-  });
+  const waitForClose = await waitForFixtureReady(child, 'writer holder');
   return {
     child,
     release: async () => {
       child.stdin?.end('release');
-      await closed;
+      await waitForClose();
+      if (child.exitCode !== 0) throw new Error(`writer holder exited ${child.exitCode}`);
     },
   };
 }
@@ -83,31 +106,35 @@ async function leaveReplacementTemporaryFromTerminatedProcess(path: string): Pro
     ],
     { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
   );
-  const closed = new Promise<void>((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', () => resolve());
-  });
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('replacement temporary readiness timed out')), 5_000);
-      child.stdout?.once('data', (chunk: Buffer) => {
-        clearTimeout(timer);
-        if (chunk.toString('utf8').includes('READY')) resolve();
-        else reject(new Error('replacement temporary returned invalid readiness output'));
-      });
-      child.once('error', reject);
-    });
-  } catch (error) {
-    child.kill();
-    await closed.catch(() => undefined);
-    throw error;
-  }
+  const waitForClose = await waitForFixtureReady(child, 'replacement temporary');
   if (!child.kill()) throw new Error('replacement temporary process could not be terminated');
-  await closed;
+  await waitForClose();
 }
 
-afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+afterEach(async () => {
+  if (process.platform !== 'win32') {
+    while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+    return;
+  }
+  const failures: unknown[] = [];
+  for (const [child, state] of children) {
+    try {
+      if (!state.closed) child.kill('SIGKILL');
+      await vi.waitFor(() => expect(state.closed).toBe(true), { timeout: 5_000 });
+      if (state.error !== undefined) throw state.error;
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  children.clear();
+  while (directories.length > 0) {
+    try {
+      rmSync(directories.pop()!, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, 'safe file fixture cleanup failed');
 });
 
 describe('connector no-follow file boundary', () => {
@@ -127,6 +154,45 @@ describe('connector no-follow file boundary', () => {
     for (const leafName of ['CON.sappa', 'portable:alternate.sappa', 'portable.sappa.', 'portable.sappa ']) {
       expect(() => secureNativeFiles.createOwnerOnlyRegularFile(root, parent.dev, parent.ino, leafName)).toThrow();
     }
+  });
+
+  it.runIf(process.platform === 'win32')('rolls back both exact files when libuv descriptor transfer fails', () => {
+    const ownerRoot = directory();
+    const scratchRoot = directory();
+    const owner = secureNativeFiles.ensureOwnerOnlyDirectory(ownerRoot);
+    const scratch = secureNativeFiles.ensureOwnerOnlyScratchDirectory(scratchRoot);
+    const descriptors: number[] = [];
+    let exhausted = false;
+    try {
+      for (let count = 0; count < 32_768; count += 1) {
+        try {
+          descriptors.push(openSync('\\\\.\\NUL', 'r'));
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'EMFILE') throw error;
+          exhausted = true;
+          break;
+        }
+      }
+      expect(exhausted).toBe(true);
+      expect(() => secureNativeFiles.createOwnerOnlyRegularFile(owner.path, owner.dev, owner.ino, 'descriptor-failed.tmp')).toThrow(
+        'libuv descriptor conversion failed',
+      );
+      expect(() => secureNativeFiles.createOwnerOnlyScratchRegularFile(scratch.path, scratch.dev, scratch.ino, 'descriptor-failed.tmp')).toThrow(
+        'libuv descriptor conversion failed',
+      );
+    } finally {
+      const failures: unknown[] = [];
+      for (const descriptor of descriptors.reverse()) {
+        try {
+          closeSync(descriptor);
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'descriptor exhaustion fixture cleanup failed');
+    }
+    expect(existsSync(join(ownerRoot, 'descriptor-failed.tmp'))).toBe(false);
+    expect(existsSync(join(scratchRoot, 'descriptor-failed.tmp'))).toBe(false);
   });
 
   it('rejects a symlinked root and file instead of reading a different owner', () => {
@@ -185,7 +251,7 @@ describe('connector no-follow file boundary', () => {
     if (process.platform === 'win32') assertWindowsOwnerOnlyPath(launcher, false);
   });
 
-  it('conditionally replaces only the exact complete file snapshot', () => {
+  it('checks the complete snapshot and rejects changes made before conditional replacement', () => {
     const root = directory();
     const settings = join(root, 'settings.json');
     writeFileSync(settings, '{"theme":"dark"}\n');
@@ -256,6 +322,22 @@ describe('connector no-follow file boundary', () => {
     } finally {
       chmodSync(temporary, 0o600);
     }
+  });
+
+  it.runIf(process.platform === 'win32')('does not create the final file when its staging sibling cannot be safely recovered', () => {
+    const root = directory();
+    const target = join(root, 'new-settings.json');
+    const temporary = join(root, '.new-settings.json.sapilume-replace.tmp');
+    const foreignLink = join(root, 'foreign.tmp');
+    writeFileSync(temporary, 'foreign');
+    linkSync(temporary, foreignLink);
+
+    expect(() => createUtf8RegularFileIfMissingOrExact(target, 'candidate')).toThrow(
+      expect.objectContaining({ code: 'CONNECTOR_PATH_TEMPORARY_RECOVERY_INVALID' }),
+    );
+    expect(existsSync(target)).toBe(false);
+    expect(readFileSync(temporary, 'utf8')).toBe('foreign');
+    expect(readFileSync(foreignLink, 'utf8')).toBe('foreign');
   });
 
   it.runIf(process.platform === 'win32')('removes its exact sibling temporary when destination validation fails', () => {
@@ -399,7 +481,7 @@ describe.skipIf(process.platform !== 'win32' || process.env['SAPILUME_ALLOW_WIND
     expect(() => assertWindowsOwnerOnlyPath(child, true)).not.toThrow();
     expect(() => assertWindowsOwnerOnlyPath(file, false)).not.toThrow();
 
-    execFileSync('icacls', [file, '/grant', '*S-1-1-0:(R)'], { stdio: 'ignore' });
+    execFileSync('icacls', [file, '/grant', '*S-1-1-0:(R)'], { stdio: 'ignore', timeout: 15_000, windowsHide: true });
     expect(() => assertWindowsOwnerOnlyPath(file, false)).toThrow(ConnectorPathRejected);
     sealWindowsOwnerOnlyPath(file, false);
     expect(() => assertWindowsOwnerOnlyPath(file, false)).not.toThrow();

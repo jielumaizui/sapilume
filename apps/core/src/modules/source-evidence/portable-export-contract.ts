@@ -125,7 +125,7 @@ export interface SourceEvidencePortableExportReadPort {
   representations(): Iterable<PortableSourceRepresentationRecord>;
   evidence(): Iterable<PortableEvidenceRecord>;
   evidenceSpans(): Iterable<PortableEvidenceSpanRecord>;
-  contentMetadata(): Iterable<PortableContentMetaRecord>;
+  contentMetadata(order: 'record' | 'key'): Iterable<PortableContentMetaRecord>;
   /** Owner-local, fixed-size snapshot reads; never materializes an entire content object. */
   contentPayloadChunks(contentId: string, expectedByteLength: number): Iterable<Buffer> | null;
   folders(): Iterable<PortableSourceFolderRecord>;

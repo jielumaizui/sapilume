@@ -1,8 +1,10 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { TextDecoder } from 'node:util';
 import { z } from 'zod';
 import { CodexThreadReadUnavailable, type CodexThreadReadClient } from './codex-native-history-source.js';
 import { codexProcessInvocation } from './codex-cli-process.js';
 import type { CodexAppServerProcessLifecycle } from './codex-app-server-process-lifecycle.js';
+import { CODEX_PLUGIN_ID } from './codex-plugin-identity.js';
 
 const JSONRPC_STDOUT_MAX_BYTES = 64 * 1024 * 1024;
 const JSONRPC_STDERR_MAX_BYTES = 64 * 1024;
@@ -29,9 +31,14 @@ interface JsonRpcSession {
   assertAvailable(): void;
 }
 
-function createJsonRpcOutputReader(input: { readonly resolve: (response: JsonRpcResponse) => void; readonly fail: (error: Error) => void }): {
+function createJsonRpcOutputReader(input: {
+  readonly resolve: (response: JsonRpcResponse) => void;
+  readonly fail: (error: Error) => void;
+  readonly decoder?: TextDecoder;
+}): {
   readonly stdoutData: (chunk: Buffer) => void;
   readonly stderrData: (chunk: Buffer) => void;
+  readonly stdoutEnd: () => void;
 } {
   let stdoutBytes = 0;
   let stderrBytes = 0;
@@ -43,7 +50,12 @@ function createJsonRpcOutputReader(input: { readonly resolve: (response: JsonRpc
         input.fail(new Error('CODEX_THREAD_READ_RESPONSE_TOO_LARGE'));
         return;
       }
-      buffer += chunk.toString('utf8');
+      try {
+        buffer += input.decoder === undefined ? chunk.toString('utf8') : input.decoder.decode(chunk, { stream: true });
+      } catch {
+        input.fail(new Error('CODEX_APP_SERVER_PROTOCOL_INVALID'));
+        return;
+      }
       for (;;) {
         const newline = buffer.indexOf('\n');
         if (newline < 0) break;
@@ -64,6 +76,13 @@ function createJsonRpcOutputReader(input: { readonly resolve: (response: JsonRpc
     stderrData: (chunk) => {
       stderrBytes += chunk.byteLength;
       if (stderrBytes > JSONRPC_STDERR_MAX_BYTES) input.fail(new Error('CODEX_APP_SERVER_STDERR_TOO_LARGE'));
+    },
+    stdoutEnd: () => {
+      try {
+        input.decoder?.decode();
+      } catch {
+        input.fail(new Error('CODEX_APP_SERVER_PROTOCOL_INVALID'));
+      }
     },
   };
 }
@@ -249,6 +268,7 @@ async function runBoundedWindowsSession<T>(input: {
   };
   const reader = createJsonRpcOutputReader({
     fail,
+    decoder: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }),
     resolve: (response) => {
       const waiter = pending.get(String(response.id));
       if (waiter !== undefined) {
@@ -259,6 +279,9 @@ async function runBoundedWindowsSession<T>(input: {
   });
   const stdoutData = (chunk: Buffer): void => {
     if (phase === 'running' && terminalError === null) reader.stdoutData(chunk);
+  };
+  const stdoutEnd = (): void => {
+    if (phase === 'running' && terminalError === null) reader.stdoutEnd();
   };
   const stderrData = (chunk: Buffer): void => {
     if (phase === 'running' && terminalError === null) reader.stderrData(chunk);
@@ -276,6 +299,7 @@ async function runBoundedWindowsSession<T>(input: {
   };
 
   child.stdout.on('data', stdoutData);
+  child.stdout.on('end', stdoutEnd);
   child.stdout.on('error', stdoutError);
   child.stderr.on('data', stderrData);
   child.stderr.on('error', stderrError);
@@ -339,6 +363,7 @@ async function runBoundedWindowsSession<T>(input: {
     recordCleanupFailure(error);
   } finally {
     child.stdout.off('data', stdoutData);
+    child.stdout.off('end', stdoutEnd);
     child.stdout.off('error', stdoutError);
     child.stderr.off('data', stderrData);
     child.stderr.off('error', stderrError);
@@ -359,7 +384,7 @@ async function runBoundedWindowsSession<T>(input: {
   return result as T;
 }
 
-export class CodexAppServerThreadClient implements CodexThreadReadClient {
+export class CodexAppServerClient implements CodexThreadReadClient {
   constructor(
     private readonly options: {
       readonly executable?: string | undefined;
@@ -368,6 +393,20 @@ export class CodexAppServerThreadClient implements CodexThreadReadClient {
       readonly processLifecycle: CodexAppServerProcessLifecycle;
     },
   ) {}
+
+  async restorePluginConfiguration(input: { value: { readonly enabled?: boolean } | null; signal: AbortSignal; deadlineAtMs: number }): Promise<void> {
+    const value = z.object({ enabled: z.boolean().optional() }).strict().nullable().parse(input.value);
+    const result = await this.run(input, (request) =>
+      request('config/value/write', {
+        keyPath: `plugins.${JSON.stringify(CODEX_PLUGIN_ID)}`,
+        value,
+        mergeStrategy: 'replace',
+      }),
+    );
+    z.object({ status: z.enum(['ok', 'okOverridden']), version: z.string(), filePath: z.string() })
+      .passthrough()
+      .parse(result);
+  }
 
   async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<unknown> {
     return this.run(input, (request) => request('thread/read', { threadId: input.nativeSessionId, includeTurns: true }));

@@ -17,6 +17,7 @@ import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js
 import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 import { GlobalDiscoveryReadModel, type GlobalRetrievalSelectorPort } from './global-discovery-read-model.js';
 import { ReadModelStore } from './read-model-store.js';
+import { productionResourceCleanupPolicy } from '../resource-cleanup.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -25,8 +26,10 @@ const EVIDENCE_DIGEST = createHash('sha256').update(EVIDENCE_TEXT).digest('hex')
 const searchSignal = new AbortController().signal;
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('discovery fixture cleanup failed', [
+    ...databases.map(() => () => databases.pop()?.close()),
+    ...directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 function setup(
@@ -36,6 +39,7 @@ function setup(
     isCurrent: () => true,
   },
   expectedSignal?: AbortSignal,
+  nowMs?: () => number,
 ): {
   db: SqliteDatabase;
   discovery: GlobalDiscoveryReadModel;
@@ -201,11 +205,66 @@ function setup(
   });
   return {
     db,
-    discovery: new GlobalDiscoveryReadModel(db, garden, selector, new ContextEvidencePackager({ cognition, sourceEvidence }), evidenceAnswer, () => 'user-1'),
+    discovery: new GlobalDiscoveryReadModel(
+      db,
+      garden,
+      selector,
+      new ContextEvidencePackager({ cognition, sourceEvidence }),
+      evidenceAnswer,
+      () => 'user-1',
+      nowMs,
+    ),
   };
 }
 
 describe('global discovery read model', () => {
+  it.skipIf(process.platform !== 'win32').each(['selection', 'recheck', 'return', 'valid'] as const)(
+    'rechecks temporal expiry using the current clock at %s',
+    async (mode) => {
+      let now = 30;
+      let answerCalls = 0;
+      const { db, discovery } = setup(
+        () => {
+          now = mode === 'selection' ? 40 : 39;
+        },
+        {
+          answer: async (input) => {
+            answerCalls += 1;
+            expect(input.retrievalTrace.evaluatedAtMs).toBe(30);
+            if (mode !== 'valid') now = 40;
+            if (mode === 'recheck') expect(await input.recheck()).toBe(false);
+            return {
+              kind: 'ANSWER',
+              claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
+              qualificationId: 'qualification-1',
+              bindingDigest: 'a'.repeat(64),
+              retrievalMode: 'L1V0N0R0',
+              permissionId: 'permission-1',
+              permissionGeneration: 1,
+            };
+          },
+          isCurrent: () => true,
+        },
+        searchSignal,
+        () => now,
+      );
+      db.run("UPDATE cg_revisions SET temporal_validity = 'EXPIRES_AT', expires_at_ms = 40 WHERE cognitive_revision_id = 'revision-1'");
+      const before = db.get('SELECT * FROM cg_owner_state WHERE owner_id = 1');
+      const result = await discovery.search('architect', 8, searchSignal);
+      expect(db.get('SELECT * FROM cg_owner_state WHERE owner_id = 1')).toEqual(before);
+      expect(answerCalls).toBe(mode === 'selection' ? 0 : 1);
+      if (mode === 'valid') {
+        expect(result.evidenceAnswer.kind).toBe('ANSWER');
+        expect(result.cognitionRetrieval).toMatchObject({ state: 'CURRENT', trace: { evaluatedAtMs: 30 } });
+        expect(result.cognitions).toHaveLength(1);
+      } else {
+        expect(result.evidenceAnswer).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
+        expect(result.cognitionRetrieval.state).toBe('INDEX_STALE');
+        expect(result.cognitions).toEqual([]);
+      }
+    },
+  );
+
   it('returns a contract-valid unavailable trace when the query has no searchable term', async () => {
     await expect(setup().discovery.search('!!!', 8, searchSignal)).resolves.toEqual({
       cognitions: [],

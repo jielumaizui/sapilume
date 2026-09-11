@@ -14,8 +14,7 @@
   },
   "dependencies": {
     "@sapilume/agent-connector-bridge": "workspace:*",
-    "@sapilume/contracts": "workspace:*",
-    "zod": "^4.4.3"
+    "@sapilume/contracts": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.10.1",

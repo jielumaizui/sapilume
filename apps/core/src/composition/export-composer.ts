@@ -36,8 +36,8 @@ import {
   FORBIDDEN_OUTPUT_PATTERNS,
 } from './export-contract.js';
 import { canonicalJson, renderCognitionMarkdown, renderSourceEvidenceMarkdown, sha256Hex } from './export-render.js';
-import { createExportDestination, type ExportDestination, fsyncFile, safeStagingRelativePath, writeStagingBytes } from './export-target.js';
-import { directoryIdentity, ensureFreeSpace, fsyncDirectory, sameDirectory } from './fs-target-discipline.js';
+import { createExportDestination, type ExportDestination, safeStagingRelativePath, writeStagingBytes } from './export-target.js';
+import { directoryIdentity, ensureFreeSpace, fsyncDirectory, fsyncFile, sameDirectory } from './fs-target-discipline.js';
 
 export { sweepExportStagingDirectories } from './export-target.js';
 

@@ -18,15 +18,6 @@ export const BUILD_RELIABILITY_MUTATIONS = [
     '',
   ],
   [
-    'canonical Office worker omitted from required build outputs',
-    'scripts/build-with-receipt.mjs',
-    [
-      "  ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),",
-      "  'apps/core/dist/development-executable/package.json',",
-    ].join('\n'),
-    "  'apps/core/dist/development-executable/package.json',",
-  ],
-  [
     'canonical Office worker omitted from the Core output graph',
     'scripts/build-with-receipt.mjs',
     ["      ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),", '    ],'].join('\n'),
@@ -51,10 +42,10 @@ export const BUILD_RELIABILITY_MUTATIONS = [
     "    join(coreRoot, 'src', 'modules', 'source-evidence', 'worker', 'office-worker-entry.ts'),\n",
   ],
   [
-    'packaged Office worker identity test omitted',
+    'packaged Office worker test drops its byte comparison assertion',
     'scripts/build-development-executable-generation.test.mjs',
-    "test('packaged Windows Office worker is the canonical Core bundle', { skip: process.platform !== 'win32' }, () => {",
-    "test('packaged worker identity omitted', () => {",
+    "  assert.deepEqual(\n    readFileSync(join(sourceRoot, 'core', 'worker', 'office-worker-entry.js')),",
+    "  Array.of(\n    readFileSync(join(sourceRoot, 'core', 'worker', 'office-worker-entry.js')),",
   ],
   ['build receipt Office-worker adverse test omitted', 'package.json', ' scripts/build-with-receipt.test.mjs', ''],
 ];

@@ -12,6 +12,7 @@ import {
 } from '../../modules/cognition/cognition-contract.js';
 import { CognitionLexicalIndex } from './cognition-lexical-index.js';
 import { SqliteCognitionLexicalStore } from './cognition-lexical-store.js';
+import { productionResourceCleanupPolicy } from '../resource-cleanup.js';
 
 const applicability = {
   summary: 'global software work',
@@ -42,13 +43,14 @@ describe('global Cognition lexical projection', () => {
           revisionId: entry.revisionId,
           cognitionId: entry.cognitionId,
         })),
-      revisionIdsWithEvidenceInSource: () => [],
     };
   });
 
   afterEach(() => {
-    database.close();
-    rmSync(directory, { recursive: true, force: true });
+    productionResourceCleanupPolicy.run('cognition lexical fixture cleanup failed', [
+      () => database.close(),
+      () => rmSync(directory, { recursive: true, force: true }),
+    ]);
   });
 
   function projection(revisionId: string, statement: string, type: CognitionLexicalProjection['type'] = 'UserPreference'): CognitionLexicalProjection {

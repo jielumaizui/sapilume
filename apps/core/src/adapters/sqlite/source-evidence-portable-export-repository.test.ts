@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteSourceEvidencePortableExportRepository } from './source-evidence-portable-export-repository.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
@@ -13,6 +14,36 @@ function sha256(value: Buffer): string {
 }
 
 describe('SourceEvidence portable export snapshot port', () => {
+  it.skipIf(process.platform !== 'win32')('orders source records by JSON tuples while retaining raw origin-fact order', () => {
+    const database = databaseAt(join(temporaryDirectory(), 'portable-source-key-order.db'));
+    runMigrations(database, defaultMigrationsDir);
+    database.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");
+    const keys = ['a', 'a0', 'a"', 'a\\', 'a\n', 'a\t', 'a😀', 'a𐀀'];
+    database.transaction(() => {
+      for (const key of keys) {
+        database.run(
+          `INSERT INTO se_sources (
+             source_id, user_id, source_kind, stable_origin_key, source_generation, lifecycle_state, created_at_ms
+           ) VALUES (?, 'user-1', 'FILE', ?, 1, 'ACTIVE', 1)`,
+          key,
+          Buffer.from(key),
+        );
+        const payload = Buffer.from(key);
+        database.run('INSERT INTO se_content_objects VALUES (?, ?, ?, ?, 1, NULL)', key, sha256(payload), payload.length, payload);
+      }
+    });
+    const subject = new SqliteSourceEvidencePortableExportRepository(database);
+    expect([...subject.sources()].map((row) => row.sourceId)).toEqual(
+      [...keys].sort((a, b) => Buffer.compare(Buffer.from(canonicalJsonScj1([a])), Buffer.from(canonicalJsonScj1([b])))),
+    );
+    expect([...subject.originFacts()].map((row) => row.sourceId)).toEqual([...keys].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
+    const recordOrder = [...keys].sort((a, b) => Buffer.compare(Buffer.from(canonicalJsonScj1([a])), Buffer.from(canonicalJsonScj1([b]))));
+    const pinOrder = [...keys].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+    expect(pinOrder).not.toEqual(recordOrder);
+    expect([...subject.contentMetadata('record')].map((row) => row.contentId)).toEqual(recordOrder);
+    expect([...subject.contentMetadata('key')].map((row) => row.contentId)).toEqual(pinOrder);
+  });
+
   it('keeps a newly admitted Source portable before its first revision arrives', () => {
     const database = databaseAt(join(temporaryDirectory(), 'portable-source-without-revision.db'));
     runMigrations(database, defaultMigrationsDir);
@@ -162,7 +193,7 @@ describe('SourceEvidence portable export snapshot port', () => {
       },
     ]);
     expect([...subject.evidenceSpans()]).toEqual([expect.objectContaining({ evidenceSpanId: 'span-agent', lineStart: 1, lineEnd: 1 })]);
-    expect([...subject.contentMetadata()]).toEqual([
+    expect([...subject.contentMetadata('record')]).toEqual([
       {
         contentId: 'content-1',
         sha256: digest,

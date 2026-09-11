@@ -547,7 +547,7 @@ export const CandidateAttestationV1Schema = z
     }
   });
 
-export const PackageUpgradeFactsV3Schema = z
+const PackageUpgradeFactsV3Fields = z
   .object({
     schema: z.literal('PACKAGE_UPGRADE_FACTS_V3'),
     operationId: uuid,
@@ -558,23 +558,47 @@ export const PackageUpgradeFactsV3Schema = z
     previousExecutableInventoryRef: LifecycleArtifactEntryRefV1Schema,
     migrationPlanDigest: sha256,
   })
+  .strict();
+
+function validatePackageUpgradeFactIdentities(facts: Omit<z.infer<typeof PackageUpgradeFactsV3Fields>, 'schema'>, context: z.RefinementCtx): void {
+  if (
+    facts.previousPair.pairId === facts.targetPair.pairId ||
+    facts.packageIdentity.buildIdentity !== facts.targetPair.buildIdentity ||
+    facts.packageIdentity.platform !== facts.targetPair.platform ||
+    facts.packageIdentity.arch !== facts.targetPair.arch ||
+    facts.trustIdentity.policyId !== facts.packageIdentity.policyId ||
+    facts.trustIdentity.policyEpoch !== facts.packageIdentity.policyEpoch ||
+    facts.trustIdentity.policyFingerprint !== facts.packageIdentity.policyFingerprint ||
+    facts.previousExecutableInventoryRef.path !== 'executable-inventory.scj1' ||
+    facts.previousExecutableInventoryRef.contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1'
+  ) {
+    context.addIssue({ code: 'custom', message: 'package upgrade facts identities disagree' });
+  }
+}
+
+export const PackageUpgradeFactsV3Schema = PackageUpgradeFactsV3Fields.readonly().superRefine(validatePackageUpgradeFactIdentities);
+
+export const PackageUpgradeFactsV4Schema = PackageUpgradeFactsV3Fields.extend({
+  schema: z.literal('PACKAGE_UPGRADE_FACTS_V4'),
+  targetExecutableInventoryRef: LifecycleArtifactEntryRefV1Schema,
+  migrationSourceArtifact: OperationArtifactSchema.nullable(),
+})
   .strict()
   .readonly()
   .superRefine((facts, context) => {
+    validatePackageUpgradeFactIdentities(facts, context);
     if (
-      facts.previousPair.pairId === facts.targetPair.pairId ||
-      facts.packageIdentity.buildIdentity !== facts.targetPair.buildIdentity ||
-      facts.packageIdentity.platform !== facts.targetPair.platform ||
-      facts.packageIdentity.arch !== facts.targetPair.arch ||
-      facts.trustIdentity.policyId !== facts.packageIdentity.policyId ||
-      facts.trustIdentity.policyEpoch !== facts.packageIdentity.policyEpoch ||
-      facts.trustIdentity.policyFingerprint !== facts.packageIdentity.policyFingerprint ||
-      facts.previousExecutableInventoryRef.path !== 'executable-inventory.scj1' ||
-      facts.previousExecutableInventoryRef.contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1'
-    ) {
-      context.addIssue({ code: 'custom', message: 'package upgrade facts identities disagree' });
-    }
+      facts.targetPair.platform !== 'win32' ||
+      (facts.migrationSourceArtifact !== null && facts.migrationSourceArtifact.rootIdentity.platform !== 'win32') ||
+      facts.targetExecutableInventoryRef.path !== 'target-executable-inventory.scj1' ||
+      facts.targetExecutableInventoryRef.contentSchema !== 'SAPILUME_EXECUTABLE_GENERATION_V1' ||
+      facts.targetExecutableInventoryRef.sha256 !== facts.targetPair.executableInventoryDigest ||
+      facts.previousExecutableInventoryRef.sha256 !== facts.previousPair.executableInventoryDigest
+    )
+      context.addIssue({ code: 'custom', message: 'Windows package upgrade inventories are not bound to both pairs' });
   });
+
+export const PackageUpgradeFactsSchema = z.union([PackageUpgradeFactsV3Schema, PackageUpgradeFactsV4Schema]);
 
 const PackageUpgradePhaseV3Schema = z
   .object({

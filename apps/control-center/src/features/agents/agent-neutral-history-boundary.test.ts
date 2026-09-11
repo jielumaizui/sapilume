@@ -18,6 +18,7 @@ describe('shared Agent history presentation boundary', () => {
     const panel = source('../conversation-history/ConversationHistoryPanel.tsx');
     expect(panel).toContain('<VirtualWindow');
     expect(panel).toContain('totalCount={selectedStream.totalRanges}');
+    expect(panel).toContain('viewportHeight={576}');
     expect(panel).toContain('const selectStream = async');
     expect(panel).not.toContain('Promise.all(listed.map');
   });

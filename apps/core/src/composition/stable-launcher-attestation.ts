@@ -6,6 +6,7 @@ import { parseArtifactPathV1, rootIdentityV1, samePersistentRootIdentityV1, veri
 import { developmentExecutableContract, developmentExecutablePaths } from './development-executable-contract.js';
 import { stableRuntimeContract } from './stable-runtime-contract.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 type ActivePair = Extract<LauncherControl['installationState'], { mode: 'ACTIVE' }>['activePair'];
@@ -30,8 +31,8 @@ function hashRegularFile(path: string): string {
   // Native code cannot be loaded until this initial executable-generation
   // attestation succeeds. Owner-only roots plus descriptor identity are the
   // bootstrap boundary; post-bootstrap Core opens use the native reparse guard.
-  const descriptor = openBootstrapRegularFile(path);
   const hash = createHash('sha256');
+  const descriptor = openBootstrapRegularFile(path);
   try {
     const opened = fstatSync(descriptor, { bigint: true });
     if (opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size || opened.mtimeNs !== before.mtimeNs) {
@@ -43,9 +44,10 @@ function hashRegularFile(path: string): string {
       if (bytes === 0) break;
       hash.update(buffer.subarray(0, bytes));
     }
-  } finally {
-    closeSync(descriptor);
+  } catch (error) {
+    productionResourceCleanupPolicy.rethrow(error, 'launcher artifact hashing and close failed', [() => closeSync(descriptor)]);
   }
+  closeSync(descriptor);
   const after = lstatSync(path, { bigint: true });
   if (after.dev !== before.dev || after.ino !== before.ino || after.size !== before.size || after.mtimeNs !== before.mtimeNs) {
     throw invalid('artifact identity changed during hashing');

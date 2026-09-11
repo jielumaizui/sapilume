@@ -7,7 +7,20 @@ import {
   recoverInterruptedWindowsSwitch,
   type WindowsDatabaseSwitchFileSystem,
   windowsDatabaseSwitchFileSystem,
+  windowsDatabaseFileRollbackBlocked,
 } from './windows-database-switch.js';
+
+const renameFault = vi.hoisted(() => ({ before: undefined as ((source: unknown, target: unknown) => void) | undefined }));
+vi.mock('node:fs', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs')>();
+  return {
+    ...actual,
+    renameSync: (...args: Parameters<typeof actual.renameSync>) => {
+      renameFault.before?.(...args);
+      return actual.renameSync(...args);
+    },
+  };
+});
 
 function temporaryDirectory(): string {
   return mkdtempSync(join(tmpdir(), 'sapilume-windows-database-switch-'));
@@ -17,7 +30,7 @@ function fileSystem(overrides: Partial<WindowsDatabaseSwitchFileSystem> = {}): W
   return { ...windowsDatabaseSwitchFileSystem, ...overrides };
 }
 
-it('recovers a Windows precommit marker and removes every committed-retired sidecar', () => {
+it('recovers a complete Windows precommit file set', () => {
   const directory = temporaryDirectory();
   const databasePath = join(directory, 'sapilume.db');
   const preRestore = `${databasePath}.pre-restore`;
@@ -27,9 +40,6 @@ it('recovers a Windows precommit marker and removes every committed-retired side
     writeFileSync(preRestore, 'baseline');
     writeFileSync(`${preRestore}-wal`, 'baseline-wal');
     writeFileSync(`${preRestore}-journal`, 'baseline-journal');
-    writeFileSync(committed, 'retired');
-    writeFileSync(`${committed}-shm`, 'retired-shm');
-    writeFileSync(`${committed}-journal`, 'retired-journal');
 
     recoverInterruptedWindowsSwitch(databasePath);
 
@@ -39,6 +49,177 @@ it('recovers a Windows precommit marker and removes every committed-retired side
     for (const path of [preRestore, `${preRestore}-wal`, `${preRestore}-journal`, committed, `${committed}-shm`, `${committed}-journal`]) {
       expect(existsSync(path)).toBe(false);
     }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('preserves the original database when the first file-set move fails', async () => {
+  const directory = temporaryDirectory();
+  const databasePath = join(directory, 'sapilume.db');
+  const stagingPath = join(directory, 'staging.db');
+  const failure = new Error('FIRST_MOVE_FAILED');
+  const validate = vi.fn();
+  try {
+    writeFileSync(databasePath, 'old');
+    writeFileSync(`${databasePath}-wal`, 'old-wal');
+    writeFileSync(stagingPath, 'candidate');
+    await expect(
+      adoptStagedDatabaseOnWindows(
+        databasePath,
+        stagingPath,
+        validate,
+        fileSystem({
+          moveFileSet: () => {
+            throw failure;
+          },
+        }),
+      ),
+    ).rejects.toBe(failure);
+    expect(validate).not.toHaveBeenCalled();
+    expect(readFileSync(databasePath, 'utf8')).toBe('old');
+    expect(readFileSync(`${databasePath}-wal`, 'utf8')).toBe('old-wal');
+    expect(readFileSync(stagingPath, 'utf8')).toBe('candidate');
+    expect(existsSync(`${databasePath}.pre-restore`)).toBe(false);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it.each([false, true])('preserves actual file bytes after a member rename fails (rollback fails: %s)', async (rollbackFails) => {
+  const directory = temporaryDirectory();
+  const databasePath = join(directory, 'sapilume.db');
+  const stagingPath = join(directory, 'staging.db');
+  const preRestore = `${databasePath}.pre-restore`;
+  const primary = new Error('SIDECAR_RENAME_FAILED');
+  const rollbackFailure = new Error('SIDECAR_ROLLBACK_FAILED');
+  const validate = vi.fn();
+  const renamed: string[] = [];
+  try {
+    for (const suffix of ['', '-wal', '-shm', '-journal']) writeFileSync(`${databasePath}${suffix}`, `old${suffix}`);
+    writeFileSync(stagingPath, 'candidate');
+    renameFault.before = (source, target) => {
+      renamed.push(String(source));
+      if (source === `${databasePath}-shm`) throw primary;
+      if (rollbackFails && source === `${preRestore}-wal` && target === `${databasePath}-wal`) throw rollbackFailure;
+    };
+    const failure = await adoptStagedDatabaseOnWindows(databasePath, stagingPath, validate).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(validate).not.toHaveBeenCalled();
+    expect(renamed).toEqual([`${databasePath}-wal`, `${databasePath}-shm`, `${preRestore}-wal`]);
+    expect(windowsDatabaseFileRollbackBlocked(failure)).toBe(rollbackFails);
+    if (rollbackFails) expect(failure).toMatchObject({ errors: [primary, rollbackFailure] });
+    else expect(failure).toBe(primary);
+    renameFault.before = undefined;
+    expect(readFileSync(databasePath, 'utf8')).toBe('old');
+    expect(readFileSync(`${databasePath}-shm`, 'utf8')).toBe('old-shm');
+    expect(readFileSync(`${databasePath}-journal`, 'utf8')).toBe('old-journal');
+    expect(readFileSync(stagingPath, 'utf8')).toBe('candidate');
+    expect(readFileSync(`${rollbackFails ? preRestore : databasePath}-wal`, 'utf8')).toBe('old-wal');
+    expect(existsSync(`${rollbackFails ? databasePath : preRestore}-wal`)).toBe(false);
+    if (rollbackFails) {
+      expect(() => recoverInterruptedWindowsSwitch(databasePath)).toThrow();
+      expect(readFileSync(`${preRestore}-wal`, 'utf8')).toBe('old-wal');
+      expect(readFileSync(databasePath, 'utf8')).toBe('old');
+    } else {
+      recoverInterruptedWindowsSwitch(databasePath);
+      expect(readFileSync(`${databasePath}-wal`, 'utf8')).toBe('old-wal');
+    }
+  } finally {
+    renameFault.before = undefined;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it.each(['candidate', 'commit'] as const)('retains split %s files when the internal rollback cannot finish', async (phase) => {
+  const directory = temporaryDirectory();
+  const databasePath = join(directory, 'sapilume.db');
+  const stagingPath = join(directory, 'staging.db');
+  const preRestore = `${databasePath}.pre-restore`;
+  const committed = `${databasePath}.pre-restore-committed`;
+  const sourceBase = phase === 'candidate' ? stagingPath : preRestore;
+  const targetBase = phase === 'candidate' ? databasePath : committed;
+  const rollback = vi.fn(async () => []);
+  try {
+    for (const suffix of ['', '-wal', '-shm', '-journal']) {
+      writeFileSync(`${databasePath}${suffix}`, `old${suffix}`);
+      writeFileSync(`${stagingPath}${suffix}`, `candidate${suffix}`);
+    }
+    renameFault.before = (source, target) => {
+      if (source === `${sourceBase}-shm` || (source === `${targetBase}-wal` && target === `${sourceBase}-wal`)) throw new Error('MOVE_OR_ROLLBACK_FAILED');
+    };
+    const failure = await adoptStagedDatabaseOnWindows(databasePath, stagingPath, () => ({ rollback })).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(windowsDatabaseFileRollbackBlocked(failure)).toBe(true);
+    expect(rollback).toHaveBeenCalledTimes(phase === 'commit' ? 1 : 0);
+    renameFault.before = undefined;
+    const snapshot = new Map<string, Buffer>();
+    for (const base of [databasePath, stagingPath, preRestore, committed]) {
+      for (const suffix of ['', '-wal', '-shm', '-journal']) {
+        const path = `${base}${suffix}`;
+        if (existsSync(path)) snapshot.set(path, readFileSync(path));
+      }
+    }
+    expect([...snapshot.values()].map((bytes) => bytes.toString()).sort()).toEqual(
+      ['old', 'old-wal', 'old-shm', 'old-journal', 'candidate', 'candidate-wal', 'candidate-shm', 'candidate-journal'].sort(),
+    );
+    expect(() => recoverInterruptedWindowsSwitch(databasePath)).toThrow();
+    for (const [path, bytes] of snapshot) expect(readFileSync(path)).toEqual(bytes);
+  } finally {
+    renameFault.before = undefined;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it.each(['initial-move', 'commit-move', 'rollback-move'] as const)('preserves all uniquely held files on interrupted %s recovery', (phase) => {
+  const directory = temporaryDirectory();
+  const databasePath = join(directory, 'sapilume.db');
+  const preRestore = `${databasePath}.pre-restore`;
+  const committed = `${databasePath}.pre-restore-committed`;
+  const files =
+    phase === 'initial-move'
+      ? [
+          [databasePath, 'old'],
+          [`${preRestore}-wal`, 'old-wal'],
+        ]
+      : phase === 'commit-move'
+        ? [
+            [databasePath, 'candidate'],
+            [preRestore, 'old'],
+            [`${committed}-wal`, 'old-wal'],
+          ]
+        : [
+            [preRestore, 'old'],
+            [`${databasePath}-wal`, 'old-wal'],
+          ];
+  try {
+    for (const [path, content] of files) writeFileSync(path!, content!);
+    expect(() => recoverInterruptedWindowsSwitch(databasePath)).toThrow();
+    for (const [path, content] of files) expect(readFileSync(path!, 'utf8')).toBe(content);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+it('retains the retired database when the committed live file is missing', async () => {
+  const directory = temporaryDirectory();
+  const databasePath = join(directory, 'sapilume.db');
+  const stagingPath = join(directory, 'staging.db');
+  const committed = `${databasePath}.pre-restore-committed`;
+  try {
+    writeFileSync(committed, 'only-surviving-old-database');
+    writeFileSync(`${committed}-wal`, 'only-surviving-old-wal');
+    writeFileSync(stagingPath, 'candidate');
+    expect(() => recoverInterruptedWindowsSwitch(databasePath)).toThrow('committed database is missing');
+    await expect(adoptStagedDatabaseOnWindows(databasePath, stagingPath, vi.fn())).rejects.toThrow('committed database is missing');
+    expect(readFileSync(committed, 'utf8')).toBe('only-surviving-old-database');
+    expect(readFileSync(`${committed}-wal`, 'utf8')).toBe('only-surviving-old-wal');
+    expect(readFileSync(stagingPath, 'utf8')).toBe('candidate');
+    expect(existsSync(databasePath)).toBe(false);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -1,4 +1,5 @@
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { WINDOWS_CLI_CANCELLATION_SETTLEMENT_MAX_MS } from '../adapters/agent-connector/cli-process-runner.js';
 import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { baselineDatabasePlatformPolicy, type DatabasePlatformPolicy, windowsDatabasePlatformPolicy } from './database-platform-policy.js';
 import {
@@ -33,6 +34,7 @@ export interface CoreRuntimePlatformPolicy {
   readonly portableArchive: PortableArchivePlatformPolicy;
   readonly readModelPublication: ReadModelPublicationStrategy;
   readonly createStackLifecycle: CoreStackLifecycleFactory;
+  readonly readerCancellationSettlementMs?: number | undefined;
   startDatabasePublication(database: SqliteDatabase): void;
   createComposition(input: CoreRuntimeCompositionInput): CoreRuntimeComposition;
   retireUncomposedStartup(database: SqliteDatabase, serialization: SerializationOwner, stack: CoreStack | null): Promise<CoreRuntimeStartupRetirement>;
@@ -94,6 +96,7 @@ export const baselineCoreRuntimePlatformPolicy: CoreRuntimePlatformPolicy = Obje
 });
 
 export const windowsCoreRuntimePlatformPolicy: CoreRuntimePlatformPolicy = Object.freeze({
+  readerCancellationSettlementMs: WINDOWS_CLI_CANCELLATION_SETTLEMENT_MAX_MS,
   database: windowsDatabasePlatformPolicy,
   databaseSwitch: windowsDatabaseSwitchPlatformPolicy,
   portableArchive: windowsPortableArchivePlatformPolicy,

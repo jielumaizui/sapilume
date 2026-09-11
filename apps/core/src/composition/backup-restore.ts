@@ -12,7 +12,7 @@ import {
   restorableDatabaseStateIssue,
 } from '../adapters/sqlite/backup-restore-support.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import { DATABASE_INTEGRITY_CHECK_DEADLINE_MS, databaseFileIntegrityOk } from '../adapters/sqlite/database-integrity.js';
+import { databaseFileIntegrityOk, databaseIntegrityCheckDeadlineMs } from '../adapters/sqlite/database-integrity.js';
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
 import { config } from '../config.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
@@ -148,8 +148,8 @@ const MANAGED_BACKUP_NAME = /^sapilume-backup-.*\.sapbk$/;
 
 const backupInvalid = (detail: string): BackupPathInvalid => new BackupPathInvalid(detail);
 
-const integrityCheckOptions = (signal: AbortSignal | undefined) => ({
-  deadlineMs: DATABASE_INTEGRITY_CHECK_DEADLINE_MS,
+const integrityCheckOptions = (databasePath: string, signal: AbortSignal | undefined) => ({
+  deadlineMs: databaseIntegrityCheckDeadlineMs(statSync(databasePath).size),
   signal: signal ?? new AbortController().signal,
 });
 
@@ -275,7 +275,7 @@ export async function createAuthenticatedRollbackBackup(input: {
       onResourceUsage: undefined,
     });
     input.snapshotSecurity.finalizeClosedSnapshot(snapshotPath);
-    if (!(await databaseFileIntegrityOk(snapshotPath, integrityCheckOptions(input.signal)))) {
+    if (!(await databaseFileIntegrityOk(snapshotPath, integrityCheckOptions(snapshotPath, input.signal)))) {
       throw new BackupArchiveInvalid('rollback snapshot failed integrity validation');
     }
     const snapshot = databasePolicy.openDatabase(snapshotPath, 5_000);
@@ -391,7 +391,7 @@ export async function createBackup(
     let inventory!: BackupInventory;
     let schemaVersion!: number;
     try {
-      if (!(await databaseFileIntegrityOk(snapshotPath, integrityCheckOptions(signal)))) {
+      if (!(await databaseFileIntegrityOk(snapshotPath, integrityCheckOptions(snapshotPath, signal)))) {
         throw new BackupArchiveInvalid('snapshot failed integrity validation');
       }
       const issue = restorableDatabaseStateIssue(snapshot, deps.installationId);
@@ -482,7 +482,7 @@ export async function stageRestoredDatabase(
       if (backupInventoryDisagrees(stagingDb, manifest.inventory)) {
         throw new BackupArchiveInvalid('authenticated inventory does not match owner tables');
       }
-      if (!(await databaseFileIntegrityOk(stagingPath, integrityCheckOptions(signal)))) {
+      if (!(await databaseFileIntegrityOk(stagingPath, integrityCheckOptions(stagingPath, signal)))) {
         throw new BackupArchiveInvalid('restored database failed integrity validation');
       }
       const issue = restorableDatabaseStateIssue(stagingDb, manifest.installationId);
@@ -541,7 +541,7 @@ export function assertCurrentRestoreFence(currentDb: SqliteDatabase, snapshot: C
 export async function sealStagedDatabase(staged: StagedRestore, signal?: AbortSignal): Promise<void> {
   staged.stagingDb.checkpointWriteAheadLog();
   staged.stagingDb.close();
-  if (!(await databaseFileIntegrityOk(staged.stagingPath, integrityCheckOptions(signal)))) {
+  if (!(await databaseFileIntegrityOk(staged.stagingPath, integrityCheckOptions(staged.stagingPath, signal)))) {
     throw new BackupArchiveInvalid('reconciled database failed integrity validation');
   }
 }

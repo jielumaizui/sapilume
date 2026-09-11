@@ -78,6 +78,16 @@ describe('artifact root materializer', () => {
     expect(materialized.root).toBe(join(parentRoot, 'generation'));
     expect(materialized.files).toEqual(files.map(({ sourcePath: _sourcePath, ...file }) => file));
     expect(materialized.inventoryDigest).toMatch(/^[0-9a-f]{64}$/u);
+    expect(createHash('sha256').update(materialized.inventoryBytes).digest('hex')).toBe(materialized.inventoryDigest);
+    expect(JSON.parse(Buffer.from(materialized.inventoryBytes).toString('utf8'))).toEqual({
+      schema: 'SAPILUME_EXECUTABLE_GENERATION_V1',
+      buildIdentity: 'build',
+      platform: 'darwin',
+      arch: 'arm64',
+      entrypointRelative: 'core/main.mjs',
+      uiRootRelative: 'ui',
+      files: materialized.files,
+    });
     expect(readFileSync(join(materialized.root, 'node'), 'utf8')).toBe('runtime');
     expect(() =>
       materializeArtifactRoot({

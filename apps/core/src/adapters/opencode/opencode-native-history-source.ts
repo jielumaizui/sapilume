@@ -1,5 +1,5 @@
 import { cliProcessInvocation } from '../agent-connector/cli-process-invocation.js';
-import { runCliProcess } from '../agent-connector/cli-process-runner.js';
+import { CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 import {
   openCodeTurnsFromExport,
   type OpenCodeHistorySession,
@@ -27,22 +27,23 @@ function assertSessionId(nativeSessionId: string): void {
   }
 }
 
-const defaultRunner: OpenCodeCliRunner = {
-  async run(input) {
+export class ProcessOpenCodeCliRunner implements OpenCodeCliRunner {
+  constructor(private readonly processes = new CliProcessRunner()) {}
+  async run(input: Parameters<OpenCodeCliRunner['run']>[0]): Promise<string> {
     assertLive(input);
     const timeoutMs = Math.min(CLI_TIMEOUT_MS, Math.max(1, input.deadlineAtMs - Date.now()));
     const invocation = cliProcessInvocation({ executable: input.executable, args: input.args, environment: process.env });
-    const { error, stdout } = await runCliProcess({
+    const { error, stdout } = await this.processes.run({
       invocation,
       timeoutMs,
       maxBuffer: MAX_CLI_OUTPUT_BYTES,
       signal: input.signal,
     });
-    if (error !== null) throw input.signal.aborted ? new Error('OPENCODE_HISTORY_CANCELLED') : error;
+    if (error !== null) throw process.platform !== 'win32' && input.signal.aborted ? new Error('OPENCODE_HISTORY_CANCELLED') : error;
     if (Buffer.byteLength(stdout, 'utf8') > MAX_CLI_OUTPUT_BYTES) throw new Error('OPENCODE_HISTORY_OUTPUT_TOO_LARGE');
     return stdout;
-  },
-};
+  }
+}
 
 function parseJson(raw: string, failure: string): unknown {
   try {
@@ -63,7 +64,7 @@ export class OpenCodeNativeHistorySource implements OpenCodeHistorySource {
 
   async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly OpenCodeHistorySession[]> {
     assertLive(input);
-    const raw = await (this.options.runner ?? defaultRunner).run({
+    const raw = await (this.options.runner ?? new ProcessOpenCodeCliRunner()).run({
       executable: this.options.executable ?? 'opencode',
       args: ['session', 'list', '--format', 'json'],
       ...input,
@@ -97,7 +98,7 @@ export class OpenCodeNativeHistorySource implements OpenCodeHistorySource {
   async read(input: { nativeSessionId: string; signal: AbortSignal; deadlineAtMs: number }): Promise<OpenCodeHistorySnapshot> {
     assertLive(input);
     assertSessionId(input.nativeSessionId);
-    const raw = await (this.options.runner ?? defaultRunner).run({
+    const raw = await (this.options.runner ?? new ProcessOpenCodeCliRunner()).run({
       executable: this.options.executable ?? 'opencode',
       args: ['export', input.nativeSessionId],
       ...input,

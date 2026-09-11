@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { ConversationHistoryRegistrationInvalid } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
-import { CodexAppServerThreadClient } from './codex-app-server-thread-client.js';
+import { CodexAppServerClient } from './codex-app-server-client.js';
 import {
   CODEX_HISTORY_READER_ID,
   CODEX_HISTORY_READER_VERSION,
@@ -38,7 +38,7 @@ export function createCodexHistoryIntegration(input: {
   const source =
     input.source ??
     new CodexNativeHistorySource(
-      new CodexAppServerThreadClient({
+      new CodexAppServerClient({
         executable: input.codexExecutable,
         codexHome,
         processLifecycle: platformPolicy.processLifecycle,

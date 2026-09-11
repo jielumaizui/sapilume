@@ -63,7 +63,7 @@ export class SqliteUserControlPortableExportRepository implements UserControlPor
       SELECT profile_id, model_role, adapter_kind, endpoint_url, model_id,
              destination_json, limits_json, created_at_ms, updated_at_ms
       FROM uc_cognition_model_profiles
-      ORDER BY profile_id COLLATE BINARY
+      ORDER BY json_array(profile_id) COLLATE BINARY
     `)) {
       if (
         !boundedText(row.profile_id, 512) ||

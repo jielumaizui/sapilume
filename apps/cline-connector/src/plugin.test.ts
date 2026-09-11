@@ -128,7 +128,13 @@ describe('Sapilume Cline native plugin bridge', () => {
         response.writeHead(404).end();
       });
     });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     port = (server.address() as AddressInfo).port;
     writeFileSync(
       join(dataDir, 'control-center.runtime.json'),
@@ -145,6 +151,29 @@ describe('Sapilume Cline native plugin bridge', () => {
     );
   });
   afterEach(async () => {
+    if (process.platform === 'win32') {
+      const failures: unknown[] = [];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        if (server !== undefined && server.listening)
+          await new Promise<void>((resolveClose, rejectClose) => {
+            timer = setTimeout(() => rejectClose(new Error('Cline fixture server did not close')), 2_000);
+            server.close((error) => (error === undefined ? resolveClose() : rejectClose(error)));
+            server.closeAllConnections();
+          });
+      } catch (error) {
+        failures.push(error);
+      } finally {
+        clearTimeout(timer);
+      }
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'Cline plugin fixture cleanup failed');
+      return;
+    }
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     rmSync(root, { recursive: true, force: true });
   });
@@ -236,6 +265,47 @@ describe('Sapilume Cline native plugin bridge', () => {
     ]);
   });
 
+  if (process.platform === 'win32') {
+    it.each(['denied', 'allowed', 'throws'] as const)('reads Cline terminal content only inside authorized capture: %s', async (mode) => {
+      captureEligible = true;
+      const extension = plugin();
+      extension.setup(undefined, { session: { sessionId: 'session-1' } });
+      const message = user();
+      await extension.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } });
+      captureEligible = mode !== 'denied';
+      let reads = 0;
+      await expect(
+        extension.hooks.afterModel({
+          snapshot: { messages: [message] },
+          finishReason: 'stop',
+          assistantMessage: {
+            id: 'assistant-1',
+            role: 'assistant',
+            createdAt: 2_000,
+            get content() {
+              reads += 1;
+              if (mode !== 'allowed') throw new Error('private terminal getter failure');
+              return [{ type: 'text', text: 'terminal answer 中文' }];
+            },
+          },
+        }),
+      ).resolves.toBeUndefined();
+      expect(reads).toBe(mode === 'denied' ? 0 : 1);
+      const terminal = calls.flatMap(({ path, body }) =>
+        path === '/internal/v2/connector/events' &&
+        typeof body === 'object' &&
+        body !== null &&
+        'eventKind' in body &&
+        body.eventKind === 'ASSISTANT_STOP_OBSERVED'
+          ? [body]
+          : [],
+      );
+      expect(terminal).toHaveLength(mode === 'allowed' ? 1 : 0);
+      if (mode === 'allowed') expect(terminal[0]).toMatchObject({ payload: 'terminal answer 中文' });
+      if (mode === 'throws') expect(diagnostics()).toEqual([expect.objectContaining({ errorCode: 'CLINE_ASSISTANT_CAPTURE_FAILED' })]);
+    });
+  }
+
   it('records exact content-free gaps for rejected user and assistant events but not successful outcomes', async () => {
     captureEligible = true;
     eventOutcomes = ['STALE_AGENT_SESSION', 'CAPTURE_BACKPRESSURE', 'NO_CHANGE_IDEMPOTENT', 'ACCEPTED'];
@@ -264,7 +334,7 @@ describe('Sapilume Cline native plugin bridge', () => {
     expect(JSON.stringify(markers)).not.toMatch(/private Cline prompt|private Cline assistant answer|session-1|user-1|assistant-1/u);
   });
 
-  it('rejects a drifted runtime identity before content access and records one content-free binding gap', async () => {
+  it('rejects a conflicting connector installation identity before content access and records one content-free binding gap', async () => {
     rejectBootstrapIdentity = true;
     const extension = plugin();
     extension.setup(undefined, { session: { sessionId: 'session-drift' } });

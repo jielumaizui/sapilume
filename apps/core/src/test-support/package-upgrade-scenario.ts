@@ -1,3 +1,4 @@
+import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -80,128 +81,137 @@ export function createPackageUpgradeScenario(
     secureNativeFiles.sealWindowsOwnerOnlyPath(join(previous.executableRoot, 'control-center', 'index.html'), false);
   }
   const liveDatabase = openDatabase(join(previous.dataDir, 'sapilume.db'), 5_000);
-  runMigrations(liveDatabase, defaultMigrationsDir);
-  liveDatabase.run(
-    `INSERT INTO app_installations
-    (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
-    VALUES (?, ?, ?, ?, ?)`,
-    payload.launcherControl.installationId,
-    payload.launcherControl.controlCenterPort,
-    1,
-    previous.dataGenerationId,
-    previous.activePairBindingId,
-  );
-  chmodSync(join(previous.dataDir, 'sapilume.db'), 0o600);
-  if (process.platform === 'win32') {
-    for (const entry of readdirSync(previous.dataDir)) {
-      const entryPath = join(previous.dataDir, entry);
-      if (lstatSync(entryPath).isFile()) secureNativeFiles.sealWindowsOwnerOnlyPath(entryPath, false);
+  let baton: InstallationLifecycleLockBaton | undefined;
+  try {
+    runMigrations(liveDatabase, defaultMigrationsDir);
+    liveDatabase.run(
+      `INSERT INTO app_installations
+      (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
+      VALUES (?, ?, ?, ?, ?)`,
+      payload.launcherControl.installationId,
+      payload.launcherControl.controlCenterPort,
+      1,
+      previous.dataGenerationId,
+      previous.activePairBindingId,
+    );
+    chmodSync(join(previous.dataDir, 'sapilume.db'), 0o600);
+    if (process.platform === 'win32') {
+      for (const entry of readdirSync(previous.dataDir)) {
+        const entryPath = join(previous.dataDir, entry);
+        if (lstatSync(entryPath).isFile()) secureNativeFiles.sealWindowsOwnerOnlyPath(entryPath, false);
+      }
     }
-  }
-  const previousFiles = walkArtifactFilesV1({
-    root: previous.executableRoot,
-    invalid,
-    executablePaths: developmentExecutablePaths(),
-  });
-  const previousContract = developmentExecutableContract({ platform, arch, files: previousFiles });
-  const previousEntrypointDigest = previousFiles.find(({ path }) => path === previous.entrypointRelative)?.sha256;
-  if (previousEntrypointDigest === undefined) throw new Error('previous entrypoint is absent');
-  payload = {
-    ...payload,
-    launcherControl: {
-      ...payload.launcherControl,
-      installationState: {
-        mode: 'ACTIVE',
-        retainedDataGeneration: null,
-        activePair: {
-          ...previous,
-          executableRootIdentity: rootIdentityV1(previous.executableRoot, invalid, platform),
-          dataDirIdentity: rootIdentityV1(previous.dataDir, invalid, platform),
-          platform,
-          arch,
-          entrypointDigest: previousEntrypointDigest,
-          buildIdentity: previousContract.buildIdentity,
-          executableInventoryDigest: previousContract.executableInventoryDigest,
+    const previousFiles = walkArtifactFilesV1({
+      root: previous.executableRoot,
+      invalid,
+      executablePaths: developmentExecutablePaths(),
+    });
+    const previousContract = developmentExecutableContract({ platform, arch, files: previousFiles });
+    const previousEntrypointDigest = previousFiles.find(({ path }) => path === previous.entrypointRelative)?.sha256;
+    if (previousEntrypointDigest === undefined) throw new Error('previous entrypoint is absent');
+    payload = {
+      ...payload,
+      launcherControl: {
+        ...payload.launcherControl,
+        installationState: {
+          mode: 'ACTIVE',
+          retainedDataGeneration: null,
+          activePair: {
+            ...previous,
+            schemaVersion: 33,
+            executableRootIdentity: rootIdentityV1(previous.executableRoot, invalid, platform),
+            dataDirIdentity: rootIdentityV1(previous.dataDir, invalid, platform),
+            platform,
+            arch,
+            entrypointDigest: previousEntrypointDigest,
+            buildIdentity: previousContract.buildIdentity,
+            executableInventoryDigest: previousContract.executableInventoryDigest,
+          },
+        },
+        stableRuntime: { ...payload.launcherControl.stableRuntime, platform, arch },
+        stableLauncher: { ...payload.launcherControl.stableLauncher, digest: previousLauncherDigest },
+      },
+      coordinatorPayload: {
+        ...payload.coordinatorPayload,
+        serviceRef: {
+          serviceKind: platform === 'win32' ? 'windows-task' : 'macos-launch-agent',
+          serviceId: 'com.sapilume.package-upgrade-test',
+          definitionPath: join(controlRoot, 'package-service'),
+          definitionDigest: createHash('sha256').update(Buffer.from('stable-package-service', 'utf8')).digest('hex'),
         },
       },
-      stableRuntime: { ...payload.launcherControl.stableRuntime, platform, arch },
-      stableLauncher: { ...payload.launcherControl.stableLauncher, digest: previousLauncherDigest },
-    },
-    coordinatorPayload: {
-      ...payload.coordinatorPayload,
-      serviceRef: {
-        serviceKind: platform === 'win32' ? 'windows-task' : 'macos-launch-agent',
-        serviceId: 'com.sapilume.package-upgrade-test',
-        definitionPath: join(controlRoot, 'package-service'),
-        definitionDigest: createHash('sha256').update(Buffer.from('stable-package-service', 'utf8')).digest('hex'),
-      },
-    },
-  };
-  const store = new InstallationLifecycleStore(join(controlRoot, 'installation-lifecycle.json'));
-  const baton = acquireInstallationLifecycleLock(controlRoot, 'INSTALLER', nativeLockDurability);
-  store.create(payload, baton);
-  const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
-  const files = options.packageFiles ?? readSapkgTestFiles(join(repoRoot, 'apps', 'core', 'dist', 'development-executable'));
-  const contract = developmentExecutableContract({
-    platform,
-    arch,
-    files: files.map(({ path, content, modeClass }) => ({
-      path,
-      bytes: content.length,
-      sha256: createHash('sha256').update(content).digest('hex'),
-      modeClass,
-    })),
-  });
-  const packageRoot = join(installationRoot, 'package-input');
-  mkdirSync(packageRoot, { mode: 0o700 });
-  const built = writeSapkgTestPackage({
-    root: packageRoot,
-    files,
-    manifest: {
+    };
+    const store = new InstallationLifecycleStore(join(controlRoot, 'installation-lifecycle.json'));
+    baton = acquireInstallationLifecycleLock(controlRoot, 'INSTALLER', nativeLockDurability);
+    store.create(payload, baton);
+    const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
+    const files = options.packageFiles ?? readSapkgTestFiles(join(repoRoot, 'apps', 'core', 'dist', 'development-executable'));
+    const contract = developmentExecutableContract({
       platform,
       arch,
-      buildIdentity: contract.buildIdentity,
-      uiRootRelative: 'control-center',
-      buildSequence: 1,
-      policyEpoch: 1,
-    },
-  });
-  const isolatedTempRoot = join(installationRoot, 'candidate-temp');
-  mkdirSync(isolatedTempRoot, { mode: 0o700 });
-  const input = {
-    store,
-    baton,
-    packagePath: built.packagePath,
-    exactPolicyBytes: built.exactPolicyBytes,
-    operationsRoot: join(controlRoot, 'operations'),
-    executableGenerationsRoot: join(installationRoot, 'generations', 'executable'),
-    dataGenerationsRoot: join(installationRoot, 'generations', 'data'),
-    backupRoot: join(installationRoot, 'managed', 'backups'),
-    backupKey: randomBytes(32),
-    liveDatabase,
-    stableRuntimeNodePath: join(
-      repoRoot,
-      '.sapilume-toolchains',
-      `node-v24.19.0-pnpm-10.30.3-${platform}-${arch}`,
-      'runtime',
-      platform === 'win32' ? 'node.exe' : 'bin/node',
-    ),
-    isolatedTempRoot,
-  };
-  return Object.freeze({
-    installationRoot,
-    store,
-    baton,
-    liveDatabase,
-    previousPairId: previous.pairId,
-    previousExecutableGenerationId: previous.executableGenerationId,
-    previousDataGenerationId: previous.dataGenerationId,
-    previousExecutableRoot: previous.executableRoot,
-    previousDataDir: previous.dataDir,
-    previousPair: payload.launcherControl.installationState.mode === 'ACTIVE' ? payload.launcherControl.installationState.activePair : previous,
-    packageRoot,
-    packageFiles: files,
-    builtPackage: built,
-    input,
-  });
+      files: files.map(({ path, content, modeClass }) => ({
+        path,
+        bytes: content.length,
+        sha256: createHash('sha256').update(content).digest('hex'),
+        modeClass,
+      })),
+    });
+    const packageRoot = join(installationRoot, 'package-input');
+    mkdirSync(packageRoot, { mode: 0o700 });
+    const built = writeSapkgTestPackage({
+      root: packageRoot,
+      files,
+      manifest: {
+        platform,
+        arch,
+        buildIdentity: contract.buildIdentity,
+        uiRootRelative: 'control-center',
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33 },
+        migrationPlan: { schema: 'SAPKG_MIGRATION_PLAN_V1', family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33, steps: [] },
+        buildSequence: 1,
+        policyEpoch: 1,
+      },
+    });
+    const isolatedTempRoot = join(installationRoot, 'candidate-temp');
+    mkdirSync(isolatedTempRoot, { mode: 0o700 });
+    const input = {
+      store,
+      baton,
+      packagePath: built.packagePath,
+      exactPolicyBytes: built.exactPolicyBytes,
+      operationsRoot: join(controlRoot, 'operations'),
+      executableGenerationsRoot: join(installationRoot, 'generations', 'executable'),
+      dataGenerationsRoot: join(installationRoot, 'generations', 'data'),
+      backupRoot: join(installationRoot, 'managed', 'backups'),
+      backupKey: randomBytes(32),
+      liveDatabase,
+      stableRuntimeNodePath: join(
+        repoRoot,
+        '.sapilume-toolchains',
+        `node-v24.19.0-pnpm-10.30.3-${platform}-${arch}`,
+        'runtime',
+        platform === 'win32' ? 'node.exe' : 'bin/node',
+      ),
+      isolatedTempRoot,
+    };
+    return Object.freeze({
+      installationRoot,
+      store,
+      baton,
+      liveDatabase,
+      previousPairId: previous.pairId,
+      previousExecutableGenerationId: previous.executableGenerationId,
+      previousDataGenerationId: previous.dataGenerationId,
+      previousExecutableRoot: previous.executableRoot,
+      previousDataDir: previous.dataDir,
+      previousPair: payload.launcherControl.installationState.mode === 'ACTIVE' ? payload.launcherControl.installationState.activePair : previous,
+      packageRoot,
+      packageFiles: files,
+      builtPackage: built,
+      input,
+    });
+  } catch (error) {
+    if (process.platform !== 'win32') throw error;
+    cleanupAndRethrow(error, 'package upgrade fixture initialization and cleanup failed', [() => baton?.release(), () => liveDatabase.close()]);
+  }
 }

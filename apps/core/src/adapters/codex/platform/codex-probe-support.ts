@@ -28,6 +28,7 @@ export function readCodexProfileLeaf(path: string, maxBytes: number): string {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw error;
     const nativeCode = (error as NodeJS.ErrnoException).code;
+    if (nativeCode === 'CONNECTOR_PATH_INVALID_UTF8') throw new CodexProfileLeafInvalid('INVALID_UTF8', error);
     throw new CodexProfileLeafInvalid(typeof nativeCode === 'string' ? nativeCode : 'READ_FAILED', error);
   }
   if (Buffer.byteLength(result.content, 'utf8') !== result.identity.size) throw new CodexProfileLeafInvalid('INVALID_UTF8');

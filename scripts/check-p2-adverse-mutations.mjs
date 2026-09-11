@@ -274,8 +274,8 @@ const inlineMutations = [
   {
     name: 'reranker canonical receipt owner',
     target: 'apps/core/src/modules/context/retrieval-rerank-receipt.ts',
-    search: '  return canonicalJson({',
-    replacement: '  return JSON.stringify({',
+    search: '  return canonicalJson(value);',
+    replacement: '  return JSON.stringify(value);',
     suite: 'src/modules/context/retrieval-rerank-receipt.test.ts',
   },
   {
@@ -711,10 +711,40 @@ const inlineMutations = [
     name: 'session command invalidates older refresh',
     target: 'apps/control-center/src/session/SessionProvider.tsx',
     search: `  const replaceUserControl = useCallback((next: UserControlState) => {
+    if (committedIdentity.current !== identity) return;
     sessionEpoch.current += 1;`,
-    replacement: `  const replaceUserControl = useCallback((next: UserControlState) => {`,
+    replacement: `  const replaceUserControl = useCallback((next: UserControlState) => {
+    if (committedIdentity.current !== identity) return;`,
     package: '@sapilume/control-center',
     suite: 'src/session/SessionProvider.test.tsx',
+  },
+  {
+    name: 'session load-more deduplication is scoped to the current epoch',
+    target: 'apps/control-center/src/session/SessionProvider.tsx',
+    search: 'attentionRequest.current?.cursor === cursor && attentionRequest.current.epoch === epoch',
+    replacement: 'attentionRequest.current?.cursor === cursor',
+    package: '@sapilume/control-center',
+    suite: 'src/session/SessionProvider.test.tsx',
+    testNamePattern: 'starts a new same-cursor request after an epoch change',
+  },
+  {
+    name: 'session stale load-more success reports that it was discarded',
+    target: 'apps/control-center/src/session/SessionProvider.tsx',
+    search: '        if (sessionEpoch.current !== epoch) return false;',
+    replacement: '        void epoch;',
+    package: '@sapilume/control-center',
+    suite: 'src/session/SessionProvider.test.tsx',
+    testNamePattern: 'starts a new same-cursor request after an epoch change',
+  },
+  {
+    name: 'session same-epoch callers share the handled invalid-cursor outcome',
+    target: 'apps/control-center/src/session/SessionProvider.tsx',
+    search: `          await refresh();
+          return false;`,
+    replacement: '          throw error;',
+    package: '@sapilume/control-center',
+    suite: 'src/session/SessionProvider.test.tsx',
+    testNamePattern: 'shares the handled invalid-cursor result across same-epoch callers',
   },
   {
     name: 'failed diagnostics recheck preserves the last confirmed receipt',

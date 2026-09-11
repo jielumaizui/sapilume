@@ -187,6 +187,7 @@ export class GlobalDiscoveryReadModel {
     readonly candidates: readonly PackagedContextCandidate[];
   } | null {
     return this.db.transaction(() => {
+      const evaluatedAtMs = this.nowMs();
       const owner = this.db.get<{ watermark: number; context_watermark: number }>(`SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`);
       if (owner?.watermark !== Number(selection.cognitionWatermark) || owner.context_watermark !== selection.contextWatermark) return null;
       const deletionGeneration = this.db.get<{ deletion_generation: number }>(
@@ -209,8 +210,8 @@ export class GlobalDiscoveryReadModel {
           AND revision.cognition_id = cognition.cognition_id
          WHERE ${retrievalEligibilityPredicate(false)}`,
         JSON.stringify(selection.candidateRefs),
-        selection.retrievalTrace.evaluatedAtMs,
-        selection.retrievalTrace.evaluatedAtMs,
+        evaluatedAtMs,
+        evaluatedAtMs,
       );
       if (count?.eligible_count !== selection.candidateRefs.length) return null;
       const candidates = this.evidencePackager.package(selection.candidateRefs);

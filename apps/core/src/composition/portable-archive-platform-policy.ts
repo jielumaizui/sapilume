@@ -1,6 +1,6 @@
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
-import { requireWindowsSqliteBackupPort, requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
+import { requireWindowsSqliteBackupPort } from '../adapters/sqlite/windows-sqlite-database.js';
 import { parsePortableFileIdentity } from '../modules/data-lifecycle/portable-archive-facts.js';
 import type { PortableArchiveOperationStore, PortableArchiveOperationView } from '../modules/data-lifecycle/portable-archive-operation-contract.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
@@ -73,10 +73,7 @@ const baselineSnapshot: PortableArchiveSnapshotStrategy = {
 
 const windowsSnapshot: PortableArchiveSnapshotStrategy = {
   capture: ({ database, durableWorkRunner, snapshotTarget }) =>
-    durableWorkRunner.withClaimsSuspended(async () => {
-      await requireWindowsSqliteCheckpointPort(database).waitForWriteAheadLogCheckpoint();
-      await requireWindowsSqliteBackupPort(database).backupOwnedTarget(snapshotTarget);
-    }),
+    durableWorkRunner.withClaimsSuspended(() => requireWindowsSqliteBackupPort(database).backupOwnedTarget(snapshotTarget)),
   deferredCleanup: (error) => (error instanceof WindowsDatabaseChildUnreapedError ? { error, settlement: error.settlement } : null),
 };
 

@@ -67,11 +67,20 @@ function parseArguments(argv) {
 
 function writeExclusive(path, bytes) {
   const descriptor = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  const failures = [];
   try {
     if (writeSync(descriptor, bytes) !== bytes.length) fail('receipt write was short');
     fsyncSync(descriptor);
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    closeSync(descriptor);
+    try {
+      closeSync(descriptor);
+    } catch (error) {
+      if (process.platform === 'win32' && failures.length > 0) throw new AggregateError([...failures, error], 'file operation and handle close failed');
+      throw error;
+    }
   }
 }
 

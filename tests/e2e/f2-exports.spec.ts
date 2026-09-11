@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { type Browser, expect, type Page, test } from '@playwright/test';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
+  runE2EWithCleanup,
   freePort,
   type ProcessMessage,
   runE2ECleanup,
@@ -13,6 +14,7 @@ import {
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
+  waitForLauncherOpen,
   waitForProcessMessage,
 } from './process-message';
 
@@ -72,47 +74,7 @@ async function openControlCenter(page: Page): Promise<void> {
     env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
-  const opened = await new Promise<{ canonicalUrl: string; openedUrl: string }>((resolveOpen, rejectOpen) => {
-    let adapterUrl: string | null = null;
-    const cleanup = () => {
-      child.off('message', onMessage);
-      child.off('error', onError);
-      child.off('exit', onExit);
-    };
-    const onMessage = (rawMessage: unknown) => {
-      const message = rawMessage as ProcessMessage;
-      if (message.type === 'browser-open') {
-        if (adapterUrl !== null || message.url === undefined) {
-          cleanup();
-          rejectOpen(new Error('Fake OS adapter emitted an invalid or duplicate open action'));
-          return;
-        }
-        adapterUrl = message.url;
-      } else if (message.type === 'launcher-done') {
-        if (adapterUrl === null || message.canonicalUrl === undefined) {
-          cleanup();
-          rejectOpen(new Error('launcher completed without a Fake OS adapter open action'));
-          return;
-        }
-        cleanup();
-        resolveOpen({ canonicalUrl: message.canonicalUrl, openedUrl: adapterUrl });
-      } else if (message.type === 'fatal') {
-        cleanup();
-        rejectOpen(new Error(`${message.error?.code ?? 'E2E_LAUNCHER_FAILED'}: ${message.error?.message ?? 'unknown error'}`));
-      }
-    };
-    const onError = (error: Error) => {
-      cleanup();
-      rejectOpen(error);
-    };
-    const onExit = (code: number | null) => {
-      cleanup();
-      rejectOpen(new Error(`launcher process exited before completion: ${code ?? 'signal'}`));
-    };
-    child.on('message', onMessage);
-    child.once('error', onError);
-    child.once('exit', onExit);
-  });
+  const opened = await waitForLauncherOpen(child);
   expect(opened.canonicalUrl).toBe(canonicalUrl);
   await page.goto(opened.openedUrl);
   await expect(page).toHaveURL(canonicalUrl);
@@ -155,9 +117,16 @@ test.afterEach(async () => {
     stopCoreInstance,
     () => shutdownCredentialBroker(broker),
     () => processOwner.close(),
-    () => {
-      while (exportRoots.length > 0) rmSync(exportRoots.pop()!, { recursive: true, force: true });
-    },
+    ...(process.platform === 'win32'
+      ? exportRoots
+          .splice(0)
+          .reverse()
+          .map((root) => () => rmSync(root, { recursive: true, force: true }))
+      : [
+          () => {
+            while (exportRoots.length > 0) rmSync(exportRoots.pop()!, { recursive: true, force: true });
+          },
+        ]),
     () => rmSync(installationRoot, { recursive: true, force: true }),
   ]);
 });
@@ -173,39 +142,45 @@ test('preview, confirm and publish run through the browser and land on disk', as
   rmSync(destination, { recursive: true, force: true });
 
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/data-privacy');
-  await expect(page.getByRole('heading', { name: 'Human-readable export', exact: true })).toBeVisible();
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      await navigateTo(page, '/data-privacy');
+      await expect(page.getByRole('heading', { name: 'Human-readable export', exact: true })).toBeVisible();
 
-  await page.getByRole('radio', { name: 'Cognitions + evidence content', exact: true }).check();
-  await expect(page.getByText(/treat the exported folder as sensitive data/)).toBeVisible();
-  await page.getByLabel('Destination path', { exact: true }).fill(destination);
-  await page.getByRole('button', { name: 'Preview export', exact: true }).click();
-  const summary = page.getByTestId('export-preview-summary');
-  await expect(summary).toBeVisible();
-  await expect(summary).toContainText('2 cognitions');
-  await expect(summary).toContainText('1 evidence spans');
-  await page.getByRole('button', { name: 'Confirm export', exact: true }).click();
+      await page.getByRole('radio', { name: 'Cognitions + evidence content', exact: true }).check();
+      await expect(page.getByText(/treat the exported folder as sensitive data/)).toBeVisible();
+      await page.getByLabel('Destination path', { exact: true }).fill(destination);
+      await page.getByRole('button', { name: 'Preview export', exact: true }).click();
+      const summary = page.getByTestId('export-preview-summary');
+      await expect(summary).toBeVisible();
+      await expect(summary).toContainText('2 cognitions');
+      await expect(summary).toContainText('1 evidence spans');
+      await page.getByRole('button', { name: 'Confirm export', exact: true }).click();
 
-  const result = page.getByTestId('export-result');
-  await expect(result).toBeVisible({ timeout: 30_000 });
-  await expect(result).toContainText('Export completed');
-  await expect(page.getByTestId('export-published-path')).toHaveText(destination);
+      const result = page.getByTestId('export-result');
+      await expect(result).toBeVisible({ timeout: 30_000 });
+      await expect(result).toContainText('Export completed');
+      await expect(page.getByTestId('export-published-path')).toHaveText(destination);
 
-  // The published tree is asserted from the harness side, outside the data dir.
-  const manifest = JSON.parse(readFileSync(join(destination, 'manifest.json'), 'utf8')) as {
-    cognitionCount: number;
-    evidenceSpanCount: number;
-    includeEvidence: boolean;
-    files: { path: string; sha256: string; bytes: number }[];
-  };
-  expect(manifest.cognitionCount).toBe(2);
-  expect(manifest.evidenceSpanCount).toBe(1);
-  expect(manifest.includeEvidence).toBe(true);
-  expect(existsSync(join(destination, 'cognitions', 'e2e-cognition-0.md'))).toBe(true);
-  expect(readFileSync(join(destination, 'evidence', `${sourceId}.md`), 'utf8')).toContain('e2e export evidence body');
-  await context.close();
+      // The published tree is asserted from the harness side, outside the data dir.
+      const manifest = JSON.parse(readFileSync(join(destination, 'manifest.json'), 'utf8')) as {
+        cognitionCount: number;
+        evidenceSpanCount: number;
+        includeEvidence: boolean;
+        files: { path: string; sha256: string; bytes: number }[];
+      };
+      expect(manifest.cognitionCount).toBe(2);
+      expect(manifest.evidenceSpanCount).toBe(1);
+      expect(manifest.includeEvidence).toBe(true);
+      expect(existsSync(join(destination, 'cognitions', 'e2e-cognition-0.md'))).toBe(true);
+      expect(readFileSync(join(destination, 'evidence', `${sourceId}.md`), 'utf8')).toContain('e2e export evidence body');
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });
 
 test('an existing destination reports the no-overwrite error and stays untouched', async ({ browser }: { browser: Browser }) => {
@@ -216,19 +191,25 @@ test('an existing destination reports the no-overwrite error and stays untouched
   writeFileSync(join(destination, 'keep.txt'), 'untouched');
 
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/data-privacy');
-  await page.getByLabel('Destination path', { exact: true }).fill(destination);
-  await page.getByRole('button', { name: 'Preview export', exact: true }).click();
-  await expect(page.getByTestId('export-preview-summary')).toBeVisible();
-  await page.getByRole('button', { name: 'Confirm export', exact: true }).click();
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      await navigateTo(page, '/data-privacy');
+      await page.getByLabel('Destination path', { exact: true }).fill(destination);
+      await page.getByRole('button', { name: 'Preview export', exact: true }).click();
+      await expect(page.getByTestId('export-preview-summary')).toBeVisible();
+      await page.getByRole('button', { name: 'Confirm export', exact: true }).click();
 
-  await expect(page.getByTestId('export-error')).toContainText('never overwrite', {
-    timeout: 30_000,
-  });
-  expect(readFileSync(join(destination, 'keep.txt'), 'utf8')).toBe('untouched');
-  await context.close();
+      await expect(page.getByTestId('export-error')).toContainText('never overwrite', {
+        timeout: 30_000,
+      });
+      expect(readFileSync(join(destination, 'keep.txt'), 'utf8')).toBe('untouched');
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });
 
 test('cancelling an in-flight export publishes nothing', async ({ browser }: { browser: Browser }) => {
@@ -239,20 +220,26 @@ test('cancelling an in-flight export publishes nothing', async ({ browser }: { b
   const destination = join(cancelRoot, 'export-out');
 
   const context = await browser.newContext({ locale: 'en-US' });
-  const page = await context.newPage();
-  await openReadyControlCenter(page);
-  await navigateTo(page, '/data-privacy');
-  await page.getByLabel('Destination path', { exact: true }).fill(destination);
-  await page.getByRole('button', { name: 'Preview export', exact: true }).click();
-  const summary = page.getByTestId('export-preview-summary');
-  await expect(summary).toContainText('3000 cognitions', { timeout: 30_000 });
-  await page.getByRole('button', { name: 'Confirm export', exact: true }).click();
-  await expect(page.getByTestId('export-progress')).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel export', exact: true }).click();
+  await runE2EWithCleanup(
+    'browser context',
+    async () => {
+      const page = await context.newPage();
+      await openReadyControlCenter(page);
+      await navigateTo(page, '/data-privacy');
+      await page.getByLabel('Destination path', { exact: true }).fill(destination);
+      await page.getByRole('button', { name: 'Preview export', exact: true }).click();
+      const summary = page.getByTestId('export-preview-summary');
+      await expect(summary).toContainText('3000 cognitions', { timeout: 30_000 });
+      await page.getByRole('button', { name: 'Confirm export', exact: true }).click();
+      await expect(page.getByTestId('export-progress')).toBeVisible();
+      await page.getByRole('button', { name: 'Cancel export', exact: true }).click();
 
-  await expect(page.getByTestId('export-cancelled')).toContainText('nothing was published', {
-    timeout: 30_000,
-  });
-  expect(existsSync(destination)).toBe(false);
-  await context.close();
+      await expect(page.getByTestId('export-cancelled')).toContainText('nothing was published', {
+        timeout: 30_000,
+      });
+      expect(existsSync(destination)).toBe(false);
+      if (process.platform !== 'win32') await context.close();
+    },
+    process.platform === 'win32' ? [() => context.close()] : [],
+  );
 });

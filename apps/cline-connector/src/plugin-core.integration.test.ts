@@ -28,6 +28,25 @@ function diagnostics(dataDir: string): Array<{ readonly eventKind: string; reado
     : [];
 }
 afterEach(async () => {
+  if (process.platform === 'win32') {
+    const failures: unknown[] = [];
+    for (const core of running.splice(0).reverse()) {
+      try {
+        await core.close();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    for (const root of roots.splice(0).reverse()) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'Cline Core fixture cleanup failed');
+    return;
+  }
   while (running.length > 0) await running.pop()!.close();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });

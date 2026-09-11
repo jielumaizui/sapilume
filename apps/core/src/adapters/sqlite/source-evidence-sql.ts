@@ -74,7 +74,12 @@ export function insertImportReceiptRow(
   );
 }
 
-export const CONNECTOR_INBOX_SELECT = `SELECT inbox.acceptance_seq, inbox.inbox_id,
+export const CONNECTOR_TURN_FACTS_SELECT = `SELECT connector_turn_id AS connectorTurnId,
+  CASE WHEN acceptance_order_known = 1 THEN acceptance_seq END AS acceptanceSeq,
+  stop_cycle AS stopCycle, origin, source_revision_id AS sourceRevisionId
+  FROM se_connector_turns`;
+
+export const CONNECTOR_INBOX_SELECT = `SELECT turn.acceptance_seq, inbox.inbox_id,
        inbox.connector_turn_id, inbox.bridge_request_id,
        turn.agent_registration_id, turn.connector_installation_id,
        turn.native_session_id, turn.native_turn_id, turn.event_kind,
@@ -96,27 +101,26 @@ export const CONNECTOR_HAS_EARLIER_SUFFIX = `
     AND earlier_turn.agent_registration_id = turn.agent_registration_id
     AND earlier_turn.connector_installation_id = turn.connector_installation_id
     AND earlier_turn.native_session_id = turn.native_session_id
-    AND earlier_inbox.acceptance_seq < inbox.acceptance_seq
+    AND earlier_turn.acceptance_seq < turn.acceptance_seq
     AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
   LIMIT 1`;
 
 export const DUE_CONNECTOR_INBOX_SQL = `SELECT inbox.inbox_id
   FROM se_connector_inbox AS inbox INDEXED BY se_connector_inbox_claim_order
+  JOIN se_connector_turns AS turn USING (connector_turn_id)
   WHERE inbox.status IN ('accepted', 'retry_wait') AND inbox.due_at_ms <= ?
     AND inbox.claim_token IS NULL
     AND NOT EXISTS (
       SELECT 1
       FROM se_connector_inbox AS earlier_inbox
       JOIN se_connector_turns AS earlier_turn USING (connector_turn_id)
-      JOIN se_connector_turns AS candidate_turn
-        ON candidate_turn.connector_turn_id = inbox.connector_turn_id
-      WHERE earlier_turn.agent_registration_id = candidate_turn.agent_registration_id
-        AND earlier_turn.connector_installation_id = candidate_turn.connector_installation_id
-        AND earlier_turn.native_session_id = candidate_turn.native_session_id
-        AND earlier_inbox.acceptance_seq < inbox.acceptance_seq
+      WHERE earlier_turn.agent_registration_id = turn.agent_registration_id
+        AND earlier_turn.connector_installation_id = turn.connector_installation_id
+        AND earlier_turn.native_session_id = turn.native_session_id
+        AND earlier_turn.acceptance_seq < turn.acceptance_seq
         AND earlier_inbox.status IN ('accepted', 'running', 'retry_wait')
     )
-  ORDER BY inbox.due_at_ms, inbox.acceptance_seq
+  ORDER BY inbox.due_at_ms
   LIMIT ?`;
 
 export const CONNECTOR_PENDING_VOLUME_SQL = `SELECT COUNT(*) AS rows,
@@ -129,7 +133,7 @@ export const LATEST_FAILED_CONNECTOR_SQL = `SELECT inbox.inbox_id, turn.event_ki
   FROM se_connector_inbox AS inbox
   JOIN se_connector_turns AS turn USING (connector_turn_id)
   WHERE inbox.status = 'failed' AND inbox.last_error_code IS NOT NULL
-  ORDER BY inbox.processed_at_ms DESC, inbox.acceptance_seq DESC LIMIT 1`;
+  ORDER BY inbox.processed_at_ms DESC, turn.acceptance_seq DESC LIMIT 1`;
 
 export const FINISH_CONNECTOR_INBOX_SQL = `UPDATE se_connector_inbox
   SET status = ?, payload = NULL, processed_at_ms = ?, last_error_code = ?,
@@ -198,7 +202,6 @@ export function spanJoinSql(predicate: string, order: string, limited: boolean):
     JOIN se_source_revisions AS revision USING (source_revision_id)
     JOIN se_sources AS source USING (source_id)
     LEFT JOIN se_connector_turns AS turn ON turn.source_revision_id = revision.source_revision_id
-    LEFT JOIN se_connector_inbox AS inbox USING (connector_turn_id)
     WHERE ${predicate}
     ORDER BY ${order}${limited ? ' LIMIT ?' : ''}`;
 }

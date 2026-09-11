@@ -1,5 +1,14 @@
 export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
   {
+    order: 200,
+    mutation: [
+      'Windows conditional creation overwrites a competing publisher',
+      'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
+      'parent.get(), leaf, false, kNtFileRenameInformation, path,',
+      'parent.get(), leaf, true, kNtFileRenameInformation, path,',
+    ],
+  },
+  {
     order: 10,
     mutation: [
       'Windows stable replacement publishes before owner-only sealing',
@@ -32,7 +41,7 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
       'native Windows reparse rejection omitted',
       'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
       '      !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID"))\n    return nullptr;',
-      '      true)\n    return nullptr;',
+      '      false)\n    return nullptr;',
     ],
   },
   {
@@ -67,8 +76,8 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'same-identity rewritten staging cleanup accepted',
       'apps/core/src/composition/fs-target-discipline.ts',
-      'if (assertRegularFileContent(expected, invalid, false, remove)) fsyncDirectory(dirname(current.path));',
-      'if (assertRegularFileContent(expected, invalid, false, remove)) return;',
+      "if (hash.digest('hex') !== expected.contentSha256) throw invalid('regular file content changed');",
+      "if (false) throw invalid('regular file content changed');",
     ],
   },
   {
@@ -103,8 +112,17 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'support bundle reuses pre-link staging identity',
       'apps/core/src/composition/support-bundle.ts',
-      'unlinkPublishedStagingRegularFileNoFollow(staged.path, published, invalid)',
+      'unlinkPublishedStagingRegularFileNoFollow(staged.path, publishedFile, invalid)',
       'unlinkRegularFileNoFollow(staged.path, staged, invalid)',
+    ],
+  },
+  {
+    order: 207,
+    mutation: [
+      'support bundle loses exact after-link publication recovery',
+      'apps/core/src/composition/support-bundle.ts',
+      '          destinationFile.dev === staged.dev &&',
+      '          false &&',
     ],
   },
   {
@@ -130,8 +148,26 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'Windows directory-creation parent flush access omitted',
       'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
-      'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL | FILE_WRITE_DATA) ||\n      !verify_windows_scratch_directory_dacl',
-      'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL) ||\n      !verify_windows_scratch_directory_dacl',
+      [
+        'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL | FILE_WRITE_DATA) ||',
+        '      !verify_windows_scratch_directory_dacl(env, parent.get(), parent_path))',
+        '    return nullptr;',
+        '  WindowsFileSnapshot parent_snapshot{};',
+        '  if (!windows_expected_directory(env, parent.get(), parent_path, args[1], args[2], &parent_snapshot))',
+        '    return nullptr;',
+        '  const std::string path = parent_path + "\\\\" + leaf_text;',
+        '  WindowsHandle directory;',
+      ].join('\n'),
+      [
+        'open_windows_directory(env, parent_path, false, &parent, READ_CONTROL) ||',
+        '      !verify_windows_scratch_directory_dacl(env, parent.get(), parent_path))',
+        '    return nullptr;',
+        '  WindowsFileSnapshot parent_snapshot{};',
+        '  if (!windows_expected_directory(env, parent.get(), parent_path, args[1], args[2], &parent_snapshot))',
+        '    return nullptr;',
+        '  const std::string path = parent_path + "\\\\" + leaf_text;',
+        '  WindowsHandle directory;',
+      ].join('\n'),
     ],
   },
   {
@@ -385,6 +421,67 @@ export const FILESYSTEM_PLATFORM_MUTATIONS = Object.freeze([
       'packages/agent-connector-bridge/native/secure_files_windows_basic.cc',
       '  if (SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard)))\n    return true;',
       '  SetFileInformationByHandle(file, FileDispositionInfo, &discard, sizeof(discard));\n  return true;',
+    ],
+  },
+  {
+    order: 201,
+    mutation: [
+      'Windows custom destination substitutes textual containment for directory identity',
+      'apps/core/src/composition/fs-target-discipline.ts',
+      'secureNativeFiles.windowsDirectoryIsWithin(parent.path, BigInt(parent.dev), BigInt(parent.ino), data.path, BigInt(data.dev), BigInt(data.ino))',
+      'inside(parent.path, data.path)',
+    ],
+  },
+  {
+    order: 202,
+    mutation: [
+      'Windows ancestry permits ancestor rename during identity validation',
+      'packages/agent-connector-bridge/native/secure_files_windows_storage.cc',
+      'nullptr, FILE_SHARE_READ | FILE_SHARE_WRITE, 0)',
+      'nullptr, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0)',
+    ],
+  },
+  {
+    order: 203,
+    mutation: [
+      'Windows ancestry omits the final expected directory identity',
+      'packages/agent-connector-bridge/native/secure_files_windows_storage.cc',
+      'if (current.dev != expected.dev || current.ino != expected.ino)',
+      'if (false)',
+    ],
+  },
+  {
+    order: 204,
+    mutation: [
+      'Windows failed create drops one exact-handle rollback branch',
+      'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+      `  if (!reparse_free(env, directory.get(), path, "CONNECTOR_PATH_CREATE_FAILED") ||
+      !seal_windows_owner_only_dacl(env, directory.get(), path)) {
+    rollback_created_windows_object(env, &directory, parent.get(), path);
+    return nullptr;
+  }`,
+      `  if (!reparse_free(env, directory.get(), path, "CONNECTOR_PATH_CREATE_FAILED") ||
+      !seal_windows_owner_only_dacl(env, directory.get(), path)) {
+    return nullptr;
+  }`,
+    ],
+  },
+  {
+    order: 205,
+    mutation: [
+      'Windows descriptor conversion releases rollback ownership before libuv accepts it',
+      'packages/agent-connector-bridge/native/secure_files_windows_security.cc',
+      '  const HANDLE raw = handle->get();',
+      '  const HANDLE raw = handle->release();',
+    ],
+  },
+  {
+    order: 206,
+    mutation: [
+      'Windows failed-create rollback drops its primary cleanup error binding',
+      'packages/agent-connector-bridge/native/secure_files_windows_owner.cc',
+      '        napi_set_named_property(env, primary, "cleanupError", cleanup);',
+      '        void cleanup;',
     ],
   },
 ]);

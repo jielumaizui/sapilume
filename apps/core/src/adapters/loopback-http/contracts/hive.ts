@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CognitionRelationTypeSchema, CognitionTypeSchema } from '../../../modules/cognition/cognition-domain-contract.js';
+import { CognitionRelationTypeSchema, CognitionTypeSchema, TemporalValiditySchema } from '../../../modules/cognition/cognition-domain-contract.js';
 import { COGNITION_QUALITY_FINDING_KINDS, COGNITION_QUALITY_OBJECT_KINDS } from '../../../modules/cognition/cognition-quality-contract.js';
 import { COGNITION_MOC_CURSOR_MAX_CHARS, COGNITION_MOC_PAGE_LIMIT_MAX, HIVE_EDGE_OMISSION_REASONS } from '../../../support/read-models/read-model-contract.js';
 import { ReadModelMetaSchema } from './read-model.js';
@@ -94,16 +94,7 @@ export const CognitionDetailResponseSchema = z
       })
       .strict(),
     allowedInfluence: z.array(z.string().min(1)),
-    temporalValidity: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('STANDING') }).strict(),
-      z
-        .object({
-          kind: z.literal('EFFECTIVE_WINDOW'),
-          effectiveFromMs: z.number().int().nonnegative().nullable(),
-          expiresAtMs: z.number().int().nonnegative().nullable(),
-        })
-        .strict(),
-    ]),
+    temporalValidity: TemporalValiditySchema,
     uncertainty: z.number().min(0).max(1),
     assertion: z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
     provenanceHealth: z.enum(['HEALTHY', 'DEGRADED', 'MISSING']),

@@ -22,12 +22,10 @@ interface ReleasableLifecycleResource {
 export function releaseHeldResources(resources: readonly (ReleasableLifecycleResource | null)[]): unknown[] {
   const failures: unknown[] = [];
   for (const resource of resources) {
-    if (resource?.isHeld()) {
-      try {
-        resource.release();
-      } catch (error) {
-        failures.push(error);
-      }
+    try {
+      if (resource?.isHeld()) resource.release();
+    } catch (error) {
+      failures.push(error);
     }
   }
   return failures;

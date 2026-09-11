@@ -165,6 +165,4 @@ export class CognitionDirectCommandCoordinator {
       throw error;
     }
   }
-
-  /** The content-free status projection of one command + its operation. */
 }

@@ -1,4 +1,4 @@
-/** Fixed-key-order canonical JSON shared by every persisted manifest/digest owner. */
+/** Code-unit key ordering for legacy canonical JSON contracts; SCJ1 has its own byte contract below. */
 export function canonicalJson(value: unknown, invalid: (detail: string) => Error = (detail) => new TypeError(detail)): string {
   if (value === null || typeof value === 'boolean' || typeof value === 'string') {
     return JSON.stringify(value);
@@ -265,7 +265,7 @@ class Scj1Parser {
   }
 }
 
-/** Parses at most one MiB of strict SCJ1 bytes and rejects noncanonical text. */
+/** Parses strict SCJ1 bytes within the requested bound (one MiB by default), rejecting noncanonical text. */
 export function parseCanonicalJsonScj1(
   input: string | Uint8Array,
   invalid: Invalid = scj1Invalid,

@@ -54,7 +54,7 @@ describe('Source folder delete state', () => {
     const deleteOwner = page.slice(page.indexOf('const deleteFolder = async () => {'), page.indexOf('const rows = useMemo'));
 
     expect(deleteOwner).toContain('const deleted = await sourcesClient.deleteSourceFolder({');
-    expect(deleteOwner).toContain('setFolders((current) => mergeDeletedSourceFolder(current, selectedFolder.folderId, deleted));');
+    expect(deleteOwner).toContain('value: mergeDeletedSourceFolder(current.value, selectedFolder.folderId, deleted),');
     expect(deleteOwner).not.toContain('sourceFolders(');
   });
 });

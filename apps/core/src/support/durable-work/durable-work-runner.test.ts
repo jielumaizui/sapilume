@@ -4,6 +4,9 @@ import { OwnerWorkRegistry } from './owner-work-registry.js';
 import { DurableWorkRunner } from './durable-work-runner.js';
 import { ApplicationAdmissionGate } from '../request-quiescence.js';
 
+const runners: DurableWorkRunner[] = [];
+const releases: Array<() => void> = [];
+
 const lanes = {
   CAPTURE: { claimLimit: 100, concurrency: 1 },
   MODEL: { claimLimit: 1, concurrency: 1 },
@@ -51,15 +54,28 @@ function runner(
 ): DurableWorkRunner {
   const registry = new OwnerWorkRegistry();
   participants.forEach((entry) => registry.register(entry));
-  return new DurableWorkRunner({
+  const scheduler = new DurableWorkRunner({
     registry,
     admissionGate,
     lanes,
     onUnexpectedFailure,
   });
+  if (process.platform === 'win32') runners.push(scheduler);
+  return scheduler;
 }
 
-afterEach(() => vi.useRealTimers());
+afterEach(async () => {
+  try {
+    if (process.platform === 'win32') {
+      for (const release of releases.splice(0)) release();
+      const settled = await Promise.allSettled(runners.splice(0).map((runner) => runner.stop()));
+      const failures = settled.filter((result): result is PromiseRejectedResult => result.status === 'rejected').map((result) => result.reason);
+      if (failures.length > 0) throw new AggregateError(failures, 'durable work fixture cleanup failed');
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 describe('DurableWorkRunner scheduling only', () => {
   it('recovers claims that expire after restart before asking the owner for due work', async () => {
@@ -122,6 +138,7 @@ describe('DurableWorkRunner scheduling only', () => {
     let releaseCut!: () => void;
     const cutReleased = new Promise<void>((resolve) => {
       releaseCut = resolve;
+      if (process.platform === 'win32') releases.push(resolve);
     });
     const cut = admissionGate.runExclusive('portable-cut', 'MUTATION', () => cutReleased);
     const trace: string[] = [];
@@ -176,10 +193,7 @@ describe('DurableWorkRunner scheduling only', () => {
 
   it('suspends new claims and drains an active lane before a portable cut', async () => {
     let releaseClaim!: () => void;
-    let claimStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      claimStarted = resolve;
-    });
+    let claimStarted = false;
     const work = runner([
       participant({
         id: 'maintenance',
@@ -187,16 +201,18 @@ describe('DurableWorkRunner scheduling only', () => {
         work: ['one', 'two'],
         execute: async (held) => {
           if (held.workId !== 'one') return;
-          claimStarted();
+          claimStarted = true;
           await new Promise<void>((resolve) => {
             releaseClaim = resolve;
+            if (process.platform === 'win32') releases.push(resolve);
           });
         },
       }),
     ]);
 
     const firstPass = work.runDueNow({ lanes: ['MAINTENANCE'] });
-    await started;
+    void firstPass.catch(() => undefined);
+    await vi.waitFor(() => expect(claimStarted).toBe(true));
     let exclusiveEntered = false;
     const suspended = work.withClaimsSuspended(async () => {
       exclusiveEntered = true;
@@ -335,6 +351,7 @@ describe('DurableWorkRunner scheduling only', () => {
       lanes,
       onUnexpectedFailure: () => undefined,
     });
+    if (process.platform === 'win32') runners.push(work);
     work.start(1, { lanes: ['MAINTENANCE'] });
     await new Promise<void>((resolve, reject) => {
       const timeout = setTimeout(() => reject(new Error('backlog did not drain')), 1_000);
@@ -351,11 +368,7 @@ describe('DurableWorkRunner scheduling only', () => {
   it('finishes an admitted maintenance claim, then resumes immediately after a finite foreground burst', async () => {
     const executed: string[] = [];
     let releaseFirst!: () => void;
-    let firstStarted!: () => void;
     let secondFinished!: () => void;
-    const first = new Promise<void>((resolve) => {
-      firstStarted = resolve;
-    });
     const second = new Promise<void>((resolve) => {
       secondFinished = resolve;
     });
@@ -367,9 +380,9 @@ describe('DurableWorkRunner scheduling only', () => {
         execute: async (held) => {
           executed.push(held.workId);
           if (held.workId === 'one') {
-            firstStarted();
             await new Promise<void>((resolve) => {
               releaseFirst = resolve;
+              if (process.platform === 'win32') releases.push(resolve);
             });
           } else {
             secondFinished();
@@ -379,12 +392,13 @@ describe('DurableWorkRunner scheduling only', () => {
     ]);
 
     work.start(60_000, { lanes: ['MAINTENANCE'] });
-    await first;
+    await vi.waitFor(() => expect(executed).toEqual(['one']));
     let releaseForeground!: () => void;
     const foreground = work.withForegroundPriority(
       () =>
         new Promise<void>((resolve) => {
           releaseForeground = resolve;
+          if (process.platform === 'win32') releases.push(resolve);
         }),
     );
     releaseFirst();
@@ -396,7 +410,9 @@ describe('DurableWorkRunner scheduling only', () => {
     await Promise.race([
       second,
       new Promise<never>((_resolve, reject) => {
-        setTimeout(() => reject(new Error('maintenance did not resume')), 1_000).unref();
+        const timeout = setTimeout(() => reject(new Error('maintenance did not resume')), 1_000);
+        timeout.unref();
+        if (process.platform === 'win32') releases.push(() => clearTimeout(timeout));
       }),
     ]);
     await work.stop();
@@ -527,6 +543,7 @@ describe('DurableWorkRunner scheduling only', () => {
             { once: true },
           );
           release = resolve;
+          if (process.platform === 'win32') releases.push(resolve);
         }),
     });
     const work = runner([blocked]);

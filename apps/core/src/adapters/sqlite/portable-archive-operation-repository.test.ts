@@ -287,6 +287,18 @@ describe('portable archive operation repository', () => {
     expect(subject.recordPublishIntent(operationId, publishIntent(), 17)).toBe(true);
     expect(subject.beginPublishing(operationId, 18)).toBe(true);
     expect(subject.recordPublishedFile(operationId, publishedFile(), 19)).toBe(true);
+    if (process.platform === 'win32') {
+      const published = subject.find(operationId);
+      database.exec(`CREATE TEMP TRIGGER reject_cleanup_receipt BEFORE UPDATE OF cleanup_state ON dl_portable_archive_operations
+        WHEN NEW.cleanup_state = 'CLEANUP_PENDING'
+        BEGIN SELECT RAISE(ABORT, 'injected cleanup receipt write failure'); END`);
+      try {
+        expect(() => subject.markCleanupPending(operationId, 20)).toThrow('injected cleanup receipt write failure');
+        expect(subject.find(operationId)).toEqual(published);
+      } finally {
+        database.exec('DROP TRIGGER reject_cleanup_receipt');
+      }
+    }
     expect(subject.markCleanupPending(operationId, 20)).toBe(true);
     expect(subject.find(operationId)).toMatchObject({ state: 'CLEANUP_PENDING', cleanupState: 'CLEANUP_PENDING' });
     expect(subject.listRecoveryCandidates({ nowMs: 20, limit: 128 })).toMatchObject([
@@ -295,7 +307,17 @@ describe('portable archive operation repository', () => {
 
     const restarted = new SqlitePortableArchiveOperationRepository(database);
     expect(restarted.find(operationId)).toMatchObject({ state: 'CLEANUP_PENDING', cleanupState: 'CLEANUP_PENDING' });
+    if (process.platform === 'win32') {
+      const pending = restarted.find(operationId);
+      expect(restarted.markCleanupPending(operationId, 21)).toBe(true);
+      expect(restarted.markCleanupPending(operationId, 22)).toBe(true);
+      expect(restarted.find(operationId)).toEqual(pending);
+      expect(restarted.markCleanupPending('missing-operation', 22)).toBe(false);
+      restarted.createRequested({ operationId: 'not-published', userId: 'portable-user', createdAtMs: 10, expiresAtMs: 100 });
+      expect(restarted.markCleanupPending('not-published', 22)).toBe(false);
+    }
     expect(restarted.markResourcesReleased(operationId, 21)).toBe(true);
+    if (process.platform === 'win32') expect(restarted.markCleanupPending(operationId, 22)).toBe(false);
     expect(restarted.complete(operationId, 22)).toBe(true);
     expect(restarted.find(operationId)).toMatchObject({ state: 'COMPLETED', cleanupState: 'RELEASED' });
   });

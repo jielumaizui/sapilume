@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 
 type ChildStreamName = 'stdin' | 'stdout' | 'stderr';
 
@@ -55,7 +55,7 @@ export interface BoundedChildProcessInput {
 type StreamTerminationReason = 'STDIN_ERROR' | 'STDOUT_ERROR' | 'STDERR_ERROR';
 type TerminationReason = 'TIMEOUT' | 'STDOUT_LIMIT' | 'STDERR_LIMIT' | 'ABORT' | StreamTerminationReason;
 export interface BoundedChildProcessDependencies {
-  readonly spawn: typeof spawn;
+  readonly spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 }
 const productionDependencies: BoundedChildProcessDependencies = { spawn };
 const unconfirmedPids = new Set<number>();

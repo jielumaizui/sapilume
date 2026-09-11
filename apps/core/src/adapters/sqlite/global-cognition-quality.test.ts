@@ -127,7 +127,7 @@ describe('P2-03D Cognition quality owner', () => {
       terminalAtMs: null,
     });
     database.run(
-      `UPDATE cg_revisions SET temporal_validity='EFFECTIVE_WINDOW', expires_at_ms=500
+      `UPDATE cg_revisions SET temporal_validity='EXPIRES_AT', expires_at_ms=500
        WHERE cognitive_revision_id LIKE 'drift-r-%'`,
     );
     const store = new SqliteCognitionQualityStore(database, new ReadModelStore(database));
@@ -437,7 +437,7 @@ describe('P2-03D Cognition quality owner', () => {
     insertFinalRevision(repository, 'quality-cognition-1', 'quality-r1', 'WorldClaim');
     insertFinalRevision(repository, 'quality-cognition-2', 'quality-r2', 'WorldClaim');
     database.run(
-      `UPDATE cg_revisions SET temporal_validity = 'EFFECTIVE_WINDOW', expires_at_ms = 2000
+      `UPDATE cg_revisions SET temporal_validity = 'EXPIRES_AT', expires_at_ms = 2000
        WHERE cognitive_revision_id = 'quality-r1'`,
     );
     database.run(

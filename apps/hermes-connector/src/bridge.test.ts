@@ -22,6 +22,30 @@ function root(): string {
   return value;
 }
 afterEach(async () => {
+  if (process.platform === 'win32') {
+    const failures: unknown[] = [];
+    for (const server of servers.splice(0).reverse()) {
+      try {
+        if (server.listening) {
+          await new Promise<void>((resolveClose, rejectClose) => {
+            server.close((error) => (error ? rejectClose(error) : resolveClose()));
+            server.closeAllConnections();
+          });
+        }
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    for (const root of roots.splice(0).reverse()) {
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'Hermes bridge fixture cleanup failed');
+    return;
+  }
   while (servers.length > 0) {
     const server = servers.pop()!;
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -157,7 +181,13 @@ describe('Hermes bridge request boundary', () => {
       });
     });
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     const port = (server.address() as AddressInfo).port;
     writeFileSync(
       join(dataDir, 'control-center.runtime.json'),
@@ -195,7 +225,7 @@ describe('Hermes bridge request boundary', () => {
     expect(JSON.stringify(result)).not.toMatch(/native-session-1|native-turn-1|private Hermes prompt/u);
   });
 
-  it('rejects a drifted runtime identity before content ingress and records one content-free binding gap', async () => {
+  it('rejects a conflicting connector installation identity before content ingress and records one content-free binding gap', async () => {
     const dataDir = root();
     const installationIdPath = join(dataDir, HERMES_INSTALLATION_ID_FILENAME);
     writeFileSync(installationIdPath, '8a5827d6-d759-43c5-93be-6e833ed0edbd\n');
@@ -207,7 +237,7 @@ describe('Hermes bridge request boundary', () => {
         response.writeHead(200, { 'content-type': 'application/json' });
         response.end(
           request.url === '/health/live'
-            ? JSON.stringify({ status: 'ok', runtimeId: 'runtime-identity-drift' })
+            ? JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' })
             : JSON.stringify({
                 contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
                 outcome: 'REBIND_REQUIRED',
@@ -220,13 +250,19 @@ describe('Hermes bridge request boundary', () => {
       });
     });
     servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     const port = (server.address() as AddressInfo).port;
     writeFileSync(
       join(dataDir, 'control-center.runtime.json'),
       JSON.stringify({
         schemaVersion: 2,
-        runtimeId: 'runtime-identity-drift',
+        runtimeId: 'runtime-1',
         installationId: 'installation-1',
         bootstrapCredentialAccount: 'bootstrap-account',
         pid: process.pid,
@@ -242,9 +278,9 @@ describe('Hermes bridge request boundary', () => {
         action: 'user-turn',
         data_dir: dataDir,
         installation_id_path: installationIdPath,
-        native_session_id: 'native-session-drift',
-        native_turn_id: 'native-turn-drift',
-        payload: 'private drifted Hermes prompt',
+        native_session_id: 'native-session-conflict',
+        native_turn_id: 'native-turn-conflict',
+        payload: 'private conflicting Hermes prompt',
       },
       {
         credentialReader: () => Promise.resolve('bootstrap-credential-long-enough'),
@@ -257,8 +293,12 @@ describe('Hermes bridge request boundary', () => {
     );
 
     expect(result).toEqual({ ok: false, error_code: 'BINDING_CONFLICT' });
-    expect(paths).toEqual(['/health/live', '/internal/v2/connector/bootstrap']);
+    expect(paths).toEqual(
+      process.platform === 'win32'
+        ? ['/health/live', '/health/live', '/internal/v2/connector/bootstrap']
+        : ['/health/live', '/internal/v2/connector/bootstrap'],
+    );
     expect(markers).toEqual([expect.objectContaining({ eventKind: 'user-turn', errorCode: 'BINDING_CONFLICT' })]);
-    expect(JSON.stringify({ result, markers })).not.toMatch(/private drifted Hermes prompt|native-session-drift|native-turn-drift/u);
+    expect(JSON.stringify({ result, markers })).not.toMatch(/private conflicting Hermes prompt|native-session-conflict|native-turn-conflict/u);
   });
 });

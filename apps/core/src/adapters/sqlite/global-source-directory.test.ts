@@ -2,7 +2,7 @@ import { appendFileSync, chmodSync, linkSync, lstatSync, mkdirSync, realpathSync
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { DirectoryBindingInvalid, DirectorySyncNotAuthorized } from '../../modules/source-evidence/source-directory-contract.js';
-import { readDirectoryFileAtCut, readDirectoryRootAtCut } from '../../modules/source-evidence/source-directory-scan-fs.js';
+import { enumerateDirectory, readDirectoryFileAtCut, readDirectoryRootAtCut } from '../../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceFileParseTimeout } from '../../modules/source-evidence/source-evidence-values.js';
 import type { OfficeParsePort } from '../../modules/source-evidence/source-parsers.js';
 import {
@@ -14,6 +14,7 @@ import {
   trackTemporaryDirectory,
   write,
 } from '../../test-support/source-directory-test-harness.js';
+import '../../test-support/global-source-directory-pagination-cases.js';
 
 // Windows cannot make a directory unreadable from Node: chmod has no DACL
 // semantics and DACL denies are not enforceable for this host's token. The
@@ -22,6 +23,7 @@ import {
 // The switch stays disarmed outside that test's fault window, so every other
 // call passes through to the real readdir byte-for-byte.
 const unreadableEnumeration = vi.hoisted(() => ({ armed: false, reads: 0, abortAfterRead: null as AbortController | null }));
+const enumerationBoundary = vi.hoisted(() => ({ afterIo: null as ((kind: 'read' | 'stat', path: string) => void) | null }));
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -36,13 +38,89 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       const result = (actual.readdir as (path: unknown, options?: unknown) => Promise<unknown>)(path, options);
       return result.then((entries) => {
         unreadableEnumeration.abortAfterRead?.abort(new Error('directory preview replaced during enumeration'));
+        enumerationBoundary.afterIo?.('read', String(path));
         return entries;
       });
     }) as typeof actual.readdir,
+    lstat: ((path: unknown, options?: unknown) => {
+      return (actual.lstat as (path: unknown, options?: unknown) => Promise<unknown>)(path, options).then((stats) => {
+        enumerationBoundary.afterIo?.('stat', String(path));
+        return stats;
+      });
+    }) as typeof actual.lstat,
   };
 });
 
 describe('global SourceEvidence directory owner', () => {
+  it.each(['read', 'root-stat', 'entry-stat'] as const)('bounds flat scan enumeration after %s completes', async (boundary) => {
+    const root = temporaryDirectory('sapilume-directory-scan-boundary-');
+    for (const name of ['a.md', 'b.md', 'c.md']) write(root, name, `# ${name}\n`);
+    const identity = lstatSync(root, { bigint: true });
+    for (const outcome of ['abort', 'deadline'] as const) {
+      const controller = new AbortController();
+      const deadlineAtMs = Date.now() + 300_000;
+      const calls: string[] = [];
+      let stoppedAt = -1;
+      const clock = vi.spyOn(Date, 'now');
+      enumerationBoundary.afterIo = (kind, path) => {
+        calls.push(`${kind}:${path}`);
+        const reached = boundary === 'read' ? kind === 'read' : kind === 'stat' && (boundary === 'root-stat' ? path === root : path !== root);
+        if (stoppedAt !== -1 || !reached) return;
+        stoppedAt = calls.length;
+        if (outcome === 'abort') controller.abort(new Error('scan cancelled at I/O boundary'));
+        else clock.mockReturnValue(deadlineAtMs + 1);
+      };
+      try {
+        const result = enumerateDirectory(root, deadlineAtMs, String(identity.dev), String(identity.ino), controller.signal);
+        if (outcome === 'abort') await expect(result).rejects.toThrow('scan cancelled at I/O boundary');
+        else await expect(result).resolves.toMatchObject({ files: [], gaps: ['.'] });
+        expect(stoppedAt).toBe(boundary === 'read' ? 1 : boundary === 'root-stat' ? 2 : 3);
+        expect(calls).toHaveLength(stoppedAt);
+      } finally {
+        enumerationBoundary.afterIo = null;
+        clock.mockRestore();
+      }
+    }
+  });
+
+  it.each(['abort', 'deadline'] as const)('preserves prior sources when formal scan enumeration reaches %s', async (outcome) => {
+    const { sourceEvidence, service } = harness();
+    const root = temporaryDirectory('sapilume-directory-scan-incomplete-');
+    write(root, 'removed.md', '# retained source\n');
+    for (const name of ['a.md', 'b.md', 'c.md']) write(root, name, `# ${name}\n`);
+    const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
+    service.requestDirectoryScan({ bindingId: binding.bindingId });
+    await driveScans(sourceEvidence.directorySync);
+    const priorEntries = sourceEvidence.directorySync.directoryEntries(binding.bindingId);
+    const removed = priorEntries.find((entry) => entry.relativePath === 'removed.md')!;
+    rmSync(join(root, 'removed.md'));
+    const operation = service.requestDirectoryScan({ bindingId: binding.bindingId });
+    const claim = sourceEvidence.directorySync.claimDue(Date.now(), 1)[0]!;
+    const controller = new AbortController();
+    const clock = vi.spyOn(Date, 'now');
+    const entryStats: string[] = [];
+    enumerationBoundary.afterIo = (kind, path) => {
+      if (kind !== 'stat' || path === root) return;
+      entryStats.push(path);
+      if (outcome === 'abort') controller.abort(new Error('formal scan cancelled during enumeration'));
+      else clock.mockReturnValue(operation.deadlineAtMs + 1);
+    };
+    try {
+      const execution = sourceEvidence.directorySync.executeClaim(claim, controller.signal);
+      if (outcome === 'abort') await expect(execution).rejects.toThrow('formal scan cancelled during enumeration');
+      else {
+        await execution;
+        expect(sourceEvidence.directorySync.scanOperation(operation.operationId)).toMatchObject({ state: 'COMPLETED_WITH_GAPS', counts: { missing: 0 } });
+      }
+      expect(entryStats).toHaveLength(1);
+      expect(sourceEvidence.directorySync.directoryEntries(binding.bindingId)).toEqual(priorEntries);
+      expect(sourceEvidence.inspectSource(removed.sourceId!)).toMatchObject({ source: { lifecycleState: 'ACTIVE' } });
+    } finally {
+      enumerationBoundary.afterIo = null;
+      clock.mockRestore();
+    }
+  });
+
   it('stops an obsolete directory preview before starting filesystem traversal', async () => {
     const { sourceEvidence, service } = harness();
     const root = join(temporaryDirectory('sapilume-directory-preview-abort-'), 'missing');
@@ -1093,155 +1171,5 @@ describe('global SourceEvidence directory owner', () => {
     });
     expect(sourceEvidence.inspectSource(committed.sourceId!)?.latestRevision?.revisionSeq).toBe(2);
     expect(sourceEvidence.sourceOrganization(committed.sourceId!)?.observedPathHint).toBeNull();
-  });
-
-  it('counts entries and active Sources through aggregate SQL, not row scans', async () => {
-    const root = temporaryDirectory('sapilume-directory-root-');
-    write(root, 'keep.md', '# keep\n');
-    write(root, 'skip.exe', 'MZ synthetic');
-    write(root, 'gone.md', '# gone\n');
-    const { sourceEvidence, service, entryRowScans } = harness({ countEntryRowScans: true });
-    const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
-
-    expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(0);
-    expect(sourceEvidence.directorySync.directoryActiveSourceCount(binding.bindingId)).toBe(0);
-
-    // sourceId-less rows count as entries but never as active Sources.
-    service.requestDirectoryScan({ bindingId: binding.bindingId });
-    await driveScans(sourceEvidence.directorySync);
-    const scansBeforeReads = entryRowScans();
-    expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(3);
-    expect(sourceEvidence.directorySync.directoryActiveSourceCount(binding.bindingId)).toBe(2);
-    expect(
-      sourceEvidence.directorySync.directoryEntriesPage({
-        bindingId: binding.bindingId,
-        scanGeneration: sourceEvidence.directorySync.directoryBinding(binding.bindingId)!.scanGeneration,
-        after: null,
-        limit: 2,
-      }).entries,
-    ).toHaveLength(2);
-    expect(sourceEvidence.directorySync.directoryBindingsPage({ userId: 'user-1', after: null }).bindings).toHaveLength(1);
-    expect(entryRowScans()).toBe(scansBeforeReads);
-
-    // A deleted Source leaves the ACTIVE denominator through the aggregate too.
-    rmSync(join(root, 'gone.md'));
-    service.requestDirectoryScan({ bindingId: binding.bindingId });
-    await driveScans(sourceEvidence.directorySync);
-    const scansBeforeFinal = entryRowScans();
-    expect(sourceEvidence.directorySync.directoryActiveSourceCount(binding.bindingId)).toBe(1);
-    expect(entryRowScans()).toBe(scansBeforeFinal);
-    // Cross-binding isolation: another binding's entries never leak into the count.
-    expect(sourceEvidence.directorySync.directoryActiveSourceCount('binding-other')).toBe(0);
-    expect(sourceEvidence.directorySync.directoryEntryCount('binding-other')).toBe(0);
-  });
-
-  it('reconciles a small live tree against large inactive history with bounded joined pages and no per-row Source reads', async () => {
-    const root = temporaryDirectory('sapilume-directory-root-');
-    write(root, 'keep.md', '# keep\n');
-    const { database, sourceEvidence, service, reconcilePageReads, sourceIdentityReads } = harness({ countReconcileReads: true });
-    const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
-    database.transaction(() => {
-      for (let index = 0; index < 1_000; index += 1) {
-        const suffix = String(index).padStart(4, '0');
-        const sourceId = `inactive-source-${suffix}`;
-        database.run(
-          `INSERT INTO se_sources (
-             source_id, user_id, source_kind, stable_origin_key, source_generation,
-             lifecycle_state, created_at_ms
-           ) VALUES (?, 'user-1', 'FILE', ?, 1, 'CONTENT_REMOVED', 1)`,
-          sourceId,
-          Buffer.from(`inactive-origin-${suffix}`),
-        );
-        database.run(
-          `INSERT INTO se_directory_entries (
-             binding_id, relative_path, identity_quality, entry_dev, entry_ino,
-             byte_length, mtime_ns, content_sha256, source_id, last_outcome,
-             last_scan_generation, updated_at_ms
-           ) VALUES (?, ?, 'STABLE', '1', ?, 1, '1', NULL, ?, 'MISSING_OBSERVED', 0, 1)`,
-          binding.bindingId,
-          `history/${suffix}.md`,
-          suffix,
-          sourceId,
-        );
-      }
-    });
-
-    service.requestDirectoryScan({ bindingId: binding.bindingId });
-    await driveScans(sourceEvidence.directorySync);
-
-    expect(reconcilePageReads()).toBe(4);
-    expect(sourceIdentityReads()).toBeLessThanOrEqual(2);
-    expect(sourceEvidence.directorySync.latestScanOperation(binding.bindingId)).toMatchObject({
-      state: 'COMPLETED',
-      counts: { new: 1, changed: 0, moved: 0, missing: 0, unsupported: 0, gap: 0 },
-    });
-    expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(1_001);
-  });
-
-  it('honors cancellation after one bounded history page without mutating its rows', async () => {
-    const root = temporaryDirectory('sapilume-directory-root-');
-    const controller = new AbortController();
-    const { database, sourceEvidence, service, reconcilePageReads } = harness({
-      countReconcileReads: true,
-      reconcilePageHook: () => controller.abort(),
-    });
-    const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
-    database.transaction(() => {
-      for (let index = 0; index < 600; index += 1) {
-        database.run(
-          `INSERT INTO se_directory_entries (
-             binding_id, relative_path, identity_quality, entry_dev, entry_ino,
-             byte_length, mtime_ns, content_sha256, source_id, last_outcome,
-             last_scan_generation, updated_at_ms
-           ) VALUES (?, ?, 'UNAVAILABLE', NULL, NULL, NULL, NULL, NULL, NULL,
-             'TERMINAL_UNSUPPORTED', 0, 1)`,
-          binding.bindingId,
-          `stale/${String(index).padStart(4, '0')}.exe`,
-        );
-      }
-    });
-    service.requestDirectoryScan({ bindingId: binding.bindingId });
-    const claim = sourceEvidence.directorySync.claimDue(Date.now(), 1)[0]!;
-
-    await expect(sourceEvidence.directorySync.executeClaim(claim, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
-    expect(reconcilePageReads()).toBe(1);
-    expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(600);
-  });
-
-  it('pages ACTIVE bindings first and traverses 500 retired rows without omissions or duplicates', () => {
-    const { database, sourceEvidence } = harness();
-    for (let index = 0; index < 500; index += 1) {
-      database.run(
-        `INSERT INTO se_directory_bindings (
-           binding_id, user_id, root_path, root_dev, root_ino, state,
-           scan_generation, created_at_ms, updated_at_ms
-         ) VALUES (?, 'user-1', ?, NULL, NULL, 'RETIRED', 0, ?, ?)`,
-        `binding-${String(index).padStart(3, '0')}`,
-        `/seed/${index}`,
-        index + 1,
-        index + 1,
-      );
-    }
-    database.run(
-      `INSERT INTO se_directory_bindings (
-         binding_id, user_id, root_path, root_dev, root_ino, state,
-         scan_generation, created_at_ms, updated_at_ms
-       ) VALUES ('binding-active', 'user-1', '/seed/active', NULL, NULL, 'ACTIVE', 0, 1000, 1000)`,
-    );
-
-    const bindings = [];
-    let cursor = null;
-    for (let pageCount = 0; pageCount < 6; pageCount += 1) {
-      const page = sourceEvidence.directorySync.directoryBindingsPage({ userId: 'user-1', after: cursor });
-      bindings.push(...page.bindings);
-      cursor = page.nextCursor;
-      if (cursor === null) break;
-    }
-    expect(cursor).toBeNull();
-    expect(bindings).toHaveLength(501);
-    expect(new Set(bindings.map((binding) => binding.bindingId))).toHaveLength(501);
-    expect(bindings[0]).toMatchObject({ bindingId: 'binding-active', state: 'ACTIVE' });
-    expect(bindings[1]).toMatchObject({ bindingId: 'binding-000', state: 'RETIRED' });
-    expect(bindings.at(-1)).toMatchObject({ bindingId: 'binding-499', state: 'RETIRED' });
   });
 });

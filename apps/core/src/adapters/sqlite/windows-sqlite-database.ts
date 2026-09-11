@@ -172,7 +172,7 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
     } finally {
       if (this.transactionFrames.pop() !== frame) throw new Error('SQLITE_TRANSACTION_OWNER_INVALID');
       if (committed && outermost && this.automaticCheckpointEnabled && this.writeGeneration !== frame.generationBefore) {
-        this.requestAutomaticCheckpoint();
+        this.requestWriteAheadLogCheckpoint();
       }
     }
   }
@@ -501,7 +501,7 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
       this.observeTransactionState();
       return;
     }
-    if (this.automaticCheckpointEnabled && !this.driver.inTransaction) this.requestAutomaticCheckpoint();
+    if (this.automaticCheckpointEnabled && !this.driver.inTransaction) this.requestWriteAheadLogCheckpoint();
   }
 
   private assertWriteAllowed(): void {
@@ -547,10 +547,6 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
       .finally(() => {
         this.asyncTransactionBarrierCount -= 1;
       });
-  }
-
-  private requestAutomaticCheckpoint(): void {
-    this.requestWriteAheadLogCheckpoint();
   }
 
   private requestWriteAheadLogCheckpoint(): void {

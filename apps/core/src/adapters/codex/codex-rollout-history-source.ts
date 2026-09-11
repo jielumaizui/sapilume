@@ -255,10 +255,15 @@ export class CodexRolloutHistorySource implements CodexRolloutSource {
           continue;
         }
         if (envelope.data.type !== 'response_item') continue;
+        const payload = envelope.data.payload;
+        if (payload.type !== 'message' || (payload.role !== 'user' && payload.role !== 'assistant')) continue;
         const message = messageSchema.safeParse(envelope.data.payload);
-        if (!message.success) continue;
+        if (!message.success) throw new Error('CODEX_ROLLOUT_SCHEMA_INVALID');
         if (current === null) throw new Error('CODEX_ROLLOUT_TURN_ID_MISSING');
         const expectedType = message.data.role === 'user' ? 'input_text' : 'output_text';
+        if (message.data.content.some((part) => part.type === expectedType && part.text === undefined)) {
+          throw new Error('CODEX_ROLLOUT_SCHEMA_INVALID');
+        }
         const text = message.data.content
           .filter((part) => part.type === expectedType && part.text !== undefined)
           .map((part) => part.text!)

@@ -1,10 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { hermesPluginEntrySource, hermesPluginManifestSource } from './hermes-plugin-definition.js';
 import { FileHermesPluginProbe } from './hermes-plugin-probe.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 
 const directories: string[] = [];
 const expectation = {
@@ -29,8 +30,27 @@ function configured(pluginDir: string): void {
   writeFileSync(expected.installationIdPath, `${expected.installationId}\n`);
 }
 
+beforeEach(() => {
+  if (process.platform !== 'win32') return;
+  const home = directory();
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('HERMES_HOME', home);
+});
+
 afterEach(() => {
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  try {
+    if (process.platform === 'win32') {
+      runAllCleanups(
+        'Hermes probe fixture cleanup failed',
+        directories.splice(0).map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+      );
+    } else {
+      while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+    }
+  } finally {
+    if (process.platform === 'win32') vi.unstubAllEnvs();
+  }
 });
 
 describe('FileHermesPluginProbe', () => {
@@ -44,7 +64,7 @@ describe('FileHermesPluginProbe', () => {
         installationIdPath: join(pluginDir, HERMES_INSTALLATION_ID_FILENAME),
       },
       {
-        hermesHome: join(pluginDir, '..'),
+        hermesHome: process.platform === 'win32' ? pluginDir : join(pluginDir, '..'),
         runner: {
           run: async ({ args }) => {
             expect(args).toEqual(['plugins', 'list', '--enabled', '--user', '--json']);
@@ -108,7 +128,7 @@ describe('FileHermesPluginProbe', () => {
           ...expectation,
           installationIdPath: join(failedDir, HERMES_INSTALLATION_ID_FILENAME),
         },
-        { runner: { run: async () => ({ output: null, error: 'CLI failed' }) } },
+        { runner: { run: async () => ({ output: null, error: new Error('CLI failed') }) } },
       ).probeHermesPlugin(),
     ).resolves.toEqual({ configured: false, definitionDigest: null, damaged: false, error: 'CLI failed' });
   });

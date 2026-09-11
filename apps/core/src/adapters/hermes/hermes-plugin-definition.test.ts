@@ -1,4 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   HERMES_CONTEXT_NOTICE,
@@ -19,10 +22,62 @@ const expectation = {
 // These suites really execute the generated plugin under python3. Hosts
 // without a python3 interpreter cannot carry this denominator, so the suite
 // gates on an availability probe instead of dropping the assertions; macOS
-// hosts with python3 run it exactly as before.
-const python3Available = spawnSync('python3', ['--version'], { stdio: 'ignore' }).status === 0;
+// hosts with Python run it exactly as before.
+const pythonExecutable = process.platform === 'win32' ? 'python' : 'python3';
+const python3Probe = spawnSync(pythonExecutable, ['--version'], {
+  stdio: 'ignore',
+  ...(process.platform === 'win32' ? { timeout: 10_000, windowsHide: true } : {}),
+});
+if (process.platform === 'win32' && python3Probe.error !== undefined && (python3Probe.error as NodeJS.ErrnoException).code !== 'ENOENT')
+  throw python3Probe.error;
+const python3Available = python3Probe.status === 0;
 
 describe.skipIf(!python3Available)('hermes native plugin definition', () => {
+  it.skipIf(process.platform !== 'win32')('round-trips Chinese and emoji through real Python and Node with an ASCII locale fallback', () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-hermes-utf8-'));
+    try {
+      const bridge = join(root, 'bridge.cjs');
+      writeFileSync(
+        bridge,
+        `const chunks = [];
+process.stdin.on('data', (chunk) => chunks.push(chunk));
+process.stdin.on('end', () => {
+  const request = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  process.stdout.write(JSON.stringify({ok: true, payload: request.payload, context_text: '中文上下文😀'}));
+});
+`,
+        'utf8',
+      );
+      const source = hermesPluginEntrySource({
+        ...expectation,
+        nodePath: process.execPath,
+        bridgeMainPath: bridge,
+        dataDir: root,
+        installationIdPath: join(root, 'installation-id'),
+      });
+      const script = `
+import locale
+import subprocess
+locale.getencoding = lambda: 'ascii'
+if subprocess._text_encoding() != 'ascii':
+    raise AssertionError('non-UTF-8 fallback was not established')
+namespace = {}
+exec(compile(${JSON.stringify(source)}, 'isolated-hermes-plugin', 'exec'), namespace)
+payload = '\\u4e2d\\u6587\\U0001f600'
+result = namespace['_request']('user-turn', payload=payload)
+if result != {'ok': True, 'payload': payload, 'context_text': '\\u4e2d\\u6587\\u4e0a\\u4e0b\\u6587\\U0001f600'}:
+    raise AssertionError(repr(result))
+`;
+      execFileSync(pythonExecutable, ['-X', 'utf8=0', '-c', script], {
+        timeout: 15_000,
+        maxBuffer: 1024 * 1024,
+        env: { ...process.env, HOME: root, USERPROFILE: root, TMP: root, TEMP: root, PYTHONUTF8: '0', PYTHONIOENCODING: 'ascii' },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('defines one native plugin with bounded callback state, host notice, and no optional dependency path', () => {
     const source = hermesPluginEntrySource(expectation);
     expect(hermesPluginManifestSource()).toContain('name: sapilume');
@@ -31,7 +86,11 @@ describe.skipIf(!python3Available)('hermes native plugin definition', () => {
     expect(source).toContain(JSON.stringify(HERMES_CONTEXT_NOTICE));
     expect(source).toContain('MAX_PENDING_SESSIONS = 128');
     expect(source).not.toMatch(/(?:stt|wake|pip install|subprocess\.check_call|state\.db|api_content)/iu);
-    expect(() => execFileSync('python3', ['-c', `compile(${JSON.stringify(source)}, 'sapilume-hermes-plugin', 'exec')`])).not.toThrow();
+    expect(() =>
+      execFileSync(pythonExecutable, ['-c', `compile(${JSON.stringify(source)}, 'sapilume-hermes-plugin', 'exec')`], {
+        ...(process.platform === 'win32' ? { timeout: 15_000, windowsHide: true } : {}),
+      }),
+    ).not.toThrow();
   });
 
   it('keeps a deterministic data-dir scoped identity and exact definition digest', () => {
@@ -57,7 +116,8 @@ class Completed:
     def __init__(self, stdout):
         self.returncode = 0
         self.stdout = stdout
-def fake_run(argv, input, text, capture_output, timeout, check):
+def fake_run(argv, input, text, encoding, capture_output, timeout, check):
+    assert encoding == 'utf-8'
     request = json.loads(input)
     calls.append(request)
     if request['action'] == 'user-turn':
@@ -76,15 +136,20 @@ def pre(turn_id):
 first = threading.Thread(target=pre, args=('turn-1',))
 second = threading.Thread(target=pre, args=('turn-2',))
 first.start()
-if not first_started.wait(1):
-    raise AssertionError('first pre_llm_call did not reach the bridge')
-second.start()
-if second_finished.wait(0.05):
-    raise AssertionError('same-session pre_llm_call was not serialized')
-allow_first.set()
-first.join(1)
-second.join(1)
-if first.is_alive() or second.is_alive():
+second_started = False
+try:
+    if not first_started.wait(1):
+        raise AssertionError('first pre_llm_call did not reach the bridge')
+    second.start()
+    second_started = True
+    if second_finished.wait(0.05):
+        raise AssertionError('same-session pre_llm_call was not serialized')
+finally:
+    allow_first.set()
+    first.join(1)
+    if second_started:
+        second.join(1)
+if first.is_alive() or (second_started and second.is_alive()):
     raise AssertionError('serialized pre_llm_call did not complete')
 if results != {'turn-1': {'context': 'context/turn-1'}, 'turn-2': {'context': 'context/turn-2'}}:
     raise AssertionError(results)
@@ -96,7 +161,12 @@ assistant_calls = [(request['native_turn_id'], request['payload']) for request i
 if assistant_calls != [('turn-1', 'assistant/turn-1'), ('turn-2', 'assistant/turn-2')]:
     raise AssertionError(assistant_calls)
 `;
-    expect(() => execFileSync('python3', ['-c', harness], { stdio: 'pipe' })).not.toThrow();
+    expect(() =>
+      execFileSync(pythonExecutable, ['-c', harness], {
+        stdio: 'pipe',
+        ...(process.platform === 'win32' ? { timeout: 15_000, windowsHide: true } : {}),
+      }),
+    ).not.toThrow();
   });
 
   it('records a gap instead of silently dropping a queued turn when Hermes ends its session', () => {
@@ -111,7 +181,8 @@ class Completed:
     def __init__(self, stdout):
         self.returncode = 0
         self.stdout = stdout
-def fake_run(argv, input, text, capture_output, timeout, check):
+def fake_run(argv, input, text, encoding, capture_output, timeout, check):
+    assert encoding == 'utf-8'
     request = json.loads(input)
     calls.append(request)
     if request['action'] == 'user-turn':
@@ -124,6 +195,11 @@ gaps = [request['error_code'] for request in calls if request['action'] == 'gap'
 if gaps != ['HERMES_SESSION_END_WITH_PENDING_TURNS']:
     raise AssertionError(gaps)
 `;
-    expect(() => execFileSync('python3', ['-c', harness], { stdio: 'pipe' })).not.toThrow();
+    expect(() =>
+      execFileSync(pythonExecutable, ['-c', harness], {
+        stdio: 'pipe',
+        ...(process.platform === 'win32' ? { timeout: 15_000, windowsHide: true } : {}),
+      }),
+    ).not.toThrow();
   });
 });

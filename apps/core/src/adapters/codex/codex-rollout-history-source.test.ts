@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { conversationHistoryHarness } from '../../test-support/conversation-history-fixture.js';
 
 const directorySwap = vi.hoisted(() => ({
   entryPath: null as string | null,
@@ -41,6 +42,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 
 import { CodexRolloutHistorySource } from './codex-rollout-history-source.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
+import { CodexConversationHistoryReader } from './codex-conversation-history-reader.js';
 
 const directories: string[] = [];
 afterEach(() => {
@@ -49,10 +52,75 @@ afterEach(() => {
   directorySwap.replacementDirectory = null;
   directorySwap.replacementSessionId = null;
   directorySwap.swapped = false;
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'Codex rollout fixture cleanup failed',
+    directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  );
 });
 
 describe('CodexRolloutHistorySource', () => {
+  it.each([
+    { type: 'message', role: 'user', content: 'invalid' },
+    { type: 'message', role: 'user', content: [{ type: 'input_text' }] },
+    { type: 'message', role: 'assistant', content: null },
+    { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 42 }] },
+    { type: 'message', role: 'assistant', content: [{ type: 'output_text' }] },
+  ])('rejects malformed known rollout messages despite adjacent valid text: %j', async (malformed) => {
+    const home = mkdtempSync(join(tmpdir(), 'sapilume-codex-rollout-malformed-'));
+    directories.push(home);
+    const sessions = join(home, 'sessions');
+    mkdirSync(sessions);
+    const records = [
+      { type: 'session_meta', payload: { id: 'session-1' } },
+      { type: 'turn_context', payload: { turn_id: 'turn-1' } },
+      { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'valid prompt' }] } },
+      { type: 'response_item', payload: malformed },
+      { type: 'response_item', payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'valid answer' }] } },
+    ];
+    writeFileSync(join(sessions, 'session.jsonl'), records.map((record) => JSON.stringify(record)).join('\n'));
+    const source = new CodexRolloutHistorySource(home);
+    const input = {
+      nativeSessionId: 'session-1',
+      signal: new AbortController().signal,
+      deadlineAtMs: Date.now() + 5_000,
+    };
+    await expect(source.read(input)).rejects.toThrow('CODEX_ROLLOUT_SCHEMA_INVALID');
+    const reader = new CodexConversationHistoryReader(source);
+    await expect(
+      reader.describeRanges({
+        ...input,
+        cursor: null,
+        maxRanges: 10,
+        maxBytes: 4_096,
+      }),
+    ).rejects.toThrow('CODEX_ROLLOUT_SCHEMA_INVALID');
+    await expect(
+      reader.readRangeEvents({
+        ...input,
+        nativeRangeKey: 'turn:turn-1',
+        cursor: null,
+        maxEvents: 10,
+        maxBytes: 4_096,
+      }),
+    ).rejects.toThrow('CODEX_ROLLOUT_SCHEMA_INVALID');
+    const { database, history, readers } = conversationHistoryHarness();
+    readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
+    const stream = history.registerHistoryStream({
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      surfaceId: 'tui',
+      nativeSessionId: 'session-1',
+      readerId: reader.readerId,
+      readerVersion: reader.readerVersion,
+    });
+    await expect(history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false })).rejects.toThrow('CODEX_ROLLOUT_SCHEMA_INVALID');
+    expect(history.listHistoryRanges(stream.historyStreamId)).toEqual([]);
+    expect(history.historyStream(stream.historyStreamId)).toEqual(stream);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_sources')?.count).toBe(0);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_content_objects')?.count).toBe(0);
+  });
+
   it('enumerates session identity from official rollout content, including archives', async () => {
     const home = mkdtempSync(join(tmpdir(), 'sapilume-codex-rollout-list-'));
     directories.push(home);
@@ -88,6 +156,8 @@ describe('CodexRolloutHistorySource', () => {
     const records = [
       { timestamp: '2026-08-16T00:00:00.000Z', type: 'session_meta', payload: { id: 'session-1' } },
       { timestamp: '2026-08-16T00:00:01.000Z', type: 'turn_context', payload: { turn_id: 'turn-1' } },
+      { type: 'response_item', payload: { type: 'function_call', name: 'isolated_tool' } },
+      { type: 'response_item', payload: { type: 'message', role: 'developer', content: [] } },
       {
         type: 'response_item',
         payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'exact user' }] },

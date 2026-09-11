@@ -121,7 +121,7 @@ describe('P2-04C exact Context evidence ownership boundaries', () => {
     expect(route).toContain('reparentedFolders: reparentedFolders.map(sourceFolderResponse)');
     expect(contract).toContain('reparentedFolders: z.array(SourceFolderSchema),');
     expect(client).toContain('): Promise<SourceFolderDeleteResponse> {');
-    expect(page).toContain('setFolders((current) => mergeDeletedSourceFolder(current, selectedFolder.folderId, deleted));');
+    expect(page).toContain('value: mergeDeletedSourceFolder(current.value, selectedFolder.folderId, deleted),');
     expect(state).toContain('reparented.get(folder.folderId) ?? folder');
     expect(state).toContain('if (!mergedIds.has(folder.folderId)) merged.push(folder);');
     expect(oracle).toContain('atomically installs the returned child CAS revisions for immediate follow-up commands');

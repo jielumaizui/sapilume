@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P2-06H local full audit and closure 已完成；P2-06I 正在收敛 Windows validation，当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0032 / CONNECTOR_V14`。Windows x64 是唯一 Windows 支持目标，支持级别为 `FORMAL_SUPPORT`；Windows ARM64 为 `NOT_SUPPORTED`。后续 remote 分母由唯一 `p2-windows-validation` orchestrator 在同一 commit 内先运行 1 个 x64 shared preflight，通过后才展开六个 Agent 与 Core lifecycle 的七个 x64 suite，共 8 cells；历史 x64/ARM64 失败证据继续保留，但不再是未来绿色分母。至少一个 x64 物理机仍需独立授权与证据。当前六个公开 native adapter 继续以 registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover 与 release 仍保持独立边界。
+> 当前活动状态：P2-06H local full audit and closure 已完成；P2-06I 正在收敛 Windows validation，当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0033 / CONNECTOR_V14`。Windows x64 是唯一 Windows 支持目标，支持级别为 `FORMAL_SUPPORT`；Windows ARM64 为 `NOT_SUPPORTED`。后续 remote 分母由唯一 `p2-windows-validation` orchestrator 在同一 commit 内先运行 1 个 x64 shared preflight，通过后才展开六个 Agent 与 Core lifecycle 的七个 x64 suite，共 8 cells；历史 x64/ARM64 失败证据继续保留，但不再是未来绿色分母。至少一个 x64 物理机仍需独立授权与证据。当前六个公开 native adapter 继续以 registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。P2 产品事实的唯一记录是 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover 与 release 仍保持独立边界。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明
@@ -18,11 +18,15 @@
 
 当前仓库内容：
 
-- `apps/core`：唯一常驻有状态进程；八 Module 通过窄 port 组合，只有 Core 打开一个 global SQLite，Fastify loopback、DataLifecycle、SourceEvidence、Cognition、Context、AgentRuntime、Support 与 launcher/platform adapter 均不建立第二业务状态 owner；
+- `apps/core`：唯一常驻业务状态 owner；八 Module 通过窄 port 组合，Core 是 global SQLite 的唯一业务写入进程，受控 Context worker 使用只读连接；Fastify loopback、DataLifecycle、SourceEvidence、Cognition、Context、AgentRuntime、Support 与 launcher/platform adapter 均不建立第二业务状态 owner；
 - `apps/control-center`：React + Vite 总控；单一 Session snapshot owner、vertical typed client、诚实 Lumen Garden、Agents/Data & Privacy/Settings/System，以及 Sources/Workshop/Hive 三阅读面、统一 Inspector、双语、主题、可访问性和 IndexedDB DisplayCache；
 - `db/global-migrations`：活动 `sapilume-global-v1` forward-only schema family 与 checksum ledger；`0001`—`0007` 是 global baseline 与 P1 owner/read-model 合同，`0008`—`0011` 依次交付 DataUseScopeV2、SourceRepresentation、NativeLocator 与目录绑定，`0012` 是 per-Agent conversation history，`0013` 是 human-readable export，`0014` 是 role-aware remote model profile，`0015` 是 exact remote model DataUse contract，`0016` 是 Embedding profile 与可重建 local sqlite-vec generation，`0017` 是 Context-owned hybrid retrieval trace，`0018` 是 Cognition-owned episode 与严格 coverage window contract，`0019` 是 Cognition-owned consolidation operation 与 immutable cut contract，`0020` 是 bounded semantic relations 与现有 head owner 内的原子多头合并合同，`0021` 是 typed/versioned Cognition quality facts 与可重建 Workshop/NeedsAttention/Hive/MOC 投影合同，`0022` 将每个 model receipt 唯一绑定到 operation/round，并把 interpretation 绑定到同一 successful call，`0023` 把 Context retrieval trace 升级为可验证的 eligibility snapshot，并记录 lexical/vector/relation lane 与拒绝/降级原因，`0024` 开放 RERANKER limits、修复 live vector exact grant generation，并把 remote rerank outcome/receipt 原子并入同一 immutable trace，`0025` 为 Context pack item 增加诚实的 evidence availability 状态与 normalized exact EvidenceSpan 收据，禁止新 live item 伪装历史或复制 quote，`0026` 增 actual vector execution receipt、content-free Evidence Answer qualification 与 ContextPack claim/citation receipt，`0027` 把原生历史读取拆成独立 exact grant 并记录 stream/range digest、字节数和 observation generation，`0028` 固化 Connector v14 continuity cursor/gap，`0029` 持久化 portable archive operation，`0030` 将 SQLite 安装投影绑定到 lifecycle installation/data generation，`0031` 持久化 portable restore operation 并保持 owner truth 与可重建派生投影分离，`0032` 将缺少 capability receipt 的 verified/active model profile 前向降级为待重新验证的 candidate。旧 Project migration 只在 `db/legacy-project-history` 作历史证据，运行时不注册、不读取、不迁移；
 - `apps/codex-connector`：Hook/MCP 两个无业务状态 v14 bridge，不打开 SQLite；ConnectorTurn/Inbox 的唯一持久 owner 是 SourceEvidence；
 - `tests/e2e` 与 `apps/core/performance`：分别沿临时 Core/SQLite/credential broker/真实 Chromium 验证产品路径，并以 10 MiB、300k Source、exact-index 与 Sources read-model 独立/联动收敛、32 并发 exact quote、50k cascade、5,000 Cognition、250k projection backlog、200k Hive、Garden summary 与可杀只读 Context child 固定真实责任分母；默认门不触碰当前用户数据或真实 Keychain/LaunchAgent。
+
+## F0 / F1 历史切片记录
+
+以下按当时切片记录能力与边界，保留用于追溯；旧 Project、合同版本、仅 status MCP 和尚无 consumer 等描述不代表当前 API。当前状态以上方状态行、实际代码及 `docs/p2-execution-record.md` 为准；历史通过结果不能代签当前 SHA 的 P2 闭合证据。
 
 F0-01 的长期 bootstrap credential 只由 Platform Adapter 的 `SecureCredentialStore` 持有；浏览器通过一次性 open ticket 换取显式 Web session Header，凭据保存在包含端口的同源 `localStorage`，可供稳定书签和同源多标签页使用，但不会像 Cookie 一样被浏览器自动发送到同主机的其他端口。产品路径不创建或读取旧 `control-center.bootstrap`。Core 在成功取得安全凭据后只精确 unlink 该旧目录项，异常文件类型 fail-closed。自动测试使用临时 data-dir 与内存 SecureCredentialStore，不触碰当前用户默认 Sapilume data-dir 或真实 Keychain。
 
@@ -84,3 +88,5 @@ F1-09 边界：三认知空间已作为正式 Control Center 路由交付——m
 13. 本仓库 `AGENTS.md`、`docs/f0-local-acceptance-2026-08-05.md`、`docs/f1-execution-record.md`、实际源码、migration 和测试。
 
 每个切片完成后更新本文件的状态行与内容清单。
+
+0033 是当前未验证修复树的 forward-only migration：接收序号移入持久 ConnectorTurn，保留旧 allocator highwater；无法恢复的历史顺序显式标记未知，inbox 清理不再删除顺序事实。该 schema 投影不代表最终 SHA 或验证完成。

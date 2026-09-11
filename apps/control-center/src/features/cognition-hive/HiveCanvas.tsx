@@ -1,5 +1,5 @@
 import type { HiveCell, HiveEdge } from '@sapilume/core/control-center/hive-contract';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ResolvedTheme } from '../../preferences/ui-preferences';
 import space from '../cognition-space/cognition-space.module.css';
 import { hiveCellAt, hiveHexVertices } from './hive-geometry';
@@ -106,7 +106,7 @@ export function HiveCanvas({
     if (size !== null) onViewportChange(size);
   }, [onViewportChange, size]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = canvas.current;
     if (element === null || size === null) return;
     const ratio = window.devicePixelRatio || 1;

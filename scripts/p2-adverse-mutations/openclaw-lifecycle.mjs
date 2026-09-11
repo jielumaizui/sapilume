@@ -1,4 +1,35 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Windows OpenClaw bounds pending host callbacks independently of tracked turns',
+          target: 'apps/openclaw-connector/src/plugin.ts',
+          search: "process.platform === 'win32' && pendingHooks >= MAX_PENDING_HOOKS",
+          replacement: 'false',
+          package: '@sapilume/openclaw-connector',
+          suite: 'src/plugin.test.ts',
+          testNamePattern: 'bounds fire-and-forget hooks',
+        },
+        {
+          name: 'Cline terminal body remains unread when capture is denied',
+          target: 'apps/cline-connector/src/plugin.ts',
+          search: '    if (!decision.captureEligible) return;\n    const payload = visibleText(assistantMessage.content);',
+          replacement: '    const payload = visibleText(assistantMessage.content);\n    if (!decision.captureEligible) return;',
+          package: '@sapilume/cline-connector',
+          suite: 'src/plugin.test.ts',
+          testNamePattern: 'reads Cline terminal content only inside authorized capture',
+        },
+        {
+          name: 'OpenClaw terminal body remains unread when capture is denied',
+          target: 'apps/openclaw-connector/src/plugin.ts',
+          search: '    if (!decision.captureEligible) return;\n    const payload = terminalAssistantText(event.messages);',
+          replacement: '    const payload = terminalAssistantText(event.messages);\n    if (!decision.captureEligible) return;',
+          package: '@sapilume/openclaw-connector',
+          suite: 'src/plugin.test.ts',
+          testNamePattern: 'reads OpenClaw terminal content only inside authorized capture',
+        },
+      ]
+    : []),
   {
     name: 'Windows OpenClaw rejects a foreign public registration',
     target: 'apps/core/src/adapters/openclaw/windows-openclaw-plugin-installer.ts',
@@ -51,9 +82,9 @@ export const mutations = [
   {
     name: 'OpenClaw native history passes its caller deadline into graph parsing',
     target: 'apps/core/src/adapters/openclaw/openclaw-native-history-source.ts',
-    search: '      turns: openClawTurnsFromJsonl(entry.nativeSessionId, entry.transcriptSessionId, raw, input),',
+    search: '      turns: openClawTurnsFromJsonl(entry.transcriptSessionId, raw, input),',
     replacement:
-      '      turns: openClawTurnsFromJsonl(entry.nativeSessionId, entry.transcriptSessionId, raw, { signal: new AbortController().signal, deadlineAtMs: Number.MAX_SAFE_INTEGER }),',
+      '      turns: openClawTurnsFromJsonl(entry.transcriptSessionId, raw, { signal: new AbortController().signal, deadlineAtMs: Number.MAX_SAFE_INTEGER }),',
     suite: 'src/adapters/openclaw/openclaw-native-history-source.test.ts',
     testNamePattern: 'propagates the same deadline',
   },

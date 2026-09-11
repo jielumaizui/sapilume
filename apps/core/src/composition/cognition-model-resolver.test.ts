@@ -9,6 +9,16 @@ const destinationA = freezeModelDestination('https://a.example/v1/chat/completio
 const destinationB = freezeModelDestination('https://b.example/v1/chat/completions')!;
 const adapter = {} as CognitionModelPort;
 
+function deferred<T>(): { readonly promise: Promise<T>; readonly resolve: (value: T) => void; readonly reject: (error: unknown) => void } {
+  let resolve!: (value: T) => void;
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function profile(input: {
   id: string;
   destination: typeof destinationA;
@@ -35,6 +45,62 @@ function profile(input: {
 }
 
 describe('Cognition exact model resolver', () => {
+  it
+    .skipIf(process.platform !== 'win32')
+    .each(
+      (['initial', 'frozen'] as const).flatMap((entry) =>
+        (['unchanged', 'retired', 'generation', 'credential', 'destination', 'missing', 'failure'] as const).map((change) => [entry, change] as const),
+      ),
+    )('rechecks the selected profile after credential settlement (%s, %s)', async (entry, change) => {
+    const a = profile({ id: 'a', destination: destinationA, state: 'active' });
+    let current = a;
+    const credential = deferred<string | null>();
+    const readCredential = vi.fn(() => credential.promise);
+    const adapterFor = vi.fn(() => adapter);
+    const resolver = createCognitionModelResolver({ profiles: () => [current], readCredential, adapterFor });
+    const snapshot = {
+      contractVersion: 2 as const,
+      permissionId: 'grant-a',
+      permissionGeneration: 1,
+      permissionScope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: a.profileId,
+        profileGeneration: a.generation,
+        modelRole: 'LLM',
+        modelPurpose: 'COGNITION_INTERPRETATION',
+        destinationFingerprint: modelDestinationFingerprint(a.destination),
+      }),
+      modelRole: 'LLM' as const,
+      modelPurpose: 'COGNITION_INTERPRETATION' as const,
+      providerId: a.profileId,
+      profileGeneration: a.generation,
+      processingLocation: 'REMOTE' as const,
+      destinationFingerprint: modelDestinationFingerprint(a.destination),
+      capabilityFingerprint: a.capabilityFingerprint!,
+    };
+    const pending = resolver(entry === 'initial' ? null : snapshot);
+    expect(readCredential).toHaveBeenCalledWith(a.credentialRef);
+    if (change === 'retired') current = { ...a, state: 'retired' };
+    if (change === 'generation') current = { ...a, generation: a.generation + 1 };
+    if (change === 'credential') current = { ...a, credentialRef: 'new-credential' };
+    if (change === 'destination') current = { ...a, destination: destinationB };
+    if (change === 'failure') {
+      const failure = new Error('controlled credential read failure');
+      credential.reject(failure);
+      await expect(pending).rejects.toBe(failure);
+      expect(adapterFor).not.toHaveBeenCalled();
+      return;
+    }
+    credential.resolve(change === 'missing' ? null : 'isolated-test-secret');
+    if (change === 'unchanged') {
+      expect(await pending).toMatchObject({ profileId: a.profileId, profileGeneration: a.generation });
+      expect(adapterFor).toHaveBeenCalledTimes(1);
+    } else {
+      expect(await pending).toBeNull();
+      expect(adapterFor).not.toHaveBeenCalled();
+    }
+  });
+
   it('never substitutes the later active B for the frozen A snapshot', async () => {
     const a = profile({ id: 'a', destination: destinationA, state: 'active' });
     const b = profile({ id: 'b', destination: destinationB, state: 'candidate' });

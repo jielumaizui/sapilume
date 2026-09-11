@@ -96,7 +96,7 @@ export const mutations = [
     replacement: '<button type="button" disabled={busy} onClick={() => setPreview(null)}>\n                {t(\'historyCancelButton\', locale)}',
     package: '@sapilume/control-center',
     suite: 'src/features/conversation-history/ConversationHistoryPanel.test.tsx',
-    testNamePattern: 'allows a preview to close while the trailing command refresh is still pending',
+    testNamePattern: 'keeps compressed preview lifetime bounded for close',
   },
   {
     name: 'backup restore restores an inert busy close guard',

@@ -29,7 +29,7 @@ describe('Claude Code Hook bridge', () => {
   let dataDir: string;
   let claudeDir: string;
   let transcriptPath: string;
-  let server: Server;
+  let server: Server | null;
   let calls: Call[];
   let preflightEligible: boolean;
   let contextEligible: boolean;
@@ -39,132 +39,191 @@ describe('Claude Code Hook bridge', () => {
   let eventOutcome: 'ACCEPTED' | 'STALE_AGENT_SESSION';
   let port: number;
 
+  async function closeServer(): Promise<void> {
+    const owned = server;
+    server = null;
+    if (owned === null) return;
+    if (!owned.listening) {
+      owned.closeAllConnections();
+      return;
+    }
+    const closed = new Promise<void>((resolve, reject) => {
+      owned.close((error) => (error === undefined ? resolve() : reject(error)));
+    });
+    owned.closeAllConnections();
+    let closeDeadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        closed,
+        new Promise<never>((_resolve, reject) => {
+          closeDeadline = setTimeout(() => reject(new Error('Claude hook fixture server did not close')), 2_000);
+        }),
+      ]);
+    } finally {
+      clearTimeout(closeDeadline);
+    }
+  }
+
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-claude-hook-bridge-'));
-    dataDir = join(root, 'data');
-    claudeDir = join(root, 'claude');
-    transcriptPath = join(claudeDir, 'projects', 'project', 'session.jsonl');
-    mkdirSync(join(claudeDir, 'projects', 'project'), { recursive: true });
-    mkdirSync(dataDir, { recursive: true });
-    writeFileSync(join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME), 'b65d7bf4-a68f-4a55-bc9b-c733a7b9600d\n');
-    writeFileSync(
-      transcriptPath,
-      `${JSON.stringify({
-        type: 'user',
-        sessionId: 'session-1',
-        uuid: 'native-turn-1',
-        message: { content: 'private prompt' },
-      })}\n`,
-    );
-    calls = [];
-    preflightEligible = false;
-    contextEligible = false;
-    bootstrapOutcome = 'CONNECTED';
-    bindingKeychainAccount = 'binding-account';
-    contextFails = false;
-    eventOutcome = 'ACCEPTED';
-    server = createServer((request, response) => {
-      if (request.url === '/health/live') {
-        response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
-        return;
-      }
-      const chunks: Buffer[] = [];
-      request.on('data', (chunk: Buffer) => chunks.push(chunk));
-      request.on('end', () => {
-        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown;
-        calls.push({ path: request.url ?? '', body, headers: request.headers });
-        const path = request.url ?? '';
-        const bootstrapPath = path === '/internal/v2/connector/bootstrap' || path === '/internal/v2/connector/session-ended';
-        if (bootstrapPath && request.headers['x-sapilume-connector-bootstrap'] !== BOOTSTRAP_CREDENTIAL) {
-          response.writeHead(401).end(JSON.stringify({ error: { code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID' } }));
+    server = null;
+    try {
+      dataDir = join(root, 'data');
+      claudeDir = join(root, 'claude');
+      transcriptPath = join(claudeDir, 'projects', 'project', 'session.jsonl');
+      mkdirSync(join(claudeDir, 'projects', 'project'), { recursive: true });
+      mkdirSync(dataDir, { recursive: true });
+      writeFileSync(join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME), 'b65d7bf4-a68f-4a55-bc9b-c733a7b9600d\n');
+      writeFileSync(
+        transcriptPath,
+        `${JSON.stringify({
+          type: 'user',
+          sessionId: 'session-1',
+          uuid: 'native-turn-1',
+          message: { content: 'private prompt' },
+        })}\n`,
+      );
+      calls = [];
+      preflightEligible = false;
+      contextEligible = false;
+      bootstrapOutcome = 'CONNECTED';
+      bindingKeychainAccount = 'binding-account';
+      contextFails = false;
+      eventOutcome = 'ACCEPTED';
+      server = createServer((request, response) => {
+        if (request.url === '/health/live') {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
           return;
         }
-        if (!bootstrapPath && request.headers['x-sapilume-agent-binding'] !== BINDING_SECRET) {
-          response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
-          return;
-        }
-        if (path === '/internal/v2/connector/context' && contextFails) {
-          response.writeHead(503, { 'content-type': 'application/json' });
-          response.end(JSON.stringify({ error: { code: 'CONTEXT_UNAVAILABLE' } }));
-          return;
-        }
-        response.writeHead(200, { 'content-type': 'application/json' });
-        if (path === '/internal/v2/connector/preflight') {
+        const chunks: Buffer[] = [];
+        request.on('data', (chunk: Buffer) => chunks.push(chunk));
+        request.on('end', () => {
+          const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as unknown;
+          calls.push({ path: request.url ?? '', body, headers: request.headers });
+          const path = request.url ?? '';
+          const bootstrapPath = path === '/internal/v2/connector/bootstrap' || path === '/internal/v2/connector/session-ended';
+          if (bootstrapPath && request.headers['x-sapilume-connector-bootstrap'] !== BOOTSTRAP_CREDENTIAL) {
+            response.writeHead(401).end(JSON.stringify({ error: { code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_INVALID' } }));
+            return;
+          }
+          if (!bootstrapPath && request.headers['x-sapilume-agent-binding'] !== BINDING_SECRET) {
+            response.writeHead(401).end(JSON.stringify({ error: { code: 'AGENT_BINDING_INVALID' } }));
+            return;
+          }
+          if (path === '/internal/v2/connector/context' && contextFails) {
+            response.writeHead(503, { 'content-type': 'application/json' });
+            response.end(JSON.stringify({ error: { code: 'CONTEXT_UNAVAILABLE' } }));
+            return;
+          }
+          response.writeHead(200, { 'content-type': 'application/json' });
+          if (path === '/internal/v2/connector/preflight') {
+            response.end(
+              JSON.stringify({
+                contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                outcome: preflightEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED',
+                captureEligible: preflightEligible,
+                contextEligible,
+                captureGeneration: preflightEligible ? 1 : null,
+                contextGeneration: contextEligible ? 1 : null,
+                deletionGeneration: 0,
+                userAction: null,
+              }),
+            );
+            return;
+          }
+          if (path === '/internal/v2/connector/context') {
+            response.end(
+              JSON.stringify({
+                contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                outcome: 'PREPARED',
+                contextText: 'frozen Claude context',
+                contextPackIdentity: 'pack-1',
+                runId: 'run-1',
+                explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
+              }),
+            );
+            return;
+          }
+          if (path === '/internal/v2/connector/events') {
+            response.end(
+              JSON.stringify({
+                contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                outcome: eventOutcome,
+                inboxId: eventOutcome === 'ACCEPTED' ? 'inbox-1' : null,
+                stopCycle: null,
+              }),
+            );
+            return;
+          }
+          if (path === '/internal/v2/connector/session-ended') {
+            response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' }));
+            return;
+          }
           response.end(
             JSON.stringify({
               contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-              outcome: preflightEligible || contextEligible ? 'ELIGIBLE' : 'DATA_USE_DENIED',
-              captureEligible: preflightEligible,
-              contextEligible,
-              captureGeneration: preflightEligible ? 1 : null,
-              contextGeneration: contextEligible ? 1 : null,
-              deletionGeneration: 0,
-              userAction: null,
+              outcome: bootstrapOutcome,
+              reasonCode: bootstrapOutcome === 'CONNECTED' ? null : 'AGENT_DISABLED',
+              bindingKeychainAccount: bootstrapOutcome === 'CONNECTED' ? bindingKeychainAccount : null,
+              sessionGeneration: bootstrapOutcome === 'CONNECTED' ? 1 : null,
+              preference: bootstrapOutcome === 'CONNECTED' ? 'enabled' : 'disabled',
             }),
           );
-          return;
-        }
-        if (path === '/internal/v2/connector/context') {
-          response.end(
-            JSON.stringify({
-              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-              outcome: 'PREPARED',
-              contextText: 'frozen Claude context',
-              contextPackIdentity: 'pack-1',
-              runId: 'run-1',
-              explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
-            }),
-          );
-          return;
-        }
-        if (path === '/internal/v2/connector/events') {
-          response.end(
-            JSON.stringify({
-              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-              outcome: eventOutcome,
-              inboxId: eventOutcome === 'ACCEPTED' ? 'inbox-1' : null,
-              stopCycle: null,
-            }),
-          );
-          return;
-        }
-        if (path === '/internal/v2/connector/session-ended') {
-          response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' }));
-          return;
-        }
-        response.end(
-          JSON.stringify({
-            contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-            outcome: bootstrapOutcome,
-            reasonCode: bootstrapOutcome === 'CONNECTED' ? null : 'AGENT_DISABLED',
-            bindingKeychainAccount: bootstrapOutcome === 'CONNECTED' ? bindingKeychainAccount : null,
-            sessionGeneration: bootstrapOutcome === 'CONNECTED' ? 1 : null,
-            preference: bootstrapOutcome === 'CONNECTED' ? 'enabled' : 'disabled',
-          }),
-        );
+        });
       });
-    });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
-    port = (server.address() as AddressInfo).port;
-    writeFileSync(
-      join(dataDir, 'control-center.runtime.json'),
-      JSON.stringify({
-        schemaVersion: 2,
-        runtimeId: 'runtime-1',
-        installationId: 'installation-1',
-        bootstrapCredentialAccount: 'bootstrap-account',
-        pid: process.pid,
-        port,
-        canonicalUrl: `http://sapilume-test.localhost:${port}/`,
-        startedAtMs: Date.now(),
-      }),
-    );
+      await new Promise<void>((resolveListen, rejectListen) => {
+        const owned = server!;
+        const onError = (error: Error) => rejectListen(error);
+        owned.once('error', onError);
+        owned.listen(0, '127.0.0.1', () => {
+          owned.off('error', onError);
+          resolveListen();
+        });
+      });
+      port = (server.address() as AddressInfo).port;
+      writeFileSync(
+        join(dataDir, 'control-center.runtime.json'),
+        JSON.stringify({
+          schemaVersion: 2,
+          runtimeId: 'runtime-1',
+          installationId: 'installation-1',
+          bootstrapCredentialAccount: 'bootstrap-account',
+          pid: process.pid,
+          port,
+          canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+          startedAtMs: Date.now(),
+        }),
+      );
+    } catch (error) {
+      const failures: unknown[] = [error];
+      try {
+        await closeServer();
+      } catch (cleanupError) {
+        failures.push(cleanupError);
+      }
+      try {
+        rmSync(root, { recursive: true, force: true });
+      } catch (cleanupError) {
+        failures.push(cleanupError);
+      }
+      throw failures.length === 1 ? error : new AggregateError(failures, 'Claude hook fixture setup and cleanup failed');
+    }
   });
 
   afterEach(async () => {
-    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
-    rmSync(root, { recursive: true, force: true });
+    const failures: unknown[] = [];
+    try {
+      await closeServer();
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch (error) {
+      failures.push(error);
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'Claude hook fixture cleanup failed');
   });
 
   function environment(
@@ -205,7 +264,7 @@ describe('Claude Code Hook bridge', () => {
     try {
       const metadata = parseClaudeCodeHookMetadata(raw);
       expect(metadata).toMatchObject({ kind: 'USER_PROMPT_SUBMITTED', sessionId: 'session-1' });
-      expect(parse.mock.calls.map(([value]) => String(value))).not.toContain('private prompt');
+      expect(parse.mock.calls.map(([value]) => String(value))).not.toContain('"private prompt"');
 
       expect(deferClaudeCodeUserPrompt(raw, metadata as Extract<typeof metadata, { kind: 'USER_PROMPT_SUBMITTED' }>).readPrompt()).toBe('private prompt');
       expect(parse.mock.calls.map(([value]) => String(value))).toContain('"private prompt"');

@@ -1,10 +1,14 @@
-#include "secure_files_windows_task_internal.h"
+#include "secure_files_windows_internal.h"
 
 #ifdef _WIN32
 
 #include <wincred.h>
 
 namespace sapilume::secure_files {
+
+namespace {
+constexpr wchar_t kCredentialMutationMutex[] = L"Local\\Sapilume.CredentialManager.Mutation";
+}
 
 bool credential_target(napi_env env, const std::string& value, std::wstring* output) {
   if (value.empty() || value.find('\0') != std::string::npos) {
@@ -38,7 +42,7 @@ bool read_credential_record(napi_env env, const std::string& target_name, const 
 
 napi_value windows_read_credential(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 1, &values))
+  if (!windows_string_arguments(env, info, 1, "WINDOWS_CREDENTIAL_INVALID", &values))
     return nullptr;
   std::wstring target;
   if (!credential_target(env, values[0], &target))
@@ -69,7 +73,7 @@ napi_value windows_read_credential(napi_env env, napi_callback_info info) {
 
 napi_value windows_inspect_credential(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 1, &values))
+  if (!windows_string_arguments(env, info, 1, "WINDOWS_CREDENTIAL_INVALID", &values))
     return nullptr;
   std::wstring target;
   if (!credential_target(env, values[0], &target))
@@ -90,7 +94,7 @@ napi_value windows_inspect_credential(napi_env env, napi_callback_info info) {
 
 napi_value windows_create_credential(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 2, &values))
+  if (!windows_string_arguments(env, info, 2, "WINDOWS_CREDENTIAL_INVALID", &values))
     return nullptr;
   if (values[1].empty()) {
     throw_error(env, "WINDOWS_CREDENTIAL_INVALID", "WINDOWS_CREDENTIAL_INVALID: credential secret must not be empty");
@@ -150,7 +154,7 @@ napi_value windows_create_credential(napi_env env, napi_callback_info info) {
 
 napi_value windows_delete_credential(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 1, &values))
+  if (!windows_string_arguments(env, info, 1, "WINDOWS_CREDENTIAL_INVALID", &values))
     return nullptr;
   std::wstring target;
   if (!credential_target(env, values[0], &target))

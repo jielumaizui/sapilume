@@ -1,9 +1,10 @@
 import type { ExportOperationStatusView, ExportPreviewView } from '@sapilume/core/control-center/exports-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { exportsClient } from '../../api/exports-client';
 import { ApiCommandError } from '../../api/transport';
+import { commandWasDefinitelyRejected } from '../../api/command-error';
 import management from '../../components/management-card.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
@@ -67,6 +68,8 @@ export function ExportPanel({ locale }: { locale: Locale }) {
   const [requestId, setRequestId] = useState(() => crypto.randomUUID());
   const [preview, setPreview] = useState<ExportPreviewView | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const startPending = useRef(false);
   const [running, setRunning] = useState(false);
   const [status, setStatus] = useState<ExportOperationStatusView | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -101,8 +104,8 @@ export function ExportPanel({ locale }: { locale: Locale }) {
         setObservationError(null);
         setRunning(false);
         if (next.state === 'IDLE') {
-          // A Core restart or an uncommitted uncertain command leaves no
-          // durable operation to observe. A fresh preview is then required.
+          // IDLE provides no publication receipt; it does not prove that
+          // an earlier command left no file at the destination.
           setFailure(new ApiCommandError('EXPORT_INTERRUPTED', 0, undefined));
         }
       } else if (result.kind === 'PAUSED') {
@@ -126,6 +129,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
   };
 
   const resetForNewAttempt = () => {
+    if (startPending.current || running || previewing) return;
     setPreview(null);
     setStatus(null);
     setFailure(null);
@@ -135,6 +139,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
   };
 
   const selectContent = (nextIncludeEvidence: boolean) => {
+    if (startPending.current || running || previewing) return;
     if (nextIncludeEvidence === includeEvidence) return;
     setIncludeEvidence(nextIncludeEvidence);
     setPreview(null);
@@ -145,6 +150,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
   };
 
   const runPreview = async () => {
+    if (startPending.current || running || previewing) return;
     setPreviewing(true);
     setFailure(null);
     setObservationError(null);
@@ -161,7 +167,9 @@ export function ExportPanel({ locale }: { locale: Locale }) {
   };
 
   const runStart = async () => {
-    if (preview === null) return;
+    if (preview === null || startPending.current || running || previewing) return;
+    startPending.current = true;
+    setStarting(true);
     setFailure(null);
     setObservationError(null);
     setStatus(null);
@@ -173,13 +181,18 @@ export function ExportPanel({ locale }: { locale: Locale }) {
       setStatus(response.status);
       setRunning(response.status.state === 'RUNNING');
     } catch (error) {
-      if (error instanceof ApiCommandError) {
+      if (commandWasDefinitelyRejected(error)) {
         setFailure(error);
       } else {
         setObservationError(error);
         setObservation({ kind: 'POLLING' });
         setRunning(true);
       }
+    } finally {
+      setPreview(null);
+      setRequestId(crypto.randomUUID());
+      startPending.current = false;
+      setStarting(false);
     }
   };
 
@@ -213,7 +226,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
         </div>
       </div>
 
-      <fieldset className={styles.contentChoice} disabled={running || previewing}>
+      <fieldset className={styles.contentChoice} disabled={starting || running || previewing}>
         <legend>{t('exportContentLabel', locale)}</legend>
         <label>
           <input type="radio" name="export-content" checked={!includeEvidence} onChange={() => selectContent(false)} />
@@ -230,7 +243,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
         className={styles.destinationForm}
         onSubmit={(event) => {
           event.preventDefault();
-          if (!running && !previewing) void runPreview();
+          void runPreview();
         }}
       >
         <label>
@@ -238,16 +251,17 @@ export function ExportPanel({ locale }: { locale: Locale }) {
           <input
             type="text"
             value={destinationPath}
-            disabled={running || previewing}
+            disabled={starting || running || previewing}
             placeholder={t('exportDestinationPlaceholder', locale)}
             aria-label={t('exportDestinationLabel', locale)}
             onChange={(event) => {
+              if (startPending.current || running || previewing) return;
               setDestinationPath(event.target.value);
               setPreview(null);
             }}
           />
         </label>
-        <button type="submit" disabled={running || previewing}>
+        <button type="submit" disabled={starting || running || previewing}>
           {t('exportPreviewButton', locale)}
         </button>
       </form>
@@ -261,7 +275,7 @@ export function ExportPanel({ locale }: { locale: Locale }) {
             {' · '}
             {t('exportPreviewBytes', locale).replace('{bytes}', String(preview.estimatedBytes))}
           </p>
-          <button type="button" className="primary" disabled={running} onClick={() => void runStart()}>
+          <button type="button" className="primary" disabled={starting || running || previewing} onClick={() => void runStart()}>
             {t('exportConfirmButton', locale)}
           </button>
         </div>

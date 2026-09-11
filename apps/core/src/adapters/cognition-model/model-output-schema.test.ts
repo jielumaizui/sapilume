@@ -22,6 +22,24 @@ function fixture(name: string): unknown {
 }
 
 describe('cognition model output schema (F1-04)', () => {
+  if (process.platform === 'win32') {
+    it('bounds optional topic suggestions and normalizes names before duplicate rejection', () => {
+      for (const topicSuggestions of [undefined, null, [], ['工程设计', 'Operational learning']]) {
+        expect(CognitionInterpretationBatchSchema.safeParse({ interpretations: [], topicSuggestions }).success).toBe(true);
+      }
+      for (const topicSuggestions of [
+        [' '],
+        ['x'.repeat(513)],
+        ['中'.repeat(171)],
+        ['same', ' same '],
+        Array.from({ length: 9 }, (_, index) => `topic-${index}`),
+      ]) {
+        expect(CognitionInterpretationBatchSchema.safeParse({ interpretations: [], topicSuggestions }).success).toBe(false);
+      }
+      expect(CognitionInterpretationBatchSchema.parse({ interpretations: [], topicSuggestions: [' topic '] }).topicSuggestions).toEqual(['topic']);
+    });
+  }
+
   it('accepts the valid batch fixture', () => {
     const parsed = CognitionInterpretationBatchSchema.safeParse(fixture('valid-batch.json'));
     expect(parsed.success).toBe(true);

@@ -5,6 +5,7 @@ import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lo
 import { INSTALLATION_LIFECYCLE_MAX_FILE_BYTES } from './installation-lifecycle-limits.js';
 import { encodeStableLauncherStore, readStableLauncherStore, type StableLauncherStoreView } from './stable-launcher-store.js';
 import type { InstallationLifecyclePayload } from './installation-lifecycle-contract.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 type LauncherControl = InstallationLifecyclePayload['launcherControl'];
 
@@ -14,6 +15,7 @@ export function readStableLauncherStoreFile(path: string): StableLauncherStoreVi
     throw new Error('STABLE_LAUNCHER_STORE_PATH_INVALID');
   }
   const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  let result: StableLauncherStoreView;
   try {
     const opened = fstatSync(fd, { bigint: true });
     if (!opened.isFile() || opened.dev !== metadata.dev || opened.ino !== metadata.ino || opened.size !== metadata.size) {
@@ -25,10 +27,12 @@ export function readStableLauncherStoreFile(path: string): StableLauncherStoreVi
       if (read <= 0) throw new Error('STABLE_LAUNCHER_STORE_READ_STALLED');
       offset += read;
     }
-    return readStableLauncherStore(bytes.toString('utf8'));
-  } finally {
-    closeSync(fd);
+    result = readStableLauncherStore(bytes.toString('utf8'));
+  } catch (error) {
+    return productionResourceCleanupPolicy.rethrow(error, 'stable launcher store read and close failed', [() => closeSync(fd)]);
   }
+  closeSync(fd);
+  return result;
 }
 
 /** Held lifecycle lock makes this checked revision and durable replace one CAS. */
@@ -66,9 +70,12 @@ export function writeStableLauncherStoreFile(
     renameSync(temporary, path);
     baton.syncDirectory(dirname(path));
   } catch (error) {
-    if (fd !== null) closeSync(fd);
-    rmSync(temporary, { force: true });
-    throw error;
+    return productionResourceCleanupPolicy.rethrow(error, 'stable launcher store publication and cleanup failed', [
+      () => {
+        if (fd !== null) closeSync(fd);
+      },
+      () => rmSync(temporary, { force: true }),
+    ]);
   }
   const reopened = readStableLauncherStoreFile(path);
   if (reopened.launcherControl.storeRevision !== expectedRevision + 1 || reopened.coordinatorPayloadScj1 !== current.coordinatorPayloadScj1) {

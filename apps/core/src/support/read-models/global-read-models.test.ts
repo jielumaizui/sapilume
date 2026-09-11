@@ -50,7 +50,7 @@ describe('global Support read models', () => {
     const { database, store, workshop, needsAttention, maintenance } = await setup();
     database.run(
       `UPDATE cg_revisions
-       SET temporal_validity='EFFECTIVE_WINDOW', expires_at_ms=19
+       SET temporal_validity='EXPIRES_AT', expires_at_ms=19
        WHERE cognitive_revision_id='revision-1'`,
     );
     const quality = new CognitionQuality({
@@ -84,7 +84,7 @@ describe('global Support read models', () => {
     await drainReadModels(maintenance, 20);
     database.run(
       `UPDATE cg_revisions
-       SET temporal_validity='EFFECTIVE_WINDOW', expires_at_ms=19
+       SET temporal_validity='EXPIRES_AT', expires_at_ms=19
        WHERE cognitive_revision_id='revision-1'`,
     );
     const quality = new CognitionQuality({

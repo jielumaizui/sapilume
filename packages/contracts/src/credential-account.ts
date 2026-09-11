@@ -31,10 +31,9 @@ export function installationAgentBindingCredentialAccountV2(installationId: stri
 }
 
 /**
- * Keychain service name for CognitionModelProfile secrets, written by the
- * core only (F1-02). The database stores the account reference and the
- * secret's SHA-256 fingerprint; the secret itself never leaves the OS
- * credential store.
+ * OS credential service name for model profile secrets, written by Core.
+ * The database stores the account reference and SHA-256 fingerprint;
+ * authorized model calls read the secret through the credential store.
  */
 export function modelProfileCredentialService(role: 'LLM' | 'EMBEDDING' | 'RERANKER'): string {
   return `com.sapilume.cognition-model.${role.toLowerCase()}`;

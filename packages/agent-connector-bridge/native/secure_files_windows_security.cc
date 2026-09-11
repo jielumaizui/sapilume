@@ -152,7 +152,7 @@ bool reparse_free(napi_env env, HANDLE handle, const std::string& path, const ch
 
 bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const std::wstring& name, ACCESS_MASK access,
              ULONG disposition, ULONG options, const std::string& display_path, const char* code, WindowsHandle* output,
-             ULONG_PTR* creation_information, ULONG share_access) {
+             ULONG_PTR* creation_information, ULONG share_access, ULONG object_attributes) {
   if (create_file == nullptr) {
     throw_error(env, "CONNECTOR_PATH_PLATFORM_UNAVAILABLE", "NtCreateFile is unavailable");
     return false;
@@ -169,7 +169,7 @@ bool nt_open(napi_env env, NtCreateFileFunction create_file, HANDLE root, const 
   attributes.Length = sizeof(attributes);
   attributes.RootDirectory = root;
   attributes.ObjectName = &object_name;
-  attributes.Attributes = OBJ_CASE_INSENSITIVE;
+  attributes.Attributes = object_attributes;
   IO_STATUS_BLOCK status_block{};
   HANDLE handle = INVALID_HANDLE_VALUE;
   const NTSTATUS status =
@@ -414,16 +414,16 @@ bool expected_windows_regular_identity(napi_env env, const WindowsFileSnapshot& 
 }
 
 bool windows_native_descriptor(napi_env env, WindowsHandle* handle, const std::string& path, napi_value* output) {
-  const HANDLE raw = handle->release();
+  const HANDLE raw = handle->get();
   // Create the descriptor inside Node's libuv so node:fs uses the same CRT table.
   const int descriptor = uv_open_osfhandle(raw);
   if (descriptor == -1) {
     const int error = errno;
-    CloseHandle(raw);
     throw_error(env, "CONNECTOR_PATH_OPEN_FAILED",
                 "libuv descriptor conversion failed: " + path + " (" + std::strerror(error) + ")");
     return false;
   }
+  handle->release();
   napi_create_int32(env, descriptor, output);
   return true;
 }

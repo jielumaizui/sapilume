@@ -55,14 +55,18 @@ export function InspectorProvider({ children }: { children: ReactNode }) {
   }, [location.hash, location.pathname, location.search, location.state, navigate]);
 
   useEffect(() => {
+    let focusFrame: number | undefined;
     if (previousDescriptor.current !== null && descriptor === null) {
       const target = returnFocus.current;
       returnFocus.current = null;
       if (target?.isConnected) {
-        requestAnimationFrame(() => target.focus());
+        focusFrame = requestAnimationFrame(() => target.focus());
       }
     }
     previousDescriptor.current = descriptor;
+    return () => {
+      if (focusFrame !== undefined) cancelAnimationFrame(focusFrame);
+    };
   }, [descriptor]);
 
   const value = useMemo<InspectorContextValue>(() => ({ descriptor, openInspector, closeInspector }), [closeInspector, descriptor, openInspector]);

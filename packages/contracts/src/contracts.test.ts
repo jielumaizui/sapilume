@@ -6,6 +6,7 @@ import {
   AgentConnectorContextDeliveryResponseSchema,
   AgentConnectorEventEnvelopeSchema,
   agentConnectorAcceptanceIsSuccessful,
+  agentConnectorContextForInjection,
   agentConnectorCapabilityFingerprint,
 } from './agent-connector-contract.js';
 import { CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-connector-extension-contract.js';
@@ -187,5 +188,16 @@ describe('shared connector contracts', () => {
         expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, ...payloadForMask(mask), outcome }).success).toBe(mask === 0);
       }
     }
+  });
+
+  it('exposes host-injectable Context only for PREPARED results', () => {
+    const frozen = {
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+      contextPackIdentity: 'pack',
+      runId: 'run',
+      explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: [] as string[] },
+    } as const;
+    expect(agentConnectorContextForInjection({ ...frozen, outcome: 'PREPARED', contextText: 'context' })).toBe('context');
+    expect(agentConnectorContextForInjection({ ...frozen, outcome: 'EMPTY', contextText: '' })).toBeNull();
   });
 });

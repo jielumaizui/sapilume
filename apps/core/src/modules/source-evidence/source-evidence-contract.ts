@@ -371,6 +371,7 @@ export interface ConversationStreamWindowTurn {
 }
 
 export interface ConversationStreamWindow {
+  readonly orderGap: { readonly code: 'ACCEPTANCE_ORDER_UNKNOWN'; readonly sourceRevisionId: string; readonly sourceId: string } | null;
   readonly turns: readonly ConversationStreamWindowTurn[];
   readonly pageComplete: boolean;
   readonly latestRevision: {

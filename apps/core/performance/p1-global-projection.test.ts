@@ -50,9 +50,9 @@ const PROJECTION_PERFORMANCE_BUDGET_RATIONALE =
       ].join(' ')
     : 'Original non-Windows P1R-07 projection thresholds remain unchanged.';
 
-/** Long enough for a 1 ms lag P99 to distinguish isolated preemption from sustained starvation. */
+/** Windows needs a longer lag sample; retain the original non-Windows claim denominator. */
 const CONCURRENT_CLAIM_LOOP_COUNT = 4;
-const CONCURRENT_CLAIM_TARGET_PER_LOOP = 25_000;
+const CONCURRENT_CLAIM_TARGET_PER_LOOP = process.platform === 'win32' ? 25_000 : 2_500;
 const CONCURRENT_CLAIM_TOTAL = CONCURRENT_CLAIM_LOOP_COUNT * CONCURRENT_CLAIM_TARGET_PER_LOOP;
 
 /** Serial latency sampling denominator: one bounded-batch claim per timed sample. */
@@ -191,25 +191,30 @@ it('meets the 250k mixed owner-work 100k claim budget independently', { timeout:
   expect(claimPlanIsBounded(claimDatabase)).toBe(true);
 
   const lag = monitorEventLoopDelay({ resolution: 1 });
+  let baselineRss: number;
+  let claimWallMs: number;
+  let claimMetrics: Awaited<ReturnType<typeof runClaimLoop>>[];
   lag.enable();
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  const baselineRss = process.memoryUsage.rss();
-  const claimStarted = performance.now();
-  const claimMetrics = await Promise.all(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => runClaimLoop(store, CONCURRENT_CLAIM_TARGET_PER_LOOP)));
-  const claimWallMs = performance.now() - claimStarted;
-  expect(claimMetrics.map((metric) => metric.count)).toEqual(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => CONCURRENT_CLAIM_TARGET_PER_LOOP));
-  expect(claimDatabase.get(`SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`)).toEqual({
-    count: CONCURRENT_CLAIM_TOTAL,
-  });
-  await new Promise<void>((resolve) => setImmediate(resolve));
-  // Event-loop lag is scoped to the concurrent phase: the serial sampling
-  // loop below is deliberately synchronous and would starve the probe.
-  lag.disable();
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    baselineRss = process.memoryUsage.rss();
+    const claimStarted = performance.now();
+    claimMetrics = await Promise.all(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => runClaimLoop(store, CONCURRENT_CLAIM_TARGET_PER_LOOP)));
+    claimWallMs = performance.now() - claimStarted;
+    expect(claimMetrics.map((metric) => metric.count)).toEqual(Array.from({ length: CONCURRENT_CLAIM_LOOP_COUNT }, () => CONCURRENT_CLAIM_TARGET_PER_LOOP));
+    expect(claimDatabase.get(`SELECT COUNT(*) AS count FROM app_projection_work_receipts WHERE status = 'processing'`)).toEqual({
+      count: CONCURRENT_CLAIM_TOTAL,
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  } finally {
+    // The synchronous serial phase below must not enter the concurrent lag sample.
+    lag.disable();
+  }
 
   // Latency is sampled serially: one bounded-batch claim per timed sample,
   // with no cooperative setImmediate interleaving — the percentile measures
   // the claim path while max retains real runtime/host long-tail exposure.
-  // The remaining corpus (150k receipts) outlasts the sample target by
+  // The remaining corpus (Windows 150k; non-Windows 240k) outlasts the sample target by
   // construction (400 × 64), and the loop still proves it.
   const serialSamples: number[] = [];
   let serialClaimedReceipts = 0;

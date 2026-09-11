@@ -14,6 +14,17 @@ const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fi
 const BINDING_CREDENTIAL = 'test-connector-bootstrap-credential-long';
 const BINDING_SECRET = 'test-binding-secret-long-enough';
 
+function closeServer(server: Server): Promise<void> {
+  if (process.platform === 'win32' && !server?.listening) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    server.close((error) => {
+      if (process.platform === 'win32' && error !== undefined) reject(error);
+      else resolve();
+    });
+    if (process.platform === 'win32') server.closeAllConnections();
+  });
+}
+
 interface RecordedCall {
   path: string;
   body: unknown;
@@ -139,7 +150,13 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
         );
       });
     });
-    await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
     port = (server.address() as AddressInfo).port;
 
     writeFileSync(
@@ -158,7 +175,22 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   });
 
   afterEach(async () => {
-    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    if (process.platform === 'win32') {
+      const failures: unknown[] = [];
+      try {
+        await closeServer(server);
+      } catch (error) {
+        failures.push(error);
+      }
+      try {
+        if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+      } catch (error) {
+        failures.push(error);
+      }
+      if (failures.length > 0) throw new AggregateError(failures, 'hook preflight fixture cleanup failed');
+      return;
+    }
+    await closeServer(server);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -368,7 +400,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   });
 
   it('writes a bounded content-free GapMarker when core cannot evaluate', { timeout: 15_000 }, async () => {
-    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    await closeServer(server);
     // A dead port with a stale descriptor makes core unreachable; the
     // kickstart target intentionally does not exist.
     await expect(handleUserPromptEvent(promptEvent(), environment())).rejects.toThrow();
@@ -386,6 +418,6 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     expect(JSON.stringify(marker)).not.toContain('Reply with exactly: ok');
     expect(JSON.stringify(marker)).not.toContain(promptEvent().sessionId);
 
-    server = createServer(); // placeholder for afterEach
+    if (process.platform !== 'win32') server = createServer(); // baseline placeholder for afterEach
   });
 });

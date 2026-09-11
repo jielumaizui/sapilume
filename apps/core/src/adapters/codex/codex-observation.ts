@@ -293,7 +293,7 @@ export function codexObservedState(
       configurationName: { zh: 'MCP', en: 'MCP' },
       installed: plugin.pluginInstalled,
       version: plugin.installedVersion,
-      configured: plugin.mcpServerConfigured,
+      configured: plugin.pluginInstalled && plugin.mcpServerConfigured,
     },
   };
   const result = (state: AgentConnectionState, reasonCode: keyof typeof CODEX_CONNECTION_REASONS | null): AgentObservedState => ({
@@ -305,7 +305,7 @@ export function codexObservedState(
   if (detection.codexInstallationIdError !== null) return result('ERROR', 'CODEX_PROBE_FAILED');
   if (usable) {
     if (plugin.error !== null) return result('ERROR', 'CODEX_PROBE_FAILED');
-    if (!plugin.marketplaceRegistered || plugin.installedVersion === null) {
+    if (!plugin.marketplaceRegistered || !plugin.pluginRegistered || plugin.installedVersion === null) {
       return result('CONNECTING', 'CODEX_PLUGIN_NOT_INSTALLED');
     }
     if (!plugin.pluginEnabled) return result('CONNECTING', 'CODEX_PLUGIN_DISABLED');

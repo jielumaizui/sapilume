@@ -1,4 +1,17 @@
+import { execFileSync } from 'node:child_process';
 import { validateP206IClosurePredicateV3, validateP206IReleaseBoundary } from './p2-standing-closure-predicate-v3.mjs';
+
+export function isFirstParentAncestor(root, ancestor, descendant, strict) {
+  if (strict && ancestor === descendant) return false;
+  return execFileSync('git', ['rev-list', '--first-parent', descendant], {
+    cwd: root,
+    encoding: 'utf8',
+    maxBuffer: 4 * 1024 * 1024,
+  })
+    .trim()
+    .split(/\r?\n/u)
+    .includes(ancestor);
+}
 
 export const SUPERSEDED_MARKER = 'CURRENT_STANDING_SUPERSEDES_THIS_POINT_IN_TIME_SECTION';
 
@@ -111,14 +124,14 @@ const RELIABILITY_MILESTONES = [
     localStatus: IN_PROGRESS,
     currentSlice: 'P2_06I_WINDOWS_VALIDATION_IN_PROGRESS',
     nextSlice: 'NEXT_SLICE_NOT_STARTED',
-    migrationMaximums: [31, 32],
+    migrationMaximums: [31, 32, 33],
   },
   {
     slice: 'I',
     localStatus: LOCAL_VERIFIED,
     currentSlice: 'P2_06I_WINDOWS_VALIDATION_CLOSED',
     nextSlice: 'NEXT_SLICE_NOT_STARTED',
-    migrationMaximums: [31, 32],
+    migrationMaximums: [31, 32, 33],
     requiresClosure: true,
   },
 ];
@@ -169,7 +182,7 @@ export function validateRestoreSchemaClassification(binding) {
   }
   addError(errors, binding.sha256 === binding.expectedSha256, 'portable restore schema classification digest drifted');
   const objects =
-    binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' && binding.registry.schemaVersion === 32 && Array.isArray(binding.registry.objects)
+    binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' && binding.registry.schemaVersion === 33 && Array.isArray(binding.registry.objects)
       ? binding.registry.objects
       : null;
   if (objects === null || typeof binding.design !== 'string') {

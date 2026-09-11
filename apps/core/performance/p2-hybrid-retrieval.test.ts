@@ -23,6 +23,29 @@ const pools: ContextWorkerPool[] = [];
 const CHILD_RSS_MAX_BYTES = 256 * 1024 * 1024;
 
 afterEach(async () => {
+  if (process.platform === 'win32') {
+    const results = await Promise.allSettled(pools.splice(0).map(async (pool) => pool.close()));
+    const failures: unknown[] = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+    const cleanups = [
+      ...databases
+        .splice(0)
+        .reverse()
+        .map((database) => () => database.close()),
+      ...roots
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ];
+    for (const cleanup of cleanups) {
+      try {
+        cleanup();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'hybrid retrieval fixture cleanup failed');
+    return;
+  }
   await Promise.all(pools.splice(0).map((pool) => pool.close()));
   while (databases.length > 0) databases.pop()?.close();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });

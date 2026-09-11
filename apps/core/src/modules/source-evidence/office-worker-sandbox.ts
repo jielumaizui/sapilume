@@ -108,7 +108,7 @@ function macosProfile(entryPath: string, stagingDir: string): string {
   ].join('');
 }
 
-/** The only production launcher for untrusted Office parser code. */
+/** Non-Windows production launcher for untrusted Office parser code. */
 export function officeWorkerLaunch(entryPath: string, stagingDir: string, memoryMb: number): OfficeWorkerLaunch {
   const permissions = nodePermissionArgs(entryPath, stagingDir, memoryMb);
   return {

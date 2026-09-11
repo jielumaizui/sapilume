@@ -1,22 +1,27 @@
 // @vitest-environment happy-dom
 
 import type { GardenSummaryResponse } from '@sapilume/core/control-center/discovery-contract';
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { sessionFixture } from '../../test-support/session-fixture';
 import { GardenExperience } from './GardenExperience';
 
 const { gardenSummary } = vi.hoisted(() => ({ gardenSummary: vi.fn() }));
+let currentSession = sessionFixture();
 
 vi.mock('../../api/discovery-client', () => ({ discoveryClient: { gardenSummary } }));
-vi.mock('../../session/SessionProvider', () => ({ useSession: () => ({ session: sessionFixture() }) }));
+vi.mock('../../session/SessionProvider', () => ({ useSession: () => ({ session: currentSession }) }));
 vi.mock('../../preferences/UiPreferencesProvider', () => ({
   useUiPreferences: () => ({ resolvedTheme: 'dawn', resolvedMotion: 'full' }),
 }));
 vi.mock('./GardenExperienceSections', () => ({
   GardenHero: ({ formingCount }: { formingCount: number }) => <output data-testid="forming-count">{formingCount}</output>,
-  GardenEcosystem: () => null,
+  GardenEcosystem: ({ manualPause, onPauseChange }: { manualPause: boolean; onPauseChange: (value: boolean) => void }) => (
+    <button data-testid="manual-pause" aria-pressed={manualPause} onClick={() => onPauseChange(!manualPause)}>
+      Pause
+    </button>
+  ),
   GardenLowerPanels: () => null,
 }));
 
@@ -47,8 +52,11 @@ describe('Garden read-model convergence', () => {
   let inFlight: number;
   let maxInFlight: number;
   let aborted: number;
+  let previousManualPause: string | null;
 
   beforeEach(() => {
+    previousManualPause = window.localStorage.getItem('sapilume.garden.manual-pause.v1');
+    currentSession = sessionFixture();
     vi.useFakeTimers();
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     container = document.createElement('div');
@@ -94,9 +102,83 @@ describe('Garden read-model convergence', () => {
   });
 
   afterEach(async () => {
-    if (root !== null) await act(async () => root?.unmount());
-    container.remove();
-    vi.useRealTimers();
+    const failures: unknown[] = [];
+    try {
+      if (root !== null) await act(async () => root?.unmount());
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      if (previousManualPause === null) window.localStorage.removeItem('sapilume.garden.manual-pause.v1');
+      else window.localStorage.setItem('sapilume.garden.manual-pause.v1', previousManualPause);
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      container.remove();
+      vi.useRealTimers();
+    }
+    if (failures.length > 0) throw new AggregateError(failures, 'Garden fixture cleanup failed');
+  });
+
+  it('hides an invalidated summary at commit while retaining the manual pause preference', async () => {
+    let resolve!: (value: GardenSummaryResponse) => void;
+    gardenSummary
+      .mockReset()
+      .mockResolvedValueOnce(summary('CURRENT', 7))
+      .mockReturnValueOnce(
+        new Promise<GardenSummaryResponse>((done) => {
+          resolve = done;
+        }),
+      );
+    const observations: boolean[] = [];
+    function ObserveCommit({ changed }: { changed: boolean }) {
+      useLayoutEffect(() => {
+        if (changed) observations.push(container.querySelector('[data-testid="forming-count"]') === null);
+      }, [changed]);
+      return null;
+    }
+    const render = (changed: boolean) =>
+      root?.render(
+        <>
+          <GardenExperience eyebrow="Garden" />
+          <ObserveCommit changed={changed} />
+        </>,
+      );
+    try {
+      await act(async () => {
+        render(false);
+      });
+      expect(container.querySelector('[data-testid="forming-count"]')?.textContent).toBe('7');
+      const pause = container.querySelector<HTMLButtonElement>('[data-testid="manual-pause"]')!;
+      if (pause.getAttribute('aria-pressed') !== 'true')
+        await act(async () => {
+          pause.click();
+        });
+      currentSession = {
+        ...currentSession,
+        readModels: {
+          ...currentSession.readModels,
+          garden: {
+            ...currentSession.readModels.garden,
+            permissionGeneration: currentSession.readModels.garden.permissionGeneration + 1,
+          },
+        },
+      };
+      await act(async () => {
+        render(true);
+      });
+      expect(observations).toEqual([true]);
+      expect(gardenSummary).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        resolve(summary('CURRENT', 8));
+      });
+      expect(container.querySelector('[data-testid="forming-count"]')?.textContent).toBe('8');
+      expect(container.querySelector('[data-testid="manual-pause"]')?.getAttribute('aria-pressed')).toBe('true');
+    } finally {
+      await act(async () => {
+        resolve(summary('CURRENT', 8));
+      });
+    }
   });
 
   it('lets a 400ms healthy read settle before scheduling the next poll', async () => {

@@ -68,8 +68,7 @@ export class InMemorySecureCredentialStore implements InstallationCredentialStor
 /**
  * Platform Adapter seam. Domain and application code never hardcode OS
  * paths, browser commands or launcher mechanics; they depend on this port.
- * F0-01 only needs a data directory and browser opening; the current-user
- * launcher arrives with its F0-11 distribution consumer.
+ * Installation lifecycle capabilities are exposed separately below.
  */
 export interface PlatformAdapter {
   readonly kind: string;

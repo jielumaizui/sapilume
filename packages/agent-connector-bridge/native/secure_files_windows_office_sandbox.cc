@@ -496,7 +496,7 @@ napi_value windows_pin_office_sandbox_process(napi_env env, napi_callback_info i
     throw_windows_error(env, kOfficeSandboxUnavailable, std::to_string(pid), GetLastError());
     return nullptr;
   }
-  const std::string identity = office_process_identity(created);
+  const std::string identity = format_filetime_utc(created);
   if (identity.empty() || !exact_process_parent(env, pid, parent_pid) ||
       !exact_process_image(env, process.get(), pid, wide_launcher_path))
     return nullptr;

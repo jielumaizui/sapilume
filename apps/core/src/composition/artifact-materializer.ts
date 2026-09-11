@@ -28,6 +28,7 @@ export interface MaterializedArtifactRoot {
   readonly root: string;
   readonly rootIdentity: RootIdentityV1;
   readonly files: readonly ArtifactFileV1[];
+  readonly inventoryBytes: Uint8Array;
   readonly inventoryDigest: string;
 }
 
@@ -490,13 +491,13 @@ export function materializeArtifactRoot(input: {
     const existingRootIdentity = rootIdentityV1(existing.path, invalid, input.platform);
     existingSecurity.attestTree({ directories: expectedDirectories, files: expectedFilePaths });
     const inventory = { schema: input.inventorySchema, ...input.inventoryFields, files: actual };
+    const inventoryBytes = Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8');
     return {
       root: existing.path,
       rootIdentity: existingRootIdentity,
       files: actual,
-      inventoryDigest: createHash('sha256')
-        .update(Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8'))
-        .digest('hex'),
+      inventoryBytes,
+      inventoryDigest: createHash('sha256').update(inventoryBytes).digest('hex'),
     };
   }
   const stagingLeaf = input.stagingLeaf ?? `staging-${randomUUID()}`;
@@ -536,13 +537,13 @@ export function materializeArtifactRoot(input: {
     copySecurity.attestTree({ directories: expectedDirectories, files: expectedFilePaths });
     if (!sameFiles(publishedFiles, expected)) throw invalid('published inventory differs from staging');
     const inventory = { schema: input.inventorySchema, ...input.inventoryFields, files: publishedFiles };
-    const inventoryDigest = createHash('sha256')
-      .update(Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8'))
-      .digest('hex');
+    const inventoryBytes = Buffer.from(canonicalJsonScj1(inventory, invalid), 'utf8');
+    const inventoryDigest = createHash('sha256').update(inventoryBytes).digest('hex');
     return {
       root: publishedRoot.path,
       rootIdentity: publishedRootIdentity,
       files: publishedFiles,
+      inventoryBytes,
       inventoryDigest,
     };
   } catch (error) {

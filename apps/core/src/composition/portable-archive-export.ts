@@ -218,7 +218,7 @@ export class PortableArchiveExportCoordinator {
         let pinCount = 0;
         let contentBytes = 0;
         let previousContentId: string | null = null;
-        for (const content of sourceEvidence.contentMetadata()) {
+        for (const content of sourceEvidence.contentMetadata('key')) {
           if (!content.hasPayload) continue;
           if (previousContentId !== null && Buffer.compare(Buffer.from(content.contentId), Buffer.from(previousContentId)) <= 0) throw invalid('pins');
           const pin: PortableContentPin = {
@@ -319,6 +319,7 @@ export class PortableArchiveExportCoordinator {
       }
     } catch (error) {
       const primary = error instanceof PortableArchiveExportError ? error : invalid('snapshot');
+      if (this.platformPolicy.strictCleanupReceipts && primary !== error) Object.defineProperty(primary, 'cause', { value: error });
       const deferredCleanup = this.platformPolicy.snapshot.deferredCleanup(error);
       if (deferredCleanup !== null) {
         const registrationFailure = this.deferredSnapshotCleanup.retain(operationId, deferredCleanup, input.nowMs);
@@ -487,7 +488,7 @@ export class PortableArchiveExportCoordinator {
                 for (const codec of codecs) {
                   for (const record of codec.records(sources, origins)) yield { kind: 'OWNER_RECORD', record };
                 }
-                for (const content of sourceEvidence.contentMetadata()) {
+                for (const content of sourceEvidence.contentMetadata('key')) {
                   if (!content.hasPayload) continue;
                   const chunks = sourceEvidence.contentPayloadChunks(content.contentId, content.byteLength);
                   if (chunks === null) throw invalid('content');
@@ -625,6 +626,7 @@ export class PortableArchiveExportCoordinator {
       return { sha256, bytes: publishedFile.size };
     } catch (error) {
       const primary = error instanceof PortableArchiveExportError ? error : invalid('archive');
+      if (this.platformPolicy.strictCleanupReceipts && primary !== error) Object.defineProperty(primary, 'cause', { value: error });
       // Once PUBLISHING is durable, a physical no-replace link may already
       // exist even when the call that created or checked it throws.  Its exact
       // intent is the sole recovery authority; a generic failure cleanup must

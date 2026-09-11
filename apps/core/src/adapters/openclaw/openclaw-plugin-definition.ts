@@ -16,9 +16,6 @@ export interface OpenClawPluginExpectation {
   readonly installationId: string;
 }
 
-function quoted(value: string): string {
-  return JSON.stringify(value);
-}
 function json(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
@@ -28,12 +25,12 @@ export function openClawPluginEntrySource(expectation: OpenClawPluginExpectation
   return [
     SAPILUME_OPENCLAW_PLUGIN_HEADER,
     'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";',
-    `import { createSapilumeOpenClawPlugin } from ${quoted(pathToFileURL(expectation.bridgePluginPath).href)};`,
+    `import { createSapilumeOpenClawPlugin } from ${JSON.stringify(pathToFileURL(expectation.bridgePluginPath).href)};`,
     [
       'export default definePluginEntry(createSapilumeOpenClawPlugin({ bridgeEnvironment: { dataDir: ',
-      quoted(expectation.dataDir),
+      JSON.stringify(expectation.dataDir),
       ', installationIdPath: ',
-      quoted(expectation.installationIdPath),
+      JSON.stringify(expectation.installationIdPath),
       ' } }));',
     ].join(''),
     '',

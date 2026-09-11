@@ -1,8 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { sessionFixture } from '../test-support/session-fixture';
-import { replaceAgents, replaceDataUses, replaceUserControl } from './session-state';
+import { replaceAgents, replaceDataUses, replaceUserControl, sessionIdentity } from './session-state';
 
 describe('session slice replacement', () => {
+  it('binds transient identity to installation, user and session without tying it to refresh or CSRF', () => {
+    const current = sessionFixture();
+    expect(sessionIdentity({ ...current, csrfToken: 'rotated', diagnostics: { ...current.diagnostics } })).toBe(sessionIdentity(current));
+    for (const changed of [
+      { ...current, installationId: 'another-installation' },
+      { ...current, userControl: { ...current.userControl, userId: 'another-user' } },
+      { ...current, sessionId: 'another-session' },
+    ])
+      expect(sessionIdentity(changed)).not.toBe(sessionIdentity(current));
+    expect(sessionIdentity(null)).not.toBe(sessionIdentity(current));
+    expect(sessionIdentity({ ...current, installationId: 'a:b', userControl: { ...current.userControl, userId: 'c' } })).not.toBe(
+      sessionIdentity({ ...current, installationId: 'a', userControl: { ...current.userControl, userId: 'b:c' } }),
+    );
+  });
+
   it('replaces only UserControl for a UserControl command', () => {
     const current = sessionFixture();
     const next = replaceUserControl(current, {

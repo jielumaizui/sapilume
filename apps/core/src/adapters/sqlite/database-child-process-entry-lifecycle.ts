@@ -60,11 +60,13 @@ export function createDatabaseChildProcessIpcLifecycle(channel: NodeJS.Process =
     settleProgressWaiters();
   };
   const parentDisconnected = (): void => {
+    channel.removeListener('disconnect', parentDisconnected);
     fail(new DatabaseChildParentDisconnected());
     disconnectDeadline ??= setTimeout(() => channel.exit(70), DATABASE_CHILD_PARENT_DISCONNECT_DEADLINE_MS);
     disconnectDeadline.unref();
   };
   channel.once('disconnect', parentDisconnected);
+  if (!channel.connected) parentDisconnected();
 
   const assertParentConnected = (): void => {
     if (closed || sendFailure !== undefined || send === undefined || !channel.connected) {

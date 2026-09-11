@@ -52,6 +52,7 @@ function owners(
     readonly humanExportStop?: () => Promise<void>;
     readonly contextClose?: () => Promise<void>;
     readonly officeClose?: () => Promise<void>;
+    readonly cliClose?: () => Promise<void>;
     readonly database?: ReturnType<typeof databaseOwner>;
   } = {},
 ) {
@@ -67,6 +68,7 @@ function owners(
     humanReadableExport: { stop: vi.fn(input.humanExportStop ?? (async () => undefined)) },
     context: { close: vi.fn(input.contextClose ?? (async () => undefined)) },
     officeParsePool: { close: vi.fn(input.officeClose ?? (async () => undefined)) },
+    cliProcesses: { close: vi.fn(input.cliClose ?? (async () => undefined)) },
     database: input.database ?? databaseOwner(),
   };
 }
@@ -145,9 +147,10 @@ it('holds Windows database retirement until the human-readable export writer dra
   expect(input.database.closeRetiredWriteAheadLog).toHaveBeenCalledOnce();
 });
 
-it('does not drain or close the database while a Windows child process is unsettled', async () => {
-  const childFailure = new Error('OFFICE_CHILD_STILL_LIVE');
-  const input = owners({ officeClose: vi.fn().mockRejectedValueOnce(childFailure).mockResolvedValue(undefined) });
+it.each(['officeClose', 'cliClose'] as const)('does not drain or close the database while Windows %s is unsettled', async (owner) => {
+  const childFailure = new Error('CHILD_STILL_LIVE');
+  const childClose = vi.fn().mockRejectedValueOnce(childFailure).mockResolvedValue(undefined);
+  const input = owners({ [owner]: childClose });
   const lifecycle = createWindowsCoreStackLifecycle(input as never);
 
   const first = await retireWindowsCoreStackDatabase(lifecycle, input.database as never);
@@ -164,7 +167,7 @@ it('does not drain or close the database while a Windows child process is unsett
 
   const second = await retireWindowsCoreStackDatabase(lifecycle, input.database as never);
   expect(second).toMatchObject({ phase: 'COMPLETE', databaseClosed: true, serializationSafe: true });
-  expect(input.officeParsePool.close).toHaveBeenCalledTimes(2);
+  expect(childClose).toHaveBeenCalledTimes(2);
   expect(input.context.close).toHaveBeenCalledOnce();
   expect(input.database.drainWriteAheadLogCheckpoint).toHaveBeenCalledOnce();
   expect(input.database.closeRetiredWriteAheadLog).toHaveBeenCalledOnce();

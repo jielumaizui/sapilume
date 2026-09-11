@@ -9,6 +9,7 @@ import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { openDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
+import { productionResourceCleanupPolicy } from '../src/support/resource-cleanup.js';
 
 const EPISODES = 64;
 const HEADS_PER_EPISODE = 64;
@@ -16,7 +17,16 @@ const EXPECTED_CUTS = EPISODES * (HEADS_PER_EPISODE / 8);
 const SCHEDULE_BUDGET_MS = 5_000;
 const MERGE_BUDGET_MS = 5_000;
 const directory = mkdtempSync(join(tmpdir(), 'sapilume-consolidation-performance-'));
-const database = openDatabase(join(directory, 'sapilume.db'), 5_000);
+const database = (() => {
+  try {
+    return openDatabase(join(directory, 'sapilume.db'), 5_000);
+  } catch (error) {
+    if (process.platform !== 'win32') throw error;
+    return productionResourceCleanupPolicy.rethrow(error, 'consolidation performance fixture initialization failed', [
+      () => rmSync(directory, { recursive: true, force: true }),
+    ]);
+  }
+})();
 let repository: SqliteCognitionRepository;
 
 beforeAll(() => {
@@ -146,8 +156,10 @@ beforeAll(() => {
 }, 30_000);
 
 afterAll(() => {
-  database.close();
-  rmSync(directory, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('consolidation performance fixture cleanup failed', [
+    () => database.close(),
+    () => rmSync(directory, { recursive: true, force: true }),
+  ]);
 });
 
 describe('P2-03B/C consolidation and semantic merge backlog performance', () => {

@@ -5,15 +5,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { SqliteWebSessionRepository } from './web-session-repository.js';
 
 let database: SqliteDatabase | undefined;
 let directory: string | undefined;
 
 afterEach(() => {
-  vi.restoreAllMocks();
-  database?.close();
-  if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('web session fixture cleanup failed', [
+    () => vi.restoreAllMocks(),
+    () => database?.close(),
+    () => {
+      if (directory !== undefined) rmSync(directory, { recursive: true, force: true });
+    },
+  ]);
   database = undefined;
   directory = undefined;
 });

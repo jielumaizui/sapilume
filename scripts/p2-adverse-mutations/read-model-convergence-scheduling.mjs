@@ -1,4 +1,67 @@
 export const mutations = [
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Hive retains canvas cells across an invalidated revision',
+          target: 'apps/control-center/src/pages/CognitionHivePage.tsx',
+          search: 'tileSnapshot?.revision === cacheRevision ? tileSnapshot.value : null',
+          replacement: 'tileSnapshot?.value ?? null',
+          package: '@sapilume/control-center',
+          suite: 'src/pages/CognitionHivePage.test.tsx',
+        },
+        {
+          name: 'Hive postpones invalidated canvas clearing until after paint',
+          target: 'apps/control-center/src/features/cognition-hive/HiveCanvas.tsx',
+          search: '  useLayoutEffect(() => {',
+          replacement: '  useEffect(() => {',
+          package: '@sapilume/control-center',
+          suite: 'src/pages/CognitionHivePage.test.tsx',
+        },
+        {
+          name: 'App retains an admitted import across browser session replacement',
+          target: 'apps/control-center/src/App.tsx',
+          search: '<BrowserRouter key={sessionIdentity(session)}>',
+          replacement: '<BrowserRouter>',
+          package: '@sapilume/control-center',
+          suite: 'src/App.session-lifetime.test.tsx',
+        },
+        {
+          name: 'Sources retains old folder options after a read revision changes',
+          target: 'apps/control-center/src/pages/SourcesPage.tsx',
+          search: 'folderSnapshot?.revision === cacheRevision ? folderSnapshot.value : []',
+          replacement: 'folderSnapshot?.value ?? []',
+          package: '@sapilume/control-center',
+          suite: 'src/pages/SourcesPage.test.tsx',
+        },
+        {
+          name: 'Search renders a previous permission or session snapshot',
+          target: 'apps/control-center/src/app/AppShell.tsx',
+          search: 'searchSnapshot?.revision === searchRevision ? searchSnapshot.value : null',
+          replacement: 'searchSnapshot?.value ?? null',
+          package: '@sapilume/control-center',
+          suite: 'src/app/AppShell.search-concurrency.test.tsx',
+          testNamePattern: 'hides search content at commit',
+        },
+        {
+          name: 'Garden retains summary content at an invalidated revision',
+          target: 'apps/control-center/src/features/garden/GardenExperience.tsx',
+          search: 'summarySnapshot?.revision === revision ? summarySnapshot.value : null',
+          replacement: 'summarySnapshot?.value ?? null',
+          package: '@sapilume/control-center',
+          suite: 'src/features/garden/GardenExperience.convergence.test.tsx',
+          testNamePattern: 'hides an invalidated summary at commit',
+        },
+        {
+          name: 'MoC keeps old nodes clickable during a new revision read',
+          target: 'apps/control-center/src/features/cognition-hive/CognitionMocPanel.tsx',
+          search: 'nodesSnapshot?.revision === revision ? nodesSnapshot.value : null',
+          replacement: 'nodesSnapshot?.value ?? null',
+          package: '@sapilume/control-center',
+          suite: 'src/features/cognition-hive/CognitionMocPanel.test.tsx',
+          testNamePattern: 'hides the previous revision before effects',
+        },
+      ]
+    : []),
   {
     name: 'read-model convergence schedules while the current request is still in flight',
     target: 'apps/control-center/src/display-cache/use-read-model-convergence.ts',
@@ -38,8 +101,8 @@ export const mutations = [
   {
     name: 'Garden convergence ignores its admitted read lifetime',
     target: 'apps/control-center/src/features/garden/GardenExperience.tsx',
-    search: "  const convergence = useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, 'garden-summary');",
-    replacement: "  const convergence = useReadModelConvergence(summary?.readModel.readiness ?? null, false, 'garden-summary');",
+    search: '  const convergence = useReadModelConvergence(summary?.readModel.readiness ?? null, summaryBusy, revision);',
+    replacement: '  const convergence = useReadModelConvergence(summary?.readModel.readiness ?? null, false, revision);',
     package: '@sapilume/control-center',
     suite: 'src/features/garden/GardenExperience.convergence.test.tsx',
     testNamePattern: 'lets a 400ms healthy read settle before scheduling the next poll',

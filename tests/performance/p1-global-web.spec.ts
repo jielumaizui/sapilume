@@ -2,7 +2,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { type Browser, type CDPSession, chromium, expect, type Page, test } from '@playwright/test';
+import { type Browser, type BrowserContext, type CDPSession, chromium, expect, type Page, test } from '@playwright/test';
 import { hiveTilePanDistance } from '../../apps/control-center/src/features/cognition-hive/hive-viewport.js';
 import { startIsolatedCore } from '../../apps/core/performance/read-model-performance-runtime.js';
 import { buildCanonicalWebCorpus } from '../../apps/core/performance/web-performance-fixture.js';
@@ -90,13 +90,16 @@ async function waitForDisplayCache(page: Page): Promise<void> {
       page.evaluate(
         () =>
           new Promise<number>((resolve, reject) => {
-            const request = indexedDB.open('sapilume-display-cache', 3);
+            const request = indexedDB.open('sapilume-display-cache');
             request.onerror = () => reject(request.error);
             request.onsuccess = () => {
               const database = request.result;
               const transaction = database.transaction('records', 'readonly');
               const count = transaction.objectStore('records').count();
-              count.onerror = () => reject(count.error);
+              count.onerror = () => {
+                database.close();
+                reject(count.error);
+              };
               count.onsuccess = () => {
                 database.close();
                 resolve(count.result);
@@ -129,46 +132,103 @@ async function scriptWork(cdp: CDPSession): Promise<ScriptWork> {
   };
 }
 
-async function startModuleTrace(cdp: CDPSession): Promise<() => Promise<ModuleTrace>> {
+async function startModuleTrace(cdp: CDPSession, deadlineMs: number): Promise<() => Promise<ModuleTrace>> {
   let resolveStream: ((stream: string) => void) | undefined;
   let rejectStream: ((error: Error) => void) | undefined;
   const completed = new Promise<string>((resolve, reject) => {
     resolveStream = resolve;
     rejectStream = reject;
   });
-  cdp.once('Tracing.tracingComplete', ({ stream }) => {
+  const onComplete = ({ stream }: { stream?: string }) => {
     if (stream === undefined) rejectStream?.(new Error('Chromium trace completed without a stream'));
     else resolveStream?.(stream);
-  });
-  await cdp.send('Tracing.start', {
-    categories: 'devtools.timeline,v8,disabled-by-default-v8.compile',
-    transferMode: 'ReturnAsStream',
-  });
+  };
+  cdp.once('Tracing.tracingComplete', onComplete);
+  if (process.platform === 'win32') void completed.catch(() => undefined);
+  let startTimer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const starting = cdp.send('Tracing.start', {
+      categories: 'devtools.timeline,v8,disabled-by-default-v8.compile',
+      transferMode: 'ReturnAsStream',
+    });
+    if (process.platform === 'win32') {
+      await Promise.race([
+        starting,
+        new Promise<never>((_resolve, reject) => {
+          startTimer = setTimeout(
+            () => reject(new Error('Chromium trace startup exceeded the performance test budget')),
+            Math.max(0, deadlineMs - performance.now()),
+          );
+        }),
+      ]);
+    } else await starting;
+  } catch (error) {
+    if (process.platform === 'win32') cdp.off('Tracing.tracingComplete', onComplete);
+    throw error;
+  } finally {
+    clearTimeout(startTimer);
+  }
   return async () => {
-    await cdp.send('Tracing.end');
-    const stream = await completed;
-    let serialized = '';
-    for (;;) {
-      const chunk = await cdp.send('IO.read', { handle: stream });
-      serialized += chunk.data;
-      if (chunk.eof === true) break;
-    }
-    await cdp.send('IO.close', { handle: stream });
-    const events = (
-      JSON.parse(serialized) as {
-        traceEvents: Array<{ name: string; ph: string; dur?: number }>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<never>((_resolve, reject) => {
+      if (process.platform === 'win32')
+        timer = setTimeout(
+          () => reject(new Error('Chromium trace exceeded the configured performance test budget')),
+          Math.max(0, deadlineMs - performance.now()),
+        );
+    });
+    try {
+      await Promise.race([cdp.send('Tracing.end'), expired]);
+      const stream = await Promise.race([completed, expired]);
+      let serialized = '';
+      const failures: unknown[] = [];
+      try {
+        for (;;) {
+          const chunk = await Promise.race([cdp.send('IO.read', { handle: stream }), expired]);
+          serialized += chunk.data;
+          if (chunk.eof === true) break;
+        }
+        if (process.platform !== 'win32') await cdp.send('IO.close', { handle: stream });
+      } catch (error) {
+        failures.push(error);
+        throw error;
+      } finally {
+        if (process.platform === 'win32') {
+          let closeTimer: ReturnType<typeof setTimeout> | undefined;
+          try {
+            await Promise.race([
+              cdp.send('IO.close', { handle: stream }),
+              new Promise<never>((_resolve, reject) => {
+                closeTimer = setTimeout(() => reject(new Error('Chromium trace stream did not close')), 2_000);
+              }),
+            ]);
+          } catch (error) {
+            if (failures.length > 0) throw new AggregateError([...failures, error], 'Chromium trace read and close failed');
+            throw error;
+          } finally {
+            clearTimeout(closeTimer);
+          }
+        }
       }
-    ).traceEvents;
-    const duration = (name: string) => {
-      const matches = events.filter((event) => event.name === name && event.ph === 'X' && event.dur !== undefined);
-      if (matches.length === 0) throw new Error(`Chromium trace did not report ${name}`);
-      return matches.reduce((total, event) => total + event.dur!, 0) / 1_000;
-    };
-    return {
-      parseMs: duration('V8.ParseProgram'),
-      compileMs: duration('V8.CompileCode'),
-      evaluateMs: duration('v8.evaluateModule'),
-    };
+      const events = (
+        JSON.parse(serialized) as {
+          traceEvents: Array<{ name: string; ph: string; dur?: number }>;
+        }
+      ).traceEvents;
+      const duration = (name: string) => {
+        const matches = events.filter((event) => event.name === name && event.ph === 'X' && event.dur !== undefined);
+        if (matches.length === 0) throw new Error(`Chromium trace did not report ${name}`);
+        return matches.reduce((total, event) => total + event.dur!, 0) / 1_000;
+      };
+      return {
+        parseMs: duration('V8.ParseProgram'),
+        compileMs: duration('V8.CompileCode'),
+        evaluateMs: duration('v8.evaluateModule'),
+      };
+    } finally {
+      clearTimeout(timer);
+      if (process.platform === 'win32') cdp.off('Tracing.tracingComplete', onComplete);
+    }
   };
 }
 
@@ -195,7 +255,7 @@ async function sampleRoute(
   kind: RouteKind,
   path: string,
   ordinal: number,
-  traceModules = false,
+  traceDeadlineMs?: number,
 ): Promise<{
   coldMs: number;
   hotMs: number;
@@ -208,23 +268,26 @@ async function sampleRoute(
 }> {
   const sampleDir = join(root, `${kind}-${ordinal}`);
   mkdirSync(sampleDir);
-  copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
-  const core = await startIsolatedCore(sampleDir);
-  const context = await browser.newContext();
-  const page = await context.newPage();
-  const cdp = await context.newCDPSession(page);
-  await cdp.send('Performance.enable');
-  const finishModuleTrace = traceModules ? await startModuleTrace(cdp) : null;
-  const responseSizes: number[] = [];
-  const responseSamples: Record<string, EndpointResponseSample> = Object.fromEntries(
-    REQUIRED_API_PATHS[kind].map((requiredPath) => [requiredPath, { sampleCount: 0, maxResponseBytes: 0 }]),
-  );
+  let core: Awaited<ReturnType<typeof startIsolatedCore>> | undefined;
+  let context: BrowserContext | undefined;
+  const failures: unknown[] = [];
   const responseReads: Promise<void>[] = [];
-  page.on('response', (response) => {
-    const url = new URL(response.url());
-    if (!REQUIRED_API_PATHS[kind].includes(url.pathname)) return;
-    responseReads.push(
-      response.body().then((body) => {
+  try {
+    copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
+    core = await startIsolatedCore(sampleDir);
+    context = await browser.newContext();
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Performance.enable');
+    const finishModuleTrace = traceDeadlineMs === undefined ? null : await startModuleTrace(cdp, traceDeadlineMs);
+    const responseSizes: number[] = [];
+    const responseSamples: Record<string, EndpointResponseSample> = Object.fromEntries(
+      REQUIRED_API_PATHS[kind].map((requiredPath) => [requiredPath, { sampleCount: 0, maxResponseBytes: 0 }]),
+    );
+    page.on('response', (response) => {
+      const url = new URL(response.url());
+      if (!REQUIRED_API_PATHS[kind].includes(url.pathname)) return;
+      const reading = response.body().then((body) => {
         responseSizes.push(body.byteLength);
         const current = responseSamples[url.pathname];
         if (current === undefined) throw new Error(`unregistered required endpoint ${url.pathname}`);
@@ -232,10 +295,10 @@ async function sampleRoute(
           sampleCount: current.sampleCount + 1,
           maxResponseBytes: Math.max(current.maxResponseBytes, body.byteLength),
         };
-      }),
-    );
-  });
-  try {
+      });
+      if (process.platform === 'win32') void reading.catch(() => undefined);
+      responseReads.push(reading);
+    });
     await installBrowserState(page, core.sessionToken);
     const coldMs = await measureNavigation(page, `${core.origin}${path}`, kind);
     if (kind !== 'garden') await waitForDisplayCache(page);
@@ -255,21 +318,49 @@ async function sampleRoute(
       moduleTrace,
       responseSamples,
     };
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    await context.close();
-    await core.close();
-    rmSync(sampleDir, { recursive: true, force: true });
+    if (process.platform === 'win32') {
+      for (const cleanup of [
+        () => context?.close(),
+        async () => {
+          const results = await Promise.allSettled(responseReads);
+          for (const result of results) {
+            if (result.status === 'rejected' && !failures.includes(result.reason)) failures.push(result.reason);
+          }
+        },
+        () => core?.close(),
+        () => rmSync(sampleDir, { recursive: true, force: true }),
+      ]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
+      if (failures.length === 1) throw failures[0];
+    } else {
+      await context?.close();
+      await core?.close();
+      rmSync(sampleDir, { recursive: true, force: true });
+    }
   }
 }
 
 async function sampleHivePan(browser: Browser, baseDatabase: string, root: string): Promise<{ samples: number[]; maxLongTaskMs: number }> {
   const sampleDir = join(root, 'hive-pan');
   mkdirSync(sampleDir);
-  copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
-  const core = await startIsolatedCore(sampleDir);
-  const context = await browser.newContext();
-  const page = await context.newPage();
+  let core: Awaited<ReturnType<typeof startIsolatedCore>> | undefined;
+  let context: BrowserContext | undefined;
+  const failures: unknown[] = [];
   try {
+    copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
+    core = await startIsolatedCore(sampleDir);
+    context = await browser.newContext();
+    const page = await context.newPage();
     await installBrowserState(page, core.sessionToken);
     await page.goto(`${core.origin}/hive`);
     await meaningful(page, 'hive');
@@ -313,10 +404,25 @@ async function sampleHivePan(browser: Browser, baseDatabase: string, root: strin
       if (ordinal >= WARMUPS) samples.push(elapsedMs);
     }
     return { samples, maxLongTaskMs };
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    await context.close();
-    await core.close();
-    rmSync(sampleDir, { recursive: true, force: true });
+    if (process.platform === 'win32') {
+      for (const cleanup of [() => context?.close(), () => core?.close(), () => rmSync(sampleDir, { recursive: true, force: true })]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
+      if (failures.length === 1) throw failures[0];
+    } else {
+      await context?.close();
+      await core?.close();
+      rmSync(sampleDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -333,11 +439,12 @@ test.afterAll(() => {
 });
 
 test('P1R-08 cold startup has bounded compile, evaluation and interaction work', async () => {
+  const traceDeadlineMs = performance.now() + test.info().timeout;
   const observations = [];
   for (let ordinal = 0; ordinal < COLD_STARTUP_SAMPLES; ordinal += 1) {
     const coldBrowser = await chromium.launch({ headless: true });
     try {
-      observations.push(await sampleRoute(coldBrowser, baseDatabase, performanceRoot, 'garden', '/', ordinal, true));
+      observations.push(await sampleRoute(coldBrowser, baseDatabase, performanceRoot, 'garden', '/', ordinal, traceDeadlineMs));
     } finally {
       await coldBrowser.close();
     }
@@ -446,11 +553,14 @@ test('P1R-08 Hive pan converges within the interaction budget', async ({ browser
 test('P1R-08 virtual lists navigate all 1000 items with a bounded accessible DOM', async ({ browser }) => {
   const sampleDir = join(performanceRoot, 'virtual-list-accessibility');
   mkdirSync(sampleDir);
-  copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
-  const core = await startIsolatedCore(sampleDir);
-  const context = await browser.newContext();
-  const page = await context.newPage();
+  let core: Awaited<ReturnType<typeof startIsolatedCore>> | undefined;
+  let context: BrowserContext | undefined;
+  const failures: unknown[] = [];
   try {
+    copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
+    core = await startIsolatedCore(sampleDir);
+    context = await browser.newContext();
+    const page = await context.newPage();
     await installBrowserState(page, core.sessionToken);
     for (const [path, label] of [
       ['/sources', 'Sources list'],
@@ -472,9 +582,24 @@ test('P1R-08 virtual lists navigate all 1000 items with a bounded accessible DOM
       );
       expect(violations, `${label} serious accessibility violations`).toEqual([]);
     }
+  } catch (error) {
+    failures.push(error);
+    throw error;
   } finally {
-    await context.close();
-    await core.close();
-    rmSync(sampleDir, { recursive: true, force: true });
+    if (process.platform === 'win32') {
+      for (const cleanup of [() => context?.close(), () => core?.close(), () => rmSync(sampleDir, { recursive: true, force: true })]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+      if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
+      if (failures.length === 1) throw failures[0];
+    } else {
+      await context?.close();
+      await core?.close();
+      rmSync(sampleDir, { recursive: true, force: true });
+    }
   }
 });

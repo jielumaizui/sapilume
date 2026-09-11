@@ -7,6 +7,7 @@ import {
   type NormalizedConversationHistorySource,
   type NormalizedConversationHistoryTurn,
 } from '../agent-connector/normalized-conversation-history-reader.js';
+import { openClawWindowsPlatform } from './openclaw-platform-composition.js';
 
 export const OPENCLAW_HISTORY_READER_ID = 'openclaw-session-jsonl-v2026.7.1-2';
 export const OPENCLAW_HISTORY_READER_VERSION = 2026070102;
@@ -74,12 +75,23 @@ export class OpenClawConversationHistoryReader extends NormalizedConversationHis
   }
 }
 
+const TimestampSchema = z
+  .string()
+  .datetime()
+  .transform((value) => Date.parse(value));
+const SessionHeaderSchema = z.object({
+  type: z.literal('session'),
+  version: z.literal(3),
+  id: z.string().min(1).max(4_096),
+  timestamp: TimestampSchema,
+  cwd: z.string(),
+});
 const RecordSchema = z
   .object({
     id: z.string().min(1).max(4_096),
-    parentId: z.string().min(1).max(4_096).optional(),
+    parentId: z.string().min(1).max(4_096).nullable(),
     type: z.string().min(1).max(128),
-    timestamp: z.number().finite().nonnegative().optional(),
+    timestamp: TimestampSchema,
   })
   .passthrough();
 
@@ -121,14 +133,10 @@ function marker(record: Record<string, unknown>, transcriptSessionId: string): s
 }
 
 /** Parses OpenClaw 2026.7.1-2's public marker/parent graph without text matching. */
-export function openClawTurnsFromJsonl(
-  _nativeSessionId: string,
-  transcriptSessionId: string,
-  raw: string,
-  control: OpenClawHistoryReadControl,
-): readonly OpenClawHistoryTurn[] {
+export function openClawTurnsFromJsonl(transcriptSessionId: string, raw: string, control: OpenClawHistoryReadControl): readonly OpenClawHistoryTurn[] {
   assertOpenClawHistoryLive(control);
   const records = raw.split(/\r?\n/u).filter((line) => line.length > 0);
+  if (records.length === 0) throw new Error('OPENCLAW_JSONL_INVALID');
   if (records.length > MAX_JSONL_RECORDS) throw new Error('OPENCLAW_JSONL_RECORD_LIMIT');
   const byId = new Map<string, z.infer<typeof RecordSchema>>();
   for (let ordinal = 0; ordinal < records.length; ordinal += 1) {
@@ -140,7 +148,13 @@ export function openClawTurnsFromJsonl(
     } catch {
       throw new Error('OPENCLAW_JSONL_INVALID');
     }
+    if (ordinal === 0) {
+      const header = SessionHeaderSchema.safeParse(value);
+      if (!header.success || header.data.id !== transcriptSessionId) throw new Error('OPENCLAW_JSONL_INVALID');
+      continue;
+    }
     const parsed = RecordSchema.safeParse(value);
+    if (parsed.success && parsed.data.type === 'session') throw new Error('OPENCLAW_JSONL_INVALID');
     if (!parsed.success || byId.has(parsed.data.id)) throw new Error('OPENCLAW_JSONL_INVALID');
     byId.set(parsed.data.id, parsed.data);
   }
@@ -192,7 +206,7 @@ export function openClawTurnsFromJsonl(
       role: 'USER',
       nativeTurnId: runId,
       text: userText,
-      occurredAtMs: user.timestamp === undefined ? null : Math.round(user.timestamp),
+      occurredAtMs: user.timestamp,
       missingReason: userText === null ? 'OPENCLAW_JSONL_USER_VISIBLE_TEXT_UNAVAILABLE' : null,
     });
     turns.push({
@@ -200,12 +214,13 @@ export function openClawTurnsFromJsonl(
       role: 'ASSISTANT',
       nativeTurnId: runId,
       text: assistantText,
-      occurredAtMs: assistant.timestamp === undefined ? null : Math.round(assistant.timestamp),
+      occurredAtMs: assistant.timestamp,
       missingReason: assistantText === null ? 'OPENCLAW_JSONL_ASSISTANT_VISIBLE_TEXT_UNAVAILABLE' : null,
     });
   }
   // The parent chain, rather than timestamps, proves the order inside one
   // native turn. Preserve public JSONL order across independent turns because
   // there is no stronger cross-turn ordering identity in this surface.
+  if (openClawWindowsPlatform()) assertOpenClawHistoryLive(control);
   return turns;
 }

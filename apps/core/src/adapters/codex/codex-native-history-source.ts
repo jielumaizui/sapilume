@@ -86,23 +86,29 @@ function appendReason(reasons: string[], reason: string): void {
 function mapTurn(input: z.infer<typeof turnSchema>): CodexHistoryTurn {
   const reasons: string[] = [];
   const userMessages = input.items.flatMap((item) => {
+    if (item.type !== 'userMessage') return [];
     const parsed = userMessageSchema.safeParse(item);
-    return parsed.success ? [parsed.data] : [];
+    if (!parsed.success) throw new Error('CODEX_THREAD_READ_INVALID');
+    const textParts = parsed.data.content.flatMap((part) => {
+      if (part.type !== 'text') return [];
+      const parsed = textInputSchema.safeParse(part);
+      if (!parsed.success) throw new Error('CODEX_THREAD_READ_INVALID');
+      return [parsed.data.text];
+    });
+    return [{ textParts, hasNonText: textParts.length !== parsed.data.content.length }];
   });
   const agentMessages = input.items.flatMap((item) => {
+    if (item.type !== 'agentMessage') return [];
     const parsed = agentMessageSchema.safeParse(item);
-    return parsed.success ? [parsed.data] : [];
+    if (!parsed.success) throw new Error('CODEX_THREAD_READ_INVALID');
+    return [parsed.data];
   });
   if (userMessages.length > 1) appendReason(reasons, 'MULTIPLE_USER_MESSAGES_OMITTED');
   const user = userMessages[0];
   let userText: string | null = null;
   if (user !== undefined) {
-    const textParts = user.content.flatMap((part) => {
-      const parsed = textInputSchema.safeParse(part);
-      return parsed.success ? [parsed.data.text] : [];
-    });
-    if (textParts.length > 0) userText = textParts.join('');
-    if (textParts.length !== user.content.length) {
+    if (user.textParts.length > 0) userText = user.textParts.join('');
+    if (user.hasNonText) {
       appendReason(reasons, 'NON_TEXT_USER_INPUT_OMITTED');
     }
   }

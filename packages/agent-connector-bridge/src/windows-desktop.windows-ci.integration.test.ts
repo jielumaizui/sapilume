@@ -65,17 +65,18 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
       serviceId: 'Sapilume.Core.CI',
     });
 
-    await writeFile(
-      scriptPath,
-      [
-        `import { writeFileSync } from 'node:fs';`,
-        `writeFileSync(${JSON.stringify(runtimePath)}, JSON.stringify({ pid: process.pid, parentPid: process.ppid }));`,
-        `setTimeout(() => {}, 60_000);`,
-        '',
-      ].join('\n'),
-      'utf8',
-    );
+    const failures: unknown[] = [];
     try {
+      await writeFile(
+        scriptPath,
+        [
+          `import { writeFileSync } from 'node:fs';`,
+          `writeFileSync(${JSON.stringify(runtimePath)}, JSON.stringify({ pid: process.pid, parentPid: process.ppid }));`,
+          `setTimeout(() => {}, 60_000);`,
+          '',
+        ].join('\n'),
+        'utf8',
+      );
       credentials.create(credentialService, 'installation', 'runner-secret-✓');
       expect(credentials.inspect(credentialService, 'installation')).toBe(true);
       expect(credentials.read(credentialService, 'installation')).toBe('runner-secret-✓');
@@ -115,11 +116,23 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
       credentials.delete(credentialService, 'installation');
       expect(credentials.inspect(credentialService, 'installation')).toBe(false);
       expect(credentials.read(credentialService, 'installation')).toBeNull();
+    } catch (error) {
+      failures.push(error);
     } finally {
-      await service.uninstall(descriptor).catch(() => undefined);
-      credentials.delete(credentialService, 'installation');
-      await rm(temporaryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      for (const cleanup of [
+        () => service.uninstall(descriptor),
+        () => credentials.delete(credentialService, 'installation'),
+        () => rm(temporaryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+      ]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
     }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, 'Windows desktop task test and cleanup failed');
   }, 40_000);
 
   it('preserves a foreign same-name task and removes it only through its exact native descriptor', async () => {
@@ -139,16 +152,30 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
       readonly workingDirectory: string;
     };
     const foreignMetadata = `foreign-${nonce}`;
+    const failures: unknown[] = [];
 
     try {
       windowsDesktopNative.installWindowsCoreTask(definitionRef, rendered.program, rendered.arguments, rendered.workingDirectory, foreignMetadata);
 
       await expect(service.install(descriptor)).rejects.toThrow('WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION');
       expect(windowsDesktopNative.describeWindowsCoreTask(definitionRef)?.metadata).toBe(foreignMetadata);
+    } catch (error) {
+      failures.push(error);
     } finally {
-      windowsDesktopNative.removeWindowsCoreTaskIfExact(definitionRef, rendered.program, rendered.arguments, rendered.workingDirectory, foreignMetadata);
-      await rm(temporaryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      for (const cleanup of [
+        () =>
+          windowsDesktopNative.removeWindowsCoreTaskIfExact(definitionRef, rendered.program, rendered.arguments, rendered.workingDirectory, foreignMetadata),
+        () => rm(temporaryDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }),
+      ]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
     }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1) throw new AggregateError(failures, 'Windows foreign task test and cleanup failed');
     expect(windowsDesktopNative.describeWindowsCoreTask(definitionRef)).toBeNull();
   }, 20_000);
 });

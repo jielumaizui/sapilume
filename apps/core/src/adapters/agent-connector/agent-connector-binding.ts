@@ -104,6 +104,7 @@ export class AgentConnectorBinding {
     return this.serialized(async () => {
       let binding = this.dependencies.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
       const observedIntegrationDigest = this.dependencies.observedIntegrationDigest();
+      let createdCredential: { account: string; secretHash: string } | null = null;
       let reasonCode: 'BINDING_AUTO_REPAIRED' | null = null;
       if (binding !== null && binding.agentInstallationId !== request.connectorInstallationId) {
         return {
@@ -119,24 +120,26 @@ export class AgentConnectorBinding {
         const secret = randomBytes(32).toString('base64url');
         await this.dependencies.credentials.delete(AGENT_BINDING_CREDENTIAL_SERVICE, keychainAccount);
         await this.dependencies.credentials.create(AGENT_BINDING_CREDENTIAL_SERVICE, keychainAccount, secret);
-        binding = this.dependencies.userControl.createLocalAgentBinding({
-          agentRegistrationId: connection.agentRegistrationId,
-          agentInstallationId: request.connectorInstallationId,
-          keychainAccount,
-          secretHash: sha256Hex(secret),
-          observedPluginDefinitionDigest: observedIntegrationDigest,
-        });
+        createdCredential = { account: keychainAccount, secretHash: sha256Hex(secret) };
       } else {
         const secret = await this.dependencies.credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
         if (secret === null || sha256Hex(secret) !== binding.secretHash) {
           const regenerated = randomBytes(32).toString('base64url');
           await this.dependencies.credentials.delete(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
           await this.dependencies.credentials.create(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount, regenerated);
-          this.dependencies.userControl.replaceLocalAgentBindingCredential(binding.bindingId, binding.keychainAccount, sha256Hex(regenerated));
+          createdCredential = { account: binding.keychainAccount, secretHash: sha256Hex(regenerated) };
           reasonCode = 'BINDING_AUTO_REPAIRED';
         }
       }
-      const currentPreference = this.dependencies.userControl.getPrimaryAgentConnection(this.dependencies.agentType)?.preference;
+      const currentConnection = this.dependencies.userControl.getPrimaryAgentConnection(this.dependencies.agentType);
+      const currentPreference = currentConnection?.preference;
+      const observationChanged =
+        currentConnection?.agentRegistrationId !== connection.agentRegistrationId ||
+        !this.matchesExpectedInstallation(request.connectorInstallationId) ||
+        this.dependencies.observedIntegrationDigest() !== observedIntegrationDigest;
+      if ((currentPreference !== 'enabled' || observationChanged) && createdCredential !== null) {
+        await this.dependencies.credentials.delete(AGENT_BINDING_CREDENTIAL_SERVICE, createdCredential.account);
+      }
       if (currentPreference !== 'enabled') {
         return {
           ...base,
@@ -147,6 +150,38 @@ export class AgentConnectorBinding {
           sessionGeneration: null,
         };
       }
+      if (observationChanged) {
+        return {
+          ...base,
+          outcome: 'REBIND_REQUIRED' as const,
+          reasonCode: 'BINDING_CONFLICT' as const,
+          bindingKeychainAccount: null,
+          sessionGeneration: null,
+        };
+      }
+      if (createdCredential !== null) {
+        try {
+          if (binding === null) {
+            binding = this.dependencies.userControl.createLocalAgentBinding({
+              agentRegistrationId: connection.agentRegistrationId,
+              agentInstallationId: request.connectorInstallationId,
+              keychainAccount: createdCredential.account,
+              secretHash: createdCredential.secretHash,
+              observedPluginDefinitionDigest: observedIntegrationDigest,
+            });
+          } else {
+            this.dependencies.userControl.replaceLocalAgentBindingCredential(binding.bindingId, createdCredential.account, createdCredential.secretHash);
+          }
+        } catch (error) {
+          try {
+            await this.dependencies.credentials.delete(AGENT_BINDING_CREDENTIAL_SERVICE, createdCredential.account);
+          } catch (cleanupError) {
+            throw new AggregateError([error, cleanupError], 'binding persistence failed and its new credential could not be removed');
+          }
+          throw error;
+        }
+      }
+      if (binding === null) throw new AgentBindingInvalid();
       if (observedIntegrationDigest !== null && binding.observedPluginDefinitionDigest !== observedIntegrationDigest) {
         binding = this.dependencies.userControl.observeLocalAgentBindingPluginDefinition(binding.bindingId, observedIntegrationDigest);
       }

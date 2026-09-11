@@ -1,11 +1,11 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { codexPluginTemplatesDir, defaultCodexBridgeMainPath } from '../../composition/paths.js';
 import { windowsAgentCellCommand } from '../../test-support/windows-agent-cell.js';
-import { type CliProcessResult, runCliProcess } from '../agent-connector/cli-process-runner.js';
+import { type CliProcessResult, CliProcessRunner } from '../agent-connector/cli-process-runner.js';
 import { codexProcessInvocation, ProcessCodexCliRunner, probeCodexCliVersion } from './codex-cli-process.js';
 import { CodexPluginInstaller, marketplaceRenderArtifactPaths } from './codex-plugin-installer.js';
 import { FileCodexPluginProbe } from './codex-plugin-probe.js';
@@ -140,10 +140,10 @@ describe.skipIf(!formalCodexCell)('Codex Windows remote-CI integration', () => {
     const expected = {
       nodePath: process.execPath,
       bridgeMainPath: defaultCodexBridgeMainPath,
+      templatesDir: codexPluginTemplatesDir,
     };
     const installer = new CodexPluginInstaller(
       {
-        templatesDir: codexPluginTemplatesDir,
         ...expected,
         pluginVersion: '0.1.0',
       },
@@ -169,6 +169,29 @@ describe.skipIf(!formalCodexCell)('Codex Windows remote-CI integration', () => {
     expect(marketplaceRenderArtifactPaths(marketplaceDir).filter((path) => path !== marketplaceDir && existsSync(path))).toEqual([]);
   });
 
+  it.each(['removePlugin', 'uninstall'] as const)(
+    'removes an unregistered owned cache through the real Windows CLI: %s',
+    {
+      timeout: 60_000,
+    },
+    async (operation) => {
+      const installer = new CodexPluginInstaller(
+        { templatesDir: codexPluginTemplatesDir, nodePath: process.execPath, bridgeMainPath: defaultCodexBridgeMainPath, pluginVersion: '0.1.0' },
+        new ProcessCodexCliRunner(30_000, cellCommand!.executable),
+      );
+      installer.renderMarketplace(marketplaceDir);
+      const cacheRoot = join(codexHome, 'plugins', 'cache', 'sapilume-local', 'sapilume');
+      cpSync(join(marketplaceDir, 'plugins', 'sapilume'), join(cacheRoot, '0.1.0'), { recursive: true });
+      writeFileSync(join(codexHome, 'config.toml'), '');
+      expect(await installer.queryPluginCleanupState(codexHome)).toBe('PARTIAL_CONFLICT');
+      await installer[operation](codexHome);
+      expect(await installer.queryPluginCleanupState(codexHome)).toBe('ABSENT');
+      expect(existsSync(cacheRoot)).toBe(false);
+      await installer.removeMarketplace(codexHome, marketplaceDir);
+      for (const path of marketplaceRenderArtifactPaths(marketplaceDir)) expect(existsSync(path)).toBe(false);
+    },
+  );
+
   it('runs the packaged Sapilume Hook only through explicit trust and removes every owned artifact', {
     timeout: 120_000,
   }, async () => {
@@ -192,7 +215,7 @@ describe.skipIf(!formalCodexCell)('Codex Windows remote-CI integration', () => {
         executable: cellCommand!.executable,
       });
       const controller = new AbortController();
-      const completion = runCliProcess({
+      const completion = new CliProcessRunner().run({
         invocation: {
           ...invocation,
           env: { ...invocation.env, SAPILUME_DATA_DIR: dataDir },

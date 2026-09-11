@@ -1,5 +1,3 @@
-export const RETRIEVAL_ELIGIBILITY_REJECTION_CODES = ['DELIVERY_DENIED', 'INFLUENCE_NOT_RETRIEVAL', 'NOT_YET_EFFECTIVE', 'TEMPORALLY_EXPIRED'] as const;
-
 /** The canonical eligibility decision shared by snapshot capture and final
  * recheck. Callers bind evaluated-at twice, in effective-from then expiry
  * order. `exception` is joined only for an Agent-delivery consumer. */

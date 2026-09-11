@@ -19,6 +19,7 @@ import {
   type AgentConnectorPreflightResponse,
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorCapabilityFingerprint,
+  agentConnectorContextForInjection,
 } from '@sapilume/contracts/agent-connector-contract';
 import { OPENCODE_INSTALLATION_ID_FILENAME, OPENCODE_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/opencode-connector-extension-contract';
 
@@ -327,7 +328,7 @@ class OpenCodePluginBridge {
         },
         prepared.bindingSecret,
       );
-      contextText = delivery.contextText;
+      contextText = agentConnectorContextForInjection(delivery);
     }
     if (prepared.decision.captureEligible) {
       const acceptance = await prepared.client.event(
@@ -597,29 +598,19 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
           message.sessionID !== event.sessionID ||
           (event.messageID !== undefined && message.id !== event.messageID)
         ) {
+          if (isNativeIdentifier(event.sessionID)) {
+            pendingSystemContext.delete(event.sessionID);
+            if (activeSessions.has(event.sessionID)) contextTransformDrainRequired.add(event.sessionID);
+          }
           bridge.gap('USER_PROMPT_SUBMITTED', new Error('message identity mismatch'), 'OPENCODE_USER_MESSAGE_INVALID');
           return;
         }
+        if (queuedSessionOperationCount >= MAX_TRACKED_NATIVE_SESSIONS) {
+          pendingSystemContext.delete(message.sessionID);
+          if (activeSessions.has(message.sessionID)) contextTransformDrainRequired.add(message.sessionID);
+        }
         await enqueueSessionOperation(message.sessionID, async () => {
           await trackSession(message.sessionID);
-          let prepared: PreparedTurn | null;
-          try {
-            prepared = await bridge.prepare({
-              nativeSessionId: message.sessionID,
-              nativeTurnId: message.id,
-              eventKind: 'USER_PROMPT_SUBMITTED',
-              cwdHint: input.directory,
-            });
-          } catch (error) {
-            bridge.gap('USER_PROMPT_SUBMITTED', error, 'OPENCODE_USER_PREFLIGHT_FAILED');
-            return;
-          }
-          if (prepared === null || (!prepared.decision.captureEligible && !prepared.decision.contextEligible)) return;
-          const payload = visibleText(output.parts);
-          if (payload === null) {
-            bridge.gap('USER_PROMPT_SUBMITTED', new Error('visible text unavailable'), 'OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
-            return;
-          }
           const pendingContext = pendingSystemContext.has(message.sessionID);
           const waitingForEarlierTransform = pendingContext || contextTransformDrainRequired.has(message.sessionID);
           if (pendingContext) {
@@ -634,6 +625,24 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
               'OPENCODE_CONTEXT_TRANSFORM_UNCONSUMED',
             );
           }
+          let prepared: PreparedTurn | null;
+          try {
+            prepared = await bridge.prepare({
+              nativeSessionId: message.sessionID,
+              nativeTurnId: message.id,
+              eventKind: 'USER_PROMPT_SUBMITTED',
+              cwdHint: input.directory,
+            });
+          } catch (error) {
+            bridge.gap('USER_PROMPT_SUBMITTED', error, 'OPENCODE_USER_PREFLIGHT_FAILED');
+            return;
+          }
+          if (!activeSessions.has(message.sessionID) || prepared === null || (!prepared.decision.captureEligible && !prepared.decision.contextEligible)) return;
+          const payload = visibleText(output.parts);
+          if (payload === null) {
+            bridge.gap('USER_PROMPT_SUBMITTED', new Error('visible text unavailable'), 'OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
+            return;
+          }
           try {
             const context = await bridge.deliverUserTurn({
               prepared,
@@ -643,7 +652,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
               payload,
               deliverContext: !waitingForEarlierTransform,
             });
-            if (context !== null) {
+            if (context !== null && activeSessions.has(message.sessionID)) {
               pendingSystemContext.set(message.sessionID, context);
             }
           } catch (error) {
@@ -654,7 +663,10 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
       'experimental.chat.system.transform': async ({ sessionID }, output) => {
         if (!isNativeIdentifier(sessionID)) return;
         await enqueueSessionOperation(sessionID, async () => {
-          if (contextTransformDrainRequired.delete(sessionID)) return;
+          if (contextTransformDrainRequired.delete(sessionID)) {
+            pendingSystemContext.delete(sessionID);
+            return;
+          }
           const context = pendingSystemContext.get(sessionID);
           if (context === undefined) return;
           pendingSystemContext.delete(sessionID);

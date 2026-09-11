@@ -114,6 +114,29 @@ export function waitForProcessMessage(
   });
 }
 
+export async function waitForLauncherOpen(child: ChildProcess): Promise<{ canonicalUrl: string; openedUrl: string }> {
+  let adapterUrl: string | null = null;
+  let invalidOpenAction = false;
+  const onMessage = (rawMessage: unknown) => {
+    const message = rawMessage as ProcessMessage;
+    if (message.type !== 'browser-open') return;
+    if (adapterUrl !== null || message.url === undefined) invalidOpenAction = true;
+    else adapterUrl = message.url;
+  };
+  child.on('message', onMessage);
+  let completed: ProcessMessage;
+  try {
+    completed = await waitForProcessMessage(child, 'launcher-done');
+  } finally {
+    child.off('message', onMessage);
+  }
+  if (invalidOpenAction) throw new Error('Fake OS adapter emitted an invalid or duplicate open action');
+  if (adapterUrl === null || completed.canonicalUrl === undefined) {
+    throw new Error('launcher completed without a Fake OS adapter open action');
+  }
+  return { canonicalUrl: completed.canonicalUrl, openedUrl: adapterUrl };
+}
+
 export function waitForProcessExit(child: ChildProcess, label: string, deadlineMilliseconds = PROCESS_MESSAGE_DEADLINE_MS): Promise<void> {
   requireDeadline(deadlineMilliseconds);
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();

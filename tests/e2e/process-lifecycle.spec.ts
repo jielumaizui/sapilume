@@ -46,18 +46,26 @@ test('credential broker exits when its owning IPC channel disappears', async () 
   const broker = spawnOwnedE2EProcess(owner, [credentialBrokerScript, socketPath], {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
-  try {
-    await waitForProcessMessage(broker, 'credential-broker-ready');
-    // Named pipes are not filesystem objects; the socket file assertions only
-    // have an observable on hosts where the channel is a unix socket.
-    if (process.platform !== 'win32') expect(existsSync(socketPath)).toBe(true);
-    const exited = waitForProcessExit(broker, 'credential broker IPC disconnect', 2_000);
-    broker.disconnect();
-    await exited;
-    if (process.platform !== 'win32') expect(existsSync(socketPath)).toBe(false);
-  } finally {
-    await runE2ECleanup('credential broker disconnect proof', [() => owner.close(), () => rmSync(dataDir, { recursive: true, force: true })]);
-  }
+  await runE2EWithCleanup(
+    'credential broker disconnect proof',
+    async () => {
+      try {
+        await waitForProcessMessage(broker, 'credential-broker-ready');
+        // Named pipes are not filesystem objects; the socket file assertions only
+        // have an observable on hosts where the channel is a unix socket.
+        if (process.platform !== 'win32') expect(existsSync(socketPath)).toBe(true);
+        const exited = waitForProcessExit(broker, 'credential broker IPC disconnect', 2_000);
+        broker.disconnect();
+        await exited;
+        if (process.platform !== 'win32') expect(existsSync(socketPath)).toBe(false);
+      } finally {
+        if (process.platform !== 'win32') {
+          await runE2ECleanup('credential broker disconnect proof', [() => owner.close(), () => rmSync(dataDir, { recursive: true, force: true })]);
+        }
+      }
+    },
+    process.platform === 'win32' ? [() => owner.close(), () => rmSync(dataDir, { recursive: true, force: true })] : [],
+  );
 });
 
 test('a stuck cooperative Core stop reaches the force owner, releases its port and held file, and preserves the timeout', async () => {
@@ -67,11 +75,12 @@ test('a stuck cooperative Core stop reaches the force owner, releases its port a
   const child = spawnOwnedE2EProcess(owner, [processLifecycleChild, String(port), join(root, 'held.lock')], {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
-  const ready = await waitForProcessMessage(child, 'fixture-ready');
+  let ready: Awaited<ReturnType<typeof waitForProcessMessage>> | undefined;
   let forceReached = false;
   let removalReached = false;
   let failure: unknown;
   try {
+    ready = await waitForProcessMessage(child, 'fixture-ready');
     await runE2ECleanup(
       'stuck Core proof',
       [
@@ -90,15 +99,19 @@ test('a stuck cooperative Core stop reaches the force owner, releases its port a
   } catch (error) {
     failure = error;
   } finally {
-    await owner.close().catch(() => undefined);
-    rmSync(root, { recursive: true, force: true });
+    if (process.platform === 'win32') {
+      await runE2ECleanup('stuck process fixture retirement', [() => owner.close(), () => rmSync(root, { recursive: true, force: true })]);
+    } else {
+      await owner.close().catch(() => undefined);
+      rmSync(root, { recursive: true, force: true });
+    }
   }
   expect(failure).toBeInstanceOf(AggregateError);
   expect((failure as AggregateError).errors.map(String).join('\n')).toContain('E2E_PROCESS_MESSAGE_DEADLINE_EXCEEDED');
   expect(forceReached).toBe(true);
   expect(removalReached).toBe(true);
-  expect(ready.pid).toBe(child.pid);
-  expect(processIsAlive(ready.pid!)).toBe(false);
+  expect(ready?.pid).toBe(child.pid);
+  expect(processIsAlive(ready!.pid!)).toBe(false);
   expect(existsSync(root)).toBe(false);
   await provePortReusable(port);
 });
@@ -109,10 +122,10 @@ test('a nonresponsive broker cannot block its force owner', async () => {
   const child = spawnOwnedE2EProcess(owner, [processLifecycleChild, String(await freePort()), join(root, 'held.lock')], {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
-  await waitForProcessMessage(child, 'fixture-ready');
   let forceReached = false;
   let failure: unknown;
   try {
+    await waitForProcessMessage(child, 'fixture-ready');
     await runE2ECleanup(
       'stuck broker proof',
       [
@@ -128,8 +141,12 @@ test('a nonresponsive broker cannot block its force owner', async () => {
   } catch (error) {
     failure = error;
   } finally {
-    await owner.close().catch(() => undefined);
-    rmSync(root, { recursive: true, force: true });
+    if (process.platform === 'win32') {
+      await runE2ECleanup('stuck process fixture retirement', [() => owner.close(), () => rmSync(root, { recursive: true, force: true })]);
+    } else {
+      await owner.close().catch(() => undefined);
+      rmSync(root, { recursive: true, force: true });
+    }
   }
   expect(failure).toBeInstanceOf(AggregateError);
   expect((failure as AggregateError).errors.map(String).join('\n')).toContain('E2E_PROCESS_EXIT_DEADLINE_EXCEEDED');

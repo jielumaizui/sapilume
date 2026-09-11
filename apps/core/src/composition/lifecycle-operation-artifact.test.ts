@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import {
   attestLifecycleOperationArtifact,
   discoverLifecycleOperationArtifact,
@@ -16,7 +17,10 @@ import {
 const roots: string[] = [];
 const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run(
+    'lifecycle artifact fixture cleanup failed',
+    roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  );
 });
 
 function installEntries(operationId: string, marker: string) {
@@ -141,13 +145,32 @@ describe('lifecycle operation artifact', () => {
     unlinkSync(join(manifestLast.root, 'cleanup.scj1'));
     unlinkSync(join(manifestLast.root, 'service.bin'));
     unlinkSync(manifestLast.manifestPath);
+    expect(lifecycleOperationArtifactState({ ...manifestLast, kind: 'INSTALL' })).toBe('CLEANING');
     removeLifecycleOperationArtifact({ ...manifestLast, kind: 'INSTALL' });
+    expect(lifecycleOperationArtifactState({ ...manifestLast, kind: 'INSTALL' })).toBe('CLEANED');
   });
 
   it('refuses a manifest-less root that still contains any object', () => {
     const value = fixture();
     unlinkSync(value.manifestPath);
+    expect(() => lifecycleOperationArtifactState({ ...value, kind: 'INSTALL' })).toThrow();
     expect(() => removeLifecycleOperationArtifact({ ...value, kind: 'INSTALL' })).toThrow(/lost its manifest before all entries/u);
+  });
+
+  it.skipIf(process.platform !== 'win32')('rejects a different owner-only empty root after the manifest disappears', () => {
+    const value = fixture();
+    renameSync(value.root, `${value.root}.retained`);
+    const replacement = publishLifecycleOperationArtifact({
+      operationId: value.operationId,
+      operationsRoot: value.operationsRoot,
+      kind: 'INSTALL',
+      platform: hostPlatform,
+      entries: installEntries(value.operationId, 'replacement'),
+    });
+    for (const name of ['cleanup.scj1', 'facts.scj1', 'service.bin', 'manifest.scj1']) unlinkSync(join(replacement.root, name));
+    expect(lifecycleOperationArtifactState({ ...value, descriptor: replacement, kind: 'INSTALL' })).toBe('CLEANING');
+    expect(() => lifecycleOperationArtifactState({ ...value, kind: 'INSTALL' })).toThrow(LifecycleOperationArtifactInvalid);
+    expect(() => removeLifecycleOperationArtifact({ ...value, kind: 'INSTALL' })).toThrow(LifecycleOperationArtifactInvalid);
   });
 
   it('rejects placeholder facts even when their tree and digest are internally consistent', () => {

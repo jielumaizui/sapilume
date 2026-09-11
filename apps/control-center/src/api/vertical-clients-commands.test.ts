@@ -322,12 +322,19 @@ describe('vertical clients F1-02 commands', () => {
     );
     const deletePreviewItemsController = new AbortController();
     const previewItems = client.sourceDeletePreviewItems({ previewId: 'preview-1', afterOrdinal: 4 }, deletePreviewItemsController.signal);
-    const [previewItemsUrl, previewItemsInit] = request.mock.calls.at(-1) as [string, RequestInit];
-    expect(previewItemsUrl).toBe('/api/v1/source-deletion-previews/preview-1/items?afterOrdinal=4&limit=100');
-    expect(previewItemsInit.signal).toBeInstanceOf(AbortSignal);
-    deletePreviewItemsController.abort(new Error('source deletion preview items replaced'));
-    await expect(previewItems).rejects.toThrow('source deletion preview items replaced');
-    expect(previewItemsInit.signal?.aborted).toBe(true);
+    try {
+      const [previewItemsUrl, previewItemsInit] = request.mock.calls.at(-1) as [string, RequestInit];
+      expect(previewItemsUrl).toBe('/api/v1/source-deletion-previews/preview-1/items?afterOrdinal=4&limit=100');
+      expect(previewItemsInit.signal).toBeInstanceOf(AbortSignal);
+      deletePreviewItemsController.abort(new Error('source deletion preview items replaced'));
+      await expect(previewItems).rejects.toThrow('source deletion preview items replaced');
+      expect(previewItemsInit.signal?.aborted).toBe(true);
+    } finally {
+      if (process.platform === 'win32') {
+        deletePreviewItemsController.abort();
+        await Promise.allSettled([previewItems]);
+      }
+    }
   });
 
   it('saves configuration with expected revisions and parses refreshed entries', async () => {
@@ -451,12 +458,19 @@ describe('vertical clients F1-02 commands', () => {
     const controller = new AbortController();
 
     const result = makeClients().userControl.vectorIndexStatus(controller.signal);
-    await Promise.resolve();
-    const [, init] = request.mock.calls[0] as [string, RequestInit];
-    expect(init.signal).toBeInstanceOf(AbortSignal);
-    controller.abort(new Error('replaced vector status read'));
-    await expect(result).rejects.toThrow('replaced vector status read');
-    expect(init.signal?.aborted).toBe(true);
+    try {
+      await Promise.resolve();
+      const [, init] = request.mock.calls[0] as [string, RequestInit];
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      controller.abort(new Error('replaced vector status read'));
+      await expect(result).rejects.toThrow('replaced vector status read');
+      expect(init.signal?.aborted).toBe(true);
+    } finally {
+      if (process.platform === 'win32') {
+        controller.abort();
+        await Promise.allSettled([result]);
+      }
+    }
   });
 
   it('submits a cognition command through the typed route and parses the honest receipt', async () => {

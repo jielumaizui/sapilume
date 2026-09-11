@@ -3,38 +3,11 @@
 #ifdef _WIN32
 
 #include <cmath>
-#include <cstdio>
 #include <tlhelp32.h>
 
 namespace sapilume::secure_files {
 
 namespace {
-
-// FILETIME is a 100ns tick count since 1601-01-01T00:00:00Z. The process lock
-// owner contract stores the PowerShell 'O' round-trip format of the UTC
-// creation time: yyyy-MM-ddTHH:mm:ss.fffffffZ, exactly seven fraction digits.
-// The retired CIM owner only had microsecond precision: Win32_Process.CreationDate
-// is a CIM DATETIME with a six-digit fraction, so its seventh 'O'-format digit
-// was always '0'. Match that exact precision (truncate the 100ns digit) so an
-// identity written by the retired owner still compares equal for the same live
-// process. The calendar fields come from FileTimeToSystemTime; the fraction is
-// computed from the raw tick count so no microsecond precision is lost through
-// the SYSTEMTIME millisecond field.
-std::string format_filetime_utc(const FILETIME& value) {
-  const uint64_t raw_ticks = (static_cast<uint64_t>(value.dwHighDateTime) << 32) | value.dwLowDateTime;
-  const uint64_t ticks = raw_ticks - raw_ticks % 10;
-  const uint64_t fraction = ticks % 10'000'000;
-  SYSTEMTIME parts{};
-  if (!FileTimeToSystemTime(&value, &parts))
-    return {};
-  char buffer[40];
-  const int written =
-      std::snprintf(buffer, sizeof(buffer), "%04u-%02u-%02uT%02u:%02u:%02u.%07lluZ", parts.wYear, parts.wMonth,
-                    parts.wDay, parts.wHour, parts.wMinute, parts.wSecond, static_cast<unsigned long long>(fraction));
-  if (written < 0 || static_cast<size_t>(written) >= sizeof(buffer))
-    return {};
-  return std::string(buffer, static_cast<size_t>(written));
-}
 
 bool process_id_argument(napi_env env, napi_callback_info info, DWORD* output) {
   napi_value args[1];

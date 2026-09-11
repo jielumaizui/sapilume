@@ -9,6 +9,7 @@ import {
   openClawTurnsFromJsonl,
 } from './openclaw-conversation-history-reader.js';
 import { defaultOpenClawSessionsDir } from './openclaw-paths.js';
+import { openClawWindowsPlatform } from './openclaw-platform-composition.js';
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SESSIONS = 20_000;
@@ -82,13 +83,15 @@ export class OpenClawNativeHistorySource implements OpenClawHistorySource {
   async listSessions(input: { signal: AbortSignal; deadlineAtMs: number }): Promise<readonly OpenClawHistorySession[]> {
     assertOpenClawHistoryLive(input);
     try {
-      return this.index()
+      const sessions = this.index()
         .map((entry) => ({
           nativeSessionId: entry.nativeSessionId,
           transcriptSessionId: entry.transcriptSessionId,
           updatedAtMs: entry.updatedAtMs,
         }))
         .sort((left, right) => (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'));
+      if (openClawWindowsPlatform()) assertOpenClawHistoryLive(input);
+      return sessions;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
       throw error;
@@ -104,7 +107,7 @@ export class OpenClawNativeHistorySource implements OpenClawHistorySource {
     return {
       nativeSessionId: entry.nativeSessionId,
       source: 'PUBLIC_SESSION_JSONL',
-      turns: openClawTurnsFromJsonl(entry.nativeSessionId, entry.transcriptSessionId, raw, input),
+      turns: openClawTurnsFromJsonl(entry.transcriptSessionId, raw, input),
     };
   }
 }

@@ -14,7 +14,7 @@ export const RUNTIME_PLATFORM_MUTATIONS = Object.freeze([
       'Windows smoke stage diagnostics removed',
       'scripts/build-development-executable-generation.test.mjs',
       "const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_STAGE:' + value + '\\\\n');",
-      "const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_EVENT:' + value + '\\\\n');",
+      'const stage = (value) => void value;',
     ],
   },
   {

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CLINE_HISTORY_READER_ID,
   CLINE_HISTORY_READER_VERSION,
@@ -8,6 +8,10 @@ import {
 } from './cline-conversation-history-reader.js';
 
 const call = { nativeSessionId: 'session-1', signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
+
+beforeEach(() => {
+  if (process.platform === 'win32') call.deadlineAtMs = Date.now() + 10_000;
+});
 function source(): ClineHistorySource {
   return {
     listSessions: async () => [{ nativeSessionId: 'session-1', updatedAtMs: 2_000 }],

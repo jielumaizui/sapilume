@@ -328,7 +328,7 @@ export async function waitForLifecycleActivation(input: {
   }
 }
 
-/** Resumes the manifest-last cleanup and the terminal CAS after a target crash. */
+/** Resumes manifest-last cleanup and the terminal CAS after target attestation. */
 export function finalizeInstallActivation(input: {
   readonly storePath: string;
   readonly baton: InstallationLifecycleLockBaton;

@@ -5,8 +5,6 @@ import { GardenCanvas } from './GardenCanvas';
 import type { GardenGrowthKey, GardenNode } from './garden-growth';
 import styles from './garden.module.css';
 
-export type { GardenGrowthKey } from './garden-growth';
-
 function Flower({ kind, value }: { kind: GardenGrowthKey; value: number }) {
   return (
     <span className={`${styles.flower} ${styles[`flower_${kind}`]}`} data-flower aria-hidden="true">

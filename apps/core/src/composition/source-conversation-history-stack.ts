@@ -16,6 +16,7 @@ import type { ConversationHistoryPorts, ConversationHistoryReader } from '../mod
 import { ConversationHistoryRegistrationInvalid } from '../modules/source-evidence/source-conversation-history-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
+import type { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
 
 export interface AgentConversationHistoryIntegration {
   readonly agentType: string;
@@ -67,6 +68,8 @@ export function buildConversationHistoryStack(input: {
   readonly userControl: UserControl;
   readonly dataLifecycle: DataLifecycle;
   readonly additionalReaders: readonly ConversationHistoryReader[];
+  readonly processes?: CliProcessRunner | undefined;
+  readonly readerCancellationSettlementMs?: number | undefined;
   readonly codexHistorySource?: CodexHistorySource | undefined;
   readonly claudeCodeHistorySource?: ClaudeCodeHistorySource | undefined;
   readonly openCodeHistorySource?: OpenCodeHistorySource | undefined;
@@ -92,12 +95,16 @@ export function buildConversationHistoryStack(input: {
     registration: (agentRegistrationId) => registrationFor(input.userControl, agentRegistrationId),
   });
   const openCode = createOpenCodeHistoryIntegration({
+    readerCancellationSettlementMs: input.readerCancellationSettlementMs,
+    processes: input.processes,
     history: input.sourceEvidence.conversationHistory,
     userId: () => input.userControl.getState().userId,
     source: input.openCodeHistorySource,
     registration: (agentRegistrationId) => registrationFor(input.userControl, agentRegistrationId),
   });
   const hermes = createHermesHistoryIntegration({
+    readerCancellationSettlementMs: input.readerCancellationSettlementMs,
+    processes: input.processes,
     history: input.sourceEvidence.conversationHistory,
     userId: () => input.userControl.getState().userId,
     source: input.hermesHistorySource,
@@ -130,6 +137,7 @@ export function buildConversationHistoryStack(input: {
     readers.set(key, reader);
   }
   input.sourceEvidence.conversationHistory.attach({
+    readerCancellationSettlementMs: input.readerCancellationSettlementMs,
     readerFor: (readerId, readerVersion) => readers.get(`${readerId}@${readerVersion}`) ?? null,
     historyReadGrant: ({ userId, agentRegistrationId }) => {
       const eligibility = input.dataLifecycle.checkEligibility({

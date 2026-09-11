@@ -257,6 +257,7 @@ export interface ConversationHistoryEligibilityPort {
 
 /** The ports the history owner needs from composition (attach-time wiring). */
 export interface ConversationHistoryPorts {
+  readonly readerCancellationSettlementMs?: number | undefined;
   readonly readerFor: (readerId: string, readerVersion: number) => ConversationHistoryReader | null;
   /** Resolves the single current exact Agent-scoped history-read grant. */
   readonly historyReadGrant: (input: { userId: string; agentRegistrationId: string }) => { readonly permissionId: string; readonly generation: number } | null;

@@ -58,6 +58,24 @@ function manifest() {
 }
 
 describe('SAPBK02 chunked archive', () => {
+  it('preserves Windows sealing and close failures in order', async () => {
+    const primary = new Error('seal failed');
+    const cleanup = new Error('close failed');
+    await expect(
+      openOwnerOnlyOutputFile({
+        openFile: async () => ({
+          close: async () => {
+            throw cleanup;
+          },
+        }),
+        windows: true,
+        seal: () => {
+          throw primary;
+        },
+      }),
+    ).rejects.toMatchObject({ errors: [primary, cleanup], closeFailures: [{ owner: 'destination', error: cleanup }] });
+  });
+
   it('closes a newly opened output when Windows owner-only sealing fails', async () => {
     const failure = new Error('seal failed');
     let closed = false;

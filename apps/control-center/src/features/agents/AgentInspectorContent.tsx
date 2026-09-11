@@ -7,7 +7,7 @@ import inspector from '../../components/inspector-content.module.css';
 import { translate as sharedT } from '../../i18n';
 import { translateAgent as t } from '../../i18n/agents';
 import primitives from '../../components/primitives.module.css';
-import { agentAvailableVersion, agentEvidenceSummaries, agentGapCount, agentObservedTone, agentPermissionSummary, agentReason } from './agent-presentation';
+import { agentAvailableVersion, agentEvidenceSummaries, agentObservedTone, agentPermissionSummary, agentReason } from './agent-presentation';
 import styles from './agents.module.css';
 
 function availableVersion(agent: ProviderAgentListEntry, locale: Locale): string {
@@ -19,7 +19,7 @@ export function AgentInspectorContent({ agent, locale, dataUses }: { agent: Prov
   const reason = agentReason(agent, locale);
   const stateText = AGENT_CONNECTION_STATE_TEXT[provider.observed.state][locale];
   const permission = agentPermissionSummary(dataUses, provider.agentRegistrationId);
-  const gaps = agentGapCount(agent);
+  const gaps = provider.openGapCount;
   const evidence = agentEvidenceSummaries(agent, locale);
 
   return (

@@ -16,6 +16,7 @@ import { GardenSummaryReadModel } from '../support/read-models/garden-summary-re
 import { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../support/read-models/source-library-read-model.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import {
   adoptStagedDatabase,
   assertCurrentRestoreFence,
@@ -61,11 +62,12 @@ it('keeps the baseline database physical owner on the exact three d0dd members',
 
 afterEach(() => {
   vi.restoreAllMocks();
-  while (openDatabases.length > 0) {
-    const database = openDatabases.pop()!;
-    if (database.isOpen) database.close();
-  }
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('backup restore fixture cleanup failed', [
+    ...openDatabases.splice(0).map((database) => () => {
+      if (database.isOpen) database.close();
+    }),
+    ...directories.splice(0).map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+  ]);
 });
 
 function seededDatabase(dataDir: string, installationId: string, grantState: 'granted' | 'revoked') {
@@ -337,6 +339,7 @@ describe('global backup restore reconciliation', () => {
       (cleanup_id,service,account,owner_kind,owner_id,status,due_at_ms,claim_token,lease_until_ms,created_at_ms)
       VALUES ('current-cleanup','test.model','current-old','MODEL_PROFILE','profile-current','CLAIMED',1,'old-claim',2,1)`);
     const staged = await stageRestoredDatabase(deps(liveDir, credentials), backup.path);
+    openDatabases.push(staged.stagingDb);
     const reconciliation = reconcileStagedRestore({
       staged,
       currentDb: live.db,
@@ -562,6 +565,7 @@ describe('global backup restore reconciliation', () => {
     const backup = await createBackup({ ...deps(archiveDir, credentials), installationId: 'archive-installation' }, archive.db);
     const targetDir = temporaryDirectory();
     const staged = await stageRestoredDatabase(deps(targetDir, credentials), backup.path);
+    openDatabases.push(staged.stagingDb);
     const result = reconcileStagedRestore({
       staged,
       currentDb: null,
@@ -627,6 +631,19 @@ describe('global backup restore reconciliation', () => {
     symlinkSync(inside, linkedParent, 'dir');
     const destination = join(linkedParent, 'forbidden.sapbk');
 
+    await expect(createBackup({ ...deps(dataDir, credentials), installationId: 'source-installation' }, source.db, destination)).rejects.toMatchObject({
+      code: 'BACKUP_PATH_INVALID',
+    });
+    expect(existsSync(destination)).toBe(false);
+  });
+
+  it.runIf(process.platform === 'win32')('rejects an internal backup target spelled with different case', async () => {
+    const credentials = new InMemorySecureCredentialStore();
+    const dataDir = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const inside = join(dataDir, 'BackupTarget');
+    mkdirSync(inside);
+    const destination = join(inside.toUpperCase(), 'forbidden.sapbk');
     await expect(createBackup({ ...deps(dataDir, credentials), installationId: 'source-installation' }, source.db, destination)).rejects.toMatchObject({
       code: 'BACKUP_PATH_INVALID',
     });

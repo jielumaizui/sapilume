@@ -12,14 +12,12 @@ export async function cognitionRemotePermissionStillValid(
 ): Promise<boolean> {
   const snapshot = operation.permissionSnapshot;
   if (snapshot === null || !('contractVersion' in snapshot)) throw new CognitionStateCorrupt();
-  const [model, eligibility] = await Promise.all([
-    dependencies.modelResolver(snapshot),
-    dependencies.dataLifecycle.checkEligibility({
-      useKind: 'MODEL_PROCESSING',
-      userId: dependencies.userId(),
-      scope: snapshot.permissionScope,
-    }),
-  ]);
+  const model = await dependencies.modelResolver(snapshot);
+  const eligibility = dependencies.dataLifecycle.checkEligibility({
+    useKind: 'MODEL_PROCESSING',
+    userId: dependencies.userId(),
+    scope: snapshot.permissionScope,
+  });
   const grant = exactEligibleDataUseGrant(eligibility);
   if (model !== null && grant?.permissionId === snapshot.permissionId && grant.generation === snapshot.permissionGeneration) return true;
   if (operation.claimToken !== null) {

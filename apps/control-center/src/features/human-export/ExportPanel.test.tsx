@@ -3,7 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiRequestTimeout } from '../../api/transport';
+import { ApiCommandError, ApiRequestTimeout } from '../../api/transport';
 import { ExportPanel } from './ExportPanel';
 
 const { previewExport, startExport, exportStatus, cancelExport } = vi.hoisted(() => ({
@@ -85,10 +85,111 @@ describe('ExportPanel preview request identity', () => {
   });
 
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
+    try {
+      await act(async () => root.unmount());
+    } finally {
+      container.remove();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['IDLE', 'CONSUMED'] as const)('does not infer publication from %s', async (outcome) => {
+    vi.useFakeTimers();
+    previewExport.mockImplementation(({ requestId }: { requestId: string }) => Promise.resolve(exportPreview(requestId)));
+    startExport.mockRejectedValue(
+      outcome === 'IDLE' ? new ApiRequestTimeout('/api/v1/exports', true) : new ApiCommandError('EXPORT_PREVIEW_CONSUMED', 409, undefined),
+    );
+    exportStatus.mockResolvedValue({ status: { state: 'IDLE' } });
+    await act(async () => root.render(<ExportPanel locale="en" />));
+    await click(previewButton(container));
+    const confirm = container.querySelector<HTMLButtonElement>('[data-testid="export-preview-summary"] button');
+    if (confirm === null) throw new Error('Export confirmation missing');
+    await click(confirm);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    const message = container.querySelector('[data-testid="export-error"]')?.textContent;
+    expect(message).toContain(outcome === 'IDLE' ? 'publication is unknown' : 'does not prove export success');
+    expect(message).not.toContain('nothing was published');
+    expect(message).not.toContain('was already exported');
+    expect(container.querySelector('[data-testid="export-result"]')).toBeNull();
+    expect(startExport).toHaveBeenCalledTimes(1);
+  });
+
+  it('observes a structured server failure without resubmitting a possibly committed export', async () => {
+    vi.useFakeTimers();
+    previewExport.mockImplementation(({ requestId }: { requestId: string }) => Promise.resolve(exportPreview(requestId)));
+    startExport.mockRejectedValue(new ApiCommandError('INTERNAL_ERROR', 500, undefined));
+    exportStatus.mockResolvedValue({ status: completedStatus });
+    await act(async () => root.render(<ExportPanel locale="en" />));
+    await click(previewButton(container));
+    const confirm = container.querySelector<HTMLButtonElement>('[data-testid="export-preview-summary"] button');
+    if (confirm === null) throw new Error('Export confirmation missing');
+    await click(confirm);
+    await act(async () => vi.advanceTimersByTimeAsync(250));
+    expect(exportStatus).toHaveBeenCalledTimes(1);
+    expect(startExport).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="export-result"]')?.textContent).toContain('/safe/export');
+  });
+
+  it('admits one start synchronously and freezes the intent until its response arrives', async () => {
+    previewExport.mockImplementation(({ requestId }: { requestId: string }) => Promise.resolve(exportPreview(requestId)));
+    let finishStart!: (value: { status: typeof completedStatus }) => void;
+    startExport.mockReturnValue(
+      new Promise((resolve) => {
+        finishStart = resolve;
+      }),
+    );
+    try {
+      await act(async () => root.render(<ExportPanel locale="en" />));
+      await click(previewButton(container));
+      const confirm = container.querySelector<HTMLButtonElement>('[data-testid="export-preview-summary"] button');
+      const destination = container.querySelector<HTMLInputElement>('input[type="text"]');
+      const evidence = container.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1];
+      const form = container.querySelector('form');
+      if (confirm === null || destination === null || evidence === undefined || form === null) throw new Error('Export controls missing');
+
+      await act(async () => {
+        confirm.click();
+        confirm.click();
+        evidence.click();
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(startExport).toHaveBeenCalledExactlyOnceWith({ previewRequestId: 'request-1' });
+      expect(previewExport).toHaveBeenCalledTimes(1);
+      expect(confirm.disabled).toBe(true);
+      expect(destination.disabled).toBe(true);
+      expect(container.querySelector('fieldset')?.disabled).toBe(true);
+      expect(evidence.checked).toBe(false);
+      expect(previewButton(container).disabled).toBe(true);
+      expect(exportStatus).not.toHaveBeenCalled();
+
+      await act(async () => finishStart({ status: completedStatus }));
+      expect(container.querySelector('[data-testid="export-result"]')?.textContent).toContain('/safe/export');
+      expect(container.querySelector('[data-testid="export-preview-summary"]')).toBeNull();
+      expect(destination.disabled).toBe(false);
+      await click(previewButton(container));
+      expect(previewExport).toHaveBeenLastCalledWith({ requestId: 'request-2', includeEvidence: false });
+      expect(startExport).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => finishStart({ status: completedStatus }));
+    }
+  });
+
+  it('requires a fresh preview after a rejected start and releases the controls', async () => {
+    previewExport.mockImplementation(({ requestId }: { requestId: string }) => Promise.resolve(exportPreview(requestId)));
+    startExport.mockRejectedValue(new ApiCommandError('EXPORT_PREVIEW_EXPIRED', 409, undefined));
+    await act(async () => root.render(<ExportPanel locale="en" />));
+    await click(previewButton(container));
+    const confirm = container.querySelector<HTMLButtonElement>('[data-testid="export-preview-summary"] button');
+    if (confirm === null) throw new Error('Export confirmation missing');
+    await click(confirm);
+    expect(container.querySelector('[data-testid="export-error"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="export-preview-summary"]')).toBeNull();
+    expect(previewButton(container).disabled).toBe(false);
+    expect(exportStatus).not.toHaveBeenCalled();
+    await click(previewButton(container));
+    expect(previewExport).toHaveBeenLastCalledWith({ requestId: 'request-2', includeEvidence: false });
   });
 
   it('rotates the request id every time the content intent changes', async () => {
@@ -223,11 +324,30 @@ describe('ExportPanel preview request identity', () => {
     visibility.mockReturnValue('visible');
     const check = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Check export status');
     if (check === undefined) throw new Error('Check export status button was not rendered');
-    exportStatus.mockImplementation(() => new Promise(() => {}));
-    await click(check);
-    expect(vi.getTimerCount()).toBe(1);
-    await act(async () => root.unmount());
-    expect(vi.getTimerCount()).toBe(0);
-    visibility.mockRestore();
+    let releaseRead!: () => void;
+    let readSignal: AbortSignal | undefined;
+    const pending = new Promise<never>((_resolve, reject) => {
+      releaseRead = () => reject(new Error('export fixture disposed'));
+    });
+    const settled = pending.catch(() => undefined);
+    exportStatus.mockImplementation((signal?: AbortSignal) => {
+      readSignal = signal;
+      if (signal?.aborted) releaseRead();
+      else signal?.addEventListener('abort', releaseRead, { once: true });
+      return pending;
+    });
+    try {
+      await click(check);
+      expect(vi.getTimerCount()).toBe(1);
+      await act(async () => root.unmount());
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      readSignal?.removeEventListener('abort', releaseRead);
+      await act(async () => {
+        releaseRead();
+        await settled;
+      });
+      visibility.mockRestore();
+    }
   });
 });

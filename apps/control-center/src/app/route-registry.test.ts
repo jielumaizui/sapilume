@@ -39,7 +39,15 @@ describe('Control Center route registry', () => {
   });
 
   it('resolves internal navigation through the dependency-leaf path owner', () => {
-    expect(pathForRoute('garden')).toBe('/');
-    expect(pathForRoute('dataPrivacy')).toBe('/data-privacy');
+    expect(CONTROL_CENTER_ROUTES.map(({ id }) => pathForRoute(id))).toEqual([
+      '/sources',
+      '/workshop',
+      '/hive',
+      '/',
+      '/agents',
+      '/data-privacy',
+      '/settings',
+      '/system',
+    ]);
   });
 });

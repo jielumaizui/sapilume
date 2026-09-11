@@ -4,6 +4,13 @@ export type CognitionOrganizationCreateKind = 'CREATE_TOPIC' | 'CREATE_COLLECTIO
 export const COGNITION_ORGANIZATION_PAGE_DEFAULT = 50;
 export const COGNITION_ORGANIZATION_PAGE_MAX = 100;
 export const COGNITION_ORGANIZATION_CURSOR_MAX_CHARS = 2_048;
+export const COGNITION_ORGANIZATION_NAME_MAX_BYTES = 512;
+export type CognitionOrganizationCatalogKind = 'TOPICS' | 'SUGGESTED_TOPICS' | 'COLLECTIONS';
+export interface CognitionOrganizationCatalogPage {
+  readonly topics: readonly CognitionTopic[];
+  readonly collections: readonly CognitionCollection[];
+  readonly nextCursor: string | null;
+}
 
 export interface CognitionOrganizationCreateReceipt {
   readonly idempotencyKey: string;
@@ -70,6 +77,8 @@ export interface CognitionOrganizationRepository {
   agentRegistrationExists(agentRegistrationId: string): boolean;
   readOrganization(cognitionId: string, position: CognitionOrganizationReadPosition | null, pageSize: number): CognitionOrganizationReadSlice | null;
   findTopic(topicId: string): CognitionTopic | null;
+  listTopics(afterId: string, limit: number, suggestedOnly: boolean): readonly CognitionTopic[];
+  listCollections(afterId: string, limit: number): readonly CognitionCollection[];
   insertTopic(topic: CognitionTopic, initialCognitionId: string | null): void;
   confirmOrCorrectTopic(input: {
     readonly topicId: string;

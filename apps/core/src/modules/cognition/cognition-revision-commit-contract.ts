@@ -6,7 +6,7 @@ export interface CognitionRevisionEvidenceLinkInsert {
   readonly ordinal: number;
 }
 
-/** One immutable successor revision of a reinforced cognition. */
+/** One immutable successor revision with an explicit parent relation and lifecycle. */
 export interface CognitionSuccessorInsert {
   readonly revisionId: string;
   readonly cognitionId: string;

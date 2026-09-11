@@ -335,7 +335,7 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'owned E2E browser profile loses exact removal',
       'tests/e2e/owned-browser-profile.ts',
-      '() => operations.removeProfile?.(profile) ?? rmSync(profile, { recursive: true, force: true })',
+      '() => rmSync(profile, { recursive: true, force: true })',
       '() => undefined',
     ],
   },

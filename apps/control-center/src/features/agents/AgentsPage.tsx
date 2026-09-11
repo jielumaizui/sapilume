@@ -12,7 +12,7 @@ import primitives from '../../components/primitives.module.css';
 import { translate as sharedT } from '../../i18n';
 import { translateAgent as t } from '../../i18n/agents';
 import { useSession } from '../../session/SessionProvider';
-import { agentAvailableVersion, agentEvidenceSummaries, agentGapCount, agentObservedTone, agentPermissionSummary, agentReason } from './agent-presentation';
+import { agentAvailableVersion, agentEvidenceSummaries, agentObservedTone, agentPermissionSummary, agentReason } from './agent-presentation';
 import styles from './agents.module.css';
 
 function AgentCard({
@@ -37,7 +37,7 @@ function AgentCard({
   const stateText = AGENT_CONNECTION_STATE_TEXT[provider.observed.state][locale];
   const version = agentAvailableVersion(agent);
   const permission = agentPermissionSummary(dataUses, provider.agentRegistrationId);
-  const gaps = agentGapCount(agent);
+  const gaps = provider.openGapCount;
   const toggle = (): void => {
     const preference: AgentConnectionPreference = enabled ? 'disabled' : 'enabled';
     runCommand(() => userControlClient.setAgentConnectionPreference(provider.agentRegistrationId, preference));

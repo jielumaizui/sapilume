@@ -13,37 +13,44 @@ type MocNode = CognitionMocNodesResponse['nodes'][number];
 
 export function CognitionMocPanel({ locale, revision }: { locale: Locale; revision: string }) {
   const { openInspector } = useInspector();
-  const [nodes, setNodes] = useState<CognitionMocNodesResponse | null>(null);
+  const [nodesSnapshot, setNodes] = useState<{ revision: string; value: CognitionMocNodesResponse } | null>(null);
   const [nodeCursor, setNodeCursor] = useState<string | null>(null);
-  const [nodeHistory, setNodeHistory] = useState<readonly (string | null)[]>([]);
-  const [detail, setDetail] = useState<CognitionMocNodeDetailResponse | null>(null);
+  const [storedNodeHistory, setNodeHistory] = useState<readonly (string | null)[]>([]);
+  const [detailSnapshot, setDetail] = useState<{ revision: string; value: CognitionMocNodeDetailResponse } | null>(null);
   const [membershipCursor, setMembershipCursor] = useState<string | null>(null);
   const [relationCursor, setRelationCursor] = useState<string | null>(null);
-  const [error, setError] = useState<unknown | null>(null);
+  const [errorSnapshot, setError] = useState<{ revision: string; value: unknown } | null>(null);
   const [busy, setBusy] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const nodes = nodesSnapshot?.revision === revision ? nodesSnapshot.value : null;
+  const nodeHistory = nodesSnapshot?.revision === revision ? storedNodeHistory : [];
+  const detail = detailSnapshot?.revision === revision ? detailSnapshot.value : null;
+  const error = errorSnapshot?.revision === revision ? errorSnapshot.value : null;
 
-  const loadNodes = useCallback(async (cursor: string | null, history: readonly (string | null)[]) => {
-    request.current?.abort();
-    const controller = new AbortController();
-    request.current = controller;
-    setBusy(true);
-    setError(null);
-    setDetail(null);
-    setMembershipCursor(null);
-    setRelationCursor(null);
-    try {
-      const response = await hiveClient.cognitionMoc({ ...(cursor === null ? {} : { cursor }), limit: 100 }, controller.signal);
-      if (controller.signal.aborted) return;
-      setNodes(response);
-      setNodeCursor(cursor);
-      setNodeHistory(history);
-    } catch (failure) {
-      if (!controller.signal.aborted) setError(failure);
-    } finally {
-      if (request.current === controller) setBusy(false);
-    }
-  }, []);
+  const loadNodes = useCallback(
+    async (cursor: string | null, history: readonly (string | null)[]) => {
+      request.current?.abort();
+      const controller = new AbortController();
+      request.current = controller;
+      setBusy(true);
+      setError(null);
+      setDetail(null);
+      setMembershipCursor(null);
+      setRelationCursor(null);
+      try {
+        const response = await hiveClient.cognitionMoc({ ...(cursor === null ? {} : { cursor }), limit: 100 }, controller.signal);
+        if (controller.signal.aborted) return;
+        setNodes({ revision, value: response });
+        setNodeCursor(cursor);
+        setNodeHistory(history);
+      } catch (failure) {
+        if (!controller.signal.aborted) setError({ revision, value: failure });
+      } finally {
+        if (request.current === controller) setBusy(false);
+      }
+    },
+    [revision],
+  );
 
   const loadDetail = async (node: MocNode, nextMembershipCursor: string | null, nextRelationCursor: string | null) => {
     request.current?.abort();
@@ -63,11 +70,11 @@ export function CognitionMocPanel({ locale, revision }: { locale: Locale; revisi
         controller.signal,
       );
       if (controller.signal.aborted) return;
-      setDetail(response);
+      setDetail({ revision, value: response });
       setMembershipCursor(nextMembershipCursor);
       setRelationCursor(nextRelationCursor);
     } catch (failure) {
-      if (!controller.signal.aborted) setError(failure);
+      if (!controller.signal.aborted) setError({ revision, value: failure });
     } finally {
       if (request.current === controller) setBusy(false);
     }

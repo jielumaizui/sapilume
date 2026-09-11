@@ -25,7 +25,7 @@ export class SqliteDataLifecyclePortableExportRepository implements DataLifecycl
     return { restoreEpoch: row.restore_epoch };
   }
 
-  *deletionGenerations(): Iterable<PortableDeletionGeneration> {
+  *deletionGenerations(order: 'record' | 'key'): Iterable<PortableDeletionGeneration> {
     for (const row of this.db.iterate<{
       target_type: string;
       target_key: string;
@@ -34,7 +34,7 @@ export class SqliteDataLifecyclePortableExportRepository implements DataLifecycl
     }>(`
       SELECT target_type, target_key, generation, updated_at_ms
       FROM dl_deletion_generations
-      ORDER BY target_type COLLATE BINARY, target_key COLLATE BINARY
+      ORDER BY ${order === 'record' ? 'json_array(target_type, target_key)' : 'target_type COLLATE BINARY, target_key'} COLLATE BINARY
     `)) {
       if (
         (row.target_type !== 'source' && row.target_type !== 'USER') ||
@@ -52,7 +52,7 @@ export class SqliteDataLifecyclePortableExportRepository implements DataLifecycl
     }
   }
 
-  *deletionTombstones(): Iterable<PortableDeletionTombstone> {
+  *deletionTombstones(order: 'record' | 'key'): Iterable<PortableDeletionTombstone> {
     for (const row of this.db.iterate<{
       tombstone_id: string;
       target_type: string;
@@ -64,7 +64,7 @@ export class SqliteDataLifecyclePortableExportRepository implements DataLifecycl
     }>(`
       SELECT tombstone_id, target_type, target_key, generation, source_generation, source_id, created_at_ms
       FROM dl_deletion_tombstones
-      ORDER BY tombstone_id COLLATE BINARY
+      ORDER BY ${order === 'record' ? 'json_array(tombstone_id)' : 'tombstone_id'} COLLATE BINARY
     `)) {
       if (
         row.target_type !== 'source' ||

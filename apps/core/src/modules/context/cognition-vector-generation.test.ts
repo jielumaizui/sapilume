@@ -50,10 +50,6 @@ class FakeVectorSource implements CognitionVectorSource {
       .map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId }))
       .sort((left, right) => left.revisionId.localeCompare(right.revisionId));
   }
-
-  revisionIdsWithEvidenceInSource() {
-    return [];
-  }
 }
 
 describe('CognitionVectorGeneration', () => {

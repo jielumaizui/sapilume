@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -29,6 +30,7 @@ import {
   sweepExportStagingDirectories,
 } from './export-composer.js';
 import { canonicalJson } from './export-render.js';
+import * as exportTarget from './export-target.js';
 import { defaultMigrationsDir } from './paths.js';
 
 const fsFaults = vi.hoisted(() => ({
@@ -39,7 +41,7 @@ const fsFaults = vi.hoisted(() => ({
   publishFsyncFailure: false,
   publishRenameSeen: false,
   publishFsyncThrown: false,
-  abortAfterVerifyRead: false,
+  abortAfterVerifyRead: null as (() => void) | null,
   verifyReadSeen: false,
   stagingCleanupFailuresRemaining: 0,
 }));
@@ -57,11 +59,11 @@ vi.mock('node:fs', async (importOriginal) => {
         // A stray empty directory appearing between assembly and the reopen.
         original.mkdirSync(join(dirname(target), 'stray-empty'), { recursive: true });
       }
-      if (fsFaults.abortAfterVerifyRead && target.includes('.sapilume-export-') && target.endsWith('manifest.json')) {
-        // The cancel lands while the independent reopen is reading back.
-        fsFaults.verifyReadSeen = true;
-      }
       const result = (original.readFileSync as (...inner: unknown[]) => unknown)(...(args as unknown[]));
+      if (fsFaults.abortAfterVerifyRead !== null && target.includes('.sapilume-export-') && target.endsWith('manifest.json')) {
+        fsFaults.verifyReadSeen = true;
+        fsFaults.abortAfterVerifyRead();
+      }
       if (fsFaults.tamperExportReads && target.includes('.sapilume-export-') && target.endsWith('.md') && Buffer.isBuffer(result)) {
         return Buffer.concat([result, Buffer.from('tampered')]);
       }
@@ -77,10 +79,12 @@ vi.mock('node:fs', async (importOriginal) => {
       return (original.writeFileSync as (...inner: unknown[]) => unknown)(...(args as unknown[]));
     }) as typeof original.writeFileSync,
     renameSync: ((...args: Parameters<typeof original.renameSync>) => {
+      original.renameSync(...args);
       if (fsFaults.publishFsyncFailure && typeof args[0] === 'string' && (args[0] as string).includes('.sapilume-export-')) {
+        expect(original.existsSync(args[0])).toBe(false);
+        expect(original.lstatSync(args[1]).isDirectory()).toBe(true);
         fsFaults.publishRenameSeen = true;
       }
-      return original.renameSync(...args);
     }) as typeof original.renameSync,
     rmSync: ((...args: Parameters<typeof original.rmSync>) => {
       const target = typeof args[0] === 'string' ? args[0] : '';
@@ -215,11 +219,13 @@ afterEach(() => {
   fsFaults.publishFsyncFailure = false;
   fsFaults.publishRenameSeen = false;
   fsFaults.publishFsyncThrown = false;
-  fsFaults.abortAfterVerifyRead = false;
+  fsFaults.abortAfterVerifyRead = null;
   fsFaults.verifyReadSeen = false;
   fsFaults.stagingCleanupFailuresRemaining = 0;
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('export composer fixture cleanup failed', [
+    ...databases.map(() => () => databases.pop()?.close()),
+    ...directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 describe('human-readable export previews', () => {
@@ -321,11 +327,19 @@ describe('human-readable export previews', () => {
       includeEvidence: false,
     });
     const destination = join(temporaryDirectory(), 'export-out');
-    await fixture.coordinator.run({
-      previewId: preview.previewId,
-      userId: 'user-1',
-      destinationPath: destination,
-    });
+    const lost = new Error('response lost after export completed');
+    await expect(
+      fixture.coordinator
+        .run({
+          previewId: preview.previewId,
+          userId: 'user-1',
+          destinationPath: destination,
+        })
+        .then(() => {
+          throw lost;
+        }),
+    ).rejects.toBe(lost);
+    expect(existsSync(destination)).toBe(true);
     expect(fixture.dataLifecycle.exportPreview(preview.previewId)).toMatchObject({
       status: 'CONFIRMED',
       exportOperationId: expect.any(String),
@@ -538,29 +552,30 @@ describe('human-readable export publication', () => {
       includeEvidence: true,
     });
     const destination = join(temporaryDirectory(), 'export-out');
-    let reads = 0;
-    const signal = {
-      get aborted() {
-        reads += 1;
-        // First read: the entry gate. Second: the cognition page loop. Third:
-        // the evidence batch loop — a mid-run cancel after files were staged.
-        return reads > 2;
-      },
-    } as AbortSignal;
-
-    await expect(
-      fixture.coordinator.run({
-        previewId: preview.previewId,
-        userId: 'user-1',
-        destinationPath: destination,
-        signal,
-      }),
-    ).rejects.toThrowError(
-      expect.objectContaining<Partial<ExportCancelled>>({
-        code: 'EXPORT_CANCELLED',
-      }),
-    );
-    expect(reads).toBeGreaterThan(2);
+    const controller = new AbortController();
+    const write = exportTarget.writeStagingBytes;
+    let stagedFiles = 0;
+    const writeSpy = vi.spyOn(exportTarget, 'writeStagingBytes').mockImplementation((...args) => {
+      write(...args);
+      if (args[0].endsWith(join('cognitions', 'cognition-1.md'))) {
+        expect(readFileSync(args[0])).toEqual(args[1]);
+        stagedFiles += 1;
+        controller.abort();
+      }
+    });
+    try {
+      await expect(
+        fixture.coordinator.run({
+          previewId: preview.previewId,
+          userId: 'user-1',
+          destinationPath: destination,
+          signal: controller.signal,
+        }),
+      ).rejects.toThrowError(expect.objectContaining<Partial<ExportCancelled>>({ code: 'EXPORT_CANCELLED' }));
+    } finally {
+      writeSpy.mockRestore();
+    }
+    expect(stagedFiles).toBe(1);
     expect(existsSync(destination)).toBe(false);
     expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
     expect(fixture.activityLog.recent(5).map((entry) => entry.kind)).toContain('EXPORT_CANCELLED');
@@ -637,12 +652,15 @@ describe('human-readable export publication', () => {
       includeEvidence: false,
     });
     const firstRun = fixture.coordinator.run({ previewId: first.previewId, userId: 'user-1' });
-    await expect(fixture.coordinator.run({ previewId: second.previewId, userId: 'user-1' })).rejects.toThrowError(
-      expect.objectContaining<Partial<ExportOperationInProgress>>({
-        code: 'EXPORT_OPERATION_IN_PROGRESS',
-      }),
-    );
-    await firstRun;
+    try {
+      await expect(fixture.coordinator.run({ previewId: second.previewId, userId: 'user-1' })).rejects.toThrowError(
+        expect.objectContaining<Partial<ExportOperationInProgress>>({
+          code: 'EXPORT_OPERATION_IN_PROGRESS',
+        }),
+      );
+    } finally {
+      await firstRun;
+    }
   });
 
   it('stops and drains a fire-and-forget export after its first pagination turn', async () => {
@@ -696,16 +714,21 @@ describe('human-readable export publication', () => {
         completionSettled = true;
       },
     );
-    expect(completionSettled).toBe(false);
-    await firstPage;
-    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toHaveLength(1);
+    try {
+      expect(completionSettled).toBe(false);
+      await firstPage;
+      expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toHaveLength(1);
 
-    await expect(coordinator.stop()).resolves.toBeUndefined();
-    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
-    await expect(handle.completion).rejects.toMatchObject({ code: 'EXPORT_CANCELLED' });
-    expect(coordinator.status().state).toBe('CANCELLED');
-    expect(coordinator.cancel()).toBe(false);
-    expect(removeAbortListener).toHaveBeenCalledWith('abort', expect.any(Function));
+      await expect(coordinator.stop()).resolves.toBeUndefined();
+      expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
+      await expect(handle.completion).rejects.toMatchObject({ code: 'EXPORT_CANCELLED' });
+      expect(coordinator.status().state).toBe('CANCELLED');
+      expect(coordinator.cancel()).toBe(false);
+      expect(removeAbortListener).toHaveBeenCalledWith('abort', expect.any(Function));
+    } finally {
+      await coordinator.stop();
+      await handle.completion.catch(() => undefined);
+    }
   });
 });
 
@@ -968,19 +991,15 @@ describe('export audit failure generations', () => {
       includeEvidence: false,
     });
     const destination = join(temporaryDirectory(), 'export-out');
-    fsFaults.abortAfterVerifyRead = true;
-    const signal = {
-      get aborted() {
-        return fsFaults.verifyReadSeen;
-      },
-    } as AbortSignal;
+    const controller = new AbortController();
+    fsFaults.abortAfterVerifyRead = () => controller.abort();
 
     await expect(
       fixture.coordinator.run({
         previewId: preview.previewId,
         userId: 'user-1',
         destinationPath: destination,
-        signal,
+        signal: controller.signal,
       }),
     ).rejects.toThrowError(
       expect.objectContaining<Partial<ExportCancelled>>({
@@ -988,6 +1007,9 @@ describe('export audit failure generations', () => {
       }),
     );
     expect(existsSync(destination)).toBe(false);
+    expect(fsFaults.verifyReadSeen).toBe(true);
+    expect(controller.signal.aborted).toBe(true);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
     expect(fixture.coordinator.status().state).toBe('CANCELLED');
   });
 
@@ -1008,12 +1030,17 @@ describe('export audit failure generations', () => {
         userId: 'user-1',
         destinationPath: destination,
       }),
-    ).rejects.toThrow();
+    ).rejects.toThrow('synthetic publish fsync failure');
+    expect(fsFaults.publishRenameSeen).toBe(true);
+    expect(fsFaults.publishFsyncThrown).toBe(true);
     // The rollback moved the directory back; the run cleanup removed it and
     // the destination never pretends to hold a published export.
     expect(existsSync(destination)).toBe(false);
     expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
     expect(fixture.coordinator.status().state).toBe('FAILED');
+    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1' })).rejects.toThrowError(
+      expect.objectContaining<Partial<ExportPreviewInvalid>>({ reason: 'CONSUMED', code: 'EXPORT_PREVIEW_CONSUMED' }),
+    );
   });
 
   it('replaces terminal control characters in published content', async () => {

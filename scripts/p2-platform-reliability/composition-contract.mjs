@@ -38,7 +38,7 @@ export function checkPlatformCompositionContract(context) {
   const windowsCoreService = read('packages/agent-connector-bridge/src/windows-core-service.ts');
 
   if (agentAdapterStack.includes("process.env['VITEST']")) fail('Agent adapter production assembly retains a test-only probe fallback');
-  requireCount(rootAgentAdapterTest, '...ISOLATED_AGENT_PROBES', 7, 'root adapter tests bypass the single absent-probe owner');
+  requireCount(rootAgentAdapterTest, '...ISOLATED_AGENT_PROBES', 12, 'root adapter tests bypass the single absent-probe owner');
   for (const path of [
     'apps/cline-connector/src/plugin-core.integration.test.ts',
     'apps/hermes-connector/src/bridge-core.integration.test.ts',
@@ -91,8 +91,14 @@ export function checkPlatformCompositionContract(context) {
   }
   requireText(
     openClawPlatformComposition,
-    "const windows = (input.platform ?? process.platform) === 'win32';",
+    'export function openClawWindowsPlatform(platform: NodeJS.Platform = process.platform)',
     'OpenClaw platform selection has no canonical owner',
+  );
+  requireText(openClawPlatformComposition, "return platform === 'win32';", 'OpenClaw platform selection bypasses its canonical decision');
+  requireText(
+    openClawPlatformComposition,
+    'const windows = openClawWindowsPlatform(input.platform);',
+    'OpenClaw platform composition bypasses its canonical decision',
   );
   requireText(
     openClawPlatformComposition,
@@ -106,6 +112,78 @@ export function checkPlatformCompositionContract(context) {
   );
   requireText(agentAdapterStack, 'createOpenClawPlatformComposition({', 'OpenClaw probe composition bypasses the canonical platform owner');
   requireText(productionLifecycleEffects, 'createOpenClawPlatformComposition({', 'OpenClaw lifecycle composition bypasses the canonical platform owner');
+  requireText(
+    productionLifecycleEffects,
+    'queryCleanupState: () => adapter.queryPluginCleanupState(input.layout.codexHome)',
+    'Codex cleanup confuses plugin readiness with cache absence',
+  );
+  requireText(
+    productionLifecycleEffects,
+    'captureState: () => adapter.capturePluginState(input.layout.codexHome),',
+    'Codex plugin bypasses its native prestate owner',
+  );
+  requireText(
+    productionLifecycleEffects,
+    'restoreState: (beforeState: string) => adapter.restorePluginState(input.layout.codexHome, beforeState),',
+    'Codex plugin bypasses its native prestate restoration',
+  );
+  requireText(
+    productionLifecycleEffects,
+    'await adapter.restoreRegistrationState(JSON.parse(beforeState))',
+    'OpenClaw registration bypasses its native prestate restoration',
+  );
+  requireText(productionLifecycleEffects, 'captureState: () => adapter.captureHooksState(),', 'Claude lifecycle bypasses its native hook prestate owner');
+  requireText(
+    productionLifecycleEffects,
+    'captureState: () => adapter.captureMarketplaceState(input.layout.codexHome, codexMarketplace),',
+    'Codex marketplace bypasses its native prestate owner',
+  );
+  requireText(
+    productionLifecycleEffects,
+    'restoreState: (beforeState: string) => adapter.restoreMarketplaceState(input.layout.codexHome, codexMarketplace, beforeState),',
+    'Codex marketplace bypasses its native prestate restoration',
+  );
+  requireText(
+    productionLifecycleEffects,
+    'restoreState: (beforeState: string) => adapter.restoreHooksState(beforeState),',
+    'Claude lifecycle bypasses its native hook restore owner',
+  );
+  requireText(productionLifecycleEffects, 'captureState: () => adapter.capturePluginState(),', 'Hermes lifecycle bypasses its native prestate owner');
+  requireText(
+    productionLifecycleEffects,
+    'restoreState: (beforeState: string) => adapter.restorePluginState(beforeState),',
+    'Hermes lifecycle bypasses its native restore owner',
+  );
+  requireText(
+    productionLifecycleEffects,
+    'restoreState: async (beforeState: string) => adapter.restorePluginRootState(JSON.parse(beforeState)),',
+    'OpenClaw lifecycle bypasses its native file-state restore owner',
+  );
+  requireText(
+    productionLifecycleEffects,
+    "query: () => ('queryRegistrationCleanupState' in adapter ? adapter.queryRegistrationCleanupState() : adapter.queryRegistration()),",
+    'OpenClaw lifecycle mistakes incomplete registration configuration for absence',
+  );
+  requireText(
+    read('apps/core/src/adapters/openclaw/windows-openclaw-plugin-observation.ts'),
+    "registryInstallRecord(await command(['plugins', 'registry', '--json']), root, options.environment ?? process.env)",
+    'Windows OpenClaw observation omits the independent installation index',
+  );
+  requireText(
+    read('apps/core/src/composition/installation-lifecycle-install-rollback.ts'),
+    'await this.dependencies.externalEffects.rollbackPreparedPlan(decodeInstallExternalEffectApplyPlan(actions), context);',
+    'INSTALL rollback discards the journaled native prestate',
+  );
+  requireText(
+    read('apps/core/src/composition/installation-lifecycle-coordinator.ts'),
+    "await this.dependencies.externalEffects.applyPreparedPlan(effectApplyPlan, context, 'RESUME');",
+    'INSTALL recovery uses the initial absent-state preflight',
+  );
+  requireText(
+    read('apps/core/src/adapters/codex/codex-plugin-installer.ts'),
+    'secureNativeFiles.removeWindowsDirectoryIfIdentity(directory.path, directory.dev, directory.ino, expectedParent.dev, expectedParent.ino);',
+    'Windows Codex render cleanup bypasses nonrecursive directory identity removal',
+  );
   for (const [source, detail] of [
     [portableArchiveExport, 'portable archive export'],
     [portableArchiveRecovery, 'portable archive recovery'],
@@ -184,12 +262,19 @@ export function checkPlatformCompositionContract(context) {
   }
   requireText(
     codexPluginInstaller,
-    'content = renderPlatformTemplate(sourceRelative, content, this.platformPolicy);',
+    'const content = readCodexPluginTemplate(sourceRelative, this.layout, this.platformPolicy);',
     'Codex marketplace rendering bypasses its selected platform policy',
   );
+  for (const template of ['plugin.json', 'mcp.json', 'hooks.json']) {
+    requireText(
+      codexPluginProbe,
+      `readCodexPluginTemplate('${template}', layout, platformPolicy)`,
+      'Windows Codex definition ownership bypasses the installation template',
+    );
+  }
   requireText(
     codexPluginProbe,
-    'definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, this.platformPolicy)',
+    'definitionStatus(join(cachePluginDir, cachedVersion), cachedVersion, this.expected, this.platformPolicy, allowMissing)',
     'Codex plugin definition probe bypasses its selected platform policy',
   );
   requireText(codexPosixProcessLifecycle, 'const POSIX_CHILD_FORCE_EXIT_MAX_MS = 1_000;', 'POSIX Codex force-settlement fence drifted');
@@ -337,7 +422,9 @@ export function checkPlatformCompositionContract(context) {
     requireText(offlineRestore, snippet, `offline restore bypasses its database-switch policy: ${snippet}`);
   }
   requireText(stableLauncherMain, 'policy.preparedTransition(control)', 'stable launcher prepared transition bypasses its platform policy');
-  requireText(stableLauncherMain, 'if (policy.releaseBatonAfterLaunch(failed)) baton.release();', 'stable launcher baton release bypasses its platform policy');
+  if (!/if \(policy\.releaseBatonAfterLaunch\(failed\)\)\s*baton\.release\(\);/u.test(stableLauncherMain)) {
+    fail('stable launcher baton release bypasses its platform policy');
+  }
   requireText(
     lifecycleActivation,
     'stableLauncherPlatformPolicyForService(input.service.serviceKind)',

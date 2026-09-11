@@ -20,6 +20,7 @@ import {
 import type { SourceConversationHistory } from '../modules/source-evidence/source-conversation-history.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -115,7 +116,7 @@ export function historyEvent(nativeTurnId: string, eventKind: ConversationHistor
   };
 }
 
-export function conversationHistoryHarness(options: { importDeadlineMs?: number } = {}) {
+export function conversationHistoryHarness(options: { importDeadlineMs?: number; readerCancellationSettlementMs?: number } = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-history-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -148,6 +149,7 @@ export function conversationHistoryHarness(options: { importDeadlineMs?: number 
     scope: exactDataUseScope({ agent: 'agent-1' }),
   });
   sourceEvidence.conversationHistory.attach({
+    readerCancellationSettlementMs: options.readerCancellationSettlementMs,
     readerFor: (readerId, readerVersion) => readers.get(`${readerId}@${readerVersion}`) ?? null,
     historyReadGrant: ({ userId, agentRegistrationId }) => {
       const eligibility = dataLifecycle.checkEligibility({
@@ -189,8 +191,16 @@ export function conversationHistoryHarness(options: { importDeadlineMs?: number 
 }
 
 afterEach(() => {
-  while (databases.length > 0) databases.pop()?.close();
-  while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
+  runAllCleanups('conversation history fixture cleanup failed', [
+    ...databases
+      .splice(0)
+      .reverse()
+      .map((database) => () => database.close()),
+    ...directories
+      .splice(0)
+      .reverse()
+      .map((directory) => () => rmSync(directory, { recursive: true, force: true })),
+  ]);
 });
 
 export async function driveHistoryImport(history: SourceConversationHistory): Promise<void> {

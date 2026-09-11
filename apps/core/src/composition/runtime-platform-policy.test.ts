@@ -43,7 +43,7 @@ it('keeps database publication baseline by default and requires the typed Window
   expect(() => windowsCoreRuntimePlatformPolicy.startDatabasePublication(generic)).toThrow('WINDOWS_SQLITE_CHECKPOINT_PORT_REQUIRED');
 });
 
-it('binds the portable snapshot owner to the same runtime platform identity', async () => {
+it('binds the portable snapshot owner to the same runtime platform identity and typed Windows backup port', async () => {
   const backup = vi.fn(async () => undefined);
   const generic = { backup } as unknown as SqliteDatabase;
   const withClaimsSuspended = vi.fn(async <T>(operation: () => Promise<T>) => operation());
@@ -75,7 +75,7 @@ it('binds the portable snapshot owner to the same runtime platform identity', as
       snapshotPath: 'windows-snapshot.db',
       snapshotTarget: { ...snapshotTarget, path: 'windows-snapshot.db' },
     }),
-  ).rejects.toThrow('WINDOWS_SQLITE_CHECKPOINT_PORT_REQUIRED');
+  ).rejects.toThrow('WINDOWS_SQLITE_BACKUP_PORT_REQUIRED');
   expect(withClaimsSuspended).toHaveBeenCalledOnce();
   expect(backup).toHaveBeenCalledOnce();
 });

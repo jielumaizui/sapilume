@@ -10,19 +10,19 @@ import {
   ApplicabilityProfileSchema,
   ProposedCognitionTypeSchema,
   TemporalValiditySchema,
+  utf8ByteLength,
   type CognitionModelAllowedInfluenceCaps,
   type ProposedCognitionType,
   type TemporalValidity,
 } from './cognition-domain-contract.js';
 import { CognitionConsolidationJudgmentSchema } from './cognition-consolidation-contract.js';
+import { COGNITION_ORGANIZATION_NAME_MAX_BYTES } from './cognition-organization-contract.js';
 
 /**
  * CognitionModelPort (detailed design §9.3, implementation plan §9.3): the
  * narrow seam through which Cognition calls Sapilume's own LLM. The port
- * carries no vendor SDK types; the first production implementation is the
- * bounded OpenAI-compatible HTTP adapter. F1-04's first real consumer is the
- * Settings synthetic structured-output smoke; MODEL operations join with
- * F1-05.
+ * carries no vendor SDK types. The bounded OpenAI-compatible HTTP adapter
+ * serves MODEL operations and the Settings synthetic structured-output smoke.
  */
 
 export const CognitionModelSpanRoleSchema = z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']);
@@ -215,6 +215,19 @@ export type CognitionInterpretation = z.infer<typeof CognitionInterpretationSche
 export const CognitionInterpretationBatchSchema = z
   .object({
     interpretations: z.array(CognitionInterpretationSchema).max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS),
+    topicSuggestions: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(1)
+          .max(COGNITION_ORGANIZATION_NAME_MAX_BYTES)
+          .refine((name) => utf8ByteLength(name) <= COGNITION_ORGANIZATION_NAME_MAX_BYTES),
+      )
+      .max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS)
+      .refine((names) => new Set(names).size === names.length, 'topic suggestions must be unique')
+      .nullable()
+      .optional(),
     windowContentResult: CognitionWindowContentResultSchema.nullable().optional(),
     windowBoundaryReview: CognitionWindowBoundaryReviewSchema.nullable().optional(),
     consolidationJudgment: CognitionConsolidationJudgmentSchema.nullable().optional(),

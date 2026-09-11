@@ -158,9 +158,8 @@ function contextKeyEntry(key: ContextConfigurationKey, unit: string): Registered
 }
 
 /**
- * The F1 registry. Every later key joins only with its first real owner
- * consumer (implementation plan §9.5); there is deliberately no generic
- * key/value, JSON or SQL setter here.
+ * Registry of configuration keys consumed by typed owners. Changes route
+ * through those owners rather than a generic key/value, JSON or SQL setter.
  */
 const REGISTERED_KEYS: readonly RegisteredKey[] = [
   {
@@ -173,24 +172,20 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
     hardMinimum: FILE_MAX_SIZE_MIB_MIN,
     hardMaximum: FILE_MAX_SIZE_MIB_MAX,
   },
-  // F1-05 (plan §9.5): the four cognition.* keys join with their real
-  // consumers — the interpretation driver, the adapter attempt budget and
-  // the MODEL runner lane.
+  // Interpretation rounds, adapter attempts and the MODEL runner lane.
   cognitionKeyEntry(COGNITION_INTERPRETATION_MAX_ROUNDS_KEY, 'rounds'),
   cognitionKeyEntry(COGNITION_MODEL_TOTAL_ATTEMPTS_KEY, 'attempts'),
   cognitionKeyEntry(COGNITION_MODEL_STRUCTURED_REPAIR_KEY, 'repairs'),
   cognitionKeyEntry(COGNITION_MODEL_CONCURRENCY_KEY, 'workers', 'cognition-model-runner'),
-  // F1-07 (plan §9.5): the semantic rebase bound joins with its real
-  // consumer — the head-CAS conflict path of the commit transaction.
+  // Head-CAS conflict bound inside the commit transaction.
   cognitionKeyEntry(COGNITION_SEMANTIC_REBASE_MAX_KEY, 'rebases'),
-  // F1-06 (plan §9.5): the five distillation.* keys join with the window
-  // planner / chunker consumers; AUTO always displays its effective number.
+  // Window planner and chunker budgets; AUTO resolves against the active model.
   distillationKeyEntry(DISTILLATION_TARGET_INPUT_TOKENS_KEY, 'tokens'),
   distillationKeyEntry(DISTILLATION_SYSTEM_RESERVE_TOKENS_KEY, 'tokens'),
   distillationKeyEntry(DISTILLATION_OUTPUT_RESERVE_TOKENS_KEY, 'tokens'),
   distillationKeyEntry(DISTILLATION_OVERLAP_TOKENS_KEY, 'tokens'),
   distillationKeyEntry(DISTILLATION_MAX_PARALLEL_CHUNKS_KEY, 'chunks'),
-  // F1-08: Context's bounded build and retention have their first consumers.
+  // Context build and receipt retention bounds.
   contextKeyEntry(CONTEXT_HARD_TIMEOUT_MS_KEY, 'ms'),
   contextKeyEntry(CONTEXT_OUTPUT_BUDGET_CHARS_KEY, 'chars'),
   contextKeyEntry(CONTEXT_MAX_ITEMS_KEY, 'items'),
@@ -257,11 +252,6 @@ export class ConfigurationCatalog {
     return this.cognitionConfiguration.effective(COGNITION_MODEL_CONCURRENCY_KEY);
   }
 
-  /** The effective distillation budgets consumed per operation (NEXT_OPERATION). */
-  effectiveDistillationTargetInputTokens(): number | null {
-    return this.distillationConfiguration.effectiveTargetInputTokens();
-  }
-
   effectiveDistillationReserves(): {
     readonly systemReserveTokens: number;
     readonly outputReserveTokens: number;
@@ -305,8 +295,11 @@ export class ConfigurationCatalog {
     // recorded after the failed transaction, so it survives the rollback.
     try {
       this.sourceEvidence.transactConfiguration(() => {
+        this.distillationConfiguration.configureBatch(
+          input.changes.flatMap((change) => (this.isDistillationKey(change.key) ? [{ ...change, key: change.key }] : [])),
+        );
         for (const change of input.changes) {
-          this.route(change.key, change.value, change.expectedRevision);
+          if (!this.isDistillationKey(change.key)) this.route(change.key, change.value, change.expectedRevision);
         }
       });
     } catch (error) {
@@ -395,10 +388,6 @@ export class ConfigurationCatalog {
     }
     if (this.isCognitionKey(key)) {
       this.cognitionConfiguration.configure(key, value, expectedRevision);
-      return;
-    }
-    if (this.isDistillationKey(key)) {
-      this.distillationConfiguration.configure(key, value, expectedRevision);
       return;
     }
     if (this.isContextKey(key)) {

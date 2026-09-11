@@ -70,7 +70,12 @@ export async function openOwnerOnlyOutputFile<T extends ClosableOutputHandle>(in
     if (input.windows) input.seal();
     return handle;
   } catch (error) {
-    await handle.close();
+    try {
+      await handle.close();
+    } catch (closeError) {
+      if (!input.windows) throw closeError;
+      throw new BackupArchiveHandleClosureFailed(error, [{ owner: 'destination', error: closeError }]);
+    }
     throw error;
   }
 }
@@ -312,25 +317,30 @@ export async function writeBackupArchive(
       seal: () => secureNativeFiles.sealWindowsOwnerOnlyPath(input.archivePath, false),
     });
   } catch (error) {
-    await source.close();
+    try {
+      await source.close();
+    } catch (closeError) {
+      if (process.platform !== 'win32') throw closeError;
+      throw new BackupArchiveHandleClosureFailed(error, [{ owner: 'source', error: closeError }]);
+    }
     throw error;
   }
-  const hash = createHash('sha256');
-  const usedNonces = new Set<string>();
-  const nextNonce = (): Buffer => {
-    for (;;) {
-      const nonce = randomBytes(12);
-      const key = nonce.toString('hex');
-      if (usedNonces.has(key)) continue;
-      usedNonces.add(key);
-      return nonce;
-    }
-  };
   let databaseByteLength = 0;
   let chunkCount = 0;
   let archivePosition = 0;
   let primaryFailure: unknown | typeof NO_BACKUP_ARCHIVE_PRIMARY = NO_BACKUP_ARCHIVE_PRIMARY;
   try {
+    const hash = createHash('sha256');
+    const usedNonces = new Set<string>();
+    const nextNonce = (): Buffer => {
+      for (;;) {
+        const nonce = randomBytes(12);
+        const key = nonce.toString('hex');
+        if (usedNonces.has(key)) continue;
+        usedNonces.add(key);
+        return nonce;
+      }
+    };
     input.onProgress?.(0, databaseStat.size);
     await writeExactlyAt(destination, header, archivePosition);
     archivePosition += header.length;
@@ -420,15 +430,16 @@ async function consumeBackupArchive(input: {
     throw new BackupResourceLimitExceeded(`archive exceeds ${maxArchiveBytes} bytes`);
   }
   const source = await open(input.archivePath, 'r');
-  const hash = createHash('sha256');
-  let position = 0;
-  let databaseByteLength = 0;
-  let expectedIndex = 0;
-  let sawShortChunk = false;
-  const seenNonces = new Set<string>();
-  const ciphertextSegment = Buffer.allocUnsafe(ARCHIVE_IO_SEGMENT_BYTES);
-  const plaintextRecord = Buffer.allocUnsafe(BACKUP_CHUNK_SIZE_BYTES);
+  let primaryFailure: unknown | typeof NO_BACKUP_ARCHIVE_PRIMARY = NO_BACKUP_ARCHIVE_PRIMARY;
   try {
+    const hash = createHash('sha256');
+    let position = 0;
+    let databaseByteLength = 0;
+    let expectedIndex = 0;
+    let sawShortChunk = false;
+    const seenNonces = new Set<string>();
+    const ciphertextSegment = Buffer.allocUnsafe(ARCHIVE_IO_SEGMENT_BYTES);
+    const plaintextRecord = Buffer.allocUnsafe(BACKUP_CHUNK_SIZE_BYTES);
     input.onProgress?.(0, archiveStat.size);
     const header = Buffer.alloc(HEADER_BYTES);
     await readExactly(source, header, position);
@@ -521,8 +532,16 @@ async function consumeBackupArchive(input: {
       input.onProgress?.(archiveStat.size, archiveStat.size);
       return manifest;
     }
+  } catch (error) {
+    primaryFailure = error;
+    throw error;
   } finally {
-    await source.close();
+    try {
+      await source.close();
+    } catch (closeError) {
+      if (process.platform !== 'win32') throw closeError;
+      throw new BackupArchiveHandleClosureFailed(primaryFailure, [{ owner: 'source', error: closeError }]);
+    }
   }
 }
 
@@ -547,6 +566,7 @@ export async function restoreBackupArchiveToFile(input: {
     windows: process.platform === 'win32',
     seal: () => secureNativeFiles.sealWindowsOwnerOnlyPath(input.databasePath, false),
   });
+  let primaryFailure: unknown | typeof NO_BACKUP_ARCHIVE_PRIMARY = NO_BACKUP_ARCHIVE_PRIMARY;
   try {
     const manifest = await consumeBackupArchive({
       key: input.key,
@@ -557,7 +577,15 @@ export async function restoreBackupArchiveToFile(input: {
     });
     await destination.sync();
     return manifest;
+  } catch (error) {
+    primaryFailure = error;
+    throw error;
   } finally {
-    await destination.close();
+    try {
+      await destination.close();
+    } catch (closeError) {
+      if (process.platform !== 'win32') throw closeError;
+      throw new BackupArchiveHandleClosureFailed(primaryFailure, [{ owner: 'destination', error: closeError }]);
+    }
   }
 }

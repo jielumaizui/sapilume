@@ -1,3 +1,4 @@
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,8 +8,23 @@ import { nativeLockDurability } from './native-lock-durability.js';
 import { acquireProcessDirectoryLock, type ProcessDirectoryLock, type ProcessDirectoryLockPolicy } from './process-directory-lock.js';
 
 const tempDirs: string[] = [];
+const leases: ProcessDirectoryLock[] = [];
 
 afterEach(() => {
+  if (process.platform === 'win32') {
+    runAllCleanups('lock fixture cleanup failed', [
+      ...leases
+        .splice(0)
+        .reverse()
+        .map((lease) => () => lease.release()),
+      ...tempDirs
+        .splice(0)
+        .reverse()
+        .map((root) => () => rmSync(root, { recursive: true, force: true })),
+    ]);
+    return;
+  }
+  leases.length = 0;
   while (tempDirs.length > 0) {
     rmSync(tempDirs.pop() as string, { recursive: true, force: true });
   }
@@ -26,11 +42,13 @@ describe('core instance lock', () => {
   it('arbitrates one owner and releases the exact reserved directory', () => {
     const dataDir = makeDir();
     const first = acquireCoreInstanceLock(dataDir);
-    expect(() => acquireCoreInstanceLock(dataDir)).toThrow(CoreAlreadyRunning);
+    leases.push(first);
+    expect(() => leases.push(acquireCoreInstanceLock(dataDir))).toThrow(CoreAlreadyRunning);
     first.release();
     expect(existsSync(join(dataDir, '.sapilume-core.lock'))).toBe(false);
 
     const second = acquireCoreInstanceLock(dataDir);
+    leases.push(second);
     second.release();
   });
 
@@ -39,7 +57,7 @@ describe('core instance lock', () => {
     const lockPath = join(dataDir, '.sapilume-core.lock');
     writeFileSync(lockPath, 'user-file');
 
-    expect(() => acquireCoreInstanceLock(dataDir)).toThrow(CoreInstanceLockInvalid);
+    expect(() => leases.push(acquireCoreInstanceLock(dataDir))).toThrow(CoreInstanceLockInvalid);
     expect(readFileSync(lockPath, 'utf8')).toBe('user-file');
   });
 
@@ -50,7 +68,7 @@ describe('core instance lock', () => {
     writeFileSync(join(target, 'keep.txt'), 'keep');
     symlinkSync(target, join(dataDir, '.sapilume-core.lock'));
 
-    expect(() => acquireCoreInstanceLock(dataDir)).toThrow(CoreInstanceLockInvalid);
+    expect(() => leases.push(acquireCoreInstanceLock(dataDir))).toThrow(CoreInstanceLockInvalid);
     expect(readFileSync(join(target, 'keep.txt'), 'utf8')).toBe('keep');
   });
 
@@ -60,7 +78,7 @@ describe('core instance lock', () => {
     mkdirSync(lockPath);
     writeFileSync(join(lockPath, 'owner.json'), '{broken');
 
-    expect(() => acquireCoreInstanceLock(dataDir)).toThrow(CoreInstanceLockInvalid);
+    expect(() => leases.push(acquireCoreInstanceLock(dataDir))).toThrow(CoreInstanceLockInvalid);
     expect(readFileSync(join(lockPath, 'owner.json'), 'utf8')).toBe('{broken');
   });
 
@@ -83,6 +101,7 @@ describe('core instance lock', () => {
     chmodSync(ownerPath, 0o600);
 
     const lock = acquireCoreInstanceLock(dataDir);
+    leases.push(lock);
     expect(readdirSync(dataDir).filter((name) => name.includes('.stale-'))).toEqual([]);
     lock.release();
   });
@@ -106,6 +125,7 @@ describe('core instance lock', () => {
     chmodSync(ownerPath, 0o600);
 
     const lock = acquireCoreInstanceLock(dataDir);
+    leases.push(lock);
     lock.release();
   });
 
@@ -141,7 +161,7 @@ describe('core instance lock', () => {
         if (pid === deadPid && !interleaved) {
           interleaved = true;
           try {
-            acquireProcessDirectoryLock(dataDir, policy, nativeLockDurability);
+            leases.push(acquireProcessDirectoryLock(dataDir, policy, nativeLockDurability));
           } catch (failure) {
             interleaving.contenderFailure = failure;
           }
@@ -151,18 +171,21 @@ describe('core instance lock', () => {
     };
 
     const winner: ProcessDirectoryLock = acquireProcessDirectoryLock(dataDir, policy, delayedObserverDurability);
+    leases.push(winner);
     expect(interleaving.contenderFailure).toBeInstanceOf(CoreAlreadyRunning);
     expect(winner.isHeld()).toBe(true);
     expect(readdirSync(dataDir).filter((name) => name.includes('.stale-'))).toEqual([]);
     winner.release();
 
     const next = acquireCoreInstanceLock(dataDir);
+    leases.push(next);
     next.release();
   });
 
   it('reports unexpected contents on release without blocking a later owner', () => {
     const dataDir = makeDir();
     const first = acquireCoreInstanceLock(dataDir);
+    leases.push(first);
     writeFileSync(join(dataDir, '.sapilume-core.lock', 'unexpected.txt'), 'do not delete');
 
     expect(() => first.release()).toThrow(AggregateError);
@@ -172,6 +195,7 @@ describe('core instance lock', () => {
     expect(readFileSync(join(dataDir, residue as string, 'unexpected.txt'), 'utf8')).toBe('do not delete');
 
     const second = acquireCoreInstanceLock(dataDir);
+    leases.push(second);
     second.release();
   });
 });

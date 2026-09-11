@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SupportBundlePanel } from './SupportBundlePanel';
+import { ApiCommandError, ApiCommandOutcomeUnknown, ApiRequestTimeout } from '../../api/transport';
 
 const { previewSupportBundle, createSupportBundle } = vi.hoisted(() => ({
   previewSupportBundle: vi.fn(),
@@ -25,9 +26,12 @@ describe('SupportBundlePanel', () => {
     createSupportBundle.mockReset();
   });
   afterEach(async () => {
-    await act(async () => root.unmount());
-    container.remove();
-    vi.useRealTimers();
+    try {
+      await act(async () => root.unmount());
+    } finally {
+      container.remove();
+      vi.useRealTimers();
+    }
   });
 
   it('requires a visible preview before it can create the local file', async () => {
@@ -124,7 +128,12 @@ describe('SupportBundlePanel', () => {
     expect([...container.querySelectorAll('button')].some((button) => button.textContent === 'Preview support bundle')).toBe(true);
   });
 
-  it('clears a submitted token after an unknown failure and never retries it automatically', async () => {
+  it.each([
+    [new Error('unknown transport outcome'), true],
+    [new ApiCommandOutcomeUnknown('/api/v1/diagnostics/support/create', new Error('response lost')), true],
+    [new ApiRequestTimeout('/api/v1/diagnostics/support/create', true), true],
+    [new ApiCommandError('SUPPORT_BUNDLE_PREVIEW_INVALID', 409, undefined), false],
+  ] as const)('clears the submitted token and presents the actual certainty of %s', async (error, unknown) => {
     previewSupportBundle.mockResolvedValue({
       schema: 'SUPPORT_BUNDLE_PREVIEW_V1',
       previewId: 'd'.repeat(43),
@@ -134,7 +143,7 @@ describe('SupportBundlePanel', () => {
       estimatedBytes: 100,
       maximumBytes: 4 * 1024 * 1024,
     });
-    createSupportBundle.mockRejectedValue(new Error('unknown transport outcome'));
+    createSupportBundle.mockRejectedValue(error);
     await act(async () => root.render(<SupportBundlePanel locale="en" />));
     const input = container.querySelector('input') as HTMLInputElement;
     await act(async () => {
@@ -151,7 +160,10 @@ describe('SupportBundlePanel', () => {
     });
 
     expect(createSupportBundle).toHaveBeenCalledTimes(1);
-    expect(container.textContent).toContain('No bundle was created');
+    expect(container.textContent).not.toContain('No bundle was created');
+    expect(container.textContent).not.toContain('Support bundle created:');
+    if (unknown) expect(container.querySelector('[role="alert"]')?.textContent).toContain('creation outcome is unknown');
+    else expect(container.querySelector('[role="alert"]')?.textContent).toContain('SUPPORT_BUNDLE_PREVIEW_INVALID');
     expect(input.disabled).toBe(false);
     expect([...container.querySelectorAll('button')].some((button) => button.textContent === 'Preview support bundle')).toBe(true);
   });

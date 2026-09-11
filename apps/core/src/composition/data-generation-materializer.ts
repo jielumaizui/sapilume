@@ -6,6 +6,7 @@ import { SqliteInstallationRepository } from '../adapters/sqlite/installation-re
 import { highestAvailableMigrationVersion, runMigrations } from '../adapters/sqlite/migrations.js';
 import { directoryIdentity, ownerOnlyDirectoryIdentity, regularFileIdentity, reserveOwnerOnlyRegularFile, rootIdentityV1 } from './fs-target-discipline.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 const invalid = (detail: string): Error => new Error(`DATA_GENERATION_MATERIALIZATION_INVALID: ${detail}`);
 
@@ -96,9 +97,10 @@ export function materializeDataGeneration(input: DataGenerationIdentityInput & {
       dataGenerationId: input.dataGenerationId,
       activePairBindingId: input.activePairBindingId,
     });
-  } finally {
-    database.close();
+  } catch (error) {
+    productionResourceCleanupPolicy.rethrow(error, 'data generation initialization and close failed', [() => database.close()]);
   }
+  database.close();
   return Object.freeze({
     ...root,
     schemaFamily: 'sapilume-global-v1',

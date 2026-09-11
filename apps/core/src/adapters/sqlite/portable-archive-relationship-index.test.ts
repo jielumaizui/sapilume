@@ -7,8 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openTransientScratchDatabase } from '../../composition/database-platform-policy.js';
 import type { SqliteDatabase } from './database.js';
 import { SqlitePortableArchiveRelationshipIndex } from './portable-archive-relationship-index.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 
 const roots: string[] = [];
+const databases: SqliteDatabase[] = [];
 
 function indexIn(root: string): SqlitePortableArchiveRelationshipIndex {
   const path = join(root, 'relations.sqlite');
@@ -29,7 +31,12 @@ function index(): SqlitePortableArchiveRelationshipIndex {
 }
 
 afterEach(() => {
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  productionResourceCleanupPolicy.run('relationship index fixture cleanup failed', [
+    ...databases.splice(0).map((database) => () => {
+      if (database.isOpen) database.close();
+    }),
+    ...roots.map(() => () => rmSync(roots.pop()!, { recursive: true, force: true })),
+  ]);
 });
 
 describe('portable archive relationship index', () => {
@@ -68,6 +75,7 @@ describe('portable archive relationship index', () => {
     const path = join(root, 'relations.sqlite');
     writeFileSync(path, '', { encoding: 'utf8', flag: 'wx', mode: 0o600 });
     const database = openTransientScratchDatabase({ filePath: path, busyTimeoutMs: 1_000, maximumBytes: 4 * 1024 * 1024 * 1024 });
+    if (process.platform === 'win32') databases.push(database);
     const primary = new Error('CREATE_RELATIONSHIP_TABLE_FAILED');
     vi.spyOn(database, 'exec').mockImplementationOnce(() => {
       throw primary;

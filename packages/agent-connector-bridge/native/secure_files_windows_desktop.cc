@@ -429,28 +429,9 @@ bool exact_task(const WindowsTaskDescription& actual, const std::string& program
          actual.no_logon_trigger_end_boundary && actual.no_logon_trigger_repetition;
 }
 
-bool native_task_arguments(napi_env env, napi_callback_info info, size_t expected, std::vector<std::string>* values) {
-  napi_value args[9];
-  size_t count = expected;
-  napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
-  if (count != expected) {
-    throw_error(env, "WINDOWS_CORE_SERVICE_INVALID", "invalid Windows Core service arguments");
-    return false;
-  }
-  values->clear();
-  values->reserve(expected);
-  for (size_t index = 0; index < expected; ++index) {
-    std::string value;
-    if (!string_argument(env, args[index], &value))
-      return false;
-    values->push_back(std::move(value));
-  }
-  return true;
-}
-
 napi_value windows_describe_core_task(napi_env env, napi_callback_info info) {
   std::vector<std::string> values;
-  if (!native_task_arguments(env, info, 1, &values))
+  if (!windows_string_arguments(env, info, 1, "WINDOWS_CORE_SERVICE_INVALID", &values))
     return nullptr;
   ComApartment apartment;
   if (FAILED(apartment.result()) && apartment.result() != RPC_E_CHANGED_MODE) {
