@@ -395,13 +395,16 @@ describe('global Cognition organization', () => {
     const { database, repository, organizationRepository } = setup();
     const organization = new CognitionOrganization(organizationRepository, () => 'user-1');
     const cognitionIds = Array.from({ length: 205 }, (_, index) => `paged-cognition-${index}`);
-    for (const [index, cognitionId] of cognitionIds.entries()) {
-      insertFinalRevision(repository, cognitionId, `paged-r-${index}`, 'WorldClaim');
-    }
-    const collection = organization.createCollection('paged collection', null, 'paged-collection');
-    for (const cognitionId of cognitionIds) {
-      organization.addCollectionItem(collection.collectionId, cognitionId);
-    }
+    const collection = database.transaction(() => {
+      for (const [index, cognitionId] of cognitionIds.entries()) {
+        insertFinalRevision(repository, cognitionId, `paged-r-${index}`, 'WorldClaim');
+      }
+      const created = organization.createCollection('paged collection', null, 'paged-collection');
+      for (const cognitionId of cognitionIds) {
+        organization.addCollectionItem(created.collectionId, cognitionId);
+      }
+      return created;
+    });
     const hive = new CognitionHiveReadModel(database);
     database.transaction(() => hive.applyCognitions(cognitionIds));
     const moc = new CognitionMocReadModel(database);
