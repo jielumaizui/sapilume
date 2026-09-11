@@ -171,6 +171,21 @@ export function checkPlatformDenominatorContract(context) {
     "process.platform === 'win32' && command[0] === 'test:performance'",
     'H total gate still applies the default command deadline to Windows performance',
   );
+  requireText(
+    totalGate,
+    'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 4 * 15 * 60_000;',
+    'H total gate contracts the four-step P1 global invariant sequence to one default command deadline',
+  );
+  requireText(
+    totalGate,
+    "process.platform === 'win32' && command[0] === 'check:p1-global-invariants'",
+    'H total gate does not select the P1 global invariant sequence on Windows',
+  );
+  requireText(
+    totalGate,
+    'runtime.pnpmResult(command, { timeoutMs: P1_GLOBAL_INVARIANTS_DEADLINE_MS })',
+    'H total gate does not apply the P1 global invariant sequence deadline',
+  );
   const backupLargePerformance = read('apps/core/performance/p1-global-backup-large.test.ts');
   requireText(backupLargePerformance, '{ timeout: 30 * 60_000 }', 'backup-large legal leaf deadline drifted from the aggregate plan');
   requireText(

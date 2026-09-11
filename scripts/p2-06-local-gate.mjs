@@ -7,6 +7,7 @@ import { P2_WINDOWS_PERFORMANCE_LEAF_PLAN, runSerialGatePlan } from './p2-perfor
 import { requireBlueprintRootArgument } from './p2-standing-blueprint-root.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
+const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 4 * 15 * 60_000;
 const blueprintRoot = requireBlueprintRootArgument(process.argv.slice(2));
 const TOTAL_GATE_COMMANDS = Object.freeze([
   ['install', '--offline', '--frozen-lockfile'],
@@ -43,7 +44,13 @@ function runWindowsPerformancePlan(runtime) {
 }
 
 function runTotalGateCommand(runtime, command) {
-  return process.platform === 'win32' && command[0] === 'test:performance' ? runWindowsPerformancePlan(runtime) : runtime.pnpm(...command);
+  if (process.platform === 'win32' && command[0] === 'test:performance') return runWindowsPerformancePlan(runtime);
+  if (process.platform === 'win32' && command[0] === 'check:p1-global-invariants') {
+    const result = runtime.pnpmResult(command, { timeoutMs: P1_GLOBAL_INVARIANTS_DEADLINE_MS });
+    if (result.error !== undefined) throw result.error;
+    return result.status === 0;
+  }
+  return runtime.pnpm(...command);
 }
 
 try {
