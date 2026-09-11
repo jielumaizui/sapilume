@@ -219,7 +219,7 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     ],
   },
   {
-    order: 294,
+    order: 208,
     mutation: [
       'P1 global invariant aggregate contracts to one serial child deadline',
       'scripts/p2-06-local-gate.mjs',
@@ -228,7 +228,7 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     ],
   },
   {
-    order: 295,
+    order: 209,
     mutation: [
       'P1 adverse behavior restores Windows process-test oversubscription',
       'scripts/check-p2-adverse-behavior.mjs',
