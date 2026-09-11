@@ -8,7 +8,7 @@ const runtime = createP2GateRuntime({ errorCode: 'P2_ADVERSE_BEHAVIOR_GATE_FAILE
 // This gate intentionally launches real child processes in several suites. A
 // bounded worker pool keeps those process-level timeout contracts meaningful
 // instead of letting host CPU oversubscription manufacture probe failures.
-const maxWorkers = '4';
+const maxWorkers = process.platform === 'win32' ? '2' : '4';
 
 function testFilesUnder(workspace, root) {
   const workspaceRoot = resolve(repoRoot, workspace);

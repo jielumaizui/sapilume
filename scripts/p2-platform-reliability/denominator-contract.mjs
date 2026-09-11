@@ -173,8 +173,8 @@ export function checkPlatformDenominatorContract(context) {
   );
   requireText(
     totalGate,
-    'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 4 * 15 * 60_000;',
-    'H total gate contracts the four-step P1 global invariant sequence to one default command deadline',
+    'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 90 * 60_000;',
+    'H total gate contracts the P1 global invariant sequence below its proven Windows duration',
   );
   requireText(
     totalGate,
@@ -185,6 +185,11 @@ export function checkPlatformDenominatorContract(context) {
     totalGate,
     'runtime.pnpmResult(command, { timeoutMs: P1_GLOBAL_INVARIANTS_DEADLINE_MS })',
     'H total gate does not apply the P1 global invariant sequence deadline',
+  );
+  requireText(
+    read('scripts/check-p2-adverse-behavior.mjs'),
+    "const maxWorkers = process.platform === 'win32' ? '2' : '4';",
+    'P1 adverse behavior restores Windows process-test oversubscription',
   );
   const backupLargePerformance = read('apps/core/performance/p1-global-backup-large.test.ts');
   requireText(backupLargePerformance, '{ timeout: 30 * 60_000 }', 'backup-large legal leaf deadline drifted from the aggregate plan');

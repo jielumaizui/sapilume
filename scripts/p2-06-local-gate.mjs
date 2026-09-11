@@ -7,7 +7,7 @@ import { P2_WINDOWS_PERFORMANCE_LEAF_PLAN, runSerialGatePlan } from './p2-perfor
 import { requireBlueprintRootArgument } from './p2-standing-blueprint-root.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 4 * 15 * 60_000;
+const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 90 * 60_000;
 const blueprintRoot = requireBlueprintRootArgument(process.argv.slice(2));
 const TOTAL_GATE_COMMANDS = Object.freeze([
   ['install', '--offline', '--frozen-lockfile'],

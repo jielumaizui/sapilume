@@ -223,8 +223,17 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'P1 global invariant aggregate contracts to one serial child deadline',
       'scripts/p2-06-local-gate.mjs',
-      'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 4 * 15 * 60_000;',
-      'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 1 * 15 * 60_000;',
+      'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 90 * 60_000;',
+      'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 15 * 60_000;',
+    ],
+  },
+  {
+    order: 295,
+    mutation: [
+      'P1 adverse behavior restores Windows process-test oversubscription',
+      'scripts/check-p2-adverse-behavior.mjs',
+      "const maxWorkers = process.platform === 'win32' ? '2' : '4';",
+      "const maxWorkers = '4';",
     ],
   },
   {
