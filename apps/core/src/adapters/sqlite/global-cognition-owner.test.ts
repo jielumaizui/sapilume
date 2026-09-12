@@ -29,17 +29,25 @@ const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
 afterEach(harness.cleanup);
 
+const BASIS_REFERENCE_BOUNDARY = 101;
+const BASIS_REFERENCE_ASSERTION_POINTS = new Set([99, 100, BASIS_REFERENCE_BOUNDARY]);
+// This is a hang watchdog, not a performance budget. The test deliberately
+// commits through file-backed WAL/FULL SQLite once per reference; scale only
+// the Windows fence with that frozen I/O denominator and retain the Vitest
+// default everywhere else.
+const BASIS_REFERENCE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: BASIS_REFERENCE_BOUNDARY * 150 } : {};
+
 describe('global Cognition owner', () => {
-  it('keeps 99, 100 and 101 unique BASIS refs readable, reinforceable and packageable through the real owners', () => {
+  it('keeps 99, 100 and 101 unique BASIS refs readable, reinforceable and packageable through the real owners', BASIS_REFERENCE_TEST_OPTIONS, () => {
     const { database, repository } = setup();
-    const payload = Buffer.from(`test${'a'.repeat(100)}`);
+    const payload = Buffer.from(`test${'a'.repeat(BASIS_REFERENCE_BOUNDARY - 1)}`);
     database.run(
       `UPDATE se_content_objects SET sha256 = ?, byte_length = ?, payload = ? WHERE content_id = 'content-1'`,
       createHash('sha256').update(payload).digest('hex'),
       payload.byteLength,
       payload,
     );
-    for (let index = 2; index <= 101; index += 1) {
+    for (let index = 2; index <= BASIS_REFERENCE_BOUNDARY; index += 1) {
       database.run(
         `INSERT INTO se_evidence_spans (
            evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte,
@@ -82,7 +90,7 @@ describe('global Cognition owner', () => {
     const packager = new ContextEvidencePackager({ cognition: reader, sourceEvidence });
     const operation = repository.getOperation('operation-1')!;
 
-    for (let index = 1; index <= 101; index += 1) {
+    for (let index = 1; index <= BASIS_REFERENCE_BOUNDARY; index += 1) {
       const evidenceSpanId = index === 1 ? 'span-1' : `span-${index}`;
       const admitted: AdmittedInterpretation = {
         interpretation: {
@@ -139,7 +147,7 @@ describe('global Cognition owner', () => {
       currentRevisionId = admission.applyProposalDecision(operation, decision, index + 2, { spent: 0, max: 1 });
       cognitionId = decision.cognitionId;
 
-      if (index === 99 || index === 100 || index === 101) {
+      if (BASIS_REFERENCE_ASSERTION_POINTS.has(index)) {
         expect(currentRevisionId).not.toBeNull();
         const current = reader.readCurrent([currentRevisionId!]);
         expect(current).toHaveLength(1);
