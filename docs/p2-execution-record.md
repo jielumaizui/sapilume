@@ -1895,3 +1895,25 @@ standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / 
 联合根因审计同时确认产品 `scripts/p2-06-local-gate.mjs` 使用 `Array.every` 在首个非零时短路，Windows `runSerialGatePlan` 也在首个性能叶失败时短路；这与“固定同一SHA/环境/参数，记录RED并继续所有仍可安全执行的分母，最后任一RED使整轮RED”的正式语义冲突。最小修复新增唯一纯 owner `scripts/p2-complete-gate-plan.mjs`：普通非零记录 `RED` 后继续，只有工具链前置失败、launcher/startup/cleanup不可信或聚合deadline耗尽时才将剩余项标为 `BLOCKED`；顶层16段与Windows性能叶输出逐项PASS/RED/BLOCKED receipt。对应单测进入shared-preflight与platform reliability静态分母。Office、业务production、POSIX默认、性能预算、workload、worker、retry、skip及断言均未改变。该修复形成新候选后必须重新绑定蓝图并从Stage 1执行一次新正式总门；旧 `acd2158` 整轮RED不重跑。总体仍为 `P2_I_NOT_CLOSED`。
 
 小范围验证仅覆盖本次 owner 家族：语法检查、complete-plan/performance-plan 11/11行为测试、目标文件Biome、platform reliability静态契约均PASS；`check:p2-platform-reliability` PASS，其中CLI 89/89、静态mutation 296/296、通用adverse mutation 3/3、Windows adverse mutation 7/7，最终Job Object cleanup为0。首次focused组件调用因没有把已验证Node artifacts作为`run-locked-pnpm.mjs`显式参数传入，在测试主体前以缺少`headers-required-for-native-build`退出；修正调用参数后的上述PASS是focused evidence，不是正式总门PASS。
+
+# 2026-09-12 `df98371` complete local gate RED root-cause disposition
+
+产品 `df98371493bdd33dc89bc4594f82aa1d32a7e64e` / tree `c7aa745084ff98b760baa699907fd1c0b8cd1efd` 与蓝图 `45edaf82faaf55c8be195f161dbd36c67ec39a57` 的正式 D 盘总门于 2026-09-12 20:02:25 +08:00 启动、23:00:55 完成，外层执行器正常完成且 exit `1`。完整分母 receipt 为 `17/17` 已执行、`15 PASS / 2 RED / 0 BLOCKED`：Stage 8 `test:performance` RED，Stage 14 `check:p2-standing` RED，其余 Stage 0—7、9—13、15—16 全部 PASS。Windows performance V2 receipt 完成全部 12 个 leaf：`11 PASS / 1 RED / 0 BLOCKED / notExecuted=[]`，唯一 RED 为 `test:performance:p1-global:source`；所有后续可执行项均按 R-059 继续并完成，证明完整分母 owner 已按设计工作。本轮整体永久为 RED，不因下述归因、focused 检查或未来新 SHA 运行而改写。
+
+正式 stdout `1217706` bytes / SHA-256 `53AF69585F6263DDC93064EC9422B6689A63A42DC5E1EE5AA76FD53D27B1504D`，stderr `50504` bytes / SHA-256 `7D9D31D6B9EED07591138E143C07EC8776B46E0FD32E633AD7EDA2EC7BC60CBC`，exit receipt SHA-256 `CF1A30AB871483BD57EA43295085574AE0DB6006BBC83A35112091A9AEB54DB2`。隔离根 `D:\sapilume-p2i-formal-df98371-45edaf8-20260912` 保留为取证/cache residue；Job owner 已证明活动进程清理为 0，该目录不是产品运行时泄漏，本次不做破坏性删除。
+
+## GATE-085：Source projection 单点 pre-listener host stall，零产品/阈值修改
+
+唯一断言是 20 次 `300k Source owner-receipt to Sources CURRENT` 样本中 Core HTTP bind max `9644.5628 ms > 2000 ms`。该 `bindMs` 的真实计时边界从 parent 调用 `spawn()` 前开始，到 child 首次 TCP connect 成功为止；它同时包含 Windows 新进程调度、Node/module load、文件读取与 listener 建立，不能解释为 kernel bind 或 Source projection SQL 本身。20 个 bind 样本 min/median/p95/max 约为 `859.031 / 876.569 / 1101.251 / 9644.563 ms`，只有第 13 个样本超过 2 秒；该样本总时长 `30965.718 ms`，扣除 bind 后约 `21321.155 ms`，在同组 after-bind 分布中并非最慢。业务输出、projection state、RSS、event-loop lag、response bytes 均正确；同轮 exact-index 20 次 bind max `1084.384 ms`，后续 Hive cold 20 次 bind max `1350.982 ms`，其余 11 个性能 leaf 全部 PASS，Source Job cleanup 也为 0。
+
+源码/提交审计确认当前候选没有修改该性能测试、计时边界、Source production/SQL/corpus 或 runner；没有同步等待、重复启动、N+1、autocommit、锁竞争、错误批处理或资源泄漏证据。结合“单点 9.6 秒、其余 19 点约 0.86—1.10 秒、after-bind 工作正常、相邻独立 child 正常”的形态，根因闭合在 Windows 主机对新进程 pre-listener 阶段的瞬态调度/module/file-I/O stall，而不是可复现的 Sapilume Source 退化。Defender quick scan 与总门时间窗重叠，但现有日志没有该 child 的绝对启动时间，不能把具体外部进程或扫描唯一指认为因果源。
+
+最小处置为零产品代码、零测试/runner/threshold/corpus/sample/concurrency/timeout/assertion 修改：2 秒继续作为动态根因调查 guardrail，正式 RED 原样保留。后续新 SHA 正式门仍按同一预算与完整分布裁决；不得预热、丢首样本、重试或自动放宽 Windows 阈值。
+
+## GATE-086：Stage 14 蓝图路径由 Windows PowerShell 5.1 双重编码损坏
+
+Stage 14 receipt 收到的路径是 `C:\Users\41480\Desktop\sapilume缁崵绮洪拑婵嗘禈`，因此 standing inspector 正确以 `P2_STANDING_BLUEPRINT_ROOT_INVALID / ENOENT` fail closed；产品 standing owner 与真实蓝图目录均无缺陷。外层 `.ps1` 是 UTF-8 without BOM，包含中文 literal `sapilume系统蓝图`。PowerShell 7.6.5 解析该 token 正确；Windows PowerShell 5.1 按当前 CP936 首先把它误读为 `sapilume绯荤粺钃濆浘`，其原生命令重定向再做一次文本编码转换后，日志与 receipt 精确得到 `sapilume缁崵绮洪拑婵嗘禈`。该双重变换与本次 RED 字节一致，根因位于外层正式执行器的 shell/encoding owner，不在产品或蓝图。
+
+最小修复只作用于下一候选的仓外正式执行器：必须由 `pwsh 7.6.5 -NoProfile -File` 启动，脚本在任何路径使用前 fail closed 自检 `PSEdition=Core` 与 exact version，并在 V3 exit receipt 记录 shell edition/version；stdout/stderr继续分离并保留 PowerShell 7 的原生字节重定向。历史 V2 runner、两份日志与 receipt 不覆盖、不修改。不会为兼容 Windows PowerShell 5.1 增加第二路径、转码 wrapper、ASCII 镜像目录或产品 fallback。
+
+本轮问题账本为 `2 total / 2 diagnosed / 1 executor repair / 0 product repair / 0 threshold change / 0 unresolved`。当前只允许提交本执行记录、同步蓝图候选绑定并对新执行器的 shell/path/receipt 合同和 standing 做小范围验证；不在该步骤启动完整总门、不 push、不触发 remote 1+7。Windows x64 物理机、当前候选 Mac 真值、production trust/signing、真实内容、视觉签收、actual reset、cutover 与 release 仍 pending，总体保持 `P2_I_NOT_CLOSED`。
