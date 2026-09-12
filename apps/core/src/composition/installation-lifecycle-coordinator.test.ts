@@ -74,6 +74,12 @@ const digest = (value: string): string => createHash('sha256').update(Buffer.fro
 /** Host-faithful lifecycle identity: tests must describe the platform they actually run on. */
 const HOST_PLATFORM: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32' : 'darwin';
 
+// This is a hang watchdog, not a performance budget. The scenario completes
+// four full filesystem/SQLite lifecycle phases; on Windows, retain one Vitest
+// default fence per frozen phase while preserving the POSIX default.
+const DELETE_DATA_REINSTALL_LIFECYCLE_PHASES = 4;
+const DELETE_DATA_REINSTALL_TEST_OPTIONS = process.platform === 'win32' ? { timeout: DELETE_DATA_REINSTALL_LIFECYCLE_PHASES * 5_000 } : {};
+
 /**
  * POSIX assertions keep their exact mode values. Windows represents only the
  * owner-write bit in stat mode, so every writable chmod profile collapses to
@@ -952,7 +958,7 @@ describe('installation lifecycle coordinator', () => {
     expect(reinstalled.coordinatorPayload.terminalReceipts).toHaveLength(3);
   });
 
-  it('deletes only the digest-authorized retained data generation and can reinstall fresh', async () => {
+  it('deletes only the digest-authorized retained data generation and can reinstall fresh', DELETE_DATA_REINSTALL_TEST_OPTIONS, async () => {
     const root = mkdtempSync(join(tmpdir(), 'sapilume-lifecycle-delete-data-'));
     roots.push(root);
     const layout = resolveInstallLayout({ HOME: join(root, 'home') }, root);

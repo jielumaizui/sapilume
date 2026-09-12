@@ -64,6 +64,22 @@ Stage 9 `test:p2-portable` 已完成 bridge 20 pass /3既有skip、Core 307 pass
 
 正式日志 `work/p2-formal-local-ce4cd6a-fa6154c-d-20260912.log` 为 376179 bytes、SHA-256 `77330F30F038145EAD2104A2F324E2BAAAC300B8D2969D66ED998C1D8F8FDE67`；独立退出收据记录 PID `16352`、同一产品/蓝图、D 盘 TEMP 与 exit 1。该正式 RED 保持有效，不能被 focused PASS 覆盖，也不得在 `ce4cd6a` 上重跑。下一步只允许提交本次 test-owner 根修与记录、把新产品 exact SHA 同步绑定蓝图并保持双仓 clean，再从 Stage 1 开始恰好一次新的完整 16 段正式门；只有完整本地 PASS 后才允许 push 和触发同一 SHA 的 remote 1+7。既有 GitHub run `34617949473` 仍是唯一 remote RED，当前没有 remote RED #2；物理 Windows、Mac 当前候选真值与其他独立闭合证据仍 pending，`P2_I_NOT_CLOSED`。
 
+## 2026-09-12：GATE-084 Windows 安装生命周期四阶段看门狗根修候选
+
+产品 `24e154414073ed18cc6e07fb4640d4db8c15f71b` / tree `894a82c1747438099e4f272d6ce8c361ab1fa5d0` 与蓝图 `0c726665f832812b5516bb0077aa7a4ce0233326` 绑定后的 D 盘唯一正式总门，于 2026-09-12 14:19:19 +08:00 启动并于 14:31:56 完成、exit 1。工具链自检与 Stage 1—5 全部 PASS；Stage 6 coverage 的 packages 与 connectors 通过，Core 唯一失败为 `installation-lifecycle-coordinator.test.ts` 的 `deletes only the digest-authorized retained data generation and can reinstall fresh` 达到 Vitest 通用 `5000 ms` timeout。Core coverage 为 318 files passed /9 个既有 skip、2554 tests passed /55 个既有 skip、1 failed，duration `227.04 s`、tests累计 `725.41 s`，命令保持正式 `--maxWorkers=4`。Stage 7—16 未执行；正式日志 `work/p2-formal-local-24e1544-0c72666-d-20260912.log` 为 157492 bytes、SHA-256 `B412BF534DFD39531832CB9CA60FE09CD18EBA4CBB92549416A98F8F943E2A9F`，原 SHA 保持正式 RED且不得重跑。
+
+同一用例曾在 `ba79651` 的 Stage 6 coverage 中以相同 5 秒 timeout 失败；该次运行确有执行者忙循环与失败窗口重叠，因而整场保持“监控污染、无效未完成”，但 `24e1544` 在不枚举进程树、无同类监控负载的新独立正式运行中再次命中完全相同的用例与 watchdog。由此，早先只以监控污染解释该用例并不足够；污染可以放大 Windows 调度长尾，却不是测试 owner 缺失的充分解释。本次 RED 是有效的新本地正式失败，不增加 GitHub remote RED 计数。
+
+该用例不是单一快速断言，而是在同一测试内顺序完成四个冻结阶段：首次安装、保留数据卸载、基于计划 digest 的 stale 拒绝与授权删除、全新重装。两个安装阶段都会物化并封存 Windows stable launcher/runtime/executable/data generation，遍历并哈希 artifact，执行 migration `0001`—`0033`、native owner-only DACL 操作与 file-backed SQLite 持久化。它此前没有按这些阶段拥有 hang watchdog，只继承与平台和工作量无关的 Vitest 通用 5 秒值；Core coverage 又由 package script 显式使用四 worker，覆盖全量 328 文件时会叠加 Windows scheduler/GC/native filesystem/DACL/SQLite 的瞬时长尾。
+
+有界诊断排除了稳定产品或 coverage instrumentation 回归：相同 `24e1544` 的精确用例在非 coverage /4-worker 下 PASS约 `1514 ms`，在 coverage /4-worker 下 PASS约 `1652 ms`；包含该文件和三个重型 Windows lifecycle 文件的四文件 coverage 仍为 249/249 PASS，目标约 `1542 ms`、总 duration `34.26 s`，日志 SHA-256 `2585DE28EFA77708470D6FBF85D207173F04F25F0BFA1B41896B8E407F104CE5`。coverage 本身只给精确用例带来约 9% 开销，没有稳定逼近 5 秒。结合两次完整 coverage 的同点 RED，能闭合到的确定根因是测试 owner 未给四个真实 lifecycle 阶段归属防挂死边界；Windows 调度抖动是触发长尾的动态宿主条件，而不是应当固化成产品性能常数或自动抬高性能门。
+
+最小修复只修改 `apps/core/src/composition/installation-lifecycle-coordinator.test.ts`：冻结 `DELETE_DATA_REINSTALL_LIFECYCLE_PHASES=4`，Windows hang watchdog 按四个完整阶段各保留一个 Vitest 默认 5 秒 fence，得到 `4 × 5000 ms = 20000 ms`；非 Windows 继续使用 Vitest 默认值。该值不是性能预算，不参与产品时延接受判断；四阶段工作量、migration、file-backed SQLite、DACL、hash、worker、coverage、retry、skip、断言与生产代码均未修改，也没有新增 global `testTimeout`、wrapper、fallback、兼容路径或第二 owner。
+
+修复后在锁定 Node `24.19.0` / pnpm `10.30.3`、三份显式 verified artifact、`CI=true`、清空通用 `SAPILUME*` 与独立 D 盘 TEMP/TMP 下，精确 Biome format 与 `git diff --check` PASS；目标完整文件的 coverage /4-worker 为 29/29 PASS，目标用例约 `1509 ms`、总 duration `34.24 s`；Core 四份 typecheck 配置全部 PASS；完整 `test:p2-lifecycle` 为 10 files /143 tests PASS，三个 Windows Job receipt 均 `directExitCode=0`、`timedOut=false`、cleanup PASS、`activeAfterCleanup=0`；完整 `check:source-quality` 为 format 1403 files、native format 23 files、lint 854 files、source-quality tests 9/9 与 custom analyzer PASS。这些是修复与同族证据，不覆盖 `24e1544` 的正式 RED，也不代签新 SHA 的完整 16 段总门。
+
+下一步只允许提交本次 test-owner 修复与记录、把新产品 exact SHA 同步到蓝图 canonical candidate 与 283 项完整性摘要，并在双仓 clean 后从 Stage 1 开始恰好一次新的完整正式门。只有完整本地 PASS 后才允许 push 候选和触发同一 SHA remote 1+7。GitHub run `34617949473` 仍是唯一 remote RED，没有 remote RED #2；物理 Windows、Mac 当前候选真值及其他独立闭合证据仍 pending，总体继续 `P2_I_NOT_CLOSED`。
+
 ## 2026-09-12：Windows P2 统一修复收敛、主分支与当前证据身份
 
 产品 `main` 在本次文档同步前为 `bdd0115fa9f0d375f0ec2a534a8e1587ae5eb64d` / tree `2cf5865af168f747bbe958850a4e253c1eb71df1`，并与 `origin/main` 精确一致、工作树 clean。自 `08fc511acde1b3cbf90a8d57e25aa4f81df51615` 起的当前实现链是线性的：`e0cd4a01d904eb6c84c7a46c9b0dc70b59d73d31`（Windows P2 冻结范围统一修复收敛）、`db52efc27054413345099c4232d1c0abe7e7ff70`（MOC 分页 fixture 事务边界）、`37ab16301e2ce9cb565b29b89401f952adda61e5`（Stage 15 聚合预算首版）、`8784c3eb1f201e3c35be898e9b13020a8f6c7751`（Stage 15 最终 90 分钟 Windows 外层预算与 Windows 2/POSIX 4 adverse workers）及 `bdd0115fa9f0d375f0ec2a534a8e1587ae5eb64d`（Stage 16 mutation manifest 局部序号 208/209）。后四个提交没有建立第二实现 owner；它们分别修正测试数据构造或原门禁 owner，且没有缩减断言、样本、mutation 分母或 Mac/POSIX 行为。
