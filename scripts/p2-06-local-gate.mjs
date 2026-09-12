@@ -57,7 +57,7 @@ function runWindowsPerformancePlan(runtime) {
   (receipt.status === 'PASS' ? process.stdout : process.stderr).write(line);
   return {
     passed: receipt.status === 'PASS',
-    continuable: receipt.notExecuted.length === 0,
+    continuable: receipt.blocker === null,
     timedOut: receipt.failures.some(({ timedOut }) => timedOut === true),
     status: receipt.status === 'PASS' ? 0 : 1,
     detail: receipt.failure === null ? null : JSON.stringify(receipt.failure),

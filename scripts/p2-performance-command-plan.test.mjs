@@ -158,3 +158,32 @@ test('blocks later leaves after an unsafe executor failure', () => {
     ['PASS', 'RED', 'BLOCKED'],
   );
 });
+
+test('retains an unsafe blocker when the final leaf has no blocked descendants', () => {
+  const plan = [
+    { script: 'leaf-a', deadlineMilliseconds: minute },
+    { script: 'leaf-b', deadlineMilliseconds: minute },
+  ];
+  const visited = [];
+  let clock = 0;
+  const result = runSerialGatePlan(
+    plan,
+    (leaf) => {
+      visited.push(leaf.script);
+      clock += 1;
+      return leaf.script === 'leaf-b'
+        ? { passed: false, continuable: false, timedOut: false, status: null, detail: 'final cleanup receipt invalid' }
+        : { passed: true, continuable: true, timedOut: false, status: 0, detail: null };
+    },
+    () => clock,
+  );
+  assert.deepEqual(visited, ['leaf-a', 'leaf-b']);
+  assert.deepEqual(result.notExecuted, []);
+  assert.deepEqual(result.blocker, {
+    kind: 'LEAF_FAILED',
+    source: 'leaf-b',
+    timedOut: false,
+    status: null,
+    detail: 'final cleanup receipt invalid',
+  });
+});

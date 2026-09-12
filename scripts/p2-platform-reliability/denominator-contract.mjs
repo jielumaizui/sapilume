@@ -169,6 +169,10 @@ export function checkPlatformDenominatorContract(context) {
   const totalGate = read('scripts/p2-06-local-gate.mjs');
   requireText(totalGate, 'runCompleteGatePlan(plan,', 'H total gate does not preserve the complete PASS/RED/BLOCKED denominator');
   if (totalGate.includes('TOTAL_GATE_COMMANDS.every')) fail('H total gate still stops at the first RED');
+  requireText(totalGate, 'continuable: receipt.blocker === null', 'H total gate does not propagate an unsafe final performance leaf to later stages');
+  if (totalGate.includes('continuable: receipt.notExecuted.length === 0')) {
+    fail('H total gate infers performance safety from blocked descendants instead of the canonical blocker');
+  }
   const completeGatePlan = read('scripts/p2-complete-gate-plan.mjs');
   requireText(completeGatePlan, 'for (const entry of plan) {', 'complete gate plan no longer traverses the full executable denominator');
   requireText(completeGatePlan, "status: passed ? 'PASS' : 'RED'", 'complete gate plan no longer records each direct verdict');

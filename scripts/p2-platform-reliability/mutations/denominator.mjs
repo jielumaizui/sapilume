@@ -246,6 +246,15 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     ],
   },
   {
+    order: 211,
+    mutation: [
+      'H total gate loses an unsafe blocker on the final performance leaf',
+      'scripts/p2-06-local-gate.mjs',
+      'continuable: receipt.blocker === null',
+      'continuable: receipt.notExecuted.length === 0',
+    ],
+  },
+  {
     order: 174,
     mutation: [
       'E2E process message wait loses its deadline',
