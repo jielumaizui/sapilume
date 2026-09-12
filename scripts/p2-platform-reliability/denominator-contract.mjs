@@ -99,6 +99,7 @@ export function checkPlatformDenominatorContract(context) {
     "'scripts/p2-windows-cell-process-finalizer.test.mjs'",
     "'scripts/p2-windows-cell-process-owner.windows.test.mjs'",
     "'scripts/p2-gate-runtime.windows.test.mjs'",
+    "'scripts/p2-complete-gate-plan.test.mjs'",
     "'scripts/p2-performance-command-plan.test.mjs'",
     "'src/windows-office-sandbox.windows-ci.integration.test.ts'",
   ]) {
@@ -151,6 +152,7 @@ export function checkPlatformDenominatorContract(context) {
   requireText(performanceOwner, "process.platform !== 'win32'", 'platform performance changes the POSIX parent deadline');
   requireText(performanceOwner, 'timeoutMs: gate.deadlineMilliseconds', 'platform performance child deadline is not derived from its subtree');
   requireText(performanceOwner, "'scripts/p2-performance-command-plan.test.mjs'", 'platform reliability omits the performance-plan oracle');
+  requireText(performanceOwner, "'scripts/p2-complete-gate-plan.test.mjs'", 'platform reliability omits the complete-gate-plan oracle');
   requireText(
     performanceOwner,
     "runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_TESTS)",
@@ -165,6 +167,12 @@ export function checkPlatformDenominatorContract(context) {
   requireText(portableGate, "checked('--test', '--test-concurrency=1', ...TOOLCHAIN_TEST_FILES)", 'portable gate runs process-spawning CLI tests concurrently');
   requireText(portableGate, "'src/composition/portable-archive-recovery.test.ts'", 'portable gate omits durable export recovery');
   const totalGate = read('scripts/p2-06-local-gate.mjs');
+  requireText(totalGate, 'runCompleteGatePlan(plan,', 'H total gate does not preserve the complete PASS/RED/BLOCKED denominator');
+  if (totalGate.includes('TOTAL_GATE_COMMANDS.every')) fail('H total gate still stops at the first RED');
+  const completeGatePlan = read('scripts/p2-complete-gate-plan.mjs');
+  requireText(completeGatePlan, 'for (const entry of plan) {', 'complete gate plan no longer traverses the full executable denominator');
+  requireText(completeGatePlan, "status: passed ? 'PASS' : 'RED'", 'complete gate plan no longer records each direct verdict');
+  requireText(completeGatePlan, "status: 'BLOCKED'", 'complete gate plan no longer records blocked descendants');
   requireText(totalGate, 'runSerialGatePlan(P2_WINDOWS_PERFORMANCE_LEAF_PLAN', 'H total gate bypasses the Windows performance DAG');
   requireText(
     totalGate,

@@ -1885,3 +1885,13 @@ standing：`P2_06A_PLATFORM_OWNER_CONVERGENCE_CLOSED / NEXT_SLICE_NOT_STARTED / 
 
 - 没有读取或修改当前用户 Agent profile/hook/plugin/MCP、Keychain、LaunchAgent/Windows startup；没有运行 macOS-real、Windows-real、actual reset、真实远程内容、真实用户内容 Agent effect、portable restore、cutover、release 或 push。P2-06A 的合成文件路径全部为测试临时目录。
 - 下一依赖切片为 P2-06B：Windows 整机 Core lifecycle。它必须用独立 Win10/11 × x64/ARM64 native owner、完整 credential/startup/file security 和 remote CI 交付；macOS service、PowerShell wrapper 或 fail-open fallback 都不能充当实现。portable、upgrade、diagnostics 及其 trust/lifecycle owner 保持后续独立切片。
+
+# 2026-09-12 `acd2158` complete-denominator diagnosis and gate-owner repair
+
+产品 `acd2158870ab8bbaf76f98389e5ba3d075035ae7` / 蓝图 `d118e95858e560c8d0e112db0b1ea7b47479cb89` 的正式运行在 Stage 1—6 PASS 后，被外层 Windows PowerShell 5.1 执行器中断：执行器把原生 stdout/stderr 合并到同一重定向，并在 `$ErrorActionPreference='Stop'` 下运行；Node 对同时存在的 `NO_COLOR` 与 `FORCE_COLOR` 输出 benign warning 后，PowerShell 将原生 stderr 提升为 `NativeCommandError` 并终止 owner。原日志 334026 bytes、SHA-256 `EF2639505A1C975C866042B6F7E911F0207043FEDD95B2F84C13180D04786045`；该运行整体保持 RED，不把后续补齐结果拼装为正式 PASS。
+
+在同一产品 SHA、蓝图 SHA、D 盘隔离根、锁定工具链、参数与原始分母上，执行器只修正为分离 stdout/stderr、原生调用期间不让 PowerShell stderr error record 终止 owner，并完成所有尚未裁决项。最终 16/16 产品 stage PASS、Windows 性能叶 12/12 PASS、BLOCKED 0；E2E 98/98，Stage 15 用时约80分55秒且20,216个owned processes清理为0，source/cascade整体约24分52秒且934个owned processes清理为0。Source exact-index p95/p99/max约`13105.83/13305.51/13305.51 ms`，Sources projection约`23838.08/23950.85/23950.85 ms`，joint约`38028.64 ms`，32并发quote p95/p99/max约`108.42/113.10/115.69 ms`；没有性能RED，不修改任何性能预算、样本、并发或断言。
+
+联合根因审计同时确认产品 `scripts/p2-06-local-gate.mjs` 使用 `Array.every` 在首个非零时短路，Windows `runSerialGatePlan` 也在首个性能叶失败时短路；这与“固定同一SHA/环境/参数，记录RED并继续所有仍可安全执行的分母，最后任一RED使整轮RED”的正式语义冲突。最小修复新增唯一纯 owner `scripts/p2-complete-gate-plan.mjs`：普通非零记录 `RED` 后继续，只有工具链前置失败、launcher/startup/cleanup不可信或聚合deadline耗尽时才将剩余项标为 `BLOCKED`；顶层16段与Windows性能叶输出逐项PASS/RED/BLOCKED receipt。对应单测进入shared-preflight与platform reliability静态分母。Office、业务production、POSIX默认、性能预算、workload、worker、retry、skip及断言均未改变。该修复形成新候选后必须重新绑定蓝图并从Stage 1执行一次新正式总门；旧 `acd2158` 整轮RED不重跑。总体仍为 `P2_I_NOT_CLOSED`。
+
+小范围验证仅覆盖本次 owner 家族：语法检查、complete-plan/performance-plan 11/11行为测试、目标文件Biome、platform reliability静态契约均PASS；`check:p2-platform-reliability` PASS，其中CLI 89/89、静态mutation 296/296、通用adverse mutation 3/3、Windows adverse mutation 7/7，最终Job Object cleanup为0。首次focused组件调用因没有把已验证Node artifacts作为`run-locked-pnpm.mjs`显式参数传入，在测试主体前以缺少`headers-required-for-native-build`退出；修正调用参数后的上述PASS是focused evidence，不是正式总门PASS。

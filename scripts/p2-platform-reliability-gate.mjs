@@ -22,6 +22,7 @@ const PLATFORM_TESTS = [
   'scripts/p2-windows-ci-receipt.test.mjs',
   'scripts/p2-windows-cell-process-finalizer.test.mjs',
   'scripts/p2-windows-cell-process-owner.windows.test.mjs',
+  'scripts/p2-complete-gate-plan.test.mjs',
   'scripts/p2-performance-command-plan.test.mjs',
   'scripts/check-node-runtime-version.test.mjs',
 ];

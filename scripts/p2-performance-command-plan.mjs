@@ -115,16 +115,19 @@ export function assertP2WindowsPerformancePlan(
   }
 }
 
-function receipt(status, plan, startedAt, now, completed, current, notExecuted, failure) {
+function receipt(status, plan, startedAt, now, completed, current, results, failures, blocker) {
   return Object.freeze({
-    schema: 'P2_WINDOWS_PERFORMANCE_PLAN_RECEIPT_V1',
+    schema: 'P2_WINDOWS_PERFORMANCE_PLAN_RECEIPT_V2',
     status,
     aggregateDeadlineMilliseconds: deriveSerialPlanDeadline(plan),
     elapsedMilliseconds: Math.max(0, now() - startedAt),
     completed: Object.freeze([...completed]),
     current,
-    notExecuted: Object.freeze([...notExecuted]),
-    failure,
+    results: Object.freeze([...results]),
+    notExecuted: Object.freeze(results.filter(({ status: resultStatus }) => resultStatus === 'BLOCKED').map(({ script }) => script)),
+    failure: failures[0] ?? blocker,
+    failures: Object.freeze([...failures]),
+    blocker,
   });
 }
 
@@ -132,51 +135,85 @@ export function runSerialGatePlan(plan, execute, now = Date.now) {
   const aggregateDeadline = deriveSerialPlanDeadline(plan);
   const startedAt = now();
   const completed = [];
-  for (const [index, leaf] of plan.entries()) {
+  const results = [];
+  const failures = [];
+  let blocker = null;
+  for (const leaf of plan) {
+    if (blocker !== null) {
+      results.push(
+        Object.freeze({
+          script: leaf.script,
+          status: 'BLOCKED',
+          timedOut: false,
+          directStatus: null,
+          detail: blocker.detail,
+        }),
+      );
+      continue;
+    }
     const elapsed = now() - startedAt;
     if (!Number.isSafeInteger(elapsed) || elapsed < 0) throw new Error('P2_PERFORMANCE_PLAN_INVALID: clock must be monotonic integer milliseconds');
     const remaining = aggregateDeadline - elapsed;
     if (remaining < 1) {
-      return receipt(
-        'FAIL',
-        plan,
-        startedAt,
-        now,
-        completed,
-        null,
-        plan.slice(index).map(({ script }) => script),
-        {
-          kind: 'AGGREGATE_DEADLINE_EXCEEDED',
-          timedOut: true,
-          status: null,
-          detail: null,
-        },
-      );
+      blocker = Object.freeze({
+        kind: 'AGGREGATE_DEADLINE_EXCEEDED',
+        source: leaf.script,
+        timedOut: true,
+        status: null,
+        detail: null,
+      });
+      results.push(Object.freeze({ script: leaf.script, status: 'BLOCKED', timedOut: false, directStatus: null, detail: blocker.detail }));
+      continue;
     }
     const allowed = Math.min(leaf.deadlineMilliseconds, remaining);
-    const outcome = execute(leaf, allowed);
+    let outcome;
+    try {
+      outcome = execute(leaf, allowed);
+    } catch (error) {
+      outcome = {
+        passed: false,
+        continuable: false,
+        timedOut: false,
+        status: null,
+        detail: error instanceof Error ? error.message : String(error),
+      };
+    }
     const elapsedAfter = now() - startedAt;
     if (!Number.isSafeInteger(elapsedAfter) || elapsedAfter < elapsed) {
       throw new Error('P2_PERFORMANCE_PLAN_INVALID: clock must be monotonic integer milliseconds');
     }
-    if (outcome.passed !== true || elapsedAfter > aggregateDeadline) {
-      return receipt(
-        'FAIL',
-        plan,
-        startedAt,
-        now,
-        completed,
-        leaf.script,
-        plan.slice(index + 1).map(({ script }) => script),
-        {
-          kind: elapsedAfter > aggregateDeadline ? 'AGGREGATE_DEADLINE_EXCEEDED' : 'LEAF_FAILED',
-          timedOut: outcome.timedOut === true || elapsedAfter > aggregateDeadline,
-          status: Number.isInteger(outcome.status) ? outcome.status : null,
-          detail: typeof outcome.detail === 'string' ? outcome.detail : null,
-        },
-      );
+    const passed = outcome.passed === true && elapsedAfter <= aggregateDeadline;
+    const result = Object.freeze({
+      script: leaf.script,
+      status: passed ? 'PASS' : 'RED',
+      timedOut: outcome.timedOut === true || elapsedAfter > aggregateDeadline,
+      directStatus: Number.isInteger(outcome.status) ? outcome.status : null,
+      detail: typeof outcome.detail === 'string' ? outcome.detail : null,
+    });
+    results.push(result);
+    if (!passed) {
+      const failure = Object.freeze({
+        kind: elapsedAfter > aggregateDeadline ? 'AGGREGATE_DEADLINE_EXCEEDED' : 'LEAF_FAILED',
+        source: leaf.script,
+        timedOut: result.timedOut,
+        status: result.directStatus,
+        detail: result.detail,
+      });
+      failures.push(failure);
+      if (elapsedAfter > aggregateDeadline || outcome.continuable === false) blocker = failure;
+    } else {
+      completed.push(leaf.script);
     }
-    completed.push(leaf.script);
   }
-  return receipt('PASS', plan, startedAt, now, completed, null, [], null);
+  return receipt(
+    failures.length === 0 && blocker === null ? 'PASS' : 'RED',
+    plan,
+    startedAt,
+    now,
+    completed,
+    blocker?.source ?? null,
+    results,
+    failures,
+    blocker,
+  );
 }

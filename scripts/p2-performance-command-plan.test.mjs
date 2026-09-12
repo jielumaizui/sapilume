@@ -88,15 +88,19 @@ test('fails beyond the derived aggregate deadline and names every unexecuted lea
     },
     () => clock,
   );
-  assert.equal(result.status, 'FAIL');
+  assert.equal(result.status, 'RED');
   assert.equal(result.failure.kind, 'AGGREGATE_DEADLINE_EXCEEDED');
   assert.equal(result.failure.timedOut, true);
   assert.equal(result.current, 'leaf-c');
   assert.deepEqual(result.completed, ['leaf-a', 'leaf-b']);
   assert.deepEqual(result.notExecuted, ['leaf-d']);
+  assert.deepEqual(
+    result.results.map(({ status }) => status),
+    ['PASS', 'PASS', 'RED', 'BLOCKED'],
+  );
 });
 
-test('stops on a bounded leaf failure and names all later leaves without executing them', () => {
+test('records a bounded leaf RED and continues every later executable leaf', () => {
   const plan = [
     { script: 'leaf-a', deadlineMilliseconds: minute },
     { script: 'leaf-b', deadlineMilliseconds: minute },
@@ -115,10 +119,42 @@ test('stops on a bounded leaf failure and names all later leaves without executi
     },
     () => clock,
   );
-  assert.equal(result.status, 'FAIL');
+  assert.equal(result.status, 'RED');
   assert.equal(result.failure.kind, 'LEAF_FAILED');
   assert.equal(result.failure.timedOut, true);
   assert.equal(result.failure.status, 124);
+  assert.deepEqual(visited, ['leaf-a', 'leaf-b', 'leaf-c']);
+  assert.deepEqual(result.completed, ['leaf-a', 'leaf-c']);
+  assert.deepEqual(result.notExecuted, []);
+  assert.deepEqual(
+    result.results.map(({ status }) => status),
+    ['PASS', 'RED', 'PASS'],
+  );
+});
+
+test('blocks later leaves after an unsafe executor failure', () => {
+  const plan = [
+    { script: 'leaf-a', deadlineMilliseconds: minute },
+    { script: 'leaf-b', deadlineMilliseconds: minute },
+    { script: 'leaf-c', deadlineMilliseconds: minute },
+  ];
+  const visited = [];
+  let clock = 0;
+  const result = runSerialGatePlan(
+    plan,
+    (leaf) => {
+      visited.push(leaf.script);
+      clock += 1;
+      return leaf.script === 'leaf-b'
+        ? { passed: false, continuable: false, timedOut: false, status: null, detail: 'cleanup receipt invalid' }
+        : { passed: true, continuable: true, timedOut: false, status: 0, detail: null };
+    },
+    () => clock,
+  );
   assert.deepEqual(visited, ['leaf-a', 'leaf-b']);
   assert.deepEqual(result.notExecuted, ['leaf-c']);
+  assert.deepEqual(
+    result.results.map(({ status }) => status),
+    ['PASS', 'RED', 'BLOCKED'],
+  );
 });

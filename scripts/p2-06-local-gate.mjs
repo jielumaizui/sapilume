@@ -2,7 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { createP2GateRuntime } from './p2-gate-runtime.mjs';
+import { runCompleteGatePlan } from './p2-complete-gate-plan.mjs';
+import { createP2GateRuntime, isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 import { P2_WINDOWS_PERFORMANCE_LEAF_PLAN, runSerialGatePlan } from './p2-performance-command-plan.mjs';
 import { requireBlueprintRootArgument } from './p2-standing-blueprint-root.mjs';
 
@@ -28,11 +29,25 @@ const TOTAL_GATE_COMMANDS = Object.freeze([
   ['check:p2-platform-reliability'],
 ]);
 
+function processOutcome(result, { blockOnFailure = false } = {}) {
+  const startupFailure = isWindowsProcessStartupFailure(result);
+  const passed = result.error === undefined && !startupFailure && result.status === 0;
+  const detail = result.error?.message ?? (startupFailure ? 'child process failed to initialize with Windows status 0xC0000142' : null);
+  return {
+    passed,
+    continuable: result.error === undefined && !startupFailure && (!blockOnFailure || passed),
+    timedOut: result.gateReceipt?.timedOut === true || result.error?.code === 'ETIMEDOUT',
+    status: result.status,
+    detail,
+  };
+}
+
 function runWindowsPerformancePlan(runtime) {
   const receipt = runSerialGatePlan(P2_WINDOWS_PERFORMANCE_LEAF_PLAN, (leaf, deadlineMilliseconds) => {
     const result = runtime.pnpmResult([leaf.script], { timeoutMs: deadlineMilliseconds });
     return {
       passed: result.error === undefined && result.status === 0,
+      continuable: result.error === undefined && !isWindowsProcessStartupFailure(result),
       timedOut: result.gateReceipt?.timedOut === true || result.error?.code === 'ETIMEDOUT',
       status: result.status,
       detail: result.error?.message ?? null,
@@ -40,17 +55,22 @@ function runWindowsPerformancePlan(runtime) {
   });
   const line = `P2_WINDOWS_PERFORMANCE_PLAN_RECEIPT ${JSON.stringify(receipt)}\n`;
   (receipt.status === 'PASS' ? process.stdout : process.stderr).write(line);
-  return receipt.status === 'PASS';
+  return {
+    passed: receipt.status === 'PASS',
+    continuable: receipt.notExecuted.length === 0,
+    timedOut: receipt.failures.some(({ timedOut }) => timedOut === true),
+    status: receipt.status === 'PASS' ? 0 : 1,
+    detail: receipt.failure === null ? null : JSON.stringify(receipt.failure),
+  };
 }
 
 function runTotalGateCommand(runtime, command) {
   if (process.platform === 'win32' && command[0] === 'test:performance') return runWindowsPerformancePlan(runtime);
   if (process.platform === 'win32' && command[0] === 'check:p1-global-invariants') {
     const result = runtime.pnpmResult(command, { timeoutMs: P1_GLOBAL_INVARIANTS_DEADLINE_MS });
-    if (result.error !== undefined) throw result.error;
-    return result.status === 0;
+    return processOutcome(result);
   }
-  return runtime.pnpm(...command);
+  return processOutcome(runtime.pnpmResult(command));
 }
 
 try {
@@ -62,11 +82,22 @@ try {
     env: { SAPILUME_BUILD_RECEIPT_PATH: join(receiptRoot, 'receipt.json') },
   });
   try {
-    if (
-      !runtime.checked(join(ROOT, 'scripts', 'check-node-runtime-version.mjs')) ||
-      !TOTAL_GATE_COMMANDS.every((command) => runTotalGateCommand(runtime, command))
-    )
-      process.exitCode = 1;
+    const plan = Object.freeze([
+      Object.freeze({
+        label: 'stage-00:toolchain-preflight',
+        command: Object.freeze([join(ROOT, 'scripts', 'check-node-runtime-version.mjs')]),
+        preflight: true,
+      }),
+      ...TOTAL_GATE_COMMANDS.map((command, index) =>
+        Object.freeze({ label: `stage-${String(index + 1).padStart(2, '0')}:${command[0]}`, command: Object.freeze([...command]), preflight: false }),
+      ),
+    ]);
+    const receipt = runCompleteGatePlan(plan, (entry) =>
+      entry.preflight ? processOutcome(runtime.nodeResult(entry.command), { blockOnFailure: true }) : runTotalGateCommand(runtime, entry.command),
+    );
+    const line = `P2_LOCAL_GATE_PLAN_RECEIPT ${JSON.stringify(receipt)}\n`;
+    (receipt.status === 'PASS' ? process.stdout : process.stderr).write(line);
+    if (receipt.status !== 'PASS') process.exitCode = 1;
   } finally {
     rmSync(receiptRoot, { recursive: true });
   }

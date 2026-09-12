@@ -237,6 +237,15 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     ],
   },
   {
+    order: 210,
+    mutation: [
+      'H total gate restores first-result short-circuit traversal',
+      'scripts/p2-complete-gate-plan.mjs',
+      'for (const entry of plan) {',
+      'for (const entry of plan.slice(0, 1)) {',
+    ],
+  },
+  {
     order: 174,
     mutation: [
       'E2E process message wait loses its deadline',
