@@ -195,17 +195,15 @@ export function createOwnerOnlyRegularFileWriter(input: {
     createdDescriptor = created;
     return created;
   };
-  if (process.platform === 'win32') {
+  try {
+    captureCreatedDescriptor(fd);
+  } catch (error) {
     try {
-      captureCreatedDescriptor(fd);
-    } catch (error) {
-      try {
-        closeSync(fd);
-      } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], 'created regular file identity and descriptor cleanup both failed');
-      }
-      throw error;
+      closeSync(fd);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'created regular file identity and descriptor cleanup both failed');
     }
+    throw error;
   }
   let finished = false;
   let bytesWritten = 0;

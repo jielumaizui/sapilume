@@ -131,22 +131,10 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     displayName: 'OpenClaw',
     surfaces: [
       surface('im-gateway', 'IM_GATEWAY', [
+        ...exactEvidence('2026.9.4', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence('2026.9.4', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[1]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
         ...exactEvidence(
-          '2026.7.1-2',
-          'IMPLEMENTED_VERIFICATION_PENDING',
-          [MACOS[0]!],
-          ['USER_NOTICE_MODEL_MEDIATED'],
-          String(AGENT_CONNECTOR_CONTRACT_VERSION),
-        ),
-        ...exactEvidence(
-          '2026.7.1-2',
-          'IMPLEMENTED_VERIFICATION_PENDING',
-          [MACOS[1]!],
-          ['USER_NOTICE_MODEL_MEDIATED'],
-          String(AGENT_CONNECTOR_CONTRACT_VERSION),
-        ),
-        ...exactEvidence(
-          '2026.7.1-2',
+          '2026.9.4',
           'UPSTREAM_PLATFORM_SUPPORT_UNVERIFIED',
           WINDOWS,
           ['USER_NOTICE_MODEL_MEDIATED', 'WINDOWS_REAL_VALIDATION_PENDING'],
@@ -194,16 +182,16 @@ export const SUPPORTED_AGENT_CATALOG = createSupportedAgentCatalog([
     displayName: 'Cline',
     surfaces: [
       surface('tui', 'TUI', [
-        ...exactEvidence('3.0.55', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
+        ...exactEvidence('3.0.61', 'IMPLEMENTED_VERIFICATION_PENDING', [MACOS[0]!], ['USER_NOTICE_MODEL_MEDIATED'], String(AGENT_CONNECTOR_CONTRACT_VERSION)),
         ...exactEvidence(
-          '3.0.55',
+          '3.0.61',
           'IMPLEMENTED_VERIFICATION_PENDING',
           [MACOS[1]!, ...LINUX],
           ['USER_NOTICE_MODEL_MEDIATED'],
           String(AGENT_CONNECTOR_CONTRACT_VERSION),
         ),
         ...exactEvidence(
-          '3.0.55',
+          '3.0.61',
           'IMPLEMENTED_VERIFICATION_PENDING',
           WINDOWS,
           ['USER_NOTICE_MODEL_MEDIATED', 'WINDOWS_REAL_VALIDATION_PENDING'],

@@ -15,6 +15,32 @@ import '../test-support/portable-archive-export-windows-cases.js';
 const { coordinator, databaseAt, temporaryDirectory, windowsDatabaseAt, runner, writer: createWriter } = usePortableArchiveExportTestSupport();
 
 describe('portable archive export coordinator', () => {
+  it('waits for its active executor cleanup before Windows cancellation releases resources', async () => {
+    let releaseIdle!: () => void;
+    const idle = new Promise<void>((resolve) => {
+      releaseIdle = resolve;
+    });
+    const releaseResources = vi.fn(() => true);
+    let released = false;
+    releaseResources.mockImplementation(() => {
+      released = true;
+      return true;
+    });
+
+    const settlement = windowsPortableArchivePlatformPolicy.cancellation.settle({
+      wasActive: true,
+      waitForIdle: () => idle,
+      releaseResources,
+      resourcesReleased: () => released,
+    });
+    await Promise.resolve();
+
+    expect(releaseResources).not.toHaveBeenCalled();
+    releaseIdle();
+    await expect(settlement).resolves.toBeUndefined();
+    expect(releaseResources).toHaveBeenCalledOnce();
+  });
+
   it.runIf(process.platform === 'win32')('publishes escaped keys through record, origin and content-pin ordering checks', async () => {
     const dataDir = temporaryDirectory();
     const destinationDir = temporaryDirectory();

@@ -174,6 +174,29 @@ describe('lifecycle external effect registry', () => {
     },
   );
 
+  it('does not reapply an already exact effect when resuming a prepared registration', async () => {
+    const effect: LifecycleExternalEffect = {
+      kind: 'hermes-plugin',
+      objectRef: 'isolated-hermes',
+      definitionDigest: `sha256:${'a'.repeat(64)}`,
+    };
+    let applied = 0;
+    const owner: LifecycleExternalEffectNativeOwner = {
+      kind: effect.kind,
+      plan: async () => effect,
+      query: async () => effect,
+      apply: async () => {
+        applied += 1;
+      },
+      remove: async () => undefined,
+    };
+
+    await expect(
+      new LifecycleExternalEffectRegistry([owner]).applyPreparedPlan([{ effect, disposition: 'REGISTER' }], { installationId: 'installation-1' }, 'RESUME'),
+    ).resolves.toEqual([effect]);
+    expect(applied).toBe(0);
+  });
+
   it.skipIf(process.platform !== 'win32')('keeps the original replacement prestate across resume and rejects foreign completed effects', async () => {
     const effect: LifecycleExternalEffect = { kind: 'hermes-plugin', objectRef: 'isolated-hermes', definitionDigest: `sha256:${'a'.repeat(64)}` };
     const context = { installationId: 'installation-1' };

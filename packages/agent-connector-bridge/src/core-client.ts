@@ -87,10 +87,10 @@ async function readBoundedJsonResponse(response: Response): Promise<unknown> {
   }
 }
 
-async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor): Promise<void> {
+async function verifyRuntimeIdentity(descriptor: RuntimeDescriptor, platform: NodeJS.Platform = process.platform): Promise<void> {
   // Windows uses the node:http loopback transport (see windowsLoopbackJson);
   // the POSIX fetch path below is unchanged.
-  if (process.platform === 'win32') {
+  if (platform === 'win32') {
     const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });
     const win32Parsed = CoreLivenessPayloadSchema.safeParse(win32Response.body);
     if (!win32Response.ok || !win32Parsed.success || win32Parsed.data.runtimeId !== descriptor.runtimeId) {
@@ -338,8 +338,8 @@ export async function readWindowsCredentialManagerCredential(
 }
 
 /** The concrete bridge read path is native on both supported desktop platforms. */
-export function defaultCredentialReader(): CredentialReader {
-  return process.platform === 'win32' ? readWindowsCredentialManagerCredential : readMacosKeychainCredential;
+export function defaultCredentialReader(platform: NodeJS.Platform = process.platform): CredentialReader {
+  return platform === 'win32' ? readWindowsCredentialManagerCredential : readMacosKeychainCredential;
 }
 
 export function defaultConnectorDataDir(
@@ -362,12 +362,18 @@ export class AgentConnectorCoreClient {
     private readonly port: number,
     private readonly credential: string,
     private readonly runtimeId: string,
+    private readonly platform: NodeJS.Platform,
   ) {}
 
-  static async connect(options: { dataDir?: string | undefined; credentialReader: CredentialReader }): Promise<AgentConnectorCoreClient> {
-    const dataDir = options.dataDir ?? defaultConnectorDataDir();
+  static async connect(options: {
+    dataDir?: string | undefined;
+    credentialReader: CredentialReader;
+    platform?: NodeJS.Platform | undefined;
+  }): Promise<AgentConnectorCoreClient> {
+    const platform = options.platform ?? process.platform;
+    const dataDir = options.dataDir ?? defaultConnectorDataDir({ platform });
     const descriptor = readConnectorRuntimeDescriptor(dataDir);
-    await verifyRuntimeIdentity(descriptor);
+    await verifyRuntimeIdentity(descriptor, platform);
     const credential = await options.credentialReader(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, descriptor.bootstrapCredentialAccount);
     if (credential === null || credential.length < 32) {
       throw new CoreClientError(
@@ -375,7 +381,7 @@ export class AgentConnectorCoreClient {
         'The InstallationBootstrapCredential is missing; start Sapilume core once to recreate it',
       );
     }
-    return new AgentConnectorCoreClient(descriptor.port, credential, descriptor.runtimeId);
+    return new AgentConnectorCoreClient(descriptor.port, credential, descriptor.runtimeId, platform);
   }
 
   async status(agentType: string): Promise<AgentConnectorStatusResponse> {
@@ -477,7 +483,7 @@ export class AgentConnectorCoreClient {
       ...(auth.kind === 'bootstrap' ? { 'x-sapilume-connector-bootstrap': this.credential } : { 'x-sapilume-agent-binding': auth.bindingSecret }),
       ...additionalHeaders,
     } as Record<string, string>;
-    if (process.platform === 'win32') {
+    if (this.platform === 'win32') {
       const win32Response = await windowsVerifiedLoopbackJson({
         port: this.port,
         runtimeId: this.runtimeId,

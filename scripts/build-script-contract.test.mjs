@@ -15,10 +15,10 @@ test('installed browser gates publish the verified stable runtime after the clea
 });
 
 test('Core coverage bounds worker contention without shrinking its test denominator', () => {
-  assert.equal(coreScripts['test:coverage'], 'vitest run --coverage --maxWorkers=4');
+  assert.equal(coreScripts['test:coverage'], 'vitest run --coverage --maxWorkers=2');
 });
 
-test('Core regular tests bound only Windows worker contention without widening deadlines', () => {
-  assert.match(coreVitestConfig, /\.\.\.\(process\.platform === 'win32' \? \{ maxWorkers: 2 \} : \{\}\)/u);
+test('Core regular tests mirror the formal worker bound without widening deadlines', () => {
+  assert.match(coreVitestConfig, /maxWorkers: 2/u);
   assert.doesNotMatch(coreVitestConfig, /testTimeout|retry|passWithNoTests/u);
 });

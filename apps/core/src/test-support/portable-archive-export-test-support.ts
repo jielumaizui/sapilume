@@ -53,7 +53,19 @@ export function usePortableArchiveExportTestSupport() {
     databaseAt: harness.databaseAt,
     temporaryDirectory: harness.temporaryDirectory,
     windowsDatabaseAt(path: string): WindowsSqliteDatabase {
-      const database = openWindowsDatabase(path, 1_000);
+      const database = openWindowsDatabase(
+        path,
+        1_000,
+        process.platform === 'win32'
+          ? {}
+          : {
+              // These coordinator tests exercise the Windows database port on
+              // POSIX. Created files already have its owner-only mode; the
+              // production target still performs the immediate identity
+              // reattestation after this explicit security seam.
+              backupTargetSecurity: { sealOwnerOnlyPath() {} },
+            },
+      );
       windowsDatabases.push(database);
       return database;
     },

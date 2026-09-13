@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createSocket } from 'node:dgram';
 import { EventEmitter } from 'node:events';
-import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,6 +20,7 @@ import { SourceFileImportInvalid, SourceFileImportUnsupported, SourceFileParserU
 import { type ExactChildSettlement, type OwnedOfficeChild, terminateOwnedOfficeChild } from './windows-office-worker-child.js';
 import { OFFICE_WORKER_RETIREMENT_FAILED, OfficeWorkerRetirementFailure, WindowsOfficeParseWorkerPool } from './windows-office-worker-pool.js';
 import { windowsOfficeWorkerLaunch } from './windows-office-worker-sandbox.js';
+import { OFFICE_CANONICAL_MAX_BYTES, OFFICE_LOCATOR_MAX_BYTES } from './worker/office-worker-protocol.js';
 
 const workerEntryPath = fileURLToPath(new URL('../../../test-fixtures/office-worker-fixture.mjs', import.meta.url));
 type TestPool = OfficeParseWorkerPool | WindowsOfficeParseWorkerPool;
@@ -74,6 +75,135 @@ function staged(pool: TestPool, tempDir: string): string[] {
 }
 
 describe('Office parse worker pool', () => {
+  it('binds the Windows capability policy to the exact native launcher', () => {
+    const stagingDir = mkdtempSync(join(tmpdir(), 'sapilume-office-launch-contract-'));
+    directories.push(stagingDir);
+    const launcherPath = join(stagingDir, 'windows-office-sandbox-launcher.exe');
+    const nodePath = join(stagingDir, 'node.exe');
+    const profileName = 'Sapilume.OfficeParser.0123456789abcdef.0123456789ab.1';
+
+    const launch = windowsOfficeWorkerLaunch({
+      entryPath: workerEntryPath,
+      launcherPath,
+      memoryMb: 128,
+      nodePath,
+      profileName,
+      stagingDir,
+    });
+
+    expect(launch.execPath).toBe(launcherPath);
+    expect(launch.execArgv.slice(0, 3)).toEqual([profileName, stagingDir, nodePath]);
+    expect(launch.execArgv).toContain('--permission');
+    expect(launch.execArgv.join('\u0000')).not.toContain('--allow-net');
+  });
+
+  it('keeps the exact Windows staged output and locator read caps', () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-windows-read-cap-'));
+    directories.push(tempDir);
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: fakeSandbox(),
+    });
+    const inputPath = join(tempDir, 'input');
+    const outputPath = join(tempDir, 'output');
+    const locatorPath = join(tempDir, 'locators');
+    const canonical = Buffer.from('canonical', 'utf8');
+    const locators = Buffer.from('{"format":"docx","paragraph":1}', 'utf8');
+    const readBack = (pool as unknown as { readBack: (result: object, paths: object) => unknown }).readBack.bind(pool);
+    const result = {
+      outcome: 'PARSED',
+      canonicalByteLength: canonical.byteLength,
+      canonicalSha256: createHash('sha256').update(canonical).digest('hex'),
+      locatorCount: 1,
+      locatorSha256: createHash('sha256').update(locators).digest('hex'),
+      warnings: [],
+    };
+
+    writeFileSync(outputPath, '');
+    truncateSync(outputPath, OFFICE_CANONICAL_MAX_BYTES + 1);
+    writeFileSync(locatorPath, locators);
+    expect(() => readBack(result, { inputPath, outputPath, locatorPath })).toThrowError(expect.objectContaining({ code: 'CONNECTOR_PATH_TOO_LARGE' }));
+
+    writeFileSync(outputPath, canonical);
+    writeFileSync(locatorPath, '');
+    truncateSync(locatorPath, OFFICE_LOCATOR_MAX_BYTES + 1);
+    expect(() => readBack(result, { inputPath, outputPath, locatorPath })).toThrowError(expect.objectContaining({ code: 'CONNECTOR_PATH_TOO_LARGE' }));
+  });
+
+  it('retires the exact Windows child after staged output corruption', async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), 'sapilume-office-windows-corruption-'));
+    directories.push(tempDir);
+    const controlled = controlledOfficeChild();
+    const pool = new WindowsOfficeParseWorkerPool({
+      tempDir,
+      workerEntryPath,
+      defaultSize: 1,
+      maxSize: 1,
+      sandbox: fakeSandbox(),
+    });
+    const outputPath = join(tempDir, 'output');
+    const locatorPath = join(tempDir, 'locators');
+    writeFileSync(outputPath, 'tampered');
+    writeFileSync(locatorPath, '{"format":"docx","paragraph":1}');
+    let rejected = 0;
+    const slot = {
+      child: controlled.child,
+      settlement: {
+        closed: Promise.resolve(),
+        failure: null,
+        ipcDisconnected: false,
+        launcher: null,
+        nativeReaped: false,
+        probe: () => undefined,
+        settled: false,
+      },
+      generation: 1,
+      stagingDir: tempDir,
+      terminationRequested: false,
+      killTimer: null,
+      terminationFailures: [],
+      ready: Promise.resolve(),
+      resolveReady: () => undefined,
+      rejectReady: () => undefined,
+      readyState: 'READY',
+      readyTimer: null,
+      pending: {
+        requestId: 'corrupt-result',
+        generation: 1,
+        resolve: () => undefined,
+        reject: () => {
+          rejected += 1;
+        },
+        timer: setTimeout(() => undefined, 10_000),
+        paths: { inputPath: join(tempDir, 'input'), outputPath, locatorPath },
+      },
+      reserved: true,
+      retiring: false,
+      faulted: false,
+    };
+    const receive = (pool as unknown as { receive: (target: object, message: object) => Promise<void> }).receive.bind(pool);
+
+    await receive(slot, {
+      kind: 'RESULT',
+      requestId: 'corrupt-result',
+      generation: 1,
+      outcome: 'PARSED',
+      canonicalSha256: '0'.repeat(64),
+      canonicalByteLength: 8,
+      locatorSha256: createHash('sha256').update('{"format":"docx","paragraph":1}').digest('hex'),
+      locatorCount: 1,
+      warnings: [],
+    });
+
+    expect(rejected).toBe(1);
+    expect(slot.faulted).toBe(true);
+    expect(slot.retiring).toBe(true);
+    expect(controlled.killSignals).toEqual(['SIGKILL']);
+  });
+
   it('cleans every owned test directory after a pool retirement failure', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-office-cleanup-proof-'));
     const failure = new Error('retirement failed');

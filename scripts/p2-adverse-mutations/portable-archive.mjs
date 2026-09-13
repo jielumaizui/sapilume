@@ -121,7 +121,7 @@ export const mutations = [
     search: '    await input.waitForIdle();',
     replacement: '    void input.waitForIdle;',
     suite: 'src/composition/portable-archive-export.test.ts',
-    testNamePattern: 'cancels a live encryption operation and releases its exact cut without publishing',
+    testNamePattern: 'waits for its active executor cleanup before Windows cancellation releases resources',
   },
   ...(process.platform === 'win32'
     ? [

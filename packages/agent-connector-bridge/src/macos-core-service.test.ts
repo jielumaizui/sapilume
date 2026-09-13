@@ -1,12 +1,34 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
-import { LaunchctlFailed, MacosCoreService, type CoreServiceDescriptor, type LaunchctlRunner } from './macos-core-service.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  defaultMacosCoreServiceLocation,
+  LaunchctlFailed,
+  MacosCoreService,
+  ProcessLaunchctlRunner,
+  type CoreServiceDescriptor,
+  type LaunchctlRunner,
+} from './macos-core-service.js';
+
+const childProcess = vi.hoisted(() => ({
+  execFile:
+    vi.fn<
+      (
+        file: string,
+        args: readonly string[],
+        options: { readonly timeout: number },
+        callback: (error: Error | null, stdout: string, stderr: string) => void,
+      ) => void
+    >(),
+}));
+
+vi.mock('node:child_process', () => childProcess);
 
 const directories: string[] = [];
 
 afterEach(() => {
+  childProcess.execFile.mockReset();
   while (directories.length > 0) rmSync(directories.pop()!, { recursive: true, force: true });
 });
 
@@ -28,13 +50,21 @@ function descriptor(root: string): CoreServiceDescriptor {
 class FakeRunner implements LaunchctlRunner {
   readonly calls: string[][] = [];
   failKickstart = false;
+  loaded = false;
+  printOutput = '';
+  printFailure: Error | null = null;
 
   run(args: string[]): Promise<string> {
     this.calls.push(args);
-    if (args[0] === 'print') return Promise.reject(new LaunchctlFailed(args, 'Could not find service'));
+    if (args[0] === 'print') {
+      if (this.printFailure !== null) return Promise.reject(this.printFailure);
+      return this.loaded ? Promise.resolve(this.printOutput) : Promise.reject(new LaunchctlFailed(args, 'Could not find service'));
+    }
     if (args[0] === 'kickstart' && this.failKickstart) {
       return Promise.reject(new LaunchctlFailed(args, 'not found'));
     }
+    if (args[0] === 'bootstrap') this.loaded = true;
+    if (args[0] === 'bootout') this.loaded = false;
     return Promise.resolve('');
   }
 }
@@ -92,6 +122,102 @@ describe('MacosCoreService ownership boundary', () => {
 
     const absent = new MacosCoreService({ definitionPath: join(root, 'absent.plist'), serviceId: 'com.sapilume.core' }, runner);
     await expect(absent.activateExisting()).resolves.toBe(false);
+  });
+
+  it('renders one escaped canonical LaunchAgent at the current-user location', () => {
+    const root = directory();
+    const location = defaultMacosCoreServiceLocation(root);
+    const service = new MacosCoreService(location, new FakeRunner(), 777);
+    const rendered = service.renderDefinition({
+      programArguments: ['/Applications/A&B/node', '<main>', 'say "hello"'],
+      environment: { SAPILUME_TEST: 'a > b' },
+      stdoutPath: join(root, 'out & log'),
+      stderrPath: join(root, 'error > log'),
+    });
+
+    expect(location).toEqual({
+      definitionPath: join(root, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'),
+      serviceId: 'com.sapilume.core',
+    });
+    expect(rendered).toContain('/Applications/A&amp;B/node');
+    expect(rendered).toContain('&lt;main&gt;');
+    expect(rendered).toContain('say &quot;hello&quot;');
+    expect(rendered).toContain('a &gt; b');
+    expect(service.uninstallRecoveryAction()).toContain('launchctl bootout gui/777/com.sapilume.core');
+  });
+
+  it('installs, observes, unloads and removes only its exact definition', async () => {
+    const root = directory();
+    const definitionPath = join(root, 'Library', 'LaunchAgents', 'com.sapilume.core.plist');
+    const runner = new FakeRunner();
+    runner.loaded = true;
+    runner.printOutput = 'pid = 4321\n';
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, runner, 777);
+    const owned = descriptor(root);
+
+    await service.install(owned);
+    expect(readFileSync(definitionPath, 'utf8')).toBe(service.renderDefinition(owned));
+    expect(runner.calls.map((args) => args[0])).toEqual(['print', 'bootout', 'bootstrap']);
+    runner.printOutput = 'pid = 4321\n';
+    await expect(service.loadedPid()).resolves.toBe(4321);
+    await expect(service.ownsRuntime({ pid: 4321 })).resolves.toBe(true);
+    await expect(service.ownsRuntime({ pid: 9 })).resolves.toBe(false);
+
+    await service.unload(owned);
+    expect(runner.loaded).toBe(false);
+    await service.uninstall(owned);
+    expect(service.readInstalledDefinition()).toBeNull();
+    expect(() => service.removeDefinition(owned)).not.toThrow();
+  });
+
+  it('distinguishes an unloaded service, pid-less output and unexpected launchctl failures', async () => {
+    const root = directory();
+    const service = new MacosCoreService(
+      { definitionPath: join(root, 'Library', 'LaunchAgents', 'com.sapilume.core.plist'), serviceId: 'com.sapilume.core' },
+      new FakeRunner(),
+    );
+    const runner = new FakeRunner();
+    const observed = new MacosCoreService({ definitionPath: join(root, 'Library', 'LaunchAgents', 'observed.plist'), serviceId: 'com.sapilume.core' }, runner);
+
+    await expect(service.isLoaded()).resolves.toBe(false);
+    await expect(service.loadedPid()).resolves.toBeNull();
+    runner.loaded = true;
+    runner.printOutput = 'state = running\n';
+    await expect(observed.isLoaded()).resolves.toBe(true);
+    await expect(observed.loadedPid()).resolves.toBeNull();
+    runner.printFailure = new LaunchctlFailed(['print'], 'permission denied');
+    await expect(observed.isLoaded()).rejects.toBe(runner.printFailure);
+    await expect(observed.loadedPid()).rejects.toBe(runner.printFailure);
+    runner.printFailure = new Error('runner failed');
+    await expect(observed.isLoaded()).rejects.toBe(runner.printFailure);
+  });
+
+  it('bounds launchctl execution and retains its concrete failure detail', async () => {
+    const runner = new ProcessLaunchctlRunner(1_234);
+    childProcess.execFile.mockImplementationOnce((file, args, options, callback) => {
+      expect({ file, args, options }).toEqual({ file: 'launchctl', args: ['print', 'gui/777/com.sapilume.core'], options: { timeout: 1_234 } });
+      callback(null, 'state = running\n', '');
+    });
+    await expect(runner.run(['print', 'gui/777/com.sapilume.core'])).resolves.toBe('state = running\n');
+
+    childProcess.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(new Error('spawn failed'), '', 'permission denied\n'));
+    await expect(runner.run(['bootstrap', 'gui/777', 'owned.plist'])).rejects.toMatchObject({
+      name: 'LaunchctlFailed',
+      code: 'LAUNCHCTL_FAILED',
+      detail: 'permission denied',
+    });
+
+    childProcess.execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(new Error('spawn failed'), '', ''));
+    await expect(runner.run(['kickstart', 'gui/777/com.sapilume.core'])).rejects.toMatchObject({ detail: 'spawn failed' });
+  });
+
+  it('surfaces a non-regular installed definition instead of treating it as absent', () => {
+    const root = directory();
+    const definitionPath = join(root, 'definition-directory');
+    mkdirSync(definitionPath);
+    const service = new MacosCoreService({ definitionPath, serviceId: 'com.sapilume.core' }, new FakeRunner());
+
+    expect(() => service.readInstalledDefinition()).toThrow();
   });
 });
 

@@ -5,7 +5,7 @@ export const mutations = [
     search: '    execPath: input.launcherPath,',
     replacement: '    execPath: process.execPath,',
     suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
-    testNamePattern: 'requires attributable denials for socket and filesystem capabilities and records DNS independently',
+    testNamePattern: 'binds the Windows capability policy to the exact native launcher',
   },
   {
     name: 'generic Office pool regains a second Windows owner',
@@ -32,7 +32,7 @@ export const mutations = [
     search: 'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)',
     replacement: 'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES + 1)',
     suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
-    testNamePattern: 'rejects oversized sparse staged',
+    testNamePattern: 'keeps the exact Windows staged output and locator read caps',
   },
   {
     name: 'office locator output read exceeds its owner cap',
@@ -40,7 +40,7 @@ export const mutations = [
     search: 'readUtf8RegularFileNoFollow(paths.locatorPath, OFFICE_LOCATOR_MAX_BYTES)',
     replacement: 'readUtf8RegularFileNoFollow(paths.locatorPath, OFFICE_LOCATOR_MAX_BYTES + 1)',
     suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
-    testNamePattern: 'rejects oversized sparse staged',
+    testNamePattern: 'keeps the exact Windows staged output and locator read caps',
   },
   {
     name: 'office staged-output corruption leaves the faulty child alive',
@@ -48,16 +48,20 @@ export const mutations = [
     search: '      pending.reject(failure);\n      this.fail(slot, failure);',
     replacement: '      pending.reject(failure);',
     suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
-    testNamePattern: 'retires a child whose staged outputs fail digest verification',
+    testNamePattern: 'retires the exact Windows child after staged output corruption',
   },
-  {
-    name: 'office exact artifact retry repeats profile deletion',
-    target: 'apps/core/src/modules/source-evidence/windows-office-worker-artifacts.ts',
-    search: "          record.state = 'LEDGER_ONLY';",
-    replacement: "          record.state = 'PROFILE_AND_WORKSPACE';",
-    suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
-    testNamePattern: 'retries exact ledger removal after the native profile was already deleted',
-  },
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'office exact artifact retry repeats profile deletion',
+          target: 'apps/core/src/modules/source-evidence/windows-office-worker-artifacts.ts',
+          search: "          record.state = 'LEDGER_ONLY';",
+          replacement: "          record.state = 'PROFILE_AND_WORKSPACE';",
+          suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
+          testNamePattern: 'retries exact ledger removal after the native profile was already deleted',
+        },
+      ]
+    : []),
   {
     name: 'office profile cleanup retries an untyped failure',
     target: 'packages/agent-connector-bridge/src/secure-native-files.ts',

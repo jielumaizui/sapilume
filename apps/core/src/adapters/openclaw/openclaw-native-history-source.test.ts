@@ -28,7 +28,7 @@ describe('OpenClaw native history source', () => {
     writeFileSync(
       transcript,
       [
-        JSON.stringify({ type: 'session', version: 3, id: 'transcript-1', timestamp: '2026-07-01T00:00:00.000Z', cwd: root }),
+        JSON.stringify({ type: 'session', version: 4, id: 'transcript-1', timestamp: '2026-09-04T00:00:00.000Z', cwd: root }),
         JSON.stringify({ id: 'u', parentId: null, timestamp: '2026-07-01T00:00:00.020Z', type: 'message', message: { role: 'user', content: 'prompt' } }),
         JSON.stringify({ id: 'a', parentId: 'u', timestamp: '2026-07-01T00:00:00.010Z', type: 'message', message: { role: 'assistant', content: 'answer' } }),
         JSON.stringify({
@@ -128,7 +128,7 @@ describe('OpenClaw native history source', () => {
     mkdirSync(sessionsDir);
     writeFileSync(
       join(sessionsDir, 'transcript.jsonl'),
-      JSON.stringify({ type: 'session', version: 3, id: 'transcript-1', timestamp: '2026-07-01T00:00:00.000Z', cwd: root }),
+      JSON.stringify({ type: 'session', version: 4, id: 'transcript-1', timestamp: '2026-09-04T00:00:00.000Z', cwd: root }),
     );
     writeFileSync(join(sessionsDir, 'sessions.json'), JSON.stringify({ 'agent:main:channel': { sessionId: 'transcript-1', sessionFile: 'transcript.jsonl' } }));
     let clockReads = 0;

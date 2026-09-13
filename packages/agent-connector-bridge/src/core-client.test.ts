@@ -28,7 +28,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
   const directories: string[] = [];
   const servers: Server[] = [];
 
-  if (process.platform === 'win32') {
+  describe('Windows verified loopback transport', () => {
     it('sends the sensitive body on exactly the health-verified connection', async () => {
       const requests: { path: string; socket: unknown; body: string; credential: string | undefined }[] = [];
       let connections = 0;
@@ -252,7 +252,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
           startedAtMs: 0,
         }),
       );
-      const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => secret });
+      const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => secret, platform: 'win32' });
       await new Promise<void>((resolveClose, rejectClose) => {
         const timer = setTimeout(() => rejectClose(new Error('original fixture server did not close')), 2_000);
         original.close((error) => {
@@ -286,7 +286,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       expect(received.join('\n')).not.toContain(secret);
       expect(received.join('\n')).not.toContain('x-sapilume-connector-bootstrap');
     });
-  }
+  });
 
   afterEach(async () => {
     vi.unstubAllGlobals();
@@ -684,8 +684,8 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     ).rejects.toMatchObject({ code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_UNREADABLE' });
   });
 
-  it.skipIf(process.platform !== 'win32')('covers the Windows credential, runtime identity and Core rejection boundaries', async () => {
-    expect(defaultCredentialReader()).toBe(readWindowsCredentialManagerCredential);
+  it('covers the Windows credential, runtime identity and Core rejection boundaries', async () => {
+    expect(defaultCredentialReader('win32')).toBe(readWindowsCredentialManagerCredential);
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
     const served = await serveCoreResponses((path) =>
@@ -705,20 +705,20 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       startedAtMs: 1,
     };
     writeFileSync(descriptorPath, JSON.stringify(descriptor));
-    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => null })).rejects.toMatchObject({
+    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => null, platform: 'win32' })).rejects.toMatchObject({
       code: 'CONNECTOR_BOOTSTRAP_CREDENTIAL_MISSING',
     });
 
-    const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) });
+    const client = await AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32), platform: 'win32' });
     await expect(client.status('codex')).rejects.toMatchObject({ code: 'TEST_CORE_REJECTED' });
 
     writeFileSync(descriptorPath, JSON.stringify({ ...descriptor, runtimeId: 'foreign-runtime' }));
-    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) })).rejects.toMatchObject({
+    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32), platform: 'win32' })).rejects.toMatchObject({
       code: 'CORE_RUNTIME_IDENTITY_MISMATCH',
     });
   });
 
-  it.skipIf(process.platform !== 'win32')('reports an unreachable listener and a failed Windows task activation without a fallback owner', async () => {
+  it('reports an unreachable listener and a failed Windows task activation without a fallback owner', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));
     directories.push(dataDir);
     const listener = createServer();
@@ -753,7 +753,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         startedAtMs: 1,
       }),
     );
-    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32) })).rejects.toMatchObject({
+    await expect(AgentConnectorCoreClient.connect({ dataDir, credentialReader: async () => 'x'.repeat(32), platform: 'win32' })).rejects.toMatchObject({
       code: 'CORE_UNREACHABLE',
     });
 
@@ -773,7 +773,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     ).rejects.toMatchObject({ code: 'CORE_WINDOWS_TASK_START_FAILED' });
   });
 
-  it.skipIf(process.platform !== 'win32')('bounds the Windows task activation wait when no fresh runtime descriptor appears', async () => {
+  it('bounds the Windows task activation wait when no fresh runtime descriptor appears', async () => {
     vi.useFakeTimers();
     try {
       const dataDir = mkdtempSync(join(tmpdir(), 'sapilume-core-client-'));

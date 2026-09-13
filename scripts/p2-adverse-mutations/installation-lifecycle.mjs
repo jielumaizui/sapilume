@@ -312,14 +312,6 @@ export const mutations = [
           testNamePattern: 'requires bound durable absence evidence',
         },
         {
-          name: 'Windows INSTALL recovery does not reapply a completed native effect',
-          target: 'apps/core/src/composition/lifecycle-external-effects.ts',
-          search: "        if (process.platform === 'win32' && mode === 'RESUME' && (await this.cleanupState(owner, effect, context)) === 'EXACT') {",
-          replacement: '        if (false) {',
-          suite: 'src/composition/lifecycle-external-effects.test.ts',
-          testNamePattern: 'resumes a durable registration',
-        },
-        {
           name: 'production install resumes rollback finalization for a rolled-back reinstall',
           target: 'apps/core/src/composition/production-installation-lifecycle.ts',
           search: "        current.launcherControl.operationControl?.status === 'ROLLED_BACK' ||",
@@ -546,6 +538,14 @@ export const mutations = [
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
   },
   {
+    name: 'INSTALL recovery does not reapply a completed native effect',
+    target: 'apps/core/src/composition/lifecycle-external-effects.ts',
+    search: "        if (mode === 'RESUME' && (await this.cleanupState(owner, effect, context)) === 'EXACT') {",
+    replacement: '        if (false) {',
+    suite: 'src/composition/lifecycle-external-effects.test.ts',
+    testNamePattern: 'does not reapply an already exact effect when resuming a prepared registration',
+  },
+  {
     name: 'interrupted install restores a missing native service registration',
     target: 'apps/core/src/composition/installation-lifecycle-coordinator.ts',
     search: '    else if (await this.dependencies.launcher.isLoaded()) await this.dependencies.launcher.kickstart();',
@@ -577,23 +577,27 @@ export const mutations = [
     suite: 'src/composition/lifecycle-external-effects.test.ts',
     testNamePattern: 'blocks observation and rollback until an unresolved CLI mutation reports its exact late settlement',
   },
-  {
-    name: 'external effect cleanup attempts every acquired owner',
-    target: 'apps/core/src/composition/lifecycle-external-effects.ts',
-    search: `          await owner.restoreState(effect, entry.beforeState, context);
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'external effect cleanup attempts every acquired owner',
+          target: 'apps/core/src/composition/lifecycle-external-effects.ts',
+          search: `          await owner.restoreState(effect, entry.beforeState, context);
           if ((await owner.captureState(effect, context)) !== entry.beforeState) throw invalid(\`\${effect.kind} prestate was not restored\`);
         } else if (entry.disposition !== 'PRESERVE') throw invalid('prepared effect disposition is invalid');
       } catch (error) {
         failures.push(error);
       }`,
-    replacement: `          await owner.restoreState(effect, entry.beforeState, context);
+          replacement: `          await owner.restoreState(effect, entry.beforeState, context);
           if ((await owner.captureState(effect, context)) !== entry.beforeState) throw invalid(\`\${effect.kind} prestate was not restored\`);
         } else if (entry.disposition !== 'PRESERVE') throw invalid('prepared effect disposition is invalid');
       } catch (error) {
         throw error;
       }`,
-    suite: 'src/composition/lifecycle-external-effects.test.ts',
-  },
+          suite: 'src/composition/lifecycle-external-effects.test.ts',
+        },
+      ]
+    : []),
   {
     name: 'install rollback never removes preserved external effects',
     target: 'apps/core/src/composition/installation-lifecycle-install-rollback.ts',

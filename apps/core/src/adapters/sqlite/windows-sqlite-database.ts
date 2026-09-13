@@ -19,7 +19,12 @@ import { checkpointDatabaseFileOnWindows, databaseCheckpointComplete } from './d
 import { WindowsCheckpointBurst } from './database-checkpoint-burst.js';
 import { WindowsCheckpointPublication } from './database-checkpoint-publication.js';
 import { WindowsDatabaseChildUnreapedError } from './database-child-process-supervisor.js';
-import { prepareWindowsSqliteBackupTarget, type WindowsSqliteBackupTarget, type WindowsSqliteReservedBackupTarget } from './windows-sqlite-backup-target.js';
+import {
+  prepareWindowsSqliteBackupTarget,
+  type WindowsSqliteBackupTarget,
+  type WindowsSqliteBackupTargetSecurity,
+  type WindowsSqliteReservedBackupTarget,
+} from './windows-sqlite-backup-target.js';
 import type { WindowsClosedWriteAheadLogReceipt, WindowsSqliteBackupPort, WindowsSqliteCheckpointPort } from './windows-sqlite-database-contract.js';
 import { windowsSqliteFileSetPaths } from './windows-sqlite-physical-files.js';
 
@@ -42,6 +47,7 @@ interface WindowsSqliteDatabaseDependencies {
   readonly inheritedWriteAheadLog?: boolean;
   readonly checkpointFile?: typeof checkpointDatabaseFileOnWindows;
   readonly backupFile?: typeof backupDatabaseFileOnWindows;
+  readonly backupTargetSecurity?: WindowsSqliteBackupTargetSecurity;
 }
 
 function nativePath(filePath: string): string {
@@ -76,6 +82,7 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
   private readonly backupCleanups = new Set<WindowsBackupCleanup>();
   private readonly checkpointFile: typeof checkpointDatabaseFileOnWindows;
   private readonly backupFile: typeof backupDatabaseFileOnWindows;
+  private readonly backupTargetSecurity: WindowsSqliteBackupTargetSecurity | undefined;
   private checkpoint: Promise<void> | undefined;
   private checkpointBurstGeneration: bigint | undefined;
   private checkpointDelayWake: (() => void) | undefined;
@@ -95,6 +102,7 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
     if (dependencies.inheritedWriteAheadLog === true) this.writeGeneration = 1n;
     this.checkpointFile = dependencies.checkpointFile ?? checkpointDatabaseFileOnWindows;
     this.backupFile = dependencies.backupFile ?? backupDatabaseFileOnWindows;
+    this.backupTargetSecurity = dependencies.backupTargetSecurity;
   }
 
   override exec(sql: string): void {
@@ -318,6 +326,7 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
       sourcePath: this.driver.name,
       destinationPath: filePath,
       ...(reservedTarget === undefined ? {} : { reservedTarget }),
+      ...(this.backupTargetSecurity === undefined ? {} : { security: this.backupTargetSecurity }),
     });
     try {
       if (this.driver.name !== ':memory:' && logicalBytes >= BACKUP_PROCESS_THRESHOLD_BYTES) {
@@ -725,7 +734,11 @@ export function requireWindowsSqliteBackupPort(database: SqliteDatabase): Window
   return candidate as SqliteDatabase & WindowsSqliteBackupPort;
 }
 
-export function openWindowsDatabase(filePath: string, busyTimeoutMs: number): WindowsSqliteDatabase {
+export function openWindowsDatabase(
+  filePath: string,
+  busyTimeoutMs: number,
+  dependencies: Omit<WindowsSqliteDatabaseDependencies, 'inheritedWriteAheadLog'> = {},
+): WindowsSqliteDatabase {
   mkdirSync(dirname(filePath), { recursive: true });
   const inheritedWriteAheadLog = walBytes(filePath) > SQLITE_WAL_HEADER_BYTES;
   const driver = new Database(nativePath(filePath));
@@ -741,7 +754,7 @@ export function openWindowsDatabase(filePath: string, busyTimeoutMs: number): Wi
     if (driver.pragma('temp_store', { simple: true }) !== 2) {
       throw new Error('SQLITE_TEMP_STORE_POLICY_REJECTED');
     }
-    return new WindowsSqliteDatabase(driver, { inheritedWriteAheadLog });
+    return new WindowsSqliteDatabase(driver, { ...dependencies, inheritedWriteAheadLog });
   } catch (error) {
     closeFailedInitializer(driver, error);
   }

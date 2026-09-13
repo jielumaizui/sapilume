@@ -9,8 +9,8 @@ import {
 } from '../agent-connector/normalized-conversation-history-reader.js';
 import { openClawWindowsPlatform } from './openclaw-platform-composition.js';
 
-export const OPENCLAW_HISTORY_READER_ID = 'openclaw-session-jsonl-v2026.7.1-2';
-export const OPENCLAW_HISTORY_READER_VERSION = 2026070102;
+export const OPENCLAW_HISTORY_READER_ID = 'openclaw-session-jsonl-v2026.9.4';
+export const OPENCLAW_HISTORY_READER_VERSION = 2026090401;
 const MAX_JSONL_RECORDS = 40_000;
 const MAX_VISIBLE_TEXT_BYTES = HISTORY_EVENT_PAGE_MAX_BYTES - 8 * 1024;
 const BOOTSTRAP_MARKER = 'openclaw:bootstrap-context:full';
@@ -81,7 +81,7 @@ const TimestampSchema = z
   .transform((value) => Date.parse(value));
 const SessionHeaderSchema = z.object({
   type: z.literal('session'),
-  version: z.literal(3),
+  version: z.union([z.literal(3), z.literal(4)]),
   id: z.string().min(1).max(4_096),
   timestamp: TimestampSchema,
   cwd: z.string(),
@@ -132,7 +132,7 @@ function marker(record: Record<string, unknown>, transcriptSessionId: string): s
     : null;
 }
 
-/** Parses OpenClaw 2026.7.1-2's public marker/parent graph without text matching. */
+/** Parses OpenClaw 2026.9.4's v4 and retained v3 public marker/parent graphs without text matching. */
 export function openClawTurnsFromJsonl(transcriptSessionId: string, raw: string, control: OpenClawHistoryReadControl): readonly OpenClawHistoryTurn[] {
   assertOpenClawHistoryLive(control);
   const records = raw.split(/\r?\n/u).filter((line) => line.length > 0);

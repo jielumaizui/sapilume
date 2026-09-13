@@ -269,7 +269,7 @@ export class LifecycleExternalEffectRegistry {
       const entry = prepared[index]!;
       let applyCompleted = false;
       try {
-        if (process.platform === 'win32' && mode === 'RESUME' && (await this.cleanupState(owner, effect, context)) === 'EXACT') {
+        if (mode === 'RESUME' && (await this.cleanupState(owner, effect, context)) === 'EXACT') {
           if (entry.disposition === 'REGISTER') created.push(effect);
           continue;
         }

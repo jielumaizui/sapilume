@@ -83,273 +83,272 @@ function event(kind: SourceConnectorAcceptanceInput['eventKind'], nativeTurnId =
   };
 }
 
-if (process.platform === 'win32')
-  describe('durable conversation acceptance order migration', () => {
-    it.each([false, true])('preserves sparse known numbers and the purged highwater (all inbox purged: %s)', (purgeAll) => {
-      const database = legacyDatabase();
-      const legacy = owner(database).repository;
-      const source = legacy.insertSource({
-        userId: 'user-1',
-        sourceKind: 'AGENT_CONVERSATION',
-        stableOriginKey: stableOriginKey('AGENT_CONVERSATION', ['agent-1', 'installation-1', 'session-1']),
-        originAgentId: 'agent-1',
-        connectorInstallationId: 'installation-1',
-        nativeSessionId: 'session-1',
-        organization: { displayName: null, observedPathHint: null },
-      });
-      const retained: Array<{ seq: number; revisionId: string; spanId: string; payload: string }> = [];
-      database.transaction(() => {
-        for (const seq of [7, 99, 1000]) {
-          const payload = `legacy content ${seq}`;
-          const bytes = Buffer.from(payload, 'utf8');
-          const digest = createHash('sha256').update(bytes).digest('hex');
-          const revision = legacy.insertRevision({
-            sourceId: source.sourceId,
-            parentSourceRevisionId: retained.at(-1)?.revisionId ?? null,
-            revisionSeq: retained.length + 1,
-            revisionKind: 'USER_PROMPT_SUBMITTED',
-            completeness: 'COMPLETE',
-            origin: 'LIVE',
-            contentId: legacy.insertContentObject(digest, bytes),
-            cwdHint: null,
-            nativeTurnId: `native-${seq}`,
-            permissionGeneration: 1,
-            deletionGenerationObserved: 0,
-            occurredAtMs: 1,
-            capturedAtMs: 1,
-            committedAtMs: 1,
-          });
-          const fragment = legacy.insertEvidence({
-            sourceRevisionId: revision.sourceRevisionId,
-            role: 'USER',
-            fragmentOrdinal: 0,
-            agentRegistrationId: 'agent-1',
+describe.runIf(process.platform === 'win32')('durable conversation acceptance order migration', () => {
+  it.each([false, true])('preserves sparse known numbers and the purged highwater (all inbox purged: %s)', (purgeAll) => {
+    const database = legacyDatabase();
+    const legacy = owner(database).repository;
+    const source = legacy.insertSource({
+      userId: 'user-1',
+      sourceKind: 'AGENT_CONVERSATION',
+      stableOriginKey: stableOriginKey('AGENT_CONVERSATION', ['agent-1', 'installation-1', 'session-1']),
+      originAgentId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+      organization: { displayName: null, observedPathHint: null },
+    });
+    const retained: Array<{ seq: number; revisionId: string; spanId: string; payload: string }> = [];
+    database.transaction(() => {
+      for (const seq of [7, 99, 1000]) {
+        const payload = `legacy content ${seq}`;
+        const bytes = Buffer.from(payload, 'utf8');
+        const digest = createHash('sha256').update(bytes).digest('hex');
+        const revision = legacy.insertRevision({
+          sourceId: source.sourceId,
+          parentSourceRevisionId: retained.at(-1)?.revisionId ?? null,
+          revisionSeq: retained.length + 1,
+          revisionKind: 'USER_PROMPT_SUBMITTED',
+          completeness: 'COMPLETE',
+          origin: 'LIVE',
+          contentId: legacy.insertContentObject(digest, bytes),
+          cwdHint: null,
+          nativeTurnId: `native-${seq}`,
+          permissionGeneration: 1,
+          deletionGenerationObserved: 0,
+          occurredAtMs: 1,
+          capturedAtMs: 1,
+          committedAtMs: 1,
+        });
+        const fragment = legacy.insertEvidence({
+          sourceRevisionId: revision.sourceRevisionId,
+          role: 'USER',
+          fragmentOrdinal: 0,
+          agentRegistrationId: 'agent-1',
+          createdAtMs: 1,
+        });
+        const span = legacy.insertEvidenceSpans([
+          {
+            evidenceId: fragment.evidenceId,
+            startUtf8Byte: 0,
+            endUtf8Byte: bytes.byteLength,
+            quoteSha256: digest,
+            lineStart: 1,
+            lineEnd: 1,
             createdAtMs: 1,
-          });
-          const span = legacy.insertEvidenceSpans([
-            {
-              evidenceId: fragment.evidenceId,
-              startUtf8Byte: 0,
-              endUtf8Byte: bytes.byteLength,
-              quoteSha256: digest,
-              lineStart: 1,
-              lineEnd: 1,
-              createdAtMs: 1,
-            },
-          ])[0]!;
-          retained.push({ seq, revisionId: revision.sourceRevisionId, spanId: span.evidenceSpanId, payload });
-          database.run(
-            `INSERT INTO se_connector_turns (
+          },
+        ])[0]!;
+        retained.push({ seq, revisionId: revision.sourceRevisionId, spanId: span.evidenceSpanId, payload });
+        database.run(
+          `INSERT INTO se_connector_turns (
           connector_turn_id, agent_registration_id, connector_installation_id, native_session_id, native_turn_id, event_kind,
           agent_session_generation_observed, permission_generation_observed, deletion_generation_observed,
           payload_sha256, captured_at_ms, accepted_at_ms
         ) VALUES (?, 'agent-1', 'installation-1', 'session-1', ?, 'USER_PROMPT_SUBMITTED', 1, 1, 0, ?, 1, 1)`,
-            `legacy-${seq}`,
-            `native-${seq}`,
-            digest,
-          );
-          database.run(
-            'UPDATE se_connector_turns SET source_revision_id = ?, committed_at_ms = 1 WHERE connector_turn_id = ?',
-            revision.sourceRevisionId,
-            `legacy-${seq}`,
-          );
-          database.run(
-            `INSERT INTO se_connector_inbox (
+          `legacy-${seq}`,
+          `native-${seq}`,
+          digest,
+        );
+        database.run(
+          'UPDATE se_connector_turns SET source_revision_id = ?, committed_at_ms = 1 WHERE connector_turn_id = ?',
+          revision.sourceRevisionId,
+          `legacy-${seq}`,
+        );
+        database.run(
+          `INSERT INTO se_connector_inbox (
           acceptance_seq, inbox_id, connector_turn_id, bridge_request_id, payload_sha256,
           status, due_at_ms, received_at_ms, processed_at_ms
         ) VALUES (?, ?, ?, ?, ?, 'committed', 1, 1, 1)`,
-            seq,
-            `inbox-${seq}`,
-            `legacy-${seq}`,
-            `request-${seq}`,
-            digest,
-          );
-        }
-        database.run('DELETE FROM se_connector_inbox WHERE acceptance_seq > 7');
-        if (purgeAll) database.run('DELETE FROM se_connector_inbox');
-      });
-      expect(database.get<{ seq: number }>(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_inbox'`)?.seq).toBe(1000);
-      const cognition = new SqliteCognitionRepository(database, new ReadModelStore(database));
-      const subjectKey = distillationSubjectKey({
-        kind: 'CONVERSATION_STREAM',
+          seq,
+          `inbox-${seq}`,
+          `legacy-${seq}`,
+          `request-${seq}`,
+          digest,
+        );
+      }
+      database.run('DELETE FROM se_connector_inbox WHERE acceptance_seq > 7');
+      if (purgeAll) database.run('DELETE FROM se_connector_inbox');
+    });
+    expect(database.get<{ seq: number }>(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_inbox'`)?.seq).toBe(1000);
+    const cognition = new SqliteCognitionRepository(database, new ReadModelStore(database));
+    const subjectKey = distillationSubjectKey({
+      kind: 'CONVERSATION_STREAM',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+    });
+    cognition.ensureDistillationState({
+      subjectKey,
+      subjectKind: 'CONVERSATION_STREAM',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+      sourceRevisionId: null,
+      processorVersion: 'legacy-fixture',
+      nowMs: 1,
+    });
+    cognition.updateDistillationState(
+      subjectKey,
+      {
+        contiguousCoveredThroughSeq: 7,
+        partialCoveredThroughOrdinal: 2,
+        openTailRevisionId: retained[1]!.revisionId,
+        lastCoveredTurnSourceId: source.sourceId,
+      },
+      2,
+    );
+    cognition.createConversationEpisode({ episodeId: 'legacy-episode', subjectKey, startSeq: 7, processorVersion: 'legacy-fixture', createdAtMs: 2 });
+    const legacyState = database.all('SELECT * FROM cg_distillation_states');
+    const legacyEpisodes = database.all('SELECT * FROM cg_conversation_episodes');
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([33]);
+    expect(database.all('SELECT * FROM cg_distillation_states')).toEqual(legacyState);
+    expect(database.all('SELECT * FROM cg_conversation_episodes')).toEqual(legacyEpisodes);
+    expect(cognition.coverageScanProgress(subjectKey)).toEqual({ scanThroughSeq: 7, partialThroughOrdinal: 2 });
+    const { repository, evidence } = owner(database);
+    expect(repository.findConnectorTurn('legacy-7')?.acceptanceSeq).toBe(purgeAll ? null : 7);
+    expect(repository.findConnectorTurn('legacy-99')?.acceptanceSeq).toBeNull();
+    expect(repository.findConnectorTurn('legacy-1000')?.acceptanceSeq).toBeNull();
+    for (const item of retained) {
+      expect(repository.findConnectorTurn(`legacy-${item.seq}`)?.sourceRevisionId).toBe(item.revisionId);
+      expect(evidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [item.spanId] }).spans).toMatchObject([
+        { evidenceSpanId: item.spanId, sourceRevisionId: item.revisionId, quote: item.payload },
+      ]);
+      expect(evidence.distillationSubjectForRevision(item.revisionId)?.acceptanceSeq ?? null).toBe(!purgeAll && item.seq === 7 ? 7 : null);
+    }
+    expect(
+      evidence.readConversationStreamWindow({
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
         nativeSessionId: 'session-1',
-      });
-      cognition.ensureDistillationState({
-        subjectKey,
-        subjectKind: 'CONVERSATION_STREAM',
-        agentRegistrationId: 'agent-1',
-        connectorInstallationId: 'installation-1',
-        nativeSessionId: 'session-1',
-        sourceRevisionId: null,
-        processorVersion: 'legacy-fixture',
-        nowMs: 1,
-      });
-      cognition.updateDistillationState(
-        subjectKey,
-        {
-          contiguousCoveredThroughSeq: 7,
-          partialCoveredThroughOrdinal: 2,
-          openTailRevisionId: retained[1]!.revisionId,
-          lastCoveredTurnSourceId: source.sourceId,
-        },
-        2,
-      );
-      cognition.createConversationEpisode({ episodeId: 'legacy-episode', subjectKey, startSeq: 7, processorVersion: 'legacy-fixture', createdAtMs: 2 });
-      const legacyState = database.all('SELECT * FROM cg_distillation_states');
-      const legacyEpisodes = database.all('SELECT * FROM cg_conversation_episodes');
-      expect(runMigrations(database, defaultMigrationsDir)).toEqual([33]);
-      expect(database.all('SELECT * FROM cg_distillation_states')).toEqual(legacyState);
-      expect(database.all('SELECT * FROM cg_conversation_episodes')).toEqual(legacyEpisodes);
-      expect(cognition.coverageScanProgress(subjectKey)).toEqual({ scanThroughSeq: 7, partialThroughOrdinal: 2 });
-      const { repository, evidence } = owner(database);
-      expect(repository.findConnectorTurn('legacy-7')?.acceptanceSeq).toBe(purgeAll ? null : 7);
-      expect(repository.findConnectorTurn('legacy-99')?.acceptanceSeq).toBeNull();
-      expect(repository.findConnectorTurn('legacy-1000')?.acceptanceSeq).toBeNull();
-      for (const item of retained) {
-        expect(repository.findConnectorTurn(`legacy-${item.seq}`)?.sourceRevisionId).toBe(item.revisionId);
-        expect(evidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [item.spanId] }).spans).toMatchObject([
-          { evidenceSpanId: item.spanId, sourceRevisionId: item.revisionId, quote: item.payload },
-        ]);
-        expect(evidence.distillationSubjectForRevision(item.revisionId)?.acceptanceSeq ?? null).toBe(!purgeAll && item.seq === 7 ? 7 : null);
-      }
-      expect(
-        evidence.readConversationStreamWindow({
-          agentRegistrationId: 'agent-1',
-          connectorInstallationId: 'installation-1',
-          nativeSessionId: 'session-1',
-          afterAcceptanceSeq: 100_000,
-          limit: 10,
-        }),
-      ).toMatchObject({ orderGap: { code: 'ACCEPTANCE_ORDER_UNKNOWN', sourceId: source.sourceId }, turns: [], pageComplete: false, latestRevision: null });
-      expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_connector_turns')?.count).toBe(3);
-      const accepted = evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED', 'new-turn'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
-      expect(repository.findConnectorTurn(accepted.connectorTurnId)?.acceptanceSeq).toBe(1001);
-      expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
-      expect(database.get(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_inbox'`)).toBeUndefined();
-    });
-
-    it.each([0, Number.MAX_SAFE_INTEGER])('retains an empty legacy allocator boundary without partial acceptance (%s)', (highwater) => {
-      const database = legacyDatabase();
-      if (highwater > 0) database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('se_connector_inbox', ?)`, highwater);
-      expect(runMigrations(database, defaultMigrationsDir)).toEqual([33]);
-      const { repository, evidence } = owner(database);
-      const accept = () => evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
-      if (highwater === 0) {
-        expect(database.get(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_turns'`)).toBeUndefined();
-        expect(repository.findConnectorTurn(accept().connectorTurnId)?.acceptanceSeq).toBe(1);
-      } else {
-        expect(accept).toThrow(/CHECK constraint failed/);
-        expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_connector_turns')?.count).toBe(0);
-        expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_connector_inbox')?.count).toBe(0);
-        expect(database.get<{ seq: number }>(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_turns'`)?.seq).toBe(highwater);
-      }
-      expect(database.pragmaValue<number>('foreign_keys')).toBe(1);
-      expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
-    });
-
-    it('rolls back the rebuilt tables and allocator when publishing schema 33 fails', () => {
-      const database = legacyDatabase();
-      database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('se_connector_inbox', 1000)`);
-      const schema = database.all('SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name');
-      const ledger = database.all('SELECT * FROM sl_schema_migrations ORDER BY version');
-      const allocator = database.all('SELECT name, seq FROM sqlite_sequence ORDER BY name');
-      database.exec(`CREATE TEMP TRIGGER reject_schema_33 BEFORE UPDATE OF schema_version ON sl_schema_metadata
-      WHEN NEW.schema_version = 33 BEGIN SELECT RAISE(ABORT, 'synthetic schema publication failure'); END`);
-      expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic schema publication failure');
-      expect(database.all('SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name')).toEqual(schema);
-      expect(database.all('SELECT * FROM sl_schema_migrations ORDER BY version')).toEqual(ledger);
-      expect(database.all('SELECT name, seq FROM sqlite_sequence ORDER BY name')).toEqual(allocator);
-      expect(database.get<{ schema_version: number }>('SELECT schema_version FROM sl_schema_metadata')?.schema_version).toBe(32);
-      expect(database.pragmaValue<number>('foreign_keys')).toBe(1);
-      expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
-    });
-
-    it('retains prompt and stop order after real terminal purge and database reopen', () => {
-      const path = join(directory(), 'sapilume.db');
-      let database = open(path);
-      runMigrations(database, defaultMigrationsDir);
-      seedIdentity(database);
-      let { repository, evidence } = owner(database);
-      const identities: Array<{ turnId: string; revisionId: string; seq: number }> = [];
-      for (const [nativeTurnId, kind] of [
-        ['turn-1', 'USER_PROMPT_SUBMITTED'],
-        ['turn-1', 'ASSISTANT_STOP_OBSERVED'],
-        ['turn-2', 'USER_PROMPT_SUBMITTED'],
-        ['turn-2', 'ASSISTANT_STOP_OBSERVED'],
-      ] as const) {
-        const input = event(kind, nativeTurnId);
-        const accepted = evidence.connectorCapture.accept(input, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
-        const claim = evidence.connectorCapture.claim(accepted.inboxId!, 30_000)!;
-        const committed = evidence.connectorCapture.capture({
-          connectorTurnId: accepted.connectorTurnId,
-          userId: 'user-1',
-          receivedAtMs: 1,
-          agentRegistrationId: input.agentRegistrationId,
-          connectorInstallationId: input.connectorInstallationId,
-          nativeSessionId: input.nativeSessionId,
-          nativeTurnId: input.nativeTurnId,
-          eventKind: input.eventKind,
-          payload: input.payload,
-          payloadSha256: input.payloadSha256,
-          cwdHint: input.cwdHint,
-          permissionGeneration: input.permissionGeneration,
-          deletionGenerationObserved: input.deletionGenerationObserved,
-          occurredAtMs: input.occurredAtMs,
-          capturedAtMs: input.capturedAtMs,
-        });
-        evidence.connectorCapture.complete(accepted.inboxId!, claim.claimToken, committed.sourceRevisionId);
-        identities.push({ turnId: accepted.connectorTurnId, revisionId: committed.sourceRevisionId, seq: claim.record.acceptanceSeq });
-      }
-      const query = {
-        agentRegistrationId: 'agent-1',
-        connectorInstallationId: 'installation-1',
-        nativeSessionId: 'session-1',
-        afterAcceptanceSeq: 0,
+        afterAcceptanceSeq: 100_000,
         limit: 10,
-      };
-      const before = evidence.readConversationStreamWindow(query);
-      expect(before.orderGap).toBeNull();
-      expect(before.turns[0]?.integrity).toBe('COMPLETE');
-      expect(evidence.connectorCapture.purgeTerminal(Date.now() + 1, 10)).toBe(4);
-      database.close();
-      databases.delete(database);
-      database = open(path);
-      ({ repository, evidence } = owner(database));
-      const after = evidence.readConversationStreamWindow(query);
-      expect(after).toEqual(before);
-      for (const identity of identities) {
-        expect(repository.findConnectorTurn(identity.turnId)).toMatchObject({ acceptanceSeq: identity.seq, sourceRevisionId: identity.revisionId });
-        expect(evidence.distillationSubjectForRevision(identity.revisionId)?.acceptanceSeq).toBe(identity.seq);
-      }
-      expect(repository.findLatestSpanJoinByRole('AGENT_GENERATED')?.sourceRevisionId).toBe(identities[3]!.revisionId);
-      expect(evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 })).toMatchObject({
-        outcome: 'NO_CHANGE_IDEMPOTENT',
-        inboxId: null,
-      });
-      expect(database.get<{ seq: number }>(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_turns'`)?.seq).toBe(identities[3]!.seq);
-      database.run(`UPDATE se_connector_turns SET acceptance_seq = -1, acceptance_order_known = 0 WHERE connector_turn_id = ?`, identities[0]!.turnId);
-      expect(evidence.readConversationStreamWindow({ ...query, afterAcceptanceSeq: 100_000 })).toEqual({
-        orderGap: { code: 'ACCEPTANCE_ORDER_UNKNOWN', sourceRevisionId: identities[0]!.revisionId, sourceId: before.turns[0]!.sourceId },
-        turns: [],
-        pageComplete: false,
-        latestRevision: null,
-      });
-      expect(repository.findRevisionById(identities[0]!.revisionId)).not.toBeNull();
-      expect(evidence.distillationSubjectForRevision(identities[0]!.revisionId)).toBeNull();
-      expect(evidence.readConversationStreamWindow({ ...query, nativeSessionId: 'unaffected-session' }).orderGap).toBeNull();
-      const latestReply = evidence.findLatestRoleSpan('AGENT_GENERATED');
-      expect(latestReply?.sourceRevisionId).toBe(identities[3]!.revisionId);
-      database.run(`UPDATE se_connector_turns SET acceptance_seq = -2, acceptance_order_known = 0 WHERE connector_turn_id = ?`, identities[3]!.turnId);
-      expect(repository.findConnectorTurn(identities[1]!.turnId)?.acceptanceSeq).toBe(identities[1]!.seq);
-      expect(evidence.findLatestRoleSpan('AGENT_GENERATED')).toBeNull();
-      expect(
-        evidence.read({
-          mode: 'EXACT_SPANS',
-          purpose: 'EXPLICIT_COMMAND',
-          evidenceSpanIds: [latestReply!.evidenceSpanId],
-        }).spans,
-      ).toContainEqual(latestReply);
-    });
+      }),
+    ).toMatchObject({ orderGap: { code: 'ACCEPTANCE_ORDER_UNKNOWN', sourceId: source.sourceId }, turns: [], pageComplete: false, latestRevision: null });
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_connector_turns')?.count).toBe(3);
+    const accepted = evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED', 'new-turn'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
+    expect(repository.findConnectorTurn(accepted.connectorTurnId)?.acceptanceSeq).toBe(1001);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(database.get(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_inbox'`)).toBeUndefined();
   });
+
+  it.each([0, Number.MAX_SAFE_INTEGER])('retains an empty legacy allocator boundary without partial acceptance (%s)', (highwater) => {
+    const database = legacyDatabase();
+    if (highwater > 0) database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('se_connector_inbox', ?)`, highwater);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([33]);
+    const { repository, evidence } = owner(database);
+    const accept = () => evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
+    if (highwater === 0) {
+      expect(database.get(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_turns'`)).toBeUndefined();
+      expect(repository.findConnectorTurn(accept().connectorTurnId)?.acceptanceSeq).toBe(1);
+    } else {
+      expect(accept).toThrow(/CHECK constraint failed/);
+      expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_connector_turns')?.count).toBe(0);
+      expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_connector_inbox')?.count).toBe(0);
+      expect(database.get<{ seq: number }>(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_turns'`)?.seq).toBe(highwater);
+    }
+    expect(database.pragmaValue<number>('foreign_keys')).toBe(1);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('rolls back the rebuilt tables and allocator when publishing schema 33 fails', () => {
+    const database = legacyDatabase();
+    database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('se_connector_inbox', 1000)`);
+    const schema = database.all('SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name');
+    const ledger = database.all('SELECT * FROM sl_schema_migrations ORDER BY version');
+    const allocator = database.all('SELECT name, seq FROM sqlite_sequence ORDER BY name');
+    database.exec(`CREATE TEMP TRIGGER reject_schema_33 BEFORE UPDATE OF schema_version ON sl_schema_metadata
+      WHEN NEW.schema_version = 33 BEGIN SELECT RAISE(ABORT, 'synthetic schema publication failure'); END`);
+    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic schema publication failure');
+    expect(database.all('SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name')).toEqual(schema);
+    expect(database.all('SELECT * FROM sl_schema_migrations ORDER BY version')).toEqual(ledger);
+    expect(database.all('SELECT name, seq FROM sqlite_sequence ORDER BY name')).toEqual(allocator);
+    expect(database.get<{ schema_version: number }>('SELECT schema_version FROM sl_schema_metadata')?.schema_version).toBe(32);
+    expect(database.pragmaValue<number>('foreign_keys')).toBe(1);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('retains prompt and stop order after real terminal purge and database reopen', () => {
+    const path = join(directory(), 'sapilume.db');
+    let database = open(path);
+    runMigrations(database, defaultMigrationsDir);
+    seedIdentity(database);
+    let { repository, evidence } = owner(database);
+    const identities: Array<{ turnId: string; revisionId: string; seq: number }> = [];
+    for (const [nativeTurnId, kind] of [
+      ['turn-1', 'USER_PROMPT_SUBMITTED'],
+      ['turn-1', 'ASSISTANT_STOP_OBSERVED'],
+      ['turn-2', 'USER_PROMPT_SUBMITTED'],
+      ['turn-2', 'ASSISTANT_STOP_OBSERVED'],
+    ] as const) {
+      const input = event(kind, nativeTurnId);
+      const accepted = evidence.connectorCapture.accept(input, { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
+      const claim = evidence.connectorCapture.claim(accepted.inboxId!, 30_000)!;
+      const committed = evidence.connectorCapture.capture({
+        connectorTurnId: accepted.connectorTurnId,
+        userId: 'user-1',
+        receivedAtMs: 1,
+        agentRegistrationId: input.agentRegistrationId,
+        connectorInstallationId: input.connectorInstallationId,
+        nativeSessionId: input.nativeSessionId,
+        nativeTurnId: input.nativeTurnId,
+        eventKind: input.eventKind,
+        payload: input.payload,
+        payloadSha256: input.payloadSha256,
+        cwdHint: input.cwdHint,
+        permissionGeneration: input.permissionGeneration,
+        deletionGenerationObserved: input.deletionGenerationObserved,
+        occurredAtMs: input.occurredAtMs,
+        capturedAtMs: input.capturedAtMs,
+      });
+      evidence.connectorCapture.complete(accepted.inboxId!, claim.claimToken, committed.sourceRevisionId);
+      identities.push({ turnId: accepted.connectorTurnId, revisionId: committed.sourceRevisionId, seq: claim.record.acceptanceSeq });
+    }
+    const query = {
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      nativeSessionId: 'session-1',
+      afterAcceptanceSeq: 0,
+      limit: 10,
+    };
+    const before = evidence.readConversationStreamWindow(query);
+    expect(before.orderGap).toBeNull();
+    expect(before.turns[0]?.integrity).toBe('COMPLETE');
+    expect(evidence.connectorCapture.purgeTerminal(Date.now() + 1, 10)).toBe(4);
+    database.close();
+    databases.delete(database);
+    database = open(path);
+    ({ repository, evidence } = owner(database));
+    const after = evidence.readConversationStreamWindow(query);
+    expect(after).toEqual(before);
+    for (const identity of identities) {
+      expect(repository.findConnectorTurn(identity.turnId)).toMatchObject({ acceptanceSeq: identity.seq, sourceRevisionId: identity.revisionId });
+      expect(evidence.distillationSubjectForRevision(identity.revisionId)?.acceptanceSeq).toBe(identity.seq);
+    }
+    expect(repository.findLatestSpanJoinByRole('AGENT_GENERATED')?.sourceRevisionId).toBe(identities[3]!.revisionId);
+    expect(evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 })).toMatchObject({
+      outcome: 'NO_CHANGE_IDEMPOTENT',
+      inboxId: null,
+    });
+    expect(database.get<{ seq: number }>(`SELECT seq FROM sqlite_sequence WHERE name = 'se_connector_turns'`)?.seq).toBe(identities[3]!.seq);
+    database.run(`UPDATE se_connector_turns SET acceptance_seq = -1, acceptance_order_known = 0 WHERE connector_turn_id = ?`, identities[0]!.turnId);
+    expect(evidence.readConversationStreamWindow({ ...query, afterAcceptanceSeq: 100_000 })).toEqual({
+      orderGap: { code: 'ACCEPTANCE_ORDER_UNKNOWN', sourceRevisionId: identities[0]!.revisionId, sourceId: before.turns[0]!.sourceId },
+      turns: [],
+      pageComplete: false,
+      latestRevision: null,
+    });
+    expect(repository.findRevisionById(identities[0]!.revisionId)).not.toBeNull();
+    expect(evidence.distillationSubjectForRevision(identities[0]!.revisionId)).toBeNull();
+    expect(evidence.readConversationStreamWindow({ ...query, nativeSessionId: 'unaffected-session' }).orderGap).toBeNull();
+    const latestReply = evidence.findLatestRoleSpan('AGENT_GENERATED');
+    expect(latestReply?.sourceRevisionId).toBe(identities[3]!.revisionId);
+    database.run(`UPDATE se_connector_turns SET acceptance_seq = -2, acceptance_order_known = 0 WHERE connector_turn_id = ?`, identities[3]!.turnId);
+    expect(repository.findConnectorTurn(identities[1]!.turnId)?.acceptanceSeq).toBe(identities[1]!.seq);
+    expect(evidence.findLatestRoleSpan('AGENT_GENERATED')).toBeNull();
+    expect(
+      evidence.read({
+        mode: 'EXACT_SPANS',
+        purpose: 'EXPLICIT_COMMAND',
+        evidenceSpanIds: [latestReply!.evidenceSpanId],
+      }).spans,
+    ).toContainEqual(latestReply);
+  });
+});

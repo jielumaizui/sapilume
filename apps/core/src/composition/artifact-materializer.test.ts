@@ -32,6 +32,9 @@ afterEach(() => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 const digest = (value: string): string => createHash('sha256').update(value).digest('hex');
+const sealWindowsOwnerOnlyFixturePath = (path: string, directory: boolean): void => {
+  if (process.platform === 'win32') secureNativeFiles.sealWindowsOwnerOnlyPath(path, directory);
+};
 
 describe('artifact root materializer', () => {
   it('verifies source bytes, rebuilds the exhaustive inventory and publishes once', () => {
@@ -370,9 +373,9 @@ describe('artifact root materializer', () => {
       mkdirSync(join(root.path, 'nested'), { mode: 0o700 });
       writeFileSync(join(root.path, 'a.bin'), 'alpha', { mode: 0o600 });
       writeFileSync(join(root.path, 'nested', 'b.bin'), 'beta', { mode: 0o600 });
-      secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'nested'), true);
-      secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'a.bin'), false);
-      secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'nested', 'b.bin'), false);
+      sealWindowsOwnerOnlyFixturePath(join(root.path, 'nested'), true);
+      sealWindowsOwnerOnlyFixturePath(join(root.path, 'a.bin'), false);
+      sealWindowsOwnerOnlyFixturePath(join(root.path, 'nested', 'b.bin'), false);
       const files = [
         { path: 'a.bin', bytes: 5, sha256: digest('alpha'), modeClass: 'REGULAR_0644' as const },
         { path: 'nested/b.bin', bytes: 4, sha256: digest('beta'), modeClass: 'REGULAR_0644' as const },
@@ -391,7 +394,7 @@ describe('artifact root materializer', () => {
       expect(() => readFileSync(join(root.path, 'a.bin'))).toThrow();
 
       writeFileSync(join(root.path, 'a.bin'), 'foreign', { mode: 0o600 });
-      secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'a.bin'), false);
+      sealWindowsOwnerOnlyFixturePath(join(root.path, 'a.bin'), false);
       expect(() =>
         removeAuthorizedArtifactTree(root, parent, files, {
           nextOrdinal: 1,
@@ -419,7 +422,7 @@ describe('artifact root materializer', () => {
     const created = secureNativeFiles.createOwnerOnlyDirectory(parent.path, BigInt(parent.dev), BigInt(parent.ino), 'owned');
     const root = { path: created.path, dev: created.dev, ino: created.ino };
     writeFileSync(join(root.path, 'a.bin'), 'changed', { mode: 0o600 });
-    secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'a.bin'), false);
+    sealWindowsOwnerOnlyFixturePath(join(root.path, 'a.bin'), false);
     const files = [{ path: 'a.bin', bytes: 5, sha256: digest('alpha'), modeClass: 'REGULAR_0644' as const }];
     let nextOrdinal = 0;
     expect(() =>
@@ -432,7 +435,7 @@ describe('artifact root materializer', () => {
     ).toThrow('changed before cleanup');
     expect(nextOrdinal).toBe(0);
     writeFileSync(join(root.path, 'a.bin'), 'alpha', { mode: 0o600 });
-    secureNativeFiles.sealWindowsOwnerOnlyPath(join(root.path, 'a.bin'), false);
+    sealWindowsOwnerOnlyFixturePath(join(root.path, 'a.bin'), false);
     removeAuthorizedArtifactTree(root, parent, files, {
       nextOrdinal,
       checkpoint: (next) => {

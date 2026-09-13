@@ -106,14 +106,18 @@ export const mutations = [
     suite: checkpointPublicationSuite,
     testNamePattern: 'keeps one immutable generation and one two-attempt mixed-outcome budget',
   },
-  {
-    name: 'Windows checkpoint retry burst stops before a third child',
-    target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
-    search: 'while (burst.canAttempt) {',
-    replacement: 'while (true) {',
-    suite: checkpointProcessSuite,
-    testNamePattern: 'bounds a thrown then incomplete checkpoint retry at two children',
-  },
+  ...(process.platform === 'win32'
+    ? [
+        {
+          name: 'Windows checkpoint retry burst stops before a third child',
+          target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
+          search: 'while (burst.canAttempt) {',
+          replacement: 'while (true) {',
+          suite: checkpointProcessSuite,
+          testNamePattern: 'bounds a thrown then incomplete checkpoint retry at two children',
+        },
+      ]
+    : []),
   {
     name: 'Windows explicit checkpoint barriers bypass background cadence',
     target: 'apps/core/src/adapters/sqlite/database-checkpoint-publication.ts',

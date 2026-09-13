@@ -27,7 +27,7 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const PACKAGE_PINS = Object.freeze({
   cline: Object.freeze({
     executable: 'cline.cmd',
-    inventorySha256: 'b66f41f17f41a11c1ce2012bcbab791e279803d09a108e6dc03c2587fb0ab09f',
+    inventorySha256: '774d45df6d059cbc28da5876de4dd51392dc902d8d7b5553a565d7ccd0b19d75',
   }),
   codex: Object.freeze({
     executable: 'codex.cmd',
@@ -35,7 +35,7 @@ const PACKAGE_PINS = Object.freeze({
   }),
   openclaw: Object.freeze({
     executable: 'openclaw.cmd',
-    inventorySha256: '7e394717af40ac4e14fec1ca9195dc9dfdff94b0cf5a61a5b12123face9a8d56',
+    inventorySha256: '6bcc7d04f043fe4db378f82a05ab7c514ec6fa94e6bc0da8cc622e0b48f0b9de',
   }),
   opencode: Object.freeze({
     executable: 'opencode.cmd',

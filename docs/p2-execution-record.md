@@ -4,6 +4,22 @@
 > 起点：行为基线 `865eaf9df6009296386b8b96d4d4b5f8a30b0325`，文档基线 `921794a9ad6861f9a5874685bbdc5dfcf8d82fa8`，活动 schema `sapilume-global-v1` `0001`—`0007`，Connector v13。P2 产品实施已由用户在 2026-08-13 会话中明确恢复（"接力 sapilume p2，全部做完"）；真实用户内容、当前 Agent profile、真实远程内容、macOS/Windows-real、actual reset、cutover、release、push 仍为逐项独立授权边界。
 > 当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0033 / CONNECTOR_V14`。该摘要只能由蓝图 manifest 的 `status.p2_06_reliability` 推导，`pnpm check:p2-standing --blueprint-root <absolute-path>` 先记录显式蓝图根 identity receipt，再反向校验摘要、实际产品 HEAD、migration 文件和 Connector 常量。
 
+## 2026-09-13：Dependabot 根修、候选分支收敛与本地门禁同构候选
+
+本轮按用户裁决以远端为真值：删除未完成且未过门禁的本机 `codex/windows-x64-clean-candidate`，同步 `origin/main` 到 `8ba29a9aa4f3d14aa394bad20189af8d0bbba2ee`，并在远端候选 `codex/p2i-office-profile-release-wait-20260912` 的 `f08e0ed00427cdaec9b58919336702b1bfc8dbc5` 上继续。该候选相对 `main` 的既有两个提交只修复最终性能 leaf blocker 传播并记录 focused evidence；本轮没有恢复被删除的本机 Windows 实现，也不以 Mac 代码覆盖远端 Windows 修复。
+
+Dependabot 分母按主 workspace 与四个 Agent 冻结锁分别使用官方 npm registry 复核。主 workspace 从 17 条 advisory（8 High / 9 Moderate）降到仅 2 条开发态 Moderate，生产范围从 15 条（8 High / 7 Moderate）降到 0；正常依赖解析得到 `fast-uri 3.1.6 / 4.1.3`、`hono 4.13.5`、`qs 6.16.0`、`fastify 5.12.4`，没有加入 root override。Core Fastify loopback、Codex MCP stdio 与共享 bridge 的真实责任路径均由聚焦集成测试覆盖；MCP transport 只新增 test-owned 注入 seam，生产默认仍是官方 `StdioServerTransport`。
+
+Vitest 3.2.7 与 `@vitest/mocker` 3.2.7 的两个 Moderate 只进入开发/测试图，生产审计为 0。曾在不放宽阈值的独立验证中升级到修复版 4.1.11：测试行为通过，但 Core V8 coverage 口径变为 statements 75.49%、branches 67.28%、functions 84.38%、lines 79.98%，真实低于既有 70% branch 门。该试验已完全回退；不以降低门槛、补无意义测试或留半升级状态换取告警数字。当前风险接受只覆盖不对外暴露 Vitest/Vite mock dev server 的本地测试环境，后续须以保持现有 coverage 语义的独立迁移关闭。
+
+OpenClaw 冻结发行物从 `2026.7.1-2` 升到 npm 当前 `2026.9.4`，独立审计从 8 条降到 0；Cline 从 `3.0.55` 升到 npm 当前 `3.0.61`，其 qs 告警被消除，剩余 14 条为 3 High / 8 Moderate / 3 Low。Cline 剩余 12 条 undici advisory 全部经 `cline -> @cline/llms 0.0.82 -> dify-ai-provider 1.1.1 -> @ai-sdk/provider-utils 3.0.37 -> undici 5.29.0`，另有 `@cline/core 0.0.82 -> @opentelemetry/exporter-logs-otlp-http 0.214.0 -> @opentelemetry/core 2.6.1` 和一条 `@ai-sdk/provider-utils 5.0.0`；3.0.61 已是核验时 Cline 最新发行版。冻结 cell 必须验证真实上游发行物，故不以 transitive override 或 wrapper 伪造绿色；这些告警独立记录并等待 Cline 上游升级。Codex、OpenCode 独立锁继续为 0，未做无关升级。
+
+OpenClaw 升级复核还发现会影响生产历史导入的版本漂移：2026.9.4 新建 public session JSONL 的 header 已从 v3 升到 v4，而原候选只改 reader 标签、仍只接受 v3。canonical history reader 现同时接受 2026.9.4 的 v4 与升级前保留的 v3 历史，拒绝 v2/v5、错误 session identity、重复/畸形 graph，并把 reader revision 前移到 `2026090401`；没有读取真实用户 OpenClaw profile 或内容。
+
+本机与 GitHub 门禁形状的差异也在 owner 内收敛：正式性能总门在所有平台统一走与远端相同的 12-leaf serial DAG；Core 普通与 coverage worker 上限统一为 2；Windows path/SQLite backup/node:http/MCP/Office/portable 生命周期以显式 platform 或 dependency seam 在 Mac 执行跨平台 contract，真正依赖 Win32/MSVC 的 native 测试仍只在 Windows 跑。filesystem target discipline 在全部平台记录 descriptor identity，resume 时已为 EXACT 的 external effect 不再重复应用。fixture realpath、Darwin 长路径上限和 mutation selection 均按真实平台语义修复，没有 retry、阈值放宽、分母缩小、生产 fallback 或第二 owner。
+
+本节所在提交只建立新的可验证候选，不预写完整本地或远端 PASS。提交前已完成 offline frozen install、OpenClaw v3/v4 reader 聚焦测试、主 workspace/四锁独立审计、coverage、portable、lifecycle、restore、package、diagnostics、standing、P1 global adverse 与 platform reliability 聚焦验证；最终仍须在 clean exact SHA 与绑定蓝图上完整运行 `check:p2-06-local`，通过后才可 push 并触发同一 SHA 的 GitHub Windows `1 x64 shared preflight + 7 x64 suites`。至少一台 x64 物理 Windows、production signing/trust、actual reset、真实用户内容/profile、cutover 与 release 均未在本轮执行，standing 继续为 `P2_06I_WINDOWS_VALIDATION_IN_PROGRESS`。
+
 ## 2026-09-12：Windows Office profile 释放同步单一 owner 根修候选
 
 GitHub `P2 Windows validation` run `34617949473` 精确绑定产品 `bdd0115fa9f0d375f0ec2a534a8e1587ae5eb64d`、分支 `main`，于 2026-09-11 15:44:49Z 启动并以 failure 结束。唯一执行的 `shared-preflight / windows / verified-windows-cell` 为 73 tests 中 72 pass / 1 fail；七个后续 suite 均由 orchestrator 按合同 skip，因此整个 run 计为一次正式 RED，而不是八次。失败用例 `kills an unresponsive worker job when its Core-side parent dies` 已证明父进程退出、launcher 结束、worker PID 消失且 Job cleanup `activeProcessCount=0`，随后 fixture 立即调用 `DeleteAppContainerProfile` 才收到 HRESULT / Windows error 5 `ACCESS_DENIED`；这不是进程泄漏、Job cleanup 或 timeout 失败。Dependabot 的 `undici`、`tar`、`qs` 告警与该 RED 独立，不纳入本根修。

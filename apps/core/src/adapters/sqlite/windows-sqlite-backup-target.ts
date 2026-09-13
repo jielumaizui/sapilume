@@ -26,6 +26,14 @@ export interface WindowsSqliteBackupTarget {
   cleanup(): void;
 }
 
+export interface WindowsSqliteBackupTargetSecurity {
+  sealOwnerOnlyPath(path: string, directory: boolean): void;
+}
+
+const nativeBackupTargetSecurity: WindowsSqliteBackupTargetSecurity = {
+  sealOwnerOnlyPath: (path, directory) => secureNativeFiles.sealWindowsOwnerOnlyPath(path, directory),
+};
+
 function invalid(detail: string): Error {
   return new Error(`SQLITE_BACKUP_TARGET_INVALID: ${detail}`);
 }
@@ -123,6 +131,7 @@ function inspectPhysicalFile(
   path: string,
   mainIdentity: WindowsSqliteReservedBackupTarget,
   sourceIdentities: readonly Pick<NativeRegularFileIdentity, 'dev' | 'ino'>[],
+  security: WindowsSqliteBackupTargetSecurity,
 ): NativeRegularFileIdentity | null {
   if (pathIsAbsent(path)) return null;
   const opened = lstatSync(path, { bigint: true });
@@ -133,7 +142,7 @@ function inspectPhysicalFile(
   if (sourceIdentities.some((source) => opened.dev === source.dev && opened.ino === source.ino)) {
     throw invalid('destination aliases a source physical member');
   }
-  secureNativeFiles.sealWindowsOwnerOnlyPath(path, false);
+  security.sealOwnerOnlyPath(path, false);
   const current = nativeIdentity(path);
   if (current.dev !== opened.dev || current.ino !== opened.ino || current.size !== safeFileSize(opened.size)) {
     throw invalid('physical member identity changed during verification');
@@ -146,7 +155,9 @@ export function prepareWindowsSqliteBackupTarget(input: {
   readonly sourcePath: string;
   readonly destinationPath: string;
   readonly reservedTarget?: WindowsSqliteReservedBackupTarget | undefined;
+  readonly security?: WindowsSqliteBackupTargetSecurity | undefined;
 }): WindowsSqliteBackupTarget {
+  const security = input.security ?? nativeBackupTargetSecurity;
   const parent = secureNativeFiles.describeDirectory(dirname(input.destinationPath), true);
   const destinationPath = join(parent.path, basename(input.destinationPath));
   const destinationPaths = windowsSqliteFileSetPaths(destinationPath);
@@ -182,7 +193,7 @@ export function prepareWindowsSqliteBackupTarget(input: {
     complete(): WindowsSqliteBackupTargetReceipt {
       if (completed) throw invalid('target was already completed');
       const physicalFiles = destinationPaths.flatMap((path) => {
-        const identity = inspectPhysicalFile(path, mainIdentity, sourceIdentities);
+        const identity = inspectPhysicalFile(path, mainIdentity, sourceIdentities, security);
         return identity === null ? [] : [Object.freeze({ ...identity })];
       });
       if (physicalFiles.length !== 1 || foldedPath(physicalFiles[0]!.path) !== foldedPath(mainIdentity.path)) {
@@ -196,7 +207,7 @@ export function prepareWindowsSqliteBackupTarget(input: {
       runAllCleanups(
         'Windows SQLite backup target cleanup failed',
         destinationPaths.map((path) => () => {
-          const identity = inspectPhysicalFile(path, mainIdentity, sourceIdentities);
+          const identity = inspectPhysicalFile(path, mainIdentity, sourceIdentities, security);
           if (identity === null) return;
           secureNativeFiles.removeOwnerOnlyRegularFile(identity.path, identity.dev, identity.ino, identity.size, identity.mtimeNs, identity.changeNs);
         }),

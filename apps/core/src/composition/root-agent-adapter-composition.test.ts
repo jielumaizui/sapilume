@@ -106,7 +106,7 @@ const HERMES_PLUGIN_CONFIGURED_PROBE = {
 const CLINE_DETECTED_PROBE = {
   probeCline: () =>
     Promise.resolve({
-      cli: { version: '3.0.55', error: null },
+      cli: { version: '3.0.61', error: null },
       installationId: 'ec8a5711-873e-4fd5-9bd1-41a21c31e123',
       installationIdError: null,
     }),
@@ -117,7 +117,7 @@ const CLINE_PLUGIN_CONFIGURED_PROBE = {
 const OPENCLAW_DETECTED_PROBE = {
   probeOpenClaw: () =>
     Promise.resolve({
-      cli: { version: '2026.7.1-2', error: null },
+      cli: { version: '2026.9.4', error: null },
       installationId: '9226117c-caa4-4ad5-997e-9d8ba8e5e1c8',
       installationIdError: null,
     }),
@@ -679,7 +679,7 @@ describe('root Agent adapter composition', () => {
       const version = (supported: string) => (currentCase === 'supported' ? supported : currentCase === 'missing' ? null : '0.0.1');
       const core = await startCore({
         ...ISOLATED_AGENT_PROBES,
-        clineProbe: { probeCline: async () => ({ ...(await CLINE_DETECTED_PROBE.probeCline()), cli: { version: version('3.0.55'), error: null } }) },
+        clineProbe: { probeCline: async () => ({ ...(await CLINE_DETECTED_PROBE.probeCline()), cli: { version: version('3.0.61'), error: null } }) },
         clinePluginProbe: CLINE_PLUGIN_CONFIGURED_PROBE,
         hermesProbe: { probeHermes: async () => ({ ...(await HERMES_DETECTED_PROBE.probeHermes()), cli: { version: version('0.20.0'), error: null } }) },
         hermesPluginProbe: HERMES_PLUGIN_CONFIGURED_PROBE,
@@ -688,7 +688,7 @@ describe('root Agent adapter composition', () => {
         },
         openCodePluginProbe: OPENCODE_PLUGIN_CONFIGURED_PROBE,
         openClawProbe: {
-          probeOpenClaw: async () => ({ ...(await OPENCLAW_DETECTED_PROBE.probeOpenClaw()), cli: { version: version('2026.7.1-2'), error: null } }),
+          probeOpenClaw: async () => ({ ...(await OPENCLAW_DETECTED_PROBE.probeOpenClaw()), cli: { version: version('2026.9.4'), error: null } }),
         },
         openClawPluginProbe: OPENCLAW_PLUGIN_CONFIGURED_PROBE,
         dataDir,

@@ -64,14 +64,25 @@ export function checkP2WindowsPhase2Contract(root, fail) {
     'port: runtime.port,\n        runtimeId: runtime.runtimeId,',
     'Windows launcher drops its descriptor runtime identity',
   );
+  const runtimeIdentityVerification = coreClient.match(/async function verifyRuntimeIdentity\([\s\S]*?\n\}/u)?.[0] ?? '';
   requireText(
-    coreClient,
-    [
-      "if (process.platform === 'win32') {",
-      "    const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });",
-    ].join('\n'),
+    runtimeIdentityVerification,
+    'platform: NodeJS.Platform = process.platform',
+    'runtime identity verification no longer defaults to the production platform',
+  );
+  requireText(runtimeIdentityVerification, "if (platform === 'win32') {", 'Windows runtime identity verification bypasses its platform policy');
+  requireText(
+    runtimeIdentityVerification,
+    "const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });",
     'Windows runtime identity verification bypasses the node:http loopback transport',
   );
+  requireText(
+    coreClient,
+    'const platform = options.platform ?? process.platform;',
+    'connector client platform seam no longer defaults to the production platform',
+  );
+  requireText(coreClient, 'private readonly platform: NodeJS.Platform,', 'connector client does not freeze the verified platform identity');
+  requireText(coreClient, "if (this.platform === 'win32') {", 'Windows connector request bypasses its frozen transport policy');
   const exportTarget = read('apps/core/src/composition/export-target.ts');
   const targetDiscipline = read('apps/core/src/composition/fs-target-discipline.ts');
   const fileSync = targetDiscipline.match(/export function fsyncFile\([\s\S]*?\n\}/)?.[0] ?? '';

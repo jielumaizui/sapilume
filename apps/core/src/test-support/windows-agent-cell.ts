@@ -47,6 +47,7 @@ function defaultProbe(): WindowsAgentCellProbe {
     activeSuite: process.env['SAPILUME_WINDOWS_CI_SUITE'],
     runnerTemp: process.env['RUNNER_TEMP'],
     commandPath: (name) => {
+      if (process.platform !== 'win32') return null;
       const result = spawnSync('where.exe', [name], { encoding: 'utf8', timeout: 10_000, maxBuffer: 64 * 1024, windowsHide: true });
       if (result.error !== undefined) throw result.error;
       const path = result.status === 0 ? result.stdout.split(/\r?\n/u).find((line) => line.length > 0) : undefined;

@@ -332,7 +332,15 @@ describe('Sapilume OpenCode plugin bridge', () => {
     expect(hostSignal).not.toBeNull();
     expect(hostSignal!.aborted).toBe(true);
     expect(calls.filter((call) => call.path === '/internal/v2/connector/events')).toHaveLength(0);
-    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'ASSISTANT_STOP_OBSERVED', errorCode: 'OPENCODE_ASSISTANT_MESSAGE_TIMEOUT' })]);
+    const diagnosticsBeforeLateResolution = diagnostics();
+    expect(diagnosticsBeforeLateResolution).toEqual(
+      expect.arrayContaining([expect.objectContaining({ eventKind: 'ASSISTANT_STOP_OBSERVED', errorCode: 'OPENCODE_ASSISTANT_MESSAGE_TIMEOUT' })]),
+    );
+    expect(
+      diagnosticsBeforeLateResolution.filter(
+        (marker) => marker.eventKind === 'ASSISTANT_STOP_OBSERVED' && marker.errorCode === 'OPENCODE_ASSISTANT_MESSAGE_TIMEOUT',
+      ),
+    ).toHaveLength(1);
 
     resolveMessage({
       data: {
@@ -347,7 +355,7 @@ describe('Sapilume OpenCode plugin bridge', () => {
       },
     });
     await Promise.resolve();
-    expect(diagnostics()).toHaveLength(1);
+    expect(diagnostics()).toEqual(diagnosticsBeforeLateResolution);
     expect(JSON.stringify(diagnostics())).not.toMatch(/session-1|assistant-turn-1|late private assistant answer/u);
   });
 
@@ -386,11 +394,17 @@ describe('Sapilume OpenCode plugin bridge', () => {
     expect(system).toEqual(['frozen OpenCode Context']);
     expect(hostSignal).not.toBeNull();
     expect(hostSignal!.aborted).toBe(true);
-    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'OPENCODE_TUI_NOTICE_TIMEOUT' })]);
+    const diagnosticsBeforeLateRejection = diagnostics();
+    expect(diagnosticsBeforeLateRejection).toEqual(
+      expect.arrayContaining([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'OPENCODE_TUI_NOTICE_TIMEOUT' })]),
+    );
+    expect(
+      diagnosticsBeforeLateRejection.filter((marker) => marker.eventKind === 'USER_PROMPT_SUBMITTED' && marker.errorCode === 'OPENCODE_TUI_NOTICE_TIMEOUT'),
+    ).toHaveLength(1);
 
     rejectToast(new Error('late toast rejection'));
     await Promise.resolve();
-    expect(diagnostics()).toHaveLength(1);
+    expect(diagnostics()).toEqual(diagnosticsBeforeLateRejection);
     expect(JSON.stringify(diagnostics())).not.toMatch(/session-1|user-turn-1|private user prompt|late toast rejection/u);
   });
 

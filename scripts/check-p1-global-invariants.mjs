@@ -21,14 +21,15 @@ export function readRepositoryFiles({
   resolveRealPath = realpathSync,
   readFile = readFileSync,
 } = {}) {
+  const canonicalRoot = resolveRealPath(root);
   return Object.fromEntries(
     paths.flatMap((path) => {
-      const candidate = resolve(root, path);
+      const candidate = resolve(canonicalRoot, path);
       if (!fileExists(candidate)) return [];
       const stat = inspectFile(candidate);
       if (!stat.isFile()) throw new Error(`invariant input is not a regular file: ${path}`);
       const target = resolveRealPath(candidate);
-      const relativeTarget = relative(root, target);
+      const relativeTarget = relative(canonicalRoot, target);
       if (isAbsolute(relativeTarget) || relativeTarget === '..' || relativeTarget.startsWith(`..${sep}`)) {
         throw new Error(`invariant input escapes repository: ${path}`);
       }

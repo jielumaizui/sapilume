@@ -40,7 +40,7 @@ afterEach(async () => {
 const OPENCLAW_DETECTED = {
   probeOpenClaw: () =>
     Promise.resolve({
-      cli: { version: '2026.7.1-2', error: null },
+      cli: { version: '2026.9.4', error: null },
       installationId: INSTALLATION_ID,
       installationIdError: null,
     }),

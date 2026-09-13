@@ -32,7 +32,7 @@ describe.skipIf(!nativeWindowsCi || cellCommand === null)('Cline Windows remote-
       executable: cellCommand!.executable,
       environment,
     }).probeCline();
-    expect(initial.cli).toEqual({ version: '3.0.55', error: null });
+    expect(initial.cli).toEqual({ version: '3.0.61', error: null });
     expect(initial.installationId).toBeNull();
 
     const expectation = {

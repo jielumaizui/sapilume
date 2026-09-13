@@ -158,11 +158,7 @@ export function checkPlatformDenominatorContract(context) {
     "runtime.checked('--test', '--test-concurrency=1', ...PLATFORM_TESTS)",
     'platform reliability gate runs process-spawning CLI tests concurrently',
   );
-  requireText(
-    read('apps/core/vitest.config.ts'),
-    "...(process.platform === 'win32' ? { maxWorkers: 2 } : {})",
-    'Core regular tests do not bound Windows worker contention',
-  );
+  requireText(read('apps/core/vitest.config.ts'), 'maxWorkers: 2,', 'Core regular tests do not share the formal worker contention bound');
   const portableGate = read('scripts/p2-portable-gate.mjs');
   requireText(portableGate, "checked('--test', '--test-concurrency=1', ...TOOLCHAIN_TEST_FILES)", 'portable gate runs process-spawning CLI tests concurrently');
   requireText(portableGate, "'src/composition/portable-archive-recovery.test.ts'", 'portable gate omits durable export recovery');
@@ -180,8 +176,8 @@ export function checkPlatformDenominatorContract(context) {
   requireText(totalGate, 'runSerialGatePlan(P2_WINDOWS_PERFORMANCE_LEAF_PLAN', 'H total gate bypasses the Windows performance DAG');
   requireText(
     totalGate,
-    "process.platform === 'win32' && command[0] === 'test:performance'",
-    'H total gate still applies the default command deadline to Windows performance',
+    "  if (command[0] === 'test:performance') return runWindowsPerformancePlan(runtime);",
+    'H total gate still applies the default command deadline to the serial performance DAG',
   );
   requireText(
     totalGate,

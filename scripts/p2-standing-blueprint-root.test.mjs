@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -24,7 +24,7 @@ function git(root, args) {
 }
 
 function withBlueprintFixture(run) {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-standing-root-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'sapilume-standing-root-')));
   try {
     writeFileSync(join(root, 'manifest.json'), '{"status":{"current_slice":"TEST"}}\n');
     git(root, ['init', '--quiet']);

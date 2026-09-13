@@ -185,10 +185,10 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
   {
     order: 170,
     mutation: [
-      'H total gate restores the default Windows performance deadline',
+      'H total gate restricts the serial performance DAG to Windows',
       'scripts/p2-06-local-gate.mjs',
+      "command[0] === 'test:performance'",
       "process.platform === 'win32' && command[0] === 'test:performance'",
-      'false',
     ],
   },
   {
@@ -451,12 +451,7 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
   },
   {
     order: 196,
-    mutation: [
-      'Core regular tests remove the Windows worker bound',
-      'apps/core/vitest.config.ts',
-      "    ...(process.platform === 'win32' ? { maxWorkers: 2 } : {}),\n",
-      '',
-    ],
+    mutation: ['Core regular tests remove the formal worker bound', 'apps/core/vitest.config.ts', '    maxWorkers: 2,\n', ''],
   },
   {
     order: 199,

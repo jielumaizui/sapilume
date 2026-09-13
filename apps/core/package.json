@@ -84,7 +84,7 @@
     "build": "node ../../scripts/clean-generated-output.mjs apps/core/dist && tsc -p tsconfig.json && node ../../scripts/build-office-worker.mjs && node ../../scripts/build-stable-launcher.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.stable-launcher.json && tsc -p tsconfig.test.json && tsc -p tsconfig.performance.json",
     "test": "vitest run",
-    "test:coverage": "vitest run --coverage --maxWorkers=4"
+    "test:coverage": "vitest run --coverage --maxWorkers=2"
   },
   "dependencies": {
     "@fastify/multipart": "^9.4.0",
@@ -92,7 +92,7 @@
     "@sapilume/contracts": "workspace:*",
     "better-sqlite3": "13.0.3",
     "fast-xml-parser": "5.10.1",
-    "fastify": "^5.6.2",
+    "fastify": "^5.12.4",
     "jszip": "3.10.1",
     "linkedom": "0.18.13",
     "pdfjs-dist": "6.2.108",

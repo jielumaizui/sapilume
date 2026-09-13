@@ -43,16 +43,38 @@ describe('MacosKeychain native owner', () => {
   it('uses an empty native target only for the current default Keychain', () => {
     const calls: unknown[][] = [];
     const native: MacosKeychainNative = {
-      hasMacosCredential: () => false,
-      macosCredentialAccessIsCurrent: () => false,
-      repairMacosCredentialAccess: () => undefined,
+      hasMacosCredential: (...values) => {
+        calls.push(['has', ...values]);
+        return false;
+      },
+      macosCredentialAccessIsCurrent: (...values) => {
+        calls.push(['access-current', ...values]);
+        return false;
+      },
+      repairMacosCredentialAccess: (...values) => calls.push(['repair-access', ...values]),
       createMacosCredential: (...values) => calls.push(values),
-      readMacosCredential: () => null,
-      deleteMacosCredential: () => undefined,
+      readMacosCredential: (...values) => {
+        calls.push(['read', ...values]);
+        return null;
+      },
+      deleteMacosCredential: (...values) => calls.push(['delete', ...values]),
     };
 
-    new MacosKeychain(null, native, 'darwin').create('service', 'account', 'secret');
-    expect(calls).toEqual([['service', 'account', 'secret', '', [process.execPath]]]);
+    const keychain = new MacosKeychain(null, native, 'darwin');
+    keychain.create('service', 'account', 'secret');
+    expect(keychain.has('service', 'account')).toBe(false);
+    expect(keychain.read('service', 'account')).toBeNull();
+    expect(keychain.accessIsCurrent('service', 'account')).toBe(false);
+    keychain.repairAccess('service', 'account');
+    keychain.delete('service', 'account');
+    expect(calls).toEqual([
+      ['service', 'account', 'secret', '', [process.execPath]],
+      ['has', 'service', 'account', ''],
+      ['read', 'service', 'account', ''],
+      ['access-current', 'service', 'account', '', [process.execPath]],
+      ['repair-access', 'service', 'account', '', [process.execPath]],
+      ['delete', 'service', 'account', ''],
+    ]);
   });
 
   it('does not make the native owner available through another platform', () => {

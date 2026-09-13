@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, win32 } from 'node:path';
 import test from 'node:test';
 import {
   executableMutationBaselinePassCount,
@@ -33,7 +33,7 @@ test('links every materialized workspace dependency root without a package-speci
 test('keeps the mutation checkout prefix short enough for native Windows build outputs', () => {
   const temporaryDirectory = 'C:\\runner\\isolated-cell\\temporary-directory';
   const repositoryRoot = 'C:\\runner\\checkout\\Sapilume';
-  assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'win32'), join('C:\\runner\\checkout', 's2m-'));
+  assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'win32'), win32.join('C:\\runner\\checkout', 's2m-'));
   assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'darwin'), join(temporaryDirectory, 's2m-'));
 });
 

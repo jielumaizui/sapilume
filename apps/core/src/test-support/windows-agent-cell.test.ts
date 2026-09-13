@@ -1,6 +1,6 @@
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -26,20 +26,21 @@ function codexCell(): { readonly runnerTemp: string; readonly executable: string
   mkdirSync(prefix);
   const executable = join(prefix, 'codex.cmd');
   writeFileSync(executable, 'pinned');
+  const canonicalExecutable = realpathSync.native(executable);
   const executableSha256 = createHash('sha256').update('pinned').digest('hex');
   writeFileSync(
     join(prefix, 'agent-cell.json'),
     `${JSON.stringify({
       schema: 'P2_WINDOWS_AGENT_CELL_V3',
       suite: 'codex',
-      executable,
+      executable: canonicalExecutable,
       executableIdentity: { relative: 'codex.cmd', bytes: 6, sha256: executableSha256 },
       sourceIdentity: '@openai/codex@0.146.0',
       sourceInventorySha256: 'a'.repeat(64),
       installationInventory: { fileCount: 2, treeSha256: 'b'.repeat(64) },
     })}\n`,
   );
-  return { runnerTemp, executable };
+  return { runnerTemp: realpathSync.native(runnerTemp), executable: canonicalExecutable };
 }
 
 afterEach(() => {
@@ -71,7 +72,7 @@ describe('Windows Agent CI cell ownership', () => {
         suite: 'cline',
         executable: process.execPath,
         executableIdentity: { relative: 'cline.cmd', bytes: 1, sha256: 'a'.repeat(64) },
-        sourceIdentity: 'cline@3.0.55',
+        sourceIdentity: 'cline@3.0.61',
         sourceInventorySha256: 'b'.repeat(64),
         installationInventory: { fileCount: 1, treeSha256: 'c'.repeat(64) },
       },

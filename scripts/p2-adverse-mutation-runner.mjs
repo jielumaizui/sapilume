@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import ts from 'typescript';
@@ -23,7 +23,7 @@ import { createP2GateRuntime, isWindowsProcessStartupFailure } from './p2-gate-r
 const REPOSITORY_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
 
 export function mutationScratchTemplate(temporaryDirectory = tmpdir(), repositoryRoot = REPOSITORY_ROOT, platform = process.platform) {
-  return join(platform === 'win32' ? dirname(repositoryRoot) : temporaryDirectory, 's2m-');
+  return platform === 'win32' ? win32.join(win32.dirname(repositoryRoot), 's2m-') : join(temporaryDirectory, 's2m-');
 }
 
 export function mutationDependencyLinks(repositoryRoot = REPOSITORY_ROOT) {

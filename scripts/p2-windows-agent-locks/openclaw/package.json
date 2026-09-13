@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "packageManager": "pnpm@10.30.3",
   "dependencies": {
-    "openclaw": "https://registry.npmjs.org/openclaw/-/openclaw-2026.7.1-2.tgz"
+    "openclaw": "https://registry.npmjs.org/openclaw/-/openclaw-2026.9.4.tgz"
   },
   "pnpm": {
     "onlyBuiltDependencies": ["openclaw"]

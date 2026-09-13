@@ -1,5 +1,10 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AddressInfo } from 'node:net';
 import { AGENT_CONNECTOR_CONTRACT_VERSION, type AgentConnectorStatusResponse } from '@sapilume/contracts/agent-connector-contract';
 import {
   CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
@@ -8,7 +13,7 @@ import {
 } from '@sapilume/contracts/codex-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CoreClientError } from '@sapilume/agent-connector-bridge/core-client';
-import { buildConnectorMcpServer, type ConnectorMcpHandlers } from './mcp-main.js';
+import { buildConnectorMcpServer, runMcpMain, type ConnectorMcpHandlers } from './mcp-main.js';
 
 const connections: Array<{ close(): Promise<void> }> = [];
 
@@ -83,6 +88,20 @@ describe('connector MCP bridge', () => {
     expect(result.isError).toBe(true);
     const text = (result.content as Array<{ type: string; text: string }>)[0]?.text ?? '';
     expect(JSON.parse(text)).toMatchObject({ error: { code: 'CORE_UNREACHABLE' } });
+  });
+
+  it('normalizes an unexpected non-Error failure without leaking an untyped payload', async () => {
+    const server = buildConnectorMcpServer(
+      handlers({
+        connectorStatus: () => Promise.reject('transport closed'),
+      }),
+    );
+    const client = await connectClient(server);
+
+    const result = await client.callTool({ name: 'connector_status', arguments: {} });
+    expect(result.isError).toBe(true);
+    const text = (result.content as Array<{ type: string; text: string }>)[0]?.text ?? '';
+    expect(JSON.parse(text)).toMatchObject({ error: { code: 'CORE_UNREACHABLE', message: 'transport closed' } });
   });
 
   it('lists exactly the three connector tools and advertises every implemented cognition action', async () => {
@@ -274,5 +293,128 @@ describe('connector MCP bridge', () => {
       arguments: { operationId: 'operation-short' },
     });
     expect((result.content as Array<{ text: string }>)[0]?.text).toContain('at least 3 Unicode scalar values');
+  });
+
+  it('wires the production MCP handlers to the shared and Codex extension clients', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'sapilume-codex-mcp-main-'));
+    const dataDir = join(root, 'data');
+    const codexHome = join(root, 'codex-home');
+    mkdirSync(dataDir, { recursive: true });
+    mkdirSync(codexHome, { recursive: true });
+    writeFileSync(join(codexHome, 'installation_id'), 'codex-installation-1\n');
+    const requests: Array<{ path: string; body: unknown }> = [];
+    const core = createServer((request, response) => {
+      if (request.url === '/health/live') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
+        return;
+      }
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const path = request.url ?? '';
+        const body = chunks.length === 0 ? null : (JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown);
+        requests.push({ path, body });
+        response.writeHead(200, { 'content-type': 'application/json' });
+        if (path === '/internal/v2/connector/status/codex') {
+          response.end(JSON.stringify(statusPayload()));
+          return;
+        }
+        if (path === '/internal/v2/agents/codex/cognition/command') {
+          response.end(
+            JSON.stringify({
+              extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
+              outcome: 'PROCESSING',
+              operationId: 'operation-main-1',
+              commandId: 'command-main-1',
+              finalResult: null,
+              cognitionId: null,
+              detailCode: null,
+              userAction: null,
+            }),
+          );
+          return;
+        }
+        response.end(
+          JSON.stringify({
+            extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
+            outcome: 'FINAL',
+            operationId: 'operation-main-1',
+            commandId: 'command-main-1',
+            finalResult: 'SAVED',
+            cognitionId: 'cognition-main-1',
+            detailCode: null,
+            userAction: null,
+          }),
+        );
+      });
+    });
+    let client: Client | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        core.once('error', reject);
+        core.listen(0, '127.0.0.1', () => {
+          core.off('error', reject);
+          resolve();
+        });
+      });
+      const port = (core.address() as AddressInfo).port;
+      writeFileSync(
+        join(dataDir, 'control-center.runtime.json'),
+        JSON.stringify({
+          schemaVersion: 2,
+          runtimeId: 'runtime-1',
+          installationId: 'installation-1',
+          bootstrapCredentialAccount: 'bootstrap-account-1',
+          pid: process.pid,
+          port,
+          canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+          startedAtMs: Date.now(),
+        }),
+      );
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await runMcpMain({
+        dataDir,
+        codexHome,
+        cwd: '/workspace/default',
+        credentialReader: (service) => Promise.resolve(service.includes('agent-binding') ? 'binding-secret-long-enough' : 'bootstrap-credential-long-enough'),
+        transport: serverTransport,
+      });
+      client = new Client({ name: 'run-main-test-client', version: '0.0.0' });
+      await client.connect(clientTransport);
+
+      await expect(client.callTool({ name: 'connector_status', arguments: {} })).resolves.toMatchObject({
+        structuredContent: { agentType: 'codex' },
+      });
+      await expect(
+        client.callTool({
+          name: 'cognition_command',
+          arguments: { operation: 'REMEMBER', commandText: 'remember from main', evidenceRefs: ['span-1'] },
+        }),
+      ).resolves.toMatchObject({ structuredContent: { outcome: 'PROCESSING' } });
+      await expect(client.callTool({ name: 'cognition_command_status', arguments: { operationId: 'operation-main-1' } })).resolves.toMatchObject({
+        structuredContent: { finalResult: 'SAVED' },
+      });
+
+      expect(requests.map((request) => request.path)).toEqual([
+        '/internal/v2/connector/status/codex',
+        '/internal/v2/agents/codex/cognition/command',
+        '/internal/v2/agents/codex/cognition/status',
+      ]);
+      expect(requests[1]?.body).toMatchObject({
+        connectorInstallationId: 'codex-installation-1',
+        evidenceRefs: ['span-1'],
+        exactQuote: null,
+        cognitionId: null,
+        cwdHint: '/workspace/default',
+      });
+    } finally {
+      await client?.close();
+      await new Promise<void>((resolve) => {
+        core.close(() => resolve());
+        core.closeAllConnections();
+      });
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

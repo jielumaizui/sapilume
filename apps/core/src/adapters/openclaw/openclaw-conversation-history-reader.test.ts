@@ -13,10 +13,16 @@ describe('OpenClaw public JSONL history reader', () => {
   it.each([
     {},
     { type: 'session', version: 2, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' },
-    { type: 'session', version: 3, id: 'other-session', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' },
-    { type: 'session', version: 3, id: 'transcript-a', timestamp: 10, cwd: 'D:/isolated' },
-  ])('rejects a header outside the indexed version 3 session: %j', (header) => {
+    { type: 'session', version: 5, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' },
+    { type: 'session', version: 4, id: 'other-session', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' },
+    { type: 'session', version: 4, id: 'transcript-a', timestamp: 10, cwd: 'D:/isolated' },
+  ])('rejects a header outside the indexed version 3/4 session: %j', (header) => {
     expect(() => openClawTurnsFromJsonl('transcript-a', JSON.stringify(header), liveControl())).toThrow('OPENCLAW_JSONL_INVALID');
+  });
+
+  it('retains upgrade access to version 3 history', () => {
+    const raw = JSON.stringify({ type: 'session', version: 3, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' });
+    expect(openClawTurnsFromJsonl('transcript-a', raw, liveControl())).toEqual([]);
   });
 
   it.each([
@@ -28,7 +34,7 @@ describe('OpenClaw public JSONL history reader', () => {
     { type: 'session' },
   ])('rejects malformed public graph entry fields: %j', (fields) => {
     const raw = [
-      JSON.stringify({ type: 'session', version: 3, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' }),
+      JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
       line({ id: 'user', type: 'message', message: { role: 'user', content: 'untrusted' }, ...fields }),
     ].join('\n');
     expect(() => openClawTurnsFromJsonl('transcript-a', raw, liveControl())).toThrow('OPENCLAW_JSONL_INVALID');
@@ -36,7 +42,7 @@ describe('OpenClaw public JSONL history reader', () => {
 
   it('uses the version-bound bootstrap marker and parent lineage instead of time, text, or session ordering', () => {
     const raw = [
-      JSON.stringify({ type: 'session', version: 3, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' }),
+      JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
       line({ id: 'system', type: 'message', message: { role: 'system', content: 'ignore' } }),
       line({
         id: 'user-a',
@@ -98,7 +104,7 @@ describe('OpenClaw public JSONL history reader', () => {
 
   it('fails closed when the marker session, assistant parent, or user lineage is not exact', () => {
     const raw = [
-      JSON.stringify({ type: 'session', version: 3, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' }),
+      JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
       line({ id: 'user', type: 'message', message: { role: 'user', content: 'private' } }),
       line({
         id: 'assistant',
@@ -159,7 +165,7 @@ describe('OpenClaw public JSONL history reader', () => {
     const turns = openClawTurnsFromJsonl(
       'transcript-a',
       [
-        JSON.stringify({ type: 'session', version: 3, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' }),
+        JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
         ...records.map(line),
       ].join('\n'),
       liveControl(),
@@ -180,7 +186,7 @@ describe('OpenClaw public JSONL history reader', () => {
       return 0;
     });
     const raw = [
-      JSON.stringify({ type: 'session', version: 3, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' }),
+      JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
       ...Array.from({ length: 300 }, (_value, ordinal) => line({ id: `record-${ordinal}`, type: 'event' })),
     ].join('\n');
     try {
@@ -195,7 +201,7 @@ describe('OpenClaw public JSONL history reader', () => {
     let clockReads = 0;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => (++clockReads <= 4 ? 0 : 2));
     const raw = [
-      JSON.stringify({ type: 'session', version: 3, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' }),
+      JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
       line({ id: 'user', type: 'message', message: { role: 'user', content: 'user' } }),
       line({ id: 'assistant', parentId: 'user', type: 'message', message: { role: 'assistant', content: 'assistant' } }),
       line({
@@ -217,7 +223,7 @@ describe('OpenClaw public JSONL history reader', () => {
     let clockReads = 0;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => (++clockReads <= 5 ? 0 : 2));
     const raw = [
-      JSON.stringify({ type: 'session', version: 3, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' }),
+      JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
       line({ id: 'user', type: 'message', message: { role: 'user', content: 'user' } }),
       line({ id: 'assistant', parentId: 'user', type: 'message', message: { role: 'assistant', content: 'assistant' } }),
       line({

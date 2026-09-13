@@ -6,7 +6,7 @@ export interface ClineCompatibilityPolicy {
   readonly exactSupportedVersion: string;
 }
 /** Cline's plugin contracts are pinned to the observed public runtime, not a speculative future range. */
-export const CLINE_COMPATIBILITY_POLICY: ClineCompatibilityPolicy = { exactSupportedVersion: '3.0.55' };
+export const CLINE_COMPATIBILITY_POLICY: ClineCompatibilityPolicy = { exactSupportedVersion: '3.0.61' };
 
 const reasons = {
   CLINE_NOT_FOUND: {

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, type AgentConnectorStatusResponse } from '@sapilume/contracts/agent-connector-contract';
 import type { CodexCognitionCommandResponse, CodexCognitionCommandStatusResponse } from '@sapilume/contracts/codex-connector-extension-contract';
@@ -162,6 +163,8 @@ export interface McpBridgeEnvironment {
   readonly credentialReader?: CredentialReader | undefined;
   /** The bridge process cwd, used only as a relevance hint when a call omits it. */
   readonly cwd?: string | undefined;
+  /** Test-owned transport; production always uses the official stdio transport. */
+  readonly transport?: Transport | undefined;
 }
 
 export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<void> {
@@ -235,5 +238,5 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
       );
     },
   });
-  await server.connect(new StdioServerTransport());
+  await server.connect(environment?.transport ?? new StdioServerTransport());
 }

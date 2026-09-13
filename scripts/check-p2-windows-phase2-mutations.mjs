@@ -42,7 +42,7 @@ export const WINDOWS_PHASE2_MUTATIONS = [
     'Windows runtime identity probe returns to the stalled fetch transport',
     'packages/agent-connector-bridge/src/core-client.ts',
     [
-      "if (process.platform === 'win32') {",
+      "if (platform === 'win32') {",
       "    const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });",
     ].join('\n'),
     ['if (false) {', "    const win32Response = await windowsLoopbackJson({ port: descriptor.port, method: 'GET', path: '/health/live', headers: {} });"].join(

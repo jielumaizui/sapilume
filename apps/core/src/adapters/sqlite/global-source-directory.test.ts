@@ -251,9 +251,13 @@ describe('global SourceEvidence directory owner', () => {
     const { sourceEvidence, service } = harness();
     const root = temporaryDirectory('sapilume-directory-root-');
     const leafName = 'cafe\u0301.md'.normalize('NFC');
-    const relativePaths = [nestedRelativePath(513, leafName), nestedRelativePath(1_025, leafName)];
+    // Darwin's absolute PATH_MAX is 1024 bytes, so its physical fixture cannot
+    // materialize a 1025-character relative path beneath any temporary root.
+    // Windows still exercises the formal 1025-character receipt denominator.
+    const pathLengths = [513, process.platform === 'darwin' ? 900 : 1_025];
+    const relativePaths = pathLengths.map((length) => nestedRelativePath(length, leafName));
     for (const [index, relativePath] of relativePaths.entries()) {
-      expect(relativePath).toHaveLength(index === 0 ? 513 : 1_025);
+      expect(relativePath).toHaveLength(pathLengths[index]!);
       write(root, relativePath, `# long path ${index}\n`);
     }
     const preparedCommands: Array<{ readonly fileName: string; readonly displayName: string; readonly importRequestId: string }> = [];

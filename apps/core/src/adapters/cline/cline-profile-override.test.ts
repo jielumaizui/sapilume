@@ -66,10 +66,10 @@ describe('Cline profile override', () => {
     await expect(
       new ClineInstallationProbe(1_000, {
         environment,
-        versionRunner: () => Promise.resolve({ output: 'cline 3.0.55', error: null }),
+        versionRunner: () => Promise.resolve({ output: 'cline 3.0.61', error: null }),
       }).probeCline(),
     ).resolves.toMatchObject({
-      cli: { version: '3.0.55', error: null },
+      cli: { version: '3.0.61', error: null },
       installationId: INSTALLATION_ID,
       installationIdError: null,
     });

@@ -53,7 +53,7 @@ afterEach(async () => {
 const CLINE_DETECTED = {
   probeCline: () =>
     Promise.resolve({
-      cli: { version: '3.0.55', error: null },
+      cli: { version: '3.0.61', error: null },
       installationId: INSTALLATION_ID,
       installationIdError: null,
     }),
