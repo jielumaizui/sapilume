@@ -159,6 +159,15 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   );
   assert.match(failures(ownerFalseGreen).join('\n'), /owner-integrity proof/);
 
+  const oraclePollutesIncrementalRss = p1r07Fixture();
+  oraclePollutesIncrementalRss['apps/core/performance/p1-global-hive.test.ts'] = oraclePollutesIncrementalRss[
+    'apps/core/performance/p1-global-hive.test.ts'
+  ].replace(
+    'const incremental = { rssBytes: process.memoryUsage.rss() };\nconst reference = openDatabase(referencePath, 5_000);',
+    'const reference = openDatabase(referencePath, 5_000);\nconst incremental = { rssBytes: process.memoryUsage.rss() };',
+  );
+  assert.match(failures(oraclePollutesIncrementalRss).join('\n'), /runner denominator/);
+
   const crossOwner = p1r07Fixture();
   crossOwner['apps/core/src/support/read-models/read-model-store.ts'] += '\nconst generation = db.get("SELECT * FROM dl_owner_generation_watermarks");\n';
   assert.match(failures(crossOwner).join('\n'), /bounded owner\/cache production path/);

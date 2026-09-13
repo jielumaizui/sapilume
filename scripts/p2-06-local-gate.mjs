@@ -66,7 +66,7 @@ function runWindowsPerformancePlan(runtime) {
 
 function runTotalGateCommand(runtime, command) {
   if (command[0] === 'test:performance') return runWindowsPerformancePlan(runtime);
-  if (process.platform === 'win32' && command[0] === 'check:p1-global-invariants') {
+  if (command[0] === 'check:p1-global-invariants') {
     const result = runtime.pnpmResult(command, { timeoutMs: P1_GLOBAL_INVARIANTS_DEADLINE_MS });
     return processOutcome(result);
   }

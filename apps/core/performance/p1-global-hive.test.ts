@@ -420,17 +420,6 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   const stableHub = hive.cell('cold-cognition-000000')!;
   const referencePath = join(root, 'incremental-owner-reference.db');
   copyFileSync(join(hotDataDir, 'sapilume.db'), referencePath);
-  const reference = openDatabase(referencePath, 5_000);
-  let expectedIncrementalOwnerDigest: string;
-  try {
-    const referenceStore = new ReadModelStore(reference);
-    for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
-      appendIncrementalComponent(reference, referenceStore, sample);
-    }
-    expectedIncrementalOwnerDigest = await canonicalHiveOwnerDigest(reference);
-  } finally {
-    reference.close();
-  }
   const incrementalSamples: number[] = [];
   const lag = monitorEventLoopDelay({ resolution: 1 });
   lag.enable();
@@ -457,6 +446,17 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     lagP99Ms: lag.percentile(99) / 1_000_000,
   };
   console.info(`Hive incremental component: ${JSON.stringify(incremental)}`);
+  const reference = openDatabase(referencePath, 5_000);
+  let expectedIncrementalOwnerDigest: string;
+  try {
+    const referenceStore = new ReadModelStore(reference);
+    for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
+      appendIncrementalComponent(reference, referenceStore, sample);
+    }
+    expectedIncrementalOwnerDigest = await canonicalHiveOwnerDigest(reference);
+  } finally {
+    reference.close();
+  }
   expect(observedOwnerDigests).toEqual([...Array.from({ length: HIVE_COLD_SAMPLES - 1 }, () => corpusOwnerDigest), starOwnerDigest, corpusOwnerDigest]);
   expect(await canonicalHiveOwnerDigest(database), 'incremental Hive projection must not mutate canonical Cognition owners').toBe(
     expectedIncrementalOwnerDigest,

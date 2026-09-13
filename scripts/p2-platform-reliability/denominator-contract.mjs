@@ -186,9 +186,12 @@ export function checkPlatformDenominatorContract(context) {
   );
   requireText(
     totalGate,
-    "process.platform === 'win32' && command[0] === 'check:p1-global-invariants'",
-    'H total gate does not select the P1 global invariant sequence on Windows',
+    "if (command[0] === 'check:p1-global-invariants')",
+    'H total gate does not select the P1 global invariant sequence on every supported local platform',
   );
+  if (totalGate.includes("process.platform === 'win32' && command[0] === 'check:p1-global-invariants'")) {
+    fail('H total gate applies the proven P1 global invariant deadline only on Windows');
+  }
   requireText(
     totalGate,
     'runtime.pnpmResult(command, { timeoutMs: P1_GLOBAL_INVARIANTS_DEADLINE_MS })',

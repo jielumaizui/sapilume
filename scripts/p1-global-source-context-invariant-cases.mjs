@@ -266,22 +266,26 @@ test('Office invariants follow the platform composition owner and preserve bound
   files['apps/core/src/composition/office-parse-worker-pool-composition.ts'] = files[
     'apps/core/src/composition/office-parse-worker-pool-composition.ts'
   ].replace('undefined', 'secureNativeFiles.createWindowsOfficeSandboxProfile');
-  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files[
-    'apps/core/src/modules/source-evidence/office-worker-pool.ts'
-  ].replace('readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)', 'readFile(paths.outputPath)');
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files['apps/core/src/modules/source-evidence/office-worker-pool.ts'].replace(
+    'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)',
+    'readFile(paths.outputPath)',
+  );
   assert.equal(office().boundedStaging, false);
 
-  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files[
-    'apps/core/src/modules/source-evidence/office-worker-pool.ts'
-  ].replace('readFile(paths.outputPath)', 'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)');
-  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files[
-    'apps/core/src/modules/source-evidence/office-worker-pool.ts'
-  ].replace('pending.reject(failure); this.fail(slot, failure);', 'pending.reject(failure);');
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files['apps/core/src/modules/source-evidence/office-worker-pool.ts'].replace(
+    'readFile(paths.outputPath)',
+    'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)',
+  );
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files['apps/core/src/modules/source-evidence/office-worker-pool.ts'].replace(
+    'pending.reject(failure); this.fail(slot, failure);',
+    'pending.reject(failure);',
+  );
   assert.equal(office().boundedStaging, false);
 
-  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files[
-    'apps/core/src/modules/source-evidence/office-worker-pool.ts'
-  ].replace('pending.reject(failure);', 'pending.reject(failure); this.fail(slot, failure);');
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files['apps/core/src/modules/source-evidence/office-worker-pool.ts'].replace(
+    'pending.reject(failure);',
+    'pending.reject(failure); this.fail(slot, failure);',
+  );
   files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] = files[
     'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'
   ].replace('readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)', 'readFile(paths.outputPath)');

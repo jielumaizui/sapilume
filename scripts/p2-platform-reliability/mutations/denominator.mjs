@@ -255,6 +255,15 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     ],
   },
   {
+    order: 212,
+    mutation: [
+      'P1 global invariant aggregate restores the default deadline outside Windows',
+      'scripts/p2-06-local-gate.mjs',
+      "if (command[0] === 'check:p1-global-invariants')",
+      "if (process.platform === 'win32' && command[0] === 'check:p1-global-invariants')",
+    ],
+  },
+  {
     order: 174,
     mutation: [
       'E2E process message wait loses its deadline',

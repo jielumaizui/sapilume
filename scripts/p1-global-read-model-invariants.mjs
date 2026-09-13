@@ -186,6 +186,8 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
     ].join(String.raw`[\s\S]{0,500}`),
     'u',
   );
+  const incrementalRssMeasurementIndex = hivePerformance.indexOf('rssBytes: process.memoryUsage.rss()');
+  const incrementalOwnerReferenceIndex = hivePerformance.indexOf('const reference = openDatabase(referencePath, 5_000);');
   return {
     runners:
       /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(projectionRunner) &&
@@ -227,6 +229,8 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /const publication = runtimePlatformPolicy\.readModelPublication;/.test(hivePerformance) &&
       /new CognitionHiveReadModel\(database, publication\.hiveCellWrite\)/.test(hivePerformance) &&
       /receiptBatchLimits: publication\.receiptBatchLimits/.test(hivePerformance) &&
+      incrementalRssMeasurementIndex >= 0 &&
+      incrementalOwnerReferenceIndex > incrementalRssMeasurementIndex &&
       /elapsedMs = performance\.now\(\) - core\.startedAtMs;\s*} finally \{\s*sampling = false;/.test(hivePerformance) &&
       sourceSamplingSettlement.test(sourcePerformance) &&
       /coreRuntimePlatformPolicyFor\(process\.platform === 'win32' \? 'windows' : process\.platform\)/.test(sourceCoreProcess) &&
