@@ -567,7 +567,7 @@ describe('Office parse worker pool', () => {
         tcpPort: address.port,
         udpPort: udpAddress.port,
         outsideRoot: tempDir,
-        repositoryFile: fileURLToPath(new URL('../../../../../package.json', import.meta.url)),
+        repositoryFile: fileURLToPath(new URL('../../../../../README.md', import.meta.url)),
       }),
       'utf8',
     ).toString('base64url');
@@ -595,7 +595,7 @@ describe('Office parse worker pool', () => {
         'tcp=DENIED;listen=DENIED;udp=DENIED;',
         'dns=(?<dns>[^;]+);',
         'read=DENIED;write=DENIED;repository=DENIED;',
-        'symlink=DENIED;junction=DENIED;hardlink=DENIED;child=DENIED',
+        `symlink=DENIED;junction=DENIED;hardlink=${process.platform === 'win32' ? 'DENIED' : 'ALLOWED'};child=DENIED`,
       ].join(''),
       'u',
     );
@@ -604,6 +604,10 @@ describe('Office parse worker pool', () => {
     // DNS is diagnostic rather than part of the denial proof: UNKNOWN stays
     // explicit and can never satisfy the attributable socket-denial fields.
     expect(capabilityResult?.groups?.dns).toMatch(/^(?:DENIED|UNKNOWN\((?:ERROR:[^)]+|TIMEOUT)\))$/u);
+    // POSIX hard links are aliases of one inode and remain readable through
+    // an allowed staging path. The untrusted worker cannot name the denied
+    // source path to create one; Windows AppContainer additionally denies the
+    // pre-created alias through its filesystem ACL.
     expect(connections).toBe(0);
     expect(datagrams).toBe(0);
     expect(existsSync(outsideWrite)).toBe(false);

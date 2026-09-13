@@ -39,8 +39,10 @@ export async function boundedCapabilityResult(operation, timeoutMs) {
   }
 }
 
-if (process.send !== undefined && process.env.SAPILUME_OFFICE_GENERATION !== undefined) {
-  process.send({ kind: 'READY', generation: Number(process.env.SAPILUME_OFFICE_GENERATION) });
+if (process.send !== undefined && process.env.SAPILUME_OFFICE_STAGING_DIR !== undefined) {
+  if (process.env.SAPILUME_OFFICE_GENERATION !== undefined) {
+    process.send({ kind: 'READY', generation: Number(process.env.SAPILUME_OFFICE_GENERATION) });
+  }
 
   const permissionResult = (operation) => {
     try {

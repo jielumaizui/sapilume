@@ -392,6 +392,24 @@ describe('connector MCP bridge', () => {
           arguments: { operation: 'REMEMBER', commandText: 'remember from main', evidenceRefs: ['span-1'] },
         }),
       ).resolves.toMatchObject({ structuredContent: { outcome: 'PROCESSING' } });
+      await expect(
+        client.callTool({
+          name: 'cognition_command',
+          arguments: {
+            operation: 'CORRECT',
+            commandText: 'correct from main',
+            cognitionId: 'cognition-main-1',
+            cwdHint: '/workspace/explicit',
+            idempotencyKey: 'caller-key-main-1',
+          },
+        }),
+      ).resolves.toMatchObject({ structuredContent: { outcome: 'PROCESSING' } });
+      await expect(
+        client.callTool({
+          name: 'cognition_command',
+          arguments: { operation: 'DISTILL', commandText: 'distill from main', exactQuote: 'exact source quote' },
+        }),
+      ).resolves.toMatchObject({ structuredContent: { outcome: 'PROCESSING' } });
       await expect(client.callTool({ name: 'cognition_command_status', arguments: { operationId: 'operation-main-1' } })).resolves.toMatchObject({
         structuredContent: { finalResult: 'SAVED' },
       });
@@ -399,12 +417,29 @@ describe('connector MCP bridge', () => {
       expect(requests.map((request) => request.path)).toEqual([
         '/internal/v2/connector/status/codex',
         '/internal/v2/agents/codex/cognition/command',
+        '/internal/v2/agents/codex/cognition/command',
+        '/internal/v2/agents/codex/cognition/command',
         '/internal/v2/agents/codex/cognition/status',
       ]);
       expect(requests[1]?.body).toMatchObject({
         connectorInstallationId: 'codex-installation-1',
         evidenceRefs: ['span-1'],
         exactQuote: null,
+        cognitionId: null,
+        cwdHint: '/workspace/default',
+      });
+      expect(requests[2]?.body).toMatchObject({
+        connectorInstallationId: 'codex-installation-1',
+        evidenceRefs: null,
+        exactQuote: null,
+        cognitionId: 'cognition-main-1',
+        cwdHint: '/workspace/explicit',
+        idempotencyKey: 'caller-key-main-1',
+      });
+      expect(requests[3]?.body).toMatchObject({
+        connectorInstallationId: 'codex-installation-1',
+        evidenceRefs: null,
+        exactQuote: 'exact source quote',
         cognitionId: null,
         cwdHint: '/workspace/default',
       });

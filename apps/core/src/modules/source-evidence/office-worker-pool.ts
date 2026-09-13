@@ -1,9 +1,10 @@
 import { type ChildProcess, fork } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readUtf8RegularFileNoFollow } from '@sapilume/agent-connector-bridge/safe-files';
 import { officeWorkerLaunch } from './office-worker-sandbox.js';
 import { SourceFileImportInvalid, SourceFileImportUnsupported, SourceFileParserUnavailable, SourceFileParseTimeout } from './source-evidence-values.js';
 import type { OfficeParserId } from './source-import-formats.js';
@@ -12,6 +13,7 @@ import {
   ipcBytes,
   OFFICE_CANONICAL_MAX_BYTES,
   OFFICE_LOCATOR_MAX_COUNT,
+  OFFICE_LOCATOR_MAX_BYTES,
   OFFICE_WORKER_DEADLINE_MS,
   OFFICE_WORKER_IPC_MAX_BYTES,
   OFFICE_WORKER_MEMORY_MB,
@@ -120,7 +122,7 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
 
   /** The bounded staging directory (tests and diagnostics only). */
   stagingDir(): string {
-    return this.options.tempDir;
+    return [...this.slots].find((slot) => !slot.retiring)?.stagingDir ?? [...this.slots][0]?.stagingDir ?? this.options.tempDir;
   }
 
   start(): void {
@@ -229,6 +231,11 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
     const launch = officeWorkerLaunch(this.entryPath, stagingDir, OFFICE_WORKER_MEMORY_MB);
     const child = fork(this.entryPath, [], {
       ...launch,
+      env: {
+        ...launch.env,
+        SAPILUME_OFFICE_LOCATOR_MAX_BYTES: String(OFFICE_LOCATOR_MAX_BYTES),
+        SAPILUME_OFFICE_PDFJS_INLINE_WORKER: '1',
+      },
       serialization: 'json',
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
@@ -282,21 +289,19 @@ export class OfficeParseWorkerPool implements OfficeParsePort {
     try {
       pending.resolve(await this.readBack(parsed.data, pending.paths));
     } catch (error) {
-      pending.reject(error instanceof Error ? error : new SourceFileParserUnavailable(error));
+      const failure = error instanceof SourceFileParserUnavailable ? error : new SourceFileParserUnavailable(error);
+      pending.reject(failure);
+      this.fail(slot, failure);
     }
   }
 
   /** Reads the staged worker outputs back under the fixed caps and digests. */
   private async readBack(result: Extract<OfficeWorkerResponse, { outcome: 'PARSED' }>, paths: StagedPaths): Promise<SourceParseResult> {
-    const canonical = await readFile(paths.outputPath);
-    if (
-      canonical.byteLength !== result.canonicalByteLength ||
-      canonical.byteLength > OFFICE_CANONICAL_MAX_BYTES ||
-      createHash('sha256').update(canonical).digest('hex') !== result.canonicalSha256
-    ) {
+    const canonical = Buffer.from(readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES).content, 'utf8');
+    if (canonical.byteLength !== result.canonicalByteLength || createHash('sha256').update(canonical).digest('hex') !== result.canonicalSha256) {
       throw new SourceFileParserUnavailable();
     }
-    const locatorBytes = await readFile(paths.locatorPath);
+    const locatorBytes = Buffer.from(readUtf8RegularFileNoFollow(paths.locatorPath, OFFICE_LOCATOR_MAX_BYTES).content, 'utf8');
     if (createHash('sha256').update(locatorBytes).digest('hex') !== result.locatorSha256) {
       throw new SourceFileParserUnavailable();
     }

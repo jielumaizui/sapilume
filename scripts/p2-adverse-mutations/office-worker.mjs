@@ -50,6 +50,30 @@ export const mutations = [
     suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
     testNamePattern: 'retires the exact Windows child after staged output corruption',
   },
+  {
+    name: 'generic office canonical output read exceeds its owner cap',
+    target: 'apps/core/src/modules/source-evidence/office-worker-pool.ts',
+    search: 'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)',
+    replacement: 'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES + 1)',
+    suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
+    testNamePattern: 'rejects oversized sparse staged oversize-output before reading it into the Core heap',
+  },
+  {
+    name: 'generic office locator output read exceeds its owner cap',
+    target: 'apps/core/src/modules/source-evidence/office-worker-pool.ts',
+    search: 'readUtf8RegularFileNoFollow(paths.locatorPath, OFFICE_LOCATOR_MAX_BYTES)',
+    replacement: 'readUtf8RegularFileNoFollow(paths.locatorPath, OFFICE_LOCATOR_MAX_BYTES + 1)',
+    suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
+    testNamePattern: 'rejects oversized sparse staged oversize-locators before reading it into the Core heap',
+  },
+  {
+    name: 'generic office staged-output corruption leaves the faulty child alive',
+    target: 'apps/core/src/modules/source-evidence/office-worker-pool.ts',
+    search: '      pending.reject(failure);\n      this.fail(slot, failure);',
+    replacement: '      pending.reject(failure);',
+    suite: 'src/modules/source-evidence/office-worker-pool.test.ts',
+    testNamePattern: 'retires a child whose staged outputs fail digest verification',
+  },
   ...(process.platform === 'win32'
     ? [
         {

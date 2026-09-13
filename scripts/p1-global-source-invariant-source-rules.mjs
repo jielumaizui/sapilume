@@ -204,11 +204,13 @@ export function analyzePerformanceAndOfficeRules(sources) {
       boundedStaging:
         /flag: 'wx'/.test(officePool) &&
         concurrentStagingCleanup.test(officePool) &&
-        /const canonical = await readFile\(paths\.outputPath\)/.test(officePool) &&
-        /canonical\.byteLength > OFFICE_CANONICAL_MAX_BYTES/.test(officePool) &&
-        /const locatorBytes = await readFile\(paths\.locatorPath\)/.test(officePool) &&
+        /readUtf8RegularFileNoFollow\(paths\.outputPath, OFFICE_CANONICAL_MAX_BYTES\)/.test(officePool) &&
+        /readUtf8RegularFileNoFollow\(paths\.locatorPath, OFFICE_LOCATOR_MAX_BYTES\)/.test(officePool) &&
+        /pending\.reject\(failure\);\s*this\.fail\(slot, failure\)/.test(officePool) &&
+        /SAPILUME_OFFICE_LOCATOR_MAX_BYTES/.test(officePool) &&
+        /SAPILUME_OFFICE_PDFJS_INLINE_WORKER/.test(officePool) &&
         /lines\.length > OFFICE_LOCATOR_MAX_COUNT/.test(officePool) &&
-        !/readUtf8RegularFileNoFollow|process\.platform/.test(officePool) &&
+        !/process\.platform/.test(officePool) &&
         /flag: 'wx'/.test(officeWindowsPool) &&
         concurrentWindowsStagingCleanup.test(officeWindowsPool) &&
         /readUtf8RegularFileNoFollow\(paths\.outputPath, OFFICE_CANONICAL_MAX_BYTES\)/.test(officeWindowsPool) &&

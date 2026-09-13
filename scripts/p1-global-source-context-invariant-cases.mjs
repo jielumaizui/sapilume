@@ -173,7 +173,7 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
   assert.match(failures(failFastMetric).join('\n'), /performance evidence can fail fast/);
 });
 
-test('Office invariants follow the platform composition owner and preserve bounded Windows staging reads', () => {
+test('Office invariants follow the platform composition owner and preserve bounded staging reads', () => {
   const files = {
     'apps/core/src/composition/core-stack.ts': 'createOfficeParseWorkerPool(deps.requestedDataDir);',
     'apps/core/src/composition/office-parse-worker-pool-composition.ts': [
@@ -194,9 +194,11 @@ test('Office invariants follow the platform composition owner and preserve bound
       "await writeFile(paths.inputPath, originalBytes, { flag: 'wx' });",
       'Promise.all([rm(paths.inputPath, { force: true }), rm(paths.outputPath, { force: true }), rm(paths.locatorPath, { force: true })]);',
       'officeWorkerLaunch(this.entryPath, stagingDir, memoryMb);',
-      'const canonical = await readFile(paths.outputPath);',
-      'canonical.byteLength > OFFICE_CANONICAL_MAX_BYTES;',
-      'const locatorBytes = await readFile(paths.locatorPath);',
+      'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES);',
+      'readUtf8RegularFileNoFollow(paths.locatorPath, OFFICE_LOCATOR_MAX_BYTES);',
+      'pending.reject(failure); this.fail(slot, failure);',
+      'SAPILUME_OFFICE_LOCATOR_MAX_BYTES;',
+      'SAPILUME_OFFICE_PDFJS_INLINE_WORKER;',
       'lines.length > OFFICE_LOCATOR_MAX_COUNT;',
       'private static readonly SIGKILL_GRACE_MS = 100;',
       "slot.child.kill('SIGTERM'); slot.child.kill('SIGKILL');",
@@ -264,6 +266,22 @@ test('Office invariants follow the platform composition owner and preserve bound
   files['apps/core/src/composition/office-parse-worker-pool-composition.ts'] = files[
     'apps/core/src/composition/office-parse-worker-pool-composition.ts'
   ].replace('undefined', 'secureNativeFiles.createWindowsOfficeSandboxProfile');
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/office-worker-pool.ts'
+  ].replace('readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)', 'readFile(paths.outputPath)');
+  assert.equal(office().boundedStaging, false);
+
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/office-worker-pool.ts'
+  ].replace('readFile(paths.outputPath)', 'readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)');
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/office-worker-pool.ts'
+  ].replace('pending.reject(failure); this.fail(slot, failure);', 'pending.reject(failure);');
+  assert.equal(office().boundedStaging, false);
+
+  files['apps/core/src/modules/source-evidence/office-worker-pool.ts'] = files[
+    'apps/core/src/modules/source-evidence/office-worker-pool.ts'
+  ].replace('pending.reject(failure);', 'pending.reject(failure); this.fail(slot, failure);');
   files['apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'] = files[
     'apps/core/src/modules/source-evidence/windows-office-worker-pool.ts'
   ].replace('readUtf8RegularFileNoFollow(paths.outputPath, OFFICE_CANONICAL_MAX_BYTES)', 'readFile(paths.outputPath)');
