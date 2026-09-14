@@ -6,6 +6,7 @@ import type {
   ContextPackItem,
   ContextPackSnapshot,
   ContextRepository,
+  ContextSuggestionEvidenceIssue,
   PreparedContextPack,
   RetrievalTrace,
 } from '../../modules/context/context-contract.js';
@@ -345,6 +346,48 @@ export class SqliteContextRepository implements ContextRepository {
       truncated: pack.truncated === 1,
       reasonCodes: [...new Set(reasons)].slice(0, 16),
     };
+  }
+
+  suggestionEvidenceIssue(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextSuggestionEvidenceIssue | null {
+    const pack = this.db.get<{ pack_id: string }>(
+      `SELECT pack_id FROM ct_context_packs
+       WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ? AND invalidated_at_ms IS NULL`,
+      input.runId,
+      input.nativeTurnId,
+      input.packIdentity,
+    );
+    if (pack === undefined) return null;
+    const conflict = this.db.get<{ conflict_notice: string }>(
+      `SELECT conflict_notice FROM ct_context_pack_items
+       WHERE pack_id = ? AND conflict_notice IS NOT NULL
+       ORDER BY ordinal LIMIT 1`,
+      pack.pack_id,
+    );
+    if (conflict !== undefined) return { packId: pack.pack_id, detailCode: conflict.conflict_notice };
+    const provenance = this.db.get<{ provenance_health: 'DEGRADED' | 'MISSING' }>(
+      `SELECT provenance_health FROM ct_context_pack_items
+       WHERE pack_id = ? AND provenance_health != 'HEALTHY'
+       ORDER BY CASE provenance_health WHEN 'MISSING' THEN 0 ELSE 1 END, ordinal LIMIT 1`,
+      pack.pack_id,
+    );
+    if (provenance !== undefined) {
+      return { packId: pack.pack_id, detailCode: provenance.provenance_health === 'MISSING' ? 'PROVENANCE_MISSING' : 'PROVENANCE_DEGRADED' };
+    }
+    const excluded = this.db.get<{ reason_codes_json: string }>(
+      `SELECT reason_codes_json FROM ct_context_decisions
+       WHERE pack_id = ? AND outcome = 'EXCLUDED'
+       ORDER BY created_at_ms, decision_id LIMIT 1`,
+      pack.pack_id,
+    );
+    if (excluded === undefined) return null;
+    try {
+      const reasons: unknown = JSON.parse(excluded.reason_codes_json);
+      if (!Array.isArray(reasons) || typeof reasons[0] !== 'string') throw new ContextStateCorrupt();
+      return { packId: pack.pack_id, detailCode: reasons[0] };
+    } catch (error) {
+      if (error instanceof ContextStateCorrupt) throw error;
+      throw new ContextStateCorrupt();
+    }
   }
 
   readExplanation(packId: string): ContextPackExplanation | null {

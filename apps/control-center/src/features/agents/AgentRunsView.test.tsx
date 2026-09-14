@@ -23,6 +23,7 @@ const page: AgentRunsResponse = {
       state: 'OPEN',
       closeReason: null,
       runStopResult: null,
+      dismissedReasons: [],
       createdAtMs: 1_700_000_000_000,
       lastObservedAtMs: 1_700_000_000_100,
       closedAtMs: null,

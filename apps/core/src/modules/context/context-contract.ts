@@ -288,6 +288,11 @@ export interface ContextExplanationSummary {
   readonly reasonCodes: string[];
 }
 
+export interface ContextSuggestionEvidenceIssue {
+  readonly packId: string;
+  readonly detailCode: string;
+}
+
 /** Full, local-browser explanation of a frozen Context decision. This stays
  * inside Context; the connector surface remains a bounded summary. */
 export interface ContextExplanationDecision {
@@ -320,6 +325,7 @@ export interface ContextRepository {
   persist(prepared: PreparedContextPack): void;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
+  suggestionEvidenceIssue(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextSuggestionEvidenceIssue | null;
   readExplanation(packId: string): ContextPackExplanation | null;
   findLatestPackForCognition(cognitionId: string): string | null;
   countPacksForRun(runId: string): number;

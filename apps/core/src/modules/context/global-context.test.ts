@@ -619,6 +619,32 @@ describe('global Context owner', () => {
     context.commit(prepared, () => undefined);
     expect(JSON.stringify(database.all('SELECT * FROM ct_context_packs'))).not.toContain('/must/not/persist');
     expect(JSON.stringify(database.all('SELECT * FROM ct_context_packs'))).not.toContain('blue deployment policy');
+    expect(
+      context.suggestionEvidenceIssue({
+        runId: prepared.runId,
+        nativeTurnId: prepared.request.nativeTurnId,
+        packIdentity: prepared.packIdentity,
+      }),
+    ).toEqual({ packId: prepared.packId, detailCode: 'CONFLICTING_CURRENT_COGNITION' });
+    database.run(`UPDATE ct_context_pack_items SET conflict_notice=NULL, provenance_health='MISSING' WHERE pack_id=?`, prepared.packId);
+    expect(
+      context.suggestionEvidenceIssue({ runId: prepared.runId, nativeTurnId: prepared.request.nativeTurnId, packIdentity: prepared.packIdentity }),
+    ).toEqual({ packId: prepared.packId, detailCode: 'PROVENANCE_MISSING' });
+    database.run(`UPDATE ct_context_pack_items SET provenance_health='HEALTHY' WHERE pack_id=?`, prepared.packId);
+    const excluded = database.get<{ decision_id: string; reason_codes_json: string }>(
+      `SELECT decision_id, reason_codes_json FROM ct_context_decisions WHERE pack_id=? AND outcome='EXCLUDED' ORDER BY created_at_ms, decision_id LIMIT 1`,
+      prepared.packId,
+    );
+    if (excluded === undefined) throw new Error('excluded decision missing');
+    expect(
+      context.suggestionEvidenceIssue({ runId: prepared.runId, nativeTurnId: prepared.request.nativeTurnId, packIdentity: prepared.packIdentity }),
+    ).toEqual({ packId: prepared.packId, detailCode: (JSON.parse(excluded.reason_codes_json) as string[])[0] });
+    database.run(`UPDATE ct_context_decisions SET reason_codes_json='[]' WHERE decision_id=?`, excluded.decision_id);
+    expect(() =>
+      context.suggestionEvidenceIssue({ runId: prepared.runId, nativeTurnId: prepared.request.nativeTurnId, packIdentity: prepared.packIdentity }),
+    ).toThrow(ContextStateCorrupt);
+    database.run(`UPDATE ct_context_decisions SET reason_codes_json=? WHERE decision_id=?`, excluded.reason_codes_json, excluded.decision_id);
+    expect(context.suggestionEvidenceIssue({ runId: prepared.runId, nativeTurnId: 'other-turn', packIdentity: prepared.packIdentity })).toBeNull();
 
     setRevisions([]);
     const expiredExplanation = context.explain({ packId: prepared.packId, cognitionId: 'cognition-expired' });

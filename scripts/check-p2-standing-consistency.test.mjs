@@ -457,6 +457,21 @@ test('accepts P3-01 through P3-03 without rewriting the unclosed P2 evidence his
 
   snapshot.restoreSchemaClassification.registry.schemaVersion = 34;
   assert.match(validateP2Standing(snapshot).join('\n'), /classification registry or design is malformed/u);
+
+  snapshot.restoreSchemaClassification.registry.schemaVersion = 36;
+  status.p3_execution.local_slice_status['04'] = 'IMPLEMENTED';
+  status.current_slice = 'P3_04_IMPLEMENTED';
+  status.next_slice = 'P3_05_NOT_STARTED';
+  status.phase = 'P3_04_IMPLEMENTED_PROJECTED';
+  status.product_source = 'P3_04_IMPLEMENTED_PROJECTED';
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0036_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  snapshot.migrationIds = Array.from({ length: 36 }, (_, index) => index + 1);
+  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  assert.equal(canonicalStandingFromManifest(status), 'P3_04_IMPLEMENTED / P3_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15');
+  assert.deepEqual(validateP2Standing(snapshot), []);
+
+  snapshot.restoreSchemaClassification.registry.schemaVersion = 35;
+  assert.match(validateP2Standing(snapshot).join('\n'), /classification registry or design is malformed/u);
 });
 
 test('derives the C-in-progress summary from the reliability matrix and rejects a hand-edited summary', () => {

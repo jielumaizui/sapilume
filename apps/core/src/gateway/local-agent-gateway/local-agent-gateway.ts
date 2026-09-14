@@ -65,6 +65,10 @@ export class LocalAgentGateway {
     return this.dependencies.providers.connectorFor(agentType);
   }
 
+  contextRefreshSurface(agentType: AgentTypeId): 'NONE' | 'EXPLICIT_MCP_TOOL' {
+    return this.dependencies.providers.resolve(agentType)?.descriptor.contextRefreshSurface ?? 'NONE';
+  }
+
   drainInboxEvent(inboxId: string): 'committed' | 'discarded' | 'not-found' | 'already-terminal' | 'failed-corrupt' | 'deferred-order' {
     return this.drainer.drainInboxEvent(inboxId);
   }

@@ -134,6 +134,110 @@ describe('global AgentRuntime repository', () => {
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results WHERE run_id = ?', begun.record.runId)?.count).toBe(1);
   });
 
+  it('keeps user end, native terminal, stop, and suggestion dismissals as separate controls', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-controls-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), new DeterministicContextPort(), 1_500, eligibleContext);
+    const created = runtime.ensureNativeRun({
+      turnId: 'turn-controls',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-controls',
+    }).record;
+
+    expect(
+      runtime.controls.end({ runId: created.runId, commandId: '11111111-1111-4111-8111-111111111111', expectedRevision: created.revision + 1, endedAtMs: 10 }),
+    ).toBe('REVISION_CONFLICT');
+    expect(runtime.controls.dismiss({ runId: created.runId, reason: 'CONTEXT_ATTEMPT_FAILED' })).toMatchObject({
+      changed: true,
+      record: { revision: created.revision + 1, dismissedReasons: ['CONTEXT_ATTEMPT_FAILED'] },
+    });
+    expect(runtime.controls.dismiss({ runId: created.runId, reason: 'CONTEXT_ATTEMPT_FAILED' })).toMatchObject({
+      changed: false,
+      record: { revision: created.revision + 1 },
+    });
+    const ended = runtime.controls.end({
+      runId: created.runId,
+      commandId: '22222222-2222-4222-8222-222222222222',
+      expectedRevision: created.revision + 1,
+      endedAtMs: 20,
+    });
+    expect(ended).toMatchObject({
+      outcome: 'ENDED',
+      changed: true,
+      record: { state: 'ENDED', closeReason: 'USER_END_COORDINATION', endCommandId: '22222222-2222-4222-8222-222222222222' },
+    });
+    expect(runtime.requestRunStop(created.runId)).toMatchObject({ outcome: 'UNSUPPORTED_BY_CONNECTOR' });
+    expect(runtime.findRun(created.runId)).toMatchObject({ state: 'ENDED', closeReason: 'USER_END_COORDINATION' });
+    expect(runtime.controls.end({ runId: created.runId, commandId: '22222222-2222-4222-8222-222222222222', expectedRevision: 1, endedAtMs: 30 })).toMatchObject(
+      { outcome: 'ENDED', changed: false, record: { closeReason: 'USER_END_COORDINATION' } },
+    );
+    expect(
+      runtime.observeRunBoundary({
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-controls',
+        eventId: 'terminal-after-user-end',
+        boundary: 'TERMINAL',
+        observedAtMs: 40,
+      }),
+    ).toMatchObject({ changed: true, record: { closeReason: 'USER_END_COORDINATION' } });
+
+    const nativeFirst = runtime.ensureNativeRun({
+      turnId: 'turn-native-first',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-native-first',
+    }).record;
+    runtime.observeRunBoundary({
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-native-first',
+      eventId: 'terminal-first',
+      boundary: 'TERMINAL',
+      observedAtMs: 50,
+    });
+    expect(
+      runtime.controls.end({
+        runId: nativeFirst.runId,
+        commandId: '33333333-3333-4333-8333-333333333333',
+        expectedRevision: nativeFirst.revision,
+        endedAtMs: 60,
+      }),
+    ).toMatchObject({ outcome: 'ALREADY_ENDED', changed: false, record: { closeReason: 'NATIVE_TURN_END', endCommandId: null } });
+
+    const otherRun = runtime.ensureNativeRun({
+      turnId: 'turn-command-conflict',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-turn-command-conflict',
+    }).record;
+    expect(
+      runtime.controls.end({
+        runId: otherRun.runId,
+        commandId: '22222222-2222-4222-8222-222222222222',
+        expectedRevision: otherRun.revision,
+        endedAtMs: 70,
+      }),
+    ).toBe('COMMAND_CONFLICT');
+    expect(runtime.findRun(otherRun.runId)).toMatchObject({ state: 'OPEN', endCommandId: null });
+  });
+
   it('keeps more than the Control Center page size as history while detaching retired sessions', () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-'));
     directories.push(directory);
@@ -411,6 +515,70 @@ describe('global AgentRuntime repository', () => {
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_run_coordination_records')?.count).toBe(1);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_context_delivery_results')?.count).toBe(1);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
+  });
+
+  it('rejects an accepted Context attempt when the user ends coordination before commit', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-end-race-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const deterministic = new DeterministicContextPort('must not commit');
+    let releasePrepare!: () => void;
+    let markPrepareStarted!: () => void;
+    const prepareGate = new Promise<void>((resolve) => {
+      releasePrepare = resolve;
+    });
+    const prepareStarted = new Promise<void>((resolve) => {
+      markPrepareStarted = resolve;
+    });
+    const context = new (class extends DeterministicContextPort {
+      override async prepare(request: Parameters<ContextPort['prepare']>[0]) {
+        markPrepareStarted();
+        await prepareGate;
+        return deterministic.prepare(request);
+      }
+    })();
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, 1_500, eligibleContext);
+    const input = {
+      turnId: 'end-race-turn',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-end-race-turn',
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      taskText: 'end while Context is preparing',
+      currentCwd: null,
+      signal: new AbortController().signal,
+    } as const;
+
+    const pending = runtime.requestContextForRun(input, () => 'ALLOWED');
+    await prepareStarted;
+    const preparing = runtime.listRuns({ agentRegistrationId: 'agent-1', state: 'OPEN', after: null, limit: 1 }).runs[0] ?? null;
+    expect(preparing).not.toBeNull();
+    expect(
+      runtime.controls.end({
+        runId: preparing!.runId,
+        commandId: '44444444-4444-4444-8444-444444444444',
+        expectedRevision: preparing!.revision,
+        endedAtMs: 100,
+      }),
+    ).toMatchObject({ outcome: 'ENDED', changed: true });
+    releasePrepare();
+
+    await expect(pending).resolves.toMatchObject({
+      record: { runId: preparing!.runId },
+      delivery: { outcome: 'REJECTED', detailCode: 'REJECTED' },
+      content: null,
+    });
+    expect(runtime.findRun(preparing!.runId)).toMatchObject({ state: 'ENDED', closeReason: 'USER_END_COORDINATION' });
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_run_fact_links WHERE run_id = ?', preparing!.runId)?.count).toBe(0);
   });
 
   it('keeps every accepted timeout and worker failure as Run-first history without a Context Pack', async () => {

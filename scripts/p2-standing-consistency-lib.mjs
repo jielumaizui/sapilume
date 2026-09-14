@@ -183,15 +183,24 @@ function p3Summary(execution) {
   ) {
     currentSlice = slices['03'] === 'IMPLEMENTED' ? 'P3_03_IMPLEMENTED' : 'P3_03_IN_PROGRESS';
     nextSlice = 'P3_04_NOT_STARTED';
+  } else if (
+    slices['01'] === 'IMPLEMENTED' &&
+    slices['02'] === 'IMPLEMENTED' &&
+    slices['03'] === 'IMPLEMENTED' &&
+    ['IN_PROGRESS', 'IMPLEMENTED'].includes(slices['04']) &&
+    ['05', '06'].every((slice) => slices[slice] === NOT_STARTED)
+  ) {
+    currentSlice = slices['04'] === 'IMPLEMENTED' ? 'P3_04_IMPLEMENTED' : 'P3_04_IN_PROGRESS';
+    nextSlice = 'P3_05_NOT_STARTED';
   } else {
     return null;
   }
   return {
     currentSlice,
     nextSlice,
-    migrationMaximums: [currentSlice.startsWith('P3_03') ? 35 : 34],
+    migrationMaximums: [currentSlice.startsWith('P3_04') ? 36 : currentSlice.startsWith('P3_03') ? 35 : 34],
     connectorVersions: [15],
-    restoreSchemaVersion: currentSlice.startsWith('P3_03') ? 35 : 34,
+    restoreSchemaVersion: currentSlice.startsWith('P3_04') ? 36 : currentSlice.startsWith('P3_03') ? 35 : 34,
   };
 }
 

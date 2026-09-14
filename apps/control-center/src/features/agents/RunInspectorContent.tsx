@@ -1,17 +1,26 @@
-import type { AgentRunDeletionPreviewResponse, AgentRunDetailResponse, AgentRunFeedbackResponse } from '@sapilume/core/control-center/agent-runtime-contract';
+import type {
+  AgentRunDeletionPreviewResponse,
+  AgentRunDetailResponse,
+  AgentRunFeedbackResponse,
+  AgentRunStopResponse,
+} from '@sapilume/core/control-center/agent-runtime-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { useEffect, useRef, useState } from 'react';
 import { agentRuntimeClient } from '../../api/agent-runtime-client';
-import { commandErrorText } from '../../api/command-error';
+import { commandErrorText, commandWasDefinitelyRejected } from '../../api/command-error';
+import { ApiCommandError } from '../../api/transport';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translateAgent as t } from '../../i18n/agents';
 import { useInspector } from '../../inspector/InspectorProvider';
+import { RunSuggestionSection } from './RunSuggestionSection';
 
 function dateTime(value: number, locale: Locale): string {
   return new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(value));
 }
+
+type RunSuggestion = NonNullable<AgentRunDetailResponse['suggestion']>;
 
 export function RunInspectorContent({ runId, locale }: { runId: string; locale: Locale }) {
   const { closeInspector } = useInspector();
@@ -28,11 +37,22 @@ export function RunInspectorContent({ runId, locale }: { runId: string; locale: 
   const [feedbackResult, setFeedbackResult] = useState<AgentRunFeedbackResponse | null>(null);
   const [feedbackError, setFeedbackError] = useState<unknown | null>(null);
   const [savingFeedback, setSavingFeedback] = useState(false);
+  const [endAttempt, setEndAttempt] = useState<{ commandId: string; expectedRevision: number } | null>(null);
+  const [ending, setEnding] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [dismissing, setDismissing] = useState(false);
+  const [stopResult, setStopResult] = useState<AgentRunStopResponse | null>(null);
+  const [controlError, setControlError] = useState<unknown | null>(null);
+  const [suggestionError, setSuggestionError] = useState<unknown | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const factsRequest = useRef<AbortController | null>(null);
+  const refreshSequence = useRef(0);
+  const activeRunId = useRef(runId);
+  activeRunId.current = runId;
 
   useEffect(() => {
     const controller = new AbortController();
+    refreshSequence.current += 1;
     factsRequest.current?.abort();
     setDetail(null);
     setPreview(null);
@@ -45,6 +65,13 @@ export function RunInspectorContent({ runId, locale }: { runId: string; locale: 
     setFeedbackResult(null);
     setFeedbackError(null);
     setSavingFeedback(false);
+    setEndAttempt(null);
+    setEnding(false);
+    setStopping(false);
+    setDismissing(false);
+    setStopResult(null);
+    setControlError(null);
+    setSuggestionError(null);
     setLoading(true);
     setError(null);
     void agentRuntimeClient
@@ -60,16 +87,39 @@ export function RunInspectorContent({ runId, locale }: { runId: string; locale: 
     };
   }, [runId]);
 
+  const refreshDetail = async (requestedRunId: string) => {
+    const sequence = ++refreshSequence.current;
+    const refreshed = await agentRuntimeClient.inspectRun(requestedRunId);
+    if (activeRunId.current !== requestedRunId || refreshSequence.current !== sequence) return;
+    setDetail((current) => (current === null || current.run.runId !== requestedRunId || refreshed.run.revision < current.run.revision ? current : refreshed));
+  };
+
   if (loading && detail === null) return <p role="status">{t('agentRunsLoading', locale)}</p>;
   if (detail === null) return <p role="alert">{error === null ? t('agentRunUnavailable', locale) : commandErrorText(error, locale)}</p>;
 
   const run = detail.run;
+  const suggestion = detail.suggestion;
   const beginPreview = () => {
+    const requestedRunId = run.runId;
     setError(null);
-    void agentRuntimeClient.previewDeletion(run.runId, run.revision).then((result) => {
-      setDeleteCommandId(globalThis.crypto.randomUUID());
-      setPreview(result);
-    }, setError);
+    void agentRuntimeClient.previewDeletion(requestedRunId, run.revision).then(
+      (result) => {
+        if (activeRunId.current !== requestedRunId) return;
+        setDeleteCommandId(globalThis.crypto.randomUUID());
+        setPreview(result);
+      },
+      async (failure) => {
+        if (activeRunId.current !== requestedRunId) return;
+        setError(failure);
+        if (!(failure instanceof ApiCommandError && failure.code === 'AGENT_RUN_REVISION_CONFLICT')) return;
+        try {
+          await refreshDetail(requestedRunId);
+          if (activeRunId.current === requestedRunId) setError(null);
+        } catch (refreshFailure) {
+          if (activeRunId.current === requestedRunId) setError(refreshFailure);
+        }
+      },
+    );
   };
   const confirmDelete = () => {
     if (preview === null || deleteCommandId === null) return;
@@ -141,9 +191,150 @@ export function RunInspectorContent({ runId, locale }: { runId: string; locale: 
       }, setFeedbackError)
       .finally(() => setSavingFeedback(false));
   };
-
+  const endCoordination = () => {
+    const requestedRunId = run.runId;
+    const attempt = endAttempt ?? { commandId: globalThis.crypto.randomUUID(), expectedRevision: run.revision };
+    setEndAttempt(attempt);
+    setEnding(true);
+    setControlError(null);
+    void agentRuntimeClient
+      .endCoordination(requestedRunId, attempt)
+      .then(
+        async (result) => {
+          if (activeRunId.current !== requestedRunId) return;
+          setEndAttempt(null);
+          setDetail((current) =>
+            current === null || current.run.runId !== requestedRunId
+              ? current
+              : {
+                  ...current,
+                  run: {
+                    ...current.run,
+                    revision: Math.max(current.run.revision, result.runRevision),
+                    state: 'ENDED',
+                    closeReason: result.closeReason,
+                  },
+                  suggestion: null,
+                },
+          );
+          window.dispatchEvent(new Event('sapilume:agent-runs-changed'));
+          try {
+            await refreshDetail(requestedRunId);
+          } catch (failure) {
+            if (activeRunId.current === requestedRunId) setControlError(failure);
+          }
+        },
+        async (failure) => {
+          if (activeRunId.current !== requestedRunId) return;
+          if (commandWasDefinitelyRejected(failure)) setEndAttempt(null);
+          setControlError(failure);
+          if (!(failure instanceof ApiCommandError && failure.code === 'AGENT_RUN_REVISION_CONFLICT')) return;
+          try {
+            await refreshDetail(requestedRunId);
+          } catch (refreshFailure) {
+            if (activeRunId.current === requestedRunId) setControlError(refreshFailure);
+          }
+        },
+      )
+      .finally(() => {
+        if (activeRunId.current === requestedRunId) setEnding(false);
+      });
+  };
+  const stopExternalRun = () => {
+    const requestedRunId = run.runId;
+    setStopping(true);
+    setControlError(null);
+    void agentRuntimeClient
+      .stopRun(requestedRunId)
+      .then(
+        async (result) => {
+          if (activeRunId.current !== requestedRunId) return;
+          setStopResult(result);
+          try {
+            await refreshDetail(requestedRunId);
+          } catch (failure) {
+            if (activeRunId.current === requestedRunId) setControlError(failure);
+          }
+        },
+        (failure) => {
+          if (activeRunId.current === requestedRunId) setControlError(failure);
+        },
+      )
+      .finally(() => {
+        if (activeRunId.current === requestedRunId) setStopping(false);
+      });
+  };
+  const dismissSuggestion = (suggestion: RunSuggestion) => {
+    const requestedRunId = run.runId;
+    setDismissing(true);
+    setSuggestionError(null);
+    void agentRuntimeClient
+      .dismissSuggestion(requestedRunId, suggestion.reason)
+      .then(
+        async (result) => {
+          if (activeRunId.current !== requestedRunId) return;
+          setDetail((current) =>
+            current === null || current.run.runId !== requestedRunId
+              ? current
+              : {
+                  ...current,
+                  run: { ...current.run, revision: result.runRevision, dismissedReasons: result.dismissedReasons },
+                  suggestion: null,
+                },
+          );
+          window.dispatchEvent(new Event('sapilume:agent-runs-changed'));
+          try {
+            await refreshDetail(requestedRunId);
+          } catch (failure) {
+            if (activeRunId.current === requestedRunId) setSuggestionError(failure);
+          }
+        },
+        (failure) => {
+          if (activeRunId.current === requestedRunId) setSuggestionError(failure);
+        },
+      )
+      .finally(() => {
+        if (activeRunId.current === requestedRunId) setDismissing(false);
+      });
+  };
   return (
     <div className={inspector.stack}>
+      {suggestion === null ? null : (
+        <RunSuggestionSection
+          key={`${run.runId}:${suggestion.reason}:${suggestion.targetPackId ?? ''}`}
+          runId={run.runId}
+          suggestion={suggestion}
+          locale={locale}
+          dismissing={dismissing}
+          dismissalError={suggestionError}
+          onDismiss={() => dismissSuggestion(suggestion)}
+        />
+      )}
+      <section>
+        <p className={primitives.eyebrow}>{t('agentRunControls', locale)}</p>
+        <p>{t('agentRunControlsBoundary', locale)}</p>
+        <div className={inspector.actionRow}>
+          {run.state === 'OPEN' ? (
+            <button type="button" disabled={ending} onClick={endCoordination}>
+              {t(ending ? 'agentRunEndingCoordination' : 'agentRunEndCoordination', locale)}
+            </button>
+          ) : null}
+          <button type="button" disabled={stopping} onClick={stopExternalRun}>
+            {t(stopping ? 'agentRunStoppingExternal' : 'agentRunStopExternal', locale)}
+          </button>
+        </div>
+        {run.state === 'ENDED' ? (
+          <p role="status">
+            {t('agentRunCoordinationEnded', locale)} · {run.closeReason}
+          </p>
+        ) : null}
+        {stopResult === null ? null : (
+          <p role="status">
+            {t('agentRunStopUnsupported', locale)} · {stopResult.outcome}
+          </p>
+        )}
+        {controlError === null ? null : <p role="alert">{commandErrorText(controlError, locale)}</p>}
+      </section>
       <section>
         <p className={primitives.eyebrow}>{t('agentRunIdentity', locale)}</p>
         <p>{t('agentRunTurnBounded', locale)}</p>
@@ -166,19 +357,20 @@ export function RunInspectorContent({ runId, locale }: { runId: string; locale: 
           </div>
         </dl>
       </section>
-      <section>
+      <section id="run-context-attempts">
         <p className={primitives.eyebrow}>{t('agentRunContextAttempts', locale)}</p>
         {detail.exposures.length === 0 ? (
           <p>{t('agentRunNoContext', locale)}</p>
         ) : (
           <dl className={inspector.factList}>
             {detail.exposures.map((exposure) => (
-              <div key={exposure.exposureId}>
+              <div id={`run-context-attempt-${exposure.exposureId}`} key={exposure.exposureId}>
                 <dt>
                   #{exposure.attemptNo} · {exposure.requestKind}
                 </dt>
                 <dd>
                   {exposure.outcome ?? exposure.status} · {exposure.handoff}
+                  {exposure.contextPackIdentity === null ? '' : ` · ${exposure.contextPackIdentity}`}
                   {exposure.handoff === 'REPORTED' ? ` · ${t('agentRunHandoffCaveat', locale)}` : ''}
                 </dd>
               </div>

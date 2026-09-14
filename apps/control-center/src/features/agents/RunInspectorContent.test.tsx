@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import type { AgentRunDetailResponse } from '@sapilume/core/control-center/agent-runtime-contract';
+import type { ContextPackExplanationResponse } from '@sapilume/core/control-center/context-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,23 +10,31 @@ import { RunInspectorContent } from './RunInspectorContent';
 
 const mocks = vi.hoisted(() => ({
   closeInspector: vi.fn(),
+  contextPackExplanation: vi.fn(),
   deleteRun: vi.fn(),
+  dismissSuggestion: vi.fn(),
+  endCoordination: vi.fn(),
   inspectRun: vi.fn(),
   listRunFacts: vi.fn(),
   previewDeletion: vi.fn(),
   recordFeedback: vi.fn(),
+  stopRun: vi.fn(),
 }));
 
 vi.mock('../../api/agent-runtime-client', () => ({
   agentRuntimeClient: {
     deleteRun: mocks.deleteRun,
+    dismissSuggestion: mocks.dismissSuggestion,
+    endCoordination: mocks.endCoordination,
     inspectRun: mocks.inspectRun,
     listRunFacts: mocks.listRunFacts,
     previewDeletion: mocks.previewDeletion,
     recordFeedback: mocks.recordFeedback,
+    stopRun: mocks.stopRun,
   },
 }));
-vi.mock('../../inspector/InspectorProvider', () => ({ useInspector: () => ({ closeInspector: mocks.closeInspector }) }));
+vi.mock('../../api/context-client', () => ({ contextClient: { contextPackExplanation: mocks.contextPackExplanation } }));
+vi.mock('../../inspector/InspectorProvider', () => ({ useInspector: () => ({ closeInspector: mocks.closeInspector, openInspector: vi.fn() }) }));
 
 const detail: AgentRunDetailResponse = {
   run: {
@@ -38,6 +47,7 @@ const detail: AgentRunDetailResponse = {
     state: 'ENDED',
     closeReason: 'NATIVE_TURN_END',
     runStopResult: null,
+    dismissedReasons: [],
     createdAtMs: 1_700_000_000_000,
     lastObservedAtMs: 1_700_000_000_100,
     closedAtMs: 1_700_000_000_100,
@@ -81,12 +91,89 @@ const detail: AgentRunDetailResponse = {
     },
   ],
   nextFactCursor: null,
+  suggestion: null,
+};
+
+const explanation: ContextPackExplanationResponse = {
+  packId: 'pack-id-1',
+  packIdentity: 'pack-1',
+  runId: 'run-1',
+  nativeTurnId: 'native-turn-1',
+  evaluatedAtMs: 1_700_000_000_000,
+  status: 'FROZEN',
+  truncated: false,
+  retrievalTrace: {
+    evaluatedAtMs: 1_700_000_000_000,
+    cognitionWatermark: '7',
+    contextWatermark: 1,
+    eligibilityDigest: '0'.repeat(64),
+    deletionGeneration: 0,
+    rejectionCounts: { DELIVERY_DENIED: 0, INFLUENCE_NOT_RETRIEVAL: 0, NOT_YET_EFFECTIVE: 0, TEMPORALLY_EXPIRED: 0 },
+    eligibleCount: 1,
+    lexicalCandidateCount: 1,
+    lexicalState: 'USED',
+    vectorCandidateCount: 0,
+    vectorState: 'DISABLED_INDEX',
+    vectorReceipt: null,
+    relationCandidateCount: 0,
+    relationState: 'NOT_USED_NO_MATCHES',
+    rerankCandidateCount: 0,
+    rerankState: 'DISABLED_PROFILE',
+    rerankReceipt: null,
+  },
+  evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'PROFILE_UNAVAILABLE' },
+  selectedDecision: null,
+  decisions: [
+    {
+      cognitionId: 'cognition-1',
+      cognitiveRevisionId: 'revision-1',
+      outcome: 'EXCLUDED',
+      reasonCodes: ['EXCLUDED_APPLICABILITY_MISMATCH'],
+      item: {
+        cognitionId: 'cognition-1',
+        cognitiveRevisionId: 'revision-1',
+        statement: 'Use only for the billing workflow.',
+        type: 'USER_KNOWLEDGE',
+        applicabilitySummary: 'Billing workflow only',
+        allowedInfluence: ['RETRIEVAL'],
+        temporalSummary: 'current',
+        uncertainty: 0,
+        provenanceHealth: 'HEALTHY',
+        evidenceState: 'PACKAGED',
+        evidenceSpans: [
+          {
+            evidenceSpanId: 'span-1',
+            sourceRevisionId: 'source-revision-1',
+            sourceId: 'source-1',
+            revisionSeq: 1,
+            fragmentOrdinal: 0,
+            role: 'USER',
+            linkRole: 'BASIS',
+            linkOrdinal: 0,
+            startUtf8Byte: 0,
+            endUtf8Byte: 8,
+            quoteSha256: '1'.repeat(64),
+            lineStart: 1,
+            lineEnd: 1,
+          },
+        ],
+      },
+    },
+  ],
 };
 
 function button(container: HTMLElement, label: string): HTMLButtonElement {
   const match = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label);
   if (match === undefined) throw new Error(`Missing button: ${label}`);
   return match;
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
 }
 
 describe('RunInspectorContent', () => {
@@ -96,6 +183,7 @@ describe('RunInspectorContent', () => {
   beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
+    mocks.contextPackExplanation.mockResolvedValue(explanation);
     mocks.inspectRun.mockResolvedValue(detail);
     mocks.listRunFacts.mockResolvedValue({ facts: [], nextCursor: null });
     mocks.previewDeletion.mockResolvedValue({
@@ -119,6 +207,24 @@ describe('RunInspectorContent', () => {
       evidenceId: 'feedback-evidence-1',
       evidenceSpanId: 'feedback-span-1',
     });
+    mocks.dismissSuggestion.mockResolvedValue({
+      runId: 'run-1',
+      runRevision: 5,
+      changed: true,
+      dismissedReasons: ['CONTEXT_ATTEMPT_FAILED'],
+    });
+    mocks.endCoordination.mockResolvedValue({
+      runId: 'run-1',
+      runRevision: 5,
+      outcome: 'ENDED',
+      changed: true,
+      closeReason: 'USER_END_COORDINATION',
+    });
+    mocks.stopRun.mockResolvedValue({
+      runId: 'run-1',
+      outcome: 'UNSUPPORTED_BY_CONNECTOR',
+      detail: 'connector does not expose a supported native stop surface',
+    });
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -139,7 +245,7 @@ describe('RunInspectorContent', () => {
   it('shows exact historical references and the handoff caveat without claiming external use', async () => {
     await renderInspector();
     expect(mocks.inspectRun).toHaveBeenCalledWith('run-1', expect.any(AbortSignal));
-    expect(container.textContent).toContain('PREPARED · REPORTED · Connector reported handoff; Agent use was not observed');
+    expect(container.textContent).toContain('PREPARED · REPORTED · pack-1 · Connector reported handoff; Agent use was not observed');
     expect(container.textContent).toContain('CONTEXT_COGNITIONrevision-1');
     expect(container.textContent).toContain('Sources and cognition remain by default.');
   });
@@ -193,6 +299,277 @@ describe('RunInspectorContent', () => {
     expect(container.textContent).toContain('revision-1');
     expect(container.textContent).toContain('revision-2');
     expect(container.textContent).not.toContain('Load more fact references');
+  });
+
+  it('keeps coordination end, external stop and bounded suggestion dismissal as separate controls', async () => {
+    const openDetail: AgentRunDetailResponse = {
+      ...detail,
+      run: {
+        ...detail.run,
+        state: 'OPEN',
+        closeReason: null,
+        closedAtMs: null,
+      },
+      suggestion: {
+        reason: 'CONTEXT_ATTEMPT_FAILED',
+        detailCode: 'DELIVERY_TIMEOUT',
+        targetPackId: null,
+        canRequestExplicitContext: true,
+      },
+    };
+    const afterStop: AgentRunDetailResponse = {
+      ...openDetail,
+      run: { ...openDetail.run, revision: 5, runStopResult: 'UNSUPPORTED_BY_CONNECTOR' },
+    };
+    mocks.inspectRun.mockResolvedValueOnce(openDetail).mockResolvedValueOnce(afterStop);
+    mocks.dismissSuggestion.mockResolvedValueOnce({
+      runId: 'run-1',
+      runRevision: 6,
+      changed: true,
+      dismissedReasons: ['CONTEXT_ATTEMPT_FAILED'],
+    });
+    mocks.endCoordination.mockRejectedValueOnce(new ApiCommandError('COMMAND_OUTCOME_UNKNOWN', 503, undefined)).mockResolvedValueOnce({
+      runId: 'run-1',
+      runRevision: 7,
+      outcome: 'ENDED',
+      changed: false,
+      closeReason: 'USER_END_COORDINATION',
+    });
+    await renderInspector();
+
+    const suggestionLink = container.querySelector<HTMLAnchorElement>('a[href="/system"]');
+    expect(suggestionLink?.textContent).toBe('Review the relevant settings or evidence');
+    expect(container.textContent).toContain('Sapilume will not retry automatically.');
+
+    await act(async () => button(container, 'Request external Agent stop').click());
+    expect(mocks.stopRun).toHaveBeenCalledWith('run-1');
+    expect(mocks.inspectRun).toHaveBeenLastCalledWith('run-1');
+    expect(container.textContent).toContain('The external Agent cannot be stopped here');
+    expect(container.textContent).toContain('End Sapilume coordination');
+
+    await act(async () => button(container, 'Dismiss this suggestion type').click());
+    expect(mocks.dismissSuggestion).toHaveBeenCalledWith('run-1', 'CONTEXT_ATTEMPT_FAILED');
+    expect(container.textContent).not.toContain('Current suggestion');
+
+    await act(async () => button(container, 'End Sapilume coordination').click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('COMMAND_OUTCOME_UNKNOWN');
+    await act(async () => button(container, 'End Sapilume coordination').click());
+
+    expect(mocks.endCoordination).toHaveBeenCalledTimes(2);
+    expect(mocks.endCoordination.mock.calls[0]?.[1]).toEqual(mocks.endCoordination.mock.calls[1]?.[1]);
+    expect(mocks.endCoordination.mock.calls[0]?.[1]).toEqual({
+      commandId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
+      expectedRevision: 6,
+    });
+    expect(container.textContent).toContain('Sapilume coordination ended · USER_END_COORDINATION');
+  });
+
+  it('reloads an explicitly stale end revision and uses a new command for the refreshed Run', async () => {
+    const openDetail: AgentRunDetailResponse = {
+      ...detail,
+      run: { ...detail.run, state: 'OPEN', closeReason: null, closedAtMs: null },
+    };
+    mocks.inspectRun.mockResolvedValueOnce(openDetail).mockResolvedValueOnce({
+      ...openDetail,
+      run: { ...openDetail.run, revision: 5 },
+    });
+    mocks.endCoordination.mockRejectedValueOnce(new ApiCommandError('AGENT_RUN_REVISION_CONFLICT', 409, undefined)).mockResolvedValueOnce({
+      runId: 'run-1',
+      runRevision: 6,
+      outcome: 'ENDED',
+      changed: true,
+      closeReason: 'USER_END_COORDINATION',
+    });
+    await renderInspector();
+
+    await act(async () => button(container, 'End Sapilume coordination').click());
+    expect(mocks.inspectRun).toHaveBeenLastCalledWith('run-1');
+    await act(async () => button(container, 'End Sapilume coordination').click());
+
+    const firstAttempt = mocks.endCoordination.mock.calls[0]?.[1] as { commandId: string; expectedRevision: number };
+    const secondAttempt = mocks.endCoordination.mock.calls[1]?.[1] as { commandId: string; expectedRevision: number };
+    expect(firstAttempt.expectedRevision).toBe(4);
+    expect(secondAttempt.expectedRevision).toBe(5);
+    expect(secondAttempt.commandId).not.toBe(firstAttempt.commandId);
+  });
+
+  it('refreshes the authoritative revision after end before previewing deletion', async () => {
+    const openDetail: AgentRunDetailResponse = {
+      ...detail,
+      run: { ...detail.run, state: 'OPEN', closeReason: null, closedAtMs: null },
+    };
+    const endedAfterLateTerminal: AgentRunDetailResponse = {
+      ...detail,
+      run: { ...detail.run, revision: 8, closeReason: 'USER_END_COORDINATION' },
+    };
+    mocks.inspectRun.mockResolvedValueOnce(openDetail).mockResolvedValueOnce(endedAfterLateTerminal);
+    mocks.endCoordination.mockResolvedValueOnce({
+      runId: 'run-1',
+      runRevision: 5,
+      outcome: 'ENDED',
+      changed: true,
+      closeReason: 'USER_END_COORDINATION',
+    });
+    await renderInspector();
+
+    await act(async () => button(container, 'End Sapilume coordination').click());
+    await act(async () => button(container, 'Preview deletion').click());
+
+    expect(mocks.previewDeletion).toHaveBeenCalledWith('run-1', 8);
+  });
+
+  it('does not let an older same-Run refresh overwrite a newer dismissal refresh', async () => {
+    const openDetail: AgentRunDetailResponse = {
+      ...detail,
+      run: { ...detail.run, state: 'OPEN', closeReason: null, closedAtMs: null },
+      suggestion: {
+        reason: 'DELIVERY_ACCESS_UNAVAILABLE',
+        detailCode: 'AGENT_CONNECTION_UNAVAILABLE',
+        targetPackId: null,
+        canRequestExplicitContext: false,
+      },
+    };
+    const staleStopRefresh = deferred<AgentRunDetailResponse>();
+    const currentAfterDismissal: AgentRunDetailResponse = {
+      ...openDetail,
+      run: { ...openDetail.run, revision: 6, dismissedReasons: ['DELIVERY_ACCESS_UNAVAILABLE'] },
+      suggestion: {
+        reason: 'CONTEXT_ATTEMPT_FAILED',
+        detailCode: 'DELIVERY_TIMEOUT',
+        targetPackId: null,
+        canRequestExplicitContext: false,
+      },
+    };
+    mocks.inspectRun.mockResolvedValueOnce(openDetail).mockReturnValueOnce(staleStopRefresh.promise).mockResolvedValueOnce(currentAfterDismissal);
+    mocks.dismissSuggestion.mockResolvedValueOnce({
+      runId: 'run-1',
+      runRevision: 6,
+      changed: true,
+      dismissedReasons: ['DELIVERY_ACCESS_UNAVAILABLE'],
+    });
+    await renderInspector();
+
+    await act(async () => button(container, 'Request external Agent stop').click());
+    await act(async () => button(container, 'Dismiss this suggestion type').click());
+    await act(async () => staleStopRefresh.resolve({ ...openDetail, run: { ...openDetail.run, revision: 5 } }));
+
+    expect(container.textContent).toContain('The latest Context attempt did not succeed');
+    await act(async () => button(container, 'End Sapilume coordination').click());
+    expect(mocks.endCoordination.mock.calls.at(-1)?.[1]).toEqual(expect.objectContaining({ expectedRevision: 6 }));
+  });
+
+  it('shows the next valid suggestion after dismissal and opens its exact frozen Context basis', async () => {
+    const openDetail: AgentRunDetailResponse = {
+      ...detail,
+      run: { ...detail.run, state: 'OPEN', closeReason: null, closedAtMs: null },
+      suggestion: {
+        reason: 'DELIVERY_ACCESS_UNAVAILABLE',
+        detailCode: 'CONTEXT_DELIVERY_PERMISSION_MISSING',
+        targetPackId: null,
+        canRequestExplicitContext: false,
+      },
+    };
+    const nextDetail: AgentRunDetailResponse = {
+      ...openDetail,
+      run: { ...openDetail.run, revision: 5, dismissedReasons: ['DELIVERY_ACCESS_UNAVAILABLE'] },
+      suggestion: {
+        reason: 'EVIDENCE_GAP_OR_CONFLICT',
+        detailCode: 'CONFLICTING_CURRENT_COGNITION',
+        targetPackId: 'pack-id-1',
+        canRequestExplicitContext: false,
+      },
+    };
+    mocks.inspectRun.mockResolvedValueOnce(openDetail).mockResolvedValueOnce(nextDetail);
+    mocks.dismissSuggestion.mockResolvedValueOnce({
+      runId: 'run-1',
+      runRevision: 5,
+      changed: true,
+      dismissedReasons: ['DELIVERY_ACCESS_UNAVAILABLE'],
+    });
+    await renderInspector();
+
+    await act(async () => button(container, 'Dismiss this suggestion type').click());
+
+    expect(container.textContent).toContain('The latest Context contains an evidence gap or conflict');
+    await act(async () => button(container, 'Review the relevant settings or evidence').click());
+
+    expect(mocks.contextPackExplanation).toHaveBeenCalledWith('pack-id-1', undefined, expect.any(AbortSignal));
+    expect(container.textContent).toContain('Frozen Context · pack-1');
+    expect(container.textContent).toContain('EXCLUDED_APPLICABILITY_MISMATCH');
+    expect(container.textContent).toContain('Billing workflow only');
+    expect(button(container, 'Open exact evidence 1 · BASIS')).toBeTruthy();
+  });
+
+  it('ignores an exact-evidence response after another Run is selected', async () => {
+    const runOne: AgentRunDetailResponse = {
+      ...detail,
+      run: { ...detail.run, state: 'OPEN', closeReason: null, closedAtMs: null },
+      suggestion: {
+        reason: 'EVIDENCE_GAP_OR_CONFLICT',
+        detailCode: 'CONFLICTING_CURRENT_COGNITION',
+        targetPackId: 'pack-id-1',
+        canRequestExplicitContext: false,
+      },
+    };
+    const runTwo: AgentRunDetailResponse = {
+      ...runOne,
+      run: { ...runOne.run, runId: 'run-2', agentRegistrationId: 'registration-claude' },
+    };
+    const oldExplanation = deferred<ContextPackExplanationResponse>();
+    mocks.inspectRun.mockResolvedValueOnce(runOne).mockResolvedValueOnce(runTwo);
+    mocks.contextPackExplanation.mockReturnValueOnce(oldExplanation.promise);
+    await renderInspector();
+
+    await act(async () => button(container, 'Review the relevant settings or evidence').click());
+    await act(async () => root.render(<RunInspectorContent runId="run-2" locale="en" />));
+    await act(async () => oldExplanation.resolve(explanation));
+
+    expect(container.textContent).toContain('registration-claude');
+    expect(container.textContent).not.toContain('Frozen Context');
+  });
+
+  it('ignores late end, stop and dismissal responses after another Run is selected', async () => {
+    const runOne: AgentRunDetailResponse = {
+      ...detail,
+      run: { ...detail.run, state: 'OPEN', closeReason: null, closedAtMs: null },
+      suggestion: { reason: 'CONTEXT_ATTEMPT_FAILED', detailCode: 'DELIVERY_TIMEOUT', targetPackId: null, canRequestExplicitContext: false },
+    };
+    const runTwo: AgentRunDetailResponse = {
+      ...runOne,
+      run: { ...runOne.run, runId: 'run-2', agentRegistrationId: 'registration-claude' },
+      suggestion: {
+        reason: 'DELIVERY_ACCESS_UNAVAILABLE',
+        detailCode: 'AGENT_CONNECTION_UNAVAILABLE',
+        targetPackId: null,
+        canRequestExplicitContext: false,
+      },
+    };
+    const end = deferred<Awaited<ReturnType<typeof mocks.endCoordination>>>();
+    const stop = deferred<Awaited<ReturnType<typeof mocks.stopRun>>>();
+    const dismissal = deferred<Awaited<ReturnType<typeof mocks.dismissSuggestion>>>();
+    mocks.inspectRun.mockResolvedValueOnce(runOne).mockResolvedValueOnce(runTwo);
+    mocks.endCoordination.mockReturnValueOnce(end.promise);
+    mocks.stopRun.mockReturnValueOnce(stop.promise);
+    mocks.dismissSuggestion.mockReturnValueOnce(dismissal.promise);
+    await renderInspector();
+
+    await act(async () => {
+      button(container, 'End Sapilume coordination').click();
+      button(container, 'Request external Agent stop').click();
+      button(container, 'Dismiss this suggestion type').click();
+    });
+    await act(async () => root.render(<RunInspectorContent runId="run-2" locale="en" />));
+    await act(async () => {
+      end.resolve({ runId: 'run-1', runRevision: 5, outcome: 'ENDED', changed: true, closeReason: 'USER_END_COORDINATION' });
+      stop.resolve({ runId: 'run-1', outcome: 'UNSUPPORTED_BY_CONNECTOR', detail: 'stale stop result' });
+      dismissal.resolve({ runId: 'run-1', runRevision: 5, changed: true, dismissedReasons: ['CONTEXT_ATTEMPT_FAILED'] });
+      await Promise.all([end.promise, stop.promise, dismissal.promise]);
+    });
+
+    expect(container.textContent).toContain('registration-claude');
+    expect(container.textContent).toContain('AGENT_CONNECTION_UNAVAILABLE');
+    expect(container.textContent).not.toContain('Sapilume coordination ended');
+    expect(container.textContent).not.toContain('stale stop result');
   });
 
   it('keeps the opened Exposure and command identity while retrying feedback, then reports the local Source', async () => {
@@ -301,7 +678,7 @@ describe('RunInspectorContent', () => {
     await renderInspector();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('The request failed.');
 
-    mocks.inspectRun.mockResolvedValueOnce({ ...detail, exposures: [], facts: [] });
+    mocks.inspectRun.mockResolvedValueOnce({ ...detail, run: { ...detail.run, runId: 'run-2' }, exposures: [], facts: [] });
     await act(async () => root.render(<RunInspectorContent runId="run-2" locale="en" />));
     expect(container.textContent).toContain('No Context delivery');
     expect(container.textContent).toContain('No fact references are available yet.');

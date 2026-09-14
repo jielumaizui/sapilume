@@ -13,6 +13,7 @@ export const RUN_COLUMNS = `SELECT run_id, run_key, turn_id, restore_epoch, revi
   context_permission_generation, deletion_generation_observed,
   refresh_limit, context_config_revision, context_timeout_ms, context_max_items, context_max_chars,
   observability, state, stop_observed_at_ms, close_reason, run_stop_result,
+  end_command_id, dismissed_reasons,
   created_at_ms, last_observed_at_ms, closed_at_ms`;
 
 export interface RunRow {
@@ -40,12 +41,20 @@ export interface RunRow {
   stop_observed_at_ms: number | null;
   close_reason: string | null;
   run_stop_result: string | null;
+  end_command_id: string | null;
+  dismissed_reasons: string;
   created_at_ms: number;
   last_observed_at_ms: number;
   closed_at_ms: number | null;
 }
 
 export function parseRunRow(row: RunRow): RunCoordinationRecord {
+  let dismissedReasons: unknown;
+  try {
+    dismissedReasons = JSON.parse(row.dismissed_reasons);
+  } catch {
+    throw new AgentRuntimeStateCorrupt();
+  }
   const parsed = RunCoordinationRecordSchema.safeParse({
     runId: row.run_id,
     runKey: row.run_key,
@@ -71,6 +80,8 @@ export function parseRunRow(row: RunRow): RunCoordinationRecord {
     stopObservedAtMs: row.stop_observed_at_ms,
     closeReason: row.close_reason,
     runStopResult: row.run_stop_result,
+    endCommandId: row.end_command_id,
+    dismissedReasons,
     createdAtMs: row.created_at_ms,
     lastObservedAtMs: row.last_observed_at_ms,
     closedAtMs: row.closed_at_ms,

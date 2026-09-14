@@ -653,7 +653,7 @@ describe('vertical clients F1-02 commands', () => {
           idempotencyKey: 'topic-request-1',
         }),
       ],
-      ['/api/v1/cognitions/cognition-1/collections/collection-1', 'DELETE', JSON.stringify({})],
+      ['/api/v1/cognitions/cognition-1/collections/collection-1', 'DELETE', undefined],
       ['/api/v1/cognitions/cognition-1/delivery-exceptions/agent-1', 'PATCH', JSON.stringify({ decision: 'DENY' })],
     ]);
   });

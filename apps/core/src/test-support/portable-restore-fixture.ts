@@ -119,7 +119,7 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
       executableRootIdentity: rootIdentityV1(original.executableRoot, Error, hostPlatform),
       dataDir: data.dataDir,
       dataDirIdentity: data.dataDirIdentity,
-      schemaVersion: 35,
+      schemaVersion: 36,
       restoreEpoch: options.restoreEpoch ?? 0,
     };
     const payload = InstallationLifecyclePayloadSchema.parse({

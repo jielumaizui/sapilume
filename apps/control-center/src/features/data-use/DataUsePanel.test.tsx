@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import type { DataUseGrantView, DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
+import type { AgentRunsResponse } from '@sapilume/core/control-center/agent-runtime-contract';
 import { exactDataUseScope } from '@sapilume/core/data-lifecycle-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -34,7 +35,7 @@ function historyGrant(index: number): DataUseGrantView {
   };
 }
 
-const openRun = {
+const openRun: AgentRunsResponse['items'][number] = {
   runId: 'run-1',
   agentRegistrationId: 'agent-1',
   revision: 1,
@@ -44,11 +45,12 @@ const openRun = {
   state: 'OPEN',
   closeReason: null,
   runStopResult: null,
+  dismissedReasons: [],
   createdAtMs: 1,
   lastObservedAtMs: 1,
   closedAtMs: null,
   latestContext: null,
-} as const;
+};
 
 describe('DataUseGrantHistory', () => {
   let container: HTMLDivElement;

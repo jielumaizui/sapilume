@@ -11,9 +11,13 @@ import {
   AgentRunDeletionPreviewCommandSchema,
   AgentRunDeletionPreviewResponseSchema,
   AgentRunDetailResponseSchema,
+  AgentRunEndCoordinationCommandSchema,
+  AgentRunEndCoordinationResponseSchema,
   AgentRunFactsResponseSchema,
   AgentRunFeedbackCommandSchema,
   AgentRunFeedbackResponseSchema,
+  AgentRunSuggestionDismissalParamsSchema,
+  AgentRunSuggestionDismissalResponseSchema,
   AgentRunStopCommandSchema,
   AgentRunStopResponseSchema,
   AgentRunsResponseSchema,
@@ -21,7 +25,7 @@ import {
 import type { VerticalRouteContext } from './route-context.js';
 
 type AgentRuntimeRouteContext = VerticalRouteContext<
-  'activityLog' | 'agentRuntime' | 'runFeedback' | 'context' | 'dataLifecycle' | 'needsAttention' | 'transaction' | 'userControl',
+  'activityLog' | 'agentRuntime' | 'runFeedback' | 'context' | 'dataLifecycle' | 'needsAttention' | 'transaction' | 'userControl' | 'agentGateway',
   'requireWebSession'
 >;
 
@@ -51,10 +55,54 @@ function runSummary(run: RunCoordinationRecord, latest: ContextExposureRecord | 
     state: run.state,
     closeReason: run.closeReason,
     runStopResult: run.runStopResult === 'UNSUPPORTED_BY_CONNECTOR' ? run.runStopResult : null,
+    dismissedReasons: run.dismissedReasons,
     createdAtMs: run.createdAtMs,
     lastObservedAtMs: run.lastObservedAtMs,
     closedAtMs: run.closedAtMs,
     latestContext: latest === null ? null : { exposureId: latest.exposureId, status: latest.status, outcome: latest.outcome, handoff: latest.handoff },
+  };
+}
+
+function currentSuggestion(
+  context: AgentRuntimeRouteContext,
+  inspection: NonNullable<ReturnType<AgentRuntimeRouteContext['options']['agentRuntime']['inspectRun']>>,
+) {
+  const { options } = context;
+  if (inspection.run.state !== 'OPEN' || !inspection.run.initialContextEligible) return null;
+  const connection = options.userControl.getAgentConnection(inspection.run.agentRegistrationId);
+  const connectionAvailable = connection?.preference === 'enabled' && inspection.run.observability === 'OBSERVABLE';
+  const deliveryAccessAvailable = options.dataLifecycle
+    .listCurrentGrantedGrants('CONTEXT_DELIVERY', options.userControl.getState().userId)
+    .some((grant) => grant.scope.agent.mode === 'EXACT' && grant.scope.agent.value === inspection.run.agentRegistrationId);
+  const latestSettled = [...inspection.exposures].reverse().find((exposure) => exposure.status === 'SETTLED') ?? null;
+  const evidenceIssue =
+    latestSettled?.contextPackIdentity === null || latestSettled === null
+      ? null
+      : options.context.suggestionEvidenceIssue({
+          runId: inspection.run.runId,
+          nativeTurnId: inspection.run.nativeTurnId,
+          packIdentity: latestSettled.contextPackIdentity,
+        });
+  const suggestion = options.agentRuntime.controls.suggestion({
+    run: inspection.run,
+    latestExposure: latestSettled,
+    deliveryAccessAvailable,
+    connectionAvailable,
+    evidenceIssueDetailCode: evidenceIssue?.detailCode ?? null,
+  });
+  if (suggestion === null) return null;
+  const explicitRefreshes = inspection.exposures.filter((exposure) => exposure.requestKind === 'EXPLICIT_REFRESH').length;
+  return {
+    ...suggestion,
+    targetPackId: suggestion.reason === 'EVIDENCE_GAP_OR_CONFLICT' ? (evidenceIssue?.packId ?? null) : null,
+    canRequestExplicitContext:
+      suggestion.reason === 'CONTEXT_ATTEMPT_FAILED' &&
+      connection !== null &&
+      options.agentGateway.contextRefreshSurface(connection.agentType) === 'EXPLICIT_MCP_TOOL' &&
+      connectionAvailable &&
+      deliveryAccessAvailable &&
+      latestSettled !== null &&
+      explicitRefreshes < inspection.run.refreshLimit,
   };
 }
 
@@ -140,14 +188,19 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
       .strict()
       .safeParse(request.params);
     if (!params.success) return sendError(reply, 400, 'AGENT_RUN_ID_INVALID');
-    const inspection = options.agentRuntime.inspectRun(params.data.runId, 50);
-    if (inspection === null) return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
-    return AgentRunDetailResponseSchema.parse({
-      run: runSummary(inspection.run, inspection.exposures.at(-1) ?? null),
-      exposures: inspection.exposures.map(({ runId: _runId, requestId: _requestId, ...exposure }) => exposure),
-      facts: inspection.facts.map(factView),
-      nextFactCursor: inspection.nextFactCursor === null ? null : encodeCursor([1, inspection.nextFactCursor.createdAtMs, inspection.nextFactCursor.linkId]),
+    const response = options.transaction(() => {
+      const inspection = options.agentRuntime.inspectRun(params.data.runId, 50);
+      if (inspection === null) return null;
+      return AgentRunDetailResponseSchema.parse({
+        run: runSummary(inspection.run, inspection.exposures.at(-1) ?? null),
+        exposures: inspection.exposures.map(({ runId: _runId, requestId: _requestId, ...exposure }) => exposure),
+        facts: inspection.facts.map(factView),
+        nextFactCursor: inspection.nextFactCursor === null ? null : encodeCursor([1, inspection.nextFactCursor.createdAtMs, inspection.nextFactCursor.linkId]),
+        suggestion: currentSuggestion(context, inspection),
+      });
     });
+    if (response === null) return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
+    return response;
   });
 
   app.get('/api/v1/agent-runs/:runId/facts', async (request, reply) => {
@@ -206,6 +259,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
   });
 
   app.post('/api/v1/agent-runs/:runId/stop', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
     const params = z
       .object({ runId: z.string().min(1) })
       .strict()
@@ -222,7 +276,56 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
     }
   });
 
+  app.post('/api/v1/agent-runs/:runId/end-coordination', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z
+      .object({ runId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const body = AgentRunEndCoordinationCommandSchema.safeParse(request.body);
+    if (!params.success || !body.success) return sendError(reply, 400, 'AGENT_RUN_END_INVALID');
+    const result = options.agentRuntime.controls.end({
+      runId: params.data.runId,
+      commandId: body.data.commandId,
+      expectedRevision: body.data.expectedRevision,
+      endedAtMs: Date.now(),
+    });
+    if (result === 'RUN_NOT_FOUND') return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
+    if (result === 'REVISION_CONFLICT') return sendError(reply, 409, 'AGENT_RUN_REVISION_CONFLICT');
+    if (result === 'COMMAND_CONFLICT') return sendError(reply, 409, 'IDEMPOTENCY_CONFLICT');
+    if (result.record.closeReason === null) throw new Error('ended Run is missing close reason');
+    if (result.changed) {
+      await recordActivityAfterCommit(options, 'RUN_COORDINATION_ENDED', 'agent_run', result.record.runId, result.record.closeReason);
+    }
+    return AgentRunEndCoordinationResponseSchema.parse({
+      runId: result.record.runId,
+      runRevision: result.record.revision,
+      outcome: result.outcome,
+      changed: result.changed,
+      closeReason: result.record.closeReason,
+    });
+  });
+
+  app.put('/api/v1/agent-runs/:runId/suggestion-dismissals/:reason', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = AgentRunSuggestionDismissalParamsSchema.safeParse(request.params);
+    if (!params.success || request.body !== undefined) return sendError(reply, 400, 'AGENT_RUN_SUGGESTION_DISMISSAL_INVALID');
+    const result = options.agentRuntime.controls.dismiss(params.data);
+    if (result === 'RUN_NOT_FOUND') return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
+    if (result === 'RUN_NOT_OPEN') return sendError(reply, 409, 'AGENT_RUN_NOT_OPEN');
+    if (result.changed) {
+      await recordActivityAfterCommit(options, 'RUN_SUGGESTION_DISMISSED', 'agent_run', result.record.runId, params.data.reason);
+    }
+    return AgentRunSuggestionDismissalResponseSchema.parse({
+      runId: result.record.runId,
+      runRevision: result.record.revision,
+      changed: result.changed,
+      dismissedReasons: result.record.dismissedReasons,
+    });
+  });
+
   app.post('/api/v1/agent-runs/:runId/deletion-previews', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
     const params = z
       .object({ runId: z.string().min(1) })
       .strict()
@@ -246,6 +349,7 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
   });
 
   app.delete('/api/v1/agent-runs/:runId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
     const params = z
       .object({ runId: z.string().min(1) })
       .strict()

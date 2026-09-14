@@ -419,11 +419,16 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
       if (db.pragmaValue<number>('foreign_keys') !== 1) {
         throw new SchemaFamilyError('INCOMPATIBLE_SCHEMA_FAMILY', 'schema rebuild requires foreign key enforcement');
       }
+      const legacyAlterTable = db.pragmaValue<number>('legacy_alter_table') === 1;
       db.setForeignKeyEnforcement(false);
       try {
         apply();
       } finally {
-        db.setForeignKeyEnforcement(true);
+        try {
+          db.exec(`PRAGMA legacy_alter_table = ${legacyAlterTable ? 'ON' : 'OFF'}`);
+        } finally {
+          db.setForeignKeyEnforcement(true);
+        }
       }
       assertGlobalSchema(db, migration.version);
     } else {

@@ -9,6 +9,7 @@ import type {
   ContextPort,
   ContextReasonCode,
   ContextRequest,
+  ContextSuggestionEvidenceIssue,
   PreparedContextPack,
 } from './context-contract.js';
 import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
@@ -183,6 +184,10 @@ export class Context implements ContextPort {
 
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null {
     return this.dependencies.repository.explanationSummary(input);
+  }
+
+  suggestionEvidenceIssue(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextSuggestionEvidenceIssue | null {
+    return this.dependencies.repository.suggestionEvidenceIssue(input);
   }
 
   explain(input: { packId: string; cognitionId?: string | undefined }): ContextPackExplanation | null {

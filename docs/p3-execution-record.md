@@ -2,7 +2,7 @@
 
 > 本文件只记录产品仓当前可复核事实、切片状态与验收证据。P3 的设计真值仍位于桌面蓝图仓；本文件不复制设计，不以计划项、文件存在或历史绿色替代当前实现与测试。
 >
-> 当前产品 standing：`P3_03_IMPLEMENTED / P3_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0035 / CONNECTOR_V15`
+> 当前产品 standing：`P3_04_IMPLEMENTED / P3_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`
 
 ## 1. 冻结基线（P3-00）
 
@@ -36,8 +36,8 @@
 | 2 | P3-01 Run-first 认知闭环 | IMPLEMENTED | schema 0034、Connector v15、Run/Exposure 双事务、history/delete/restore 与最小真实 UI 已接入 production composition |
 | 3 | P3-02 Codex MCP 显式刷新 | IMPLEMENTED | 仅 Codex 的既有 MCP server 暴露显式工具；同一 Run 最多两次 refresh，失败计数且不自动注入 |
 | 4 | P3-03 用户反馈与便携保存 | IMPLEMENTED | exact grant、Source 正文、精确 Run link 在一个事务完成；portable/SAPBK02 语义已验证 |
-| 5 | P3-04 协调控制与确定性建议 | NOT_STARTED | 不预建 end-coordination、suggestion engine 或外部停止伪实现 |
-| 6 | P3-05 任务阅读体验与缓存 | NOT_STARTED | 当前仅交付 P3-01 所需最小真实历史 UI |
+| 5 | P3-04 协调控制与确定性建议 | IMPLEMENTED | AR 持久 end command/dismissal；纯规则只显示当前最高优先级建议；stop 保持独立真实结果 |
+| 6 | P3-05 任务阅读体验与缓存 | NOT_STARTED | 当前已具备 01—04 所需真实 UI；完整阅读、缓存、可访问性与规模体验尚未开始 |
 | 7 | P3-06 完整本地验收与交付 | NOT_STARTED | 不由 P3-01 局部门禁冒充 P3_LOCAL_IMPLEMENTED |
 
 ## 4. P3-01 初始 change ledger
@@ -160,15 +160,46 @@
 | restore/portable/lifecycle | restore schema 139 objects、155 indexes/triggers；portable 8 mutation、restore 13 mutation 全杀；lifecycle 138 通过/5 条件跳过 |
 | 全局不变量 | 静态 28/28；Core adverse 994 通过/299 条件跳过；Control Center 93/93；526 个活动 mutation 全部被杀；最终整门退出码 0 |
 
-## 8. 旧路径归零
+## 8. P3-04 change ledger、实现与验证
+
+### 8.1 完整分母与 owner
+
+- 需求：A05、A10、A12、A17、A18；旧 revision、同命令重放、跨 Run command 冲突、native terminal 竞态、Context prepare/end 竞态、删除优先、重复关闭和多 reason 优先级均进入实际测试。
+- Canonical owner：AgentRuntime 保存 end command、close reason、revision 与 dismissed reasons；Context 只读取 exact current Pack 依据；UserControl、DataLifecycle、Agent gateway 分别提供当前连接、grant 与真实 refresh surface，不复制状态。
+- 必须删除/禁止：不存在“关闭协调即停止 Agent”、dismiss 转反馈、shown ledger、建议队列、自动授权、自动 refresh/注入、LLM 建议器、规则 DSL 或 P3-05/06 空骨架。
+
+### 8.2 实现事实
+
+- `end-coordination` 使用当前 WebSession/CSRF、UUID commandId 和 expectedRevision。首次合法写入 `ENDED/USER_END_COORDINATION`；同目标成功命令即使 revision 过期也原结果重放，跨 Run 命令冲突拒绝，已经由 native terminal 结束的新命令返回 `ALREADY_ENDED` 且不覆盖原因。
+- 结束后 AgentRuntime 拒绝新的 Context commit，同时保留 Source、反馈和允许的迟到 terminal 事实；删除/tombstone 仍优先。外部 `/stop` 继续调用真实 connector stop owner 并返回 `UNSUPPORTED_BY_CONNECTOR`，不会借 end-coordination 伪装成功。
+- 建议是三个固定 reason 的纯映射，只对 OPEN 且 `initialContextEligible=true` 的所选 Run，从当前 exact delivery grant、连接/可观察性、最新已结算 Exposure 和其 exact current Pack 依据推导；EMPTY 单独不触发。优先级固定为 delivery access、Context failure、evidence gap/conflict。
+- AR 只保存 canonical、至多三项 `dismissed_reasons`；bodyless PUT 集合式幂等，重复关闭不增 revision。详情 GET 在一个 SQLite 读事务内组装 Run/Exposure/facts/建议，不写 shown 状态。证据类建议返回 CT owner 的 authoritative `packId`，独立 `RunSuggestionSection` 按该 Pack 读取冻结 identity、evaluated time、全部纳入/排除决定、适用范围、reason code 与精确 Source evidence；数据隐私和诊断分别使用 `/data-privacy`、`/system`。仅 Codex descriptor 为 `EXPLICIT_MCP_TOOL` 且仍有预算时说明可显式补充，不创建自动按钮。
+- Web 命令响应与后续权威刷新按 Run identity 和 revision floor 合并：end 成功后的 native terminal、删除预览 revision conflict、同 Run 旧刷新、跨 Run 的 end/stop/dismiss/依据响应均不能覆盖新状态；冲突只重新读取 canonical owner，不自动重试原命令。
+- migration `0036_p3_run_user_controls.sql` 增加 `end_command_id` 与 `dismissed_reasons`，重建 Run 表时保留全部五个已有索引及外键子记录；schema、portable/restore 合同、classification 和 standing 同步提升到 36。
+
+### 8.3 当前验证
+
+全部命令由锁定 Node.js `24.19.0` / pnpm `10.30.3` runner 启动，使用隔离临时目录与合成数据；最终数字以本切片提交前最后一次门禁为准。
+
+| 组 | 实际结果 |
+| --- | --- |
+| 静态与构建 | `build`、`typecheck`、`check:source-quality`、`git diff --check` exit 0 |
+| AR/Context/wire | C02 5 files、50/50；end/dismiss route + SQLite owner 2 files、21/21；跨 Run command 冲突、关闭后 dismiss、GET AR 零写均有负向断言 |
+| Core 全量 | 320 files 通过、16 个既有明确平台/条件文件跳过；2085 tests 通过、509 条件跳过；包含真实 Codex stdio MCP 集成 |
+| Control Center | C04 68 files、441/441；end 重试保持原 command/revision，stop 与 end 分开，suggestion dismiss、authoritative Pack 依据、同 Run revision race 与跨 Run 旧响应均由真实 typed client/组件测试覆盖 |
+| schema/portable/restore/lifecycle | classification 139 objects、155 indexes/triggers；portable Core 269 通过/40 条件跳过、UI 20/20、Chromium 5/5、8 mutations 全杀；正式 `test:p2-restore` 使用已校验 Node 24.19.0 runtime/headers：schema 8/8、139 objects、155 indexes/triggers，Core 144 通过/8 条件跳过、UI 23/23、Chromium 1/1、13/13 restore mutations 全杀；lifecycle 138 通过/5 条件跳过 |
+| 全局不变量 | C07 静态合同 28/28；P2 adverse behavior 覆盖 141 个可执行测试文件；526/526 活动 mutation 全部被杀；整门 exit 0 |
+| 真实用户链路 | C08 P3 Playwright 1/1：compiled production Core/SQLite/HTTP/Web 与真实 Codex Hook 串联 Context、建议、bodyless dismissal、独立 stop、用户 end、feedback 和 Run 删除，8.4s 通过 |
+
+## 9. 旧路径归零
 
 对活动 production 源码的精确搜索确认 D01—D08、D14 已归零：不存在 `purgeAllCoordination`、`deleteAllRuns`、`findLatestOpenRunForSession`、`beginTurnAndDeliverContext`、session-only replay 或活动 Connector v14 consumer/producer。历史 migration 0014 的 `migration.version === 14` 后处理与历史文档不属于 Connector 回退路径，予以保留。
 
-## 9. 独立未验证边界
+## 10. 独立未验证边界
 
 以下均为 `NOT_RUN`/未授权，不能由上述本地结果代签：
 
 - P2/P3 Windows x64 remote 8 cells 与至少一台物理 x64 实机；Windows ARM64 不在支持分母。
 - macOS-real Keychain/launchd、当前用户任一 Agent profile/hook/plugin/MCP、真实用户或真实远程内容。
 - actual reset、当前用户环境 cutover、production signing、release 与用户视觉签收。
-- P3-04—P3-06、Action、Evolution 和完整 V1。
+- P3-05—P3-06、Action、Evolution 和完整 V1。

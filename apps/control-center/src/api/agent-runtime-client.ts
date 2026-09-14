@@ -2,18 +2,24 @@ import {
   AgentRunDeleteResponseSchema,
   AgentRunDeletionPreviewResponseSchema,
   AgentRunDetailResponseSchema,
+  AgentRunEndCoordinationResponseSchema,
   AgentRunFactsResponseSchema,
   AgentRunFeedbackResponseSchema,
   AgentRunStopResponseSchema,
+  AgentRunSuggestionDismissalResponseSchema,
   AgentRunsResponseSchema,
   type AgentRunDeleteResponse,
   type AgentRunDeletionPreviewResponse,
   type AgentRunDetailResponse,
+  type AgentRunEndCoordinationResponse,
   type AgentRunFactsResponse,
   type AgentRunFeedbackResponse,
   type AgentRunsResponse,
+  type AgentRunSuggestionDismissalResponse,
 } from '@sapilume/core/control-center/agent-runtime-contract';
 import { type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
+
+type RunSuggestionReason = AgentRunSuggestionDismissalResponse['dismissedReasons'][number];
 
 export interface AgentRunListQuery {
   readonly agentRegistrationId?: string;
@@ -59,6 +65,20 @@ export class AgentRuntimeClient {
   stopRun(runId: string) {
     return this.transport.enqueueCommand(`agent-run:${runId}`, async () =>
       AgentRunStopResponseSchema.parse(await this.transport.command(`/api/v1/agent-runs/${encodeURIComponent(runId)}/stop`, { confirm: true })),
+    );
+  }
+
+  endCoordination(runId: string, input: { readonly commandId: string; readonly expectedRevision: number }): Promise<AgentRunEndCoordinationResponse> {
+    return this.transport.enqueueCommand(`agent-run:${runId}`, async () =>
+      AgentRunEndCoordinationResponseSchema.parse(await this.transport.command(`/api/v1/agent-runs/${encodeURIComponent(runId)}/end-coordination`, input)),
+    );
+  }
+
+  dismissSuggestion(runId: string, reason: RunSuggestionReason): Promise<AgentRunSuggestionDismissalResponse> {
+    return this.transport.enqueueCommand(`agent-run:${runId}`, async () =>
+      AgentRunSuggestionDismissalResponseSchema.parse(
+        await this.transport.command(`/api/v1/agent-runs/${encodeURIComponent(runId)}/suggestion-dismissals/${encodeURIComponent(reason)}`, undefined, 'PUT'),
+      ),
     );
   }
 

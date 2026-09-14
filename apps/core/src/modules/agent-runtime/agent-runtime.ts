@@ -6,6 +6,8 @@ import type {
   ContextExposureRecord,
   RunCoordinationRecord,
   RunFactLinkRecord,
+  RunHistoryPage,
+  RunInspection,
   RunStopResult,
 } from './agent-runtime-contract.js';
 import { ContextCommitRejected } from '../context/context.js';
@@ -22,6 +24,7 @@ import {
 } from '../context/context-contract.js';
 import type { ContextExplanationSummary } from '../context/context-contract.js';
 import { AgentRunFeedback, type AgentRunFeedbackRepository } from './agent-run-feedback.js';
+import { AgentRunControls, type AgentRunControlsRepository } from './agent-run-controls.js';
 import { explicitContextRequestFingerprint, nativeTurnCoordinationId } from './agent-runtime-identity.js';
 import {
   AgentRuntimeCommitRejected,
@@ -42,21 +45,10 @@ export {
   AgentRuntimeStateCorrupt,
 } from './agent-runtime-errors.js';
 
-export interface RunHistoryPage {
-  readonly runs: readonly RunCoordinationRecord[];
-  readonly nextCursor: { readonly createdAtMs: number; readonly runId: string } | null;
-}
-
-export interface RunInspection {
-  readonly run: RunCoordinationRecord;
-  readonly exposures: readonly ContextExposureRecord[];
-  readonly facts: readonly RunFactLinkRecord[];
-  readonly nextFactCursor: { readonly createdAtMs: number; readonly linkId: string } | null;
-}
-
 /** AgentRuntime persistence seam; implementations may only mutate ar_* state. */
 export interface AgentRuntimeRepository {
   readonly runFeedback: AgentRunFeedbackRepository;
+  readonly runControls: AgentRunControlsRepository;
   transact<T>(operation: () => T): T;
   currentRestoreEpoch(): number;
   /** Ensures one content-free live Run without creating a Context Exposure. */
@@ -292,6 +284,7 @@ const DEFAULT_CONTEXT_RUN_BUDGET: ContextRunBudgetSnapshot = {
  */
 export class AgentRuntime {
   readonly feedback: AgentRunFeedback;
+  readonly controls: AgentRunControls;
   private readonly inFlightRequests = new Map<string, Promise<TurnDelivery | TransientContextTimeout>>();
 
   constructor(
@@ -302,6 +295,7 @@ export class AgentRuntime {
     private readonly runIsDeleted: (runKey: string) => boolean = () => false,
   ) {
     this.feedback = new AgentRunFeedback(repository.runFeedback);
+    this.controls = new AgentRunControls(repository.runControls);
   }
 
   /** Reads the frozen delivery result of a turn, or null if never begun. */

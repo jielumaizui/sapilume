@@ -64,6 +64,27 @@ describe('Control Center API client', () => {
     await expect(makeClients().userControl.chooseLocale('en')).rejects.toThrow();
   });
 
+  it('preserves a bodyless command without inventing an empty JSON payload', async () => {
+    const request = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ changed: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    vi.stubGlobal('fetch', request);
+
+    await expect(
+      new BrowserSessionTransport().command('/api/v1/agent-runs/run-1/suggestion-dismissals/CONTEXT_ATTEMPT_FAILED', undefined, 'PUT'),
+    ).resolves.toEqual({
+      changed: true,
+    });
+
+    const init = request.mock.calls[0]?.[1] as RequestInit;
+    expect(init.method).toBe('PUT');
+    expect(init.body).toBeUndefined();
+    expect(new Headers(init.headers).has('content-type')).toBe(false);
+  });
+
   it('serializes overlapping commands that return authoritative session fragments', async () => {
     let resolveLocale!: (response: Response) => void;
     let rejectLocale!: (error: unknown) => void;
@@ -113,6 +134,7 @@ describe('Control Center API client', () => {
       expect(request).toHaveBeenCalledTimes(2);
       expect(request).toHaveBeenNthCalledWith(1, '/api/v1/user-control/locale', expect.objectContaining({ method: 'POST' }));
       expect(request).toHaveBeenNthCalledWith(2, '/api/v1/user-control/onboarding/restart', expect.objectContaining({ method: 'POST' }));
+      expect((request.mock.calls[1]?.[1] as RequestInit).body).toBe('{}');
     } catch (error) {
       if (process.platform === 'win32') {
         rejectLocale(error);

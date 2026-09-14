@@ -20,6 +20,7 @@ import type {
   RunFactLinkRecord,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { SqliteAgentRunFeedbackRepository } from './agent-run-feedback-repository.js';
+import { SqliteAgentRunControlsRepository } from './agent-run-controls-repository.js';
 import {
   EXPOSURE_COLUMNS,
   type ExposureRow,
@@ -33,9 +34,11 @@ import {
 /** SQLite adapter for AgentRuntime; it only touches ar_* tables. */
 export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
   readonly runFeedback: SqliteAgentRunFeedbackRepository;
+  readonly runControls: SqliteAgentRunControlsRepository;
 
   constructor(private readonly db: SqliteDatabase) {
     this.runFeedback = new SqliteAgentRunFeedbackRepository(db);
+    this.runControls = new SqliteAgentRunControlsRepository(db);
   }
 
   transact<T>(operation: () => T): T {

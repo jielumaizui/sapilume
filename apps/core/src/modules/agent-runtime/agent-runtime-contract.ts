@@ -1,5 +1,8 @@
 import { z } from 'zod';
 
+export const RunSuggestionReasonSchema = z.enum(['DELIVERY_ACCESS_UNAVAILABLE', 'CONTEXT_ATTEMPT_FAILED', 'EVIDENCE_GAP_OR_CONFLICT']);
+export type RunSuggestionReason = z.infer<typeof RunSuggestionReasonSchema>;
+
 /** AgentRuntime coordination records. No prompt content is ever stored. */
 export const RunCoordinationRecordSchema = z
   .object({
@@ -25,8 +28,14 @@ export const RunCoordinationRecordSchema = z
     observability: z.enum(['OBSERVABLE', 'UNOBSERVABLE']),
     state: z.enum(['OPEN', 'ENDED']),
     stopObservedAtMs: z.number().int().nonnegative().nullable(),
-    closeReason: z.enum(['NATIVE_TURN_END', 'RESTORE', 'LEGACY_TERMINAL']).nullable(),
+    closeReason: z.enum(['NATIVE_TURN_END', 'USER_END_COORDINATION', 'RESTORE', 'LEGACY_TERMINAL']).nullable(),
     runStopResult: z.string().nullable(),
+    endCommandId: z.string().uuid().nullable().default(null),
+    dismissedReasons: z
+      .array(RunSuggestionReasonSchema)
+      .max(3)
+      .refine((reasons) => new Set(reasons).size === reasons.length)
+      .default([]),
     createdAtMs: z.number().int().nonnegative(),
     lastObservedAtMs: z.number().int().nonnegative(),
     closedAtMs: z.number().int().nonnegative().nullable(),
@@ -143,7 +152,24 @@ export const RunFactLinkRecordSchema = z
   .superRefine(validateRunFactLink);
 export type RunFactLinkRecord = z.infer<typeof RunFactLinkRecordSchema>;
 
+export interface RunHistoryPage {
+  readonly runs: readonly RunCoordinationRecord[];
+  readonly nextCursor: { readonly createdAtMs: number; readonly runId: string } | null;
+}
+
+export interface RunInspection {
+  readonly run: RunCoordinationRecord;
+  readonly exposures: readonly ContextExposureRecord[];
+  readonly facts: readonly RunFactLinkRecord[];
+  readonly nextFactCursor: { readonly createdAtMs: number; readonly linkId: string } | null;
+}
+
 export interface RunStopResult {
   readonly outcome: 'UNSUPPORTED_BY_CONNECTOR';
   readonly detail: string;
+}
+
+export interface RunSuggestion {
+  readonly reason: RunSuggestionReason;
+  readonly detailCode: string;
 }

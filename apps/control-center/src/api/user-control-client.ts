@@ -25,7 +25,7 @@ export class UserControlClient {
   }
 
   acknowledgeBookmark() {
-    return this.userControlCommand('/api/v1/user-control/onboarding/bookmark');
+    return this.userControlCommand('/api/v1/user-control/onboarding/bookmark', {});
   }
 
   completeOnboarding(locale: Locale) {
@@ -33,7 +33,7 @@ export class UserControlClient {
   }
 
   restartOnboarding() {
-    return this.userControlCommand('/api/v1/user-control/onboarding/restart');
+    return this.userControlCommand('/api/v1/user-control/onboarding/restart', {});
   }
 
   setAgentConnectionPreference(agentRegistrationId: string, preference: AgentConnectionPreference) {
@@ -44,7 +44,7 @@ export class UserControlClient {
   }
 
   reprobeAgents() {
-    return this.agentsCommand('/api/v1/agents/reprobe');
+    return this.agentsCommand('/api/v1/agents/reprobe', {});
   }
 
   rebindAgent(agentRegistrationId: string) {

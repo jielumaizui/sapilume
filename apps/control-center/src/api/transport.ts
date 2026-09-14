@@ -220,16 +220,17 @@ export class BrowserSessionTransport {
   }
 
   async command(path: ApiPath, body?: unknown, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST', signal?: AbortSignal): Promise<unknown> {
+    const hasBody = body !== undefined;
     return this.fetchBounded(
       path,
       {
         method,
         headers: {
-          'content-type': 'application/json',
+          ...(hasBody ? { 'content-type': 'application/json' } : {}),
           [WEB_SESSION_HEADER]: this.loadWebSessionToken() ?? '',
           'x-sapilume-csrf': this.csrfToken ?? '',
         },
-        body: JSON.stringify(body ?? {}),
+        ...(hasBody ? { body: JSON.stringify(body) } : {}),
         ...(signal === undefined ? {} : { signal }),
       },
       true,

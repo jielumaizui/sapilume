@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RunFactLinkViewSchema } from '../../../modules/agent-runtime/agent-runtime-contract.js';
+import { RunFactLinkViewSchema, RunSuggestionReasonSchema } from '../../../modules/agent-runtime/agent-runtime-contract.js';
 import { ContextDeliveryOutcomeSchema } from '../../../modules/agent-runtime/agent-runtime-contract.js';
 
 export const AgentRunSummarySchema = z
@@ -11,8 +11,9 @@ export const AgentRunSummarySchema = z
     initialContextEligible: z.boolean(),
     observability: z.enum(['OBSERVABLE', 'UNOBSERVABLE']),
     state: z.enum(['OPEN', 'ENDED']),
-    closeReason: z.enum(['NATIVE_TURN_END', 'RESTORE', 'LEGACY_TERMINAL']).nullable(),
+    closeReason: z.enum(['NATIVE_TURN_END', 'USER_END_COORDINATION', 'RESTORE', 'LEGACY_TERMINAL']).nullable(),
     runStopResult: z.literal('UNSUPPORTED_BY_CONNECTOR').nullable(),
+    dismissedReasons: z.array(RunSuggestionReasonSchema).max(3),
     createdAtMs: z.number().int().nonnegative(),
     lastObservedAtMs: z.number().int().nonnegative(),
     closedAtMs: z.number().int().nonnegative().nullable(),
@@ -60,6 +61,15 @@ export const AgentRunDetailResponseSchema = z
     exposures: z.array(AgentRunExposureViewSchema).max(3),
     facts: z.array(AgentRunFactViewSchema).max(100),
     nextFactCursor: z.string().min(1).max(1_024).nullable(),
+    suggestion: z
+      .object({
+        reason: RunSuggestionReasonSchema,
+        detailCode: z.string().min(1),
+        targetPackId: z.string().min(1).nullable(),
+        canRequestExplicitContext: z.boolean(),
+      })
+      .strict()
+      .nullable(),
   })
   .strict();
 export type AgentRunDetailResponse = z.infer<typeof AgentRunDetailResponseSchema>;
@@ -107,6 +117,35 @@ export const AgentRunStopResponseSchema = z
     detail: z.string().min(1),
   })
   .strict();
+export type AgentRunStopResponse = z.infer<typeof AgentRunStopResponseSchema>;
+
+export const AgentRunEndCoordinationCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    expectedRevision: z.number().int().min(1),
+  })
+  .strict();
+export const AgentRunEndCoordinationResponseSchema = z
+  .object({
+    runId: z.string().min(1),
+    runRevision: z.number().int().min(1),
+    outcome: z.enum(['ENDED', 'ALREADY_ENDED']),
+    changed: z.boolean(),
+    closeReason: z.enum(['NATIVE_TURN_END', 'USER_END_COORDINATION', 'RESTORE', 'LEGACY_TERMINAL']),
+  })
+  .strict();
+export type AgentRunEndCoordinationResponse = z.infer<typeof AgentRunEndCoordinationResponseSchema>;
+
+export const AgentRunSuggestionDismissalParamsSchema = z.object({ runId: z.string().min(1), reason: RunSuggestionReasonSchema }).strict();
+export const AgentRunSuggestionDismissalResponseSchema = z
+  .object({
+    runId: z.string().min(1),
+    runRevision: z.number().int().min(1),
+    changed: z.boolean(),
+    dismissedReasons: z.array(RunSuggestionReasonSchema).max(3),
+  })
+  .strict();
+export type AgentRunSuggestionDismissalResponse = z.infer<typeof AgentRunSuggestionDismissalResponseSchema>;
 
 export const AgentRunDeletionPreviewCommandSchema = z.object({ expectedRunRevision: z.number().int().min(1) }).strict();
 export const AgentRunDeletionPreviewResponseSchema = z

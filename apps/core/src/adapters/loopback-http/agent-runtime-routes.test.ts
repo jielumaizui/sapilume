@@ -11,7 +11,8 @@ import { freePort, loopbackHttp as http } from '../../test-support/core-start-fi
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { SqliteAgentRuntimeRepository } from '../sqlite/agent-runtime-repository.js';
 import { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
-import type { ContextPort } from '../../modules/context/context-contract.js';
+import { ContextDeadlineExceeded, type ContextPort } from '../../modules/context/context-contract.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 
 const roots: string[] = [];
@@ -147,6 +148,23 @@ describe('AgentRuntime Control Center routes', () => {
     });
     expect(newCommand.status).toBe(410);
 
+    const endDeleted = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(created.runId)}/end-coordination`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: deletionBody.expectedRunRevision }),
+    });
+    expect(endDeleted.status).toBe(410);
+    const { 'content-type': _contentType, ...bodylessCommandHeaders } = commandHeaders;
+    const dismissDeleted = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(created.runId)}/suggestion-dismissals/DELIVERY_ACCESS_UNAVAILABLE`,
+      method: 'PUT',
+      headers: bodylessCommandHeaders,
+    });
+    expect(dismissDeleted.status).toBe(410);
+
     const afterDelete = await http({ port: core.port, path: `/api/v1/agent-runs/${encodeURIComponent(created.runId)}`, headers: readHeaders });
     expect(afterDelete.status).toBe(410);
     expect(() => core.stack.agentRuntime.ensureNativeRun(input)).toThrowError(expect.objectContaining({ code: 'AGENT_RUNTIME_RUN_DELETED' }));
@@ -163,6 +181,25 @@ describe('AgentRuntime Control Center routes', () => {
           path: '/api/v1/agent-runs/missing/stop',
           method: 'POST',
           body: JSON.stringify({ confirm: true }),
+        })
+      ).status,
+    ).not.toBe(200);
+    expect(
+      (
+        await http({
+          port: core.port,
+          path: '/api/v1/agent-runs/missing/end-coordination',
+          method: 'POST',
+          body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 1 }),
+        })
+      ).status,
+    ).not.toBe(200);
+    expect(
+      (
+        await http({
+          port: core.port,
+          path: '/api/v1/agent-runs/missing/suggestion-dismissals/DELIVERY_ACCESS_UNAVAILABLE',
+          method: 'PUT',
         })
       ).status,
     ).not.toBe(200);
@@ -343,6 +380,173 @@ describe('AgentRuntime Control Center routes', () => {
       body: JSON.stringify({ confirm: true }),
     });
     expect(missing.status).toBe(404);
+  });
+
+  it('ends only Sapilume coordination and dismisses the current suggestion idempotently', async () => {
+    const { core, readHeaders, commandHeaders } = await fixture();
+    const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    if (connection === null) throw new Error('Codex test registration missing');
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(core.stack.db), new DeterministicContextPort(), 1_500, () => ({
+      eligible: true,
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+    }));
+    const created = runtime.ensureNativeRun({
+      turnId: 'route-controls-turn',
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'route-controls-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'route-controls-session',
+      nativeTurnId: 'route-controls-native-turn',
+    }).record;
+    const path = `/api/v1/agent-runs/${encodeURIComponent(created.runId)}`;
+
+    const runStateBeforeRead = core.stack.db.get<{ revision: number; dismissed_reasons: string; end_command_id: string | null }>(
+      'SELECT revision, dismissed_reasons, end_command_id FROM ar_run_coordination_records WHERE run_id = ?',
+      created.runId,
+    );
+    const initial = await http({ port: core.port, path, headers: readHeaders });
+    expect(initial.status, initial.body).toBe(200);
+    expect(JSON.parse(initial.body)).toMatchObject({
+      suggestion: {
+        reason: 'DELIVERY_ACCESS_UNAVAILABLE',
+        detailCode: 'AGENT_CONNECTION_UNAVAILABLE',
+        targetPackId: null,
+      },
+    });
+    expect(core.stack.db.get('SELECT revision, dismissed_reasons, end_command_id FROM ar_run_coordination_records WHERE run_id = ?', created.runId)).toEqual(
+      runStateBeforeRead,
+    );
+
+    const dismissalPath = `${path}/suggestion-dismissals/DELIVERY_ACCESS_UNAVAILABLE`;
+    const { 'content-type': _contentType, ...bodylessCommandHeaders } = commandHeaders;
+    const bodyfulDismissal = await http({
+      port: core.port,
+      path: dismissalPath,
+      method: 'PUT',
+      headers: commandHeaders,
+      body: '{}',
+    });
+    expect(bodyfulDismissal.status).toBe(400);
+    const dismissed = await http({ port: core.port, path: dismissalPath, method: 'PUT', headers: bodylessCommandHeaders });
+    expect(dismissed.status, dismissed.body).toBe(200);
+    const dismissedBody = JSON.parse(dismissed.body) as { changed: boolean; runRevision: number; dismissedReasons: string[] };
+    expect(dismissedBody).toEqual({
+      runId: created.runId,
+      runRevision: created.revision + 1,
+      changed: true,
+      dismissedReasons: ['DELIVERY_ACCESS_UNAVAILABLE'],
+    });
+    const repeatedDismissal = await http({ port: core.port, path: dismissalPath, method: 'PUT', headers: bodylessCommandHeaders });
+    expect(JSON.parse(repeatedDismissal.body)).toEqual({ ...dismissedBody, changed: false });
+    expect(JSON.parse((await http({ port: core.port, path, headers: readHeaders })).body)).toMatchObject({ suggestion: null });
+
+    const endCommand = { commandId: randomUUID(), expectedRevision: dismissedBody.runRevision };
+    const staleEnd = await http({
+      port: core.port,
+      path: `${path}/end-coordination`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ ...endCommand, expectedRevision: endCommand.expectedRevision - 1 }),
+    });
+    expect(staleEnd.status).toBe(409);
+    const ended = await http({
+      port: core.port,
+      path: `${path}/end-coordination`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify(endCommand),
+    });
+    expect(ended.status, ended.body).toBe(200);
+    expect(JSON.parse(ended.body)).toMatchObject({
+      runId: created.runId,
+      outcome: 'ENDED',
+      changed: true,
+      closeReason: 'USER_END_COORDINATION',
+      runRevision: dismissedBody.runRevision + 1,
+    });
+    const replay = await http({
+      port: core.port,
+      path: `${path}/end-coordination`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ ...endCommand, expectedRevision: 1 }),
+    });
+    expect(JSON.parse(replay.body)).toMatchObject({ outcome: 'ENDED', changed: false, closeReason: 'USER_END_COORDINATION' });
+    const dismissEnded = await http({ port: core.port, path: dismissalPath, method: 'PUT', headers: bodylessCommandHeaders });
+    expect(dismissEnded.status).toBe(409);
+    const stop = await http({
+      port: core.port,
+      path: `${path}/stop`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(JSON.parse(stop.body)).toMatchObject({ outcome: 'UNSUPPORTED_BY_CONNECTOR' });
+    expect(runtime.findRun(created.runId)).toMatchObject({ state: 'ENDED', closeReason: 'USER_END_COORDINATION' });
+    expect(core.stack.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE kind = 'USER_FEEDBACK'")?.count).toBe(0);
+  });
+
+  it('offers only a supported Codex explicit refresh and withdraws it when the two-refresh budget is exhausted', async () => {
+    const { core, readHeaders } = await fixture();
+    const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    if (connection === null) throw new Error('Codex test registration missing');
+    core.stack.userControl.setAgentConnectionPreference(connection.agentRegistrationId, 'enabled');
+    const grant = core.stack.dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
+    });
+    const context = new DeterministicContextPort();
+    context.prepare = () => Promise.reject(new ContextDeadlineExceeded());
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(core.stack.db), context, 1_500, () => ({
+      eligible: true,
+      contextPermissionGeneration: grant.generation,
+      deletionGenerationObserved: 0,
+    }));
+    const input = {
+      turnId: 'route-refresh-suggestion-turn',
+      userId: core.stack.userControl.getState().userId,
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'route-refresh-suggestion-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'route-refresh-suggestion-session',
+      nativeTurnId: 'route-refresh-suggestion-native-turn',
+      contextPermissionGeneration: grant.generation,
+      deletionGenerationObserved: 0,
+      currentCwd: null,
+      signal: new AbortController().signal,
+    } as const;
+    const initial = await runtime.requestContextForRun({ ...input, taskText: 'initial query' }, () => 'ALLOWED');
+    const path = `/api/v1/agent-runs/${encodeURIComponent(initial.record.runId)}`;
+
+    expect(JSON.parse((await http({ port: core.port, path, headers: readHeaders })).body)).toMatchObject({
+      suggestion: { reason: 'CONTEXT_ATTEMPT_FAILED', detailCode: 'CONTEXT_DEADLINE_EXCEEDED', targetPackId: null, canRequestExplicitContext: true },
+    });
+
+    const first = await runtime.requestExplicitContext(
+      {
+        ...input,
+        runId: initial.record.runId,
+        baseExposureId: initial.delivery.exposureId,
+        requestId: randomUUID(),
+        queryText: 'first explicit query',
+      },
+      () => 'ALLOWED',
+    );
+    await runtime.requestExplicitContext(
+      {
+        ...input,
+        runId: initial.record.runId,
+        baseExposureId: first.delivery.exposureId,
+        requestId: randomUUID(),
+        queryText: 'second explicit query',
+      },
+      () => 'ALLOWED',
+    );
+    expect(JSON.parse((await http({ port: core.port, path, headers: readHeaders })).body)).toMatchObject({
+      suggestion: { reason: 'CONTEXT_ATTEMPT_FAILED', canRequestExplicitContext: false },
+    });
   });
 
   it('returns the typed deleted result when deletion wins between Context prepare and commit', async () => {
