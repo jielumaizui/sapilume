@@ -339,12 +339,18 @@
     ]
   },
   "apps/hermes-connector/src/main.ts": {
-    "sourceSha256": "910e7cf9b197d25d60c46e57ecac7f64d114b831cd5ce578c0d1c50215075d4c",
+    "sourceSha256": "3eaa91f3a5e1d742e1dd9268fdf12bebe5d0481f16d0e644a595db29aecbccde",
     "evidence": [
       {
-        "path": "apps/hermes-connector/src/bridge-core.integration.test.ts",
+        "path": "apps/hermes-connector/src/main.test.ts",
         "assertionMarkers": [
-          "expect(sourceId).toEqual(expect.any(String));"
+          "expect({ exitCode: run.exitCode, response: JSON.parse(run.stdout) }).toEqual({ exitCode: 0, response: { ok: true } });"
+        ]
+      },
+      {
+        "path": "apps/hermes-connector/src/bridge.test.ts",
+        "assertionMarkers": [
+          "eventKind: 'CONTEXT_HANDOFF_REPORT',"
         ]
       }
     ]

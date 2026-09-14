@@ -7,7 +7,7 @@ function completePerformanceChain(runner, scripts, nestedChildren = []) {
   const nested = new Set(nestedChildren);
   const required = [
     'test:performance:p1-global',
-    ...Object.keys(scripts).filter((name) => /^test:performance:p2-[a-z0-9:-]+$/u.test(name) && !nested.has(name)),
+    ...Object.keys(scripts).filter((name) => /^test:performance:(?!p1-global(?::|$))[a-z0-9:-]+$/u.test(name) && !nested.has(name)),
   ];
   return (
     names.every((name) => name !== undefined && typeof scripts[name] === 'string') &&

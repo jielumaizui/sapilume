@@ -195,6 +195,7 @@ describe('AgentRuntime Control Center routes', () => {
           contextWatermark: owner.context_watermark,
           retrievalTrace: {
             ...prepared.retrievalTrace,
+            evaluatedAtMs: prepared.evaluatedAtMs,
             cognitionWatermark: String(owner.watermark),
             contextWatermark: owner.context_watermark,
             deletionGeneration,

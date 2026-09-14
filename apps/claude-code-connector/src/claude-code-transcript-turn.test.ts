@@ -37,11 +37,12 @@ describe('resolveClaudeCodeUserPromptTurn', () => {
     const fixture = fixtureTranscript([
       { type: 'user', sessionId: 'session-1', uuid: 'turn-older', message: { content: 'same prompt' } },
       { type: 'assistant', sessionId: 'session-1', uuid: 'assistant-1', message: { content: 'answer' } },
+      { type: 'user', sessionId: 'session-1', uuid: 'turn-without-visible-content', message: { content: {} } },
       {
         type: 'user',
         sessionId: 'session-1',
         uuid: 'turn-current',
-        message: { content: [{ type: 'text', text: 'same prompt' }] },
+        message: { content: [null, [], { type: 'text', text: 'same prompt' }] },
       },
     ]);
 
@@ -66,6 +67,13 @@ describe('resolveClaudeCodeUserPromptTurn', () => {
     expect(() => resolveClaudeCodeUserPromptTurn(call)).toThrow(ClaudeCodeTranscriptTurnUnavailable);
     expect(() => resolveClaudeCodeUserPromptTurn({ ...call, nativeSessionId: 'other-session' })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
     expect(() => resolveClaudeCodeUserPromptTurn({ ...call, transcriptPath: join(fixture.claudeDir, 'outside.jsonl') })).toThrow(
+      ClaudeCodeTranscriptTurnUnavailable,
+    );
+    expect(() => resolveClaudeCodeUserPromptTurn({ ...call, transcriptPath: 'relative.jsonl' })).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+    expect(() => resolveClaudeCodeUserPromptTurn({ ...call, transcriptPath: join(fixture.claudeDir, 'projects') })).toThrow(
+      ClaudeCodeTranscriptTurnUnavailable,
+    );
+    expect(() => resolveClaudeCodeUserPromptTurn({ ...call, transcriptPath: fixture.path.replace(/\.jsonl$/u, '.txt') })).toThrow(
       ClaudeCodeTranscriptTurnUnavailable,
     );
   });
@@ -139,6 +147,18 @@ describe('resolveClaudeCodeUserPromptTurn', () => {
         prompt: 'prompt',
       }),
     ).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+
+    for (const lines of [[null], [{ type: 'user', sessionId: 'session-1', uuid: 'turn-1', parentUuid: 0, message: { content: 'prompt' } }]]) {
+      const fixture = fixtureTranscript(lines);
+      expect(() =>
+        resolveClaudeCodeUserPromptTurn({
+          claudeDir: fixture.claudeDir,
+          transcriptPath: fixture.path,
+          nativeSessionId: 'session-1',
+          prompt: 'prompt',
+        }),
+      ).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+    }
   });
 });
 

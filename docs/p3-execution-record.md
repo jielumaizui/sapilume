@@ -2,7 +2,7 @@
 
 > 本文件只记录产品仓当前可复核事实、切片状态与验收证据。P3 的设计真值仍位于桌面蓝图仓；本文件不复制设计，不以计划项、文件存在或历史绿色替代当前实现与测试。
 >
-> 当前产品 standing：`P3_05_IMPLEMENTED / P3_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`
+> 当前产品 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`
 
 ## 1. 冻结基线（P3-00）
 
@@ -38,7 +38,7 @@
 | 4 | P3-03 用户反馈与便携保存 | IMPLEMENTED | exact grant、Source 正文、精确 Run link 在一个事务完成；portable/SAPBK02 语义已验证 |
 | 5 | P3-04 协调控制与确定性建议 | IMPLEMENTED | AR 持久 end command/dismissal；纯规则只显示当前最高优先级建议；stop 保持独立真实结果 |
 | 6 | P3-05 任务阅读体验与缓存 | IMPLEMENTED | 既有 archive/Inspector/transport/cache 完成有界阅读、精确历史依据、诚实状态、交互保持和真实浏览器可访问性 |
-| 7 | P3-06 完整本地验收与交付 | NOT_STARTED | 不由 P3-01 局部门禁冒充 P3_LOCAL_IMPLEMENTED |
+| 7 | P3-06 完整本地验收与交付 | IMPLEMENTED | 独立 Run 性能叶与 C01—C10 完整分母共同闭合；P3-07 仍是独立平台验证 |
 
 ## 4. P3-01 初始 change ledger
 
@@ -224,15 +224,43 @@
 
 最终跨仓检查首次运行暴露 standing canonical owner 的 `p3Summary()` 只枚举到 P3-04，因而把合法 P3-05 matrix 回落投影为旧 P2-06I。修复直接扩展唯一顺序状态机的 P3-05 `IN_PROGRESS/IMPLEMENTED` 分支，并加入两态负向保护；migration、restore schema 与 Connector 继续精确绑定 36/36/v15，未通过回退文档、放宽检查或预写 P3-06 绕过。
 
-## 10. 旧路径归零
+## 10. P3-06 完整本地验收与交付
+
+### 10.1 完整分母与实现事实
+
+- P3-06 不增加产品能力 owner、schema、route 或 UI 状态。唯一新 production gate 是 `apps/core/performance/p3-agent-runs.test.ts`，并由根 `test:performance:p3-run` 独立执行、由根 `test:performance` 聚合；现有锁定工具链 command plan 同步纳入该叶，未借用 P1 局部性能结果代签。
+- 性能语料通过 production composition 建立 1000 个 Run、3000 个 Exposure、60000 条 Context cognition revision refs 与 5000 条 Source/feedback refs；Context refs 指向真实 Cognition revision，feedback refs 由 AgentRuntime 的真实反馈事务创建。列表与详情走 loopback HTTP/WebSession，START/END 元数据走 AgentRuntime canonical owner；不是直接 seed 最终投影或 mock 成功。
+- 语料预热 3 次、采样 30 次；列表 50 条与详情响应均小于 128 KiB，p95 分别为 7.025ms 与 15.301ms，低于 200ms；START/END p95 分别为 0.629ms 与 0.131ms，低于 50ms。Context deadline adverse path 在 1500ms 上限内触发，并精确断言零 Pack、零 Context refs，只保留可读的 AR failure metadata。
+- P1 global Context 不变量的 timeout oracle 由 schema owner 决定：P3 migration 下要求两次 timeout 只增加两个 Run/Exposure failure metadata，不能沿用 P1 的零 AR 行假设；read-model 性能链同时显式要求新的 P3 Run leaf。两处均加入 checker 自测，未放宽阈值或绕过失败。
+- critical coverage 复核发现 Hermes 入口文件只有摘要证据而没有真实进程级执行。新增编译后 `dist/main.js` 的合法 content-free gap、畸形 JSON 与超限 stdin 三条 subprocess 测试，并更新对应 owner digest；没有把重新计算 digest 当作覆盖率证明。
+
+### 10.2 C01—C10 当前验证
+
+全部正式命令由仓内锁定 Node.js `24.19.0` / pnpm `10.30.3` runner 启动，使用隔离临时目录、临时 Core 和合成内容；未读取当前用户 Agent profile、真实内容或 Keychain/launchd。
+
+| 组 | 实际结果 |
+| --- | --- |
+| C01 | `build`、`typecheck`、`check:source-quality`、`git diff --check` exit 0 |
+| C02 | AR/CT/wire 五个精确文件，50/50 通过 |
+| C03 | 六 connector 与 shared bridge 全量通过；Codex actual stdio MCP 1/1 经编译后的真实 child/bridge/Core 路径通过 |
+| C04—C05 | Control Center 68 files、449/449；AR route 9/9；两组反馈文件 8/8 |
+| C06 | restore schema 8/8（139 objects、155 indexes/triggers）；portable Chromium 5/5、Core 144 通过/8 条件跳过、UI 23/23、fresh-install 1/1；portable 8 个 mutation 与 restore 13 个 mutation 全杀；lifecycle 138 通过/5 条件跳过 |
+| C07 | `check:p1-global-invariants`：静态合同 28/28、141 个 adverse behavior 文件、526/526 mutation 与最终 analyzer 全部通过；standing 顺序状态机覆盖 P3-06 `IN_PROGRESS/IMPLEMENTED` 两态 |
+| C08 | stable runtime inventory digest `e422445861b67c36998ed59a4c68e3a4726b8a8121e99dfe41f051c931015bca`；P3 Playwright 2/2 |
+| C09 | 新 P3 Run 性能叶 1/1；P1 Context 1000 corpus 与 P1 Source 完整性能门通过 |
+| C10 | 根 `test`、全 workspace coverage 与完整 `test:e2e` 通过；coverage critical alternate owners 31 个均有可执行证据；Chromium E2E 91 通过、9 条 Windows-only 跳过 |
+
+性能测试首轮真实暴露两个测试 owner 问题：Context request identity 与 frozen evaluated time 不一致，使 20 条预期 revision refs 只创建了部分 refs；P1 timeout 不变量仍按旧 schema 假设零 AR metadata。修复分别落在精确 fixture 与 canonical invariant owner，并用 RED→GREEN 自测固定。完整 coverage 随后暴露 contracts/Claude transcript 分支缺口、AR route timing fixture 漂移及 Hermes entrypoint 假覆盖；均补齐真实分支/进程断言或修正权威 fixture，没有新增 production fallback、retry、wrapper、弱断言或孤岛代码。
+
+## 11. 旧路径归零
 
 对活动 production 源码的精确搜索确认 D01—D08、D14 已归零：不存在 `purgeAllCoordination`、`deleteAllRuns`、`findLatestOpenRunForSession`、`beginTurnAndDeliverContext`、session-only replay 或活动 Connector v14 consumer/producer。历史 migration 0014 的 `migration.version === 14` 后处理与历史文档不属于 Connector 回退路径，予以保留。
 
-## 11. 独立未验证边界
+## 12. 独立未验证边界
 
 以下均为 `NOT_RUN`/未授权，不能由上述本地结果代签：
 
 - P2/P3 Windows x64 remote 8 cells 与至少一台物理 x64 实机；Windows ARM64 不在支持分母。
 - macOS-real Keychain/launchd、当前用户任一 Agent profile/hook/plugin/MCP、真实用户或真实远程内容。
 - actual reset、当前用户环境 cutover、production signing、release 与用户视觉签收。
-- P3-06、Action、Evolution 和完整 V1。
+- P3-07 独立平台验证、Action、Evolution 和完整 V1。

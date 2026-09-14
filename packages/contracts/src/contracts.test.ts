@@ -74,6 +74,14 @@ describe('shared connector contracts', () => {
       capturedAtMs: 2,
     } as const;
     expect(AgentConnectorEventEnvelopeSchema.safeParse(event).success).toBe(true);
+    expect(
+      AgentConnectorEventEnvelopeSchema.safeParse({
+        ...event,
+        eventKind: 'ASSISTANT_STOP_OBSERVED',
+        role: 'ASSISTANT',
+        finality: 'TERMINAL',
+      }).success,
+    ).toBe(true);
     expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...event, role: 'ASSISTANT' }).success).toBe(false);
     expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...event, finality: 'TERMINAL' }).success).toBe(false);
     expect(AgentConnectorEventEnvelopeSchema.safeParse({ ...event, gap: { code: 'GAP', afterCursor: null } }).success).toBe(false);
@@ -141,6 +149,16 @@ describe('shared connector contracts', () => {
     expect(issues).toHaveLength(3);
     refineCognitionCommandIntent(
       {
+        operation: 'FORGET',
+        evidenceRefs: null,
+        exactQuote: 'quote',
+        cognitionId: 'cognition-1',
+      },
+      context as never,
+    );
+    expect(issues).toHaveLength(4);
+    refineCognitionCommandIntent(
+      {
         operation: 'REMEMBER',
         evidenceRefs: null,
         exactQuote: null,
@@ -148,7 +166,7 @@ describe('shared connector contracts', () => {
       },
       context as never,
     );
-    expect(issues).toHaveLength(4);
+    expect(issues).toHaveLength(5);
     const namespace = installationCredentialNamespaceV2('installation-1');
     expect(namespace).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     expect(installationBootstrapCredentialAccountV2('installation-1')).toBe(`sapilume-v2-${namespace}`);
@@ -220,6 +238,7 @@ describe('shared connector contracts', () => {
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '' }).success).toBe(false);
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: 'x'.repeat(4_001) }).success).toBe(false);
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '\ud800' }).success).toBe(false);
+    expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '\udc00' }).success).toBe(false);
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '😀'.repeat(4_000) }).success).toBe(true);
 
     const response = {

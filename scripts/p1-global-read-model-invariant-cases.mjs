@@ -531,6 +531,19 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
   extended['package.json'] = JSON.stringify(extendedDefinition);
   assert.deepEqual(failures(extended), []);
 
+  const p3Leaf = p1r09Fixture();
+  const p3LeafDefinition = JSON.parse(p3Leaf['package.json']);
+  p3LeafDefinition.scripts['test:performance:p3-run'] = 'p3-run';
+  p3LeafDefinition.scripts['test:performance'] += ' && pnpm test:performance:p3-run';
+  p3Leaf['package.json'] = JSON.stringify(p3LeafDefinition);
+  assert.deepEqual(failures(p3Leaf), []);
+
+  const omittedP3Leaf = structuredClone(p3Leaf);
+  const omittedP3LeafDefinition = JSON.parse(omittedP3Leaf['package.json']);
+  omittedP3LeafDefinition.scripts['test:performance'] = omittedP3LeafDefinition.scripts['test:performance'].replace(' && pnpm test:performance:p3-run', '');
+  omittedP3Leaf['package.json'] = JSON.stringify(omittedP3LeafDefinition);
+  assert.match(failures(omittedP3Leaf).join('\n'), /aggregate runner/);
+
   const nestedPlatform = p1r09Fixture();
   const nestedPlatformDefinition = JSON.parse(nestedPlatform['package.json']);
   for (const child of ['portable', 'lifecycle', 'restore', 'package', 'diagnostics']) {

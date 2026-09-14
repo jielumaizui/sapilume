@@ -380,6 +380,28 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   );
   assert.match(failures(packOnlyFalseGreen).join('\n'), /timeout or replacement proof/);
 
+  const p3SettledTimeoutRows = p1r06Fixture();
+  p3SettledTimeoutRows['db/global-migrations/0034_p3_run_context_history.sql'] = 'CREATE TABLE ar_context_delivery_results_next ();\n';
+  p3SettledTimeoutRows['apps/core/performance/p1-global-context.test.ts'] = p3SettledTimeoutRows['apps/core/performance/p1-global-context.test.ts'].replace(
+    '  expect(rowCounts()).toEqual(rowsBeforeTimeout);',
+    [
+      '  const rowsAfterTwoTimeouts = {',
+      '    ...rowsBeforeTimeout,',
+      '    runs: rowsBeforeTimeout.runs + 2,',
+      '    deliveries: rowsBeforeTimeout.deliveries + 2,',
+      '  };',
+      '  expect(rowCounts()).toEqual(rowsAfterTwoTimeouts);',
+      '  expect(rowCounts()).toEqual(rowsAfterTwoTimeouts);',
+    ].join('\n'),
+  );
+  assert.equal(analyzeRepository(p3SettledTimeoutRows).performance.contextContract.faultProof, true);
+
+  const p3TimeoutRowsFalseGreen = structuredClone(p3SettledTimeoutRows);
+  p3TimeoutRowsFalseGreen['apps/core/performance/p1-global-context.test.ts'] = p3TimeoutRowsFalseGreen[
+    'apps/core/performance/p1-global-context.test.ts'
+  ].replace('toEqual(rowsAfterTwoTimeouts)', 'toEqual(rowsBeforeTimeout)');
+  assert.equal(analyzeRepository(p3TimeoutRowsFalseGreen).performance.contextContract.faultProof, false);
+
   const persistedTimeout = p1r06Fixture();
   persistedTimeout['db/global-migrations/0003_cognition_context_contract.sql'] = persistedTimeout[
     'db/global-migrations/0003_cognition_context_contract.sql'

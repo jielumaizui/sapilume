@@ -71,6 +71,15 @@ export function analyzeContextContract(files, isProductionPath) {
     )
     .map(([, text]) => text)
     .join('\n');
+  const timeoutRowProof =
+    p3ContextHistoryMigration.length > 0
+      ? new RegExp(
+          String.raw`const rowsAfterTwoTimeouts = \{[\s\S]{0,220}?runs: rowsBeforeTimeout\.runs \+ 2,` +
+            String.raw`[\s\S]{0,100}?deliveries: rowsBeforeTimeout\.deliveries \+ 2,[\s\S]{0,80}?\};`,
+        ).test(contextPerformance) &&
+        (contextPerformance.match(/toEqual\(rowsAfterTwoTimeouts\)/g)?.length ?? 0) === 2 &&
+        !/toEqual\(rowsBeforeTimeout\)/.test(contextPerformance)
+      : /toEqual\(rowsBeforeTimeout\)/.test(contextPerformance);
   return {
     runner:
       /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(contextRunner) &&
@@ -126,7 +135,7 @@ export function analyzeContextContract(files, isProductionPath) {
       /const rowsBeforeTimeout = rowCounts\(\)/.test(contextPerformance) &&
       /runs:[\s\S]*ar_run_coordination_records/.test(contextPerformance) &&
       /deliveries:[\s\S]*ar_context_delivery_results/.test(contextPerformance) &&
-      /toEqual\(rowsBeforeTimeout\)/.test(contextPerformance) &&
+      timeoutRowProof &&
       /waitForExit\(stoppedWorkers/.test(contextPerformance) &&
       /old\.pid === worker\.pid/.test(contextPerformance) &&
       /'slow'/.test(contextPoolTests) &&

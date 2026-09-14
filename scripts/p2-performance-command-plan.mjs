@@ -49,6 +49,7 @@ export const P2_WINDOWS_PERFORMANCE_LEAF_PLAN = Object.freeze([
   Object.freeze({ script: 'test:performance:p2-quality', deadlineMilliseconds: rawCommandDeadline(15 * MINUTE, 15 * MINUTE) }),
   Object.freeze({ script: 'test:performance:p2-evidence-answer', deadlineMilliseconds: rawCommandDeadline(15 * MINUTE, 15 * MINUTE) }),
   Object.freeze({ script: 'test:performance:p2-agents', deadlineMilliseconds: rawCommandDeadline(15 * MINUTE, 15 * MINUTE) }),
+  Object.freeze({ script: 'test:performance:p3-run', deadlineMilliseconds: rawCommandDeadline(15 * MINUTE, 15 * MINUTE) }),
   Object.freeze({ script: 'test:performance:p2-platform-reliability', deadlineMilliseconds: platformPerformanceDeadline }),
 ]);
 

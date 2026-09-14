@@ -1,6 +1,6 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P3-00—P3-05 已完成本地实现和切片门禁。当前 standing：`P3_05_IMPLEMENTED / P3_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；P3 主线仍按 00 → 01 → 02 → 03 → 04 → 05 → 06 推进，不把后续能力提前塞入当前切片。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。当前六个公开 native adapter 继续以 build-time registry 装配，Core 保持 Run、session、permission、Context、delete 与 history 的唯一 owner；只有 Codex descriptor 声明 `EXPLICIT_MCP_TOOL`，其余五个 Agent 保持 `NONE`。蓝图 manifest 是跨仓状态 owner，当前产品事实唯一记录是 `docs/p3-execution-record.md`，P2 历史与 Windows 证据仍由 `docs/p2-execution-record.md` 保存；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
+> 当前活动状态：P3-00—P3-06 已完成本地实现和完整验收。当前 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；P3 本地主线已按 00 → 01 → 02 → 03 → 04 → 05 → 06 顺序闭合，P3-07 保持独立平台验证边界。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。当前六个公开 native adapter 继续以 build-time registry 装配，Core 保持 Run、session、permission、Context、delete 与 history 的唯一 owner；只有 Codex descriptor 声明 `EXPLICIT_MCP_TOOL`，其余五个 Agent 保持 `NONE`。蓝图 manifest 是跨仓状态 owner，当前产品事实唯一记录是 `docs/p3-execution-record.md`，P2 历史与 Windows 证据仍由 `docs/p2-execution-record.md` 保存；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
 ## 权威输入
 
@@ -19,7 +19,7 @@
 
 ## 当前实施边界
 
-- P3-00—P3-05 已实现；下一切片 P3-06 尚未开始。既有 Run archive/Inspector/transport/cache 已承担有界筛选与分页、历史 Exposure/Pack 精确阅读、诚实状态、反馈交互保持、请求代次失效、焦点恢复和浏览器可访问性；不持久化 URL/native 临时文本/反馈草稿，不建第二 client、推送或轮询服务。P3-06 的新 Run 性能 leaf、完整本地收口和交付尚未实现。
+- P3-00—P3-06 已本地实现并通过完整验收；P3-07 独立平台验证尚未开始。既有 Run archive/Inspector/transport/cache 承担有界筛选与分页、历史 Exposure/Pack 精确阅读、诚实状态、反馈交互保持、请求代次失效、焦点恢复和浏览器可访问性；独立 Run 性能 leaf 已以真实 Core/SQLite/HTTP、1000 Run × 3 Exposure、每 Run 20 条 Context revision refs 与 5 条 Source/feedback refs 纳入根性能门。不持久化 URL/native 临时文本/反馈草稿，不建第二 client、推送或轮询服务。
 - P2 产品实施按固定 C → E → D → F → G → H → I 推进：C、E、D、F、G、H 已本地验证。I 的 remote 分母固定为 1 个 same-commit x64 shared preflight 先通过，再展开 7 个 x64 suites；完整 8 cells 与至少一个 x64 实机证据都不得由本地门、workflow 存在或 mock 代替。Windows ARM64 不受支持，不进入工具链、workflow、receipt、standing 或实机分母。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径。每个问题先冻结完整分母，再按共同根因修复；远程发布和实机动作必须在 I 的明确用户授权断点后执行。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。

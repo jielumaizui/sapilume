@@ -202,10 +202,13 @@ function p3Summary(execution) {
   ) {
     currentSlice = slices['05'] === 'IMPLEMENTED' ? 'P3_05_IMPLEMENTED' : 'P3_05_IN_PROGRESS';
     nextSlice = 'P3_06_NOT_STARTED';
+  } else if (['01', '02', '03', '04', '05'].every((slice) => slices[slice] === 'IMPLEMENTED') && ['IN_PROGRESS', 'IMPLEMENTED'].includes(slices['06'])) {
+    currentSlice = slices['06'] === 'IMPLEMENTED' ? 'P3_LOCAL_IMPLEMENTED' : 'P3_06_IN_PROGRESS';
+    nextSlice = 'P3_07_NOT_STARTED';
   } else {
     return null;
   }
-  const restoreSchemaVersion = currentSlice.startsWith('P3_03') ? 35 : currentSlice.startsWith('P3_04') || currentSlice.startsWith('P3_05') ? 36 : 34;
+  const restoreSchemaVersion = currentSlice.startsWith('P3_03') ? 35 : /^P3_(?:04|05|06|LOCAL)/u.test(currentSlice) ? 36 : 34;
   return {
     currentSlice,
     nextSlice,
