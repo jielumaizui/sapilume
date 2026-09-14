@@ -8,6 +8,7 @@ export const DataUseKindSchema = z.enum([
   'MODEL_PROCESSING',
   'CONTEXT_DELIVERY',
   'DIRECTORY_SYNC',
+  'USER_COMMAND_CAPTURE',
 ]);
 export type DataUseKind = z.infer<typeof DataUseKindSchema>;
 export const DATA_USE_KINDS = DataUseKindSchema.options;
@@ -107,6 +108,17 @@ export function dataUseGrantCovers(useKind: DataUseKind, grantScope: DataUseScop
   ) {
     return false;
   }
+  if (
+    useKind === 'USER_COMMAND_CAPTURE' &&
+    (grantScope.source.mode !== 'EXACT' ||
+      requestScope.source.mode !== 'EXACT' ||
+      grantScope.source.value !== requestScope.source.value ||
+      grantScope.operation.mode !== 'EXACT' ||
+      requestScope.operation.mode !== 'EXACT' ||
+      grantScope.operation.value !== requestScope.operation.value)
+  ) {
+    return false;
+  }
   return (
     dimensionCovers(grantScope.agent, requestScope.agent) &&
     dimensionCovers(grantScope.source, requestScope.source) &&
@@ -184,6 +196,18 @@ export const GrantDataUseCommandSchema = z
         code: 'custom',
         path: ['scope', 'agent'],
         message: 'context delivery requires one receiving Agent registration',
+      });
+    }
+    if (
+      command.useKind === 'USER_COMMAND_CAPTURE' &&
+      (command.scope.source.mode !== 'EXACT' ||
+        command.scope.operation.mode !== 'EXACT' ||
+        Object.entries(command.scope).some(([key, value]) => key !== 'source' && key !== 'operation' && value.mode !== 'ANY'))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scope'],
+        message: 'user command capture requires exactly one Source and one command operation',
       });
     }
     if (

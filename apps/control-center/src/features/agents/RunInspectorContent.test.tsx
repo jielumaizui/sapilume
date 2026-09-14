@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   inspectRun: vi.fn(),
   listRunFacts: vi.fn(),
   previewDeletion: vi.fn(),
+  recordFeedback: vi.fn(),
 }));
 
 vi.mock('../../api/agent-runtime-client', () => ({
@@ -21,6 +22,7 @@ vi.mock('../../api/agent-runtime-client', () => ({
     inspectRun: mocks.inspectRun,
     listRunFacts: mocks.listRunFacts,
     previewDeletion: mocks.previewDeletion,
+    recordFeedback: mocks.recordFeedback,
   },
 }));
 vi.mock('../../inspector/InspectorProvider', () => ({ useInspector: () => ({ closeInspector: mocks.closeInspector }) }));
@@ -74,6 +76,7 @@ const detail: AgentRunDetailResponse = {
       cognitionId: 'cognition-1',
       cognitiveRevisionId: 'revision-1',
       ordinal: 0,
+      commandId: null,
       createdAtMs: 1_700_000_000_010,
     },
   ],
@@ -103,6 +106,18 @@ describe('RunInspectorContent', () => {
       deletePackCount: 1,
       deleteFactLinkCount: 1,
       retainedSourceCount: 2,
+    });
+    mocks.recordFeedback.mockResolvedValue({
+      created: true,
+      state: 'ACTIVE',
+      runId: 'run-1',
+      runRevision: 5,
+      exposureId: 'exposure-1',
+      commandId: '11111111-1111-4111-8111-111111111111',
+      sourceId: 'feedback-source-1',
+      sourceRevisionId: 'feedback-revision-1',
+      evidenceId: 'feedback-evidence-1',
+      evidenceSpanId: 'feedback-span-1',
     });
     container = document.createElement('div');
     document.body.append(container);
@@ -178,6 +193,46 @@ describe('RunInspectorContent', () => {
     expect(container.textContent).toContain('revision-1');
     expect(container.textContent).toContain('revision-2');
     expect(container.textContent).not.toContain('Load more fact references');
+  });
+
+  it('keeps the opened Exposure and command identity while retrying feedback, then reports the local Source', async () => {
+    mocks.recordFeedback.mockRejectedValueOnce(new ApiCommandError('COMMAND_OUTCOME_UNKNOWN', 503, undefined)).mockResolvedValueOnce({
+      created: false,
+      state: 'ACTIVE',
+      runId: 'run-1',
+      runRevision: 5,
+      exposureId: 'exposure-1',
+      commandId: '11111111-1111-4111-8111-111111111111',
+      sourceId: 'feedback-source-1',
+      sourceRevisionId: 'feedback-revision-1',
+      evidenceId: 'feedback-evidence-1',
+      evidenceSpanId: 'feedback-span-1',
+    });
+    await renderInspector();
+    await act(async () => button(container, 'Record feedback').click());
+    const target = container.querySelector<HTMLSelectElement>('#run-feedback-target');
+    const text = container.querySelector<HTMLTextAreaElement>('#run-feedback-text');
+    if (target === null || text === null) throw new Error('Feedback form missing');
+    expect(target.value).toBe('exposure-1');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(text, 'Keep this exact assessment.');
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    await act(async () => button(container, 'Save to Sources and link to run').click());
+    const feedbackAlert = container.querySelector('[role="alert"]');
+    expect(feedbackAlert?.textContent).toContain('COMMAND_OUTCOME_UNKNOWN');
+    expect(feedbackAlert?.closest('section')?.textContent).toContain('Submitting saves this feedback as a local Source');
+    expect(button(container, 'Preview deletion').closest('section')?.querySelector('[role="alert"]')).toBeNull();
+    expect(text.value).toBe('Keep this exact assessment.');
+    await act(async () => button(container, 'Save to Sources and link to run').click());
+
+    expect(mocks.recordFeedback).toHaveBeenCalledTimes(2);
+    expect(mocks.recordFeedback.mock.calls[0]?.[1]).toEqual(mocks.recordFeedback.mock.calls[1]?.[1]);
+    expect(mocks.recordFeedback.mock.calls[0]?.[1]).toMatchObject({ exposureId: 'exposure-1', text: 'Keep this exact assessment.' });
+    expect(container.textContent).toContain('Saved as a local Source · feedback-source-1');
+    expect(container.textContent).toContain('Record feedback');
   });
 
   it('aborts an old fact page and never appends it after the Inspector switches Runs', async () => {

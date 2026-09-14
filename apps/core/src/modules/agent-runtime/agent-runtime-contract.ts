@@ -96,7 +96,7 @@ export type ContextExposureRecord = z.infer<typeof ContextExposureRecordSchema>;
 const RunFactLinkShape = {
   linkId: z.string().min(1),
   exposureId: z.string().min(1).nullable(),
-  kind: z.enum(['SOURCE_TURN', 'SOURCE_RESULT', 'CONTEXT_COGNITION']),
+  kind: z.enum(['SOURCE_TURN', 'SOURCE_RESULT', 'CONTEXT_COGNITION', 'USER_FEEDBACK']),
   sourceId: z.string().min(1).nullable(),
   sourceRevisionId: z.string().min(1).nullable(),
   evidenceSpanId: z.string().min(1).nullable(),
@@ -105,27 +105,33 @@ const RunFactLinkShape = {
   cognitionId: z.string().min(1).nullable(),
   cognitiveRevisionId: z.string().min(1).nullable(),
   ordinal: z.number().int().min(0).max(19).nullable(),
+  commandId: z.string().uuid().nullable().default(null),
   createdAtMs: z.number().int().nonnegative(),
 } as const;
 
 function validateRunFactLink(record: z.infer<z.ZodObject<typeof RunFactLinkShape>>, context: z.RefinementCtx): void {
   const sourceBranch = record.kind === 'SOURCE_TURN' || record.kind === 'SOURCE_RESULT';
-  const sourceFieldsPresent =
-    record.sourceId !== null &&
-    record.sourceRevisionId !== null &&
-    record.evidenceSpanId !== null &&
-    record.nativeSessionId !== null &&
-    record.nativeTurnId !== null;
+  const sourceFieldsPresent = record.sourceId !== null && record.sourceRevisionId !== null && record.evidenceSpanId !== null;
+  const sourceFieldsAbsent = record.sourceId === null && record.sourceRevisionId === null && record.evidenceSpanId === null;
+  const nativeFieldsPresent = record.nativeSessionId !== null && record.nativeTurnId !== null;
+  const nativeFieldsAbsent = record.nativeSessionId === null && record.nativeTurnId === null;
   const contextFieldsPresent = record.exposureId !== null && record.cognitionId !== null && record.cognitiveRevisionId !== null && record.ordinal !== null;
   const valid = sourceBranch
-    ? record.exposureId === null && sourceFieldsPresent && record.cognitionId === null && record.cognitiveRevisionId === null && record.ordinal === null
-    : !sourceFieldsPresent &&
-      record.sourceId === null &&
-      record.sourceRevisionId === null &&
-      record.evidenceSpanId === null &&
-      record.nativeSessionId === null &&
-      record.nativeTurnId === null &&
-      contextFieldsPresent;
+    ? record.exposureId === null &&
+      sourceFieldsPresent &&
+      nativeFieldsPresent &&
+      record.cognitionId === null &&
+      record.cognitiveRevisionId === null &&
+      record.ordinal === null &&
+      record.commandId === null
+    : record.kind === 'USER_FEEDBACK'
+      ? sourceFieldsPresent &&
+        nativeFieldsAbsent &&
+        record.cognitionId === null &&
+        record.cognitiveRevisionId === null &&
+        record.ordinal === null &&
+        record.commandId !== null
+      : sourceFieldsAbsent && nativeFieldsAbsent && contextFieldsPresent && record.commandId === null;
   if (!valid) context.addIssue({ code: 'custom', message: 'Run fact fields do not match kind' });
 }
 
@@ -136,3 +142,8 @@ export const RunFactLinkRecordSchema = z
   .strict()
   .superRefine(validateRunFactLink);
 export type RunFactLinkRecord = z.infer<typeof RunFactLinkRecordSchema>;
+
+export interface RunStopResult {
+  readonly outcome: 'UNSUPPORTED_BY_CONNECTOR';
+  readonly detail: string;
+}

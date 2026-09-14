@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 34,
+  "schemaVersion": 35,
   "objects": [
     {
       "objectName": "app_activity_log",

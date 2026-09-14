@@ -19,7 +19,15 @@ const CATEGORIES = new Set([
 ]);
 const TYPES = new Set(['table', 'view', 'virtual-table', 'fts-shadow']);
 const ENTRY_KEYS = ['action', 'category', 'objectName', 'owner', 'parentVirtualTable', 'predicate', 'type'];
-const DATA_USE_KINDS = ['CONTEXT_DELIVERY', 'CONVERSATION_HISTORY_READ', 'DIRECTORY_SYNC', 'MODEL_PROCESSING', 'NEW_CONVERSATION_CAPTURE', 'NEW_FILE_IMPORT'];
+const DATA_USE_KINDS = [
+  'CONTEXT_DELIVERY',
+  'CONVERSATION_HISTORY_READ',
+  'DIRECTORY_SYNC',
+  'MODEL_PROCESSING',
+  'NEW_CONVERSATION_CAPTURE',
+  'NEW_FILE_IMPORT',
+  'USER_COMMAND_CAPTURE',
+];
 
 function invariant(condition, message) {
   if (!condition) throw new Error(`P2_RESTORE_SCHEMA_CLASSIFICATION_INVALID: ${message}`);
@@ -35,7 +43,7 @@ function argument(args, name, fallback) {
 export function readClassificationRegistry(path) {
   const registry = JSON.parse(readFileSync(path, 'utf8'));
   invariant(registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1', 'registry schema');
-  invariant(registry?.schemaVersion === 34, 'registry schema version');
+  invariant(registry?.schemaVersion === 35, 'registry schema version');
   invariant(Array.isArray(registry.objects), 'registry objects');
   const names = new Set();
   for (const entry of registry.objects) {
@@ -73,7 +81,7 @@ function buildCurrentSchema(migrationsDir) {
     const migrations = readdirSync(migrationsDir)
       .filter((name) => /^\d{4}_[a-z0-9_]+\.sql$/u.test(name))
       .sort();
-    invariant(migrations.length === 34, `expected 34 migrations, found ${migrations.length}`);
+    invariant(migrations.length === 35, `expected 35 migrations, found ${migrations.length}`);
     migrations.forEach((name, index) => {
       invariant(Number(name.slice(0, 4)) === index + 1, `migration sequence at ${name}`);
       const sql = readFileSync(join(migrationsDir, name), 'utf8');
@@ -168,7 +176,7 @@ export function checkClassification({ registryPath = DEFAULT_REGISTRY, migration
         JSON.stringify({
           schemaFamily: 'sapilume-global-v1',
           payloadKind: 'RUNTIME',
-          schemaVersion: 34,
+          schemaVersion: 35,
           restoreEpoch: 0,
         }),
       'current schema metadata seed',

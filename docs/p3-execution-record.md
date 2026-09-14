@@ -2,7 +2,7 @@
 
 > 本文件只记录产品仓当前可复核事实、切片状态与验收证据。P3 的设计真值仍位于桌面蓝图仓；本文件不复制设计，不以计划项、文件存在或历史绿色替代当前实现与测试。
 >
-> 当前产品 standing：`P3_02_IMPLEMENTED / P3_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15`
+> 当前产品 standing：`P3_03_IMPLEMENTED / P3_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0035 / CONNECTOR_V15`
 
 ## 1. 冻结基线（P3-00）
 
@@ -35,7 +35,7 @@
 | 1 | P3-00 冻结基线与执行账本 | IMPLEMENTED | 基线、授权、change ledger 与实际证据均在本记录；与 P3-01 同一完整本地提交收口 |
 | 2 | P3-01 Run-first 认知闭环 | IMPLEMENTED | schema 0034、Connector v15、Run/Exposure 双事务、history/delete/restore 与最小真实 UI 已接入 production composition |
 | 3 | P3-02 Codex MCP 显式刷新 | IMPLEMENTED | 仅 Codex 的既有 MCP server 暴露显式工具；同一 Run 最多两次 refresh，失败计数且不自动注入 |
-| 4 | P3-03 用户反馈与便携保存 | NOT_STARTED | 不预建 USER_COMMAND_CAPTURE 或反馈 consumer |
+| 4 | P3-03 用户反馈与便携保存 | IMPLEMENTED | exact grant、Source 正文、精确 Run link 在一个事务完成；portable/SAPBK02 语义已验证 |
 | 5 | P3-04 协调控制与确定性建议 | NOT_STARTED | 不预建 end-coordination、suggestion engine 或外部停止伪实现 |
 | 6 | P3-05 任务阅读体验与缓存 | NOT_STARTED | 当前仅交付 P3-01 所需最小真实历史 UI |
 | 7 | P3-06 完整本地验收与交付 | NOT_STARTED | 不由 P3-01 局部门禁冒充 P3_LOCAL_IMPLEMENTED |
@@ -132,15 +132,43 @@
 
 跳过项仅为既有显式平台/条件分支，没有使用 `--passWithNoTests`、弱化断言、重试洗绿或测试专用生产 fallback。
 
-## 7. 旧路径归零
+## 7. P3-03 change ledger、实现与验证
+
+### 7.1 完整分母与 owner
+
+- 需求：A13、A14、A15、A16、A17、A20、A21。唯一输入是用户在 Run Inspector 明确选择整个 Run 或一个 Exposure 后提交的 1—4000 Unicode scalar 反馈；唯一用途是 `USER_COMMAND_CAPTURE`。
+- Data Lifecycle 独占 exact source + operation grant/generation；SourceEvidence 独占 `USER_COMMAND` Source、`USER_COMMAND_RECORDED` revision、USER evidence、完整 UTF-8 span 与正文；AgentRuntime 独占 `USER_FEEDBACK` Run fact link。application command 只协调既有 owner，并由 Core 的单一 SQLite transaction 包住 DL → SE → AR。
+- `0035_p3_run_feedback.sql` 只加入首个 consumer 必需的用途 CHECK/generation、USER_FEEDBACK link 分支、command id 与查询索引；没有预建 P3-04 的 end/suggestion 字段、第二存储或通用工作流。
+- 必须归零：generic `grantUse(USER_COMMAND_CAPTURE)`、模型/CG 写入、自动摘要、draft 持久化、Run 删除级联 Source、Source 删除级联 Run、portable 中携带 Run/link/grant、测试专用成功路径。活动实现和门禁均未保留这些路径。
+
+### 7.2 实现事实
+
+- `commandId` 同时固定 exact grant operation、Source stable origin 与 fact link；同参数重试读回同一结果，任一目标或正文变化返回冲突。未知 Run、已删除 Run、外属 Exposure、无效长度均在写入前拒绝。
+- grant、Source/revision/evidence/span、Run link 任一 checkpoint 故障均回滚整个事务。成功只保存本地 Source，不调用任何模型，不写 Cognition；UI 重试保留同一 command id，用户改目标或正文后才生成新 command id，关闭 Inspector 不持久化草稿。
+- portable archive 导出/恢复反馈 Source 与正文，但排除 device-local Run/link 和 grant；SAPBK02 保留 Source 及其 Run link。删除 Source 后 quote owner 拒绝正文读取且 Run 历史仍在；删除 Run 后 Source 仍可在 Sources 中读取。
+- P3 Playwright 走编译后的 production Core/SQLite/HTTP/Web 与真实 native Codex turn：打开真实 Run、保存反馈、确认本地 Source，再删除 Run 并从 Sources 读回同一反馈正文。
+
+### 7.3 当前验证
+
+全部命令由锁定 Node.js `24.19.0` / pnpm `10.30.3` runner 启动，使用隔离临时目录与合成数据。
+
+| 组 | 实际结果 |
+| --- | --- |
+| 静态与构建 | `build`、`typecheck`、`check:source-quality`、`git diff --check` 全部 exit 0；AR repository、AgentRuntime 与 SourceEvidence 均低于活动源码文件上限 |
+| P3-03 专项 | migration、exact grant、DL→SE→AR fault rollback、幂等/冲突、删除隔离、portable/SAPBK02、route/UI 共 9 个 Core 文件 43 通过/4 平台跳过；Control Center 67 files、432/432 |
+| 真实链路 | P3 Playwright 1/1 通过；compiled production Core 的反馈 Source 随后进入真实 Context evidence/Pack/Exposure 链，未使用测试替身正文 |
+| restore/portable/lifecycle | restore schema 139 objects、155 indexes/triggers；portable 8 mutation、restore 13 mutation 全杀；lifecycle 138 通过/5 条件跳过 |
+| 全局不变量 | 静态 28/28；Core adverse 994 通过/299 条件跳过；Control Center 93/93；526 个活动 mutation 全部被杀；最终整门退出码 0 |
+
+## 8. 旧路径归零
 
 对活动 production 源码的精确搜索确认 D01—D08、D14 已归零：不存在 `purgeAllCoordination`、`deleteAllRuns`、`findLatestOpenRunForSession`、`beginTurnAndDeliverContext`、session-only replay 或活动 Connector v14 consumer/producer。历史 migration 0014 的 `migration.version === 14` 后处理与历史文档不属于 Connector 回退路径，予以保留。
 
-## 8. 独立未验证边界
+## 9. 独立未验证边界
 
 以下均为 `NOT_RUN`/未授权，不能由上述本地结果代签：
 
 - P2/P3 Windows x64 remote 8 cells 与至少一台物理 x64 实机；Windows ARM64 不在支持分母。
 - macOS-real Keychain/launchd、当前用户任一 Agent profile/hook/plugin/MCP、真实用户或真实远程内容。
 - actual reset、当前用户环境 cutover、production signing、release 与用户视觉签收。
-- P3-03—P3-06、Action、Evolution 和完整 V1。
+- P3-04—P3-06、Action、Evolution 和完整 V1。

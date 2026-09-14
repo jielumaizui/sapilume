@@ -37,6 +37,7 @@ export abstract class SqliteSourceOrganizationRepository {
   }
 
   insertSource(input: {
+    sourceId?: string;
     userId: string;
     sourceKind: SourceKind;
     stableOriginKey: Buffer;
@@ -48,7 +49,7 @@ export abstract class SqliteSourceOrganizationRepository {
       observedPathHint: string | null;
     };
   }): SourceRecord {
-    const sourceId = randomUUID();
+    const sourceId = input.sourceId ?? randomUUID();
     const createdAtMs = Date.now();
     if (
       this.db.run(

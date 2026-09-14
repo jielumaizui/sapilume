@@ -178,6 +178,7 @@ describe('global DataLifecycle owner', () => {
       { useKind: 'MODEL_PROCESSING', generation: 0, grants: 0 },
       { useKind: 'CONTEXT_DELIVERY', generation: 0, grants: 0 },
       { useKind: 'DIRECTORY_SYNC', generation: 0, grants: 0 },
+      { useKind: 'USER_COMMAND_CAPTURE', generation: 0, grants: 0 },
     ]);
     const granted = dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
@@ -316,6 +317,43 @@ describe('global DataLifecycle owner', () => {
     ).toMatchObject({ eligible: false, matchedGrants: [] });
   });
 
+  it('requires exact Source and operation dimensions for USER_COMMAND_CAPTURE', () => {
+    const { dataLifecycle } = harness();
+    expect(() =>
+      dataLifecycle.grantUse({
+        useKind: 'USER_COMMAND_CAPTURE',
+        userId: 'user-1',
+        scope: dataUseScopeAllAny(),
+      }),
+    ).toThrow();
+    expect(() =>
+      dataLifecycle.grantUse({
+        useKind: 'USER_COMMAND_CAPTURE',
+        userId: 'user-1',
+        scope: exactDataUseScope({ source: 'source-1' }),
+      }),
+    ).toThrow();
+    const exact = dataLifecycle.grantUse({
+      useKind: 'USER_COMMAND_CAPTURE',
+      userId: 'user-1',
+      scope: exactDataUseScope({ source: 'source-1', operation: 'command-1' }),
+    });
+    expect(
+      dataLifecycle.checkEligibility({
+        useKind: 'USER_COMMAND_CAPTURE',
+        userId: 'user-1',
+        scope: exactDataUseScope({ source: 'source-1', operation: 'command-1' }),
+      }),
+    ).toMatchObject({ eligible: true, matchedGrants: [{ permissionId: exact.permissionId }] });
+    expect(
+      dataLifecycle.checkEligibility({
+        useKind: 'USER_COMMAND_CAPTURE',
+        userId: 'user-1',
+        scope: exactDataUseScope({ source: 'source-1', operation: 'command-2' }),
+      }),
+    ).toMatchObject({ eligible: false, matchedGrants: [] });
+  });
+
   it('makes the null-wildcard scope inexpressible and keeps ANY a named choice', () => {
     const allAny = dataUseScopeAllAny();
     expect(DataUseScopeSchema.safeParse(allAny).success).toBe(true);
@@ -390,7 +428,7 @@ describe('global DataLifecycle owner', () => {
     database.run(legacyInsert, 'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2);
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
+      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(`SELECT name FROM pragma_table_info('dl_data_use_grants')`).map((column) => column.name)).toEqual([

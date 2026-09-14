@@ -397,6 +397,15 @@ export const STRINGS = {
     zh: '允许 Core 扫描已绑定目录并同步其中的文件；每次扫描都重新检查该绑定的授权纪元。',
     en: 'Allows Core to scan a bound directory and sync its files; every scan rechecks that binding’s authorization epoch.',
   },
+  dataUseUserCommandCapture: { zh: '用户反馈保存', en: 'User feedback capture' },
+  dataUseUserCommandCaptureDescription: {
+    zh: '每次在任务中提交反馈，只授权该命令把正文保存到一个精确来源。',
+    en: 'Each run-feedback submission authorizes only that command to save its text to one exact Source.',
+  },
+  dataUseUserCommandCaptureHint: {
+    zh: '此用途没有全局开关；每次提交在任务 Inspector 中单独授权，历史可在此撤销。',
+    en: 'This use has no global switch. Each submission is authorized separately in the Run Inspector and can be revoked here.',
+  },
   dataUseModelProcessingHint: {
     zh: '模型配置、验证与激活在系统设置中进行；每次处理仍需要匹配精确范围。',
     en: 'Configure, verify and activate a model in Settings; each processing request still needs an exact matching scope.',

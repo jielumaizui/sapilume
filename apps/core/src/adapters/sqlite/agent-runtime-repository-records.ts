@@ -1,4 +1,9 @@
-import { ContextExposureRecordSchema, type ContextExposureRecord } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import {
+  ContextExposureRecordSchema,
+  type ContextExposureRecord,
+  RunCoordinationRecordSchema,
+  type RunCoordinationRecord,
+} from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { AgentRuntimeStateCorrupt } from '../../modules/agent-runtime/agent-runtime-errors.js';
 import type { SqliteDatabase } from './database.js';
 
@@ -38,6 +43,40 @@ export interface RunRow {
   created_at_ms: number;
   last_observed_at_ms: number;
   closed_at_ms: number | null;
+}
+
+export function parseRunRow(row: RunRow): RunCoordinationRecord {
+  const parsed = RunCoordinationRecordSchema.safeParse({
+    runId: row.run_id,
+    runKey: row.run_key,
+    turnId: row.turn_id,
+    restoreEpoch: row.restore_epoch,
+    revision: row.revision,
+    fidelity: row.fidelity,
+    agentRegistrationId: row.agent_registration_id,
+    connectorInstallationId: row.connector_installation_id,
+    agentSessionGeneration: row.agent_session_generation,
+    nativeSessionId: row.native_session_id,
+    nativeTurnId: row.native_turn_id,
+    initialContextEligible: row.initial_context_eligible === 1,
+    contextPermissionGeneration: row.context_permission_generation,
+    deletionGenerationObserved: row.deletion_generation_observed,
+    refreshLimit: row.refresh_limit,
+    contextConfigRevision: row.context_config_revision,
+    contextTimeoutMs: row.context_timeout_ms,
+    contextMaxItems: row.context_max_items,
+    contextMaxChars: row.context_max_chars,
+    observability: row.observability,
+    state: row.state,
+    stopObservedAtMs: row.stop_observed_at_ms,
+    closeReason: row.close_reason,
+    runStopResult: row.run_stop_result,
+    createdAtMs: row.created_at_ms,
+    lastObservedAtMs: row.last_observed_at_ms,
+    closedAtMs: row.closed_at_ms,
+  });
+  if (!parsed.success) throw new AgentRuntimeStateCorrupt();
+  return parsed.data;
 }
 
 export const EXPOSURE_COLUMNS = `exposure_id, run_id, request_id, attempt_no, request_kind, status,

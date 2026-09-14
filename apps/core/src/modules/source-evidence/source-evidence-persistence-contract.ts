@@ -257,6 +257,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   findSourceByStableOrigin(input: { userId: string; sourceKind: SourceKind; stableOriginKey: Buffer }): SourceRecord | null;
   findSourceById(sourceId: string): SourceRecord | null;
   insertSource(input: {
+    sourceId?: string;
     userId: string;
     sourceKind: SourceKind;
     stableOriginKey: Buffer;
@@ -356,6 +357,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   insertContentObject(sha256: string, payload: Buffer): string;
   readContentObjectMetadata(contentIds: readonly string[]): SourceContentObjectMetadata[];
   readContentObject(contentId: string): { sha256: string; payload: Buffer } | null;
+  readContentObjectIdentity(contentId: string): { sha256: string; byteLength: number } | null;
   removeSourceContent(sourceId: string, removedAtMs: number): void;
 
   insertEvidence(input: {

@@ -246,6 +246,13 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     );
   }
 
+  readContentObjectIdentity(contentId: string): { sha256: string; byteLength: number } | null {
+    return (
+      this.db.get<{ sha256: string; byteLength: number }>(`SELECT sha256, byte_length AS byteLength FROM se_content_objects WHERE content_id = ?`, contentId) ??
+      null
+    );
+  }
+
   readContentObjectMetadata(contentIds: readonly string[]): SourceContentObjectMetadata[] {
     const ids = [...new Set(contentIds)];
     if (ids.length === 0) return [];

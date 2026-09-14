@@ -8,7 +8,7 @@ afterEach(harness.cleanup);
 describe('installation lifecycle SQLite projection', () => {
   it('adds only the exact data-generation and active-pair binding columns', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(34);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(35);
 
     expect(
       database.all<{ name: string; type: string; notnull: number; pk: number }>(

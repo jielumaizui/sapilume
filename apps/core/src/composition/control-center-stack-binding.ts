@@ -7,6 +7,7 @@ type StackBoundServerOptions = Pick<
   | 'userControl'
   | 'dataLifecycle'
   | 'agentRuntime'
+  | 'runFeedback'
   | 'agentGateway'
   | 'codexAdapter'
   | 'conversationHistoryDiscovery'
@@ -45,6 +46,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     userControl: stack.userControl,
     dataLifecycle: stack.dataLifecycle,
     agentRuntime: stack.agentRuntime,
+    runFeedback: stack.runFeedback,
     agentGateway: stack.agentGateway,
     codexAdapter: stack.codexAdapter,
     conversationHistoryDiscovery: stack.conversationHistoryDiscovery,

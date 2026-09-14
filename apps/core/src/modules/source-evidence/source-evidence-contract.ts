@@ -184,6 +184,15 @@ export type SourceCommitResult = {
   readonly sourceGeneration: number;
 };
 
+export interface RunFeedbackSourceRecord {
+  readonly sourceId: string;
+  readonly sourceRevisionId: string;
+  readonly evidenceId: string;
+  readonly evidenceSpanId: string;
+  readonly textSha256: string;
+  readonly lifecycleState: SourceLifecycleState;
+}
+
 export interface ConnectorEventIdentity {
   readonly agentRegistrationId: string;
   readonly connectorInstallationId: string;

@@ -214,4 +214,15 @@ describe('DataUseGrantHistory', () => {
 
     expect(container.textContent).toContain("cannot interrupt active work. Stop it in the Agent's native surface.");
   });
+
+  it('shows feedback capture as per-submission authorization without a global grant control', async () => {
+    vi.spyOn(directoryBindingsClient, 'activeDirectoryBindings').mockResolvedValue([]);
+    vi.spyOn(agentRuntimeClient, 'listRuns').mockResolvedValue({ items: [], nextCursor: null });
+    await act(async () => root.render(<DataUsePanel dataUses={[{ useKind: 'USER_COMMAND_CAPTURE', generation: 0, grants: [] }]} locale="en" />));
+
+    expect(container.textContent).toContain('User feedback capture');
+    expect(container.textContent).toContain('This use has no global switch. Each submission is authorized separately');
+    expect([...container.querySelectorAll('button')].some((candidate) => candidate.textContent === 'Turn on')).toBe(false);
+    expect([...container.querySelectorAll('button')].some((candidate) => candidate.textContent === 'Enable everywhere')).toBe(false);
+  });
 });

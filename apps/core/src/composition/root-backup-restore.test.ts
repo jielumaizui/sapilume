@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
+import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { freePort, urlHttp as http, PLUGIN_NOT_INSTALLED_PROBE } from '../test-support/core-start-fixture.js';
@@ -162,13 +163,30 @@ describe('online backup/restore through the loopback API', () => {
   it('restores global Source state under a running core and rotates the browser session', async () => {
     const dataDir = makeDataDir();
     const platform = new FakePlatformAdapter(dataDir);
-    await startTestCore(dataDir, platform);
+    const core = await startTestCore(dataDir, platform);
     const session = await bootstrapBrowserSession(dataDir, platform);
 
     const initialProgress = await http('GET', `${session.base}/api/v1/backup/status`, session.headers);
     expect(initialProgress.status).toBe(200);
     expect(JSON.parse(initialProgress.body)).toEqual({ state: 'IDLE' });
 
+    const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    if (connection === null) throw new Error('Codex test registration missing');
+    const feedbackRun = core.stack.agentRuntime.ensureNativeRun({
+      turnId: 'backup-feedback-turn',
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'backup-feedback-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'backup-feedback-session',
+      nativeTurnId: 'backup-feedback-native-turn',
+    }).record;
+    const feedback = core.stack.runFeedback.record({
+      userId: core.stack.userControl.getState().userId,
+      runId: feedbackRun.runId,
+      exposureId: null,
+      commandId: '91b3e5a7-b904-45cd-9edb-810a366acffd',
+      text: 'This feedback and its Run link must survive SAPBK02 restore.',
+    });
     const beforeBackup = await importFileViaApi(session, 'before-backup-import', 'before.txt', 'This source belongs to the authenticated global backup.');
     const created = await http('POST', `${session.base}/api/v1/backup/create`, session.headers, '{}');
     expect(created.status).toBe(200);
@@ -194,7 +212,7 @@ describe('online backup/restore through the loopback API', () => {
       backup: { inventory: { sources: number } };
       session: { sessionToken: string; csrfToken: string };
     };
-    expect(restoreBody.backup.inventory.sources).toBe(1);
+    expect(restoreBody.backup.inventory.sources).toBe(2);
     expect(existsSync(portableScratch)).toBe(false);
 
     // Archive session credentials never become current authority. Publication
@@ -202,7 +220,15 @@ describe('online backup/restore through the loopback API', () => {
     expect((await http('GET', `${session.base}/api/v1/session`, session.headers)).status).toBe(401);
     const restoredSession = restoredBrowserSession(session, restoreBody);
     expect(await sourceStatus(restoredSession, beforeBackup)).toBe(200);
+    expect(await sourceStatus(restoredSession, feedback.sourceId)).toBe(200);
     expect(await sourceStatus(restoredSession, afterBackup)).toBe(404);
+    expect(core.stack.agentRuntime.inspectRun(feedbackRun.runId)).toMatchObject({
+      run: { state: 'ENDED', closeReason: 'RESTORE' },
+      facts: [expect.objectContaining({ kind: 'USER_FEEDBACK', sourceId: feedback.sourceId, evidenceSpanId: feedback.evidenceSpanId })],
+    });
+    expect(core.stack.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [feedback.evidenceSpanId] }).spans).toEqual([
+      expect.objectContaining({ quote: 'This feedback and its Run link must survive SAPBK02 restore.' }),
+    ]);
 
     // Restore closes the old SQLite handle. Every browser-owned read port
     // must be rebound to the adopted stack, not only the session/project

@@ -64,6 +64,33 @@ export const AgentRunDetailResponseSchema = z
   .strict();
 export type AgentRunDetailResponse = z.infer<typeof AgentRunDetailResponseSchema>;
 
+export const AgentRunFeedbackCommandSchema = z
+  .object({
+    exposureId: z.string().min(1).nullable(),
+    commandId: z.string().uuid(),
+    text: z.string().min(1).max(8_000),
+  })
+  .strict()
+  .superRefine((command, context) => {
+    if ([...command.text].length > 4_000) context.addIssue({ code: 'custom', path: ['text'], message: 'feedback exceeds 4000 Unicode scalars' });
+  });
+
+export const AgentRunFeedbackResponseSchema = z
+  .object({
+    created: z.boolean(),
+    state: z.enum(['ACTIVE', 'DELETED']),
+    runId: z.string().min(1),
+    runRevision: z.number().int().min(1),
+    exposureId: z.string().min(1).nullable(),
+    commandId: z.string().uuid(),
+    sourceId: z.string().min(1),
+    sourceRevisionId: z.string().min(1),
+    evidenceId: z.string().min(1),
+    evidenceSpanId: z.string().min(1),
+  })
+  .strict();
+export type AgentRunFeedbackResponse = z.infer<typeof AgentRunFeedbackResponseSchema>;
+
 export const AgentRunFactsResponseSchema = z
   .object({
     facts: z.array(AgentRunFactViewSchema).max(100),

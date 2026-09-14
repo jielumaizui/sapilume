@@ -48,6 +48,7 @@ import {
 import { SourceFileCommitService } from './source-file-commit-service.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import type { OfficeParsePort } from './source-parsers.js';
+import { SourceRunFeedback } from './source-run-feedback.js';
 import { type SourceSpanNativeLocator, SourceSpanNativeLocatorSchema } from './source-span-locators.js';
 
 const EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8;
@@ -72,6 +73,7 @@ export class SourceEvidence {
   readonly connectorCapture: SourceConnectorCapture;
   readonly directorySync: SourceDirectorySync;
   readonly conversationHistory: SourceConversationHistory;
+  readonly runFeedback: SourceRunFeedback;
   private readonly fileCommits: SourceFileCommitService;
   private exactQuoteReadTail: Promise<void> = Promise.resolve();
   private exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
@@ -83,6 +85,7 @@ export class SourceEvidence {
     officeParser: OfficeParsePort | null = null,
   ) {
     this.connectorCapture = new SourceConnectorCapture(repository);
+    this.runFeedback = new SourceRunFeedback(repository);
     this.fileCommits = new SourceFileCommitService(repository, officeParser);
     this.conversationHistory = new SourceConversationHistory(repository, this.connectorCapture);
     this.directorySync = new SourceDirectorySync(repository, {

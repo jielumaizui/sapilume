@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
+import { RunFeedbackRunDeleted, RunFeedbackRunUnknown, RunFeedbackTargetMismatch } from '../../application/run-feedback-command.js';
+import { RunFeedbackConflict, RunFeedbackInvalid } from '../../modules/source-evidence/source-run-feedback.js';
 import type { ContextExposureRecord, RunCoordinationRecord } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
 import {
@@ -10,6 +12,8 @@ import {
   AgentRunDeletionPreviewResponseSchema,
   AgentRunDetailResponseSchema,
   AgentRunFactsResponseSchema,
+  AgentRunFeedbackCommandSchema,
+  AgentRunFeedbackResponseSchema,
   AgentRunStopCommandSchema,
   AgentRunStopResponseSchema,
   AgentRunsResponseSchema,
@@ -17,7 +21,7 @@ import {
 import type { VerticalRouteContext } from './route-context.js';
 
 type AgentRuntimeRouteContext = VerticalRouteContext<
-  'activityLog' | 'agentRuntime' | 'context' | 'dataLifecycle' | 'needsAttention' | 'transaction',
+  'activityLog' | 'agentRuntime' | 'runFeedback' | 'context' | 'dataLifecycle' | 'needsAttention' | 'transaction' | 'userControl',
   'requireWebSession'
 >;
 
@@ -170,6 +174,35 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
       facts: page.facts.map(factView),
       nextCursor: page.nextCursor === null ? null : encodeCursor([1, page.nextCursor.createdAtMs, page.nextCursor.linkId]),
     });
+  });
+
+  app.post('/api/v1/agent-runs/:runId/feedback', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z
+      .object({ runId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const body = AgentRunFeedbackCommandSchema.safeParse(request.body);
+    if (!params.success || !body.success) return sendError(reply, 400, 'RUN_FEEDBACK_INVALID');
+    try {
+      const result = options.runFeedback.record({
+        userId: options.userControl.getState().userId,
+        runId: params.data.runId,
+        ...body.data,
+      });
+      if (result.created) {
+        await recordActivityAfterCommit(options, 'RUN_FEEDBACK_RECORDED', 'agent_run', result.runId, `Feedback saved to Source ${result.sourceId}`);
+      }
+      reply.code(result.created ? 201 : 200);
+      return AgentRunFeedbackResponseSchema.parse(result);
+    } catch (error) {
+      if (error instanceof RunFeedbackRunDeleted) return sendError(reply, 410, error.code);
+      if (error instanceof RunFeedbackRunUnknown) return sendError(reply, 404, error.code);
+      if (error instanceof RunFeedbackTargetMismatch) return sendError(reply, 422, error.code);
+      if (error instanceof RunFeedbackConflict) return sendError(reply, 409, error.code);
+      if (error instanceof RunFeedbackInvalid) return sendError(reply, 400, error.code);
+      throw error;
+    }
   });
 
   app.post('/api/v1/agent-runs/:runId/stop', async (request, reply) => {

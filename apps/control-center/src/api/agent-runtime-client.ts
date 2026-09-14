@@ -3,12 +3,14 @@ import {
   AgentRunDeletionPreviewResponseSchema,
   AgentRunDetailResponseSchema,
   AgentRunFactsResponseSchema,
+  AgentRunFeedbackResponseSchema,
   AgentRunStopResponseSchema,
   AgentRunsResponseSchema,
   type AgentRunDeleteResponse,
   type AgentRunDeletionPreviewResponse,
   type AgentRunDetailResponse,
   type AgentRunFactsResponse,
+  type AgentRunFeedbackResponse,
   type AgentRunsResponse,
 } from '@sapilume/core/control-center/agent-runtime-contract';
 import { type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
@@ -43,6 +45,15 @@ export class AgentRuntimeClient {
 
   listRunFacts(runId: string, cursor: string, signal?: AbortSignal): Promise<AgentRunFactsResponse> {
     return this.transport.read(AgentRunFactsResponseSchema, `/api/v1/agent-runs/${encodeURIComponent(runId)}/facts`, queryOf({ cursor, limit: 50 }), signal);
+  }
+
+  recordFeedback(
+    runId: string,
+    input: { readonly exposureId: string | null; readonly commandId: string; readonly text: string },
+  ): Promise<AgentRunFeedbackResponse> {
+    return this.transport.enqueueCommand(`agent-run:${runId}`, async () =>
+      AgentRunFeedbackResponseSchema.parse(await this.transport.command(`/api/v1/agent-runs/${encodeURIComponent(runId)}/feedback`, input)),
+    );
   }
 
   stopRun(runId: string) {

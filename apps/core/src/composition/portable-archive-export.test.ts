@@ -190,7 +190,7 @@ describe('portable archive export coordinator', () => {
         pinCount: 0,
         totalItems: 2,
         restoreEpoch: 0,
-        databaseSchemaVersion: 34,
+        databaseSchemaVersion: 35,
       });
       expect(preview.snapshotSha256).toMatch(/^[a-f0-9]{64}$/u);
       expect(operationStore.find(preview.operationId)).toMatchObject({

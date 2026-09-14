@@ -35,6 +35,7 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
   app.post('/api/v1/data-use-grants', async (request, reply) => {
     const parsed = DataUseGrantCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'DATA_USE_COMMAND_INVALID');
+    if (parsed.data.useKind === 'USER_COMMAND_CAPTURE') return sendError(reply, 400, 'DATA_USE_COMMAND_REQUIRES_OWNER_COMMAND');
     try {
       options.transaction(() => {
         if (parsed.data.agent.mode === 'EXACT' && options.userControl.getAgentConnection(parsed.data.agent.value) === null) {

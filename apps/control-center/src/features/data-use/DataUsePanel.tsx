@@ -41,6 +41,10 @@ const DATA_USE_PRESENTATION = {
     label: 'dataUseDirectorySync',
     description: 'dataUseDirectorySyncDescription',
   },
+  USER_COMMAND_CAPTURE: {
+    label: 'dataUseUserCommandCapture',
+    description: 'dataUseUserCommandCaptureDescription',
+  },
 } as const;
 
 const BOUNDARIES = [
@@ -383,7 +387,9 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
                       ? t('dataUseManualFileHint', locale)
                       : overview.useKind === 'DIRECTORY_SYNC'
                         ? t('dataUseDirectorySyncHint', locale)
-                        : t('dataUseModelProcessingHint', locale)}
+                        : overview.useKind === 'USER_COMMAND_CAPTURE'
+                          ? t('dataUseUserCommandCaptureHint', locale)
+                          : t('dataUseModelProcessingHint', locale)}
                   </p>
                 )}
                 <details className={styles.technicalDetails}>

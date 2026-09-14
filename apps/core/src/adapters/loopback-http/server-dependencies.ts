@@ -4,6 +4,7 @@ import type { ModelProfileService } from '../../application/model-profiles.js';
 import type { SourceDeletionCommandCoordinator } from '../../application/source-deletion-command.js';
 import type { SourceDirectorySyncService } from '../../application/source-directory-sync.js';
 import type { SourceIngestion } from '../../application/source-ingestion.js';
+import type { RunFeedbackCommand } from '../../application/run-feedback-command.js';
 import type { BackupRestorePreview } from '../../composition/backup-restore.js';
 import type { HumanReadableExportCoordinator } from '../../composition/export-composer.js';
 import type { PortableArchiveExportCoordinator } from '../../composition/portable-archive-export.js';
@@ -70,6 +71,7 @@ export interface ControlCenterServerOptions {
   synchronizeAgentCatalog(): Promise<void>;
   dataLifecycle: DataLifecycle;
   agentRuntime: AgentRuntime;
+  runFeedback: RunFeedbackCommand;
   agentGateway: LocalAgentGateway;
   codexAdapter: CodexAgentAdapter;
   conversationHistoryDiscovery: ConversationHistoryDiscovery;

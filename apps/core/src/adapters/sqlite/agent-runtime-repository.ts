@@ -11,7 +11,7 @@ import {
   type NewRunRecord,
 } from '../../modules/agent-runtime/agent-runtime.js';
 import { initialContextRequestId, nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
-import { ContextDeliveryResultSchema, RunCoordinationRecordSchema, RunFactLinkRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { ContextDeliveryResultSchema, RunFactLinkRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import type {
   CommittedContextDeliveryOutcome,
   ContextDeliveryResult,
@@ -19,10 +19,12 @@ import type {
   RunCoordinationRecord,
   RunFactLinkRecord,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { SqliteAgentRunFeedbackRepository } from './agent-run-feedback-repository.js';
 import {
   EXPOSURE_COLUMNS,
   type ExposureRow,
   parseExposureRow,
+  parseRunRow,
   readExposureAuthorization,
   RUN_COLUMNS,
   type RunRow,
@@ -30,7 +32,11 @@ import {
 
 /** SQLite adapter for AgentRuntime; it only touches ar_* tables. */
 export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
-  constructor(private readonly db: SqliteDatabase) {}
+  readonly runFeedback: SqliteAgentRunFeedbackRepository;
+
+  constructor(private readonly db: SqliteDatabase) {
+    this.runFeedback = new SqliteAgentRunFeedbackRepository(db);
+  }
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
@@ -244,7 +250,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
 
   private findRunByKey(runKey: string): RunCoordinationRecord | null {
     const row = this.db.get<RunRow>(`${RUN_COLUMNS} FROM ar_run_coordination_records WHERE run_key = ?`, runKey);
-    return row === undefined ? null : this.toRunRecord(row);
+    return row === undefined ? null : parseRunRow(row);
   }
 
   findRunByTurnId(turnId: string): RunCoordinationRecord | null {
@@ -252,12 +258,12 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     if (row === undefined) {
       return null;
     }
-    return this.toRunRecord(row);
+    return parseRunRow(row);
   }
 
   findRunById(runId: string): RunCoordinationRecord | null {
     const row = this.db.get<RunRow>(`${RUN_COLUMNS} FROM ar_run_coordination_records WHERE run_id = ?`, runId);
-    return row === undefined ? null : this.toRunRecord(row);
+    return row === undefined ? null : parseRunRow(row);
   }
 
   listRunsPage(input: {
@@ -287,7 +293,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       ...parameters,
       input.limit + 1,
     );
-    const page = rows.slice(0, input.limit).map((row) => this.toRunRecord(row));
+    const page = rows.slice(0, input.limit).map(parseRunRow);
     const last = page.at(-1);
     return {
       runs: page,
@@ -345,11 +351,12 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       cognition_id: string | null;
       cognitive_revision_id: string | null;
       ordinal: number | null;
+      command_id: string | null;
       created_at_ms: number;
     }>(
       `SELECT link_id, run_id, exposure_id, kind, source_id, source_revision_id,
               evidence_span_id, native_session_id, native_turn_id,
-              cognition_id, cognitive_revision_id, ordinal, created_at_ms
+              cognition_id, cognitive_revision_id, ordinal, command_id, created_at_ms
        FROM ar_run_fact_links WHERE run_id = ? ${cursor}
        ORDER BY created_at_ms DESC, link_id DESC LIMIT ?`,
       ...parameters,
@@ -369,6 +376,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
         cognitionId: row.cognition_id,
         cognitiveRevisionId: row.cognitive_revision_id,
         ordinal: row.ordinal,
+        commandId: row.command_id,
         createdAtMs: row.created_at_ms,
       }),
     );
@@ -747,46 +755,6 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     );
     return updated.changes === 1;
   }
-
-  private toRunRecord(row: RunRow): RunCoordinationRecord {
-    return parseRunRecord({
-      runId: row.run_id,
-      runKey: row.run_key,
-      turnId: row.turn_id,
-      restoreEpoch: row.restore_epoch,
-      revision: row.revision,
-      fidelity: row.fidelity,
-      agentRegistrationId: row.agent_registration_id,
-      connectorInstallationId: row.connector_installation_id,
-      agentSessionGeneration: row.agent_session_generation,
-      nativeSessionId: row.native_session_id,
-      nativeTurnId: row.native_turn_id,
-      initialContextEligible: row.initial_context_eligible === 1,
-      contextPermissionGeneration: row.context_permission_generation,
-      deletionGenerationObserved: row.deletion_generation_observed,
-      refreshLimit: row.refresh_limit,
-      contextConfigRevision: row.context_config_revision,
-      contextTimeoutMs: row.context_timeout_ms,
-      contextMaxItems: row.context_max_items,
-      contextMaxChars: row.context_max_chars,
-      observability: row.observability,
-      state: row.state,
-      stopObservedAtMs: row.stop_observed_at_ms,
-      closeReason: row.close_reason,
-      runStopResult: row.run_stop_result,
-      createdAtMs: row.created_at_ms,
-      lastObservedAtMs: row.last_observed_at_ms,
-      closedAtMs: row.closed_at_ms,
-    });
-  }
-}
-
-function parseRunRecord(value: unknown): RunCoordinationRecord {
-  const parsed = RunCoordinationRecordSchema.safeParse(value);
-  if (!parsed.success) {
-    throw new AgentRuntimeStateCorrupt();
-  }
-  return parsed.data;
 }
 
 function parseDeliveryResult(value: unknown): ContextDeliveryResult {

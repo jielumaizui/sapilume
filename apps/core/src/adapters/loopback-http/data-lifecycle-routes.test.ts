@@ -60,4 +60,21 @@ describe('data lifecycle routes', () => {
     expect(invalid.statusCode).toBe(400);
     expect(invalid.json()).toEqual({ error: { code: 'DATA_USE_HISTORY_CURSOR_INVALID' } });
   });
+
+  it('refuses USER_COMMAND_CAPTURE through the generic grant route', async () => {
+    const app = Fastify({ logger: false });
+    servers.push(app);
+    const grantUse = vi.fn();
+    registerDataLifecycleRoutes({
+      app,
+      options: { dataLifecycle: { grantUse } },
+      requireWebSession: () => true,
+      sendError: (reply: FastifyReply, statusCode: number, code: string) => reply.code(statusCode).send({ error: { code } }),
+    } as unknown as Parameters<typeof registerDataLifecycleRoutes>[0]);
+
+    const response = await app.inject({ method: 'POST', url: '/api/v1/data-use-grants', payload: { useKind: 'USER_COMMAND_CAPTURE' } });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: { code: 'DATA_USE_COMMAND_REQUIRES_OWNER_COMMAND' } });
+    expect(grantUse).not.toHaveBeenCalled();
+  });
 });

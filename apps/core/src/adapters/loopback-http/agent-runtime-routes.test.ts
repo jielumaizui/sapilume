@@ -166,6 +166,130 @@ describe('AgentRuntime Control Center routes', () => {
         })
       ).status,
     ).not.toBe(200);
+    expect(
+      (
+        await http({
+          port: core.port,
+          path: '/api/v1/agent-runs/missing/feedback',
+          method: 'POST',
+          body: JSON.stringify({ exposureId: null, commandId: randomUUID(), text: 'private feedback' }),
+        })
+      ).status,
+    ).not.toBe(200);
+  });
+
+  it('records feedback through the owner command, replays once, and exposes only exact references from the Run', async () => {
+    const { core, readHeaders, commandHeaders } = await fixture();
+    const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    if (connection === null) throw new Error('Codex test registration missing');
+    const run = core.stack.agentRuntime.ensureNativeRun({
+      turnId: 'route-feedback-turn',
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'route-feedback-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'route-feedback-session',
+      nativeTurnId: 'route-feedback-native-turn',
+    }).record;
+    const command = { exposureId: null, commandId: randomUUID(), text: 'Remember this exact user assessment.' };
+    const path = `/api/v1/agent-runs/${encodeURIComponent(run.runId)}/feedback`;
+
+    const first = await http({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(command) });
+    expect(first.status, first.body).toBe(201);
+    const result = JSON.parse(first.body) as {
+      created: boolean;
+      state: string;
+      sourceId: string;
+      sourceRevisionId: string;
+      evidenceSpanId: string;
+      runRevision: number;
+    };
+    expect(result).toMatchObject({ created: true, state: 'ACTIVE', runRevision: run.revision + 1 });
+    expect(core.stack.sourceEvidence.inspectSource(result.sourceId)?.spans).toMatchObject([
+      { evidenceSpanId: result.evidenceSpanId, role: 'USER', quote: command.text },
+    ]);
+
+    const detail = await http({ port: core.port, path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}`, headers: readHeaders });
+    expect(detail.status).toBe(200);
+    expect(JSON.parse(detail.body)).toMatchObject({
+      facts: [
+        {
+          kind: 'USER_FEEDBACK',
+          commandId: command.commandId,
+          sourceId: result.sourceId,
+          sourceRevisionId: result.sourceRevisionId,
+          evidenceSpanId: result.evidenceSpanId,
+        },
+      ],
+    });
+    expect(detail.body).not.toContain(command.text);
+
+    const replay = await http({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(command) });
+    expect(replay.status).toBe(200);
+    expect(JSON.parse(replay.body)).toEqual({ ...result, created: false });
+    expect(core.stack.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM app_activity_log WHERE kind='RUN_FEEDBACK_RECORDED'")?.count).toBe(1);
+
+    const conflict = await http({
+      port: core.port,
+      path,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ ...command, text: 'changed' }),
+    });
+    expect(conflict.status).toBe(409);
+    expect(
+      (await http({ port: core.port, path: '/api/v1/agent-runs/missing/feedback', method: 'POST', headers: commandHeaders, body: JSON.stringify(command) }))
+        .status,
+    ).toBe(404);
+
+    const target = core.stack.sourceEvidence.findSourceDeletionTarget(result.sourceId);
+    if (target === null) throw new Error('Feedback source target missing');
+    const deletion = core.stack.sourceDeletionCommands.request({ sourceId: result.sourceId, expectedSourceGeneration: target.sourceGeneration });
+    expect(deletion.status).toBe('completed');
+    const afterSourceDelete = await http({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(command) });
+    expect(afterSourceDelete.status).toBe(200);
+    expect(JSON.parse(afterSourceDelete.body)).toMatchObject({ created: false, state: 'DELETED', sourceId: result.sourceId });
+  });
+
+  it('keeps a feedback Source when the Run is deleted and rejects late feedback with 410', async () => {
+    const { core, commandHeaders } = await fixture();
+    const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    if (connection === null) throw new Error('Codex test registration missing');
+    const run = core.stack.agentRuntime.ensureNativeRun({
+      turnId: 'route-feedback-delete-turn',
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'route-feedback-delete-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'route-feedback-delete-session',
+      nativeTurnId: 'route-feedback-delete-native-turn',
+    }).record;
+    const feedback = { exposureId: null, commandId: randomUUID(), text: 'Keep me after Run deletion.' };
+    const path = `/api/v1/agent-runs/${encodeURIComponent(run.runId)}/feedback`;
+    const recorded = await http({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(feedback) });
+    const recordedBody = JSON.parse(recorded.body) as { sourceId: string; runRevision: number };
+    const preview = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}/deletion-previews`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ expectedRunRevision: recordedBody.runRevision }),
+    });
+    const previewBody = JSON.parse(preview.body) as { runRevision: number; deletionGeneration: number; retainedSourceCount: number };
+    expect(previewBody.retainedSourceCount).toBe(1);
+    const deleteBody = JSON.stringify({
+      commandId: randomUUID(),
+      expectedRunRevision: previewBody.runRevision,
+      expectedDeletionGeneration: previewBody.deletionGeneration,
+    });
+    const deleted = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}`,
+      method: 'DELETE',
+      headers: { ...commandHeaders, 'content-length': String(Buffer.byteLength(deleteBody)) },
+      body: deleteBody,
+    });
+    expect(deleted.status, deleted.body).toBe(200);
+    expect(core.stack.sourceEvidence.inspectSource(recordedBody.sourceId)?.source.lifecycleState).toBe('ACTIVE');
+    expect((await http({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(feedback) })).status).toBe(410);
   });
 
   it('persists the honest unsupported stop result without ending the Run', async () => {

@@ -75,8 +75,8 @@ describe('P3 Run history migration', () => {
        )`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([34]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 34 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([34, 35]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 35 });
     expect(
       database.get<{ run_key: string; observability: string }>(`SELECT run_key, observability FROM ar_run_coordination_records WHERE run_id = 'run-unique'`),
     ).toEqual({
@@ -214,8 +214,8 @@ describe('P3 Run history migration', () => {
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
 
     database.exec(`DROP TRIGGER reject_schema_34`);
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([34]);
-    expect(database.get(`SELECT schema_version FROM sl_schema_metadata`)).toEqual({ schema_version: 34 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([34, 35]);
+    expect(database.get(`SELECT schema_version FROM sl_schema_metadata`)).toEqual({ schema_version: 35 });
   });
 
   it('enforces the exact source and Context fact-link branches in SQLite and shared read contracts', () => {
@@ -236,7 +236,7 @@ describe('P3 Run history migration', () => {
          delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms
        ) VALUES ('exposure-1', 'run-1', 'UNAVAILABLE', NULL, 1, 1)`,
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([34]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([34, 35]);
 
     const insert = (values: readonly (string | number | null)[]) =>
       database.run(

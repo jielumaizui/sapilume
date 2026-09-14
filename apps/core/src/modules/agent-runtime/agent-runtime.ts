@@ -6,6 +6,7 @@ import type {
   ContextExposureRecord,
   RunCoordinationRecord,
   RunFactLinkRecord,
+  RunStopResult,
 } from './agent-runtime-contract.js';
 import { ContextCommitRejected } from '../context/context.js';
 import {
@@ -20,6 +21,7 @@ import {
   type PreparedContextPack,
 } from '../context/context-contract.js';
 import type { ContextExplanationSummary } from '../context/context-contract.js';
+import { AgentRunFeedback, type AgentRunFeedbackRepository } from './agent-run-feedback.js';
 import { explicitContextRequestFingerprint, nativeTurnCoordinationId } from './agent-runtime-identity.js';
 import {
   AgentRuntimeCommitRejected,
@@ -54,6 +56,7 @@ export interface RunInspection {
 
 /** AgentRuntime persistence seam; implementations may only mutate ar_* state. */
 export interface AgentRuntimeRepository {
+  readonly runFeedback: AgentRunFeedbackRepository;
   transact<T>(operation: () => T): T;
   currentRestoreEpoch(): number;
   /** Ensures one content-free live Run without creating a Context Exposure. */
@@ -266,11 +269,6 @@ type NoPackDelivery = {
   readonly content: null;
 };
 
-export interface RunStopResult {
-  readonly outcome: 'UNSUPPORTED_BY_CONNECTOR';
-  readonly detail: string;
-}
-
 export interface ContextRunBudgetSnapshot {
   readonly refreshLimit: number;
   readonly contextConfigRevision: number;
@@ -293,6 +291,7 @@ const DEFAULT_CONTEXT_RUN_BUDGET: ContextRunBudgetSnapshot = {
  * This module never stores prompt content or pretends to control an external Agent's internals.
  */
 export class AgentRuntime {
+  readonly feedback: AgentRunFeedback;
   private readonly inFlightRequests = new Map<string, Promise<TurnDelivery | TransientContextTimeout>>();
 
   constructor(
@@ -301,7 +300,9 @@ export class AgentRuntime {
     private readonly contextRunBudget: number | (() => ContextRunBudgetSnapshot),
     private readonly initialContextEligibility: (input: EnsureNativeRunInput) => InitialContextEligibilitySnapshot,
     private readonly runIsDeleted: (runKey: string) => boolean = () => false,
-  ) {}
+  ) {
+    this.feedback = new AgentRunFeedback(repository.runFeedback);
+  }
 
   /** Reads the frozen delivery result of a turn, or null if never begun. */
   async findRunForTurn(turnId: string): Promise<TurnDelivery | null> {

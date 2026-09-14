@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { codexHome, expect, navigateTo, openReadyControlCenter, runCodexHook, test } from './control-center-fixture';
 
-test('reads and deletes one real native Codex Run through production Core, SQLite, HTTP, and Web', async ({ page }) => {
+test('records feedback for and deletes one real native Codex Run through production Core, SQLite, HTTP, and Web', async ({ page }) => {
   await openReadyControlCenter(page, 'en');
   await navigateTo(page, '/data-privacy');
 
@@ -40,6 +40,13 @@ test('reads and deletes one real native Codex Run through production Core, SQLit
   await expect(
     page.getByText('This is a user-turn coordination record, not a cross-turn task or proof of external Agent success.', { exact: true }),
   ).toBeVisible();
+
+  await page.getByRole('button', { name: 'Record feedback', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Feedback target', exact: true })).toHaveValue('');
+  await page.getByRole('textbox', { name: 'Feedback text', exact: true }).fill('Keep the exact evidence boundary visible.');
+  await page.getByRole('button', { name: 'Save to Sources and link to run', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved as a local Source' })).toBeVisible();
+
   await page.getByRole('button', { name: 'Preview deletion', exact: true }).click();
   const deletion = page.getByRole('dialog', { name: 'Delete run record', exact: true });
   await expect(deletion.getByText('Sources and cognition remain by default.', { exact: false })).toHaveCount(0);
@@ -48,4 +55,7 @@ test('reads and deletes one real native Codex Run through production Core, SQLit
 
   await expect(archive.getByRole('button', { name: /Codex/u })).toHaveCount(0);
   await expect(archive.getByText('New turns will appear here after capture or Context is enabled for an agent.', { exact: true })).toBeVisible();
+
+  await navigateTo(page, '/sources');
+  await expect(page.getByRole('button', { name: /Run feedback/u })).toBeVisible();
 });

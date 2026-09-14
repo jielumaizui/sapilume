@@ -46,7 +46,7 @@ export function createGlobalSchemaTestHarness() {
     database.run(`INSERT OR IGNORE INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT OR IGNORE INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     const schemaVersion = database.get<{ schema_version: number }>('SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1')?.schema_version;
-    if (schemaVersion === undefined || schemaVersion < 34) {
+    if (schemaVersion === undefined || schemaVersion < 35) {
       database.run(
         `INSERT INTO ar_run_coordination_records (
            run_id, turn_id, agent_registration_id, connector_installation_id,

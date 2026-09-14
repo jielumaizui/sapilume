@@ -26,6 +26,7 @@ import { ModelProfileService } from '../application/model-profiles.js';
 import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
 import { SourceDirectorySyncService } from '../application/source-directory-sync.js';
 import { SourceIngestion } from '../application/source-ingestion.js';
+import { RunFeedbackCommand } from '../application/run-feedback-command.js';
 import { config } from '../config.js';
 import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
@@ -607,6 +608,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // Context maintenance never writes from the delivery prepare path.
   context.purgeExpired();
   const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl);
+  const runFeedback = new RunFeedbackCommand({
+    transact: <T>(operation: () => T): T => database.transaction(operation),
+    dataLifecycle,
+    sourceEvidence,
+    agentRuntime,
+  });
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
     managedInstallLayout: deps.managedInstallLayout,
@@ -760,6 +767,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     openClawAdapter,
     conversationHistoryDiscovery: history.discovery,
     agentRuntime,
+    runFeedback,
     cognition,
     cognitionQuality,
     context,
