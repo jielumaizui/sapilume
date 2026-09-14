@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   type AgentConnectorContextDeliveryRequest,
@@ -6,23 +5,18 @@ import {
   type AgentConnectorContextReplayRequest,
 } from '@sapilume/contracts/agent-connector-contract';
 import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
-import { type AgentRuntime, AgentRuntimeCommitRejected, type TurnDelivery } from '../../modules/agent-runtime/agent-runtime.js';
+import {
+  type AgentRuntime,
+  AgentRuntimeCommitRejected,
+  AgentRuntimeInitialContextIneligible,
+  AgentRuntimeRunDeleted,
+  type TurnDelivery,
+} from '../../modules/agent-runtime/agent-runtime.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
 import type { AgentConnectorBinding } from './agent-connector-binding.js';
-
-function contextTurnId(parts: readonly string[]): string {
-  const hash = createHash('sha256');
-  for (const part of parts) {
-    const bytes = Buffer.from(part, 'utf8');
-    const length = Buffer.allocUnsafe(4);
-    length.writeUInt32BE(bytes.byteLength);
-    hash.update(length).update(bytes);
-  }
-  return `context-turn-${hash.digest('hex')}`;
-}
 
 /** Context remains owned by AgentRuntime/Context; this is protocol adaptation only. */
 export class AgentConnectorContextExchange {
@@ -50,9 +44,14 @@ export class AgentConnectorContextExchange {
     const session = this.dependencies.binding.ensureOpenSession(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
     const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
     if (!facts.context.eligible) return { ...base, outcome: 'REJECTED' };
-    const turnId = contextTurnId([connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId, request.nativeTurnId]);
+    const turnId = this.dependencies.agentRuntime.nativeTurnCoordinationId({
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: request.connectorInstallationId,
+      nativeSessionId: request.nativeSessionId,
+      nativeTurnId: request.nativeTurnId,
+    });
     try {
-      const delivered = await this.dependencies.agentRuntime.beginTurnAndDeliverContext(
+      const delivered = await this.dependencies.agentRuntime.requestContextForRun(
         {
           turnId,
           userId: this.dependencies.userControl.getState().userId,
@@ -77,10 +76,13 @@ export class AgentConnectorContextExchange {
             deletionGenerationObserved: facts.deletionGeneration,
           }),
       );
-      if ('transient' in delivered) return { ...base, outcome: delivered.outcome };
       return this.responseOf(delivered);
     } catch (error) {
-      if (error instanceof AgentRuntimeCommitRejected) return { ...base, outcome: error.outcome };
+      if (error instanceof AgentRuntimeCommitRejected) {
+        return { ...base, outcome: error.outcome, runId: error.runId, exposureId: error.exposureId };
+      }
+      if (error instanceof AgentRuntimeInitialContextIneligible) return { ...base, outcome: 'REJECTED' };
+      if (error instanceof AgentRuntimeRunDeleted) return { ...base, outcome: 'DISCARDED_DELETED_GENERATION' };
       throw error;
     }
   }
@@ -97,19 +99,26 @@ export class AgentConnectorContextExchange {
     ) {
       return { ...base, outcome: 'STALE_AGENT_SESSION' };
     }
-    const record = this.dependencies.agentRuntime.findLatestOpenRunForSession({
-      agentRegistrationId: connection.agentRegistrationId,
-      connectorInstallationId: request.connectorInstallationId,
-      nativeSessionId: request.nativeSessionId,
-      agentSessionGeneration: session.generation,
-    });
-    if (record === null) return { ...base, outcome: 'REJECTED' };
+    const record = this.dependencies.agentRuntime.findRun(request.runId);
+    if (
+      record === null ||
+      record.agentRegistrationId !== connection.agentRegistrationId ||
+      record.connectorInstallationId !== request.connectorInstallationId ||
+      record.agentSessionGeneration !== session.generation ||
+      record.nativeSessionId !== request.nativeSessionId ||
+      record.nativeTurnId !== request.nativeTurnId ||
+      record.state !== 'OPEN' ||
+      record.observability !== 'OBSERVABLE'
+    )
+      return { ...base, outcome: 'REJECTED' };
+    const exposure = this.dependencies.agentRuntime.findExposure(request.exposureId);
+    if (exposure === null || exposure.runId !== record.runId) return { ...base, outcome: 'REJECTED' };
     const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
     if (!facts.context.eligible || facts.context.generation !== record.contextPermissionGeneration) {
       return { ...base, outcome: 'REJECTED' };
     }
     const frozen = await this.dependencies.agentRuntime.findRunForTurn(record.turnId);
-    return frozen === null ? { ...base, outcome: 'REJECTED' } : this.responseOf(frozen);
+    return frozen === null || frozen.delivery.exposureId !== exposure.exposureId ? { ...base, outcome: 'REJECTED' } : this.responseOf(frozen);
   }
 
   private connection(
@@ -169,16 +178,24 @@ export class AgentConnectorContextExchange {
       : 'REJECTED';
   }
 
-  private responseOf(delivered: TurnDelivery): AgentConnectorContextDeliveryResponse {
+  private responseOf(
+    delivered: TurnDelivery | { readonly record: TurnDelivery['record']; readonly delivery: TurnDelivery['delivery'] },
+  ): AgentConnectorContextDeliveryResponse {
     if (delivered.delivery.contextPackIdentity === null) {
-      return { ...emptyResponse(), outcome: delivered.delivery.outcome };
+      return {
+        ...emptyResponse(),
+        outcome: delivered.delivery.outcome,
+        runId: delivered.record.runId,
+        exposureId: delivered.delivery.exposureId,
+      };
     }
     return {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       outcome: delivered.delivery.outcome,
-      contextText: delivered.content,
+      contextText: 'content' in delivered ? delivered.content : null,
       contextPackIdentity: delivered.delivery.contextPackIdentity,
       runId: delivered.record.runId,
+      exposureId: delivered.delivery.exposureId,
       explanationSummary: this.dependencies.agentRuntime.explanationSummary(delivered.record, delivered.delivery),
     };
   }
@@ -190,6 +207,7 @@ function emptyResponse() {
     contextText: null,
     contextPackIdentity: null,
     runId: null,
+    exposureId: null,
     explanationSummary: null,
   } as const;
 }

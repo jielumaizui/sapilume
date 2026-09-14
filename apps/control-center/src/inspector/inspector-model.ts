@@ -4,6 +4,7 @@ import type { ControlCenterSession, NeedsAttentionIssue } from '@sapilume/core/c
 /** Serializable, non-sensitive identity carried in browser history. */
 export type InspectorDescriptor =
   | { readonly kind: 'agent'; readonly id: string }
+  | { readonly kind: 'agent-run'; readonly id: string }
   | { readonly kind: 'needs-attention'; readonly id: string }
   | { readonly kind: 'diagnostic-activity'; readonly id: string }
   | { readonly kind: 'source'; readonly id: string; readonly evidenceSpanId?: string }
@@ -19,6 +20,7 @@ type InspectorEntity =
 
 const ID_PARAMETER = {
   agent: 'agentId',
+  'agent-run': 'runId',
   'needs-attention': 'issueId',
   'diagnostic-activity': 'activityId',
   source: 'sourceId',
@@ -32,6 +34,7 @@ export function parseInspectorDescriptor(search: URLSearchParams): InspectorDesc
   const kind = search.get('inspect');
   if (
     kind !== 'agent' &&
+    kind !== 'agent-run' &&
     kind !== 'needs-attention' &&
     kind !== 'diagnostic-activity' &&
     kind !== 'source' &&

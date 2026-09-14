@@ -268,7 +268,7 @@ test.beforeEach(async () => {
   await startCoreInstance(await freePort());
 });
 
-test('two stateless v14 bridge processes compose through Core, SQLite and Context across restart', async ({ browser }: { browser: Browser }) => {
+test('two stateless v15 bridge processes compose through Core, SQLite and Context across restart', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(90_000);
   const contract = new ModelContractServer();
   let context: BrowserContext | null = null;
@@ -322,7 +322,7 @@ test('two stateless v14 bridge processes compose through Core, SQLite and Contex
         try {
           await mcp.connect(mcpTransport);
           const status = await mcp.callTool({ name: 'connector_status', arguments: {} });
-          expect(status.structuredContent).toMatchObject({ contractVersion: 14, binding: 'active' });
+          expect(status.structuredContent).toMatchObject({ contractVersion: 15, binding: 'active' });
           const submitted = await mcp.callTool({
             name: 'cognition_command',
             arguments: {

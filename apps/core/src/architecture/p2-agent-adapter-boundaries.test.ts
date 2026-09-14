@@ -205,7 +205,7 @@ describe('shared local Agent gateway boundary', () => {
 
     expect(owner).toContain('function recordGap(');
     expect(owner).toContain('): boolean {');
-    expect(owner.match(/\brequireGapReceipt\(/gu)).toHaveLength(3);
+    expect(owner.match(/\brequireGapReceipt\(/gu)).toHaveLength(5);
     expect(owner).toContain('error_code: HERMES_GAP_MARKER_PERSIST_FAILED');
     expect(owner).toContain('const gapRecorded = recordGap(');
     expect(owner).not.toMatch(/^\s*appendAgentConnectorGapMarker\([^)]/mu);

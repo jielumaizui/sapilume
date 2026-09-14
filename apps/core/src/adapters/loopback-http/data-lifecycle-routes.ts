@@ -1,16 +1,11 @@
 import { z } from 'zod';
 import { ModelProfileGenerationConflict, ModelProfileStateInvalid, modelPurposesForProfileRole } from '../../application/model-profiles.js';
-import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
 import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { DATA_USE_DIMENSION_ANY } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { AgentRegistrationUnknown, ModelProfileUnknown } from '../../modules/user-control/user-control.js';
-import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { dataUseGrantView, dataUseOverviews } from './browser-view-mappers.js';
 import {
-  AgentRunStopCommandSchema,
-  AgentRunStopResponseSchema,
-  AgentRunsResponseSchema,
   DataUseGrantCommandSchema,
   DataUseGrantHistoryResponseSchema,
   DataUseRevokeCommandSchema,
@@ -18,10 +13,7 @@ import {
 } from './contracts/data-lifecycle.js';
 import type { VerticalRouteContext } from './route-context.js';
 
-type DataLifecycleRouteContext = VerticalRouteContext<
-  'activityLog' | 'agentRuntime' | 'dataLifecycle' | 'needsAttention' | 'transaction' | 'userControl',
-  'requireWebSession'
->;
+type DataLifecycleRouteContext = VerticalRouteContext<'activityLog' | 'dataLifecycle' | 'needsAttention' | 'transaction' | 'userControl', 'requireWebSession'>;
 
 const DataUseGrantHistoryCursorSchema = z.tuple([z.literal(1), z.number().int().nonnegative(), z.string().min(1)]);
 const encodeGrantHistoryCursor = (cursor: { readonly updatedAtMs: number; readonly permissionId: string }): string =>
@@ -143,41 +135,5 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
       grants: page.grants.map(dataUseGrantView),
       nextCursor: page.nextCursor === null ? null : encodeGrantHistoryCursor(page.nextCursor),
     });
-  });
-
-  app.get('/api/v1/agent-runs', async (request, reply) => {
-    if (!requireWebSession(request, reply)) return;
-    const parsed = z
-      .object({
-        limit: z.coerce.number().int().min(1).max(100).default(50),
-      })
-      .strict()
-      .safeParse(request.query);
-    if (!parsed.success) return sendError(reply, 400, 'AGENT_RUN_QUERY_INVALID');
-    return AgentRunsResponseSchema.parse({
-      runs: options.agentRuntime.listOpenRuns(parsed.data.limit).map((run) => ({
-        runId: run.runId,
-        agentRegistrationId: run.agentRegistrationId,
-        state: run.state,
-        runStopResult: run.runStopResult === 'UNSUPPORTED_BY_CONNECTOR' ? 'UNSUPPORTED_BY_CONNECTOR' : null,
-      })),
-    });
-  });
-
-  app.post('/api/v1/agent-runs/:runId/stop', async (request, reply) => {
-    const params = z
-      .object({ runId: z.string().min(1) })
-      .strict()
-      .safeParse(request.params);
-    const parsed = AgentRunStopCommandSchema.safeParse(request.body);
-    if (!params.success || !parsed.success) return sendError(reply, 400, 'AGENT_RUN_STOP_INVALID');
-    try {
-      const result = options.agentRuntime.requestRunStop(params.data.runId);
-      await recordActivityAfterCommit(options, 'RUN_STOP_REQUESTED', 'agent_run', params.data.runId, result.outcome);
-      return AgentRunStopResponseSchema.parse({ runId: params.data.runId, ...result });
-    } catch (error) {
-      if (error instanceof AgentRuntimeRunUnknown) return sendError(reply, 404, error.code);
-      throw error;
-    }
   });
 }

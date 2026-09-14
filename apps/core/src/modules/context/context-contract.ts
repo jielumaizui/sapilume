@@ -35,6 +35,7 @@ export type ContextReasonCode =
 
 export interface ContextRequest {
   readonly runId: string;
+  readonly exposureId: string;
   readonly userId: string;
   readonly agentRegistrationId: string;
   readonly connectorInstallationId: string;
@@ -51,6 +52,9 @@ export interface ContextRequest {
   readonly signal: AbortSignal;
   readonly contextPermissionGeneration: number;
   readonly deletionGenerationObserved: number;
+  /** Frozen at Run creation; later NEXT_RUN configuration changes do not alter this attempt. */
+  readonly maxItems: number;
+  readonly outputBudgetChars: number;
 }
 
 export interface ContextCandidateSelection {
@@ -318,6 +322,8 @@ export interface ContextRepository {
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
   readExplanation(packId: string): ContextPackExplanation | null;
   findLatestPackForCognition(cognitionId: string): string | null;
+  countPacksForRun(runId: string): number;
+  deletePacksForRun(runId: string): number;
   invalidateSource(sourceId: string, nowMs: number): number;
   purgeExpired(cutoffMs: number): number;
 }
@@ -356,8 +362,6 @@ export interface ContextDependencies {
     status(): EvidenceQaQualificationStatus;
     isCurrent(answer: EvidenceAnswer): boolean;
   };
-  readonly outputBudgetChars: () => number;
-  readonly maxItems: () => number;
   readonly retentionDays: () => number;
   /** Context evaluates time once per newly prepared pack; frozen packs never re-evaluate it. */
   readonly nowMs: () => number;

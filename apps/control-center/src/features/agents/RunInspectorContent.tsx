@@ -1,0 +1,227 @@
+import type { AgentRunDeletionPreviewResponse, AgentRunDetailResponse } from '@sapilume/core/control-center/agent-runtime-contract';
+import type { Locale } from '@sapilume/core/user-control-contract';
+import { useEffect, useRef, useState } from 'react';
+import { agentRuntimeClient } from '../../api/agent-runtime-client';
+import { commandErrorText } from '../../api/command-error';
+import { Dialog } from '../../components/Dialog';
+import inspector from '../../components/inspector-content.module.css';
+import primitives from '../../components/primitives.module.css';
+import { translateAgent as t } from '../../i18n/agents';
+import { useInspector } from '../../inspector/InspectorProvider';
+
+function dateTime(value: number, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'medium' }).format(new Date(value));
+}
+
+export function RunInspectorContent({ runId, locale }: { runId: string; locale: Locale }) {
+  const { closeInspector } = useInspector();
+  const [detail, setDetail] = useState<AgentRunDetailResponse | null>(null);
+  const [preview, setPreview] = useState<AgentRunDeletionPreviewResponse | null>(null);
+  const [deleteCommandId, setDeleteCommandId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [deleting, setDeleting] = useState(false);
+  const [loadingFacts, setLoadingFacts] = useState(false);
+  const [error, setError] = useState<unknown | null>(null);
+  const factsRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    factsRequest.current?.abort();
+    setDetail(null);
+    setPreview(null);
+    setDeleteCommandId(null);
+    setLoadingFacts(false);
+    setLoading(true);
+    setError(null);
+    void agentRuntimeClient
+      .inspectRun(runId, controller.signal)
+      .then(
+        (result) => !controller.signal.aborted && setDetail(result),
+        (failure) => !controller.signal.aborted && setError(failure),
+      )
+      .finally(() => !controller.signal.aborted && setLoading(false));
+    return () => {
+      controller.abort();
+      factsRequest.current?.abort();
+    };
+  }, [runId]);
+
+  if (loading && detail === null) return <p role="status">{t('agentRunsLoading', locale)}</p>;
+  if (detail === null) return <p role="alert">{error === null ? t('agentRunUnavailable', locale) : commandErrorText(error, locale)}</p>;
+
+  const run = detail.run;
+  const beginPreview = () => {
+    setError(null);
+    void agentRuntimeClient.previewDeletion(run.runId, run.revision).then((result) => {
+      setDeleteCommandId(globalThis.crypto.randomUUID());
+      setPreview(result);
+    }, setError);
+  };
+  const confirmDelete = () => {
+    if (preview === null || deleteCommandId === null) return;
+    setDeleting(true);
+    setError(null);
+    void agentRuntimeClient
+      .deleteRun(run.runId, {
+        commandId: deleteCommandId,
+        expectedRunRevision: preview.runRevision,
+        expectedDeletionGeneration: preview.deletionGeneration,
+      })
+      .then(() => {
+        window.dispatchEvent(new Event('sapilume:agent-runs-changed'));
+        closeInspector();
+      }, setError)
+      .finally(() => setDeleting(false));
+  };
+  const loadMoreFacts = () => {
+    if (detail.nextFactCursor === null) return;
+    factsRequest.current?.abort();
+    const controller = new AbortController();
+    factsRequest.current = controller;
+    const requestedRunId = run.runId;
+    setLoadingFacts(true);
+    setError(null);
+    void agentRuntimeClient
+      .listRunFacts(requestedRunId, detail.nextFactCursor, controller.signal)
+      .then(
+        (page) => {
+          if (controller.signal.aborted) return;
+          setDetail((current) =>
+            current === null || current.run.runId !== requestedRunId
+              ? current
+              : {
+                  ...current,
+                  facts: [...current.facts, ...page.facts.filter((fact) => !current.facts.some((existing) => existing.linkId === fact.linkId))],
+                  nextFactCursor: page.nextCursor,
+                },
+          );
+        },
+        (failure) => !controller.signal.aborted && setError(failure),
+      )
+      .finally(() => !controller.signal.aborted && setLoadingFacts(false));
+  };
+
+  return (
+    <div className={inspector.stack}>
+      <section>
+        <p className={primitives.eyebrow}>{t('agentRunIdentity', locale)}</p>
+        <p>{t('agentRunTurnBounded', locale)}</p>
+        <dl className={inspector.factList}>
+          <div>
+            <dt>{t('agentRunAgent', locale)}</dt>
+            <dd>{run.agentRegistrationId}</dd>
+          </div>
+          <div>
+            <dt>{t('agentRunCreated', locale)}</dt>
+            <dd>{dateTime(run.createdAtMs, locale)}</dd>
+          </div>
+          <div>
+            <dt>{t('agentRunState', locale)}</dt>
+            <dd>{t(run.state === 'OPEN' ? 'agentRunOpen' : 'agentRunEnded', locale)}</dd>
+          </div>
+          <div>
+            <dt>{t('agentRunObservability', locale)}</dt>
+            <dd>{t(run.observability === 'OBSERVABLE' ? 'agentRunObservable' : 'agentRunUnobservable', locale)}</dd>
+          </div>
+        </dl>
+      </section>
+      <section>
+        <p className={primitives.eyebrow}>{t('agentRunContextAttempts', locale)}</p>
+        {detail.exposures.length === 0 ? (
+          <p>{t('agentRunNoContext', locale)}</p>
+        ) : (
+          <dl className={inspector.factList}>
+            {detail.exposures.map((exposure) => (
+              <div key={exposure.exposureId}>
+                <dt>
+                  #{exposure.attemptNo} · {exposure.requestKind}
+                </dt>
+                <dd>
+                  {exposure.outcome ?? exposure.status} · {exposure.handoff}
+                  {exposure.handoff === 'REPORTED' ? ` · ${t('agentRunHandoffCaveat', locale)}` : ''}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {detail.nextFactCursor === null ? null : (
+          <button type="button" disabled={loadingFacts} onClick={loadMoreFacts}>
+            {t('agentRunLoadMoreFacts', locale)}
+          </button>
+        )}
+      </section>
+      <section>
+        <p className={primitives.eyebrow}>{t('agentRunFacts', locale)}</p>
+        {detail.facts.length === 0 ? (
+          <p>{t('agentRunNoFacts', locale)}</p>
+        ) : (
+          <dl className={inspector.factList}>
+            {detail.facts.map((fact) => (
+              <div key={fact.linkId}>
+                <dt>{fact.kind}</dt>
+                <dd>{fact.cognitiveRevisionId ?? fact.sourceRevisionId ?? fact.linkId}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </section>
+      <section>
+        <p className={primitives.eyebrow}>{t('agentRunDangerZone', locale)}</p>
+        <p>{t('agentRunDeleteBoundary', locale)}</p>
+        <button type="button" onClick={beginPreview}>
+          {t('agentRunPreviewDelete', locale)}
+        </button>
+        {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
+      </section>
+      <Dialog
+        open={preview !== null}
+        title={t('agentRunDeleteTitle', locale)}
+        closeLabel={t('agentRunDeleteCancel', locale)}
+        closeDisabled={deleting}
+        onClose={() => {
+          setPreview(null);
+          setDeleteCommandId(null);
+        }}
+      >
+        {preview === null ? null : (
+          <>
+            <p>{t('agentRunDeleteImpact', locale)}</p>
+            <dl className={inspector.factList}>
+              <div>
+                <dt>{t('agentRunExposures', locale)}</dt>
+                <dd>{preview.deleteExposureCount}</dd>
+              </div>
+              <div>
+                <dt>{t('agentRunPacks', locale)}</dt>
+                <dd>{preview.deletePackCount}</dd>
+              </div>
+              <div>
+                <dt>{t('agentRunFactLinks', locale)}</dt>
+                <dd>{preview.deleteFactLinkCount}</dd>
+              </div>
+              <div>
+                <dt>{t('agentRunRetainedSources', locale)}</dt>
+                <dd>{preview.retainedSourceCount}</dd>
+              </div>
+            </dl>
+            <div className={inspector.dialogActions}>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setPreview(null);
+                  setDeleteCommandId(null);
+                }}
+              >
+                {t('agentRunDeleteCancel', locale)}
+              </button>
+              <button type="button" disabled={deleting} onClick={confirmDelete}>
+                {deleting ? t('agentRunDeleting', locale) : t('agentRunConfirmDelete', locale)}
+              </button>
+            </div>
+          </>
+        )}
+      </Dialog>
+    </div>
+  );
+}

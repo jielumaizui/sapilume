@@ -4,8 +4,10 @@ import {
   AgentConnectorCoreClient,
   CoreClientError,
   type CredentialReader,
+  contextHandoffReportId,
   defaultCredentialReader,
   requireConnectorInstallationIdentity,
+  runBoundaryEventId,
   withDesktopCoreAvailability,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
@@ -28,6 +30,7 @@ const HERMES_CONNECTOR_IDENTITY = {
 } as const;
 const MAX_IDENTIFIER_BYTES = AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH;
 const HERMES_GAP_MARKER_PERSIST_FAILED = 'HERMES_GAP_MARKER_PERSIST_FAILED';
+const HERMES_CONTEXT_HANDOFF_REPORT_FAILED = 'HERMES_CONTEXT_HANDOFF_REPORT_FAILED';
 
 const identifier = z
   .string()
@@ -74,6 +77,18 @@ const requestSchema = z.discriminatedUnion('action', [
   shared.extend({ action: z.literal('gap'), native_session_id: identifier, error_code: z.string().min(1).max(256) }),
 ]);
 type HermesBridgeRequest = z.infer<typeof requestSchema>;
+
+export interface HermesPreparedContextHandoff {
+  readonly client: AgentConnectorCoreClient;
+  readonly bindingSecret: string;
+  readonly connectorInstallationId: string;
+  readonly dataDir: string;
+  readonly gapWriter: typeof appendAgentConnectorGapMarker;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly runId: string;
+  readonly exposureId: string;
+}
 
 export interface HermesBridgeEnvironment {
   readonly credentialReader?: CredentialReader | undefined;
@@ -183,10 +198,10 @@ async function handleSessionEnd(request: Extract<HermesBridgeRequest, { action: 
 async function handleUserTurn(
   request: Extract<HermesBridgeRequest, { action: 'user-turn' }>,
   environment: HermesBridgeEnvironment,
-): Promise<{ readonly context_text: string | null }> {
+): Promise<{ readonly context_text: string | null; readonly handoff: HermesPreparedContextHandoff | null }> {
   return withCore(request, async () => {
     const connected = await connectedClient(request, environment);
-    if (connected === null) return { context_text: null };
+    if (connected === null) return { context_text: null, handoff: null };
     const decision = await connected.client.preflight(
       {
         ...HERMES_CONNECTOR_IDENTITY,
@@ -198,10 +213,25 @@ async function handleUserTurn(
       },
       connected.bindingSecret,
     );
+    if (decision.captureEligible || decision.contextEligible) {
+      await connected.client.observeRunBoundary(
+        {
+          ...HERMES_CONNECTOR_IDENTITY,
+          connectorInstallationId: connected.connectorInstallationId,
+          nativeSessionId: request.native_session_id,
+          nativeTurnId: request.native_turn_id,
+          eventId: runBoundaryEventId('START', request.native_session_id, request.native_turn_id),
+          boundary: 'START',
+          observedAtMs: Date.now(),
+        },
+        connected.bindingSecret,
+      );
+    }
     let contextText: string | null = null;
+    let handoff: HermesPreparedContextHandoff | null = null;
     if (decision.contextEligible) {
-      contextText = agentConnectorContextForInjection(
-        await connected.client.deliverContext(
+      try {
+        const delivery = await connected.client.deliverContext(
           {
             ...HERMES_CONNECTOR_IDENTITY,
             connectorInstallationId: connected.connectorInstallationId,
@@ -211,36 +241,90 @@ async function handleUserTurn(
             cwdHint: null,
           },
           connected.bindingSecret,
-        ),
-      );
-    }
-    if (decision.captureEligible) {
-      const acceptance = await connected.client.event(
-        {
-          schemaVersion: 2,
-          ...HERMES_CONNECTOR_IDENTITY,
-          connectorInstallationId: connected.connectorInstallationId,
-          nativeSessionId: request.native_session_id,
-          nativeTurnId: request.native_turn_id,
-          eventKind: 'USER_PROMPT_SUBMITTED',
-          role: 'USER',
-          finality: null,
-          bridgeRequestId: environment.bridgeRequestId(),
-          cursor: null,
-          gap: null,
-          cwdHint: null,
-          payload: request.payload,
-          occurredAtMs: null,
-          capturedAtMs: Date.now(),
-        },
-        connected.bindingSecret,
-      );
-      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
-        requireGapReceipt(environment, request.data_dir, 'USER_PROMPT_SUBMITTED', acceptance.outcome);
+        );
+        contextText = agentConnectorContextForInjection(delivery);
+        if (contextText !== null && delivery.runId !== null && delivery.exposureId !== null) {
+          handoff = {
+            ...connected,
+            dataDir: request.data_dir,
+            gapWriter: environment.gapWriter ?? appendAgentConnectorGapMarker,
+            nativeSessionId: request.native_session_id,
+            nativeTurnId: request.native_turn_id,
+            runId: delivery.runId,
+            exposureId: delivery.exposureId,
+          };
+        }
+      } catch (contextError) {
+        requireGapReceipt(
+          environment,
+          request.data_dir,
+          'USER_PROMPT_SUBMITTED',
+          contextError instanceof CoreClientError ? contextError.code : 'CONTEXT_DELIVERY_FAILED',
+        );
       }
     }
-    return { context_text: contextText };
+    if (decision.captureEligible) {
+      try {
+        const acceptance = await connected.client.event(
+          {
+            schemaVersion: 2,
+            ...HERMES_CONNECTOR_IDENTITY,
+            connectorInstallationId: connected.connectorInstallationId,
+            nativeSessionId: request.native_session_id,
+            nativeTurnId: request.native_turn_id,
+            eventKind: 'USER_PROMPT_SUBMITTED',
+            role: 'USER',
+            finality: null,
+            bridgeRequestId: environment.bridgeRequestId(),
+            cursor: null,
+            gap: null,
+            cwdHint: null,
+            payload: request.payload,
+            occurredAtMs: null,
+            capturedAtMs: Date.now(),
+          },
+          connected.bindingSecret,
+        );
+        if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+          requireGapReceipt(environment, request.data_dir, 'USER_PROMPT_SUBMITTED', acceptance.outcome);
+        }
+      } catch (captureError) {
+        requireGapReceipt(
+          environment,
+          request.data_dir,
+          'USER_PROMPT_SUBMITTED',
+          captureError instanceof CoreClientError ? captureError.code : 'CAPTURE_DELIVERY_FAILED',
+        );
+      }
+    }
+    return { context_text: contextText, handoff };
   });
+}
+
+export async function reportHermesContextHandoff(handoff: HermesPreparedContextHandoff, outcome: 'REPORTED' | 'FAILED'): Promise<void> {
+  try {
+    await handoff.client.reportContextHandoff(
+      {
+        ...HERMES_CONNECTOR_IDENTITY,
+        connectorInstallationId: handoff.connectorInstallationId,
+        nativeSessionId: handoff.nativeSessionId,
+        nativeTurnId: handoff.nativeTurnId,
+        runId: handoff.runId,
+        exposureId: handoff.exposureId,
+        reportId: contextHandoffReportId(handoff.exposureId, outcome),
+        handoff: outcome,
+        observedAtMs: Date.now(),
+      },
+      handoff.bindingSecret,
+    );
+  } catch (error) {
+    if (
+      !recordGap({ bridgeRequestId: randomUUID, gapWriter: handoff.gapWriter }, handoff.dataDir, 'CONTEXT_HANDOFF_REPORT', HERMES_CONTEXT_HANDOFF_REPORT_FAILED)
+    ) {
+      throw new CoreClientError(HERMES_GAP_MARKER_PERSIST_FAILED, 'Hermes gap marker could not be persisted');
+    }
+    throw error;
+  }
 }
 
 async function handleAssistantTurn(request: Extract<HermesBridgeRequest, { action: 'assistant-turn' }>, environment: HermesBridgeEnvironment): Promise<void> {
@@ -255,6 +339,18 @@ async function handleAssistantTurn(request: Extract<HermesBridgeRequest, { actio
         nativeTurnId: request.native_turn_id,
         eventKind: 'ASSISTANT_STOP_OBSERVED',
         cwdHint: null,
+      },
+      connected.bindingSecret,
+    );
+    await connected.client.observeRunBoundary(
+      {
+        ...HERMES_CONNECTOR_IDENTITY,
+        connectorInstallationId: connected.connectorInstallationId,
+        nativeSessionId: request.native_session_id,
+        nativeTurnId: request.native_turn_id,
+        eventId: runBoundaryEventId('TERMINAL', request.native_session_id, request.native_turn_id),
+        boundary: 'TERMINAL',
+        observedAtMs: Date.now(),
       },
       connected.bindingSecret,
     );
@@ -285,27 +381,39 @@ async function handleAssistantTurn(request: Extract<HermesBridgeRequest, { actio
   });
 }
 
+export async function executeHermesBridgeRequest(
+  raw: unknown,
+  environment: HermesBridgeEnvironment = { bridgeRequestId: randomUUID },
+): Promise<{ readonly response: Record<string, unknown>; readonly handoff: HermesPreparedContextHandoff | null }> {
+  const parsed = requestSchema.safeParse(raw);
+  if (!parsed.success || !validPaths(parsed.data)) return { response: { ok: false, error_code: 'HERMES_BRIDGE_REQUEST_INVALID' }, handoff: null };
+  const request = parsed.data;
+  try {
+    if (request.action === 'gap') {
+      return {
+        response: recordGap(environment, request.data_dir, 'HERMES_PLUGIN', request.error_code)
+          ? { ok: true }
+          : { ok: false, error_code: HERMES_GAP_MARKER_PERSIST_FAILED },
+        handoff: null,
+      };
+    }
+    if (request.action === 'session-start') await handleSessionStart(request, environment);
+    else if (request.action === 'session-end') await handleSessionEnd(request, environment);
+    else if (request.action === 'user-turn') {
+      const result = await handleUserTurn(request, environment);
+      return { response: { ok: true, context_text: result.context_text }, handoff: result.handoff };
+    } else await handleAssistantTurn(request, environment);
+    return { response: { ok: true }, handoff: null };
+  } catch (error) {
+    const code = error instanceof CoreClientError ? error.code : 'HERMES_BRIDGE_OPERATION_FAILED';
+    const gapRecorded = recordGap(environment, request.data_dir, request.action, code);
+    return { response: { ok: false, error_code: gapRecorded ? code : HERMES_GAP_MARKER_PERSIST_FAILED }, handoff: null };
+  }
+}
+
 export async function handleHermesBridgeRequest(
   raw: unknown,
   environment: HermesBridgeEnvironment = { bridgeRequestId: randomUUID },
 ): Promise<Record<string, unknown>> {
-  const parsed = requestSchema.safeParse(raw);
-  if (!parsed.success || !validPaths(parsed.data)) return { ok: false, error_code: 'HERMES_BRIDGE_REQUEST_INVALID' };
-  const request = parsed.data;
-  try {
-    if (request.action === 'gap') {
-      return recordGap(environment, request.data_dir, 'HERMES_PLUGIN', request.error_code)
-        ? { ok: true }
-        : { ok: false, error_code: HERMES_GAP_MARKER_PERSIST_FAILED };
-    }
-    if (request.action === 'session-start') await handleSessionStart(request, environment);
-    else if (request.action === 'session-end') await handleSessionEnd(request, environment);
-    else if (request.action === 'user-turn') return { ok: true, ...(await handleUserTurn(request, environment)) };
-    else await handleAssistantTurn(request, environment);
-    return { ok: true };
-  } catch (error) {
-    const code = error instanceof CoreClientError ? error.code : 'HERMES_BRIDGE_OPERATION_FAILED';
-    const gapRecorded = recordGap(environment, request.data_dir, request.action, code);
-    return { ok: false, error_code: gapRecorded ? code : HERMES_GAP_MARKER_PERSIST_FAILED };
-  }
+  return (await executeHermesBridgeRequest(raw, environment)).response;
 }

@@ -11,8 +11,9 @@ import {
 } from '@sapilume/contracts/agent-connector-contract';
 import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
 import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descriptor';
+import type { AgentConnectorCoreClient } from '@sapilume/agent-connector-bridge/core-client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { handleHermesBridgeRequest } from './bridge.js';
+import { executeHermesBridgeRequest, handleHermesBridgeRequest, reportHermesContextHandoff } from './bridge.js';
 
 const roots: string[] = [];
 const servers: Server[] = [];
@@ -54,6 +55,41 @@ afterEach(async () => {
 });
 
 describe('Hermes bridge request boundary', () => {
+  it('persists a content-free diagnostic and rejects when a context handoff report fails', async () => {
+    const dataDir = root();
+    const markers: unknown[] = [];
+    const client = {
+      reportContextHandoff: () => Promise.reject(new Error('private transport detail')),
+    } as unknown as AgentConnectorCoreClient;
+
+    await expect(
+      reportHermesContextHandoff(
+        {
+          client,
+          bindingSecret: 'binding-secret-long-enough',
+          connectorInstallationId: '8a5827d6-d759-43c5-93be-6e833ed0edbd',
+          dataDir,
+          gapWriter: (_path, marker) => {
+            markers.push(marker);
+            return true;
+          },
+          nativeSessionId: 'private-native-session',
+          nativeTurnId: 'private-native-turn',
+          runId: 'run-1',
+          exposureId: 'exposure-1',
+        },
+        'REPORTED',
+      ),
+    ).rejects.toThrow('private transport detail');
+    expect(markers).toEqual([
+      expect.objectContaining({
+        eventKind: 'CONTEXT_HANDOFF_REPORT',
+        errorCode: 'HERMES_CONTEXT_HANDOFF_REPORT_FAILED',
+      }),
+    ]);
+    expect(JSON.stringify(markers)).not.toMatch(/private-native-session|private-native-turn|private transport detail/u);
+  });
+
   it('rejects relative paths, unsafe native identities, and UTF-8 payloads that exceed the shared wire contract', async () => {
     const dataDir = root();
     const idPath = join(dataDir, HERMES_INSTALLATION_ID_FILENAME);
@@ -168,6 +204,15 @@ describe('Hermes bridge request boundary', () => {
               userAction: null,
             }),
           );
+        } else if (request.url === '/internal/v2/connector/run-boundary') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'RECORDED',
+              runId: 'run-1',
+              state: 'OPEN',
+            }),
+          );
         } else {
           response.end(
             JSON.stringify({
@@ -223,6 +268,126 @@ describe('Hermes bridge request boundary', () => {
     expect(result).toEqual({ ok: false, error_code: 'HERMES_GAP_MARKER_PERSIST_FAILED' });
     expect(paths.filter((path) => path === '/internal/v2/connector/events')).toHaveLength(1);
     expect(JSON.stringify(result)).not.toMatch(/native-session-1|native-turn-1|private Hermes prompt/u);
+  });
+
+  it.each(['context', 'events'] as const)('keeps the other user-turn use active when %s delivery fails', async (failingPath) => {
+    const dataDir = root();
+    const installationIdPath = join(dataDir, HERMES_INSTALLATION_ID_FILENAME);
+    writeFileSync(installationIdPath, '8a5827d6-d759-43c5-93be-6e833ed0edbd\n');
+    const paths: string[] = [];
+    const server = createServer((request, response) => {
+      paths.push(request.url ?? '');
+      request.resume();
+      request.on('end', () => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        if (request.url === '/health/live') response.end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
+        else if (request.url === '/internal/v2/connector/bootstrap') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'CONNECTED',
+              reasonCode: null,
+              bindingKeychainAccount: 'binding-account',
+              sessionGeneration: 1,
+              preference: 'enabled',
+            }),
+          );
+        } else if (request.url === '/internal/v2/connector/preflight') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'ELIGIBLE',
+              captureEligible: true,
+              contextEligible: true,
+              captureGeneration: 1,
+              contextGeneration: 1,
+              deletionGeneration: 0,
+              userAction: null,
+            }),
+          );
+        } else if (request.url === '/internal/v2/connector/run-boundary') {
+          response.end(JSON.stringify({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'RECORDED', runId: 'run-1', state: 'OPEN' }));
+        } else if (request.url === '/internal/v2/connector/context') {
+          response.end(
+            failingPath === 'context'
+              ? '{}'
+              : JSON.stringify({
+                  contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                  outcome: 'PREPARED',
+                  contextText: 'frozen Hermes Context',
+                  contextPackIdentity: 'pack-1',
+                  runId: 'run-1',
+                  exposureId: 'exposure-1',
+                  explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
+                }),
+          );
+        } else if (request.url === '/internal/v2/connector/events') {
+          response.end(
+            failingPath === 'events'
+              ? '{}'
+              : JSON.stringify({
+                  contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                  outcome: 'ACCEPTED',
+                  inboxId: 'inbox-1',
+                  stopCycle: null,
+                }),
+          );
+        } else response.writeHead(404).end();
+      });
+    });
+    servers.push(server);
+    await new Promise<void>((resolveListen, rejectListen) => {
+      if (process.platform === 'win32') server.once('error', rejectListen);
+      server.listen(0, '127.0.0.1', () => {
+        if (process.platform === 'win32') server.off('error', rejectListen);
+        resolveListen();
+      });
+    });
+    const port = (server.address() as AddressInfo).port;
+    writeFileSync(
+      join(dataDir, 'control-center.runtime.json'),
+      JSON.stringify({
+        schemaVersion: 2,
+        runtimeId: 'runtime-1',
+        installationId: 'installation-1',
+        bootstrapCredentialAccount: 'bootstrap-account',
+        pid: process.pid,
+        port,
+        canonicalUrl: `http://sapilume-test.localhost:${port}/`,
+        startedAtMs: Date.now(),
+      }),
+    );
+    const markers: unknown[] = [];
+
+    const result = await executeHermesBridgeRequest(
+      {
+        action: 'user-turn',
+        data_dir: dataDir,
+        installation_id_path: installationIdPath,
+        native_session_id: 'native-session-1',
+        native_turn_id: 'native-turn-1',
+        payload: 'private Hermes prompt',
+      },
+      {
+        credentialReader: (service) =>
+          Promise.resolve(service === AGENT_BINDING_CREDENTIAL_SERVICE ? 'binding-secret-long-enough' : 'bootstrap-credential-long-enough'),
+        bridgeRequestId: () => 'bridge-request-1',
+        gapWriter: (_path, marker) => {
+          markers.push(marker);
+          return true;
+        },
+      },
+    );
+
+    expect(paths).toContain(failingPath === 'context' ? '/internal/v2/connector/events' : '/internal/v2/connector/context');
+    expect(result.response).toEqual({ ok: true, context_text: failingPath === 'events' ? 'frozen Hermes Context' : null });
+    expect(result.handoff).toEqual(
+      failingPath === 'events'
+        ? expect.objectContaining({ nativeSessionId: 'native-session-1', nativeTurnId: 'native-turn-1', runId: 'run-1', exposureId: 'exposure-1' })
+        : null,
+    );
+    expect(markers).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_RESPONSE_INVALID' })]);
+    expect(JSON.stringify(markers)).not.toContain('private Hermes prompt');
   });
 
   it('rejects a conflicting connector installation identity before content ingress and records one content-free binding gap', async () => {

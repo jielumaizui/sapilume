@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { Agent, request as httpRequest } from 'node:http';
 import { createConnection, type Socket } from 'node:net';
 import { homedir } from 'node:os';
@@ -14,10 +15,16 @@ import {
   type AgentConnectorContextDeliveryResponse,
   AgentConnectorContextDeliveryResponseSchema,
   type AgentConnectorContextReplayRequest,
+  type AgentConnectorContextHandoffRequest,
+  type AgentConnectorContextHandoffResponse,
+  AgentConnectorContextHandoffResponseSchema,
   type AgentConnectorEventEnvelope,
   type AgentConnectorPreflightRequest,
   type AgentConnectorPreflightResponse,
   AgentConnectorPreflightResponseSchema,
+  type AgentConnectorRunBoundaryRequest,
+  type AgentConnectorRunBoundaryResponse,
+  AgentConnectorRunBoundaryResponseSchema,
   type AgentConnectorSessionEndedRequest,
   type AgentConnectorSessionEndedResponse,
   AgentConnectorSessionEndedResponseSchema,
@@ -46,6 +53,29 @@ export class CoreClientError extends Error {
     super(message);
     this.name = 'CoreClientError';
   }
+}
+
+function observationId(kind: string, parts: readonly string[]): string {
+  const hash = createHash('sha256');
+  for (const part of [kind, ...parts]) {
+    const bytes = Buffer.from(part, 'utf8');
+    const length = Buffer.allocUnsafe(4);
+    length.writeUInt32BE(bytes.byteLength);
+    hash.update(length).update(bytes);
+  }
+  return `${kind.toLowerCase()}:${hash.digest('hex')}`;
+}
+
+export function runBoundaryEventId(
+  boundary: 'START' | 'TERMINAL' | 'CONTINUATION_REQUESTED' | 'UNKNOWN',
+  nativeSessionId: string,
+  nativeTurnId: string,
+): string {
+  return observationId(`RUN_${boundary}`, [nativeSessionId, nativeTurnId]);
+}
+
+export function contextHandoffReportId(exposureId: string, handoff: 'REPORTED' | 'FAILED'): string {
+  return observationId(`CONTEXT_HANDOFF_${handoff}`, [exposureId]);
 }
 
 /** Turns a Core-observed plugin identity conflict into a content-free bridge failure. */
@@ -429,6 +459,16 @@ export class AgentConnectorCoreClient {
       bindingSecret,
     });
     return parseResponse(AgentConnectorContextDeliveryResponseSchema, response, 'core Context replay response failed schema parse');
+  }
+
+  async observeRunBoundary(request: AgentConnectorRunBoundaryRequest, bindingSecret: string): Promise<AgentConnectorRunBoundaryResponse> {
+    const response = await this.post('/internal/v2/connector/run-boundary', request, { kind: 'binding', bindingSecret });
+    return parseResponse(AgentConnectorRunBoundaryResponseSchema, response, 'core Run boundary response failed schema parse');
+  }
+
+  async reportContextHandoff(request: AgentConnectorContextHandoffRequest, bindingSecret: string): Promise<AgentConnectorContextHandoffResponse> {
+    const response = await this.post('/internal/v2/connector/context/handoff', request, { kind: 'binding', bindingSecret });
+    return parseResponse(AgentConnectorContextHandoffResponseSchema, response, 'core Context handoff response failed schema parse');
   }
 
   /**

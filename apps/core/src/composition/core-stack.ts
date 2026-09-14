@@ -231,6 +231,41 @@ function startRetrievalWorker(stack: CoreStack, worker: ReturnType<typeof buildR
   }
 }
 
+function buildAgentRuntime(
+  database: SqliteDatabase,
+  context: Context,
+  configuration: ConfigurationCatalog,
+  dataLifecycle: DataLifecycle,
+  sourceEvidence: SourceEvidence,
+  userControl: UserControl,
+): AgentRuntime {
+  return new AgentRuntime(
+    new SqliteAgentRuntimeRepository(database),
+    context,
+    () => configuration.effectiveContextRunBudget(),
+    (input) => {
+      const userId = userControl.getState().userId;
+      const sourceId = sourceEvidence.connectorCapture.findConversationSourceId({
+        userId,
+        agentRegistrationId: input.agentRegistrationId,
+        connectorInstallationId: input.connectorInstallationId,
+        nativeSessionId: input.nativeSessionId,
+      });
+      const contextEligibility = dataLifecycle.checkEligibility({
+        useKind: 'CONTEXT_DELIVERY',
+        userId,
+        scope: exactDataUseScope({ agent: input.agentRegistrationId, ...(sourceId === null ? {} : { source: sourceId }) }),
+      });
+      return {
+        eligible: contextEligibility.eligible,
+        contextPermissionGeneration: contextEligibility.generation,
+        deletionGenerationObserved: sourceId === null ? 0 : (dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
+      };
+    },
+    (runKey) => dataLifecycle.agentRunDeletionBarrier(runKey) !== null,
+  );
+}
+
 /**
  * The one rebuild function for every DB-bound owner. First boot and
  * the atomic restore switch build their owner graph here through the same
@@ -552,15 +587,13 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
     evidenceAnswer,
-    outputBudgetChars: () => configurationCatalog.effectiveContextOutputBudgetChars(),
-    maxItems: () => configurationCatalog.effectiveContextMaxItems(),
     retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
     nowMs: () => Date.now(),
     deadlineNowMs: () => performance.now(),
   });
   // Context maintenance never writes from the delivery prepare path.
   context.purgeExpired();
-  const agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, () => configurationCatalog.effectiveContextHardTimeoutMs());
+  const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl);
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
     managedInstallLayout: deps.managedInstallLayout,

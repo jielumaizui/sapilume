@@ -16,10 +16,21 @@ export type ClaudeCodeHookMetadata =
       readonly transcriptPath: string;
       readonly cwd: string | null;
     }
+  | {
+      readonly kind: 'ASSISTANT_STOP_OBSERVED';
+      readonly sessionId: string;
+      readonly transcriptPath: string;
+      readonly cwd: string | null;
+      readonly stopHookActive: boolean;
+    }
   | { readonly kind: 'SESSION_ENDED'; readonly sessionId: string; readonly reason: string };
 
 export type DeferredClaudeCodeUserPrompt = Extract<ClaudeCodeHookMetadata, { kind: 'USER_PROMPT_SUBMITTED' }> & {
   readonly readPrompt: () => string;
+};
+
+export type DeferredClaudeCodeStop = Extract<ClaudeCodeHookMetadata, { kind: 'ASSISTANT_STOP_OBSERVED' }> & {
+  readonly readAssistantMessage: () => string;
 };
 
 interface JsonField {
@@ -150,6 +161,15 @@ function optionalString(raw: string, fields: ReadonlyMap<string, JsonField>, nam
   return field === undefined ? null : requiredString(raw, fields, name);
 }
 
+function requiredBoolean(raw: string, fields: ReadonlyMap<string, JsonField>, name: string): boolean {
+  const field = fields.get(name);
+  if (field === undefined) return invalid(`missing ${name}`);
+  const value = raw.slice(field.start, field.end);
+  if (value === 'true') return true;
+  if (value === 'false') return false;
+  return invalid(`${name} must be a boolean`);
+}
+
 /** Parses only routing fields; the prompt token is skipped, never decoded. */
 export function parseClaudeCodeHookMetadata(raw: string): ClaudeCodeHookMetadata {
   const fields = objectFields(raw);
@@ -173,7 +193,23 @@ export function parseClaudeCodeHookMetadata(raw: string): ClaudeCodeHookMetadata
       cwd: optionalString(raw, fields, 'cwd'),
     };
   }
+  if (event === 'Stop') {
+    return {
+      kind: 'ASSISTANT_STOP_OBSERVED',
+      sessionId,
+      transcriptPath: requiredString(raw, fields, 'transcript_path'),
+      cwd: optionalString(raw, fields, 'cwd'),
+      stopHookActive: requiredBoolean(raw, fields, 'stop_hook_active'),
+    };
+  }
   return invalid('unsupported hook event');
+}
+
+export function deferClaudeCodeStop(raw: string, event: Extract<ClaudeCodeHookMetadata, { kind: 'ASSISTANT_STOP_OBSERVED' }>): DeferredClaudeCodeStop {
+  return {
+    ...event,
+    readAssistantMessage: () => requiredString(raw, objectFields(raw), 'last_assistant_message'),
+  };
 }
 
 export function deferClaudeCodeUserPrompt(

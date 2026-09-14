@@ -42,6 +42,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   let eventOutcome: string;
   let contextEligible: boolean;
   let contextFails: boolean;
+  let eventFails: boolean;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-preflight-bridge-'));
@@ -55,6 +56,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     eventOutcome = 'ACCEPTED';
     contextEligible = false;
     contextFails = false;
+    eventFails = false;
 
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
@@ -91,6 +93,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
               contextText: 'bounded synthetic context',
               contextPackIdentity: 'pack-test-1',
               runId: 'run-1',
+              exposureId: 'exposure-1',
               explanationSummary: {
                 includedCount: 1,
                 excludedCount: 0,
@@ -107,12 +110,29 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
             return;
           }
           response.writeHead(200, { 'content-type': 'application/json' });
+          if (eventFails) {
+            response.end(JSON.stringify({ garbage: true }));
+            return;
+          }
           response.end(
             JSON.stringify({
               contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
               outcome: eventOutcome,
               inboxId: 'inbox-1',
               stopCycle: null,
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/run-boundary') {
+          const boundary = body as { boundary?: unknown };
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'RECORDED',
+              runId: 'run-1',
+              state: boundary.boundary === 'TERMINAL' ? 'ENDED' : 'OPEN',
             }),
           );
           return;
@@ -262,7 +282,11 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
         environment(),
       ),
     ).rejects.toThrow('invalid deferred content');
-    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+    ]);
   });
 
   it('asks the boundary with identity and hints only, never the prompt', async () => {
@@ -369,13 +393,29 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     });
   });
 
+  it('keeps prepared Context injectable when the separately authorized capture transport fails', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    contextEligible = true;
+    eventFails = true;
+
+    const result = await evaluateUserPrompt(promptEvent(), environment());
+
+    expect(result?.contextText).toBe('bounded synthetic context');
+    expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('CORE_RESPONSE_INVALID');
+  });
+
   it('sends the content event only after an eligible preflight', async () => {
     preflightOutcome = 'ELIGIBLE';
     await evaluateUserPrompt(promptEvent(), environment());
 
     const paths = calls.map((call) => call.path);
-    expect(paths).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight', '/internal/v2/connector/events']);
-    const event = calls[2];
+    expect(paths).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+      '/internal/v2/connector/events',
+    ]);
+    const event = calls[3];
     expect(event?.body).toMatchObject({
       agentType: 'codex',
       surfaceId: 'tui',

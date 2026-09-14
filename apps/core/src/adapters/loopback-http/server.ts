@@ -7,6 +7,7 @@ import { config } from '../../config.js';
 import { FILE_MAX_SIZE_MIB_MAX } from '../../modules/source-evidence/source-evidence-contract.js';
 import { registerCodexExtensionRoutes } from '../codex/codex-extension-routes.js';
 import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
+import { registerAgentRuntimeRoutes } from './agent-runtime-routes.js';
 import { installApplicationAdmissionTransport } from './application-admission.js';
 import { dataUseOverviews } from './browser-view-mappers.js';
 import { registerContextRoutes } from './context-routes.js';
@@ -254,6 +255,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerDiagnosticsRoutes(controlCenterRoutes);
   registerUserControlRoutes(controlCenterRoutes);
   registerDataLifecycleRoutes(controlCenterRoutes);
+  registerAgentRuntimeRoutes(controlCenterRoutes);
   registerDiscoveryRoutes(controlCenterRoutes);
   registerSourcesRoutes(controlCenterRoutes);
   registerDirectoryBindingRoutes(controlCenterRoutes);

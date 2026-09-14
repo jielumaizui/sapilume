@@ -174,7 +174,10 @@ test('restores a real fresh installation through session UI and lifecycle activa
 
     await restore.getByLabel('Archive file path', { exact: true }).fill(source.archivePath);
     await restore.getByLabel('Archive passphrase', { exact: true }).fill(PASSPHRASE);
+    const previewResponsePromise = page.waitForResponse((response) => response.url().endsWith('/api/v1/portable-restores/preview'));
     await restore.getByRole('button', { name: 'Authenticate and preview restore', exact: true }).click();
+    const previewResponse = await previewResponsePromise;
+    expect(previewResponse.status(), await previewResponse.text()).toBe(200);
     const facts = restore.getByTestId('portable-restore-facts');
     await expect(facts).toBeVisible();
     await expect(facts).toContainText('The temporary bootstrap user will be replaced by the archive user.');

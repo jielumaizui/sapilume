@@ -327,8 +327,6 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
         }),
         isCurrent: () => true,
       },
-      outputBudgetChars: () => 2_200,
-      maxItems: () => 20,
       retentionDays: () => 30,
       nowMs: () => Date.now(),
       deadlineNowMs: () => performance.now(),
@@ -351,10 +349,11 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     cognitionWatermark: String(cognitionRepository.cognitionHeadIdentity().watermark),
     candidateRefs: expect.any(Array),
   });
-  const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, CONTEXT_DEADLINE_MS);
+  const initialContextEligibility = () => ({ eligible: true, contextPermissionGeneration: grant.generation, deletionGenerationObserved: 0 });
+  const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, CONTEXT_DEADLINE_MS, initialContextEligibility);
   let ordinal = 0;
   const deliver = () =>
-    runtime.beginTurnAndDeliverContext(
+    runtime.requestContextForRun(
       {
         turnId: `performance-turn-${ordinal}`,
         userId: 'user-1',
@@ -448,10 +447,10 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
       maxSize: 2,
     });
     const timeoutContext = createContext(timeoutPool);
-    const timeoutRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), timeoutContext, CONTEXT_DEADLINE_MS);
+    const timeoutRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), timeoutContext, CONTEXT_DEADLINE_MS, initialContextEligibility);
     let timeoutOrdinal = 0;
     const timeoutDeliver = () =>
-      timeoutRuntime.beginTurnAndDeliverContext(
+      timeoutRuntime.requestContextForRun(
         {
           turnId: `performance-timeout-turn-${timeoutOrdinal}`,
           userId: 'user-1',

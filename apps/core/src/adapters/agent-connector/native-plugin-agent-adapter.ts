@@ -61,13 +61,9 @@ export abstract class NativePluginAgentAdapter implements AgentProvider {
       database: dependencies.database,
       integrationDigest: () => this.requireObservation().definitionDigest,
       expectedInstallationId: () => this.requireObservation().installationId,
-      purgeClosedTurnRuntimeState: (agentRegistrationId) => {
-        if (agentRegistrationId === undefined) {
-          dependencies.agentRuntime.purgeAllCoordination();
-          return;
-        }
+      detachRuntimeObservation: (agentRegistrationId) => {
         const session = dependencies.sessions.findOpen(agentRegistrationId);
-        dependencies.agentRuntime.reconcileSession({
+        dependencies.agentRuntime.detachSession({
           agentRegistrationId,
           connectorInstallationId: session?.connectorInstallationId ?? '',
           agentSessionGeneration: session?.generation ?? 1,

@@ -98,6 +98,7 @@ describe('global Context repository', () => {
       runId: 'run-1',
       request: {
         runId: 'run-1',
+        exposureId: 'exposure-1',
         userId: 'user-1',
         agentRegistrationId: 'agent-1',
         connectorInstallationId: 'installation-1',
@@ -106,6 +107,8 @@ describe('global Context repository', () => {
         nativeTurnId: 'turn-1',
         contextPermissionGeneration: 1,
         deletionGenerationObserved: 0,
+        maxItems: 20,
+        outputBudgetChars: 2_200,
       },
       evaluatedAtMs: 1,
       deadlineMs: Number.MAX_SAFE_INTEGER,

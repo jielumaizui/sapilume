@@ -4,34 +4,56 @@ import { z } from 'zod';
 export const RunCoordinationRecordSchema = z
   .object({
     runId: z.string().min(1),
+    runKey: z.string().min(1),
     turnId: z.string().min(1),
+    restoreEpoch: z.number().int().nonnegative(),
+    revision: z.number().int().min(1),
+    fidelity: z.literal('TURN_BOUNDED'),
     agentRegistrationId: z.string().min(1),
     connectorInstallationId: z.string().min(1),
     agentSessionGeneration: z.number().int().min(1),
-    nativeSessionId: z.string().min(1),
-    nativeTurnId: z.string().min(1),
-    contextPermissionGeneration: z.number().int().min(1),
+    nativeSessionId: z.string(),
+    nativeTurnId: z.string(),
+    initialContextEligible: z.boolean(),
+    contextPermissionGeneration: z.number().int().nonnegative(),
     deletionGenerationObserved: z.number().int().nonnegative(),
+    refreshLimit: z.number().int().min(0).max(2),
+    contextConfigRevision: z.number().int().nonnegative(),
+    contextTimeoutMs: z.number().int().min(250).max(1500),
+    contextMaxItems: z.number().int().min(1).max(20),
+    contextMaxChars: z.number().int().min(256).max(2200),
     observability: z.enum(['OBSERVABLE', 'UNOBSERVABLE']),
-    state: z.enum(['OPEN', 'STOP_OBSERVED', 'ENDED']),
+    state: z.enum(['OPEN', 'ENDED']),
+    stopObservedAtMs: z.number().int().nonnegative().nullable(),
+    closeReason: z.enum(['NATIVE_TURN_END', 'RESTORE', 'LEGACY_TERMINAL']).nullable(),
     runStopResult: z.string().nullable(),
+    createdAtMs: z.number().int().nonnegative(),
+    lastObservedAtMs: z.number().int().nonnegative(),
+    closedAtMs: z.number().int().nonnegative().nullable(),
   })
-  .strict();
+  .strict()
+  .superRefine((record, context) => {
+    if ((record.nativeSessionId.length === 0 || record.nativeTurnId.length === 0) && !record.runKey.startsWith('legacy:')) {
+      context.addIssue({ code: 'custom', message: 'only read-only legacy Runs may have incomplete native identity' });
+    }
+  });
 export type RunCoordinationRecord = z.infer<typeof RunCoordinationRecordSchema>;
 
 export const ContextDeliveryOutcomeSchema = z.enum(['PREPARED', 'EMPTY', 'TIMEOUT', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED']);
 export type ContextDeliveryOutcome = z.infer<typeof ContextDeliveryOutcomeSchema>;
 
-export const CommittedContextDeliveryOutcomeSchema = z.enum(['PREPARED', 'EMPTY', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED']);
+export const CommittedContextDeliveryOutcomeSchema = ContextDeliveryOutcomeSchema;
 export type CommittedContextDeliveryOutcome = z.infer<typeof CommittedContextDeliveryOutcomeSchema>;
 
 export const ContextDeliveryResultSchema = z
   .object({
-    deliveryId: z.string().min(1),
+    exposureId: z.string().min(1),
     runId: z.string().min(1),
     outcome: CommittedContextDeliveryOutcomeSchema,
+    detailCode: z.string().min(1).nullable(),
     contextPackIdentity: z.string().min(1).nullable(),
     durationMs: z.number().int().nonnegative(),
+    handoff: z.enum(['NOT_ATTEMPTED', 'UNCONFIRMED', 'REPORTED', 'FAILED']),
   })
   .strict()
   .superRefine((result, context) => {
@@ -45,3 +67,72 @@ export const ContextDeliveryResultSchema = z
     }
   });
 export type ContextDeliveryResult = z.infer<typeof ContextDeliveryResultSchema>;
+
+export const ContextExposureRecordSchema = z
+  .object({
+    exposureId: z.string().min(1),
+    runId: z.string().min(1),
+    requestId: z.string().min(1),
+    attemptNo: z.number().int().min(1).max(3),
+    requestKind: z.enum(['INITIAL', 'EXPLICIT_REFRESH']),
+    status: z.enum(['PREPARING', 'SETTLED']),
+    outcome: CommittedContextDeliveryOutcomeSchema.nullable(),
+    detailCode: z.string().min(1).nullable(),
+    contextPackIdentity: z.string().min(1).nullable(),
+    durationMs: z.number().int().nonnegative().nullable(),
+    handoff: z.enum(['NOT_ATTEMPTED', 'UNCONFIRMED', 'REPORTED', 'FAILED']),
+    createdAtMs: z.number().int().nonnegative(),
+    settledAtMs: z.number().int().nonnegative().nullable(),
+  })
+  .strict()
+  .superRefine((record, context) => {
+    const settled = record.status === 'SETTLED';
+    if (settled !== (record.outcome !== null && record.durationMs !== null && record.settledAtMs !== null)) {
+      context.addIssue({ code: 'custom', message: 'Exposure settlement fields do not match status' });
+    }
+  });
+export type ContextExposureRecord = z.infer<typeof ContextExposureRecordSchema>;
+
+const RunFactLinkShape = {
+  linkId: z.string().min(1),
+  exposureId: z.string().min(1).nullable(),
+  kind: z.enum(['SOURCE_TURN', 'SOURCE_RESULT', 'CONTEXT_COGNITION']),
+  sourceId: z.string().min(1).nullable(),
+  sourceRevisionId: z.string().min(1).nullable(),
+  evidenceSpanId: z.string().min(1).nullable(),
+  nativeSessionId: z.string().min(1).nullable(),
+  nativeTurnId: z.string().min(1).nullable(),
+  cognitionId: z.string().min(1).nullable(),
+  cognitiveRevisionId: z.string().min(1).nullable(),
+  ordinal: z.number().int().min(0).max(19).nullable(),
+  createdAtMs: z.number().int().nonnegative(),
+} as const;
+
+function validateRunFactLink(record: z.infer<z.ZodObject<typeof RunFactLinkShape>>, context: z.RefinementCtx): void {
+  const sourceBranch = record.kind === 'SOURCE_TURN' || record.kind === 'SOURCE_RESULT';
+  const sourceFieldsPresent =
+    record.sourceId !== null &&
+    record.sourceRevisionId !== null &&
+    record.evidenceSpanId !== null &&
+    record.nativeSessionId !== null &&
+    record.nativeTurnId !== null;
+  const contextFieldsPresent = record.exposureId !== null && record.cognitionId !== null && record.cognitiveRevisionId !== null && record.ordinal !== null;
+  const valid = sourceBranch
+    ? record.exposureId === null && sourceFieldsPresent && record.cognitionId === null && record.cognitiveRevisionId === null && record.ordinal === null
+    : !sourceFieldsPresent &&
+      record.sourceId === null &&
+      record.sourceRevisionId === null &&
+      record.evidenceSpanId === null &&
+      record.nativeSessionId === null &&
+      record.nativeTurnId === null &&
+      contextFieldsPresent;
+  if (!valid) context.addIssue({ code: 'custom', message: 'Run fact fields do not match kind' });
+}
+
+export const RunFactLinkViewSchema = z.object(RunFactLinkShape).strict().superRefine(validateRunFactLink);
+
+export const RunFactLinkRecordSchema = z
+  .object({ runId: z.string().min(1), ...RunFactLinkShape })
+  .strict()
+  .superRefine(validateRunFactLink);
+export type RunFactLinkRecord = z.infer<typeof RunFactLinkRecordSchema>;

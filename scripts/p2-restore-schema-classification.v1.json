@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 33,
+  "schemaVersion": 34,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -410,19 +410,28 @@
     {
       "objectName": "ar_context_delivery_results",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "AgentRuntime",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ar_run_fact_links",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "AgentRuntime",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ar_run_coordination_records",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "AgentRuntime",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
@@ -716,91 +725,91 @@
     {
       "objectName": "ct_context_decisions",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_context_evidence_answer_citations",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_context_evidence_answer_claims",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_context_pack_evidence_spans",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_context_pack_items",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_context_pack_sources",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_context_packs",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_context_retrieval_traces",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_evidence_qa_qualifications",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {
       "objectName": "ct_work_receipts",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {

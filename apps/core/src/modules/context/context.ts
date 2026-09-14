@@ -34,7 +34,7 @@ export class Context implements ContextPort {
       queryText: query,
       terms,
       evaluatedAtMs: asOfMs,
-      limit: Math.max(this.dependencies.maxItems() * 4, 20),
+      limit: Math.max(request.maxItems * 4, 20),
       deadlineMs: request.deadlineMs,
       signal: request.signal,
     });
@@ -80,7 +80,7 @@ export class Context implements ContextPort {
         ...(candidate.type === 'UserDirective' ? (['INCLUDED_USER_DIRECTIVE_PRIORITY'] as const) : []),
       ];
       const line = renderLine(candidate);
-      if (items.length >= this.dependencies.maxItems() || evidenceList.length + line.length > this.dependencies.outputBudgetChars()) {
+      if (items.length >= request.maxItems || evidenceList.length + line.length > request.outputBudgetChars) {
         decisions.push({
           cognitionId: candidate.cognitionId,
           revisionId: candidate.revisionId,
@@ -152,7 +152,7 @@ export class Context implements ContextPort {
         ),
     });
     this.assertBeforeDeadline(request.deadlineMs);
-    const rendered = renderContextContent(evidenceAnswer, evidenceList, this.dependencies.outputBudgetChars());
+    const rendered = renderContextContent(evidenceAnswer, evidenceList, request.outputBudgetChars);
     return {
       ...base,
       evidenceAnswer: rendered.answer,
@@ -200,6 +200,14 @@ export class Context implements ContextPort {
 
   latestPackForCognition(cognitionId: string): string | null {
     return this.dependencies.repository.findLatestPackForCognition(cognitionId);
+  }
+
+  countPacksForRun(runId: string): number {
+    return this.dependencies.repository.countPacksForRun(runId);
+  }
+
+  deletePacksForRun(runId: string): number {
+    return this.dependencies.repository.deletePacksForRun(runId);
   }
 
   async qualifyEvidenceAnswer(input: {
@@ -325,9 +333,12 @@ function downgradeStaleAnswer(prepared: PreparedContextPack): PreparedContextPac
 function contextRequestIdentity(request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>, cognitionWatermark: string): string {
   return [
     request.runId,
+    request.exposureId,
     request.nativeTurnId,
     request.contextPermissionGeneration,
     request.deletionGenerationObserved,
+    request.maxItems,
+    request.outputBudgetChars,
     cognitionWatermark,
     CONTEXT_RENDERER_VERSION,
   ].join(':');

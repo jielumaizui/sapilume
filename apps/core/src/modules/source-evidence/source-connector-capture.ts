@@ -224,6 +224,7 @@ export class SourceConnectorCapture {
       }
       return {
         outcome: 'COMMITTED',
+        sourceId: source.sourceId,
         sourceRevisionId: revision.sourceRevisionId,
         evidenceId: evidence.evidenceId,
         evidenceSpanId: span.evidenceSpanId,
@@ -242,6 +243,7 @@ export class SourceConnectorCapture {
       throw new SourceEvidenceEventConflict();
     return {
       outcome: 'REPLAYED',
+      sourceId: source.sourceId,
       sourceRevisionId,
       evidenceId: evidence.evidenceId,
       evidenceSpanId: span.evidenceSpanId,

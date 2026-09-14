@@ -182,6 +182,7 @@ export function p1r06Fixture() {
     'const NORMAL_WARMUPS = 3;',
     'const NORMAL_SAMPLES = 30;',
     'const CONCURRENCY = 8;',
+    'const CONTEXT_DEADLINE_MS = 1_500;',
     'const CONTEXT_CORPUS_SIZE = 5_000;',
     'let executed = false;',
     "afterAll(() => { if (!executed) throw new Error('missing'); });",
@@ -189,7 +190,8 @@ export function p1r06Fixture() {
     '  executed = true;',
     '  expect(corpus).toBe(CONTEXT_CORPUS_SIZE);',
     "  const pool = new ContextWorkerPool({ workerEntryPath: '../dist/modules/context/worker/context-worker-entry.js' });",
-    '  const context = { maxItems: () => 20, outputBudgetChars: () => 2_200 };',
+    '  expect(rows).toEqual({ maxItems: 20, maxChars: expect.any(Number) });',
+    '  expect(maxChars).toBeLessThanOrEqual(2_200);',
     '  expect(normal.p95).toBeLessThanOrEqual(350);',
     '  expect(normal.p99).toBeLessThanOrEqual(1_000);',
     '  expect(normal.max).toBeLessThanOrEqual(1_500);',
@@ -230,6 +232,31 @@ export function p1r06Fixture() {
     '  committer(current);',
     '});',
   ].join('\n');
+  files['apps/core/src/modules/context/context-configuration.ts'] = [
+    '[CONTEXT_HARD_TIMEOUT_MS_KEY]: {',
+    '  defaultValue: CONTEXT_HARD_TIMEOUT_MS_DEFAULT,',
+    '  hardMinimum: 250,',
+    '  hardMaximum: 1500,',
+    "  applyMode: 'NEXT_RUN',",
+    '},',
+    '[CONTEXT_OUTPUT_BUDGET_CHARS_KEY]: {',
+    '  defaultValue: CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT,',
+    '  hardMinimum: 256,',
+    '  hardMaximum: 2200,',
+    "  applyMode: 'NEXT_RUN',",
+    '},',
+    '[CONTEXT_MAX_ITEMS_KEY]: {',
+    '  defaultValue: CONTEXT_MAX_ITEMS_DEFAULT,',
+    '  hardMinimum: 1,',
+    '  hardMaximum: 20,',
+    "  applyMode: 'NEXT_RUN',",
+    '},',
+  ].join('\n');
+  files['apps/core/src/application/configuration-catalog.ts'] = [
+    'contextTimeoutMs: timeout.effectiveValue,',
+    'contextMaxItems: maxItems.effectiveValue,',
+    'contextMaxChars: maxChars.effectiveValue,',
+  ].join('\n');
   files['apps/core/src/adapters/sqlite/context-repository.ts'] = [
     'finalRecheck(prepared, committedAtMs) {',
     "  const permissionGeneration = this.db.get(`SELECT current_generation FROM dl_data_use_generations WHERE use_kind = 'CONTEXT_DELIVERY'`);",
@@ -250,6 +277,11 @@ export function p1r06Fixture() {
   files['apps/core/src/modules/agent-runtime/agent-runtime.ts'] = [
     'interface TransientContextTimeout { readonly transient: true; }',
     "private async resolveTimeout(turnId) { const winner = await this.findRunForTurn(turnId); return winner ?? { transient: true, outcome: 'TIMEOUT' }; }",
+    'const deadlineMs = startedAt + record.contextTimeoutMs;',
+    'const request = {',
+    '      maxItems: record.contextMaxItems,',
+    '      outputBudgetChars: record.contextMaxChars,',
+    '};',
     'repository.insertRunWithDeliveryInContextTransaction(record);',
   ].join('\n');
   files['apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'] = [

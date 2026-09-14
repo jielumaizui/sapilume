@@ -34,6 +34,23 @@ const IDENTITY = {
   capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
 } as const;
 
+function eligibilitySnapshot(dataLifecycle: DataLifecycle, sourceEvidence: SourceEvidence, userControl: UserControl) {
+  return (input: { agentRegistrationId: string; connectorInstallationId: string; nativeSessionId: string }) => {
+    const userId = userControl.getState().userId;
+    const sourceId = sourceEvidence.connectorCapture.findConversationSourceId({ userId, ...input });
+    const context = dataLifecycle.checkEligibility({
+      useKind: 'CONTEXT_DELIVERY',
+      userId,
+      scope: exactDataUseScope({ agent: input.agentRegistrationId, ...(sourceId === null ? {} : { source: sourceId }) }),
+    });
+    return {
+      eligible: context.eligible,
+      contextPermissionGeneration: context.generation,
+      deletionGenerationObserved: sourceId === null ? 0 : (dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
+    };
+  };
+}
+
 const DETECTED: CodexProbeResult = {
   cli: { version: '0.147.0', error: null },
   desktop: { version: null, error: null },
@@ -97,6 +114,7 @@ describe('shared Agent connector binding', () => {
   let adapter: CodexAgentAdapter;
   let sessions: InMemoryAgentSessionStore;
   let dataLifecycle: DataLifecycle;
+  let agentRuntime: AgentRuntime;
 
   const connector = () => adapter.connectorPort();
   const bootstrap = (nativeSessionId = 'native-session-1', installationId: string = IDENTITY.connectorInstallationId) =>
@@ -128,7 +146,12 @@ describe('shared Agent connector binding', () => {
     sessions = new InMemoryAgentSessionStore();
     dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle);
-    const agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1_500);
+    agentRuntime = new AgentRuntime(
+      new SqliteAgentRuntimeRepository(db),
+      new DeterministicContextPort(),
+      1_500,
+      eligibilitySnapshot(dataLifecycle, sourceEvidence, userControl),
+    );
     adapter = new CodexAgentAdapter({
       probes: {
         installation: { probeCodex: () => Promise.resolve(DETECTED) },
@@ -205,7 +228,7 @@ describe('shared Agent connector binding', () => {
             observedIntegrationDigest: () => digest,
             expectedInstallationId: () => installationId,
             observeHistorySession,
-            purgeClosedTurnRuntimeState: () => {},
+            detachRuntimeObservation: () => {},
           });
           const request = { ...IDENTITY, nativeSessionId: 'race-session', lifecycleSource: 'STARTUP' as const };
           if (operation === 'read') {
@@ -279,6 +302,80 @@ describe('shared Agent connector binding', () => {
     expect(conflict).toMatchObject({ outcome: 'REBIND_REQUIRED', reasonCode: 'BINDING_CONFLICT' });
     await gateway.rebindAgent(registrationId());
     expect(await bootstrap('native-session-3', 'another-installation')).toMatchObject({ outcome: 'CONNECTED' });
+  });
+
+  it('settles PREPARING Context on epoch restart and reattaches only the exact native tuple', async () => {
+    const first = await bootstrap();
+    const grant = dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: userControl.getState().userId,
+      scope: exactDataUseScope({ agent: registrationId() }),
+    });
+    const repository = new SqliteAgentRuntimeRepository(db);
+    const begun = repository.beginInitialExposure(
+      {
+        runId: 'restart-run',
+        turnId: 'restart-turn',
+        agentRegistrationId: registrationId(),
+        connectorInstallationId: IDENTITY.connectorInstallationId,
+        agentSessionGeneration: first.sessionGeneration!,
+        nativeSessionId: 'native-session-1',
+        nativeTurnId: 'native-turn-restart',
+        initialContextEligible: true,
+        contextPermissionGeneration: grant.generation,
+        deletionGenerationObserved: 0,
+        refreshLimit: 2,
+        contextConfigRevision: 0,
+        contextTimeoutMs: 1_500,
+        contextMaxItems: 20,
+        contextMaxChars: 2_200,
+        observability: 'OBSERVABLE',
+        state: 'OPEN',
+      },
+      'restart-exposure',
+    );
+
+    gateway.beginCoreEpoch();
+    expect(repository.findDeliveryByExposureId(begun.exposureId)).toMatchObject({
+      outcome: 'UNAVAILABLE',
+      detailCode: 'CORE_RESTARTED',
+      handoff: 'NOT_ATTEMPTED',
+    });
+    expect(repository.findRunById(begun.record.runId)).toMatchObject({ observability: 'UNOBSERVABLE', state: 'OPEN' });
+    expect(db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count).toBe(0);
+
+    const restarted = await bootstrap();
+    const secret = await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, restarted.bindingKeychainAccount!);
+    const same = connector().observeRunBoundary(
+      {
+        ...IDENTITY,
+        nativeSessionId: 'native-session-1',
+        nativeTurnId: 'native-turn-restart',
+        eventId: 'restart-start',
+        boundary: 'START',
+        observedAtMs: Date.now(),
+      },
+      secret ?? undefined,
+    );
+    expect(same).toMatchObject({ outcome: 'RECORDED', runId: begun.record.runId, state: 'OPEN' });
+    expect(repository.findRunById(begun.record.runId)).toMatchObject({
+      agentSessionGeneration: restarted.sessionGeneration,
+      observability: 'OBSERVABLE',
+    });
+    const different = connector().observeRunBoundary(
+      {
+        ...IDENTITY,
+        nativeSessionId: 'native-session-1',
+        nativeTurnId: 'different-native-turn',
+        eventId: 'different-start',
+        boundary: 'START',
+        observedAtMs: Date.now(),
+      },
+      secret ?? undefined,
+    );
+    expect(different).toMatchObject({ outcome: 'RECORDED', runId: expect.any(String), state: 'OPEN' });
+    expect(different.runId).not.toBe(begun.record.runId);
+    expect(repository.findRunById(begun.record.runId)).toMatchObject({ nativeTurnId: 'native-turn-restart' });
   });
 
   it('repairs a missing credential but never accepts a forged binding secret', async () => {
@@ -372,7 +469,12 @@ describe('shared Agent connector binding', () => {
     await inner.delete(AGENT_BINDING_CREDENTIAL_SERVICE, account);
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle);
-    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1_500);
+    const runtime = new AgentRuntime(
+      new SqliteAgentRuntimeRepository(db),
+      new DeterministicContextPort(),
+      1_500,
+      eligibilitySnapshot(dataLifecycle, sourceEvidence, userControl),
+    );
     adapter = new CodexAgentAdapter({
       probes: {
         installation: { probeCodex: () => Promise.resolve(DETECTED) },
@@ -431,9 +533,31 @@ describe('shared Agent connector binding', () => {
       taskText: 'relevant context',
       cwdHint: '/tmp/isolated',
     };
-    await expect(connector().deliverContext(request, secret ?? undefined, new AbortController().signal)).resolves.toMatchObject({
+    const delivered = await connector().deliverContext(request, secret ?? undefined, new AbortController().signal);
+    expect(delivered).toMatchObject({
       outcome: 'EMPTY',
       contextText: '',
+    });
+    if (delivered.runId === null || delivered.exposureId === null) throw new Error('Context attempt identity was not returned');
+
+    await expect(
+      connector().replayContext(
+        {
+          agentType: IDENTITY.agentType,
+          surfaceId: IDENTITY.surfaceId,
+          connectorInstallationId: IDENTITY.connectorInstallationId,
+          capabilityFingerprint: IDENTITY.capabilityFingerprint,
+          nativeSessionId: 'native-session-1',
+          nativeTurnId: 'different-native-turn',
+          runId: delivered.runId,
+          exposureId: delivered.exposureId,
+        },
+        secret ?? undefined,
+      ),
+    ).resolves.toMatchObject({
+      outcome: 'REJECTED',
+      contextText: null,
+      contextPackIdentity: null,
     });
 
     dataLifecycle.revokeGrant(grant.permissionId);
@@ -445,6 +569,9 @@ describe('shared Agent connector binding', () => {
           connectorInstallationId: IDENTITY.connectorInstallationId,
           capabilityFingerprint: IDENTITY.capabilityFingerprint,
           nativeSessionId: 'native-session-1',
+          nativeTurnId: request.nativeTurnId,
+          runId: delivered.runId,
+          exposureId: delivered.exposureId,
         },
         secret ?? undefined,
       ),
@@ -455,10 +582,97 @@ describe('shared Agent connector binding', () => {
     });
   });
 
+  it('keeps capture and initial Context independent across all four permission combinations', async () => {
+    const handshake = await bootstrap();
+    const secret = await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount!);
+    const userId = userControl.getState().userId;
+    const scope = exactDataUseScope({ agent: registrationId() });
+    const event = (nativeTurnId: string, bridgeRequestId: string) =>
+      connector().exchangeEvent(
+        {
+          schemaVersion: 2,
+          ...IDENTITY,
+          nativeSessionId: 'native-session-1',
+          nativeTurnId,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId,
+          cursor: null,
+          gap: null,
+          cwdHint: '/tmp/isolated',
+          payload: `payload:${nativeTurnId}`,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        secret ?? undefined,
+      );
+    const context = (nativeTurnId: string) =>
+      connector().deliverContext(
+        {
+          ...IDENTITY,
+          nativeSessionId: 'native-session-1',
+          nativeTurnId,
+          taskText: `task:${nativeTurnId}`,
+          cwdHint: '/tmp/isolated',
+        },
+        secret ?? undefined,
+        new AbortController().signal,
+      );
+
+    await expect(event('turn-neither', 'bridge-neither')).resolves.toMatchObject({ outcome: 'DATA_USE_DENIED' });
+    await expect(context('turn-neither')).resolves.toMatchObject({ outcome: 'REJECTED', runId: null, exposureId: null });
+    expect(agentRuntime.listRuns({ agentRegistrationId: null, state: 'OPEN', after: null, limit: 10 }).runs).toEqual([]);
+
+    const contextGrant = dataLifecycle.grantUse({ useKind: 'CONTEXT_DELIVERY', userId, scope });
+    await expect(event('turn-context-only', 'bridge-context-only')).resolves.toMatchObject({ outcome: 'DATA_USE_DENIED' });
+    expect(agentRuntime.listRuns({ agentRegistrationId: null, state: 'OPEN', after: null, limit: 10 }).runs).toEqual([
+      expect.objectContaining({ nativeTurnId: 'turn-context-only', initialContextEligible: true }),
+    ]);
+    await expect(context('turn-context-only')).resolves.toMatchObject({ outcome: 'EMPTY', runId: expect.any(String), exposureId: expect.any(String) });
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_connector_inbox')?.n).toBe(0);
+    dataLifecycle.revokeGrant(contextGrant.permissionId);
+
+    const captureGrant = dataLifecycle.grantUse({ useKind: 'NEW_CONVERSATION_CAPTURE', userId, scope });
+    await expect(event('turn-capture-only', 'bridge-capture-only')).resolves.toMatchObject({ outcome: 'ACCEPTED' });
+    await expect(context('turn-capture-only')).resolves.toMatchObject({ outcome: 'REJECTED', runId: null, exposureId: null });
+    expect(agentRuntime.listRuns({ agentRegistrationId: null, state: 'OPEN', after: null, limit: 10 }).runs).toContainEqual(
+      expect.objectContaining({ nativeTurnId: 'turn-capture-only', initialContextEligible: false }),
+    );
+    expect(
+      db.get<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM ar_context_delivery_results AS exposure
+         JOIN ar_run_coordination_records AS run ON run.run_id = exposure.run_id
+         WHERE run.native_turn_id = 'turn-capture-only'`,
+      )?.n,
+    ).toBe(0);
+
+    dataLifecycle.grantUse({ useKind: 'CONTEXT_DELIVERY', userId, scope });
+    await expect(context('turn-capture-only')).resolves.toMatchObject({ outcome: 'REJECTED', runId: null, exposureId: null });
+    await expect(event('turn-both', 'bridge-both')).resolves.toMatchObject({ outcome: 'ACCEPTED' });
+    await expect(context('turn-both')).resolves.toMatchObject({ outcome: 'EMPTY', runId: expect.any(String), exposureId: expect.any(String) });
+    expect(agentRuntime.listRuns({ agentRegistrationId: null, state: 'OPEN', after: null, limit: 10 }).runs).toContainEqual(
+      expect.objectContaining({ nativeTurnId: 'turn-both', initialContextEligible: true }),
+    );
+
+    const [reverseContext, reverseCapture] = await Promise.all([context('turn-both-reverse'), event('turn-both-reverse', 'bridge-both-reverse')]);
+    expect(reverseContext).toMatchObject({ outcome: 'EMPTY', runId: expect.any(String), exposureId: expect.any(String) });
+    expect(reverseCapture).toMatchObject({ outcome: 'ACCEPTED' });
+    expect(db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM ar_run_coordination_records WHERE native_turn_id = 'turn-both-reverse'`)?.n).toBe(1);
+
+    dataLifecycle.revokeGrant(captureGrant.permissionId);
+    expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_connector_inbox')?.n).toBe(3);
+  });
+
   it('rechecks Context eligibility at the final commit when a grant changes in flight', async () => {
     const deferredContext = new DeferredContextPort('frozen context');
     const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle);
-    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), deferredContext, 1_500);
+    const runtime = new AgentRuntime(
+      new SqliteAgentRuntimeRepository(db),
+      deferredContext,
+      1_500,
+      eligibilitySnapshot(dataLifecycle, sourceEvidence, userControl),
+    );
     adapter = new CodexAgentAdapter({
       probes: {
         installation: { probeCodex: () => Promise.resolve(DETECTED) },
@@ -521,14 +735,17 @@ describe('shared Agent connector binding', () => {
       deferredContext.release();
       await settled;
     }
-    expect(
-      runtime.findLatestOpenRunForSession({
+    const openRuns = runtime.listRuns({ agentRegistrationId: null, state: 'OPEN', after: null, limit: 10 }).runs;
+    expect(openRuns).toEqual([
+      expect.objectContaining({
         agentRegistrationId: registrationId(),
-        connectorInstallationId: IDENTITY.connectorInstallationId,
-        nativeSessionId: 'native-session-1',
-        agentSessionGeneration: 1,
+        nativeTurnId: 'turn-context-in-flight',
+        state: 'OPEN',
       }),
-    ).toBeNull();
+    ]);
+    await expect(runtime.findRunForTurn(openRuns[0]!.turnId)).resolves.toMatchObject({
+      delivery: { outcome: 'REJECTED' },
+    });
   });
 
   it('projects an authenticated in-band native cursor gap while SourceEvidence still owns the accepted event', async () => {
@@ -569,5 +786,12 @@ describe('shared Agent connector binding', () => {
       )?.detail,
     ).toBe('IN_BAND_GAP:NATIVE_CURSOR_GAP');
     expect(db.get<{ n: number }>('SELECT COUNT(*) AS n FROM se_connector_inbox')?.n).toBe(1);
+    const inboxId = db.get<{ inbox_id: string }>('SELECT inbox_id FROM se_connector_inbox')?.inbox_id;
+    if (inboxId === undefined) throw new Error('accepted inbox identity missing');
+    expect(gateway.drainInboxEvent(inboxId)).toBe('committed');
+    expect(db.get<{ kind: string; native_turn_id: string }>(`SELECT kind, native_turn_id FROM ar_run_fact_links WHERE kind = 'SOURCE_TURN'`)).toEqual({
+      kind: 'SOURCE_TURN',
+      native_turn_id: 'turn-with-gap',
+    });
   });
 });

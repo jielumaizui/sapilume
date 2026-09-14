@@ -25,8 +25,8 @@ const preview: PortableRestorePreview = {
   source: { platform: 'win32', arch: 'arm64' },
   compatibility: {
     status: 'SUPPORTED',
-    targetDatabaseSchemaVersion: 33,
-    connectorVersion: 14,
+    targetDatabaseSchemaVersion: 34,
+    connectorVersion: 15,
     ownerSegmentVersion: 1,
   },
   resources: { archiveBytes: 4_096, authenticatedLogicalBytes: 3_072 },

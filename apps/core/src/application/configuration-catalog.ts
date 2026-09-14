@@ -271,6 +271,24 @@ export class ConfigurationCatalog {
     return this.contextConfiguration.effective(CONTEXT_MAX_ITEMS_KEY);
   }
 
+  /** One synchronous NEXT_RUN snapshot consumed by AgentRuntime when a Run is first created. */
+  effectiveContextRunBudget(): {
+    readonly contextConfigRevision: number;
+    readonly contextTimeoutMs: number;
+    readonly contextMaxItems: number;
+    readonly contextMaxChars: number;
+  } {
+    const timeout = this.contextConfiguration.view(CONTEXT_HARD_TIMEOUT_MS_KEY);
+    const maxItems = this.contextConfiguration.view(CONTEXT_MAX_ITEMS_KEY);
+    const maxChars = this.contextConfiguration.view(CONTEXT_OUTPUT_BUDGET_CHARS_KEY);
+    return {
+      contextConfigRevision: timeout.revision + maxItems.revision + maxChars.revision,
+      contextTimeoutMs: timeout.effectiveValue,
+      contextMaxItems: maxItems.effectiveValue,
+      contextMaxChars: maxChars.effectiveValue,
+    };
+  }
+
   effectiveContextPackReceiptRetentionDays(): number {
     return this.contextConfiguration.effective(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY);
   }

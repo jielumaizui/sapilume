@@ -139,6 +139,7 @@ export function conversationHistoryHarness(options: { importDeadlineMs?: number;
       checkEligibility: (request) => dataLifecycle.checkEligibility(request),
       deletionBarrierFor: (_targetType, targetKey) => barriers.get(targetKey) ?? null,
     },
+    agentRuntime: { linkSourceFact: () => false },
     conversationCommitHook: undefined,
   });
   const readers = new Map<string, ConversationHistoryReader>();

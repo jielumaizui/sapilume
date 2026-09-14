@@ -605,7 +605,7 @@ export async function readPortableArchive(input: PortableArchiveReadInput): Prom
       (producer.platform !== 'darwin' && producer.platform !== 'win32') ||
       (producer.arch !== 'x64' && producer.arch !== 'arm64') ||
       compatibility.archiveFormatVersion !== 1 ||
-      compatibility.connectorVersion !== 14 ||
+      (compatibility.connectorVersion !== 14 && compatibility.connectorVersion !== 15) ||
       compatibilitySchema.family !== 'SAPILUME_GLOBAL_V1' ||
       !validNonnegative(compatibilitySchema.version) ||
       cutSchema.family !== compatibilitySchema.family ||

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-import { handleHermesBridgeRequest } from './bridge.js';
+import { CoreClientError } from '@sapilume/agent-connector-bridge/core-client';
 import { AGENT_CONNECTOR_WIRE_MAX_BYTES } from '@sapilume/contracts/agent-connector-contract';
+import { executeHermesBridgeRequest, reportHermesContextHandoff } from './bridge.js';
 
 const MAX_STDIN_BYTES = AGENT_CONNECTOR_WIRE_MAX_BYTES;
 
@@ -23,11 +24,24 @@ function readStdin(): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  let responseWritten = false;
   try {
     const raw = JSON.parse(await readStdin()) as unknown;
-    process.stdout.write(`${JSON.stringify(await handleHermesBridgeRequest(raw))}\n`);
-  } catch {
-    process.stdout.write('{"ok":false,"error_code":"HERMES_BRIDGE_REQUEST_INVALID"}\n');
+    const execution = await executeHermesBridgeRequest(raw);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        process.stdout.write(`${JSON.stringify(execution.response)}\n`, (error) => (error ? reject(error) : resolve()));
+      });
+      responseWritten = true;
+    } catch (error) {
+      if (execution.handoff !== null) await reportHermesContextHandoff(execution.handoff, 'FAILED');
+      throw error;
+    }
+    if (execution.handoff !== null) await reportHermesContextHandoff(execution.handoff, 'REPORTED');
+  } catch (error) {
+    const errorCode = error instanceof CoreClientError ? error.code : 'HERMES_BRIDGE_OPERATION_FAILED';
+    process.stderr.write(`${errorCode}\n`);
+    if (!responseWritten) process.stdout.write('{"ok":false,"error_code":"HERMES_BRIDGE_REQUEST_INVALID"}\n');
     process.exitCode = 1;
   }
 }

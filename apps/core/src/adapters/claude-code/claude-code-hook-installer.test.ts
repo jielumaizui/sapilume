@@ -299,6 +299,7 @@ describe('ClaudeCodeHookInstaller', () => {
     };
     expect(settings.hooks['SessionStart']).toHaveLength(1);
     expect(settings.hooks['UserPromptSubmit']).toHaveLength(1);
+    expect(settings.hooks['Stop']).toHaveLength(1);
     expect(settings.hooks['SessionEnd']).toHaveLength(1);
     await expect(new FileClaudeCodeHookProbe(claudeDir, expectation).probeClaudeCodeHooks()).resolves.toMatchObject({
       configured: true,
@@ -321,6 +322,7 @@ describe('ClaudeCodeHookInstaller', () => {
     expect(after.hooks['SessionEnd']).toEqual([{ hooks: [{ type: 'command', command: 'unrelated-hook' }] }]);
     expect(after.hooks['SessionStart']).toBeUndefined();
     expect(after.hooks['UserPromptSubmit']).toBeUndefined();
+    expect(after.hooks['Stop']).toBeUndefined();
   });
 
   it('repairs and uninstalls only the owned command inside a shared user matcher', async () => {

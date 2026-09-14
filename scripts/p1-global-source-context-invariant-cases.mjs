@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyzeRepository, failures, p1r05Fixture, p1r06Fixture, p1r09Fixture, validateAnalysis } from './p1-global-invariants-test-support.mjs';
+import { analyzeContextContract } from './p1-global-context-invariants.mjs';
 import { analyzeSourceContract } from './p1-global-source-invariants.mjs';
 
 test('history origin wiring requires the exact native and portable origin set', () => {
@@ -352,6 +353,18 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   ].replace('128 * 1024', '256 * 1024');
   assert.match(failures(widerIpc).join('\n'), /budgets/);
 
+  const widerRunItems = p1r06Fixture();
+  widerRunItems['apps/core/src/modules/context/context-configuration.ts'] = widerRunItems[
+    'apps/core/src/modules/context/context-configuration.ts'
+  ].replace('  hardMaximum: 20,', '  hardMaximum: 21,');
+  assert.match(failures(widerRunItems).join('\n'), /budgets/);
+
+  const liveBudgetInsteadOfRunSnapshot = p1r06Fixture();
+  liveBudgetInsteadOfRunSnapshot['apps/core/src/modules/agent-runtime/agent-runtime.ts'] = liveBudgetInsteadOfRunSnapshot[
+    'apps/core/src/modules/agent-runtime/agent-runtime.ts'
+  ].replace('      maxItems: record.contextMaxItems,', '      maxItems: 20,');
+  assert.match(failures(liveBudgetInsteadOfRunSnapshot).join('\n'), /budgets/);
+
   const noKillProof = p1r06Fixture();
   noKillProof['apps/core/performance/p1-global-context.test.ts'] = noKillProof['apps/core/performance/p1-global-context.test.ts'].replace(
     "process.kill(worker.pid, 'SIGSTOP');",
@@ -370,13 +383,45 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   persistedTimeout['db/global-migrations/0003_cognition_context_contract.sql'] = persistedTimeout[
     'db/global-migrations/0003_cognition_context_contract.sql'
   ].replace("'REJECTED'", "'REJECTED', 'TIMEOUT'");
-  assert.match(failures(persistedTimeout).join('\n'), /TIMEOUT persistence path/);
+  assert.match(failures(persistedTimeout).join('\n'), /TIMEOUT outcome owner/);
 
   const committedTimeout = p1r06Fixture();
   committedTimeout['apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'] = committedTimeout[
     'apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'
   ].replace("'REJECTED',", "'REJECTED', 'TIMEOUT',");
-  assert.match(failures(committedTimeout).join('\n'), /TIMEOUT persistence path/);
+  assert.match(failures(committedTimeout).join('\n'), /TIMEOUT outcome owner/);
+
+  const p3PersistedTimeout = p1r06Fixture();
+  p3PersistedTimeout['db/global-migrations/0034_p3_run_context_history.sql'] = [
+    'CREATE TABLE ar_context_delivery_results_next (',
+    "  status TEXT NOT NULL CHECK (status IN ('PREPARING', 'SETTLED')),",
+    "  outcome TEXT CHECK (outcome IN ('PREPARED', 'EMPTY', 'TIMEOUT', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED')),",
+    '  context_pack_identity TEXT,',
+    "  CHECK ((outcome IN ('TIMEOUT', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED')) AND context_pack_identity IS NULL)",
+    ');',
+  ].join('\n');
+  p3PersistedTimeout['apps/core/src/modules/agent-runtime/agent-runtime-contract.ts'] = [
+    "export const ContextDeliveryOutcomeSchema = z.enum(['PREPARED', 'EMPTY', 'TIMEOUT', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED']);",
+    'export const CommittedContextDeliveryOutcomeSchema = ContextDeliveryOutcomeSchema;',
+  ].join('\n');
+  p3PersistedTimeout['apps/core/src/modules/agent-runtime/agent-runtime.ts'] = [
+    'interface TransientContextTimeout { readonly transient: true; }',
+    'repository.insertRunWithDeliveryInContextTransaction(record);',
+    'private async resolveTimeout(record, exposureId, startedAt) {',
+    '  const delivery = this.repository.settleExposure({',
+    "    runId: record.runId, exposureId, outcome: 'TIMEOUT', contextPackIdentity: null, durationMs: 0,",
+    '  });',
+    "  return { transient: true, outcome: 'TIMEOUT', durationMs: 0, record, delivery };",
+    '}',
+  ].join('\n');
+  assert.equal(analyzeContextContract(p3PersistedTimeout, () => true).timeoutOutcomeOwner, true);
+  p3PersistedTimeout['apps/core/src/modules/agent-runtime/agent-runtime.ts'] = p3PersistedTimeout[
+    'apps/core/src/modules/agent-runtime/agent-runtime.ts'
+  ].replace(
+    "runId: record.runId, exposureId, outcome: 'TIMEOUT', contextPackIdentity: null",
+    "runId: record.runId, exposureId, outcome: 'UNAVAILABLE', contextPackIdentity: null",
+  );
+  assert.equal(analyzeContextContract(p3PersistedTimeout, () => true).timeoutOutcomeOwner, false);
 
   for (const forbidden of ['worker_threads', 'searchContextCandidates', 'ContextLexicalCandidatePort']) {
     const fallback = p1r06Fixture();

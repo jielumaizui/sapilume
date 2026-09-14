@@ -504,7 +504,7 @@ export class PortableArchiveExportCoordinator {
               inventory: writerInventory,
               producer: this.platformPolicy.producer,
               cut,
-              connectorVersion: 14,
+              connectorVersion: 15,
             };
           },
         });

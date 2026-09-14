@@ -34,6 +34,8 @@ describe('Sapilume Cline native plugin bridge', () => {
   let contextEligible: boolean;
   let eventOutcomes: AgentConnectorAcceptance['outcome'][];
   let rejectBootstrapIdentity: boolean;
+  let contextFails: boolean;
+  let eventFails: boolean;
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-cline-plugin-'));
     dataDir = join(root, 'data');
@@ -46,6 +48,8 @@ describe('Sapilume Cline native plugin bridge', () => {
     contextEligible = false;
     eventOutcomes = [];
     rejectBootstrapIdentity = false;
+    contextFails = false;
+    eventFails = false;
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
         response.writeHead(200).end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
@@ -97,6 +101,10 @@ describe('Sapilume Cline native plugin bridge', () => {
           return;
         }
         if (request.url === '/internal/v2/connector/context') {
+          if (contextFails) {
+            response.end('{}');
+            return;
+          }
           response.end(
             JSON.stringify({
               contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
@@ -104,12 +112,17 @@ describe('Sapilume Cline native plugin bridge', () => {
               contextText: 'frozen Cline Context',
               contextPackIdentity: 'pack-1',
               runId: 'run-1',
+              exposureId: 'exposure-1',
               explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
             }),
           );
           return;
         }
         if (request.url === '/internal/v2/connector/events') {
+          if (eventFails) {
+            response.end('{}');
+            return;
+          }
           const outcome = eventOutcomes.shift() ?? 'ACCEPTED';
           response.end(
             JSON.stringify({
@@ -117,6 +130,27 @@ describe('Sapilume Cline native plugin bridge', () => {
               outcome,
               inboxId: outcome === 'ACCEPTED' ? 'inbox-1' : null,
               stopCycle: null,
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/run-boundary') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'RECORDED',
+              runId: 'run-1',
+              state: 'OPEN',
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/context/handoff') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'RECORDED',
+              handoff: 'REPORTED',
             }),
           );
           return;
@@ -243,16 +277,26 @@ describe('Sapilume Cline native plugin bridge', () => {
     expect(calls.map((call) => call.path)).toEqual([
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+      '/internal/v2/connector/context/handoff',
     ]);
     expect(JSON.stringify(calls[1]?.body)).not.toContain('private Cline prompt');
-    expect(calls[2]?.body).toMatchObject({
+    expect(calls[3]?.body).toMatchObject({
       nativeSessionId: 'session-1',
       nativeTurnId: 'user-1',
       taskText: 'private Cline prompt',
+    });
+    expect(calls.at(-1)?.body).toMatchObject({
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'user-1',
+      runId: 'run-1',
+      exposureId: 'exposure-1',
+      handoff: 'REPORTED',
     });
     expect(result?.messages).toEqual([
       {
@@ -263,6 +307,38 @@ describe('Sapilume Cline native plugin bridge', () => {
       },
       guardedUser,
     ]);
+  });
+
+  it('keeps capture active when Context delivery fails', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    contextFails = true;
+    const extension = plugin();
+    extension.setup(undefined, { session: { sessionId: 'session-1' } });
+    const message = user();
+
+    await expect(extension.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } })).resolves.toBeUndefined();
+
+    expect(calls.some((call) => call.path === '/internal/v2/connector/events')).toBe(true);
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_RESPONSE_INVALID' })]);
+    expect(JSON.stringify(diagnostics())).not.toContain('private Cline prompt');
+  });
+
+  it('keeps prepared Context and reports its handoff when capture delivery fails', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    eventFails = true;
+    const extension = plugin();
+    extension.setup(undefined, { session: { sessionId: 'session-1' } });
+    const message = user();
+
+    await expect(extension.hooks.beforeModel({ snapshot: { messages: [message] }, request: { messages: [message] } })).resolves.toMatchObject({
+      messages: [expect.objectContaining({ content: [{ type: 'text', text: 'frozen Cline Context' }] }), message],
+    });
+
+    expect(calls.at(-1)?.path).toBe('/internal/v2/connector/context/handoff');
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_RESPONSE_INVALID' })]);
+    expect(JSON.stringify(diagnostics())).not.toContain('private Cline prompt');
   });
 
   if (process.platform === 'win32') {

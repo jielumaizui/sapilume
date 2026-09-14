@@ -393,7 +393,7 @@ export async function writePortableArchive(input: {
       const plan = await input.prepare(context);
       if (
         plan.owners.length !== OWNER_IDS.length ||
-        plan.connectorVersion !== 14 ||
+        plan.connectorVersion !== 15 ||
         plan.producer.platform !== platformPolicy.producer.platform ||
         plan.producer.arch !== platformPolicy.producer.arch ||
         !validSha256(plan.cut.snapshotSha256) ||
@@ -705,7 +705,7 @@ export async function writePortableArchive(input: {
             archiveId,
             compatibility: {
               archiveFormatVersion: 1,
-              connectorVersion: 14,
+              connectorVersion: 15,
               databaseSchema: plan.cut.databaseSchema,
               ownerSegmentVersions: { cognition: 1, 'data-lifecycle': 1, 'source-evidence': 1, 'user-control': 1 },
             },

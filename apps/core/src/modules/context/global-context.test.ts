@@ -30,6 +30,7 @@ const databases: SqliteDatabase[] = [];
 
 const request = (overrides: Partial<ContextRequest> = {}): ContextRequest => ({
   runId: 'run-1',
+  exposureId: 'exposure-1',
   userId: 'user-1',
   agentRegistrationId: 'agent-1',
   connectorInstallationId: 'installation-1',
@@ -42,6 +43,8 @@ const request = (overrides: Partial<ContextRequest> = {}): ContextRequest => ({
   signal: new AbortController().signal,
   contextPermissionGeneration: 3,
   deletionGenerationObserved: 0,
+  maxItems: 20,
+  outputBudgetChars: 2_200,
   ...overrides,
 });
 
@@ -79,7 +82,7 @@ function revision(revisionId: string, overrides: Partial<CurrentCognitionRevisio
   };
 }
 
-function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer'], outputBudgetChars = 2_200) {
+function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-context-owner-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -255,8 +258,6 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer'], outputB
       }),
       isCurrent: () => true,
     },
-    outputBudgetChars: () => outputBudgetChars,
-    maxItems: () => 20,
     retentionDays: () => 30,
     nowMs: () => nowMs,
     deadlineNowMs: () => monotonicNowMs,
@@ -460,7 +461,7 @@ describe('global Context owner', () => {
       kind: 'ANSWER' as const,
       claims: [
         {
-          text: 'The exact source says x. The exact source says x. The exact source says x.',
+          text: `The exact source says x. ${Array.from({ length: 24 }, () => 'Supporting detail.').join(' ')}`,
           evidenceSpanIds: ['span-1'],
         },
       ],
@@ -490,9 +491,9 @@ describe('global Context owner', () => {
     expect(persisted.context.explain({ packId: prepared.packId })?.evidenceAnswer).toEqual(answer);
     expect(persisted.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_evidence_answer_citations')?.count).toBe(1);
 
-    const stale = harness(evidenceAnswer, 160);
-    stale.setRevisions([revision('stale-answer')]);
-    const stalePrepared = await stale.context.prepare(request());
+    const stale = harness(evidenceAnswer);
+    stale.setRevisions([revision('stale-answer', { statement: 'blue policy' })]);
+    const stalePrepared = await stale.context.prepare(request({ outputBudgetChars: 256 }));
     expect(stalePrepared.truncated).toBe(true);
     current = false;
     stale.context.commit(stalePrepared, () => undefined);
@@ -520,9 +521,13 @@ describe('global Context owner', () => {
         return result;
       });
       try {
-        const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(committed.database), committed.context, 1_500);
+        const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(committed.database), committed.context, 1_500, () => ({
+          eligible: true,
+          contextPermissionGeneration: 1,
+          deletionGenerationObserved: 0,
+        }));
         const input = { ...request(), turnId: 'runtime-stale-answer' };
-        const first = await runtime.beginTurnAndDeliverContext(input, () => 'ALLOWED');
+        const first = await runtime.requestContextForRun(input, () => 'ALLOWED');
         expect(first).toHaveProperty('content');
         if (!('content' in first)) throw new Error('expected a committed delivery');
         expect(first.content).toContain('blue policy runtime-answer');
@@ -535,7 +540,7 @@ describe('global Context owner', () => {
         });
         expect(frozen?.content).toBe(first.content);
         expect(await runtime.findRunForTurn(input.turnId)).toEqual(first);
-        expect(await runtime.beginTurnAndDeliverContext(input, () => 'ALLOWED')).toEqual(first);
+        expect(await runtime.requestContextForRun(input, () => 'ALLOWED')).toEqual(first);
         expect(spy).toHaveBeenCalledTimes(1);
       } finally {
         spy.mockRestore();
@@ -716,42 +721,14 @@ describe('global Context owner', () => {
         );
       },
     ],
-  ] as const)('atomically rejects a prepared pack and Agent Run when %s', async (_label, mutate) => {
+  ] as const)('rejects a prepared Pack at the final Context owner check when %s', async (_label, mutate) => {
     const { database, context, setRevisions } = harness();
     setRevisions([revision('permission-race')]);
     const prepared = await context.prepare(request());
     mutate(database);
-    const runtime = new SqliteAgentRuntimeRepository(database);
+    expect(() => context.commit(prepared, () => undefined)).toThrow(ContextCommitRejected);
 
-    expect(() =>
-      context.commit(prepared, () =>
-        runtime.insertRunWithDeliveryInContextTransaction(
-          {
-            runId: prepared.runId,
-            turnId: 'permission-race-turn',
-            agentRegistrationId: prepared.request.agentRegistrationId,
-            connectorInstallationId: prepared.request.connectorInstallationId,
-            agentSessionGeneration: prepared.request.agentSessionGeneration,
-            nativeSessionId: prepared.request.nativeSessionId,
-            nativeTurnId: prepared.request.nativeTurnId,
-            contextPermissionGeneration: prepared.request.contextPermissionGeneration,
-            deletionGenerationObserved: prepared.request.deletionGenerationObserved,
-            observability: 'OBSERVABLE',
-            state: 'OPEN',
-          },
-          {
-            outcome: 'PREPARED',
-            contextPackIdentity: prepared.packIdentity,
-            durationMs: 1,
-            content: prepared.renderedContent,
-          },
-        ),
-      ),
-    ).toThrow(ContextCommitRejected);
-
-    for (const table of ['ct_context_packs', 'ar_run_coordination_records', 'ar_context_delivery_results']) {
-      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count).toBe(0);
-    }
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count).toBe(0);
   });
 
   it('rejects a revision that expires after selection but before the commit transaction', async () => {

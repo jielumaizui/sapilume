@@ -6,8 +6,10 @@ import {
   AgentConnectorCoreClient,
   CoreClientError,
   type CredentialReader,
+  contextHandoffReportId,
   defaultConnectorDataDir,
   defaultCredentialReader,
+  runBoundaryEventId,
   withDesktopCoreAvailability,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
@@ -116,6 +118,39 @@ type SessionStartEvent = Extract<CodexHookMetadata, { kind: 'SESSION_STARTED' | 
 
 type SessionEndEvent = Pick<Extract<CodexHookMetadata, { kind: 'SESSION_ENDED' }>, 'sessionId' | 'reason'>;
 
+interface PreparedContextHandoff {
+  readonly client: AgentConnectorCoreClient;
+  readonly bindingSecret: string;
+  readonly connectorInstallationId: string;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly runId: string;
+  readonly exposureId: string;
+}
+
+async function writeHookResponse(payload: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    process.stdout.write(`${payload}\n`, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+async function reportPreparedContextHandoff(handoff: PreparedContextHandoff, outcome: 'REPORTED' | 'FAILED'): Promise<void> {
+  await handoff.client.reportContextHandoff(
+    {
+      ...CODEX_CONNECTOR_IDENTITY,
+      connectorInstallationId: handoff.connectorInstallationId,
+      nativeSessionId: handoff.nativeSessionId,
+      nativeTurnId: handoff.nativeTurnId,
+      runId: handoff.runId,
+      exposureId: handoff.exposureId,
+      reportId: contextHandoffReportId(handoff.exposureId, outcome),
+      handoff: outcome,
+      observedAtMs: Date.now(),
+    },
+    handoff.bindingSecret,
+  );
+}
+
 /**
  * Reports a SessionStart lifecycle event to core through the content-free
  * bootstrap handshake. Establishes/repairs the binding and the current
@@ -136,29 +171,13 @@ export async function reportSessionStart(event: SessionStartEvent, environment: 
         dataDir: environment.dataDir,
         credentialReader: environment.credentialReader ?? defaultCredentialReader(),
       });
-      const handshake = await client.bootstrap({
+      await client.bootstrap({
         ...CODEX_CONNECTOR_IDENTITY,
         connectorInstallationId: codexInstallationId,
         nativeSessionId: event.sessionId,
         lifecycleSource: lifecycleSource(event.source),
       });
-      if (event.source !== 'compact' || handshake.outcome !== 'CONNECTED' || handshake.bindingKeychainAccount === null) {
-        return null;
-      }
-      const credentialReader = environment.credentialReader ?? defaultCredentialReader();
-      const bindingSecret = await credentialReader(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount);
-      if (bindingSecret === null) {
-        throw new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'the binding secret is missing from the secure store');
-      }
-      const replay = await client.replayContext(
-        {
-          ...CODEX_CONNECTOR_IDENTITY,
-          connectorInstallationId: codexInstallationId,
-          nativeSessionId: event.sessionId,
-        },
-        bindingSecret,
-      );
-      return agentConnectorContextForInjection(replay);
+      return null;
     },
   );
 }
@@ -247,7 +266,7 @@ export async function watchSessionEndForObservation(event: { readonly sessionId:
 export async function handleUserPromptEvent(
   event: DeferredCodexContentHook,
   environment: HookBridgeEnvironment,
-): Promise<{ userAction: string | null; contextText: string | null }> {
+): Promise<{ userAction: string | null; contextText: string | null; contextHandoff: PreparedContextHandoff | null }> {
   try {
     const result = await evaluateUserPrompt(event, environment);
     // When the outcome needs a user action, surface the core-provided
@@ -256,6 +275,7 @@ export async function handleUserPromptEvent(
     return {
       userAction: action === null ? null : `${action.zh} / ${action.en}`,
       contextText: result?.contextText ?? null,
+      contextHandoff: result?.contextHandoff ?? null,
     };
   } catch (error) {
     recordGapMarker(
@@ -276,7 +296,7 @@ export async function handleUserPromptEvent(
 export async function evaluateUserPrompt(
   event: DeferredCodexContentHook,
   environment: HookBridgeEnvironment,
-): Promise<{ decision: AgentConnectorPreflightResponse; contextText: string | null } | null> {
+): Promise<{ decision: AgentConnectorPreflightResponse; contextText: string | null; contextHandoff: PreparedContextHandoff | null } | null> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
   if (codexInstallationId === null) {
     throw new CoreClientError('CODEX_INSTALLATION_IDENTITY_MISSING', 'codex installation identity is unavailable');
@@ -301,6 +321,7 @@ export async function evaluateUserPrompt(
         return null;
       }
       let contextText: string | null = null;
+      let contextHandoff: PreparedContextHandoff | null = null;
       const credentialReader = environment.credentialReader ?? defaultCredentialReader();
       const bindingSecret = await credentialReader(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount);
       if (bindingSecret === null) {
@@ -317,6 +338,20 @@ export async function evaluateUserPrompt(
         },
         bindingSecret,
       );
+      if (event.kind === 'USER_PROMPT_SUBMITTED' && (decision.captureEligible || decision.contextEligible)) {
+        await client.observeRunBoundary(
+          {
+            ...CODEX_CONNECTOR_IDENTITY,
+            connectorInstallationId: codexInstallationId,
+            nativeSessionId: event.sessionId,
+            nativeTurnId: event.turnId,
+            eventId: runBoundaryEventId('START', event.sessionId, event.turnId),
+            boundary: 'START',
+            observedAtMs: Date.now(),
+          },
+          bindingSecret,
+        );
+      }
       // This is the only content extraction point. Denied exchanges never
       // validate or materialize the prompt/assistant body in application code.
       const needsPayload = decision.captureEligible || (decision.contextEligible && event.kind === 'USER_PROMPT_SUBMITTED');
@@ -343,6 +378,17 @@ export async function evaluateUserPrompt(
             bindingSecret,
           );
           contextText = agentConnectorContextForInjection(delivery);
+          if (contextText !== null && delivery.runId !== null && delivery.exposureId !== null) {
+            contextHandoff = {
+              client,
+              bindingSecret,
+              connectorInstallationId: codexInstallationId,
+              nativeSessionId: event.sessionId,
+              nativeTurnId: event.turnId,
+              runId: delivery.runId,
+              exposureId: delivery.exposureId,
+            };
+          }
         } catch (deliveryError) {
           recordGapMarker(environment, event.kind, deliveryError instanceof CoreClientError ? deliveryError.code : 'CONTEXT_DELIVERY_TIMEOUT');
         }
@@ -351,33 +397,52 @@ export async function evaluateUserPrompt(
       // Only an eligible event with real content crosses to the core; the
       // acceptance path re-checks everything and durably accepts it.
       if (decision.captureEligible && payload !== null && payload.length > 0) {
-        const acceptance = await client.event(
+        try {
+          const acceptance = await client.event(
+            {
+              schemaVersion: 2,
+              ...CODEX_CONNECTOR_IDENTITY,
+              connectorInstallationId: codexInstallationId,
+              nativeSessionId: event.sessionId,
+              nativeTurnId: event.turnId,
+              eventKind: event.kind,
+              role: event.kind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT',
+              finality: event.kind === 'ASSISTANT_STOP_OBSERVED' ? (event.stopHookActive ? 'CONTINUATION_REQUESTED' : 'TERMINAL') : null,
+              bridgeRequestId: environment.bridgeRequestId,
+              cursor: null,
+              gap: null,
+              cwdHint: event.cwd,
+              payload,
+              occurredAtMs: null,
+              capturedAtMs: Date.now(),
+            },
+            bindingSecret,
+          );
+          // A non-acceptance after an eligible preflight is a visible gap, not
+          // a silent loss (marker stays content-free).
+          if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+            recordGapMarker(environment, event.kind, acceptance.outcome);
+          }
+        } catch (captureError) {
+          recordGapMarker(environment, event.kind, captureError instanceof CoreClientError ? captureError.code : 'CAPTURE_DELIVERY_FAILED');
+        }
+      }
+      if (event.kind === 'ASSISTANT_STOP_OBSERVED') {
+        const boundary = event.stopHookActive ? 'CONTINUATION_REQUESTED' : 'TERMINAL';
+        await client.observeRunBoundary(
           {
-            schemaVersion: 2,
             ...CODEX_CONNECTOR_IDENTITY,
             connectorInstallationId: codexInstallationId,
             nativeSessionId: event.sessionId,
             nativeTurnId: event.turnId,
-            eventKind: event.kind,
-            role: event.kind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT',
-            finality: event.kind === 'ASSISTANT_STOP_OBSERVED' ? (event.stopHookActive ? 'CONTINUATION_REQUESTED' : 'TERMINAL') : null,
-            bridgeRequestId: environment.bridgeRequestId,
-            cursor: null,
-            gap: null,
-            cwdHint: event.cwd,
-            payload,
-            occurredAtMs: null,
-            capturedAtMs: Date.now(),
+            eventId: runBoundaryEventId(boundary, event.sessionId, event.turnId),
+            boundary,
+            observedAtMs: Date.now(),
           },
           bindingSecret,
         );
-        // A non-acceptance after an eligible preflight is a visible gap, not
-        // a silent loss (marker stays content-free).
-        if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
-          recordGapMarker(environment, event.kind, acceptance.outcome);
-        }
       }
-      return { decision, contextText };
+      return { decision, contextText, contextHandoff };
     },
   );
 }
@@ -427,10 +492,28 @@ export async function runHookMain(environment?: Partial<HookBridgeEnvironment>):
       } finally {
         await watchSessionEndForObservation(deferredEvent, env);
       }
-      const { userAction, contextText } = result;
+      const { userAction, contextText, contextHandoff } = result;
       if (contextText !== null && event.kind === 'USER_PROMPT_SUBMITTED') {
         // Only an eligible prompt with a nonempty Context pack writes Hook output.
-        process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: contextText } })}\n`);
+        try {
+          await writeHookResponse(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: contextText } }));
+        } catch (error) {
+          if (contextHandoff !== null) {
+            try {
+              await reportPreparedContextHandoff(contextHandoff, 'FAILED');
+            } catch (reportError) {
+              recordGapMarker(env, 'CONTEXT_HANDOFF', reportError instanceof CoreClientError ? reportError.code : 'CONTEXT_HANDOFF_REPORT_FAILED');
+            }
+          }
+          throw error;
+        }
+        if (contextHandoff !== null) {
+          try {
+            await reportPreparedContextHandoff(contextHandoff, 'REPORTED');
+          } catch (error) {
+            recordGapMarker(env, 'CONTEXT_HANDOFF', error instanceof CoreClientError ? error.code : 'CONTEXT_HANDOFF_REPORT_FAILED');
+          }
+        }
         return;
       }
       if (userAction !== null) {

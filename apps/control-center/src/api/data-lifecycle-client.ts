@@ -1,7 +1,4 @@
 import {
-  AgentRunStopResponseSchema,
-  type AgentRunsResponse,
-  AgentRunsResponseSchema,
   type DataUseGrantHistoryResponse,
   DataUseGrantHistoryResponseSchema,
   type DataUseOverview,
@@ -84,16 +81,6 @@ export class DataLifecycleClient {
   dataUseGrantHistory(cursor?: string, signal?: AbortSignal): Promise<DataUseGrantHistoryResponse> {
     const query = cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`;
     return this.transport.read(DataUseGrantHistoryResponseSchema, `/api/v1/data-use-grants/history${query}`, undefined, signal);
-  }
-
-  agentRuns(signal?: AbortSignal): Promise<AgentRunsResponse> {
-    return this.transport.read(AgentRunsResponseSchema, '/api/v1/agent-runs', undefined, signal);
-  }
-
-  stopAgentRun(runId: string) {
-    return this.transport.enqueueCommand(`agent-run:${runId}`, async () =>
-      AgentRunStopResponseSchema.parse(await this.transport.command(`/api/v1/agent-runs/${encodeURIComponent(runId)}/stop`, { confirm: true })),
-    );
   }
 }
 

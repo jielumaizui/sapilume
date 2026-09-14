@@ -1,0 +1,274 @@
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { AgentRuntimeRunUnknown } from '../../modules/agent-runtime/agent-runtime.js';
+import type { ContextExposureRecord, RunCoordinationRecord } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
+import {
+  AgentRunDeleteCommandSchema,
+  AgentRunDeleteResponseSchema,
+  AgentRunDeletionPreviewCommandSchema,
+  AgentRunDeletionPreviewResponseSchema,
+  AgentRunDetailResponseSchema,
+  AgentRunFactsResponseSchema,
+  AgentRunStopCommandSchema,
+  AgentRunStopResponseSchema,
+  AgentRunsResponseSchema,
+} from './contracts/agent-runtime.js';
+import type { VerticalRouteContext } from './route-context.js';
+
+type AgentRuntimeRouteContext = VerticalRouteContext<
+  'activityLog' | 'agentRuntime' | 'context' | 'dataLifecycle' | 'needsAttention' | 'transaction',
+  'requireWebSession'
+>;
+
+const RunCursorSchema = z.tuple([z.literal(1), z.number().int().nonnegative(), z.string().min(1)]);
+const FactCursorSchema = z.tuple([z.literal(1), z.number().int().nonnegative(), z.string().min(1)]);
+
+function encodeCursor(value: readonly [1, number, string]): string {
+  return Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+}
+
+function decodeCursor(cursor: string | undefined, schema: typeof RunCursorSchema): { readonly createdAtMs: number; readonly id: string } | null {
+  if (cursor === undefined) return null;
+  if (!/^[A-Za-z0-9_-]+$/u.test(cursor)) throw new Error('invalid cursor');
+  const parsed = schema.parse(JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')));
+  if (encodeCursor(parsed) !== cursor) throw new Error('non-canonical cursor');
+  return { createdAtMs: parsed[1], id: parsed[2] };
+}
+
+function runSummary(run: RunCoordinationRecord, latest: ContextExposureRecord | null) {
+  return {
+    runId: run.runId,
+    agentRegistrationId: run.agentRegistrationId,
+    revision: run.revision,
+    fidelity: run.fidelity,
+    initialContextEligible: run.initialContextEligible,
+    observability: run.observability,
+    state: run.state,
+    closeReason: run.closeReason,
+    runStopResult: run.runStopResult === 'UNSUPPORTED_BY_CONNECTOR' ? run.runStopResult : null,
+    createdAtMs: run.createdAtMs,
+    lastObservedAtMs: run.lastObservedAtMs,
+    closedAtMs: run.closedAtMs,
+    latestContext: latest === null ? null : { exposureId: latest.exposureId, status: latest.status, outcome: latest.outcome, handoff: latest.handoff },
+  };
+}
+
+function factView(fact: NonNullable<ReturnType<AgentRuntimeRouteContext['options']['agentRuntime']['listRunFacts']>>['facts'][number]) {
+  const { runId: _runId, ...view } = fact;
+  return view;
+}
+
+function operationId(commandId: string): string {
+  return `agent-run-delete:${createHash('sha256').update(commandId, 'utf8').digest('hex')}`;
+}
+
+function deletionFingerprint(runId: string, revision: number, generation: number): string {
+  return createHash('sha256')
+    .update(JSON.stringify([runId, revision, generation]), 'utf8')
+    .digest('hex');
+}
+
+function deletionOperationView(operation: {
+  readonly operationId: string;
+  readonly runId: string;
+  readonly deletionGeneration: number;
+  readonly status: 'COMPLETED';
+}) {
+  return {
+    operationId: operation.operationId,
+    runId: operation.runId,
+    deletionGeneration: operation.deletionGeneration,
+    status: operation.status,
+  };
+}
+
+function deletedStatus(context: AgentRuntimeRouteContext, runId: string): 404 | 410 {
+  return context.options.dataLifecycle.agentRunDeletionByRunId(runId) === null ? 404 : 410;
+}
+
+class AgentRunMutationConflict extends Error {
+  constructor(readonly code: 'AGENT_RUN_REVISION_CONFLICT' | 'AGENT_RUN_DELETION_GENERATION_CONFLICT' | 'AGENT_RUN_DELETE_FAILED') {
+    super(code);
+    this.name = 'AgentRunMutationConflict';
+  }
+}
+
+export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): void {
+  const { app, options, requireWebSession, sendError } = context;
+
+  app.get('/api/v1/agent-runs', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = z
+      .object({
+        agentRegistrationId: z.string().min(1).optional(),
+        state: z.enum(['OPEN', 'ENDED']).optional(),
+        cursor: z.string().min(1).max(1_024).optional(),
+        limit: z.coerce.number().int().min(1).max(100).default(50),
+      })
+      .strict()
+      .safeParse(request.query);
+    if (!parsed.success) return sendError(reply, 400, 'AGENT_RUN_QUERY_INVALID');
+    let after: { createdAtMs: number; runId: string } | null;
+    try {
+      const decoded = decodeCursor(parsed.data.cursor, RunCursorSchema);
+      after = decoded === null ? null : { createdAtMs: decoded.createdAtMs, runId: decoded.id };
+    } catch {
+      return sendError(reply, 400, 'AGENT_RUN_CURSOR_INVALID');
+    }
+    const page = options.agentRuntime.listRuns({
+      agentRegistrationId: parsed.data.agentRegistrationId ?? null,
+      state: parsed.data.state ?? null,
+      after,
+      limit: parsed.data.limit,
+    });
+    const latestExposures = options.agentRuntime.latestExposuresForRuns(page.runs.map((run) => run.runId));
+    return AgentRunsResponseSchema.parse({
+      items: page.runs.map((run) => runSummary(run, latestExposures.get(run.runId) ?? null)),
+      nextCursor: page.nextCursor === null ? null : encodeCursor([1, page.nextCursor.createdAtMs, page.nextCursor.runId]),
+    });
+  });
+
+  app.get('/api/v1/agent-runs/:runId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z
+      .object({ runId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'AGENT_RUN_ID_INVALID');
+    const inspection = options.agentRuntime.inspectRun(params.data.runId, 50);
+    if (inspection === null) return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
+    return AgentRunDetailResponseSchema.parse({
+      run: runSummary(inspection.run, inspection.exposures.at(-1) ?? null),
+      exposures: inspection.exposures.map(({ runId: _runId, requestId: _requestId, ...exposure }) => exposure),
+      facts: inspection.facts.map(factView),
+      nextFactCursor: inspection.nextFactCursor === null ? null : encodeCursor([1, inspection.nextFactCursor.createdAtMs, inspection.nextFactCursor.linkId]),
+    });
+  });
+
+  app.get('/api/v1/agent-runs/:runId/facts', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z
+      .object({ runId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const query = z
+      .object({ cursor: z.string().min(1).max(1_024).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) })
+      .strict()
+      .safeParse(request.query);
+    if (!params.success || !query.success) return sendError(reply, 400, 'AGENT_RUN_FACT_QUERY_INVALID');
+    let after: { createdAtMs: number; linkId: string } | null;
+    try {
+      const decoded = decodeCursor(query.data.cursor, FactCursorSchema);
+      after = decoded === null ? null : { createdAtMs: decoded.createdAtMs, linkId: decoded.id };
+    } catch {
+      return sendError(reply, 400, 'AGENT_RUN_FACT_CURSOR_INVALID');
+    }
+    const page = options.agentRuntime.listRunFacts({ runId: params.data.runId, after, limit: query.data.limit });
+    if (page === null) return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
+    return AgentRunFactsResponseSchema.parse({
+      facts: page.facts.map(factView),
+      nextCursor: page.nextCursor === null ? null : encodeCursor([1, page.nextCursor.createdAtMs, page.nextCursor.linkId]),
+    });
+  });
+
+  app.post('/api/v1/agent-runs/:runId/stop', async (request, reply) => {
+    const params = z
+      .object({ runId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const body = AgentRunStopCommandSchema.safeParse(request.body);
+    if (!params.success || !body.success) return sendError(reply, 400, 'AGENT_RUN_STOP_INVALID');
+    try {
+      const result = options.agentRuntime.requestRunStop(params.data.runId);
+      await recordActivityAfterCommit(options, 'RUN_STOP_REQUESTED', 'agent_run', params.data.runId, result.outcome);
+      return AgentRunStopResponseSchema.parse({ runId: params.data.runId, ...result });
+    } catch (error) {
+      if (error instanceof AgentRuntimeRunUnknown) return sendError(reply, deletedStatus(context, params.data.runId), error.code);
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/agent-runs/:runId/deletion-previews', async (request, reply) => {
+    const params = z
+      .object({ runId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const body = AgentRunDeletionPreviewCommandSchema.safeParse(request.body);
+    if (!params.success || !body.success) return sendError(reply, 400, 'AGENT_RUN_DELETION_PREVIEW_INVALID');
+    const run = options.agentRuntime.findRun(params.data.runId);
+    if (run === null) return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
+    if (run.revision !== body.data.expectedRunRevision) return sendError(reply, 409, 'AGENT_RUN_REVISION_CONFLICT');
+    const impact = options.agentRuntime.deletionImpact(run.runId);
+    if (impact === null) return sendError(reply, 409, 'AGENT_RUN_REVISION_CONFLICT');
+    return AgentRunDeletionPreviewResponseSchema.parse({
+      runId: run.runId,
+      runRevision: run.revision,
+      deletionGeneration: options.dataLifecycle.currentAgentRunDeletionGeneration(run.runKey),
+      deleteExposureCount: impact.exposureCount,
+      deletePackCount: options.context.countPacksForRun(run.runId),
+      deleteFactLinkCount: impact.factLinkCount,
+      retainedSourceCount: impact.retainedSourceCount,
+    });
+  });
+
+  app.delete('/api/v1/agent-runs/:runId', async (request, reply) => {
+    const params = z
+      .object({ runId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const body = AgentRunDeleteCommandSchema.safeParse(request.body);
+    if (!params.success || !body.success) return sendError(reply, 400, 'AGENT_RUN_DELETE_INVALID');
+    const id = operationId(body.data.commandId);
+    const fingerprint = deletionFingerprint(params.data.runId, body.data.expectedRunRevision, body.data.expectedDeletionGeneration);
+    const existing = options.dataLifecycle.agentRunDeletion(id);
+    if (existing !== null) {
+      if (existing.runId !== params.data.runId || existing.requestFingerprint !== fingerprint) {
+        return sendError(reply, 409, 'IDEMPOTENCY_CONFLICT');
+      }
+      return AgentRunDeleteResponseSchema.parse(deletionOperationView(existing));
+    }
+    const run = options.agentRuntime.findRun(params.data.runId);
+    if (run === null) return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
+    if (run.revision !== body.data.expectedRunRevision) return sendError(reply, 409, 'AGENT_RUN_REVISION_CONFLICT');
+    if (options.dataLifecycle.currentAgentRunDeletionGeneration(run.runKey) !== body.data.expectedDeletionGeneration) {
+      return sendError(reply, 409, 'AGENT_RUN_DELETION_GENERATION_CONFLICT');
+    }
+    let result!: ReturnType<typeof options.dataLifecycle.beginAgentRunDeletion>;
+    try {
+      options.transaction(() => {
+        const current = options.agentRuntime.findRun(run.runId);
+        if (current === null || current.revision !== body.data.expectedRunRevision) {
+          throw new AgentRunMutationConflict('AGENT_RUN_REVISION_CONFLICT');
+        }
+        if (options.dataLifecycle.currentAgentRunDeletionGeneration(current.runKey) !== body.data.expectedDeletionGeneration) {
+          throw new AgentRunMutationConflict('AGENT_RUN_DELETION_GENERATION_CONFLICT');
+        }
+        result = options.dataLifecycle.beginAgentRunDeletion({
+          operationId: id,
+          runId: current.runId,
+          runKey: current.runKey,
+          requestFingerprint: fingerprint,
+        });
+        options.context.deletePacksForRun(current.runId);
+        if (!options.agentRuntime.deleteRun(current.runId)) throw new AgentRunMutationConflict('AGENT_RUN_DELETE_FAILED');
+      });
+    } catch (error) {
+      if (error instanceof AgentRunMutationConflict) return sendError(reply, 409, error.code);
+      throw error;
+    }
+    await recordActivityAfterCommit(options, 'AGENT_RUN_DELETED', 'agent_run', params.data.runId, result.operationId);
+    return AgentRunDeleteResponseSchema.parse(deletionOperationView(result));
+  });
+
+  app.get('/api/v1/agent-run-deletions/:operationId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z
+      .object({ operationId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'AGENT_RUN_DELETION_ID_INVALID');
+    const operation = options.dataLifecycle.agentRunDeletion(params.data.operationId);
+    return operation === null ? sendError(reply, 404, 'AGENT_RUN_DELETION_NOT_FOUND') : AgentRunDeleteResponseSchema.parse(deletionOperationView(operation));
+  });
+}

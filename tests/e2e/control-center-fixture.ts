@@ -1,5 +1,5 @@
 import type { ChildProcess } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,12 +19,15 @@ import {
   spawnOwnedE2EProcess,
   TestProcessResourceOwner,
   waitForLauncherOpen,
+  waitForProcessExit,
   waitForProcessMessage,
 } from './process-message';
 
 export let dataDir: string;
 export let canonicalUrl: string;
+export let codexHome: string;
 let installationRoot: string;
+let runtimeRoot: string;
 let credentialSocketPath: string;
 let credentialBroker: ChildProcess | null = null;
 let coreProcess: ChildProcess | null = null;
@@ -43,6 +46,7 @@ function appendGapMarker(targetDataDir: string, marker: { readonly eventKind: st
 
 const credentialBrokerScript = fileURLToPath(new URL('./credential-broker.mjs', import.meta.url));
 const commandWorkerScript = fileURLToPath(new URL('./command-worker.mjs', import.meta.url));
+const connectorBridgeWorkerScript = fileURLToPath(new URL('./connector-bridge-worker.mjs', import.meta.url));
 
 export async function startCoreInstance(explicitPort?: number): Promise<void> {
   const child = spawnOwnedE2EProcess(
@@ -58,12 +62,36 @@ export async function startCoreInstance(explicitPort?: number): Promise<void> {
     },
   );
   const result = await waitForProcessMessage(child, 'core-ready', ['browser-open']);
-  if (result.canonicalUrl === undefined || result.dataDir === undefined) {
-    throw new Error('Core command process did not return its canonical URL and active data directory');
+  if (result.canonicalUrl === undefined || result.dataDir === undefined || result.runtimeRoot === undefined) {
+    throw new Error('Core command process did not return its canonical URL, active data directory and runtime root');
   }
   coreProcess = child;
   canonicalUrl = result.canonicalUrl;
   dataDir = result.dataDir;
+  runtimeRoot = result.runtimeRoot;
+}
+
+export async function runCodexHook(payload: Record<string, unknown>, bridgeRequestId: string): Promise<Record<string, unknown>> {
+  const child = spawnOwnedE2EProcess(processOwner, [connectorBridgeWorkerScript, 'hook', runtimeRoot, credentialSocketPath, codexHome, bridgeRequestId], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let stdout = '';
+  let stderr = '';
+  child.stdout?.setEncoding('utf8');
+  child.stderr?.setEncoding('utf8');
+  child.stdout?.on('data', (chunk: string) => {
+    stdout += chunk;
+  });
+  child.stderr?.on('data', (chunk: string) => {
+    stderr += chunk;
+  });
+  child.stdin?.end(`${JSON.stringify(payload)}\n`);
+  await waitForProcessExit(child, 'Codex hook bridge');
+  if (process.platform === 'win32') expect(await processOwner.waitForChildClose(child, 2_000), 'Hook stdio did not close').toBe(true);
+  expect(child.exitCode, stderr).toBe(0);
+  const line = stdout.trim().split('\n').at(-1);
+  if (line === undefined) throw new Error(`Hook emitted no response: ${stderr}`);
+  return JSON.parse(line) as Record<string, unknown>;
 }
 
 export async function stopCoreInstance(): Promise<void> {
@@ -200,6 +228,9 @@ export const test = base.extend<{ controlCenterLifecycle: void }>({
       installationRoot = mkdtempSync(join(tmpdir(), 'sapilume-e2e-'));
       credentialSocketPath = credentialSocketPathFor(installationRoot);
       await runE2EWithCleanup('Control Center fixture', async () => {
+        codexHome = join(installationRoot, 'profiles', 'codex');
+        mkdirSync(codexHome, { recursive: true });
+        writeFileSync(join(codexHome, 'installation_id'), `${isolatedCodexInstallationId}\n`);
         credentialBroker = spawnOwnedE2EProcess(processOwner, [credentialBrokerScript, credentialSocketPath], {
           stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
         });

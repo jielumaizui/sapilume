@@ -2,7 +2,9 @@ function hasAtomicContextCommit(contextOwner) {
   const transactionBodies = [...contextOwner.matchAll(/(?:this\.dependencies\.)?repository\.transact\(\(\) => \{([\s\S]*?)\n\s*\}\)/g)].map(
     (match) => match[1] ?? '',
   );
-  const body = transactionBodies.find((candidate) => candidate.includes('finalRecheck('));
+  const body = transactionBodies.find(
+    (candidate) => candidate.includes('finalRecheck(') && candidate.includes('repository.persist(') && candidate.includes('committer('),
+  );
   if (body === undefined || /\b(?:setImmediate|queueMicrotask)\s*\(/.test(contextOwner)) return false;
   const currentAnswerPattern = new RegExp(
     [
@@ -43,6 +45,8 @@ export function analyzeContextContract(files, isProductionPath) {
   const contextSelection = files['apps/core/src/modules/context/worker/context-worker-selection.ts'] ?? '';
   const contextPoolTests = files['apps/core/src/modules/context/context-worker-pool.test.ts'] ?? '';
   const contextRepository = files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '';
+  const contextConfiguration = files['apps/core/src/modules/context/context-configuration.ts'] ?? '';
+  const configurationCatalog = files['apps/core/src/application/configuration-catalog.ts'] ?? '';
   const contextGrantRecheck = contextRepository.match(/finalRecheck\([\s\S]{0,5000}?\n(?: {2})?\}/)?.[0] ?? '';
   const contextGrantQuery = contextGrantRecheck.match(/SELECT scope_json FROM dl_data_use_grants[\s\S]{0,600}?`,\s*prepared\.request\.userId/)?.[0] ?? '';
   const contextGrantScope = contextGrantRecheck.match(/const (?:requestScope|scope) = exactDataUseScope[\s\S]{0,800}?(?:return 'REJECTED'|return;)/)?.[0] ?? '';
@@ -53,6 +57,7 @@ export function analyzeContextContract(files, isProductionPath) {
   const committedOutcomeBlock = agentRuntimeContract.match(/export const CommittedContextDeliveryOutcomeSchema = z\.enum\(\[[\s\S]*?\]\);/)?.[0] ?? '';
   const contextDeliveryTable =
     (files['db/global-migrations/0003_cognition_context_contract.sql'] ?? '').match(/CREATE TABLE ar_context_delivery_results \([\s\S]*?\n\);/)?.[0] ?? '';
+  const p3ContextHistoryMigration = files['db/global-migrations/0034_p3_run_context_history.sql'] ?? '';
   const coreStack = files['apps/core/src/composition/core-stack.ts'] ?? '';
   const retrievalStack = files['apps/core/src/composition/retrieval-stack.ts'] ?? '';
   const contextProduction = Object.entries(files)
@@ -101,8 +106,18 @@ export function analyzeContextContract(files, isProductionPath) {
       /expect\(normal\.lagP99Ms\)\.toBeLessThanOrEqual\(30\)/.test(contextPerformance) &&
       /expect\(timeoutMs\)\.toBeLessThanOrEqual\(1_750\)/.test(contextPerformance) &&
       /rssBytes <= 256 \* 1024 \* 1024/.test(contextPerformance) &&
-      /maxItems: \(\) => 20/.test(contextPerformance) &&
-      /outputBudgetChars: \(\) => 2_200/.test(contextPerformance) &&
+      /const CONTEXT_DEADLINE_MS = 1_500;/.test(contextPerformance) &&
+      /toEqual\(\{ maxItems: 20, maxChars: expect\.any\(Number\) \}\)/.test(contextPerformance) &&
+      /toBeLessThanOrEqual\(2_200\)/.test(contextPerformance) &&
+      /\[CONTEXT_HARD_TIMEOUT_MS_KEY\]: \{[\s\S]{0,180}?hardMaximum: 1500,[\s\S]{0,80}?applyMode: 'NEXT_RUN'/.test(contextConfiguration) &&
+      /\[CONTEXT_OUTPUT_BUDGET_CHARS_KEY\]: \{[\s\S]{0,180}?hardMaximum: 2200,[\s\S]{0,80}?applyMode: 'NEXT_RUN'/.test(contextConfiguration) &&
+      /\[CONTEXT_MAX_ITEMS_KEY\]: \{[\s\S]{0,180}?hardMaximum: 20,[\s\S]{0,80}?applyMode: 'NEXT_RUN'/.test(contextConfiguration) &&
+      /contextTimeoutMs: timeout\.effectiveValue/.test(configurationCatalog) &&
+      /contextMaxItems: maxItems\.effectiveValue/.test(configurationCatalog) &&
+      /contextMaxChars: maxChars\.effectiveValue/.test(configurationCatalog) &&
+      /deadlineMs = startedAt \+ record\.contextTimeoutMs/.test(agentRuntime) &&
+      /maxItems: record\.contextMaxItems/.test(agentRuntime) &&
+      /outputBudgetChars: record\.contextMaxChars/.test(agentRuntime) &&
       /CONTEXT_WORKER_IPC_MAX_BYTES = 128 \* 1024/.test(contextProtocol),
     faultProof:
       /process\.kill\(worker\.pid, 'SIGSTOP'\)/.test(contextPerformance) &&
@@ -120,7 +135,9 @@ export function analyzeContextContract(files, isProductionPath) {
       /ContextSelectionUnavailable/.test(contextPoolTests),
     atomicOwner:
       hasAtomicContextCommit(contextOwner) &&
-      /insertRunWithDeliveryInContextTransaction/.test(agentRuntime) &&
+      (p3ContextHistoryMigration.length > 0
+        ? /settleExposureInContextTransaction/.test(agentRuntime)
+        : /insertRunWithDeliveryInContextTransaction/.test(agentRuntime)) &&
       /use_kind = 'CONTEXT_DELIVERY'/.test(contextRepository) &&
       /owner\.context_watermark !== prepared\.contextWatermark/.test(contextRepository),
     exactGrantRecheck:
@@ -137,7 +154,22 @@ export function analyzeContextContract(files, isProductionPath) {
       !/agent_registration_id|IS NULL|IS \?|=== null \|\|/.test(`${contextGrantQuery}\n${contextGrantScope}`) &&
       /dataUseGrantCovers\(/.test(dataLifecycleOwner) &&
       !/grant\.(?:agentRegistrationId|sourceId|operationId|processingLocation|providerId|profileGeneration)/.test(dataLifecycleOwner),
-    timeoutZeroWrites: (() => {
+    timeoutOutcomeOwner: (() => {
+      if (p3ContextHistoryMigration.length > 0) {
+        const outcomeSchema = agentRuntimeContract.match(/export const ContextDeliveryOutcomeSchema = z\.enum\(\[[\s\S]*?\]\);/)?.[0] ?? '';
+        const exposureTable = p3ContextHistoryMigration.match(/CREATE TABLE ar_context_delivery_results_next \([\s\S]*?\n\);/)?.[0] ?? '';
+        const timeoutSettlement = agentRuntime.match(/private async resolveTimeout\([\s\S]*?this\.repository\.settleExposure\(\{[\s\S]*?\n\s*\}\);/)?.[0] ?? '';
+        return (
+          /'PREPARED'[\s\S]*'EMPTY'[\s\S]*'TIMEOUT'[\s\S]*'INDEX_STALE'[\s\S]*'UNAVAILABLE'[\s\S]*'REJECTED'/.test(outcomeSchema) &&
+          /CommittedContextDeliveryOutcomeSchema = ContextDeliveryOutcomeSchema/.test(agentRuntimeContract) &&
+          /status TEXT NOT NULL CHECK \(status IN \('PREPARING', 'SETTLED'\)\)/.test(exposureTable) &&
+          /'TIMEOUT'/.test(exposureTable) &&
+          /outcome IN \('TIMEOUT', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED'\)/.test(exposureTable) &&
+          /outcome: 'TIMEOUT'/.test(timeoutSettlement) &&
+          /contextPackIdentity: null/.test(timeoutSettlement) &&
+          /return \{ transient: true, outcome: 'TIMEOUT',[\s\S]*delivery \}/.test(agentRuntime)
+        );
+      }
       const timeoutFallback = new RegExp(
         [
           'private async resolveTimeout\\([\\s\\S]*findRunForTurn\\(turnId\\)[\\s\\S]*return\\s*(?:\\(\\s*)?winner \\?\\? \\{',

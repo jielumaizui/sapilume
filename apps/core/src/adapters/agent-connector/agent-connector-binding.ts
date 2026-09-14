@@ -47,7 +47,7 @@ export class AgentConnectorBinding {
       readonly observedIntegrationDigest: () => string | null;
       /** Native-plugin adapters bind the wire identity to their latest observation. */
       readonly expectedInstallationId?: (() => string | null) | undefined;
-      readonly purgeClosedTurnRuntimeState: (agentRegistrationId?: string) => void;
+      readonly detachRuntimeObservation: (agentRegistrationId: string) => void;
     },
   ) {}
 
@@ -212,7 +212,7 @@ export class AgentConnectorBinding {
     if (!this.dependencies.sessions.endNativeSession(connection.agentRegistrationId, request.nativeSessionId)) {
       return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'NO_OPEN_TURN' };
     }
-    this.dependencies.purgeClosedTurnRuntimeState(connection.agentRegistrationId);
+    this.dependencies.detachRuntimeObservation(connection.agentRegistrationId);
     return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'ENDED' };
   }
 

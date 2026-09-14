@@ -704,7 +704,7 @@ export function validateAnalysis(analysis) {
     if (!context.faultProof) failures.push('performance: P1R-06 Context timeout or replacement proof is incomplete');
     if (!context.atomicOwner) failures.push('context: P1R-06 atomic final recheck owner regressed');
     if (!context.exactGrantRecheck) failures.push('context: P1R-06 exact receiving-Agent grant recheck regressed');
-    if (!context.timeoutZeroWrites) failures.push('context: P1R-06 TIMEOUT persistence path returned');
+    if (!context.timeoutOutcomeOwner) failures.push('context: Context TIMEOUT outcome owner regressed');
     if (!context.noFallback) failures.push('context: P1R-06 sync fallback or worker_threads path returned');
   }
   if (global && entries.some((entry) => entry.version >= 4)) {

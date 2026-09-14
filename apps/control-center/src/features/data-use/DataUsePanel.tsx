@@ -3,6 +3,7 @@ import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecyc
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { useEffect, useRef, useState } from 'react';
+import { agentRuntimeClient } from '../../api/agent-runtime-client';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { directoryBindingsClient } from '../../api/directory-bindings-client';
@@ -218,7 +219,7 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
   const [busyKind, setBusyKind] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
   const [cacheError, setCacheError] = useState<unknown | null>(null);
-  const [runs, setRuns] = useState<Awaited<ReturnType<typeof dataLifecycleClient.agentRuns>>['runs']>([]);
+  const [runs, setRuns] = useState<Awaited<ReturnType<typeof agentRuntimeClient.listRuns>>['items']>([]);
   const [runError, setRunError] = useState<unknown | null>(null);
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const [bindingRootPaths, setBindingRootPaths] = useState<ReadonlyMap<string, string>>(new Map());
@@ -231,8 +232,8 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
       () => undefined,
     );
     setRunError(null);
-    void dataLifecycleClient.agentRuns(controller.signal).then(
-      (response) => !controller.signal.aborted && setRuns(response.runs),
+    void agentRuntimeClient.listRuns({ state: 'OPEN', limit: 100 }, controller.signal).then(
+      (response) => !controller.signal.aborted && setRuns(response.items),
       (failure) => !controller.signal.aborted && setRunError(failure),
     );
     return () => controller.abort();
@@ -429,8 +430,8 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
                   onClick={() => {
                     setStoppingRunId(run.runId);
                     setRunError(null);
-                    void dataLifecycleClient
-                      .stopAgentRun(run.runId)
+                    void agentRuntimeClient
+                      .stopRun(run.runId)
                       .then(
                         (result) =>
                           setRuns((current) => current.map((entry) => (entry.runId === run.runId ? { ...entry, runStopResult: result.outcome } : entry))),

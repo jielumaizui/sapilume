@@ -2,6 +2,7 @@ import type { SourceEvidence } from '../../modules/source-evidence/source-eviden
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import type { GatewayDataLifecyclePort } from './gateway-ports.js';
 import type { LocalAgentGatewayDependencies } from './local-agent-gateway-dependencies.js';
+import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 
 export class ConnectorInboxDrainer {
   constructor(
@@ -10,6 +11,7 @@ export class ConnectorInboxDrainer {
       readonly userId: () => string;
       readonly claimLeaseMs: number;
       readonly dataLifecycle: GatewayDataLifecyclePort;
+      readonly agentRuntime: Pick<AgentRuntime, 'linkSourceFact'>;
       readonly conversationCommitHook: LocalAgentGatewayDependencies['conversationCommitHook'];
     },
   ) {}
@@ -95,6 +97,16 @@ export class ConnectorInboxDrainer {
         occurredAtMs: row.occurredAtMs,
         capturedAtMs: row.capturedAtMs,
         receivedAtMs: row.receivedAtMs,
+      });
+      this.dependencies.agentRuntime.linkSourceFact({
+        kind: row.eventKind === 'USER_PROMPT_SUBMITTED' ? 'SOURCE_TURN' : 'SOURCE_RESULT',
+        agentRegistrationId: row.agentRegistrationId,
+        connectorInstallationId: row.connectorInstallationId,
+        nativeSessionId: row.nativeSessionId,
+        nativeTurnId: row.nativeTurnId,
+        sourceId: result.sourceId,
+        sourceRevisionId: result.sourceRevisionId,
+        evidenceSpanId: result.evidenceSpanId,
       });
       if (result.outcome === 'COMMITTED' && row.origin === 'LIVE') {
         // Automatic-coverage wake and Hook explicit-intent submit share this

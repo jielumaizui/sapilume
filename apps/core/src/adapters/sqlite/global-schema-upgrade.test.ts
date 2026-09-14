@@ -211,9 +211,9 @@ describe('sapilume-global-v1 upgrade path', () => {
   it('upgrades an existing v1 database atomically without changing the published v1 migration', () => {
     const { database, preservedAuthority, relationAuthoritySql } = seededV1Database();
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
+      2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
     ]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 33 });
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 34 });
     expect(database.all('SELECT version FROM sl_schema_migrations ORDER BY version')).toEqual([
       { version: 1 },
       { version: 2 },
@@ -248,6 +248,7 @@ describe('sapilume-global-v1 upgrade path', () => {
       { version: 31 },
       { version: 32 },
       { version: 33 },
+      { version: 34 },
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'se_source_folders'")).toEqual({
@@ -440,7 +441,7 @@ describe('sapilume-global-v1 upgrade path', () => {
         `SELECT sql FROM sqlite_schema WHERE type = 'table'
        AND name = 'ar_context_delivery_results'`,
       )?.sql,
-    ).not.toContain("'TIMEOUT'");
+    ).toContain("'TIMEOUT'");
     expect({
       heads: database.all(
         `SELECT cognition_id, current_revision_id, lifecycle_state

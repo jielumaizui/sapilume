@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ClaudeCodePayloadInvalid, deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata } from './claude-code-codec.js';
+import { ClaudeCodePayloadInvalid, deferClaudeCodeStop, deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata } from './claude-code-codec.js';
 
 describe('Claude Code Hook codec', () => {
   it('keeps UserPromptSubmit content opaque until the deferred read boundary', () => {
@@ -23,6 +23,34 @@ describe('Claude Code Hook codec', () => {
   });
 
   it('accepts only known Hook event shapes while allowing upstream additive fields', () => {
+    expect(
+      parseClaudeCodeHookMetadata(
+        JSON.stringify({
+          hook_event_name: 'Stop',
+          session_id: 'session-1',
+          transcript_path: '/tmp/.claude/projects/project/session.jsonl',
+          cwd: '/workspace',
+          stop_hook_active: false,
+          last_assistant_message: 'private assistant message',
+        }),
+      ),
+    ).toEqual({
+      kind: 'ASSISTANT_STOP_OBSERVED',
+      sessionId: 'session-1',
+      transcriptPath: '/tmp/.claude/projects/project/session.jsonl',
+      cwd: '/workspace',
+      stopHookActive: false,
+    });
+    const stopRaw = JSON.stringify({
+      hook_event_name: 'Stop',
+      session_id: 'session-1',
+      transcript_path: '/tmp/.claude/projects/project/session.jsonl',
+      stop_hook_active: true,
+      last_assistant_message: 'private assistant message',
+    });
+    const stopMetadata = parseClaudeCodeHookMetadata(stopRaw);
+    if (stopMetadata.kind !== 'ASSISTANT_STOP_OBSERVED') throw new Error('expected Stop');
+    expect(deferClaudeCodeStop(stopRaw, stopMetadata).readAssistantMessage()).toBe('private assistant message');
     expect(
       parseClaudeCodeHookMetadata(
         JSON.stringify({

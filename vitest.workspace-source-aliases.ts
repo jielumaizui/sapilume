@@ -35,6 +35,7 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
     ['@sapilume/core/needs-attention-contract', 'apps/core/src/support/needs-attention-contract.ts'],
     ['@sapilume/core/control-center/user-control-contract', 'apps/core/src/adapters/loopback-http/contracts/user-control.ts'],
     ['@sapilume/core/control-center/data-lifecycle-contract', 'apps/core/src/adapters/loopback-http/contracts/data-lifecycle.ts'],
+    ['@sapilume/core/control-center/agent-runtime-contract', 'apps/core/src/adapters/loopback-http/contracts/agent-runtime.ts'],
     ['@sapilume/core/control-center/sources-contract', 'apps/core/src/adapters/loopback-http/contracts/sources.ts'],
     ['@sapilume/core/control-center/directory-bindings-contract', 'apps/core/src/adapters/loopback-http/contracts/directory-bindings.ts'],
     ['@sapilume/core/control-center/conversation-history-contract', 'apps/core/src/adapters/loopback-http/contracts/conversation-history.ts'],

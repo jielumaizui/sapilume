@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../support/canonical-json.js';
 
-export type ClaudeCodeHookEvent = 'SessionStart' | 'UserPromptSubmit' | 'SessionEnd';
+export type ClaudeCodeHookEvent = 'SessionStart' | 'UserPromptSubmit' | 'Stop' | 'SessionEnd';
 
 export interface ClaudeCodeHookExpectation {
   readonly nodePath: string;
@@ -11,6 +11,7 @@ export interface ClaudeCodeHookExpectation {
 const HOOK_TIMEOUT_MS: Record<ClaudeCodeHookEvent, number> = {
   SessionStart: 10,
   UserPromptSubmit: 10,
+  Stop: 10,
   SessionEnd: 3,
 };
 
@@ -74,6 +75,7 @@ export function claudeCodeHookDefinitionDigest(expectation: ClaudeCodeHookExpect
       canonicalJson({
         SessionStart: claudeCodeExpectedHook(expectation, 'SessionStart'),
         UserPromptSubmit: claudeCodeExpectedHook(expectation, 'UserPromptSubmit'),
+        Stop: claudeCodeExpectedHook(expectation, 'Stop'),
         SessionEnd: claudeCodeExpectedHook(expectation, 'SessionEnd'),
       }),
       'utf8',
@@ -81,4 +83,4 @@ export function claudeCodeHookDefinitionDigest(expectation: ClaudeCodeHookExpect
     .digest('hex')}`;
 }
 
-export const CLAUDE_CODE_HOOK_EVENTS: readonly ClaudeCodeHookEvent[] = ['SessionStart', 'UserPromptSubmit', 'SessionEnd'];
+export const CLAUDE_CODE_HOOK_EVENTS: readonly ClaudeCodeHookEvent[] = ['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd'];

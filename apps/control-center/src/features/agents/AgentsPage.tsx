@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import type { AgentsCommandResponse } from '@sapilume/core/control-center/system-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import { AGENT_CONNECTION_STATE_TEXT, hasAgentProvider, type AgentListEntry, type ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
@@ -13,6 +14,7 @@ import { translate as sharedT } from '../../i18n';
 import { translateAgent as t } from '../../i18n/agents';
 import { useSession } from '../../session/SessionProvider';
 import { agentAvailableVersion, agentEvidenceSummaries, agentObservedTone, agentPermissionSummary, agentReason } from './agent-presentation';
+import { AgentRunsView } from './AgentRunsView';
 import styles from './agents.module.css';
 
 function AgentCard({
@@ -164,6 +166,8 @@ function CatalogOnlyAgentCard({ agent, locale }: { agent: AgentListEntry; locale
 }
 
 export default function AgentsPage({ eyebrow, title, displayTitle }: { eyebrow: string; title: string; displayTitle: string }) {
+  const location = useLocation();
+  const navigate = useNavigate();
   const { session, replaceAgents } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const [busy, setBusy] = useState(false);
@@ -203,6 +207,14 @@ export default function AgentsPage({ eyebrow, title, displayTitle }: { eyebrow: 
   const providerAgents = session.agents.filter(hasAgentProvider);
   const expected = providerAgents.filter((agent) => agent.provider.preference === 'enabled').length;
   const connected = providerAgents.filter((agent) => agent.provider.observed.state === 'CONNECTED').length;
+  const tab = new URLSearchParams(location.search).get('tab') === 'runs' ? 'runs' : 'connections';
+  const selectTab = (nextTab: 'connections' | 'runs') => {
+    const search = new URLSearchParams(location.search);
+    if (nextTab === 'runs') search.set('tab', 'runs');
+    else search.delete('tab');
+    for (const key of ['inspect', 'runId', 'agentId', 'issueId', 'activityId', 'sourceId', 'operationId', 'cognitionId', 'evidenceSpanId']) search.delete(key);
+    void navigate({ pathname: location.pathname, search: search.toString() }, { replace: false });
+  };
 
   return (
     <div className={primitives.pageStack} data-page-stack>
@@ -212,50 +224,66 @@ export default function AgentsPage({ eyebrow, title, displayTitle }: { eyebrow: 
         displayTitle={displayTitle}
         description={t('agentsDescription', locale)}
         action={
-          <button type="button" disabled={busy} onClick={runReprobe}>
-            {t('agentsReprobe', locale)}
-          </button>
+          tab === 'connections' ? (
+            <button type="button" disabled={busy} onClick={runReprobe}>
+              {t('agentsReprobe', locale)}
+            </button>
+          ) : undefined
         }
       />
-      {reprobeError === null ? null : <p role="alert">{commandErrorText(reprobeError, locale)}</p>}
-      <section className={styles.summary} aria-label={sharedT('agentsTitle', locale)}>
-        <div>
-          <span>{t('agentsDetectedSummary', locale)}</span>
-          <strong>{providerAgents.length}</strong>
-        </div>
-        <div>
-          <span>{t('agentsExpectedSummary', locale)}</span>
-          <strong>{expected}</strong>
-        </div>
-        <div>
-          <span>{t('agentsObservedSummary', locale)}</span>
-          <strong>{connected}</strong>
-        </div>
-      </section>
-      {session.agents.length === 0 ? (
-        <section className={primitives.surfaceCard}>
-          <p>{t('agentsEmpty', locale)}</p>
-        </section>
+      <div className={styles.pageTabs} role="tablist" aria-label={sharedT('agentsTitle', locale)}>
+        <button type="button" role="tab" aria-selected={tab === 'connections'} onClick={() => selectTab('connections')}>
+          {t('agentsAccessTab', locale)}
+        </button>
+        <button type="button" role="tab" aria-selected={tab === 'runs'} onClick={() => selectTab('runs')}>
+          {t('agentsRunsTab', locale)}
+        </button>
+      </div>
+      {tab === 'runs' ? (
+        <AgentRunsView locale={locale} agents={providerAgents.map((agent) => ({ id: agent.provider.agentRegistrationId, name: agent.displayName }))} />
       ) : (
-        <ul className={styles.agentList} aria-label={t('agentsListLabel', locale)}>
-          {session.agents.map((agent) =>
-            hasAgentProvider(agent) ? (
-              <AgentCard
-                key={agent.provider.agentRegistrationId}
-                agent={agent}
-                locale={locale}
-                busy={busy}
-                dataUses={session.dataUses}
-                failure={agentFailure?.agentRegistrationId === agent.provider.agentRegistrationId ? agentFailure.error : null}
-                runCommand={(command) => runAgentCommand(agent.provider.agentRegistrationId, command)}
-              />
-            ) : (
-              <CatalogOnlyAgentCard key={agent.agentType} agent={agent} locale={locale} />
-            ),
+        <>
+          {reprobeError === null ? null : <p role="alert">{commandErrorText(reprobeError, locale)}</p>}
+          <section className={styles.summary} aria-label={sharedT('agentsTitle', locale)}>
+            <div>
+              <span>{t('agentsDetectedSummary', locale)}</span>
+              <strong>{providerAgents.length}</strong>
+            </div>
+            <div>
+              <span>{t('agentsExpectedSummary', locale)}</span>
+              <strong>{expected}</strong>
+            </div>
+            <div>
+              <span>{t('agentsObservedSummary', locale)}</span>
+              <strong>{connected}</strong>
+            </div>
+          </section>
+          {session.agents.length === 0 ? (
+            <section className={primitives.surfaceCard}>
+              <p>{t('agentsEmpty', locale)}</p>
+            </section>
+          ) : (
+            <ul className={styles.agentList} aria-label={t('agentsListLabel', locale)}>
+              {session.agents.map((agent) =>
+                hasAgentProvider(agent) ? (
+                  <AgentCard
+                    key={agent.provider.agentRegistrationId}
+                    agent={agent}
+                    locale={locale}
+                    busy={busy}
+                    dataUses={session.dataUses}
+                    failure={agentFailure?.agentRegistrationId === agent.provider.agentRegistrationId ? agentFailure.error : null}
+                    runCommand={(command) => runAgentCommand(agent.provider.agentRegistrationId, command)}
+                  />
+                ) : (
+                  <CatalogOnlyAgentCard key={agent.agentType} agent={agent} locale={locale} />
+                ),
+              )}
+            </ul>
           )}
-        </ul>
+          <p className={styles.boundaryNote}>{t('agentPreferenceHint', locale)}</p>
+        </>
       )}
-      <p className={styles.boundaryNote}>{t('agentPreferenceHint', locale)}</p>
     </div>
   );
 }

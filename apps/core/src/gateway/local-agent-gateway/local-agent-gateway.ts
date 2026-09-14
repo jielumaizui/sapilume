@@ -35,13 +35,14 @@ export class LocalAgentGateway {
       userId: () => dependencies.userControl.getState().userId,
       claimLeaseMs: dependencies.claimLeaseMs,
       dataLifecycle: dependencies.dataLifecycle,
+      agentRuntime: dependencies.agentRuntime,
       conversationCommitHook: dependencies.conversationCommitHook,
     });
   }
 
   beginCoreEpoch(): void {
+    this.dependencies.agentRuntime.detachAllSessions();
     this.dependencies.sessions.closeAllOpen();
-    this.dependencies.agentRuntime.purgeAllCoordination();
   }
 
   syncCatalog(options: { initialDeploymentSync: boolean; onCommit?: ((agentTypes: readonly AgentTypeId[]) => void) | undefined }): Promise<void> {
@@ -86,7 +87,7 @@ export class LocalAgentGateway {
 
   private retireAgentSession(agentRegistrationId: string): void {
     this.dependencies.sessions.closeOpen(agentRegistrationId);
-    this.dependencies.agentRuntime.reconcileSession({
+    this.dependencies.agentRuntime.detachSession({
       agentRegistrationId,
       connectorInstallationId: '',
       agentSessionGeneration: 1,

@@ -1,0 +1,120 @@
+# Sapilume P3 执行记录
+
+> 本文件只记录产品仓当前可复核事实、切片状态与验收证据。P3 的设计真值仍位于桌面蓝图仓；本文件不复制设计，不以计划项、文件存在或历史绿色替代当前实现与测试。
+>
+> 当前产品 standing：`P3_01_IMPLEMENTED / P3_02_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15`
+
+## 1. 冻结基线（P3-00）
+
+记录时间：2026-09-14。
+
+| 对象 | 冻结事实 |
+| --- | --- |
+| 产品仓 | `/Users/zhuwei/sapilume`，`main`，`394ed279c192ae8a5e4381f2bf7069db30f60ca9`，工作树在 P3 开始前为 clean |
+| 蓝图仓 | `/Users/zhuwei/Desktop/sapilume系统蓝图`，`main`，`9275d841be273b6ad396af5eb158b23b0f1c5977`；开始时已有用户未提交修改，P3 实施只读消费并保留这些字节 |
+| P3 详细设计 | `02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md`，SHA-256 `ab0cd5b5a1bb742df200dab70ccded77706d864c309a248b6c95025630c38a67` |
+| P3 实施计划 | `03-P3实施计划/2026-09-14-Sapilume-P3任务认知闭环与真实Action准入实施计划-v1.md`，SHA-256 `4f3b7c15c995bd3d500f1f58642d9b0d65a6a4baac9d875bd30e32d2620753de` |
+| 活动 schema | `SAPILUME_GLOBAL_V1_0001_TO_0033` |
+| Agent connector wire | `CONNECTOR_V14` |
+| 锁定工具链 | Node.js `24.19.0` / pnpm `10.30.3` |
+| P2 边界 | `P2_06I_WINDOWS_VALIDATION_IN_PROGRESS`；P3 不把本地实现误写为 P2 Windows x64、物理机、cutover 或 release 已闭合 |
+| 启动只读门 | `pnpm check:p2-standing --blueprint-root /Users/zhuwei/Desktop/sapilume系统蓝图`：33 pass / 1 Windows-only skip，exit 0 |
+
+蓝图仓开始时的用户工作树包含：P3 详细设计、`90-来源与完整性/SHA256SUMS`、来源清单、`AGENTS.md`、`CONTEXT.md`、`README.md`、`manifest.json` 的修改，以及未跟踪的 `03-P3实施计划/`。在产品切片闭合前不修改、不提交该仓。
+
+## 2. 授权与硬停止
+
+本轮已授权：产品源码与测试、必要的锁定依赖安装、隔离临时数据、普通本地测试、事实记录同步、完整切片的本地 Git 提交。
+
+本轮未授权：读取或修改当前用户任何 Agent profile/hook/plugin/MCP，真实用户/远程内容，actual reset，Keychain/launchd real tests，Windows 物理机，push，当前用户环境 cutover，production signing 与 release。命中这些对象前必须报告精确对象并取得单独明确授权。
+
+## 3. 切片状态
+
+| 顺序 | 切片 | 状态 | 当前说明 |
+| --- | --- | --- | --- |
+| 1 | P3-00 冻结基线与执行账本 | IMPLEMENTED | 基线、授权、change ledger 与实际证据均在本记录；与 P3-01 同一完整本地提交收口 |
+| 2 | P3-01 Run-first 认知闭环 | IMPLEMENTED | schema 0034、Connector v15、Run/Exposure 双事务、history/delete/restore 与最小真实 UI 已接入 production composition |
+| 3 | P3-02 Codex MCP 显式刷新 | NOT_STARTED | 只在 P3-01 闭合后开始 |
+| 4 | P3-03 用户反馈与便携保存 | NOT_STARTED | 不预建 USER_COMMAND_CAPTURE 或反馈 consumer |
+| 5 | P3-04 协调控制与确定性建议 | NOT_STARTED | 不预建 end-coordination、suggestion engine 或外部停止伪实现 |
+| 6 | P3-05 任务阅读体验与缓存 | NOT_STARTED | 当前仅交付 P3-01 所需最小真实历史 UI |
+| 7 | P3-06 完整本地验收与交付 | NOT_STARTED | 不由 P3-01 局部门禁冒充 P3_LOCAL_IMPLEMENTED |
+
+## 4. P3-01 初始 change ledger
+
+### 4.1 完整分母
+
+- 需求：A01、A02、A03、A04、A05、A09、A10、A11、A15、A16、A19、A20。
+- Canonical owner：Agent Runtime（Run、Exposure、history、fact link）、Context（Pack 与内容）、Data Lifecycle（delete/restore tombstone 与 participant）、User Control（最小 runs 页面）、Security（权限/删除代际最终复核）。
+- 真实 producer：Claude Code、Codex、OpenClaw、Hermes、OpenCode、Cline 六个公开 native adapter；共享 wire 同提交原子升级至 Connector v15。
+- 真实 consumer：Context exchange、Agent Runtime history、Data Lifecycle open-run/delete/restore、`/agents?tab=runs`。
+- 核心验收：四种权限组合、相同原生 turn 幂等、不同 turn 不覆盖、Transaction A/B、build 超时/失败可见且无 Pack、最终复核拒绝、grant snapshot 不漂移、history 分页、单 Run 删除、restore 后旧事件不复活、portable backup 不携带运行历史、六 Agent v15 producer 一致。
+
+### 4.2 必须删除的旧路径
+
+| ID | 旧路径 | 归零要求 |
+| --- | --- | --- |
+| D01 | `purgeAllCoordination` | 从 gateway、adapter、AR owner 与测试中删除 |
+| D02 | `deleteAllRuns` | 不再以会话/adapter 生命周期清空历史 |
+| D03 | session retirement 删除 Run | 改为保留历史；不能把 session 切换当数据删除 |
+| D04 | `findLatestOpenRunForSession` | 删除 session-only latest-run 绑定 |
+| D05 | session-only replay | wire、bridge、Core route、producer 一并归零 |
+| D06 | build-first `beginTurnAndDeliverContext` | 替换为 Run-first Transaction A → build → Transaction B |
+| D07 | Connector v14 活动路径 | shared contract、bridge、Core 与六 producer 同提交归零 |
+| D08 | Data Lifecycle 的 registration list/stop 路由 | 从数据生命周期 API 移除，回到各自 owner |
+| D14 | Context Pack/Run 的旧一对一假设与 session-only lookup | schema、repository、测试中归零 |
+
+### 4.3 预期产品改动面
+
+- `db/global-migrations/0034_p3_run_context_history.sql` 及 migration/upgrade 测试。
+- `apps/core/src/modules/agent-runtime/**`：Run/Exposure 聚合、稳定 run key、Transaction A/B、history、删除/恢复语义。
+- `apps/core/src/modules/context/**`：只保留 Pack/内容 owner，并提供由 AR Transaction B 调用的窄提交边界。
+- `apps/core/src/modules/data-lifecycle/**` 与 loopback route：Run delete participant、restore epoch/tombstone、移除越权 registration list/stop。
+- `packages/contracts/**`、`packages/agent-connector-bridge/**`、Core connector routes、六个 native producer：Connector v15 原子迁移。
+- `apps/control-center/**`：最小 `/agents?tab=runs` history/detail/delete 真实页面。
+- standing/checker 与执行记录：只在事实成立后同步，不提前标绿。
+
+### 4.4 验证与回退
+
+- 每个 tracer bullet 先由 public interface/integration test 证明 RED，再实现到 GREEN。
+- 快速门：目标 Vitest、migration upgrade、typecheck；切片完成门：build、全量 test、P2 standing、P3 专项门与 adverse denominator。
+- schema 0034 为 forward-only；临时测试数据库可整体回退到 P3-01 前产品提交，不伪造 down migration。产品代码只在完整 P3-01 纵切闭合后形成可回退本地提交。
+
+## 5. P3-01 实现事实
+
+- 当前产品状态：`P3_01_IMPLEMENTED / P3_02_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15`。本记录随其所在本地产品提交绑定实际代码，不以工作树之前的 SHA 代签。
+- AR 是 Run、Exposure 与 RunFactLink 的唯一 owner；CT 仍独占 Pack/正文/检索结果；DL 仍独占 tombstone、deletion generation 与删除 operation；只有 Core 打开 SQLite。
+- `restoreEpoch + registration + installation + native session + native turn` 组成稳定 runKey；首次资格在 AR 短事务内读取并固定。Transaction A 先保存 PREPARING，事务外调用 CT，Transaction B 复核权限/删除/session/deadline 后原子结算 Pack、Exposure 与精确 cognition revision refs。
+- 六个独立 producer 与 shared bridge/Core route 已一次切换到 Connector v15；Context 与 capture 失败互不吞并。Claude Code Stop 只有在完成 preflight 并拿到精确 native identity 后才进入 observation，不从 hook 名称猜终态。
+- Run 列表、详情、事实分页、stop unsupported 和 Run 删除均由独立 AR route/client 消费；UI 使用真实 HTTP、稳定 cursor 和过期请求丢弃，不含反馈、建议、费用或 Action 占位能力。
+- SAPBK02 restore 将旧 OPEN Run 收口为 ENDED/RESTORE、遗留 PREPARING 结算失败并阻止旧 epoch 复活；portable archive writer 输出 v15，reader 仅为历史输入接受 v14/v15，且两者都不携带 device-local Run/Exposure/Pack。
+
+## 6. 已执行验证
+
+全部正式命令均由仓内锁定 Node.js `24.19.0` / pnpm `10.30.3` runner 启动，使用隔离临时目录与合成数据。
+
+| 组 | 实际结果 |
+| --- | --- |
+| C01 | `build`、`typecheck`、`check:source-quality` 全部 exit 0 |
+| C02 | AR/CT/wire 五个精确文件，45/45 通过 |
+| C03 | 六 connector + bridge：226 通过、50 平台/条件跳过；各包实际被选中，无空匹配 |
+| C04 | Control Center 67 files、429/429；AR route 4/4 |
+| C06 | restore schema 8/8（139 objects、154 indexes/triggers）；portable 8 个 mutation 全杀；restore 13 个 mutation 全杀；lifecycle 138 通过、5 条件跳过 |
+| C07 | `check:p1-global-invariants` 最终整门：静态 28/28、Core 993 通过/299 条件跳过、Control Center 91/91、六 connector 全部通过；adverse behavior 覆盖 141 个可执行测试文件，519 个 mutation 全部被杀 |
+| C08 | AR route 4/4；stable runtime build 通过；P3 Playwright 1/1 经 production Core/SQLite/HTTP/Web 和真实 native Codex Run 通过 |
+| 复核 | 最终 API/合同点检 7 files、87 通过、4 平台跳过；`git diff --check` 通过 |
+
+跳过项仅为既有显式平台/条件分支，没有使用 `--passWithNoTests`、弱化断言、重试洗绿或测试专用生产 fallback。
+
+## 7. 旧路径归零
+
+对活动 production 源码的精确搜索确认 D01—D08、D14 已归零：不存在 `purgeAllCoordination`、`deleteAllRuns`、`findLatestOpenRunForSession`、`beginTurnAndDeliverContext`、session-only replay 或活动 Connector v14 consumer/producer。历史 migration 0014 的 `migration.version === 14` 后处理与历史文档不属于 Connector 回退路径，予以保留。
+
+## 8. 独立未验证边界
+
+以下均为 `NOT_RUN`/未授权，不能由上述本地结果代签：
+
+- P2/P3 Windows x64 remote 8 cells 与至少一台物理 x64 实机；Windows ARM64 不在支持分母。
+- macOS-real Keychain/launchd、当前用户任一 Agent profile/hook/plugin/MCP、真实用户或真实远程内容。
+- actual reset、当前用户环境 cutover、production signing、release 与用户视觉签收。
+- P3-02—P3-06、Action、Evolution 和完整 V1。

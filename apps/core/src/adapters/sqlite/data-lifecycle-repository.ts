@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   type DataLifecycleOwnerGenerations,
+  type AgentRunDeletionOperation,
   type DataLifecycleRepository,
   DataLifecycleStateCorrupt,
   type DeletionBarrier,
@@ -13,6 +14,7 @@ import {
   type SourceDeletionPreviewItem,
 } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { SqliteAgentRunDeletionStore } from './agent-run-deletion-store.js';
 import { SqliteDataLifecycleExportRepository } from './data-lifecycle-export-repository.js';
 import { SqliteDataUseGrantRepository } from './data-use-grant-repository.js';
 import type { SqliteDatabase } from './database.js';
@@ -86,10 +88,12 @@ const PREVIEW_ITEM_INSERT_BATCH_SIZE = 1_000;
 
 /** SQLite adapter for the global DataLifecycle owner; it only accesses dl_* tables. */
 export class SqliteDataLifecycleRepository extends SqliteDataUseGrantRepository implements DataLifecycleRepository {
+  private readonly agentRunDeletions: SqliteAgentRunDeletionStore;
   private readonly exportPreviews: SqliteDataLifecycleExportRepository;
 
   constructor(db: SqliteDatabase, readModels: ReadModelStore) {
     super(db, readModels);
+    this.agentRunDeletions = new SqliteAgentRunDeletionStore(db);
     this.exportPreviews = new SqliteDataLifecycleExportRepository(db);
   }
 
@@ -121,6 +125,30 @@ export class SqliteDataLifecycleRepository extends SqliteDataUseGrantRepository 
         sourceId,
       )?.generation ?? 0
     );
+  }
+
+  getAgentRunDeletionGeneration(runKey: string): number {
+    return this.agentRunDeletions.generation(runKey);
+  }
+
+  bumpAgentRunDeletionGeneration(runKey: string, nowMs: number): number {
+    return this.agentRunDeletions.bumpGeneration(runKey, nowMs);
+  }
+
+  latestAgentRunTombstone(runKey: string): { readonly generation: number } | null {
+    return this.agentRunDeletions.latestTombstone(runKey);
+  }
+
+  findAgentRunDeletion(operationId: string): AgentRunDeletionOperation | null {
+    return this.agentRunDeletions.find(operationId);
+  }
+
+  findAgentRunDeletionByRunId(runId: string): AgentRunDeletionOperation | null {
+    return this.agentRunDeletions.findByRunId(runId);
+  }
+
+  createCompletedAgentRunDeletion(input: AgentRunDeletionOperation & { readonly nowMs: number }): void {
+    this.agentRunDeletions.createCompleted(input);
   }
 
   ownerGenerations(): DataLifecycleOwnerGenerations {

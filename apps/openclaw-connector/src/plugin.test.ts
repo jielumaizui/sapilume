@@ -41,6 +41,8 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
   let contextEligible: boolean;
   let eventOutcomes: AgentConnectorAcceptance['outcome'][];
   let rejectBootstrapIdentity: boolean;
+  let contextFails: boolean;
+  let eventFails: boolean;
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-openclaw-plugin-'));
     dataDir = join(root, 'data');
@@ -53,6 +55,8 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     contextEligible = false;
     eventOutcomes = [];
     rejectBootstrapIdentity = false;
+    contextFails = false;
+    eventFails = false;
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
         response.writeHead(200).end(JSON.stringify({ status: 'ok', runtimeId: 'runtime-1' }));
@@ -104,6 +108,10 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
           return;
         }
         if (request.url === '/internal/v2/connector/context') {
+          if (contextFails) {
+            response.end('{}');
+            return;
+          }
           response.end(
             JSON.stringify({
               contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
@@ -111,12 +119,17 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
               contextText: 'frozen OpenClaw Context',
               contextPackIdentity: 'pack-1',
               runId: 'context-run',
+              exposureId: 'exposure-1',
               explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
             }),
           );
           return;
         }
         if (request.url === '/internal/v2/connector/events') {
+          if (eventFails) {
+            response.end('{}');
+            return;
+          }
           const outcome = eventOutcomes.shift() ?? 'ACCEPTED';
           response.end(
             JSON.stringify({
@@ -124,6 +137,28 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
               outcome,
               inboxId: outcome === 'ACCEPTED' ? 'inbox-1' : null,
               stopCycle: null,
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/run-boundary') {
+          const boundary = body as { boundary?: unknown };
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'RECORDED',
+              runId: 'context-run',
+              state: boundary.boundary === 'TERMINAL' ? 'ENDED' : 'OPEN',
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/context/handoff') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'RECORDED',
+              handoff: 'REPORTED',
             }),
           );
           return;
@@ -232,10 +267,19 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
     expect(calls.map((call) => call.path)).toEqual([
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
+      '/internal/v2/connector/context/handoff',
     ]);
     expect(JSON.stringify(calls[1]?.body)).not.toContain('private OpenClaw prompt');
+    expect(calls.at(-1)?.body).toMatchObject({
+      nativeSessionId: 'agent:main:channel',
+      nativeTurnId: 'run-1',
+      runId: 'context-run',
+      exposureId: 'exposure-1',
+      handoff: 'REPORTED',
+    });
     await host.handlers['agent_end']?.(
       {
         sessionKey: 'agent:main:channel',
@@ -258,6 +302,38 @@ describe('Sapilume OpenClaw native plugin bridge', () => {
         }),
       ]),
     );
+  });
+
+  it('keeps capture active when Context delivery fails', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    contextFails = true;
+    const host = api();
+    extension().register(host as never);
+
+    await expect(
+      host.handlers['agent_turn_prepare']?.({ prompt: 'private OpenClaw prompt', sessionKey: 'session-1', runId: 'turn-1' } as never, {} as never),
+    ).resolves.toBeUndefined();
+
+    expect(calls.some((call) => isEventCall(call, 'USER_PROMPT_SUBMITTED'))).toBe(true);
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_RESPONSE_INVALID' })]);
+    expect(JSON.stringify(diagnostics())).not.toContain('private OpenClaw prompt');
+  });
+
+  it('keeps prepared Context and reports its handoff when capture delivery fails', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    eventFails = true;
+    const host = api();
+    extension().register(host as never);
+
+    await expect(
+      host.handlers['agent_turn_prepare']?.({ prompt: 'private OpenClaw prompt', sessionKey: 'session-1', runId: 'turn-1' } as never, {} as never),
+    ).resolves.toEqual({ appendContext: 'frozen OpenClaw Context' });
+
+    expect(calls.at(-1)?.path).toBe('/internal/v2/connector/context/handoff');
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_RESPONSE_INVALID' })]);
+    expect(JSON.stringify(diagnostics())).not.toContain('private OpenClaw prompt');
   });
 
   if (process.platform === 'win32') {

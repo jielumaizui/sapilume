@@ -7,7 +7,9 @@ import {
   type CredentialReader,
   defaultConnectorDataDir,
   defaultCredentialReader,
+  contextHandoffReportId,
   requireConnectorInstallationIdentity,
+  runBoundaryEventId,
   withDesktopCoreAvailability,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
@@ -115,6 +117,15 @@ interface PreparedTurn {
   readonly client: AgentConnectorCoreClient;
   readonly bindingSecret: string;
   readonly decision: AgentConnectorPreflightResponse;
+}
+
+interface PendingSystemContext {
+  readonly text: string;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly runId: string;
+  readonly exposureId: string;
+  readonly prepared: PreparedTurn;
 }
 
 function defaultOpenCodeConfigDir(): string {
@@ -302,6 +313,20 @@ class OpenCodePluginBridge {
         },
         secret,
       );
+      if (input.eventKind === 'USER_PROMPT_SUBMITTED' && (decision.captureEligible || decision.contextEligible)) {
+        await client.observeRunBoundary(
+          {
+            ...OPENCODE_CONNECTOR_IDENTITY,
+            connectorInstallationId,
+            nativeSessionId: input.nativeSessionId,
+            nativeTurnId: input.nativeTurnId,
+            eventId: runBoundaryEventId('START', input.nativeSessionId, input.nativeTurnId),
+            boundary: 'START',
+            observedAtMs: Date.now(),
+          },
+          secret,
+        );
+      }
       return { connectorInstallationId, client, bindingSecret: secret, decision };
     });
   }
@@ -313,49 +338,87 @@ class OpenCodePluginBridge {
     readonly cwdHint: string | null;
     readonly payload: string;
     readonly deliverContext: boolean;
-  }): Promise<string | null> {
+  }): Promise<PendingSystemContext | null> {
     const { prepared } = input;
     let contextText: string | null = null;
+    let deliveryIdentity: { readonly runId: string; readonly exposureId: string } | null = null;
     if (input.deliverContext && prepared.decision.contextEligible) {
-      const delivery = await prepared.client.deliverContext(
-        {
-          ...OPENCODE_CONNECTOR_IDENTITY,
-          connectorInstallationId: prepared.connectorInstallationId,
-          nativeSessionId: input.nativeSessionId,
-          nativeTurnId: input.nativeTurnId,
-          taskText: input.payload,
-          cwdHint: input.cwdHint,
-        },
-        prepared.bindingSecret,
-      );
-      contextText = agentConnectorContextForInjection(delivery);
-    }
-    if (prepared.decision.captureEligible) {
-      const acceptance = await prepared.client.event(
-        {
-          schemaVersion: 2,
-          ...OPENCODE_CONNECTOR_IDENTITY,
-          connectorInstallationId: prepared.connectorInstallationId,
-          nativeSessionId: input.nativeSessionId,
-          nativeTurnId: input.nativeTurnId,
-          eventKind: 'USER_PROMPT_SUBMITTED',
-          role: 'USER',
-          finality: null,
-          bridgeRequestId: this.environment.bridgeRequestId(),
-          cursor: null,
-          gap: null,
-          cwdHint: input.cwdHint,
-          payload: input.payload,
-          occurredAtMs: null,
-          capturedAtMs: Date.now(),
-        },
-        prepared.bindingSecret,
-      );
-      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
-        recordGapMarker(this.environment, 'USER_PROMPT_SUBMITTED', acceptance.outcome, acceptance.outcome);
+      try {
+        const delivery = await prepared.client.deliverContext(
+          {
+            ...OPENCODE_CONNECTOR_IDENTITY,
+            connectorInstallationId: prepared.connectorInstallationId,
+            nativeSessionId: input.nativeSessionId,
+            nativeTurnId: input.nativeTurnId,
+            taskText: input.payload,
+            cwdHint: input.cwdHint,
+          },
+          prepared.bindingSecret,
+        );
+        contextText = agentConnectorContextForInjection(delivery);
+        if (contextText !== null && delivery.runId !== null && delivery.exposureId !== null) {
+          deliveryIdentity = { runId: delivery.runId, exposureId: delivery.exposureId };
+        }
+      } catch (contextError) {
+        recordGapMarker(this.environment, 'USER_PROMPT_SUBMITTED', contextError, 'CONTEXT_DELIVERY_FAILED');
       }
     }
-    return contextText;
+    if (prepared.decision.captureEligible) {
+      try {
+        const acceptance = await prepared.client.event(
+          {
+            schemaVersion: 2,
+            ...OPENCODE_CONNECTOR_IDENTITY,
+            connectorInstallationId: prepared.connectorInstallationId,
+            nativeSessionId: input.nativeSessionId,
+            nativeTurnId: input.nativeTurnId,
+            eventKind: 'USER_PROMPT_SUBMITTED',
+            role: 'USER',
+            finality: null,
+            bridgeRequestId: this.environment.bridgeRequestId(),
+            cursor: null,
+            gap: null,
+            cwdHint: input.cwdHint,
+            payload: input.payload,
+            occurredAtMs: null,
+            capturedAtMs: Date.now(),
+          },
+          prepared.bindingSecret,
+        );
+        if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+          recordGapMarker(this.environment, 'USER_PROMPT_SUBMITTED', acceptance.outcome, acceptance.outcome);
+        }
+      } catch (captureError) {
+        recordGapMarker(this.environment, 'USER_PROMPT_SUBMITTED', captureError, 'CAPTURE_DELIVERY_FAILED');
+      }
+    }
+    return contextText === null || deliveryIdentity === null
+      ? null
+      : {
+          text: contextText,
+          nativeSessionId: input.nativeSessionId,
+          nativeTurnId: input.nativeTurnId,
+          runId: deliveryIdentity.runId,
+          exposureId: deliveryIdentity.exposureId,
+          prepared,
+        };
+  }
+
+  async reportContextHandoff(context: PendingSystemContext, handoff: 'REPORTED' | 'FAILED'): Promise<void> {
+    await context.prepared.client.reportContextHandoff(
+      {
+        ...OPENCODE_CONNECTOR_IDENTITY,
+        connectorInstallationId: context.prepared.connectorInstallationId,
+        nativeSessionId: context.nativeSessionId,
+        nativeTurnId: context.nativeTurnId,
+        runId: context.runId,
+        exposureId: context.exposureId,
+        reportId: contextHandoffReportId(context.exposureId, handoff),
+        handoff,
+        observedAtMs: Date.now(),
+      },
+      context.prepared.bindingSecret,
+    );
   }
 
   async captureAssistantTurn(input: {
@@ -366,6 +429,18 @@ class OpenCodePluginBridge {
     readonly payload: string;
     readonly occurredAtMs: number | null;
   }): Promise<void> {
+    await input.prepared.client.observeRunBoundary(
+      {
+        ...OPENCODE_CONNECTOR_IDENTITY,
+        connectorInstallationId: input.prepared.connectorInstallationId,
+        nativeSessionId: input.nativeSessionId,
+        nativeTurnId: input.nativeTurnId,
+        eventId: runBoundaryEventId('TERMINAL', input.nativeSessionId, input.nativeTurnId),
+        boundary: 'TERMINAL',
+        observedAtMs: Date.now(),
+      },
+      input.prepared.bindingSecret,
+    );
     if (!input.prepared.decision.captureEligible) return;
     const acceptance = await input.prepared.client.event(
       {
@@ -408,7 +483,7 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
     const environment = { ...defaultOpenCodePluginBridgeEnvironment(), ...options.bridgeEnvironment };
     const bridge = new OpenCodePluginBridge(environment);
     const activeSessions = new Set<string>();
-    const pendingSystemContext = new Map<string, string>();
+    const pendingSystemContext = new Map<string, PendingSystemContext>();
     const contextTransformDrainRequired = new Set<string>();
     const sessionOperations = new Map<string, Promise<void>>();
     let queuedSessionOperationCount = 0;
@@ -670,7 +745,22 @@ export function createSapilumeOpenCodePlugin(options: OpenCodePluginFactoryOptio
           const context = pendingSystemContext.get(sessionID);
           if (context === undefined) return;
           pendingSystemContext.delete(sessionID);
-          output.system.push(context);
+          try {
+            output.system.push(context.text);
+          } catch (error) {
+            try {
+              await bridge.reportContextHandoff(context, 'FAILED');
+            } catch (reportError) {
+              bridge.gap('CONTEXT_HANDOFF', reportError, 'OPENCODE_CONTEXT_HANDOFF_REPORT_FAILED');
+            }
+            bridge.gap('CONTEXT_HANDOFF', error, 'OPENCODE_CONTEXT_HANDOFF_FAILED');
+            return;
+          }
+          try {
+            await bridge.reportContextHandoff(context, 'REPORTED');
+          } catch (error) {
+            bridge.gap('CONTEXT_HANDOFF', error, 'OPENCODE_CONTEXT_HANDOFF_REPORT_FAILED');
+          }
           try {
             await boundedOpenCodeHostCall((signal) => input.client.tui.showToast({ body: OPENCODE_CONTEXT_TOAST, signal }), 'OPENCODE_TUI_NOTICE_TIMEOUT');
           } catch (error) {

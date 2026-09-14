@@ -77,7 +77,7 @@ export const SapkgManifestV1Schema = z
       .readonly(),
     migrationPlan: MigrationPlanSchema,
     contentLayoutVersion: z.literal(1),
-    connectorVersion: z.literal(14),
+    connectorVersion: z.literal(15),
     portableFormatVersions: z.tuple([z.literal(1)]).readonly(),
     ownerSegmentVersions: z
       .object({

@@ -177,6 +177,7 @@ export type CaptureConversationCommand = z.infer<typeof CaptureConversationComma
 
 export type SourceCommitResult = {
   readonly outcome: 'COMMITTED' | 'REPLAYED';
+  readonly sourceId: string;
   readonly sourceRevisionId: string;
   readonly evidenceId: string;
   readonly evidenceSpanId: string;

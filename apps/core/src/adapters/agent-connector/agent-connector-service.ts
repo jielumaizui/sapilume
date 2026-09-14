@@ -5,9 +5,13 @@ import type {
   AgentConnectorContextDeliveryRequest,
   AgentConnectorContextDeliveryResponse,
   AgentConnectorContextReplayRequest,
+  AgentConnectorContextHandoffRequest,
+  AgentConnectorContextHandoffResponse,
   AgentConnectorEventEnvelope,
   AgentConnectorPreflightRequest,
   AgentConnectorPreflightResponse,
+  AgentConnectorRunBoundaryRequest,
+  AgentConnectorRunBoundaryResponse,
   AgentConnectorSessionEndedRequest,
   AgentConnectorSessionEndedResponse,
   AgentConnectorStatusResponse,
@@ -58,7 +62,7 @@ export class AgentConnectorService implements AgentConnectorPort {
       readonly database: SqliteDatabase;
       readonly integrationDigest: () => string | null;
       readonly expectedInstallationId?: (() => string | null) | undefined;
-      readonly purgeClosedTurnRuntimeState: (agentRegistrationId?: string) => void;
+      readonly detachRuntimeObservation: (agentRegistrationId: string) => void;
       readonly status: () => AgentConnectorStatusResponse;
     },
   ) {
@@ -73,7 +77,7 @@ export class AgentConnectorService implements AgentConnectorPort {
       database: dependencies.database,
       observedIntegrationDigest: dependencies.integrationDigest,
       expectedInstallationId: dependencies.expectedInstallationId,
-      purgeClosedTurnRuntimeState: dependencies.purgeClosedTurnRuntimeState,
+      detachRuntimeObservation: dependencies.detachRuntimeObservation,
     });
     this.ingress = new AgentConnectorIngress({
       agentType: dependencies.agentType,
@@ -81,6 +85,7 @@ export class AgentConnectorService implements AgentConnectorPort {
       sessions: dependencies.sessions,
       dataLifecycle: dependencies.dataLifecycle,
       sourceEvidence: dependencies.sourceEvidence,
+      agentRuntime: dependencies.agentRuntime,
       database: dependencies.database,
       limits: dependencies.limits,
       binding: this.binding,
@@ -127,6 +132,14 @@ export class AgentConnectorService implements AgentConnectorPort {
 
   replayContext(request: AgentConnectorContextReplayRequest, presentedSecret: string | undefined): Promise<AgentConnectorContextDeliveryResponse> {
     return this.context.replay(request, presentedSecret);
+  }
+
+  observeRunBoundary(request: AgentConnectorRunBoundaryRequest, presentedSecret: string | undefined): AgentConnectorRunBoundaryResponse {
+    return this.ingress.observeRunBoundary(request, presentedSecret);
+  }
+
+  reportContextHandoff(request: AgentConnectorContextHandoffRequest, presentedSecret: string | undefined): AgentConnectorContextHandoffResponse {
+    return this.ingress.reportContextHandoff(request, presentedSecret);
   }
 
   isNativeSessionActive(input: Parameters<AgentConnectorBinding['isNativeSessionActive']>[0]): boolean {

@@ -199,7 +199,7 @@ export interface PortableArchiveWritePlan {
   readonly inventory: PortableArchiveInventoryJournal;
   readonly producer: { readonly platform: 'darwin' | 'win32'; readonly arch: 'x64' | 'arm64' };
   readonly cut: PortableArchiveCut;
-  readonly connectorVersion: 14;
+  readonly connectorVersion: 15;
 }
 
 export class PortableArchiveSemanticError extends Error {

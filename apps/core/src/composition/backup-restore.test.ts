@@ -310,6 +310,56 @@ describe('global backup restore reconciliation', () => {
       (operation_id,user_id,state,format_version,completed_items,total_items,completed_bytes,total_bytes,
        cleanup_state,created_at_ms,expires_at_ms,updated_at_ms)
       VALUES ('restored-portable-cut','user-1','REQUESTED',1,0,0,0,0,'PENDING',1,1000,1)`);
+    archive.db.exec(`
+      INSERT INTO uc_agent_registrations
+        (agent_registration_id, agent_type, agent_instance_key, created_at_ms, updated_at_ms)
+      VALUES ('restore-agent', 'opencode', 'restore-instance', 1, 1);
+      INSERT INTO ar_run_coordination_records (
+        run_id, run_key, turn_id, restore_epoch, revision, fidelity,
+        agent_registration_id, connector_installation_id, agent_session_generation,
+        native_session_id, native_turn_id, initial_context_eligible,
+        context_permission_generation, deletion_generation_observed,
+        refresh_limit, context_config_revision, context_timeout_ms, context_max_items, context_max_chars,
+        observability, state, created_at_ms, last_observed_at_ms
+      ) VALUES (
+        'restore-run', 'restore-run-key', 'restore-turn', 0, 1, 'TURN_BOUNDED',
+        'restore-agent', 'restore-connector', 1, 'restore-session', 'restore-native-turn', 1,
+        0, 0, 2, 0, 1500, 20, 2200, 'OBSERVABLE', 'OPEN', 1, 2
+      );
+      INSERT INTO ar_context_delivery_results (
+        exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+        request_fingerprint, status, outcome, detail_code, context_pack_identity, duration_ms,
+        context_permission_generation, deletion_generation_observed, agent_session_generation,
+        handoff, created_at_ms, settled_at_ms
+      ) VALUES (
+        'restore-exposure-settled', 'restore-run', 'restore-request-settled', 1, 'INITIAL', NULL,
+        'restore-fingerprint-settled', 'SETTLED', 'PREPARED', NULL, 'restore-pack-identity', 4,
+        0, 0, 1, 'UNCONFIRMED', 1, 1
+      );
+      INSERT INTO ar_context_delivery_results (
+        exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+        request_fingerprint, status, outcome, detail_code, context_pack_identity, duration_ms,
+        context_permission_generation, deletion_generation_observed, agent_session_generation,
+        handoff, created_at_ms, settled_at_ms
+      ) VALUES (
+        'restore-exposure-preparing', 'restore-run', 'restore-request-preparing', 2, 'EXPLICIT_REFRESH',
+        'restore-exposure-settled', 'restore-fingerprint-preparing', 'PREPARING', NULL, NULL, NULL, NULL,
+        0, 0, 1, 'NOT_ATTEMPTED', 2, NULL
+      );
+      INSERT INTO ct_context_packs (
+        pack_id, pack_identity, request_identity, run_id, exposure_id,
+        agent_registration_id, connector_installation_id, agent_session_generation,
+        native_session_id, native_turn_id, context_permission_generation,
+        deletion_generation_observed, cognition_watermark, renderer_version,
+        rendered_content, truncated, evaluated_at_ms, created_at_ms,
+        evidence_answer_state, evidence_answer_reason_code
+      ) VALUES (
+        'restore-pack', 'restore-pack-identity', 'restore-pack-request', 'restore-run',
+        'restore-exposure-settled', 'restore-agent', 'restore-connector', 1,
+        'restore-session', 'restore-native-turn', 0, 0, 0, 'restore-test',
+        'restored context', 0, 1, 1, 'EVIDENCE_LIST_ONLY', 'NO_EVIDENCE'
+      );
+    `);
     archive.db.run(
       `INSERT INTO app_cognition_vector_generations
       (generation_id,profile_id,profile_generation,destination_fingerprint,
@@ -373,6 +423,24 @@ describe('global backup restore reconciliation', () => {
     });
     expect(staged.stagingDb.get('SELECT payload FROM se_content_objects')).toEqual({ payload: null });
     expect(staged.stagingDb.get('SELECT state FROM cg_operations')).toEqual({ state: 'discarded_by_restore' });
+    expect(
+      staged.stagingDb.get(
+        `SELECT state, observability, close_reason AS closeReason, revision
+       FROM ar_run_coordination_records WHERE run_id='restore-run'`,
+      ),
+    ).toEqual({ state: 'ENDED', observability: 'UNOBSERVABLE', closeReason: 'RESTORE', revision: 2 });
+    expect(
+      staged.stagingDb.get(
+        `SELECT status, outcome, detail_code AS detailCode, handoff
+       FROM ar_context_delivery_results WHERE exposure_id='restore-exposure-preparing'`,
+      ),
+    ).toEqual({ status: 'SETTLED', outcome: 'UNAVAILABLE', detailCode: 'RESTORE_INTERRUPTED', handoff: 'NOT_ATTEMPTED' });
+    expect(
+      staged.stagingDb.get(
+        `SELECT invalidation_reason AS reason, invalidated_at_ms IS NOT NULL AS invalidated
+       FROM ct_context_packs WHERE pack_id='restore-pack'`,
+      ),
+    ).toEqual({ reason: 'RESTORED_EPOCH_CHANGED', invalidated: 1 });
     const restoredCognition = new SqliteCognitionRepository(staged.stagingDb, new ReadModelStore(staged.stagingDb));
     expect(restoredCognition.getOperation('operation-1')).toMatchObject({
       state: 'discarded_by_restore',

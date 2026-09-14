@@ -1,22 +1,25 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P2-06H local full audit and closure 已完成；P2-06I 正在收敛 Windows validation。当前 standing：`P2_06I_WINDOWS_VALIDATION_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0033 / CONNECTOR_V14`；实施顺序固定为 C → E → D → F → G → H → I。Windows x64 是唯一 Windows 支持目标，支持级别为 `FORMAL_SUPPORT`；ARM64 是 `NOT_SUPPORTED`。唯一 `p2-windows-validation` orchestrator 先运行 1 个 x64 shared preflight，通过后才展开六个 Agent 与 Core lifecycle 的七个 x64 suite，共 8 cells；历史 x64/ARM64 失败证据保留但不再是未来绿色分母。至少一个 x64 物理机仍保持独立授权硬停止。当前六个公开 native adapter 继续以 build-time registry 装配，Core 保持 session、permission、Context、delete 与 history 的唯一 owner。蓝图 manifest 是跨仓状态 owner，产品事实唯一记录是 `docs/p2-execution-record.md`；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
+> 当前活动状态：P3-00 与 P3-01 已完成本地实现和切片门禁。当前 standing：`P3_01_IMPLEMENTED / P3_02_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15`；P3 主线仍按 00 → 01 → 02 → 03 → 04 → 05 → 06 推进，不把后续能力提前塞入当前切片。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。当前六个公开 native adapter 继续以 build-time registry 装配，Core 保持 Run、session、permission、Context、delete 与 history 的唯一 owner。蓝图 manifest 是跨仓状态 owner，当前产品事实唯一记录是 `docs/p3-execution-record.md`，P2 历史与 Windows 证据仍由 `docs/p2-execution-record.md` 保存；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
 ## 权威输入
 
 - 系统蓝图仓库：`/Users/zhuwei/Desktop/sapilume系统蓝图`
 - 当前架构：`/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 - 当前领域语言：`/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
+- 当前 P3 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P3实施计划/2026-09-14-Sapilume-P3任务认知闭环与真实Action准入实施计划-v1.md`
+- 当前 P3 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md`
 - 当前 P2 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md`
 - 当前 P2 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md`
 - P1 已完成计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-10-Sapilume-P1全局认知空间局部重构实施计划-v1.md`
 - P1 已完成设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-10-Sapilume-P1全局认知空间局部重构详细设计-v1.md`
-- 当前产品执行记录：`docs/p2-execution-record.md`
+- 当前产品执行记录：`docs/p3-execution-record.md`；P2 历史/Windows 证据：`docs/p2-execution-record.md`
 
 必须先按根 README 的顺序完整阅读这些文件。桌面设计仓库是设计真值，本仓库是产品代码真值；不得在两个仓库复制同一份设计或源码。
 
 ## 当前实施边界
 
+- P3-00/P3-01 已实现；下一切片 P3-02 尚未开始。当前只具备六个 native producer 的 TURN_BOUNDED Run、一次 INITIAL Context Exposure、精确历史/事实关联、删除/restore 隔离和最小 `/agents?tab=runs` 读取；不得把 schema 中为一致约束保留的值域解释成显式 refresh、反馈、建议、Action 或 Evolution 已有 consumer。
 - P2 产品实施按固定 C → E → D → F → G → H → I 推进：C、E、D、F、G、H 已本地验证。I 的 remote 分母固定为 1 个 same-commit x64 shared preflight 先通过，再展开 7 个 x64 suites；完整 8 cells 与至少一个 x64 实机证据都不得由本地门、workflow 存在或 mock 代替。Windows ARM64 不受支持，不进入工具链、workflow、receipt、standing 或实机分母。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径。每个问题先冻结完整分母，再按共同根因修复；远程发布和实机动作必须在 I 的明确用户授权断点后执行。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
@@ -54,7 +57,7 @@
 ## 构建与测试
 
 - `pnpm install`：安装锁定依赖；`better-sqlite3`/`esbuild` 的构建脚本经 `pnpm-workspace.yaml` 的 `onlyBuiltDependencies` 批准。
-- `pnpm build` / `pnpm typecheck`：递归构建四个 package（contracts → codex-connector/core → control-center）与 strict 类型检查。
+- `pnpm build` / `pnpm typecheck`：递归构建当前 workspace 的十个 package（contracts、agent-connector-bridge、六个 connector、core、control-center）并执行 strict 类型检查。
 - `pnpm test`：先 `pnpm -r build`（contracts 的 dist 是运行时解析目标），再跑各包 Vitest。core 的部分集成测试（codex-plugin-installer）会调用真实 Codex CLI，但全部使用隔离临时 CODEX_HOME；默认测试不写 login Keychain，也不调用当前 `gui/$UID` launchd domain 的 bootstrap/bootout。
 - `pnpm check:p2-standing --blueprint-root <absolute-path>`：先核验显式蓝图 Git 根并输出 root identity receipt，再直接比较产品 Git HEAD、活动 migration、Connector 常量与蓝图 manifest，并校验产品/蓝图当前入口投影及历史时点失效标记；`0011` 或 `P2_01C_WORKTREE_PAUSED` 回归必须失败。
 - `pnpm check:p1-global-invariants`：活动 P1 小门；直接解析工作树代码/schema/import graph，不读取聊天、回执或信任账本。旧 Project runtime 时为 BASELINE 债务上限，global family 启用后自动切为零容忍。

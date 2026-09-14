@@ -51,6 +51,7 @@ function connector(): AgentConnectorPort {
       contextText: 'No eligible cognition.',
       contextPackIdentity: 'pack-1',
       runId: 'run-1',
+      exposureId: 'exposure-1',
       explanationSummary: { includedCount: 0, excludedCount: 0, truncated: false, reasonCodes: [] },
     }),
     replayContext: async () => ({
@@ -59,7 +60,19 @@ function connector(): AgentConnectorPort {
       contextText: null,
       contextPackIdentity: null,
       runId: null,
+      exposureId: null,
       explanationSummary: null,
+    }),
+    observeRunBoundary: () => ({
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+      outcome: 'RECORDED',
+      runId: 'run-1',
+      state: 'OPEN',
+    }),
+    reportContextHandoff: () => ({
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+      outcome: 'RECORDED',
+      handoff: 'REPORTED',
     }),
   };
 }
@@ -91,6 +104,39 @@ function headers() {
 }
 
 describe('vNext Agent connector routes', () => {
+  it('accepts only strict binding-authenticated Run boundary and Context handoff metadata', async () => {
+    const server = app();
+    try {
+      const identity = {
+        agentType,
+        surfaceId,
+        connectorInstallationId,
+        capabilityFingerprint,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'turn-1',
+      };
+      const boundary = await server.inject({
+        method: 'POST',
+        url: '/internal/v2/connector/run-boundary',
+        headers: headers(),
+        payload: { ...identity, eventId: 'start:turn-1', boundary: 'START', observedAtMs: 1 },
+      });
+      expect(boundary.statusCode).toBe(200);
+      expect(boundary.json()).toMatchObject({ outcome: 'RECORDED', runId: 'run-1', state: 'OPEN' });
+
+      const handoff = await server.inject({
+        method: 'POST',
+        url: '/internal/v2/connector/context/handoff',
+        headers: headers(),
+        payload: { ...identity, runId: 'run-1', exposureId: 'exposure-1', reportId: 'handoff-1', handoff: 'REPORTED', observedAtMs: 2 },
+      });
+      expect(handoff.statusCode).toBe(200);
+      expect(handoff.json()).toEqual({ contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'RECORDED', handoff: 'REPORTED' });
+    } finally {
+      await server.close();
+    }
+  });
+
   it('dispatches an agent-neutral event only to its registered adapter', async () => {
     const server = app();
     try {
@@ -222,6 +268,7 @@ describe('vNext Agent connector routes', () => {
           contextText: 'No eligible cognition.',
           contextPackIdentity: 'pack-1',
           runId: 'run-1',
+          exposureId: 'exposure-1',
           explanationSummary: { includedCount: 0, excludedCount: 0, truncated: false, reasonCodes: [] },
         };
       },
@@ -262,6 +309,7 @@ describe('vNext Agent connector routes', () => {
           contextText: null,
           contextPackIdentity: null,
           runId: null,
+          exposureId: null,
           explanationSummary: null,
         };
       },
@@ -278,6 +326,9 @@ describe('vNext Agent connector routes', () => {
           connectorInstallationId,
           capabilityFingerprint,
           nativeSessionId: 'session-1',
+          nativeTurnId: 'turn-1',
+          runId: 'run-1',
+          exposureId: 'exposure-1',
         },
       });
       expect(response.statusCode).toBe(200);
@@ -288,6 +339,9 @@ describe('vNext Agent connector routes', () => {
           connectorInstallationId,
           capabilityFingerprint,
           nativeSessionId: 'session-1',
+          nativeTurnId: 'turn-1',
+          runId: 'run-1',
+          exposureId: 'exposure-1',
         },
         secret: 'binding-secret',
       });

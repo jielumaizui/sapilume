@@ -60,6 +60,7 @@ const GLOBAL_MIGRATION_NAMES = [
   'portable_restore',
   'model_profile_and_diagnostics_contract',
   'durable_conversation_acceptance_order',
+  'p3_run_context_history',
 ] as const;
 
 function databaseAtVersion31() {
@@ -107,14 +108,14 @@ describe('sapilume-global-v1 current schema', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
     ]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 33,
+      schema_version: 34,
     });
 
     const ledger = database.all<{
@@ -195,7 +196,7 @@ describe('sapilume-global-v1 current schema', () => {
         `SELECT sql FROM sqlite_schema WHERE type = 'table'
        AND name = 'ar_context_delivery_results'`,
       )?.sql,
-    ).not.toContain("'TIMEOUT'");
+    ).toContain("'TIMEOUT'");
 
     const projectionClaimPlan = () =>
       database
@@ -330,8 +331,8 @@ describe('sapilume-global-v1 current schema', () => {
         sql: `SELECT pack_id FROM ct_context_packs WHERE created_at_ms < ?`,
       },
       {
-        index: 'sqlite_autoindex_ar_context_delivery_results_2',
-        sql: `SELECT delivery_id FROM ar_context_delivery_results WHERE run_id = ?`,
+        index: 'ar_context_exposure_run_attempt_idx',
+        sql: `SELECT exposure_id FROM ar_context_delivery_results WHERE run_id = ? ORDER BY attempt_no`,
       },
       {
         index: 'app_source_library_rows_received',
@@ -424,7 +425,7 @@ describe('sapilume-global-v1 current schema', () => {
     insertLlmProfile(database, { profileId: 'active-null', state: 'active', generation: 3, capabilityFingerprint: null });
     insertLlmProfile(database, { profileId: 'retired-null', state: 'retired', generation: 4, capabilityFingerprint: null });
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34]);
     expect(
       database.all(
         `SELECT profile_id, state, generation, capability_fingerprint
@@ -455,7 +456,7 @@ describe('sapilume-global-v1 current schema', () => {
     const capabilityFingerprint = `sha256:${'c'.repeat(64)}`;
     insertLlmProfile(database, { profileId: 'active-capable', state: 'active', generation: 5, capabilityFingerprint });
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34]);
     const repository = new SqliteModelProfileRepository(database);
     expect(repository.listProfiles()[0]).toMatchObject({
       profileId: 'active-capable',
@@ -477,7 +478,7 @@ describe('sapilume-global-v1 current schema', () => {
     });
   });
 
-  it('stores exactly one internally consistent Context delivery fact per run', () => {
+  it('stores bounded, internally consistent Context Exposures per Run', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
     runMigrations(database, defaultMigrationsDir);
     seedRun(database, 'run-1', 'turn-1');
@@ -486,28 +487,55 @@ describe('sapilume-global-v1 current schema', () => {
 
     database.run(
       `INSERT INTO ar_context_delivery_results
-         (delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms)
-       VALUES ('delivery-1', 'run-1', 'INDEX_STALE', NULL, 1, 1)`,
+         (exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+          request_fingerprint, status, outcome, detail_code, context_pack_identity, duration_ms,
+          context_permission_generation, deletion_generation_observed, agent_session_generation,
+          handoff, created_at_ms, settled_at_ms)
+       VALUES ('exposure-1', 'run-1', 'request-1', 1, 'INITIAL', NULL,
+               'fingerprint-1', 'SETTLED', 'INDEX_STALE', 'INDEX_STALE', NULL, 1,
+               1, 0, 1, 'NOT_ATTEMPTED', 1, 1)`,
+    );
+    database.run(
+      `INSERT INTO ar_context_delivery_results
+         (exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+          request_fingerprint, status, outcome, detail_code, context_pack_identity, duration_ms,
+          context_permission_generation, deletion_generation_observed, agent_session_generation,
+          handoff, created_at_ms, settled_at_ms)
+       VALUES ('exposure-2', 'run-1', 'request-2', 2, 'EXPLICIT_REFRESH', 'exposure-1',
+               'fingerprint-2', 'SETTLED', 'TIMEOUT', 'CONTEXT_DEADLINE_EXCEEDED', NULL, 1500,
+               1, 0, 1, 'NOT_ATTEMPTED', 2, 2)`,
     );
     expect(() =>
       database.run(
         `INSERT INTO ar_context_delivery_results
-         (delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms)
-       VALUES ('delivery-duplicate', 'run-1', 'REJECTED', NULL, 1, 2)`,
+         (exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+          request_fingerprint, status, outcome, context_pack_identity, duration_ms,
+          context_permission_generation, deletion_generation_observed, agent_session_generation,
+          handoff, created_at_ms, settled_at_ms)
+       VALUES ('exposure-duplicate', 'run-1', 'request-duplicate', 2, 'EXPLICIT_REFRESH', 'exposure-1',
+               'duplicate', 'SETTLED', 'REJECTED', NULL, 1, 1, 0, 1, 'NOT_ATTEMPTED', 2, 2)`,
       ),
     ).toThrow(/UNIQUE/);
     expect(() =>
       database.run(
         `INSERT INTO ar_context_delivery_results
-         (delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms)
-       VALUES ('delivery-missing-pack', 'run-2', 'PREPARED', NULL, 1, 1)`,
+         (exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+          request_fingerprint, status, outcome, context_pack_identity, duration_ms,
+          context_permission_generation, deletion_generation_observed, agent_session_generation,
+          handoff, created_at_ms, settled_at_ms)
+       VALUES ('exposure-missing-pack', 'run-2', 'request-missing-pack', 1, 'INITIAL', NULL,
+               'missing-pack', 'SETTLED', 'PREPARED', NULL, 1, 1, 0, 1, 'UNCONFIRMED', 1, 1)`,
       ),
     ).toThrow(/CHECK/);
     expect(() =>
       database.run(
         `INSERT INTO ar_context_delivery_results
-         (delivery_id, run_id, outcome, context_pack_identity, duration_ms, created_at_ms)
-       VALUES ('delivery-impossible-pack', 'run-3', 'UNAVAILABLE', 'pack-1', 1, 1)`,
+         (exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+          request_fingerprint, status, outcome, context_pack_identity, duration_ms,
+          context_permission_generation, deletion_generation_observed, agent_session_generation,
+          handoff, created_at_ms, settled_at_ms)
+       VALUES ('exposure-impossible-pack', 'run-3', 'request-impossible-pack', 1, 'INITIAL', NULL,
+               'impossible-pack', 'SETTLED', 'UNAVAILABLE', 'pack-1', 1, 1, 0, 1, 'NOT_ATTEMPTED', 1, 1)`,
       ),
     ).toThrow(/CHECK/);
   });
@@ -552,7 +580,7 @@ describe('sapilume-global-v1 current schema', () => {
     );
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34,
     ]);
     expect(
       database.all(
@@ -761,7 +789,7 @@ describe('sapilume-global-v1 current schema', () => {
          latency_ms, status, error_code, created_at_ms
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     const expectedRetainedProfileIds = [
       'profile-remote',

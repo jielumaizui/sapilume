@@ -524,7 +524,7 @@ async function buildPortableTestArchive(
         databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 32 },
         restoreEpoch,
       },
-      connectorVersion: 14,
+      connectorVersion: 15,
     }),
   });
   return Buffer.concat(parts);

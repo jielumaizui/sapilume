@@ -9,11 +9,12 @@ import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude
 import {
   evaluateClaudeCodeUserPrompt,
   handleClaudeCodeUserPrompt,
+  reportClaudeCodeStop,
   reportClaudeCodeSessionEnd,
   reportClaudeCodeSessionStart,
   type ClaudeCodeHookBridgeEnvironment,
 } from './hook-main.js';
-import { deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata } from './claude-code-codec.js';
+import { deferClaudeCodeStop, deferClaudeCodeUserPrompt, parseClaudeCodeHookMetadata } from './claude-code-codec.js';
 
 const BOOTSTRAP_CREDENTIAL = 'bootstrap-credential-long-enough';
 const BINDING_SECRET = 'binding-secret-long-enough';
@@ -36,6 +37,7 @@ describe('Claude Code Hook bridge', () => {
   let bootstrapOutcome: 'CONNECTED' | 'AGENT_DISABLED';
   let bindingKeychainAccount: string | null;
   let contextFails: boolean;
+  let eventFails: boolean;
   let eventOutcome: 'ACCEPTED' | 'STALE_AGENT_SESSION';
   let port: number;
 
@@ -89,6 +91,7 @@ describe('Claude Code Hook bridge', () => {
       bootstrapOutcome = 'CONNECTED';
       bindingKeychainAccount = 'binding-account';
       contextFails = false;
+      eventFails = false;
       eventOutcome = 'ACCEPTED';
       server = createServer((request, response) => {
         if (request.url === '/health/live') {
@@ -140,18 +143,34 @@ describe('Claude Code Hook bridge', () => {
                 contextText: 'frozen Claude context',
                 contextPackIdentity: 'pack-1',
                 runId: 'run-1',
+                exposureId: 'exposure-1',
                 explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
               }),
             );
             return;
           }
           if (path === '/internal/v2/connector/events') {
+            if (eventFails) {
+              response.end(JSON.stringify({ garbage: true }));
+              return;
+            }
             response.end(
               JSON.stringify({
                 contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
                 outcome: eventOutcome,
                 inboxId: eventOutcome === 'ACCEPTED' ? 'inbox-1' : null,
                 stopCycle: null,
+              }),
+            );
+            return;
+          }
+          if (path === '/internal/v2/connector/run-boundary') {
+            response.end(
+              JSON.stringify({
+                contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                outcome: 'RECORDED',
+                runId: 'run-1',
+                state: 'OPEN',
               }),
             );
             return;
@@ -252,6 +271,35 @@ describe('Claude Code Hook bridge', () => {
     return deferClaudeCodeUserPrompt(raw, metadata);
   }
 
+  function stopEvent(stopHookActive = false, assistantMessage = 'private assistant response') {
+    writeFileSync(
+      transcriptPath,
+      [
+        { type: 'user', sessionId: 'session-1', uuid: 'native-turn-1', parentUuid: null, message: { content: 'private prompt' } },
+        {
+          type: 'assistant',
+          sessionId: 'session-1',
+          uuid: 'assistant-1',
+          parentUuid: 'native-turn-1',
+          message: { content: assistantMessage },
+        },
+      ]
+        .map((entry) => JSON.stringify(entry))
+        .join('\n') + '\n',
+    );
+    const raw = JSON.stringify({
+      hook_event_name: 'Stop',
+      session_id: 'session-1',
+      transcript_path: transcriptPath,
+      cwd: '/workspace',
+      stop_hook_active: stopHookActive,
+      last_assistant_message: assistantMessage,
+    });
+    const metadata = parseClaudeCodeHookMetadata(raw);
+    if (metadata.kind !== 'ASSISTANT_STOP_OBSERVED') throw new Error('fixture mismatch');
+    return deferClaudeCodeStop(raw, metadata);
+  }
+
   it('does not decode prompt content while extracting routing metadata', () => {
     const raw = JSON.stringify({
       hook_event_name: 'UserPromptSubmit',
@@ -349,11 +397,12 @@ describe('Claude Code Hook bridge', () => {
     expect(calls.map((call) => call.path)).toEqual([
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
     ]);
-    expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', taskText: 'private prompt' });
-    expect(calls[3]?.body).toMatchObject({
+    expect(calls[3]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', taskText: 'private prompt' });
+    expect(calls[4]?.body).toMatchObject({
       agentType: 'claude-code',
       nativeTurnId: 'native-turn-1',
       eventKind: 'USER_PROMPT_SUBMITTED',
@@ -373,10 +422,23 @@ describe('Claude Code Hook bridge', () => {
     expect(calls.map((call) => call.path)).toEqual([
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
     ]);
     expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).not.toContain('private prompt');
+  });
+
+  it('keeps prepared Context injectable when the separately authorized capture transport fails', async () => {
+    preflightEligible = true;
+    contextEligible = true;
+    eventFails = true;
+
+    await expect(evaluateClaudeCodeUserPrompt(userPrompt(), environment())).resolves.toMatchObject({
+      contextText: 'frozen Claude context',
+      contextHandoff: expect.objectContaining({ runId: 'run-1', exposureId: 'exposure-1' }),
+    });
+    expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('CORE_RESPONSE_INVALID');
   });
 
   it('records a rejected capture outcome instead of treating it as accepted', async () => {
@@ -431,5 +493,49 @@ describe('Claude Code Hook bridge', () => {
       nativeSessionId: 'session-1',
       reason: 'user_exit',
     });
+  });
+
+  it('captures the exact Stop response and records the terminal boundary for its native user turn', async () => {
+    preflightEligible = true;
+
+    await reportClaudeCodeStop(stopEvent(), environment());
+
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+      '/internal/v2/connector/events',
+    ]);
+    expect(calls[3]?.body).toMatchObject({
+      nativeTurnId: 'native-turn-1',
+      eventKind: 'ASSISTANT_STOP_OBSERVED',
+      finality: 'TERMINAL',
+      payload: 'private assistant response',
+    });
+    expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', boundary: 'TERMINAL' });
+  });
+
+  it('records continuation without decoding or sending assistant content when capture is unavailable', async () => {
+    const event = stopEvent(true);
+    let reads = 0;
+
+    await reportClaudeCodeStop(
+      {
+        ...event,
+        readAssistantMessage: () => {
+          reads += 1;
+          throw new Error('must not read');
+        },
+      },
+      environment(),
+    );
+
+    expect(reads).toBe(0);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+    ]);
+    expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', boundary: 'CONTINUATION_REQUESTED' });
   });
 });

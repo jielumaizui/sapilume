@@ -48,6 +48,8 @@ describe('Sapilume OpenCode plugin bridge', () => {
   let bootstrapResponseGate: Promise<void> | null;
   let eventOutcomes: AgentConnectorAcceptance['outcome'][];
   let rejectBootstrapIdentity: boolean;
+  let contextFails: boolean;
+  let eventFails: boolean;
 
   beforeEach(async () => {
     root = mkdtempSync(join(tmpdir(), 'sapilume-opencode-plugin-'));
@@ -64,6 +66,8 @@ describe('Sapilume OpenCode plugin bridge', () => {
     bootstrapResponseGate = null;
     eventOutcomes = [];
     rejectBootstrapIdentity = false;
+    contextFails = false;
+    eventFails = false;
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
         response.writeHead(200, { 'content-type': 'application/json' });
@@ -102,6 +106,10 @@ describe('Sapilume OpenCode plugin bridge', () => {
           return;
         }
         if (request.url === '/internal/v2/connector/context') {
+          if (contextFails) {
+            response.end('{}');
+            return;
+          }
           const delay = delayNextContextResponse;
           delayNextContextResponse = null;
           if (delay !== null) await delay();
@@ -112,12 +120,17 @@ describe('Sapilume OpenCode plugin bridge', () => {
               contextText: 'frozen OpenCode Context',
               contextPackIdentity: 'pack-1',
               runId: 'run-1',
+              exposureId: 'exposure-1',
               explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: ['INCLUDED'] },
             }),
           );
           return;
         }
         if (request.url === '/internal/v2/connector/events') {
+          if (eventFails) {
+            response.end('{}');
+            return;
+          }
           const outcome = eventOutcomes.shift() ?? 'ACCEPTED';
           response.end(
             JSON.stringify({
@@ -125,6 +138,28 @@ describe('Sapilume OpenCode plugin bridge', () => {
               outcome,
               inboxId: outcome === 'ACCEPTED' ? 'inbox-1' : null,
               stopCycle: null,
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/run-boundary') {
+          const boundary = body as { boundary?: unknown };
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'RECORDED',
+              runId: 'run-1',
+              state: boundary.boundary === 'TERMINAL' ? 'ENDED' : 'OPEN',
+            }),
+          );
+          return;
+        }
+        if (request.url === '/internal/v2/connector/context/handoff') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'RECORDED',
+              handoff: 'REPORTED',
             }),
           );
           return;
@@ -275,21 +310,72 @@ describe('Sapilume OpenCode plugin bridge', () => {
     expect(calls.map((call) => call.path)).toEqual([
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
     ]);
     expect(JSON.stringify(calls[1]?.body)).not.toContain('private user prompt');
-    expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'user-turn-1', taskText: 'private user prompt' });
+    expect(calls[3]?.body).toMatchObject({ nativeTurnId: 'user-turn-1', taskText: 'private user prompt' });
 
     const system = ['existing host system instruction'];
     await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
     expect(system).toEqual(['existing host system instruction', 'frozen OpenCode Context']);
+    expect(calls.at(-1)).toMatchObject({
+      path: '/internal/v2/connector/context/handoff',
+      body: {
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'user-turn-1',
+        runId: 'run-1',
+        exposureId: 'exposure-1',
+        handoff: 'REPORTED',
+      },
+    });
     expect(toasts).toEqual([
       expect.objectContaining({
         body: { title: 'Sapilume', message: 'Sapilume Context 已添加到本轮对话。', variant: 'info', duration: 5_000 },
         signal: expect.any(AbortSignal),
       }),
     ]);
+  });
+
+  it('keeps capture active when Context delivery fails', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    contextFails = true;
+    const plugin = await hooks();
+    const output = {
+      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user' as const, time: { created: 1_000 } },
+      parts: [{ type: 'text', text: 'private user prompt' }],
+    };
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, output);
+    const system = ['host system'];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+
+    expect(calls.some((call) => call.path === '/internal/v2/connector/events')).toBe(true);
+    expect(system).toEqual(['host system']);
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_RESPONSE_INVALID' })]);
+    expect(JSON.stringify(diagnostics())).not.toContain('private user prompt');
+  });
+
+  it('keeps prepared Context and reports its handoff when capture delivery fails', async () => {
+    captureEligible = true;
+    contextEligible = true;
+    eventFails = true;
+    const plugin = await hooks();
+    const output = {
+      message: { id: 'user-turn-1', sessionID: 'session-1', role: 'user' as const, time: { created: 1_000 } },
+      parts: [{ type: 'text', text: 'private user prompt' }],
+    };
+
+    await plugin['chat.message']({ sessionID: 'session-1', messageID: 'user-turn-1' }, output);
+    const system = ['host system'];
+    await plugin['experimental.chat.system.transform']({ sessionID: 'session-1' }, { system });
+
+    expect(system).toEqual(['host system', 'frozen OpenCode Context']);
+    expect(calls.at(-1)?.path).toBe('/internal/v2/connector/context/handoff');
+    expect(diagnostics()).toEqual([expect.objectContaining({ eventKind: 'USER_PROMPT_SUBMITTED', errorCode: 'CORE_RESPONSE_INVALID' })]);
+    expect(JSON.stringify(diagnostics())).not.toContain('private user prompt');
   });
 
   it('bounds a nonsettling assistant message read, releases dispose, and ignores a late resolve', async () => {
@@ -503,10 +589,12 @@ describe('Sapilume OpenCode plugin bridge', () => {
     expect(calls.map((call) => call.path)).toEqual([
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
       '/internal/v2/connector/bootstrap',
       '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
       '/internal/v2/connector/events',
     ]);
     expect(calls.at(-1)?.body).toMatchObject({ nativeTurnId: 'user-turn-2', payload: 'private user-turn-2' });
@@ -670,9 +758,14 @@ describe('Sapilume OpenCode plugin bridge', () => {
       },
     });
 
-    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight', '/internal/v2/connector/events']);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+      '/internal/v2/connector/events',
+    ]);
     expect(calls[1]?.body).toMatchObject({ eventKind: 'ASSISTANT_STOP_OBSERVED', nativeTurnId: 'user-turn-1' });
-    expect(calls[2]?.body).toMatchObject({ payload: 'visible assistant answer', finality: 'TERMINAL' });
+    expect(calls[3]?.body).toMatchObject({ payload: 'visible assistant answer', finality: 'TERMINAL' });
   });
 
   it('does not read an assistant message whose public user-turn parent is absent', async () => {
@@ -710,7 +803,11 @@ describe('Sapilume OpenCode plugin bridge', () => {
       },
     );
 
-    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+    ]);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
     expect(markers).not.toContain('session-1');
@@ -729,7 +826,11 @@ describe('Sapilume OpenCode plugin bridge', () => {
       },
     );
 
-    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+    ]);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
     expect(markers).not.toContain(oversizedText);
@@ -748,7 +849,11 @@ describe('Sapilume OpenCode plugin bridge', () => {
       },
     );
 
-    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
+    expect(calls.map((call) => call.path)).toEqual([
+      '/internal/v2/connector/bootstrap',
+      '/internal/v2/connector/preflight',
+      '/internal/v2/connector/run-boundary',
+    ]);
     const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
     expect(markers).toContain('OPENCODE_USER_VISIBLE_TEXT_UNAVAILABLE');
   });

@@ -69,6 +69,15 @@ export interface SourceDeletionOperation {
   readonly sourceGeneration: number;
 }
 
+export interface AgentRunDeletionOperation {
+  readonly operationId: string;
+  readonly runId: string;
+  readonly runKey: string;
+  readonly requestFingerprint: string;
+  readonly deletionGeneration: number;
+  readonly status: 'COMPLETED';
+}
+
 export interface SourceDeletionPreviewItem {
   readonly ordinal: number;
   readonly cognitionId: string;
@@ -186,6 +195,12 @@ export interface DataLifecycleRepository {
   ownerGenerations(): DataLifecycleOwnerGenerations;
   latestSourceTombstone(sourceId: string): DeletionBarrier | null;
   insertSourceTombstone(input: { sourceId: string; generation: number; sourceGeneration: number; nowMs: number }): void;
+  getAgentRunDeletionGeneration(runKey: string): number;
+  bumpAgentRunDeletionGeneration(runKey: string, nowMs: number): number;
+  latestAgentRunTombstone(runKey: string): { readonly generation: number } | null;
+  findAgentRunDeletion(operationId: string): AgentRunDeletionOperation | null;
+  findAgentRunDeletionByRunId(runId: string): AgentRunDeletionOperation | null;
+  createCompletedAgentRunDeletion(input: AgentRunDeletionOperation & { readonly nowMs: number }): void;
   createSourceDeletion(
     input: SourceDeletionOperation & {
       participantNames: readonly string[];
@@ -476,6 +491,36 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
 
   currentSourceDeletionGeneration(sourceId: string): number {
     return this.repository.getDeletionGeneration(sourceDeletionBarrierKey(sourceId));
+  }
+
+  currentAgentRunDeletionGeneration(runKey: string): number {
+    return this.repository.getAgentRunDeletionGeneration(runKey);
+  }
+
+  agentRunDeletionBarrier(runKey: string): { readonly generation: number } | null {
+    return this.repository.latestAgentRunTombstone(runKey);
+  }
+
+  agentRunDeletion(operationId: string): AgentRunDeletionOperation | null {
+    return this.repository.findAgentRunDeletion(operationId);
+  }
+
+  agentRunDeletionByRunId(runId: string): AgentRunDeletionOperation | null {
+    return this.repository.findAgentRunDeletionByRunId(runId);
+  }
+
+  beginAgentRunDeletion(input: {
+    readonly operationId: string;
+    readonly runId: string;
+    readonly runKey: string;
+    readonly requestFingerprint: string;
+  }): AgentRunDeletionOperation {
+    this.requireAttached();
+    const nowMs = Date.now();
+    const deletionGeneration = this.repository.bumpAgentRunDeletionGeneration(input.runKey, nowMs);
+    const operation: AgentRunDeletionOperation = { ...input, deletionGeneration, status: 'COMPLETED' };
+    this.repository.createCompletedAgentRunDeletion({ ...operation, nowMs });
+    return operation;
   }
 
   createSourceDeletionPreview(preview: SourceDeletionPreview, items: readonly SourceDeletionPreviewItem[]): SourceDeletionPreview {

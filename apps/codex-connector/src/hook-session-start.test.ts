@@ -293,18 +293,11 @@ describe('hook bridge SessionStart handshake', () => {
     expect(received).toHaveLength(0);
   });
 
-  it('replays the frozen Context on compact without calling the build route', async () => {
+  it('does not guess a Run for compact when the native turn identity is absent', async () => {
     const contextText = await reportSessionStart(sessionStartEvent('compact'), environment());
 
-    expect(contextText).toBe('frozen compact context');
-    expect(received.map((request) => request.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/context/replay']);
-    expect(received[1]?.body).toEqual({
-      agentType: 'codex',
-      surfaceId: 'tui',
-      connectorInstallationId: 'codex-installation-xyz',
-      capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
-      nativeSessionId: sessionStartEvent('compact').sessionId,
-    });
+    expect(contextText).toBeNull();
+    expect(received.map((request) => request.path)).toEqual(['/internal/v2/connector/bootstrap']);
   });
 
   it('fails with a typed error when the codex installation identity is missing', async () => {

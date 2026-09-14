@@ -6,7 +6,7 @@ import { z } from 'zod';
  * adapter must be able to prove; adapter-private hook/process details stop at
  * the adapter boundary before this contract is entered.
  */
-export const AGENT_CONNECTOR_CONTRACT_VERSION = 14;
+export const AGENT_CONNECTOR_CONTRACT_VERSION = 15;
 
 /** Complete JSON request budget shared by every bridge and the loopback server. */
 export const AGENT_CONNECTOR_WIRE_MAX_BYTES = 8 * 1024 * 1024;
@@ -240,8 +240,55 @@ export type AgentConnectorContextDeliveryRequest = z.infer<typeof AgentConnector
 
 export const AgentConnectorContextReplayRequestSchema = AgentConnectorIdentitySchema.extend({
   nativeSessionId: NonEmptyTextSchema,
+  nativeTurnId: NonEmptyTextSchema,
+  runId: NonEmptyTextSchema,
+  exposureId: NonEmptyTextSchema,
 }).strict();
 export type AgentConnectorContextReplayRequest = z.infer<typeof AgentConnectorContextReplayRequestSchema>;
+
+export const AgentConnectorRunBoundaryRequestSchema = AgentConnectorEventIdentitySchema.extend({
+  eventId: NonEmptyTextSchema,
+  boundary: z.enum(['START', 'TERMINAL', 'CONTINUATION_REQUESTED', 'UNKNOWN']),
+  observedAtMs: z.number().int().nonnegative(),
+}).strict();
+export type AgentConnectorRunBoundaryRequest = z.infer<typeof AgentConnectorRunBoundaryRequestSchema>;
+
+export const AgentConnectorRunBoundaryResponseSchema = z
+  .object({
+    contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+    outcome: z.enum(['RECORDED', 'NO_CHANGE_IDEMPOTENT', 'RUN_NOT_FOUND', 'DATA_USE_DENIED', 'AGENT_DISABLED', 'STALE_AGENT_SESSION']),
+    runId: NonEmptyTextSchema.nullable(),
+    state: z.enum(['OPEN', 'ENDED']).nullable(),
+  })
+  .strict();
+export type AgentConnectorRunBoundaryResponse = z.infer<typeof AgentConnectorRunBoundaryResponseSchema>;
+
+export const AgentConnectorContextHandoffRequestSchema = AgentConnectorEventIdentitySchema.extend({
+  runId: NonEmptyTextSchema,
+  exposureId: NonEmptyTextSchema,
+  reportId: NonEmptyTextSchema,
+  handoff: z.enum(['REPORTED', 'FAILED']),
+  observedAtMs: z.number().int().nonnegative(),
+}).strict();
+export type AgentConnectorContextHandoffRequest = z.infer<typeof AgentConnectorContextHandoffRequestSchema>;
+
+export const AgentConnectorContextHandoffResponseSchema = z
+  .object({
+    contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+    outcome: z.enum([
+      'RECORDED',
+      'ALREADY_RECORDED',
+      'REPORT_CONFLICT',
+      'RUN_NOT_FOUND',
+      'EXPOSURE_NOT_FOUND',
+      'NOT_APPLICABLE',
+      'AGENT_DISABLED',
+      'STALE_AGENT_SESSION',
+    ]),
+    handoff: z.enum(['NOT_ATTEMPTED', 'UNCONFIRMED', 'REPORTED', 'FAILED']).nullable(),
+  })
+  .strict();
+export type AgentConnectorContextHandoffResponse = z.infer<typeof AgentConnectorContextHandoffResponseSchema>;
 
 export const AgentConnectorContextDeliveryResponseSchema = z
   .object({
@@ -260,6 +307,7 @@ export const AgentConnectorContextDeliveryResponseSchema = z
     contextText: z.string().nullable(),
     contextPackIdentity: NonEmptyTextSchema.nullable(),
     runId: NonEmptyTextSchema.nullable(),
+    exposureId: NonEmptyTextSchema.nullable(),
     explanationSummary: z
       .object({
         includedCount: z.number().int().nonnegative(),
@@ -273,15 +321,21 @@ export const AgentConnectorContextDeliveryResponseSchema = z
   .strict()
   .superRefine((response, context) => {
     const hasFrozenPack = response.outcome === 'PREPARED' || response.outcome === 'EMPTY';
-    const frozenPackFields = [response.contextText, response.contextPackIdentity, response.runId, response.explanationSummary];
-    const carriesAnyFrozenPackData = frozenPackFields.some((field) => field !== null);
-    const carriesCompleteFrozenPack = frozenPackFields.every((field) => field !== null);
-    if ((hasFrozenPack && !carriesCompleteFrozenPack) || (!hasFrozenPack && carriesAnyFrozenPackData)) {
+    const packFields = [response.contextText, response.contextPackIdentity, response.explanationSummary];
+    const carriesAnyPackData = packFields.some((field) => field !== null);
+    const carriesCompletePack = packFields.every((field) => field !== null);
+    const carriesCompleteAttemptIdentity = response.runId !== null && response.exposureId !== null;
+    const carriesPartialAttemptIdentity = (response.runId === null) !== (response.exposureId === null);
+    if (
+      carriesPartialAttemptIdentity ||
+      (hasFrozenPack && (!carriesCompletePack || !carriesCompleteAttemptIdentity)) ||
+      (!hasFrozenPack && carriesAnyPackData)
+    ) {
       context.addIssue({
         code: 'custom',
         message: hasFrozenPack
-          ? 'a Context delivery requires frozen content, identity, run and explanation'
-          : 'a non-delivery Context result cannot carry frozen Context data',
+          ? 'a Context delivery requires frozen content, Pack identity, Run, Exposure and explanation'
+          : 'a non-delivery Context result cannot carry frozen Pack data or a partial attempt identity',
       });
     }
   });

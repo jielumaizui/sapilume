@@ -5,6 +5,10 @@ import {
   type AgentConnectorEventEnvelope,
   type AgentConnectorPreflightRequest,
   type AgentConnectorPreflightResponse,
+  type AgentConnectorRunBoundaryRequest,
+  type AgentConnectorRunBoundaryResponse,
+  type AgentConnectorContextHandoffRequest,
+  type AgentConnectorContextHandoffResponse,
 } from '@sapilume/contracts/agent-connector-contract';
 import type { SourceConnectorTurnRecord } from '../../modules/source-evidence/source-evidence-contract.js';
 import { SourceEvidenceCaptureBackpressure, SourceEvidenceEventConflict } from '../../modules/source-evidence/source-evidence-values.js';
@@ -18,6 +22,8 @@ import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/lo
 import type { AgentConnectorBinding } from './agent-connector-binding.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
 import { canonicalizeCwdIdentity } from '../../platform/cwd-identity.js';
+import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
+import { AgentRuntimeRunDeleted } from '../../modules/agent-runtime/agent-runtime.js';
 
 function sha256Hex(value: string): string {
   return `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
@@ -32,6 +38,7 @@ export class AgentConnectorIngress {
       readonly sessions: AgentSessionStore;
       readonly dataLifecycle: GatewayDataLifecyclePort;
       readonly sourceEvidence: SourceEvidence;
+      readonly agentRuntime: AgentRuntime;
       readonly database: SqliteDatabase;
       readonly limits: {
         readonly inboxMaxPendingEvents: number;
@@ -161,6 +168,26 @@ export class AgentConnectorIngress {
     const facts = this.eligibility(connection.agentRegistrationId, envelope.connectorInstallationId, envelope.nativeSessionId);
     let permissionGeneration = facts.capture.generation;
     if (envelope.eventKind === 'USER_PROMPT_SUBMITTED') {
+      if (facts.capture.eligible || facts.context.eligible) {
+        try {
+          this.dependencies.agentRuntime.ensureNativeRun({
+            turnId: this.dependencies.agentRuntime.nativeTurnCoordinationId({
+              agentRegistrationId: connection.agentRegistrationId,
+              connectorInstallationId: envelope.connectorInstallationId,
+              nativeSessionId: envelope.nativeSessionId,
+              nativeTurnId: envelope.nativeTurnId,
+            }),
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: envelope.connectorInstallationId,
+            agentSessionGeneration: session.generation,
+            nativeSessionId: envelope.nativeSessionId,
+            nativeTurnId: envelope.nativeTurnId,
+          });
+        } catch (error) {
+          if (error instanceof AgentRuntimeRunDeleted) return response('DISCARDED_DELETED_GENERATION');
+          throw error;
+        }
+      }
       if (!facts.capture.eligible) return response('DATA_USE_DENIED');
     } else {
       const userEvent = this.userEvent(connection.agentRegistrationId, envelope.connectorInstallationId, envelope.nativeSessionId, envelope.nativeTurnId);
@@ -179,6 +206,83 @@ export class AgentConnectorIngress {
       envelope.eventKind === 'ASSISTANT_STOP_OBSERVED' ? 1 : null,
       envelope.finality === null ? null : envelope.finality === 'CONTINUATION_REQUESTED',
     );
+  }
+
+  observeRunBoundary(request: AgentConnectorRunBoundaryRequest, presentedSecret: string | undefined): AgentConnectorRunBoundaryResponse {
+    const connection = this.connection(request, presentedSecret);
+    const base = { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, runId: null, state: null } as const;
+    if (connection.preference === 'disabled') return { ...base, outcome: 'AGENT_DISABLED' };
+    const session = this.activeSession(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
+    if (session === null) return { ...base, outcome: 'STALE_AGENT_SESSION' };
+    if (request.boundary === 'START') {
+      const facts = this.eligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
+      if (!facts.capture.eligible && !facts.context.eligible) return { ...base, outcome: 'DATA_USE_DENIED' };
+      let ensured: ReturnType<AgentRuntime['ensureNativeRun']>;
+      try {
+        ensured = this.dependencies.agentRuntime.ensureNativeRun({
+          turnId: this.dependencies.agentRuntime.nativeTurnCoordinationId({
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: request.connectorInstallationId,
+            nativeSessionId: request.nativeSessionId,
+            nativeTurnId: request.nativeTurnId,
+          }),
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: request.connectorInstallationId,
+          agentSessionGeneration: session.generation,
+          nativeSessionId: request.nativeSessionId,
+          nativeTurnId: request.nativeTurnId,
+        });
+      } catch (error) {
+        if (error instanceof AgentRuntimeRunDeleted) return { ...base, outcome: 'RUN_NOT_FOUND' };
+        throw error;
+      }
+      return {
+        ...base,
+        outcome: ensured.changed ? 'RECORDED' : 'NO_CHANGE_IDEMPOTENT',
+        runId: ensured.record.runId,
+        state: ensured.record.state,
+      };
+    }
+    const observed = this.dependencies.agentRuntime.observeRunBoundary({
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: request.connectorInstallationId,
+      agentSessionGeneration: session.generation,
+      nativeSessionId: request.nativeSessionId,
+      nativeTurnId: request.nativeTurnId,
+      eventId: request.eventId,
+      boundary: request.boundary,
+      observedAtMs: request.observedAtMs,
+    });
+    return observed === null
+      ? { ...base, outcome: 'RUN_NOT_FOUND' }
+      : {
+          ...base,
+          outcome: observed.changed ? 'RECORDED' : 'NO_CHANGE_IDEMPOTENT',
+          runId: observed.record.runId,
+          state: observed.record.state,
+        };
+  }
+
+  reportContextHandoff(request: AgentConnectorContextHandoffRequest, presentedSecret: string | undefined): AgentConnectorContextHandoffResponse {
+    const connection = this.connection(request, presentedSecret);
+    if (connection.preference === 'disabled') {
+      return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'AGENT_DISABLED', handoff: null };
+    }
+    if (this.activeSession(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId) === null) {
+      return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, outcome: 'STALE_AGENT_SESSION', handoff: null };
+    }
+    const result = this.dependencies.agentRuntime.reportContextHandoff({
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: request.connectorInstallationId,
+      nativeSessionId: request.nativeSessionId,
+      nativeTurnId: request.nativeTurnId,
+      runId: request.runId,
+      exposureId: request.exposureId,
+      reportId: request.reportId,
+      handoff: request.handoff,
+      observedAtMs: request.observedAtMs,
+    });
+    return { contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION, ...result };
   }
 
   private acceptEvent(
@@ -251,6 +355,11 @@ export class AgentConnectorIngress {
   ) {
     if (request.agentType !== this.dependencies.agentType) throw new LocalAgentGatewayNotSynced();
     return this.dependencies.binding.authenticateCurrentBinding(request, presentedSecret);
+  }
+
+  private activeSession(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string) {
+    const session = this.dependencies.sessions.findOpen(agentRegistrationId);
+    return session?.connectorInstallationId === connectorInstallationId && session.activeNativeSessionIds.includes(nativeSessionId) ? session : null;
   }
 
   private eligibility(agentRegistrationId: string, connectorInstallationId: string, nativeSessionId: string) {

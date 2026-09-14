@@ -142,7 +142,11 @@ describe('LocalAgentGateway catalog sync', () => {
     const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(db, new ReadModelStore(db)));
     const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, new ReadModelStore(db)), dataLifecycle);
     const sessions = new InMemoryAgentSessionStore();
-    const agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1500);
+    const agentRuntime = new AgentRuntime(new SqliteAgentRuntimeRepository(db), new DeterministicContextPort(), 1500, () => ({
+      eligible: true,
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+    }));
     const adapter = new CodexAgentAdapter({
       probes: { installation: probe, plugin: pluginProbe },
       userControl,

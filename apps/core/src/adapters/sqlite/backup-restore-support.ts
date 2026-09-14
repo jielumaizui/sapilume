@@ -346,8 +346,19 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     now,
   );
   db.run(
-    `UPDATE ar_run_coordination_records SET state='DISCARDED_BY_RESTORE', closed_at_ms=coalesce(closed_at_ms, ?)
-    WHERE closed_at_ms IS NULL`,
+    `UPDATE ar_context_delivery_results
+     SET status='SETTLED', outcome='UNAVAILABLE', detail_code='RESTORE_INTERRUPTED',
+         context_pack_identity=NULL, duration_ms=max(0, ? - created_at_ms),
+         handoff='NOT_ATTEMPTED', settled_at_ms=?
+     WHERE status='PREPARING'`,
+    now,
+    now,
+  );
+  db.run(
+    `UPDATE ar_run_coordination_records
+     SET state='ENDED', observability='UNOBSERVABLE', close_reason='RESTORE',
+         closed_at_ms=coalesce(closed_at_ms, ?), revision=revision + 1
+     WHERE state='OPEN'`,
     now,
   );
   db.run(

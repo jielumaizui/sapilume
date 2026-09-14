@@ -33,7 +33,7 @@ describe('shared connector contracts', () => {
     expect(first).toMatch(/^[0-9a-f]{64}$/u);
     expect(first).toBe(agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'hook' }));
     expect(first).not.toBe(agentConnectorCapabilityFingerprint({ agentType: 'cline', surfaceId: 'hook' }));
-    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(14);
+    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(15);
   });
 
   it('owns the exact two successful connector event acceptance outcomes', () => {
@@ -160,14 +160,15 @@ describe('shared connector contracts', () => {
 
   it('requires Context delivery data exactly for frozen PREPARED or EMPTY results', () => {
     const base = {
-      contractVersion: 14,
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
     } as const;
-    const values = ['context', 'pack', 'run', { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: [] }] as const;
+    const values = ['context', 'pack', 'run', 'exposure', { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: [] }] as const;
     const payloadForMask = (mask: number) => ({
       contextText: (mask & 1) === 0 ? null : values[0],
       contextPackIdentity: (mask & 2) === 0 ? null : values[1],
       runId: (mask & 4) === 0 ? null : values[2],
-      explanationSummary: (mask & 8) === 0 ? null : values[3],
+      exposureId: (mask & 8) === 0 ? null : values[3],
+      explanationSummary: (mask & 16) === 0 ? null : values[4],
     });
     const deliveryOutcomes = ['PREPARED', 'EMPTY'] as const;
     const nonDeliveryOutcomes = [
@@ -180,12 +181,12 @@ describe('shared connector contracts', () => {
       'STALE_AGENT_SESSION',
     ] as const;
 
-    for (let mask = 0; mask < 16; mask += 1) {
+    for (let mask = 0; mask < 32; mask += 1) {
       for (const outcome of deliveryOutcomes) {
-        expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, ...payloadForMask(mask), outcome }).success).toBe(mask === 15);
+        expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, ...payloadForMask(mask), outcome }).success).toBe(mask === 31);
       }
       for (const outcome of nonDeliveryOutcomes) {
-        expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, ...payloadForMask(mask), outcome }).success).toBe(mask === 0);
+        expect(AgentConnectorContextDeliveryResponseSchema.safeParse({ ...base, ...payloadForMask(mask), outcome }).success).toBe(mask === 0 || mask === 12);
       }
     }
   });
@@ -195,6 +196,7 @@ describe('shared connector contracts', () => {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       contextPackIdentity: 'pack',
       runId: 'run',
+      exposureId: 'exposure',
       explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: [] as string[] },
     } as const;
     expect(agentConnectorContextForInjection({ ...frozen, outcome: 'PREPARED', contextText: 'context' })).toBe('context');

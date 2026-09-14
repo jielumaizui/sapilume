@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
-import type { CommittedContextDeliveryOutcome, ContextDeliveryResult, RunCoordinationRecord } from './agent-runtime-contract.js';
+import type {
+  CommittedContextDeliveryOutcome,
+  ContextDeliveryResult,
+  ContextExposureRecord,
+  RunCoordinationRecord,
+  RunFactLinkRecord,
+} from './agent-runtime-contract.js';
 import { ContextCommitRejected } from '../context/context.js';
 import {
+  CONTEXT_HARD_TIMEOUT_MS_DEFAULT,
+  CONTEXT_MAX_ITEMS_DEFAULT,
+  CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT,
   ContextDeadlineExceeded,
   ContextIndexStale,
   ContextSelectionRejected,
@@ -11,6 +20,7 @@ import {
   type PreparedContextPack,
 } from '../context/context-contract.js';
 import type { ContextExplanationSummary } from '../context/context-contract.js';
+import { nativeTurnCoordinationId } from './agent-runtime-identity.js';
 
 export class AgentRuntimeStateCorrupt extends Error {
   readonly code = 'AGENT_RUNTIME_STATE_CORRUPT';
@@ -32,7 +42,11 @@ export class AgentRuntimeStateCorrupt extends Error {
 export class AgentRuntimeCommitRejected extends Error {
   readonly code = 'AGENT_RUNTIME_COMMIT_REJECTED';
 
-  constructor(readonly outcome: 'REJECTED' | 'STALE_AGENT_SESSION') {
+  constructor(
+    readonly outcome: 'REJECTED' | 'STALE_AGENT_SESSION',
+    readonly runId: string | null = null,
+    readonly exposureId: string | null = null,
+  ) {
     super('The Context build no longer belongs to an open connector turn');
     this.name = 'AgentRuntimeCommitRejected';
   }
@@ -48,53 +62,156 @@ export class AgentRuntimeRunUnknown extends Error {
   }
 }
 
+export class AgentRuntimeRunDeleted extends Error {
+  readonly code = 'AGENT_RUNTIME_RUN_DELETED';
+  constructor() {
+    super('The native Run identity has been deleted');
+    this.name = 'AgentRuntimeRunDeleted';
+  }
+}
+
+export interface RunHistoryPage {
+  readonly runs: readonly RunCoordinationRecord[];
+  readonly nextCursor: { readonly createdAtMs: number; readonly runId: string } | null;
+}
+
+export interface RunInspection {
+  readonly run: RunCoordinationRecord;
+  readonly exposures: readonly ContextExposureRecord[];
+  readonly facts: readonly RunFactLinkRecord[];
+  readonly nextFactCursor: { readonly createdAtMs: number; readonly linkId: string } | null;
+}
+
+export class AgentRuntimeInitialContextIneligible extends Error {
+  readonly code = 'AGENT_RUNTIME_INITIAL_CONTEXT_INELIGIBLE';
+
+  constructor() {
+    super('This Run was not eligible for initial Context when it began');
+    this.name = 'AgentRuntimeInitialContextIneligible';
+  }
+}
+
 /** AgentRuntime persistence seam; implementations may only mutate ar_* state. */
 export interface AgentRuntimeRepository {
-  /** Inserts a no-pack result and its run in one repository-owned transaction. */
-  insertRunWithDelivery(
-    record: Omit<RunCoordinationRecord, 'runStopResult'>,
-    delivery: {
-      outcome: CommittedContextDeliveryOutcome;
-      contextPackIdentity: string | null;
-      durationMs: number;
-      content: string | null;
-    },
-    assertCommitAllowed: () => void,
-  ): TurnDelivery;
-  /** Called only inside Context's transaction after Context has persisted ct_*. */
-  insertRunWithDeliveryInContextTransaction(
-    record: Omit<RunCoordinationRecord, 'runStopResult'>,
-    delivery: {
-      outcome: CommittedContextDeliveryOutcome;
-      contextPackIdentity: string | null;
-      durationMs: number;
-      content: string | null;
-    },
-  ): TurnDelivery;
+  transact<T>(operation: () => T): T;
+  currentRestoreEpoch(): number;
+  /** Ensures one content-free live Run without creating a Context Exposure. */
+  ensureRun(record: NewRunRecord, runIsDeleted: (runKey: string) => boolean): { readonly record: RunCoordinationRecord; readonly changed: boolean };
+  /** Transaction A: ensures the Run and its one INITIAL PREPARING Exposure. */
+  beginInitialExposure(
+    record: NewRunRecord,
+    exposureId: string,
+    runIsDeleted: (runKey: string) => boolean,
+  ): {
+    readonly record: RunCoordinationRecord;
+    readonly exposureId: string;
+    readonly requestId: string;
+    readonly createdExposure: boolean;
+    readonly settled: ContextDeliveryResult | null;
+  };
   findRunByTurnId(turnId: string): RunCoordinationRecord | null;
   findRunById(runId: string): RunCoordinationRecord | null;
-  findLatestOpenRunForSession(input: {
+  listRunsPage(input: {
+    readonly agentRegistrationId: string | null;
+    readonly state: 'OPEN' | 'ENDED' | null;
+    readonly after: { readonly createdAtMs: number; readonly runId: string } | null;
+    readonly limit: number;
+  }): RunHistoryPage;
+  latestExposuresForRuns(runIds: readonly string[]): ReadonlyMap<string, ContextExposureRecord>;
+  inspectRun(runId: string, factLimit: number): RunInspection | null;
+  listRunFactsPage(input: {
+    readonly runId: string;
+    readonly after: { readonly createdAtMs: number; readonly linkId: string } | null;
+    readonly limit: number;
+  }): { readonly facts: readonly RunFactLinkRecord[]; readonly nextCursor: { readonly createdAtMs: number; readonly linkId: string } | null } | null;
+  deletionImpact(runId: string): { readonly exposureCount: number; readonly factLinkCount: number; readonly retainedSourceCount: number } | null;
+  deleteRun(runId: string): boolean;
+  /** Settles one PREPARING Exposure in its own short transaction. */
+  settleExposure(input: {
+    runId: string;
+    exposureId: string;
+    outcome: CommittedContextDeliveryOutcome;
+    detailCode: string | null;
+    contextPackIdentity: string | null;
+    durationMs: number;
+  }): ContextDeliveryResult;
+  /** Transaction B hook, called inside Context's Pack transaction. */
+  settleExposureInContextTransaction(input: {
+    runId: string;
+    exposureId: string;
+    outcome: 'PREPARED' | 'EMPTY';
+    contextPackIdentity: string;
+    durationMs: number;
+    includedRevisionRefs: readonly {
+      readonly cognitionId: string;
+      readonly cognitiveRevisionId: string;
+      readonly ordinal: number;
+    }[];
+  }): ContextDeliveryResult;
+  latestDeliveryResult(runId: string): ContextDeliveryResult | null;
+  findDeliveryByExposureId(exposureId: string): ContextDeliveryResult | null;
+  linkSourceFact(input: {
+    kind: 'SOURCE_TURN' | 'SOURCE_RESULT';
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    nativeTurnId: string;
+    sourceId: string;
+    sourceRevisionId: string;
+    evidenceSpanId: string;
+  }): boolean;
+  observeRunBoundary(input: {
     agentRegistrationId: string;
     connectorInstallationId: string;
     agentSessionGeneration: number;
     nativeSessionId: string;
-  }): RunCoordinationRecord | null;
-  listOpenRuns(limit: number): readonly RunCoordinationRecord[];
-  insertDeliveryResult(input: {
+    nativeTurnId: string;
+    eventId: string;
+    boundary: 'TERMINAL' | 'CONTINUATION_REQUESTED' | 'UNKNOWN';
+    observedAtMs: number;
+  }): { record: RunCoordinationRecord; changed: boolean } | null;
+  reportContextHandoff(input: {
+    agentRegistrationId: string;
+    connectorInstallationId: string;
+    nativeSessionId: string;
+    nativeTurnId: string;
     runId: string;
-    outcome: CommittedContextDeliveryOutcome;
-    contextPackIdentity: string | null;
-    durationMs: number;
-  }): ContextDeliveryResult;
-  latestDeliveryResult(runId: string): ContextDeliveryResult | null;
+    exposureId: string;
+    reportId: string;
+    handoff: 'REPORTED' | 'FAILED';
+    observedAtMs: number;
+  }): {
+    outcome: 'RECORDED' | 'ALREADY_RECORDED' | 'REPORT_CONFLICT' | 'RUN_NOT_FOUND' | 'EXPOSURE_NOT_FOUND' | 'NOT_APPLICABLE';
+    handoff: ContextDeliveryResult['handoff'] | null;
+  };
   recordRunStopResult(runId: string, result: string): boolean;
-  deleteAllRuns(): number;
-  deleteRunsForAgentOutsideSession(input: {
+  detachAllOpenRuns(): number;
+  detachRunsForAgentSession(input: {
     agentRegistrationId: string;
     connectorInstallationId: string;
     agentSessionGeneration: number;
     activeNativeSessionIds: readonly string[];
   }): number;
+}
+
+export interface NewRunRecord {
+  readonly runId: string;
+  readonly turnId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly agentSessionGeneration: number;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly initialContextEligible: boolean;
+  readonly contextPermissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+  readonly refreshLimit: number;
+  readonly contextConfigRevision: number;
+  readonly contextTimeoutMs: number;
+  readonly contextMaxItems: number;
+  readonly contextMaxChars: number;
+  readonly observability: 'OBSERVABLE' | 'UNOBSERVABLE';
+  readonly state: 'OPEN';
 }
 
 export interface BeginTurnInput {
@@ -112,6 +229,21 @@ export interface BeginTurnInput {
   readonly signal: AbortSignal;
 }
 
+export interface EnsureNativeRunInput {
+  readonly turnId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly agentSessionGeneration: number;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+}
+
+export interface InitialContextEligibilitySnapshot {
+  readonly eligible: boolean;
+  readonly contextPermissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+}
+
 export interface TurnDelivery {
   readonly record: RunCoordinationRecord;
   readonly delivery: ContextDeliveryResult;
@@ -119,15 +251,17 @@ export interface TurnDelivery {
   readonly content: string | null;
 }
 
-/** A deadline result is returned to the connector but is never canonical Run state. */
+/** A deadline result is canonical exposure history and carries its Run identity. */
 export interface TransientContextTimeout {
   readonly transient: true;
   readonly outcome: 'TIMEOUT';
   readonly durationMs: number;
+  readonly record: RunCoordinationRecord;
+  readonly delivery: ContextDeliveryResult;
 }
 
 type NoPackDelivery = {
-  readonly outcome: 'INDEX_STALE' | 'UNAVAILABLE' | 'REJECTED';
+  readonly outcome: 'TIMEOUT' | 'INDEX_STALE' | 'UNAVAILABLE' | 'REJECTED';
   readonly contextPackIdentity: null;
   readonly durationMs: number;
   readonly content: null;
@@ -138,18 +272,34 @@ export interface RunStopResult {
   readonly detail: string;
 }
 
+export interface ContextRunBudgetSnapshot {
+  readonly contextConfigRevision: number;
+  readonly contextTimeoutMs: number;
+  readonly contextMaxItems: number;
+  readonly contextMaxChars: number;
+}
+
+const DEFAULT_CONTEXT_RUN_BUDGET: ContextRunBudgetSnapshot = {
+  contextConfigRevision: 0,
+  contextTimeoutMs: CONTEXT_HARD_TIMEOUT_MS_DEFAULT,
+  contextMaxItems: CONTEXT_MAX_ITEMS_DEFAULT,
+  contextMaxChars: CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT,
+};
+
 /**
- * One canonical RunCoordinationRecord for a Context result completed before its
- * deadline. TIMEOUT stays transient and leaves no Pack, Run or Delivery row.
+ * One canonical RunCoordinationRecord is accepted before Context preparation.
+ * TIMEOUT and other failures remain visible history without a Context Pack.
  * This module never stores prompt content or pretends to control an external Agent's internals.
  */
 export class AgentRuntime {
-  private readonly inFlightTurns = new Map<string, Promise<TurnDelivery | TransientContextTimeout>>();
+  private readonly inFlightRequests = new Map<string, Promise<TurnDelivery | TransientContextTimeout>>();
 
   constructor(
     private readonly repository: AgentRuntimeRepository,
     private readonly context: ContextPort,
-    private readonly contextTimeoutMs: number | (() => number),
+    private readonly contextRunBudget: number | (() => ContextRunBudgetSnapshot),
+    private readonly initialContextEligibility: (input: EnsureNativeRunInput) => InitialContextEligibilitySnapshot,
+    private readonly runIsDeleted: (runKey: string) => boolean = () => false,
   ) {}
 
   /** Reads the frozen delivery result of a turn, or null if never begun. */
@@ -170,41 +320,80 @@ export class AgentRuntime {
             nativeTurnId: record.nativeTurnId,
             packIdentity: delivery.contextPackIdentity,
           })?.content ?? null);
-    if ((delivery.outcome === 'PREPARED' || delivery.outcome === 'EMPTY') && content === null) {
-      throw new AgentRuntimeStateCorrupt();
-    }
+    if ((delivery.outcome === 'PREPARED' || delivery.outcome === 'EMPTY') && content === null) return null;
     return { record, delivery, content };
   }
 
-  /** AgentRuntime is current-session coordination, never a second turn history. */
-  purgeAllCoordination(): number {
-    return this.repository.deleteAllRuns();
+  nativeTurnCoordinationId(input: Omit<Parameters<typeof nativeTurnCoordinationId>[0], 'restoreEpoch'>): string {
+    return nativeTurnCoordinationId({ restoreEpoch: this.repository.currentRestoreEpoch(), ...input });
   }
 
-  reconcileSession(input: {
+  ensureNativeRun(input: EnsureNativeRunInput): { readonly record: RunCoordinationRecord; readonly changed: boolean } {
+    return this.repository.transact(() =>
+      this.repository.ensureRun(this.newRunRecord(input, randomUUID(), this.initialContextEligibility(input)), this.runIsDeleted),
+    );
+  }
+
+  findExposure(exposureId: string): ContextDeliveryResult | null {
+    return this.repository.findDeliveryByExposureId(exposureId);
+  }
+
+  findRun(runId: string): RunCoordinationRecord | null {
+    return this.repository.findRunById(runId);
+  }
+
+  linkSourceFact(input: Parameters<AgentRuntimeRepository['linkSourceFact']>[0]): boolean {
+    return this.repository.linkSourceFact(input);
+  }
+
+  observeRunBoundary(input: Parameters<AgentRuntimeRepository['observeRunBoundary']>[0]) {
+    return this.repository.observeRunBoundary(input);
+  }
+
+  reportContextHandoff(input: Parameters<AgentRuntimeRepository['reportContextHandoff']>[0]) {
+    return this.repository.reportContextHandoff(input);
+  }
+
+  /** Retiring a binding only removes observation; Run history stays owned by AR. */
+  detachSession(input: {
     agentRegistrationId: string;
     connectorInstallationId: string;
     agentSessionGeneration: number;
     activeNativeSessionIds: readonly string[];
   }): number {
-    return this.repository.deleteRunsForAgentOutsideSession(input);
+    return this.repository.detachRunsForAgentSession(input);
   }
 
-  findLatestOpenRunForSession(input: {
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    agentSessionGeneration: number;
-    nativeSessionId: string;
-  }): RunCoordinationRecord | null {
-    return this.repository.findLatestOpenRunForSession(input);
+  detachAllSessions(): number {
+    return this.repository.detachAllOpenRuns();
   }
 
-  /** Bounded, content-free Control Center view of current open runs. */
-  listOpenRuns(limit: number): readonly RunCoordinationRecord[] {
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-      throw new AgentRuntimeStateCorrupt();
-    }
-    return this.repository.listOpenRuns(limit);
+  listRuns(input: Parameters<AgentRuntimeRepository['listRunsPage']>[0]): RunHistoryPage {
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100) throw new AgentRuntimeStateCorrupt();
+    return this.repository.listRunsPage(input);
+  }
+
+  latestExposuresForRuns(runIds: readonly string[]): ReadonlyMap<string, ContextExposureRecord> {
+    if (runIds.length > 100) throw new AgentRuntimeStateCorrupt();
+    return this.repository.latestExposuresForRuns(runIds);
+  }
+
+  inspectRun(runId: string, factLimit = 50): RunInspection | null {
+    if (!Number.isSafeInteger(factLimit) || factLimit < 1 || factLimit > 100) throw new AgentRuntimeStateCorrupt();
+    return this.repository.inspectRun(runId, factLimit);
+  }
+
+  listRunFacts(input: Parameters<AgentRuntimeRepository['listRunFactsPage']>[0]) {
+    if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 100) throw new AgentRuntimeStateCorrupt();
+    return this.repository.listRunFactsPage(input);
+  }
+
+  deletionImpact(runId: string) {
+    return this.repository.deletionImpact(runId);
+  }
+
+  deleteRun(runId: string): boolean {
+    return this.repository.deleteRun(runId);
   }
 
   explanationSummary(record: RunCoordinationRecord, delivery: ContextDeliveryResult): ContextExplanationSummary | null {
@@ -218,92 +407,102 @@ export class AgentRuntime {
   }
 
   /**
-   * Builds an in-memory Context pack first, then atomically persists Context,
-   * run and delivery receipt
-   * in one transaction. A concurrent duplicate loses to the unique constraint
-   * and reads the frozen result instead of corrupting the turn.
+   * Transaction A persists the Run and PREPARING Exposure before Context work;
+   * transaction B atomically freezes the Pack and settles that Exposure.
    */
-  async beginTurnAndDeliverContext(
+  async requestContextForRun(
     input: BeginTurnInput,
     commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
   ): Promise<TurnDelivery | TransientContextTimeout> {
-    const active = this.inFlightTurns.get(input.turnId);
+    const transactionA = this.repository.transact(() =>
+      this.repository.beginInitialExposure(this.newRunRecord(input, randomUUID(), this.initialContextEligibility(input)), randomUUID(), this.runIsDeleted),
+    );
+    if (!transactionA.record.initialContextEligible) throw new AgentRuntimeInitialContextIneligible();
+    if (transactionA.record.state !== 'OPEN') {
+      throw new AgentRuntimeCommitRejected('REJECTED', transactionA.record.runId, transactionA.exposureId);
+    }
+    if (transactionA.settled !== null) return this.deliveryFromSettled(transactionA.record, transactionA.settled);
+    const active = this.inFlightRequests.get(transactionA.requestId);
     if (active !== undefined) return active;
-    const delivery = this.deliverTurn(input, commitDisposition);
-    this.inFlightTurns.set(input.turnId, delivery);
+    if (!transactionA.createdExposure) {
+      const interrupted = this.repository.settleExposure({
+        runId: transactionA.record.runId,
+        exposureId: transactionA.exposureId,
+        outcome: 'UNAVAILABLE',
+        detailCode: 'CORE_RESTARTED',
+        contextPackIdentity: null,
+        durationMs: 0,
+      });
+      return { record: transactionA.record, delivery: interrupted, content: null };
+    }
+    const delivery = this.deliverTurn(input, transactionA.record, transactionA.exposureId, commitDisposition);
+    this.inFlightRequests.set(transactionA.requestId, delivery);
     try {
       return await delivery;
     } finally {
-      if (this.inFlightTurns.get(input.turnId) === delivery) {
-        this.inFlightTurns.delete(input.turnId);
+      if (this.inFlightRequests.get(transactionA.requestId) === delivery) {
+        this.inFlightRequests.delete(transactionA.requestId);
       }
     }
   }
 
   private async deliverTurn(
     input: BeginTurnInput,
+    record: RunCoordinationRecord,
+    exposureId: string,
     commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
   ): Promise<TurnDelivery | TransientContextTimeout> {
-    const frozen = await this.findRunForTurn(input.turnId);
-    if (frozen !== null) {
-      return frozen;
-    }
-
     const startedAt = performance.now();
-    const deadlineMs = startedAt + this.effectiveTimeoutMs();
-    const runId = randomUUID();
-    const build = await this.buildWithBudget(input, runId, startedAt, deadlineMs);
-    if ('timedOut' in build) return this.resolveTimeout(input.turnId, startedAt);
+    const deadlineMs = startedAt + record.contextTimeoutMs;
+    const build = await this.buildWithBudget(input, record, exposureId, startedAt, deadlineMs);
+    if ('timedOut' in build) return this.resolveTimeout(record, exposureId, startedAt);
+    if (build.prepared === null) {
+      return await this.commitNoPack(record, exposureId, build.delivery, commitDisposition, startedAt, deadlineMs);
+    }
     try {
-      const record = this.newRunRecord(input, runId);
-      if (build.prepared === null) {
-        return await this.commitNoPack(input.turnId, record, build.delivery, commitDisposition, startedAt, deadlineMs);
-      }
-      try {
-        return this.context.commit(build.prepared, (current) => {
-          // Synchronous inside the Pack+Run transaction: session or deletion
-          // changes cannot interleave after this check and before commit.
-          this.assertCommitAllowed(commitDisposition);
-          return this.repository.insertRunWithDeliveryInContextTransaction(record, {
-            outcome: current.items.length === 0 ? 'EMPTY' : 'PREPARED',
-            contextPackIdentity: current.packIdentity,
-            durationMs: build.durationMs,
-            content: current.renderedContent,
-          });
+      return this.context.commit(build.prepared, (current) => {
+        // Synchronous inside the Pack+Run transaction: session or deletion
+        // changes cannot interleave after this check and before commit.
+        this.assertRunCommitAllowed(record);
+        this.assertCommitAllowed(commitDisposition);
+        const delivery = this.repository.settleExposureInContextTransaction({
+          runId: record.runId,
+          exposureId,
+          outcome: current.items.length === 0 ? 'EMPTY' : 'PREPARED',
+          contextPackIdentity: current.packIdentity,
+          durationMs: build.durationMs,
+          includedRevisionRefs: current.items.map((item, ordinal) => ({
+            cognitionId: item.cognitionId,
+            cognitiveRevisionId: item.revisionId,
+            ordinal,
+          })),
         });
-      } catch (error) {
-        if (error instanceof ContextDeadlineExceeded) {
-          return this.resolveTimeout(input.turnId, startedAt);
-        }
-        if (error instanceof ContextIndexStale) {
-          return await this.commitNoPack(
-            input.turnId,
-            record,
-            this.noPackDelivery(startedAt, 'INDEX_STALE').delivery,
-            commitDisposition,
-            startedAt,
-            deadlineMs,
-          );
-        }
-        if (error instanceof ContextCommitRejected) {
-          return await this.commitNoPack(input.turnId, record, this.noPackDelivery(startedAt, 'REJECTED').delivery, commitDisposition, startedAt, deadlineMs);
-        }
-        throw error;
-      }
+        return { record, delivery, content: current.renderedContent };
+      });
     } catch (error) {
-      if (isUniqueConflict(error)) {
-        const winner = await this.findRunForTurn(input.turnId);
-        if (winner !== null) {
-          return winner;
-        }
+      if (error instanceof ContextDeadlineExceeded) {
+        return this.resolveTimeout(record, exposureId, startedAt);
       }
-      throw error;
+      if (error instanceof ContextIndexStale) {
+        return await this.commitNoPack(record, exposureId, this.noPackDelivery(startedAt, 'INDEX_STALE').delivery, commitDisposition, startedAt, deadlineMs);
+      }
+      if (error instanceof ContextCommitRejected) {
+        return this.settleNoPack(record, exposureId, this.noPackDelivery(startedAt, 'REJECTED').delivery, 'FINAL_RECHECK_REJECTED');
+      }
+      if (error instanceof AgentRuntimeCommitRejected) {
+        return this.settleNoPack(record, exposureId, this.noPackDelivery(startedAt, 'REJECTED').delivery, error.outcome);
+      }
+      if (error instanceof AgentRuntimeRunDeleted) {
+        throw new AgentRuntimeCommitRejected('REJECTED', record.runId, exposureId);
+      }
+      return this.settleNoPack(record, exposureId, this.noPackDelivery(startedAt, 'UNAVAILABLE').delivery, 'CONTEXT_COMMIT_FAILED');
     }
   }
 
   private async buildWithBudget(
     input: BeginTurnInput,
-    runId: string,
+    record: RunCoordinationRecord,
+    exposureId: string,
     startedAt: number,
     deadlineMs: number,
   ): Promise<
@@ -312,7 +511,8 @@ export class AgentRuntime {
     | { readonly timedOut: true }
   > {
     const request = {
-      runId,
+      runId: record.runId,
+      exposureId,
       userId: input.userId,
       agentRegistrationId: input.agentRegistrationId,
       nativeSessionId: input.nativeSessionId,
@@ -323,6 +523,8 @@ export class AgentRuntime {
       taskText: input.taskText,
       contextPermissionGeneration: input.contextPermissionGeneration,
       deletionGenerationObserved: input.deletionGenerationObserved,
+      maxItems: record.contextMaxItems,
+      outputBudgetChars: record.contextMaxChars,
       deadlineMs,
       signal: input.signal,
     };
@@ -348,7 +550,7 @@ export class AgentRuntime {
       if (error instanceof ContextSelectionUnavailable) {
         return this.noPackDelivery(startedAt, 'UNAVAILABLE');
       }
-      throw new AgentRuntimeStateCorrupt(error);
+      return this.noPackDelivery(startedAt, 'UNAVAILABLE');
     }
   }
 
@@ -364,39 +566,90 @@ export class AgentRuntime {
     };
   }
 
-  private async resolveTimeout(turnId: string, startedAt: number): Promise<TurnDelivery | TransientContextTimeout> {
-    const winner = await this.findRunForTurn(turnId);
-    return (
-      winner ?? {
-        transient: true,
-        outcome: 'TIMEOUT',
-        durationMs: Math.trunc(performance.now() - startedAt),
-      }
-    );
+  private async resolveTimeout(record: RunCoordinationRecord, exposureId: string, startedAt: number): Promise<TurnDelivery | TransientContextTimeout> {
+    const existing = this.repository.latestDeliveryResult(record.runId);
+    if (existing !== null) {
+      return existing.outcome === 'TIMEOUT'
+        ? { transient: true, outcome: 'TIMEOUT', durationMs: existing.durationMs, record, delivery: existing }
+        : { record, delivery: existing, content: null };
+    }
+    const durationMs = Math.trunc(performance.now() - startedAt);
+    const delivery = this.repository.settleExposure({
+      runId: record.runId,
+      exposureId,
+      outcome: 'TIMEOUT',
+      detailCode: 'CONTEXT_DEADLINE_EXCEEDED',
+      contextPackIdentity: null,
+      durationMs,
+    });
+    return { transient: true, outcome: 'TIMEOUT', durationMs, record, delivery };
   }
 
   private async commitNoPack(
-    turnId: string,
-    record: Omit<RunCoordinationRecord, 'runStopResult'>,
+    record: RunCoordinationRecord,
+    exposureId: string,
     delivery: NoPackDelivery,
     commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
     startedAt: number,
     deadlineMs: number,
   ): Promise<TurnDelivery | TransientContextTimeout> {
     try {
-      return this.repository.insertRunWithDelivery(record, delivery, () => {
-        if (performance.now() >= deadlineMs) throw new ContextDeadlineExceeded();
-        this.assertCommitAllowed(commitDisposition);
-        if (performance.now() >= deadlineMs) throw new ContextDeadlineExceeded();
+      if (performance.now() >= deadlineMs) throw new ContextDeadlineExceeded();
+      this.assertRunCommitAllowed(record);
+      this.assertCommitAllowed(commitDisposition);
+      if (performance.now() >= deadlineMs) throw new ContextDeadlineExceeded();
+      const receipt = this.repository.settleExposure({
+        runId: record.runId,
+        exposureId,
+        outcome: delivery.outcome,
+        detailCode: delivery.outcome,
+        contextPackIdentity: null,
+        durationMs: delivery.durationMs,
       });
+      return { record, delivery: receipt, content: null };
     } catch (error) {
-      if (error instanceof ContextDeadlineExceeded) return this.resolveTimeout(turnId, startedAt);
+      if (error instanceof ContextDeadlineExceeded) return this.resolveTimeout(record, exposureId, startedAt);
+      if (error instanceof AgentRuntimeCommitRejected) {
+        return this.settleNoPack(record, exposureId, this.noPackDelivery(startedAt, 'REJECTED').delivery, error.outcome);
+      }
+      if (error instanceof AgentRuntimeRunDeleted) {
+        throw new AgentRuntimeCommitRejected('REJECTED', record.runId, exposureId);
+      }
       throw error;
     }
   }
 
-  private effectiveTimeoutMs(): number {
-    return typeof this.contextTimeoutMs === 'function' ? this.contextTimeoutMs() : this.contextTimeoutMs;
+  private settleNoPack(record: RunCoordinationRecord, exposureId: string, delivery: NoPackDelivery, detailCode: string): TurnDelivery {
+    return {
+      record,
+      delivery: this.repository.settleExposure({
+        runId: record.runId,
+        exposureId,
+        outcome: delivery.outcome,
+        detailCode,
+        contextPackIdentity: null,
+        durationMs: delivery.durationMs,
+      }),
+      content: null,
+    };
+  }
+
+  private deliveryFromSettled(record: RunCoordinationRecord, delivery: ContextDeliveryResult): TurnDelivery | TransientContextTimeout {
+    if (delivery.outcome === 'TIMEOUT') {
+      return { transient: true, outcome: 'TIMEOUT', durationMs: delivery.durationMs, record, delivery };
+    }
+    const content =
+      delivery.contextPackIdentity === null
+        ? null
+        : (this.context.readFrozen({
+            runId: record.runId,
+            nativeTurnId: record.nativeTurnId,
+            packIdentity: delivery.contextPackIdentity,
+          })?.content ?? null);
+    if ((delivery.outcome === 'PREPARED' || delivery.outcome === 'EMPTY') && content === null) {
+      throw new AgentRuntimeCommitRejected('REJECTED', record.runId, delivery.exposureId);
+    }
+    return { record, delivery, content };
   }
 
   private assertCommitAllowed(commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION'): void {
@@ -404,7 +657,18 @@ export class AgentRuntime {
     if (outcome !== 'ALLOWED') throw new AgentRuntimeCommitRejected(outcome);
   }
 
-  private newRunRecord(input: BeginTurnInput, runId: string): Omit<RunCoordinationRecord, 'runStopResult'> {
+  private assertRunCommitAllowed(record: RunCoordinationRecord): void {
+    const current = this.repository.findRunById(record.runId);
+    if (current === null || this.runIsDeleted(record.runKey)) throw new AgentRuntimeRunDeleted();
+    if (current.state !== 'OPEN') throw new AgentRuntimeCommitRejected('REJECTED');
+    if (current.observability !== 'OBSERVABLE' || current.agentSessionGeneration !== record.agentSessionGeneration) {
+      throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION');
+    }
+  }
+
+  private newRunRecord(input: EnsureNativeRunInput, runId: string, initialContext: InitialContextEligibilitySnapshot): NewRunRecord {
+    const budget =
+      typeof this.contextRunBudget === 'number' ? { ...DEFAULT_CONTEXT_RUN_BUDGET, contextTimeoutMs: this.contextRunBudget } : this.contextRunBudget();
     return {
       runId,
       turnId: input.turnId,
@@ -413,8 +677,11 @@ export class AgentRuntime {
       agentSessionGeneration: input.agentSessionGeneration,
       nativeSessionId: input.nativeSessionId,
       nativeTurnId: input.nativeTurnId,
-      contextPermissionGeneration: input.contextPermissionGeneration,
-      deletionGenerationObserved: input.deletionGenerationObserved,
+      initialContextEligible: initialContext.eligible,
+      contextPermissionGeneration: initialContext.contextPermissionGeneration,
+      deletionGenerationObserved: initialContext.deletionGenerationObserved,
+      refreshLimit: 2,
+      ...budget,
       observability: 'OBSERVABLE',
       state: 'OPEN',
     };
@@ -429,8 +696,4 @@ export class AgentRuntime {
     if (!this.repository.recordRunStopResult(runId, result.outcome)) throw new AgentRuntimeRunUnknown(runId);
     return result;
   }
-}
-
-function isUniqueConflict(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && (error as { code?: unknown }).code === 'SQLITE_CONSTRAINT_UNIQUE';
 }

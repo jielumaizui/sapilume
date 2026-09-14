@@ -78,13 +78,9 @@ export class CodexAgentAdapter implements AgentProvider {
   private readonly vNextConnector: AgentConnectorService;
 
   constructor(private readonly dependencies: CodexAgentAdapterDependencies) {
-    const purgeClosedTurnRuntimeState = (agentRegistrationId?: string): void => {
-      if (agentRegistrationId === undefined) {
-        dependencies.agentRuntime.purgeAllCoordination();
-        return;
-      }
+    const detachRuntimeObservation = (agentRegistrationId: string): void => {
       const session = dependencies.sessions.findOpen(agentRegistrationId);
-      dependencies.agentRuntime.reconcileSession({
+      dependencies.agentRuntime.detachSession({
         agentRegistrationId,
         connectorInstallationId: session?.connectorInstallationId ?? '',
         agentSessionGeneration: session?.generation ?? 1,
@@ -105,7 +101,7 @@ export class CodexAgentAdapter implements AgentProvider {
       limits: dependencies.limits,
       database: dependencies.database,
       integrationDigest: () => this.requireObservation().definitionDigest,
-      purgeClosedTurnRuntimeState,
+      detachRuntimeObservation,
       status: () => this.vNextStatus(),
     });
   }

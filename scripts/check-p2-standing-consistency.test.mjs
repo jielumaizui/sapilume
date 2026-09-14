@@ -388,6 +388,52 @@ test('binds each portable restore schema category to the exact design registry c
   assert.match(validateRestoreSchemaClassification(binding).join('\n'), /digest drifted/u);
 });
 
+test('accepts the first active P3 slice without rewriting the unclosed P2 evidence history', () => {
+  const status = reliabilityStatus({
+    currentSlice: 'P3_01_IN_PROGRESS',
+    nextSlice: 'P3_02_NOT_STARTED',
+  });
+  status.phase = 'P3_01_IN_PROGRESS_PROJECTED';
+  status.product_source = 'P3_01_IN_PROGRESS_PROJECTED';
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0034_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  status.connector_contract = 'CONNECTOR_V15';
+  status.p3_execution = {
+    local_slice_status: {
+      '00': 'IMPLEMENTED',
+      '01': 'IN_PROGRESS',
+      '02': 'NOT_STARTED',
+      '03': 'NOT_STARTED',
+      '04': 'NOT_STARTED',
+      '05': 'NOT_STARTED',
+      '06': 'NOT_STARTED',
+    },
+    restoreSchemaClassificationSha256: 'd'.repeat(64),
+    localEvidencePaths: [],
+    platformEvidencePaths: [],
+  };
+  status.p2_06_reliability = closedSnapshot().manifest.status.p2_06_reliability;
+  status.p2_06_reliability.local_slice_status.I = 'IN_PROGRESS';
+  status.p2_06_reliability.closureProductCommit = null;
+  status.p2_06_reliability.restoreSchemaClassificationSha256 = 'c'.repeat(64);
+  const snapshot = reliabilitySnapshot(status);
+  snapshot.migrationIds = Array.from({ length: 34 }, (_, index) => index + 1);
+  snapshot.connectorVersion = 15;
+  snapshot.restoreSchemaClassification = {
+    ...closedSnapshot().restoreSchemaClassification,
+    sha256: 'd'.repeat(64),
+    registry: { ...closedSnapshot().restoreSchemaClassification.registry, schemaVersion: 34 },
+  };
+  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+
+  assert.deepEqual(validateP2Standing(snapshot), []);
+
+  snapshot.manifest.status.connector_contract = 'CONNECTOR_V14';
+  assert.match(validateP2Standing(snapshot).join('\n'), /connector contract does not match the P3 execution milestone/u);
+  snapshot.manifest.status.connector_contract = 'CONNECTOR_V15';
+  snapshot.restoreSchemaClassification.registry.schemaVersion = 33;
+  assert.match(validateP2Standing(snapshot).join('\n'), /classification registry or design is malformed/u);
+});
+
 test('derives the C-in-progress summary from the reliability matrix and rejects a hand-edited summary', () => {
   const status = reliabilityStatus({
     currentSlice: 'P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED',

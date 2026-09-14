@@ -32,6 +32,11 @@ const AgentInspectorContent = lazy(() =>
     default: module.AgentInspectorContent,
   })),
 );
+const RunInspectorContent = lazy(() =>
+  import('../../features/agents/RunInspectorContent').then((module) => ({
+    default: module.RunInspectorContent,
+  })),
+);
 const WorkshopInspectorContent = lazy(() =>
   import('../../features/cognition-workshop/WorkshopInspectorContent').then((module) => ({
     default: module.WorkshopInspectorContent,
@@ -83,6 +88,7 @@ export function InspectorPanel() {
     if (descriptor?.kind === 'source') return t('sourcesTitle', locale);
     if (descriptor?.kind === 'cognition-operation') return t('workshopTitle', locale);
     if (descriptor?.kind === 'cognition') return t('hiveTitle', locale);
+    if (descriptor?.kind === 'agent-run') return locale === 'zh' ? '任务详情' : 'Run details';
     if (entity?.kind === 'agent') {
       return `${entity.value.displayName} ${t('inspectorDetailsSuffix', locale)}`;
     }
@@ -160,6 +166,8 @@ export function InspectorPanel() {
           <Suspense fallback={<p role="status">{t('loading', locale)}</p>}>
             {entity?.kind === 'agent' ? (
               <AgentInspectorContent agent={entity.value} locale={locale} dataUses={session.dataUses} />
+            ) : descriptor.kind === 'agent-run' ? (
+              <RunInspectorContent runId={descriptor.id} locale={locale} />
             ) : entity?.kind === 'needs-attention' ? (
               <NeedsAttentionInspectorContent issue={entity.value} locale={locale} onDismissed={closeInspector} />
             ) : entity?.kind === 'diagnostic-activity' ? (

@@ -37,7 +37,7 @@ describe('materializeAgentConnectorGapMarkers', () => {
       source: 'test-bridge',
       eventKind: 'USER_PROMPT_SUBMITTED',
       errorCode,
-      contractVersion: 14,
+      contractVersion: 15,
     });
   }
 

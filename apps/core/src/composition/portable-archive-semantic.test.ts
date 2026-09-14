@@ -413,7 +413,7 @@ async function writeGraphRecords(records: readonly PortableOwnerRecord[]): Promi
           databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 32 },
           restoreEpoch: 0,
         },
-        connectorVersion: 14,
+        connectorVersion: 15,
       }),
       relationships,
       write: async () => {},
@@ -520,7 +520,7 @@ async function minimalSemanticArchive(cryptoPolicy?: PortableArchiveCryptoPolicy
         databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: databaseSchemaVersion },
         restoreEpoch: 7,
       },
-      connectorVersion: 14,
+      connectorVersion: 15,
     }),
     salt: CROSS_PLATFORM_SALT,
     archiveId: CROSS_PLATFORM_ARCHIVE_ID,
@@ -563,7 +563,8 @@ async function encodeProducerFixture(archive: Buffer, producer: { readonly platf
       for (const frame of decoded) {
         if (frame.kind === 'ROOT_INDEX') {
           const root = JSON.parse(Buffer.from(frame.plaintext).toString('utf8')) as Record<string, unknown>;
-          rootBytes = Buffer.from(canonicalJsonScj1({ ...root, producer }), 'utf8');
+          const compatibility = root.compatibility as Record<string, unknown>;
+          rootBytes = Buffer.from(canonicalJsonScj1({ ...root, compatibility: { ...compatibility, connectorVersion: 14 }, producer }), 'utf8');
           yield { ...frame, plaintext: rootBytes };
           continue;
         }
@@ -793,7 +794,7 @@ describe('SAPPA01 semantic writer', () => {
         databaseSchema: { family: 'SAPILUME_GLOBAL_V1' as const, version: 32 },
         restoreEpoch: 7,
       },
-      connectorVersion: 14 as const,
+      connectorVersion: 15 as const,
     });
 
     const rejectedWrites: Buffer[] = [];
@@ -886,7 +887,7 @@ describe('SAPPA01 semantic writer', () => {
           databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
           restoreEpoch: 0,
         },
-        connectorVersion: 14,
+        connectorVersion: 15,
       }),
       salt: Buffer.alloc(32, 0x11),
       archiveId: Buffer.alloc(16, 0x22),
@@ -961,7 +962,7 @@ describe('SAPPA01 semantic writer', () => {
             databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
             restoreEpoch: 0,
           },
-          connectorVersion: 14,
+          connectorVersion: 15,
         }),
         relationships: new MemoryRelationshipIndex(),
         write: async () => {},
@@ -1004,7 +1005,7 @@ describe('SAPPA01 semantic writer', () => {
             databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
             restoreEpoch: 0,
           },
-          connectorVersion: 14,
+          connectorVersion: 15,
         }),
         relationships: new MemoryRelationshipIndex(),
         write: async (value) => {
@@ -1069,7 +1070,7 @@ describe('SAPPA01 semantic writer', () => {
             databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 32 },
             restoreEpoch: 0,
           },
-          connectorVersion: 14,
+          connectorVersion: 15,
         }),
         relationships: new MemoryRelationshipIndex(),
         write: async (value) => {
@@ -1146,7 +1147,7 @@ describe('SAPPA01 semantic writer', () => {
               databaseSchema: { family: 'SAPILUME_GLOBAL_V1', version: 29 },
               restoreEpoch: 0,
             },
-            connectorVersion: 14,
+            connectorVersion: 15,
           }),
           relationships,
           write: async (value) => {

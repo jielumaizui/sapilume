@@ -141,7 +141,7 @@ export class SqliteContextRepository implements ContextRepository {
     const evidenceAnswer = validateEvidenceAnswer(prepared.evidenceAnswer, prepared.retrievalTrace, prepared.items);
     this.db.run(
       `INSERT INTO ct_context_packs (
-         pack_id, pack_identity, request_identity, run_id, agent_registration_id,
+         pack_id, pack_identity, request_identity, run_id, exposure_id, agent_registration_id,
          connector_installation_id, agent_session_generation, native_session_id,
          native_turn_id, context_permission_generation, deletion_generation_observed,
          cognition_watermark, renderer_version, rendered_content, truncated,
@@ -149,11 +149,12 @@ export class SqliteContextRepository implements ContextRepository {
          evidence_answer_reason_code, evidence_qualification_id,
          evidence_binding_digest, evidence_retrieval_mode, evidence_permission_id,
          evidence_permission_generation
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       prepared.packId,
       prepared.packIdentity,
       prepared.requestIdentity,
       prepared.runId,
+      prepared.request.exposureId,
       prepared.request.agentRegistrationId,
       prepared.request.connectorInstallationId,
       prepared.request.agentSessionGeneration,
@@ -300,7 +301,8 @@ export class SqliteContextRepository implements ContextRepository {
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null {
     const row = this.db.get<{ pack_identity: string; rendered_content: string; truncated: number }>(
       `SELECT pack_identity, rendered_content, truncated FROM ct_context_packs
-       WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ? AND invalidated_at_ms IS NULL`,
+       WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ?
+         AND invalidated_at_ms IS NULL AND legacy = 0`,
       input.runId,
       input.nativeTurnId,
       input.packIdentity,
@@ -653,6 +655,14 @@ export class SqliteContextRepository implements ContextRepository {
         cognitionId,
       )?.pack_id ?? null
     );
+  }
+
+  countPacksForRun(runId: string): number {
+    return this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs WHERE run_id = ?', runId)?.count ?? 0;
+  }
+
+  deletePacksForRun(runId: string): number {
+    return this.db.run('DELETE FROM ct_context_packs WHERE run_id = ?', runId).changes;
   }
 
   invalidateSource(sourceId: string, nowMs: number): number {

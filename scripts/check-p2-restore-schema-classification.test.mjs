@@ -44,7 +44,7 @@ test.afterEach(() => {
 });
 
 test('classifies every schema object and binds every index and trigger to a classified owner', () => {
-  assert.deepEqual(checkClassification(), { objectCount: 138, ownedSchemaObjectCount: 145 });
+  assert.deepEqual(checkClassification(), { objectCount: 139, ownedSchemaObjectCount: 154 });
 });
 
 test('rejects missing, duplicate and incorrectly bound FTS entries', async (context) => {
@@ -55,7 +55,7 @@ test('rejects missing, duplicate and incorrectly bound FTS entries', async (cont
         1,
       ),
     );
-    assert.throws(() => checkClassification({ registryPath: path }), /registry has 137 objects but schema has 138/u);
+    assert.throws(() => checkClassification({ registryPath: path }), /registry has 138 objects but schema has 139/u);
   });
   await context.test('duplicate object', () => {
     const path = mutatedRegistry((objects) => objects.push({ ...objects[0] }));
@@ -75,7 +75,7 @@ test('rejects an unclassified migration object and current-build authority seed 
     cpSync(MIGRATIONS, migrations, { recursive: true });
     const path = join(migrations, '0031_portable_restore.sql');
     writeFileSync(path, `${readFileSync(path, 'utf8')}\nCREATE TABLE invented_second_owner (id TEXT);\n`);
-    assert.throws(() => checkClassification({ migrationsDir: migrations }), /registry has 138 objects but schema has 139/u);
+    assert.throws(() => checkClassification({ migrationsDir: migrations }), /registry has 139 objects but schema has 140/u);
   });
   await context.test('authority seed drift', () => {
     const migrations = join(temporaryDirectory(), 'migrations');

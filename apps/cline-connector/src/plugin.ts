@@ -5,9 +5,11 @@ import {
   AgentConnectorCoreClient,
   CoreClientError,
   type CredentialReader,
+  contextHandoffReportId,
   defaultConnectorDataDir,
   defaultCredentialReader,
   requireConnectorInstallationIdentity,
+  runBoundaryEventId,
   withDesktopCoreAvailability,
 } from '@sapilume/agent-connector-bridge/core-client';
 import { appendAgentConnectorGapMarker } from '@sapilume/agent-connector-bridge/gap-diagnostics';
@@ -84,7 +86,15 @@ interface PreparedTurn {
 }
 interface TrackedTurn {
   readonly prepared: PreparedTurn;
-  readonly contextText: string | null;
+  readonly context: PreparedContextHandoff | null;
+}
+interface PreparedContextHandoff {
+  readonly text: string;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly runId: string;
+  readonly exposureId: string;
+  readonly prepared: PreparedTurn;
 }
 
 export function defaultClinePluginBridgeEnvironment(environment: NodeJS.ProcessEnv = process.env): ClinePluginBridgeEnvironment {
@@ -173,14 +183,29 @@ class ClinePluginBridge {
         },
         bindingSecret,
       );
+      if (decision.captureEligible || decision.contextEligible) {
+        await client.observeRunBoundary(
+          {
+            ...CLINE_CONNECTOR_IDENTITY,
+            connectorInstallationId,
+            nativeSessionId,
+            nativeTurnId,
+            eventId: runBoundaryEventId('START', nativeSessionId, nativeTurnId),
+            boundary: 'START',
+            observedAtMs: Date.now(),
+          },
+          bindingSecret,
+        );
+      }
       return { connectorInstallationId, client, bindingSecret, decision };
     });
   }
-  async captureUser(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<string | null> {
+  async captureUser(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, payload: string): Promise<PreparedContextHandoff | null> {
     let contextText: string | null = null;
-    if (prepared.decision.contextEligible)
-      contextText = agentConnectorContextForInjection(
-        await prepared.client.deliverContext(
+    let deliveryIdentity: { readonly runId: string; readonly exposureId: string } | null = null;
+    if (prepared.decision.contextEligible) {
+      try {
+        const delivery = await prepared.client.deliverContext(
           {
             ...CLINE_CONNECTOR_IDENTITY,
             connectorInstallationId: prepared.connectorInstallationId,
@@ -190,34 +215,70 @@ class ClinePluginBridge {
             cwdHint: null,
           },
           prepared.bindingSecret,
-        ),
-      );
-    if (prepared.decision.captureEligible) {
-      const acceptance = await prepared.client.event(
-        {
-          schemaVersion: 2,
-          ...CLINE_CONNECTOR_IDENTITY,
-          connectorInstallationId: prepared.connectorInstallationId,
-          nativeSessionId,
-          nativeTurnId,
-          eventKind: 'USER_PROMPT_SUBMITTED',
-          role: 'USER',
-          finality: null,
-          bridgeRequestId: this.environment.bridgeRequestId(),
-          cursor: null,
-          gap: null,
-          cwdHint: null,
-          payload,
-          occurredAtMs: null,
-          capturedAtMs: Date.now(),
-        },
-        prepared.bindingSecret,
-      );
-      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
-        gap(this.environment, 'USER_PROMPT_SUBMITTED', acceptance.outcome, acceptance.outcome);
+        );
+        contextText = agentConnectorContextForInjection(delivery);
+        if (contextText !== null && delivery.runId !== null && delivery.exposureId !== null) {
+          deliveryIdentity = { runId: delivery.runId, exposureId: delivery.exposureId };
+        }
+      } catch (contextError) {
+        gap(this.environment, 'USER_PROMPT_SUBMITTED', contextError, 'CONTEXT_DELIVERY_FAILED');
       }
     }
-    return contextText;
+    if (prepared.decision.captureEligible) {
+      try {
+        const acceptance = await prepared.client.event(
+          {
+            schemaVersion: 2,
+            ...CLINE_CONNECTOR_IDENTITY,
+            connectorInstallationId: prepared.connectorInstallationId,
+            nativeSessionId,
+            nativeTurnId,
+            eventKind: 'USER_PROMPT_SUBMITTED',
+            role: 'USER',
+            finality: null,
+            bridgeRequestId: this.environment.bridgeRequestId(),
+            cursor: null,
+            gap: null,
+            cwdHint: null,
+            payload,
+            occurredAtMs: null,
+            capturedAtMs: Date.now(),
+          },
+          prepared.bindingSecret,
+        );
+        if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) {
+          gap(this.environment, 'USER_PROMPT_SUBMITTED', acceptance.outcome, acceptance.outcome);
+        }
+      } catch (captureError) {
+        gap(this.environment, 'USER_PROMPT_SUBMITTED', captureError, 'CAPTURE_DELIVERY_FAILED');
+      }
+    }
+    return contextText === null || deliveryIdentity === null
+      ? null
+      : {
+          text: contextText,
+          nativeSessionId,
+          nativeTurnId,
+          runId: deliveryIdentity.runId,
+          exposureId: deliveryIdentity.exposureId,
+          prepared,
+        };
+  }
+  async reportContextHandoff(context: PreparedContextHandoff): Promise<void> {
+    await context.prepared.client.reportContextHandoff(
+      {
+        ...CLINE_CONNECTOR_IDENTITY,
+        connectorInstallationId: context.prepared.connectorInstallationId,
+        nativeSessionId: context.nativeSessionId,
+        nativeTurnId: context.nativeTurnId,
+        runId: context.runId,
+        exposureId: context.exposureId,
+        reportId: contextHandoffReportId(context.exposureId, 'REPORTED'),
+        handoff: 'REPORTED',
+        observedAtMs: Date.now(),
+      },
+      context.prepared.bindingSecret,
+    );
   }
   async captureAssistant(prepared: PreparedTurn, nativeSessionId: string, nativeTurnId: string, assistantMessage: ClineMessage): Promise<void> {
     const decision = await prepared.client.preflight(
@@ -228,6 +289,18 @@ class ClinePluginBridge {
         nativeTurnId,
         eventKind: 'ASSISTANT_STOP_OBSERVED',
         cwdHint: null,
+      },
+      prepared.bindingSecret,
+    );
+    await prepared.client.observeRunBoundary(
+      {
+        ...CLINE_CONNECTOR_IDENTITY,
+        connectorInstallationId: prepared.connectorInstallationId,
+        nativeSessionId,
+        nativeTurnId,
+        eventId: runBoundaryEventId('TERMINAL', nativeSessionId, nativeTurnId),
+        boundary: 'TERMINAL',
+        observedAtMs: Date.now(),
       },
       prepared.bindingSecret,
     );
@@ -319,7 +392,7 @@ export function createSapilumeClinePlugin(options: ClinePluginFactoryOptions = {
           }
           tracked = {
             prepared,
-            contextText: await bridge.captureUser(prepared, nativeSessionId, user.id, payload),
+            context: await bridge.captureUser(prepared, nativeSessionId, user.id, payload),
           };
           turns.set(user.id, tracked);
         } catch (error) {
@@ -336,18 +409,24 @@ export function createSapilumeClinePlugin(options: ClinePluginFactoryOptions = {
         bridge.recordGap('USER_PROMPT_SUBMITTED', error, 'CLINE_CONTEXT_PREFLIGHT_FAILED');
         return undefined;
       }
-      if (tracked.contextText === null) return undefined;
-      return {
+      if (tracked.context === null) return undefined;
+      const output: { readonly messages: readonly ClineMessage[] } = {
         messages: [
           {
             id: `sapilume-context-${user.id}`,
             role: 'user',
-            content: [{ type: 'text', text: tracked.contextText }],
+            content: [{ type: 'text', text: tracked.context.text }],
             createdAt: Date.now(),
           },
           ...request.messages,
         ],
       };
+      try {
+        await bridge.reportContextHandoff(tracked.context);
+      } catch (error) {
+        bridge.recordGap('CONTEXT_HANDOFF', error, 'CLINE_CONTEXT_HANDOFF_REPORT_FAILED');
+      }
+      return output;
     });
   const afterModel = async ({ snapshot, assistantMessage, finishReason }: ClineAfterModelInput): Promise<void> =>
     enqueue(async () => {

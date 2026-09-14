@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RUNTIME_DESCRIPTOR_FILENAME } from '@sapilume/contracts/runtime-descriptor';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AgentConnectorCoreClient,
@@ -487,7 +488,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/status/codex',
         {
-          contractVersion: 14,
+          contractVersion: 15,
           agentType: 'codex',
           registration: null,
           state: null,
@@ -499,7 +500,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/bootstrap',
         {
-          contractVersion: 14,
+          contractVersion: 15,
           outcome: 'CONNECTED',
           reasonCode: null,
           bindingKeychainAccount: 'account',
@@ -507,11 +508,11 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
           preference: 'enabled',
         },
       ],
-      ['/internal/v2/connector/session-ended', { contractVersion: 14, outcome: 'ENDED' }],
+      ['/internal/v2/connector/session-ended', { contractVersion: 15, outcome: 'ENDED' }],
       [
         '/internal/v2/connector/preflight',
         {
-          contractVersion: 14,
+          contractVersion: 15,
           outcome: 'ELIGIBLE',
           captureEligible: true,
           contextEligible: false,
@@ -524,7 +525,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/events',
         {
-          contractVersion: 14,
+          contractVersion: 15,
           outcome: 'ACCEPTED',
           inboxId: 'inbox',
           stopCycle: null,
@@ -533,25 +534,29 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/context',
         {
-          contractVersion: 14,
+          contractVersion: 15,
           outcome: 'TIMEOUT',
           contextText: null,
           contextPackIdentity: null,
           runId: null,
+          exposureId: null,
           explanationSummary: null,
         },
       ],
       [
         '/internal/v2/connector/context/replay',
         {
-          contractVersion: 14,
+          contractVersion: 15,
           outcome: 'TIMEOUT',
           contextText: null,
           contextPackIdentity: null,
           runId: null,
+          exposureId: null,
           explanationSummary: null,
         },
       ],
+      ['/internal/v2/connector/run-boundary', { contractVersion: 15, outcome: 'RECORDED', runId: 'run-1', state: 'OPEN' }],
+      ['/internal/v2/connector/context/handoff', { contractVersion: 15, outcome: 'RECORDED', handoff: 'REPORTED' }],
       ['/extension', { extension: 'ok' }],
     ]);
     let port = 23_117;
@@ -593,6 +598,8 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
     expect(await client.event({} as never, 'binding-secret')).toMatchObject({ outcome: 'ACCEPTED' });
     expect(await client.deliverContext({} as never, 'binding-secret')).toMatchObject({ outcome: 'TIMEOUT' });
     expect(await client.replayContext({} as never, 'binding-secret')).toMatchObject({ outcome: 'TIMEOUT' });
+    expect(await client.observeRunBoundary({} as never, 'binding-secret')).toMatchObject({ outcome: 'RECORDED' });
+    expect(await client.reportContextHandoff({} as never, 'binding-secret')).toMatchObject({ outcome: 'RECORDED' });
     await expect(
       client.extensionPost(
         '/extension',
@@ -614,6 +621,8 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         ['/internal/v2/connector/events', 'POST', 'binding'],
         ['/internal/v2/connector/context', 'POST', 'binding'],
         ['/internal/v2/connector/context/replay', 'POST', 'binding'],
+        ['/internal/v2/connector/run-boundary', 'POST', 'binding'],
+        ['/internal/v2/connector/context/handoff', 'POST', 'binding'],
         ['/extension', 'POST', 'bootstrap'],
       ] as const;
       const requests = loopback!.requests;
@@ -634,11 +643,11 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
         const versionName = path === '/extension' ? 'x-sapilume-extension' : 'x-sapilume-contract-version';
         expect(Object.fromEntries(Object.entries(request.headers).filter(([name]) => name.startsWith('x-sapilume-')))).toEqual({
           [authName]: auth === 'bootstrap' ? 'x'.repeat(32) : 'binding-secret',
-          [versionName]: path === '/extension' ? '1' : '14',
+          [versionName]: path === '/extension' ? '1' : String(AGENT_CONNECTOR_CONTRACT_VERSION),
         });
       }
     } else {
-      expect(fetchSpy).toHaveBeenCalledTimes(9);
+      expect(fetchSpy).toHaveBeenCalledTimes(11);
     }
   });
 

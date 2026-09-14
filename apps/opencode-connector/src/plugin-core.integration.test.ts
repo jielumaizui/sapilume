@@ -5,14 +5,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_BINDING_CREDENTIAL_SERVICE, agentConnectorCapabilityFingerprint } from '@sapilume/contracts/agent-connector-contract';
 import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
 import { SqliteCognitionRepository } from '../../core/dist/adapters/sqlite/cognition-repository.js';
+import { openControlCenter } from '../../core/dist/composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../core/dist/composition/root.js';
+import { nativeTurnCoordinationId } from '../../core/dist/modules/agent-runtime/agent-runtime-identity.js';
 import { exactDataUseScope } from '../../core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
 import { OPENCODE_AGENT_TYPE } from '../../core/dist/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/dist/platform/platform-adapter.js';
 import { SqliteCognitionLexicalStore } from '../../core/dist/support/lexical-index/cognition-lexical-store.js';
 import { ReadModelStore } from '../../core/dist/support/read-models/read-model-store.js';
 import { seedCognitionFixture } from '../../core/src/test-support/cognition-fixture.mjs';
-import { freePort } from '../../core/src/test-support/core-start-fixture.js';
+import { freePort, loopbackHttp as http } from '../../core/src/test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../core/src/test-support/isolated-agent-probes.mjs';
 import { createSapilumeOpenCodePlugin } from './plugin.js';
 
@@ -72,11 +74,12 @@ describe('OpenCode plugin with the real isolated Core', () => {
       const installationIdPath = join(pluginDir, OPENCODE_INSTALLATION_ID_FILENAME);
       writeFileSync(installationIdPath, `${INSTALLATION_ID}\n`);
       const credentials = new InMemorySecureCredentialStore();
+      const platform = new FakePlatformAdapter(dataDir, credentials);
       const core = await startCore({
         dataDir,
         port: await freePort(),
         autoOpen: false,
-        platform: new FakePlatformAdapter(dataDir, credentials),
+        platform,
         ...ISOLATED_AGENT_PROBES,
         openCodeProbe: OPENCODE_DETECTED,
         openCodePluginProbe: OPENCODE_PLUGIN_CONFIGURED,
@@ -259,15 +262,68 @@ describe('OpenCode plugin with the real isolated Core', () => {
         capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'opencode', surfaceId: 'tui' }),
         nativeSessionId: 'native-session-1',
       };
+      const settled = await core.stack.agentRuntime.findRunForTurn(
+        nativeTurnCoordinationId({
+          restoreEpoch: 0,
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: INSTALLATION_ID,
+          nativeSessionId: 'native-session-1',
+          nativeTurnId: 'user-message-1',
+        }),
+      );
+      if (settled === null) throw new Error('OpenCode Context Exposure was not settled');
+      const run = settled.record;
+      const replayIdentity = {
+        ...identity,
+        nativeTurnId: run.nativeTurnId,
+        runId: run.runId,
+        exposureId: settled.delivery.exposureId,
+      };
+
+      const canonical = new URL(core.url);
+      const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
+      const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
+      if (ticket === null) throw new Error('missing isolated Control Center ticket');
+      const bootstrap = await http({
+        port: core.port,
+        path: '/api/v1/session/bootstrap',
+        method: 'POST',
+        headers: { host: canonical.host, origin: canonical.origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ ticket }),
+      });
+      const webSession = JSON.parse(bootstrap.body) as { sessionToken: string };
+      const runList = await http({
+        port: core.port,
+        path: `/api/v1/agent-runs?agentRegistrationId=${encodeURIComponent(connection.agentRegistrationId)}`,
+        headers: { host: canonical.host, origin: canonical.origin, 'x-sapilume-web-session': webSession.sessionToken },
+      });
+      expect(runList.status).toBe(200);
+      const runListBody = JSON.parse(runList.body) as {
+        items: { runId: string; latestContext: { exposureId: string; outcome: string | null } | null }[];
+      };
+      expect(runListBody.items.find((item) => item.runId === run.runId)).toMatchObject({
+        runId: run.runId,
+        latestContext: { exposureId: settled.delivery.exposureId, outcome: settled.delivery.outcome },
+      });
+      const runDetail = await http({
+        port: core.port,
+        path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}`,
+        headers: { host: canonical.host, origin: canonical.origin, 'x-sapilume-web-session': webSession.sessionToken },
+      });
+      expect(runDetail.status).toBe(200);
+      expect(JSON.parse(runDetail.body)).toMatchObject({
+        run: { runId: run.runId },
+        exposures: [{ exposureId: settled.delivery.exposureId }],
+      });
 
       if (groundedContext) {
-        await expect(connector.replayContext(identity, bindingSecret)).resolves.toMatchObject({
+        await expect(connector.replayContext(replayIdentity, bindingSecret)).resolves.toMatchObject({
           contextText: system[0],
           contextPackIdentity: expect.any(String),
         });
       }
       core.stack.dataLifecycle.revokeGrant(contextGrant.permissionId);
-      await expect(connector.replayContext(identity, bindingSecret)).resolves.toMatchObject({
+      await expect(connector.replayContext(replayIdentity, bindingSecret)).resolves.toMatchObject({
         outcome: 'REJECTED',
         contextText: null,
         contextPackIdentity: null,

@@ -2,6 +2,7 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataUseScopeAllAny, exactDataUseScope } from '@sapilume/core/data-lifecycle-contract';
 import type { AgentsCommandResponse, ControlCenterSession } from '@sapilume/core/control-center/system-contract';
@@ -141,7 +142,11 @@ describe('AgentsPage single Agent directory', () => {
 
   const renderPage = async (): Promise<void> => {
     await act(async () => {
-      root.render(<AgentsPage eyebrow="05" title="Agents" displayTitle="Agents" />);
+      root.render(
+        <MemoryRouter>
+          <AgentsPage eyebrow="05" title="Agents" displayTitle="Agents" />
+        </MemoryRouter>,
+      );
     });
   };
 

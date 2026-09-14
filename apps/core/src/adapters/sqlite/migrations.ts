@@ -9,6 +9,7 @@ import {
   MODEL_PROFILE_TIMEOUT_MS_MIN,
 } from '../../modules/user-control/user-control-contract.js';
 import type { SqliteDatabase } from './database.js';
+import { nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
 
 export const GLOBAL_SCHEMA_FAMILY = 'sapilume-global-v1';
 export const GLOBAL_SCHEMA_PAYLOAD_KIND = 'RUNTIME';
@@ -315,6 +316,63 @@ function publishCanonicalLegacyModelProfiles(db: SqliteDatabase, profiles: reado
   }
 }
 
+function publishP3NativeRunKeys(db: SqliteDatabase): void {
+  type LegacyRunIdentity = {
+    run_id: string;
+    restore_epoch: number;
+    agent_registration_id: string;
+    connector_installation_id: string;
+    native_session_id: string;
+    native_turn_id: string;
+  };
+  db.exec(`CREATE TEMP TABLE p3_native_run_keys (
+    run_id TEXT PRIMARY KEY,
+    run_key TEXT NOT NULL
+  )`);
+  let afterRunId = '';
+  for (;;) {
+    const rows = db.all<LegacyRunIdentity>(
+      `SELECT run_id, restore_epoch, agent_registration_id, connector_installation_id,
+              native_session_id, native_turn_id
+       FROM ar_run_coordination_records
+       WHERE run_key = 'legacy:' || run_id AND run_id > ?
+         AND length(agent_registration_id) > 0
+         AND length(connector_installation_id) > 0
+         AND length(native_session_id) > 0
+         AND length(native_turn_id) > 0
+       ORDER BY run_id LIMIT 500`,
+      afterRunId,
+    );
+    if (rows.length === 0) break;
+    for (const row of rows) {
+      db.run(
+        'INSERT INTO p3_native_run_keys (run_id, run_key) VALUES (?, ?)',
+        row.run_id,
+        nativeRunKey({
+          restoreEpoch: row.restore_epoch,
+          agentRegistrationId: row.agent_registration_id,
+          connectorInstallationId: row.connector_installation_id,
+          nativeSessionId: row.native_session_id,
+          nativeTurnId: row.native_turn_id,
+        }),
+      );
+    }
+    afterRunId = rows.at(-1)!.run_id;
+  }
+  db.run(
+    `UPDATE ar_run_coordination_records
+     SET run_key = (SELECT candidate.run_key FROM p3_native_run_keys AS candidate WHERE candidate.run_id = ar_run_coordination_records.run_id)
+     WHERE run_id IN (
+       SELECT candidate.run_id
+       FROM p3_native_run_keys AS candidate
+       JOIN (
+         SELECT run_key FROM p3_native_run_keys GROUP BY run_key HAVING COUNT(*) = 1
+       ) AS unique_key USING (run_key)
+     )`,
+  );
+  db.exec('DROP TABLE p3_native_run_keys');
+}
+
 /** Highest version in the one active global family; restore compatibility gate. */
 export function highestAvailableMigrationVersion(migrationsDir: string): number {
   return migrationFiles(migrationsDir).at(-1)!.version;
@@ -346,6 +404,7 @@ export function runMigrations(db: SqliteDatabase, migrationsDir: string): number
         const canonicalLegacyModelProfiles = migration.version === 14 ? captureCanonicalLegacyModelProfiles(db) : [];
         db.exec(migration.sql);
         if (migration.version === 14) publishCanonicalLegacyModelProfiles(db, canonicalLegacyModelProfiles);
+        if (migration.version === 34) publishP3NativeRunKeys(db);
         assertGlobalSchema(db, migration.version);
         db.run(
           `INSERT INTO sl_schema_migrations (version, name, sha256, applied_at_ms)

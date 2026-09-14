@@ -7,9 +7,13 @@ import {
   AgentConnectorContextDeliveryRequestSchema,
   AgentConnectorContextDeliveryResponseSchema,
   AgentConnectorContextReplayRequestSchema,
+  AgentConnectorContextHandoffRequestSchema,
+  AgentConnectorContextHandoffResponseSchema,
   AgentConnectorEventEnvelopeSchema,
   AgentConnectorPreflightRequestSchema,
   AgentConnectorPreflightResponseSchema,
+  AgentConnectorRunBoundaryRequestSchema,
+  AgentConnectorRunBoundaryResponseSchema,
   type AgentConnectorSessionEndedRequest,
   AgentConnectorSessionEndedRequestSchema,
   AgentConnectorSessionEndedResponseSchema,
@@ -160,6 +164,32 @@ export function registerAgentConnectorRoutes({ app, options, requestSignal, send
     if (connector === null) return;
     try {
       return AgentConnectorContextDeliveryResponseSchema.parse(await connector.replayContext(parsed.data, bindingSecret(request)));
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+
+  app.post('/internal/v2/connector/run-boundary', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) return;
+    const parsed = AgentConnectorRunBoundaryRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorRunBoundaryResponseSchema.parse(connector.observeRunBoundary(parsed.data, bindingSecret(request)));
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+
+  app.post('/internal/v2/connector/context/handoff', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) return;
+    const parsed = AgentConnectorContextHandoffRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorContextHandoffResponseSchema.parse(connector.reportContextHandoff(parsed.data, bindingSecret(request)));
     } catch (error) {
       return handleError(error, reply);
     }

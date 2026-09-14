@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { ClaudeCodeTranscriptTurnUnavailable, resolveClaudeCodeUserPromptTurn } from './claude-code-transcript-turn.js';
+import { ClaudeCodeTranscriptTurnUnavailable, resolveClaudeCodeStopTurn, resolveClaudeCodeUserPromptTurn } from './claude-code-transcript-turn.js';
 
 const directories: string[] = [];
 
@@ -139,5 +139,58 @@ describe('resolveClaudeCodeUserPromptTurn', () => {
         prompt: 'prompt',
       }),
     ).toThrow(ClaudeCodeTranscriptTurnUnavailable);
+  });
+});
+
+describe('resolveClaudeCodeStopTurn', () => {
+  it('walks through native tool-result ancestry to the exact user turn', () => {
+    const fixture = fixtureTranscript([
+      { type: 'user', sessionId: 'session-1', uuid: 'turn-1', parentUuid: null, message: { content: 'prompt' } },
+      {
+        type: 'assistant',
+        sessionId: 'session-1',
+        uuid: 'assistant-tool',
+        parentUuid: 'turn-1',
+        message: { content: [{ type: 'tool_use', id: 'tool-1' }] },
+      },
+      {
+        type: 'user',
+        sessionId: 'session-1',
+        uuid: 'tool-result',
+        parentUuid: 'assistant-tool',
+        message: { content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: 'private result' }] },
+      },
+      {
+        type: 'assistant',
+        sessionId: 'session-1',
+        uuid: 'assistant-final',
+        parentUuid: 'tool-result',
+        message: { content: [{ type: 'text', text: 'final answer' }] },
+      },
+    ]);
+
+    expect(resolveClaudeCodeStopTurn({ claudeDir: fixture.claudeDir, transcriptPath: fixture.path, nativeSessionId: 'session-1' })).toEqual({
+      nativeTurnId: 'turn-1',
+      assistantText: 'final answer',
+    });
+  });
+
+  it('rejects missing, cyclic, and cross-session ancestry', () => {
+    for (const lines of [
+      [{ type: 'assistant', sessionId: 'session-1', uuid: 'assistant-1', parentUuid: 'missing', message: { content: 'answer' } }],
+      [
+        { type: 'assistant', sessionId: 'session-1', uuid: 'assistant-1', parentUuid: 'assistant-2', message: { content: 'answer' } },
+        { type: 'assistant', sessionId: 'session-1', uuid: 'assistant-2', parentUuid: 'assistant-1', message: { content: [] } },
+      ],
+      [
+        { type: 'user', sessionId: 'session-2', uuid: 'turn-1', parentUuid: null, message: { content: 'prompt' } },
+        { type: 'assistant', sessionId: 'session-1', uuid: 'assistant-1', parentUuid: 'turn-1', message: { content: 'answer' } },
+      ],
+    ]) {
+      const fixture = fixtureTranscript(lines);
+      expect(() => resolveClaudeCodeStopTurn({ claudeDir: fixture.claudeDir, transcriptPath: fixture.path, nativeSessionId: 'session-1' })).toThrow(
+        ClaudeCodeTranscriptTurnUnavailable,
+      );
+    }
   });
 });

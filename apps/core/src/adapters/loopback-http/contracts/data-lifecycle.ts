@@ -99,26 +99,3 @@ export const DataUseGrantHistoryResponseSchema = z
   })
   .strict();
 export type DataUseGrantHistoryResponse = z.infer<typeof DataUseGrantHistoryResponseSchema>;
-
-export const AgentRunViewSchema = z
-  .object({
-    runId: z.string().min(1),
-    agentRegistrationId: z.string().min(1),
-    state: z.literal('OPEN'),
-    runStopResult: z.literal('UNSUPPORTED_BY_CONNECTOR').nullable(),
-  })
-  .strict();
-export const AgentRunsResponseSchema = z
-  .object({
-    runs: z.array(AgentRunViewSchema).max(100),
-  })
-  .strict();
-export type AgentRunsResponse = z.infer<typeof AgentRunsResponseSchema>;
-export const AgentRunStopCommandSchema = z.object({ confirm: z.literal(true) }).strict();
-export const AgentRunStopResponseSchema = z
-  .object({
-    runId: z.string().min(1),
-    outcome: z.literal('UNSUPPORTED_BY_CONNECTOR'),
-    detail: z.string().min(1),
-  })
-  .strict();

@@ -17,7 +17,7 @@ import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js'
 import type { Cognition } from '../../modules/cognition/cognition.js';
 import type { CognitionQuality } from '../../modules/cognition/cognition-quality.js';
 import type { CognitionVectorGeneration } from '../../modules/context/cognition-vector-generation.js';
-import type { ContextPort } from '../../modules/context/context-contract.js';
+import type { Context } from '../../modules/context/context.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
@@ -93,7 +93,10 @@ export interface ControlCenterServerOptions {
   cognitionQuality: CognitionQuality;
   cognitionLexicalIndex: CognitionLexicalIndex;
   cognitionVectorGeneration: CognitionVectorGeneration;
-  context: Pick<ContextPort, 'explain' | 'latestPackForCognition' | 'qualifyEvidenceAnswer' | 'evidenceAnswerQualificationStatus'>;
+  context: Pick<
+    Context,
+    'explain' | 'latestPackForCognition' | 'qualifyEvidenceAnswer' | 'evidenceAnswerQualificationStatus' | 'countPacksForRun' | 'deletePacksForRun'
+  >;
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;
   cognitionHiveReadModel: CognitionHiveReadModel;

@@ -147,6 +147,93 @@
   font-size: 0.9rem;
 }
 
+.pageTabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+
+.pageTabs button[aria-selected='true'] {
+  border-color: var(--forest);
+  background: var(--forest);
+  color: var(--surface);
+}
+
+.runArchive {
+  display: grid;
+  gap: 20px;
+}
+
+.runToolbar,
+.runFilters,
+.runList button,
+.runBadges {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.runToolbar {
+  justify-content: space-between;
+}
+
+.runToolbar h2,
+.runToolbar p {
+  margin: 0;
+}
+
+.runToolbar p {
+  margin-top: 6px;
+  color: var(--muted);
+}
+
+.runFilters {
+  flex-wrap: wrap;
+}
+
+.runFilters label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-size: var(--type-body-small-size);
+}
+
+.runList {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runList button {
+  width: 100%;
+  justify-content: space-between;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 16px 18px;
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+}
+
+.runList button > span:first-child {
+  display: grid;
+  gap: 4px;
+}
+
+.runList small {
+  color: var(--muted);
+}
+
+@media (max-width: 720px) {
+  .runList button {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
 @media (max-width: 1199px) {
   .connectionGrid {
     grid-template-columns: 1fr;

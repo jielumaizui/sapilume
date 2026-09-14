@@ -158,11 +158,32 @@ function reliabilitySummary(reliability, p206iClosed = false) {
   );
 }
 
+function p3Summary(execution) {
+  const slices = execution?.local_slice_status;
+  if (
+    slices === undefined ||
+    Object.keys(slices).sort().join(',') !== '00,01,02,03,04,05,06' ||
+    slices['00'] !== 'IMPLEMENTED' ||
+    !['IN_PROGRESS', 'IMPLEMENTED'].includes(slices['01']) ||
+    !['02', '03', '04', '05', '06'].every((slice) => slices[slice] === NOT_STARTED)
+  ) {
+    return null;
+  }
+  return {
+    currentSlice: slices['01'] === 'IMPLEMENTED' ? 'P3_01_IMPLEMENTED' : 'P3_01_IN_PROGRESS',
+    nextSlice: 'P3_02_NOT_STARTED',
+    migrationMaximums: [34],
+    connectorVersions: [15],
+    restoreSchemaVersion: 34,
+  };
+}
+
 export function canonicalStandingFromManifest(manifest, { p206iClosed = false } = {}) {
   const migrationMax = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
+  const p3 = manifest.p3_execution === undefined ? null : p3Summary(manifest.p3_execution);
   const reliability = reliabilitySummary(manifest.p2_06_reliability, p206iClosed);
-  const currentSlice = reliability?.currentSlice ?? manifest.current_slice;
-  const nextSlice = reliability?.nextSlice ?? manifest.next_slice;
+  const currentSlice = p3?.currentSlice ?? reliability?.currentSlice ?? manifest.current_slice;
+  const nextSlice = p3?.nextSlice ?? reliability?.nextSlice ?? manifest.next_slice;
   return `${currentSlice} / ${nextSlice} / SAPILUME_GLOBAL_V1_0001_TO_${migrationMax} / ${manifest.connector_contract}`;
 }
 
@@ -175,14 +196,16 @@ function projectsCurrentStanding(text, canonicalStanding) {
   return projections.length > 0 && projections.every((projection) => projection === canonicalStanding);
 }
 
-export function validateRestoreSchemaClassification(binding) {
+export function validateRestoreSchemaClassification(binding, expectedSchemaVersion = 33) {
   const errors = [];
   if (binding === undefined || !/^[a-f0-9]{64}$/u.test(binding.expectedSha256 ?? '') || !/^[a-f0-9]{64}$/u.test(binding.sha256 ?? '')) {
     return ['portable restore schema classification binding is missing or malformed'];
   }
   addError(errors, binding.sha256 === binding.expectedSha256, 'portable restore schema classification digest drifted');
   const objects =
-    binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' && binding.registry.schemaVersion === 33 && Array.isArray(binding.registry.objects)
+    binding.registry?.schema === 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' &&
+    binding.registry.schemaVersion === expectedSchemaVersion &&
+    Array.isArray(binding.registry.objects)
       ? binding.registry.objects
       : null;
   if (objects === null || typeof binding.design !== 'string') {
@@ -265,13 +288,38 @@ export function validateP2Standing(snapshot) {
   const migrationMax = migrationMatch ? Number(migrationMatch[1]) : undefined;
   const connectorMatch = manifest.connector_contract?.match(CONNECTOR);
   const connectorVersion = connectorMatch ? Number(connectorMatch[1]) : undefined;
+  const p3 = manifest.p3_execution === undefined ? null : p3Summary(manifest.p3_execution);
+  const p3Active = manifest.p3_execution !== undefined;
   const iLocalVerified = manifest.p2_06_reliability?.local_slice_status?.I === LOCAL_VERIFIED;
   const closureErrors = iLocalVerified ? validateP206IClosurePredicateV3(snapshot) : [];
   const p206iClosed = iLocalVerified && closureErrors.length === 0;
   const reliability = manifest.p2_06_reliability === undefined ? undefined : reliabilitySummary(manifest.p2_06_reliability, p206iClosed);
   const canonicalStanding = canonicalStandingFromManifest(manifest, { p206iClosed });
 
-  if (manifest.p2_06_reliability === undefined) {
+  if (p3Active) {
+    addError(errors, p3 !== null, 'manifest P3 execution matrix is invalid');
+    addError(errors, reliability !== null, 'manifest P2 reliability history is invalid');
+    addError(
+      errors,
+      manifest.p2_06_reliability?.local_slice_status?.I === IN_PROGRESS,
+      'manifest P2 reliability history no longer preserves its unclosed state',
+    );
+    if (p3 !== null) {
+      addError(errors, manifest.current_slice === p3.currentSlice, 'manifest current_slice does not project the P3 execution matrix');
+      addError(errors, manifest.next_slice === p3.nextSlice, 'manifest next_slice does not project the P3 execution matrix');
+      addError(errors, p3.migrationMaximums.includes(migrationMax), 'active migrations do not match the P3 execution milestone');
+      addError(errors, p3.connectorVersions.includes(connectorVersion), 'connector contract does not match the P3 execution milestone');
+      errors.push(
+        ...validateRestoreSchemaClassification(
+          {
+            ...snapshot.restoreSchemaClassification,
+            expectedSha256: manifest.p3_execution.restoreSchemaClassificationSha256,
+          },
+          p3.restoreSchemaVersion,
+        ),
+      );
+    }
+  } else if (manifest.p2_06_reliability === undefined) {
     addError(errors, manifest.next_slice === 'NEXT_SLICE_NOT_STARTED', 'manifest next_slice is stale');
   } else {
     addError(errors, reliability !== null, 'manifest reliability matrix is invalid');
@@ -285,7 +333,7 @@ export function validateP2Standing(snapshot) {
     errors.push(...validateWindowsValidationTopology(manifest.p2_06_reliability));
   }
   errors.push(...closureErrors);
-  if (manifest.p2_06_reliability?.local_slice_status?.D !== undefined && manifest.p2_06_reliability.local_slice_status.D !== NOT_STARTED) {
+  if (!p3Active && manifest.p2_06_reliability?.local_slice_status?.D !== undefined && manifest.p2_06_reliability.local_slice_status.D !== NOT_STARTED) {
     errors.push(
       ...validateRestoreSchemaClassification({
         ...snapshot.restoreSchemaClassification,
@@ -293,7 +341,7 @@ export function validateP2Standing(snapshot) {
       }),
     );
   }
-  const projectedCurrentSlice = reliability?.currentSlice ?? manifest.current_slice;
+  const projectedCurrentSlice = p3?.currentSlice ?? reliability?.currentSlice ?? manifest.current_slice;
   addError(errors, manifest.phase?.includes(projectedCurrentSlice), 'manifest phase does not project current_slice');
   addError(errors, manifest.product_source?.includes(projectedCurrentSlice), 'manifest product_source does not project current_slice');
   addError(errors, migrationMax !== undefined, 'manifest migration range is invalid');

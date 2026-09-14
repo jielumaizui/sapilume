@@ -105,7 +105,7 @@ export function writeSapkgTestPackage(input: {
     databaseSchema: { family: 'sapilume-global-v1', inputMin: 32, inputMax: 32, output: 32 },
     migrationPlan,
     contentLayoutVersion: 1,
-    connectorVersion: 14,
+    connectorVersion: 15,
     portableFormatVersions: [1],
     ownerSegmentVersions: { cognition: 1, 'data-lifecycle': 1, 'source-evidence': 1, 'user-control': 1 },
     entrypointRelative: 'core/main.mjs',

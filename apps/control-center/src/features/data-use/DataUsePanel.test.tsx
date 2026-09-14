@@ -6,6 +6,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
+import { agentRuntimeClient } from '../../api/agent-runtime-client';
 import { directoryBindingsClient } from '../../api/directory-bindings-client';
 import { sessionFixture } from '../../test-support/session-fixture';
 import { DataUseGrantHistory, DataUsePanel } from './DataUsePanel';
@@ -32,6 +33,22 @@ function historyGrant(index: number): DataUseGrantView {
     updatedAtMs: index + 1,
   };
 }
+
+const openRun = {
+  runId: 'run-1',
+  agentRegistrationId: 'agent-1',
+  revision: 1,
+  fidelity: 'TURN_BOUNDED',
+  initialContextEligible: true,
+  observability: 'OBSERVABLE',
+  state: 'OPEN',
+  closeReason: null,
+  runStopResult: null,
+  createdAtMs: 1,
+  lastObservedAtMs: 1,
+  closedAtMs: null,
+  latestContext: null,
+} as const;
 
 describe('DataUseGrantHistory', () => {
   let container: HTMLDivElement;
@@ -61,16 +78,17 @@ describe('DataUseGrantHistory', () => {
         resolveBindings = done;
       }),
     );
-    const pendingRuns = new Promise<Awaited<ReturnType<typeof dataLifecycleClient.agentRuns>>>((_done, fail) => {
+    const pendingRuns = new Promise<Awaited<ReturnType<typeof agentRuntimeClient.listRuns>>>((_done, fail) => {
       rejectRuns = fail;
     });
     const settledRuns = pendingRuns.catch(() => undefined);
-    const runs = vi.spyOn(dataLifecycleClient, 'agentRuns').mockReturnValue(pendingRuns);
+    const runs = vi.spyOn(agentRuntimeClient, 'listRuns').mockReturnValue(pendingRuns);
     try {
       await act(async () => root.render(<DataUsePanel dataUses={dataUses} locale="en" />));
       const signal = bindings.mock.calls[0]![0]!;
       expect(signal.aborted).toBe(false);
-      expect(runs.mock.calls[0]![0]).toBe(signal);
+      expect(runs.mock.calls[0]![0]).toEqual({ state: 'OPEN', limit: 100 });
+      expect(runs.mock.calls[0]![1]).toBe(signal);
       await act(async () => root.render(null));
       expect(signal.aborted).toBe(true);
       await act(async () => {
@@ -164,5 +182,36 @@ describe('DataUseGrantHistory', () => {
     expect(container.querySelectorAll('li')).toHaveLength(20);
     expect(container.textContent).not.toContain('history-00');
     expect(container.textContent).toContain('history-20');
+  });
+
+  it('requests an honest native stop and keeps the Run open when the connector cannot interrupt it', async () => {
+    vi.spyOn(directoryBindingsClient, 'activeDirectoryBindings').mockResolvedValue([]);
+    vi.spyOn(agentRuntimeClient, 'listRuns').mockResolvedValue({ items: [openRun], nextCursor: null });
+    const stop = vi.spyOn(agentRuntimeClient, 'stopRun').mockResolvedValue({
+      runId: openRun.runId,
+      outcome: 'UNSUPPORTED_BY_CONNECTOR',
+      detail: "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
+    });
+
+    await act(async () => root.render(<DataUsePanel dataUses={dataUses} locale="en" />));
+    const button = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Request stop');
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+
+    expect(stop).toHaveBeenCalledWith(openRun.runId);
+    expect(container.textContent).toContain("cannot interrupt active work. Stop it in the Agent's native surface.");
+    expect(container.textContent).toContain(openRun.runId);
+  });
+
+  it('renders the durable server-owned stop result after a fresh read', async () => {
+    vi.spyOn(directoryBindingsClient, 'activeDirectoryBindings').mockResolvedValue([]);
+    vi.spyOn(agentRuntimeClient, 'listRuns').mockResolvedValue({
+      items: [{ ...openRun, revision: 2, runStopResult: 'UNSUPPORTED_BY_CONNECTOR' }],
+      nextCursor: null,
+    });
+
+    await act(async () => root.render(<DataUsePanel dataUses={dataUses} locale="en" />));
+
+    expect(container.textContent).toContain("cannot interrupt active work. Stop it in the Agent's native surface.");
   });
 });

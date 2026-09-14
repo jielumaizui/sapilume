@@ -12,6 +12,7 @@ import { HIVE_VIEWPORT_EDGES_SQL } from '../support/read-models/cognition-hive-r
 import { GARDEN_SUMMARY_SQL } from '../support/read-models/garden-summary-read-model.js';
 import { READ_MODEL_CLAIM_DUE_SQL, READ_MODEL_FIRST_UNFINISHED_SQL, ReadModelStore } from '../support/read-models/read-model-store.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
+import { nativeRunKey } from '../modules/agent-runtime/agent-runtime-identity.js';
 
 export function createGlobalSchemaTestHarness() {
   const directories: string[] = [];
@@ -44,15 +45,40 @@ export function createGlobalSchemaTestHarness() {
   const seedRun = (database: SqliteDatabase, runId: string, turnId: string): void => {
     database.run(`INSERT OR IGNORE INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT OR IGNORE INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const schemaVersion = database.get<{ schema_version: number }>('SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1')?.schema_version;
+    if (schemaVersion === undefined || schemaVersion < 34) {
+      database.run(
+        `INSERT INTO ar_run_coordination_records (
+           run_id, turn_id, agent_registration_id, connector_installation_id,
+           agent_session_generation, native_session_id, native_turn_id,
+           context_permission_generation, deletion_generation_observed,
+           observability, state, created_at_ms
+         ) VALUES (?, ?, 'agent-1', 'installation-1', 1, 'session-1', ?, 0, 0,
+                   'OBSERVABLE', 'OPEN', 1)`,
+        runId,
+        turnId,
+        turnId,
+      );
+      return;
+    }
     database.run(
       `INSERT INTO ar_run_coordination_records (
-      run_id, turn_id, agent_registration_id, connector_installation_id,
+      run_id, run_key, turn_id, restore_epoch, revision, fidelity,
+      agent_registration_id, connector_installation_id,
       agent_session_generation, native_session_id, native_turn_id,
+      initial_context_eligible,
       context_permission_generation, deletion_generation_observed,
-      observability, state, created_at_ms
-    ) VALUES (?, ?, 'agent-1', 'installation-1', 1, 'session-1', ?, 0, 0,
-              'OBSERVABLE', 'OPEN', 1)`,
+      observability, state, created_at_ms, last_observed_at_ms
+    ) VALUES (?, ?, ?, 0, 1, 'TURN_BOUNDED', 'agent-1', 'installation-1',
+              1, 'session-1', ?, 1, 1, 0, 'OBSERVABLE', 'OPEN', 1, 1)`,
       runId,
+      nativeRunKey({
+        restoreEpoch: 0,
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        nativeSessionId: 'session-1',
+        nativeTurnId: turnId,
+      }),
       turnId,
       turnId,
     );
