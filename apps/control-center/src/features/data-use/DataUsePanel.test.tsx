@@ -46,6 +46,7 @@ const openRun: AgentRunsResponse['items'][number] = {
   closeReason: null,
   runStopResult: null,
   dismissedReasons: [],
+  feedbackCount: 0,
   createdAtMs: 1,
   lastObservedAtMs: 1,
   closedAtMs: null,

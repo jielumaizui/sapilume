@@ -17,6 +17,7 @@ export const AgentRunSummarySchema = z
     createdAtMs: z.number().int().nonnegative(),
     lastObservedAtMs: z.number().int().nonnegative(),
     closedAtMs: z.number().int().nonnegative().nullable(),
+    feedbackCount: z.number().int().nonnegative(),
     latestContext: z
       .object({
         exposureId: z.string().min(1),
@@ -46,12 +47,18 @@ export const AgentRunExposureViewSchema = z
     outcome: ContextDeliveryOutcomeSchema.nullable(),
     detailCode: z.string().min(1).nullable(),
     contextPackIdentity: z.string().min(1).nullable(),
+    contextPackId: z.string().min(1).nullable(),
     durationMs: z.number().int().nonnegative().nullable(),
     handoff: z.enum(['NOT_ATTEMPTED', 'UNCONFIRMED', 'REPORTED', 'FAILED']),
     createdAtMs: z.number().int().nonnegative(),
     settledAtMs: z.number().int().nonnegative().nullable(),
   })
-  .strict();
+  .strict()
+  .superRefine((exposure, context) => {
+    if (exposure.contextPackId !== null && exposure.contextPackIdentity === null) {
+      context.addIssue({ code: 'custom', path: ['contextPackId'], message: 'Context Pack id requires its frozen identity' });
+    }
+  });
 
 export const AgentRunFactViewSchema = RunFactLinkViewSchema;
 

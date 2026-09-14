@@ -75,7 +75,7 @@ describe('AgentRuntime Control Center routes', () => {
 
     const list = await http({ port: core.port, path: '/api/v1/agent-runs?limit=1', headers: readHeaders });
     expect(list.status).toBe(200);
-    expect(JSON.parse(list.body)).toMatchObject({ items: [{ runId: created.runId, latestContext: null }] });
+    expect(JSON.parse(list.body)).toMatchObject({ items: [{ runId: created.runId, latestContext: null, feedbackCount: 0 }] });
 
     const detail = await http({ port: core.port, path: `/api/v1/agent-runs/${encodeURIComponent(created.runId)}`, headers: readHeaders });
     expect(detail.status).toBe(200);
@@ -170,6 +170,102 @@ describe('AgentRuntime Control Center routes', () => {
     expect(() => core.stack.agentRuntime.ensureNativeRun(input)).toThrowError(expect.objectContaining({ code: 'AGENT_RUNTIME_RUN_DELETED' }));
   });
 
+  it('exposes the exact Context Pack id while retained and marks only its content unavailable after expiry', async () => {
+    const { core, readHeaders } = await fixture();
+    const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    if (connection === null) throw new Error('Codex test registration missing');
+    core.stack.userControl.setAgentConnectionPreference(connection.agentRegistrationId, 'enabled');
+    const grant = core.stack.dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
+    });
+    const deterministic = new DeterministicContextPort();
+    const context: ContextPort = {
+      prepare: async (request) => {
+        const prepared = await deterministic.prepare(request);
+        const owner = core.stack.db.get<{ watermark: number; context_watermark: number }>(
+          'SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1',
+        );
+        if (owner === undefined) throw new Error('Cognition owner state missing');
+        const deletionGeneration = core.stack.dataLifecycle.ownerGenerations().deletionGeneration;
+        return {
+          ...prepared,
+          cognitionWatermark: String(owner.watermark),
+          contextWatermark: owner.context_watermark,
+          retrievalTrace: {
+            ...prepared.retrievalTrace,
+            cognitionWatermark: String(owner.watermark),
+            contextWatermark: owner.context_watermark,
+            deletionGeneration,
+          },
+        };
+      },
+      commit: (prepared, committer) => core.stack.context.commit(prepared, committer),
+      readFrozen: (input) => core.stack.context.readFrozen(input),
+      explanationSummary: (input) => core.stack.context.explanationSummary(input),
+      explain: (input) => core.stack.context.explain(input),
+      latestPackForCognition: (cognitionId) => core.stack.context.latestPackForCognition(cognitionId),
+      qualifyEvidenceAnswer: (input) => deterministic.qualifyEvidenceAnswer(input),
+      evidenceAnswerQualificationStatus: () => deterministic.evidenceAnswerQualificationStatus(),
+      close: () => Promise.resolve(),
+    };
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(core.stack.db), context, 1_500, () => ({
+      eligible: true,
+      contextPermissionGeneration: grant.generation,
+      deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+    }));
+    const delivered = await runtime.requestContextForRun(
+      {
+        turnId: 'route-pack-history-turn',
+        userId: core.stack.userControl.getState().userId,
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: 'route-pack-history-installation',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'route-pack-history-session',
+        nativeTurnId: 'route-pack-history-native-turn',
+        contextPermissionGeneration: grant.generation,
+        deletionGenerationObserved: 0,
+        taskText: 'Use any eligible synthetic cognition.',
+        currentCwd: null,
+        signal: new AbortController().signal,
+      },
+      () => 'ALLOWED',
+    );
+    if ('timedOut' in delivered) throw new Error('unexpected Context timeout');
+    expect(delivered.delivery).toMatchObject({ outcome: 'EMPTY', detailCode: null });
+    const path = `/api/v1/agent-runs/${encodeURIComponent(delivered.record.runId)}`;
+    const retained = JSON.parse((await http({ port: core.port, path, headers: readHeaders })).body) as {
+      exposures: Array<{ contextPackIdentity: string | null; contextPackId: string | null }>;
+    };
+    expect(retained.exposures).toMatchObject([
+      {
+        contextPackIdentity: delivered.delivery.contextPackIdentity,
+        contextPackId: expect.any(String),
+      },
+    ]);
+    const packId = retained.exposures[0]?.contextPackId;
+    if (packId === null || packId === undefined) throw new Error('Context Pack id missing');
+    const explanation = await http({
+      port: core.port,
+      path: `/api/v1/context-packs/${encodeURIComponent(packId)}/explanation`,
+      headers: readHeaders,
+    });
+    expect(explanation.status, explanation.body).toBe(200);
+    expect(JSON.parse(explanation.body)).toMatchObject({ packId, runId: delivered.record.runId });
+
+    expect(core.stack.context.purgeExpired(Number.MAX_SAFE_INTEGER)).toBe(1);
+    const expired = JSON.parse((await http({ port: core.port, path, headers: readHeaders })).body) as {
+      exposures: Array<{ contextPackIdentity: string | null; contextPackId: string | null }>;
+    };
+    expect(expired.exposures).toEqual([
+      expect.objectContaining({
+        contextPackIdentity: delivered.delivery.contextPackIdentity,
+        contextPackId: null,
+      }),
+    ]);
+  });
+
   it('rejects unauthenticated reads and deletion commands', async () => {
     const { core } = await fixture();
     expect((await http({ port: core.port, path: '/api/v1/agent-runs' })).status).not.toBe(200);
@@ -259,6 +355,8 @@ describe('AgentRuntime Control Center routes', () => {
       ],
     });
     expect(detail.body).not.toContain(command.text);
+    const list = await http({ port: core.port, path: '/api/v1/agent-runs', headers: readHeaders });
+    expect(JSON.parse(list.body)).toMatchObject({ items: [{ runId: run.runId, feedbackCount: 1 }] });
 
     const replay = await http({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(command) });
     expect(replay.status).toBe(200);

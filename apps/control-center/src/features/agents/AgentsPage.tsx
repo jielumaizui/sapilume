@@ -13,6 +13,7 @@ import primitives from '../../components/primitives.module.css';
 import { translate as sharedT } from '../../i18n';
 import { translateAgent as t } from '../../i18n/agents';
 import { useSession } from '../../session/SessionProvider';
+import { sessionCacheRevision } from '../../session/session-state';
 import { agentAvailableVersion, agentEvidenceSummaries, agentObservedTone, agentPermissionSummary, agentReason } from './agent-presentation';
 import { AgentRunsView } from './AgentRunsView';
 import styles from './agents.module.css';
@@ -208,6 +209,7 @@ export default function AgentsPage({ eyebrow, title, displayTitle }: { eyebrow: 
   const expected = providerAgents.filter((agent) => agent.provider.preference === 'enabled').length;
   const connected = providerAgents.filter((agent) => agent.provider.observed.state === 'CONNECTED').length;
   const tab = new URLSearchParams(location.search).get('tab') === 'runs' ? 'runs' : 'connections';
+  const runAuthorityRevision = sessionCacheRevision(session, 'hive');
   const selectTab = (nextTab: 'connections' | 'runs') => {
     const search = new URLSearchParams(location.search);
     if (nextTab === 'runs') search.set('tab', 'runs');
@@ -240,7 +242,11 @@ export default function AgentsPage({ eyebrow, title, displayTitle }: { eyebrow: 
         </button>
       </div>
       {tab === 'runs' ? (
-        <AgentRunsView locale={locale} agents={providerAgents.map((agent) => ({ id: agent.provider.agentRegistrationId, name: agent.displayName }))} />
+        <AgentRunsView
+          locale={locale}
+          authorityRevision={runAuthorityRevision}
+          agents={providerAgents.map((agent) => ({ id: agent.provider.agentRegistrationId, name: agent.displayName }))}
+        />
       ) : (
         <>
           {reprobeError === null ? null : <p role="alert">{commandErrorText(reprobeError, locale)}</p>}

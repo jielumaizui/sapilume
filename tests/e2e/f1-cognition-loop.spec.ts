@@ -289,7 +289,12 @@ test('two stateless v15 bridge processes compose through Core, SQLite and Contex
 
     const evidenceText = 'Bridge composition evidence alpha-7391 remains globally addressable.';
     const firstPayload = promptPayload('bridge-turn-1', evidenceText);
-    expect(await runHook(firstPayload, 'hook-bridge-request-1')).toEqual({});
+    expect(await runHook(firstPayload, 'hook-bridge-request-1')).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'UserPromptSubmit',
+        additionalContext: expect.stringMatching(/^\[Sapilume control\] runId=[0-9a-f-]+; baseExposureId=[0-9a-f-]+; tool=request_run_context$/u),
+      },
+    });
 
     await navigateTo(page, '/sources');
     await page.getByRole('combobox').first().selectOption('AGENT_CONVERSATION');
@@ -400,11 +405,18 @@ test('two stateless v15 bridge processes compose through Core, SQLite and Contex
       .toContain('Synthetic E2E distill statement.');
 
     await navigateTo(page, '/data-privacy');
-    await page.getByRole('button', { name: 'Request stop', exact: true }).first().click();
+    const stopSection = page.getByRole('heading', { name: 'Stop runs', exact: true }).locator('xpath=ancestor::section[1]');
+    const stoppedRun = stopSection
+      .getByRole('listitem')
+      .filter({ has: page.getByRole('button', { name: 'Request stop', exact: true }) })
+      .first();
+    const stoppedRunIdentity = await stoppedRun.locator('p').first().textContent();
+    expect(stoppedRunIdentity).toMatch(/^[^·]+ · [0-9a-f-]+$/u);
+    await stoppedRun.getByRole('button', { name: 'Request stop', exact: true }).click();
     await expect(
-      page
-        .getByText("This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.", { exact: true })
-        .first(),
+      stoppedRun.getByText("This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.", {
+        exact: true,
+      }),
     ).toBeVisible();
 
     await navigateTo(page, '/sources');
@@ -416,17 +428,28 @@ test('two stateless v15 bridge processes compose through Core, SQLite and Contex
 
     await stopCoreInstance();
     await startCoreInstance();
-    expect(await runHook(firstPayload, 'hook-bridge-request-after-restart')).toEqual({});
+    expect(await runHook(firstPayload, 'hook-bridge-request-after-restart')).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'UserPromptSubmit',
+        additionalContext: expect.stringMatching(/^\[Sapilume control\] runId=[0-9a-f-]+; baseExposureId=[0-9a-f-]+; tool=request_run_context$/u),
+      },
+    });
     await page.reload();
     await conversationSource.click();
     await expect(sourceInspector.locator('dd').first()).toHaveText(revisionBeforeReplay ?? '');
     await sourceInspector.getByRole('button', { name: 'Close details', exact: true }).click();
 
     await navigateTo(page, '/data-privacy');
+    if (stoppedRunIdentity === null) throw new Error('Stopped Run identity was not rendered');
+    const restoredStopSection = page.getByRole('heading', { name: 'Stop runs', exact: true }).locator('xpath=ancestor::section[1]');
+    const restoredStoppedRun = restoredStopSection.getByRole('listitem').filter({ hasText: stoppedRunIdentity });
+    await expect(restoredStoppedRun).toHaveCount(1);
+    await expect(restoredStoppedRun.getByRole('button', { name: 'Request stop', exact: true })).toBeVisible();
     await expect(
-      page.getByText("This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.", { exact: true }),
-    ).toHaveCount(0);
-    await expect(page.getByRole('button', { name: 'Request stop', exact: true })).toHaveCount(1);
+      restoredStoppedRun.getByText("This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.", {
+        exact: true,
+      }),
+    ).toBeVisible();
   }, [() => context?.close(), () => contract.stop()]);
 });
 

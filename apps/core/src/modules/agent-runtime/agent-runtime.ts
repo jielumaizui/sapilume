@@ -90,6 +90,7 @@ export interface AgentRuntimeRepository {
     readonly limit: number;
   }): RunHistoryPage;
   latestExposuresForRuns(runIds: readonly string[]): ReadonlyMap<string, ContextExposureRecord>;
+  feedbackCountsForRuns(runIds: readonly string[]): ReadonlyMap<string, number>;
   inspectRun(runId: string, factLimit: number): RunInspection | null;
   listRunFactsPage(input: {
     readonly runId: string;
@@ -388,6 +389,11 @@ export class AgentRuntime {
     return this.repository.latestExposuresForRuns(runIds);
   }
 
+  feedbackCountsForRuns(runIds: readonly string[]): ReadonlyMap<string, number> {
+    if (runIds.length > 100) throw new AgentRuntimeStateCorrupt();
+    return this.repository.feedbackCountsForRuns(runIds);
+  }
+
   inspectRun(runId: string, factLimit = 50): RunInspection | null {
     if (!Number.isSafeInteger(factLimit) || factLimit < 1 || factLimit > 100) throw new AgentRuntimeStateCorrupt();
     return this.repository.inspectRun(runId, factLimit);
@@ -406,7 +412,7 @@ export class AgentRuntime {
     return this.repository.deleteRun(runId);
   }
 
-  explanationSummary(record: RunCoordinationRecord, delivery: ContextDeliveryResult): ContextExplanationSummary | null {
+  explanationSummary(record: RunCoordinationRecord, delivery: Pick<ContextDeliveryResult, 'contextPackIdentity'>): ContextExplanationSummary | null {
     return delivery.contextPackIdentity === null
       ? null
       : this.context.explanationSummary({

@@ -24,6 +24,7 @@ const page: AgentRunsResponse = {
       closeReason: null,
       runStopResult: null,
       dismissedReasons: [],
+      feedbackCount: 2,
       createdAtMs: 1_700_000_000_000,
       lastObservedAtMs: 1_700_000_000_100,
       closedAtMs: null,
@@ -60,13 +61,14 @@ describe('AgentRunsView', () => {
   });
 
   it('renders bounded Run truth, filters through server queries, and opens the canonical inspector identity', async () => {
-    await act(async () => root.render(<AgentRunsView locale="en" agents={[{ id: 'registration-codex', name: 'Codex' }]} />));
+    await act(async () => root.render(<AgentRunsView locale="en" authorityRevision="session-1:4:2" agents={[{ id: 'registration-codex', name: 'Codex' }]} />));
 
     expect(mocks.listRuns).toHaveBeenLastCalledWith({ limit: 50 }, expect.any(AbortSignal));
     expect(container.textContent).toContain('Codex');
     expect(container.textContent).toContain('Open');
     expect(container.textContent).toContain('Unobservable');
-    expect(container.textContent).toContain('EMPTY');
+    expect(container.textContent).toContain('Context empty');
+    expect(container.textContent).toContain('2 feedback notes');
     expect(container.textContent).toContain('Load earlier runs');
 
     const runButton = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent?.includes('Codex'));
@@ -93,7 +95,7 @@ describe('AgentRunsView', () => {
       items: [{ ...page.items[0]!, runId: 'run-2', agentRegistrationId: 'registration-two', createdAtMs: page.items[0]!.createdAtMs - 1 }],
       nextCursor: null,
     });
-    await act(async () => root.render(<AgentRunsView locale="en" agents={[{ id: 'registration-codex', name: 'Codex' }]} />));
+    await act(async () => root.render(<AgentRunsView locale="en" authorityRevision="session-1:4:2" agents={[{ id: 'registration-codex', name: 'Codex' }]} />));
 
     const loadMore = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Load earlier runs');
     if (loadMore === undefined) throw new Error('Load earlier runs button missing');
@@ -129,7 +131,7 @@ describe('AgentRunsView', () => {
         items: runs.slice(100).map((run) => ({ ...run, agentRegistrationId: 'registration-page-3' })),
         nextCursor: null,
       });
-    await act(async () => root.render(<AgentRunsView locale="en" agents={[]} />));
+    await act(async () => root.render(<AgentRunsView locale="en" authorityRevision="session-1:4:2" agents={[]} />));
 
     await act(async () => {
       const loadMore = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Load earlier runs');
@@ -152,7 +154,7 @@ describe('AgentRunsView', () => {
 
   it('refreshes on focus and preserves an explicit read failure instead of rendering an empty archive', async () => {
     mocks.listRuns.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(page);
-    await act(async () => root.render(<AgentRunsView locale="en" agents={[]} />));
+    await act(async () => root.render(<AgentRunsView locale="en" authorityRevision="session-1:4:2" agents={[]} />));
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('The request failed.');
     expect(container.textContent).not.toContain('New turns will appear here');
 
@@ -163,7 +165,7 @@ describe('AgentRunsView', () => {
 
   it('renders an honest empty archive and preserves an unknown registration identity', async () => {
     mocks.listRuns.mockResolvedValueOnce({ items: [], nextCursor: null });
-    await act(async () => root.render(<AgentRunsView locale="en" agents={[]} />));
+    await act(async () => root.render(<AgentRunsView locale="en" authorityRevision="session-1:4:2" agents={[]} />));
     expect(container.textContent).toContain('New turns will appear here');
 
     mocks.listRuns.mockResolvedValueOnce({
@@ -176,5 +178,23 @@ describe('AgentRunsView', () => {
     expect(mocks.listRuns).toHaveBeenLastCalledWith({ limit: 50 }, expect.any(AbortSignal));
     expect(container.textContent).toContain('registration-unknown');
     expect(container.textContent).toContain('No Context delivery');
+  });
+
+  it('logically invalidates an old archive snapshot before an authority refresh settles', async () => {
+    let resolve!: (value: AgentRunsResponse) => void;
+    mocks.listRuns.mockResolvedValueOnce(page).mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    await act(async () => root.render(<AgentRunsView locale="en" authorityRevision="session-1:4:2" agents={[]} />));
+    expect(container.textContent).toContain('registration-codex');
+
+    await act(async () => root.render(<AgentRunsView locale="en" authorityRevision="session-1:5:2" agents={[]} />));
+    expect(container.textContent).not.toContain('registration-codex');
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull();
+
+    await act(async () => resolve({ items: [], nextCursor: null }));
+    expect(container.textContent).toContain('New turns will appear here');
   });
 });

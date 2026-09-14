@@ -4,6 +4,7 @@ import type { AgentRunDetailResponse } from '@sapilume/core/control-center/agent
 import type { ContextPackExplanationResponse } from '@sapilume/core/control-center/context-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiCommandError } from '../../api/transport';
 import { RunInspectorContent } from './RunInspectorContent';
@@ -19,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   previewDeletion: vi.fn(),
   recordFeedback: vi.fn(),
   stopRun: vi.fn(),
+  openInspector: vi.fn(),
 }));
 
 vi.mock('../../api/agent-runtime-client', () => ({
@@ -34,7 +36,9 @@ vi.mock('../../api/agent-runtime-client', () => ({
   },
 }));
 vi.mock('../../api/context-client', () => ({ contextClient: { contextPackExplanation: mocks.contextPackExplanation } }));
-vi.mock('../../inspector/InspectorProvider', () => ({ useInspector: () => ({ closeInspector: mocks.closeInspector, openInspector: vi.fn() }) }));
+vi.mock('../../inspector/InspectorProvider', () => ({
+  useInspector: () => ({ closeInspector: mocks.closeInspector, openInspector: mocks.openInspector }),
+}));
 
 const detail: AgentRunDetailResponse = {
   run: {
@@ -48,6 +52,7 @@ const detail: AgentRunDetailResponse = {
     closeReason: 'NATIVE_TURN_END',
     runStopResult: null,
     dismissedReasons: [],
+    feedbackCount: 1,
     createdAtMs: 1_700_000_000_000,
     lastObservedAtMs: 1_700_000_000_100,
     closedAtMs: 1_700_000_000_100,
@@ -67,6 +72,7 @@ const detail: AgentRunDetailResponse = {
       outcome: 'PREPARED',
       detailCode: null,
       contextPackIdentity: 'pack-1',
+      contextPackId: 'pack-id-1',
       durationMs: 12,
       handoff: 'REPORTED',
       createdAtMs: 1_700_000_000_000,
@@ -238,14 +244,25 @@ describe('RunInspectorContent', () => {
     }
   });
 
+  const renderView = async (runId: string, locale: 'en' | 'zh', authorityRevision: string, interactionIdentity: string) => {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <RunInspectorContent runId={runId} locale={locale} authorityRevision={authorityRevision} interactionIdentity={interactionIdentity} />
+        </MemoryRouter>,
+      ),
+    );
+  };
+
   const renderInspector = async () => {
-    await act(async () => root.render(<RunInspectorContent runId="run-1" locale="en" />));
+    await renderView('run-1', 'en', 'session-1:4:2', 'session-1');
   };
 
   it('shows exact historical references and the handoff caveat without claiming external use', async () => {
     await renderInspector();
     expect(mocks.inspectRun).toHaveBeenCalledWith('run-1', expect.any(AbortSignal));
-    expect(container.textContent).toContain('PREPARED · REPORTED · pack-1 · Connector reported handoff; Agent use was not observed');
+    expect(container.textContent).toContain('Context prepared');
+    expect(container.textContent).toContain('Handoff reported; Agent use was not observed');
     expect(container.textContent).toContain('CONTEXT_COGNITIONrevision-1');
     expect(container.textContent).toContain('Sources and cognition remain by default.');
   });
@@ -262,6 +279,7 @@ describe('RunInspectorContent', () => {
           requestKind: 'EXPLICIT_REFRESH',
           outcome: 'TIMEOUT',
           contextPackIdentity: null,
+          contextPackId: null,
           handoff: 'NOT_ATTEMPTED',
         },
         {
@@ -271,6 +289,7 @@ describe('RunInspectorContent', () => {
           requestKind: 'EXPLICIT_REFRESH',
           outcome: 'EMPTY',
           contextPackIdentity: 'pack-3',
+          contextPackId: 'pack-id-3',
           handoff: 'NOT_ATTEMPTED',
         },
       ],
@@ -279,10 +298,172 @@ describe('RunInspectorContent', () => {
     await renderInspector();
 
     const text = container.textContent ?? '';
-    expect(text.indexOf('#1 · INITIAL')).toBeLessThan(text.indexOf('#2 · EXPLICIT_REFRESH'));
-    expect(text.indexOf('#2 · EXPLICIT_REFRESH')).toBeLessThan(text.indexOf('#3 · EXPLICIT_REFRESH'));
-    expect(text).toContain('TIMEOUT · NOT_ATTEMPTED');
-    expect(text).toContain('EMPTY · NOT_ATTEMPTED');
+    expect(text.indexOf('#1 · Initial Context')).toBeLessThan(text.indexOf('#2 · Explicit Context refresh'));
+    expect(text.indexOf('#2 · Explicit Context refresh')).toBeLessThan(text.indexOf('#3 · Explicit Context refresh'));
+    expect(text).toContain('Context timed out');
+    expect(text).toContain('Context empty');
+  });
+
+  it('keeps the selected historical Exposure and feedback draft while authoritative detail refreshes', async () => {
+    const attempts: AgentRunDetailResponse['exposures'] = [
+      detail.exposures[0]!,
+      {
+        ...detail.exposures[0]!,
+        exposureId: 'exposure-2',
+        attemptNo: 2,
+        requestKind: 'EXPLICIT_REFRESH',
+        outcome: 'TIMEOUT',
+        contextPackIdentity: null,
+        contextPackId: null,
+      },
+      {
+        ...detail.exposures[0]!,
+        exposureId: 'exposure-3',
+        attemptNo: 3,
+        requestKind: 'EXPLICIT_REFRESH',
+        outcome: 'EMPTY',
+        contextPackIdentity: 'pack-3',
+        contextPackId: 'pack-id-3',
+      },
+    ];
+    mocks.inspectRun
+      .mockResolvedValueOnce({ ...detail, exposures: attempts })
+      .mockResolvedValueOnce({
+        ...detail,
+        run: { ...detail.run, revision: 5 },
+        exposures: attempts,
+      })
+      .mockResolvedValueOnce({
+        ...detail,
+        run: { ...detail.run, revision: 6 },
+        exposures: attempts,
+      });
+    await renderInspector();
+
+    const firstAttempt = button(container, '#1 · Initial Context');
+    const latestAttempt = button(container, '#3 · Explicit Context refresh');
+    expect(latestAttempt.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => firstAttempt.click());
+    expect(firstAttempt.getAttribute('aria-pressed')).toBe('true');
+    await act(async () => button(container, 'Record feedback').click());
+    const target = container.querySelector<HTMLSelectElement>('#run-feedback-target');
+    const text = container.querySelector<HTMLTextAreaElement>('#run-feedback-text');
+    if (target === null || text === null) throw new Error('Feedback form missing');
+    expect(target.value).toBe('exposure-1');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(text, 'Keep the historical attempt selected.');
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(mocks.inspectRun).toHaveBeenLastCalledWith('run-1', expect.any(AbortSignal));
+    expect(firstAttempt.getAttribute('aria-pressed')).toBe('true');
+    expect(target.value).toBe('exposure-1');
+    expect(text.value).toBe('Keep the historical attempt selected.');
+
+    await renderView('run-1', 'zh', 'session-1:4:2', 'session-1');
+    expect(button(container, '#1 · 初始 Context').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector<HTMLSelectElement>('#run-feedback-target')?.value).toBe('exposure-1');
+    expect(container.querySelector<HTMLTextAreaElement>('#run-feedback-text')?.value).toBe('Keep the historical attempt selected.');
+
+    await renderView('run-1', 'en', 'session-1:5:2', 'session-1');
+    expect(button(container, '#1 · Initial Context').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector<HTMLSelectElement>('#run-feedback-target')?.value).toBe('exposure-1');
+    expect(container.querySelector<HTMLTextAreaElement>('#run-feedback-text')?.value).toBe('Keep the historical attempt selected.');
+    expect(mocks.inspectRun).toHaveBeenCalledTimes(3);
+  });
+
+  it('clears transient feedback state when the browser session identity changes', async () => {
+    mocks.inspectRun.mockResolvedValueOnce(detail).mockResolvedValueOnce(detail);
+    await renderInspector();
+    await act(async () => button(container, 'Record feedback').click());
+    const text = container.querySelector<HTMLTextAreaElement>('#run-feedback-text');
+    if (text === null) throw new Error('Feedback form missing');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(text, 'Do not cross sessions.');
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    await renderView('run-1', 'en', 'session-2:4:2', 'session-2');
+
+    expect(container.querySelector('#run-feedback-text')).toBeNull();
+    expect(container.textContent).not.toContain('Do not cross sessions.');
+    expect(button(container, 'Record feedback')).toBeTruthy();
+  });
+
+  it('discards an in-flight feedback response after the browser session identity changes', async () => {
+    const pendingFeedback = deferred<Awaited<ReturnType<typeof mocks.recordFeedback>>>();
+    mocks.inspectRun.mockResolvedValueOnce(detail).mockResolvedValueOnce(detail);
+    mocks.recordFeedback.mockReturnValueOnce(pendingFeedback.promise);
+    await renderInspector();
+    await act(async () => button(container, 'Record feedback').click());
+    const text = container.querySelector<HTMLTextAreaElement>('#run-feedback-text');
+    if (text === null) throw new Error('Feedback form missing');
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+      setter?.call(text, 'Response belongs to the old session.');
+      text.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => button(container, 'Save to Sources and link to run').click());
+
+    await renderView('run-1', 'en', 'session-2:4:2', 'session-2');
+    await act(async () => {
+      pendingFeedback.resolve({
+        created: true,
+        state: 'ACTIVE',
+        runId: 'run-1',
+        runRevision: 5,
+        exposureId: 'exposure-1',
+        commandId: '11111111-1111-4111-8111-111111111111',
+        sourceId: 'old-session-source',
+        sourceRevisionId: 'old-session-source-revision',
+        evidenceId: 'old-session-evidence',
+        evidenceSpanId: 'old-session-span',
+      });
+      await pendingFeedback.promise;
+    });
+
+    expect(container.textContent).not.toContain('old-session-source');
+    expect(container.querySelector('#run-feedback-text')).toBeNull();
+    expect(button(container, 'Record feedback')).toBeTruthy();
+  });
+
+  it('loads one selected Pack on demand and navigates exact Source and current Cognition owners', async () => {
+    await renderInspector();
+
+    await act(async () => button(container, 'View exact Context basis').click());
+
+    expect(mocks.contextPackExplanation).toHaveBeenCalledWith('pack-id-1', undefined, expect.any(AbortSignal));
+    expect(container.textContent).toContain('Frozen Context · pack-1');
+    expect(container.textContent).toContain('Historical revision · revision-1');
+    const cognition = button(container, 'Open current Cognition');
+    await act(async () => cognition.click());
+    expect(mocks.openInspector).toHaveBeenCalledWith({ kind: 'cognition', id: 'cognition-1' }, cognition, '/hive');
+    const evidence = button(container, 'Open exact evidence 1 · BASIS');
+    await act(async () => evidence.click());
+    expect(mocks.openInspector).toHaveBeenCalledWith({ kind: 'source', id: 'source-1', evidenceSpanId: 'span-1' }, evidence, '/sources');
+  });
+
+  it('shows expired Pack content without replacing the exact historical revision reference', async () => {
+    mocks.inspectRun.mockResolvedValueOnce({
+      ...detail,
+      exposures: [{ ...detail.exposures[0]!, contextPackId: null }],
+    });
+    await renderInspector();
+
+    expect(container.textContent).toContain('Expired');
+    expect(container.textContent).toContain('revision-1');
+    expect(container.textContent).not.toContain('View exact Context basis');
+    expect(mocks.contextPackExplanation).not.toHaveBeenCalled();
+  });
+
+  it('renders a deleted Run as deleted rather than as an empty or successful record', async () => {
+    mocks.inspectRun.mockRejectedValueOnce(new ApiCommandError('AGENT_RUN_NOT_FOUND', 410, undefined));
+    await renderInspector();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('Deleted');
+    expect(container.textContent).not.toContain('No Context delivery');
   });
 
   it('uses the detail cursor to append exact fact references', async () => {
@@ -299,6 +480,18 @@ describe('RunInspectorContent', () => {
     expect(container.textContent).toContain('revision-1');
     expect(container.textContent).toContain('revision-2');
     expect(container.textContent).not.toContain('Load more fact references');
+  });
+
+  it('reports a fact page failure in Facts without leaking it into deletion controls', async () => {
+    mocks.inspectRun.mockResolvedValueOnce({ ...detail, nextFactCursor: 'older-facts' });
+    mocks.listRunFacts.mockRejectedValueOnce(new ApiCommandError('FACTS_UNAVAILABLE', 503, undefined));
+    await renderInspector();
+
+    const loadMore = button(container, 'Load more fact references');
+    await act(async () => loadMore.click());
+
+    expect(loadMore.closest('section')?.querySelector('[role="alert"]')?.textContent).toContain('FACTS_UNAVAILABLE');
+    expect(button(container, 'Preview deletion').closest('section')?.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('keeps coordination end, external stop and bounded suggestion dismissal as separate controls', async () => {
@@ -343,7 +536,7 @@ describe('RunInspectorContent', () => {
 
     await act(async () => button(container, 'Request external Agent stop').click());
     expect(mocks.stopRun).toHaveBeenCalledWith('run-1');
-    expect(mocks.inspectRun).toHaveBeenLastCalledWith('run-1');
+    expect(mocks.inspectRun).toHaveBeenLastCalledWith('run-1', expect.any(AbortSignal));
     expect(container.textContent).toContain('The external Agent cannot be stopped here');
     expect(container.textContent).toContain('End Sapilume coordination');
 
@@ -383,7 +576,7 @@ describe('RunInspectorContent', () => {
     await renderInspector();
 
     await act(async () => button(container, 'End Sapilume coordination').click());
-    expect(mocks.inspectRun).toHaveBeenLastCalledWith('run-1');
+    expect(mocks.inspectRun).toHaveBeenLastCalledWith('run-1', expect.any(AbortSignal));
     await act(async () => button(container, 'End Sapilume coordination').click());
 
     const firstAttempt = mocks.endCoordination.mock.calls[0]?.[1] as { commandId: string; expectedRevision: number };
@@ -521,7 +714,7 @@ describe('RunInspectorContent', () => {
     await renderInspector();
 
     await act(async () => button(container, 'Review the relevant settings or evidence').click());
-    await act(async () => root.render(<RunInspectorContent runId="run-2" locale="en" />));
+    await renderView('run-2', 'en', 'session-1:4:2', 'session-1');
     await act(async () => oldExplanation.resolve(explanation));
 
     expect(container.textContent).toContain('registration-claude');
@@ -558,7 +751,7 @@ describe('RunInspectorContent', () => {
       button(container, 'Request external Agent stop').click();
       button(container, 'Dismiss this suggestion type').click();
     });
-    await act(async () => root.render(<RunInspectorContent runId="run-2" locale="en" />));
+    await renderView('run-2', 'en', 'session-1:4:2', 'session-1');
     await act(async () => {
       end.resolve({ runId: 'run-1', runRevision: 5, outcome: 'ENDED', changed: true, closeReason: 'USER_END_COORDINATION' });
       stop.resolve({ runId: 'run-1', outcome: 'UNSUPPORTED_BY_CONNECTOR', detail: 'stale stop result' });
@@ -626,7 +819,7 @@ describe('RunInspectorContent', () => {
     await act(async () => button(container, 'Load more fact references').click());
     const signal = mocks.listRunFacts.mock.calls[0]![2] as AbortSignal;
 
-    await act(async () => root.render(<RunInspectorContent runId="run-2" locale="en" />));
+    await renderView('run-2', 'en', 'session-1:4:2', 'session-1');
     expect(signal.aborted).toBe(true);
     await act(async () =>
       resolveFacts({
@@ -679,7 +872,7 @@ describe('RunInspectorContent', () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('The request failed.');
 
     mocks.inspectRun.mockResolvedValueOnce({ ...detail, run: { ...detail.run, runId: 'run-2' }, exposures: [], facts: [] });
-    await act(async () => root.render(<RunInspectorContent runId="run-2" locale="en" />));
+    await renderView('run-2', 'en', 'session-1:4:2', 'session-1');
     expect(container.textContent).toContain('No Context delivery');
     expect(container.textContent).toContain('No fact references are available yet.');
 

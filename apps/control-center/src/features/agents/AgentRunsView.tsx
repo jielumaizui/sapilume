@@ -7,6 +7,7 @@ import { StatusBadge } from '../../components/StatusBadge';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { translateAgent as t } from '../../i18n/agents';
 import styles from './agents.module.css';
+import { runContextStateText, runFeedbackCountText } from './run-presentation';
 
 type RunSummary = AgentRunsResponse['items'][number];
 
@@ -14,7 +15,15 @@ function dateTime(value: number, locale: Locale): string {
   return new Intl.DateTimeFormat(locale === 'zh' ? 'zh-CN' : 'en', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
 }
 
-export function AgentRunsView({ locale, agents }: { locale: Locale; agents: readonly { readonly id: string; readonly name: string }[] }) {
+export function AgentRunsView({
+  locale,
+  agents,
+  authorityRevision,
+}: {
+  locale: Locale;
+  agents: readonly { readonly id: string; readonly name: string }[];
+  authorityRevision: string;
+}) {
   const { openInspector } = useInspector();
   const [agentRegistrationId, setAgentRegistrationId] = useState('');
   const [state, setState] = useState<'' | 'OPEN' | 'ENDED'>('');
@@ -24,15 +33,19 @@ export function AgentRunsView({ locale, agents }: { locale: Locale; agents: read
   const [canLoadNewer, setCanLoadNewer] = useState(false);
   const generation = useRef(0);
   const activeRequest = useRef<AbortController | null>(null);
+  const activeAuthorityRevision = useRef(authorityRevision);
   const currentCursor = useRef<string | undefined>(undefined);
   const newerCursors = useRef<Array<string | undefined>>([]);
+  const heading = useRef<HTMLHeadingElement>(null);
+  activeAuthorityRevision.current = authorityRevision;
 
   const load = useCallback(
-    (cursor?: string, navigation: 'RESET' | 'REFRESH' | 'OLDER' | 'NEWER' = 'RESET') => {
+    (cursor?: string, navigation: 'RESET' | 'REFRESH' | 'OLDER' | 'NEWER' = 'RESET', focusArchive = false) => {
       activeRequest.current?.abort();
       const controller = new AbortController();
       activeRequest.current = controller;
       const currentGeneration = ++generation.current;
+      const requestedAuthorityRevision = authorityRevision;
       setLoading(true);
       setError(null);
       void agentRuntimeClient
@@ -47,29 +60,34 @@ export function AgentRunsView({ locale, agents }: { locale: Locale; agents: read
         )
         .then(
           (response) => {
-            if (!controller.signal.aborted && generation.current === currentGeneration) {
+            if (!controller.signal.aborted && generation.current === currentGeneration && activeAuthorityRevision.current === requestedAuthorityRevision) {
               if (navigation === 'RESET') newerCursors.current = [];
               if (navigation === 'OLDER') newerCursors.current.push(currentCursor.current);
               if (navigation === 'NEWER') newerCursors.current.pop();
               currentCursor.current = cursor;
               setCanLoadNewer(newerCursors.current.length > 0);
               setPage(response);
+              if (focusArchive) requestAnimationFrame(() => heading.current?.focus());
             }
           },
           (failure) => {
-            if (!controller.signal.aborted && generation.current === currentGeneration) setError(failure);
+            if (!controller.signal.aborted && generation.current === currentGeneration && activeAuthorityRevision.current === requestedAuthorityRevision)
+              setError(failure);
           },
         )
         .finally(() => {
-          if (!controller.signal.aborted && generation.current === currentGeneration) setLoading(false);
+          if (!controller.signal.aborted && generation.current === currentGeneration && activeAuthorityRevision.current === requestedAuthorityRevision)
+            setLoading(false);
         });
     },
-    [agentRegistrationId, state],
+    [agentRegistrationId, authorityRevision, state],
   );
 
   useEffect(() => {
+    setPage({ items: [], nextCursor: null });
     load(undefined, 'RESET');
-    const refresh = () => load(currentCursor.current, 'REFRESH');
+    const refresh = (event?: Event) =>
+      load(currentCursor.current, 'REFRESH', event instanceof CustomEvent && (event.detail as { focusArchive?: unknown } | null)?.focusArchive === true);
     window.addEventListener('focus', refresh);
     window.addEventListener('sapilume:agent-runs-changed', refresh);
     return () => {
@@ -82,10 +100,12 @@ export function AgentRunsView({ locale, agents }: { locale: Locale; agents: read
   const agentName = (run: RunSummary) => agents.find((agent) => agent.id === run.agentRegistrationId)?.name ?? run.agentRegistrationId;
 
   return (
-    <section className={styles.runArchive} aria-labelledby="agent-runs-heading">
+    <section className={styles.runArchive} aria-labelledby="agent-runs-heading" aria-busy={loading}>
       <div className={styles.runToolbar}>
         <div>
-          <h2 id="agent-runs-heading">{t('agentRunsTitle', locale)}</h2>
+          <h2 ref={heading} id="agent-runs-heading" tabIndex={-1}>
+            {t('agentRunsTitle', locale)}
+          </h2>
           <p>{t('agentRunsBoundary', locale)}</p>
         </div>
         <button type="button" disabled={loading} onClick={() => load(currentCursor.current, 'REFRESH')}>
@@ -132,7 +152,10 @@ export function AgentRunsView({ locale, agents }: { locale: Locale; agents: read
                   {t(run.observability === 'OBSERVABLE' ? 'agentRunObservable' : 'agentRunUnobservable', locale)}
                 </StatusBadge>
               </span>
-              <small>{run.latestContext?.outcome ?? t('agentRunNoContext', locale)}</small>
+              <span className={styles.runMeta}>
+                <small>{runContextStateText(run.latestContext, locale)}</small>
+                <small>{runFeedbackCountText(run.feedbackCount, locale)}</small>
+              </span>
             </button>
           </li>
         ))}

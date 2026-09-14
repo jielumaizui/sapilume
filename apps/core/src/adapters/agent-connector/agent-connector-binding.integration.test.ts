@@ -538,6 +538,7 @@ describe('shared Agent connector binding', () => {
       outcome: 'EMPTY',
       contextText: '',
     });
+    expect(delivered.explanationSummary).not.toHaveProperty('packId');
     if (delivered.runId === null || delivered.exposureId === null) throw new Error('Context attempt identity was not returned');
 
     await expect(

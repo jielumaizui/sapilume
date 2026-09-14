@@ -422,8 +422,14 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     packs: contextDatabase.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')!.count,
     runs: contextDatabase.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')!.count,
     deliveries: contextDatabase.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')!.count,
+    factLinks: contextDatabase.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links')!.count,
   });
   const rowsBeforeTimeout = rowCounts();
+  const rowsAfterTwoTimeouts = {
+    ...rowsBeforeTimeout,
+    runs: rowsBeforeTimeout.runs + 2,
+    deliveries: rowsBeforeTimeout.deliveries + 2,
+  };
   let timeoutMs: number;
   let timeoutReplacements: Array<{ pid: number; rssBytes: number }>;
   if (process.platform !== 'win32') {
@@ -434,7 +440,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     const timedOut = await Promise.all([deliver(), deliver()]);
     timeoutMs = performance.now() - timeoutStarted;
     expect(timedOut.map(deliveryOutcome)).toEqual(['TIMEOUT', 'TIMEOUT']);
-    expect(rowCounts()).toEqual(rowsBeforeTimeout);
+    expect(rowCounts()).toEqual(rowsAfterTwoTimeouts);
     await waitForExit(stoppedWorkers.map((worker) => worker.pid));
     timeoutReplacements = childProcesses();
     expect(timeoutReplacements.some((worker) => !stoppedWorkers.some((old) => old.pid === worker.pid))).toBe(true);
@@ -475,7 +481,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
       const timedOut = await Promise.all([timeoutDeliver(), timeoutDeliver()]);
       timeoutMs = performance.now() - timeoutStarted;
       expect(timedOut.map(deliveryOutcome)).toEqual(['TIMEOUT', 'TIMEOUT']);
-      expect(rowCounts()).toEqual(rowsBeforeTimeout);
+      expect(rowCounts()).toEqual(rowsAfterTwoTimeouts);
       await waitForExit(
         stalledWorkers.map((worker) => worker.pid),
         timeoutWorkerCommand,

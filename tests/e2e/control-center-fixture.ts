@@ -89,6 +89,7 @@ export async function runCodexHook(payload: Record<string, unknown>, bridgeReque
   await waitForProcessExit(child, 'Codex hook bridge');
   if (process.platform === 'win32') expect(await processOwner.waitForChildClose(child, 2_000), 'Hook stdio did not close').toBe(true);
   expect(child.exitCode, stderr).toBe(0);
+  expect(stderr).not.toContain('sapilume-codex hook:');
   const line = stdout.trim().split('\n').at(-1);
   if (line === undefined) throw new Error(`Hook emitted no response: ${stderr}`);
   return JSON.parse(line) as Record<string, unknown>;

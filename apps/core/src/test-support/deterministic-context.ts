@@ -60,6 +60,7 @@ export class DeterministicContextPort implements ContextPort {
         truncated: prepared.truncated,
       },
       summary: {
+        packId: prepared.packId,
         includedCount: prepared.items.length,
         excludedCount: prepared.decisions.filter((decision) => decision.outcome === 'EXCLUDED').length,
         truncated: prepared.truncated,

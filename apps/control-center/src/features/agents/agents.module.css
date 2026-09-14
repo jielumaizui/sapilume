@@ -227,6 +227,41 @@
   color: var(--muted);
 }
 
+.runMeta {
+  display: grid;
+  min-width: 11rem;
+  gap: 4px;
+  text-align: right;
+}
+
+.runExposureList {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.runExposureList button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+
+.runExposureList li {
+  display: grid;
+  gap: 4px;
+}
+
+.runExposureList small {
+  color: var(--muted);
+}
+
+.runExposureList button[aria-pressed='true'] {
+  border-color: var(--forest);
+  background: color-mix(in srgb, var(--forest) 9%, var(--surface));
+}
+
 @media (max-width: 720px) {
   .runList button {
     align-items: flex-start;
@@ -237,5 +272,16 @@
 @media (max-width: 1199px) {
   .connectionGrid {
     grid-template-columns: 1fr;
+  }
+
+  .runList button {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .runMeta {
+    grid-column: 1 / -1;
+    min-width: 0;
+    text-align: left;
   }
 }

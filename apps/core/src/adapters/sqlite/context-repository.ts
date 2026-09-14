@@ -341,6 +341,7 @@ export class SqliteContextRepository implements ContextRepository {
       )
       .flatMap((row) => JSON.parse(row.reason_codes_json) as string[]);
     return {
+      packId: pack.pack_id,
       includedCount: counts?.included ?? 0,
       excludedCount: counts?.excluded ?? 0,
       truncated: pack.truncated === 1,

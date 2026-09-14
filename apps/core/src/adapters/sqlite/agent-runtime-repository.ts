@@ -322,6 +322,24 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     return latest;
   }
 
+  feedbackCountsForRuns(runIds: readonly string[]): ReadonlyMap<string, number> {
+    if (runIds.length === 0) return new Map();
+    const placeholders = runIds.map(() => '?').join(', ');
+    const rows = this.db.all<{ run_id: string; feedback_count: number }>(
+      `SELECT run_id, COUNT(*) AS feedback_count
+       FROM ar_run_fact_links
+       WHERE kind = 'USER_FEEDBACK' AND run_id IN (${placeholders})
+       GROUP BY run_id`,
+      ...runIds,
+    );
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      if (!Number.isSafeInteger(row.feedback_count) || row.feedback_count < 0) throw new AgentRuntimeStateCorrupt();
+      counts.set(row.run_id, row.feedback_count);
+    }
+    return counts;
+  }
+
   inspectRun(runId: string, factLimit: number) {
     return this.db.transaction(() => {
       const run = this.findRunById(runId);

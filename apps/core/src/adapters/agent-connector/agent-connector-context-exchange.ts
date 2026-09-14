@@ -281,6 +281,7 @@ export class AgentConnectorContextExchange {
         exposureId: delivered.delivery.exposureId,
       };
     }
+    const explanationSummary = this.dependencies.agentRuntime.explanationSummary(delivered.record, delivered.delivery);
     return {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       outcome: delivered.delivery.outcome,
@@ -288,7 +289,15 @@ export class AgentConnectorContextExchange {
       contextPackIdentity: delivered.delivery.contextPackIdentity,
       runId: delivered.record.runId,
       exposureId: delivered.delivery.exposureId,
-      explanationSummary: this.dependencies.agentRuntime.explanationSummary(delivered.record, delivered.delivery),
+      explanationSummary:
+        explanationSummary === null
+          ? null
+          : {
+              includedCount: explanationSummary.includedCount,
+              excludedCount: explanationSummary.excludedCount,
+              truncated: explanationSummary.truncated,
+              reasonCodes: explanationSummary.reasonCodes,
+            },
     };
   }
 

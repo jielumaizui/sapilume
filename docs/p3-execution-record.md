@@ -2,7 +2,7 @@
 
 > 本文件只记录产品仓当前可复核事实、切片状态与验收证据。P3 的设计真值仍位于桌面蓝图仓；本文件不复制设计，不以计划项、文件存在或历史绿色替代当前实现与测试。
 >
-> 当前产品 standing：`P3_04_IMPLEMENTED / P3_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`
+> 当前产品 standing：`P3_05_IMPLEMENTED / P3_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`
 
 ## 1. 冻结基线（P3-00）
 
@@ -37,7 +37,7 @@
 | 3 | P3-02 Codex MCP 显式刷新 | IMPLEMENTED | 仅 Codex 的既有 MCP server 暴露显式工具；同一 Run 最多两次 refresh，失败计数且不自动注入 |
 | 4 | P3-03 用户反馈与便携保存 | IMPLEMENTED | exact grant、Source 正文、精确 Run link 在一个事务完成；portable/SAPBK02 语义已验证 |
 | 5 | P3-04 协调控制与确定性建议 | IMPLEMENTED | AR 持久 end command/dismissal；纯规则只显示当前最高优先级建议；stop 保持独立真实结果 |
-| 6 | P3-05 任务阅读体验与缓存 | NOT_STARTED | 当前已具备 01—04 所需真实 UI；完整阅读、缓存、可访问性与规模体验尚未开始 |
+| 6 | P3-05 任务阅读体验与缓存 | IMPLEMENTED | 既有 archive/Inspector/transport/cache 完成有界阅读、精确历史依据、诚实状态、交互保持和真实浏览器可访问性 |
 | 7 | P3-06 完整本地验收与交付 | NOT_STARTED | 不由 P3-01 局部门禁冒充 P3_LOCAL_IMPLEMENTED |
 
 ## 4. P3-01 初始 change ledger
@@ -191,15 +191,48 @@
 | 全局不变量 | C07 静态合同 28/28；P2 adverse behavior 覆盖 141 个可执行测试文件；526/526 活动 mutation 全部被杀；整门 exit 0 |
 | 真实用户链路 | C08 P3 Playwright 1/1：compiled production Core/SQLite/HTTP/Web 与真实 Codex Hook 串联 Context、建议、bodyless dismissal、独立 stop、用户 end、feedback 和 Run 删除，8.4s 通过 |
 
-## 9. 旧路径归零
+## 9. P3-05 change ledger、实现与验证
+
+### 9.1 完整分母与 owner
+
+- 需求：A17、A20，并补 A02、A09、A11、A13、A15、A18。列表默认 50/最大 100，稳定 keyset；详情最多三次 Exposure、首屏最多 50 refs，事实独立分页；五档宽度、真实 Chrome 150% 缩放、双语/双主题、Reduce Motion、键盘、Back 与焦点恢复进入实际浏览器分母。
+- Canonical owner 不变：AgentRuntime 提供 Run/Exposure/fact snapshot 与反馈聚合，Context 提供 exact Pack explanation，Source/Cognition 仍各自提供正文；Web 只保存当前页面的有界筛选、选中项、反馈草稿和请求代次。
+- 必须删除/禁止：静态假任务、假费用/成功、占位能力、第二 API client、无界预取、持久反馈草稿、推送/轮询服务、失效响应覆盖新选择，以及用 current head 冒充过期历史 revision。
+
+### 9.2 实现事实
+
+- archive 复用现有 keyset route，加入 Agent/state 筛选、反馈数量和诚实 Context 状态；权限/删除 revision 进入读取身份，进入页、筛选、窗口 focus、命令成功和手动刷新触发权威读取。Abort、请求代次和 session/run identity 三层检查阻止旧响应或旧窗口会话写回新状态，离开页面即取消。
+- Inspector 在同一详情 snapshot 中读取 Run、最多三次 Exposure 与首屏 refs；用户可键盘选择旧 Exposure，事实另行分页。复用 `RunContextExplanation` 按 exact `contextPackId` 懒读冻结 Pack、纳入/排除决定和 Source refs；Pack 清理后只显示 EXPIRED 与既有历史 revision refs，不回退到当前 Cognition head。
+- 未采集、未授权、TIMEOUT、UNAVAILABLE、UNOBSERVABLE、ENDED、DELETED、EXPIRED 均有独立中英文语义；terminal 不显示成功，未提供费用时不显示 0。主题、语言和新记录刷新不清除所选 Exposure、反馈目标或草稿；Back/关闭恢复 archive 焦点和滚动锚点。
+- feedback count 由 AgentRuntime repository 对当前最多 100 个 Run 做一次有界聚合，不增加 schema、缓存或第二 owner。内部 Context summary 的 `packId` 只供 Web 精确历史读取；Connector v15 映射继续只暴露既有四个 summary 字段，未升级协议或泄漏内部字段。
+- UI 使用既有 Lumen Garden token/Inspector/typed client；四个纯展示区原样移入相邻的 `RunInspectorSections.tsx`，controller 从 775 行降至 497 行，状态、请求与 mutation owner 仍集中在一个组件，没有新增抽象层或孤岛状态。
+
+### 9.3 当前验证
+
+全部命令由锁定 Node.js `24.19.0` / pnpm `10.30.3` runner 启动，使用隔离临时目录、临时 Core 和合成内容；没有读取当前用户 Agent profile、真实内容或 Keychain/launchd。
+
+| 组 | 实际结果 |
+| --- | --- |
+| C01 | `build`、`typecheck`、`check:source-quality` exit 0；877 个文件 lint 与 9 个源码质量 meta test 通过，无超限函数/文件 |
+| C04 | AR route 9/9；Control Center 68 files、449/449；旧 Exposure、草稿/目标保持、筛选/分页失败归属、authority/session race、删除聚焦和 exact Pack EXPIRED 均有语义断言 |
+| C07 | `check:p2-standing --blueprint-root /Users/zhuwei/Desktop/sapilume系统蓝图`：34 pass / 1 Windows-only skip，产品、蓝图、manifest 与 migration/Connector 投影一致 |
+| C08 | stable runtime build 通过；P3 Playwright 2/2 经 compiled production Core/SQLite/HTTP/Web 和真实隔离 Codex Hook 通过，覆盖五档宽度、四种语言/主题组合、Reduce Motion、键盘、Back、Axe 与真实 Chrome 150% 缩放 |
+| 受影响性能 | `test:performance:p1-global:context` 1000 corpus、3 warmup/30 samples 通过；p95 20.760ms、max 23.846ms，TIMEOUT 1506.791ms；两次 timeout 只持久 AR failure metadata，Pack 与 fact refs 不增长 |
+| 普通整门与全局链路 | 根 `pnpm test`：Core 320 files / 2086 tests、Control Center 68 files / 449 tests 及六 connector/bridge 全部通过；`check:p1-global-invariants` 28/28 静态合同、141 个 adverse behavior 文件、526/526 mutation 通过；既有 Agent 接入、DataUse 与 Cognition E2E 关键路径通过 |
+
+真实 E2E 首轮依次暴露并根修三个问题：内部 `packId` 泄漏到 Connector v15 strict response；语言 active 状态在 hover 时降为 1.19:1 对比度；旧 Cognition E2E 用瞬时消息数量和单 Run 假设制造竞态。修复分别落在 wire 映射、原主题 token 状态和按精确 stopped Run identity 的强语义断言；未加 fallback、retry、等待洗绿或弱化断言。侧向复核又发现 facts 分页失败误用删除错误状态；现已分离 error owner、在 Facts 区显示并加入 reject 负向断言。性能门也纠正了旧 P1 oracle：设计要求 TIMEOUT 保存 AR failure metadata，而 Context Pack/内容/refs 为零提交，测试现在同时断言两侧真实边界。
+
+最终跨仓检查首次运行暴露 standing canonical owner 的 `p3Summary()` 只枚举到 P3-04，因而把合法 P3-05 matrix 回落投影为旧 P2-06I。修复直接扩展唯一顺序状态机的 P3-05 `IN_PROGRESS/IMPLEMENTED` 分支，并加入两态负向保护；migration、restore schema 与 Connector 继续精确绑定 36/36/v15，未通过回退文档、放宽检查或预写 P3-06 绕过。
+
+## 10. 旧路径归零
 
 对活动 production 源码的精确搜索确认 D01—D08、D14 已归零：不存在 `purgeAllCoordination`、`deleteAllRuns`、`findLatestOpenRunForSession`、`beginTurnAndDeliverContext`、session-only replay 或活动 Connector v14 consumer/producer。历史 migration 0014 的 `migration.version === 14` 后处理与历史文档不属于 Connector 回退路径，予以保留。
 
-## 10. 独立未验证边界
+## 11. 独立未验证边界
 
 以下均为 `NOT_RUN`/未授权，不能由上述本地结果代签：
 
 - P2/P3 Windows x64 remote 8 cells 与至少一台物理 x64 实机；Windows ARM64 不在支持分母。
 - macOS-real Keychain/launchd、当前用户任一 Agent profile/hook/plugin/MCP、真实用户或真实远程内容。
 - actual reset、当前用户环境 cutover、production signing、release 与用户视觉签收。
-- P3-05—P3-06、Action、Evolution 和完整 V1。
+- P3-06、Action、Evolution 和完整 V1。

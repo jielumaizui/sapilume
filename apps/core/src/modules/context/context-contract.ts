@@ -282,6 +282,7 @@ export interface ContextPackSnapshot {
 }
 
 export interface ContextExplanationSummary {
+  readonly packId: string;
   readonly includedCount: number;
   readonly excludedCount: number;
   readonly truncated: boolean;

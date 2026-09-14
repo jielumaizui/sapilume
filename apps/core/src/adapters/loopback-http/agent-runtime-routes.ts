@@ -44,7 +44,7 @@ function decodeCursor(cursor: string | undefined, schema: typeof RunCursorSchema
   return { createdAtMs: parsed[1], id: parsed[2] };
 }
 
-function runSummary(run: RunCoordinationRecord, latest: ContextExposureRecord | null) {
+function runSummary(run: RunCoordinationRecord, latest: ContextExposureRecord | null, feedbackCount: number) {
   return {
     runId: run.runId,
     agentRegistrationId: run.agentRegistrationId,
@@ -59,6 +59,7 @@ function runSummary(run: RunCoordinationRecord, latest: ContextExposureRecord | 
     createdAtMs: run.createdAtMs,
     lastObservedAtMs: run.lastObservedAtMs,
     closedAtMs: run.closedAtMs,
+    feedbackCount,
     latestContext: latest === null ? null : { exposureId: latest.exposureId, status: latest.status, outcome: latest.outcome, handoff: latest.handoff },
   };
 }
@@ -175,8 +176,9 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
       limit: parsed.data.limit,
     });
     const latestExposures = options.agentRuntime.latestExposuresForRuns(page.runs.map((run) => run.runId));
+    const feedbackCounts = options.agentRuntime.feedbackCountsForRuns(page.runs.map((run) => run.runId));
     return AgentRunsResponseSchema.parse({
-      items: page.runs.map((run) => runSummary(run, latestExposures.get(run.runId) ?? null)),
+      items: page.runs.map((run) => runSummary(run, latestExposures.get(run.runId) ?? null, feedbackCounts.get(run.runId) ?? 0)),
       nextCursor: page.nextCursor === null ? null : encodeCursor([1, page.nextCursor.createdAtMs, page.nextCursor.runId]),
     });
   });
@@ -191,9 +193,13 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
     const response = options.transaction(() => {
       const inspection = options.agentRuntime.inspectRun(params.data.runId, 50);
       if (inspection === null) return null;
+      const feedbackCount = options.agentRuntime.feedbackCountsForRuns([inspection.run.runId]).get(inspection.run.runId) ?? 0;
       return AgentRunDetailResponseSchema.parse({
-        run: runSummary(inspection.run, inspection.exposures.at(-1) ?? null),
-        exposures: inspection.exposures.map(({ runId: _runId, requestId: _requestId, ...exposure }) => exposure),
+        run: runSummary(inspection.run, inspection.exposures.at(-1) ?? null, feedbackCount),
+        exposures: inspection.exposures.map(({ runId: _runId, requestId: _requestId, ...exposure }) => ({
+          ...exposure,
+          contextPackId: options.agentRuntime.explanationSummary(inspection.run, exposure)?.packId ?? null,
+        })),
         facts: inspection.facts.map(factView),
         nextFactCursor: inspection.nextFactCursor === null ? null : encodeCursor([1, inspection.nextFactCursor.createdAtMs, inspection.nextFactCursor.linkId]),
         suggestion: currentSuggestion(context, inspection),

@@ -11,6 +11,7 @@ import { useInspector } from '../../inspector/InspectorProvider';
 import { resolveInspectorEntity } from '../../inspector/inspector-model';
 import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import { useSession } from '../../session/SessionProvider';
+import { sessionCacheRevision, sessionIdentity } from '../../session/session-state';
 import styles from './inspector.module.css';
 
 const FOCUSABLE = [
@@ -57,6 +58,7 @@ export function InspectorPanel() {
   const [languageBusy, setLanguageBusy] = useState(false);
   const [languageError, setLanguageError] = useState<unknown | null>(null);
   const locale = session?.userControl.locale ?? 'en';
+  const runAuthorityRevision = sessionCacheRevision(session, 'hive');
   const entity = useMemo(() => (session === null || descriptor === null ? null : resolveInspectorEntity(session, descriptor)), [descriptor, session]);
 
   useEffect(() => {
@@ -167,7 +169,12 @@ export function InspectorPanel() {
             {entity?.kind === 'agent' ? (
               <AgentInspectorContent agent={entity.value} locale={locale} dataUses={session.dataUses} />
             ) : descriptor.kind === 'agent-run' ? (
-              <RunInspectorContent runId={descriptor.id} locale={locale} />
+              <RunInspectorContent
+                runId={descriptor.id}
+                locale={locale}
+                authorityRevision={runAuthorityRevision}
+                interactionIdentity={sessionIdentity(session)}
+              />
             ) : entity?.kind === 'needs-attention' ? (
               <NeedsAttentionInspectorContent issue={entity.value} locale={locale} onDismissed={closeInspector} />
             ) : entity?.kind === 'diagnostic-activity' ? (
