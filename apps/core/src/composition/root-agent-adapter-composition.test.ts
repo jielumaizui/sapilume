@@ -200,6 +200,26 @@ describe('root Agent adapter composition', () => {
       ['opencode', true],
       ['cline', true],
     ]);
+    expect(
+      [
+        core.stack.claudeCodeAdapter,
+        core.stack.codexAdapter,
+        core.stack.openClawAdapter,
+        core.stack.hermesAdapter,
+        core.stack.openCodeAdapter,
+        core.stack.clineAdapter,
+      ].map((adapter) => {
+        const descriptor = adapter.descriptor();
+        return [descriptor.agentType, descriptor.contextRefreshSurface];
+      }),
+    ).toEqual([
+      ['claude-code', 'NONE'],
+      ['codex', 'EXPLICIT_MCP_TOOL'],
+      ['openclaw', 'NONE'],
+      ['hermes', 'NONE'],
+      ['opencode', 'NONE'],
+      ['cline', 'NONE'],
+    ]);
   });
 
   it('keeps two provider ports scoped through Context revocation and Source deletion', async () => {

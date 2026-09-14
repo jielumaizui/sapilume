@@ -3,13 +3,20 @@ import {
   type AgentConnectorContextDeliveryRequest,
   type AgentConnectorContextDeliveryResponse,
   type AgentConnectorContextReplayRequest,
+  type AgentConnectorRunContextRequest,
+  type AgentConnectorRunContextResponse,
 } from '@sapilume/contracts/agent-connector-contract';
 import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import {
   type AgentRuntime,
+  AgentRuntimeContextBaseMismatch,
+  AgentRuntimeContextRefreshLimitReached,
+  AgentRuntimeContextRequestConflict,
+  AgentRuntimeContextRequestInFlight,
   AgentRuntimeCommitRejected,
   AgentRuntimeInitialContextIneligible,
   AgentRuntimeRunDeleted,
+  AgentRuntimeRunUnknown,
   type TurnDelivery,
 } from '../../modules/agent-runtime/agent-runtime.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -23,6 +30,7 @@ export class AgentConnectorContextExchange {
   constructor(
     private readonly dependencies: {
       readonly agentType: AgentTypeId;
+      readonly contextRefreshSurface: 'NONE' | 'EXPLICIT_MCP_TOOL';
       readonly userControl: UserControl;
       readonly dataLifecycle: GatewayDataLifecyclePort;
       readonly sourceEvidence: SourceEvidence;
@@ -113,12 +121,96 @@ export class AgentConnectorContextExchange {
       return { ...base, outcome: 'REJECTED' };
     const exposure = this.dependencies.agentRuntime.findExposure(request.exposureId);
     if (exposure === null || exposure.runId !== record.runId) return { ...base, outcome: 'REJECTED' };
+    const authorization = this.dependencies.agentRuntime.exposureAuthorization(request.exposureId);
+    if (authorization === null) return { ...base, outcome: 'REJECTED' };
     const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, request.nativeSessionId);
-    if (!facts.context.eligible || facts.context.generation !== record.contextPermissionGeneration) {
+    if (
+      !facts.context.eligible ||
+      facts.context.generation !== authorization.contextPermissionGeneration ||
+      facts.deletionGeneration !== authorization.deletionGenerationObserved ||
+      session.generation !== authorization.agentSessionGeneration
+    ) {
       return { ...base, outcome: 'REJECTED' };
     }
-    const frozen = await this.dependencies.agentRuntime.findRunForTurn(record.turnId);
-    return frozen === null || frozen.delivery.exposureId !== exposure.exposureId ? { ...base, outcome: 'REJECTED' } : this.responseOf(frozen);
+    const frozen = this.dependencies.agentRuntime.readExposure(record, exposure);
+    return frozen === null ? { ...base, outcome: 'REJECTED' } : this.responseOf(frozen);
+  }
+
+  async requestRunContext(
+    request: AgentConnectorRunContextRequest,
+    presentedSecret: string | undefined,
+    signal: AbortSignal,
+  ): Promise<AgentConnectorRunContextResponse> {
+    const connection = this.connection(request, presentedSecret);
+    const base = emptyRunContextResponse();
+    if (connection.preference === 'disabled') return { ...base, outcome: 'AGENT_DISABLED', detailCode: 'AGENT_DISABLED' };
+    if (this.dependencies.contextRefreshSurface !== 'EXPLICIT_MCP_TOOL') {
+      return { ...base, outcome: 'REJECTED', detailCode: 'CONTEXT_REFRESH_UNSUPPORTED' };
+    }
+    const record = this.dependencies.agentRuntime.findRun(request.runId);
+    if (
+      record === null ||
+      record.agentRegistrationId !== connection.agentRegistrationId ||
+      record.connectorInstallationId !== request.connectorInstallationId
+    ) {
+      return { ...base, outcome: 'REJECTED', detailCode: 'RUN_NOT_FOUND' };
+    }
+    const session = this.dependencies.sessions.findOpen(connection.agentRegistrationId);
+    if (
+      session === null ||
+      session.connectorInstallationId !== request.connectorInstallationId ||
+      session.generation !== record.agentSessionGeneration ||
+      !session.activeNativeSessionIds.includes(record.nativeSessionId)
+    ) {
+      return { ...base, outcome: 'STALE_AGENT_SESSION', detailCode: 'STALE_AGENT_SESSION' };
+    }
+    const facts = this.contextEligibility(connection.agentRegistrationId, request.connectorInstallationId, record.nativeSessionId);
+    if (!facts.context.eligible) return { ...base, outcome: 'REJECTED', detailCode: 'CONTEXT_DELIVERY_DENIED' };
+    try {
+      const delivered = await this.dependencies.agentRuntime.requestExplicitContext(
+        {
+          runId: request.runId,
+          baseExposureId: request.baseExposureId,
+          requestId: request.requestId,
+          queryText: request.queryText,
+          userId: this.dependencies.userControl.getState().userId,
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: request.connectorInstallationId,
+          agentSessionGeneration: session.generation,
+          nativeSessionId: record.nativeSessionId,
+          nativeTurnId: record.nativeTurnId,
+          contextPermissionGeneration: facts.context.generation,
+          deletionGenerationObserved: facts.deletionGeneration,
+          currentCwd: null,
+          signal,
+        },
+        () =>
+          this.commitDisposition({
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: request.connectorInstallationId,
+            nativeSessionId: record.nativeSessionId,
+            sessionGeneration: session.generation,
+            contextPermissionGeneration: facts.context.generation,
+            deletionGenerationObserved: facts.deletionGeneration,
+          }),
+      );
+      return this.runContextResponseOf(delivered);
+    } catch (error) {
+      if (error instanceof AgentRuntimeCommitRejected) {
+        return { ...base, outcome: error.outcome, runId: error.runId, exposureId: error.exposureId, detailCode: error.outcome };
+      }
+      if (error instanceof AgentRuntimeRunDeleted) return { ...base, outcome: 'DISCARDED_DELETED_GENERATION', detailCode: 'RUN_DELETED' };
+      if (
+        error instanceof AgentRuntimeRunUnknown ||
+        error instanceof AgentRuntimeContextBaseMismatch ||
+        error instanceof AgentRuntimeContextRefreshLimitReached ||
+        error instanceof AgentRuntimeContextRequestConflict ||
+        error instanceof AgentRuntimeContextRequestInFlight
+      ) {
+        return { ...base, outcome: 'REJECTED', detailCode: error.code };
+      }
+      throw error;
+    }
   }
 
   private connection(
@@ -199,6 +291,12 @@ export class AgentConnectorContextExchange {
       explanationSummary: this.dependencies.agentRuntime.explanationSummary(delivered.record, delivered.delivery),
     };
   }
+
+  private runContextResponseOf(
+    delivered: TurnDelivery | { readonly record: TurnDelivery['record']; readonly delivery: TurnDelivery['delivery'] },
+  ): AgentConnectorRunContextResponse {
+    return { ...this.responseOf(delivered), detailCode: delivered.delivery.detailCode };
+  }
 }
 
 function emptyResponse() {
@@ -210,4 +308,8 @@ function emptyResponse() {
     exposureId: null,
     explanationSummary: null,
   } as const;
+}
+
+function emptyRunContextResponse() {
+  return { ...emptyResponse(), detailCode: null } as const;
 }

@@ -66,18 +66,27 @@ describe('migration 0026 Evidence Answer qualification owner', () => {
   it('rejects live retrieval receipts that disagree with their executed lane states', () => {
     const database = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
     runMigrations(database, defaultMigrationsDir);
+    harness.seedRun(database, 'run-1', 'turn-1');
     database.exec(`
-      INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
-      INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1);
+      INSERT INTO ar_context_delivery_results (
+        exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+        request_fingerprint, status, outcome, detail_code, context_pack_identity,
+        duration_ms, context_permission_generation, deletion_generation_observed,
+        agent_session_generation, handoff, created_at_ms, settled_at_ms
+      ) VALUES (
+        'exposure-1', 'run-1', 'request-1', 1, 'INITIAL', NULL,
+        'fingerprint-1', 'SETTLED', 'EMPTY', NULL, 'identity-1',
+        1, 1, 0, 1, 'NOT_ATTEMPTED', 1, 1
+      );
       INSERT INTO ct_context_packs (
-        pack_id, pack_identity, request_identity, run_id, agent_registration_id,
+        pack_id, pack_identity, request_identity, run_id, exposure_id, agent_registration_id,
         connector_installation_id, agent_session_generation, native_session_id,
         native_turn_id, context_permission_generation, deletion_generation_observed,
         cognition_watermark, renderer_version, rendered_content, truncated,
         evaluated_at_ms, created_at_ms, evidence_answer_state, evidence_answer_reason_code
       ) VALUES (
-        'pack-1', 'identity-1', 'request-1', 'run-1', 'agent-1', 'installation-1',
-        1, 'session-1', 'turn-1', 0, 0, 0, 'v2', '', 0, 1, 1,
+        'pack-1', 'identity-1', 'request-1', 'run-1', 'exposure-1', 'agent-1', 'installation-1',
+        1, 'session-1', 'turn-1', 1, 0, 0, 'v2', '', 0, 1, 1,
         'EVIDENCE_LIST_ONLY', 'NO_EVIDENCE'
       );
     `);

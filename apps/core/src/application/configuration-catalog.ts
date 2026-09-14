@@ -34,6 +34,13 @@ import {
 } from '../modules/context/context-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import {
+  AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_DEFAULT,
+  AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY,
+  AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_MAX,
+  AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_MIN,
+  type AgentRuntimeConfiguration,
+} from '../modules/agent-runtime/agent-runtime-configuration.js';
+import {
   FILE_MAX_SIZE_MIB_DEFAULT,
   FILE_MAX_SIZE_MIB_KEY,
   FILE_MAX_SIZE_MIB_MAX,
@@ -106,7 +113,7 @@ export class ConfigurationKeyUnknown extends Error {
 
 interface RegisteredKey {
   readonly key: string;
-  readonly owner: 'source-evidence' | 'cognition-model' | 'cognition' | 'cognition-model-runner' | 'context';
+  readonly owner: 'source-evidence' | 'cognition-model' | 'cognition' | 'cognition-model-runner' | 'context' | 'agent-runtime';
   readonly unit: string;
   readonly applyMode: 'HOT' | 'NEXT_RUN' | 'NEXT_OPERATION';
   readonly defaultMode: 'FIXED' | 'AUTO';
@@ -190,6 +197,16 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
   contextKeyEntry(CONTEXT_OUTPUT_BUDGET_CHARS_KEY, 'chars'),
   contextKeyEntry(CONTEXT_MAX_ITEMS_KEY, 'items'),
   contextKeyEntry(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, 'days'),
+  {
+    key: AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY,
+    owner: 'agent-runtime',
+    unit: 'attempts',
+    applyMode: 'NEXT_RUN',
+    defaultMode: 'FIXED',
+    defaultValue: AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_DEFAULT,
+    hardMinimum: AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_MIN,
+    hardMaximum: AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_MAX,
+  },
 ];
 
 const registeredKeySet = new Set(REGISTERED_KEYS.map((entry) => entry.key));
@@ -213,6 +230,7 @@ export class ConfigurationCatalog {
     private readonly cognitionConfiguration: CognitionConfiguration,
     private readonly distillationConfiguration: DistillationConfiguration,
     private readonly contextConfiguration: ContextConfiguration,
+    private readonly agentRuntimeConfiguration: AgentRuntimeConfiguration,
   ) {}
 
   private isCognitionKey(key: string): key is CognitionConfigurationKey {
@@ -273,6 +291,7 @@ export class ConfigurationCatalog {
 
   /** One synchronous NEXT_RUN snapshot consumed by AgentRuntime when a Run is first created. */
   effectiveContextRunBudget(): {
+    readonly refreshLimit: number;
     readonly contextConfigRevision: number;
     readonly contextTimeoutMs: number;
     readonly contextMaxItems: number;
@@ -281,8 +300,10 @@ export class ConfigurationCatalog {
     const timeout = this.contextConfiguration.view(CONTEXT_HARD_TIMEOUT_MS_KEY);
     const maxItems = this.contextConfiguration.view(CONTEXT_MAX_ITEMS_KEY);
     const maxChars = this.contextConfiguration.view(CONTEXT_OUTPUT_BUDGET_CHARS_KEY);
+    const refreshLimit = this.agentRuntimeConfiguration.view();
     return {
-      contextConfigRevision: timeout.revision + maxItems.revision + maxChars.revision,
+      refreshLimit: refreshLimit.effectiveValue,
+      contextConfigRevision: timeout.revision + maxItems.revision + maxChars.revision + refreshLimit.revision,
       contextTimeoutMs: timeout.effectiveValue,
       contextMaxItems: maxItems.effectiveValue,
       contextMaxChars: maxChars.effectiveValue,
@@ -344,6 +365,8 @@ export class ConfigurationCatalog {
         this.distillationConfiguration.reset(registered.key, input.expectedRevision);
       } else if (this.isContextKey(registered.key)) {
         this.contextConfiguration.reset(registered.key, input.expectedRevision);
+      } else if (registered.key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) {
+        this.agentRuntimeConfiguration.reset(input.expectedRevision);
       } else {
         throw new ConfigurationKeyUnknown(registered.key);
       }
@@ -412,6 +435,10 @@ export class ConfigurationCatalog {
       this.contextConfiguration.configure(key, value, expectedRevision);
       return;
     }
+    if (key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) {
+      this.agentRuntimeConfiguration.configure(value, expectedRevision);
+      return;
+    }
     throw new ConfigurationKeyUnknown(key);
   }
 
@@ -428,6 +455,7 @@ export class ConfigurationCatalog {
     if (this.isContextKey(key)) {
       return this.contextConfiguration.history(key, input);
     }
+    if (key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) return this.agentRuntimeConfiguration.history(input);
     throw new ConfigurationKeyUnknown(key);
   }
 
@@ -449,6 +477,7 @@ export class ConfigurationCatalog {
     if (this.isContextKey(key)) {
       return this.contextConfiguration.view(key);
     }
+    if (key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) return this.agentRuntimeConfiguration.view();
     throw new ConfigurationKeyUnknown(key);
   }
 
@@ -467,6 +496,10 @@ export class ConfigurationCatalog {
     }
     if (this.isContextKey(key)) {
       this.contextConfiguration.recordRejected(key, expectedRevision, reasonCode);
+      return;
+    }
+    if (key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) {
+      this.agentRuntimeConfiguration.recordRejected(expectedRevision, reasonCode);
       return;
     }
     throw new ConfigurationKeyUnknown(key);

@@ -88,8 +88,8 @@ describe('verified SAPKG01 candidate', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33 },
-        migrationPlan: { schema: 'SAPKG_MIGRATION_PLAN_V1', family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33, steps: [] },
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: 34, inputMax: 34, output: 34 },
+        migrationPlan: { schema: 'SAPKG_MIGRATION_PLAN_V1', family: 'sapilume-global-v1', inputMin: 34, inputMax: 34, output: 34, steps: [] },
       },
     });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
@@ -178,7 +178,7 @@ describe('verified SAPKG01 candidate', () => {
       challenge: randomBytes(32).toString('base64url'),
     });
 
-    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 33, toSchema: 33 }, uiSmoke: null });
+    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 34, toSchema: 34 }, uiSmoke: null });
     expect(migrated.restoreEpoch).toBe(5);
     expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
     await expect(

@@ -32,6 +32,7 @@ import { readCodexHostProcessIdentity } from './codex-host-process.js';
  * ceiling.
  */
 export const HOOK_PAYLOAD_MAX_BYTES = AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES;
+export const RUN_CONTEXT_CONTROL_METADATA_MAX_CHARS = 256;
 
 const EMPTY_HOOK_RESPONSE = '{}';
 const CODEX_CONNECTOR_IDENTITY = {
@@ -87,6 +88,19 @@ export interface HookBridgeEnvironment {
   readonly hostProcessIdentityReader: () => CodexHostProcessIdentity | null;
   /** One id per bridge process; internal retries reuse it (stop-cycle dedupe). */
   readonly bridgeRequestId: string;
+}
+
+export function runContextControlMetadata(input: { readonly runId: string | null; readonly exposureId: string | null }): string | null {
+  if (input.runId === null || input.exposureId === null) return null;
+  const metadata = `[Sapilume control] runId=${input.runId}; baseExposureId=${input.exposureId}; tool=request_run_context`;
+  if ([...metadata].length > RUN_CONTEXT_CONTROL_METADATA_MAX_CHARS) {
+    throw new CoreClientError('CONTEXT_CONTROL_METADATA_TOO_LARGE', 'Sapilume Run control metadata exceeded its hard limit');
+  }
+  return metadata;
+}
+
+function hookAdditionalContext(controlMetadata: string | null, contextText: string | null): string | null {
+  return controlMetadata === null ? contextText : contextText === null ? controlMetadata : `${controlMetadata}\n\n${contextText}`;
 }
 
 export function defaultHookBridgeEnvironment(): HookBridgeEnvironment {
@@ -274,7 +288,7 @@ export async function handleUserPromptEvent(
     const action = result?.decision.userAction ?? null;
     return {
       userAction: action === null ? null : `${action.zh} / ${action.en}`,
-      contextText: result?.contextText ?? null,
+      contextText: hookAdditionalContext(result?.controlMetadata ?? null, result?.contextText ?? null),
       contextHandoff: result?.contextHandoff ?? null,
     };
   } catch (error) {
@@ -296,7 +310,12 @@ export async function handleUserPromptEvent(
 export async function evaluateUserPrompt(
   event: DeferredCodexContentHook,
   environment: HookBridgeEnvironment,
-): Promise<{ decision: AgentConnectorPreflightResponse; contextText: string | null; contextHandoff: PreparedContextHandoff | null } | null> {
+): Promise<{
+  decision: AgentConnectorPreflightResponse;
+  contextText: string | null;
+  controlMetadata: string | null;
+  contextHandoff: PreparedContextHandoff | null;
+} | null> {
   const codexInstallationId = readCodexInstallationId(environment.codexHome);
   if (codexInstallationId === null) {
     throw new CoreClientError('CODEX_INSTALLATION_IDENTITY_MISSING', 'codex installation identity is unavailable');
@@ -321,6 +340,7 @@ export async function evaluateUserPrompt(
         return null;
       }
       let contextText: string | null = null;
+      let controlMetadata: string | null = null;
       let contextHandoff: PreparedContextHandoff | null = null;
       const credentialReader = environment.credentialReader ?? defaultCredentialReader();
       const bindingSecret = await credentialReader(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount);
@@ -378,6 +398,7 @@ export async function evaluateUserPrompt(
             bindingSecret,
           );
           contextText = agentConnectorContextForInjection(delivery);
+          controlMetadata = runContextControlMetadata(delivery);
           if (contextText !== null && delivery.runId !== null && delivery.exposureId !== null) {
             contextHandoff = {
               client,
@@ -442,7 +463,7 @@ export async function evaluateUserPrompt(
           bindingSecret,
         );
       }
-      return { decision, contextText, contextHandoff };
+      return { decision, contextText, controlMetadata, contextHandoff };
     },
   );
 }
@@ -494,7 +515,8 @@ export async function runHookMain(environment?: Partial<HookBridgeEnvironment>):
       }
       const { userAction, contextText, contextHandoff } = result;
       if (contextText !== null && event.kind === 'USER_PROMPT_SUBMITTED') {
-        // Only an eligible prompt with a nonempty Context pack writes Hook output.
+        // A created Run/Exposure always returns its bounded control metadata;
+        // PREPARED additionally carries the frozen Context Pack body.
         try {
           await writeHookResponse(JSON.stringify({ hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: contextText } }));
         } catch (error) {

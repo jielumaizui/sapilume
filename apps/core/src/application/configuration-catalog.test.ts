@@ -11,6 +11,7 @@ import { defaultMigrationsDir } from '../composition/paths.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition.js';
 import { type ActiveModelBudgets, DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
+import { AgentRuntimeConfiguration } from '../modules/agent-runtime/agent-runtime-configuration.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
@@ -45,6 +46,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
           activeModelBudgets: () => activeBudgets,
         }),
         new ContextConfiguration(configurationStore),
+        new AgentRuntimeConfiguration(configurationStore),
       );
     } catch (error) {
       productionResourceCleanupPolicy.rethrow(error, 'configuration catalog fixture setup and cleanup failed', [
@@ -67,7 +69,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('serves the registered file.max_size_mib entry with its default effective value', () => {
     const entries = catalog.describe();
-    expect(entries).toHaveLength(15);
+    expect(entries).toHaveLength(16);
     expect(entries[0]).toMatchObject({
       key: 'file.max_size_mib',
       owner: 'source-evidence',
@@ -278,6 +280,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
         activeModelBudgets: () => activeBudgets,
       }),
       new ContextConfiguration(reloadedStore),
+      new AgentRuntimeConfiguration(reloadedStore),
     );
     expect(reloaded.describe()[0]).toMatchObject({
       savedValue: 3,
@@ -731,6 +734,13 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       hardMinimum: 1,
       hardMaximum: 30,
     });
+    expect(byKey.get('agentRuntime.contextRefreshLimit')).toMatchObject({
+      owner: 'agent-runtime',
+      applyMode: 'NEXT_RUN',
+      defaultValue: 2,
+      hardMinimum: 0,
+      hardMaximum: 2,
+    });
 
     catalog.change({
       changes: [
@@ -738,12 +748,17 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
         { key: 'context.output_budget_chars', value: 256, expectedRevision: 0 },
         { key: 'context.max_items', value: 1, expectedRevision: 0 },
         { key: 'context.pack_receipt_retention_days', value: 1, expectedRevision: 0 },
+        { key: 'agentRuntime.contextRefreshLimit', value: 0, expectedRevision: 0 },
       ],
     });
     expect(catalog.effectiveContextHardTimeoutMs()).toBe(250);
     expect(catalog.effectiveContextOutputBudgetChars()).toBe(256);
     expect(catalog.effectiveContextMaxItems()).toBe(1);
     expect(catalog.effectiveContextPackReceiptRetentionDays()).toBe(1);
+    expect(catalog.effectiveContextRunBudget()).toMatchObject({ refreshLimit: 0 });
+    expect(() => catalog.change({ changes: [{ key: 'agentRuntime.contextRefreshLimit', value: 3, expectedRevision: 1 }] })).toThrowError(
+      expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID', key: 'agentRuntime.contextRefreshLimit' }),
+    );
   });
 
   it('persists reset epochs for every Context key across database reopen', () => {
@@ -781,6 +796,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       new CognitionConfiguration(configurationStore),
       new DistillationConfiguration({ configurationStore, activeModelBudgets: () => activeBudgets }),
       new ContextConfiguration(configurationStore),
+      new AgentRuntimeConfiguration(configurationStore),
     );
 
     for (const item of cases) {

@@ -1,12 +1,17 @@
 import type { SqliteDatabase } from './database.js';
-import { AgentRuntimeRunDeleted, AgentRuntimeStateCorrupt, type AgentRuntimeRepository, type NewRunRecord } from '../../modules/agent-runtime/agent-runtime.js';
-import { initialContextRequestId, nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
 import {
-  ContextDeliveryResultSchema,
-  ContextExposureRecordSchema,
-  RunCoordinationRecordSchema,
-  RunFactLinkRecordSchema,
-} from '../../modules/agent-runtime/agent-runtime-contract.js';
+  AgentRuntimeContextBaseMismatch,
+  AgentRuntimeContextRefreshLimitReached,
+  AgentRuntimeContextRequestConflict,
+  AgentRuntimeContextRequestInFlight,
+  AgentRuntimeRunDeleted,
+  AgentRuntimeRunUnknown,
+  AgentRuntimeStateCorrupt,
+  type AgentRuntimeRepository,
+  type NewRunRecord,
+} from '../../modules/agent-runtime/agent-runtime.js';
+import { initialContextRequestId, nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
+import { ContextDeliveryResultSchema, RunCoordinationRecordSchema, RunFactLinkRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import type {
   CommittedContextDeliveryOutcome,
   ContextDeliveryResult,
@@ -14,81 +19,14 @@ import type {
   RunCoordinationRecord,
   RunFactLinkRecord,
 } from '../../modules/agent-runtime/agent-runtime-contract.js';
-
-const RUN_COLUMNS = `SELECT run_id, run_key, turn_id, restore_epoch, revision, fidelity,
-  agent_registration_id, connector_installation_id, agent_session_generation,
-  native_session_id, native_turn_id, initial_context_eligible,
-  context_permission_generation, deletion_generation_observed,
-  refresh_limit, context_config_revision, context_timeout_ms, context_max_items, context_max_chars,
-  observability, state, stop_observed_at_ms, close_reason, run_stop_result,
-  created_at_ms, last_observed_at_ms, closed_at_ms`;
-
-interface RunRow {
-  run_id: string;
-  run_key: string;
-  turn_id: string;
-  restore_epoch: number;
-  revision: number;
-  fidelity: string;
-  agent_registration_id: string;
-  connector_installation_id: string;
-  agent_session_generation: number;
-  native_session_id: string;
-  native_turn_id: string;
-  initial_context_eligible: number;
-  context_permission_generation: number;
-  deletion_generation_observed: number;
-  refresh_limit: number;
-  context_config_revision: number;
-  context_timeout_ms: number;
-  context_max_items: number;
-  context_max_chars: number;
-  observability: string;
-  state: string;
-  stop_observed_at_ms: number | null;
-  close_reason: string | null;
-  run_stop_result: string | null;
-  created_at_ms: number;
-  last_observed_at_ms: number;
-  closed_at_ms: number | null;
-}
-
-const EXPOSURE_COLUMNS = `exposure_id, run_id, request_id, attempt_no, request_kind, status,
-  outcome, detail_code, context_pack_identity, duration_ms, handoff, created_at_ms, settled_at_ms`;
-
-interface ExposureRow {
-  exposure_id: string;
-  run_id: string;
-  request_id: string;
-  attempt_no: number;
-  request_kind: string;
-  status: string;
-  outcome: string | null;
-  detail_code: string | null;
-  context_pack_identity: string | null;
-  duration_ms: number | null;
-  handoff: string;
-  created_at_ms: number;
-  settled_at_ms: number | null;
-}
-
-function parseExposureRow(row: ExposureRow): ContextExposureRecord {
-  return ContextExposureRecordSchema.parse({
-    exposureId: row.exposure_id,
-    runId: row.run_id,
-    requestId: row.request_id,
-    attemptNo: row.attempt_no,
-    requestKind: row.request_kind,
-    status: row.status,
-    outcome: row.outcome,
-    detailCode: row.detail_code,
-    contextPackIdentity: row.context_pack_identity,
-    durationMs: row.duration_ms,
-    handoff: row.handoff,
-    createdAtMs: row.created_at_ms,
-    settledAtMs: row.settled_at_ms,
-  });
-}
+import {
+  EXPOSURE_COLUMNS,
+  type ExposureRow,
+  parseExposureRow,
+  readExposureAuthorization,
+  RUN_COLUMNS,
+  type RunRow,
+} from './agent-runtime-repository-records.js';
 
 /** SQLite adapter for AgentRuntime; it only touches ar_* tables. */
 export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
@@ -131,13 +69,19 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
         return { record: run, exposureId, requestId: initialContextRequestId(run.runKey), createdExposure: false, settled: null };
       }
       const requestId = initialContextRequestId(run.runKey);
-      const settled = this.latestDeliveryResult(run.runId);
-      if (settled !== null) {
-        return { record: run, exposureId: settled.exposureId, requestId, createdExposure: false, settled };
-      }
-      const preparing = this.db.get<{ exposure_id: string }>(`SELECT exposure_id FROM ar_context_delivery_results WHERE request_id = ?`, requestId);
-      if (preparing !== undefined) {
-        return { record: run, exposureId: preparing.exposure_id, requestId, createdExposure: false, settled: null };
+      const existing = this.db.get<{ exposure_id: string; status: string }>(
+        `SELECT exposure_id, status FROM ar_context_delivery_results
+         WHERE run_id = ? AND request_kind = 'INITIAL'`,
+        run.runId,
+      );
+      if (existing !== undefined) {
+        return {
+          record: run,
+          exposureId: existing.exposure_id,
+          requestId,
+          createdExposure: false,
+          settled: existing.status === 'SETTLED' ? this.findDeliveryByExposureId(existing.exposure_id) : null,
+        };
       }
       const now = Date.now();
       this.db.run(
@@ -159,6 +103,97 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       );
       this.db.run('UPDATE ar_run_coordination_records SET revision = revision + 1 WHERE run_id = ?', run.runId);
       return { record: this.findRunById(run.runId)!, exposureId, requestId, createdExposure: true, settled: null };
+    });
+  }
+
+  beginExplicitExposure(input: {
+    readonly runId: string;
+    readonly exposureId: string;
+    readonly requestId: string;
+    readonly baseExposureId: string;
+    readonly requestFingerprint: string;
+    readonly contextPermissionGeneration: number;
+    readonly deletionGenerationObserved: number;
+    readonly agentSessionGeneration: number;
+  }) {
+    return this.db.transaction(() => {
+      const run = this.findRunById(input.runId);
+      if (run === null) throw new AgentRuntimeRunUnknown(input.runId);
+      const existing = this.db.get<{
+        exposure_id: string;
+        run_id: string;
+        base_exposure_id: string | null;
+        request_fingerprint: string;
+        status: string;
+      }>(
+        `SELECT exposure_id, run_id, base_exposure_id, request_fingerprint, status
+         FROM ar_context_delivery_results WHERE request_id = ?`,
+        input.requestId,
+      );
+      if (existing !== undefined) {
+        if (
+          existing.run_id !== input.runId ||
+          existing.base_exposure_id !== input.baseExposureId ||
+          existing.request_fingerprint !== input.requestFingerprint
+        ) {
+          throw new AgentRuntimeContextRequestConflict();
+        }
+        return {
+          record: run,
+          exposureId: existing.exposure_id,
+          requestId: input.requestId,
+          createdExposure: false,
+          settled: existing.status === 'SETTLED' ? this.findDeliveryByExposureId(existing.exposure_id) : null,
+        };
+      }
+      const latest = this.db.get<{ exposure_id: string; attempt_no: number }>(
+        `SELECT exposure_id, attempt_no FROM ar_context_delivery_results
+         WHERE run_id = ? AND status = 'SETTLED' ORDER BY attempt_no DESC LIMIT 1`,
+        input.runId,
+      );
+      if (latest === undefined || latest.exposure_id !== input.baseExposureId) throw new AgentRuntimeContextBaseMismatch();
+      const preparing = this.db.get<{ exposure_id: string }>(
+        `SELECT exposure_id FROM ar_context_delivery_results WHERE run_id = ? AND status = 'PREPARING' LIMIT 1`,
+        input.runId,
+      );
+      if (preparing !== undefined) throw new AgentRuntimeContextRequestInFlight();
+      const refreshCount =
+        this.db.get<{ count: number }>(
+          `SELECT COUNT(*) AS count FROM ar_context_delivery_results WHERE run_id = ? AND request_kind = 'EXPLICIT_REFRESH'`,
+          input.runId,
+        )?.count ?? 0;
+      if (!Number.isSafeInteger(refreshCount)) throw new AgentRuntimeStateCorrupt();
+      if (refreshCount >= run.refreshLimit) throw new AgentRuntimeContextRefreshLimitReached();
+      const attemptNo = latest.attempt_no + 1;
+      if (attemptNo > 3) throw new AgentRuntimeContextRefreshLimitReached();
+      const now = Date.now();
+      this.db.run(
+        `INSERT INTO ar_context_delivery_results (
+           exposure_id, run_id, request_id, attempt_no, request_kind, base_exposure_id,
+           request_fingerprint, status, outcome, detail_code, context_pack_identity, duration_ms,
+           context_permission_generation, deletion_generation_observed, agent_session_generation,
+           handoff, created_at_ms, settled_at_ms
+         ) VALUES (?, ?, ?, ?, 'EXPLICIT_REFRESH', ?, ?, 'PREPARING', NULL, NULL, NULL, NULL,
+                   ?, ?, ?, 'NOT_ATTEMPTED', ?, NULL)`,
+        input.exposureId,
+        input.runId,
+        input.requestId,
+        attemptNo,
+        input.baseExposureId,
+        input.requestFingerprint,
+        input.contextPermissionGeneration,
+        input.deletionGenerationObserved,
+        input.agentSessionGeneration,
+        now,
+      );
+      this.db.run('UPDATE ar_run_coordination_records SET revision = revision + 1 WHERE run_id = ?', input.runId);
+      return {
+        record: this.findRunById(input.runId)!,
+        exposureId: input.exposureId,
+        requestId: input.requestId,
+        createdExposure: true,
+        settled: null,
+      };
     });
   }
 
@@ -551,6 +586,10 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       durationMs: row.duration_ms,
       handoff: row.handoff,
     });
+  }
+
+  exposureAuthorization(exposureId: string) {
+    return readExposureAuthorization(this.db, exposureId);
   }
 
   linkSourceFact(input: {

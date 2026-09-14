@@ -282,6 +282,7 @@ describe('global AgentRuntime repository', () => {
     database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     let budget = {
+      refreshLimit: 2,
       contextConfigRevision: 3,
       contextTimeoutMs: 1_200,
       contextMaxItems: 7,
@@ -305,7 +306,7 @@ describe('global AgentRuntime repository', () => {
     } as const;
 
     const created = runtime.ensureNativeRun(input);
-    budget = { contextConfigRevision: 4, contextTimeoutMs: 250, contextMaxItems: 1, contextMaxChars: 256 };
+    budget = { refreshLimit: 0, contextConfigRevision: 4, contextTimeoutMs: 250, contextMaxItems: 1, contextMaxChars: 256 };
     const delivered = await runtime.requestContextForRun(
       {
         ...input,
@@ -328,6 +329,55 @@ describe('global AgentRuntime repository', () => {
     });
     expect(delivered.record).toMatchObject({ runId: created.record.runId, contextConfigRevision: 3 });
     expect(preparedBudget).toEqual({ maxItems: 7, outputBudgetChars: 900 });
+    await expect(
+      runtime.requestExplicitContext(
+        {
+          ...input,
+          userId: 'user-1',
+          contextPermissionGeneration: 1,
+          deletionGenerationObserved: 0,
+          currentCwd: null,
+          signal: new AbortController().signal,
+          runId: created.record.runId,
+          baseExposureId: delivered.delivery.exposureId,
+          requestId: 'ed602133-6a91-4174-9cb8-411c8b322cd8',
+          queryText: 'uses the frozen refresh limit',
+        },
+        () => 'ALLOWED',
+      ),
+    ).resolves.toMatchObject({ delivery: { outcome: 'EMPTY' } });
+
+    const nextInput = { ...input, turnId: 'next-budget-turn', nativeTurnId: 'native-next-budget-turn' };
+    const next = await runtime.requestContextForRun(
+      {
+        ...nextInput,
+        userId: 'user-1',
+        contextPermissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        taskText: 'next budget snapshot',
+        currentCwd: null,
+        signal: new AbortController().signal,
+      },
+      () => 'ALLOWED',
+    );
+    expect(next.record.refreshLimit).toBe(0);
+    await expect(
+      runtime.requestExplicitContext(
+        {
+          ...nextInput,
+          userId: 'user-1',
+          contextPermissionGeneration: 1,
+          deletionGenerationObserved: 0,
+          currentCwd: null,
+          signal: new AbortController().signal,
+          runId: next.record.runId,
+          baseExposureId: next.delivery.exposureId,
+          requestId: '90c49054-1503-49af-8f8c-c783ac57265d',
+          queryText: 'must be rejected by the new Run budget',
+        },
+        () => 'ALLOWED',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_REACHED' });
   });
 
   it('rolls back Context content but settles the accepted Exposure when the final owner check rejects', async () => {
@@ -422,6 +472,28 @@ describe('global AgentRuntime repository', () => {
       outcome: 'TIMEOUT',
       contextPackIdentity: null,
     });
+    const refreshTimeout = await runtime.requestExplicitContext(
+      {
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        contextPermissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        currentCwd: null,
+        signal,
+        runId: result.record.runId,
+        baseExposureId: result.delivery.exposureId,
+        requestId: '7aa2dbb2-a142-4d45-8bf0-6b9cddc2bd18',
+        queryText: 'deadline refresh',
+      },
+      () => 'ALLOWED',
+    );
+    expect(refreshTimeout).toMatchObject({ transient: true, outcome: 'TIMEOUT', record: { runId: result.record.runId } });
+    expect(refreshTimeout.delivery.exposureId).not.toBe(result.delivery.exposureId);
+    expect(repository.latestDeliveryResult(result.record.runId)?.exposureId).toBe(refreshTimeout.delivery.exposureId);
     const unavailableContext: ContextPort = {
       ...deadlineContext,
       prepare: () => Promise.reject(new ContextSelectionUnavailable()),
@@ -534,7 +606,7 @@ describe('global AgentRuntime repository', () => {
       expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count).toBe(0);
     }
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')?.count).toBe(5);
-    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')?.count).toBe(5);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')?.count).toBe(6);
     expect(database.get<{ count: number }>("SELECT COUNT(*) AS count FROM ar_context_delivery_results WHERE status = 'PREPARING'")?.count).toBe(0);
   });
 
@@ -680,5 +752,197 @@ describe('global AgentRuntime repository', () => {
     expect(prepareCalls).toBe(1);
     expect(replay).toEqual(winner);
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')?.count).toBe(1);
+  });
+
+  it('admits only one of two different concurrent explicit requests and never queues the loser', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-refresh-race-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let prepareCalls = 0;
+    const context = new (class extends DeterministicContextPort {
+      override async prepare(request: Parameters<ContextPort['prepare']>[0]) {
+        prepareCalls += 1;
+        if (request.taskText === 'blocked refresh') await gate;
+        return super.prepare(request);
+      }
+    })('race context');
+    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(database), context, () => ({ ...runBudget }), eligibleContext);
+    const input = {
+      turnId: 'refresh-race-turn',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-refresh-race-turn',
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      currentCwd: null,
+      signal: new AbortController().signal,
+    } as const;
+    const initial = await runtime.requestContextForRun({ ...input, taskText: 'initial query' }, () => 'ALLOWED');
+    const winner = runtime.requestExplicitContext(
+      {
+        ...input,
+        runId: initial.record.runId,
+        baseExposureId: initial.delivery.exposureId,
+        requestId: 'ab443b5c-7764-4cc5-8394-125f90f8a538',
+        queryText: 'blocked refresh',
+      },
+      () => 'ALLOWED',
+    );
+    await expect(
+      runtime.requestExplicitContext(
+        {
+          ...input,
+          runId: initial.record.runId,
+          baseExposureId: initial.delivery.exposureId,
+          requestId: 'd7db38e1-d881-4805-9cc8-76d1cfb6a25f',
+          queryText: 'must not queue',
+        },
+        () => 'ALLOWED',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_CONTEXT_REQUEST_IN_FLIGHT' });
+    release();
+    await expect(winner).resolves.toMatchObject({ delivery: { outcome: 'EMPTY' } });
+    expect(prepareCalls).toBe(2);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results')?.count).toBe(2);
+  });
+
+  it('keeps one initial and two explicit Context attempts independent while enforcing idempotency, base and budget', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-refresh-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const repository = new SqliteAgentRuntimeRepository(database);
+    const runtime = new AgentRuntime(repository, new DeterministicContextPort('bounded context'), () => ({ ...runBudget }), eligibleContext);
+    const input = {
+      turnId: 'refresh-turn',
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'session-1',
+      nativeTurnId: 'native-refresh-turn',
+      contextPermissionGeneration: 1,
+      deletionGenerationObserved: 0,
+      currentCwd: null,
+      signal: new AbortController().signal,
+    } as const;
+    const initial = await runtime.requestContextForRun({ ...input, taskText: 'initial query' }, () => 'ALLOWED');
+    const other = await runtime.requestContextForRun(
+      { ...input, turnId: 'other-refresh-turn', nativeTurnId: 'native-other-refresh-turn', taskText: 'other initial query' },
+      () => 'ALLOWED',
+    );
+    await expect(
+      runtime.requestExplicitContext(
+        {
+          ...input,
+          runId: initial.record.runId,
+          baseExposureId: other.delivery.exposureId,
+          requestId: '6e68dde8-ac8f-4eeb-a0b8-7ff7e54821c5',
+          queryText: 'cross-run base',
+        },
+        () => 'ALLOWED',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_CONTEXT_BASE_MISMATCH' });
+    const first = await runtime.requestExplicitContext(
+      {
+        ...input,
+        runId: initial.record.runId,
+        baseExposureId: initial.delivery.exposureId,
+        requestId: '82acfdb5-78f1-49c0-86a5-11ff458b0999',
+        queryText: 'first follow-up query',
+      },
+      () => 'ALLOWED',
+    );
+    const firstReplay = await runtime.requestExplicitContext(
+      {
+        ...input,
+        runId: initial.record.runId,
+        baseExposureId: initial.delivery.exposureId,
+        requestId: '82acfdb5-78f1-49c0-86a5-11ff458b0999',
+        queryText: 'first follow-up query',
+      },
+      () => 'ALLOWED',
+    );
+    await expect(
+      runtime.requestExplicitContext(
+        {
+          ...input,
+          runId: initial.record.runId,
+          baseExposureId: initial.delivery.exposureId,
+          requestId: '82acfdb5-78f1-49c0-86a5-11ff458b0999',
+          queryText: 'changed query with the same base',
+        },
+        () => 'ALLOWED',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_CONTEXT_REQUEST_CONFLICT' });
+    const second = await runtime.requestExplicitContext(
+      {
+        ...input,
+        runId: initial.record.runId,
+        baseExposureId: first.delivery.exposureId,
+        requestId: '1d31701c-bbba-4683-b2d6-447c469b27cf',
+        queryText: 'second follow-up query',
+      },
+      () => 'ALLOWED',
+    );
+    const initialReplayAfterRefresh = await runtime.requestContextForRun({ ...input, taskText: 'initial query' }, () => 'ALLOWED');
+
+    if ('transient' in initial || 'transient' in first || 'transient' in firstReplay || 'transient' in second) {
+      throw new Error('deterministic Context fixture must settle every explicit request');
+    }
+    if ('transient' in initialReplayAfterRefresh) throw new Error('deterministic INITIAL replay must remain settled');
+
+    expect(firstReplay).toMatchObject({ delivery: first.delivery, content: first.content });
+    expect(initialReplayAfterRefresh).toMatchObject({ delivery: initial.delivery, content: initial.content });
+    expect([initial.delivery.exposureId, first.delivery.exposureId, second.delivery.exposureId]).toEqual([
+      expect.any(String),
+      expect.any(String),
+      expect.any(String),
+    ]);
+    expect(new Set([initial.delivery.exposureId, first.delivery.exposureId, second.delivery.exposureId])).toHaveProperty('size', 3);
+    expect(repository.findDeliveryByExposureId(initial.delivery.exposureId)).toEqual(initial.delivery);
+    expect(repository.inspectRun(initial.record.runId, 50)?.exposures.map(({ attemptNo, requestKind }) => ({ attemptNo, requestKind }))).toEqual([
+      { attemptNo: 1, requestKind: 'INITIAL' },
+      { attemptNo: 2, requestKind: 'EXPLICIT_REFRESH' },
+      { attemptNo: 3, requestKind: 'EXPLICIT_REFRESH' },
+    ]);
+    await expect(
+      runtime.requestExplicitContext(
+        {
+          ...input,
+          runId: initial.record.runId,
+          baseExposureId: second.delivery.exposureId,
+          requestId: '986a6930-ac84-4587-936b-87a4108855b6',
+          queryText: 'over budget query',
+        },
+        () => 'ALLOWED',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_REACHED' });
+    await expect(
+      runtime.requestExplicitContext(
+        {
+          ...input,
+          runId: initial.record.runId,
+          baseExposureId: initial.delivery.exposureId,
+          requestId: '1d31701c-bbba-4683-b2d6-447c469b27cf',
+          queryText: 'changed idempotent parameters',
+        },
+        () => 'ALLOWED',
+      ),
+    ).rejects.toMatchObject({ code: 'AGENT_RUNTIME_CONTEXT_REQUEST_CONFLICT' });
   });
 });

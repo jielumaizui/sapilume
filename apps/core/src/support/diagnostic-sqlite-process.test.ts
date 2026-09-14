@@ -18,7 +18,8 @@ import { runDiagnosticSqliteChild } from './diagnostic-runner.js';
 
 const roots: string[] = [];
 const databases: ReturnType<typeof openDatabase>[] = [];
-const REAL_CHILD_HANG_DEADLINE_MS = process.platform === 'win32' ? 1_000 : 100;
+// This test owns post-start hang termination; process startup performance has a separate gate.
+const REAL_CHILD_HANG_DEADLINE_MS = 1_000;
 afterEach(() => {
   productionResourceCleanupPolicy.run('diagnostic-sqlite-process.test.ts fixture cleanup failed', [
     ...databases.splice(0).map((database) => () => {

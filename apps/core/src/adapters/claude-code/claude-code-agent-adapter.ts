@@ -50,6 +50,7 @@ export class ClaudeCodeAgentAdapter implements AgentProvider {
     agentType: CLAUDE_CODE_AGENT_TYPE,
     surfaceId: 'tui',
     contractVersion: String(AGENT_CONNECTOR_CONTRACT_VERSION),
+    contextRefreshSurface: 'NONE',
     gapIssueObjectKeys: [CLAUDE_CODE_AGENT_TYPE],
   });
   private observation: AgentProviderObservation | null = null;
@@ -68,6 +69,7 @@ export class ClaudeCodeAgentAdapter implements AgentProvider {
     this.connector = new AgentConnectorService({
       agentType: CLAUDE_CODE_AGENT_TYPE,
       surfaceId: 'tui',
+      contextRefreshSurface: this.adapterDescriptor.contextRefreshSurface,
       userControl: dependencies.userControl,
       sessions: dependencies.sessions,
       credentials: dependencies.credentials,

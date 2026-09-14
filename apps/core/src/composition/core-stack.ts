@@ -31,6 +31,7 @@ import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-prov
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import { AgentRuntimeConfiguration } from '../modules/agent-runtime/agent-runtime-configuration.js';
 import { Cognition } from '../modules/cognition/cognition.js';
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
 import {
@@ -231,6 +232,28 @@ function startRetrievalWorker(stack: CoreStack, worker: ReturnType<typeof buildR
   }
 }
 
+function buildConfigurationStack(sourceEvidence: SourceEvidence, store: SqliteConfigurationRepository, userControl: UserControl) {
+  const cognitionConfiguration = new CognitionConfiguration(store);
+  const contextConfiguration = new ContextConfiguration(store);
+  const distillationConfiguration = new DistillationConfiguration({
+    configurationStore: store,
+    activeModelBudgets: () => {
+      const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
+      return active === undefined || active.limits.kind !== 'LLM'
+        ? null
+        : { inputBudgetTokens: active.limits.inputBudgetTokens, outputBudgetTokens: active.limits.outputBudgetTokens };
+    },
+  });
+  const configurationCatalog = new ConfigurationCatalog(
+    sourceEvidence,
+    cognitionConfiguration,
+    distillationConfiguration,
+    contextConfiguration,
+    new AgentRuntimeConfiguration(store),
+  );
+  return { cognitionConfiguration, contextConfiguration, distillationConfiguration, configurationCatalog };
+}
+
 function buildAgentRuntime(
   database: SqliteDatabase,
   context: Context,
@@ -332,21 +355,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     supportProjection,
     onTerminalFailure: failureProjection.exactQuote,
   });
-  const cognitionConfiguration = new CognitionConfiguration(configurationStore);
-  const contextConfiguration = new ContextConfiguration(configurationStore);
-  const distillationConfiguration = new DistillationConfiguration({
+  const { cognitionConfiguration, contextConfiguration, distillationConfiguration, configurationCatalog } = buildConfigurationStack(
+    sourceEvidence,
     configurationStore,
-    activeModelBudgets: () => {
-      const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
-      return active === undefined || active.limits.kind !== 'LLM'
-        ? null
-        : {
-            inputBudgetTokens: active.limits.inputBudgetTokens,
-            outputBudgetTokens: active.limits.outputBudgetTokens,
-          };
-    },
-  });
-  const configurationCatalog = new ConfigurationCatalog(sourceEvidence, cognitionConfiguration, distillationConfiguration, contextConfiguration);
+    userControl,
+  );
   const cognitionAdapterFactory = (input: {
     endpointUrl: string;
     modelId: string;

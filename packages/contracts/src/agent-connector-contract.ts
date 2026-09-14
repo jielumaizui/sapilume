@@ -246,6 +246,36 @@ export const AgentConnectorContextReplayRequestSchema = AgentConnectorIdentitySc
 }).strict();
 export type AgentConnectorContextReplayRequest = z.infer<typeof AgentConnectorContextReplayRequestSchema>;
 
+function unicodeScalarLength(value: string): number | null {
+  let count = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      if (index + 1 >= value.length) return null;
+      const next = value.charCodeAt(index + 1);
+      if (next < 0xdc00 || next > 0xdfff) return null;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return null;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+export const AgentConnectorRunContextRequestSchema = AgentConnectorIdentitySchema.extend({
+  runId: NonEmptyTextSchema,
+  baseExposureId: NonEmptyTextSchema,
+  requestId: z.string().uuid(),
+  queryText: z.string().superRefine((value, context) => {
+    const length = unicodeScalarLength(value);
+    if (length === null || length < 1 || length > 4_000) {
+      context.addIssue({ code: 'custom', message: 'queryText must contain 1-4000 Unicode scalar values' });
+    }
+  }),
+}).strict();
+export type AgentConnectorRunContextRequest = z.infer<typeof AgentConnectorRunContextRequestSchema>;
+
 export const AgentConnectorRunBoundaryRequestSchema = AgentConnectorEventIdentitySchema.extend({
   eventId: NonEmptyTextSchema,
   boundary: z.enum(['START', 'TERMINAL', 'CONTINUATION_REQUESTED', 'UNKNOWN']),
@@ -340,6 +370,55 @@ export const AgentConnectorContextDeliveryResponseSchema = z
     }
   });
 export type AgentConnectorContextDeliveryResponse = z.infer<typeof AgentConnectorContextDeliveryResponseSchema>;
+
+export const AgentConnectorRunContextResponseSchema = z
+  .object({
+    contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+    outcome: z.enum([
+      'PREPARED',
+      'EMPTY',
+      'TIMEOUT',
+      'INDEX_STALE',
+      'UNAVAILABLE',
+      'REJECTED',
+      'AGENT_DISABLED',
+      'DISCARDED_DELETED_GENERATION',
+      'STALE_AGENT_SESSION',
+    ]),
+    contextText: z.string().nullable(),
+    contextPackIdentity: NonEmptyTextSchema.nullable(),
+    runId: NonEmptyTextSchema.nullable(),
+    exposureId: NonEmptyTextSchema.nullable(),
+    explanationSummary: z
+      .object({
+        includedCount: z.number().int().nonnegative(),
+        excludedCount: z.number().int().nonnegative(),
+        truncated: z.boolean(),
+        reasonCodes: z.array(NonEmptyTextSchema).max(16),
+      })
+      .strict()
+      .nullable(),
+    detailCode: z.string().min(1).max(128).nullable(),
+  })
+  .strict()
+  .superRefine((response, context) => {
+    const hasFrozenPack = response.outcome === 'PREPARED' || response.outcome === 'EMPTY';
+    const packFields = [response.contextText, response.contextPackIdentity, response.explanationSummary];
+    const carriesAnyPackData = packFields.some((field) => field !== null);
+    const carriesCompletePack = packFields.every((field) => field !== null);
+    const carriesCompleteAttemptIdentity = response.runId !== null && response.exposureId !== null;
+    const carriesPartialAttemptIdentity = (response.runId === null) !== (response.exposureId === null);
+    const detailMatchesOutcome = hasFrozenPack ? response.detailCode === null : response.detailCode !== null;
+    if (
+      carriesPartialAttemptIdentity ||
+      (hasFrozenPack && (!carriesCompletePack || !carriesCompleteAttemptIdentity)) ||
+      (!hasFrozenPack && carriesAnyPackData) ||
+      !detailMatchesOutcome
+    ) {
+      context.addIssue({ code: 'custom', message: 'Context request response fields do not match its outcome' });
+    }
+  });
+export type AgentConnectorRunContextResponse = z.infer<typeof AgentConnectorRunContextResponseSchema>;
 
 /** Frozen EMPTY packs remain replayable, but only PREPARED content belongs in an Agent host prompt. */
 export function agentConnectorContextForInjection(response: AgentConnectorContextDeliveryResponse): string | null {

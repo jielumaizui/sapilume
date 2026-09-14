@@ -63,6 +63,16 @@ function connector(): AgentConnectorPort {
       exposureId: null,
       explanationSummary: null,
     }),
+    requestRunContext: async () => ({
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+      outcome: 'REJECTED',
+      contextText: null,
+      contextPackIdentity: null,
+      runId: null,
+      exposureId: null,
+      explanationSummary: null,
+      detailCode: 'CONTEXT_REFRESH_UNSUPPORTED',
+    }),
     observeRunBoundary: () => ({
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       outcome: 'RECORDED',

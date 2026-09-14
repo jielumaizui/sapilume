@@ -28,7 +28,7 @@ describe('Settings ConfigurationCatalog completeness', () => {
     expect(Object.keys(CONFIGURATION_PRESENTATIONS)).toEqual([...F1_CONFIGURATION_KEYS]);
     const catalog = F1_CONFIGURATION_KEYS.map(entry);
     expect(() => assertConfigurationCatalogComplete(catalog)).not.toThrow();
-    expect(catalog).toHaveLength(15);
+    expect(catalog).toHaveLength(16);
   });
 
   it('fails closed for a missing, duplicate, or unknown catalog key', () => {

@@ -160,18 +160,27 @@ function reliabilitySummary(reliability, p206iClosed = false) {
 
 function p3Summary(execution) {
   const slices = execution?.local_slice_status;
-  if (
-    slices === undefined ||
-    Object.keys(slices).sort().join(',') !== '00,01,02,03,04,05,06' ||
-    slices['00'] !== 'IMPLEMENTED' ||
-    !['IN_PROGRESS', 'IMPLEMENTED'].includes(slices['01']) ||
-    !['02', '03', '04', '05', '06'].every((slice) => slices[slice] === NOT_STARTED)
+  if (slices === undefined || Object.keys(slices).sort().join(',') !== '00,01,02,03,04,05,06' || slices['00'] !== 'IMPLEMENTED') {
+    return null;
+  }
+  let currentSlice;
+  let nextSlice;
+  if (['IN_PROGRESS', 'IMPLEMENTED'].includes(slices['01']) && ['02', '03', '04', '05', '06'].every((slice) => slices[slice] === NOT_STARTED)) {
+    currentSlice = slices['01'] === 'IMPLEMENTED' ? 'P3_01_IMPLEMENTED' : 'P3_01_IN_PROGRESS';
+    nextSlice = 'P3_02_NOT_STARTED';
+  } else if (
+    slices['01'] === 'IMPLEMENTED' &&
+    ['IN_PROGRESS', 'IMPLEMENTED'].includes(slices['02']) &&
+    ['03', '04', '05', '06'].every((slice) => slices[slice] === NOT_STARTED)
   ) {
+    currentSlice = slices['02'] === 'IMPLEMENTED' ? 'P3_02_IMPLEMENTED' : 'P3_02_IN_PROGRESS';
+    nextSlice = 'P3_03_NOT_STARTED';
+  } else {
     return null;
   }
   return {
-    currentSlice: slices['01'] === 'IMPLEMENTED' ? 'P3_01_IMPLEMENTED' : 'P3_01_IN_PROGRESS',
-    nextSlice: 'P3_02_NOT_STARTED',
+    currentSlice,
+    nextSlice,
     migrationMaximums: [34],
     connectorVersions: [15],
     restoreSchemaVersion: 34,

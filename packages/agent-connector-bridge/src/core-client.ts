@@ -15,6 +15,9 @@ import {
   type AgentConnectorContextDeliveryResponse,
   AgentConnectorContextDeliveryResponseSchema,
   type AgentConnectorContextReplayRequest,
+  type AgentConnectorRunContextRequest,
+  type AgentConnectorRunContextResponse,
+  AgentConnectorRunContextResponseSchema,
   type AgentConnectorContextHandoffRequest,
   type AgentConnectorContextHandoffResponse,
   AgentConnectorContextHandoffResponseSchema,
@@ -459,6 +462,14 @@ export class AgentConnectorCoreClient {
       bindingSecret,
     });
     return parseResponse(AgentConnectorContextDeliveryResponseSchema, response, 'core Context replay response failed schema parse');
+  }
+
+  async requestRunContext(request: AgentConnectorRunContextRequest, bindingSecret: string): Promise<AgentConnectorRunContextResponse> {
+    const response = await this.post('/internal/v2/connector/context/request', request, {
+      kind: 'binding',
+      bindingSecret,
+    });
+    return parseResponse(AgentConnectorRunContextResponseSchema, response, 'core explicit Context response failed schema parse');
   }
 
   async observeRunBoundary(request: AgentConnectorRunBoundaryRequest, bindingSecret: string): Promise<AgentConnectorRunBoundaryResponse> {

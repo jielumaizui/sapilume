@@ -388,7 +388,7 @@ test('binds each portable restore schema category to the exact design registry c
   assert.match(validateRestoreSchemaClassification(binding).join('\n'), /digest drifted/u);
 });
 
-test('accepts the first active P3 slice without rewriting the unclosed P2 evidence history', () => {
+test('accepts P3-01 and P3-02 without rewriting the unclosed P2 evidence history', () => {
   const status = reliabilityStatus({
     currentSlice: 'P3_01_IN_PROGRESS',
     nextSlice: 'P3_02_NOT_STARTED',
@@ -425,6 +425,16 @@ test('accepts the first active P3 slice without rewriting the unclosed P2 eviden
   };
   snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
 
+  assert.deepEqual(validateP2Standing(snapshot), []);
+
+  status.p3_execution.local_slice_status['01'] = 'IMPLEMENTED';
+  status.p3_execution.local_slice_status['02'] = 'IMPLEMENTED';
+  status.current_slice = 'P3_02_IMPLEMENTED';
+  status.next_slice = 'P3_03_NOT_STARTED';
+  status.phase = 'P3_02_IMPLEMENTED_PROJECTED';
+  status.product_source = 'P3_02_IMPLEMENTED_PROJECTED';
+  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  assert.equal(canonicalStandingFromManifest(status), 'P3_02_IMPLEMENTED / P3_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15');
   assert.deepEqual(validateP2Standing(snapshot), []);
 
   snapshot.manifest.status.connector_contract = 'CONNECTOR_V14';

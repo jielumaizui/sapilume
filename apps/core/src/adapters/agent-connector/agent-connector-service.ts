@@ -5,6 +5,8 @@ import type {
   AgentConnectorContextDeliveryRequest,
   AgentConnectorContextDeliveryResponse,
   AgentConnectorContextReplayRequest,
+  AgentConnectorRunContextRequest,
+  AgentConnectorRunContextResponse,
   AgentConnectorContextHandoffRequest,
   AgentConnectorContextHandoffResponse,
   AgentConnectorEventEnvelope,
@@ -43,6 +45,7 @@ export class AgentConnectorService implements AgentConnectorPort {
     private readonly dependencies: {
       readonly agentType: AgentTypeId;
       readonly surfaceId: string;
+      readonly contextRefreshSurface: 'NONE' | 'EXPLICIT_MCP_TOOL';
       readonly userControl: UserControl;
       readonly sessions: AgentSessionStore;
       readonly credentials: SecureCredentialStore;
@@ -92,6 +95,7 @@ export class AgentConnectorService implements AgentConnectorPort {
     });
     this.context = new AgentConnectorContextExchange({
       agentType: dependencies.agentType,
+      contextRefreshSurface: dependencies.contextRefreshSurface,
       userControl: dependencies.userControl,
       dataLifecycle: dependencies.dataLifecycle,
       sourceEvidence: dependencies.sourceEvidence,
@@ -132,6 +136,14 @@ export class AgentConnectorService implements AgentConnectorPort {
 
   replayContext(request: AgentConnectorContextReplayRequest, presentedSecret: string | undefined): Promise<AgentConnectorContextDeliveryResponse> {
     return this.context.replay(request, presentedSecret);
+  }
+
+  requestRunContext(
+    request: AgentConnectorRunContextRequest,
+    presentedSecret: string | undefined,
+    signal: AbortSignal,
+  ): Promise<AgentConnectorRunContextResponse> {
+    return this.context.requestRunContext(request, presentedSecret, signal);
   }
 
   observeRunBoundary(request: AgentConnectorRunBoundaryRequest, presentedSecret: string | undefined): AgentConnectorRunBoundaryResponse {

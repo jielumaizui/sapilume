@@ -20,55 +20,25 @@ import {
   type PreparedContextPack,
 } from '../context/context-contract.js';
 import type { ContextExplanationSummary } from '../context/context-contract.js';
-import { nativeTurnCoordinationId } from './agent-runtime-identity.js';
-
-export class AgentRuntimeStateCorrupt extends Error {
-  readonly code = 'AGENT_RUNTIME_STATE_CORRUPT';
-
-  constructor(cause?: unknown) {
-    super('The authoritative AgentRuntime state is missing or invalid');
-    this.name = 'AgentRuntimeStateCorrupt';
-    if (cause !== undefined) {
-      this.cause = cause;
-    }
-  }
-}
-
-/**
- * The Context build finished after the authoritative ConnectorTurn stopped
- * being eligible to commit. The gateway maps this internal coordination
- * result back to the current public lifecycle outcome.
- */
-export class AgentRuntimeCommitRejected extends Error {
-  readonly code = 'AGENT_RUNTIME_COMMIT_REJECTED';
-
-  constructor(
-    readonly outcome: 'REJECTED' | 'STALE_AGENT_SESSION',
-    readonly runId: string | null = null,
-    readonly exposureId: string | null = null,
-  ) {
-    super('The Context build no longer belongs to an open connector turn');
-    this.name = 'AgentRuntimeCommitRejected';
-  }
-}
-
-/** The opaque run id is unknown to the one global runtime. */
-export class AgentRuntimeRunUnknown extends Error {
-  readonly code = 'AGENT_RUNTIME_RUN_UNKNOWN';
-
-  constructor(readonly runId: string) {
-    super(`No controllable run ${runId}`);
-    this.name = 'AgentRuntimeRunUnknown';
-  }
-}
-
-export class AgentRuntimeRunDeleted extends Error {
-  readonly code = 'AGENT_RUNTIME_RUN_DELETED';
-  constructor() {
-    super('The native Run identity has been deleted');
-    this.name = 'AgentRuntimeRunDeleted';
-  }
-}
+import { explicitContextRequestFingerprint, nativeTurnCoordinationId } from './agent-runtime-identity.js';
+import {
+  AgentRuntimeCommitRejected,
+  AgentRuntimeInitialContextIneligible,
+  AgentRuntimeRunDeleted,
+  AgentRuntimeRunUnknown,
+  AgentRuntimeStateCorrupt,
+} from './agent-runtime-errors.js';
+export {
+  AgentRuntimeCommitRejected,
+  AgentRuntimeContextBaseMismatch,
+  AgentRuntimeContextRefreshLimitReached,
+  AgentRuntimeContextRequestConflict,
+  AgentRuntimeContextRequestInFlight,
+  AgentRuntimeInitialContextIneligible,
+  AgentRuntimeRunDeleted,
+  AgentRuntimeRunUnknown,
+  AgentRuntimeStateCorrupt,
+} from './agent-runtime-errors.js';
 
 export interface RunHistoryPage {
   readonly runs: readonly RunCoordinationRecord[];
@@ -80,15 +50,6 @@ export interface RunInspection {
   readonly exposures: readonly ContextExposureRecord[];
   readonly facts: readonly RunFactLinkRecord[];
   readonly nextFactCursor: { readonly createdAtMs: number; readonly linkId: string } | null;
-}
-
-export class AgentRuntimeInitialContextIneligible extends Error {
-  readonly code = 'AGENT_RUNTIME_INITIAL_CONTEXT_INELIGIBLE';
-
-  constructor() {
-    super('This Run was not eligible for initial Context when it began');
-    this.name = 'AgentRuntimeInitialContextIneligible';
-  }
 }
 
 /** AgentRuntime persistence seam; implementations may only mutate ar_* state. */
@@ -103,6 +64,22 @@ export interface AgentRuntimeRepository {
     exposureId: string,
     runIsDeleted: (runKey: string) => boolean,
   ): {
+    readonly record: RunCoordinationRecord;
+    readonly exposureId: string;
+    readonly requestId: string;
+    readonly createdExposure: boolean;
+    readonly settled: ContextDeliveryResult | null;
+  };
+  beginExplicitExposure(input: {
+    readonly runId: string;
+    readonly exposureId: string;
+    readonly requestId: string;
+    readonly baseExposureId: string;
+    readonly requestFingerprint: string;
+    readonly contextPermissionGeneration: number;
+    readonly deletionGenerationObserved: number;
+    readonly agentSessionGeneration: number;
+  }): {
     readonly record: RunCoordinationRecord;
     readonly exposureId: string;
     readonly requestId: string;
@@ -150,6 +127,11 @@ export interface AgentRuntimeRepository {
   }): ContextDeliveryResult;
   latestDeliveryResult(runId: string): ContextDeliveryResult | null;
   findDeliveryByExposureId(exposureId: string): ContextDeliveryResult | null;
+  exposureAuthorization(exposureId: string): {
+    readonly contextPermissionGeneration: number;
+    readonly deletionGenerationObserved: number;
+    readonly agentSessionGeneration: number;
+  } | null;
   linkSourceFact(input: {
     kind: 'SOURCE_TURN' | 'SOURCE_RESULT';
     agentRegistrationId: string;
@@ -238,6 +220,23 @@ export interface EnsureNativeRunInput {
   readonly nativeTurnId: string;
 }
 
+export interface ExplicitContextRequestInput {
+  readonly runId: string;
+  readonly baseExposureId: string;
+  readonly requestId: string;
+  readonly queryText: string;
+  readonly userId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly agentSessionGeneration: number;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly contextPermissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+  readonly currentCwd: string | null;
+  readonly signal: AbortSignal;
+}
+
 export interface InitialContextEligibilitySnapshot {
   readonly eligible: boolean;
   readonly contextPermissionGeneration: number;
@@ -273,6 +272,7 @@ export interface RunStopResult {
 }
 
 export interface ContextRunBudgetSnapshot {
+  readonly refreshLimit: number;
   readonly contextConfigRevision: number;
   readonly contextTimeoutMs: number;
   readonly contextMaxItems: number;
@@ -280,6 +280,7 @@ export interface ContextRunBudgetSnapshot {
 }
 
 const DEFAULT_CONTEXT_RUN_BUDGET: ContextRunBudgetSnapshot = {
+  refreshLimit: 2,
   contextConfigRevision: 0,
   contextTimeoutMs: CONTEXT_HARD_TIMEOUT_MS_DEFAULT,
   contextMaxItems: CONTEXT_MAX_ITEMS_DEFAULT,
@@ -338,8 +339,22 @@ export class AgentRuntime {
     return this.repository.findDeliveryByExposureId(exposureId);
   }
 
+  exposureAuthorization(exposureId: string) {
+    return this.repository.exposureAuthorization(exposureId);
+  }
+
   findRun(runId: string): RunCoordinationRecord | null {
     return this.repository.findRunById(runId);
+  }
+
+  readExposure(record: RunCoordinationRecord, delivery: ContextDeliveryResult): TurnDelivery | TransientContextTimeout | null {
+    if (delivery.runId !== record.runId) return null;
+    try {
+      return this.deliveryFromSettled(record, delivery);
+    } catch (error) {
+      if (error instanceof AgentRuntimeCommitRejected) return null;
+      throw error;
+    }
   }
 
   linkSourceFact(input: Parameters<AgentRuntimeRepository['linkSourceFact']>[0]): boolean {
@@ -443,6 +458,89 @@ export class AgentRuntime {
       if (this.inFlightRequests.get(transactionA.requestId) === delivery) {
         this.inFlightRequests.delete(transactionA.requestId);
       }
+    }
+  }
+
+  async requestExplicitContext(
+    input: ExplicitContextRequestInput,
+    commitDisposition: () => 'ALLOWED' | 'REJECTED' | 'STALE_AGENT_SESSION',
+  ): Promise<TurnDelivery | TransientContextTimeout> {
+    const transactionA = this.repository.transact(() => {
+      const record = this.repository.findRunById(input.runId);
+      if (record === null) throw new AgentRuntimeRunUnknown(input.runId);
+      if (
+        record.agentRegistrationId !== input.agentRegistrationId ||
+        record.connectorInstallationId !== input.connectorInstallationId ||
+        record.agentSessionGeneration !== input.agentSessionGeneration ||
+        record.nativeSessionId !== input.nativeSessionId ||
+        record.nativeTurnId !== input.nativeTurnId
+      ) {
+        throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION');
+      }
+      this.assertRunCommitAllowed(record);
+      this.assertCommitAllowed(commitDisposition);
+      return this.repository.beginExplicitExposure({
+        runId: record.runId,
+        exposureId: randomUUID(),
+        requestId: input.requestId,
+        baseExposureId: input.baseExposureId,
+        requestFingerprint: explicitContextRequestFingerprint(input),
+        contextPermissionGeneration: input.contextPermissionGeneration,
+        deletionGenerationObserved: input.deletionGenerationObserved,
+        agentSessionGeneration: input.agentSessionGeneration,
+      });
+    });
+    if (transactionA.settled !== null) {
+      const authorization = this.repository.exposureAuthorization(transactionA.exposureId);
+      if (authorization === null) throw new AgentRuntimeStateCorrupt();
+      if (authorization.agentSessionGeneration !== input.agentSessionGeneration) {
+        throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION', transactionA.record.runId, transactionA.exposureId);
+      }
+      if (
+        authorization.contextPermissionGeneration !== input.contextPermissionGeneration ||
+        authorization.deletionGenerationObserved !== input.deletionGenerationObserved
+      ) {
+        throw new AgentRuntimeCommitRejected('REJECTED', transactionA.record.runId, transactionA.exposureId);
+      }
+      return this.deliveryFromSettled(transactionA.record, transactionA.settled);
+    }
+    const active = this.inFlightRequests.get(transactionA.requestId);
+    if (active !== undefined) return active;
+    if (!transactionA.createdExposure) {
+      const interrupted = this.repository.settleExposure({
+        runId: transactionA.record.runId,
+        exposureId: transactionA.exposureId,
+        outcome: 'UNAVAILABLE',
+        detailCode: 'CORE_RESTARTED',
+        contextPackIdentity: null,
+        durationMs: 0,
+      });
+      return { record: transactionA.record, delivery: interrupted, content: null };
+    }
+    const delivery = this.deliverTurn(
+      {
+        turnId: transactionA.record.turnId,
+        userId: input.userId,
+        agentRegistrationId: input.agentRegistrationId,
+        connectorInstallationId: input.connectorInstallationId,
+        agentSessionGeneration: input.agentSessionGeneration,
+        nativeSessionId: input.nativeSessionId,
+        nativeTurnId: input.nativeTurnId,
+        contextPermissionGeneration: input.contextPermissionGeneration,
+        deletionGenerationObserved: input.deletionGenerationObserved,
+        taskText: input.queryText,
+        currentCwd: input.currentCwd,
+        signal: input.signal,
+      },
+      transactionA.record,
+      transactionA.exposureId,
+      commitDisposition,
+    );
+    this.inFlightRequests.set(transactionA.requestId, delivery);
+    try {
+      return await delivery;
+    } finally {
+      if (this.inFlightRequests.get(transactionA.requestId) === delivery) this.inFlightRequests.delete(transactionA.requestId);
     }
   }
 
@@ -567,7 +665,7 @@ export class AgentRuntime {
   }
 
   private async resolveTimeout(record: RunCoordinationRecord, exposureId: string, startedAt: number): Promise<TurnDelivery | TransientContextTimeout> {
-    const existing = this.repository.latestDeliveryResult(record.runId);
+    const existing = this.repository.findDeliveryByExposureId(exposureId);
     if (existing !== null) {
       return existing.outcome === 'TIMEOUT'
         ? { transient: true, outcome: 'TIMEOUT', durationMs: existing.durationMs, record, delivery: existing }
@@ -660,6 +758,7 @@ export class AgentRuntime {
   private assertRunCommitAllowed(record: RunCoordinationRecord): void {
     const current = this.repository.findRunById(record.runId);
     if (current === null || this.runIsDeleted(record.runKey)) throw new AgentRuntimeRunDeleted();
+    if (current.restoreEpoch !== this.repository.currentRestoreEpoch()) throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION');
     if (current.state !== 'OPEN') throw new AgentRuntimeCommitRejected('REJECTED');
     if (current.observability !== 'OBSERVABLE' || current.agentSessionGeneration !== record.agentSessionGeneration) {
       throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION');
@@ -680,7 +779,6 @@ export class AgentRuntime {
       initialContextEligible: initialContext.eligible,
       contextPermissionGeneration: initialContext.contextPermissionGeneration,
       deletionGenerationObserved: initialContext.deletionGenerationObserved,
-      refreshLimit: 2,
       ...budget,
       observability: 'OBSERVABLE',
       state: 'OPEN',

@@ -5,6 +5,8 @@ import {
   AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
   AgentConnectorContextDeliveryResponseSchema,
   AgentConnectorEventEnvelopeSchema,
+  AgentConnectorRunContextRequestSchema,
+  AgentConnectorRunContextResponseSchema,
   agentConnectorAcceptanceIsSuccessful,
   agentConnectorContextForInjection,
   agentConnectorCapabilityFingerprint,
@@ -201,5 +203,48 @@ describe('shared connector contracts', () => {
     } as const;
     expect(agentConnectorContextForInjection({ ...frozen, outcome: 'PREPARED', contextText: 'context' })).toBe('context');
     expect(agentConnectorContextForInjection({ ...frozen, outcome: 'EMPTY', contextText: '' })).toBeNull();
+  });
+
+  it('bounds explicit Run Context queries by Unicode scalar and keeps response identities coherent', () => {
+    const request = {
+      agentType: 'codex',
+      surfaceId: 'tui',
+      connectorInstallationId: 'installation-1',
+      capabilityFingerprint: 'a'.repeat(64),
+      runId: 'run-1',
+      baseExposureId: 'exposure-1',
+      requestId: '92720911-ea70-418c-90b2-d37806b8a16e',
+      queryText: 'supplemental context',
+    };
+    expect(AgentConnectorRunContextRequestSchema.safeParse(request).success).toBe(true);
+    expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '' }).success).toBe(false);
+    expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: 'x'.repeat(4_001) }).success).toBe(false);
+    expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '\ud800' }).success).toBe(false);
+    expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '😀'.repeat(4_000) }).success).toBe(true);
+
+    const response = {
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+      outcome: 'TIMEOUT',
+      contextText: null,
+      contextPackIdentity: null,
+      runId: 'run-1',
+      exposureId: 'exposure-2',
+      explanationSummary: null,
+      detailCode: 'TIMEOUT',
+    } as const;
+    expect(AgentConnectorRunContextResponseSchema.safeParse(response).success).toBe(true);
+    expect(AgentConnectorRunContextResponseSchema.safeParse({ ...response, exposureId: null }).success).toBe(false);
+    expect(AgentConnectorRunContextResponseSchema.safeParse({ ...response, contextText: 'not frozen' }).success).toBe(false);
+    expect(AgentConnectorRunContextResponseSchema.safeParse({ ...response, detailCode: null }).success).toBe(false);
+    expect(
+      AgentConnectorRunContextResponseSchema.safeParse({
+        ...response,
+        outcome: 'EMPTY',
+        contextText: '',
+        contextPackIdentity: 'pack-1',
+        explanationSummary: { includedCount: 0, excludedCount: 0, truncated: false, reasonCodes: [] },
+        detailCode: 'EMPTY',
+      }).success,
+    ).toBe(false);
   });
 });

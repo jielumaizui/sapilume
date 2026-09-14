@@ -129,6 +129,41 @@ describe('RunInspectorContent', () => {
     expect(container.textContent).toContain('Sources and cognition remain by default.');
   });
 
+  it('shows the initial delivery and both explicit refresh attempts in their stable order', async () => {
+    mocks.inspectRun.mockResolvedValueOnce({
+      ...detail,
+      exposures: [
+        detail.exposures[0]!,
+        {
+          ...detail.exposures[0]!,
+          exposureId: 'exposure-2',
+          attemptNo: 2,
+          requestKind: 'EXPLICIT_REFRESH',
+          outcome: 'TIMEOUT',
+          contextPackIdentity: null,
+          handoff: 'NOT_ATTEMPTED',
+        },
+        {
+          ...detail.exposures[0]!,
+          exposureId: 'exposure-3',
+          attemptNo: 3,
+          requestKind: 'EXPLICIT_REFRESH',
+          outcome: 'EMPTY',
+          contextPackIdentity: 'pack-3',
+          handoff: 'NOT_ATTEMPTED',
+        },
+      ],
+    });
+
+    await renderInspector();
+
+    const text = container.textContent ?? '';
+    expect(text.indexOf('#1 · INITIAL')).toBeLessThan(text.indexOf('#2 · EXPLICIT_REFRESH'));
+    expect(text.indexOf('#2 · EXPLICIT_REFRESH')).toBeLessThan(text.indexOf('#3 · EXPLICIT_REFRESH'));
+    expect(text).toContain('TIMEOUT · NOT_ATTEMPTED');
+    expect(text).toContain('EMPTY · NOT_ATTEMPTED');
+  });
+
   it('uses the detail cursor to append exact fact references', async () => {
     mocks.inspectRun.mockResolvedValueOnce({ ...detail, nextFactCursor: 'older-facts' });
     mocks.listRunFacts.mockResolvedValueOnce({

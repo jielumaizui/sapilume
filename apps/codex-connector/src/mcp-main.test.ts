@@ -5,7 +5,11 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { AGENT_CONNECTOR_CONTRACT_VERSION, type AgentConnectorStatusResponse } from '@sapilume/contracts/agent-connector-contract';
+import {
+  AGENT_CONNECTOR_CONTRACT_VERSION,
+  type AgentConnectorRunContextResponse,
+  type AgentConnectorStatusResponse,
+} from '@sapilume/contracts/agent-connector-contract';
 import {
   CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
   type CodexCognitionCommandResponse,
@@ -13,7 +17,7 @@ import {
 } from '@sapilume/contracts/codex-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
 import { CoreClientError } from '@sapilume/agent-connector-bridge/core-client';
-import { buildConnectorMcpServer, runMcpMain, type ConnectorMcpHandlers } from './mcp-main.js';
+import { buildConnectorMcpServer, RunContextToolInputSchema, runMcpMain, type ConnectorMcpHandlers } from './mcp-main.js';
 
 const connections: Array<{ close(): Promise<void> }> = [];
 
@@ -49,6 +53,7 @@ function handlers(overrides: Partial<ConnectorMcpHandlers> = {}): ConnectorMcpHa
     connectorStatus: () => Promise.resolve(statusPayload()),
     cognitionCommand: () => Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
     cognitionCommandStatus: () => Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
+    requestRunContext: () => Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
     ...overrides,
   };
 }
@@ -104,12 +109,15 @@ describe('connector MCP bridge', () => {
     expect(JSON.parse(text)).toMatchObject({ error: { code: 'CORE_UNREACHABLE', message: 'transport closed' } });
   });
 
-  it('lists exactly the three connector tools and advertises every implemented cognition action', async () => {
+  it('lists exactly the four connector tools and advertises the explicit Run target contract', async () => {
     const server = buildConnectorMcpServer(handlers());
     const client = await connectClient(server);
 
     const tools = await client.listTools();
-    expect(tools.tools.map((tool) => tool.name)).toEqual(['connector_status', 'cognition_command', 'cognition_command_status']);
+    expect(tools.tools.map((tool) => tool.name)).toEqual(['connector_status', 'request_run_context', 'cognition_command', 'cognition_command_status']);
+    const requestContext = tools.tools.find((tool) => tool.name === 'request_run_context');
+    expect(requestContext?.description).toMatch(/exact runId.*baseExposureId/i);
+    expect(JSON.stringify(requestContext?.inputSchema ?? {})).toContain('queryText');
     const command = tools.tools.find((tool) => tool.name === 'cognition_command');
     expect(command?.description).toMatch(/correct.*forget/i);
     const schema = JSON.stringify(command?.inputSchema ?? {});
@@ -118,6 +126,51 @@ describe('connector MCP bridge', () => {
     expect(schema).toContain('CORRECT');
     expect(schema).toContain('FORGET');
     expect(schema).not.toContain('CHANGE_SCOPE');
+  });
+
+  it('forwards one strict explicit Context request and rejects invalid Unicode scalar bounds before the handler', async () => {
+    const seen: unknown[] = [];
+    const response: AgentConnectorRunContextResponse = {
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+      outcome: 'EMPTY',
+      contextText: '',
+      contextPackIdentity: 'pack-refresh-1',
+      runId: 'run-1',
+      exposureId: 'exposure-2',
+      explanationSummary: { includedCount: 0, excludedCount: 0, truncated: false, reasonCodes: [] },
+      detailCode: null,
+    };
+    const server = buildConnectorMcpServer(
+      handlers({
+        requestRunContext: (input) => {
+          seen.push(input);
+          return Promise.resolve(response);
+        },
+      }),
+    );
+    const client = await connectClient(server);
+    const input = {
+      runId: 'run-1',
+      baseExposureId: 'exposure-1',
+      requestId: '92720911-ea70-418c-90b2-d37806b8a16e',
+      queryText: '补充当前任务所需的约束',
+    };
+
+    await expect(client.callTool({ name: 'request_run_context', arguments: input })).resolves.toMatchObject({
+      structuredContent: { runId: 'run-1', exposureId: 'exposure-2', outcome: 'EMPTY' },
+    });
+    expect(seen).toEqual([input]);
+    await expect(
+      client.callTool({ name: 'request_run_context', arguments: { ...input, requestId: 'b0b9ae42-4cbb-4645-b008-55fdd94fa686', queryText: '' } }),
+    ).resolves.toMatchObject({ isError: true });
+    await expect(
+      client.callTool({
+        name: 'request_run_context',
+        arguments: { ...input, requestId: '31b67c6f-6063-4973-82c2-720e9f97deec', queryText: 'x'.repeat(4_001) },
+      }),
+    ).resolves.toMatchObject({ isError: true });
+    expect(RunContextToolInputSchema.safeParse({ ...input, queryText: '\ud800' }).success).toBe(false);
+    expect(seen).toHaveLength(1);
   });
 
   it('runs a cognition_command call through the wired handler and returns its honest receipt', async () => {
@@ -335,6 +388,21 @@ describe('connector MCP bridge', () => {
           );
           return;
         }
+        if (path === '/internal/v2/connector/context/request') {
+          response.end(
+            JSON.stringify({
+              contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+              outcome: 'PREPARED',
+              contextText: 'supplemental context',
+              contextPackIdentity: 'pack-main-refresh',
+              runId: 'run-main-1',
+              exposureId: 'exposure-main-2',
+              explanationSummary: { includedCount: 1, excludedCount: 0, truncated: false, reasonCodes: [] },
+              detailCode: null,
+            }),
+          );
+          return;
+        }
         response.end(
           JSON.stringify({
             extensionVersion: CODEX_CONNECTOR_EXTENSION_CONTRACT_VERSION,
@@ -388,6 +456,17 @@ describe('connector MCP bridge', () => {
       });
       await expect(
         client.callTool({
+          name: 'request_run_context',
+          arguments: {
+            runId: 'run-main-1',
+            baseExposureId: 'exposure-main-1',
+            requestId: '8defd49f-a9a4-4681-98dd-5b81317e7f48',
+            queryText: 'need supplemental context',
+          },
+        }),
+      ).resolves.toMatchObject({ structuredContent: { outcome: 'PREPARED', exposureId: 'exposure-main-2' } });
+      await expect(
+        client.callTool({
           name: 'cognition_command',
           arguments: { operation: 'REMEMBER', commandText: 'remember from main', evidenceRefs: ['span-1'] },
         }),
@@ -416,19 +495,27 @@ describe('connector MCP bridge', () => {
 
       expect(requests.map((request) => request.path)).toEqual([
         '/internal/v2/connector/status/codex',
+        '/internal/v2/connector/context/request',
         '/internal/v2/agents/codex/cognition/command',
         '/internal/v2/agents/codex/cognition/command',
         '/internal/v2/agents/codex/cognition/command',
         '/internal/v2/agents/codex/cognition/status',
       ]);
       expect(requests[1]?.body).toMatchObject({
+        agentType: 'codex',
+        connectorInstallationId: 'codex-installation-1',
+        runId: 'run-main-1',
+        baseExposureId: 'exposure-main-1',
+        queryText: 'need supplemental context',
+      });
+      expect(requests[2]?.body).toMatchObject({
         connectorInstallationId: 'codex-installation-1',
         evidenceRefs: ['span-1'],
         exactQuote: null,
         cognitionId: null,
         cwdHint: '/workspace/default',
       });
-      expect(requests[2]?.body).toMatchObject({
+      expect(requests[3]?.body).toMatchObject({
         connectorInstallationId: 'codex-installation-1',
         evidenceRefs: null,
         exactQuote: null,
@@ -436,7 +523,7 @@ describe('connector MCP bridge', () => {
         cwdHint: '/workspace/explicit',
         idempotencyKey: 'caller-key-main-1',
       });
-      expect(requests[3]?.body).toMatchObject({
+      expect(requests[4]?.body).toMatchObject({
         connectorInstallationId: 'codex-installation-1',
         evidenceRefs: null,
         exactQuote: 'exact source quote',

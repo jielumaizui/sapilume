@@ -50,7 +50,7 @@ describe('migration 0027 conversation history discovery', () => {
       );
     `);
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([27, 28, 29, 30, 31, 32, 33]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([27, 28, 29, 30, 31, 32, 33, 34]);
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 34 });
     expect(
       database.get(

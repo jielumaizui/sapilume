@@ -6,7 +6,13 @@ import { fileURLToPath } from 'node:url';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
-import { evaluateUserPrompt, handleUserPromptEvent, type HookBridgeEnvironment } from './hook-main.js';
+import {
+  RUN_CONTEXT_CONTROL_METADATA_MAX_CHARS,
+  evaluateUserPrompt,
+  handleUserPromptEvent,
+  runContextControlMetadata,
+  type HookBridgeEnvironment,
+} from './hook-main.js';
 import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures');
@@ -42,6 +48,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   let eventOutcome: string;
   let contextEligible: boolean;
   let contextFails: boolean;
+  let contextOutcome: 'PREPARED' | 'EMPTY' | 'TIMEOUT';
   let eventFails: boolean;
 
   beforeEach(async () => {
@@ -56,6 +63,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     eventOutcome = 'ACCEPTED';
     contextEligible = false;
     contextFails = false;
+    contextOutcome = 'PREPARED';
     eventFails = false;
 
     server = createServer((request, response) => {
@@ -86,20 +94,23 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
             return;
           }
           response.writeHead(200, { 'content-type': 'application/json' });
+          const hasPack = contextOutcome === 'PREPARED' || contextOutcome === 'EMPTY';
           response.end(
             JSON.stringify({
               contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
-              outcome: 'PREPARED',
-              contextText: 'bounded synthetic context',
-              contextPackIdentity: 'pack-test-1',
+              outcome: contextOutcome,
+              contextText: contextOutcome === 'PREPARED' ? 'bounded synthetic context' : contextOutcome === 'EMPTY' ? '' : null,
+              contextPackIdentity: hasPack ? 'pack-test-1' : null,
               runId: 'run-1',
               exposureId: 'exposure-1',
-              explanationSummary: {
-                includedCount: 1,
-                excludedCount: 0,
-                truncated: false,
-                reasonCodes: ['INCLUDED_SCOPE_MATCH'],
-              },
+              explanationSummary: hasPack
+                ? {
+                    includedCount: contextOutcome === 'PREPARED' ? 1 : 0,
+                    excludedCount: 0,
+                    truncated: false,
+                    reasonCodes: contextOutcome === 'PREPARED' ? ['INCLUDED_SCOPE_MATCH'] : [],
+                  }
+                : null,
             }),
           );
           return;
@@ -385,12 +396,41 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     const paths = calls.map((call) => call.path);
     expect(paths).toContain('/internal/v2/connector/context');
     expect(result?.contextText).toBe('bounded synthetic context');
+    expect(result?.controlMetadata).toBe('[Sapilume control] runId=run-1; baseExposureId=exposure-1; tool=request_run_context');
     const contextCall = calls.find((call) => call.path === '/internal/v2/connector/context');
     expect(contextCall?.body).toMatchObject({
       nativeTurnId: promptEvent().turnId,
       taskText: 'Reply with exactly: ok',
       cwdHint: '/tmp/sapilume-isolated/work',
     });
+  });
+
+  it('keeps Run control metadata separate, bounded, and before the frozen Context body', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    contextEligible = true;
+
+    const result = await handleUserPromptEvent(promptEvent(), environment());
+
+    expect(result.contextText).toBe('[Sapilume control] runId=run-1; baseExposureId=exposure-1; tool=request_run_context\n\nbounded synthetic context');
+    const metadata = runContextControlMetadata({ runId: 'run-1', exposureId: 'exposure-1' });
+    expect(metadata).not.toContain('bounded synthetic context');
+    expect([...(metadata ?? '')].length).toBeLessThanOrEqual(RUN_CONTEXT_CONTROL_METADATA_MAX_CHARS);
+  });
+
+  it('returns metadata-only Hook context when the Run attempt settles without injectable content', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    contextEligible = true;
+    contextOutcome = 'TIMEOUT';
+
+    const result = await handleUserPromptEvent(promptEvent(), environment());
+
+    expect(result.contextText).toBe('[Sapilume control] runId=run-1; baseExposureId=exposure-1; tool=request_run_context');
+    expect(result.contextHandoff).toBeNull();
+  });
+
+  it('does not manufacture Run control metadata without both Core-owned identities', () => {
+    expect(runContextControlMetadata({ runId: null, exposureId: null })).toBeNull();
+    expect(runContextControlMetadata({ runId: 'run-1', exposureId: null })).toBeNull();
   });
 
   it('keeps prepared Context injectable when the separately authorized capture transport fails', async () => {

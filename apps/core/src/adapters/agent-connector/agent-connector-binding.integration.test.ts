@@ -582,6 +582,66 @@ describe('shared Agent connector binding', () => {
     });
   });
 
+  it('binds each explicit refresh and replay to its own accepted authorization snapshot', async () => {
+    const handshake = await bootstrap();
+    const secret = await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount!);
+    const scope = exactDataUseScope({ agent: registrationId() });
+    const initialGrant = dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId: userControl.getState().userId,
+      scope,
+    });
+    const initial = await connector().deliverContext(
+      {
+        ...IDENTITY,
+        nativeSessionId: 'native-session-1',
+        nativeTurnId: 'turn-explicit-context',
+        taskText: 'initial task',
+        cwdHint: '/tmp/isolated',
+      },
+      secret ?? undefined,
+      new AbortController().signal,
+    );
+    if (initial.runId === null || initial.exposureId === null) throw new Error('initial Context identity was not returned');
+
+    dataLifecycle.revokeGrant(initialGrant.permissionId);
+    const refreshedGrant = dataLifecycle.grantUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId, scope });
+    const refreshRequest = {
+      ...IDENTITY,
+      runId: initial.runId,
+      baseExposureId: initial.exposureId,
+      requestId: 'ccbdde5e-3aa5-4215-af7a-44816cff89d8',
+      queryText: 'supplemental task context',
+    } as const;
+    const refreshed = await connector().requestRunContext(refreshRequest, secret ?? undefined, new AbortController().signal);
+    expect(refreshed).toMatchObject({ outcome: 'EMPTY', runId: initial.runId, exposureId: expect.any(String), detailCode: null });
+    if (refreshed.exposureId === null) throw new Error('explicit Context identity was not returned');
+
+    const replay = (exposureId: string) =>
+      connector().replayContext(
+        {
+          ...IDENTITY,
+          nativeSessionId: 'native-session-1',
+          nativeTurnId: 'turn-explicit-context',
+          runId: initial.runId!,
+          exposureId,
+        },
+        secret ?? undefined,
+      );
+    await expect(replay(initial.exposureId)).resolves.toMatchObject({ outcome: 'REJECTED' });
+    await expect(replay(refreshed.exposureId)).resolves.toMatchObject({ outcome: 'EMPTY', exposureId: refreshed.exposureId });
+
+    dataLifecycle.revokeGrant(refreshedGrant.permissionId);
+    dataLifecycle.grantUse({ useKind: 'CONTEXT_DELIVERY', userId: userControl.getState().userId, scope });
+    await expect(connector().requestRunContext(refreshRequest, secret ?? undefined, new AbortController().signal)).resolves.toMatchObject({
+      outcome: 'REJECTED',
+      contextText: null,
+      contextPackIdentity: null,
+      runId: initial.runId,
+      exposureId: refreshed.exposureId,
+    });
+  });
+
   it('keeps capture and initial Context independent across all four permission combinations', async () => {
     const handshake = await bootstrap();
     const secret = await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, handshake.bindingKeychainAccount!);

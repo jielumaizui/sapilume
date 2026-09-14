@@ -108,6 +108,7 @@ export type AgentAdapterIdentity = z.infer<typeof AgentAdapterIdentitySchema>;
 export const AgentAdapterDescriptorSchema = z
   .object({
     ...AGENT_ADAPTER_IDENTITY_SHAPE,
+    contextRefreshSurface: z.enum(['NONE', 'EXPLICIT_MCP_TOOL']),
     gapIssueObjectKeys: z.array(z.string().min(1)).readonly(),
   })
   .strict()

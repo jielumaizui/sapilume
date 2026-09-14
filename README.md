@@ -1,6 +1,6 @@
 # Sapilume 代码仓库
 
-> 当前活动状态：P3-00 与 P3-01 已完成本地实现和切片门禁，当前 standing：`P3_01_IMPLEMENTED / P3_02_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15`。P2-06I Windows validation 仍是独立未闭合边界：Windows x64 是唯一正式支持目标，后续 remote 分母仍为同一 commit 的 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍需独立授权与证据。当前六个公开 native adapter 继续以 registry 装配，Core 保持 Run、session、permission、Context、delete 与 history 的唯一 owner。当前 P3 产品事实唯一记录是 `docs/p3-execution-record.md`，P2 历史与 Windows 证据仍在 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover 与 release 仍保持独立边界。
+> 当前活动状态：P3-00、P3-01 与 P3-02 已完成本地实现和切片门禁，当前 standing：`P3_02_IMPLEMENTED / P3_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15`。P2-06I Windows validation 仍是独立未闭合边界：Windows x64 是唯一正式支持目标，后续 remote 分母仍为同一 commit 的 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍需独立授权与证据。当前六个公开 native adapter 继续以 registry 装配，Core 保持 Run、session、permission、Context、delete 与 history 的唯一 owner；只有 Codex descriptor 声明 `EXPLICIT_MCP_TOOL`，其余五个 Agent 保持 `NONE`。当前 P3 产品事实唯一记录是 `docs/p3-execution-record.md`，P2 历史与 Windows 证据仍在 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover 与 release 仍保持独立边界。
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明
@@ -90,4 +90,4 @@ F1-09 边界：三认知空间已作为正式 Control Center 路由交付——m
 
 每个切片完成后更新本文件的状态行与内容清单。
 
-0034 是当前 P3-01 的 forward-only migration：Run-first 身份、Exposure 历史、精确事实关联、Run 删除与恢复隔离共同进入 canonical owner；Connector v15 的六 producer、Core consumer 与最小任务历史 UI 同一切片收口。具体命令、分母和未运行边界见 `docs/p3-execution-record.md`。
+0034 是 P3-01 的 forward-only migration：Run-first 身份、Exposure 历史、精确事实关联、Run 删除与恢复隔离共同进入 canonical owner；Connector v15 的六 producer、Core consumer 与最小任务历史 UI 同一切片收口。P3-02 不新增 migration 或 connector 版本，只在 Codex 既有 MCP server 增加 `request_run_context`，按 Run 冻结最多两次显式 refresh，并继续由同一个 AgentRuntime、Context、permission、session 与 delete owner 结算。具体命令、分母和未运行边界见 `docs/p3-execution-record.md`。

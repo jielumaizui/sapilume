@@ -45,10 +45,12 @@ export abstract class NativePluginAgentAdapter implements AgentProvider {
     this.adapterDescriptor = AgentAdapterDescriptorSchema.parse({
       ...identity,
       contractVersion: String(AGENT_CONNECTOR_CONTRACT_VERSION),
+      contextRefreshSurface: 'NONE',
       gapIssueObjectKeys: [identity.agentType],
     });
     this.connector = new AgentConnectorService({
       ...identity,
+      contextRefreshSurface: this.adapterDescriptor.contextRefreshSurface,
       userControl: dependencies.userControl,
       sessions: dependencies.sessions,
       credentials: dependencies.credentials,

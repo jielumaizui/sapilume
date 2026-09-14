@@ -25,6 +25,11 @@ export function initialContextRequestId(runKey: string): string {
   return `initial:${lengthPrefixedHash([runKey, 'INITIAL'])}`;
 }
 
+export function explicitContextRequestFingerprint(input: { readonly runId: string; readonly baseExposureId: string; readonly queryText: string }): string {
+  const queryDigest = lengthPrefixedHash([input.queryText]);
+  return lengthPrefixedHash([input.runId, input.baseExposureId, 'EXPLICIT_REFRESH', queryDigest]);
+}
+
 export function nativeTurnCoordinationId(input: {
   readonly restoreEpoch: number;
   readonly agentRegistrationId: string;

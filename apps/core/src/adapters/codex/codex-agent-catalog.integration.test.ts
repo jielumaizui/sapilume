@@ -212,6 +212,7 @@ describe('LocalAgentGateway catalog sync', () => {
         agentType: futureType,
         surfaceId: 'tui',
         contractVersion: 'future-v1',
+        contextRefreshSurface: 'NONE',
         gapIssueObjectKeys: ['future-gap'],
       }),
       observe: async () => observation,

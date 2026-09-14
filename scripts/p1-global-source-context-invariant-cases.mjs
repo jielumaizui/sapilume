@@ -354,9 +354,10 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   assert.match(failures(widerIpc).join('\n'), /budgets/);
 
   const widerRunItems = p1r06Fixture();
-  widerRunItems['apps/core/src/modules/context/context-configuration.ts'] = widerRunItems[
-    'apps/core/src/modules/context/context-configuration.ts'
-  ].replace('  hardMaximum: 20,', '  hardMaximum: 21,');
+  widerRunItems['apps/core/src/modules/context/context-configuration.ts'] = widerRunItems['apps/core/src/modules/context/context-configuration.ts'].replace(
+    '  hardMaximum: 20,',
+    '  hardMaximum: 21,',
+  );
   assert.match(failures(widerRunItems).join('\n'), /budgets/);
 
   const liveBudgetInsteadOfRunSnapshot = p1r06Fixture();

@@ -112,6 +112,14 @@ export const CONFIGURATION_PRESENTATIONS = {
       en: 'Local retention period for frozen Context Packs and receipts.',
     },
   },
+  'agentRuntime.contextRefreshLimit': {
+    group: 'context',
+    label: { zh: '任务 Context 补充次数', en: 'Run Context refreshes' },
+    description: {
+      zh: '每个新任务允许由 Codex 显式请求补充 Context 的次数。',
+      en: 'Explicit Context refreshes that Codex may request for each new Run.',
+    },
+  },
 } satisfies Record<F1ConfigurationKey, ConfigurationPresentation>;
 
 export function assertConfigurationCatalogComplete(

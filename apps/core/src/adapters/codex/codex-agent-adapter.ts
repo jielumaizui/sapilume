@@ -72,6 +72,7 @@ export class CodexAgentAdapter implements AgentProvider {
     agentType: CODEX_AGENT_TYPE,
     surfaceId: 'tui',
     contractVersion: String(AGENT_CONNECTOR_CONTRACT_VERSION),
+    contextRefreshSurface: 'EXPLICIT_MCP_TOOL',
     gapIssueObjectKeys: CODEX_GAP_ISSUE_OBJECT_KEYS,
   });
   private observation: AgentProviderObservation | null = null;
@@ -90,6 +91,7 @@ export class CodexAgentAdapter implements AgentProvider {
     this.vNextConnector = new AgentConnectorService({
       agentType: CODEX_AGENT_TYPE,
       surfaceId: 'tui',
+      contextRefreshSurface: this.adapterDescriptor.contextRefreshSurface,
       userControl: dependencies.userControl,
       sessions: dependencies.sessions,
       credentials: dependencies.credentials,

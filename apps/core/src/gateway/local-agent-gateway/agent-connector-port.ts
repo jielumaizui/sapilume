@@ -5,6 +5,8 @@ import type {
   AgentConnectorContextDeliveryRequest,
   AgentConnectorContextDeliveryResponse,
   AgentConnectorContextReplayRequest,
+  AgentConnectorRunContextRequest,
+  AgentConnectorRunContextResponse,
   AgentConnectorContextHandoffRequest,
   AgentConnectorContextHandoffResponse,
   AgentConnectorEventEnvelope,
@@ -33,6 +35,11 @@ export interface AgentConnectorPort {
     signal: AbortSignal,
   ): Promise<AgentConnectorContextDeliveryResponse>;
   replayContext(request: AgentConnectorContextReplayRequest, presentedSecret: string | undefined): Promise<AgentConnectorContextDeliveryResponse>;
+  requestRunContext(
+    request: AgentConnectorRunContextRequest,
+    presentedSecret: string | undefined,
+    signal: AbortSignal,
+  ): Promise<AgentConnectorRunContextResponse>;
   observeRunBoundary(request: AgentConnectorRunBoundaryRequest, presentedSecret: string | undefined): AgentConnectorRunBoundaryResponse;
   reportContextHandoff(request: AgentConnectorContextHandoffRequest, presentedSecret: string | undefined): AgentConnectorContextHandoffResponse;
 }

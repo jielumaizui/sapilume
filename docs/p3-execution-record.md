@@ -2,7 +2,7 @@
 
 > 本文件只记录产品仓当前可复核事实、切片状态与验收证据。P3 的设计真值仍位于桌面蓝图仓；本文件不复制设计，不以计划项、文件存在或历史绿色替代当前实现与测试。
 >
-> 当前产品 standing：`P3_01_IMPLEMENTED / P3_02_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15`
+> 当前产品 standing：`P3_02_IMPLEMENTED / P3_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15`
 
 ## 1. 冻结基线（P3-00）
 
@@ -34,7 +34,7 @@
 | --- | --- | --- | --- |
 | 1 | P3-00 冻结基线与执行账本 | IMPLEMENTED | 基线、授权、change ledger 与实际证据均在本记录；与 P3-01 同一完整本地提交收口 |
 | 2 | P3-01 Run-first 认知闭环 | IMPLEMENTED | schema 0034、Connector v15、Run/Exposure 双事务、history/delete/restore 与最小真实 UI 已接入 production composition |
-| 3 | P3-02 Codex MCP 显式刷新 | NOT_STARTED | 只在 P3-01 闭合后开始 |
+| 3 | P3-02 Codex MCP 显式刷新 | IMPLEMENTED | 仅 Codex 的既有 MCP server 暴露显式工具；同一 Run 最多两次 refresh，失败计数且不自动注入 |
 | 4 | P3-03 用户反馈与便携保存 | NOT_STARTED | 不预建 USER_COMMAND_CAPTURE 或反馈 consumer |
 | 5 | P3-04 协调控制与确定性建议 | NOT_STARTED | 不预建 end-coordination、suggestion engine 或外部停止伪实现 |
 | 6 | P3-05 任务阅读体验与缓存 | NOT_STARTED | 当前仅交付 P3-01 所需最小真实历史 UI |
@@ -104,6 +104,32 @@
 | C08 | AR route 4/4；stable runtime build 通过；P3 Playwright 1/1 经 production Core/SQLite/HTTP/Web 和真实 native Codex Run 通过 |
 | 复核 | 最终 API/合同点检 7 files、87 通过、4 平台跳过；`git diff --check` 通过 |
 
+### 6.1 P3-02 change ledger 与实现事实
+
+- 完整分母：A05、A06、A07、A08、A15、A17。唯一新入口是 Codex MCP `request_run_context`；其他五个 Agent descriptor 保持 `NONE`，Core 不按 Agent type 分支。
+- 工具只接受调用方明确提供的 `runId`、最新 settled `baseExposureId`、UUID `requestId` 与 1—4000 Unicode scalar 的 `queryText`；不查 latest Run/Pack，不持久化 query 正文，不从 Hook、profile 或其他 Agent 推断身份。
+- INITIAL Hook 在已创建 Run/Exposure 后返回不超过 256 字符的独立 control metadata；只有 PREPARED 才附加 frozen Context 正文。无 grant 时不创建 Run，也不伪造身份或成功。
+- AgentRuntime Transaction A 原子检查 OPEN/OBSERVABLE、当前 binding/session/grant、最新 base、单 in-flight、精确 request fingerprint 与冻结 refresh limit；已接受的 TIMEOUT/EMPTY/REJECTED/UNAVAILABLE 均消耗预算，幂等 replay 不重复计数。
+- 每个 Exposure 冻结自己的 permission/deletion/session generation；普通 replay 与同 requestId 的幂等 refresh replay 都再次比对该冻结授权。撤权、重授权、删除、restore epoch 或 session 漂移后不返回旧正文。
+- `agentRuntime.contextRefreshLimit` 是 0—2 的 `NEXT_RUN` 配置，默认 2；Run 创建时连同 Context timeout/items/chars 一次冻结。Run Inspector 直接显示 INITIAL 加最多两次 EXPLICIT_REFRESH，不新增第二历史 owner。
+- actual stdio 集成由真实 MCP client 启动编译后的 Codex MCP child，经正式 bridge HTTP、production Core、AgentRuntime 与 Context owner 结算；隔离空语料下诚实返回 `UNAVAILABLE`，没有测试专用成功 handler。PREPARED/EMPTY 正文成功路径由同一 production AgentRuntime/Context 组合测试覆盖。
+- 必须归零：latest Pack/Run helper、turn refresh dedupe、队列、预算退款/自动重试、自动 Hook refresh、其他 Agent fallback、fake/template success、Connector v14 兼容生产路径、P3-03+ 占位实现。活动源码搜索与专项门未发现这些路径。
+
+### 6.2 P3-02 当前验证
+
+全部命令仍由锁定 Node.js `24.19.0` / pnpm `10.30.3` runner 启动，使用隔离临时目录与合成数据。
+
+| 组 | 实际结果 |
+| --- | --- |
+| 静态与构建 | 根 `pnpm test`（含 build、build contract、development executable 与全 workspace tests）、`typecheck`、`check:source-quality`、`git diff --check` 全部 exit 0；Control Center bundle budget 7/7 |
+| Core 全量 | 315 files 通过、16 明确平台/条件跳过；2062 tests 通过、509 跳过 |
+| P3-02 专项 | AR/CT/binding/MCP/route/composition 目标分母通过；actual stdio MCP 1/1；P3 专项 mutation 11/11 全杀 |
+| shared contract / UI | contracts 8/8；Control Center 67 files、430/430；设置与 Run Inspector 消费真实 catalog/history 投影 |
+| connector/bridge | Codex 66 通过/3 跳过；bridge 79/43；Claude Code 24；OpenClaw 12；Hermes 9；OpenCode 20/4；Cline 20 |
+| 全局不变量 | 静态 28/28；Core adverse 993 通过/299 跳过；Control Center 92/92；141 个 adverse behavior 文件通过；526 个活动 mutation 全部被杀，最终整门退出码 0 |
+
+全量 Core 曾真实暴露五个仍按 0033 构造的 migration/package fixture；修复的是这些权威 fixture 与 parent identity，没有绕开 0034。迁移回归随后又暴露 legacy INITIAL 的 request ID 与 v15 确定性 ID 不同；repository 改为按 Run 的唯一 INITIAL attempt 定位，没有恢复 latest Exposure。专项 mutation 曾让“同 requestId 改 query”的断言被 base mismatch 提前遮蔽；测试改为同 base 只改 query 后，精确 fingerprint mutation 被真实杀死。最终审查发现幂等 refresh replay 未比较 Exposure 冻结 grant generation，补齐 owner 校验与撤权后重授权反例，未增加 wrapper 或替代路径。
+
 跳过项仅为既有显式平台/条件分支，没有使用 `--passWithNoTests`、弱化断言、重试洗绿或测试专用生产 fallback。
 
 ## 7. 旧路径归零
@@ -117,4 +143,4 @@
 - P2/P3 Windows x64 remote 8 cells 与至少一台物理 x64 实机；Windows ARM64 不在支持分母。
 - macOS-real Keychain/launchd、当前用户任一 Agent profile/hook/plugin/MCP、真实用户或真实远程内容。
 - actual reset、当前用户环境 cutover、production signing、release 与用户视觉签收。
-- P3-02—P3-06、Action、Evolution 和完整 V1。
+- P3-03—P3-06、Action、Evolution 和完整 V1。

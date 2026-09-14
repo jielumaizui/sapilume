@@ -5,7 +5,13 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
-import { AGENT_BINDING_CREDENTIAL_SERVICE, type AgentConnectorStatusResponse } from '@sapilume/contracts/agent-connector-contract';
+import {
+  AGENT_BINDING_CREDENTIAL_SERVICE,
+  AgentConnectorRunContextRequestSchema,
+  agentConnectorCapabilityFingerprint,
+  type AgentConnectorRunContextResponse,
+  type AgentConnectorStatusResponse,
+} from '@sapilume/contracts/agent-connector-contract';
 import type { CodexCognitionCommandResponse, CodexCognitionCommandStatusResponse } from '@sapilume/contracts/codex-connector-extension-contract';
 import {
   COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
@@ -51,10 +57,19 @@ export const CognitionCommandToolInputSchema = z
   );
 export type CognitionCommandToolInput = z.infer<typeof CognitionCommandToolInputSchema>;
 
+export const RunContextToolInputSchema = AgentConnectorRunContextRequestSchema.pick({
+  runId: true,
+  baseExposureId: true,
+  requestId: true,
+  queryText: true,
+}).strict();
+export type RunContextToolInput = z.infer<typeof RunContextToolInputSchema>;
+
 export interface ConnectorMcpHandlers {
   readonly connectorStatus: () => Promise<AgentConnectorStatusResponse>;
   readonly cognitionCommand: (input: CognitionCommandToolInput) => Promise<CodexCognitionCommandResponse>;
   readonly cognitionCommandStatus: (operationId: string) => Promise<CodexCognitionCommandStatusResponse>;
+  readonly requestRunContext: (input: RunContextToolInput) => Promise<AgentConnectorRunContextResponse>;
 }
 
 function toolErrorPayload(error: unknown): {
@@ -98,6 +113,27 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
         return {
           content: [{ type: 'text' as const, text: JSON.stringify(status, null, 2) }],
           structuredContent: status,
+        };
+      } catch (error) {
+        return toolErrorPayload(error);
+      }
+    },
+  );
+  server.registerTool(
+    'request_run_context',
+    {
+      description: [
+        'Request one bounded supplemental Sapilume Context pack for an explicit Run.',
+        'Use the exact runId and latest settled baseExposureId supplied by Sapilume; never guess a recent Run.',
+      ].join(' '),
+      inputSchema: RunContextToolInputSchema,
+    },
+    async (input) => {
+      try {
+        const response = await handlers.requestRunContext(input);
+        return {
+          content: [{ type: 'text' as const, text: JSON.stringify(response, null, 2) }],
+          structuredContent: response as unknown as Record<string, unknown>,
         };
       } catch (error) {
         return toolErrorPayload(error);
@@ -233,6 +269,21 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
         {
           connectorInstallationId: codexInstallationId,
           operationId,
+        },
+        bindingSecret,
+      );
+    },
+    requestRunContext: async (input) => {
+      const client = await connectAgentClient();
+      const codexInstallationId = requireCodexInstallationId();
+      const bindingSecret = await readBindingSecret();
+      return client.requestRunContext(
+        {
+          agentType: 'codex',
+          surfaceId: 'tui',
+          capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
+          connectorInstallationId: codexInstallationId,
+          ...input,
         },
         bindingSecret,
       );
