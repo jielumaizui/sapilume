@@ -19,6 +19,8 @@ const POINT_IN_TIME = /<!-- SAPILUME_POINT_IN_TIME_BEGIN -->[\s\S]*?<!-- SAPILUM
 const MIGRATION = /^SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_(\d{4})_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY$/u;
 const CONNECTOR = /^CONNECTOR_V(\d+)$/u;
 const CURRENT_STANDING_PROJECTION = /当前(?:产品)?(?:\s+standing|执行投影)[：:]\s*`([^`\r\n]+)`/u;
+const CURRENT_STANDING_BLOCK = /^<!-- SAPILUME_CURRENT_STANDING_BEGIN -->\r?\n([^\r\n]+)\r?\n<!-- SAPILUME_CURRENT_STANDING_END -->$/gmu;
+const P3_LOCAL_NEXT_STEP = 'P3_07_INDEPENDENT_PLATFORM_VALIDATION_NOT_STARTED_REQUIRES_SEPARATE_AUTHORIZATION';
 
 const LOCAL_VERIFIED = 'LOCAL_VERIFIED';
 const NOT_STARTED = 'NOT_STARTED';
@@ -236,6 +238,29 @@ function projectsCurrentStanding(text, canonicalStanding) {
   return projections.length > 0 && projections.every((projection) => projection === canonicalStanding);
 }
 
+export function currentStandingBlock(manifest) {
+  const migrationMaximum = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
+  return {
+    schemaVersion: 'sapilume.current-standing.v6',
+    currentSlice: manifest.current_slice,
+    nextSlice: manifest.next_slice,
+    migrationRange: `0001-${migrationMaximum}`,
+    connectorContract: manifest.connector_contract,
+    localSliceStatus: manifest.p3_execution?.local_slice_status ?? null,
+  };
+}
+
+function projectsCurrentStandingBlock(text, expected) {
+  const blocks = [...text.matchAll(new RegExp(CURRENT_STANDING_BLOCK.source, CURRENT_STANDING_BLOCK.flags))];
+  if (blocks.length !== 1) return false;
+  try {
+    const parsed = JSON.parse(blocks[0][1]);
+    return JSON.stringify(parsed) === JSON.stringify(expected);
+  } catch {
+    return false;
+  }
+}
+
 export function validateRestoreSchemaClassification(binding, expectedSchemaVersion = 33) {
   const errors = [];
   if (binding === undefined || !/^[a-f0-9]{64}$/u.test(binding.expectedSha256 ?? '') || !/^[a-f0-9]{64}$/u.test(binding.sha256 ?? '')) {
@@ -349,6 +374,9 @@ export function validateP2Standing(snapshot) {
       addError(errors, manifest.next_slice === p3.nextSlice, 'manifest next_slice does not project the P3 execution matrix');
       addError(errors, p3.migrationMaximums.includes(migrationMax), 'active migrations do not match the P3 execution milestone');
       addError(errors, p3.connectorVersions.includes(connectorVersion), 'connector contract does not match the P3 execution milestone');
+      if (p3.currentSlice === 'P3_LOCAL_IMPLEMENTED') {
+        addError(errors, snapshot.manifest.next_step === P3_LOCAL_NEXT_STEP, 'manifest next_step does not project the first unfinished P3 boundary');
+      }
       errors.push(
         ...validateRestoreSchemaClassification(
           {
@@ -418,6 +446,13 @@ export function validateP2Standing(snapshot) {
       .filter((line) => !line.includes('必须失败'))
       .join('\n');
     addError(errors, projectsCurrentStanding(currentText, canonicalStanding), `${name} does not project the canonical standing from its current projection`);
+    if (p3Active) {
+      addError(
+        errors,
+        projectsCurrentStandingBlock(currentText, currentStandingBlock(manifest)),
+        `${name} does not contain the exact structured current standing block`,
+      );
+    }
     addError(
       errors,
       !/P2_01C_WORKTREE_PAUSED|P2-01C[^\n]{0,40}(?:暂停|在途)|0001[^\n]{0,20}0011/u.test(currentText),

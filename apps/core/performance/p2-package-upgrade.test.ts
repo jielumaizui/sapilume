@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../src/adapters/sqlite/database.js';
-import { runMigrations } from '../src/adapters/sqlite/migrations.js';
+import { highestAvailableMigrationVersion, runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { developmentExecutableContract } from '../src/composition/development-executable-contract.js';
 import { rootIdentityV1 } from '../src/composition/fs-target-discipline.js';
 import type { InstallationLifecyclePayloadV3 } from '../src/composition/installation-lifecycle-contract.js';
@@ -169,6 +169,7 @@ describe('P2-06F package upgrade performance', () => {
     });
     const packageRoot = join(installation, 'package');
     mkdirSync(packageRoot, { mode: 0o700 });
+    const schemaVersion = highestAvailableMigrationVersion(defaultMigrationsDir);
     const built = writeSapkgTestPackage({
       root: packageRoot,
       files,
@@ -177,8 +178,15 @@ describe('P2-06F package upgrade performance', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33 },
-        migrationPlan: { schema: 'SAPKG_MIGRATION_PLAN_V1', family: 'sapilume-global-v1', inputMin: 33, inputMax: 33, output: 33, steps: [] },
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: schemaVersion, inputMax: schemaVersion, output: schemaVersion },
+        migrationPlan: {
+          schema: 'SAPKG_MIGRATION_PLAN_V1',
+          family: 'sapilume-global-v1',
+          inputMin: schemaVersion,
+          inputMax: schemaVersion,
+          output: schemaVersion,
+          steps: [],
+        },
       },
     });
     const rssBefore = process.memoryUsage().rss;

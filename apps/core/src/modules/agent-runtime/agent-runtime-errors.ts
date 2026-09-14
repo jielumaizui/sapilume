@@ -22,6 +22,19 @@ export class AgentRuntimeCommitRejected extends Error {
   }
 }
 
+/** Another committer settled this exact Exposure before this transaction. */
+export class AgentRuntimeExposureSettlementLost extends Error {
+  readonly code = 'AGENT_RUNTIME_EXPOSURE_SETTLEMENT_LOST';
+
+  constructor(
+    readonly runId: string,
+    readonly exposureId: string,
+  ) {
+    super('Another transaction already settled this Context Exposure');
+    this.name = 'AgentRuntimeExposureSettlementLost';
+  }
+}
+
 export class AgentRuntimeRunUnknown extends Error {
   readonly code = 'AGENT_RUNTIME_RUN_UNKNOWN';
 

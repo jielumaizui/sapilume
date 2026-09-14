@@ -126,14 +126,18 @@ function deletionOperationView(operation: {
   readonly operationId: string;
   readonly runId: string;
   readonly deletionGeneration: number;
-  readonly status: 'COMPLETED';
+  readonly status: 'WAITING' | 'PARTIAL' | 'FAILED' | 'COMPLETED';
 }) {
   return {
     operationId: operation.operationId,
     runId: operation.runId,
     deletionGeneration: operation.deletionGeneration,
-    status: operation.status,
+    status: operation.status === 'COMPLETED' ? 'COMPLETED' : operation.status === 'FAILED' ? 'FAILED' : 'PENDING',
   };
+}
+
+function deletionResponseStatus(status: 'WAITING' | 'PARTIAL' | 'FAILED' | 'COMPLETED'): 200 | 202 {
+  return status === 'WAITING' || status === 'PARTIAL' ? 202 : 200;
 }
 
 function deletedStatus(context: AgentRuntimeRouteContext, runId: string): 404 | 410 {
@@ -141,7 +145,7 @@ function deletedStatus(context: AgentRuntimeRouteContext, runId: string): 404 | 
 }
 
 class AgentRunMutationConflict extends Error {
-  constructor(readonly code: 'AGENT_RUN_REVISION_CONFLICT' | 'AGENT_RUN_DELETION_GENERATION_CONFLICT' | 'AGENT_RUN_DELETE_FAILED') {
+  constructor(readonly code: 'AGENT_RUN_REVISION_CONFLICT' | 'AGENT_RUN_DELETION_GENERATION_CONFLICT') {
     super(code);
     this.name = 'AgentRunMutationConflict';
   }
@@ -369,7 +373,12 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
       if (existing.runId !== params.data.runId || existing.requestFingerprint !== fingerprint) {
         return sendError(reply, 409, 'IDEMPOTENCY_CONFLICT');
       }
-      return AgentRunDeleteResponseSchema.parse(deletionOperationView(existing));
+      const operation =
+        existing.status === 'COMPLETED' || existing.status === 'FAILED' ? existing : options.dataLifecycle.driveAgentRunDeletion(existing.operationId);
+      if (existing.status !== 'COMPLETED' && operation.status === 'COMPLETED') {
+        await recordActivityAfterCommit(options, 'AGENT_RUN_DELETED', 'agent_run', params.data.runId, operation.operationId);
+      }
+      return reply.code(deletionResponseStatus(operation.status)).send(AgentRunDeleteResponseSchema.parse(deletionOperationView(operation)));
     }
     const run = options.agentRuntime.findRun(params.data.runId);
     if (run === null) return sendError(reply, deletedStatus(context, params.data.runId), 'AGENT_RUN_NOT_FOUND');
@@ -393,15 +402,16 @@ export function registerAgentRuntimeRoutes(context: AgentRuntimeRouteContext): v
           runKey: current.runKey,
           requestFingerprint: fingerprint,
         });
-        options.context.deletePacksForRun(current.runId);
-        if (!options.agentRuntime.deleteRun(current.runId)) throw new AgentRunMutationConflict('AGENT_RUN_DELETE_FAILED');
       });
     } catch (error) {
       if (error instanceof AgentRunMutationConflict) return sendError(reply, 409, error.code);
       throw error;
     }
-    await recordActivityAfterCommit(options, 'AGENT_RUN_DELETED', 'agent_run', params.data.runId, result.operationId);
-    return AgentRunDeleteResponseSchema.parse(deletionOperationView(result));
+    result = options.dataLifecycle.driveAgentRunDeletion(result.operationId);
+    if (result.status === 'COMPLETED') {
+      await recordActivityAfterCommit(options, 'AGENT_RUN_DELETED', 'agent_run', params.data.runId, result.operationId);
+    }
+    return reply.code(deletionResponseStatus(result.status)).send(AgentRunDeleteResponseSchema.parse(deletionOperationView(result)));
   });
 
   app.get('/api/v1/agent-run-deletions/:operationId', async (request, reply) => {

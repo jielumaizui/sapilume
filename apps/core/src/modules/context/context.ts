@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { AgentRunDeletionOperation } from '../data-lifecycle/data-lifecycle.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type {
   ContextDependencies,
@@ -211,8 +212,8 @@ export class Context implements ContextPort {
     return this.dependencies.repository.countPacksForRun(runId);
   }
 
-  deletePacksForRun(runId: string): number {
-    return this.dependencies.repository.deletePacksForRun(runId);
+  applyAgentRunDeletion(operation: AgentRunDeletionOperation): boolean {
+    return this.dependencies.repository.deletePacksForRunBatch(operation.runId, 3).complete;
   }
 
   async qualifyEvidenceAnswer(input: {

@@ -4,6 +4,10 @@
 >
 > 当前产品 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`
 
+<!-- SAPILUME_CURRENT_STANDING_BEGIN -->
+{"schemaVersion":"sapilume.current-standing.v6","currentSlice":"P3_LOCAL_IMPLEMENTED","nextSlice":"P3_07_NOT_STARTED","migrationRange":"0001-0036","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED"}}
+<!-- SAPILUME_CURRENT_STANDING_END -->
+
 ## 1. 冻结基线（P3-00）
 
 记录时间：2026-09-14。
@@ -264,3 +268,60 @@
 - macOS-real Keychain/launchd、当前用户任一 Agent profile/hook/plugin/MCP、真实用户或真实远程内容。
 - actual reset、当前用户环境 cutover、production signing、release 与用户视觉签收。
 - P3-07 独立平台验证、Action、Evolution 和完整 V1。
+
+## 13. 2026-09-15 P3 全链路审核整改
+
+### 13.1 冻结分母与处置
+
+本轮以桌面审核报告 `Sapilume-P3全链路审核报告-2026-09-15.md` 的二次复核结论为固定分母：001—005 为整改项，007—009 为工程债观察；006 明确保留为误报撤回，010 并入 005 的文档勘误。整改不扩大 P3 standing，也不代签 P3-07、P2-06I、真实平台、真实内容、cutover 或 release。
+
+| 项 | 处置 | 代码/证据事实 |
+| --- | --- | --- |
+| 001 | `FIXED` | Context 事务内 Exposure CAS 失败抛出窄类型 loser；事务回滚 Pack/items/refs，AgentRuntime 只读取并返回 authoritative settlement，不返回迟到正文或做补偿删除。repository 与 runtime 两层竞态反例均通过。 |
+| 002 | `FIXED` | `DELETE_AGENT_RUN` 复用唯一 DataLifecycle operation/participant/claim/lease/recovery runner；Context 每 quantum 最多 3 Pack，AgentRuntime 每 quantum 最多 500 fact links，清零后才删 Exposure/Run。499/500/501/10k/100k/500k 正式性能反例证明剩余判断使用索引 `LIMIT 1`，500k 档单 quantum 最大 7.988ms；202 期间 start、feedback、end、stop、dismiss、handoff、boundary 与 source-fact link 均被 tombstone 拒绝。未新增表、job owner、cursor、fallback 或 hard cap。 |
+| 003 | `FIXED` | Inspector 的 detail refresh 同步 abort facts 请求并推进 facts generation；旧 page 的成功、失败与 finally 都必须匹配 generation、Run 与 interaction identity。deferred 同 Run 竞态不再把旧页接到新首屏。 |
+| 004 | `FIXED` | archive 查询 identity 变化时在发出 RESET 前同步清空当前 cursor、newer history 与 newer 状态；pending RESET 期间的 focus 只能再次请求首屏。 |
+| 005 | `FIXED` | manifest 派生的 `sapilume.current-standing.v6` 块成为 current docs 的机器可判定投影；standing 对每份 current doc 要求恰好一块且逐字段精确相等，并把整体架构基线加入 P3 分母。manifest `next_step` 与 P3-00—P3-06 matrix 可相互推导。 |
+| 006 | `WITHDRAWN_FALSE_POSITIVE` | 不扩充 C07 runner，不把 C02/C04/C05/C08/C10 重复塞入 adverse behavior 分母。 |
+| 007 | `FIXED` | 删除 `findRunForTurn`、`findRunByTurnId`、`latestDeliveryResult` 三段旧 production read chain；仍有价值的测试迁到 `listRuns`、`inspectRun` 与 exact Exposure 路径，活动搜索归零。 |
+| 008 | `FIXED` | 完整 E2E 在执行 specs 前真实启动并关闭 Playwright `chrome` channel；缺失系统 Google Chrome 时以 `SYSTEM_GOOGLE_CHROME_REQUIRED` fail fast。无自动安装、skip 或 bundled Chromium fallback。 |
+| 009 | `DEFERRED_EVIDENCE_BLOCKED` | Apple TN3137 推荐 `SecItem`，但同时明确 file-based keychain 正走向废弃；路径级 trusted-application ACL 仍只由已废弃的 `SecAccess`/`SecTrustedApplication` 表达。当前 SDK 的 18 条 warning 与此一致，尚无证据证明非废弃 API 能等价保持“专用 keychain 文件 + 精确可执行路径 ACL + 非交互访问”。因此不做降级迁移、不保留双轨；真实 macOS 安全等价验证继续独立。 |
+| 010 | `MERGED_INTO_005` | P3-05 计划措辞改为“扩展并完成”既有 E2E 文件，不再声称新增该文件。 |
+
+### 13.2 根因修复与旧路径归零
+
+- 001 修的是 settlement CAS 的唯一事务 owner；没有事后删 Pack、第二结算表或 catch-all 冲突吞并。
+- 002 把原来“创建即 COMPLETED + 同事务无界级联”替换为真实 `WAITING/PARTIAL/FAILED/COMPLETED` 状态。批量映射独立为 66 行的 SQLite adapter helper，唯一通用仓储保持 774 行；Core 组合在创建 AgentRuntime 时一次绑定两个 participant，未形成第二 runner。
+- 删除围栏由 AgentRuntime 的统一事务入口覆盖所有 Run 写路径，不在多个 HTTP route 复制判断；迟到写与 participant 进度测试均读取 canonical owner。
+- 003/004 只扩展已有 AbortController、request generation 与 cursor refs；没有服务端 snapshot token、timer、retry 或第二请求框架。
+- 005 只解析显式结构化块，不解析任意自然语言，也没有继续堆旧字符串 deny-list。
+- 007 被替代的方法、接口和孤岛测试支撑同批删除；活动源码不存在 deprecated stub、wrapper、双读或双写。
+
+009 的官方调查入口为 Apple [TN3137: On Mac keychains](https://developer.apple.com/documentation/technotes/tn3137-on-mac-keychains)、[Access Control Lists](https://developer.apple.com/documentation/security/access-control-lists) 与 [`kSecAttrAccess`](https://developer.apple.com/documentation/security/ksecattraccess)。只有找到等价或更强的单一路径并获得独立真实 macOS 授权与证据，才允许原子替换并同批删除旧实现。
+
+### 13.3 整改链路复核与附带根修
+
+- 第三次上下文压缩后的权威文档复读发现：架构基线的 standing begin marker 前残留 `+`、更新时间仍为 2026-08-17，`CONTEXT.md` 仍称 P3 未实现，蓝图 README 的当前下一步仍指向旧 migration 0033/Connector v14。上述当前真值已统一修正；standing parser 同时改为只接受完整行的精确 begin/end marker，并加入前导字符反例，避免格式损坏被子串匹配假绿。
+- 删除 route 初版在 `PENDING` 时提前记录 `AGENT_RUN_DELETED`。活动语义已收回到真实 `COMPLETED` 转移，首次完成只记一次、已完成 replay 不重复、`PENDING` 不记录；terminal `FAILED` 返回已完成的 HTTP 200 状态而非继续伪装为 202 进行中。
+- 完整 E2E 首轮暴露 Playwright 会把 config 参数传给 global setup，旧注入式函数因此把 config 误当 browser launcher。唯一入口现为零参数 production setup，测试注入保留在独立 `requireSystemChrome()`；真实 `test:e2e` 已证明系统 Chrome preflight 后 91 passed / 9 Windows-only skipped。
+- 完整性能门暴露 P2 package 性能 fixture 把 manifest/migration plan 固定在 schema 33，却装入由当前 36 个 migration 生成的 production candidate projection。测试 fixture 现从唯一 migration registry 读取最高版本；生产候选校验保持严格不变。精确 package 2/2 与完整 platform-reliability 性能子树均重新通过。
+
+### 13.4 本轮验证
+
+所有正式命令均由锁定 Node.js `24.19.0` / pnpm `10.30.3` runner 执行；使用隔离临时目录与合成内容。完整根门数字以本节最终候选结果为准。
+
+| 门 | 结果 |
+| --- | --- |
+| 源码质量与类型 | `check:source-quality` 检查 1444 个格式文件、880 个 lint 文件与 9 个源码质量 meta test；`typecheck`、`git diff --check` 全部 exit 0 |
+| 001/002 Core 精确链 | 26/26；Exposure loser 的事务回滚/authoritative winner 与 Run 删除的 WAITING/PARTIAL/recovery/tombstone adverse paths 全部通过 |
+| 003/004 Control Center 精确链 | 29/29；同 Run facts 旧页竞态、筛选 identity RESET/focus 竞态均通过 |
+| 删除 HTTP 与 Activity | 10/10；1201 refs 首次 202、过期 claim 恢复、同 operation 完成、活动一次性与迟到写 410 均通过 |
+| standing | 34 passed / 1 Windows-only skipped；current docs 块数量、精确字段、精确 marker 与 manifest 双向推导通过 |
+| 根全量测试 | Core 320 files / 2089 passed / 509 条件跳过；Control Center 68 files / 451 passed；contracts、shared bridge 与六 connector 全部通过，整门 exit 0 |
+| 全 workspace coverage | 根 `test:coverage` exit 0；Core 2089 passed / 509 条件跳过、Control Center 451 passed，关键 0% production 文件由 31 个可执行 alternate owner 精确绑定 |
+| 全局不变量 | 静态合同 28/28；142 个 adverse behavior 可执行测试文件；526/526 活动 mutation 全杀；最终 analyzer PASS |
+| P3 性能 | 499/500/501/10k/100k/500k 删除量子最大 7.988ms；1000 Run / 3000 Exposure / 60k Context refs / 5k Source-feedback refs 下列表 p95 7.995ms、详情 p95 10.821ms、START p95 0.563ms、END p95 0.140ms |
+| 完整性能 | P1 global、P2 consolidation/hybrid/quality/evidence/agents、P3 Run 与 P2 platform-reliability 全部通过；首轮 package fixture RED 已根修后由精确 2/2 和完整平台性能子树复验 |
+| 完整 E2E | 系统 Google Chrome 预检后 91 passed / 9 Windows-only skipped，0 failed；包含两条 P3 production Core/SQLite/HTTP/Web/Codex 与 150% zoom 链 |
+
+`macOS-real`、Windows x64 remote/物理机、当前用户 Agent profile、真实内容、actual reset、cutover、production signing、release 与 P3-07 仍遵守第 12 节独立边界，未由本轮本地门代签。

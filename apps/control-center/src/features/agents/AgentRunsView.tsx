@@ -84,6 +84,9 @@ export function AgentRunsView({
   );
 
   useEffect(() => {
+    currentCursor.current = undefined;
+    newerCursors.current = [];
+    setCanLoadNewer(false);
     setPage({ items: [], nextCursor: null });
     load(undefined, 'RESET');
     const refresh = (event?: Event) =>

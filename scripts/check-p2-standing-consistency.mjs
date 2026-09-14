@@ -114,6 +114,7 @@ const currentDocuments =
         productExecutionRecord: readProduct('docs/p3-execution-record.md'),
         blueprintReadme: readBlueprint('README.md'),
         blueprintAgents: readBlueprint('AGENTS.md'),
+        currentArchitectureBaseline: readBlueprint('00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md'),
         domainLanguage: readBlueprint('CONTEXT.md'),
         currentDesign: readBlueprint('02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md'),
         currentPlan: readBlueprint('03-P3实施计划/2026-09-14-Sapilume-P3任务认知闭环与真实Action准入实施计划-v1.md'),

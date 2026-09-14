@@ -9,6 +9,7 @@ import test from 'node:test';
 import { validateP206IClosurePredicateV3 } from './p2-standing-closure-predicate-v3.mjs';
 import {
   canonicalStandingFromManifest,
+  currentStandingBlock,
   isFirstParentAncestor,
   SUPERSEDED_MARKER,
   validateP2Standing,
@@ -26,6 +27,15 @@ const REMOTE_WORKFLOWS = [
   'p2-openclaw-windows',
   'p2-opencode-windows',
 ];
+
+function p3StandingDocument(status) {
+  return [
+    `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``,
+    '<!-- SAPILUME_CURRENT_STANDING_BEGIN -->',
+    JSON.stringify(currentStandingBlock(status)),
+    '<!-- SAPILUME_CURRENT_STANDING_END -->',
+  ].join('\n');
+}
 
 function canonicalScj1(value) {
   if (value === null || typeof value === 'boolean') return JSON.stringify(value);
@@ -423,7 +433,7 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
     sha256: 'd'.repeat(64),
     registry: { ...closedSnapshot().restoreSchemaClassification.registry, schemaVersion: 34 },
   };
-  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
 
   assert.deepEqual(validateP2Standing(snapshot), []);
 
@@ -433,7 +443,7 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
   status.next_slice = 'P3_03_NOT_STARTED';
   status.phase = 'P3_02_IMPLEMENTED_PROJECTED';
   status.product_source = 'P3_02_IMPLEMENTED_PROJECTED';
-  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
   assert.equal(canonicalStandingFromManifest(status), 'P3_02_IMPLEMENTED / P3_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0034 / CONNECTOR_V15');
   assert.deepEqual(validateP2Standing(snapshot), []);
 
@@ -451,7 +461,7 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
   status.product_source = 'P3_03_IMPLEMENTED_PROJECTED';
   status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0035_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
   snapshot.migrationIds = Array.from({ length: 35 }, (_, index) => index + 1);
-  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
   assert.equal(canonicalStandingFromManifest(status), 'P3_03_IMPLEMENTED / P3_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0035 / CONNECTOR_V15');
   assert.deepEqual(validateP2Standing(snapshot), []);
 
@@ -466,7 +476,7 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
   status.product_source = 'P3_04_IMPLEMENTED_PROJECTED';
   status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0036_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
   snapshot.migrationIds = Array.from({ length: 36 }, (_, index) => index + 1);
-  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
   assert.equal(canonicalStandingFromManifest(status), 'P3_04_IMPLEMENTED / P3_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15');
   assert.deepEqual(validateP2Standing(snapshot), []);
 
@@ -475,7 +485,7 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
   status.next_slice = 'P3_06_NOT_STARTED';
   status.phase = 'P3_05_IN_PROGRESS_PROJECTED';
   status.product_source = 'P3_05_IN_PROGRESS_PROJECTED';
-  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
   assert.equal(canonicalStandingFromManifest(status), 'P3_05_IN_PROGRESS / P3_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15');
   assert.deepEqual(validateP2Standing(snapshot), []);
 
@@ -483,7 +493,7 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
   status.current_slice = 'P3_05_IMPLEMENTED';
   status.phase = 'P3_05_IMPLEMENTED_PROJECTED';
   status.product_source = 'P3_05_IMPLEMENTED_PROJECTED';
-  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
   assert.equal(canonicalStandingFromManifest(status), 'P3_05_IMPLEMENTED / P3_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15');
   assert.deepEqual(validateP2Standing(snapshot), []);
 
@@ -492,7 +502,7 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
   status.next_slice = 'P3_07_NOT_STARTED';
   status.phase = 'P3_06_IN_PROGRESS_PROJECTED';
   status.product_source = 'P3_06_IN_PROGRESS_PROJECTED';
-  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
   assert.equal(canonicalStandingFromManifest(status), 'P3_06_IN_PROGRESS / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15');
   assert.deepEqual(validateP2Standing(snapshot), []);
 
@@ -500,9 +510,30 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
   status.current_slice = 'P3_LOCAL_IMPLEMENTED';
   status.phase = 'P3_LOCAL_IMPLEMENTED_PROJECTED';
   status.product_source = 'P3_LOCAL_IMPLEMENTED_PROJECTED';
-  snapshot.currentDocuments.current = `> 当前执行投影：\`${canonicalStandingFromManifest(status)}\``;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
+  snapshot.manifest.next_step = 'P3_07_INDEPENDENT_PLATFORM_VALIDATION_NOT_STARTED_REQUIRES_SEPARATE_AUTHORIZATION';
   assert.equal(canonicalStandingFromManifest(status), 'P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15');
   assert.deepEqual(validateP2Standing(snapshot), []);
+
+  const expectedBlock = currentStandingBlock(status);
+  const exactDocument = p3StandingDocument(status);
+  for (const mutated of [
+    { ...expectedBlock, schemaVersion: 'sapilume.current-standing.v5' },
+    { ...expectedBlock, currentSlice: 'P3_06_IN_PROGRESS' },
+    { ...expectedBlock, nextSlice: 'P3_06_NOT_STARTED' },
+    { ...expectedBlock, migrationRange: '0001-0035' },
+    { ...expectedBlock, connectorContract: 'CONNECTOR_V14' },
+    { ...expectedBlock, localSliceStatus: { ...expectedBlock.localSliceStatus, '06': 'IN_PROGRESS' } },
+  ]) {
+    snapshot.currentDocuments.current = exactDocument.replace(JSON.stringify(expectedBlock), JSON.stringify(mutated));
+    assert.match(validateP2Standing(snapshot).join('\n'), /exact structured current standing block/u);
+  }
+  snapshot.currentDocuments.current = exactDocument.replace('<!-- SAPILUME_CURRENT_STANDING_BEGIN -->', '+<!-- SAPILUME_CURRENT_STANDING_BEGIN -->');
+  assert.match(validateP2Standing(snapshot).join('\n'), /exact structured current standing block/u);
+  snapshot.currentDocuments.current = exactDocument;
+  snapshot.manifest.next_step = 'P3_06_PERFORMANCE_COMPLETE_LOCAL_VERIFICATION_AND_DELIVERY_NOT_STARTED_CONTINUE_CURRENT_AUTHORIZED_SEQUENCE';
+  assert.match(validateP2Standing(snapshot).join('\n'), /manifest next_step/u);
+  snapshot.manifest.next_step = 'P3_07_INDEPENDENT_PLATFORM_VALIDATION_NOT_STARTED_REQUIRES_SEPARATE_AUTHORIZATION';
 
   snapshot.restoreSchemaClassification.registry.schemaVersion = 35;
   assert.match(validateP2Standing(snapshot).join('\n'), /classification registry or design is malformed/u);

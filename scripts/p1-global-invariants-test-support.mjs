@@ -276,7 +276,7 @@ export function p1r06Fixture() {
   ].join('\n');
   files['apps/core/src/modules/agent-runtime/agent-runtime.ts'] = [
     'interface TransientContextTimeout { readonly transient: true; }',
-    "private async resolveTimeout(turnId) { const winner = await this.findRunForTurn(turnId); return winner ?? { transient: true, outcome: 'TIMEOUT' }; }",
+    "private async resolveTimeout(record, exposureId) { const delivery = this.repository.settleExposure({ runId: record.runId, exposureId, outcome: 'TIMEOUT' }); return { transient: true, outcome: 'TIMEOUT', delivery }; }",
     'const deadlineMs = startedAt + record.contextTimeoutMs;',
     'const request = {',
     '      maxItems: record.contextMaxItems,',

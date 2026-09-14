@@ -117,6 +117,7 @@ describe('AgentRuntime Control Center routes', () => {
     });
     expect(deleted.status, deleted.body).toBe(200);
     expect(JSON.parse(deleted.body)).toMatchObject({ runId: created.runId, status: 'COMPLETED' });
+    expect(core.stack.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM app_activity_log WHERE kind='AGENT_RUN_DELETED'")?.count).toBe(1);
 
     const repeated = await http({
       port: core.port,
@@ -127,6 +128,7 @@ describe('AgentRuntime Control Center routes', () => {
     });
     expect(repeated.status).toBe(200);
     expect(repeated.body).toBe(deleted.body);
+    expect(core.stack.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM app_activity_log WHERE kind='AGENT_RUN_DELETED'")?.count).toBe(1);
 
     const conflictingJson = JSON.stringify({ ...deletionBody, expectedRunRevision: deletionBody.expectedRunRevision + 1 });
     const conflicting = await http({
@@ -168,6 +170,143 @@ describe('AgentRuntime Control Center routes', () => {
     const afterDelete = await http({ port: core.port, path: `/api/v1/agent-runs/${encodeURIComponent(created.runId)}`, headers: readHeaders });
     expect(afterDelete.status).toBe(410);
     expect(() => core.stack.agentRuntime.ensureNativeRun(input)).toThrowError(expect.objectContaining({ code: 'AGENT_RUNTIME_RUN_DELETED' }));
+  });
+
+  it('deletes an unbounded Run fact set in durable owner batches and resumes an expired claim', async () => {
+    const { core, readHeaders, commandHeaders } = await fixture();
+    const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    if (connection === null) throw new Error('Codex test registration missing');
+    const runInput = {
+      turnId: 'large-delete-turn',
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'large-delete-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'large-delete-session',
+      nativeTurnId: 'large-delete-native-turn',
+    } as const;
+    const run = core.stack.agentRuntime.ensureNativeRun(runInput).record;
+    core.stack.db.transaction(() => {
+      for (let index = 0; index < 1_201; index += 1) {
+        core.stack.db.run(
+          `INSERT INTO ar_run_fact_links (
+             link_id, run_id, exposure_id, kind, source_id, source_revision_id, evidence_span_id,
+             native_session_id, native_turn_id, cognition_id, cognitive_revision_id, ordinal,
+             command_id, created_at_ms
+           ) VALUES (?, ?, NULL, 'USER_FEEDBACK', ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?)`,
+          `large-link-${index}`,
+          run.runId,
+          `large-source-${index}`,
+          `large-revision-${index}`,
+          `large-span-${index}`,
+          `large-command-${index}`,
+          index,
+        );
+      }
+    });
+    const commandId = randomUUID();
+    const requestBody = JSON.stringify({ commandId, expectedRunRevision: run.revision, expectedDeletionGeneration: 0 });
+    const accepted = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}`,
+      method: 'DELETE',
+      headers: { ...commandHeaders, 'content-length': String(Buffer.byteLength(requestBody)) },
+      body: requestBody,
+    });
+    expect(accepted.status, accepted.body).toBe(202);
+    const operationId = (JSON.parse(accepted.body) as { operationId: string }).operationId;
+    expect(core.stack.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM app_activity_log WHERE kind='AGENT_RUN_DELETED'")?.count).toBe(0);
+    expect(core.stack.agentRuntime.findRun(run.runId)).not.toBeNull();
+    expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE run_id = ?', run.runId)?.count).toBe(701);
+    expect(
+      core.stack.db.all(
+        `SELECT participant_name, status FROM dl_lifecycle_participant_results
+         WHERE operation_id = ? ORDER BY participant_order`,
+        operationId,
+      ),
+    ).toEqual([
+      { participant_name: 'CONTEXT_PACKS', status: 'completed' },
+      { participant_name: 'AGENT_RUNTIME', status: 'pending' },
+    ]);
+    expect(() => core.stack.agentRuntime.ensureNativeRun(runInput)).toThrowError(expect.objectContaining({ code: 'AGENT_RUNTIME_RUN_DELETED' }));
+    const lateFeedback = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}/feedback`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ exposureId: null, commandId: randomUUID(), text: 'late feedback' }),
+    });
+    expect(lateFeedback.status).toBe(410);
+    const lateEnd = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}/end-coordination`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: run.revision }),
+    });
+    expect(lateEnd.status).toBe(410);
+    const lateStop = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}/stop`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(lateStop.status).toBe(410);
+    const { 'content-type': _contentType, ...bodylessHeaders } = commandHeaders;
+    const lateDismissal = await http({
+      port: core.port,
+      path: `/api/v1/agent-runs/${encodeURIComponent(run.runId)}/suggestion-dismissals/DELIVERY_ACCESS_UNAVAILABLE`,
+      method: 'PUT',
+      headers: bodylessHeaders,
+    });
+    expect(lateDismissal.status).toBe(410);
+    expect(
+      core.stack.agentRuntime.reportContextHandoff({
+        ...runInput,
+        runId: run.runId,
+        exposureId: 'late-exposure',
+        reportId: 'late-handoff',
+        handoff: 'REPORTED',
+        observedAtMs: Date.now(),
+      }),
+    ).toEqual({ outcome: 'RUN_NOT_FOUND', handoff: null });
+    expect(
+      core.stack.agentRuntime.observeRunBoundary({
+        ...runInput,
+        eventId: 'late-boundary',
+        boundary: 'TERMINAL',
+        observedAtMs: Date.now(),
+      }),
+    ).toBeNull();
+    expect(
+      core.stack.agentRuntime.linkSourceFact({
+        kind: 'SOURCE_RESULT',
+        ...runInput,
+        sourceId: 'late-source',
+        sourceRevisionId: 'late-revision',
+        evidenceSpanId: 'late-span',
+      }),
+    ).toBe(false);
+
+    core.stack.db.run(
+      `UPDATE dl_lifecycle_participant_results
+       SET status = 'processing', claim_token = 'expired-agent-run-claim', lease_until_ms = 0
+       WHERE operation_id = ? AND participant_name = 'AGENT_RUNTIME'`,
+      operationId,
+    );
+    expect(core.stack.dataLifecycle.recoverExpiredClaims(Date.now())).toBeGreaterThanOrEqual(1);
+    for (let quantum = 0; quantum < 2; quantum += 1) {
+      const claim = core.stack.dataLifecycle.claimDue(Date.now(), 1)[0];
+      if (claim === undefined) throw new Error('resumed AgentRuntime deletion claim missing');
+      await core.stack.dataLifecycle.executeClaim(claim, new AbortController().signal);
+    }
+
+    const completed = await http({ port: core.port, path: `/api/v1/agent-run-deletions/${encodeURIComponent(operationId)}`, headers: readHeaders });
+    expect(completed.status, completed.body).toBe(200);
+    expect(JSON.parse(completed.body)).toMatchObject({ runId: run.runId, status: 'COMPLETED' });
+    expect(core.stack.agentRuntime.findRun(run.runId)).toBeNull();
+    expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE run_id = ?', run.runId)?.count).toBe(0);
+    expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
   it('exposes the exact Context Pack id while retained and marks only its content unavailable after expiry', async () => {

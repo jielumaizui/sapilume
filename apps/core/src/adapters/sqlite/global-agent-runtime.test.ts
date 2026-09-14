@@ -7,7 +7,7 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteAgentRuntimeRepository } from './agent-runtime-repository.js';
-import { AgentRuntime, AgentRuntimeCommitRejected } from '../../modules/agent-runtime/agent-runtime.js';
+import { AgentRuntime, AgentRuntimeCommitRejected, AgentRuntimeExposureSettlementLost } from '../../modules/agent-runtime/agent-runtime.js';
 import { ContextDeadlineExceeded, ContextSelectionUnavailable, type ContextPort } from '../../modules/context/context-contract.js';
 import { DeterministicContextPort } from '../../test-support/deterministic-context.js';
 
@@ -29,6 +29,102 @@ afterEach(() => {
 });
 
 describe('global AgentRuntime repository', () => {
+  it('rolls back loser Context fact links when an Exposure was already settled', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-runtime-settlement-loser-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const repository = new SqliteAgentRuntimeRepository(database);
+    const begun = repository.beginInitialExposure(
+      {
+        runId: 'run-race',
+        turnId: 'turn-race',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        initialContextEligible: true,
+        contextPermissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        ...runBudget,
+        observability: 'OBSERVABLE',
+        state: 'OPEN',
+      },
+      'exposure-race',
+    );
+    repository.settleExposure({
+      runId: begun.record.runId,
+      exposureId: begun.exposureId,
+      outcome: 'TIMEOUT',
+      detailCode: 'DELIVERY_TIMEOUT',
+      contextPackIdentity: null,
+      durationMs: 1,
+    });
+
+    expect(() =>
+      database.transaction(() =>
+        repository.settleExposureInContextTransaction({
+          runId: begun.record.runId,
+          exposureId: begun.exposureId,
+          outcome: 'PREPARED',
+          contextPackIdentity: 'loser-pack',
+          durationMs: 2,
+          includedRevisionRefs: [{ cognitionId: 'loser-cognition', cognitiveRevisionId: 'loser-revision', ordinal: 0 }],
+        }),
+      ),
+    ).toThrow(AgentRuntimeExposureSettlementLost);
+    expect(repository.findDeliveryByExposureId(begun.exposureId)).toMatchObject({ outcome: 'TIMEOUT', contextPackIdentity: null });
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE run_id = ?', begun.record.runId)?.count).toBe(0);
+  });
+
+  it('returns the authoritative settled winner when Context loses the commit race', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-runtime-settlement-winner-'));
+    directories.push(directory);
+    const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+    databases.push(database);
+    runMigrations(database, defaultMigrationsDir);
+    database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
+    database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
+    const repository = new SqliteAgentRuntimeRepository(database);
+    const context = new (class extends DeterministicContextPort {
+      override commit<T>(prepared: Parameters<ContextPort['commit']>[0], committer: (prepared: Parameters<ContextPort['commit']>[0]) => T): T {
+        repository.settleExposure({
+          runId: prepared.runId,
+          exposureId: prepared.request.exposureId,
+          outcome: 'TIMEOUT',
+          detailCode: 'DELIVERY_TIMEOUT',
+          contextPackIdentity: null,
+          durationMs: 1,
+        });
+        return super.commit(prepared, committer);
+      }
+    })('late context');
+    const result = await new AgentRuntime(repository, context, 1_500, eligibleContext).requestContextForRun(
+      {
+        turnId: 'turn-race',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        connectorInstallationId: 'installation-1',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'session-1',
+        nativeTurnId: 'native-turn-1',
+        contextPermissionGeneration: 1,
+        deletionGenerationObserved: 0,
+        taskText: 'settlement race',
+        currentCwd: null,
+        signal: new AbortController().signal,
+      },
+      () => 'ALLOWED',
+    );
+
+    expect(result).toMatchObject({ transient: true, outcome: 'TIMEOUT', delivery: { outcome: 'TIMEOUT', contextPackIdentity: null } });
+    expect(repository.findDeliveryByExposureId(result.delivery.exposureId)).toEqual(result.delivery);
+  });
+
   it('keeps boundary truth monotonic and records bounded handoff evidence only for PREPARED Context', async () => {
     const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-runtime-observation-'));
     directories.push(directory);
@@ -325,8 +421,8 @@ describe('global AgentRuntime repository', () => {
         activeNativeSessionIds: ['session-current'],
       }),
     ).toBe(101);
-    expect(repository.findRunByTurnId('turn-102')).toMatchObject({ runId: 'run-102', observability: 'OBSERVABLE' });
-    expect(repository.findRunByTurnId('turn-1')).toMatchObject({ runId: 'run-1', observability: 'UNOBSERVABLE' });
+    expect(repository.findRunById('run-102')).toMatchObject({ turnId: 'turn-102', observability: 'OBSERVABLE' });
+    expect(repository.findRunById('run-1')).toMatchObject({ turnId: 'turn-1', observability: 'UNOBSERVABLE' });
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_run_coordination_records')?.count).toBe(102);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ar_context_delivery_results')?.count).toBe(102);
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);
@@ -369,7 +465,7 @@ describe('global AgentRuntime repository', () => {
       durationMs: 1,
     });
 
-    expect(repository.findRunByTurnId('context-turn-without-source-capture')).toMatchObject({
+    expect(repository.findRunById('context-run-1')).toMatchObject({
       runId: 'context-run-1',
       turnId: 'context-turn-without-source-capture',
     });
@@ -631,12 +727,12 @@ describe('global AgentRuntime repository', () => {
 
     expect(result).toMatchObject({ transient: true, outcome: 'TIMEOUT' });
     expect(preparedSignal).toBe(signal);
-    expect(repository.findRunByTurnId('timeout-turn')).toMatchObject({
+    expect(repository.findRunById(result.record.runId)).toMatchObject({
       nativeSessionId: 'session-1',
       nativeTurnId: 'native-turn-1',
       state: 'OPEN',
     });
-    expect(repository.latestDeliveryResult(repository.findRunByTurnId('timeout-turn')!.runId)).toMatchObject({
+    expect(repository.findDeliveryByExposureId(result.delivery.exposureId)).toMatchObject({
       outcome: 'TIMEOUT',
       contextPackIdentity: null,
     });
@@ -661,7 +757,7 @@ describe('global AgentRuntime repository', () => {
     );
     expect(refreshTimeout).toMatchObject({ transient: true, outcome: 'TIMEOUT', record: { runId: result.record.runId } });
     expect(refreshTimeout.delivery.exposureId).not.toBe(result.delivery.exposureId);
-    expect(repository.latestDeliveryResult(result.record.runId)?.exposureId).toBe(refreshTimeout.delivery.exposureId);
+    expect(repository.findDeliveryByExposureId(refreshTimeout.delivery.exposureId)?.exposureId).toBe(refreshTimeout.delivery.exposureId);
     const unavailableContext: ContextPort = {
       ...deadlineContext,
       prepare: () => Promise.reject(new ContextSelectionUnavailable()),

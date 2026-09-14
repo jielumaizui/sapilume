@@ -539,7 +539,6 @@ describe('global Context owner', () => {
           packIdentity: first.delivery.contextPackIdentity!,
         });
         expect(frozen?.content).toBe(first.content);
-        expect(await runtime.findRunForTurn(input.turnId)).toEqual(first);
         expect(await runtime.requestContextForRun(input, () => 'ALLOWED')).toEqual(first);
         expect(spy).toHaveBeenCalledTimes(1);
       } finally {

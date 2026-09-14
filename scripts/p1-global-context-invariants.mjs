@@ -179,15 +179,10 @@ export function analyzeContextContract(files, isProductionPath) {
           /return \{ transient: true, outcome: 'TIMEOUT',[\s\S]*delivery \}/.test(agentRuntime)
         );
       }
-      const timeoutFallback = new RegExp(
-        [
-          'private async resolveTimeout\\([\\s\\S]*findRunForTurn\\(turnId\\)[\\s\\S]*return\\s*(?:\\(\\s*)?winner \\?\\? \\{',
-          "[\\s\\S]{0,160}transient: true,[\\s\\S]{0,80}outcome: 'TIMEOUT'",
-        ].join(''),
-      );
       return (
         /readonly transient: true/.test(agentRuntime) &&
-        timeoutFallback.test(agentRuntime) &&
+        /private async resolveTimeout\([\s\S]*repository\.settleExposure\([\s\S]*outcome: 'TIMEOUT'/.test(agentRuntime) &&
+        /return \{ transient: true, outcome: 'TIMEOUT',[\s\S]*delivery \}/.test(agentRuntime) &&
         !/'TIMEOUT'/.test(committedOutcomeBlock) &&
         /'PREPARED'[\s\S]*'EMPTY'[\s\S]*'INDEX_STALE'[\s\S]*'UNAVAILABLE'[\s\S]*'REJECTED'/.test(committedOutcomeBlock) &&
         !/'TIMEOUT'/.test(contextDeliveryTable) &&

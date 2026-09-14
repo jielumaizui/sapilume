@@ -197,4 +197,35 @@ describe('AgentRunsView', () => {
     await act(async () => resolve({ items: [], nextCursor: null }));
     expect(container.textContent).toContain('New turns will appear here');
   });
+
+  it('clears pagination identity before a filter reset can be interrupted by focus', async () => {
+    let resolveReset!: (value: AgentRunsResponse) => void;
+    mocks.listRuns
+      .mockResolvedValueOnce(page)
+      .mockResolvedValueOnce({ items: page.items, nextCursor: null })
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveReset = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ items: [], nextCursor: null });
+    await act(async () => root.render(<AgentRunsView locale="en" authorityRevision="session-1:4:2" agents={[]} />));
+    await act(async () => {
+      const older = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === 'Load earlier runs');
+      if (older === undefined) throw new Error('Load earlier runs button missing');
+      older.click();
+    });
+
+    const filter = container.querySelectorAll('select')[1]!;
+    await act(async () => {
+      filter.value = 'ENDED';
+      filter.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => window.dispatchEvent(new Event('focus')));
+
+    const lastCall = mocks.listRuns.mock.calls.at(-1)?.[0];
+    expect(lastCall).toEqual({ state: 'ENDED', limit: 50 });
+    expect(lastCall).not.toHaveProperty('cursor');
+    await act(async () => resolveReset({ items: [], nextCursor: null }));
+  });
 });

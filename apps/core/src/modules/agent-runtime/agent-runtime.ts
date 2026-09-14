@@ -25,9 +25,11 @@ import {
 import type { ContextExplanationSummary } from '../context/context-contract.js';
 import { AgentRunFeedback, type AgentRunFeedbackRepository } from './agent-run-feedback.js';
 import { AgentRunControls, type AgentRunControlsRepository } from './agent-run-controls.js';
-import { explicitContextRequestFingerprint, nativeTurnCoordinationId } from './agent-runtime-identity.js';
+import type { AgentRunDeletionOperation } from '../data-lifecycle/data-lifecycle.js';
+import { explicitContextRequestFingerprint, nativeRunKey, nativeTurnCoordinationId } from './agent-runtime-identity.js';
 import {
   AgentRuntimeCommitRejected,
+  AgentRuntimeExposureSettlementLost,
   AgentRuntimeInitialContextIneligible,
   AgentRuntimeRunDeleted,
   AgentRuntimeRunUnknown,
@@ -39,6 +41,7 @@ export {
   AgentRuntimeContextRefreshLimitReached,
   AgentRuntimeContextRequestConflict,
   AgentRuntimeContextRequestInFlight,
+  AgentRuntimeExposureSettlementLost,
   AgentRuntimeInitialContextIneligible,
   AgentRuntimeRunDeleted,
   AgentRuntimeRunUnknown,
@@ -81,7 +84,6 @@ export interface AgentRuntimeRepository {
     readonly createdExposure: boolean;
     readonly settled: ContextDeliveryResult | null;
   };
-  findRunByTurnId(turnId: string): RunCoordinationRecord | null;
   findRunById(runId: string): RunCoordinationRecord | null;
   listRunsPage(input: {
     readonly agentRegistrationId: string | null;
@@ -98,7 +100,7 @@ export interface AgentRuntimeRepository {
     readonly limit: number;
   }): { readonly facts: readonly RunFactLinkRecord[]; readonly nextCursor: { readonly createdAtMs: number; readonly linkId: string } | null } | null;
   deletionImpact(runId: string): { readonly exposureCount: number; readonly factLinkCount: number; readonly retainedSourceCount: number } | null;
-  deleteRun(runId: string): boolean;
+  deleteRunBatch(runId: string, factLimit: number): boolean;
   /** Settles one PREPARING Exposure in its own short transaction. */
   settleExposure(input: {
     runId: string;
@@ -121,7 +123,6 @@ export interface AgentRuntimeRepository {
       readonly ordinal: number;
     }[];
   }): ContextDeliveryResult;
-  latestDeliveryResult(runId: string): ContextDeliveryResult | null;
   findDeliveryByExposureId(exposureId: string): ContextDeliveryResult | null;
   exposureAuthorization(exposureId: string): {
     readonly contextPermissionGeneration: number;
@@ -284,6 +285,7 @@ const DEFAULT_CONTEXT_RUN_BUDGET: ContextRunBudgetSnapshot = {
  * This module never stores prompt content or pretends to control an external Agent's internals.
  */
 export class AgentRuntime {
+  readonly participantName = 'AGENT_RUNTIME' as const;
   readonly feedback: AgentRunFeedback;
   readonly controls: AgentRunControls;
   private readonly inFlightRequests = new Map<string, Promise<TurnDelivery | TransientContextTimeout>>();
@@ -296,29 +298,10 @@ export class AgentRuntime {
     private readonly runIsDeleted: (runKey: string) => boolean = () => false,
   ) {
     this.feedback = new AgentRunFeedback(repository.runFeedback);
-    this.controls = new AgentRunControls(repository.runControls);
-  }
-
-  /** Reads the frozen delivery result of a turn, or null if never begun. */
-  async findRunForTurn(turnId: string): Promise<TurnDelivery | null> {
-    const record = this.repository.findRunByTurnId(turnId);
-    if (record === null) {
-      return null;
-    }
-    const delivery = this.repository.latestDeliveryResult(record.runId);
-    if (delivery === null) {
-      throw new AgentRuntimeStateCorrupt();
-    }
-    const content =
-      delivery.contextPackIdentity === null
-        ? null
-        : (this.context.readFrozen({
-            runId: record.runId,
-            nativeTurnId: record.nativeTurnId,
-            packIdentity: delivery.contextPackIdentity,
-          })?.content ?? null);
-    if ((delivery.outcome === 'PREPARED' || delivery.outcome === 'EMPTY') && content === null) return null;
-    return { record, delivery, content };
+    this.controls = new AgentRunControls({
+      end: (input) => this.withActiveRun(input.runId, 'RUN_NOT_FOUND', () => repository.runControls.end(input)),
+      dismiss: (input) => this.withActiveRun(input.runId, 'RUN_NOT_FOUND', () => repository.runControls.dismiss(input)),
+    });
   }
 
   nativeTurnCoordinationId(input: Omit<Parameters<typeof nativeTurnCoordinationId>[0], 'restoreEpoch'>): string {
@@ -354,15 +337,21 @@ export class AgentRuntime {
   }
 
   linkSourceFact(input: Parameters<AgentRuntimeRepository['linkSourceFact']>[0]): boolean {
-    return this.repository.linkSourceFact(input);
+    return this.repository.transact(() => {
+      const runKey = nativeRunKey({ restoreEpoch: this.repository.currentRestoreEpoch(), ...input });
+      return !this.runIsDeleted(runKey) && this.repository.linkSourceFact(input);
+    });
   }
 
   observeRunBoundary(input: Parameters<AgentRuntimeRepository['observeRunBoundary']>[0]) {
-    return this.repository.observeRunBoundary(input);
+    return this.repository.transact(() => {
+      const runKey = nativeRunKey({ restoreEpoch: this.repository.currentRestoreEpoch(), ...input });
+      return this.runIsDeleted(runKey) ? null : this.repository.observeRunBoundary(input);
+    });
   }
 
   reportContextHandoff(input: Parameters<AgentRuntimeRepository['reportContextHandoff']>[0]) {
-    return this.repository.reportContextHandoff(input);
+    return this.withActiveRun(input.runId, { outcome: 'RUN_NOT_FOUND' as const, handoff: null }, () => this.repository.reportContextHandoff(input));
   }
 
   /** Retiring a binding only removes observation; Run history stays owned by AR. */
@@ -408,8 +397,8 @@ export class AgentRuntime {
     return this.repository.deletionImpact(runId);
   }
 
-  deleteRun(runId: string): boolean {
-    return this.repository.deleteRun(runId);
+  applyAgentRunDeletion(operation: AgentRunDeletionOperation): boolean {
+    return this.repository.deleteRunBatch(operation.runId, 500);
   }
 
   explanationSummary(record: RunCoordinationRecord, delivery: Pick<ContextDeliveryResult, 'contextPackIdentity'>): ContextExplanationSummary | null {
@@ -579,6 +568,11 @@ export class AgentRuntime {
         return { record, delivery, content: current.renderedContent };
       });
     } catch (error) {
+      if (error instanceof AgentRuntimeExposureSettlementLost) {
+        const winner = this.repository.findDeliveryByExposureId(error.exposureId);
+        if (winner === null) throw new AgentRuntimeStateCorrupt();
+        return this.deliveryFromSettled(record, winner);
+      }
       if (error instanceof ContextDeadlineExceeded) {
         return this.resolveTimeout(record, exposureId, startedAt);
       }
@@ -766,6 +760,13 @@ export class AgentRuntime {
     }
   }
 
+  private withActiveRun<T>(runId: string, missing: T, operation: () => T): T {
+    return this.repository.transact(() => {
+      const run = this.repository.findRunById(runId);
+      return run === null || this.runIsDeleted(run.runKey) ? missing : operation();
+    });
+  }
+
   private newRunRecord(input: EnsureNativeRunInput, runId: string, initialContext: InitialContextEligibilitySnapshot): NewRunRecord {
     const budget =
       typeof this.contextRunBudget === 'number' ? { ...DEFAULT_CONTEXT_RUN_BUDGET, contextTimeoutMs: this.contextRunBudget } : this.contextRunBudget();
@@ -792,7 +793,7 @@ export class AgentRuntime {
       outcome: 'UNSUPPORTED_BY_CONNECTOR',
       detail: "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
     };
-    if (!this.repository.recordRunStopResult(runId, result.outcome)) throw new AgentRuntimeRunUnknown(runId);
+    if (!this.withActiveRun(runId, false, () => this.repository.recordRunStopResult(runId, result.outcome))) throw new AgentRuntimeRunUnknown(runId);
     return result;
   }
 }

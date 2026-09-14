@@ -64,14 +64,14 @@ export class SqliteAgentRunDeletionStore {
        WHERE operation_id = ? AND operation_kind = 'DELETE_AGENT_RUN'`,
       operationId,
     );
-    if (row === undefined || row.status !== 'COMPLETED') return null;
+    if (row === undefined || !['WAITING', 'PARTIAL', 'FAILED', 'COMPLETED'].includes(row.status)) return null;
     return {
       operationId: row.operation_id,
       runId: row.agent_run_id,
       runKey: row.target_key,
       requestFingerprint: row.request_fingerprint,
       deletionGeneration: row.deletion_generation,
-      status: 'COMPLETED',
+      status: row.status as AgentRunDeletionOperation['status'],
     };
   }
 
@@ -85,7 +85,7 @@ export class SqliteAgentRunDeletionStore {
     return operationId === undefined ? null : this.find(operationId);
   }
 
-  createCompleted(input: AgentRunDeletionOperation & { readonly nowMs: number }): void {
+  create(input: AgentRunDeletionOperation & { readonly participantNames: readonly string[]; readonly nowMs: number }): void {
     this.db.run(
       `INSERT INTO dl_deletion_tombstones (
          tombstone_id, target_type, target_key, generation, source_generation, source_id, created_at_ms
@@ -101,25 +101,23 @@ export class SqliteAgentRunDeletionStore {
          deletion_generation, source_generation, status, created_at_ms,
          completed_at_ms, agent_run_id, request_fingerprint
        ) VALUES (?, 'DELETE_AGENT_RUN', 'agent_run', ?, NULL, ?, NULL,
-                 'COMPLETED', ?, ?, ?, ?)`,
+                 'WAITING', ?, NULL, ?, ?)`,
       input.operationId,
       input.runKey,
       input.deletionGeneration,
       input.nowMs,
-      input.nowMs,
       input.runId,
       input.requestFingerprint,
     );
-    for (const [participantOrder, participantName] of ['CONTEXT_PACKS', 'AGENT_RUNTIME'].entries()) {
+    for (const [participantOrder, participantName] of input.participantNames.entries()) {
       this.db.run(
         `INSERT INTO dl_lifecycle_participant_results (
            operation_id, participant_name, participant_order, status, attempts,
            due_at_ms, completed_at_ms
-         ) VALUES (?, ?, ?, 'completed', 1, ?, ?)`,
+         ) VALUES (?, ?, ?, 'pending', 0, ?, NULL)`,
         input.operationId,
         participantName,
         participantOrder,
-        input.nowMs,
         input.nowMs,
       );
     }

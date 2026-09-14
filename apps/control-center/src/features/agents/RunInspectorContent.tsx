@@ -68,6 +68,7 @@ export function RunInspectorContent({
   const detailRequest = useRef<AbortController | null>(null);
   const factsRequest = useRef<AbortController | null>(null);
   const refreshSequence = useRef(0);
+  const factsSequence = useRef(0);
   const activeRunId = useRef(runId);
   const activeInteractionIdentity = useRef(`${interactionIdentity}:${runId}`);
   const resetIdentity = useRef<string | null>(null);
@@ -77,6 +78,9 @@ export function RunInspectorContent({
 
   const refreshDetail = useCallback(async (requestedRunId: string, showLoading = false) => {
     detailRequest.current?.abort();
+    factsRequest.current?.abort();
+    factsSequence.current += 1;
+    setLoadingFacts(false);
     const controller = new AbortController();
     detailRequest.current = controller;
     const sequence = ++refreshSequence.current;
@@ -111,6 +115,7 @@ export function RunInspectorContent({
     previousAuthorityRevision.current = authorityRevision;
     if (changedIdentity) {
       refreshSequence.current += 1;
+      factsSequence.current += 1;
       factsRequest.current?.abort();
       setDetail(null);
       setSelectedExposureId(null);
@@ -204,6 +209,7 @@ export function RunInspectorContent({
     factsRequest.current?.abort();
     const controller = new AbortController();
     factsRequest.current = controller;
+    const sequence = ++factsSequence.current;
     const requestedRunId = run.runId;
     const requestedInteractionIdentity = activeInteractionIdentity.current;
     setLoadingFacts(true);
@@ -212,7 +218,13 @@ export function RunInspectorContent({
       .listRunFacts(requestedRunId, detail.nextFactCursor, controller.signal)
       .then(
         (page) => {
-          if (controller.signal.aborted || activeRunId.current !== requestedRunId || activeInteractionIdentity.current !== requestedInteractionIdentity) return;
+          if (
+            controller.signal.aborted ||
+            factsSequence.current !== sequence ||
+            activeRunId.current !== requestedRunId ||
+            activeInteractionIdentity.current !== requestedInteractionIdentity
+          )
+            return;
           setDetail((current) =>
             current === null || current.run.runId !== requestedRunId
               ? current
@@ -223,9 +235,19 @@ export function RunInspectorContent({
                 },
           );
         },
-        (failure) => !controller.signal.aborted && activeInteractionIdentity.current === requestedInteractionIdentity && setFactsError(failure),
+        (failure) =>
+          !controller.signal.aborted &&
+          factsSequence.current === sequence &&
+          activeInteractionIdentity.current === requestedInteractionIdentity &&
+          setFactsError(failure),
       )
-      .finally(() => !controller.signal.aborted && activeInteractionIdentity.current === requestedInteractionIdentity && setLoadingFacts(false));
+      .finally(
+        () =>
+          !controller.signal.aborted &&
+          factsSequence.current === sequence &&
+          activeInteractionIdentity.current === requestedInteractionIdentity &&
+          setLoadingFacts(false),
+      );
   };
 
   const openFeedback = () => {

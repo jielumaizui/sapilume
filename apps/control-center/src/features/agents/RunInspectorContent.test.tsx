@@ -832,6 +832,33 @@ describe('RunInspectorContent', () => {
     expect(container.textContent).toContain('No fact references are available yet.');
   });
 
+  it('aborts an old fact page when the same Run detail refreshes', async () => {
+    let resolveFacts!: (value: Awaited<ReturnType<typeof mocks.listRunFacts>>) => void;
+    mocks.inspectRun
+      .mockResolvedValueOnce({ ...detail, nextFactCursor: 'older-facts' })
+      .mockResolvedValueOnce({ ...detail, run: { ...detail.run, revision: 5 }, nextFactCursor: null });
+    mocks.listRunFacts.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFacts = resolve;
+      }),
+    );
+    await renderInspector();
+    await act(async () => button(container, 'Load more fact references').click());
+    const signal = mocks.listRunFacts.mock.calls[0]![2] as AbortSignal;
+
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    expect(signal.aborted).toBe(true);
+    await act(async () =>
+      resolveFacts({
+        facts: [{ ...detail.facts[0]!, linkId: 'stale-link', cognitiveRevisionId: 'stale-revision' }],
+        nextCursor: null,
+      }),
+    );
+
+    expect(container.textContent).not.toContain('stale-revision');
+    expect(container.textContent).not.toContain('Load more fact references');
+  });
+
   it('reuses one deletion command identity after a conflict and closes only after an idempotent retry succeeds', async () => {
     mocks.deleteRun
       .mockRejectedValueOnce(new ApiCommandError('AGENT_RUN_MUTATION_CONFLICT', 409, undefined))

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { afterAll, expect, it } from 'vitest';
 import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runtime-repository.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
@@ -28,6 +29,8 @@ const CONTEXT_DEADLINE_MS = 1_500;
 const RESPONSE_BUDGET_BYTES = 128 * 1024;
 const HTTP_P95_BUDGET_MS = 200;
 const METADATA_P95_BUDGET_MS = 50;
+const DELETE_FACT_BATCH_SIZE = 500;
+const DELETE_QUANTUM_BUDGET_MS = 20;
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -90,6 +93,58 @@ async function fixture() {
     readHeaders: { host: canonical.host, origin: canonical.origin, 'x-sapilume-web-session': session.sessionToken },
   };
 }
+
+it('keeps Agent Run deletion quantum bounded at 500 rows across the boundary and large corpora', async () => {
+  executed = true;
+  const { core } = await fixture();
+  const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+  if (connection === null) throw new Error('Codex test registration missing');
+  const repository = new SqliteAgentRuntimeRepository(core.stack.db);
+  const samples: Array<{ rows: number; elapsedMs: number }> = [];
+
+  for (const rows of [499, 500, 501, 10_000, 100_000, 500_000]) {
+    const run = core.stack.agentRuntime.ensureNativeRun({
+      turnId: `delete-scale-turn-${rows}`,
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'delete-scale-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'delete-scale-session',
+      nativeTurnId: `delete-scale-native-turn-${rows}`,
+    }).record;
+    core.stack.db.run(
+      `WITH RECURSIVE sequence(value) AS (
+         SELECT 0 UNION ALL SELECT value + 1 FROM sequence WHERE value + 1 < ?
+       )
+       INSERT INTO ar_run_fact_links (
+         link_id, run_id, exposure_id, kind, source_id, source_revision_id,
+         evidence_span_id, native_session_id, native_turn_id, cognition_id,
+         cognitive_revision_id, ordinal, command_id, created_at_ms
+       )
+       SELECT 'delete-scale-link-' || ? || '-' || value, ?, NULL, 'USER_FEEDBACK',
+              'source-' || value, 'revision-' || value, 'span-' || value,
+              NULL, NULL, NULL, NULL, NULL,
+              'delete-scale-command-' || ? || '-' || value, value
+       FROM sequence`,
+      rows,
+      rows,
+      run.runId,
+      rows,
+    );
+
+    const startedAt = performance.now();
+    const complete = repository.deleteRunBatch(run.runId, DELETE_FACT_BATCH_SIZE);
+    const elapsedMs = performance.now() - startedAt;
+    const remaining = core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE run_id = ?', run.runId)?.count;
+    expect(remaining).toBe(Math.max(0, rows - DELETE_FACT_BATCH_SIZE));
+    expect(complete).toBe(rows <= DELETE_FACT_BATCH_SIZE);
+    samples.push({ rows, elapsedMs });
+
+    if (!complete) core.stack.db.run('DELETE FROM ar_run_coordination_records WHERE run_id = ?', run.runId);
+  }
+
+  console.info(`P3 Agent Run delete quantum budgets: ${JSON.stringify(samples)}`);
+  expect(samples.filter((sample) => sample.elapsedMs > DELETE_QUANTUM_BUDGET_MS)).toEqual([]);
+});
 
 it('meets the bounded Run history, metadata and Context timeout budgets', async () => {
   executed = true;

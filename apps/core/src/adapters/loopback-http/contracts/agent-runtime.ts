@@ -180,7 +180,7 @@ export const AgentRunDeleteResponseSchema = z
     operationId: z.string().min(1),
     runId: z.string().min(1),
     deletionGeneration: z.number().int().min(1),
-    status: z.literal('COMPLETED'),
+    status: z.enum(['PENDING', 'FAILED', 'COMPLETED']),
   })
   .strict();
 export type AgentRunDeleteResponse = z.infer<typeof AgentRunDeleteResponseSchema>;

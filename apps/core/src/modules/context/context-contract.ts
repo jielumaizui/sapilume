@@ -330,7 +330,7 @@ export interface ContextRepository {
   readExplanation(packId: string): ContextPackExplanation | null;
   findLatestPackForCognition(cognitionId: string): string | null;
   countPacksForRun(runId: string): number;
-  deletePacksForRun(runId: string): number;
+  deletePacksForRunBatch(runId: string, limit: number): { readonly deleted: number; readonly complete: boolean };
   invalidateSource(sourceId: string, nowMs: number): number;
   purgeExpired(cutoffMs: number): number;
 }

@@ -8,6 +8,7 @@ import {
   type DeletionTerminalFailure,
   type ExportPreview,
   type MaintenanceClaim,
+  type DeletionWork,
   type SourceDeletionOperation,
   type SourceDeletionOperationView,
   type SourceDeletionPreview,
@@ -16,18 +17,9 @@ import {
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { SqliteAgentRunDeletionStore } from './agent-run-deletion-store.js';
 import { SqliteDataLifecycleExportRepository } from './data-lifecycle-export-repository.js';
+import { type DataLifecycleWorkRow, deletionWorkFromRow } from './data-lifecycle-work-mapper.js';
 import { SqliteDataUseGrantRepository } from './data-use-grant-repository.js';
 import type { SqliteDatabase } from './database.js';
-
-interface WorkRow {
-  operation_id: string;
-  participant_name: string;
-  attempts: number;
-  operation_kind: string;
-  source_id: string | null;
-  deletion_generation: number | null;
-  source_generation: number | null;
-}
 
 interface OperationViewRow {
   operation_id: string;
@@ -66,7 +58,8 @@ interface PreviewRow {
 
 const WORK_SELECT = `SELECT operation.operation_id, participant.participant_name,
        participant.attempts, operation.operation_kind, operation.source_id,
-       operation.deletion_generation, operation.source_generation
+       operation.deletion_generation, operation.source_generation, operation.target_key,
+       operation.agent_run_id, operation.request_fingerprint, operation.status
   FROM dl_lifecycle_participant_results AS participant
   JOIN dl_lifecycle_operations AS operation ON operation.operation_id = participant.operation_id`;
 
@@ -147,8 +140,8 @@ export class SqliteDataLifecycleRepository extends SqliteDataUseGrantRepository 
     return this.agentRunDeletions.findByRunId(runId);
   }
 
-  createCompletedAgentRunDeletion(input: AgentRunDeletionOperation & { readonly nowMs: number }): void {
-    this.agentRunDeletions.createCompleted(input);
+  createAgentRunDeletion(input: AgentRunDeletionOperation & { readonly participantNames: readonly string[]; readonly nowMs: number }): void {
+    this.agentRunDeletions.create(input);
   }
 
   ownerGenerations(): DataLifecycleOwnerGenerations {
@@ -386,7 +379,7 @@ export class SqliteDataLifecycleRepository extends SqliteDataUseGrantRepository 
          FROM dl_lifecycle_participant_results AS candidate
          JOIN dl_lifecycle_operations AS operation ON operation.operation_id = candidate.operation_id
          WHERE candidate.status = 'pending' AND candidate.due_at_ms <= ?
-           AND operation.operation_kind IN ('DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS')
+           AND operation.operation_kind IN ('DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS', 'DELETE_AGENT_RUN')
            AND operation.status IN ('WAITING', 'PARTIAL')
            AND NOT EXISTS (
              SELECT 1 FROM dl_lifecycle_participant_results AS earlier
@@ -460,14 +453,10 @@ export class SqliteDataLifecycleRepository extends SqliteDataUseGrantRepository 
     });
   }
 
-  claimedWork(claimToken: string): {
-    operation: SourceDeletionOperation;
-    participantName: string;
-    attempts: number;
-  } | null {
-    const row = this.db.get<WorkRow>(`${WORK_SELECT} WHERE participant.claim_token = ? AND participant.status = 'processing'`, claimToken);
+  claimedWork(claimToken: string): DeletionWork | null {
+    const row = this.db.get<DataLifecycleWorkRow>(`${WORK_SELECT} WHERE participant.claim_token = ? AND participant.status = 'processing'`, claimToken);
     if (row === undefined) return null;
-    return { operation: toDeleteOperation(row), participantName: row.participant_name, attempts: row.attempts };
+    return deletionWorkFromRow(row);
   }
 
   completeClaim(claimToken: string, nowMs: number): void {
@@ -501,6 +490,25 @@ export class SqliteDataLifecycleRepository extends SqliteDataUseGrantRepository 
       remaining === 0 ? nowMs : null,
       row.operation_id,
     );
+  }
+
+  continueClaim(claimToken: string, nowMs: number): void {
+    const row = this.db.get<{ operation_id: string }>(
+      `SELECT operation_id FROM dl_lifecycle_participant_results WHERE claim_token = ? AND status = 'processing'`,
+      claimToken,
+    );
+    if (
+      row === undefined ||
+      this.db.run(
+        `UPDATE dl_lifecycle_participant_results
+       SET status = 'pending', due_at_ms = ?, claim_token = NULL, lease_until_ms = NULL
+       WHERE claim_token = ? AND status = 'processing'`,
+        nowMs,
+        claimToken,
+      ).changes !== 1
+    )
+      throw new DataLifecycleStateCorrupt();
+    this.db.run(`UPDATE dl_lifecycle_operations SET status = 'PARTIAL', completed_at_ms = NULL, failed_at_ms = NULL WHERE operation_id = ?`, row.operation_id);
   }
 
   failClaim(
@@ -712,23 +720,6 @@ export class SqliteDataLifecycleRepository extends SqliteDataUseGrantRepository 
       return deleted;
     });
   }
-}
-
-function toDeleteOperation(row: WorkRow): SourceDeletionOperation {
-  if (
-    !['DELETE_SOURCE_KEEP_COGNITION', 'DELETE_SOURCE_AND_EXCLUSIVE_COGNITIONS'].includes(row.operation_kind) ||
-    row.source_id === null ||
-    row.deletion_generation === null ||
-    row.source_generation === null
-  )
-    throw new DataLifecycleStateCorrupt();
-  return {
-    operationId: row.operation_id,
-    operationKind: row.operation_kind as SourceDeletionOperation['operationKind'],
-    sourceId: row.source_id,
-    deletionGeneration: row.deletion_generation,
-    sourceGeneration: row.source_generation,
-  };
 }
 
 function toView(row: OperationViewRow): SourceDeletionOperationView {

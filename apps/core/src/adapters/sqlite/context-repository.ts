@@ -705,8 +705,16 @@ export class SqliteContextRepository implements ContextRepository {
     return this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs WHERE run_id = ?', runId)?.count ?? 0;
   }
 
-  deletePacksForRun(runId: string): number {
-    return this.db.run('DELETE FROM ct_context_packs WHERE run_id = ?', runId).changes;
+  deletePacksForRunBatch(runId: string, limit: number): { readonly deleted: number; readonly complete: boolean } {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 3) throw new ContextStateCorrupt();
+    const deleted = this.db.run(
+      `DELETE FROM ct_context_packs WHERE pack_id IN (
+         SELECT pack_id FROM ct_context_packs WHERE run_id = ? ORDER BY pack_id LIMIT ?
+       )`,
+      runId,
+      limit,
+    ).changes;
+    return { deleted, complete: this.countPacksForRun(runId) === 0 };
   }
 
   invalidateSource(sourceId: string, nowMs: number): number {

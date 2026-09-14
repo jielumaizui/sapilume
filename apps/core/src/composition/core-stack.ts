@@ -263,7 +263,7 @@ function buildAgentRuntime(
   sourceEvidence: SourceEvidence,
   userControl: UserControl,
 ): AgentRuntime {
-  return new AgentRuntime(
+  const runtime = new AgentRuntime(
     new SqliteAgentRuntimeRepository(database),
     context,
     () => configuration.effectiveContextRunBudget(),
@@ -288,6 +288,8 @@ function buildAgentRuntime(
     },
     (runKey) => dataLifecycle.agentRunDeletionBarrier(runKey) !== null,
   );
+  dataLifecycle.attachAgentRunDeletion([context, runtime]);
+  return runtime;
 }
 
 /**

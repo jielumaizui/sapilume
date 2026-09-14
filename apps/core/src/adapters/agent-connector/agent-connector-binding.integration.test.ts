@@ -804,9 +804,8 @@ describe('shared Agent connector binding', () => {
         state: 'OPEN',
       }),
     ]);
-    await expect(runtime.findRunForTurn(openRuns[0]!.turnId)).resolves.toMatchObject({
-      delivery: { outcome: 'REJECTED' },
-    });
+    const inspection = runtime.inspectRun(openRuns[0]!.runId);
+    expect(inspection?.exposures.at(-1)).toMatchObject({ outcome: 'REJECTED' });
   });
 
   it('projects an authenticated in-band native cursor gap while SourceEvidence still owns the accepted event', async () => {

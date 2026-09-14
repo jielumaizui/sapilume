@@ -4,6 +4,7 @@ import {
   AgentRuntimeContextRefreshLimitReached,
   AgentRuntimeContextRequestConflict,
   AgentRuntimeContextRequestInFlight,
+  AgentRuntimeExposureSettlementLost,
   AgentRuntimeRunDeleted,
   AgentRuntimeRunUnknown,
   AgentRuntimeStateCorrupt,
@@ -256,14 +257,6 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     return row === undefined ? null : parseRunRow(row);
   }
 
-  findRunByTurnId(turnId: string): RunCoordinationRecord | null {
-    const row = this.db.get<RunRow>(`${RUN_COLUMNS} FROM ar_run_coordination_records WHERE turn_id = ?`, turnId);
-    if (row === undefined) {
-      return null;
-    }
-    return parseRunRow(row);
-  }
-
   findRunById(runId: string): RunCoordinationRecord | null {
     const row = this.db.get<RunRow>(`${RUN_COLUMNS} FROM ar_run_coordination_records WHERE run_id = ?`, runId);
     return row === undefined ? null : parseRunRow(row);
@@ -421,8 +414,20 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     return { exposureCount, factLinkCount, retainedSourceCount };
   }
 
-  deleteRun(runId: string): boolean {
-    return this.db.run('DELETE FROM ar_run_coordination_records WHERE run_id = ?', runId).changes === 1;
+  deleteRunBatch(runId: string, factLimit: number): boolean {
+    if (!Number.isSafeInteger(factLimit) || factLimit < 1) throw new AgentRuntimeStateCorrupt();
+    this.db.run(
+      `DELETE FROM ar_run_fact_links WHERE link_id IN (
+         SELECT link_id FROM ar_run_fact_links
+         WHERE run_id = ? ORDER BY created_at_ms, link_id LIMIT ?
+       )`,
+      runId,
+      factLimit,
+    );
+    if (this.db.get('SELECT 1 FROM ar_run_fact_links WHERE run_id = ? LIMIT 1', runId) !== undefined) return false;
+    this.db.run('DELETE FROM ar_context_delivery_results WHERE run_id = ?', runId);
+    this.db.run('DELETE FROM ar_run_coordination_records WHERE run_id = ?', runId);
+    return true;
   }
 
   private listExposures(runId: string): readonly ContextExposureRecord[] {
@@ -458,7 +463,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       readonly ordinal: number;
     }[];
   }): ContextDeliveryResult {
-    const settled = this.settleExposureInTransaction({ ...input, detailCode: null });
+    const settled = this.settleExposureInTransaction({ ...input, detailCode: null }, true);
     const createdAtMs = Date.now();
     for (const reference of input.includedRevisionRefs) {
       this.db.run(
@@ -477,14 +482,17 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     return settled;
   }
 
-  private settleExposureInTransaction(input: {
-    runId: string;
-    exposureId: string;
-    outcome: CommittedContextDeliveryOutcome;
-    detailCode: string | null;
-    contextPackIdentity: string | null;
-    durationMs: number;
-  }): ContextDeliveryResult {
+  private settleExposureInTransaction(
+    input: {
+      runId: string;
+      exposureId: string;
+      outcome: CommittedContextDeliveryOutcome;
+      detailCode: string | null;
+      contextPackIdentity: string | null;
+      durationMs: number;
+    },
+    rejectLost = false,
+  ): ContextDeliveryResult {
     const now = Date.now();
     const handoff = input.outcome === 'PREPARED' ? 'UNCONFIRMED' : 'NOT_ATTEMPTED';
     const updated = this.db.run(
@@ -503,6 +511,8 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     );
     if (updated.changes === 1) {
       this.db.run('UPDATE ar_run_coordination_records SET revision = revision + 1 WHERE run_id = ?', input.runId);
+    } else if (rejectLost) {
+      throw new AgentRuntimeExposureSettlementLost(input.runId, input.exposureId);
     }
     const result = this.findDeliveryByExposureId(input.exposureId);
     if (result === null) {
@@ -510,35 +520,6 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       throw new AgentRuntimeStateCorrupt();
     }
     return result;
-  }
-
-  latestDeliveryResult(runId: string): ContextDeliveryResult | null {
-    const row = this.db.get<{
-      exposure_id: string;
-      run_id: string;
-      outcome: string;
-      detail_code: string | null;
-      context_pack_identity: string | null;
-      duration_ms: number;
-      handoff: string;
-    }>(
-      `SELECT exposure_id, run_id, outcome, detail_code, context_pack_identity, duration_ms, handoff
-       FROM ar_context_delivery_results WHERE run_id = ? AND status = 'SETTLED'
-       ORDER BY attempt_no DESC LIMIT 1`,
-      runId,
-    );
-    if (row === undefined) {
-      return null;
-    }
-    return parseDeliveryResult({
-      exposureId: row.exposure_id,
-      runId: row.run_id,
-      outcome: row.outcome,
-      detailCode: row.detail_code,
-      contextPackIdentity: row.context_pack_identity,
-      durationMs: row.duration_ms,
-      handoff: row.handoff,
-    });
   }
 
   detachAllOpenRuns(): number {

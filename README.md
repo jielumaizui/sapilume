@@ -1,9 +1,15 @@
 # Sapilume 代码仓库
 
 > 当前活动状态：P3-00—P3-06 已完成本地实现和完整验收，当前 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`。P3-06 新增独立 Run 性能叶，以真实 Core/SQLite/HTTP、1000 Run × 3 Exposure、每 Run 20 条 Context revision refs 与 5 条 Source/feedback refs 验证列表、详情、元数据和 Context deadline，并将它接入根性能门；完整构建、测试、覆盖率、restore/lifecycle、浏览器与全局不变量分母继续约束同一 production owners，未增加第二 owner、wrapper 或阈值绕行。P2-06I Windows validation 仍是独立未闭合边界：Windows x64 是唯一正式支持目标，后续 remote 分母仍为同一 commit 的 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍需独立授权与证据。当前六个公开 native adapter 继续以 registry 装配，Core 保持 Run、session、permission、Context、delete 与 history 的唯一 owner；只有 Codex descriptor 声明 `EXPLICIT_MCP_TOOL`，其余五个 Agent 保持 `NONE`。当前 P3 产品事实唯一记录是 `docs/p3-execution-record.md`，P2 历史与 Windows 证据仍在 `docs/p2-execution-record.md`，蓝图 manifest 是跨仓状态 owner。P3-07 独立平台验证、production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、macOS/Windows-real、cutover 与 release 仍保持独立边界。
+
+<!-- SAPILUME_CURRENT_STANDING_BEGIN -->
+{"schemaVersion":"sapilume.current-standing.v6","currentSlice":"P3_LOCAL_IMPLEMENTED","nextSlice":"P3_07_NOT_STARTED","migrationRange":"0001-0036","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED"}}
+<!-- SAPILUME_CURRENT_STANDING_END -->
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
 ## 普通使用说明
+
+E2E 主浏览器使用 Playwright Chromium，两条真实缩放路径使用已安装的 Google Chrome channel。首次运行前执行 `pnpm exec playwright install chromium` 并确保系统已安装 Google Chrome；共享 Playwright 前置检查会在任何 spec 开始前明确失败，不回退、跳过或自动安装。
 
 - 安装：`node apps/core/dist/main.js install`（macOS 使用 LaunchAgent；Windows x64 本地实现使用 Credential Manager 与每用户 Task Scheduler task，并在首次 Core start 自动打开一次 Control Center）。新的 8-cell Windows x64 remote CI 与 x64 Windows-real 尚未取得绿色证据；Windows ARM64 不在支持面或 CI 分母内。不得把本地门禁当作当前用户 Windows 安装授权。
 - 打开：`node apps/core/dist/main.js open`（浏览器打开稳定本机地址，可收藏）。

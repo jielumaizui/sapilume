@@ -75,7 +75,7 @@ export interface AgentRunDeletionOperation {
   readonly runKey: string;
   readonly requestFingerprint: string;
   readonly deletionGeneration: number;
-  readonly status: 'COMPLETED';
+  readonly status: 'WAITING' | 'PARTIAL' | 'FAILED' | 'COMPLETED';
 }
 
 export interface SourceDeletionPreviewItem {
@@ -142,6 +142,16 @@ export interface SourceDeletionParticipant {
   applySourceDeletion(operation: SourceDeletionOperation): void;
 }
 
+/** One bounded, restart-safe cleanup quantum owned by the target module. */
+export interface AgentRunDeletionParticipant {
+  readonly participantName: 'CONTEXT_PACKS' | 'AGENT_RUNTIME';
+  applyAgentRunDeletion(operation: AgentRunDeletionOperation): boolean;
+}
+
+export type DeletionWork =
+  | { readonly kind: 'SOURCE'; readonly operation: SourceDeletionOperation; readonly participantName: string; readonly attempts: number }
+  | { readonly kind: 'AGENT_RUN'; readonly operation: AgentRunDeletionOperation; readonly participantName: string; readonly attempts: number };
+
 export interface DeletionRetryPolicy {
   readonly maxAttempts: number;
   delayMs(attempt: number, operationId: string): number;
@@ -200,7 +210,7 @@ export interface DataLifecycleRepository {
   latestAgentRunTombstone(runKey: string): { readonly generation: number } | null;
   findAgentRunDeletion(operationId: string): AgentRunDeletionOperation | null;
   findAgentRunDeletionByRunId(runId: string): AgentRunDeletionOperation | null;
-  createCompletedAgentRunDeletion(input: AgentRunDeletionOperation & { readonly nowMs: number }): void;
+  createAgentRunDeletion(input: AgentRunDeletionOperation & { readonly participantNames: readonly string[]; readonly nowMs: number }): void;
   createSourceDeletion(
     input: SourceDeletionOperation & {
       participantNames: readonly string[];
@@ -219,12 +229,9 @@ export interface DataLifecycleRepository {
   maintainExportPreviews(nowMs: number, deleteBeforeMs: number, limit: number): number;
   claimDue(nowMs: number, limit: number, leaseMs: number): MaintenanceClaim[];
   claimOneForOperation(operationId: string, nowMs: number, leaseMs: number): MaintenanceClaim | null;
-  claimedWork(claimToken: string): {
-    operation: SourceDeletionOperation;
-    participantName: string;
-    attempts: number;
-  } | null;
+  claimedWork(claimToken: string): DeletionWork | null;
   completeClaim(claimToken: string, nowMs: number): void;
+  continueClaim(claimToken: string, nowMs: number): void;
   failClaim(
     claimToken: string,
     input: {
@@ -311,6 +318,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   readonly lane = 'MAINTENANCE' as const;
 
   private participants = new Map<string, SourceDeletionParticipant>();
+  private agentRunParticipants = new Map<string, AgentRunDeletionParticipant>();
   private retryPolicy: DeletionRetryPolicy | null = null;
   private claimLeaseMs = 0;
   private onTerminalFailure: ((failure: DeletionTerminalFailure) => void) | null = null;
@@ -352,6 +360,15 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     this.claimLeaseMs = input.claimLeaseMs;
     this.onTerminalFailure = input.onTerminalFailure ?? null;
     this.onFailureStateChange = input.onFailureStateChange ?? null;
+  }
+
+  attachAgentRunDeletion(participants: readonly AgentRunDeletionParticipant[]): void {
+    if (this.agentRunParticipants.size !== 0) throw new Error('agent Run deletion is already attached');
+    const names = participants.map((participant) => participant.participantName);
+    if (names.length !== 2 || new Set(names).size !== names.length || !names.includes('CONTEXT_PACKS') || !names.includes('AGENT_RUNTIME')) {
+      throw new Error('agent Run deletion requires the Context and AgentRuntime owners exactly once');
+    }
+    this.agentRunParticipants = new Map(participants.map((participant) => [participant.participantName, participant]));
   }
 
   listUseOverviews(): DataUseOverview[] {
@@ -516,10 +533,29 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
     readonly requestFingerprint: string;
   }): AgentRunDeletionOperation {
     this.requireAttached();
+    if (this.agentRunParticipants.size !== 2) throw new Error('agent Run deletion participants are not attached');
     const nowMs = Date.now();
     const deletionGeneration = this.repository.bumpAgentRunDeletionGeneration(input.runKey, nowMs);
-    const operation: AgentRunDeletionOperation = { ...input, deletionGeneration, status: 'COMPLETED' };
-    this.repository.createCompletedAgentRunDeletion({ ...operation, nowMs });
+    const operation: AgentRunDeletionOperation = { ...input, deletionGeneration, status: 'WAITING' };
+    this.repository.createAgentRunDeletion({ ...operation, participantNames: [...this.agentRunParticipants.keys()], nowMs });
+    return operation;
+  }
+
+  driveAgentRunDeletion(operationId: string, maxQuanta = 2): AgentRunDeletionOperation {
+    this.requireAttached();
+    if (!Number.isSafeInteger(maxQuanta) || maxQuanta < 1) throw new DataLifecycleStateCorrupt();
+    for (let quantum = 0; quantum < maxQuanta; quantum += 1) {
+      const claim = this.repository.claimOneForOperation(operationId, Date.now(), this.claimLeaseMs);
+      if (claim === null) break;
+      try {
+        this.executeClaimed(claim.claimToken);
+      } catch (error) {
+        this.failClaimed(claim.claimToken, this.errorCode(error));
+        break;
+      }
+    }
+    const operation = this.repository.findAgentRunDeletion(operationId);
+    if (operation === null) throw new DataLifecycleStateCorrupt();
     return operation;
   }
 
@@ -658,14 +694,18 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   private executeClaimed(claimToken: string): void {
     const work = this.repository.claimedWork(claimToken);
     if (work === null) throw new DataLifecycleStateCorrupt();
-    const participant = this.participants.get(work.participantName);
+    const participant = work.kind === 'SOURCE' ? this.participants.get(work.participantName) : this.agentRunParticipants.get(work.participantName);
     if (participant === undefined) {
-      this.failClaimed(claimToken, 'SOURCE_DELETE_PARTICIPANT_MISSING');
+      this.failClaimed(claimToken, 'DELETE_PARTICIPANT_MISSING');
       return;
     }
     this.repository.transact(() => {
-      participant.applySourceDeletion(work.operation);
-      this.repository.completeClaim(claimToken, Date.now());
+      const complete =
+        work.kind === 'SOURCE'
+          ? (participant as SourceDeletionParticipant).applySourceDeletion(work.operation)
+          : (participant as AgentRunDeletionParticipant).applyAgentRunDeletion(work.operation);
+      if (work.kind === 'SOURCE' || complete) this.repository.completeClaim(claimToken, Date.now());
+      else this.repository.continueClaim(claimToken, Date.now());
     });
   }
 
@@ -682,7 +722,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
       terminal,
       failedAtMs,
     });
-    if (terminal) {
+    if (terminal && work.kind === 'SOURCE') {
       this.onTerminalFailure?.({
         operationId: work.operation.operationId,
         sourceId: work.operation.sourceId,

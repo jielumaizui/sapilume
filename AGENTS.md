@@ -2,6 +2,10 @@
 
 > 当前活动状态：P3-00—P3-06 已完成本地实现和完整验收。当前 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；P3 本地主线已按 00 → 01 → 02 → 03 → 04 → 05 → 06 顺序闭合，P3-07 保持独立平台验证边界。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。当前六个公开 native adapter 继续以 build-time registry 装配，Core 保持 Run、session、permission、Context、delete 与 history 的唯一 owner；只有 Codex descriptor 声明 `EXPLICIT_MCP_TOOL`，其余五个 Agent 保持 `NONE`。蓝图 manifest 是跨仓状态 owner，当前产品事实唯一记录是 `docs/p3-execution-record.md`，P2 历史与 Windows 证据仍由 `docs/p2-execution-record.md` 保存；production trust/signing、actual reset、macOS/Windows-real、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
+<!-- SAPILUME_CURRENT_STANDING_BEGIN -->
+{"schemaVersion":"sapilume.current-standing.v6","currentSlice":"P3_LOCAL_IMPLEMENTED","nextSlice":"P3_07_NOT_STARTED","migrationRange":"0001-0036","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED"}}
+<!-- SAPILUME_CURRENT_STANDING_END -->
+
 ## 权威输入
 
 - 系统蓝图仓库：`/Users/zhuwei/Desktop/sapilume系统蓝图`
@@ -62,7 +66,7 @@
 - `pnpm check:p2-standing --blueprint-root <absolute-path>`：先核验显式蓝图 Git 根并输出 root identity receipt，再直接比较产品 Git HEAD、活动 migration、Connector 常量与蓝图 manifest，并校验产品/蓝图当前入口投影及历史时点失效标记；`0011` 或 `P2_01C_WORKTREE_PAUSED` 回归必须失败。
 - `pnpm check:p1-global-invariants`：活动 P1 小门；直接解析工作树代码/schema/import graph，不读取聊天、回执或信任账本。旧 Project runtime 时为 BASELINE 债务上限，global family 启用后自动切为零容忍。
 - `pnpm test:macos-real`：真实 macOS Keychain/launchd 集成门，默认拒绝；仅在另行报告精确临时 keychain、launchd label/plist/process/domain 并取得明确授权后，以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real` 运行。Keychain 使用不加入 search list 的专用临时 keychain；launchd 只用唯一测试 label；runner 在正常退出、失败、SIGINT/SIGTERM 时清理。
-- `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导、语言/地址/重启、Agents、global Sources/Workshop/Hive、文件组织/update/delete、Cognition/Context、备份、安全、a11y、layout/zoom），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`。其中 Agents E2E 断言本机真实探测结果，要求执行机 PATH 上存在 ≥0.142.0 的 Codex CLI。
+- `pnpm test:e2e`：Playwright 浏览器关键路径（首次引导、语言/地址/重启、Agents、global Sources/Workshop/Hive、文件组织/update/delete、Cognition/Context、备份、安全、a11y、layout/zoom），使用临时数据目录与 `SAPILUME_NO_AUTO_OPEN=1`；首次运行前需执行一次 `pnpm exec playwright install chromium`，并安装 system Google Chrome 供两条真实 zoom 路径使用。共享 Playwright global setup 会在任何 spec 前以 `channel: 'chrome'` 探测并明确失败，不回退、跳过或自动安装。其中 Agents E2E 断言本机真实探测结果，要求执行机 PATH 上存在 ≥0.142.0 的 Codex CLI。
 - `pnpm test:p2-lifecycle` / `pnpm test:performance:p2-lifecycle`：只接受已发布并校验的 Node 24.19.0 / pnpm 10.30.3 工具链；分别验证 E 的完整 owner/adverse 分母与 1000 corpus 的 store CAS/stable-launch read。根 `pnpm test:performance` 必须包含 lifecycle child。
 - `pnpm test:performance:p1-global:web`：P1R-08 正式 Chromium 门；使用1000条canonical owner corpus、3次warmup和30次采样验证Sources/Workshop/Hive cold/hot、Hive pan、1000项键盘/axe、有界DOM、长任务和真实HTTP字节，不允许标题过滤或直接seed最终投影。
 - 运行：`node apps/core/dist/main.js open` 打开已安装 lifecycle 的稳定地址；仅开发环境可用 `node apps/core/dist/main.js dev serve [--data-dir DIR] [--port N] [--no-open]` 前台运行。

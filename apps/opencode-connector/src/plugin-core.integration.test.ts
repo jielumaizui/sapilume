@@ -7,7 +7,6 @@ import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-
 import { SqliteCognitionRepository } from '../../core/dist/adapters/sqlite/cognition-repository.js';
 import { openControlCenter } from '../../core/dist/composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../core/dist/composition/root.js';
-import { nativeTurnCoordinationId } from '../../core/dist/modules/agent-runtime/agent-runtime-identity.js';
 import { exactDataUseScope } from '../../core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
 import { OPENCODE_AGENT_TYPE } from '../../core/dist/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/dist/platform/platform-adapter.js';
@@ -262,22 +261,18 @@ describe('OpenCode plugin with the real isolated Core', () => {
         capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'opencode', surfaceId: 'tui' }),
         nativeSessionId: 'native-session-1',
       };
-      const settled = await core.stack.agentRuntime.findRunForTurn(
-        nativeTurnCoordinationId({
-          restoreEpoch: 0,
-          agentRegistrationId: connection.agentRegistrationId,
-          connectorInstallationId: INSTALLATION_ID,
-          nativeSessionId: 'native-session-1',
-          nativeTurnId: 'user-message-1',
-        }),
-      );
-      if (settled === null) throw new Error('OpenCode Context Exposure was not settled');
-      const run = settled.record;
+      const run = core.stack.agentRuntime
+        .listRuns({ agentRegistrationId: connection.agentRegistrationId, state: null, after: null, limit: 10 })
+        .runs.find((candidate) => candidate.nativeSessionId === 'native-session-1' && candidate.nativeTurnId === 'user-message-1');
+      if (run === undefined) throw new Error('OpenCode Run was not persisted');
+      const inspection = core.stack.agentRuntime.inspectRun(run.runId);
+      const settled = inspection?.exposures.at(-1);
+      if (settled === undefined || settled.status !== 'SETTLED') throw new Error('OpenCode Context Exposure was not settled');
       const replayIdentity = {
         ...identity,
         nativeTurnId: run.nativeTurnId,
         runId: run.runId,
-        exposureId: settled.delivery.exposureId,
+        exposureId: settled.exposureId,
       };
 
       const canonical = new URL(core.url);
@@ -303,7 +298,7 @@ describe('OpenCode plugin with the real isolated Core', () => {
       };
       expect(runListBody.items.find((item) => item.runId === run.runId)).toMatchObject({
         runId: run.runId,
-        latestContext: { exposureId: settled.delivery.exposureId, outcome: settled.delivery.outcome },
+        latestContext: { exposureId: settled.exposureId, outcome: settled.outcome },
       });
       const runDetail = await http({
         port: core.port,
@@ -313,7 +308,7 @@ describe('OpenCode plugin with the real isolated Core', () => {
       expect(runDetail.status).toBe(200);
       expect(JSON.parse(runDetail.body)).toMatchObject({
         run: { runId: run.runId },
-        exposures: [{ exposureId: settled.delivery.exposureId }],
+        exposures: [{ exposureId: settled.exposureId }],
       });
 
       if (groundedContext) {
