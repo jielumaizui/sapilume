@@ -378,7 +378,7 @@ R1 出现首个 RED 后没有编辑、重试或放宽阈值，而是继续完成
 
 R2 固定产品 `97930b2b0dec1896b819aac5784182a73d60de79` / tree `84eccee0c712a950c82c6bc24d01c19a52a1258f` 与蓝图 `b40908e0882b73b7dc00b4589a1568101e682ce1` / tree `3a031009148579017fe3e986f8b239ea263be39c`，完成全部 17 个 cell。六 connector、shared bridge、Codex 真实 MCP stdio、六 native host 与 Codex real app-server 共 15 个行为 cell PASS；standing/identity 与 build 为 RED，整轮保持 `RED`。
 
-- standing 的 35 个 checker test 全部通过，但实际跨仓检查发现蓝图 README 把既有精确 label `当前 standing：` 写成 `当前 standing 保持`，使 current projection 无法被 owner 识别。只恢复已有 label 并重算 checksum，没有改 checker 或 standing。
+- standing 的 35 个 checker test 全部通过，但实际跨仓检查发现蓝图 README 把“当前 standing”后的 canonical 全角冒号改成了“保持”一词，使 current projection 无法被 owner 识别。只恢复已有 label 并重算 checksum，没有改 checker 或 standing。
 - build 传入内容 digest 正确、basename 为 `node.lib` 的 import library，locked runner 在 pnpm 派发前按合同 fail closed。后继轮改用已存在、相同 2,988,248 bytes / SHA-256 `63ec831bbf164d1b23197d6fac1944dfb146534e332889ca0755d250e8dedff9`、basename 为 `node-v24.19.0-win-x64-node.lib` 的 approved artifact；没有改产品或工具链合同。
 
 R2 没有重试失败项或拼接局部绿色。上述两项纠正形成蓝图提交 `72ce073202b901dd96bdac0a13c804bb173200d4`；产品业务字节和 product commit 不变。
