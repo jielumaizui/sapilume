@@ -398,3 +398,44 @@ R3 固定产品 `97930b2b0dec1896b819aac5784182a73d60de79` / tree `84eccee0c712a
 | Codex real isolated app-server | 1/1 |
 
 R3 结果为 `PASS`：17/17 cell PASS，0 RED，0 BLOCKED。六个 native cell 使用 V3 marker 锁定的 executable/inventory、隔离 profile、合成内容与测试授权；没有读取或修改当前用户 Agent profile、真实内容或凭据。因此可以记录“P3-07 Windows x64 platform evidence PASS”，但该证据只覆盖上述精确平台与版本，不改变公共 `P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED` 投影，也不代签 macOS、当前用户真实内容/视觉签收、P2 `1+7`/物理机、actual reset、signing、cutover、release、Action、Evolution、全局 `P3_PLATFORM_VERIFIED` 或 `FULL_V1_COMPLETE`。
+
+## 15. 2026-09-16 P3-07 macOS ARM64 独立平台验证
+
+### 15.1 候选身份、分母与首轮 RED
+
+本轮固定产品 `371607ba8b96e1dda5b739b29af4ca61218502ca` / tree `e3f34e5272c24a22c7bad7ca8b19127e8114637a`、蓝图 `ec274b865a110d34e40955a065909ec8f5f21d3d` / tree `9346c88911d72ffc9a1609e0be71c32f00f2a84d`、macOS `15.7.4` build `24G517` / Darwin `24.6.0` process ARM64、Node.js `24.19.0` / pnpm `10.30.3`，以及 `SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`。冻结分母为 standing、build、六 connector、shared bridge、Codex 真实 MCP stdio、六个隔离 native host、Codex real app-server 与 macOS Keychain/launchd，共 18 cells；macOS x64、P2 `1+7`、物理 Windows、当前用户 profile/内容、真实远程内容、视觉签收、signing、cutover、push 与 release 均不在本轮。
+
+正式候选形成前，OpenClaw `2026.9.4` 在真实 macOS ARM64 隔离 profile 暴露 `existing registration points to another plugin root`：生产组合仍把 Darwin 路由到已被当前 public config surface 替代的旧 registration owner。修复只在平台 composition 与 lifecycle native-prestate owner 内完成：Darwin/Windows 共用一个 public-config lifecycle/probe，POSIX 路径保持大小写语义，不支持的平台 fail closed；旧 registration lifecycle 与 file-only probe 同批删除。回归测试先证明 Darwin 路由与 Linux fail-closed 均为 RED，再在候选提交 `371607b` 变绿；没有 wrapper、fallback、双轨、重试或放宽断言。
+
+### 15.2 18-cell 完整结果
+
+所有 cell 均从固定候选重新执行，使用锁定工具链、隔离临时目录与合成内容；不继承旧 SHA 绿色。
+
+| Cell | macOS ARM64 结果 |
+| --- | --- |
+| standing / identity | 34 passed / 1 Windows-only skip；actual cross-repository status PASS，蓝图根精确为 `ec274b8` |
+| build | 10 个 workspace package；macOS ARM64 native addon；Control Center bundle 7/7；development executable 114 files |
+| Claude Code connector | 24/24 |
+| Codex connector | 66 passed / 3 条件跳过 |
+| OpenClaw connector | 12/12 |
+| Hermes connector | 12/12 |
+| OpenCode connector | 20 passed / 4 条件跳过 |
+| Cline connector | 20/20 |
+| shared bridge | 79 passed / 43 平台条件跳过 |
+| Codex 真实 MCP stdio | 编译后 child → bridge/HTTP → production Core/SQLite/Context → tool result，1/1 |
+| Claude Code native host | 官方 `2.1.231` darwin-arm64 binary，294,720,528 bytes，SHA-256 `ba790279cab6ef77b713864d4bf5f764fcea87d3a3eb7591a41f741e45212b5c`；隔离 Hook install/repair/probe/uninstall PASS |
+| Codex native host | 官方 CLI `0.147.0`；隔离 CODEX_HOME 的 marketplace/plugin lifecycle、真实 Hook 与 trust bypass 边界 28 passed / 87 条件跳过 |
+| OpenClaw native host | 提交内冻结 inventory `6bcc7d04f043fe4db378f82a05ab7c514ec6fa94e6bc0da8cc622e0b48f0b9de`，官方 `2026.9.4`；production composition install/repair/probe/uninstall PASS |
+| Hermes native host | 官方 Git tag `v2026.8.3`，commit `3c27eb6234bf91b8ceee9e9071591b31e9b148cb` / tree `b217767ccb994605dad522e693fa1b4cdbc2f352`，`uv.lock` SHA-256 `aab3c83f71b683507a590b6315b23bdc0abd6b63b76b2349eae15bf00dfbaf2b`；CLI `0.20.0`，native plugin enable/list/repair/disable/uninstall PASS |
+| OpenCode native host | 提交内冻结 inventory `0f8b4e08c87aa5e1b94a445902fb8158d67051bc83ba66d753bfc4f34145e850`，官方 `1.18.18`；install/repair/probe/uninstall PASS |
+| Cline native host | 提交内冻结 inventory `774d45df6d059cbc28da5876de4dd51392dc902d8d7b5553a565d7ccd0b19d75`，官方 `3.0.61`；install/repair/probe/uninstall PASS |
+| Codex real isolated app-server | 官方 CLI `0.147.0`，空隔离 state DB 的 active/archived thread listing 1/1 |
+| macOS Keychain / launchd | exact plan `sha256:6810a5f32a8513bbfa514a687a4c623c70933c12fa15d1f2747f983f94c284d5`，4/4；真实临时 Keychain credential、唯一 LaunchAgent load/respawn/uninstall 均通过 |
+
+macOS-real 退出后精确核验临时 root、`gui/501/com.sapilume.core.test.371607b-arm64-r1`、Keychain 搜索列表与相关进程，四类残留均为 `ABSENT`。Claude manifest 精确绑定 release commit `bbff368ec698dbfacfcc9caae5eca91c30f299c3`；Hermes 只从上述 tag archive 构造隔离 venv，没有读取其工作树未跟踪内容。其余三项 npm native host 均先在线填充提交内完整 lock inventory，再离线安装；所有 native profile 与下载/安装 staging 在取证后删除。
+
+### 15.3 回归与当前结论
+
+同一产品候选的根 `pnpm test` 完整通过：Core 324 files passed / 16 条件文件跳过、2186 tests passed / 423 条件跳过；Control Center 68 files / 451 tests；contracts、shared bridge 与六 connector 全部通过。`typecheck`、`check:source-quality`（1447 个格式文件、23 个 native 文件、879 个 lint 文件、9/9 meta tests）与 `git diff --check` 均通过。构建继续产生当前 SDK 的 18 条 Security.framework deprecation warning；它是既有独立工程债，不是本轮失败，也未用双轨或降级 API 掩盖。
+
+本轮结果为 `PASS`：18/18 cell PASS，0 RED，0 BLOCKED，可记录“P3-07 macOS ARM64 platform evidence PASS”。该结果只覆盖上述精确 ARM64 平台、原生版本、隔离 profile、合成内容与测试授权；它不代签 macOS x64，也不能继承 Windows 旧 SHA 的平台证据到当前 `371607b`。因此公共 standing 仍保持 `P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；全局 P3 闭合仍至少需要当前候选的 Windows x64 复验与 macOS x64 独立验证，且不包含 P2 `1+7`/物理机、真实内容、视觉签收、signing、cutover 或 release。
