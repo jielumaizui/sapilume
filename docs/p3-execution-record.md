@@ -373,3 +373,28 @@ R1 出现首个 RED 后没有编辑、重试或放宽阈值，而是继续完成
 额外执行的完整 Core `vitest run` 已完成而不是在首个失败处停止：325 files passed / 3 failed / 9 skipped，2609 tests passed / 6 failed / 55 skipped，459.83 秒。三组失败在未改文件上独立复现：`global-schema-conversation-order-migration.test.ts` 仍期望只执行 migration 33、实际当前 registry 为 33—36（4 failed / 2 passed）；`run-feedback.integration.test.ts` 为既有 5000ms timeout（1 failed / 5 passed）；`global-context.test.ts` 仍期望 revision 2、当前实际为 3（1 failed / 15 passed）。它们属于 P3-00—P3-06/migration 的既有广域基线，不在本轮冻结的 P3-07 平台分母和改动 owner 内；为防止目标漂移，本轮如实保留为额外广域回归 RED，不在 P3-07 内修复，也不会用聚焦绿色冒充完整 Core 根门绿色。
 
 上述是未提交 working-tree 候选证据，不是新固定 SHA 的完整 P3-07 轮次。形成产品提交并由蓝图绑定后，必须以同一新产品/蓝图 SHA 重新执行完整冻结分母；只有该轮全部 PASS，才可追加 Windows x64 的 P3-07 平台证据。即使 Windows x64 通过，macOS 与其他独立条件未执行时也不得宣称全局 `P3_PLATFORM_VERIFIED`。
+
+### 14.4 R2 完整轮与轮后纠正
+
+R2 固定产品 `97930b2b0dec1896b819aac5784182a73d60de79` / tree `84eccee0c712a950c82c6bc24d01c19a52a1258f` 与蓝图 `b40908e0882b73b7dc00b4589a1568101e682ce1` / tree `3a031009148579017fe3e986f8b239ea263be39c`，完成全部 17 个 cell。六 connector、shared bridge、Codex 真实 MCP stdio、六 native host 与 Codex real app-server 共 15 个行为 cell PASS；standing/identity 与 build 为 RED，整轮保持 `RED`。
+
+- standing 的 35 个 checker test 全部通过，但实际跨仓检查发现蓝图 README 把既有精确 label `当前 standing：` 写成 `当前 standing 保持`，使 current projection 无法被 owner 识别。只恢复已有 label 并重算 checksum，没有改 checker 或 standing。
+- build 传入内容 digest 正确、basename 为 `node.lib` 的 import library，locked runner 在 pnpm 派发前按合同 fail closed。后继轮改用已存在、相同 2,988,248 bytes / SHA-256 `63ec831bbf164d1b23197d6fac1944dfb146534e332889ca0755d250e8dedff9`、basename 为 `node-v24.19.0-win-x64-node.lib` 的 approved artifact；没有改产品或工具链合同。
+
+R2 没有重试失败项或拼接局部绿色。上述两项纠正形成蓝图提交 `72ce073202b901dd96bdac0a13c804bb173200d4`；产品业务字节和 product commit 不变。
+
+### 14.5 R3 Windows x64 完整平台验证
+
+R3 固定产品 `97930b2b0dec1896b819aac5784182a73d60de79` / tree `84eccee0c712a950c82c6bc24d01c19a52a1258f`、蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` / tree `a73eb8633f399cbcaa2014c30bc9fb0e5771602a`、Windows `10.0.19045.0` OS/process x64、PowerShell `7.6.5`、Node.js `24.19.0` / pnpm `10.30.3` 与 published toolchain inventory `19c7a765ad6c783b2360558dfd50598dee7b1f03629a405c31d551a59acd569a`。完整分母从零执行，不继承 R2 的 PASS：
+
+| Cell | R3 结果 |
+| --- | --- |
+| standing / identity | 35/35 checker tests；actual cross-repository status PASS |
+| build | 10 个 workspace package；Windows x64 native addon；Control Center bundle 7/7；development executable 118 files |
+| 六 connector | Codex 65 passed / 4 条件跳过；Claude Code 24/24；OpenClaw 17/17；Hermes 12/12；OpenCode 25/25；Cline 23/23 |
+| shared bridge | 108 passed / 14 条件跳过 |
+| Codex 真实 MCP stdio | 编译后 child → bridge/HTTP → production Core/SQLite/Context → tool result，1/1 |
+| 六个隔离 native host | Claude Code `2.1.231` 1/1；Codex `0.146.0` 10/10；Hermes `0.20.2` 1/1；OpenCode `1.18.18` 1/1；Cline `3.0.61` 1/1；OpenClaw `2026.9.4` 2/2（164.76 秒） |
+| Codex real isolated app-server | 1/1 |
+
+R3 结果为 `PASS`：17/17 cell PASS，0 RED，0 BLOCKED。六个 native cell 使用 V3 marker 锁定的 executable/inventory、隔离 profile、合成内容与测试授权；没有读取或修改当前用户 Agent profile、真实内容或凭据。因此可以记录“P3-07 Windows x64 platform evidence PASS”，但该证据只覆盖上述精确平台与版本，不改变公共 `P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED` 投影，也不代签 macOS、当前用户真实内容/视觉签收、P2 `1+7`/物理机、actual reset、signing、cutover、release、Action、Evolution、全局 `P3_PLATFORM_VERIFIED` 或 `FULL_V1_COMPLETE`。
