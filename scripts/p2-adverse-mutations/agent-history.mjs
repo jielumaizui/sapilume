@@ -4,7 +4,7 @@ export const mutations = [
         {
           name: 'Windows OpenClaw index publication retains the admitted deadline',
           target: 'apps/core/src/adapters/openclaw/openclaw-native-history-source.ts',
-          search: '      if (openClawWindowsPlatform()) assertOpenClawHistoryLive(input);\n      return sessions;',
+          search: '      if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(input);\n      return sessions;',
           replacement: '      return sessions;',
           suite: 'src/adapters/openclaw/openclaw-native-history-source.test.ts',
           testNamePattern: 'rejects an expired present index observation before publication',
@@ -12,7 +12,7 @@ export const mutations = [
         {
           name: 'Windows OpenClaw final text work cannot publish expired history',
           target: 'apps/core/src/adapters/openclaw/openclaw-conversation-history-reader.ts',
-          search: '  if (openClawWindowsPlatform()) assertOpenClawHistoryLive(control);\n  return turns;',
+          search: '  if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(control);\n  return turns;',
           replacement: '  return turns;',
           suite: 'src/adapters/openclaw/openclaw-conversation-history-reader.test.ts',
           testNamePattern: 'rejects expiry during final visible-text work before publishing turns',

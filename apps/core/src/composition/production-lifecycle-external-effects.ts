@@ -11,7 +11,7 @@ import { hermesInstallationIdForDataDir } from '../adapters/hermes/hermes-plugin
 import { HermesPluginInstaller } from '../adapters/hermes/hermes-plugin-installer.js';
 import type { OpenClawCommandRunner } from '../adapters/openclaw/openclaw-cli.js';
 import { defaultOpenClawPluginRoot } from '../adapters/openclaw/openclaw-paths.js';
-import { createOpenClawPlatformComposition } from '../adapters/openclaw/openclaw-platform-composition.js';
+import { createOpenClawPlatformComposition, openClawPublicConfigPlatform } from '../adapters/openclaw/openclaw-platform-composition.js';
 import { openClawInstallationIdForDataDir } from '../adapters/openclaw/openclaw-plugin-definition.js';
 import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
 import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
@@ -359,7 +359,7 @@ export function createProductionLifecycleExternalEffects(input: {
           effect: effect('openclaw-plugin-root', definition.objectRef, definition),
           apply: () => adapter.applyPluginRoot(),
           query: () => adapter.queryPluginRoot(),
-          ...(process.platform === 'win32'
+          ...(openClawPublicConfigPlatform()
             ? {
                 queryCleanupState: (): LifecycleExternalEffectCleanupState => {
                   const count = adapter.capturePluginRootState().presentFiles.length;
@@ -373,7 +373,7 @@ export function createProductionLifecycleExternalEffects(input: {
         };
       },
       false,
-      process.platform === 'win32',
+      openClawPublicConfigPlatform(),
     ),
     owner(
       'openclaw-plugin-registration',
@@ -383,16 +383,14 @@ export function createProductionLifecycleExternalEffects(input: {
         return {
           effect: effect('openclaw-plugin-registration', definition.objectRef, definition),
           apply: () => adapter.applyRegistration(),
-          query: () => ('queryRegistrationCleanupState' in adapter ? adapter.queryRegistrationCleanupState() : adapter.queryRegistration()),
+          query: () => adapter.queryRegistrationCleanupState(),
           remove: () => adapter.removeRegistration(),
-          ...(process.platform === 'win32'
+          ...(openClawPublicConfigPlatform()
             ? {
                 captureState: async () => {
-                  if (!('captureRegistrationState' in adapter)) throw invalid('Windows OpenClaw registration state owner is absent');
                   return canonicalJsonScj1(await adapter.captureRegistrationState(), invalid);
                 },
                 restoreState: async (beforeState: string) => {
-                  if (!('restoreRegistrationState' in adapter)) throw invalid('Windows OpenClaw registration state owner is absent');
                   await adapter.restoreRegistrationState(JSON.parse(beforeState));
                 },
               }
@@ -400,7 +398,7 @@ export function createProductionLifecycleExternalEffects(input: {
         };
       },
       false,
-      process.platform === 'win32',
+      openClawPublicConfigPlatform(),
     ),
     owner('openclaw-installation-identity', (context) => {
       const adapter = openClaw(context);

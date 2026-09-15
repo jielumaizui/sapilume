@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
-import { isAbsolute, join, resolve, toNamespacedPath } from 'node:path';
+import { isAbsolute, join, resolve, sep, toNamespacedPath } from 'node:path';
 import { openDiagnosticReadonlyDatabase } from '../sqlite/diagnostic-readonly-database.js';
 import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
 import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import { OPENCLAW_HOOKS_PATH, OPENCLAW_PLUGIN_ID } from './openclaw-plugin-definition.js';
 
-export const WINDOWS_OPENCLAW_HOOKS_PATH = OPENCLAW_HOOKS_PATH;
+export const OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH = OPENCLAW_HOOKS_PATH;
 
 const OPENCLAW_EMPTY_ACCEPTED_SURFACE = Object.freeze({
   channels: Object.freeze([]),
@@ -23,7 +23,7 @@ const OPENCLAW_EMPTY_ACCEPTED_SURFACE = Object.freeze({
 const OPENCLAW_EMPTY_ACCEPTED_SURFACE_JSON = JSON.stringify(OPENCLAW_EMPTY_ACCEPTED_SURFACE);
 const OPENCLAW_EMPTY_ACCEPTED_SURFACE_HASH = createHash('sha256').update(OPENCLAW_EMPTY_ACCEPTED_SURFACE_JSON).digest('hex');
 
-export interface WindowsOpenClawPluginState {
+export interface OpenClawPublicConfigPluginState {
   readonly pluginPolicy: Readonly<{
     enabled: boolean | null;
     allow: readonly string[] | null;
@@ -40,7 +40,7 @@ export interface WindowsOpenClawPluginState {
   readonly hooks: Readonly<{ allowConversationAccess: boolean; allowPromptInjection: boolean }> | null;
 }
 
-export interface WindowsOpenClawCommandOptions {
+export interface OpenClawPublicConfigCommandOptions {
   readonly executable?: string;
   readonly environment?: NodeJS.ProcessEnv;
   readonly timeoutMs?: number;
@@ -49,10 +49,11 @@ export interface WindowsOpenClawCommandOptions {
 
 function exactPath(value: unknown, expected: string): boolean {
   if (typeof value !== 'string') return false;
+  const equal = (left: string, right: string) => (sep === '\\' ? left.toLowerCase() === right.toLowerCase() : left === right);
   try {
-    return realpathSync.native(resolve(value)).toLowerCase() === realpathSync.native(resolve(expected)).toLowerCase();
+    return equal(realpathSync.native(resolve(value)), realpathSync.native(resolve(expected)));
   } catch {
-    return resolve(value).toLowerCase() === resolve(expected).toLowerCase();
+    return equal(resolve(value), resolve(expected));
   }
 }
 
@@ -65,21 +66,21 @@ function exactEmptyAcceptedSurface(value: unknown): boolean {
   );
 }
 
-function parseHooks(value: unknown): WindowsOpenClawPluginState['hooks'] {
+function parseHooks(value: unknown): OpenClawPublicConfigPluginState['hooks'] {
   if (value === undefined) return null;
   if (typeof value !== 'object' || value === null || Array.isArray(value))
-    throw new Error(`refusing to replace or remove foreign OpenClaw settings under: ${WINDOWS_OPENCLAW_HOOKS_PATH}`);
+    throw new Error(`refusing to replace or remove foreign OpenClaw settings under: ${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}`);
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
   if (keys.some((key) => key !== 'allowConversationAccess' && key !== 'allowPromptInjection') || keys.some((key) => record[key] !== true))
-    throw new Error(`refusing to replace or remove foreign OpenClaw settings under: ${WINDOWS_OPENCLAW_HOOKS_PATH}`);
+    throw new Error(`refusing to replace or remove foreign OpenClaw settings under: ${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}`);
   return Object.freeze({
     allowConversationAccess: record['allowConversationAccess'] === true,
     allowPromptInjection: record['allowPromptInjection'] === true,
   });
 }
 
-function pluginPolicy(plugins: Record<string, unknown>): WindowsOpenClawPluginState['pluginPolicy'] {
+function pluginPolicy(plugins: Record<string, unknown>): OpenClawPublicConfigPluginState['pluginPolicy'] {
   const enabled = plugins['enabled'];
   if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('OpenClaw global plugin enabled setting is invalid');
   const lists: { allow: readonly string[] | null; deny: readonly string[] | null } = { allow: null, deny: null };
@@ -101,7 +102,7 @@ function pluginPolicy(plugins: Record<string, unknown>): WindowsOpenClawPluginSt
   return Object.freeze({ enabled: enabled ?? null, ...lists, slots: slots === undefined ? null : Object.freeze({ ...slots }) });
 }
 
-function configState(result: OpenClawCommandResult): Readonly<{ state: WindowsOpenClawPluginState; inspect: boolean }> {
+function configState(result: OpenClawCommandResult): Readonly<{ state: OpenClawPublicConfigPluginState; inspect: boolean }> {
   if (result.exitCode !== 0) {
     if (isOpenClawConfigPathAbsent(result, 'plugins'))
       return Object.freeze({
@@ -170,11 +171,14 @@ function configState(result: OpenClawCommandResult): Readonly<{ state: WindowsOp
   });
 }
 
-export function windowsOpenClawOwnedPathReferences(state: WindowsOpenClawPluginState, root: string): readonly Readonly<{ index: number; path: string }>[] {
+export function openClawPublicConfigOwnedPathReferences(
+  state: OpenClawPublicConfigPluginState,
+  root: string,
+): readonly Readonly<{ index: number; path: string }>[] {
   return (state.loadPaths ?? []).flatMap((path, index) => (exactPath(path, root) ? [{ index, path }] : []));
 }
 
-function inspectState(result: OpenClawCommandResult, root: string): Pick<WindowsOpenClawPluginState, 'registered' | 'exactRegistration' | 'enabled'> {
+function inspectState(result: OpenClawCommandResult, root: string): Pick<OpenClawPublicConfigPluginState, 'registered' | 'exactRegistration' | 'enabled'> {
   if (result.exitCode !== 0) {
     if (/Plugin not found/u.test(`${result.stdout}\n${result.stderr}`)) return { registered: false, exactRegistration: false, enabled: false };
     throw new Error(`plugin inspect failed: ${(result.stderr || result.stdout).trim()}`);
@@ -200,7 +204,7 @@ function inspectState(result: OpenClawCommandResult, root: string): Pick<Windows
   };
 }
 
-function registryInstallRecord(result: OpenClawCommandResult, root: string, environment: NodeJS.ProcessEnv): WindowsOpenClawPluginState['installRecord'] {
+function registryInstallRecord(result: OpenClawCommandResult, root: string, environment: NodeJS.ProcessEnv): OpenClawPublicConfigPluginState['installRecord'] {
   if (result.exitCode !== 0) throw new Error(`plugin registry failed: ${(result.stderr || result.stdout).trim()}`);
   let value: unknown;
   try {
@@ -286,7 +290,10 @@ function registryInstallRecord(result: OpenClawCommandResult, root: string, envi
   );
 }
 
-export async function queryWindowsOpenClawPluginState(root: string, options: WindowsOpenClawCommandOptions = {}): Promise<WindowsOpenClawPluginState> {
+export async function queryOpenClawPublicConfigPluginState(
+  root: string,
+  options: OpenClawPublicConfigCommandOptions = {},
+): Promise<OpenClawPublicConfigPluginState> {
   const runner = options.runner ?? processOpenClawCommandRunner;
   const command = (args: readonly string[]) =>
     runner.run({
@@ -301,7 +308,7 @@ export async function queryWindowsOpenClawPluginState(root: string, options: Win
   return Object.freeze({ ...observed.state, installRecord, ...inspectState(await command(['plugins', 'inspect', OPENCLAW_PLUGIN_ID, '--json']), root) });
 }
 
-export function windowsOpenClawPluginStateError(state: WindowsOpenClawPluginState): string | null {
+export function openClawPublicConfigPluginStateError(state: OpenClawPublicConfigPluginState): string | null {
   if (state.pluginPolicy.enabled === false) return 'OpenClaw plugins are globally disabled';
   if (!state.registered) return 'OpenClaw plugin is not registered';
   if (!state.exactRegistration) return 'OpenClaw registered plugin does not point to Sapilume-owned root';

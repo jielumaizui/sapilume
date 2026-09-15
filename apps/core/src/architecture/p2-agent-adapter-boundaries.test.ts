@@ -175,8 +175,7 @@ describe('shared local Agent gateway boundary', () => {
     const installers = [
       'adapters/opencode/opencode-plugin-installer.ts',
       'adapters/hermes/hermes-plugin-installer.ts',
-      'adapters/openclaw/openclaw-plugin-installer.ts',
-      'adapters/openclaw/windows-openclaw-plugin-installer.ts',
+      'adapters/openclaw/openclaw-public-config-plugin-installer.ts',
     ].map((path) => readFileSync(join(coreRoot, path), 'utf8'));
 
     for (const installer of installers) {
@@ -281,11 +280,10 @@ describe('shared local Agent gateway boundary', () => {
     expect(runner).toContain("child.on('error', childError);");
   });
 
-  it('keeps OpenClaw Windows registration and config observation behind its Windows owner', () => {
-    const baselineInstaller = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-installer.ts'), 'utf8');
-    const baselineProbe = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-probe.ts'), 'utf8');
-    const windowsInstaller = readFileSync(join(coreRoot, 'adapters/openclaw/windows-openclaw-plugin-installer.ts'), 'utf8');
-    const windowsObservation = readFileSync(join(coreRoot, 'adapters/openclaw/windows-openclaw-plugin-observation.ts'), 'utf8');
+  it('keeps OpenClaw native registration and config observation behind one public-config owner', () => {
+    const rootInstaller = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-root-installer.ts'), 'utf8');
+    const publicConfigInstaller = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-public-config-plugin-installer.ts'), 'utf8');
+    const publicConfigObservation = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-public-config-plugin-observation.ts'), 'utf8');
     const composition = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-platform-composition.ts'), 'utf8');
     const historyReader = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-conversation-history-reader.ts'), 'utf8');
     const nativeHistory = readFileSync(join(coreRoot, 'adapters/openclaw/openclaw-native-history-source.ts'), 'utf8');
@@ -295,22 +293,27 @@ describe('shared local Agent gateway boundary', () => {
       .filter((path) => /process\.platform|platform\s*===\s*['"]win32['"]/u.test(readFileSync(path, 'utf8')))
       .map((path) => toPosixPath(relative(coreRoot, path)));
 
-    expect(`${baselineInstaller}\n${baselineProbe}`).not.toMatch(/process\.platform|win32|config', 'get', 'plugins'/u);
-    expect(baselineInstaller).not.toContain('Promise<readonly string[]>');
-    expect(windowsInstaller).toContain('async residue(): Promise<readonly string[]>');
-    expect(windowsObservation).toContain("['config', 'get', 'plugins', '--json']");
+    expect(rootInstaller).not.toMatch(/process\.platform|win32|config', 'get', 'plugins'|plugins', 'install'/u);
+    expect(rootInstaller).not.toContain('Promise<readonly string[]>');
+    expect(publicConfigInstaller).toContain('async residue(): Promise<readonly string[]>');
+    expect(publicConfigObservation).toContain("['config', 'get', 'plugins', '--json']");
     expect(platformSelectors).toEqual(['adapters/openclaw/openclaw-platform-composition.ts']);
-    expect(composition).toContain('export function openClawWindowsPlatform(platform: NodeJS.Platform = process.platform)');
-    expect(composition).toContain("return platform === 'win32';");
-    expect(composition).toContain('const windows = openClawWindowsPlatform(input.platform);');
-    expect(composition).toContain('lifecycle: windows ? new WindowsOpenClawPluginInstaller');
-    expect(composition).toContain('plugin: windows ? new WindowsOpenClawPluginProbe');
-    expect(composition).toContain('requireSupportedVersionForDefaultPreference: windows');
-    expect(historyReader).toContain('if (openClawWindowsPlatform()) assertOpenClawHistoryLive(control);');
-    expect(nativeHistory).toContain('if (openClawWindowsPlatform()) assertOpenClawHistoryLive(input);');
+    expect(composition).toContain('export function openClawPublicConfigPlatform(platform: NodeJS.Platform = process.platform)');
+    expect(composition).toContain("return platform === 'darwin' || platform === 'win32';");
+    expect(composition).toContain('if (!openClawPublicConfigPlatform(platform)) throw new Error(`OPENCLAW_PLATFORM_UNSUPPORTED:${platform}`);');
+    expect(composition).toContain('lifecycle: new OpenClawPublicConfigPluginInstaller');
+    expect(composition).toContain('plugin: new OpenClawPublicConfigPluginProbe');
+    expect(composition).toContain('requireSupportedVersionForDefaultPreference: true');
+    expect(composition).not.toContain('new OpenClawPluginRootInstaller');
+    expect(composition).not.toContain('new FileOpenClawPluginProbe');
+    expect(existsSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-installer.ts'))).toBe(false);
+    expect(existsSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-probe.ts'))).toBe(false);
+    expect(historyReader).toContain('if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(control);');
+    expect(nativeHistory).toContain('if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(input);');
     expect(agentStack).toContain('createOpenClawPlatformComposition({');
     expect(agentStack).toContain('requireSupportedVersionForDefaultPreference: openClawPlatform.requireSupportedVersionForDefaultPreference');
     expect(effects).toContain('createOpenClawPlatformComposition({');
+    expect(effects.match(/openClawPublicConfigPlatform\(\)/gu)).toHaveLength(4);
   });
 
   it('keeps Codex platform capabilities behind one policy and only transport-local host readers', () => {

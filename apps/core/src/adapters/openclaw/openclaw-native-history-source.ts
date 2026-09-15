@@ -9,7 +9,7 @@ import {
   openClawTurnsFromJsonl,
 } from './openclaw-conversation-history-reader.js';
 import { defaultOpenClawSessionsDir } from './openclaw-paths.js';
-import { openClawWindowsPlatform } from './openclaw-platform-composition.js';
+import { openClawPublicConfigPlatform } from './openclaw-platform-composition.js';
 
 const MAX_FILE_BYTES = 64 * 1024 * 1024;
 const MAX_SESSIONS = 20_000;
@@ -90,7 +90,7 @@ export class OpenClawNativeHistorySource implements OpenClawHistorySource {
           updatedAtMs: entry.updatedAtMs,
         }))
         .sort((left, right) => (right.updatedAtMs ?? 0) - (left.updatedAtMs ?? 0) || left.nativeSessionId.localeCompare(right.nativeSessionId, 'en'));
-      if (openClawWindowsPlatform()) assertOpenClawHistoryLive(input);
+      if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(input);
       return sessions;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];

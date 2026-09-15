@@ -7,7 +7,7 @@ import {
   type NormalizedConversationHistorySource,
   type NormalizedConversationHistoryTurn,
 } from '../agent-connector/normalized-conversation-history-reader.js';
-import { openClawWindowsPlatform } from './openclaw-platform-composition.js';
+import { openClawPublicConfigPlatform } from './openclaw-platform-composition.js';
 
 export const OPENCLAW_HISTORY_READER_ID = 'openclaw-session-jsonl-v2026.9.4';
 export const OPENCLAW_HISTORY_READER_VERSION = 2026090401;
@@ -221,6 +221,6 @@ export function openClawTurnsFromJsonl(transcriptSessionId: string, raw: string,
   // The parent chain, rather than timestamps, proves the order inside one
   // native turn. Preserve public JSONL order across independent turns because
   // there is no stronger cross-turn ordering identity in this surface.
-  if (openClawWindowsPlatform()) assertOpenClawHistoryLive(control);
+  if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(control);
   return turns;
 }

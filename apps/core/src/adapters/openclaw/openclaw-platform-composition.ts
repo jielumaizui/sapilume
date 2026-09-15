@@ -3,13 +3,11 @@ import { OPENCLAW_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/openclaw-
 import type { OpenClawCommandRunner } from './openclaw-cli.js';
 import type { OpenClawInstallationProbe, OpenClawPluginProbe } from './openclaw-observation.js';
 import type { OpenClawPluginExpectation } from './openclaw-plugin-definition.js';
-import { OpenClawPluginInstaller } from './openclaw-plugin-installer.js';
-import { FileOpenClawPluginProbe } from './openclaw-plugin-probe.js';
 import { OpenClawInstallationProbe as NativeOpenClawInstallationProbe } from './platform/openclaw-probe.js';
-import { WindowsOpenClawPluginInstaller } from './windows-openclaw-plugin-installer.js';
-import { WindowsOpenClawPluginProbe } from './windows-openclaw-plugin-probe.js';
+import { OpenClawPublicConfigPluginInstaller } from './openclaw-public-config-plugin-installer.js';
+import { OpenClawPublicConfigPluginProbe } from './openclaw-public-config-plugin-probe.js';
 
-export type OpenClawPluginLifecycle = OpenClawPluginInstaller | WindowsOpenClawPluginInstaller;
+export type OpenClawPluginLifecycle = OpenClawPublicConfigPluginInstaller;
 
 export interface OpenClawPlatformComposition {
   readonly lifecycle: OpenClawPluginLifecycle;
@@ -37,8 +35,8 @@ function definedOpenClawOptions(input: {
 }
 
 /** The sole platform selection point for OpenClaw platform-specific behavior. */
-export function openClawWindowsPlatform(platform: NodeJS.Platform = process.platform): boolean {
-  return platform === 'win32';
+export function openClawPublicConfigPlatform(platform: NodeJS.Platform = process.platform): boolean {
+  return platform === 'darwin' || platform === 'win32';
 }
 
 export function createOpenClawPlatformComposition(input: {
@@ -59,17 +57,18 @@ export function createOpenClawPlatformComposition(input: {
     installationId: input.installationId,
   };
   const options = definedOpenClawOptions(input);
-  const windows = openClawWindowsPlatform(input.platform);
+  const platform = input.platform ?? process.platform;
+  if (!openClawPublicConfigPlatform(platform)) throw new Error(`OPENCLAW_PLATFORM_UNSUPPORTED:${platform}`);
   return Object.freeze({
-    lifecycle: windows ? new WindowsOpenClawPluginInstaller(expectation, options) : new OpenClawPluginInstaller(expectation, options),
+    lifecycle: new OpenClawPublicConfigPluginInstaller(expectation, options),
     probes: Object.freeze({
       installation: new NativeOpenClawInstallationProbe(input.timeoutMs, {
         ...options,
         dataDir: input.dataDir,
         pluginRoot: input.pluginRoot,
       }),
-      plugin: windows ? new WindowsOpenClawPluginProbe(expectation, options) : new FileOpenClawPluginProbe(expectation, options),
+      plugin: new OpenClawPublicConfigPluginProbe(expectation, options),
     }),
-    requireSupportedVersionForDefaultPreference: windows,
+    requireSupportedVersionForDefaultPreference: true,
   });
 }

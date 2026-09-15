@@ -1,15 +1,15 @@
 import { z } from 'zod';
 import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import { OPENCLAW_PLUGIN_ID, type OpenClawPluginExpectation } from './openclaw-plugin-definition.js';
-import { OpenClawPluginInstaller, OpenClawPluginInstallFailed, type OpenClawPluginRootState } from './openclaw-plugin-installer.js';
+import { OpenClawPluginRootInstaller, OpenClawPluginInstallFailed, type OpenClawPluginRootState } from './openclaw-plugin-root-installer.js';
 import {
-  queryWindowsOpenClawPluginState,
-  WINDOWS_OPENCLAW_HOOKS_PATH,
-  type WindowsOpenClawCommandOptions,
-  type WindowsOpenClawPluginState,
-  windowsOpenClawPluginStateError,
-  windowsOpenClawOwnedPathReferences,
-} from './windows-openclaw-plugin-observation.js';
+  queryOpenClawPublicConfigPluginState,
+  OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH,
+  type OpenClawPublicConfigCommandOptions,
+  type OpenClawPublicConfigPluginState,
+  openClawPublicConfigPluginStateError,
+  openClawPublicConfigOwnedPathReferences,
+} from './openclaw-public-config-plugin-observation.js';
 
 const registrationStateSchema = z
   .object({
@@ -44,30 +44,30 @@ const registrationStateSchema = z
   })
   .strict();
 
-/** Windows owns OpenClaw's public config lifecycle; shared installer owns only the linked files. */
-export class WindowsOpenClawPluginInstaller {
-  private readonly files: OpenClawPluginInstaller;
+/** Owns OpenClaw's public config lifecycle on every supported native platform; the file owner only manages the linked files. */
+export class OpenClawPublicConfigPluginInstaller {
+  private readonly files: OpenClawPluginRootInstaller;
 
   constructor(
     private readonly expectation: OpenClawPluginExpectation,
-    private readonly options: WindowsOpenClawCommandOptions = {},
+    private readonly options: OpenClawPublicConfigCommandOptions = {},
   ) {
-    this.files = new OpenClawPluginInstaller(expectation, options);
+    this.files = new OpenClawPluginRootInstaller(expectation);
   }
 
   pluginRoot(): string {
     return this.files.pluginRoot();
   }
 
-  pluginRootDefinition(): ReturnType<OpenClawPluginInstaller['pluginRootDefinition']> {
+  pluginRootDefinition(): ReturnType<OpenClawPluginRootInstaller['pluginRootDefinition']> {
     return this.files.pluginRootDefinition();
   }
 
-  registrationDefinition(): ReturnType<OpenClawPluginInstaller['registrationDefinition']> {
+  registrationDefinition(): ReturnType<OpenClawPluginRootInstaller['registrationDefinition']> {
     return this.files.registrationDefinition();
   }
 
-  installationIdentityDefinition(): ReturnType<OpenClawPluginInstaller['installationIdentityDefinition']> {
+  installationIdentityDefinition(): ReturnType<OpenClawPluginRootInstaller['installationIdentityDefinition']> {
     return this.files.installationIdentityDefinition();
   }
 
@@ -122,9 +122,9 @@ export class WindowsOpenClawPluginInstaller {
     if (result.exitCode !== 0) throw new OpenClawPluginInstallFailed(`${args.join(' ')} failed: ${(result.stderr || result.stdout).trim()}`);
   }
 
-  private async state(): Promise<WindowsOpenClawPluginState> {
+  private async state(): Promise<OpenClawPublicConfigPluginState> {
     try {
-      return await queryWindowsOpenClawPluginState(this.files.pluginRoot(), this.options);
+      return await queryOpenClawPublicConfigPluginState(this.files.pluginRoot(), this.options);
     } catch (error) {
       throw new OpenClawPluginInstallFailed(error instanceof Error ? error : String(error));
     }
@@ -138,36 +138,36 @@ export class WindowsOpenClawPluginInstaller {
       throw new OpenClawPluginInstallFailed('could not establish absence of foreign OpenClaw channel configuration');
   }
 
-  private async ensureHooks(hooks: WindowsOpenClawPluginState['hooks']): Promise<void> {
+  private async ensureHooks(hooks: OpenClawPublicConfigPluginState['hooks']): Promise<void> {
     if (!hooks?.allowConversationAccess)
-      await this.requireSuccess(['config', 'set', `${WINDOWS_OPENCLAW_HOOKS_PATH}.allowConversationAccess`, 'true', '--strict-json']);
+      await this.requireSuccess(['config', 'set', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.allowConversationAccess`, 'true', '--strict-json']);
     if (!hooks?.allowPromptInjection)
-      await this.requireSuccess(['config', 'set', `${WINDOWS_OPENCLAW_HOOKS_PATH}.allowPromptInjection`, 'true', '--strict-json']);
+      await this.requireSuccess(['config', 'set', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.allowPromptInjection`, 'true', '--strict-json']);
   }
 
-  private async removeHooks(hooks: WindowsOpenClawPluginState['hooks']): Promise<void> {
+  private async removeHooks(hooks: OpenClawPublicConfigPluginState['hooks']): Promise<void> {
     if (hooks === null) return;
     if (hooks?.allowConversationAccess) {
-      await this.requireSuccess(['config', 'unset', `${WINDOWS_OPENCLAW_HOOKS_PATH}.allowConversationAccess`]);
+      await this.requireSuccess(['config', 'unset', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.allowConversationAccess`]);
     }
     if (hooks?.allowPromptInjection) {
-      await this.requireSuccess(['config', 'unset', `${WINDOWS_OPENCLAW_HOOKS_PATH}.allowPromptInjection`]);
+      await this.requireSuccess(['config', 'unset', `${OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH}.allowPromptInjection`]);
     }
     const remaining = (await this.state()).hooks;
     if (remaining === null) return;
     if (remaining.allowConversationAccess || remaining.allowPromptInjection)
       throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume hooks after removal');
-    await this.requireSuccess(['config', 'unset', WINDOWS_OPENCLAW_HOOKS_PATH]);
+    await this.requireSuccess(['config', 'unset', OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH]);
   }
 
   async applyRegistration(): Promise<void> {
     return this.applyRegistrationFrom(await this.state());
   }
 
-  private async applyRegistrationFrom(before: WindowsOpenClawPluginState): Promise<void> {
+  private async applyRegistrationFrom(before: OpenClawPublicConfigPluginState): Promise<void> {
     if (before.pluginPolicy.enabled === false) throw new OpenClawPluginInstallFailed('OpenClaw plugins are globally disabled');
     if (!this.files.queryPluginRoot()) throw new OpenClawPluginInstallFailed('exact plugin root is required before registration');
-    const beforeError = windowsOpenClawPluginStateError(before);
+    const beforeError = openClawPublicConfigPluginStateError(before);
     if (beforeError !== null) {
       if (before.registered || before.installRecord !== null) {
         if (before.registered && !before.exactRegistration) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
@@ -177,7 +177,7 @@ export class WindowsOpenClawPluginInstaller {
         await this.requireSuccess(['plugins', 'install', '--accept-capabilities', '--force', '--link', this.files.pluginRoot()]);
       }
       await this.ensureHooks(before.hooks);
-      const error = windowsOpenClawPluginStateError(await this.state());
+      const error = openClawPublicConfigPluginStateError(await this.state());
       if (error !== null) throw new OpenClawPluginInstallFailed(error);
     }
   }
@@ -185,7 +185,7 @@ export class WindowsOpenClawPluginInstaller {
   async installOrRepair(): Promise<string> {
     let rootBefore: OpenClawPluginRootState | null = null;
     let removeCreatedIdentity = false;
-    let registrationBefore: WindowsOpenClawPluginState | null = null;
+    let registrationBefore: OpenClawPublicConfigPluginState | null = null;
     try {
       const identityPresent = this.queryInstallationIdentity();
       const observedRoot = this.files.capturePluginRootState();
@@ -245,16 +245,16 @@ export class WindowsOpenClawPluginInstaller {
   }
 
   async queryRegistration(): Promise<boolean> {
-    return windowsOpenClawPluginStateError(await this.state()) === null;
+    return openClawPublicConfigPluginStateError(await this.state()) === null;
   }
 
-  private registrationResidue(state: WindowsOpenClawPluginState): readonly string[] {
+  private registrationResidue(state: OpenClawPublicConfigPluginState): readonly string[] {
     return [
       ...(state.registered ? [`registration:${OPENCLAW_PLUGIN_ID}`] : []),
       ...(state.installRecord === null ? [] : [`install-record:${OPENCLAW_PLUGIN_ID}`]),
-      ...windowsOpenClawOwnedPathReferences(state, this.files.pluginRoot()).map(({ index, path }) => `configured-root:${index}:${path}`),
+      ...openClawPublicConfigOwnedPathReferences(state, this.files.pluginRoot()).map(({ index, path }) => `configured-root:${index}:${path}`),
       ...(state.entryPresent ? [`plugins.entries.${OPENCLAW_PLUGIN_ID}`] : []),
-      ...(state.hooks === null ? [] : [WINDOWS_OPENCLAW_HOOKS_PATH]),
+      ...(state.hooks === null ? [] : [OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH]),
       ...(state.pluginPolicy.allow?.includes(OPENCLAW_PLUGIN_ID) ? [`plugins.allow:${OPENCLAW_PLUGIN_ID}`] : []),
       ...(state.pluginPolicy.deny?.includes(OPENCLAW_PLUGIN_ID) ? [`plugins.deny:${OPENCLAW_PLUGIN_ID}`] : []),
       ...(['memory', 'contextEngine'] as const).filter((key) => state.pluginPolicy.slots?.[key] === OPENCLAW_PLUGIN_ID).map((key) => `plugins.slots.${key}`),
@@ -264,7 +264,7 @@ export class WindowsOpenClawPluginInstaller {
   async queryRegistrationCleanupState(): Promise<'ABSENT' | 'EXACT' | 'PARTIAL_CONFLICT'> {
     const state = await this.state();
     if (state.registered && !state.exactRegistration) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
-    if (windowsOpenClawPluginStateError(state) === null) return 'EXACT';
+    if (openClawPublicConfigPluginStateError(state) === null) return 'EXACT';
     return this.registrationResidue(state).length > 0 ? 'PARTIAL_CONFLICT' : 'ABSENT';
   }
 
@@ -280,14 +280,14 @@ export class WindowsOpenClawPluginInstaller {
     await this.rollbackRegistration(state);
   }
 
-  private async rollbackRegistration(before: WindowsOpenClawPluginState): Promise<void> {
+  private async rollbackRegistration(before: OpenClawPublicConfigPluginState): Promise<void> {
     const current = await this.state();
     if (current.registered && !current.exactRegistration) throw new OpenClawPluginInstallFailed('refusing to restore an unverified OpenClaw registration');
     if (before.installRecord === null && current.installRecord !== null) {
       await this.assertNoForeignChannelConfiguration();
       await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
     }
-    const entryState = (state: WindowsOpenClawPluginState) =>
+    const entryState = (state: OpenClawPublicConfigPluginState) =>
       state.entryPresent
         ? {
             ...(state.configuredEnabled === null ? {} : { enabled: state.configuredEnabled }),
@@ -325,9 +325,10 @@ export class WindowsOpenClawPluginInstaller {
       await restoreList(`plugins.${key}`, before.pluginPolicy[key], afterEntry.pluginPolicy[key], (value) => value === OPENCLAW_PLUGIN_ID);
     }
     const ownedPaths = new Set(
-      [...windowsOpenClawOwnedPathReferences(before, this.files.pluginRoot()), ...windowsOpenClawOwnedPathReferences(afterEntry, this.files.pluginRoot())].map(
-        ({ path }) => path,
-      ),
+      [
+        ...openClawPublicConfigOwnedPathReferences(before, this.files.pluginRoot()),
+        ...openClawPublicConfigOwnedPathReferences(afterEntry, this.files.pluginRoot()),
+      ].map(({ path }) => path),
     );
     await restoreList('plugins.load.paths', before.loadPaths, afterEntry.loadPaths, (path) => ownedPaths.has(path));
     for (const key of ['memory', 'contextEngine'] as const) {

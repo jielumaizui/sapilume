@@ -91,27 +91,37 @@ export function checkPlatformCompositionContract(context) {
   }
   requireText(
     openClawPlatformComposition,
-    'export function openClawWindowsPlatform(platform: NodeJS.Platform = process.platform)',
+    'export function openClawPublicConfigPlatform(platform: NodeJS.Platform = process.platform)',
     'OpenClaw platform selection has no canonical owner',
   );
-  requireText(openClawPlatformComposition, "return platform === 'win32';", 'OpenClaw platform selection bypasses its canonical decision');
   requireText(
     openClawPlatformComposition,
-    'const windows = openClawWindowsPlatform(input.platform);',
-    'OpenClaw platform composition bypasses its canonical decision',
+    "return platform === 'darwin' || platform === 'win32';",
+    'OpenClaw supported native platform selection bypasses its canonical decision',
   );
   requireText(
     openClawPlatformComposition,
-    'lifecycle: windows ? new WindowsOpenClawPluginInstaller',
-    'OpenClaw Windows lifecycle bypasses the canonical platform composition',
+    'if (!openClawPublicConfigPlatform(platform)) throw new Error(`OPENCLAW_PLATFORM_UNSUPPORTED:${platform}`);',
+    'OpenClaw platform composition does not fail closed on an unsupported host',
   );
   requireText(
     openClawPlatformComposition,
-    'plugin: windows ? new WindowsOpenClawPluginProbe',
-    'OpenClaw Windows probe bypasses the canonical platform composition',
+    'lifecycle: new OpenClawPublicConfigPluginInstaller',
+    'OpenClaw supported native lifecycle bypasses the canonical public-config owner',
   );
+  requireText(
+    openClawPlatformComposition,
+    'plugin: new OpenClawPublicConfigPluginProbe',
+    'OpenClaw supported native probe bypasses the canonical public-config owner',
+  );
+  if (openClawPlatformComposition.includes('new OpenClawPluginRootInstaller') || openClawPlatformComposition.includes('new FileOpenClawPluginProbe')) {
+    fail('OpenClaw platform composition retains the retired registration lifecycle');
+  }
   requireText(agentAdapterStack, 'createOpenClawPlatformComposition({', 'OpenClaw probe composition bypasses the canonical platform owner');
   requireText(productionLifecycleEffects, 'createOpenClawPlatformComposition({', 'OpenClaw lifecycle composition bypasses the canonical platform owner');
+  if ((productionLifecycleEffects.match(/openClawPublicConfigPlatform\(\)/gu) ?? []).length !== 4) {
+    fail('OpenClaw native prestate is not bound to both supported public-config platforms');
+  }
   requireText(
     productionLifecycleEffects,
     'queryCleanupState: () => adapter.queryPluginCleanupState(input.layout.codexHome)',
@@ -165,7 +175,7 @@ export function checkPlatformCompositionContract(context) {
     'OpenClaw lifecycle mistakes incomplete registration configuration for absence',
   );
   requireText(
-    read('apps/core/src/adapters/openclaw/windows-openclaw-plugin-observation.ts'),
+    read('apps/core/src/adapters/openclaw/openclaw-public-config-plugin-observation.ts'),
     "registryInstallRecord(await command(['plugins', 'registry', '--json']), root, options.environment ?? process.env)",
     'Windows OpenClaw observation omits the independent installation index',
   );
