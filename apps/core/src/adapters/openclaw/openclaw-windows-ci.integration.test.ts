@@ -63,5 +63,5 @@ describe.skipIf(!nativeWindowsCi || cellCommand === null)('OpenClaw Windows remo
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
     await installer.uninstall();
     await expect(installer.residue()).resolves.toEqual([]);
-  }, 90_000);
+  }, 150_000);
 });

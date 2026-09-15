@@ -1,11 +1,27 @@
+import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { isAbsolute, join, resolve, toNamespacedPath } from 'node:path';
 import { openDiagnosticReadonlyDatabase } from '../sqlite/diagnostic-readonly-database.js';
 import { cleanupAndRethrow } from '../../support/resource-cleanup.js';
-import { type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
+import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import { OPENCLAW_HOOKS_PATH, OPENCLAW_PLUGIN_ID } from './openclaw-plugin-definition.js';
 
 export const WINDOWS_OPENCLAW_HOOKS_PATH = OPENCLAW_HOOKS_PATH;
+
+const OPENCLAW_EMPTY_ACCEPTED_SURFACE = Object.freeze({
+  channels: Object.freeze([]),
+  providers: Object.freeze([]),
+  tools: Object.freeze([]),
+  contracts: Object.freeze([]),
+  hooks: Object.freeze([]),
+  mcpServers: Object.freeze([]),
+  cliCommands: Object.freeze([]),
+  cliBackends: Object.freeze([]),
+  skills: Object.freeze([]),
+  dangerousConfigFlags: Object.freeze([]),
+});
+const OPENCLAW_EMPTY_ACCEPTED_SURFACE_JSON = JSON.stringify(OPENCLAW_EMPTY_ACCEPTED_SURFACE);
+const OPENCLAW_EMPTY_ACCEPTED_SURFACE_HASH = createHash('sha256').update(OPENCLAW_EMPTY_ACCEPTED_SURFACE_JSON).digest('hex');
 
 export interface WindowsOpenClawPluginState {
   readonly pluginPolicy: Readonly<{
@@ -38,6 +54,15 @@ function exactPath(value: unknown, expected: string): boolean {
   } catch {
     return resolve(value).toLowerCase() === resolve(expected).toLowerCase();
   }
+}
+
+function exactEmptyAcceptedSurface(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const expectedKeys = Object.keys(OPENCLAW_EMPTY_ACCEPTED_SURFACE);
+  return (
+    Object.keys(record).length === expectedKeys.length && expectedKeys.every((key) => Array.isArray(record[key]) && (record[key] as unknown[]).length === 0)
+  );
 }
 
 function parseHooks(value: unknown): WindowsOpenClawPluginState['hooks'] {
@@ -78,7 +103,7 @@ function pluginPolicy(plugins: Record<string, unknown>): WindowsOpenClawPluginSt
 
 function configState(result: OpenClawCommandResult): Readonly<{ state: WindowsOpenClawPluginState; inspect: boolean }> {
   if (result.exitCode !== 0) {
-    if (/Config path not found/u.test(`${result.stdout}\n${result.stderr}`))
+    if (isOpenClawConfigPathAbsent(result, 'plugins'))
       return Object.freeze({
         state: Object.freeze({
           pluginPolicy: pluginPolicy({}),
@@ -117,7 +142,12 @@ function configState(result: OpenClawCommandResult): Readonly<{ state: WindowsOp
   const entry = (entries as Record<string, unknown> | undefined)?.[OPENCLAW_PLUGIN_ID];
   if (entry !== undefined && (typeof entry !== 'object' || entry === null || Array.isArray(entry))) throw new Error('config get plugins returned invalid JSON');
   const entryRecord = entry as Record<string, unknown> | undefined;
-  if (entryRecord !== undefined && Object.keys(entryRecord).some((key) => key !== 'enabled' && key !== 'hooks')) {
+  const pluginConfig = entryRecord?.['config'];
+  if (
+    (pluginConfig !== undefined &&
+      (typeof pluginConfig !== 'object' || pluginConfig === null || Array.isArray(pluginConfig) || Object.keys(pluginConfig).length > 0)) ||
+    (entryRecord !== undefined && Object.keys(entryRecord).some((key) => key !== 'enabled' && key !== 'hooks' && key !== 'config'))
+  ) {
     throw new Error('refusing to replace or remove foreign OpenClaw plugin entry settings');
   }
   const configuredEnabled = entryRecord?.['enabled'];
@@ -229,14 +259,31 @@ function registryInstallRecord(result: OpenClawCommandResult, root: string, envi
   if (record === undefined) return null;
   if (typeof record !== 'object' || record === null || Array.isArray(record)) throw new Error('OpenClaw plugin install record is invalid');
   const fields = record as Record<string, unknown>;
+  const consentFields = ['acceptedSurface', 'acceptedSurfaceHash', 'acceptedSurfaceAt'] as const;
+  const consentFieldCount = consentFields.filter((key) => fields[key] !== undefined).length;
   if (
     fields['source'] !== 'path' ||
     !exactPath(fields['sourcePath'], root) ||
     !exactPath(fields['installPath'], root) ||
-    Object.entries(fields).some(([key, field]) => !['source', 'sourcePath', 'installPath', 'version', 'installedAt'].includes(key) || typeof field !== 'string')
+    (consentFieldCount !== 0 &&
+      (consentFieldCount !== consentFields.length ||
+        !exactEmptyAcceptedSurface(fields['acceptedSurface']) ||
+        fields['acceptedSurfaceHash'] !== OPENCLAW_EMPTY_ACCEPTED_SURFACE_HASH ||
+        typeof fields['acceptedSurfaceAt'] !== 'string')) ||
+    Object.entries(fields).some(
+      ([key, field]) =>
+        !['source', 'sourcePath', 'installPath', 'version', 'installedAt', ...consentFields].includes(key) ||
+        (key !== 'acceptedSurface' && typeof field !== 'string'),
+    )
   )
     throw new Error('refusing to replace or remove a foreign OpenClaw install record');
-  return Object.freeze(Object.fromEntries(Object.entries(fields).sort(([left], [right]) => left.localeCompare(right))) as Record<string, string>);
+  return Object.freeze(
+    Object.fromEntries(
+      Object.entries(fields)
+        .map(([key, field]) => [key, key === 'acceptedSurface' ? OPENCLAW_EMPTY_ACCEPTED_SURFACE_JSON : field] as const)
+        .sort(([left], [right]) => left.localeCompare(right)),
+    ) as Record<string, string>,
+  );
 }
 
 export async function queryWindowsOpenClawPluginState(root: string, options: WindowsOpenClawCommandOptions = {}): Promise<WindowsOpenClawPluginState> {

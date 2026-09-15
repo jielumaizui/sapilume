@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -100,23 +101,109 @@ test('Windows standing entry reads the current support decision and cannot subst
     const [currentSlice, nextSlice, migration, connector] = projection.split(' / ');
     const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repositoryRoot, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
     assert.equal(head.status, 0, head.stderr);
+    const classificationBytes = readFileSync(join(repositoryRoot, 'scripts/p2-restore-schema-classification.v1.json'));
+    const classification = JSON.parse(classificationBytes.toString('utf8'));
+    const pendingRemoteCell = () => ({
+      status: 'PENDING',
+      fullCommit: null,
+      runId: null,
+      runUrl: null,
+      jobId: null,
+      runnerImage: null,
+      artifactHash: null,
+      receiptPath: null,
+      receiptDigest: null,
+    });
+    const localSliceStatus = Object.fromEntries(['00', '01', '02', '03', '04', '05', '06'].map((slice) => [slice, 'IMPLEMENTED']));
+    const status = {
+      phase: currentSlice,
+      product_source: currentSlice,
+      current_slice: currentSlice,
+      next_slice: nextSlice,
+      migration: `${migration.replace('SAPILUME_GLOBAL_V1_', 'SAPILUME_GLOBAL_V1_MIGRATIONS_')}_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY`,
+      connector_contract: connector,
+      current_product_head: head.stdout.trim(),
+      p3_execution: {
+        local_slice_status: localSliceStatus,
+        restoreSchemaClassificationSha256: createHash('sha256').update(classificationBytes).digest('hex'),
+      },
+      p2_06_reliability: {
+        local_slice_status: {
+          A: 'CLOSED',
+          B: 'LOCAL_VERIFIED',
+          C: 'LOCAL_VERIFIED',
+          D: 'LOCAL_VERIFIED',
+          E: 'LOCAL_VERIFIED',
+          F: 'LOCAL_VERIFIED',
+          G: 'LOCAL_VERIFIED',
+          H: 'LOCAL_VERIFIED',
+          I: 'IN_PROGRESS',
+        },
+        windows_remote_evidence: {
+          orchestratorWorkflowId: 'p2-windows-validation',
+          shared_preflight: { workflowId: 'p2-windows-shared-preflight', x64: pendingRemoteCell() },
+          full_x64_suites: Object.fromEntries(
+            ['claude-code', 'cline', 'codex', 'core-lifecycle', 'hermes', 'openclaw', 'opencode'].map((suite) => [
+              `p2-${suite}-windows`,
+              { x64: pendingRemoteCell() },
+            ]),
+          ),
+        },
+        windows_support_policy: {
+          x64: 'FORMAL_SUPPORT',
+          arm64: 'NOT_SUPPORTED',
+          arm64AgentSuiteCertification: 'NOT_APPLICABLE',
+          arm64PhysicalEvidence: 'NOT_APPLICABLE',
+          productCiSync: 'LOCAL_VERIFIED',
+        },
+        release_boundary: {
+          production_trust_signing: 'PENDING',
+          real_user_content: 'PENDING',
+          user_visual_signoff: 'PENDING',
+          current_user_cutover: 'NOT_STARTED',
+          release: 'NOT_STARTED',
+          release_publication: 'NOT_STARTED',
+        },
+      },
+    };
     writeFileSync(
       join(root, 'manifest.json'),
       JSON.stringify({
-        status: {
-          phase: currentSlice,
-          product_source: currentSlice,
-          current_slice: currentSlice,
-          next_slice: nextSlice,
-          migration: `${migration.replace('SAPILUME_GLOBAL_V1_', 'SAPILUME_GLOBAL_V1_MIGRATIONS_')}_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY`,
-          connector_contract: connector,
-          current_product_head: head.stdout.trim(),
-        },
+        next_step: 'P3_07_INDEPENDENT_PLATFORM_VALIDATION_NOT_STARTED_REQUIRES_SEPARATE_AUTHORIZATION',
+        status,
       }),
     );
     const currentDecision = '00-入口与当前架构/2026-08-23-Sapilume-Windows-x64唯一支持与ARM64退出裁决-v1.md';
     const retiredDecision = '00-入口与当前架构/2026-08-22-Sapilume-Windows-x64正式支持与ARM64兼容性预览裁决-v1.md';
-    const currentText = `> 当前执行投影：\`${projection}\`\nP2_06I_CLOSURE_PREDICATE_V3\n`;
+    const structuredStanding = {
+      schemaVersion: 'sapilume.current-standing.v6',
+      currentSlice,
+      nextSlice,
+      migrationRange: migration.replace('SAPILUME_GLOBAL_V1_', '').replace('_TO_', '-'),
+      connectorContract: connector,
+      localSliceStatus,
+    };
+    const currentText = [
+      `> 当前执行投影：\`${projection}\``,
+      '<!-- SAPILUME_CURRENT_STANDING_BEGIN -->',
+      JSON.stringify(structuredStanding),
+      '<!-- SAPILUME_CURRENT_STANDING_END -->',
+      'P2_06I_CLOSURE_PREDICATE_V3',
+      '',
+    ].join('\n');
+    const classificationDesign = [
+      ['SEED_FROM_CURRENT_BUILD', '`SEED_FROM_CURRENT_BUILD` exact objects：'],
+      ['TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE', '`TARGET_EPHEMERAL_BOOTSTRAP` exact object'],
+      ['RESTORE', '`RESTORE` exact objects：'],
+      ['BLOCK_IF_NONEMPTY', '`BLOCK_IF_NONEMPTY` exact objects'],
+      ['REBUILD', '`REBUILD` exact objects'],
+      ['DISCARD_AS_DEVICE_LOCAL', '`DISCARD_AS_DEVICE_LOCAL` exact objects'],
+    ]
+      .map(([category, marker]) => {
+        const names = classification.objects.filter((object) => object.category === category).map((object) => `\`${object.objectName}\``);
+        return `${marker}\n${names.join('、')}`;
+      })
+      .join('\n\n');
     const write = (path, text) => {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), text);
@@ -127,15 +214,16 @@ test('Windows standing entry reads the current support decision and cannot subst
       'CONTEXT.md',
       currentDecision,
       '00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md',
-      '00-入口与当前架构/2026-08-10-Sapilume-P1重构重启与旧GCS-01退役裁决-v1.md',
-      '02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md',
+      '02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md',
       '02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md',
-      '03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md',
-      '03-P2实施计划/2026-08-17-Sapilume-P2完整执行交接-v3.md',
       '03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md',
       '90-来源与完整性/来源清单.md',
     ])
       write(path, currentText);
+    write(
+      '03-P3实施计划/2026-09-14-Sapilume-P3任务认知闭环与真实Action准入实施计划-v1.md',
+      `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`,
+    );
     for (const path of [
       '01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md',
       '01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md',
@@ -162,10 +250,7 @@ test('Windows standing entry reads the current support decision and cannot subst
     const tampered = run();
     assert.equal(tampered.status, 1, tampered.stderr);
     const errors = JSON.parse(tampered.stderr).errors;
-    assert.deepEqual(errors, [
-      'windowsSupportDecision does not project the canonical standing from its current projection',
-      'windowsSupportDecision does not reference only P2_06I_CLOSURE_PREDICATE_V3',
-    ]);
+    assert.deepEqual(errors, ['windowsSupportDecision does not reference only P2_06I_CLOSURE_PREDICATE_V3']);
     rmSync(join(root, currentDecision));
     const missing = run();
     assert.equal(missing.status, 1, missing.stderr);

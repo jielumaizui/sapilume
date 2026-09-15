@@ -1,6 +1,5 @@
-import type { OpenClawCommandResult, OpenClawCommandRunner } from './openclaw-cli.js';
 import { z } from 'zod';
-import { processOpenClawCommandRunner } from './openclaw-cli.js';
+import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import { OPENCLAW_PLUGIN_ID, type OpenClawPluginExpectation } from './openclaw-plugin-definition.js';
 import { OpenClawPluginInstaller, OpenClawPluginInstallFailed, type OpenClawPluginRootState } from './openclaw-plugin-installer.js';
 import {
@@ -132,9 +131,10 @@ export class WindowsOpenClawPluginInstaller {
   }
 
   private async assertNoForeignChannelConfiguration(): Promise<void> {
-    const result = await this.command(['config', 'get', `channels.${OPENCLAW_PLUGIN_ID}`, '--json']);
+    const path = `channels.${OPENCLAW_PLUGIN_ID}`;
+    const result = await this.command(['config', 'get', path, '--json']);
     if (result.exitCode === 0) throw new OpenClawPluginInstallFailed('refusing to change foreign OpenClaw channel configuration');
-    if (!/Config path not found/u.test(`${result.stdout}\n${result.stderr}`))
+    if (!isOpenClawConfigPathAbsent(result, path))
       throw new OpenClawPluginInstallFailed('could not establish absence of foreign OpenClaw channel configuration');
   }
 
@@ -174,7 +174,7 @@ export class WindowsOpenClawPluginInstaller {
         if (!before.enabled) await this.requireSuccess(['plugins', 'enable', OPENCLAW_PLUGIN_ID]);
       } else {
         await this.assertNoForeignChannelConfiguration();
-        await this.requireSuccess(['plugins', 'install', '--link', this.files.pluginRoot()]);
+        await this.requireSuccess(['plugins', 'install', '--accept-capabilities', '--force', '--link', this.files.pluginRoot()]);
       }
       await this.ensureHooks(before.hooks);
       const error = windowsOpenClawPluginStateError(await this.state());
@@ -367,7 +367,13 @@ export class WindowsOpenClawPluginInstaller {
     await this.removeHooks(before.hooks);
     if (this.registrationResidue(before).length > 0) await this.requireSuccess(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
     const after = await this.state();
-    if (this.registrationResidue(after).length > 0) throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume plugin registration or hooks');
+    const entryPath = `plugins.entries.${OPENCLAW_PLUGIN_ID}`;
+    const residue = this.registrationResidue(after);
+    if (after.entryPresent && after.configuredEnabled === false && after.hooks === null && residue.length === 1 && residue[0] === entryPath) {
+      await this.requireSuccess(['config', 'unset', entryPath]);
+    }
+    if (this.registrationResidue(await this.state()).length > 0)
+      throw new OpenClawPluginInstallFailed('OpenClaw retained its Sapilume plugin registration or hooks');
   }
 
   async residue(): Promise<readonly string[]> {
@@ -385,7 +391,9 @@ export class WindowsOpenClawPluginInstaller {
       await this.removeRegistration();
       this.removeInstallationIdentity();
       this.removePluginRoot();
-      if ((await this.residue()).length > 0) throw new OpenClawPluginInstallFailed('uninstall left Sapilume-owned residue');
+      if (this.files.capturePluginRootState().presentFiles.length > 0 || this.queryInstallationIdentity()) {
+        throw new OpenClawPluginInstallFailed('uninstall left Sapilume-owned residue');
+      }
     } catch (error) {
       if (error instanceof OpenClawPluginInstallFailed) throw error;
       throw new OpenClawPluginInstallFailed(error instanceof Error ? error.message : String(error));

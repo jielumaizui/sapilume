@@ -325,3 +325,51 @@
 | 完整 E2E | 系统 Google Chrome 预检后 91 passed / 9 Windows-only skipped，0 failed；包含两条 P3 production Core/SQLite/HTTP/Web/Codex 与 150% zoom 链 |
 
 `macOS-real`、Windows x64 remote/物理机、当前用户 Agent profile、真实内容、actual reset、cutover、production signing、release 与 P3-07 仍遵守第 12 节独立边界，未由本轮本地门代签。
+
+## 14. 2026-09-15 P3-07 Windows x64 独立平台验证
+
+### 14.1 R1 冻结身份、分母与完整结果
+
+P3-07-R1 在任何验证命令之前固定产品 `f5ad7d77f9502fe3a6fd3f448f59b995d1ae6b1b` / tree `90dfa677ca63db524e5920379397e24b0623132b`、蓝图 `79f2e9f51dc6f704bad5242f2d5068d74f8e80a3` / tree `68107100f1d970ec98cb4d279dcd9897cefae3c3`、Windows `10.0.19045` OS/process x64、PowerShell `7.6.5`、Node.js `24.19.0` / pnpm `10.30.3`，以及 `SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`。冻结分母仅包含六 adapter 生产合同/fixture、Codex 真实 MCP stdio、当前 Windows x64 可用的隔离 native host、Windows x64 native/integration 与跨仓 standing/identity；P2 `1+7`、物理机收尾、ARM64、当前用户 profile/内容、actual reset、视觉签收、signing、cutover、push、release、Action 与 Evolution 均排除。
+
+R1 出现首个 RED 后没有编辑、重试或放宽阈值，而是继续完成全部可执行分母；整体保持 `RED`：
+
+| Cell | R1 结果 |
+| --- | --- |
+| standing / identity | 34 passed / 1 failed；测试 fixture 未构造当前 P3 manifest 投影 |
+| build | 10 个 workspace package、Windows x64 native addon、Control Center bundle 7/7，PASS |
+| 六 connector | Codex 65/65（4 条件跳过）、Claude Code 24/24、OpenClaw 17/17、Hermes 12/12、OpenCode 24 passed / 1 failed、Cline 23/23 |
+| shared bridge | 108 passed / 14 条件跳过 |
+| Codex 真实 MCP stdio | 编译后 child → bridge/HTTP → production Core/SQLite/Context → tool result，1/1 |
+| 隔离 native host | Claude Code `2.1.231` 1/1；Codex `0.146.0` 10/10；Hermes 当前 pin 1/1；OpenCode `1.18.18` 1/1；Cline `3.0.61` 1/1；OpenClaw `2026.9.4` 0/2 |
+| Codex real app-server | 0/1；正常退出后的 PID cleanup 被错误提升为失败 |
+
+### 14.2 R1 问题账本与 canonical-owner 修复
+
+完整 RED 集合归为五项，修复只落在原 owner 与对应真实调用/测试：
+
+| ID | 根因与修复 |
+| --- | --- |
+| R1-001 | standing Windows fixture 仍是旧最小 manifest。测试 fixture 改为从当前产品投影、migration classification 与 P3 local-slice matrix 构造有效 manifest；不改 production checker 或 standing。 |
+| R1-002 | OpenCode 在 Run 已进入后续生命周期后才断言 Exposure replay，Context 已按设计不可再读。把 replay 与 revoke 反例移回 OPEN/OBSERVABLE 时点；不改生产行为。 |
+| R1-003 | OpenClaw `--version` 的当前官方输出含 commit suffix。唯一版本 parser 只接受完整的 `OpenClaw <semver>`、可选数字 prerelease 与可选十六进制 commit suffix；任意后缀仍 fail closed。 |
+| R1-004 | OpenClaw `2026.9.4` 的真实 CLI 使用 typed JSON 表达 unset/unknown path，安装要求显式 capability consent，卸载留下精确 disabled entry。CLI/observation/installer owner 现在只接受 exact path 的 typed absence、精确空 capability surface 与精确 owned residue；使用官方 `--accept-capabilities --force --link`，只清除确认属于 Sapilume 的 disabled entry。 |
+| R1-005 | Codex app-server cleanup 在 tree owner 接管前先关闭 stdin，制造正常退出与 `taskkill` 的竞态。Windows lifecycle 现在先等待 process-tree owner；只有 tree takeover 不可用或失败时才关闭 stdin 并直接 kill，原 descendant fail-closed 行为保留。 |
+
+没有新增 adapter、wrapper、fallback、retry owner、第二状态 owner、schema、route 或用户数据处理范围。OpenClaw native 90 秒用例上限只调整为 150 秒以容纳当前官方 CLI 的固定安装/卸载序列；每条命令仍保持 30 秒 timeout，所有功能、残留与 fail-closed 断言不变。
+
+### 14.3 working-tree 聚焦验证与额外回归事实
+
+所有命令均通过仓内 locked runner 使用 Node.js `24.19.0` / pnpm `10.30.3`、隔离临时目录、隔离 native profile 与合成内容执行；没有读取或修改当前用户 Agent profile、真实内容或凭据。
+
+| 验证 | working-tree 结果 |
+| --- | --- |
+| standing owner | `node --test scripts/p2-standing-blueprint-root.test.mjs`：5/5 |
+| OpenCode production-Core fixture | `vitest run apps/opencode-connector/src/plugin-core.integration.test.ts`：2/2 |
+| Codex lifecycle owner | production/test family：147/147；real isolated app-server：1/1 |
+| OpenClaw owner | final unit family 144/144；actual Windows x64 OpenClaw `2026.9.4` isolated native install/repair/uninstall：2/2，162.10 秒 |
+| Core 类型 | `tsc --noEmit` 分别覆盖 `tsconfig.json`、`tsconfig.test.json`、`tsconfig.performance.json`、`tsconfig.stable-launcher.json`，全部 PASS |
+
+额外执行的完整 Core `vitest run` 已完成而不是在首个失败处停止：325 files passed / 3 failed / 9 skipped，2609 tests passed / 6 failed / 55 skipped，459.83 秒。三组失败在未改文件上独立复现：`global-schema-conversation-order-migration.test.ts` 仍期望只执行 migration 33、实际当前 registry 为 33—36（4 failed / 2 passed）；`run-feedback.integration.test.ts` 为既有 5000ms timeout（1 failed / 5 passed）；`global-context.test.ts` 仍期望 revision 2、当前实际为 3（1 failed / 15 passed）。它们属于 P3-00—P3-06/migration 的既有广域基线，不在本轮冻结的 P3-07 平台分母和改动 owner 内；为防止目标漂移，本轮如实保留为额外广域回归 RED，不在 P3-07 内修复，也不会用聚焦绿色冒充完整 Core 根门绿色。
+
+上述是未提交 working-tree 候选证据，不是新固定 SHA 的完整 P3-07 轮次。形成产品提交并由蓝图绑定后，必须以同一新产品/蓝图 SHA 重新执行完整冻结分母；只有该轮全部 PASS，才可追加 Windows x64 的 P3-07 平台证据。即使 Windows x64 通过，macOS 与其他独立条件未执行时也不得宣称全局 `P3_PLATFORM_VERIFIED`。

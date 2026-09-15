@@ -16,6 +16,28 @@ export interface OpenClawCommandRunner {
   }): Promise<OpenClawCommandResult>;
 }
 
+/** Accepts only OpenClaw's legacy or current typed absence result for one exact path. */
+export function isOpenClawConfigPathAbsent(result: OpenClawCommandResult, path: string): boolean {
+  if (result.exitCode === 0) return false;
+  if (/\bConfig path not found\b/u.test(`${result.stdout}\n${result.stderr}`)) return true;
+  try {
+    const parsed = JSON.parse(result.stdout) as {
+      readonly ok?: unknown;
+      readonly error?: { readonly type?: unknown; readonly message?: unknown };
+    };
+    const prefixes = [`Config path is valid but unset: ${path}.`, `Unknown config path: ${path}.`];
+    const message = parsed.error?.message;
+    return (
+      parsed.ok === false &&
+      parsed.error?.type === 'cli_error' &&
+      typeof message === 'string' &&
+      prefixes.some((prefix) => message === prefix || message.startsWith(`${prefix} `))
+    );
+  } catch {
+    return false;
+  }
+}
+
 export const processOpenClawCommandRunner: OpenClawCommandRunner = {
   async run(input) {
     const invocation = cliProcessInvocation({ executable: input.executable, args: input.args, environment: input.environment });

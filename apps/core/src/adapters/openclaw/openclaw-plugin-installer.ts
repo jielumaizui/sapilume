@@ -6,7 +6,7 @@ import {
   removeUtf8RegularFileIfExact,
 } from '@sapilume/agent-connector-bridge/safe-files';
 import { OPENCLAW_INSTALLATION_ID_PATTERN } from '@sapilume/contracts/openclaw-connector-extension-contract';
-import { type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
+import { isOpenClawConfigPathAbsent, type OpenClawCommandResult, type OpenClawCommandRunner, processOpenClawCommandRunner } from './openclaw-cli.js';
 import {
   isOpenClawPluginExpectationAbsolute,
   OPENCLAW_HOOKS_PATH,
@@ -203,7 +203,7 @@ export class OpenClawPluginInstaller {
     if (before.registered) {
       if (!before.exactRegistration) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
     } else {
-      await this.requireSuccess(['plugins', 'install', '--link', this.pluginRoot()]);
+      await this.requireSuccess(['plugins', 'install', '--accept-capabilities', '--force', '--link', this.pluginRoot()]);
     }
     await this.enableHooks(before.hooks);
     if (!before.enabled) await this.requireSuccess(['plugins', 'enable', OPENCLAW_PLUGIN_ID]);
@@ -363,7 +363,7 @@ export class OpenClawPluginInstaller {
     if (registered && !exactRegistration) return { registered, exactRegistration, enabled, hooks: null };
     const result = await this.command(['config', 'get', OPENCLAW_HOOKS_PATH, '--json']);
     if (result.exitCode !== 0) {
-      if (/Config path not found/u.test(`${result.stdout}\n${result.stderr}`)) return { registered, exactRegistration, enabled, hooks: null };
+      if (isOpenClawConfigPathAbsent(result, OPENCLAW_HOOKS_PATH)) return { registered, exactRegistration, enabled, hooks: null };
       throw new OpenClawPluginInstallFailed(`OpenClaw hook query failed: ${(result.stderr || result.stdout).trim()}`);
     }
     let value: unknown;

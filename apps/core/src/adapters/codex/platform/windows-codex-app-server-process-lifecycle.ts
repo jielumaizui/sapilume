@@ -33,11 +33,6 @@ export class WindowsCodexAppServerProcessLifecycle implements CodexAppServerProc
       // disappear while leaving an unobservable descendant behind.
       treeTermination = terminateWindowsProcessTree(child.pid, true);
     }
-    try {
-      child.stdin.end();
-    } catch (error) {
-      persistentFailures.push(error);
-    }
     let treeFailure: unknown | null = null;
     if (treeTermination !== null) {
       try {
@@ -47,7 +42,14 @@ export class WindowsCodexAppServerProcessLifecycle implements CodexAppServerProc
         persistentFailures.push(error);
       }
     }
-    if (treeTermination === null || treeFailure !== null) forceDirectChild(child, persistentFailures);
+    if (treeTermination === null || treeFailure !== null) {
+      try {
+        child.stdin.end();
+      } catch (error) {
+        persistentFailures.push(error);
+      }
+      forceDirectChild(child, persistentFailures);
+    }
     let childClosed = await waitAtMost(closed, WINDOWS_CHILD_FORCE_EXIT_MAX_MS);
     if (!childClosed) {
       forceDirectChild(child, persistentFailures);

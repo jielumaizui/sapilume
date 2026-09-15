@@ -95,8 +95,8 @@ function fixture() {
         installed = false;
         installRecordRoot = null;
         configuredRoots = [];
-        entryPresent = false;
-        configuredEnabled = null;
+        entryPresent = true;
+        configuredEnabled = false;
         hooks = null;
         return { exitCode: 0, stdout: '', stderr: '' };
       }
@@ -226,6 +226,68 @@ function fixture() {
 }
 
 describe('OpenClaw plugin installer', () => {
+  it.each([
+    { tools: [] as string[], accepted: true },
+    { tools: ['foreign-tool'], accepted: false },
+  ])('accepts only the exact empty OpenClaw capability-consent record ($accepted)', async ({ tools, accepted }) => {
+    const sample = fixture();
+    const acceptedSurface = {
+      channels: [],
+      providers: [],
+      tools,
+      contracts: [],
+      hooks: [],
+      mcpServers: [],
+      cliCommands: [],
+      cliBackends: [],
+      skills: [],
+      dangerousConfigFlags: [],
+    };
+    const record = {
+      source: 'path',
+      sourcePath: sample.pluginRoot,
+      installPath: sample.pluginRoot,
+      version: '1.0.0',
+      installedAt: '2026-09-15T00:00:00.000Z',
+      acceptedSurface,
+      acceptedSurfaceHash: 'e9ee055fdf3a7d0f5c8f4db342886ceca40fecac78cbd94febb73acd562e45fd',
+      acceptedSurfaceAt: '2026-09-15T00:00:00.000Z',
+    };
+    const runner: OpenClawCommandRunner = {
+      run: async ({ args }) => {
+        const command = args.join(' ');
+        if (command === 'config get plugins --json')
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              load: { paths: [sample.pluginRoot] },
+              entries: { [OPENCLAW_PLUGIN_ID]: { enabled: true, config: {} } },
+            }),
+            stderr: '',
+          };
+        if (command === 'plugins registry --json')
+          return { exitCode: 0, stdout: JSON.stringify({ state: 'fresh', persisted: { installRecords: { [OPENCLAW_PLUGIN_ID]: record } } }), stderr: '' };
+        if (command === `plugins inspect ${OPENCLAW_PLUGIN_ID} --json`)
+          return {
+            exitCode: 0,
+            stdout: JSON.stringify({
+              plugin: { id: OPENCLAW_PLUGIN_ID, rootDir: sample.pluginRoot, enabled: true },
+              install: { installPath: sample.pluginRoot },
+            }),
+            stderr: '',
+          };
+        throw new Error(`unexpected command: ${command}`);
+      },
+    };
+    const observation = queryWindowsOpenClawPluginState(sample.pluginRoot, { ...sample.options, runner });
+    if (accepted)
+      await expect(observation).resolves.toMatchObject({
+        exactRegistration: true,
+        installRecord: { acceptedSurface: JSON.stringify(acceptedSurface), acceptedSurfaceHash: record.acceptedSurfaceHash },
+      });
+    else await expect(observation).rejects.toThrow('foreign OpenClaw install record');
+  });
+
   it.skipIf(process.platform !== 'win32')('retains a new registration when rollback observes foreign channel configuration', async () => {
     const sample = fixture();
     let channelReads = 0;
@@ -675,9 +737,10 @@ describe('OpenClaw plugin installer', () => {
   });
 
   it('keeps the documented baseline installer lifecycle independent of the Windows config owner', async () => {
-    const { expectation, options } = fixture();
+    const { expectation, options, pluginRoot, calls } = fixture();
     const installer = new OpenClawPluginInstaller(expectation, options);
     await expect(installer.installOrRepair()).resolves.toBe(expectation.installationId);
+    expect(calls).toContainEqual(['plugins', 'install', '--accept-capabilities', '--force', '--link', pluginRoot]);
     await installer.uninstall();
     expect(installer.residue()).toEqual([]);
   });
@@ -702,13 +765,14 @@ describe('OpenClaw plugin installer', () => {
   it('uses the public linked install and removes its registration and exact owned file group together', async () => {
     const { installer, pluginRoot, calls } = fixture();
     await expect(installer.installOrRepair()).resolves.toBe('3d788285-9e22-4c51-a87e-86a063d06e3b');
-    expect(calls).toContainEqual(['plugins', 'install', '--link', pluginRoot]);
+    expect(calls).toContainEqual(['plugins', 'install', '--accept-capabilities', '--force', '--link', pluginRoot]);
     expect(calls).toContainEqual(['config', 'set', 'plugins.entries.sapilume-openclaw.hooks.allowConversationAccess', 'true', '--strict-json']);
     await expect(installer.residue()).resolves.toHaveLength(9);
     await installer.uninstall();
     expect(calls).toContainEqual(['config', 'unset', 'plugins.entries.sapilume-openclaw.hooks.allowConversationAccess']);
     expect(calls).toContainEqual(['config', 'unset', 'plugins.entries.sapilume-openclaw.hooks.allowPromptInjection']);
     expect(calls).toContainEqual(['plugins', 'uninstall', OPENCLAW_PLUGIN_ID, '--force']);
+    expect(calls).toContainEqual(['config', 'unset', `plugins.entries.${OPENCLAW_PLUGIN_ID}`]);
     await expect(installer.residue()).resolves.toEqual([]);
     expect(existsSync(join(pluginRoot, OPENCLAW_PLUGIN_ENTRY_FILENAME))).toBe(false);
   });
@@ -869,7 +933,11 @@ describe('OpenClaw plugin installer', () => {
     expect(files.map(({ path }) => existsSync(path))).toEqual([true, false, false]);
     expect(readFileSync(files[0]!.path, 'utf8')).toBe(files[0]!.content);
     expect(installer.queryInstallationIdentity()).toBe(false);
-    expect((await queryWindowsOpenClawPluginState(sample.pluginRoot, sample.options)).entryPresent).toBe(false);
+    expect(await queryWindowsOpenClawPluginState(sample.pluginRoot, sample.options)).toMatchObject({
+      entryPresent: true,
+      configuredEnabled: false,
+      hooks: null,
+    });
   });
 
   it('refuses a foreign owned-file group instead of overwriting it or leaving a compatibility path', async () => {

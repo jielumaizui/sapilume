@@ -3,7 +3,7 @@ import type { OpenClawInstallationProbe as OpenClawInstallationProbePort, OpenCl
 import { probeOpenClawInstallationId } from '../openclaw-installation-identity.js';
 import { defaultOpenClawPluginRoot } from '../openclaw-paths.js';
 
-const VERSION_PATTERN = /OpenClaw\s+(\d{4}\.\d+\.\d+-\d+)/u;
+const VERSION_PATTERN = /^\s*OpenClaw\s+(\d{4}\.\d+\.\d+(?:-\d+)?)(?:\s+\([0-9a-f]{7,40}\))?\s*$/iu;
 export type OpenClawVersionRunner = CliVersionRunner;
 
 /** The documented CLI version is read-only; Sapilume's installation identity is separate. */

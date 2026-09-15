@@ -198,6 +198,45 @@ describe('OpenCode plugin with the real isolated Core', () => {
       }
       expect(toasts).toHaveLength(groundedContext ? 1 : 0);
 
+      const binding = core.stack.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
+      if (binding === null) throw new Error('OpenCode binding was not established');
+      const bindingSecret = await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
+      if (bindingSecret === null) throw new Error('OpenCode binding credential was not established');
+      const connector = core.stack.agentGateway.connectorFor('opencode');
+      if (connector === null) throw new Error('OpenCode connector was not registered');
+      const identity = {
+        agentType: 'opencode' as const,
+        surfaceId: 'tui',
+        connectorInstallationId: INSTALLATION_ID,
+        capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'opencode', surfaceId: 'tui' }),
+        nativeSessionId: 'native-session-1',
+      };
+      const run = core.stack.agentRuntime
+        .listRuns({ agentRegistrationId: connection.agentRegistrationId, state: null, after: null, limit: 10 })
+        .runs.find((candidate) => candidate.nativeSessionId === 'native-session-1' && candidate.nativeTurnId === 'user-message-1');
+      if (run === undefined) throw new Error('OpenCode Run was not persisted');
+      const inspection = core.stack.agentRuntime.inspectRun(run.runId);
+      const settled = inspection?.exposures.at(-1);
+      if (settled === undefined || settled.status !== 'SETTLED') throw new Error('OpenCode Context Exposure was not settled');
+      const replayIdentity = {
+        ...identity,
+        nativeTurnId: run.nativeTurnId,
+        runId: run.runId,
+        exposureId: settled.exposureId,
+      };
+      if (groundedContext) {
+        await expect(connector.replayContext(replayIdentity, bindingSecret)).resolves.toMatchObject({
+          contextText: system[0],
+          contextPackIdentity: expect.any(String),
+        });
+      }
+      core.stack.dataLifecycle.revokeGrant(contextGrant.permissionId);
+      await expect(connector.replayContext(replayIdentity, bindingSecret)).resolves.toMatchObject({
+        outcome: 'REJECTED',
+        contextText: null,
+        contextPackIdentity: null,
+      });
+
       await plugin.event({
         event: {
           type: 'message.updated',
@@ -248,33 +287,6 @@ describe('OpenCode plugin with the real isolated Core', () => {
       });
       expect(sourceId).toEqual(expect.any(String));
 
-      const binding = core.stack.userControl.getActiveLocalAgentBinding(connection.agentRegistrationId);
-      if (binding === null) throw new Error('OpenCode binding was not established');
-      const bindingSecret = await credentials.read(AGENT_BINDING_CREDENTIAL_SERVICE, binding.keychainAccount);
-      if (bindingSecret === null) throw new Error('OpenCode binding credential was not established');
-      const connector = core.stack.agentGateway.connectorFor('opencode');
-      if (connector === null) throw new Error('OpenCode connector was not registered');
-      const identity = {
-        agentType: 'opencode' as const,
-        surfaceId: 'tui',
-        connectorInstallationId: INSTALLATION_ID,
-        capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'opencode', surfaceId: 'tui' }),
-        nativeSessionId: 'native-session-1',
-      };
-      const run = core.stack.agentRuntime
-        .listRuns({ agentRegistrationId: connection.agentRegistrationId, state: null, after: null, limit: 10 })
-        .runs.find((candidate) => candidate.nativeSessionId === 'native-session-1' && candidate.nativeTurnId === 'user-message-1');
-      if (run === undefined) throw new Error('OpenCode Run was not persisted');
-      const inspection = core.stack.agentRuntime.inspectRun(run.runId);
-      const settled = inspection?.exposures.at(-1);
-      if (settled === undefined || settled.status !== 'SETTLED') throw new Error('OpenCode Context Exposure was not settled');
-      const replayIdentity = {
-        ...identity,
-        nativeTurnId: run.nativeTurnId,
-        runId: run.runId,
-        exposureId: settled.exposureId,
-      };
-
       const canonical = new URL(core.url);
       const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
       const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
@@ -309,19 +321,6 @@ describe('OpenCode plugin with the real isolated Core', () => {
       expect(JSON.parse(runDetail.body)).toMatchObject({
         run: { runId: run.runId },
         exposures: [{ exposureId: settled.exposureId }],
-      });
-
-      if (groundedContext) {
-        await expect(connector.replayContext(replayIdentity, bindingSecret)).resolves.toMatchObject({
-          contextText: system[0],
-          contextPackIdentity: expect.any(String),
-        });
-      }
-      core.stack.dataLifecycle.revokeGrant(contextGrant.permissionId);
-      await expect(connector.replayContext(replayIdentity, bindingSecret)).resolves.toMatchObject({
-        outcome: 'REJECTED',
-        contextText: null,
-        contextPackIdentity: null,
       });
 
       const target = core.stack.sourceEvidence.findSourceDeletionTarget(sourceId!);

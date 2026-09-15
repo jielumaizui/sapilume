@@ -8,16 +8,18 @@ function controlledChild(input: { readonly exitCode?: number | null; readonly cl
   readonly closed: Promise<void>;
   readonly close: () => void;
   readonly kill: ReturnType<typeof vi.fn>;
+  readonly end: ReturnType<typeof vi.fn>;
 } {
   let resolveClosed = (): void => undefined;
   const closed = new Promise<void>((resolve) => {
     resolveClosed = resolve;
   });
+  const end = vi.fn();
   const record = {
     pid: 42_001,
     exitCode: input.exitCode ?? null,
     signalCode: null as NodeJS.Signals | null,
-    stdin: { end: vi.fn() },
+    stdin: { end },
     kill: vi.fn(() => {
       if (input.closeOnKill !== false) {
         record.exitCode = 137;
@@ -26,7 +28,7 @@ function controlledChild(input: { readonly exitCode?: number | null; readonly cl
       return true;
     }),
   };
-  return { child: record as unknown as ChildProcessWithoutNullStreams, closed, close: resolveClosed, kill: record.kill };
+  return { child: record as unknown as ChildProcessWithoutNullStreams, closed, close: resolveClosed, kill: record.kill, end };
 }
 
 afterEach(() => {
@@ -102,5 +104,23 @@ describe('Windows Codex app-server process lifecycle', () => {
     fixture.close();
     await termination;
     expect(settled).toBe(true);
+  });
+
+  it('keeps stdin open until the tree owner has taken responsibility for the live PID', async () => {
+    let resolveTree = (): void => undefined;
+    vi.spyOn(windowsProcessTree, 'terminateWindowsProcessTree').mockReturnValue(
+      new Promise<void>((resolve) => {
+        resolveTree = resolve;
+      }),
+    );
+    const fixture = controlledChild({ closeOnKill: false });
+    const termination = new WindowsCodexAppServerProcessLifecycle().terminate(fixture.child, fixture.closed);
+
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fixture.end).not.toHaveBeenCalled();
+    fixture.close();
+    resolveTree();
+    await termination;
+    expect(fixture.end).not.toHaveBeenCalled();
   });
 });
