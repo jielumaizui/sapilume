@@ -35,7 +35,7 @@ import {
 } from './evidence-answer-model-port.js';
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
 
-export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = 'hybrid-filter-first-v1';
+export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = 'hybrid-filter-first-v2';
 export const EVIDENCE_ANSWER_RELATION_POLICY_VERSION = 'accepted-relation-expansion-v1';
 const FINAL_RECHECK_RESERVE_MS = 100;
 

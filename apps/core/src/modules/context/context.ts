@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { AgentRunDeletionOperation } from '../data-lifecycle/data-lifecycle.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type {
@@ -18,10 +19,40 @@ import { sameContextEvidenceSpans } from './context-evidence-packager.js';
 import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
 import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-terms.js';
 
-export class Context implements ContextPort {
+export class Context implements ContextPort, OwnerWorkParticipant {
   readonly participantName = 'CONTEXT_PACKS';
+  readonly participantId = 'context-pack-expiry';
+  readonly lane = 'MAINTENANCE' as const;
 
   constructor(private readonly dependencies: ContextDependencies) {}
+
+  recoverExpiredClaims(nowMs: number): number {
+    return this.dependencies.repository.recoverPackExpiryClaims(nowMs);
+  }
+
+  claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
+    return this.dependencies.repository.claimDuePackExpiry(nowMs, limit);
+  }
+
+  renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
+    return claim.ownerId === this.participantId && this.dependencies.repository.renewPackExpiry(claim, leaseUntilMs);
+  }
+
+  async executeClaim(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
+    if (claim.ownerId !== this.participantId || signal.aborted) throw new ContextCommitRejected();
+    this.dependencies.repository.completePackExpiry(claim);
+  }
+
+  failClaim(claim: OwnerWorkClaim, failure: OwnerWorkFailure): void {
+    if (claim.ownerId === this.participantId) this.dependencies.repository.failPackExpiry(claim, failure.errorCode);
+  }
+
+  validateFeedbackItems(input: {
+    runIds: readonly string[];
+    items: readonly { packId: string | null; cognitiveRevisionId: string; judgment: string }[];
+  }): boolean {
+    return this.dependencies.repository.validateFeedbackItems(input);
+  }
 
   async prepare(request: ContextRequest): Promise<PreparedContextPack> {
     this.assertBeforeDeadline(request.deadlineMs);
@@ -29,6 +60,12 @@ export class Context implements ContextPort {
     const terms = extractRetrievalTerms(`${query} ${(request.currentCwd ?? '').slice(0, 512)}`);
     const asOfMs = this.dependencies.nowMs();
     this.assertBeforeDeadline(request.deadlineMs);
+    const queryBinding = this.dependencies.repository.bindLiveQuery({
+      runId: request.runId,
+      nativeTurnId: request.nativeTurnId,
+      taskText: request.taskText,
+      currentCwd: request.currentCwd,
+    });
     const selection = await this.dependencies.selector.select({
       userId: request.userId,
       agentRegistrationId: request.agentRegistrationId,
@@ -87,7 +124,7 @@ export class Context implements ContextPort {
           cognitionId: candidate.cognitionId,
           revisionId: candidate.revisionId,
           outcome: 'EXCLUDED',
-          reasonCodes: ['EXCLUDED_TRUNCATED_BY_BUDGET'],
+          reasonCodes: [isProtectedContextCandidate(candidate) ? 'EXCLUDED_PROTECTED_BUDGET' : 'EXCLUDED_TRUNCATED_BY_BUDGET'],
         });
         truncated = true;
         continue;
@@ -154,12 +191,55 @@ export class Context implements ContextPort {
         ),
     });
     this.assertBeforeDeadline(request.deadlineMs);
-    const rendered = renderContextContent(evidenceAnswer, evidenceList, request.outputBudgetChars);
+    const protectedList = includedCandidates
+      .filter(({ revision }) => isProtectedContextCandidate(revision))
+      .map(({ revision }) => renderLine(revision))
+      .join('');
+    const rendered = renderContextContent(
+      evidenceAnswer,
+      evidenceList,
+      protectedList.length === 0 ? '' : `Sapilume cognition:\n${protectedList}`,
+      request.outputBudgetChars,
+    );
     return {
       ...base,
       evidenceAnswer: rendered.answer,
       renderedContent: rendered.content,
       truncated: truncated || rendered.truncated,
+      selectionFrame: {
+        candidates: candidateRefs.flatMap((ref, rank) => {
+          if (!candidates.some(({ revision }) => revision.revisionId === ref.revisionId)) return [];
+          const candidate = packaged.find(({ revision }) => revision.revisionId === ref.revisionId)?.revision;
+          const decision = decisions.find((entry) => entry.revisionId === ref.revisionId);
+          const selected = items.some((item) => item.revisionId === ref.revisionId);
+          const protectedCandidate = rank < selection.protectedCount;
+          const ranks = selection.candidateRanks?.find((entry) => entry.revisionId === ref.revisionId);
+          return [
+            {
+              cognitionId: ref.cognitionId,
+              revisionId: ref.revisionId,
+              rank,
+              lexicalRank: ranks?.lexical ?? null,
+              vectorRank: ranks?.vector ?? null,
+              relationRank: ranks?.relation ?? null,
+              continuousRank: ranks?.continuous ?? null,
+              lineChars: candidate === undefined ? 0 : renderLine(candidate).length,
+              protected: protectedCandidate,
+              selected,
+              renderedLine: selected && (!rendered.protectedOnly || protectedCandidate),
+              usedForQa: selected,
+              reasonCodes: decision?.reasonCodes ?? [],
+            },
+          ];
+        }),
+        queryBinding,
+        maxItems: request.maxItems,
+        outputBudgetChars: request.outputBudgetChars,
+        evaluatedAtMs: asOfMs,
+        cognitionWatermark: ownerWatermark,
+        contextWatermark: selection.contextWatermark,
+        rendererVersion: CONTEXT_RENDERER_VERSION,
+      },
     };
   }
 
@@ -171,7 +251,7 @@ export class Context implements ContextPort {
       const recheck = this.dependencies.repository.finalRecheck(current, this.dependencies.nowMs());
       if (recheck === 'INDEX_STALE') throw new ContextIndexStale();
       if (recheck === 'REJECTED') throw new ContextCommitRejected();
-      this.dependencies.repository.persist(current);
+      this.dependencies.repository.persist(current, this.dependencies.retentionDays());
       this.assertBeforeDeadline(current.deadlineMs);
       const result = committer(current);
       this.assertBeforeDeadline(current.deadlineMs);
@@ -235,7 +315,7 @@ export class Context implements ContextPort {
   /** Startup/maintenance entry: never runs from prepare, so a failed Context
    * build cannot leave Context owner writes behind before final recheck. */
   purgeExpired(nowMs = Date.now()): number {
-    return this.dependencies.repository.purgeExpired(nowMs - this.dependencies.retentionDays() * 24 * 60 * 60 * 1000);
+    return this.dependencies.repository.purgeExpired(nowMs);
   }
 
   applySourceDeletion(operation: { readonly sourceId: string }): void {
@@ -300,12 +380,17 @@ function renderLine(candidate: CurrentCognitionRevision): string {
   return `- [${candidate.type}; ${candidate.applicability.summary}] ${candidate.statement}\n`;
 }
 
+function isProtectedContextCandidate(candidate: CurrentCognitionRevision): boolean {
+  return candidate.type === 'UserDirective' || candidate.type === 'UserDecision' || candidate.type === 'UserPreference' || candidate.conflictNotice !== null;
+}
+
 function renderContextContent(
   answer: EvidenceAnswer,
   evidenceList: string,
+  protectedList: string,
   budget: number,
-): { readonly answer: EvidenceAnswer; readonly content: string; readonly truncated: boolean } {
-  if (answer.kind === 'EVIDENCE_LIST_ONLY') return { answer, content: evidenceList, truncated: false };
+): { readonly answer: EvidenceAnswer; readonly content: string; readonly truncated: boolean; readonly protectedOnly: boolean } {
+  if (answer.kind === 'EVIDENCE_LIST_ONLY') return { answer, content: evidenceList, truncated: false, protectedOnly: false };
   const answerContent =
     answer.kind === 'ABSTAIN'
       ? 'Sapilume evidence answer: insufficient evidence.\n'
@@ -313,13 +398,16 @@ function renderContextContent(
           .map((claim) => `- ${claim.text} [${claim.evidenceSpanIds.map((id) => `evidence:${id}`).join(', ')}]\n`)
           .join('')}`;
   if (answerContent.length + evidenceList.length <= budget) {
-    return { answer, content: answerContent + evidenceList, truncated: false };
+    return { answer, content: answerContent + evidenceList, truncated: false, protectedOnly: false };
   }
-  if (answerContent.length <= budget) return { answer, content: answerContent, truncated: evidenceList.length > 0 };
+  if (protectedList.length > 0 && answerContent.length + protectedList.length <= budget) {
+    return { answer, content: answerContent + protectedList, truncated: true, protectedOnly: true };
+  }
   return {
     answer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OUTPUT_BUDGET' },
     content: evidenceList,
     truncated: true,
+    protectedOnly: false,
   };
 }
 
@@ -332,7 +420,20 @@ function downgradeStaleAnswer(prepared: PreparedContextPack): PreparedContextPac
     ...prepared,
     evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' },
     renderedContent: evidenceList,
-    truncated: prepared.decisions.some((decision) => decision.reasonCodes.includes('EXCLUDED_TRUNCATED_BY_BUDGET')),
+    truncated: prepared.decisions.some(
+      (decision) => decision.reasonCodes.includes('EXCLUDED_TRUNCATED_BY_BUDGET') || decision.reasonCodes.includes('EXCLUDED_PROTECTED_BUDGET'),
+    ),
+    ...(prepared.selectionFrame === undefined
+      ? {}
+      : {
+          selectionFrame: {
+            ...prepared.selectionFrame,
+            candidates: prepared.selectionFrame.candidates.map((candidate) => ({
+              ...candidate,
+              renderedLine: candidate.selected,
+            })),
+          },
+        }),
   };
 }
 

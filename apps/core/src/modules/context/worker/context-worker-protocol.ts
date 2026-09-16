@@ -133,6 +133,21 @@ export const ContextWorkerResponseSchema = z.discriminatedUnion('outcome', [
       generation: z.number().int().positive(),
       outcome: z.literal('READY'),
       candidateRefs: z.array(ContextCandidateRefSchema).max(100),
+      protectedCount: z.number().int().min(0).max(80),
+      candidateRanks: z
+        .array(
+          z
+            .object({
+              revisionId: WorkerIdSchema,
+              lexical: z.number().int().positive().nullable(),
+              vector: z.number().int().positive().nullable(),
+              relation: z.number().int().positive().nullable(),
+              continuous: z.number().int().positive().nullable(),
+            })
+            .strict(),
+        )
+        .max(100)
+        .optional(),
       trace: RetrievalTraceSchema,
     })
     .strict(),

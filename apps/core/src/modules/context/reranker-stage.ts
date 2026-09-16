@@ -67,7 +67,9 @@ export class RerankerStage {
     readonly signal: AbortSignal;
     readonly recheckEligibility: () => Promise<boolean>;
   }): Promise<ContextCandidateSelection> {
-    if (input.selection.candidateRefs.length === 0) {
+    const protectedRefs = input.selection.candidateRefs.slice(0, input.selection.protectedCount);
+    const ordinaryRefs = input.selection.candidateRefs.slice(input.selection.protectedCount);
+    if (ordinaryRefs.length === 0) {
       return this.preserveLocalOrder(input.selection, 'NOT_USED_NO_CANDIDATES');
     }
     if (input.queryText.trim().length === 0) {
@@ -80,7 +82,7 @@ export class RerankerStage {
     if (input.deadlineMs - this.dependencies.deadlineNowMs() <= FINAL_RECHECK_RESERVE_MS) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_DEADLINE');
     }
-    const refs = input.selection.candidateRefs.slice(0, profile.limits.candidateLimit);
+    const refs = ordinaryRefs.slice(0, profile.limits.candidateLimit);
     const candidates = this.readExactCut(refs);
     if (candidates === null) return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
     if (candidates.some(({ provenanceHealth }) => provenanceHealth !== 'HEALTHY')) {
@@ -152,7 +154,7 @@ export class RerankerStage {
       const reranked = order.map((alias) => byAlias.get(alias)!);
       return {
         ...input.selection,
-        candidateRefs: [...reranked, ...input.selection.candidateRefs.slice(refs.length)],
+        candidateRefs: [...protectedRefs, ...reranked, ...ordinaryRefs.slice(refs.length)],
         retrievalTrace: {
           ...input.selection.retrievalTrace,
           rerankCandidateCount: candidates.length,

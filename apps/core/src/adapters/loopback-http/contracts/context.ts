@@ -83,6 +83,7 @@ const ContextExplanationDecisionResponseSchema = z
     outcome: z.enum(['INCLUDED', 'EXCLUDED']),
     reasonCodes: z.array(ContextReasonCodeViewSchema).min(1).max(16),
     item: ContextPackItemResponseSchema.nullable(),
+    delivery: z.object({ renderedLine: z.boolean(), usedForQa: z.boolean() }).strict().nullable().optional(),
   })
   .strict();
 

@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import type { ContextFeedbackItemsPort } from '../modules/context/context-contract.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { RunFeedbackSourceRecord } from '../modules/source-evidence/source-evidence-contract.js';
 import { RunFeedbackConflict } from '../modules/source-evidence/source-run-feedback.js';
+import type { TaskOutcomeFeedbackV1 } from '../modules/source-evidence/task-outcome-feedback.js';
 
 export type RunFeedbackCheckpoint = 'GRANT_WRITTEN' | 'SOURCE_WRITTEN' | 'LINK_WRITTEN';
 
@@ -23,6 +26,8 @@ export interface RunFeedbackResult {
   readonly created: boolean;
   readonly state: 'ACTIVE' | 'DELETED';
   readonly runId: string;
+  readonly runIds: readonly string[];
+  readonly feedbackRevision: number;
   readonly runRevision: number;
   readonly exposureId: string | null;
   readonly commandId: string;
@@ -40,45 +45,98 @@ export class RunFeedbackCommand {
       readonly dataLifecycle: DataLifecycle;
       readonly sourceEvidence: SourceEvidence;
       readonly agentRuntime: AgentRuntime;
+      readonly context: ContextFeedbackItemsPort;
       readonly checkpoint?: (checkpoint: RunFeedbackCheckpoint) => void;
     },
   ) {}
 
-  record(input: {
-    readonly userId: string;
-    readonly runId: string;
-    readonly exposureId: string | null;
-    readonly commandId: string;
-    readonly text: string;
-  }): RunFeedbackResult {
+  record(
+    input:
+      | {
+          readonly userId: string;
+          readonly runId: string;
+          readonly exposureId: string | null;
+          readonly commandId: string;
+          readonly text: string;
+        }
+      | {
+          readonly userId: string;
+          readonly runId: string;
+          readonly commandId: string;
+          readonly expectedFeedbackRevision: number;
+          readonly feedback: TaskOutcomeFeedbackV1;
+        },
+  ): RunFeedbackResult {
     return this.dependencies.transact(() => {
-      const textSha256 = this.dependencies.sourceEvidence.runFeedback.textSha256(input.text);
-      if (this.dependencies.dataLifecycle.agentRunDeletionByRunId(input.runId) !== null) throw new RunFeedbackRunDeleted();
-      const target = this.dependencies.agentRuntime.feedback.target(input.runId, input.exposureId);
-      if (target === 'RUN_NOT_FOUND') throw new RunFeedbackRunUnknown();
-      if (target === 'TARGET_MISMATCH') throw new RunFeedbackTargetMismatch();
+      const typed = 'feedback' in input;
+      const text = typed ? this.dependencies.sourceEvidence.runFeedback.typedText(input.feedback) : input.text;
+      const runIds = typed ? [...input.feedback.runIds] : [input.runId];
+      const exposureId = typed ? input.feedback.primaryExposureId : input.exposureId;
+      if (!runIds.includes(input.runId) || runIds.length < 1 || runIds.length > 20 || new Set(runIds).size !== runIds.length) {
+        throw new RunFeedbackConflict();
+      }
+      if (typed && !this.dependencies.context.validateFeedbackItems({ runIds, items: input.feedback.itemJudgments })) {
+        throw new RunFeedbackTargetMismatch();
+      }
+      const textSha256 = typed ? createHash('sha256').update(text).digest('hex') : this.dependencies.sourceEvidence.runFeedback.textSha256(text);
+      const fingerprint = createHash('sha256')
+        .update(
+          JSON.stringify({
+            kind: typed ? 'TASK_OUTCOME_V1' : 'PLAIN',
+            runIds: [...runIds].sort(),
+            exposureId,
+            textSha256,
+            expectedFeedbackRevision: typed ? input.expectedFeedbackRevision : null,
+          }),
+        )
+        .digest('hex');
+      let primaryRun = this.dependencies.agentRuntime.findRun(input.runId);
+      for (const runId of runIds) {
+        if (this.dependencies.dataLifecycle.agentRunDeletionByRunId(runId) !== null) throw new RunFeedbackRunDeleted();
+        const target = this.dependencies.agentRuntime.feedback.target(runId, runId === input.runId ? exposureId : null);
+        if (target === 'RUN_NOT_FOUND') throw new RunFeedbackRunUnknown();
+        if (target === 'TARGET_MISMATCH') throw new RunFeedbackTargetMismatch();
+        const run = this.dependencies.agentRuntime.findRun(runId);
+        if (run === null) throw new RunFeedbackRunUnknown();
+        if (primaryRun === null) primaryRun = run;
+        if (run.agentRegistrationId !== primaryRun.agentRegistrationId) throw new RunFeedbackTargetMismatch();
+      }
 
-      const existingLink = this.dependencies.agentRuntime.feedback.findLink(input.commandId);
-      const existingSource = this.dependencies.sourceEvidence.runFeedback.find(input.userId, input.commandId);
-      if (existingLink !== null || existingSource !== null) {
+      const existingLinks = this.dependencies.agentRuntime.feedback.findLinks(input.commandId);
+      const existingCommand = this.dependencies.sourceEvidence.runFeedback.findCommand(input.userId, input.commandId);
+      if (existingLinks.length > 0 || existingCommand !== null) {
+        const source = existingCommand?.record;
+        const matches =
+          existingCommand !== null &&
+          source !== undefined &&
+          (existingCommand.fingerprint === null ? source.textSha256 === textSha256 : existingCommand.fingerprint === fingerprint) &&
+          existingLinks.length === runIds.length &&
+          existingLinks.every(
+            (link) =>
+              runIds.includes(link.runId) &&
+              link.exposureId === (link.runId === input.runId ? exposureId : null) &&
+              link.sourceId === source.sourceId &&
+              link.sourceRevisionId === source.sourceRevisionId &&
+              link.evidenceSpanId === source.evidenceSpanId,
+          );
+        if (!matches) throw new RunFeedbackConflict();
+        const run = this.dependencies.agentRuntime.findRun(input.runId);
+        if (run === null) throw new RunFeedbackRunDeleted();
+        return this.result(input.runId, runIds, exposureId, input.commandId, source, run.revision, typed ? input.expectedFeedbackRevision + 1 : 1, false);
+      }
+
+      const previous = typed ? this.dependencies.sourceEvidence.runFeedback.findFeedback(input.userId, input.feedback.feedbackId) : null;
+      if (typed && (previous?.revisionSeq ?? 0) !== input.expectedFeedbackRevision) throw new RunFeedbackConflict();
+      if (previous !== null) {
+        const linkedRuns = this.dependencies.agentRuntime.feedback.linkedRunsForSource(previous.record.sourceId);
         if (
-          existingLink === null ||
-          existingSource === null ||
-          existingLink.runId !== input.runId ||
-          existingLink.exposureId !== input.exposureId ||
-          existingLink.sourceId !== existingSource.sourceId ||
-          existingLink.sourceRevisionId !== existingSource.sourceRevisionId ||
-          existingLink.evidenceSpanId !== existingSource.evidenceSpanId ||
-          existingSource.textSha256 !== textSha256
+          linkedRuns.length !== runIds.length ||
+          linkedRuns.some((link) => !runIds.includes(link.runId) || link.exposureId !== (link.runId === input.runId ? exposureId : null))
         ) {
           throw new RunFeedbackConflict();
         }
-        const run = this.dependencies.agentRuntime.findRun(input.runId);
-        if (run === null) throw new RunFeedbackRunDeleted();
-        return this.result(input, existingSource, run.revision, false);
       }
-
-      const sourceId = this.dependencies.sourceEvidence.runFeedback.allocateSourceId();
+      const sourceId = previous?.record.sourceId ?? this.dependencies.sourceEvidence.runFeedback.allocateSourceId();
       const grant = this.dependencies.dataLifecycle.grantUse({
         useKind: 'USER_COMMAND_CAPTURE',
         userId: input.userId,
@@ -89,41 +147,62 @@ export class RunFeedbackCommand {
         sourceId,
         userId: input.userId,
         commandId: input.commandId,
-        text: input.text,
+        text,
         permissionGeneration: grant.generation,
+        ...(typed ? { feedbackId: input.feedback.feedbackId, expectedFeedbackRevision: input.expectedFeedbackRevision } : {}),
+        fingerprint,
       });
       this.dependencies.checkpoint?.('SOURCE_WRITTEN');
-      const linked = this.dependencies.agentRuntime.feedback.link({
-        runId: input.runId,
-        exposureId: input.exposureId,
-        commandId: input.commandId,
-        sourceId: source.record.sourceId,
-        sourceRevisionId: source.record.sourceRevisionId,
-        evidenceSpanId: source.record.evidenceSpanId,
-      });
-      if (typeof linked === 'string') {
-        if (linked === 'RUN_NOT_FOUND') throw new RunFeedbackRunUnknown();
-        if (linked === 'TARGET_MISMATCH') throw new RunFeedbackTargetMismatch();
-        throw new RunFeedbackConflict();
+      let primaryRevision = primaryRun!.revision;
+      for (const runId of runIds) {
+        const linked = this.dependencies.agentRuntime.feedback.link({
+          runId,
+          exposureId: runId === input.runId ? exposureId : null,
+          commandId: input.commandId,
+          sourceId: source.record.sourceId,
+          sourceRevisionId: source.record.sourceRevisionId,
+          evidenceSpanId: source.record.evidenceSpanId,
+        });
+        if (typeof linked === 'string') {
+          if (linked === 'RUN_NOT_FOUND') throw new RunFeedbackRunUnknown();
+          if (linked === 'TARGET_MISMATCH') throw new RunFeedbackTargetMismatch();
+          throw new RunFeedbackConflict();
+        }
+        if (runId === input.runId) primaryRevision = linked.record.revision;
       }
       this.dependencies.checkpoint?.('LINK_WRITTEN');
-      return this.result(input, source.record, linked.record.revision, true);
+      return this.result(
+        input.runId,
+        runIds,
+        exposureId,
+        input.commandId,
+        source.record,
+        primaryRevision,
+        typed ? input.expectedFeedbackRevision + 1 : 1,
+        true,
+      );
     });
   }
 
   private result(
-    input: { readonly runId: string; readonly exposureId: string | null; readonly commandId: string },
+    runId: string,
+    runIds: readonly string[],
+    exposureId: string | null,
+    commandId: string,
     source: RunFeedbackSourceRecord,
     runRevision: number,
+    feedbackRevision: number,
     created: boolean,
   ): RunFeedbackResult {
     return {
       created,
       state: source.lifecycleState === 'ACTIVE' ? 'ACTIVE' : 'DELETED',
-      runId: input.runId,
+      runId,
+      runIds,
       runRevision,
-      exposureId: input.exposureId,
-      commandId: input.commandId,
+      feedbackRevision,
+      exposureId,
+      commandId,
       sourceId: source.sourceId,
       sourceRevisionId: source.sourceRevisionId,
       evidenceId: source.evidenceId,

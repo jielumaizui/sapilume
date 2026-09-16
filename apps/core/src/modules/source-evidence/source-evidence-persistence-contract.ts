@@ -254,6 +254,25 @@ export interface SourceDirectoryRepository {
 export interface SourceEvidenceRepository extends SourceDirectoryRepository, SourceHistoryRepository {
   readonly exactQuoteIndex: SourceExactQuoteIndexRepository;
   transact<T>(operation: () => T): T;
+  findUserCommandReceipt(commandId: string): {
+    readonly commandId: string;
+    readonly feedbackId: string | null;
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1';
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+    readonly commandFingerprint: string | null;
+  } | null;
+  insertUserCommandReceipt(input: {
+    readonly commandId: string;
+    readonly feedbackId: string | null;
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1';
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+    readonly commandFingerprint: string;
+    readonly createdAtMs: number;
+  }): void;
   findSourceByStableOrigin(input: { userId: string; sourceKind: SourceKind; stableOriginKey: Buffer }): SourceRecord | null;
   findSourceById(sourceId: string): SourceRecord | null;
   insertSource(input: {

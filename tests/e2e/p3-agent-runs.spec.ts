@@ -171,6 +171,22 @@ test('reads, controls, annotates and deletes one real native Codex Run through p
   await expect(page.getByRole('button', { name: /Run feedback/u })).toBeVisible();
 });
 
+test('records a specific outcome through the real Run Inspector and Source owner', async ({ page }) => {
+  const { runRow } = await createNativeCodexRun(page);
+  await runRow.click();
+  await page.getByRole('button', { name: 'Record feedback', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Feedback type', exact: true }).selectOption('TYPED');
+  await page.getByRole('combobox', { name: 'Context helpfulness', exact: true }).selectOption('NOT_HELPFUL');
+  await page.getByRole('combobox', { name: 'Task outcome', exact: true }).selectOption('PARTIAL');
+  await page.getByRole('textbox', { name: 'Feedback text', exact: true }).fill('The task needed one more source.');
+  await page.getByRole('button', { name: 'Save to Sources and link to run', exact: true }).click();
+  await expect(page.getByRole('status').filter({ hasText: 'Saved as a local Source' })).toBeVisible();
+  const feedbackFact = page.getByText('USER_FEEDBACK', { exact: true }).locator('..');
+  await feedbackFact.getByRole('button', { name: 'Open exact Source evidence', exact: true }).click();
+  await expect(page).toHaveURL(/\/sources\?.*inspect=source.*evidenceSpanId=/u);
+  await expect(page.getByText('The task needed one more source.', { exact: false })).toBeVisible();
+});
+
 test('real Chrome at 150% browser zoom keeps the Run archive and Inspector readable', async () => {
   await withOwnedBrowserProfile(
     'P3 Run real Chrome 150% profile',

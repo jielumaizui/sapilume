@@ -1,4 +1,5 @@
 export const RETRIEVAL_QUERY_MAX_CHARS = 1_200;
+export const RETRIEVAL_TERMS_VERSION = 'retrieval-terms-v1';
 export const RETRIEVAL_TERM_MAX_CHARS = 128;
 export const RETRIEVAL_TERM_MAX_COUNT = 12;
 

@@ -53,7 +53,10 @@ export interface ContextConfigurationView {
 
 /** Typed owner commands for Context build and retention configuration. */
 export class ContextConfiguration {
-  constructor(private readonly store: ConfigurationStore) {}
+  constructor(
+    private readonly store: ConfigurationStore,
+    private readonly tightenPackRetention?: (days: number) => void,
+  ) {}
 
   view(key: ContextConfigurationKey): ContextConfigurationView {
     const bounds = CONTEXT_CONFIGURATION_KEYS[key];
@@ -88,11 +91,16 @@ export class ContextConfiguration {
     if (!Number.isInteger(value) || value < bounds.hardMinimum || value > bounds.hardMaximum) {
       throw new ConfigurationValueInvalid(key, `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`);
     }
-    return this.store.saveValue({
-      key,
-      valueJson: JSON.stringify(value),
-      expectedRevision,
-      applyMode: bounds.applyMode,
+    return this.store.transact(() => {
+      const previousDays = key === CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY ? this.effective(key) : null;
+      const revision = this.store.saveValue({
+        key,
+        valueJson: JSON.stringify(value),
+        expectedRevision,
+        applyMode: bounds.applyMode,
+      });
+      if (previousDays !== null && value < previousDays) this.tightenPackRetention?.(value);
+      return revision;
     });
   }
 

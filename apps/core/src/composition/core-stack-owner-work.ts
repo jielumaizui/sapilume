@@ -3,6 +3,7 @@ import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { Cognition } from '../modules/cognition/cognition.js';
 import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
 import { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
+import { Context } from '../modules/context/context.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
@@ -23,6 +24,7 @@ export function buildOwnerWorkRunner(input: {
   readonly cognition: Cognition;
   readonly cognitionQuality: CognitionQuality;
   readonly cognitionVectorGeneration: CognitionVectorGeneration;
+  readonly context: Context;
   readonly dataLifecycle: DataLifecycle;
   readonly lexicalIndex: CognitionLexicalIndex;
   readonly readModelMaintenance: ReadModelMaintenance;
@@ -41,6 +43,7 @@ export function buildOwnerWorkRunner(input: {
   ownerWorkRegistry.register(input.cognition);
   ownerWorkRegistry.register(input.cognitionQuality);
   ownerWorkRegistry.register(input.cognitionVectorGeneration);
+  ownerWorkRegistry.register(input.context);
   ownerWorkRegistry.register(input.dataLifecycle);
   ownerWorkRegistry.register(input.lexicalIndex);
   ownerWorkRegistry.register(input.readModelMaintenance);

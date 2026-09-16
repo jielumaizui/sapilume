@@ -164,6 +164,8 @@ export class ContextWorkerPool {
         cognitionWatermark: String(response.trace.cognitionWatermark),
         contextWatermark: response.trace.contextWatermark,
         candidateRefs: response.candidateRefs,
+        protectedCount: response.protectedCount,
+        candidateRanks: response.candidateRanks ?? [],
         retrievalTrace: {
           ...response.trace,
           cognitionWatermark: String(response.trace.cognitionWatermark),

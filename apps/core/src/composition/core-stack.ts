@@ -32,19 +32,15 @@ import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-prov
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
 import { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
-import { AgentRuntimeConfiguration } from '../modules/agent-runtime/agent-runtime-configuration.js';
 import { Cognition } from '../modules/cognition/cognition.js';
-import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
 import {
   COGNITION_COMMAND_TEXT_MAX_CHARS,
   COGNITION_EVIDENCE_WAIT_MAX_MS,
   type CognitionLexicalProjectionPort,
 } from '../modules/cognition/cognition-contract.js';
 import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
-import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { CognitionVectorGeneration, VectorGenerationStale, VectorGenerationUnavailable } from '../modules/context/cognition-vector-generation.js';
 import { Context } from '../modules/context/context.js';
-import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
 import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
@@ -69,6 +65,7 @@ import { buildAgentAdapterStack } from './agent-adapter-stack.js';
 import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
 import { createCognitionModelResolver } from './cognition-model-resolver.js';
 import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
+import { buildConfigurationStack } from './core-stack-configuration.js';
 import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import { buildOwnerWorkRunner } from './core-stack-owner-work.js';
 import { HumanReadableExportCoordinator } from './export-composer.js';
@@ -210,6 +207,7 @@ function prepareOwnerWork(input: {
   input.readModelMaintenance.recoverExpiredClaims(nowMs);
   input.modelCredentialCleanup.recoverExpiredClaims(nowMs);
   input.cognitionVectorGeneration.recoverExpiredClaims(nowMs);
+  input.context.recoverExpiredClaims(nowMs);
   input.lexicalIndex.rebuildIfFailed(nowMs);
   input.sourceExactQuoteIndex.rebuildIfFailed(nowMs);
 }
@@ -231,28 +229,6 @@ function startRetrievalWorker(stack: CoreStack, worker: ReturnType<typeof buildR
   } catch (error) {
     throw new CoreStackStartupFailure(stack, error);
   }
-}
-
-function buildConfigurationStack(sourceEvidence: SourceEvidence, store: SqliteConfigurationRepository, userControl: UserControl) {
-  const cognitionConfiguration = new CognitionConfiguration(store);
-  const contextConfiguration = new ContextConfiguration(store);
-  const distillationConfiguration = new DistillationConfiguration({
-    configurationStore: store,
-    activeModelBudgets: () => {
-      const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
-      return active === undefined || active.limits.kind !== 'LLM'
-        ? null
-        : { inputBudgetTokens: active.limits.inputBudgetTokens, outputBudgetTokens: active.limits.outputBudgetTokens };
-    },
-  });
-  const configurationCatalog = new ConfigurationCatalog(
-    sourceEvidence,
-    cognitionConfiguration,
-    distillationConfiguration,
-    contextConfiguration,
-    new AgentRuntimeConfiguration(store),
-  );
-  return { cognitionConfiguration, contextConfiguration, distillationConfiguration, configurationCatalog };
 }
 
 function buildAgentRuntime(
@@ -304,6 +280,7 @@ function buildAgentRuntime(
  */
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const database = deps.database;
+  const contextRepository = new SqliteContextRepository(database);
   const installations = new SqliteInstallationRepository(database);
   const settings = new SqliteSettingsRepository(database);
   const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
@@ -362,6 +339,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     configurationStore,
     userControl,
+    contextRepository,
   );
   const cognitionAdapterFactory = (input: {
     endpointUrl: string;
@@ -599,7 +577,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     vectorGeneration: cognitionVectorGeneration,
   });
   const context = new Context({
-    repository: new SqliteContextRepository(database),
+    repository: contextRepository,
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
     evidenceAnswer,
@@ -615,6 +593,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     dataLifecycle,
     sourceEvidence,
     agentRuntime,
+    context,
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
@@ -709,6 +688,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognition,
     cognitionQuality,
     cognitionVectorGeneration,
+    context,
     dataLifecycle,
     lexicalIndex,
     readModelMaintenance: readModels.maintenance,

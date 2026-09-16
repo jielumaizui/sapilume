@@ -1,53 +1,23 @@
 import { randomUUID } from 'node:crypto';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import { ContextStateCorrupt } from '../../modules/context/context.js';
 import type {
   ContextExplanationSummary,
   ContextPackExplanation,
-  ContextPackItem,
   ContextPackSnapshot,
+  ContextQueryBinding,
   ContextRepository,
   ContextSuggestionEvidenceIssue,
   PreparedContextPack,
-  RetrievalTrace,
 } from '../../modules/context/context-contract.js';
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
-import {
-  type EvidenceAnswer,
-  EvidenceAnswerReasonCodeSchema,
-  EvidenceAnswerRetrievalModeSchema,
-  EvidenceAnswerSchema,
-  evidenceAnswerRetrievalMode,
-} from '../../modules/context/evidence-answer-contract.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
-import { canonicalRetrievalRerankReceiptJson, parseRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
-import { canonicalRetrievalVectorReceiptJson, parseRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
+import { RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERMS_VERSION } from '../../modules/context/retrieval-terms.js';
+import { canonicalRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
+import { canonicalRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
 import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SqliteDatabase } from './database.js';
-
-function evidenceReceiptShapeIsValid(state: ContextPackItem['evidenceState'], spans: ContextPackItem['evidenceSpans']): boolean {
-  return state === 'PACKAGED' ? spans.length >= 1 : spans.length === 0;
-}
-
-function hasZeroBasedOrdinals(rows: readonly { readonly ordinal: number }[]): boolean {
-  return rows.every((row, index) => row.ordinal === index);
-}
-
-function validateEvidenceAnswer(value: unknown, retrievalTrace: RetrievalTrace, items: readonly ContextPackItem[]): EvidenceAnswer {
-  const parsed = EvidenceAnswerSchema.safeParse(value);
-  if (!parsed.success) throw new ContextStateCorrupt();
-  const answer = parsed.data;
-  if (answer.kind === 'EVIDENCE_LIST_ONLY') return answer;
-  if (answer.retrievalMode !== evidenceAnswerRetrievalMode(retrievalTrace)) {
-    throw new ContextStateCorrupt();
-  }
-  if (answer.kind === 'ANSWER') {
-    const evidenceSpanIds = new Set(items.flatMap(({ evidenceSpans }) => evidenceSpans.map(({ evidenceSpanId }) => evidenceSpanId)));
-    if (answer.claims.some(({ evidenceSpanIds: citations }) => citations.some((evidenceSpanId) => !evidenceSpanIds.has(evidenceSpanId)))) {
-      throw new ContextStateCorrupt();
-    }
-  }
-  return answer;
-}
+import { SqliteContextExplanationReader, evidenceReceiptShapeIsValid, validateEvidenceAnswer } from './context-repository-explanation.js';
 
 /** Context persistence plus its atomic final reads from canonical owner facts. */
 export class SqliteContextRepository implements ContextRepository {
@@ -55,6 +25,78 @@ export class SqliteContextRepository implements ContextRepository {
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
+  }
+
+  bindLiveQuery(input: { runId: string; nativeTurnId: string; taskText: string; currentCwd: string | null }): ContextQueryBinding {
+    const rows = this.db.all<{
+      source_revision_id: string;
+      evidence_span_id: string;
+      start_utf8_byte: number;
+      end_utf8_byte: number;
+      cwd_hint: string | null;
+      payload: Buffer;
+    }>(
+      `SELECT link.source_revision_id, link.evidence_span_id,
+              span.start_utf8_byte, span.end_utf8_byte, revision.cwd_hint, content.payload
+       FROM ar_run_fact_links AS link
+       JOIN se_evidence_spans AS span ON span.evidence_span_id = link.evidence_span_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = link.source_revision_id
+       JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE link.run_id = ? AND link.native_turn_id = ? AND link.kind = 'SOURCE_TURN'
+         AND content.payload IS NOT NULL
+       ORDER BY link.created_at_ms DESC, link.link_id DESC LIMIT 21`,
+      input.runId,
+      input.nativeTurnId,
+    );
+    if (rows.length === 0) return { kind: 'UNAVAILABLE', reason: 'SOURCE_NOT_READY' };
+    if (rows.length > 20) return { kind: 'UNAVAILABLE', reason: 'AMBIGUOUS_SOURCE' };
+    const matches = rows.filter(
+      (row) =>
+        row.start_utf8_byte >= 0 &&
+        row.end_utf8_byte <= row.payload.length &&
+        row.payload.subarray(row.start_utf8_byte, row.end_utf8_byte).toString('utf8') === input.taskText,
+    );
+    if (matches.length === 0) return { kind: 'UNAVAILABLE', reason: 'SOURCE_MISMATCH' };
+    if (matches.length > 1) return { kind: 'UNAVAILABLE', reason: 'AMBIGUOUS_SOURCE' };
+    const match = matches[0]!;
+    if (match.cwd_hint === null || input.currentCwd === null || match.cwd_hint !== input.currentCwd) {
+      return { kind: 'UNAVAILABLE', reason: 'CWD_UNAVAILABLE' };
+    }
+    return {
+      kind: 'EXACT_SOURCE',
+      sourceRevisionId: match.source_revision_id,
+      evidenceSpanId: match.evidence_span_id,
+      startUtf8Byte: match.start_utf8_byte,
+      endUtf8Byte: match.end_utf8_byte,
+      cwdRevisionRef: match.source_revision_id,
+      queryTruncated: input.taskText.length > RETRIEVAL_QUERY_MAX_CHARS,
+      termsVersion: RETRIEVAL_TERMS_VERSION,
+    };
+  }
+
+  validateFeedbackItems(input: {
+    runIds: readonly string[];
+    items: readonly { packId: string | null; cognitiveRevisionId: string; judgment: string }[];
+  }): boolean {
+    if (input.items.length > 3 || input.runIds.length < 1 || input.runIds.length > 20) return false;
+    return input.items.every((item) => {
+      if (item.packId === null) {
+        return (
+          item.judgment === 'NEEDED_NOT_PROVIDED' &&
+          this.db.get(`SELECT 1 FROM cg_revisions WHERE cognitive_revision_id = ? AND lifecycle_state = 'ACTIVE'`, item.cognitiveRevisionId) !== undefined
+        );
+      }
+      const pack = this.db.get<{ run_id: string }>(
+        `SELECT pack.run_id FROM ct_context_packs AS pack
+         JOIN ct_context_pack_items AS item ON item.pack_id = pack.pack_id
+         WHERE pack.pack_id = ? AND item.cognitive_revision_id = ?
+           AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ?`,
+        item.packId,
+        item.cognitiveRevisionId,
+        Date.now(),
+      );
+      return pack !== undefined && input.runIds.includes(pack.run_id) && item.judgment !== 'NEEDED_NOT_PROVIDED';
+    });
   }
 
   finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED' {
@@ -87,9 +129,10 @@ export class SqliteContextRepository implements ContextRepository {
       owner.context_watermark !== prepared.contextWatermark
     )
       return 'INDEX_STALE';
-    if (prepared.items.length === 0) return 'OK';
+    const checkedRefs = prepared.selectionFrame?.candidates ?? prepared.items;
+    if (checkedRefs.length === 0) return 'OK';
     const refs = JSON.stringify(
-      prepared.items.map((item) => ({
+      checkedRefs.map((item) => ({
         cognitionId: item.cognitionId,
         revisionId: item.revisionId,
       })),
@@ -116,11 +159,12 @@ export class SqliteContextRepository implements ContextRepository {
       refs,
       prepared.request.agentRegistrationId,
     );
-    if (counts?.current_count !== prepared.items.length) return 'INDEX_STALE';
-    return counts.eligible_count === prepared.items.length ? 'OK' : 'REJECTED';
+    if (counts?.current_count !== checkedRefs.length) return 'INDEX_STALE';
+    return counts.eligible_count === checkedRefs.length ? 'OK' : 'REJECTED';
   }
 
-  persist(prepared: PreparedContextPack): void {
+  persist(prepared: PreparedContextPack, retentionDays = 30): void {
+    if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 30) throw new ContextStateCorrupt();
     const cognitionWatermark = Number(prepared.cognitionWatermark);
     if (
       !Number.isSafeInteger(cognitionWatermark) ||
@@ -140,17 +184,18 @@ export class SqliteContextRepository implements ContextRepository {
       throw new ContextStateCorrupt();
     }
     const evidenceAnswer = validateEvidenceAnswer(prepared.evidenceAnswer, prepared.retrievalTrace, prepared.items);
+    const createdAtMs = Date.now();
     this.db.run(
       `INSERT INTO ct_context_packs (
          pack_id, pack_identity, request_identity, run_id, exposure_id, agent_registration_id,
          connector_installation_id, agent_session_generation, native_session_id,
          native_turn_id, context_permission_generation, deletion_generation_observed,
          cognition_watermark, renderer_version, rendered_content, truncated,
-         evaluated_at_ms, created_at_ms, evidence_answer_state,
+         evaluated_at_ms, created_at_ms, expires_at_ms, evidence_answer_state,
          evidence_answer_reason_code, evidence_qualification_id,
          evidence_binding_digest, evidence_retrieval_mode, evidence_permission_id,
          evidence_permission_generation
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       prepared.packId,
       prepared.packIdentity,
       prepared.requestIdentity,
@@ -168,7 +213,8 @@ export class SqliteContextRepository implements ContextRepository {
       prepared.renderedContent,
       prepared.truncated ? 1 : 0,
       prepared.evaluatedAtMs,
-      Date.now(),
+      createdAtMs,
+      createdAtMs + retentionDays * 86_400_000,
       evidenceAnswer.kind,
       evidenceAnswer.kind === 'ANSWER' ? null : evidenceAnswer.reasonCode,
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.qualificationId,
@@ -176,6 +222,29 @@ export class SqliteContextRepository implements ContextRepository {
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.retrievalMode,
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.permissionId,
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.permissionGeneration,
+    );
+    if (prepared.selectionFrame !== undefined) {
+      if (prepared.selectionFrame.candidates.length > 80) throw new ContextStateCorrupt();
+      const { queryBinding, ...metadata } = prepared.selectionFrame;
+      const metadataJson = JSON.stringify(metadata);
+      const queryBindingJson = JSON.stringify(queryBinding);
+      if (Buffer.byteLength(metadataJson, 'utf8') + Buffer.byteLength(queryBindingJson, 'utf8') > 32_768) throw new ContextStateCorrupt();
+      this.db.run(
+        `INSERT INTO ct_context_selection_frames (pack_id, metadata_json, query_binding_json, expires_at_ms)
+         VALUES (?, ?, ?, ?)`,
+        prepared.packId,
+        metadataJson,
+        queryBindingJson,
+        createdAtMs + retentionDays * 86_400_000,
+      );
+    }
+    this.db.run(
+      `INSERT INTO ct_work_receipts (receipt_id, receipt_kind, pack_id, state, due_at_ms, created_at_ms)
+       VALUES (?, 'PACK_EXPIRY', ?, 'pending', ?, ?)`,
+      `pack-expiry:${prepared.packId}`,
+      prepared.packId,
+      createdAtMs + retentionDays * 86_400_000,
+      createdAtMs,
     );
     this.db.run(
       `INSERT INTO ct_context_retrieval_traces (
@@ -303,10 +372,11 @@ export class SqliteContextRepository implements ContextRepository {
     const row = this.db.get<{ pack_identity: string; rendered_content: string; truncated: number }>(
       `SELECT pack_identity, rendered_content, truncated FROM ct_context_packs
        WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ?
-         AND invalidated_at_ms IS NULL AND legacy = 0`,
+         AND invalidated_at_ms IS NULL AND legacy = 0 AND expires_at_ms > ?`,
       input.runId,
       input.nativeTurnId,
       input.packIdentity,
+      Date.now(),
     );
     return row === undefined
       ? null
@@ -320,10 +390,12 @@ export class SqliteContextRepository implements ContextRepository {
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null {
     const pack = this.db.get<{ pack_id: string; truncated: number }>(
       `SELECT pack_id, truncated FROM ct_context_packs
-       WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ? AND invalidated_at_ms IS NULL`,
+       WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ?
+         AND invalidated_at_ms IS NULL AND expires_at_ms > ?`,
       input.runId,
       input.nativeTurnId,
       input.packIdentity,
+      Date.now(),
     );
     if (pack === undefined) return null;
     const counts = this.db.get<{ included: number; excluded: number }>(
@@ -352,10 +424,12 @@ export class SqliteContextRepository implements ContextRepository {
   suggestionEvidenceIssue(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextSuggestionEvidenceIssue | null {
     const pack = this.db.get<{ pack_id: string }>(
       `SELECT pack_id FROM ct_context_packs
-       WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ? AND invalidated_at_ms IS NULL`,
+       WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ?
+         AND invalidated_at_ms IS NULL AND expires_at_ms > ?`,
       input.runId,
       input.nativeTurnId,
       input.packIdentity,
+      Date.now(),
     );
     if (pack === undefined) return null;
     const conflict = this.db.get<{ conflict_notice: string }>(
@@ -392,310 +466,19 @@ export class SqliteContextRepository implements ContextRepository {
   }
 
   readExplanation(packId: string): ContextPackExplanation | null {
-    const pack = this.db.get<{
-      pack_id: string;
-      pack_identity: string;
-      run_id: string;
-      native_turn_id: string;
-      truncated: number;
-      evaluated_at_ms: number;
-      trace_evaluated_at_ms: number;
-      trace_cognition_watermark: number;
-      trace_context_watermark: number;
-      eligibility_digest: string | null;
-      deletion_generation: number | null;
-      eligible_count: number;
-      rejection_counts_json: string | null;
-      lexical_candidate_count: number;
-      lexical_state: ContextPackExplanation['retrievalTrace']['lexicalState'];
-      vector_candidate_count: number;
-      vector_state: ContextPackExplanation['retrievalTrace']['vectorState'];
-      vector_receipt_json: string | null;
-      relation_candidate_count: number;
-      relation_state: ContextPackExplanation['retrievalTrace']['relationState'];
-      rerank_candidate_count: number;
-      rerank_state: ContextPackExplanation['retrievalTrace']['rerankState'];
-      rerank_receipt_json: string | null;
-      evidence_answer_state: 'ANSWER' | 'ABSTAIN' | 'EVIDENCE_LIST_ONLY' | 'UNAVAILABLE_HISTORICAL';
-      evidence_answer_reason_code: string | null;
-      evidence_qualification_id: string | null;
-      evidence_binding_digest: string | null;
-      evidence_retrieval_mode: string | null;
-      evidence_permission_id: string | null;
-      evidence_permission_generation: number | null;
-    }>(
-      `SELECT pack.pack_id, pack.pack_identity, pack.run_id, pack.native_turn_id,
-              pack.truncated, pack.evaluated_at_ms,
-              trace.evaluated_at_ms AS trace_evaluated_at_ms,
-              trace.cognition_watermark AS trace_cognition_watermark,
-              trace.context_watermark AS trace_context_watermark,
-              trace.eligibility_digest, trace.deletion_generation,
-              trace.eligible_count, trace.rejection_counts_json,
-              trace.lexical_candidate_count, trace.lexical_state,
-              trace.vector_candidate_count, trace.vector_state, trace.vector_receipt_json,
-              trace.relation_candidate_count, trace.relation_state,
-              trace.rerank_candidate_count, trace.rerank_state, trace.rerank_receipt_json,
-              pack.evidence_answer_state, pack.evidence_answer_reason_code,
-              pack.evidence_qualification_id, pack.evidence_binding_digest,
-              pack.evidence_retrieval_mode, pack.evidence_permission_id,
-              pack.evidence_permission_generation
-       FROM ct_context_packs AS pack
-       JOIN ct_context_retrieval_traces AS trace ON trace.pack_id = pack.pack_id
-       WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL`,
-      packId,
-    );
-    if (pack === undefined) return null;
-    const itemRows = this.db.all<{
-      ordinal: number;
-      cognition_id: string;
-      cognitive_revision_id: string;
-      cognition_type: string;
-      statement: string;
-      applicability_summary: string;
-      allowed_influence_json: string;
-      temporal_summary: string;
-      uncertainty: number;
-      conflict_notice: string | null;
-      provenance_health: 'HEALTHY' | 'DEGRADED' | 'MISSING';
-      inclusion_codes_json: string;
-      evidence_state: ContextPackItem['evidenceState'];
-    }>(
-      `SELECT ordinal, cognition_id, cognitive_revision_id, cognition_type, statement,
-              applicability_summary, allowed_influence_json, temporal_summary,
-              uncertainty, conflict_notice, provenance_health, inclusion_codes_json,
-              evidence_state
-       FROM ct_context_pack_items WHERE pack_id = ? ORDER BY ordinal`,
-      pack.pack_id,
-    );
-    if (!hasZeroBasedOrdinals(itemRows)) throw new ContextStateCorrupt();
-    const evidenceByItem = new Map<number, ContextPackItem['evidenceSpans'][number][]>();
-    for (const row of this.db.all<{
-      item_ordinal: number;
-      evidence_ordinal: number;
-      evidence_span_id: string;
-      source_revision_id: string;
-      source_id: string;
-      revision_seq: number;
-      fragment_ordinal: number;
-      evidence_role: ContextPackItem['evidenceSpans'][number]['role'];
-      link_role: ContextPackItem['evidenceSpans'][number]['linkRole'];
-      link_ordinal: number;
-      start_utf8_byte: number;
-      end_utf8_byte: number;
-      quote_sha256: string;
-      line_start: number | null;
-      line_end: number | null;
-    }>(
-      `SELECT item_ordinal, evidence_ordinal, evidence_span_id, source_revision_id, source_id,
-              revision_seq, fragment_ordinal, evidence_role, link_role,
-              link_ordinal, start_utf8_byte, end_utf8_byte, quote_sha256,
-              line_start, line_end
-       FROM ct_context_pack_evidence_spans
-       WHERE pack_id = ? ORDER BY item_ordinal, evidence_ordinal`,
-      pack.pack_id,
-    )) {
-      const spans = evidenceByItem.get(row.item_ordinal) ?? [];
-      if (row.evidence_ordinal !== spans.length) throw new ContextStateCorrupt();
-      spans.push({
-        evidenceSpanId: row.evidence_span_id,
-        sourceRevisionId: row.source_revision_id,
-        sourceId: row.source_id,
-        revisionSeq: row.revision_seq,
-        fragmentOrdinal: row.fragment_ordinal,
-        role: row.evidence_role,
-        linkRole: row.link_role,
-        linkOrdinal: row.link_ordinal,
-        startUtf8Byte: row.start_utf8_byte,
-        endUtf8Byte: row.end_utf8_byte,
-        quoteSha256: row.quote_sha256,
-        lineStart: row.line_start,
-        lineEnd: row.line_end,
-      });
-      evidenceByItem.set(row.item_ordinal, spans);
-    }
-    for (const row of itemRows) {
-      if (!evidenceReceiptShapeIsValid(row.evidence_state, evidenceByItem.get(row.ordinal) ?? [])) throw new ContextStateCorrupt();
-    }
-    const items = new Map<string, ContextPackItem>(
-      itemRows.map((row) => [
-        row.cognitive_revision_id,
-        {
-          cognitionId: row.cognition_id,
-          revisionId: row.cognitive_revision_id,
-          type: row.cognition_type as ContextPackItem['type'],
-          applicabilitySummary: row.applicability_summary,
-          statement: row.statement,
-          allowedInfluence: JSON.parse(row.allowed_influence_json) as ContextPackItem['allowedInfluence'],
-          temporalSummary: row.temporal_summary,
-          uncertainty: row.uncertainty,
-          conflictNotice: row.conflict_notice,
-          provenanceHealth: row.provenance_health,
-          evidenceState: row.evidence_state,
-          evidenceSpans: evidenceByItem.get(row.ordinal) ?? [],
-          inclusionCodes: JSON.parse(row.inclusion_codes_json) as ContextPackItem['inclusionCodes'],
-        },
-      ]),
-    );
-    const decisions = this.db
-      .all<{
-        cognition_id: string | null;
-        cognitive_revision_id: string | null;
-        outcome: 'INCLUDED' | 'EXCLUDED';
-        reason_codes_json: string;
-      }>(
-        `SELECT cognition_id, cognitive_revision_id, outcome, reason_codes_json
-       FROM ct_context_decisions WHERE pack_id = ? ORDER BY created_at_ms, decision_id`,
-        pack.pack_id,
-      )
-      .map((row) => ({
-        cognitionId: row.cognition_id,
-        revisionId: row.cognitive_revision_id,
-        outcome: row.outcome,
-        reasonCodes: JSON.parse(row.reason_codes_json) as ContextPackExplanation['decisions'][number]['reasonCodes'],
-        item: row.cognitive_revision_id === null ? null : (items.get(row.cognitive_revision_id) ?? null),
-      }));
-    const retrievalTrace: ContextPackExplanation['retrievalTrace'] = {
-      evaluatedAtMs: pack.trace_evaluated_at_ms,
-      cognitionWatermark: String(pack.trace_cognition_watermark),
-      contextWatermark: pack.trace_context_watermark,
-      eligibilityDigest: pack.eligibility_digest,
-      deletionGeneration: pack.deletion_generation,
-      eligibleCount: pack.eligible_count,
-      rejectionCounts:
-        pack.rejection_counts_json === null
-          ? null
-          : (JSON.parse(pack.rejection_counts_json) as NonNullable<ContextPackExplanation['retrievalTrace']['rejectionCounts']>),
-      lexicalCandidateCount: pack.lexical_candidate_count,
-      lexicalState: pack.lexical_state,
-      vectorCandidateCount: pack.vector_candidate_count,
-      vectorState: pack.vector_state,
-      vectorReceipt: pack.vector_receipt_json === null ? null : parseRetrievalVectorReceiptJson(pack.vector_receipt_json),
-      relationCandidateCount: pack.relation_candidate_count,
-      relationState: pack.relation_state,
-      rerankCandidateCount: pack.rerank_candidate_count,
-      rerankState: pack.rerank_state,
-      rerankReceipt: pack.rerank_receipt_json === null ? null : parseRetrievalRerankReceiptJson(pack.rerank_receipt_json),
-    };
-    const storedEvidenceAnswer = this.readEvidenceAnswer(pack);
-    const historical = storedEvidenceAnswer.kind === 'UNAVAILABLE_HISTORICAL';
-    if (!historical && !retrievalExecutionReceiptsAreConsistent(retrievalTrace)) {
-      throw new ContextStateCorrupt();
-    }
-    const evidenceAnswer = historical ? storedEvidenceAnswer : validateEvidenceAnswer(storedEvidenceAnswer, retrievalTrace, [...items.values()]);
-    return {
-      packId: pack.pack_id,
-      packIdentity: pack.pack_identity,
-      runId: pack.run_id,
-      nativeTurnId: pack.native_turn_id,
-      evaluatedAtMs: pack.evaluated_at_ms,
-      status: 'FROZEN',
-      truncated: pack.truncated === 1,
-      retrievalTrace,
-      evidenceAnswer,
-      selectedDecision: null,
-      decisions,
-    };
-  }
-
-  private readEvidenceAnswer(pack: {
-    readonly pack_id: string;
-    readonly evidence_answer_state: 'ANSWER' | 'ABSTAIN' | 'EVIDENCE_LIST_ONLY' | 'UNAVAILABLE_HISTORICAL';
-    readonly evidence_answer_reason_code: string | null;
-    readonly evidence_qualification_id: string | null;
-    readonly evidence_binding_digest: string | null;
-    readonly evidence_retrieval_mode: string | null;
-    readonly evidence_permission_id: string | null;
-    readonly evidence_permission_generation: number | null;
-  }): ContextPackExplanation['evidenceAnswer'] {
-    if (pack.evidence_answer_state === 'UNAVAILABLE_HISTORICAL') {
-      if (
-        pack.evidence_answer_reason_code !== null ||
-        pack.evidence_qualification_id !== null ||
-        pack.evidence_binding_digest !== null ||
-        pack.evidence_retrieval_mode !== null ||
-        pack.evidence_permission_id !== null ||
-        pack.evidence_permission_generation !== null
-      )
-        throw new ContextStateCorrupt();
-      return { kind: 'UNAVAILABLE_HISTORICAL' };
-    }
-    if (pack.evidence_answer_state === 'EVIDENCE_LIST_ONLY') {
-      const reason = EvidenceAnswerReasonCodeSchema.safeParse(pack.evidence_answer_reason_code);
-      if (
-        !reason.success ||
-        pack.evidence_qualification_id !== null ||
-        pack.evidence_binding_digest !== null ||
-        pack.evidence_retrieval_mode !== null ||
-        pack.evidence_permission_id !== null ||
-        pack.evidence_permission_generation !== null
-      )
-        throw new ContextStateCorrupt();
-      return {
-        kind: 'EVIDENCE_LIST_ONLY',
-        reasonCode: reason.data,
-      };
-    }
-    if (
-      pack.evidence_qualification_id === null ||
-      pack.evidence_binding_digest === null ||
-      pack.evidence_retrieval_mode === null ||
-      pack.evidence_permission_id === null ||
-      pack.evidence_permission_generation === null
-    )
-      throw new ContextStateCorrupt();
-    const retrievalMode = EvidenceAnswerRetrievalModeSchema.safeParse(pack.evidence_retrieval_mode);
-    if (!retrievalMode.success || !/^[0-9a-f]{64}$/u.test(pack.evidence_binding_digest) || pack.evidence_permission_generation < 1)
-      throw new ContextStateCorrupt();
-    const receipt = {
-      qualificationId: pack.evidence_qualification_id,
-      bindingDigest: pack.evidence_binding_digest,
-      retrievalMode: retrievalMode.data,
-      permissionId: pack.evidence_permission_id,
-      permissionGeneration: pack.evidence_permission_generation,
-    };
-    if (pack.evidence_answer_state === 'ABSTAIN') {
-      if (pack.evidence_answer_reason_code !== 'INSUFFICIENT_EVIDENCE') throw new ContextStateCorrupt();
-      return { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE', ...receipt };
-    }
-    if (pack.evidence_answer_reason_code !== null) throw new ContextStateCorrupt();
-    const claimRows = this.db.all<{ claim_ordinal: number; claim_text: string }>(
-      `SELECT claim_ordinal, claim_text FROM ct_context_evidence_answer_claims
-       WHERE pack_id = ? ORDER BY claim_ordinal`,
-      pack.pack_id,
-    );
-    if (!hasZeroBasedOrdinals(claimRows.map(({ claim_ordinal }) => ({ ordinal: claim_ordinal })))) {
-      throw new ContextStateCorrupt();
-    }
-    const claims = claimRows.map((claim) => {
-      const citationRows = this.db.all<{ citation_ordinal: number; evidence_span_id: string }>(
-        `SELECT citation_ordinal, evidence_span_id FROM ct_context_evidence_answer_citations
-         WHERE pack_id = ? AND claim_ordinal = ? ORDER BY citation_ordinal`,
-        pack.pack_id,
-        claim.claim_ordinal,
-      );
-      if (!hasZeroBasedOrdinals(citationRows.map(({ citation_ordinal }) => ({ ordinal: citation_ordinal })))) {
-        throw new ContextStateCorrupt();
-      }
-      return {
-        text: claim.claim_text,
-        evidenceSpanIds: citationRows.map(({ evidence_span_id }) => evidence_span_id),
-      };
-    });
-    if (claims.length === 0 || claims.some((claim) => claim.evidenceSpanIds.length === 0)) {
-      throw new ContextStateCorrupt();
-    }
-    return { kind: 'ANSWER', claims, ...receipt };
+    return new SqliteContextExplanationReader(this.db).readExplanation(packId);
   }
 
   findLatestPackForCognition(cognitionId: string): string | null {
     return (
       this.db.get<{ pack_id: string }>(
         `SELECT pack.pack_id FROM ct_context_packs AS pack
-       WHERE pack.invalidated_at_ms IS NULL AND EXISTS (
+       WHERE pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ? AND EXISTS (
          SELECT 1 FROM ct_context_decisions AS decision
          WHERE decision.pack_id = pack.pack_id AND decision.cognition_id = ?
        )
        ORDER BY pack.created_at_ms DESC, pack.pack_id DESC LIMIT 1`,
+        Date.now(),
         cognitionId,
       )?.pack_id ?? null
     );
@@ -745,7 +528,111 @@ export class SqliteContextRepository implements ContextRepository {
     });
   }
 
-  purgeExpired(cutoffMs: number): number {
-    return this.db.run('DELETE FROM ct_context_packs WHERE created_at_ms < ?', cutoffMs).changes;
+  tightenRetentionDays(days: number): void {
+    if (!Number.isInteger(days) || days < 1 || days > 30) throw new ContextStateCorrupt();
+    this.db.run(
+      `UPDATE ct_context_packs
+       SET expires_at_ms = created_at_ms + ? * 86400000
+       WHERE expires_at_ms > created_at_ms + ? * 86400000`,
+      days,
+      days,
+    );
+    this.db.run(
+      `UPDATE ct_context_selection_frames
+       SET expires_at_ms = (SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ct_context_selection_frames.pack_id)
+       WHERE expires_at_ms > (SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ct_context_selection_frames.pack_id)`,
+    );
+    this.db.run(
+      `UPDATE ct_work_receipts SET due_at_ms = (
+         SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ct_work_receipts.pack_id
+       ) WHERE receipt_kind = 'PACK_EXPIRY' AND state = 'pending'
+         AND due_at_ms > (SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ct_work_receipts.pack_id)`,
+    );
+  }
+
+  claimDuePackExpiry(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
+    return this.db.transaction(() => {
+      const rows = this.db.all<{ receipt_id: string; pack_id: string }>(
+        `SELECT receipt_id, pack_id FROM ct_work_receipts
+         WHERE receipt_kind = 'PACK_EXPIRY' AND state = 'pending' AND due_at_ms <= ?
+           AND (lease_until_ms IS NULL OR lease_until_ms <= ?)
+         ORDER BY due_at_ms, receipt_id LIMIT ?`,
+        nowMs,
+        nowMs,
+        Math.min(limit, 3),
+      );
+      return rows.map((row) => {
+        const token = randomUUID();
+        this.db.run(
+          `UPDATE ct_work_receipts SET claim_token = ?, lease_until_ms = ?, attempts = attempts + 1
+           WHERE receipt_id = ? AND state = 'pending'`,
+          token,
+          nowMs + 30_000,
+          row.receipt_id,
+        );
+        return { ownerId: 'context-pack-expiry', workId: row.pack_id, claimToken: token, leaseUntilMs: nowMs + 30_000, deadlineMs: nowMs + 30_000 };
+      });
+    });
+  }
+
+  recoverPackExpiryClaims(nowMs: number): number {
+    return this.db.run(
+      `UPDATE ct_work_receipts SET claim_token = NULL, lease_until_ms = NULL
+       WHERE receipt_kind = 'PACK_EXPIRY' AND state = 'pending'
+         AND claim_token IS NOT NULL AND lease_until_ms <= ?`,
+      nowMs,
+    ).changes;
+  }
+
+  renewPackExpiry(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {
+    return (
+      this.db.run(
+        `UPDATE ct_work_receipts SET lease_until_ms = ?
+       WHERE receipt_id = ? AND claim_token = ? AND state = 'pending' AND lease_until_ms > ?`,
+        leaseUntilMs,
+        `pack-expiry:${claim.workId}`,
+        claim.claimToken,
+        Date.now(),
+      ).changes === 1
+    );
+  }
+
+  completePackExpiry(claim: OwnerWorkClaim): void {
+    this.db.transaction(() => {
+      const receipt = this.db.get<{ pack_id: string; due_at_ms: number }>(
+        `SELECT pack_id, due_at_ms FROM ct_work_receipts
+         WHERE receipt_id = ? AND claim_token = ? AND state = 'pending' AND lease_until_ms > ?`,
+        `pack-expiry:${claim.workId}`,
+        claim.claimToken,
+        Date.now(),
+      );
+      if (receipt === undefined || receipt.pack_id !== claim.workId || receipt.due_at_ms > Date.now()) {
+        throw new ContextStateCorrupt();
+      }
+      const deleted = this.db.run('DELETE FROM ct_context_packs WHERE pack_id = ? AND expires_at_ms <= ?', claim.workId, Date.now()).changes;
+      if (deleted !== 1) throw new ContextStateCorrupt();
+    });
+  }
+
+  failPackExpiry(claim: OwnerWorkClaim, errorCode: string): void {
+    this.db.run(
+      `UPDATE ct_work_receipts SET claim_token = NULL, lease_until_ms = NULL,
+         due_at_ms = ?, last_error_code = ?
+       WHERE receipt_id = ? AND claim_token = ? AND state = 'pending'`,
+      Date.now() + 5_000,
+      errorCode,
+      `pack-expiry:${claim.workId}`,
+      claim.claimToken,
+    );
+  }
+
+  purgeExpired(nowMs: number): number {
+    return this.db.run(
+      `DELETE FROM ct_context_packs WHERE pack_id IN (
+         SELECT pack_id FROM ct_context_packs
+         WHERE expires_at_ms <= ? ORDER BY expires_at_ms, pack_id LIMIT 3
+       )`,
+      nowMs,
+    ).changes;
   }
 }

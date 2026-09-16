@@ -2,6 +2,8 @@ import type {
   AgentRunDeletionPreviewResponse,
   AgentRunDetailResponse,
   AgentRunFeedbackResponse,
+  AgentRunFeedbackCommand,
+  AgentRunsResponse,
   AgentRunStopResponse,
 } from '@sapilume/core/control-center/agent-runtime-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
@@ -14,7 +16,14 @@ import inspector from '../../components/inspector-content.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translateAgent as t } from '../../i18n/agents';
 import { useInspector } from '../../inspector/InspectorProvider';
-import { RunContextAttemptsSection, RunDeletionSection, RunFactsSection, RunFeedbackSection } from './RunInspectorSections';
+import {
+  RunContextAttemptsSection,
+  RunDeletionSection,
+  RunFactsSection,
+  RunFeedbackSection,
+  type RunFeedbackDraft,
+  type RunFeedbackFormState,
+} from './RunInspectorSections';
 import { RunSuggestionSection } from './RunSuggestionSection';
 
 function dateTime(value: number, locale: Locale): string {
@@ -28,6 +37,29 @@ function runReadErrorText(error: unknown, locale: Locale): string {
 
 type RunSuggestion = NonNullable<AgentRunDetailResponse['suggestion']>;
 type RunFact = AgentRunDetailResponse['facts'][number];
+
+function initialFeedbackForm(runId: string): RunFeedbackFormState {
+  return { mode: 'PLAIN', exposureId: null, note: '', runIds: [runId], helpfulness: null, outcome: null, reasons: [], judgments: [] };
+}
+
+function feedbackAttemptForDraft(
+  draft: RunFeedbackDraft,
+  existing: { draftKey: string; command: AgentRunFeedbackCommand } | null,
+): { draftKey: string; command: AgentRunFeedbackCommand } {
+  const draftKey = JSON.stringify(draft);
+  if (existing?.draftKey === draftKey) return existing;
+  return {
+    draftKey,
+    command:
+      draft.kind === 'PLAIN'
+        ? { commandId: globalThis.crypto.randomUUID(), exposureId: draft.exposureId, text: draft.text }
+        : {
+            commandId: globalThis.crypto.randomUUID(),
+            expectedFeedbackRevision: 0,
+            feedback: { ...draft.feedback, feedbackId: globalThis.crypto.randomUUID() },
+          },
+  };
+}
 
 export function RunInspectorContent({
   runId,
@@ -49,9 +81,9 @@ export function RunInspectorContent({
   const [deleting, setDeleting] = useState(false);
   const [loadingFacts, setLoadingFacts] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [feedbackText, setFeedbackText] = useState('');
-  const [feedbackTarget, setFeedbackTarget] = useState<string | null>(null);
-  const [feedbackAttempt, setFeedbackAttempt] = useState<{ commandId: string; exposureId: string | null; text: string } | null>(null);
+  const [feedbackForm, setFeedbackForm] = useState<RunFeedbackFormState>(() => initialFeedbackForm(runId));
+  const [feedbackRunOptions, setFeedbackRunOptions] = useState<AgentRunsResponse['items']>([]);
+  const [feedbackAttempt, setFeedbackAttempt] = useState<{ draftKey: string; command: AgentRunFeedbackCommand } | null>(null);
   const [feedbackResult, setFeedbackResult] = useState<AgentRunFeedbackResponse | null>(null);
   const [feedbackError, setFeedbackError] = useState<unknown | null>(null);
   const [savingFeedback, setSavingFeedback] = useState(false);
@@ -123,8 +155,8 @@ export function RunInspectorContent({
       setDeleteCommandId(null);
       setLoadingFacts(false);
       setFeedbackOpen(false);
-      setFeedbackText('');
-      setFeedbackTarget(null);
+      setFeedbackForm(initialFeedbackForm(runId));
+      setFeedbackRunOptions([]);
       setFeedbackAttempt(null);
       setFeedbackResult(null);
       setFeedbackError(null);
@@ -251,31 +283,37 @@ export function RunInspectorContent({
   };
 
   const openFeedback = () => {
-    setFeedbackTarget(selectedExposure?.exposureId ?? null);
+    setFeedbackForm((current) => ({ ...current, exposureId: selectedExposure?.exposureId ?? null }));
     setFeedbackAttempt(null);
     setFeedbackResult(null);
     setFeedbackOpen(true);
     setFeedbackError(null);
+    const identity = activeInteractionIdentity.current;
+    void agentRuntimeClient.listRuns({ agentRegistrationId: run.agentRegistrationId, limit: 100 }).then(
+      (page) => {
+        if (activeInteractionIdentity.current === identity) setFeedbackRunOptions(page.items);
+      },
+      (failure) => {
+        if (activeInteractionIdentity.current === identity) setFeedbackError(failure);
+      },
+    );
   };
 
-  const saveFeedback = () => {
+  const saveFeedback = (draft: RunFeedbackDraft) => {
     const requestedInteractionIdentity = activeInteractionIdentity.current;
-    const attempt =
-      feedbackAttempt !== null && feedbackAttempt.exposureId === feedbackTarget && feedbackAttempt.text === feedbackText
-        ? feedbackAttempt
-        : { commandId: globalThis.crypto.randomUUID(), exposureId: feedbackTarget, text: feedbackText };
+    const attempt = feedbackAttemptForDraft(draft, feedbackAttempt);
     setFeedbackAttempt(attempt);
     setSavingFeedback(true);
     setFeedbackError(null);
     void agentRuntimeClient
-      .recordFeedback(run.runId, attempt)
+      .recordFeedback(run.runId, attempt.command)
       .then(
         (result) => {
           if (activeInteractionIdentity.current !== requestedInteractionIdentity) return;
           setFeedbackResult(result);
           setFeedbackAttempt(null);
-          setFeedbackText('');
           setFeedbackOpen(false);
+          setFeedbackForm(initialFeedbackForm(run.runId));
           setDetail((current) =>
             current === null
               ? current
@@ -284,7 +322,7 @@ export function RunInspectorContent({
                   run: {
                     ...current.run,
                     revision: result.runRevision,
-                    feedbackCount: current.run.feedbackCount + (result.created ? 1 : 0),
+                    feedbackCount: current.run.feedbackCount + (result.created && result.feedbackRevision === 1 ? 1 : 0),
                   },
                 },
           );
@@ -484,10 +522,14 @@ export function RunInspectorContent({
         onLoadMore={loadMoreFacts}
       />
       <RunFeedbackSection
+        key={`${interactionIdentity}:${run.runId}`}
+        runId={run.runId}
+        form={feedbackForm}
+        onFormChange={setFeedbackForm}
         exposures={detail.exposures}
+        facts={detail.facts}
+        runOptions={feedbackRunOptions}
         feedbackOpen={feedbackOpen}
-        feedbackText={feedbackText}
-        feedbackTarget={feedbackTarget}
         feedbackResult={feedbackResult}
         feedbackError={feedbackError}
         saving={savingFeedback}
@@ -498,8 +540,6 @@ export function RunInspectorContent({
           setFeedbackAttempt(null);
           setFeedbackError(null);
         }}
-        onTargetChange={setFeedbackTarget}
-        onTextChange={setFeedbackText}
         onSave={saveFeedback}
       />
       <RunDeletionSection

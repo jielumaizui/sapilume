@@ -91,34 +91,45 @@ const connectorSource = readProduct('packages/contracts/src/agent-connector-cont
 const connectorMatch = connectorSource.match(/AGENT_CONNECTOR_CONTRACT_VERSION\s*=\s*(\d+)/u);
 if (!connectorMatch) throw new Error('AGENT_CONNECTOR_CONTRACT_VERSION is missing');
 const currentDocuments =
-  blueprintManifest.status?.p3_execution === undefined
+  blueprintManifest.status?.p4_execution !== undefined
     ? {
         productReadme: readProduct('README.md'),
         productAgents: readProduct('AGENTS.md'),
-        productExecutionRecord: readProduct('docs/p2-execution-record.md'),
+        productExecutionRecord: readProduct('docs/p4-execution-record.md'),
         blueprintReadme: readBlueprint('README.md'),
         blueprintAgents: readBlueprint('AGENTS.md'),
-        currentArchitectureBaseline: readBlueprint('00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md'),
-        currentArchitectureDecision: readBlueprint('00-入口与当前架构/2026-08-10-Sapilume-P1重构重启与旧GCS-01退役裁决-v1.md'),
-        windowsSupportDecision: readBlueprint('00-入口与当前架构/2026-08-23-Sapilume-Windows-x64唯一支持与ARM64退出裁决-v1.md'),
         domainLanguage: readBlueprint('CONTEXT.md'),
-        currentDesign: readBlueprint('02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md'),
-        fullV1ReliabilityDesign: readBlueprint('02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md'),
-        currentPlan: readBlueprint('03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md'),
-        p2ExecutionHandoff: readBlueprint('03-P2实施计划/2026-08-17-Sapilume-P2完整执行交接-v3.md'),
-        fullV1ReliabilityPlan: readBlueprint('03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md'),
+        currentDesign: readBlueprint('02-P4详细设计/2026-09-16-Sapilume-P4受控Evolution与产品成熟度详细设计-v1.md'),
+        currentPlan: readBlueprint('03-P4实施计划/2026-09-16-Sapilume-P4受控Evolution与产品成熟度实施计划-v1.md'),
       }
-    : {
-        productReadme: readProduct('README.md'),
-        productAgents: readProduct('AGENTS.md'),
-        productExecutionRecord: readProduct('docs/p3-execution-record.md'),
-        blueprintReadme: readBlueprint('README.md'),
-        blueprintAgents: readBlueprint('AGENTS.md'),
-        currentArchitectureBaseline: readBlueprint('00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md'),
-        domainLanguage: readBlueprint('CONTEXT.md'),
-        currentDesign: readBlueprint('02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md'),
-        currentPlan: readBlueprint('03-P3实施计划/2026-09-14-Sapilume-P3任务认知闭环与真实Action准入实施计划-v1.md'),
-      };
+    : blueprintManifest.status?.p3_execution === undefined
+      ? {
+          productReadme: readProduct('README.md'),
+          productAgents: readProduct('AGENTS.md'),
+          productExecutionRecord: readProduct('docs/p2-execution-record.md'),
+          blueprintReadme: readBlueprint('README.md'),
+          blueprintAgents: readBlueprint('AGENTS.md'),
+          currentArchitectureBaseline: readBlueprint('00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md'),
+          currentArchitectureDecision: readBlueprint('00-入口与当前架构/2026-08-10-Sapilume-P1重构重启与旧GCS-01退役裁决-v1.md'),
+          windowsSupportDecision: readBlueprint('00-入口与当前架构/2026-08-23-Sapilume-Windows-x64唯一支持与ARM64退出裁决-v1.md'),
+          domainLanguage: readBlueprint('CONTEXT.md'),
+          currentDesign: readBlueprint('02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md'),
+          fullV1ReliabilityDesign: readBlueprint('02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md'),
+          currentPlan: readBlueprint('03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md'),
+          p2ExecutionHandoff: readBlueprint('03-P2实施计划/2026-08-17-Sapilume-P2完整执行交接-v3.md'),
+          fullV1ReliabilityPlan: readBlueprint('03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md'),
+        }
+      : {
+          productReadme: readProduct('README.md'),
+          productAgents: readProduct('AGENTS.md'),
+          productExecutionRecord: readProduct('docs/p3-execution-record.md'),
+          blueprintReadme: readBlueprint('README.md'),
+          blueprintAgents: readBlueprint('AGENTS.md'),
+          currentArchitectureBaseline: readBlueprint('00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md'),
+          domainLanguage: readBlueprint('CONTEXT.md'),
+          currentDesign: readBlueprint('02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md'),
+          currentPlan: readBlueprint('03-P3实施计划/2026-09-14-Sapilume-P3任务认知闭环与真实Action准入实施计划-v1.md'),
+        };
 
 const snapshot = {
   manifest: blueprintManifest,
@@ -143,9 +154,11 @@ const snapshot = {
     sha256: createHash('sha256').update(restoreSchemaClassificationBytes, 'utf8').digest('hex'),
     registry: JSON.parse(restoreSchemaClassificationBytes),
     design:
-      blueprintManifest.status?.p3_execution === undefined
-        ? readBlueprint('03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md')
-        : currentDocuments.currentPlan,
+      blueprintManifest.status?.p4_execution !== undefined
+        ? currentDocuments.currentPlan
+        : blueprintManifest.status?.p3_execution === undefined
+          ? readBlueprint('03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md')
+          : currentDocuments.currentPlan,
   },
   connectorRuntime: {
     sharedContract: connectorSource,

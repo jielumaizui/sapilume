@@ -23,6 +23,7 @@ process.on('message', (request) => {
     generation: request.generation,
     outcome: 'READY',
     candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
+    protectedCount: 0,
     trace: {
       evaluatedAtMs: request.evaluatedAtMs,
       cognitionWatermark: 7,

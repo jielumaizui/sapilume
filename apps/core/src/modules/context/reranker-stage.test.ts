@@ -111,6 +111,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
     cognitionWatermark: '2',
     contextWatermark: 3,
     candidateRefs: candidates.map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId })),
+    protectedCount: 0,
     retrievalTrace: {
       evaluatedAtMs: 10,
       cognitionWatermark: '2',
@@ -206,6 +207,27 @@ describe('RerankerStage exact-purpose InputCut', () => {
     expect(wire.candidates.map(({ text }) => text)).toEqual(['first', 'second']);
     expect(JSON.stringify(wire)).not.toMatch(/revision-|cognition-|source-|permission|deletion|provenance/iu);
     expect(rerank.mock.calls[0]![1].signal).toBe(signal);
+  });
+
+  it('never sends or reorders a protected Context anchor', async () => {
+    grantRerank();
+    const third = revision('revision-3', 'third');
+    currentCandidates = [...candidates, third];
+    const selected = selection();
+    const result = await stage().rerank({
+      selection: {
+        ...selected,
+        candidateRefs: [...selected.candidateRefs, { revisionId: third.revisionId, cognitionId: third.cognitionId }],
+        protectedCount: 1,
+      },
+      queryText: 'which item applies?',
+      deadlineMs: 1_000,
+      signal: new AbortController().signal,
+      recheckEligibility,
+    });
+
+    expect(result.candidateRefs.map(({ revisionId }) => revisionId)).toEqual(['revision-1', 'revision-3', 'revision-2']);
+    expect(rerank.mock.calls[0]?.[0].candidates.map(({ text }) => text)).toEqual(['second', 'third']);
   });
 
   it('discards a remote order when its exact grant drifts in flight', async () => {

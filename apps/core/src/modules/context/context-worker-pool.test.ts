@@ -55,6 +55,7 @@ describe('Context worker pool', () => {
       cognitionWatermark: '7',
       contextWatermark: 11,
       candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
+      protectedCount: 0,
       retrievalTrace: {
         evaluatedAtMs: expect.any(Number),
         cognitionWatermark: '7',

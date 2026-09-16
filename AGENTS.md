@@ -1,9 +1,12 @@
 # Sapilume 代码仓库工作指引
 
-> 当前活动状态：P3-00—P3-06 已完成本地实现和完整验收。当前 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；P3-07 Windows x64 独立平台验证在产品 `97930b2b0dec1896b819aac5784182a73d60de79` 与蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` 的完整 R3 中 17/17 cell PASS。该状态只覆盖记录的 Windows 10.0.19045 x64、原生版本、隔离 profile、合成内容与测试授权，不能代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。蓝图 manifest 是跨仓状态 owner，P3 事实由 `docs/p3-execution-record.md` 保存；production trust/signing、actual reset、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
+> 当前执行投影：`P4_01_IMPLEMENTED / P4_02_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0037 / CONNECTOR_V15`
+> P4-00已完成起点核对，P4-01已在原SE/AR/CT及Run Inspector链路完成本地验收；产品事实见`docs/p4-execution-record.md`，蓝图manifest为跨仓投影owner。
+
+> P3历史状态：P3-00—P3-06 已完成本地实现和完整验收。P3历史 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；P3-07 Windows x64 独立平台验证在产品 `97930b2b0dec1896b819aac5784182a73d60de79` 与蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` 的完整 R3 中 17/17 cell PASS。该状态只覆盖记录的 Windows 10.0.19045 x64、原生版本、隔离 profile、合成内容与测试授权，不能代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。蓝图 manifest 是跨仓状态 owner，P3 事实由 `docs/p3-execution-record.md` 保存；production trust/signing、actual reset、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v6","currentSlice":"P3_LOCAL_IMPLEMENTED","nextSlice":"P3_07_NOT_STARTED","migrationRange":"0001-0036","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED"}}
+{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_01_IMPLEMENTED","nextSlice":"P4_02_NOT_STARTED","migrationRange":"0001-0037","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"NOT_STARTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 ## 权威输入
@@ -11,19 +14,21 @@
 - 系统蓝图仓库：`/Users/zhuwei/Desktop/sapilume系统蓝图`
 - 当前架构：`/Users/zhuwei/Desktop/sapilume系统蓝图/00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md`
 - 当前领域语言：`/Users/zhuwei/Desktop/sapilume系统蓝图/CONTEXT.md`
+- 当前 P4 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P4详细设计/2026-09-16-Sapilume-P4受控Evolution与产品成熟度详细设计-v1.md`
+- 当前 P4 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P4实施计划/2026-09-16-Sapilume-P4受控Evolution与产品成熟度实施计划-v1.md`
 - 当前 P3 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P3实施计划/2026-09-14-Sapilume-P3任务认知闭环与真实Action准入实施计划-v1.md`
 - 当前 P3 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md`
 - 当前 P2 实施计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P2实施计划/2026-08-17-Sapilume-P2可信认知与本地可靠性实施计划-v5.md`
 - 当前 P2 详细设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P2详细设计/2026-08-17-Sapilume-P2可信认知与本地可靠性详细设计-v5.md`
 - P1 已完成计划：`/Users/zhuwei/Desktop/sapilume系统蓝图/03-P1实施计划/2026-08-10-Sapilume-P1全局认知空间局部重构实施计划-v1.md`
 - P1 已完成设计：`/Users/zhuwei/Desktop/sapilume系统蓝图/02-P1详细设计/2026-08-10-Sapilume-P1全局认知空间局部重构详细设计-v1.md`
-- 当前产品执行记录：`docs/p3-execution-record.md`；P2 历史/Windows 证据：`docs/p2-execution-record.md`
+- 当前产品执行记录：`docs/p4-execution-record.md`；P3、P2 历史证据分别见 `docs/p3-execution-record.md`、`docs/p2-execution-record.md`
 
 必须先按根 README 的顺序完整阅读这些文件。桌面设计仓库是设计真值，本仓库是产品代码真值；不得在两个仓库复制同一份设计或源码。
 
 ## 当前实施边界
 
-- P3-00—P3-06 已本地实现并通过完整验收；P3-07 独立平台验证尚未开始。既有 Run archive/Inspector/transport/cache 承担有界筛选与分页、历史 Exposure/Pack 精确阅读、诚实状态、反馈交互保持、请求代次失效、焦点恢复和浏览器可访问性；独立 Run 性能 leaf 已以真实 Core/SQLite/HTTP、1000 Run × 3 Exposure、每 Run 20 条 Context revision refs 与 5 条 Source/feedback refs 纳入根性能门。不持久化 URL/native 临时文本/反馈草稿，不建第二 client、推送或轮询服务。
+- P3-00—P3-06 是已本地验收的历史能力；P4按当前详细设计与实施计划从00到09推进，当前P4-01已完成本地切片验收，下一项为P4-02。既有 Run archive/Inspector/transport/cache 承担有界筛选与分页、历史 Exposure/Pack 精确阅读、诚实状态、反馈交互保持、请求代次失效、焦点恢复和浏览器可访问性；独立 Run 性能 leaf 已以真实 Core/SQLite/HTTP、1000 Run × 3 Exposure、每 Run 20 条 Context revision refs 与 5 条 Source/feedback refs 纳入根性能门。不持久化 URL/native 临时文本/反馈草稿，不建第二 client、推送或轮询服务。
 - P2 产品实施按固定 C → E → D → F → G → H → I 推进：C、E、D、F、G、H 已本地验证。I 的 remote 分母固定为 1 个 same-commit x64 shared preflight 先通过，再展开 7 个 x64 suites；完整 8 cells 与至少一个 x64 实机证据都不得由本地门、workflow 存在或 mock 代替。Windows ARM64 不受支持，不进入工具链、workflow、receipt、standing 或实机分母。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径。每个问题先冻结完整分母，再按共同根因修复；远程发布和实机动作必须在 I 的明确用户授权断点后执行。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。
@@ -35,7 +40,7 @@
 - 原始历史按 Agent、native session 和 range 分别解析并优先使用；只有确实找不到原始记录时才能提出压缩候选，必须先明确通知具体 Agent/范围和保真度并取得用户确认。
 - LLM/Embedding/Reranker 只走用户分别配置的远程服务；合成 smoke 后激活，真实内容需 exact remote DataUse grant。删除 Transformers.js、本地模型/cache/runtime；officeParser 与 sqlite-vec 是本地非模型组件。
 - 不下载或创建本地 Windows VM。Windows x64 为唯一正式支持的 Windows 平台，承担 shared preflight、六个 Agent、Core lifecycle 与至少一个真实 x64 整机验收；Windows ARM64 不受支持，也不得作为发布阻断条件。P2 只用 test keys 验证包签名协议，不生成 production 私钥。
-- 授权边界：本轮只授权 GitHub 私有产品仓设置、产品 push 与 remote Windows CI；不读取真实用户内容，不触碰当前用户任何 Agent profile/hook/plugin/MCP、LaunchAgent/Keychain/Windows startup，不迁移 Obsidian，不 cutover 或 release。触及物理 Windows 或其余对象前必须报告精确对象并取得单独明确授权。
+- 授权边界：2026-09-16用户已授权P4普通本地产品实施、合成数据验证、事实文档同步与本地提交。当前用户profile/真实内容、真实远程费用、Keychain/launchd实测、remote CI/物理Windows、实际reset、production signing、push、cutover或release仍各需精确对象授权；旧会话的push/CI授权不延续。
 - 实际 test-data reset 也不在 G3 一般授权内：必须先报告精确 realpath、文件/字节/hash、恢复副本和 plan digest，再取得单独批准。
 
 ## F0/F1 历史边界（已闭合，只作回归参照）

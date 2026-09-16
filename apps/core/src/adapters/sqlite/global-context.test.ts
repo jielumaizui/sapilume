@@ -265,6 +265,7 @@ describe('global Context repository', () => {
         packIdentity: 'pack-identity-1',
       }),
     ).toBeNull();
-    expect(database.get(`SELECT state FROM ct_work_receipts`)).toEqual({ state: 'completed' });
+    expect(database.get(`SELECT state FROM ct_work_receipts WHERE receipt_kind = 'SOURCE_INVALIDATION'`)).toEqual({ state: 'completed' });
+    expect(database.get(`SELECT state FROM ct_work_receipts WHERE receipt_kind = 'PACK_EXPIRY'`)).toEqual({ state: 'pending' });
   });
 });

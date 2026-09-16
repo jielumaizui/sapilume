@@ -168,6 +168,7 @@ function setup(
         cognitionWatermark: '0',
         contextWatermark: 0,
         candidateRefs: [{ revisionId: 'revision-1', cognitionId: 'cognition-1' }],
+        protectedCount: 0,
         retrievalTrace: {
           evaluatedAtMs: 30,
           cognitionWatermark: '0',

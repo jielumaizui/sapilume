@@ -62,6 +62,60 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
   }
+
+  findUserCommandReceipt(commandId: string) {
+    const row = this.db.get<{
+      command_id: string;
+      feedback_id: string | null;
+      typed_kind: 'PLAIN' | 'TASK_OUTCOME_V1';
+      source_id: string;
+      source_revision_id: string;
+      evidence_span_id: string;
+      command_fingerprint: string | null;
+    }>(
+      `SELECT command_id, feedback_id, typed_kind, source_id, source_revision_id,
+              evidence_span_id, command_fingerprint
+       FROM se_user_command_receipts WHERE command_id = ?`,
+      commandId,
+    );
+    return row === undefined
+      ? null
+      : {
+          commandId: row.command_id,
+          feedbackId: row.feedback_id,
+          typedKind: row.typed_kind,
+          sourceId: row.source_id,
+          sourceRevisionId: row.source_revision_id,
+          evidenceSpanId: row.evidence_span_id,
+          commandFingerprint: row.command_fingerprint,
+        };
+  }
+
+  insertUserCommandReceipt(input: {
+    readonly commandId: string;
+    readonly feedbackId: string | null;
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1';
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+    readonly commandFingerprint: string;
+    readonly createdAtMs: number;
+  }): void {
+    this.db.run(
+      `INSERT INTO se_user_command_receipts (
+         command_id, feedback_id, typed_kind, source_id, source_revision_id,
+         evidence_span_id, command_fingerprint, created_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      input.commandId,
+      input.feedbackId,
+      input.typedKind,
+      input.sourceId,
+      input.sourceRevisionId,
+      input.evidenceSpanId,
+      input.commandFingerprint,
+      input.createdAtMs,
+    );
+  }
   findRevisionById(sourceRevisionId: string): SourceRevisionRecord | null {
     return revisionFromRow(this.db.get<RevisionRow>(`SELECT ${REVISION_COLUMNS} FROM se_source_revisions WHERE source_revision_id = ?`, sourceRevisionId));
   }

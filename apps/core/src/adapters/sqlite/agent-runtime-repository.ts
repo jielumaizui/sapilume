@@ -319,7 +319,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     if (runIds.length === 0) return new Map();
     const placeholders = runIds.map(() => '?').join(', ');
     const rows = this.db.all<{ run_id: string; feedback_count: number }>(
-      `SELECT run_id, COUNT(*) AS feedback_count
+      `SELECT run_id, COUNT(DISTINCT source_id) AS feedback_count
        FROM ar_run_fact_links
        WHERE kind = 'USER_FEEDBACK' AND run_id IN (${placeholders})
        GROUP BY run_id`,

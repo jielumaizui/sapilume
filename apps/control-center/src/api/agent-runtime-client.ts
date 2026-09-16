@@ -14,6 +14,7 @@ import {
   type AgentRunEndCoordinationResponse,
   type AgentRunFactsResponse,
   type AgentRunFeedbackResponse,
+  type AgentRunFeedbackCommand,
   type AgentRunsResponse,
   type AgentRunSuggestionDismissalResponse,
 } from '@sapilume/core/control-center/agent-runtime-contract';
@@ -53,10 +54,7 @@ export class AgentRuntimeClient {
     return this.transport.read(AgentRunFactsResponseSchema, `/api/v1/agent-runs/${encodeURIComponent(runId)}/facts`, queryOf({ cursor, limit: 50 }), signal);
   }
 
-  recordFeedback(
-    runId: string,
-    input: { readonly exposureId: string | null; readonly commandId: string; readonly text: string },
-  ): Promise<AgentRunFeedbackResponse> {
+  recordFeedback(runId: string, input: AgentRunFeedbackCommand): Promise<AgentRunFeedbackResponse> {
     return this.transport.enqueueCommand(`agent-run:${runId}`, async () =>
       AgentRunFeedbackResponseSchema.parse(await this.transport.command(`/api/v1/agent-runs/${encodeURIComponent(runId)}/feedback`, input)),
     );

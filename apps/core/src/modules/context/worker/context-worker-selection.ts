@@ -119,11 +119,28 @@ function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionR
   const relation = relationCandidates(db, snapshot.relation, relationSeeds, laneLimit);
   const relationState: RetrievalRelationState = relationSeeds.length === 0 ? 'NOT_USED_NO_SEEDS' : relation.length === 0 ? 'NOT_USED_NO_MATCHES' : 'USED';
   const continuous = request.consumer === 'CONTEXT' ? continuousCandidates(db, snapshot.relation, request.limit) : [];
-  const candidateRefs = rankCandidates(db, request, lexical, vector, relation, continuous);
+  const protectedRefs = request.consumer === 'CONTEXT' ? protectedCandidates(db, snapshot.relation, lexical, Math.min(request.limit, 80)) : [];
+  const protectedIds = new Set(protectedRefs.map(({ revisionId }) => revisionId));
+  const ordinary = rankCandidates(db, request, lexical, vector, relation, continuous, request.limit + protectedRefs.length)
+    .filter(({ revisionId }) => !protectedIds.has(revisionId))
+    .slice(0, request.limit - protectedRefs.length);
+  const candidateRefs = [...protectedRefs, ...ordinary];
+  const rankIn = (lane: readonly RankedCandidate[], revisionId: string): number | null => {
+    const index = lane.findIndex((candidate) => candidate.revisionId === revisionId);
+    return index < 0 ? null : index + 1;
+  };
   return {
     ...base,
     outcome: 'READY',
-    candidateRefs: [...candidateRefs],
+    candidateRefs,
+    protectedCount: protectedRefs.length,
+    candidateRanks: candidateRefs.map(({ revisionId }) => ({
+      revisionId,
+      lexical: rankIn(lexical, revisionId),
+      vector: rankIn(vector, revisionId),
+      relation: rankIn(relation, revisionId),
+      continuous: rankIn(continuous, revisionId),
+    })),
     trace: {
       evaluatedAtMs: request.evaluatedAtMs,
       cognitionWatermark: snapshot.owner.watermark,
@@ -356,6 +373,40 @@ function continuousCandidates(db: SqliteDatabase, eligibleRelation: RetrievalEli
     }));
 }
 
+function protectedCandidates(
+  db: SqliteDatabase,
+  eligibleRelation: RetrievalEligibilitySnapshot['relation'],
+  lexical: readonly RankedCandidate[],
+  limit: number,
+): readonly { revisionId: string; cognitionId: string }[] {
+  return db
+    .all<{ revision_id: string; cognition_id: string }>(
+      `WITH eligible AS (${eligibleRelation.sql}), lexical_rank AS (
+         SELECT json_extract(value, '$.revisionId') AS revision_id,
+                CAST(key AS INTEGER) AS ordinal FROM json_each(?)
+       )
+       SELECT eligible.revision_id, eligible.cognition_id
+       FROM eligible
+       JOIN cg_revisions AS revision ON revision.cognitive_revision_id = eligible.revision_id
+       LEFT JOIN lexical_rank ON lexical_rank.revision_id = eligible.revision_id
+       WHERE revision.cognition_type IN ('UserDirective', 'UserDecision', 'UserPreference')
+          OR EXISTS (
+            SELECT 1 FROM cg_relations AS relation
+            WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
+              AND (relation.from_revision_id = eligible.revision_id OR relation.to_revision_id = eligible.revision_id)
+          )
+       ORDER BY CASE revision.cognition_type
+                  WHEN 'UserDirective' THEN 0 WHEN 'UserDecision' THEN 1
+                  WHEN 'UserPreference' THEN 2 ELSE 3 END,
+                lexical_rank.ordinal IS NULL, lexical_rank.ordinal, eligible.revision_id
+       LIMIT ?`,
+      ...eligibleRelation.parameters,
+      JSON.stringify(lexical),
+      limit,
+    )
+    .map((row) => ({ revisionId: row.revision_id, cognitionId: row.cognition_id }));
+}
+
 function mergeLaneScores(...lanes: readonly (readonly RankedCandidate[])[]): readonly RankedCandidate[] {
   const merged = new Map<string, RankedCandidate>();
   for (const lane of lanes) {
@@ -553,6 +604,7 @@ function rankCandidates(
   vector: readonly RankedCandidate[],
   relation: readonly RankedCandidate[],
   continuous: readonly RankedCandidate[],
+  limit: number,
 ): readonly { revisionId: string; cognitionId: string }[] {
   const candidates = mergeLaneScores(lexical, vector, relation, continuous);
   if (candidates.length === 0) return [];
@@ -612,7 +664,7 @@ function rankCandidates(
               created_at_ms DESC, revision_id LIMIT ?`,
       JSON.stringify(candidates),
       JSON.stringify(request.terms),
-      request.limit,
+      limit,
     )
     .map((row) => ({ revisionId: row.revision_id, cognitionId: row.cognition_id }));
 }

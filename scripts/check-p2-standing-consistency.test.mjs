@@ -539,6 +539,62 @@ test('accepts P3-01 through P3-06 without rewriting the unclosed P2 evidence his
   assert.match(validateP2Standing(snapshot).join('\n'), /classification registry or design is malformed/u);
 });
 
+test('projects P4 slices from the exact current matrix and rejects false completion', () => {
+  const status = reliabilityStatus({ currentSlice: 'P4_01_IN_PROGRESS', nextSlice: 'P4_02_NOT_STARTED' });
+  status.phase = 'P4_01_IN_PROGRESS_PROJECTED';
+  status.product_source = 'P4_01_IN_PROGRESS_PROJECTED';
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0037_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  status.connector_contract = 'CONNECTOR_V15';
+  status.p2_06_reliability = closedSnapshot().manifest.status.p2_06_reliability;
+  status.p2_06_reliability.local_slice_status.I = 'IN_PROGRESS';
+  status.p2_06_reliability.closureProductCommit = null;
+  status.p3_execution = {
+    local_slice_status: Object.fromEntries(['00', '01', '02', '03', '04', '05', '06'].map((slice) => [slice, 'IMPLEMENTED'])),
+  };
+  status.p4_execution = {
+    local_slice_status: {
+      '00': 'IMPLEMENTED',
+      '01': 'IN_PROGRESS',
+      '02': 'NOT_STARTED',
+      '03': 'NOT_STARTED',
+      '04': 'NOT_STARTED',
+      '05': 'NOT_STARTED',
+      '06': 'NOT_STARTED',
+      '07': 'NOT_STARTED',
+      '08': 'NOT_STARTED',
+      '09': 'NOT_STARTED',
+    },
+    restoreSchemaClassificationSha256: 'd'.repeat(64),
+    productExecutionRecord: 'docs/p4-execution-record.md',
+  };
+  const snapshot = reliabilitySnapshot(status);
+  snapshot.migrationIds = Array.from({ length: 37 }, (_, index) => index + 1);
+  snapshot.connectorVersion = 15;
+  snapshot.restoreSchemaClassification = {
+    ...closedSnapshot().restoreSchemaClassification,
+    sha256: 'd'.repeat(64),
+    registry: { ...closedSnapshot().restoreSchemaClassification.registry, schemaVersion: 37 },
+  };
+  snapshot.currentDocuments.current = p3StandingDocument(status);
+  assert.equal(currentStandingBlock(status).schemaVersion, 'sapilume.current-standing.v7');
+  assert.deepEqual(validateP2Standing(snapshot), []);
+
+  status.p4_execution.local_slice_status['01'] = 'IMPLEMENTED';
+  status.current_slice = 'P4_01_IMPLEMENTED';
+  status.phase = 'P4_01_IMPLEMENTED_PROJECTED';
+  status.product_source = 'P4_01_IMPLEMENTED_PROJECTED';
+  snapshot.currentDocuments.current = p3StandingDocument(status);
+  assert.deepEqual(validateP2Standing(snapshot), []);
+  status.p4_execution.local_slice_status['03'] = 'IMPLEMENTED';
+  assert.match(validateP2Standing(snapshot).join('\n'), /P4 execution matrix is invalid/u);
+  status.p4_execution.local_slice_status['03'] = 'NOT_STARTED';
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0038_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  assert.match(validateP2Standing(snapshot).join('\n'), /active migrations do not match the P4/u);
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0037_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  status.p4_execution.restoreSchemaClassificationSha256 = 'e'.repeat(64);
+  assert.match(validateP2Standing(snapshot).join('\n'), /classification digest drifted/u);
+});
+
 test('derives the C-in-progress summary from the reliability matrix and rejects a hand-edited summary', () => {
   const status = reliabilityStatus({
     currentSlice: 'P2_06C_PORTABLE_ARCHIVE_EXPORT_LOCAL_VERIFIED',

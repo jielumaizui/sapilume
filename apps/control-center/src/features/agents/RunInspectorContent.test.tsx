@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   endCoordination: vi.fn(),
   inspectRun: vi.fn(),
   listRunFacts: vi.fn(),
+  listRuns: vi.fn(),
   previewDeletion: vi.fn(),
   recordFeedback: vi.fn(),
   stopRun: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('../../api/agent-runtime-client', () => ({
     endCoordination: mocks.endCoordination,
     inspectRun: mocks.inspectRun,
     listRunFacts: mocks.listRunFacts,
+    listRuns: mocks.listRuns,
     previewDeletion: mocks.previewDeletion,
     recordFeedback: mocks.recordFeedback,
     stopRun: mocks.stopRun,
@@ -192,6 +194,7 @@ describe('RunInspectorContent', () => {
     mocks.contextPackExplanation.mockResolvedValue(explanation);
     mocks.inspectRun.mockResolvedValue(detail);
     mocks.listRunFacts.mockResolvedValue({ facts: [], nextCursor: null });
+    mocks.listRuns.mockResolvedValue({ items: [detail.run], nextCursor: null });
     mocks.previewDeletion.mockResolvedValue({
       runId: 'run-1',
       runRevision: 4,
@@ -205,7 +208,9 @@ describe('RunInspectorContent', () => {
       created: true,
       state: 'ACTIVE',
       runId: 'run-1',
+      runIds: ['run-1'],
       runRevision: 5,
+      feedbackRevision: 1,
       exposureId: 'exposure-1',
       commandId: '11111111-1111-4111-8111-111111111111',
       sourceId: 'feedback-source-1',
@@ -803,6 +808,45 @@ describe('RunInspectorContent', () => {
     expect(mocks.recordFeedback.mock.calls[0]?.[1]).toMatchObject({ exposureId: 'exposure-1', text: 'Keep this exact assessment.' });
     expect(container.textContent).toContain('Saved as a local Source · feedback-source-1');
     expect(container.textContent).toContain('Record feedback');
+  });
+
+  it('submits an explicit typed outcome across two chosen Runs without preselecting a positive label', async () => {
+    mocks.listRuns.mockResolvedValueOnce({
+      items: [detail.run, { ...detail.run, runId: 'run-2', createdAtMs: detail.run.createdAtMs - 1 }],
+      nextCursor: null,
+    });
+    await renderInspector();
+    await act(async () => button(container, 'Record feedback').click());
+    const mode = container.querySelector<HTMLSelectElement>('#run-feedback-mode')!;
+    await act(async () => {
+      mode.value = 'TYPED';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(container.querySelector<HTMLSelectElement>('#run-feedback-helpfulness')?.value).toBe('');
+    const second = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.parentElement?.textContent?.includes('run-2'),
+    )!;
+    await act(async () => second.click());
+    const helpfulness = container.querySelector<HTMLSelectElement>('#run-feedback-helpfulness')!;
+    await act(async () => {
+      helpfulness.value = 'NOT_HELPFUL';
+      helpfulness.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await act(async () => button(container, 'Save to Sources and link to run').click());
+    expect(mocks.recordFeedback).toHaveBeenCalledWith(
+      'run-1',
+      expect.objectContaining({
+        expectedFeedbackRevision: 0,
+        feedback: expect.objectContaining({
+          runIds: ['run-1', 'run-2'],
+          primaryExposureId: 'exposure-1',
+          contextHelpfulness: 'NOT_HELPFUL',
+          taskOutcome: null,
+          reasonCodes: [],
+          reportedBy: 'USER',
+        }),
+      }),
+    );
   });
 
   it('aborts an old fact page and never appends it after the Inspector switches Runs', async () => {

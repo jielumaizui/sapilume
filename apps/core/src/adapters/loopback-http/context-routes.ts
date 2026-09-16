@@ -35,6 +35,7 @@ export function registerContextRoutes(context: ContextRouteContext): void {
       cognitiveRevisionId: decision.revisionId,
       outcome: decision.outcome,
       reasonCodes: decision.reasonCodes,
+      delivery: decision.delivery ?? null,
       item:
         decision.item === null
           ? null

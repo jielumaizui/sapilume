@@ -36,7 +36,7 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
     SELECT schema_family AS family, payload_kind AS kind, schema_version AS version, restore_epoch AS epoch
     FROM sl_schema_metadata WHERE metadata_id = 1
   `);
-  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 36, epoch: 0 })) {
+  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 37, epoch: 0 })) {
     throw new Error('PORTABLE_STAGING_SCHEMA_INVALID');
   }
   for (const table of [
@@ -136,6 +136,7 @@ export function verifyPortableOwnerReferences(database: SqliteDatabase): void {
 export function verifyPortableAutoincrementSeeds(database: SqliteDatabase): void {
   const primaryKeys = new Map<string, string>([
     ['se_connector_turns', 'acceptance_seq'],
+    ['se_user_command_receipts', 'accepted_seq'],
     ['ct_evidence_qa_qualifications', 'qualification_sequence'],
     ['cg_topic_memberships', 'membership_seq'],
     ['cg_collection_items', 'item_seq'],
@@ -203,7 +204,7 @@ export async function restorePortableArchiveToStaging(input: {
       },
       signal: input.signal,
     });
-    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 36) {
+    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 37) {
       throw new Error('PORTABLE_ARCHIVE_SCHEMA_UNSUPPORTED');
     }
     sourceEvidence.finalize(archive.cutCreatedAtMs);

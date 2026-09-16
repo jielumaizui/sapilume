@@ -7,6 +7,7 @@ const preRerankSelection = (): PreRerankCandidateSelection => ({
   cognitionWatermark: '1',
   contextWatermark: 2,
   candidateRefs: [{ cognitionId: 'cognition-1', revisionId: 'revision-1' }],
+  protectedCount: 0,
   retrievalTrace: {
     evaluatedAtMs: 10,
     cognitionWatermark: '1',

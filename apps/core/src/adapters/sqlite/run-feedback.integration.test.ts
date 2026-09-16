@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -121,6 +122,7 @@ describe('Run feedback owner transaction', () => {
       dataLifecycle: core.stack.dataLifecycle,
       sourceEvidence: core.stack.sourceEvidence,
       agentRuntime: core.stack.agentRuntime,
+      context: core.stack.context,
       checkpoint: (current) => {
         if (current === checkpoint) throw new Error(`fault:${checkpoint}`);
       },
@@ -164,6 +166,137 @@ describe('Run feedback owner transaction', () => {
     expect(() => core.stack.runFeedback.record({ ...input, commandId: '66666666-6666-4666-8666-666666666666', exposureId: 'other-run-exposure' })).toThrowError(
       expect.objectContaining({ code: 'RUN_FEEDBACK_TARGET_MISMATCH' }),
     );
+  });
+
+  it('links one typed outcome to two Runs, rejects a changed retry, and revises the same Source with CAS', async () => {
+    const { core, run, connection } = await fixture();
+    const second = core.stack.agentRuntime.ensureNativeRun({
+      turnId: 'feedback-second-turn',
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'feedback-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'feedback-session',
+      nativeTurnId: 'feedback-second-native-turn',
+    }).record;
+    const feedback = {
+      kind: 'TaskOutcomeFeedbackV1' as const,
+      feedbackId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      runIds: [run.runId, second.runId],
+      primaryExposureId: null,
+      contextHelpfulness: 'NOT_HELPFUL' as const,
+      taskOutcome: 'PARTIAL' as const,
+      reasonCodes: ['MISSING_CONTEXT' as const],
+      itemJudgments: [],
+      note: 'The result missed the active instruction.',
+      reportedBy: 'USER' as const,
+    };
+    const input = {
+      userId: core.stack.userControl.getState().userId,
+      runId: run.runId,
+      commandId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      expectedFeedbackRevision: 0,
+      feedback,
+    };
+    const first = core.stack.runFeedback.record(input);
+    expect(first).toMatchObject({ created: true, runIds: feedback.runIds, feedbackRevision: 1 });
+    expect(core.stack.runFeedback.record(input)).toEqual({ ...first, created: false });
+    expect(core.stack.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE command_id = ?`, input.commandId)?.count).toBe(2);
+    expect(() =>
+      core.stack.runFeedback.record({
+        ...input,
+        feedback: { ...feedback, runIds: [run.runId] },
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'RUN_FEEDBACK_CONFLICT' }));
+    const revised = core.stack.runFeedback.record({
+      ...input,
+      commandId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      expectedFeedbackRevision: 1,
+      feedback: { ...feedback, contextHelpfulness: 'HARMFUL', note: 'Correction after review.' },
+    });
+    expect(revised).toMatchObject({ created: true, sourceId: first.sourceId, feedbackRevision: 2 });
+    expect(revised.sourceRevisionId).not.toBe(first.sourceRevisionId);
+    expect(core.stack.agentRuntime.feedbackCountsForRuns([run.runId, second.runId]).get(run.runId)).toBe(1);
+    expect(() =>
+      core.stack.runFeedback.record({
+        ...input,
+        commandId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        expectedFeedbackRevision: 2,
+        feedback: { ...feedback, runIds: [run.runId], note: 'Cannot silently change associated Runs.' },
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'RUN_FEEDBACK_CONFLICT' }));
+    expect(() =>
+      core.stack.runFeedback.record({
+        ...input,
+        commandId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        expectedFeedbackRevision: 1,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'RUN_FEEDBACK_CONFLICT' }));
+  });
+
+  it('links twenty Runs once and rejects a twenty-first or a deleted member atomically', async () => {
+    const { core, run, connection } = await fixture();
+    const runs = [
+      run,
+      ...Array.from(
+        { length: 20 },
+        (_, index) =>
+          core.stack.agentRuntime.ensureNativeRun({
+            turnId: `feedback-group-turn-${index}`,
+            agentRegistrationId: connection.agentRegistrationId,
+            connectorInstallationId: 'feedback-installation',
+            agentSessionGeneration: 1,
+            nativeSessionId: 'feedback-session',
+            nativeTurnId: `feedback-group-native-turn-${index}`,
+          }).record,
+      ),
+    ];
+    const userId = core.stack.userControl.getState().userId;
+    const feedback = {
+      kind: 'TaskOutcomeFeedbackV1' as const,
+      feedbackId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      runIds: runs.slice(0, 20).map(({ runId }) => runId),
+      primaryExposureId: null,
+      contextHelpfulness: null,
+      taskOutcome: 'PARTIAL' as const,
+      reasonCodes: [],
+      itemJudgments: [],
+      note: '',
+      reportedBy: 'USER' as const,
+    };
+    const input = {
+      userId,
+      runId: run.runId,
+      commandId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      expectedFeedbackRevision: 0,
+      feedback,
+    };
+    expect(() => core.stack.runFeedback.record({ ...input, feedback: { ...feedback, runIds: runs.map(({ runId }) => runId) } })).toThrowError(
+      expect.objectContaining({ code: 'RUN_FEEDBACK_INVALID' }),
+    );
+    expect(core.stack.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_user_command_receipts`)?.count).toBe(0);
+    const saved = core.stack.runFeedback.record(input);
+    expect(saved.runIds).toHaveLength(20);
+    expect(core.stack.runFeedback.record(input)).toEqual({ ...saved, created: false });
+    expect(core.stack.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE kind='USER_FEEDBACK'`)?.count).toBe(20);
+
+    const deleted = runs[19]!;
+    core.stack.db.transaction(() =>
+      core.stack.dataLifecycle.beginAgentRunDeletion({
+        operationId: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        runId: deleted.runId,
+        runKey: deleted.runKey,
+        requestFingerprint: createHash('sha256').update('feedback-deletion-test').digest('hex'),
+      }),
+    );
+    expect(() =>
+      core.stack.runFeedback.record({
+        ...input,
+        commandId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        expectedFeedbackRevision: 1,
+      }),
+    ).toThrowError(expect.objectContaining({ code: 'RUN_FEEDBACK_RUN_DELETED' }));
+    expect(core.stack.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_user_command_receipts`)?.count).toBe(1);
+    expect(core.stack.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE kind='USER_FEEDBACK'`)?.count).toBe(20);
   });
 
   it('round-trips the production feedback Source without restoring Run links or command grants', async () => {

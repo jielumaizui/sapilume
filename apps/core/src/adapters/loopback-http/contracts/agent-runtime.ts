@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { RunFactLinkViewSchema, RunSuggestionReasonSchema } from '../../../modules/agent-runtime/agent-runtime-contract.js';
 import { ContextDeliveryOutcomeSchema } from '../../../modules/agent-runtime/agent-runtime-contract.js';
+import { TaskOutcomeFeedbackV1Schema } from '../../../modules/source-evidence/task-outcome-feedback.js';
 
 export const AgentRunSummarySchema = z
   .object({
@@ -81,7 +82,7 @@ export const AgentRunDetailResponseSchema = z
   .strict();
 export type AgentRunDetailResponse = z.infer<typeof AgentRunDetailResponseSchema>;
 
-export const AgentRunFeedbackCommandSchema = z
+const PlainRunFeedbackCommandSchema = z
   .object({
     exposureId: z.string().min(1).nullable(),
     commandId: z.string().uuid(),
@@ -92,12 +93,32 @@ export const AgentRunFeedbackCommandSchema = z
     if ([...command.text].length > 4_000) context.addIssue({ code: 'custom', path: ['text'], message: 'feedback exceeds 4000 Unicode scalars' });
   });
 
+export const AgentRunFeedbackCommandSchema = z.union([
+  PlainRunFeedbackCommandSchema,
+  z
+    .object({
+      commandId: z.string().uuid(),
+      expectedFeedbackRevision: z.number().int().nonnegative(),
+      feedback: TaskOutcomeFeedbackV1Schema,
+    })
+    .strict()
+    .superRefine((command, context) => {
+      if (new TextEncoder().encode(JSON.stringify(command.feedback)).byteLength > 8_192) {
+        context.addIssue({ code: 'custom', path: ['feedback'], message: 'typed feedback exceeds 8 KiB' });
+      }
+    }),
+]);
+export type AgentRunFeedbackCommand = z.infer<typeof AgentRunFeedbackCommandSchema>;
+export type { TaskOutcomeFeedbackV1 } from '../../../modules/source-evidence/task-outcome-feedback.js';
+
 export const AgentRunFeedbackResponseSchema = z
   .object({
     created: z.boolean(),
     state: z.enum(['ACTIVE', 'DELETED']),
     runId: z.string().min(1),
+    runIds: z.array(z.string().min(1)).min(1).max(20),
     runRevision: z.number().int().min(1),
+    feedbackRevision: z.number().int().min(1),
     exposureId: z.string().min(1).nullable(),
     commandId: z.string().uuid(),
     sourceId: z.string().min(1),

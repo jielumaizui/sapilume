@@ -95,6 +95,15 @@ export function RunContextExplanation({
                   : text(locale, '未加入 Context', 'Excluded from Context')}
               </strong>
               <p>{decision.reasonCodes.join(' · ')}</p>
+              {decision.delivery === null || decision.delivery === undefined ? null : (
+                <p>
+                  {decision.delivery.renderedLine
+                    ? text(locale, '原文已提供给 Agent', 'Original line provided to Agent')
+                    : decision.delivery.usedForQa
+                      ? text(locale, '用于回答依据；原文未逐字提供', 'Used as answer evidence; original line not provided verbatim')
+                      : text(locale, '未用于回答', 'Not used for the answer')}
+                </p>
+              )}
               {decision.cognitiveRevisionId === null ? null : (
                 <p>
                   {text(locale, '历史版本', 'Historical revision')} · {decision.cognitiveRevisionId}

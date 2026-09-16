@@ -366,6 +366,22 @@ describe('readonly Context candidate selection', () => {
     });
   });
 
+  it('reserves Context capacity for an eligible directive before ordinary lexical ranking without changing Search', () => {
+    grant('agent-1');
+    addRevision({ id: 'directive', statement: 'Always verify the canonical owner.', type: 'UserDirective' });
+    addRevision({ id: 'ordinary', statement: 'Deployment notes with an exact lexical match.' });
+    markProjectionCurrent(2);
+
+    expect(selectContextCandidates(database, request({ limit: 1 }))).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'directive', cognitionId: 'cognition-directive' }],
+    });
+    expect(selectContextCandidates(database, { ...searchRequest(), limit: 1 })).toMatchObject({
+      outcome: 'READY',
+      candidateRefs: [{ revisionId: 'ordinary', cognitionId: 'cognition-ordinary' }],
+    });
+  });
+
   it('applies hard eligibility before the candidate limit', () => {
     grant('agent-1');
     addRevision({ id: 'aaa-denied', statement: 'Deployment alpha.' });

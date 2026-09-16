@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
+import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../../adapters/sqlite/context-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
@@ -20,8 +21,9 @@ import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { canonicalDataUseScopeJson, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { type CognitionModelProfile, freezeModelDestination } from '../user-control/user-control-contract.js';
 import { Context, ContextCommitRejected, ContextStateCorrupt } from './context.js';
+import { ContextConfiguration } from './context-configuration.js';
 import type { ContextCandidateSelection, ContextDependencies, ContextRequest } from './context-contract.js';
-import { ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
+import { CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
 import { RerankerStage } from './reranker-stage.js';
 import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERM_MAX_CHARS } from './retrieval-terms.js';
 
@@ -179,6 +181,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
           cognitionWatermark: appliedWatermark,
           contextWatermark: 0,
           candidateRefs,
+          protectedCount: 0,
           retrievalTrace: {
             evaluatedAtMs: nowMs,
             cognitionWatermark: appliedWatermark,
@@ -547,6 +550,30 @@ describe('global Context owner', () => {
     }
   });
 
+  it('keeps a selected directive when an answer fits alone but not alongside its protected line', async () => {
+    const answer: ContextDependencies['evidenceAnswer'] = {
+      answer: async () => ({
+        kind: 'ANSWER',
+        claims: [{ text: 'The source supports this answer with an exact citation.', evidenceSpanIds: ['span-1'] }],
+        qualificationId: 'qualification-test',
+        bindingDigest: 'b'.repeat(64),
+        retrievalMode: 'L1V0N0R0',
+        permissionId: 'evidence-grant',
+        permissionGeneration: 1,
+      }),
+      qualify: async () => undefined,
+      status: () => ({ state: 'QUALIFIED', qualifiedModes: 1, executableModes: 1, modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null }),
+      isCurrent: () => true,
+    };
+    const { context, setRevisions } = harness(answer);
+    setRevisions([revision('keep', { type: 'UserDirective', statement: 'Always verify the canonical owner before changing code.' })]);
+    const prepared = await context.prepare(request({ outputBudgetChars: 125 }));
+    expect(prepared.items.map((item) => item.revisionId)).toEqual(['keep']);
+    expect(prepared.evidenceAnswer).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OUTPUT_BUDGET' });
+    expect(prepared.renderedContent).toContain('Always verify the canonical owner');
+    expect(prepared.renderedContent).not.toContain('Sapilume evidence answer:');
+  });
+
   it('rejects an answer citing evidence outside the prepared pack before persistence', async () => {
     const foreignAnswer: ContextDependencies['evidenceAnswer'] = {
       answer: async () => ({
@@ -573,6 +600,22 @@ describe('global Context owner', () => {
     const prepared = await context.prepare(request());
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextStateCorrupt);
     expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ct_context_packs WHERE pack_id = ?`, prepared.packId)?.count).toBe(0);
+  });
+
+  it('rechecks an unselected frame candidate before committing a one-item Pack', async () => {
+    const prepared = harness();
+    const first = revision('frame-first');
+    const second = revision('frame-second');
+    prepared.setRevisions([first, second]);
+    const pack = await prepared.context.prepare(request({ maxItems: 1 }));
+    expect(pack.items.map((item) => item.revisionId)).toEqual([first.revisionId]);
+    expect(pack.selectionFrame?.candidates).toMatchObject([
+      { revisionId: first.revisionId, selected: true, renderedLine: true, usedForQa: true },
+      { revisionId: second.revisionId, selected: false, renderedLine: false, usedForQa: false },
+    ]);
+    prepared.database.run(`UPDATE cg_revisions SET lifecycle_state = 'RETRACTED' WHERE cognitive_revision_id = ?`, second.revisionId);
+    expect(() => prepared.context.commit(pack, () => undefined)).toThrow(ContextIndexStale);
+    expect(prepared.database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ct_context_packs`)?.count).toBe(0);
   });
 
   it('filters temporal and influence facts once and freezes content-safe explanations', async () => {
@@ -618,6 +661,17 @@ describe('global Context owner', () => {
     context.commit(prepared, () => undefined);
     expect(JSON.stringify(database.all('SELECT * FROM ct_context_packs'))).not.toContain('/must/not/persist');
     expect(JSON.stringify(database.all('SELECT * FROM ct_context_packs'))).not.toContain('blue deployment policy');
+    const frame = database.get<{ metadata_json: string; query_binding_json: string }>(
+      'SELECT metadata_json, query_binding_json FROM ct_context_selection_frames WHERE pack_id = ?',
+      prepared.packId,
+    );
+    expect(frame).toBeDefined();
+    expect(JSON.parse(frame!.query_binding_json)).toMatchObject({ kind: 'UNAVAILABLE' });
+    expect(JSON.parse(frame!.metadata_json)).toMatchObject({
+      candidates: [expect.objectContaining({ revisionId: 'directive', selected: true, renderedLine: true, usedForQa: true })],
+    });
+    expect(JSON.stringify(frame)).not.toContain('blue deployment policy');
+    expect(JSON.stringify(frame)).not.toContain('/must/not/persist');
     expect(
       context.suggestionEvidenceIssue({
         runId: prepared.runId,
@@ -775,6 +829,54 @@ describe('global Context owner', () => {
     setNow(101);
     expect(() => context.commit(prepared, () => undefined)).toThrow(ContextCommitRejected);
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs')?.count).toBe(0);
+  });
+
+  it('closes every Pack body read at its fixed expiry before bounded maintenance deletes it', async () => {
+    const { database, context, setRevisions } = harness();
+    setRevisions([revision('expiry-directive', { type: 'UserDirective' })]);
+    const prepared = await context.prepare(request());
+    context.commit(prepared, () => undefined);
+    const expiry = Date.now() - 1;
+    database.run('UPDATE ct_context_packs SET expires_at_ms = ? WHERE pack_id = ?', expiry, prepared.packId);
+    database.run('UPDATE ct_context_selection_frames SET expires_at_ms = ? WHERE pack_id = ?', expiry, prepared.packId);
+    database.run(`UPDATE ct_work_receipts SET due_at_ms = ? WHERE receipt_id = ?`, expiry, `pack-expiry:${prepared.packId}`);
+    expect(context.readFrozen({ runId: prepared.runId, nativeTurnId: prepared.request.nativeTurnId, packIdentity: prepared.packIdentity })).toBeNull();
+    expect(context.explain({ packId: prepared.packId })).toBeNull();
+    const claims = context.claimDue(Date.now(), 16);
+    expect(claims).toHaveLength(1);
+    await context.executeClaim(claims[0]!, new AbortController().signal);
+    expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs WHERE pack_id = ?', prepared.packId)?.count).toBe(0);
+  });
+
+  it('tightens existing Pack and frame expiry with the retention command and never revives them', async () => {
+    const { database, context, setRevisions } = harness();
+    setRevisions([revision('retention-directive', { type: 'UserDirective' })]);
+    const prepared = await context.prepare(request());
+    context.commit(prepared, () => undefined);
+    const createdAtMs = Date.now() - 2 * 86_400_000;
+    const originalExpiry = createdAtMs + 30 * 86_400_000;
+    database.run('UPDATE ct_context_packs SET created_at_ms = ?, expires_at_ms = ? WHERE pack_id = ?', createdAtMs, originalExpiry, prepared.packId);
+    database.run('UPDATE ct_context_selection_frames SET expires_at_ms = ? WHERE pack_id = ?', originalExpiry, prepared.packId);
+    database.run('UPDATE ct_work_receipts SET due_at_ms = ? WHERE receipt_id = ?', originalExpiry, `pack-expiry:${prepared.packId}`);
+    const identity = { runId: prepared.runId, nativeTurnId: prepared.request.nativeTurnId, packIdentity: prepared.packIdentity };
+    expect(context.readFrozen(identity)).not.toBeNull();
+
+    const repository = new SqliteContextRepository(database);
+    const configuration = new ContextConfiguration(new SqliteConfigurationRepository(database), (days) => repository.tightenRetentionDays(days));
+    const before = database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId);
+    expect(configuration.configure(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, 1, 0)).toBe(1);
+    const shortened = database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId);
+    const frame = database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_selection_frames WHERE pack_id = ?', prepared.packId);
+    const receipt = database.get<{ due_at_ms: number }>('SELECT due_at_ms FROM ct_work_receipts WHERE receipt_id = ?', `pack-expiry:${prepared.packId}`);
+    expect(shortened!.expires_at_ms).toBeLessThan(before!.expires_at_ms);
+    expect(frame!.expires_at_ms).toBe(shortened!.expires_at_ms);
+    expect(receipt!.due_at_ms).toBe(shortened!.expires_at_ms);
+    expect(context.readFrozen(identity)).toBeNull();
+    expect(context.explain({ packId: prepared.packId })).toBeNull();
+
+    expect(configuration.configure(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, 30, 1)).toBe(2);
+    expect(database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId)).toEqual(shortened);
+    expect(context.readFrozen(identity)).toBeNull();
   });
 
   it('rolls back a failed run write and invalidates the frozen pack by normalized Source identity', async () => {

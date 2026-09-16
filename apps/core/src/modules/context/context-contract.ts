@@ -1,9 +1,10 @@
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
 import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
 
-export const CONTEXT_RENDERER_VERSION = 'global-context-v2';
+export const CONTEXT_RENDERER_VERSION = 'global-context-v3';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
 export const CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT = 2200;
 export const CONTEXT_MAX_ITEMS_DEFAULT = 20;
@@ -28,6 +29,7 @@ export type ContextReasonCode =
   | 'EXCLUDED_INFLUENCE_NOT_APPLICABLE'
   | 'EXCLUDED_LOW_RELEVANCE'
   | 'EXCLUDED_TRUNCATED_BY_BUDGET'
+  | 'EXCLUDED_PROTECTED_BUDGET'
   | 'TYPE_CAP_APPLIED'
   | 'DUPLICATE_REINFORCED'
   | 'SOURCE_ROLE_LIMIT_APPLIED'
@@ -61,6 +63,15 @@ export interface ContextCandidateSelection {
   readonly cognitionWatermark: string;
   readonly contextWatermark: number;
   readonly candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[];
+  /** Leading refs reserved by the Context-only protection rule; Search has zero. */
+  readonly protectedCount: number;
+  readonly candidateRanks?: readonly {
+    readonly revisionId: string;
+    readonly lexical: number | null;
+    readonly vector: number | null;
+    readonly relation: number | null;
+    readonly continuous: number | null;
+  }[];
   readonly retrievalTrace: LiveRetrievalTrace;
 }
 
@@ -271,9 +282,46 @@ export interface PreparedContextPack {
     readonly outcome: 'INCLUDED' | 'EXCLUDED';
     readonly reasonCodes: readonly ContextReasonCode[];
   }[];
+  readonly selectionFrame?: {
+    readonly candidates: readonly {
+      readonly cognitionId: string;
+      readonly revisionId: string;
+      readonly rank: number;
+      readonly lexicalRank: number | null;
+      readonly vectorRank: number | null;
+      readonly relationRank: number | null;
+      readonly continuousRank: number | null;
+      readonly lineChars: number;
+      readonly protected: boolean;
+      readonly selected: boolean;
+      readonly renderedLine: boolean;
+      readonly usedForQa: boolean;
+      readonly reasonCodes: readonly ContextReasonCode[];
+    }[];
+    readonly queryBinding: ContextQueryBinding;
+    readonly maxItems: number;
+    readonly outputBudgetChars: number;
+    readonly evaluatedAtMs: number;
+    readonly cognitionWatermark: string;
+    readonly contextWatermark: number;
+    readonly rendererVersion: string;
+  };
   readonly renderedContent: string;
   readonly truncated: boolean;
 }
+
+export type ContextQueryBinding =
+  | {
+      readonly kind: 'EXACT_SOURCE';
+      readonly sourceRevisionId: string;
+      readonly evidenceSpanId: string;
+      readonly startUtf8Byte: number;
+      readonly endUtf8Byte: number;
+      readonly cwdRevisionRef: string | null;
+      readonly queryTruncated: boolean;
+      readonly termsVersion: string;
+    }
+  | { readonly kind: 'UNAVAILABLE'; readonly reason: 'SOURCE_NOT_READY' | 'SOURCE_MISMATCH' | 'CWD_UNAVAILABLE' | 'AMBIGUOUS_SOURCE' };
 
 export interface ContextPackSnapshot {
   readonly packIdentity: string;
@@ -302,6 +350,7 @@ export interface ContextExplanationDecision {
   readonly outcome: 'INCLUDED' | 'EXCLUDED';
   readonly reasonCodes: readonly ContextReasonCode[];
   readonly item: ContextPackItem | null;
+  readonly delivery?: { readonly renderedLine: boolean; readonly usedForQa: boolean } | null;
 }
 
 export interface ContextPackExplanation {
@@ -322,8 +371,13 @@ export interface ContextPackExplanation {
 
 export interface ContextRepository {
   transact<T>(operation: () => T): T;
+  bindLiveQuery(input: { runId: string; nativeTurnId: string; taskText: string; currentCwd: string | null }): ContextQueryBinding;
+  validateFeedbackItems(input: {
+    runIds: readonly string[];
+    items: readonly { packId: string | null; cognitiveRevisionId: string; judgment: string }[];
+  }): boolean;
   finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED';
-  persist(prepared: PreparedContextPack): void;
+  persist(prepared: PreparedContextPack, retentionDays: number): void;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
   suggestionEvidenceIssue(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextSuggestionEvidenceIssue | null;
@@ -333,6 +387,11 @@ export interface ContextRepository {
   deletePacksForRunBatch(runId: string, limit: number): { readonly deleted: number; readonly complete: boolean };
   invalidateSource(sourceId: string, nowMs: number): number;
   purgeExpired(cutoffMs: number): number;
+  claimDuePackExpiry(nowMs: number, limit: number): readonly OwnerWorkClaim[];
+  recoverPackExpiryClaims(nowMs: number): number;
+  renewPackExpiry(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
+  completePackExpiry(claim: OwnerWorkClaim): void;
+  failPackExpiry(claim: OwnerWorkClaim, errorCode: string): void;
 }
 
 /** Context's narrow public port. Production uses Context; tests may use an
@@ -350,6 +409,14 @@ export interface ContextPort {
   }): Promise<EvidenceQaQualificationStatus>;
   evidenceAnswerQualificationStatus(): EvidenceQaQualificationStatus;
   close(): Promise<void>;
+}
+
+/** The feedback command only needs Context's exact frozen-item membership check. */
+export interface ContextFeedbackItemsPort {
+  validateFeedbackItems(input: {
+    runIds: readonly string[];
+    items: readonly { packId: string | null; cognitiveRevisionId: string; judgment: string }[];
+  }): boolean;
 }
 
 export interface ContextDependencies {

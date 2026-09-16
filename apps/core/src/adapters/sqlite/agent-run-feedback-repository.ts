@@ -32,40 +32,52 @@ export class SqliteAgentRunFeedbackRepository implements AgentRunFeedbackReposit
       : 'VALID';
   }
 
-  findLink(commandId: string): RunFactLinkRecord | null {
-    const row = this.db.get<RunFeedbackLinkRow>(
+  findLinks(commandId: string): readonly RunFactLinkRecord[] {
+    const rows = this.db.all<RunFeedbackLinkRow>(
       `SELECT link_id, run_id, exposure_id, kind, source_id, source_revision_id,
               evidence_span_id, native_session_id, native_turn_id,
               cognition_id, cognitive_revision_id, ordinal, command_id, created_at_ms
-       FROM ar_run_fact_links WHERE command_id = ? AND kind = 'USER_FEEDBACK'`,
+       FROM ar_run_fact_links WHERE command_id = ? AND kind = 'USER_FEEDBACK'
+       ORDER BY run_id LIMIT 21`,
       commandId,
     );
-    return row === undefined
-      ? null
-      : RunFactLinkRecordSchema.parse({
-          linkId: row.link_id,
-          runId: row.run_id,
-          exposureId: row.exposure_id,
-          kind: row.kind,
-          sourceId: row.source_id,
-          sourceRevisionId: row.source_revision_id,
-          evidenceSpanId: row.evidence_span_id,
-          nativeSessionId: row.native_session_id,
-          nativeTurnId: row.native_turn_id,
-          cognitionId: row.cognition_id,
-          cognitiveRevisionId: row.cognitive_revision_id,
-          ordinal: row.ordinal,
-          commandId: row.command_id,
-          createdAtMs: row.created_at_ms,
-        });
+    if (rows.length > 20) throw new Error('RUN_FEEDBACK_STATE_CORRUPT');
+    return rows.map((row) =>
+      RunFactLinkRecordSchema.parse({
+        linkId: row.link_id,
+        runId: row.run_id,
+        exposureId: row.exposure_id,
+        kind: row.kind,
+        sourceId: row.source_id,
+        sourceRevisionId: row.source_revision_id,
+        evidenceSpanId: row.evidence_span_id,
+        nativeSessionId: row.native_session_id,
+        nativeTurnId: row.native_turn_id,
+        cognitionId: row.cognition_id,
+        cognitiveRevisionId: row.cognitive_revision_id,
+        ordinal: row.ordinal,
+        commandId: row.command_id,
+        createdAtMs: row.created_at_ms,
+      }),
+    );
+  }
+
+  linkedRunsForSource(sourceId: string): readonly { readonly runId: string; readonly exposureId: string | null }[] {
+    const rows = this.db.all<{ run_id: string; exposure_id: string | null }>(
+      `SELECT DISTINCT run_id, exposure_id FROM ar_run_fact_links
+       WHERE kind = 'USER_FEEDBACK' AND source_id = ? ORDER BY run_id, exposure_id LIMIT 21`,
+      sourceId,
+    );
+    if (rows.length > 20) throw new Error('RUN_FEEDBACK_STATE_CORRUPT');
+    return rows.map((row) => ({ runId: row.run_id, exposureId: row.exposure_id }));
   }
 
   link(input: Parameters<AgentRunFeedbackRepository['link']>[0]): RunFeedbackLinkResult {
     return this.db.transaction(() => {
       const target = this.target(input.runId, input.exposureId);
       if (target !== 'VALID') return target;
-      const existing = this.findLink(input.commandId);
-      if (existing !== null) {
+      const existing = this.findLinks(input.commandId).find((link) => link.runId === input.runId);
+      if (existing !== undefined) {
         return existing.runId === input.runId &&
           existing.exposureId === input.exposureId &&
           existing.sourceId === input.sourceId &&
@@ -79,7 +91,7 @@ export class SqliteAgentRunFeedbackRepository implements AgentRunFeedbackReposit
            link_id, run_id, exposure_id, kind, source_id, source_revision_id,
            evidence_span_id, command_id, created_at_ms
          ) VALUES (?, ?, ?, 'USER_FEEDBACK', ?, ?, ?, ?, ?)`,
-        `feedback:${input.commandId}`,
+        `feedback:${input.commandId}:${input.runId}`,
         input.runId,
         input.exposureId,
         input.sourceId,

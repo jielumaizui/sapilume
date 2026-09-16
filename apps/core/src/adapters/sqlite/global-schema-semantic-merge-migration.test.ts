@@ -119,7 +119,7 @@ describe('migration 0020 semantic relation and multi-head merge contract', () =>
 
   it('rejects malformed and duplicate active judgment references at the database boundary', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(36);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(37);
     database.run(`INSERT INTO cg_triggers
       (trigger_id,kind,observed_deletion_generation,processor_version,priority,created_at_ms)
       VALUES ('trigger-1','EXPLICIT_COMMAND',0,'v20',1,1)`);

@@ -5,7 +5,8 @@ export type RunFeedbackLinkResult = { readonly record: RunCoordinationRecord; re
 
 export interface AgentRunFeedbackRepository {
   target(runId: string, exposureId: string | null): RunFeedbackTarget;
-  findLink(commandId: string): RunFactLinkRecord | null;
+  findLinks(commandId: string): readonly RunFactLinkRecord[];
+  linkedRunsForSource(sourceId: string): readonly { readonly runId: string; readonly exposureId: string | null }[];
   link(input: {
     readonly runId: string;
     readonly exposureId: string | null;
@@ -24,8 +25,12 @@ export class AgentRunFeedback {
     return this.repository.target(runId, exposureId);
   }
 
-  findLink(commandId: string): RunFactLinkRecord | null {
-    return this.repository.findLink(commandId);
+  findLinks(commandId: string): readonly RunFactLinkRecord[] {
+    return this.repository.findLinks(commandId);
+  }
+
+  linkedRunsForSource(sourceId: string): readonly { readonly runId: string; readonly exposureId: string | null }[] {
+    return this.repository.linkedRunsForSource(sourceId);
   }
 
   link(input: Parameters<AgentRunFeedbackRepository['link']>[0]): RunFeedbackLinkResult {

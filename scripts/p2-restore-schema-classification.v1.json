@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 36,
+  "schemaVersion": 37,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -795,6 +795,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "ct_context_selection_frames",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Context",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "ct_evidence_qa_qualifications",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -1161,6 +1170,15 @@
       "owner": "SourceEvidence",
       "predicate": "TARGET_EMPTY",
       "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_user_command_receipts",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "SourceEvidence",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {

@@ -351,13 +351,13 @@ describe('global backup restore reconciliation', () => {
         agent_registration_id, connector_installation_id, agent_session_generation,
         native_session_id, native_turn_id, context_permission_generation,
         deletion_generation_observed, cognition_watermark, renderer_version,
-        rendered_content, truncated, evaluated_at_ms, created_at_ms,
+        rendered_content, truncated, evaluated_at_ms, created_at_ms, expires_at_ms,
         evidence_answer_state, evidence_answer_reason_code
       ) VALUES (
         'restore-pack', 'restore-pack-identity', 'restore-pack-request', 'restore-run',
         'restore-exposure-settled', 'restore-agent', 'restore-connector', 1,
         'restore-session', 'restore-native-turn', 0, 0, 0, 'restore-test',
-        'restored context', 0, 1, 1, 'EVIDENCE_LIST_ONLY', 'NO_EVIDENCE'
+        'restored context', 0, 1, 1, 2592000001, 'EVIDENCE_LIST_ONLY', 'NO_EVIDENCE'
       );
     `);
     archive.db.run(
