@@ -7,13 +7,18 @@ import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } fr
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
 
-function databaseAtVersion36() {
+function migrationDirectoryThrough(version: number) {
   const directory = harness.temporaryDirectory();
   for (const name of readdirSync(defaultMigrationsDir)
-    .filter((name) => /^00(?:0[1-9]|[12][0-9]|3[0-6])_.+\.sql$/u.test(name))
+    .filter((name) => Number(name.slice(0, 4)) <= version && /^\d{4}_.+\.sql$/u.test(name))
     .sort()) {
     copyFileSync(join(defaultMigrationsDir, name), join(directory, name));
   }
+  return directory;
+}
+
+function databaseAtVersion36() {
+  const directory = migrationDirectoryThrough(36);
   const database = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
   expect(runMigrations(database, directory)).toHaveLength(36);
   return database;
@@ -73,7 +78,7 @@ describe('P4 feedback and Context migration', () => {
   it('preserves the 0036 feedback identity and fixes old Pack expiry from the active retention', () => {
     const database = databaseAtVersion36();
     seedVersion36Facts(database);
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([37]);
+    expect(runMigrations(database, migrationDirectoryThrough(37))).toEqual([37]);
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 37 });
     expect(database.get('SELECT link_id FROM ar_run_fact_links WHERE command_id = ?', 'old-command')).toEqual({ link_id: 'feedback:old-command' });
     expect(
@@ -91,10 +96,69 @@ describe('P4 feedback and Context migration', () => {
     const ledger = database.all('SELECT * FROM sl_schema_migrations ORDER BY version');
     database.exec(`CREATE TEMP TRIGGER reject_schema_37 BEFORE UPDATE OF schema_version ON sl_schema_metadata
       WHEN NEW.schema_version = 37 BEGIN SELECT RAISE(ABORT, 'synthetic schema publication failure'); END`);
-    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic schema publication failure');
+    expect(() => runMigrations(database, migrationDirectoryThrough(37))).toThrow('synthetic schema publication failure');
     expect(database.all('SELECT * FROM ar_run_fact_links')).toEqual(links);
     expect(database.all('SELECT * FROM sl_schema_migrations ORDER BY version')).toEqual(ledger);
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 36 });
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+});
+
+describe('P4 Context Evolution migration', () => {
+  it('preserves existing grants and Runs without inventing an enabled programme or learned policy', () => {
+    const database = databaseAtVersion36();
+    seedVersion36Facts(database);
+    expect(runMigrations(database, migrationDirectoryThrough(37))).toEqual([37]);
+    const oldRun = database.get('SELECT run_id, revision, state FROM ar_run_coordination_records WHERE run_id = ?', 'run-old');
+    database.run(
+      `INSERT INTO dl_data_use_grants (
+         permission_id, use_kind, user_id, scope_json, state, generation,
+         retention_policy, created_at_ms, updated_at_ms
+       ) VALUES ('old-grant', 'USER_COMMAND_CAPTURE', 'user-1', ?, 'granted', 1,
+         'KEEP_UNTIL_USER_DELETES', 100, 100)`,
+      JSON.stringify({
+        agent: { mode: 'ANY' },
+        source: { mode: 'EXACT', value: 'source-old' },
+        operation: { mode: 'EXACT', value: 'old-command' },
+        processingLocation: { mode: 'ANY' },
+        provider: { mode: 'ANY' },
+        profileGeneration: { mode: 'ANY' },
+        binding: { mode: 'ANY' },
+        modelRole: { mode: 'ANY' },
+        modelPurpose: { mode: 'ANY' },
+        destinationFingerprint: { mode: 'ANY' },
+      }),
+    );
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([38]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 38 });
+    expect(database.get('SELECT run_id, revision, state FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual(oldRun);
+    expect(database.get('SELECT policy_candidate_id, policy_evaluation_id FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual({
+      policy_candidate_id: null,
+      policy_evaluation_id: null,
+    });
+    expect(database.get('SELECT permission_id FROM dl_data_use_grants WHERE permission_id = ?', 'old-grant')).toEqual({ permission_id: 'old-grant' });
+    expect(database.get('SELECT current_generation FROM dl_data_use_generations WHERE use_kind = ?', 'EVOLUTION_ANALYSIS')).toEqual({
+      current_generation: 0,
+    });
+    for (const table of ['ev_programme', 'ev_signals', 'ev_candidates', 'ev_evaluations', 'ev_policy_state', 'uc_behavior_approvals']) {
+      expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table}`)?.count).toBe(0);
+    }
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('rolls back the 0038 DL rebuild and EV objects together if publication fails', () => {
+    const database = databaseAtVersion36();
+    seedVersion36Facts(database);
+    expect(runMigrations(database, migrationDirectoryThrough(37))).toEqual([37]);
+    const grantsBefore = database.all('SELECT * FROM dl_data_use_generations ORDER BY use_kind');
+    const runBefore = database.get('SELECT * FROM ar_run_coordination_records WHERE run_id = ?', 'run-old');
+    database.exec(`CREATE TEMP TRIGGER reject_schema_38 BEFORE UPDATE OF schema_version ON sl_schema_metadata
+      WHEN NEW.schema_version = 38 BEGIN SELECT RAISE(ABORT, 'synthetic 0038 publication failure'); END`);
+    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic 0038 publication failure');
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 37 });
+    expect(database.all('SELECT * FROM dl_data_use_generations ORDER BY use_kind')).toEqual(grantsBefore);
+    expect(database.get('SELECT * FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual(runBefore);
+    expect(database.get("SELECT 1 FROM sqlite_schema WHERE name = 'ev_programme'")).toBeUndefined();
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

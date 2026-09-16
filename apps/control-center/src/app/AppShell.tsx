@@ -17,17 +17,6 @@ import { CONTROL_CENTER_ROUTES, NAVIGATION_GROUP_LABEL_KEYS, type NavigationGrou
 
 const GROUP_ORDER: readonly NavigationGroup[] = ['today', 'cognition', 'run', 'system'];
 
-const ROUTE_INDEX: Readonly<Record<(typeof CONTROL_CENTER_ROUTES)[number]['id'], string>> = {
-  garden: '01',
-  sources: '02',
-  workshop: '03',
-  hive: '04',
-  agents: '05',
-  dataPrivacy: '06',
-  system: '07',
-  settings: '08',
-};
-
 const SEARCH_GROUPS = [
   { key: 'cognitions', index: 'COG', label: { zh: '认知', en: 'Cognition' } },
   { key: 'sources', index: 'SRC', label: { zh: '来源', en: 'Sources' } },
@@ -217,23 +206,21 @@ export function AppShell() {
           {GROUP_ORDER.map((group) => (
             <div className={styles.navigationGroup} key={group}>
               <p>{t(NAVIGATION_GROUP_LABEL_KEYS[group], locale)}</p>
-              {CONTROL_CENTER_ROUTES.filter((route) => route.group === group)
-                .sort((left, right) => ROUTE_INDEX[left.id].localeCompare(ROUTE_INDEX[right.id]))
-                .map((route) => (
-                  <NavLink
-                    key={route.id}
-                    to={route.path}
-                    end
-                    caseSensitive
-                    aria-label={t(route.titleKey, locale)}
-                    className={({ isActive }) => (isActive ? styles.activeNav : styles.navItem)}
-                  >
-                    <span className={styles.navIndex} aria-hidden="true">
-                      {ROUTE_INDEX[route.id]}
-                    </span>
-                    <span>{t(route.labelKey, locale)}</span>
-                  </NavLink>
-                ))}
+              {CONTROL_CENTER_ROUTES.filter((route) => route.group === group).map((route) => (
+                <NavLink
+                  key={route.id}
+                  to={route.path}
+                  end
+                  caseSensitive
+                  aria-label={t(route.titleKey, locale)}
+                  className={({ isActive }) => (isActive ? styles.activeNav : styles.navItem)}
+                >
+                  <span className={styles.navIndex} aria-hidden="true">
+                    {route.navigationIndex}
+                  </span>
+                  <span>{t(route.labelKey, locale)}</span>
+                </NavLink>
+              ))}
             </div>
           ))}
         </nav>

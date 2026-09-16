@@ -25,6 +25,14 @@ export const RunCoordinationRecordSchema = z
     contextTimeoutMs: z.number().int().min(250).max(1500),
     contextMaxItems: z.number().int().min(1).max(20),
     contextMaxChars: z.number().int().min(256).max(2200),
+    policyCandidateId: z.string().nullable(),
+    policyEvaluationId: z.string().nullable(),
+    policyValidityGeneration: z.number().int().positive().nullable(),
+    policyPayloadDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u)
+      .nullable(),
+    policyExpiresAtMs: z.number().int().nonnegative().nullable(),
     observability: z.enum(['OBSERVABLE', 'UNOBSERVABLE']),
     state: z.enum(['OPEN', 'ENDED']),
     stopObservedAtMs: z.number().int().nonnegative().nullable(),
@@ -42,6 +50,16 @@ export const RunCoordinationRecordSchema = z
   })
   .strict()
   .superRefine((record, context) => {
+    if (
+      [record.policyCandidateId, record.policyEvaluationId, record.policyValidityGeneration, record.policyPayloadDigest, record.policyExpiresAtMs].some(
+        (value) => value === null,
+      ) &&
+      [record.policyCandidateId, record.policyEvaluationId, record.policyValidityGeneration, record.policyPayloadDigest, record.policyExpiresAtMs].some(
+        (value) => value !== null,
+      )
+    ) {
+      context.addIssue({ code: 'custom', message: 'policy snapshot fields must be all present or all absent' });
+    }
     if ((record.nativeSessionId.length === 0 || record.nativeTurnId.length === 0) && !record.runKey.startsWith('legacy:')) {
       context.addIssue({ code: 'custom', message: 'only read-only legacy Runs may have incomplete native identity' });
     }
@@ -172,4 +190,105 @@ export interface RunStopResult {
 export interface RunSuggestion {
   readonly reason: RunSuggestionReason;
   readonly detailCode: string;
+}
+
+export interface NewRunRecord {
+  readonly runId: string;
+  readonly turnId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly agentSessionGeneration: number;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly initialContextEligible: boolean;
+  readonly contextPermissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+  readonly refreshLimit: number;
+  readonly contextConfigRevision: number;
+  readonly contextTimeoutMs: number;
+  readonly contextMaxItems: number;
+  readonly contextMaxChars: number;
+  readonly policy?: ContextPolicySnapshot | null;
+  readonly observability: 'OBSERVABLE' | 'UNOBSERVABLE';
+  readonly state: 'OPEN';
+}
+
+export interface ContextPolicySnapshot {
+  readonly candidateId: string;
+  readonly evaluationId: string;
+  readonly validityGeneration: number;
+  readonly payloadDigest: string;
+  readonly validUntilMs: number;
+  readonly optionalBudgetPercent: 75 | 50;
+}
+
+export interface BeginTurnInput {
+  readonly turnId: string;
+  readonly userId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly agentSessionGeneration: number;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly contextPermissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+  readonly taskText: string;
+  readonly currentCwd: string | null;
+  readonly signal: AbortSignal;
+}
+
+export interface EnsureNativeRunInput {
+  readonly turnId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly agentSessionGeneration: number;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+}
+
+export interface ExplicitContextRequestInput {
+  readonly runId: string;
+  readonly baseExposureId: string;
+  readonly requestId: string;
+  readonly queryText: string;
+  readonly userId: string;
+  readonly agentRegistrationId: string;
+  readonly connectorInstallationId: string;
+  readonly agentSessionGeneration: number;
+  readonly nativeSessionId: string;
+  readonly nativeTurnId: string;
+  readonly contextPermissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+  readonly currentCwd: string | null;
+  readonly signal: AbortSignal;
+}
+
+export interface InitialContextEligibilitySnapshot {
+  readonly eligible: boolean;
+  readonly contextPermissionGeneration: number;
+  readonly deletionGenerationObserved: number;
+}
+
+export interface TurnDelivery {
+  readonly record: RunCoordinationRecord;
+  readonly delivery: ContextDeliveryResult;
+  /** Content from the committed Context pack; never persisted in ar_*. */
+  readonly content: string | null;
+}
+
+/** A deadline result is canonical exposure history and carries its Run identity. */
+export interface TransientContextTimeout {
+  readonly transient: true;
+  readonly outcome: 'TIMEOUT';
+  readonly durationMs: number;
+  readonly record: RunCoordinationRecord;
+  readonly delivery: ContextDeliveryResult;
+}
+
+export interface ContextRunBudgetSnapshot {
+  readonly refreshLimit: number;
+  readonly contextConfigRevision: number;
+  readonly contextTimeoutMs: number;
+  readonly contextMaxItems: number;
+  readonly contextMaxChars: number;
 }

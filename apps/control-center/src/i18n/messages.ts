@@ -33,6 +33,7 @@ export const STRINGS = {
   navigationSystem: { zh: '系统', en: 'System' },
   navigationGarden: { zh: '今日花园', en: 'Garden overview' },
   navigationAgents: { zh: 'Agents 与任务', en: 'Agents & tasks' },
+  navigationImprovements: { zh: '改进', en: 'Improve' },
   navigationSources: { zh: '来源库', en: 'Sources' },
   navigationWorkshop: { zh: '认知工坊', en: 'Cognition Workshop' },
   navigationHive: { zh: '认知蜂巢', en: 'Cognition Hive' },

@@ -184,6 +184,8 @@ export class ModelProfileService {
       cognitionAdapterFactory: CognitionModelAdapterFactory;
       embeddingAdapterFactory: EmbeddingModelAdapterFactory;
       rerankerAdapterFactory: RerankerModelAdapterFactory;
+      transact: <T>(operation: () => T) => T;
+      onEvidenceAnswerAvailabilityChanged: () => void;
     },
   ) {}
 
@@ -414,9 +416,13 @@ export class ModelProfileService {
         throw new ModelContextCapabilityInsufficient(input.profileId);
       }
     }
-    const activated = this.dependencies.userControl.activateCognitionModelProfile({
-      profileId: profile.profileId,
-      expectedGeneration: profile.generation,
+    const activated = this.dependencies.transact(() => {
+      const current = this.dependencies.userControl.activateCognitionModelProfile({
+        profileId: profile.profileId,
+        expectedGeneration: profile.generation,
+      });
+      if (current.role === 'LLM') this.dependencies.onEvidenceAnswerAvailabilityChanged();
+      return current;
     });
     return this.toView(activated);
   }

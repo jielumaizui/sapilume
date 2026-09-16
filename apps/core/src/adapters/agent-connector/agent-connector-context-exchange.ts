@@ -87,7 +87,7 @@ export class AgentConnectorContextExchange {
       return this.responseOf(delivered);
     } catch (error) {
       if (error instanceof AgentRuntimeCommitRejected) {
-        return { ...base, outcome: error.outcome, runId: error.runId, exposureId: error.exposureId };
+        return { ...base, outcome: error.outcome === 'POLICY_CHANGED' ? 'REJECTED' : error.outcome, runId: error.runId, exposureId: error.exposureId };
       }
       if (error instanceof AgentRuntimeInitialContextIneligible) return { ...base, outcome: 'REJECTED' };
       if (error instanceof AgentRuntimeRunDeleted) return { ...base, outcome: 'DISCARDED_DELETED_GENERATION' };
@@ -197,7 +197,13 @@ export class AgentConnectorContextExchange {
       return this.runContextResponseOf(delivered);
     } catch (error) {
       if (error instanceof AgentRuntimeCommitRejected) {
-        return { ...base, outcome: error.outcome, runId: error.runId, exposureId: error.exposureId, detailCode: error.outcome };
+        return {
+          ...base,
+          outcome: error.outcome === 'POLICY_CHANGED' ? 'REJECTED' : error.outcome,
+          runId: error.runId,
+          exposureId: error.exposureId,
+          detailCode: error.outcome,
+        };
       }
       if (error instanceof AgentRuntimeRunDeleted) return { ...base, outcome: 'DISCARDED_DELETED_GENERATION', detailCode: 'RUN_DELETED' };
       if (

@@ -9,6 +9,15 @@ import type {
   RunHistoryPage,
   RunInspection,
   RunStopResult,
+  NewRunRecord,
+  ContextPolicySnapshot,
+  BeginTurnInput,
+  EnsureNativeRunInput,
+  ExplicitContextRequestInput,
+  InitialContextEligibilitySnapshot,
+  TurnDelivery,
+  TransientContextTimeout,
+  ContextRunBudgetSnapshot,
 } from './agent-runtime-contract.js';
 import { ContextCommitRejected } from '../context/context.js';
 import {
@@ -35,6 +44,17 @@ import {
   AgentRuntimeRunUnknown,
   AgentRuntimeStateCorrupt,
 } from './agent-runtime-errors.js';
+export type {
+  NewRunRecord,
+  ContextPolicySnapshot,
+  BeginTurnInput,
+  EnsureNativeRunInput,
+  ExplicitContextRequestInput,
+  InitialContextEligibilitySnapshot,
+  TurnDelivery,
+  TransientContextTimeout,
+  ContextRunBudgetSnapshot,
+} from './agent-runtime-contract.js';
 export {
   AgentRuntimeCommitRejected,
   AgentRuntimeContextBaseMismatch,
@@ -93,6 +113,7 @@ export interface AgentRuntimeRepository {
   }): RunHistoryPage;
   latestExposuresForRuns(runIds: readonly string[]): ReadonlyMap<string, ContextExposureRecord>;
   feedbackCountsForRuns(runIds: readonly string[]): ReadonlyMap<string, number>;
+  sourceFamiliesForRuns(runIds: readonly string[]): readonly { readonly runId: string; readonly sourceId: string }[] | null;
   inspectRun(runId: string, factLimit: number): RunInspection | null;
   listRunFactsPage(input: {
     readonly runId: string;
@@ -173,103 +194,12 @@ export interface AgentRuntimeRepository {
   }): number;
 }
 
-export interface NewRunRecord {
-  readonly runId: string;
-  readonly turnId: string;
-  readonly agentRegistrationId: string;
-  readonly connectorInstallationId: string;
-  readonly agentSessionGeneration: number;
-  readonly nativeSessionId: string;
-  readonly nativeTurnId: string;
-  readonly initialContextEligible: boolean;
-  readonly contextPermissionGeneration: number;
-  readonly deletionGenerationObserved: number;
-  readonly refreshLimit: number;
-  readonly contextConfigRevision: number;
-  readonly contextTimeoutMs: number;
-  readonly contextMaxItems: number;
-  readonly contextMaxChars: number;
-  readonly observability: 'OBSERVABLE' | 'UNOBSERVABLE';
-  readonly state: 'OPEN';
-}
-
-export interface BeginTurnInput {
-  readonly turnId: string;
-  readonly userId: string;
-  readonly agentRegistrationId: string;
-  readonly connectorInstallationId: string;
-  readonly agentSessionGeneration: number;
-  readonly nativeSessionId: string;
-  readonly nativeTurnId: string;
-  readonly contextPermissionGeneration: number;
-  readonly deletionGenerationObserved: number;
-  readonly taskText: string;
-  readonly currentCwd: string | null;
-  readonly signal: AbortSignal;
-}
-
-export interface EnsureNativeRunInput {
-  readonly turnId: string;
-  readonly agentRegistrationId: string;
-  readonly connectorInstallationId: string;
-  readonly agentSessionGeneration: number;
-  readonly nativeSessionId: string;
-  readonly nativeTurnId: string;
-}
-
-export interface ExplicitContextRequestInput {
-  readonly runId: string;
-  readonly baseExposureId: string;
-  readonly requestId: string;
-  readonly queryText: string;
-  readonly userId: string;
-  readonly agentRegistrationId: string;
-  readonly connectorInstallationId: string;
-  readonly agentSessionGeneration: number;
-  readonly nativeSessionId: string;
-  readonly nativeTurnId: string;
-  readonly contextPermissionGeneration: number;
-  readonly deletionGenerationObserved: number;
-  readonly currentCwd: string | null;
-  readonly signal: AbortSignal;
-}
-
-export interface InitialContextEligibilitySnapshot {
-  readonly eligible: boolean;
-  readonly contextPermissionGeneration: number;
-  readonly deletionGenerationObserved: number;
-}
-
-export interface TurnDelivery {
-  readonly record: RunCoordinationRecord;
-  readonly delivery: ContextDeliveryResult;
-  /** Content from the committed Context pack; never persisted in ar_*. */
-  readonly content: string | null;
-}
-
-/** A deadline result is canonical exposure history and carries its Run identity. */
-export interface TransientContextTimeout {
-  readonly transient: true;
-  readonly outcome: 'TIMEOUT';
-  readonly durationMs: number;
-  readonly record: RunCoordinationRecord;
-  readonly delivery: ContextDeliveryResult;
-}
-
 type NoPackDelivery = {
   readonly outcome: 'TIMEOUT' | 'INDEX_STALE' | 'UNAVAILABLE' | 'REJECTED';
   readonly contextPackIdentity: null;
   readonly durationMs: number;
   readonly content: null;
 };
-
-export interface ContextRunBudgetSnapshot {
-  readonly refreshLimit: number;
-  readonly contextConfigRevision: number;
-  readonly contextTimeoutMs: number;
-  readonly contextMaxItems: number;
-  readonly contextMaxChars: number;
-}
 
 const DEFAULT_CONTEXT_RUN_BUDGET: ContextRunBudgetSnapshot = {
   refreshLimit: 2,
@@ -289,6 +219,14 @@ export class AgentRuntime {
   readonly feedback: AgentRunFeedback;
   readonly controls: AgentRunControls;
   private readonly inFlightRequests = new Map<string, Promise<TurnDelivery | TransientContextTimeout>>();
+  private contextShadowObserver:
+    | ((input: {
+        readonly runId: string;
+        readonly packIdentity: string;
+        readonly policyCandidateId: string | null;
+        readonly policyEvaluationId: string | null;
+      }) => void)
+    | null = null;
 
   constructor(
     private readonly repository: AgentRuntimeRepository,
@@ -296,12 +234,20 @@ export class AgentRuntime {
     private readonly contextRunBudget: number | (() => ContextRunBudgetSnapshot),
     private readonly initialContextEligibility: (input: EnsureNativeRunInput) => InitialContextEligibilitySnapshot,
     private readonly runIsDeleted: (runKey: string) => boolean = () => false,
+    private readonly contextPolicy?: {
+      readonly snapshot: (nowMs: number) => ContextPolicySnapshot | null;
+      readonly resolve: (record: RunCoordinationRecord, nowMs: number) => 75 | 50 | null;
+    },
   ) {
     this.feedback = new AgentRunFeedback(repository.runFeedback);
     this.controls = new AgentRunControls({
       end: (input) => this.withActiveRun(input.runId, 'RUN_NOT_FOUND', () => repository.runControls.end(input)),
       dismiss: (input) => this.withActiveRun(input.runId, 'RUN_NOT_FOUND', () => repository.runControls.dismiss(input)),
     });
+  }
+
+  attachContextShadowObserver(observer: NonNullable<AgentRuntime['contextShadowObserver']>): void {
+    this.contextShadowObserver = observer;
   }
 
   nativeTurnCoordinationId(input: Omit<Parameters<typeof nativeTurnCoordinationId>[0], 'restoreEpoch'>): string {
@@ -381,6 +327,12 @@ export class AgentRuntime {
   feedbackCountsForRuns(runIds: readonly string[]): ReadonlyMap<string, number> {
     if (runIds.length > 100) throw new AgentRuntimeStateCorrupt();
     return this.repository.feedbackCountsForRuns(runIds);
+  }
+
+  /** Original Source revision families for grouped Evolution cuts; no content crosses this port. */
+  sourceFamiliesForRuns(runIds: readonly string[]): readonly { readonly runId: string; readonly sourceId: string }[] | null {
+    if (runIds.length > 100) throw new AgentRuntimeStateCorrupt();
+    return this.repository.sourceFamiliesForRuns(runIds);
   }
 
   inspectRun(runId: string, factLimit = 50): RunInspection | null {
@@ -467,7 +419,7 @@ export class AgentRuntime {
       ) {
         throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION');
       }
-      this.assertRunCommitAllowed(record);
+      this.assertRunCommitAllowed(record, false);
       this.assertCommitAllowed(commitDisposition);
       return this.repository.beginExplicitExposure({
         runId: record.runId,
@@ -542,7 +494,11 @@ export class AgentRuntime {
   ): Promise<TurnDelivery | TransientContextTimeout> {
     const startedAt = performance.now();
     const deadlineMs = startedAt + record.contextTimeoutMs;
-    const build = await this.buildWithBudget(input, record, exposureId, startedAt, deadlineMs);
+    const optionalBudgetPercent = this.resolveContextPolicy(record);
+    if (optionalBudgetPercent === null) {
+      return this.settleNoPack(record, exposureId, this.noPackDelivery(startedAt, 'REJECTED').delivery, 'POLICY_CHANGED');
+    }
+    const build = await this.buildWithBudget(input, record, exposureId, startedAt, deadlineMs, optionalBudgetPercent);
     if ('timedOut' in build) return this.resolveTimeout(record, exposureId, startedAt);
     if (build.prepared === null) {
       return await this.commitNoPack(record, exposureId, build.delivery, commitDisposition, startedAt, deadlineMs);
@@ -564,6 +520,12 @@ export class AgentRuntime {
             cognitiveRevisionId: item.revisionId,
             ordinal,
           })),
+        });
+        this.contextShadowObserver?.({
+          runId: record.runId,
+          packIdentity: current.packIdentity,
+          policyCandidateId: record.policyCandidateId,
+          policyEvaluationId: record.policyEvaluationId,
         });
         return { record, delivery, content: current.renderedContent };
       });
@@ -598,6 +560,7 @@ export class AgentRuntime {
     exposureId: string,
     startedAt: number,
     deadlineMs: number,
+    optionalBudgetPercent: 100 | 75 | 50,
   ): Promise<
     | { readonly prepared: PreparedContextPack; readonly durationMs: number }
     | { readonly prepared: null; readonly delivery: NoPackDelivery }
@@ -618,6 +581,7 @@ export class AgentRuntime {
       deletionGenerationObserved: input.deletionGenerationObserved,
       maxItems: record.contextMaxItems,
       outputBudgetChars: record.contextMaxChars,
+      optionalBudgetPercent,
       deadlineMs,
       signal: input.signal,
     };
@@ -750,7 +714,7 @@ export class AgentRuntime {
     if (outcome !== 'ALLOWED') throw new AgentRuntimeCommitRejected(outcome);
   }
 
-  private assertRunCommitAllowed(record: RunCoordinationRecord): void {
+  private assertRunCommitAllowed(record: RunCoordinationRecord, checkPolicy = true): void {
     const current = this.repository.findRunById(record.runId);
     if (current === null || this.runIsDeleted(record.runKey)) throw new AgentRuntimeRunDeleted();
     if (current.restoreEpoch !== this.repository.currentRestoreEpoch()) throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION');
@@ -758,6 +722,20 @@ export class AgentRuntime {
     if (current.observability !== 'OBSERVABLE' || current.agentSessionGeneration !== record.agentSessionGeneration) {
       throw new AgentRuntimeCommitRejected('STALE_AGENT_SESSION');
     }
+    if (checkPolicy && this.resolveContextPolicy(current) === null) throw new AgentRuntimeCommitRejected('POLICY_CHANGED');
+  }
+
+  private resolveContextPolicy(record: RunCoordinationRecord): 100 | 75 | 50 | null {
+    if (
+      record.policyCandidateId === null ||
+      record.policyEvaluationId === null ||
+      record.policyValidityGeneration === null ||
+      record.policyPayloadDigest === null ||
+      record.policyExpiresAtMs === null
+    )
+      return 100;
+    if (record.policyExpiresAtMs <= Date.now()) return null;
+    return this.contextPolicy?.resolve(record, Date.now()) ?? null;
   }
 
   private withActiveRun<T>(runId: string, missing: T, operation: () => T): T {
@@ -782,6 +760,7 @@ export class AgentRuntime {
       contextPermissionGeneration: initialContext.contextPermissionGeneration,
       deletionGenerationObserved: initialContext.deletionGenerationObserved,
       ...budget,
+      policy: this.contextPolicy?.snapshot(Date.now()) ?? null,
       observability: 'OBSERVABLE',
       state: 'OPEN',
     };

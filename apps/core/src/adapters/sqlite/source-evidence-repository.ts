@@ -63,11 +63,111 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     return this.db.transaction(operation);
   }
 
+  readEvolutionFeedbackHeaders(afterAcceptedSeq: number, limit: number) {
+    if (!Number.isSafeInteger(afterAcceptedSeq) || afterAcceptedSeq < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      throw new Error('EVOLUTION_FACT_PAGE_INVALID');
+    }
+    return this.db.all<{
+      acceptedSeq: number;
+      commandId: string;
+      typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
+      sourceId: string;
+      sourceRevisionId: string;
+      evidenceSpanId: string;
+      createdAtMs: number;
+    }>(
+      `SELECT receipt.accepted_seq AS acceptedSeq, receipt.command_id AS commandId,
+              receipt.typed_kind AS typedKind, receipt.source_id AS sourceId,
+              receipt.source_revision_id AS sourceRevisionId,
+              receipt.evidence_span_id AS evidenceSpanId, receipt.created_at_ms AS createdAtMs
+       FROM se_user_command_receipts AS receipt
+       WHERE receipt.accepted_seq > ?
+       ORDER BY receipt.accepted_seq LIMIT ?`,
+      afterAcceptedSeq,
+      limit,
+    );
+  }
+
+  readEvolutionFeedbackHeader(commandId: string): {
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+  } | null {
+    return (
+      this.db.get<{ sourceId: string; sourceRevisionId: string; evidenceSpanId: string }>(
+        `SELECT receipt.source_id AS sourceId, receipt.source_revision_id AS sourceRevisionId,
+              receipt.evidence_span_id AS evidenceSpanId
+       FROM se_user_command_receipts AS receipt
+       JOIN se_sources AS source ON source.source_id = receipt.source_id AND source.lifecycle_state = 'ACTIVE'
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = receipt.source_revision_id
+       JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE receipt.command_id = ? AND receipt.typed_kind = 'TASK_OUTCOME_V1'`,
+        commandId,
+      ) ?? null
+    );
+  }
+
+  readEvolutionFeedbackBody(commandId: string): Buffer | null {
+    return (
+      this.db.get<{ payload: Buffer | null }>(
+        `SELECT CASE WHEN source.lifecycle_state = 'ACTIVE' THEN content.payload ELSE NULL END AS payload
+       FROM se_user_command_receipts AS receipt
+       JOIN se_sources AS source ON source.source_id = receipt.source_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = receipt.source_revision_id
+       LEFT JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE receipt.command_id = ? AND receipt.typed_kind = 'TASK_OUTCOME_V1'`,
+        commandId,
+      )?.payload ?? null
+    );
+  }
+
+  readPairedJudgmentBody(sourceRevisionId: string): Buffer | null {
+    return (
+      this.db.get<{ payload: Buffer | null }>(
+        `SELECT CASE WHEN source.lifecycle_state = 'ACTIVE' THEN content.payload ELSE NULL END AS payload
+       FROM se_user_command_receipts AS receipt
+       JOIN se_sources AS source ON source.source_id = receipt.source_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = receipt.source_revision_id
+       LEFT JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE receipt.source_revision_id = ? AND receipt.typed_kind = 'PAIRED_COMPARISON_V1'`,
+        sourceRevisionId,
+      )?.payload ?? null
+    );
+  }
+
+  readNudgeFeedbackBody(sourceRevisionId: string): Buffer | null {
+    return (
+      this.db.get<{ payload: Buffer | null }>(
+        `SELECT CASE WHEN source.lifecycle_state = 'ACTIVE' THEN content.payload ELSE NULL END AS payload
+       FROM se_user_command_receipts AS receipt
+       JOIN se_sources AS source ON source.source_id = receipt.source_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = receipt.source_revision_id
+       LEFT JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE receipt.source_revision_id = ? AND receipt.typed_kind = 'NUDGE_FEEDBACK_V1'`,
+        sourceRevisionId,
+      )?.payload ?? null
+    );
+  }
+
+  readAcceptabilityJudgmentBody(sourceRevisionId: string): Buffer | null {
+    return (
+      this.db.get<{ payload: Buffer | null }>(
+        `SELECT CASE WHEN source.lifecycle_state = 'ACTIVE' THEN content.payload ELSE NULL END AS payload
+       FROM se_user_command_receipts AS receipt
+       JOIN se_sources AS source ON source.source_id = receipt.source_id
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = receipt.source_revision_id
+       LEFT JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE receipt.source_revision_id = ? AND receipt.typed_kind = 'ACCEPTABILITY_V1'`,
+        sourceRevisionId,
+      )?.payload ?? null
+    );
+  }
+
   findUserCommandReceipt(commandId: string) {
     const row = this.db.get<{
       command_id: string;
       feedback_id: string | null;
-      typed_kind: 'PLAIN' | 'TASK_OUTCOME_V1';
+      typed_kind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
       source_id: string;
       source_revision_id: string;
       evidence_span_id: string;
@@ -94,7 +194,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   insertUserCommandReceipt(input: {
     readonly commandId: string;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1';
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;
@@ -118,6 +218,14 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   }
   findRevisionById(sourceRevisionId: string): SourceRevisionRecord | null {
     return revisionFromRow(this.db.get<RevisionRow>(`SELECT ${REVISION_COLUMNS} FROM se_source_revisions WHERE source_revision_id = ?`, sourceRevisionId));
+  }
+
+  isSourceRevisionAvailable(sourceId: string, sourceRevisionId: string): boolean {
+    const source = this.findSourceById(sourceId);
+    if (source?.lifecycleState !== 'ACTIVE') return false;
+    const revision = this.findRevisionById(sourceRevisionId);
+    if (revision?.sourceId !== sourceId || revision.contentId === null) return false;
+    return source.sourceKind !== 'USER_COMMAND' || this.findLatestRevision(sourceId)?.sourceRevisionId === sourceRevisionId;
   }
 
   findLatestRevision(sourceId: string): SourceRevisionRecord | null {

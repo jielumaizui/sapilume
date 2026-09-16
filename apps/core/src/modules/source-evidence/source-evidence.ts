@@ -21,6 +21,8 @@ import {
   FILE_MAX_SIZE_MIB_MAX,
   FILE_MAX_SIZE_MIB_MIN,
   type FileDistillationWindow,
+  type FileMaxSizeMiBView,
+  type SourceDeletionIdentity,
   type FileImportReceipt,
   type IngestFileCommand,
   type PreparedFileIngestion,
@@ -50,21 +52,12 @@ import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import type { OfficeParsePort } from './source-parsers.js';
 import { SourceRunFeedback } from './source-run-feedback.js';
 import { type SourceSpanNativeLocator, SourceSpanNativeLocatorSchema } from './source-span-locators.js';
+import { TaskOutcomeFeedbackV1Schema, type TaskOutcomeFeedbackV1 } from './task-outcome-feedback.js';
+import { PairedComparisonJudgmentV1Schema, type PairedComparisonJudgmentV1 } from './paired-comparison-judgment.js';
+import { NudgeFeedbackV1Schema, type NudgeFeedbackV1 } from './nudge-feedback.js';
+import { AcceptabilityJudgmentV1Schema, type AcceptabilityJudgmentV1 } from './acceptability-judgment.js';
 
 const EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8;
-
-export interface FileMaxSizeMiBView {
-  readonly savedValue: number | null;
-  readonly effectiveValue: number;
-  readonly revision: number;
-  readonly updatedAtMs: number | null;
-}
-
-export interface SourceDeletionIdentity {
-  readonly sourceId: string;
-  readonly sourceGeneration: number;
-  readonly displayName: string | null;
-}
 
 /** Canonical Source, revision, content and exact-span owner for the global runtime. */
 export class SourceEvidence {
@@ -339,6 +332,10 @@ export class SourceEvidence {
       nextSpanCursor,
       focusEvidenceSpanId,
     };
+  }
+
+  isSourceRevisionAvailable(sourceId: string, sourceRevisionId: string): boolean {
+    return this.repository.isSourceRevisionAvailable(sourceId, sourceRevisionId);
   }
 
   read(rawRequest: EvidenceReadRequest): EvidenceBundle {
@@ -664,8 +661,69 @@ export class SourceEvidence {
     });
   }
 
-  applySourceDeletion(operation: { readonly sourceId: string; readonly sourceGeneration: number }): void {
+  applySourceDeletion(operation: { readonly sourceId: string; readonly sourceGeneration: number }): boolean {
     this.removeSourceContent(operation.sourceId, operation.sourceGeneration);
+    return true;
+  }
+
+  /** Content-free accepted-order headers; the scanner checks DL before reading a body. */
+  readEvolutionFeedbackHeaders(
+    afterAcceptedSeq: number,
+    limit = 100,
+  ): readonly {
+    readonly acceptedSeq: number;
+    readonly commandId: string;
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+    readonly createdAtMs: number;
+  }[] {
+    return this.repository.readEvolutionFeedbackHeaders(afterAcceptedSeq, limit);
+  }
+
+  readEvolutionFeedbackHeader(commandId: string): {
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+  } | null {
+    return this.repository.readEvolutionFeedbackHeader(commandId);
+  }
+
+  /** Exact authorised body read; only bounded labels and refs cross to EV. */
+  readEvolutionFeedback(
+    commandId: string,
+  ): Pick<
+    TaskOutcomeFeedbackV1,
+    'feedbackId' | 'runIds' | 'primaryExposureId' | 'contextHelpfulness' | 'taskOutcome' | 'reasonCodes' | 'itemJudgments'
+  > | null {
+    const payload = this.repository.readEvolutionFeedbackBody(commandId);
+    if (payload === null) return null;
+    const feedback = TaskOutcomeFeedbackV1Schema.parse(JSON.parse(payload.toString('utf8')));
+    return {
+      feedbackId: feedback.feedbackId,
+      runIds: feedback.runIds,
+      primaryExposureId: feedback.primaryExposureId,
+      contextHelpfulness: feedback.contextHelpfulness,
+      taskOutcome: feedback.taskOutcome,
+      reasonCodes: feedback.reasonCodes,
+      itemJudgments: feedback.itemJudgments,
+    };
+  }
+
+  readPairedJudgment(sourceRevisionId: string): PairedComparisonJudgmentV1 | null {
+    const payload = this.repository.readPairedJudgmentBody(sourceRevisionId);
+    return payload === null ? null : PairedComparisonJudgmentV1Schema.parse(JSON.parse(payload.toString('utf8')));
+  }
+
+  readAcceptabilityJudgment(sourceRevisionId: string): AcceptabilityJudgmentV1 | null {
+    const payload = this.repository.readAcceptabilityJudgmentBody(sourceRevisionId);
+    return payload === null ? null : AcceptabilityJudgmentV1Schema.parse(JSON.parse(payload.toString('utf8')));
+  }
+
+  readNudgeFeedback(sourceRevisionId: string): NudgeFeedbackV1 | null {
+    const payload = this.repository.readNudgeFeedbackBody(sourceRevisionId);
+    return payload === null ? null : NudgeFeedbackV1Schema.parse(JSON.parse(payload.toString('utf8')));
   }
 
   listSourceRevisionIds(sourceId: string): readonly string[] {

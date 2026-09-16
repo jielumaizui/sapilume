@@ -254,10 +254,31 @@ export interface SourceDirectoryRepository {
 export interface SourceEvidenceRepository extends SourceDirectoryRepository, SourceHistoryRepository {
   readonly exactQuoteIndex: SourceExactQuoteIndexRepository;
   transact<T>(operation: () => T): T;
+  readEvolutionFeedbackHeaders(
+    afterAcceptedSeq: number,
+    limit: number,
+  ): readonly {
+    readonly acceptedSeq: number;
+    readonly commandId: string;
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+    readonly createdAtMs: number;
+  }[];
+  readEvolutionFeedbackHeader(commandId: string): {
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+  } | null;
+  readEvolutionFeedbackBody(commandId: string): Buffer | null;
+  readPairedJudgmentBody(sourceRevisionId: string): Buffer | null;
+  readAcceptabilityJudgmentBody(sourceRevisionId: string): Buffer | null;
+  readNudgeFeedbackBody(sourceRevisionId: string): Buffer | null;
   findUserCommandReceipt(commandId: string): {
     readonly commandId: string;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1';
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;
@@ -266,7 +287,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   insertUserCommandReceipt(input: {
     readonly commandId: string;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1';
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;
@@ -335,6 +356,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   bindConnectorTurnRevision(connectorTurnId: string, sourceRevisionId: string, committedAtMs: number): boolean;
 
   findRevisionById(sourceRevisionId: string): SourceRevisionRecord | null;
+  isSourceRevisionAvailable(sourceId: string, sourceRevisionId: string): boolean;
   findLatestRevision(sourceId: string): SourceRevisionRecord | null;
   findRevisionsInSeqRange(sourceId: string, minRevisionSeq: number, maxRevisionSeq: number): SourceRevisionRecord[];
   findRevisionsAfter(sourceId: string, afterRevisionSeq: number, limit: number): SourceRevisionRecord[];

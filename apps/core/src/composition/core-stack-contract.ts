@@ -27,6 +27,7 @@ import type { SourceDeletionCommandCoordinator } from '../application/source-del
 import type { SourceDirectorySyncService } from '../application/source-directory-sync.js';
 import type { SourceIngestion } from '../application/source-ingestion.js';
 import type { RunFeedbackCommand } from '../application/run-feedback-command.js';
+import type { Evolution } from '../modules/evolution/evolution.js';
 import type { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import type { Cognition } from '../modules/cognition/cognition.js';
@@ -127,6 +128,7 @@ export interface CoreStack extends CoreStackLifecycle {
   openClawAdapter: OpenClawAgentAdapter;
   conversationHistoryDiscovery: ConversationHistoryDiscovery;
   agentRuntime: AgentRuntime;
+  evolution: Evolution;
   runFeedback: RunFeedbackCommand;
   ownerWorkRegistry: OwnerWorkRegistry;
   durableWorkRunner: DurableWorkRunner;

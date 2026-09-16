@@ -99,6 +99,81 @@ export class SqliteContextRepository implements ContextRepository {
     });
   }
 
+  readSamePoolFrame(packId: string, nowMs: number) {
+    const row = this.db.get<{
+      run_id: string;
+      expires_at_ms: number;
+      evidence_answer_state: string;
+      evidence_answer_reason_code: string | null;
+      rendered_content: string;
+      metadata_json: string;
+    }>(
+      `SELECT pack.run_id, pack.expires_at_ms, pack.evidence_answer_state, pack.rendered_content,
+              pack.evidence_answer_reason_code, frame.metadata_json
+       FROM ct_context_packs AS pack
+       JOIN ct_context_selection_frames AS frame ON frame.pack_id = pack.pack_id
+       WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL
+         AND pack.expires_at_ms > ? AND frame.expires_at_ms > ?`,
+      packId,
+      nowMs,
+      nowMs,
+    );
+    if (row === undefined) return null;
+    const metadata = JSON.parse(row.metadata_json) as {
+      candidates: Array<{
+        cognitionId: string;
+        revisionId: string;
+        lineChars: number;
+        protected: boolean;
+        selected: boolean;
+      }>;
+      maxItems: number;
+      outputBudgetChars: number;
+      qaListOnlyByUserChoice?: boolean;
+    };
+    if (
+      !Array.isArray(metadata.candidates) ||
+      metadata.candidates.length > 80 ||
+      !Number.isSafeInteger(metadata.maxItems) ||
+      !Number.isSafeInteger(metadata.outputBudgetChars) ||
+      (metadata.qaListOnlyByUserChoice !== undefined && typeof metadata.qaListOnlyByUserChoice !== 'boolean')
+    ) {
+      throw new ContextStateCorrupt();
+    }
+    const evidenceSources = this.db.all<{ sourceId: string; sourceRevisionId: string }>(
+      `SELECT DISTINCT revision.source_id AS sourceId, link.source_revision_id AS sourceRevisionId
+       FROM cg_revision_evidence AS link
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = link.source_revision_id
+       JOIN json_each(?) AS candidate ON candidate.value = link.cognitive_revision_id
+       ORDER BY sourceId, sourceRevisionId`,
+      JSON.stringify(metadata.candidates.map((candidate) => candidate.revisionId)),
+    );
+    return {
+      runId: row.run_id,
+      expiresAtMs: row.expires_at_ms,
+      evidenceAnswerKind: row.evidence_answer_state,
+      evidenceAnswerReasonCode: row.evidence_answer_reason_code,
+      qaListOnlyByUserChoice: metadata.qaListOnlyByUserChoice ?? false,
+      renderedContent: row.rendered_content,
+      evidenceSources,
+      candidates: metadata.candidates.map(({ cognitionId, revisionId, lineChars, protected: protectedItem, selected }) => ({
+        cognitionId,
+        revisionId,
+        lineChars,
+        protected: protectedItem,
+        selected,
+      })),
+      maxItems: metadata.maxItems,
+      outputBudgetChars: metadata.outputBudgetChars,
+    };
+  }
+
+  packIdForIdentity(packIdentity: string, runId: string): string | null {
+    return (
+      this.db.get<{ pack_id: string }>('SELECT pack_id FROM ct_context_packs WHERE pack_identity = ? AND run_id = ?', packIdentity, runId)?.pack_id ?? null
+    );
+  }
+
   finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED' {
     const cognitionWatermark = Number(prepared.cognitionWatermark);
     const deletionGeneration = this.db.get<{ deletion_generation: number }>(

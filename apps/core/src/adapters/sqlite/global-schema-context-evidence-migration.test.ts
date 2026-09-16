@@ -9,6 +9,7 @@ afterEach(harness.cleanup);
 
 describe('migration 0025 Context exact EvidenceSpan packaging', () => {
   it('keeps historical packs explicit and opens one normalized exact-ref receipt', () => {
+    const capturedAtMs = Date.now() - 1_000;
     const v23Directory = temporaryDirectory();
     for (const name of readdirSync(defaultMigrationsDir).filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0023')) {
       copyFileSync(join(defaultMigrationsDir, name), join(v23Directory, name));
@@ -46,7 +47,7 @@ describe('migration 0025 Context exact EvidenceSpan packaging', () => {
         evaluated_at_ms, created_at_ms
       ) VALUES (
         'pack-old', 'identity-old', 'request-old', 'run-old', 'agent-1',
-        'installation-1', 1, 'session-1', 'turn-1', 0, 0, 0, 'v1', '', 0, 1, 1
+        'installation-1', 1, 'session-1', 'turn-1', 0, 0, 0, 'v1', '', 0, ${capturedAtMs}, ${capturedAtMs}
       );
       INSERT INTO ct_context_pack_items (
         pack_id, ordinal, cognition_id, cognitive_revision_id, cognition_type,
@@ -68,8 +69,8 @@ describe('migration 0025 Context exact EvidenceSpan packaging', () => {
         1, 'USED', 1, 'USED', 0, 'NOT_USED_NO_MATCHES'
       );
     `);
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 36 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 38 });
     expect(database.all('SELECT * FROM ct_context_pack_evidence_spans')).toEqual([]);
     expect(database.get(`SELECT evidence_state FROM ct_context_pack_items WHERE pack_id = 'pack-old'`)).toEqual({
       evidence_state: 'UNAVAILABLE_HISTORICAL',

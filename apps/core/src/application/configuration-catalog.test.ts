@@ -12,6 +12,7 @@ import { CognitionConfiguration } from '../modules/cognition/cognition.js';
 import { type ActiveModelBudgets, DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { AgentRuntimeConfiguration } from '../modules/agent-runtime/agent-runtime-configuration.js';
+import { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
@@ -47,6 +48,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
         }),
         new ContextConfiguration(configurationStore),
         new AgentRuntimeConfiguration(configurationStore),
+        new EvolutionConfiguration(configurationStore),
       );
     } catch (error) {
       productionResourceCleanupPolicy.rethrow(error, 'configuration catalog fixture setup and cleanup failed', [
@@ -281,6 +283,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       }),
       new ContextConfiguration(reloadedStore),
       new AgentRuntimeConfiguration(reloadedStore),
+      new EvolutionConfiguration(reloadedStore),
     );
     expect(reloaded.describe()[0]).toMatchObject({
       savedValue: 3,
@@ -797,6 +800,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       new DistillationConfiguration({ configurationStore, activeModelBudgets: () => activeBudgets }),
       new ContextConfiguration(configurationStore),
       new AgentRuntimeConfiguration(configurationStore),
+      new EvolutionConfiguration(configurationStore),
     );
 
     for (const item of cases) {

@@ -5,6 +5,7 @@ import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
 import { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
 import { Context } from '../modules/context/context.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { Evolution } from '../modules/evolution/evolution.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
@@ -25,6 +26,7 @@ export function buildOwnerWorkRunner(input: {
   readonly cognitionQuality: CognitionQuality;
   readonly cognitionVectorGeneration: CognitionVectorGeneration;
   readonly context: Context;
+  readonly evolution: Evolution;
   readonly dataLifecycle: DataLifecycle;
   readonly lexicalIndex: CognitionLexicalIndex;
   readonly readModelMaintenance: ReadModelMaintenance;
@@ -44,6 +46,7 @@ export function buildOwnerWorkRunner(input: {
   ownerWorkRegistry.register(input.cognitionQuality);
   ownerWorkRegistry.register(input.cognitionVectorGeneration);
   ownerWorkRegistry.register(input.context);
+  ownerWorkRegistry.register(input.evolution);
   ownerWorkRegistry.register(input.dataLifecycle);
   ownerWorkRegistry.register(input.lexicalIndex);
   ownerWorkRegistry.register(input.readModelMaintenance);

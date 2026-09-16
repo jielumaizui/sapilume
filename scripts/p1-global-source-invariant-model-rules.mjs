@@ -203,6 +203,7 @@ export function analyzeRetrievalRules(sources) {
     retrievalWorker,
     retrievalProtocol,
     contextRepository,
+    contextExplanation,
     retrievalTraceWire,
     globalDiscovery,
     hybridPerformance,
@@ -245,7 +246,8 @@ export function analyzeRetrievalRules(sources) {
         !/app_cognition_fts/.test(globalDiscovery),
       traceAndDegradation:
         /INSERT INTO ct_context_retrieval_traces/.test(contextRepository) &&
-        /JOIN ct_context_retrieval_traces AS trace/.test(contextRepository) &&
+        /new SqliteContextExplanationReader\(this\.db\)\.readExplanation\(packId\)/.test(contextRepository) &&
+        /JOIN ct_context_retrieval_traces AS trace/.test(contextExplanation) &&
         /prepared\.retrievalTrace\.deletionGeneration/.test(contextRepository) &&
         /selection\.retrievalTrace\.deletionGeneration/.test(globalDiscovery) &&
         /owner\.context_watermark !== selection\.contextWatermark/.test(globalDiscovery) &&

@@ -18,6 +18,7 @@ import { registerDiagnosticsRoutes } from './diagnostics-routes.js';
 import { registerDirectoryBindingRoutes } from './directory-bindings-routes.js';
 import { registerDiscoveryRoutes } from './discovery-routes.js';
 import { registerExportRoutes } from './export-routes.js';
+import { registerEvolutionRoutes } from './evolution-routes.js';
 import { registerHiveRoutes } from './hive-routes.js';
 import { registerPortableArchiveRoutes } from './portable-archive-routes.js';
 import { registerPortableRestoreRoutes } from './portable-restore-routes.js';
@@ -255,6 +256,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerDiagnosticsRoutes(controlCenterRoutes);
   registerUserControlRoutes(controlCenterRoutes);
   registerDataLifecycleRoutes(controlCenterRoutes);
+  registerEvolutionRoutes(controlCenterRoutes);
   registerAgentRuntimeRoutes(controlCenterRoutes);
   registerDiscoveryRoutes(controlCenterRoutes);
   registerSourcesRoutes(controlCenterRoutes);

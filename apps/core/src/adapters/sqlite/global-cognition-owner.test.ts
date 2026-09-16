@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
 import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
@@ -277,6 +277,8 @@ describe('global Cognition owner', () => {
 
   it('advances the owner watermark once per committed head mutation', () => {
     const { repository } = setup();
+    const invalidate = vi.fn();
+    repository.attachWithdrawalInvalidation(invalidate);
     expect(repository.cognitionHeadIdentity()).toEqual({
       watermark: 0,
       currentHeadDigest: createHash('sha256').digest('hex'),
@@ -315,8 +317,10 @@ describe('global Cognition owner', () => {
     });
     expect(repository.cognitionHeadIdentity().watermark).toBe(1);
     expect(repository.compareAndSwapHead('watermark-cognition', 'not-the-current-head', 'watermark-r2')).toBe(false);
+    expect(invalidate).not.toHaveBeenCalled();
     expect(repository.cognitionHeadIdentity()).toEqual(firstHead);
     expect(repository.compareAndSwapHead('watermark-cognition', 'watermark-r1', 'watermark-r2')).toBe(true);
+    expect(invalidate).not.toHaveBeenCalled();
     const secondHead = repository.cognitionHeadIdentity();
     expect(secondHead).toMatchObject({ watermark: 2, activeHeadCount: 1 });
     expect(secondHead.currentHeadDigest).not.toBe(firstHead.currentHeadDigest);

@@ -1,0 +1,242 @@
+import { z } from 'zod';
+import { PairedComparisonJudgmentV1Schema } from '../../../modules/source-evidence/paired-comparison-judgment.js';
+import { NudgeFeedbackV1Schema } from '../../../modules/source-evidence/nudge-feedback.js';
+import { AcceptabilityJudgmentV1Schema } from '../../../modules/source-evidence/acceptability-judgment.js';
+
+export const EvolutionConfigureCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    expectedRevision: z.number().int().nonnegative(),
+    enabled: z.boolean(),
+    remoteAttemptBudget: z.number().int().min(0).max(20),
+  })
+  .strict();
+export type EvolutionConfigureCommand = z.infer<typeof EvolutionConfigureCommandSchema>;
+
+export const EvolutionGrantCommandSchema = z
+  .object({
+    programmeId: z.string().uuid(),
+    agentRegistrationId: z.string().min(1),
+    sourceScope: z.discriminatedUnion('mode', [
+      z.object({ mode: z.literal('ANY') }).strict(),
+      z.object({ mode: z.literal('EXACT'), sourceId: z.string().min(1) }).strict(),
+    ]),
+  })
+  .strict();
+export type EvolutionGrantCommand = z.infer<typeof EvolutionGrantCommandSchema>;
+
+export const EvolutionJudgmentCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    expectedEvaluationRevision: z.number().int().positive(),
+    expectedJudgmentRevision: z.number().int().nonnegative(),
+    judgment: PairedComparisonJudgmentV1Schema,
+  })
+  .strict();
+export type EvolutionJudgmentCommand = z.infer<typeof EvolutionJudgmentCommandSchema>;
+
+export const EvolutionAcceptabilityCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    expectedEvaluationRevision: z.number().int().positive(),
+    expectedJudgmentRevision: z.number().int().nonnegative(),
+    judgment: AcceptabilityJudgmentV1Schema,
+  })
+  .strict();
+export type EvolutionAcceptabilityCommand = z.infer<typeof EvolutionAcceptabilityCommandSchema>;
+
+export const EvolutionShadowStartCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    candidateId: z.string().uuid(),
+    expectedBaselineRevision: z.number().int().nonnegative(),
+  })
+  .strict();
+export type EvolutionShadowStartCommand = z.infer<typeof EvolutionShadowStartCommandSchema>;
+export const EvolutionShadowCancelCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    shadowId: z.string().uuid(),
+    expectedSessionRevision: z.number().int().positive(),
+  })
+  .strict();
+export type EvolutionShadowCancelCommand = z.infer<typeof EvolutionShadowCancelCommandSchema>;
+export const EvolutionShadowStartResponseSchema = z.object({ shadowId: z.string().uuid() }).strict();
+export const EvolutionShadowCancelResponseSchema = z.object({ cancelled: z.literal(true) }).strict();
+
+export const EvolutionRequalifyCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    expectedProgrammeRevision: z.number().int().nonnegative(),
+    expectedPolicyRevision: z.number().int().nonnegative(),
+  })
+  .strict();
+export type EvolutionRequalifyCommand = z.infer<typeof EvolutionRequalifyCommandSchema>;
+export const EvolutionRequalifyResponseSchema = z.object({ evaluationId: z.string().uuid() }).strict();
+
+export const EvolutionActivateCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    evaluationId: z.string().uuid(),
+    expectedProgrammeRevision: z.number().int().nonnegative(),
+    expectedEvaluationRevision: z.number().int().positive(),
+    expectedPolicyRevision: z.number().int().nonnegative(),
+  })
+  .strict();
+export type EvolutionActivateCommand = z.infer<typeof EvolutionActivateCommandSchema>;
+
+export const EvolutionRollbackCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    expectedPolicyRevision: z.number().int().nonnegative(),
+  })
+  .strict();
+export type EvolutionRollbackCommand = z.infer<typeof EvolutionRollbackCommandSchema>;
+
+export const EvolutionNudgeAckCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    candidateId: z.string().uuid(),
+    promptRevision: z.number().int().positive(),
+  })
+  .strict();
+export type EvolutionNudgeAckCommand = z.infer<typeof EvolutionNudgeAckCommandSchema>;
+export const EvolutionNudgeAckResponseSchema = z.object({ presentationId: z.string().uuid() }).strict();
+export const EvolutionNudgeFeedbackCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    expectedFeedbackRevision: z.number().int().nonnegative(),
+    feedback: NudgeFeedbackV1Schema,
+  })
+  .strict();
+export type EvolutionNudgeFeedbackCommand = z.infer<typeof EvolutionNudgeFeedbackCommandSchema>;
+export const EvolutionNudgeFeedbackResponseSchema = z.object({ sourceRevisionId: z.string().uuid() }).strict();
+
+export const EvolutionGrantResponseSchema = z.object({ permissionId: z.string(), generation: z.number().int().positive() }).strict();
+export const EvolutionJudgmentResponseSchema = z.object({ sourceRevisionId: z.string(), evaluationState: z.string() }).strict();
+export const EvolutionActivateResponseSchema = z.object({ candidateId: z.string(), approvalId: z.string(), policyRevision: z.number().int() }).strict();
+export const EvolutionRollbackResponseSchema = z
+  .object({
+    state: z.enum(['PREVIOUS', 'BASELINE']),
+    policyRevision: z.number().int().nonnegative(),
+    reasonCode: z.string(),
+  })
+  .strict();
+
+export const EvolutionOverviewResponseSchema = z
+  .object({
+    programmeId: z.string().nullable(),
+    enabled: z.boolean(),
+    revision: z.number().int().nonnegative(),
+    remoteAttemptBudget: z.number().int().nonnegative(),
+    signalCount: z.number().int().nonnegative(),
+    scanFailures: z.number().int().nonnegative(),
+    scanErrorCode: z.string().nullable(),
+    policy: z
+      .object({
+        revision: z.number().int().nonnegative(),
+        state: z.enum(['BASELINE', 'ACTIVE', 'SUSPENDED']),
+        activeCandidateId: z.string().nullable(),
+        activeEvaluationId: z.string().nullable(),
+        activeApprovalId: z.string().nullable(),
+        previousCandidateId: z.string().nullable(),
+        previousEvaluationId: z.string().nullable(),
+        previousApprovalId: z.string().nullable(),
+        observationState: z.string().nullable(),
+        reasonCode: z.string().nullable(),
+        updatedAtMs: z.number().int().nonnegative(),
+      })
+      .strict()
+      .nullable(),
+    shadow: z
+      .object({
+        shadowId: z.string().uuid(),
+        evaluationId: z.string().uuid(),
+        candidateId: z.string().uuid(),
+        baselineCandidateId: z.string().nullable(),
+        baselineEvaluationId: z.string().nullable(),
+        baselinePolicyRevision: z.number().int().nonnegative(),
+        observedUnitCount: z.number().int().min(0).max(50),
+        startedAtMs: z.number().int(),
+        endsAtMs: z.number().int(),
+        state: z.string(),
+        revision: z.number().int().positive(),
+      })
+      .strict()
+      .nullable(),
+    nudge: z
+      .object({
+        candidateId: z.string().uuid(),
+        evaluationId: z.string().uuid(),
+        promptRevision: z.number().int().positive(),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type EvolutionOverviewResponse = z.infer<typeof EvolutionOverviewResponseSchema>;
+
+export const EvolutionEvaluationListResponseSchema = z
+  .object({
+    items: z
+      .array(
+        z
+          .object({
+            evaluationId: z.string(),
+            state: z.string(),
+            target: z.string(),
+            mode: z.string(),
+            intent: z.string(),
+            candidateId: z.string().nullable(),
+            revision: z.number().int(),
+            createdAtMs: z.number().int(),
+            validUntilMs: z.number().int(),
+            resultJson: z.string().nullable(),
+          })
+          .strict(),
+      )
+      .max(50),
+    nextCursor: z.object({ createdAtMs: z.number().int(), evaluationId: z.string() }).strict().nullable(),
+  })
+  .strict();
+export type EvolutionEvaluationListResponse = z.infer<typeof EvolutionEvaluationListResponseSchema>;
+
+export const EvolutionEvaluationDetailResponseSchema = z
+  .object({
+    evaluation: z
+      .object({
+        evaluationId: z.string(),
+        state: z.string(),
+        intent: z.string(),
+        candidateId: z.string().nullable(),
+        revision: z.number().int(),
+        validityGeneration: z.number().int(),
+        validUntilMs: z.number().int(),
+        createdAtMs: z.number().int(),
+        result: z.unknown().nullable(),
+        bundle: z.unknown().nullable(),
+        baselineBudgetPercent: z.number().int().min(50).max(100).nullable(),
+      })
+      .strict(),
+    units: z
+      .array(
+        z
+          .object({
+            ordinal: z.number().int(),
+            unitId: z.string(),
+            split: z.enum(['TRAINING', 'VERIFICATION']),
+            leftContent: z.string().nullable(),
+            rightContent: z.string().nullable(),
+            judgmentId: z.string().nullable(),
+            judgmentRevision: z.number().int().nonnegative(),
+            choice: z.enum(['A', 'B', 'TIE', 'BOTH_BAD', 'UNKNOWN']).nullable(),
+            acceptabilityChoice: z.enum(['ACCEPTABLE', 'UNACCEPTABLE', 'HARMFUL', 'UNKNOWN']).nullable(),
+            candidateSide: z.enum(['LEFT', 'RIGHT']).nullable(),
+          })
+          .strict(),
+      )
+      .max(5),
+    nextOrdinal: z.number().int().nullable(),
+  })
+  .strict();
+export type EvolutionEvaluationDetailResponse = z.infer<typeof EvolutionEvaluationDetailResponseSchema>;

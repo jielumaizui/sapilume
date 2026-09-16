@@ -269,6 +269,7 @@ export function analyzeSourceOwnerRules(sources) {
     importFormats,
     directoryContract,
     directoryEngine,
+    directoryComposition,
     directoryFs,
     directoryRoutes,
     directoryClient,
@@ -345,7 +346,8 @@ export function analyzeSourceOwnerRules(sources) {
         /seenInodes/.test(directoryFs) &&
         /readonly directorySync: SourceDirectorySync/.test(sourceFacade) &&
         /ownerWorkRegistry\.register\((?:input\.)?sourceEvidence\.directorySync\)/.test(coreStack) &&
-        /exactDataUseScope\(\{ binding: input\.bindingId \}\)/.test(coreStack),
+        /buildSourceDirectorySync\(\{/.test(coreStack) &&
+        /exactDataUseScope\(\{ binding: request\.bindingId \}\)/.test(directoryComposition),
       outcomes:
         /'UNCHANGED'/.test(directoryContract) &&
         /'NEW_COMMITTED'/.test(directoryContract) &&

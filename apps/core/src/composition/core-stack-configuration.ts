@@ -5,6 +5,7 @@ import { AgentRuntimeConfiguration } from '../modules/agent-runtime/agent-runtim
 import { CognitionConfiguration } from '../modules/cognition/cognition-configuration.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
+import { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 
@@ -25,12 +26,14 @@ export function buildConfigurationStack(
         : { inputBudgetTokens: active.limits.inputBudgetTokens, outputBudgetTokens: active.limits.outputBudgetTokens };
     },
   });
+  const evolutionConfiguration = new EvolutionConfiguration(store);
   const configurationCatalog = new ConfigurationCatalog(
     sourceEvidence,
     cognitionConfiguration,
     distillationConfiguration,
     contextConfiguration,
     new AgentRuntimeConfiguration(store),
+    evolutionConfiguration,
   );
-  return { cognitionConfiguration, contextConfiguration, distillationConfiguration, configurationCatalog };
+  return { cognitionConfiguration, contextConfiguration, distillationConfiguration, evolutionConfiguration, configurationCatalog };
 }

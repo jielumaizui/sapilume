@@ -6,15 +6,19 @@ import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } fr
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
 
-function databaseAtVersion35() {
+function migrationDirectoryThrough(version: number) {
   const migrationDirectory = harness.temporaryDirectory();
   for (const name of readdirSync(defaultMigrationsDir)
-    .filter((name) => /^00(?:0[1-9]|[12][0-9]|3[0-5])_.+\.sql$/u.test(name))
+    .filter((name) => /^\d{4}_.+\.sql$/u.test(name) && Number(name.slice(0, 4)) <= version)
     .sort()) {
     copyFileSync(join(defaultMigrationsDir, name), join(migrationDirectory, name));
   }
+  return migrationDirectory;
+}
+
+function databaseAtVersion35() {
   const database = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
-  expect(runMigrations(database, migrationDirectory)).toHaveLength(35);
+  expect(runMigrations(database, migrationDirectoryThrough(35))).toHaveLength(35);
   return database;
 }
 
@@ -49,7 +53,7 @@ describe('P3 Run user-controls migration', () => {
     const database = databaseAtVersion35();
     seedRun(database);
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([36]);
+    expect(runMigrations(database, migrationDirectoryThrough(36))).toEqual([36]);
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 36 });
     expect(database.get(`SELECT end_command_id, dismissed_reasons FROM ar_run_coordination_records WHERE run_id='run-1'`)).toEqual({
       end_command_id: null,

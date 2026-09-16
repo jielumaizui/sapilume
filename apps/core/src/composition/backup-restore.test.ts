@@ -3,10 +3,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
+import { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
 import { openDatabase, SqliteDatabase } from '../adapters/sqlite/database.js';
 import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { canonicalDataUseScopeJson, dataUseScopeAllAny } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
+import { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { NeedsAttention } from '../support/needs-attention.js';
 import { CognitionHiveReadModel } from '../support/read-models/cognition-hive-read-model.js';
@@ -99,6 +103,78 @@ function seededDatabase(dataDir: string, installationId: string, grantState: 'gr
   );
   db.run(`UPDATE dl_data_use_generations SET current_generation=1 WHERE use_kind='NEW_FILE_IMPORT'`);
   return { db, path };
+}
+
+function seedRestoredEvolution(db: SqliteDatabase): void {
+  const settings = new EvolutionConfiguration(new SqliteConfigurationRepository(db));
+  settings.configure({ enabled: true, remoteAttemptBudget: 3 });
+  const bundle = { ...BASELINE_BEHAVIOR_BUNDLE, context: { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: 75 as const } };
+  db.run(
+    `INSERT INTO ev_programme
+       (user_id, programme_id, scan_se_seq, scan_grant_digest, last_analysis_day,
+        last_analysis_unit_count, budget_day, budget_attempts, next_due_at_ms,
+        scan_claim_token, scan_lease_until_ms, created_at_ms, updated_at_ms)
+     VALUES ('user-1','restore-programme',1,'old','2026-09-16',12,'2026-09-16',1,1,'old-claim',9999999999999,1,1)`,
+  );
+  db.run(
+    `INSERT INTO ev_candidates
+       (candidate_id,programme_id,target,bundle_json,payload_digest,training_evaluation_id,
+        prediction_json,rationale_code,binding_json,producer_version,created_at_ms,proposal_expires_at_ms)
+     VALUES ('restore-candidate','restore-programme','CONTEXT_SELECTION_V1',?,?,'restore-evaluation','{}','TEST','{}','v1',1,9999999999999)`,
+    JSON.stringify(bundle),
+    behaviorPolicyDigest(bundle),
+  );
+  for (const [evaluationId, mode, state] of [['restore-evaluation', 'OFFLINE', 'PASS'] as const, ['restore-shadow', 'SHADOW', 'AWAITING_JUDGMENT'] as const]) {
+    db.run(
+      `INSERT INTO ev_evaluations
+         (evaluation_id,programme_id,mode,intent,target,candidate_id,state,metric_version,
+          valid_until_ms,restore_epoch,activation_precondition_json,execution_binding_json,
+          input_validity_json,created_at_ms,updated_at_ms)
+       VALUES (?,'restore-programme',?,'NEW_CANDIDATE','CONTEXT_SELECTION_V1','restore-candidate',?,
+               'v1',9999999999999,0,'{}','{}','{}',1,1)`,
+      evaluationId,
+      mode,
+      state,
+    );
+    db.run(
+      `INSERT INTO ev_evaluation_units
+         (evaluation_id,ordinal,unit_id,group_id,split,refs_json,baseline_result_json,candidate_result_json)
+       VALUES (?,0,?,'group','TRAINING','{}',?,?)`,
+      evaluationId,
+      `${evaluationId}-unit`,
+      JSON.stringify({ content: 'restored private baseline' }),
+      JSON.stringify({ content: 'restored private candidate' }),
+    );
+  }
+  db.run(
+    `INSERT INTO ev_policy_state
+       (programme_id,state,active_candidate_id,active_evaluation_id,active_approval_id,updated_at_ms)
+     VALUES ('restore-programme','ACTIVE','restore-candidate','restore-evaluation','old-approval',1)`,
+  );
+  db.run(
+    `INSERT INTO ev_work (work_id,evaluation_id,kind,state,next_due_at_ms,created_at_ms)
+     VALUES ('evaluation:restore-shadow','restore-shadow','EVALUATION','PENDING',1,1)`,
+  );
+  db.run(
+    `INSERT INTO ev_observations
+       (observation_id,evaluation_id,candidate_id,kind,state,started_at_ms,ends_at_ms)
+     VALUES ('restore-shadow-observation','restore-shadow','restore-candidate','SHADOW','OBSERVING',1,9999999999999)`,
+  );
+  db.run(
+    `INSERT INTO ev_signals
+       (programme_id,source_owner,source_id,source_ref,source_version,kind,feedback_id,observed_at_ms,received_at_ms,expires_at_ms)
+     VALUES ('restore-programme','SE','source-1','revision-1','1','TASK_OUTCOME','old-feedback',1,1,9999999999999)`,
+  );
+  db.run(
+    `INSERT INTO ev_command_receipts
+       (command_id,programme_id,kind,fingerprint,result_ref,command_generation,created_at_ms)
+     VALUES ('old-command','restore-programme','ACTIVATE','old','restore-candidate',0,1)`,
+  );
+  db.run(
+    `INSERT INTO ev_nudge_presentations
+       (presentation_id,programme_id,candidate_id,prompt_revision,mode,command_id,feedback_ref,presented_at_ms)
+     VALUES ('old-presentation','restore-programme','restore-candidate',1,'NORMAL','old-nudge','revision-1',1)`,
+  );
 }
 
 function deps(dataDir: string, credentials: InMemorySecureCredentialStore) {
@@ -378,6 +454,7 @@ describe('global backup restore reconciliation', () => {
       VALUES ('archive-vector',0,'cognition-1','cognition-revision-1','COMPLETED',?,1,1)`,
       Buffer.from(new Float32Array([1, 0]).buffer),
     );
+    seedRestoredEvolution(archive.db);
     const backup = await createBackup({ ...deps(archiveDir, credentials), installationId: 'archive-installation' }, archive.db);
 
     const liveDir = temporaryDirectory();
@@ -397,6 +474,29 @@ describe('global backup restore reconciliation', () => {
       controlCenterPort: 43119,
     });
     expect(reconciliation.outcome).toBe('merged');
+    const restoredEvolution = new SqliteEvolutionRepository(staged.stagingDb, new EvolutionConfiguration(new SqliteConfigurationRepository(staged.stagingDb)));
+    expect(new EvolutionConfiguration(new SqliteConfigurationRepository(staged.stagingDb)).read()).toMatchObject({ enabled: false, remoteAttemptBudget: 0 });
+    expect(restoredEvolution.activeContextPolicy('user-1', Date.now())).toBeNull();
+    expect(staged.stagingDb.get('SELECT scan_se_seq, scan_claim_token, next_due_at_ms FROM ev_programme')).toEqual({
+      scan_se_seq: 0,
+      scan_claim_token: null,
+      next_due_at_ms: null,
+    });
+    expect(staged.stagingDb.get('SELECT COUNT(*) AS count FROM ev_signals')).toEqual({ count: 0 });
+    expect(staged.stagingDb.get('SELECT COUNT(*) AS count FROM ev_command_receipts')).toEqual({ count: 0 });
+    expect(staged.stagingDb.all<{ state: string }>('SELECT state FROM ev_evaluations')).toEqual([{ state: 'INVALIDATED' }, { state: 'INVALIDATED' }]);
+    expect(staged.stagingDb.get('SELECT baseline_result_json, candidate_result_json FROM ev_evaluation_units LIMIT 1')).toEqual({
+      baseline_result_json: null,
+      candidate_result_json: null,
+    });
+    expect(staged.stagingDb.get('SELECT state FROM ev_work')).toEqual({ state: 'CANCELLED' });
+    expect(staged.stagingDb.get('SELECT state FROM ev_observations')).toEqual({ state: 'INVALIDATED' });
+    expect(staged.stagingDb.get('SELECT state, active_candidate_id, previous_candidate_id FROM ev_policy_state')).toEqual({
+      state: 'BASELINE',
+      active_candidate_id: null,
+      previous_candidate_id: null,
+    });
+    expect(staged.stagingDb.get('SELECT feedback_ref FROM ev_nudge_presentations')).toEqual({ feedback_ref: null });
     expect(staged.stagingDb.get('SELECT installation_id FROM app_installations')).toEqual({
       installation_id: 'current-installation',
     });
@@ -630,6 +730,7 @@ describe('global backup restore reconciliation', () => {
        '${destination}',
        'cred-archive','sha256:aa','{"kind":"LLM","inputBudgetTokens":4096,"outputBudgetTokens":1024,"timeoutMs":30000}','sha256:ff',
        'active',1,1,1)`);
+    seedRestoredEvolution(archive.db);
     const backup = await createBackup({ ...deps(archiveDir, credentials), installationId: 'archive-installation' }, archive.db);
     const targetDir = temporaryDirectory();
     const staged = await stageRestoredDatabase(deps(targetDir, credentials), backup.path);
@@ -641,6 +742,9 @@ describe('global backup restore reconciliation', () => {
       controlCenterPort: 43119,
     });
     expect(result.outcome).toBe('default-deny');
+    expect(new EvolutionConfiguration(new SqliteConfigurationRepository(staged.stagingDb)).read()).toMatchObject({ enabled: false, remoteAttemptBudget: 0 });
+    expect(staged.stagingDb.get('SELECT state, active_candidate_id FROM ev_policy_state')).toEqual({ state: 'BASELINE', active_candidate_id: null });
+    expect(staged.stagingDb.get('SELECT state FROM ev_work')).toEqual({ state: 'CANCELLED' });
     expect(staged.stagingDb.get('SELECT count(*) AS count FROM dl_data_use_grants')).toEqual({ count: 0 });
     // Default-deny demotes the archived profile to an uncredentialed
     // candidate; the archived capability fingerprint never survives (P2-02A m2).

@@ -224,6 +224,7 @@ describe('AgentRuntime Control Center routes', () => {
         operationId,
       ),
     ).toEqual([
+      { participant_name: 'EVOLUTION', status: 'completed' },
       { participant_name: 'CONTEXT_PACKS', status: 'completed' },
       { participant_name: 'AGENT_RUNTIME', status: 'pending' },
     ]);

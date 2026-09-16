@@ -1,0 +1,123 @@
+import {
+  type EvolutionAcceptabilityCommand,
+  type EvolutionActivateCommand,
+  EvolutionActivateResponseSchema,
+  type EvolutionConfigureCommand,
+  type EvolutionEvaluationDetailResponse,
+  EvolutionEvaluationDetailResponseSchema,
+  type EvolutionEvaluationListResponse,
+  EvolutionEvaluationListResponseSchema,
+  type EvolutionGrantCommand,
+  EvolutionGrantResponseSchema,
+  type EvolutionJudgmentCommand,
+  type EvolutionNudgeAckCommand,
+  EvolutionNudgeAckResponseSchema,
+  type EvolutionNudgeFeedbackCommand,
+  EvolutionNudgeFeedbackResponseSchema,
+  EvolutionJudgmentResponseSchema,
+  type EvolutionOverviewResponse,
+  EvolutionOverviewResponseSchema,
+  type EvolutionRollbackCommand,
+  EvolutionRollbackResponseSchema,
+  type EvolutionShadowStartCommand,
+  type EvolutionShadowCancelCommand,
+  EvolutionShadowStartResponseSchema,
+  EvolutionShadowCancelResponseSchema,
+  type EvolutionRequalifyCommand,
+  EvolutionRequalifyResponseSchema,
+} from '@sapilume/core/control-center/evolution-contract';
+import { type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
+
+export class EvolutionClient {
+  constructor(private readonly transport: BrowserSessionTransport = browserSessionTransport) {}
+
+  overview(signal?: AbortSignal): Promise<EvolutionOverviewResponse> {
+    return this.transport.read(EvolutionOverviewResponseSchema, '/api/v1/evolution', undefined, signal);
+  }
+
+  listEvaluations(cursor?: EvolutionEvaluationListResponse['nextCursor'], signal?: AbortSignal, historyOnly = false): Promise<EvolutionEvaluationListResponse> {
+    return this.transport.read(
+      EvolutionEvaluationListResponseSchema,
+      '/api/v1/evolution/evaluations',
+      queryOf({ limit: 25, afterCreatedAtMs: cursor?.createdAtMs, afterEvaluationId: cursor?.evaluationId, history: historyOnly ? 'true' : undefined }),
+      signal,
+    );
+  }
+
+  evaluationDetail(evaluationId: string, afterOrdinal = -1, signal?: AbortSignal): Promise<EvolutionEvaluationDetailResponse> {
+    return this.transport.read(
+      EvolutionEvaluationDetailResponseSchema,
+      `/api/v1/evolution/evaluations/${encodeURIComponent(evaluationId)}`,
+      queryOf({ afterOrdinal }),
+      signal,
+    );
+  }
+
+  configure(input: EvolutionConfigureCommand): Promise<EvolutionOverviewResponse> {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionOverviewResponseSchema.parse(await this.transport.command('/api/v1/evolution/configure', input)),
+    );
+  }
+
+  grant(input: EvolutionGrantCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionGrantResponseSchema.parse(await this.transport.command('/api/v1/evolution/grants', input)),
+    );
+  }
+
+  judge(input: EvolutionJudgmentCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionJudgmentResponseSchema.parse(await this.transport.command('/api/v1/evolution/judgments', input)),
+    );
+  }
+
+  judgeAcceptability(input: EvolutionAcceptabilityCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionJudgmentResponseSchema.parse(await this.transport.command('/api/v1/evolution/acceptability', input)),
+    );
+  }
+
+  startShadow(input: EvolutionShadowStartCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionShadowStartResponseSchema.parse(await this.transport.command('/api/v1/evolution/shadow', input)),
+    );
+  }
+
+  cancelShadow(input: EvolutionShadowCancelCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionShadowCancelResponseSchema.parse(await this.transport.command(`/api/v1/evolution/shadow/${encodeURIComponent(input.shadowId)}/cancel`, input)),
+    );
+  }
+
+  requalify(input: EvolutionRequalifyCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionRequalifyResponseSchema.parse(await this.transport.command('/api/v1/evolution/requalify', input)),
+    );
+  }
+
+  activate(input: EvolutionActivateCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionActivateResponseSchema.parse(await this.transport.command('/api/v1/evolution/activate', input)),
+    );
+  }
+
+  rollback(input: EvolutionRollbackCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionRollbackResponseSchema.parse(await this.transport.command('/api/v1/evolution/policies/rollback', input)),
+    );
+  }
+
+  acknowledgeNudge(input: EvolutionNudgeAckCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionNudgeAckResponseSchema.parse(await this.transport.command('/api/v1/evolution/nudges/presented', input)),
+    );
+  }
+
+  nudgeFeedback(input: EvolutionNudgeFeedbackCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionNudgeFeedbackResponseSchema.parse(await this.transport.command('/api/v1/evolution/nudges/feedback', input)),
+    );
+  }
+}
+
+export const evolutionClient = new EvolutionClient();

@@ -195,6 +195,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       rerankerAdapterFactory: () => ({
         rerank: async ({ candidates }) => candidates.map(({ alias }) => alias).reverse(),
       }),
+      transact: <T>(operation: () => T): T => db.transaction(operation),
+      onEvidenceAnswerAvailabilityChanged: () => {},
     });
     server = new SmokeContractServer();
     await server.start();

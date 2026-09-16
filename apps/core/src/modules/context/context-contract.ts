@@ -57,6 +57,7 @@ export interface ContextRequest {
   /** Frozen at Run creation; later NEXT_RUN configuration changes do not alter this attempt. */
   readonly maxItems: number;
   readonly outputBudgetChars: number;
+  readonly optionalBudgetPercent?: 100 | 75 | 50;
 }
 
 export interface ContextCandidateSelection {
@@ -305,6 +306,7 @@ export interface PreparedContextPack {
     readonly cognitionWatermark: string;
     readonly contextWatermark: number;
     readonly rendererVersion: string;
+    readonly qaListOnlyByUserChoice: boolean;
   };
   readonly renderedContent: string;
   readonly truncated: boolean;
@@ -376,6 +378,28 @@ export interface ContextRepository {
     runIds: readonly string[];
     items: readonly { packId: string | null; cognitiveRevisionId: string; judgment: string }[];
   }): boolean;
+  readSamePoolFrame(
+    packId: string,
+    nowMs: number,
+  ): {
+    readonly runId: string;
+    readonly expiresAtMs: number;
+    readonly evidenceAnswerKind: string;
+    readonly evidenceAnswerReasonCode: string | null;
+    readonly qaListOnlyByUserChoice: boolean;
+    readonly renderedContent: string;
+    readonly evidenceSources: readonly { readonly sourceId: string; readonly sourceRevisionId: string }[];
+    readonly candidates: readonly {
+      readonly cognitionId: string;
+      readonly revisionId: string;
+      readonly lineChars: number;
+      readonly protected: boolean;
+      readonly selected: boolean;
+    }[];
+    readonly maxItems: number;
+    readonly outputBudgetChars: number;
+  } | null;
+  packIdForIdentity(packIdentity: string, runId: string): string | null;
   finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED';
   persist(prepared: PreparedContextPack, retentionDays: number): void;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
@@ -435,6 +459,7 @@ export interface ContextDependencies {
     qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind; readonly signal: AbortSignal }): Promise<void>;
     status(): EvidenceQaQualificationStatus;
     isCurrent(answer: EvidenceAnswer): boolean;
+    listOnlyByUserChoice(): boolean;
   };
   readonly retentionDays: () => number;
   /** Context evaluates time once per newly prepared pack; frozen packs never re-evaluate it. */

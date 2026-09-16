@@ -488,6 +488,7 @@ describe('global SourceEvidence owner', () => {
     const pending = sourceEvidence.markSourceDeletePending(target.sourceId, target.sourceGeneration);
     sourceEvidence.removeSourceContent(target.sourceId, pending.sourceGeneration);
     expect(sourceEvidence.exactQuoteIndexReadiness()).toBe('CURRENT');
+    expect(sourceEvidence.isSourceRevisionAvailable(committed.sourceId, committed.sourceRevisionId)).toBe(false);
 
     const detail = sourceEvidence.inspectSource(committed.sourceId)!;
     expect(detail.source.lifecycleState).toBe('CONTENT_REMOVED');
@@ -683,6 +684,9 @@ describe('global SourceEvidence owner', () => {
 
     expect(second.sourceId).toBe(first.sourceId);
     expect(second.sourceRevisionId).not.toBe(first.sourceRevisionId);
+    expect(sourceEvidence.isSourceRevisionAvailable(first.sourceId, first.sourceRevisionId)).toBe(true);
+    expect(sourceEvidence.isSourceRevisionAvailable(first.sourceId, second.sourceRevisionId)).toBe(true);
+    expect(sourceEvidence.isSourceRevisionAvailable('different-source', first.sourceRevisionId)).toBe(false);
     expect(
       database.all(
         `SELECT source_revision_id AS id, parent_source_revision_id AS parent, revision_seq AS seq

@@ -143,6 +143,7 @@ describe('Context live query binding', () => {
         qualify: async () => undefined,
         status: () => ({ state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 0, modelIdentityKind: null, expiresAtMs: null }),
         isCurrent: () => true,
+        listOnlyByUserChoice: () => true,
       },
       retentionDays: () => 30,
       nowMs: () => Date.now(),

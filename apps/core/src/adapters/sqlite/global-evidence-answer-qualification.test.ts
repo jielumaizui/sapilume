@@ -83,10 +83,10 @@ describe('migration 0026 Evidence Answer qualification owner', () => {
         connector_installation_id, agent_session_generation, native_session_id,
         native_turn_id, context_permission_generation, deletion_generation_observed,
         cognition_watermark, renderer_version, rendered_content, truncated,
-        evaluated_at_ms, created_at_ms, evidence_answer_state, evidence_answer_reason_code
+        evaluated_at_ms, created_at_ms, expires_at_ms, evidence_answer_state, evidence_answer_reason_code
       ) VALUES (
         'pack-1', 'identity-1', 'request-1', 'run-1', 'exposure-1', 'agent-1', 'installation-1',
-        1, 'session-1', 'turn-1', 1, 0, 0, 'v2', '', 0, 1, 1,
+        1, 'session-1', 'turn-1', 1, 0, 0, 'v2', '', 0, 1, 1, 100000,
         'EVIDENCE_LIST_ONLY', 'NO_EVIDENCE'
       );
     `);

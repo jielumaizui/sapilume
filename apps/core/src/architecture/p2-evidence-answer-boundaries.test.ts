@@ -27,6 +27,7 @@ describe('P2-04D Evidence Answer ownership boundaries', () => {
     const contract = read('apps/core/src/modules/context/evidence-answer-contract.ts');
     const stage = read('apps/core/src/modules/context/evidence-answer-stage.ts');
     const repository = read('apps/core/src/adapters/sqlite/context-repository.ts');
+    const explanation = read('apps/core/src/adapters/sqlite/context-repository-explanation.ts');
     const wire = read('apps/core/src/adapters/loopback-http/contracts/context.ts');
     const discoveryRoute = read('apps/core/src/adapters/loopback-http/discovery-routes.ts');
     const migration = read('db/global-migrations/0026_evidence_answer_qualification.sql');
@@ -35,7 +36,8 @@ describe('P2-04D Evidence Answer ownership boundaries', () => {
     expect(sources.filter((source) => source.includes('class OpenAiCompatibleEvidenceAnswerAdapter'))).toHaveLength(1);
     expect(contract).toContain('export const EvidenceAnswerSchema =');
     expect(wire).toContain('EvidenceAnswerResponseSchema = EvidenceAnswerSchema');
-    expect(repository).toContain('EvidenceAnswerSchema.safeParse(value)');
+    expect(repository).toContain('validateEvidenceAnswer');
+    expect(explanation).toContain('EvidenceAnswerSchema.safeParse(value)');
     expect(stage).toContain("from '../../support/canonical-json.js'");
     expect(stage).not.toContain('function canonicalJson');
     expect(discoveryRoute).toContain('const { cognitionRetrieval, evidenceAnswer, ...groups } = results');

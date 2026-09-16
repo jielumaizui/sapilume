@@ -6,6 +6,7 @@ type StackBoundServerOptions = Pick<
   | 'sessions'
   | 'userControl'
   | 'dataLifecycle'
+  | 'evolution'
   | 'agentRuntime'
   | 'runFeedback'
   | 'agentGateway'
@@ -45,6 +46,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     sessions: stack.sessions,
     userControl: stack.userControl,
     dataLifecycle: stack.dataLifecycle,
+    evolution: stack.evolution,
     agentRuntime: stack.agentRuntime,
     runFeedback: stack.runFeedback,
     agentGateway: stack.agentGateway,

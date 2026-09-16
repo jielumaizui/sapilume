@@ -106,7 +106,7 @@ export async function stopCoreInstance(): Promise<void> {
 
 export async function openControlCenter(
   page: Page,
-  initialPath: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system' = '/',
+  initialPath: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system' | '/improvements' = '/',
 ): Promise<void> {
   const child = spawnOwnedE2EProcess(processOwner, [commandWorkerScript, 'open', installationRoot, credentialSocketPath], {
     env: { ...process.env, SAPILUME_NO_AUTO_OPEN: '1' },
@@ -153,7 +153,10 @@ export async function expectNoSeriousAccessibilityViolations(page: Page, label: 
   expect(violations, label).toEqual([]);
 }
 
-export async function navigateTo(page: Page, path: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system') {
+export async function navigateTo(
+  page: Page,
+  path: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system' | '/improvements',
+) {
   await page.locator(`nav a[href="${path}"]`).click();
   await expect(page).toHaveURL(new URL(path, canonicalUrl).href);
 }

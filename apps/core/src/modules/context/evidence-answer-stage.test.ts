@@ -162,6 +162,7 @@ function stage(
       readonly destinationFingerprint: string;
       readonly capabilityFingerprint: string;
     } | null;
+    policyPayloadDigest?: () => string;
   } = {},
 ) {
   const repository = input.repository ?? new MemoryQualificationRepository();
@@ -220,6 +221,7 @@ function stage(
       credentialService: 'test',
       adapterFactory: () => adapter,
       vectorBinding: input.vectorBinding ?? (() => null),
+      policyPayloadDigest: input.policyPayloadDigest ?? (() => 'baseline-policy'),
       nowMs: input.nowMs ?? (() => 1_000),
       deadlineNowMs: () => 0,
     }),
@@ -300,6 +302,17 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
         claims: [{ text: 'The orchard has three trees.', evidenceSpanIds: ['span-1'] }],
       }),
     );
+  });
+
+  it('binds qualification to the effective Context payload and reuses it for the same payload', async () => {
+    let payloadDigest = 'baseline-policy';
+    const { value } = stage({ policyPayloadDigest: () => payloadDigest });
+    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
+    expect(value.status().state).toBe('QUALIFIED');
+    payloadDigest = 'approved-policy';
+    expect(value.status().state).toBe('UNQUALIFIED');
+    payloadDigest = 'baseline-policy';
+    expect(value.status().state).toBe('QUALIFIED');
   });
 
   it('qualifies the complete finite L0/L1 vector, relation and reranker mode denominator exactly once', async () => {

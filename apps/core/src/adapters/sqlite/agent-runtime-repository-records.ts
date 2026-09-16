@@ -12,6 +12,8 @@ export const RUN_COLUMNS = `SELECT run_id, run_key, turn_id, restore_epoch, revi
   native_session_id, native_turn_id, initial_context_eligible,
   context_permission_generation, deletion_generation_observed,
   refresh_limit, context_config_revision, context_timeout_ms, context_max_items, context_max_chars,
+  policy_candidate_id, policy_evaluation_id, policy_validity_generation,
+  policy_payload_digest, policy_expires_at_ms,
   observability, state, stop_observed_at_ms, close_reason, run_stop_result,
   end_command_id, dismissed_reasons,
   created_at_ms, last_observed_at_ms, closed_at_ms`;
@@ -36,6 +38,11 @@ export interface RunRow {
   context_timeout_ms: number;
   context_max_items: number;
   context_max_chars: number;
+  policy_candidate_id: string | null;
+  policy_evaluation_id: string | null;
+  policy_validity_generation: number | null;
+  policy_payload_digest: string | null;
+  policy_expires_at_ms: number | null;
   observability: string;
   state: string;
   stop_observed_at_ms: number | null;
@@ -75,6 +82,11 @@ export function parseRunRow(row: RunRow): RunCoordinationRecord {
     contextTimeoutMs: row.context_timeout_ms,
     contextMaxItems: row.context_max_items,
     contextMaxChars: row.context_max_chars,
+    policyCandidateId: row.policy_candidate_id,
+    policyEvaluationId: row.policy_evaluation_id,
+    policyValidityGeneration: row.policy_validity_generation,
+    policyPayloadDigest: row.policy_payload_digest,
+    policyExpiresAtMs: row.policy_expires_at_ms,
     observability: row.observability,
     state: row.state,
     stopObservedAtMs: row.stop_observed_at_ms,

@@ -53,10 +53,21 @@ export interface ContextConfigurationView {
 
 /** Typed owner commands for Context build and retention configuration. */
 export class ContextConfiguration {
+  private onPackRetentionTightened: (() => void) | null = null;
+  private onSelectionConfigurationChanged: (() => void) | null = null;
+
   constructor(
     private readonly store: ConfigurationStore,
     private readonly tightenPackRetention?: (days: number) => void,
   ) {}
+
+  attachPackRetentionInvalidation(invalidate: () => void): void {
+    this.onPackRetentionTightened = invalidate;
+  }
+
+  attachSelectionConfigurationInvalidation(invalidate: () => void): void {
+    this.onSelectionConfigurationChanged = invalidate;
+  }
 
   view(key: ContextConfigurationKey): ContextConfigurationView {
     const bounds = CONTEXT_CONFIGURATION_KEYS[key];
@@ -92,23 +103,35 @@ export class ContextConfiguration {
       throw new ConfigurationValueInvalid(key, `integer ${bounds.hardMinimum}-${bounds.hardMaximum} required`);
     }
     return this.store.transact(() => {
-      const previousDays = key === CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY ? this.effective(key) : null;
+      const previousValue = this.effective(key);
       const revision = this.store.saveValue({
         key,
         valueJson: JSON.stringify(value),
         expectedRevision,
         applyMode: bounds.applyMode,
       });
-      if (previousDays !== null && value < previousDays) this.tightenPackRetention?.(value);
+      if (key === CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY && value < previousValue) {
+        this.tightenPackRetention?.(value);
+        this.onPackRetentionTightened?.();
+      } else if (key !== CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY && value !== previousValue) {
+        this.onSelectionConfigurationChanged?.();
+      }
       return revision;
     });
   }
 
   reset(key: ContextConfigurationKey, expectedRevision: number): number {
-    return this.store.resetValue({
-      key,
-      expectedRevision,
-      applyMode: CONTEXT_CONFIGURATION_KEYS[key].applyMode,
+    return this.store.transact(() => {
+      const previousValue = this.effective(key);
+      const revision = this.store.resetValue({
+        key,
+        expectedRevision,
+        applyMode: CONTEXT_CONFIGURATION_KEYS[key].applyMode,
+      });
+      if (key !== CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY && previousValue !== CONTEXT_CONFIGURATION_KEYS[key].defaultValue) {
+        this.onSelectionConfigurationChanged?.();
+      }
+      return revision;
     });
   }
 

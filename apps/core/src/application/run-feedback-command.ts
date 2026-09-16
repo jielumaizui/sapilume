@@ -46,6 +46,12 @@ export class RunFeedbackCommand {
       readonly sourceEvidence: SourceEvidence;
       readonly agentRuntime: AgentRuntime;
       readonly context: ContextFeedbackItemsPort;
+      readonly invalidateEvolutionCut?: (sourceId: string, runIds: readonly string[]) => void;
+      readonly observeEvolutionFeedback?: (input: {
+        readonly sourceId: string;
+        readonly sourceRevisionId: string;
+        readonly feedback: TaskOutcomeFeedbackV1;
+      }) => void;
       readonly checkpoint?: (checkpoint: RunFeedbackCheckpoint) => void;
     },
   ) {}
@@ -169,6 +175,14 @@ export class RunFeedbackCommand {
           throw new RunFeedbackConflict();
         }
         if (runId === input.runId) primaryRevision = linked.record.revision;
+      }
+      if (typed) {
+        this.dependencies.invalidateEvolutionCut?.(source.record.sourceId, runIds);
+        this.dependencies.observeEvolutionFeedback?.({
+          sourceId: source.record.sourceId,
+          sourceRevisionId: source.record.sourceRevisionId,
+          feedback: input.feedback,
+        });
       }
       this.dependencies.checkpoint?.('LINK_WRITTEN');
       return this.result(

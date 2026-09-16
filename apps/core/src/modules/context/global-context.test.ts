@@ -7,7 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SqliteAgentRuntimeRepository } from '../../adapters/sqlite/agent-runtime-repository.js';
 import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../../adapters/sqlite/context-repository.js';
+import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
@@ -18,17 +20,59 @@ import { AgentRuntime } from '../agent-runtime/agent-runtime.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import { CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import { EvolutionConfiguration } from '../evolution/evolution-configuration.js';
+import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../evolution/behavior-policy.js';
 import { canonicalDataUseScopeJson, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { type CognitionModelProfile, freezeModelDestination } from '../user-control/user-control-contract.js';
 import { Context, ContextCommitRejected, ContextStateCorrupt } from './context.js';
 import { ContextConfiguration } from './context-configuration.js';
 import type { ContextCandidateSelection, ContextDependencies, ContextRequest } from './context-contract.js';
-import { CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
+import { CONTEXT_MAX_ITEMS_KEY, CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
 import { RerankerStage } from './reranker-stage.js';
 import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERM_MAX_CHARS } from './retrieval-terms.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
+
+function seedActiveContextEvaluation(database: SqliteDatabase, packId: string, createdAtMs: number, validUntilMs: number) {
+  const settings = new EvolutionConfiguration(new SqliteConfigurationRepository(database));
+  settings.configure({ enabled: true, remoteAttemptBudget: 0 });
+  const evolution = new SqliteEvolutionRepository(database, settings);
+  evolution.createProgramme('user-1', 'programme-1', createdAtMs);
+  const bundle = { ...BASELINE_BEHAVIOR_BUNDLE, context: { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: 75 as const } };
+  const digest = behaviorPolicyDigest(bundle);
+  database.run(
+    `INSERT INTO ev_candidates
+     (candidate_id,programme_id,target,bundle_json,payload_digest,training_evaluation_id,
+      prediction_json,rationale_code,binding_json,producer_version,created_at_ms,proposal_expires_at_ms)
+     VALUES ('candidate-1','programme-1','CONTEXT_SELECTION_V1',?,?,'evaluation-1','{}','TEST','{}','v1',?,?)`,
+    JSON.stringify(bundle),
+    digest,
+    createdAtMs,
+    validUntilMs,
+  );
+  database.run(
+    `INSERT INTO ev_evaluations
+     (evaluation_id,programme_id,mode,intent,target,candidate_id,state,metric_version,
+      valid_until_ms,restore_epoch,activation_precondition_json,execution_binding_json,input_validity_json,created_at_ms,updated_at_ms)
+     VALUES ('evaluation-1','programme-1','OFFLINE','NEW_CANDIDATE','CONTEXT_SELECTION_V1','candidate-1','PASS','v1',?,0,'{}','{}','{}',?,?)`,
+    validUntilMs,
+    createdAtMs,
+    createdAtMs,
+  );
+  database.run(
+    `INSERT INTO ev_dependencies (evaluation_id,owner,ref_kind,ref_id,ref_generation)
+     VALUES ('evaluation-1','CT','PACK',?,?)`,
+    packId,
+    String(validUntilMs),
+  );
+  database.run(
+    `UPDATE ev_policy_state SET state = 'ACTIVE', active_candidate_id = 'candidate-1',
+     active_evaluation_id = 'evaluation-1', active_approval_id = 'approval-1'
+     WHERE programme_id = 'programme-1'`,
+  );
+  return { evolution, digest };
+}
 
 const request = (overrides: Partial<ContextRequest> = {}): ContextRequest => ({
   runId: 'run-1',
@@ -260,6 +304,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
         expiresAtMs: null,
       }),
       isCurrent: () => true,
+      listOnlyByUserChoice: () => true,
     },
     retentionDays: () => 30,
     nowMs: () => nowMs,
@@ -448,6 +493,7 @@ describe('global Context owner', () => {
         expiresAtMs: null,
       }),
       isCurrent: () => true,
+      listOnlyByUserChoice: () => true,
     };
     const prepared = harness(evidenceAnswer);
     prepared.setRevisions([revision('cancellation')]);
@@ -485,6 +531,7 @@ describe('global Context owner', () => {
         expiresAtMs: null,
       }),
       isCurrent: () => current,
+      listOnlyByUserChoice: () => true,
     };
     const persisted = harness(evidenceAnswer);
     persisted.setRevisions([revision('answered')]);
@@ -564,6 +611,7 @@ describe('global Context owner', () => {
       qualify: async () => undefined,
       status: () => ({ state: 'QUALIFIED', qualifiedModes: 1, executableModes: 1, modelIdentityKind: 'IMMUTABLE_REVISION', expiresAtMs: null }),
       isCurrent: () => true,
+      listOnlyByUserChoice: () => true,
     };
     const { context, setRevisions } = harness(answer);
     setRevisions([revision('keep', { type: 'UserDirective', statement: 'Always verify the canonical owner before changing code.' })]);
@@ -594,6 +642,7 @@ describe('global Context owner', () => {
         expiresAtMs: null,
       }),
       isCurrent: () => true,
+      listOnlyByUserChoice: () => true,
     };
     const { context, database, setRevisions } = harness(foreignAnswer);
     setRevisions([revision('foreign-citation')]);
@@ -848,6 +897,78 @@ describe('global Context owner', () => {
     expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs WHERE pack_id = ?', prepared.packId)?.count).toBe(0);
   });
 
+  it('keeps historical Cognition revisions and invalidates an active token on withdrawal', async () => {
+    const { database, context, setRevisions } = harness();
+    setRevisions([revision('head-change')]);
+    const prepared = await context.prepare(request());
+    context.commit(prepared, () => undefined);
+    const pack = database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId)!;
+    const decision = database.get<{ cognition_id: string; cognitive_revision_id: string }>(
+      'SELECT cognition_id, cognitive_revision_id FROM ct_context_decisions WHERE pack_id = ? LIMIT 1',
+      prepared.packId,
+    )!;
+    const { evolution, digest } = seedActiveContextEvaluation(database, prepared.packId, Date.now(), pack.expires_at_ms);
+    database.run('UPDATE cg_owner_state SET active_head_count = 1 WHERE owner_id = 1');
+    expect(evolution.invalidateCognitionWithdrawal('unrelated', Date.now())).toBe(0);
+    expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(true);
+
+    database.run(
+      `INSERT INTO cg_revisions (
+         cognitive_revision_id,cognition_id,revision_no,statement,cognition_type,
+         applicability_json,allowed_influence_json,temporal_validity,uncertainty,
+         assertion_status,created_by_operation_id,lifecycle_state,created_at_ms)
+       SELECT 'successor-head',cognition_id,2,statement,cognition_type,
+         applicability_json,allowed_influence_json,temporal_validity,uncertainty,
+         assertion_status,created_by_operation_id,'ACTIVE',created_at_ms + 1
+       FROM cg_revisions WHERE cognitive_revision_id = ?`,
+      decision.cognitive_revision_id,
+    );
+    const cognition = new SqliteCognitionRepository(database, new ReadModelStore(database));
+    cognition.attachWithdrawalInvalidation((cognitionId) => evolution.invalidateCognitionWithdrawal(cognitionId, Date.now()));
+    expect(database.transaction(() => cognition.compareAndSwapHead(decision.cognition_id, decision.cognitive_revision_id, 'successor-head'))).toBe(true);
+    expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(true);
+    database.run(
+      `INSERT INTO cg_revisions (
+         cognitive_revision_id,cognition_id,revision_no,statement,cognition_type,
+         applicability_json,allowed_influence_json,temporal_validity,uncertainty,
+         assertion_status,created_by_operation_id,lifecycle_state,created_at_ms)
+       SELECT 'withdrawn-head',cognition_id,3,statement,cognition_type,
+         applicability_json,allowed_influence_json,temporal_validity,uncertainty,
+         assertion_status,created_by_operation_id,'RETRACTED',created_at_ms + 1
+       FROM cg_revisions WHERE cognitive_revision_id = 'successor-head'`,
+    );
+    expect(database.transaction(() => cognition.compareAndSwapHead(decision.cognition_id, 'successor-head', 'withdrawn-head', 'WITHDRAWN'))).toBe(true);
+    expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(false);
+    expect(database.get('SELECT state, validity_generation AS generation FROM ev_evaluations WHERE evaluation_id = ?', 'evaluation-1')).toEqual({
+      state: 'INVALIDATED',
+      generation: 2,
+    });
+    expect(database.get('SELECT state FROM ev_policy_state WHERE programme_id = ?', 'programme-1')).toEqual({ state: 'SUSPENDED' });
+  });
+
+  it('invalidates Context evaluations when selection settings change or reset', async () => {
+    const { database, context, setRevisions } = harness();
+    setRevisions([revision('setting-change')]);
+    const prepared = await context.prepare(request());
+    context.commit(prepared, () => undefined);
+    const expiry = database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId)!.expires_at_ms;
+    const { evolution, digest } = seedActiveContextEvaluation(database, prepared.packId, Date.now(), expiry);
+    const configuration = new ContextConfiguration(new SqliteConfigurationRepository(database));
+    const invalidate = vi.fn(() => evolution.invalidateContextForPolicyChange('programme-1', 'CONTEXT_CONFIGURATION_CHANGED', Date.now()));
+    configuration.attachSelectionConfigurationInvalidation(invalidate);
+    expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(true);
+    expect(configuration.configure(CONTEXT_MAX_ITEMS_KEY, 10, 0)).toBe(1);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(false);
+    expect(database.get('SELECT reason_code AS reasonCode FROM ev_policy_state WHERE programme_id = ?', 'programme-1')).toEqual({
+      reasonCode: 'CONTEXT_CONFIGURATION_CHANGED',
+    });
+    expect(configuration.configure(CONTEXT_MAX_ITEMS_KEY, 10, 1)).toBe(2);
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(configuration.reset(CONTEXT_MAX_ITEMS_KEY, 2)).toBe(3);
+    expect(invalidate).toHaveBeenCalledTimes(2);
+  });
+
   it('tightens existing Pack and frame expiry with the retention command and never revives them', async () => {
     const { database, context, setRevisions } = harness();
     setRevisions([revision('retention-directive', { type: 'UserDirective' })]);
@@ -863,6 +984,9 @@ describe('global Context owner', () => {
 
     const repository = new SqliteContextRepository(database);
     const configuration = new ContextConfiguration(new SqliteConfigurationRepository(database), (days) => repository.tightenRetentionDays(days));
+    const { evolution, digest } = seedActiveContextEvaluation(database, prepared.packId, createdAtMs, originalExpiry);
+    configuration.attachPackRetentionInvalidation(() => evolution.invalidatePackRetention(Date.now()));
+    expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(true);
     const before = database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId);
     expect(configuration.configure(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, 1, 0)).toBe(1);
     const shortened = database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId);
@@ -871,11 +995,24 @@ describe('global Context owner', () => {
     expect(shortened!.expires_at_ms).toBeLessThan(before!.expires_at_ms);
     expect(frame!.expires_at_ms).toBe(shortened!.expires_at_ms);
     expect(receipt!.due_at_ms).toBe(shortened!.expires_at_ms);
+    expect(
+      database.get(
+        'SELECT state, validity_generation AS generation, valid_until_ms AS validUntilMs FROM ev_evaluations WHERE evaluation_id = ?',
+        'evaluation-1',
+      ),
+    ).toEqual({
+      state: 'INVALIDATED',
+      generation: 2,
+      validUntilMs: shortened!.expires_at_ms,
+    });
+    expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(false);
+    expect(database.get('SELECT state FROM ev_policy_state WHERE programme_id = ?', 'programme-1')).toEqual({ state: 'SUSPENDED' });
     expect(context.readFrozen(identity)).toBeNull();
     expect(context.explain({ packId: prepared.packId })).toBeNull();
 
     expect(configuration.configure(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, 30, 1)).toBe(2);
     expect(database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId)).toEqual(shortened);
+    expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(false);
     expect(context.readFrozen(identity)).toBeNull();
   });
 

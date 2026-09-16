@@ -63,7 +63,7 @@ export function portableRestoreStagingIdentity(operationId: string): {
 }
 
 function validateArchive(receipt: PortableArchiveSemanticReadReceipt): void {
-  if (receipt.databaseSchemaVersion < 29 || receipt.databaseSchemaVersion > 37 || !Number.isSafeInteger(receipt.restoreEpoch) || receipt.restoreEpoch < 0) {
+  if (receipt.databaseSchemaVersion < 29 || receipt.databaseSchemaVersion > 38 || !Number.isSafeInteger(receipt.restoreEpoch) || receipt.restoreEpoch < 0) {
     throw invalid('archive schema or restore epoch is unsupported');
   }
 }

@@ -85,6 +85,8 @@ function setupHarness(): {
     rerankerAdapterFactory: () => {
       throw new Error('not used');
     },
+    transact: <T>(operation: () => T): T => database.transaction(operation),
+    onEvidenceAnswerAvailabilityChanged: () => {},
   });
   return { database, userControl, credentials, service };
 }

@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 37,
+  "schemaVersion": 38,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -417,7 +417,7 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "ar_run_fact_links",
+      "objectName": "ar_run_coordination_records",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "AgentRuntime",
@@ -426,7 +426,7 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "ar_run_coordination_records",
+      "objectName": "ar_run_fact_links",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "AgentRuntime",
@@ -939,6 +939,114 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "ev_candidates",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_command_receipts",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_dependencies",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_evaluation_units",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_evaluations",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_nudge_presentations",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_observation_units",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_observations",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_policy_state",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_programme",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_signals",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_work",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "se_connector_inbox",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
@@ -1173,7 +1281,7 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "se_user_command_receipts",
+      "objectName": "se_span_native_locators",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "SourceEvidence",
@@ -1182,7 +1290,7 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "se_span_native_locators",
+      "objectName": "se_user_command_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "SourceEvidence",
@@ -1233,6 +1341,15 @@
       "owner": "UserControl",
       "predicate": "TARGET_EMPTY",
       "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_behavior_approvals",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "UserControl",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {

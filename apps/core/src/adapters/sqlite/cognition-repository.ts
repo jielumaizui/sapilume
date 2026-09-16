@@ -43,6 +43,7 @@ const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.co
   JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id`;
 
 export class SqliteCognitionRepository extends CognitionOperationStore implements CognitionRepository {
+  private onHeadChanged: ((cognitionId: string) => void) | null = null;
   private readonly sourceDeletion: CognitionSourceDeletionRepository;
   private readonly exportEnumeration: CognitionExportRepository;
   private readonly episodes: CognitionEpisodeRepository;
@@ -58,6 +59,10 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     this.consolidations = new CognitionConsolidationRepository(db);
     this.distillationStates = new CognitionDistillationStateRepository(db);
     this.semanticMerges = new CognitionSemanticMergeStore(db);
+  }
+
+  attachWithdrawalInvalidation(invalidate: (cognitionId: string) => void): void {
+    this.onHeadChanged = invalidate;
   }
 
   planConsolidationCuts(input: { readonly episodeId: string; readonly subjectKey: string }): readonly CognitionConsolidationCutPlan[] {
@@ -456,7 +461,10 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     this.advanceActiveHeadCount(-(parents.length - 1));
     for (const parent of parents) this.historicizeRelations(parent.revisionId, record.createdAtMs);
     this.advanceOwnerWatermark();
-    for (const parent of parents) this.recordHiveChange(parent.cognitionId, record.createdAtMs);
+    for (const parent of parents) {
+      this.recordHiveChange(parent.cognitionId, record.createdAtMs);
+    }
+    for (const parent of parents.slice(1)) this.onHeadChanged?.(parent.cognitionId);
     advanceCognitionContextWatermark(this.db);
   }
 
@@ -482,6 +490,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
       this.historicizeRelations(expectedCurrentRevisionId, changedAtMs);
       this.advanceOwnerWatermark();
       this.recordHiveChange(cognitionId, changedAtMs);
+      if (nextLifecycle === 'WITHDRAWN') this.onHeadChanged?.(cognitionId);
     }
     return changed;
   }

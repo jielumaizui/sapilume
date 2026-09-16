@@ -116,6 +116,8 @@ describe('CognitionVectorGeneration', () => {
       rerankerAdapterFactory: () => {
         throw new Error('not used');
       },
+      transact: <T>(operation: () => T): T => db.transaction(operation),
+      onEvidenceAnswerAvailabilityChanged: () => {},
     });
     const candidate = await profiles.saveModelProfile({
       role: 'EMBEDDING',

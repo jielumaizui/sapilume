@@ -20,6 +20,7 @@ import type { CognitionQuality } from '../../modules/cognition/cognition-quality
 import type { CognitionVectorGeneration } from '../../modules/context/cognition-vector-generation.js';
 import type { Context } from '../../modules/context/context.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
+import type { Evolution } from '../../modules/evolution/evolution.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
 import type { ActivityLog } from '../../support/activity-log.js';
@@ -70,6 +71,7 @@ export interface ControlCenterServerOptions {
   /** Runs the one Agent catalog owner after a lifecycle fresh install leaves onboarding. */
   synchronizeAgentCatalog(): Promise<void>;
   dataLifecycle: DataLifecycle;
+  evolution: Evolution;
   agentRuntime: AgentRuntime;
   runFeedback: RunFeedbackCommand;
   agentGateway: LocalAgentGateway;

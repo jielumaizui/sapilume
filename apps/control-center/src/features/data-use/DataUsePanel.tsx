@@ -12,6 +12,7 @@ import primitives from '../../components/primitives.module.css';
 import { StatusBadge } from '../../components/StatusBadge';
 import { purgeSessionCacheSpace } from '../../display-cache/read-model-cache';
 import { translate as t } from '../../i18n';
+import { evolutionText } from '../../i18n/evolution';
 import { useSession } from '../../session/SessionProvider';
 import { bindingRootPathById, formatScopeBinding } from '../directory-sync/directory-sync-model';
 import styles from './data-use.module.css';
@@ -278,7 +279,7 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
         </div>
         <ul className={styles.permissionGrid}>
           {dataUses.map((overview) => {
-            const presentation = DATA_USE_PRESENTATION[overview.useKind];
+            const presentation = overview.useKind === 'EVOLUTION_ANALYSIS' ? null : DATA_USE_PRESENTATION[overview.useKind];
             const wide = overview.useKind === 'CONTEXT_DELIVERY' ? undefined : userWideGrant(overview);
             const active = isActive(overview);
             const wideActive = wide?.state === 'granted';
@@ -289,10 +290,10 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
             return (
               <li key={overview.useKind}>
                 <div className={styles.permissionTitle}>
-                  <h3>{t(presentation.label, locale)}</h3>
+                  <h3>{presentation === null ? evolutionText('dataUseTitle', locale) : t(presentation.label, locale)}</h3>
                   <StatusBadge tone={active ? 'healthy' : 'neutral'}>{active ? t('dataUseOn', locale) : t('dataUseOff', locale)}</StatusBadge>
                 </div>
-                <p>{t(presentation.description, locale)}</p>
+                <p>{presentation === null ? evolutionText('dataUseDescription', locale) : t(presentation.description, locale)}</p>
                 <div className={styles.grantSummary}>
                   <h4>{t('dataUseGrantList', locale)}</h4>
                   {overview.grants.length === 0 ? (
@@ -389,7 +390,9 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
                         ? t('dataUseDirectorySyncHint', locale)
                         : overview.useKind === 'USER_COMMAND_CAPTURE'
                           ? t('dataUseUserCommandCaptureHint', locale)
-                          : t('dataUseModelProcessingHint', locale)}
+                          : overview.useKind === 'EVOLUTION_ANALYSIS'
+                            ? evolutionText('dataUseHint', locale)
+                            : t('dataUseModelProcessingHint', locale)}
                   </p>
                 )}
                 <details className={styles.technicalDetails}>

@@ -326,6 +326,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
           expiresAtMs: null,
         }),
         isCurrent: () => true,
+        listOnlyByUserChoice: () => true,
       },
       retentionDays: () => 30,
       nowMs: () => Date.now(),

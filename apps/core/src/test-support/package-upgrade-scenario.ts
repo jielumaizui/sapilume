@@ -84,6 +84,8 @@ export function createPackageUpgradeScenario(
   let baton: InstallationLifecycleLockBaton | undefined;
   try {
     runMigrations(liveDatabase, defaultMigrationsDir);
+    const schemaVersion = liveDatabase.get<{ schema_version: number }>('SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1')?.schema_version;
+    if (schemaVersion === undefined) throw new Error('package fixture schema is missing');
     liveDatabase.run(
       `INSERT INTO app_installations
       (installation_id, control_center_port, created_at_ms, data_generation_id, active_pair_binding_id)
@@ -118,7 +120,7 @@ export function createPackageUpgradeScenario(
           retainedDataGeneration: null,
           activePair: {
             ...previous,
-            schemaVersion: 36,
+            schemaVersion,
             executableRootIdentity: rootIdentityV1(previous.executableRoot, invalid, platform),
             dataDirIdentity: rootIdentityV1(previous.dataDir, invalid, platform),
             platform,
@@ -166,8 +168,15 @@ export function createPackageUpgradeScenario(
         arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: 36, inputMax: 36, output: 36 },
-        migrationPlan: { schema: 'SAPKG_MIGRATION_PLAN_V1', family: 'sapilume-global-v1', inputMin: 36, inputMax: 36, output: 36, steps: [] },
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: schemaVersion, inputMax: schemaVersion, output: schemaVersion },
+        migrationPlan: {
+          schema: 'SAPKG_MIGRATION_PLAN_V1',
+          family: 'sapilume-global-v1',
+          inputMin: schemaVersion,
+          inputMax: schemaVersion,
+          output: schemaVersion,
+          steps: [],
+        },
         buildSequence: 1,
         policyEpoch: 1,
       },

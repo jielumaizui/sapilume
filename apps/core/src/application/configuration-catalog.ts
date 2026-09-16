@@ -33,6 +33,7 @@ import {
   CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY,
 } from '../modules/context/context-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 import {
   AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_DEFAULT,
   AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY,
@@ -231,7 +232,16 @@ export class ConfigurationCatalog {
     private readonly distillationConfiguration: DistillationConfiguration,
     private readonly contextConfiguration: ContextConfiguration,
     private readonly agentRuntimeConfiguration: AgentRuntimeConfiguration,
+    private readonly evolutionConfiguration: EvolutionConfiguration,
   ) {}
+
+  evolutionSettings() {
+    return this.evolutionConfiguration.read();
+  }
+
+  configureEvolution(input: { readonly enabled: boolean; readonly remoteAttemptBudget: number }): void {
+    this.evolutionConfiguration.configure(input);
+  }
 
   private isCognitionKey(key: string): key is CognitionConfigurationKey {
     return (COGNITION_CONFIGURATION_KEY_LIST as readonly string[]).includes(key);

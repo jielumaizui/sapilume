@@ -13,7 +13,7 @@ export class AgentRuntimeCommitRejected extends Error {
   readonly code = 'AGENT_RUNTIME_COMMIT_REJECTED';
 
   constructor(
-    readonly outcome: 'REJECTED' | 'STALE_AGENT_SESSION',
+    readonly outcome: 'REJECTED' | 'STALE_AGENT_SESSION' | 'POLICY_CHANGED',
     readonly runId: string | null = null,
     readonly exposureId: string | null = null,
   ) {

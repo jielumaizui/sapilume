@@ -514,3 +514,16 @@ export type SourceFileImportCommit = {
   readonly evidenceSpanId: string;
   readonly distillationOperationId: string | null;
 };
+
+export interface FileMaxSizeMiBView {
+  readonly savedValue: number | null;
+  readonly effectiveValue: number;
+  readonly revision: number;
+  readonly updatedAtMs: number | null;
+}
+
+export interface SourceDeletionIdentity {
+  readonly sourceId: string;
+  readonly sourceGeneration: number;
+  readonly displayName: string | null;
+}

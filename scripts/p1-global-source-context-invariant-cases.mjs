@@ -537,8 +537,9 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
       'retrievalEligibilityPredicate(true);',
       'prepared.retrievalTrace.deletionGeneration;',
       'INSERT INTO ct_context_retrieval_traces',
-      'JOIN ct_context_retrieval_traces AS trace',
+      'new SqliteContextExplanationReader(this.db).readExplanation(packId)',
     ].join('\n'),
+    'apps/core/src/adapters/sqlite/context-repository-explanation.ts': 'JOIN ct_context_retrieval_traces AS trace',
     'apps/core/src/support/read-models/global-discovery-read-model.ts': [
       'retrievalEligibilityPredicate(false);',
       'selection.retrievalTrace.deletionGeneration;',
@@ -586,6 +587,10 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
   const noTraceOwner = fixture();
   noTraceOwner['apps/core/src/adapters/sqlite/context-repository.ts'] = 'retrievalEligibilityPredicate(true);';
   assert.equal(hybrid(noTraceOwner).traceAndDegradation, false);
+
+  const noTraceReader = fixture();
+  noTraceReader['apps/core/src/adapters/sqlite/context-repository-explanation.ts'] = '';
+  assert.equal(hybrid(noTraceReader).traceAndDegradation, false);
 
   const smallerCorpus = fixture();
   smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'] = smallerCorpus['apps/core/performance/p2-hybrid-retrieval.test.ts'].replace(

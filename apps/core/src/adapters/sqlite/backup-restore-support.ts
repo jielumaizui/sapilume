@@ -4,6 +4,9 @@ import { parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecyc
 import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from './migrations.js';
 import type { SqliteDatabase, SqliteValue } from './database.js';
 import { discardRestoredPortableArchiveOperations } from './portable-archive-operation-repository.js';
+import { SqliteEvolutionRepository } from './evolution-repository.js';
+import { SqliteConfigurationRepository } from './configuration-repository.js';
+import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
 
 interface SchemaMetadata {
   schema_family: string;
@@ -596,6 +599,7 @@ export function reconcileRestoredDatabase(input: {
     )
       throw new Error('staging owner generation metadata missing');
     discardRestoredWorkAndProjections(input.staging, now);
+    new SqliteEvolutionRepository(input.staging, new EvolutionConfiguration(new SqliteConfigurationRepository(input.staging))).retireForRestore(now);
     // Archive owner-work is never current external authority. Restore the
     // verified live cleanup ledger only after archive work has been retired,
     // so an unreferenced current secret never loses its sole durable receipt.

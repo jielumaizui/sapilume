@@ -16,8 +16,24 @@ import type {
 } from './context-contract.js';
 import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
 import { sameContextEvidenceSpans } from './context-evidence-packager.js';
+import {
+  CONTEXT_LIST_HEADER,
+  compareContextSamePool,
+  isProtectedContextCandidate,
+  selectContextLines,
+  type ContextSamePoolComparison,
+} from './context-policy-selection.js';
 import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
 import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-terms.js';
+
+export type ContextSamePoolResult =
+  | Extract<ContextSamePoolComparison, { state: 'INPUT_UNAVAILABLE' | 'HARD_FAILURE' }>
+  | (Extract<ContextSamePoolComparison, { state: 'READY' }> & {
+      readonly expiresAtMs: number;
+      readonly baselineContent: string;
+      readonly candidateContent: string;
+      readonly evidenceSources: readonly { readonly sourceId: string; readonly sourceRevisionId: string }[];
+    });
 
 export class Context implements ContextPort, OwnerWorkParticipant {
   readonly participantName = 'CONTEXT_PACKS';
@@ -52,6 +68,126 @@ export class Context implements ContextPort, OwnerWorkParticipant {
     items: readonly { packId: string | null; cognitiveRevisionId: string; judgment: string }[];
   }): boolean {
     return this.dependencies.repository.validateFeedbackItems(input);
+  }
+
+  listOnlyByUserChoice(): boolean {
+    return this.dependencies.evidenceAnswer.listOnlyByUserChoice();
+  }
+
+  samePoolSourceRefs(packId: string): {
+    readonly runId: string;
+    readonly expiresAtMs: number;
+    readonly evidenceSources: readonly { readonly sourceId: string; readonly sourceRevisionId: string }[];
+  } | null {
+    const frame = this.dependencies.repository.readSamePoolFrame(packId, this.dependencies.nowMs());
+    return frame === null ? null : { runId: frame.runId, expiresAtMs: frame.expiresAtMs, evidenceSources: frame.evidenceSources };
+  }
+
+  packIdForIdentity(packIdentity: string, runId: string): string | null {
+    return this.dependencies.repository.packIdForIdentity(packIdentity, runId);
+  }
+
+  observedSelectionResources(
+    packIdentity: string,
+    runId: string,
+    optionalBudgetPercent: 75 | 50,
+  ): {
+    readonly baselineOrdinaryChars: number;
+    readonly actualOrdinaryChars: number;
+  } | null {
+    const packId = this.dependencies.repository.packIdForIdentity(packIdentity, runId);
+    const frame = packId === null ? null : this.dependencies.repository.readSamePoolFrame(packId, this.dependencies.nowMs());
+    if (frame === null || frame.runId !== runId || frame.evidenceAnswerKind !== 'EVIDENCE_LIST_ONLY') return null;
+    const baseline = selectContextLines({
+      candidates: frame.candidates,
+      maxItems: frame.maxItems,
+      maxChars: frame.outputBudgetChars,
+      optionalBudgetPercent: 100,
+    });
+    const actual = selectContextLines({
+      candidates: frame.candidates,
+      maxItems: frame.maxItems,
+      maxChars: frame.outputBudgetChars,
+      optionalBudgetPercent,
+    });
+    if (
+      JSON.stringify(actual.selectedRevisionIds) !==
+      JSON.stringify(frame.candidates.filter((candidate) => candidate.selected).map((candidate) => candidate.revisionId))
+    )
+      return null;
+    return {
+      baselineOrdinaryChars: baseline.selectedOrdinaryChars,
+      actualOrdinaryChars: actual.selectedOrdinaryChars,
+    };
+  }
+
+  compareSamePool(input: {
+    readonly packId: string;
+    readonly runIds: readonly string[];
+    readonly neededRevisionIds: readonly string[];
+    readonly irrelevantRevisionIds: readonly string[];
+    readonly baselineOptionalBudgetPercent?: 100 | 75 | 50;
+    readonly optionalBudgetPercent: 75 | 50;
+  }): ContextSamePoolResult {
+    const frame = this.dependencies.repository.readSamePoolFrame(input.packId, this.dependencies.nowMs());
+    if (frame === null || !input.runIds.includes(frame.runId)) {
+      return { state: 'INPUT_UNAVAILABLE', reason: 'PACK_FRAME_UNAVAILABLE' };
+    }
+    if (
+      frame.evidenceAnswerKind !== 'EVIDENCE_LIST_ONLY' ||
+      !frame.qaListOnlyByUserChoice ||
+      !['PROFILE_UNAVAILABLE', 'PERMISSION_REQUIRED', 'QUALIFICATION_REQUIRED', 'QUALIFICATION_EXPIRED'].includes(frame.evidenceAnswerReasonCode ?? '') ||
+      !this.dependencies.evidenceAnswer.listOnlyByUserChoice()
+    ) {
+      return { state: 'INPUT_UNAVAILABLE', reason: 'QA_REQUIRES_PREVIEW' };
+    }
+    let current: ReturnType<ContextDependencies['evidencePackager']['package']>;
+    try {
+      current = this.dependencies.evidencePackager.package(
+        frame.candidates.map(({ cognitionId, revisionId }) => ({
+          cognitionId,
+          revisionId,
+        })),
+      );
+      if (current.length !== frame.candidates.length) return { state: 'INPUT_UNAVAILABLE', reason: 'CANDIDATE_STALE' };
+    } catch (error) {
+      if (error instanceof ContextIndexStale) return { state: 'INPUT_UNAVAILABLE', reason: 'CANDIDATE_STALE' };
+      throw error;
+    }
+    const compared = compareContextSamePool({
+      candidates: frame.candidates,
+      maxItems: frame.maxItems,
+      maxChars: frame.outputBudgetChars,
+      neededRevisionIds: input.neededRevisionIds,
+      irrelevantRevisionIds: input.irrelevantRevisionIds,
+      ...(input.baselineOptionalBudgetPercent === undefined
+        ? {}
+        : {
+            baselineOptionalBudgetPercent: input.baselineOptionalBudgetPercent,
+          }),
+      optionalBudgetPercent: input.optionalBudgetPercent,
+    });
+    if (compared.state !== 'READY') return compared;
+    const lines = new Map(current.map(({ revision }) => [revision.revisionId, renderLine(revision)]));
+    const render = (revisionIds: readonly string[]) =>
+      revisionIds.length === 0 ? '' : CONTEXT_LIST_HEADER + revisionIds.map((revisionId) => lines.get(revisionId)).join('');
+    const baselineContent = render(compared.baselineRevisionIds);
+    if (baselineContent !== frame.renderedContent) {
+      return { state: 'INPUT_UNAVAILABLE', reason: 'BASELINE_CONTENT_MISMATCH' };
+    }
+    return {
+      ...compared,
+      expiresAtMs: frame.expiresAtMs,
+      baselineContent,
+      candidateContent: render(compared.candidateRevisionIds),
+      evidenceSources: [
+        ...new Map(
+          current.flatMap(({ evidenceSpans }) =>
+            evidenceSpans.map(({ sourceId, sourceRevisionId }) => [JSON.stringify([sourceId, sourceRevisionId]), { sourceId, sourceRevisionId }] as const),
+          ),
+        ).values(),
+      ],
+    };
   }
 
   async prepare(request: ContextRequest): Promise<PreparedContextPack> {
@@ -106,10 +242,25 @@ export class Context implements ContextPort, OwnerWorkParticipant {
       });
     }
     this.assertBeforeDeadline(request.deadlineMs);
-    let evidenceList = 'Sapilume cognition:\n';
-    let truncated = false;
+    const lineSelection = selectContextLines({
+      candidates: candidates.map(({ revision }) => ({
+        revisionId: revision.revisionId,
+        lineChars: renderLine(revision).length,
+        protected: isProtectedContextCandidate(revision),
+      })),
+      maxItems: request.maxItems,
+      maxChars: request.outputBudgetChars,
+      optionalBudgetPercent: request.optionalBudgetPercent ?? 100,
+    });
+    const selectedIds = new Set(lineSelection.selectedRevisionIds);
+    const orderedCandidates = [
+      ...candidates.filter(({ revision }) => isProtectedContextCandidate(revision)),
+      ...candidates.filter(({ revision }) => !isProtectedContextCandidate(revision)),
+    ];
+    let evidenceList = CONTEXT_LIST_HEADER;
+    const truncated = lineSelection.excludedProtectedRevisionIds.length + lineSelection.excludedOrdinaryRevisionIds.length > 0;
     const includedCandidates: Array<(typeof packaged)[number]> = [];
-    for (const packagedCandidate of candidates) {
+    for (const packagedCandidate of orderedCandidates) {
       this.assertBeforeDeadline(request.deadlineMs);
       const candidate = packagedCandidate.revision;
       const inclusionCodes: ContextReasonCode[] = [
@@ -119,14 +270,13 @@ export class Context implements ContextPort, OwnerWorkParticipant {
         ...(candidate.type === 'UserDirective' ? (['INCLUDED_USER_DIRECTIVE_PRIORITY'] as const) : []),
       ];
       const line = renderLine(candidate);
-      if (items.length >= request.maxItems || evidenceList.length + line.length > request.outputBudgetChars) {
+      if (!selectedIds.has(candidate.revisionId)) {
         decisions.push({
           cognitionId: candidate.cognitionId,
           revisionId: candidate.revisionId,
           outcome: 'EXCLUDED',
           reasonCodes: [isProtectedContextCandidate(candidate) ? 'EXCLUDED_PROTECTED_BUDGET' : 'EXCLUDED_TRUNCATED_BY_BUDGET'],
         });
-        truncated = true;
         continue;
       }
       items.push({
@@ -239,6 +389,7 @@ export class Context implements ContextPort, OwnerWorkParticipant {
         cognitionWatermark: ownerWatermark,
         contextWatermark: selection.contextWatermark,
         rendererVersion: CONTEXT_RENDERER_VERSION,
+        qaListOnlyByUserChoice: this.dependencies.evidenceAnswer.listOnlyByUserChoice(),
       },
     };
   }
@@ -318,8 +469,9 @@ export class Context implements ContextPort, OwnerWorkParticipant {
     return this.dependencies.repository.purgeExpired(nowMs);
   }
 
-  applySourceDeletion(operation: { readonly sourceId: string }): void {
+  applySourceDeletion(operation: { readonly sourceId: string }): boolean {
     this.dependencies.repository.invalidateSource(operation.sourceId, Date.now());
+    return true;
   }
 
   private assertBeforeDeadline(deadlineMs: number): void {
@@ -378,10 +530,6 @@ function exclusionReason(candidate: ContextEligibilityCandidate, hasTaskTerms: b
 
 function renderLine(candidate: CurrentCognitionRevision): string {
   return `- [${candidate.type}; ${candidate.applicability.summary}] ${candidate.statement}\n`;
-}
-
-function isProtectedContextCandidate(candidate: CurrentCognitionRevision): boolean {
-  return candidate.type === 'UserDirective' || candidate.type === 'UserDecision' || candidate.type === 'UserPreference' || candidate.conflictNotice !== null;
 }
 
 function renderContextContent(

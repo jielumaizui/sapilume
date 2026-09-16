@@ -31,6 +31,10 @@
       "types": "./src/adapters/loopback-http/contracts/data-lifecycle.ts",
       "import": "./dist/adapters/loopback-http/contracts/data-lifecycle.js"
     },
+    "./control-center/evolution-contract": {
+      "types": "./src/adapters/loopback-http/contracts/evolution.ts",
+      "import": "./dist/adapters/loopback-http/contracts/evolution.js"
+    },
     "./control-center/agent-runtime-contract": {
       "types": "./src/adapters/loopback-http/contracts/agent-runtime.ts",
       "import": "./dist/adapters/loopback-http/contracts/agent-runtime.js"

@@ -34,6 +34,8 @@ import {
   type EvidenceAnswerModelPort,
 } from './evidence-answer-model-port.js';
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
+import { CONTEXT_RENDERER_VERSION } from './context-contract.js';
+import { CONTEXT_POLICY_SELECTION_VERSION } from './context-policy-selection.js';
 
 export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = 'hybrid-filter-first-v2';
 export const EVIDENCE_ANSWER_RELATION_POLICY_VERSION = 'accepted-relation-expansion-v1';
@@ -101,6 +103,7 @@ export class EvidenceAnswerStage {
       readonly credentialService: string;
       readonly adapterFactory: EvidenceAnswerAdapterFactory;
       readonly vectorBinding: () => EvidenceAnswerVectorBinding | null;
+      readonly policyPayloadDigest: () => string;
       readonly nowMs: () => number;
       readonly deadlineNowMs: () => number;
     },
@@ -157,6 +160,13 @@ export class EvidenceAnswerStage {
       access.permissionId === answer.permissionId &&
       access.permissionGeneration === answer.permissionGeneration
     );
+  }
+
+  listOnlyByUserChoice(): boolean {
+    const active = this.dependencies.profiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
+    if (active === undefined) return true;
+    const binding = this.bindingSnapshot();
+    return binding !== null && this.access(binding.llm) === null;
   }
 
   async qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind; readonly signal: AbortSignal }): Promise<void> {
@@ -442,6 +452,9 @@ export class EvidenceAnswerStage {
           rendererVersion: EVIDENCE_ANSWER_RENDERER_VERSION,
           retrievalPolicyVersion: EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION,
           relationPolicyVersion: EVIDENCE_ANSWER_RELATION_POLICY_VERSION,
+          contextPolicyPayloadDigest: this.dependencies.policyPayloadDigest(),
+          contextSelectorVersion: CONTEXT_POLICY_SELECTION_VERSION,
+          contextRendererVersion: CONTEXT_RENDERER_VERSION,
           benchmarkVersion: EVIDENCE_QA_BENCHMARK_VERSION,
           benchmarkDigest: BENCHMARK_DIGEST,
           benchmarkThresholdPermille: EVIDENCE_QA_BENCHMARK_THRESHOLD_PERMILLE,

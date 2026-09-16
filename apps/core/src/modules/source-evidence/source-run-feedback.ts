@@ -3,6 +3,9 @@ import type { RunFeedbackSourceRecord } from './source-evidence-contract.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import { sourceDigest, SourceEvidenceStateCorrupt, stableOriginKey, unicodeScalarLength } from './source-evidence-values.js';
 import { encodeTaskOutcomeFeedback, type TaskOutcomeFeedbackV1 } from './task-outcome-feedback.js';
+import { encodePairedComparisonJudgment, type PairedComparisonJudgmentV1 } from './paired-comparison-judgment.js';
+import { encodeNudgeFeedback, type NudgeFeedbackV1 } from './nudge-feedback.js';
+import { encodeAcceptabilityJudgment, type AcceptabilityJudgmentV1 } from './acceptability-judgment.js';
 
 export class RunFeedbackInvalid extends Error {
   readonly code = 'RUN_FEEDBACK_INVALID';
@@ -44,6 +47,30 @@ export class SourceRunFeedback {
     }
   }
 
+  pairedJudgmentText(judgment: PairedComparisonJudgmentV1): string {
+    try {
+      return encodePairedComparisonJudgment(judgment);
+    } catch {
+      throw new RunFeedbackInvalid('Paired comparison judgment must be valid and at most 8 KiB');
+    }
+  }
+
+  nudgeFeedbackText(feedback: NudgeFeedbackV1): string {
+    try {
+      return encodeNudgeFeedback(feedback);
+    } catch {
+      throw new RunFeedbackInvalid('Nudge feedback must be valid and at most 8 KiB');
+    }
+  }
+
+  acceptabilityJudgmentText(judgment: AcceptabilityJudgmentV1): string {
+    try {
+      return encodeAcceptabilityJudgment(judgment);
+    } catch {
+      throw new RunFeedbackInvalid('Acceptability judgment must be valid and at most 8 KiB');
+    }
+  }
+
   findCommand(
     userId: string,
     commandId: string,
@@ -51,7 +78,7 @@ export class SourceRunFeedback {
     readonly record: RunFeedbackSourceRecord;
     readonly fingerprint: string | null;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1';
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
   } | null {
     const receipt = this.repository.findUserCommandReceipt(commandId);
     if (receipt === null) return null;
@@ -83,10 +110,30 @@ export class SourceRunFeedback {
   }
 
   findFeedback(userId: string, feedbackId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, 'TASK_OUTCOME_FEEDBACK', feedbackId);
+  }
+
+  findPairedJudgment(userId: string, judgmentId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, 'PAIRED_COMPARISON_JUDGMENT', judgmentId);
+  }
+
+  findNudgeFeedback(userId: string, feedbackId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, 'NUDGE_FEEDBACK', feedbackId);
+  }
+
+  findAcceptabilityJudgment(userId: string, judgmentId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, 'ACCEPTABILITY_JUDGMENT', judgmentId);
+  }
+
+  private findVersionedCommand(
+    userId: string,
+    origin: string,
+    identity: string,
+  ): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
     const source = this.repository.findSourceByStableOrigin({
       userId,
       sourceKind: 'USER_COMMAND',
-      stableOriginKey: stableOriginKey('USER_COMMAND', ['TASK_OUTCOME_FEEDBACK', feedbackId]),
+      stableOriginKey: stableOriginKey('USER_COMMAND', [origin, identity]),
     });
     if (source === null) return null;
     const revision = this.repository.findLatestRevision(source.sourceId);
@@ -136,28 +183,79 @@ export class SourceRunFeedback {
     readonly text: string;
     readonly permissionGeneration: number;
     readonly feedbackId?: string;
+    readonly judgmentId?: string;
+    readonly acceptabilityJudgmentId?: string;
+    readonly nudgeFeedbackId?: string;
     readonly expectedFeedbackRevision?: number;
     readonly fingerprint?: string;
   }): { readonly record: RunFeedbackSourceRecord; readonly created: boolean } {
     const payload = Buffer.from(input.text, 'utf8');
-    const typed = input.feedbackId !== undefined;
+    if ([input.feedbackId, input.judgmentId, input.acceptabilityJudgmentId, input.nudgeFeedbackId].filter((id) => id !== undefined).length > 1) {
+      throw new RunFeedbackInvalid('Ambiguous typed command');
+    }
+    let typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' = 'PLAIN';
+    let typedIdentity: string | undefined;
+    let typedOrigin: string | undefined;
+    let previous: { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null = null;
+    if (input.feedbackId !== undefined) {
+      typedKind = 'TASK_OUTCOME_V1';
+      typedIdentity = input.feedbackId;
+      typedOrigin = 'TASK_OUTCOME_FEEDBACK';
+      previous = this.findFeedback(input.userId, input.feedbackId);
+    } else if (input.judgmentId !== undefined) {
+      typedKind = 'PAIRED_COMPARISON_V1';
+      typedIdentity = input.judgmentId;
+      typedOrigin = 'PAIRED_COMPARISON_JUDGMENT';
+      previous = this.findPairedJudgment(input.userId, input.judgmentId);
+    } else if (input.acceptabilityJudgmentId !== undefined) {
+      typedKind = 'ACCEPTABILITY_V1';
+      typedIdentity = input.acceptabilityJudgmentId;
+      typedOrigin = 'ACCEPTABILITY_JUDGMENT';
+      previous = this.findAcceptabilityJudgment(input.userId, input.acceptabilityJudgmentId);
+    } else if (input.nudgeFeedbackId !== undefined) {
+      typedKind = 'NUDGE_FEEDBACK_V1';
+      typedIdentity = input.nudgeFeedbackId;
+      typedOrigin = 'NUDGE_FEEDBACK';
+      previous = this.findNudgeFeedback(input.userId, input.nudgeFeedbackId);
+    }
+    const typed = typedKind !== 'PLAIN';
     let textSha256: string;
     if (typed) {
-      let feedback: TaskOutcomeFeedbackV1;
+      let payload: unknown;
       try {
-        feedback = JSON.parse(input.text) as TaskOutcomeFeedbackV1;
+        payload = JSON.parse(input.text);
       } catch {
-        throw new RunFeedbackInvalid('Task outcome feedback must be valid and at most 8 KiB');
+        throw new RunFeedbackInvalid('Typed user command must be valid JSON');
       }
-      const canonical = this.typedText(feedback);
-      if (canonical !== input.text || feedback.feedbackId !== input.feedbackId) {
-        throw new RunFeedbackInvalid('Task outcome feedback does not match its command identity');
+      let canonical: string;
+      let identity: string;
+      switch (typedKind) {
+        case 'PLAIN':
+          throw new RunFeedbackInvalid('Typed command kind is missing');
+        case 'TASK_OUTCOME_V1':
+          canonical = this.typedText(payload as TaskOutcomeFeedbackV1);
+          identity = (payload as TaskOutcomeFeedbackV1).feedbackId;
+          break;
+        case 'PAIRED_COMPARISON_V1':
+          canonical = this.pairedJudgmentText(payload as PairedComparisonJudgmentV1);
+          identity = (payload as PairedComparisonJudgmentV1).judgmentId;
+          break;
+        case 'ACCEPTABILITY_V1':
+          canonical = this.acceptabilityJudgmentText(payload as AcceptabilityJudgmentV1);
+          identity = (payload as AcceptabilityJudgmentV1).judgmentId;
+          break;
+        case 'NUDGE_FEEDBACK_V1':
+          canonical = this.nudgeFeedbackText(payload as NudgeFeedbackV1);
+          identity = (payload as NudgeFeedbackV1).feedbackId;
+          break;
+      }
+      if (canonical !== input.text || identity !== typedIdentity) {
+        throw new RunFeedbackInvalid('Typed user command does not match its command identity');
       }
       textSha256 = sourceDigest(Buffer.from(canonical, 'utf8'));
     } else {
       textSha256 = this.textSha256(input.text);
     }
-    const previous = typed ? this.findFeedback(input.userId, input.feedbackId!) : null;
     if (typed && (previous?.revisionSeq ?? 0) !== input.expectedFeedbackRevision) throw new RunFeedbackConflict();
     const existing = typed ? (previous?.record ?? null) : this.find(input.userId, input.commandId);
     if (!typed && existing !== null) {
@@ -172,11 +270,11 @@ export class SourceRunFeedback {
             sourceId: input.sourceId,
             userId: input.userId,
             sourceKind: 'USER_COMMAND',
-            stableOriginKey: stableOriginKey('USER_COMMAND', typed ? ['TASK_OUTCOME_FEEDBACK', input.feedbackId!] : ['RUN_FEEDBACK', input.commandId]),
+            stableOriginKey: stableOriginKey('USER_COMMAND', typedOrigin === undefined ? ['RUN_FEEDBACK', input.commandId] : [typedOrigin, typedIdentity!]),
             originAgentId: null,
             connectorInstallationId: null,
             nativeSessionId: null,
-            organization: { displayName: 'Run feedback', observedPathHint: null },
+            organization: { displayName: input.nudgeFeedbackId === undefined ? 'Run feedback' : 'Improvement feedback', observedPathHint: null },
           })
         : this.repository.findSourceById(existing.sourceId);
     if (source === null) throw new SourceEvidenceStateCorrupt();
@@ -218,8 +316,8 @@ export class SourceRunFeedback {
     if (span === undefined) throw new SourceEvidenceStateCorrupt();
     this.repository.insertUserCommandReceipt({
       commandId: input.commandId,
-      feedbackId: input.feedbackId ?? null,
-      typedKind: typed ? 'TASK_OUTCOME_V1' : 'PLAIN',
+      feedbackId: typedIdentity ?? null,
+      typedKind,
       sourceId: source.sourceId,
       sourceRevisionId: revision.sourceRevisionId,
       evidenceSpanId: span.evidenceSpanId,

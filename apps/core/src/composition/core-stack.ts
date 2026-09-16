@@ -12,6 +12,8 @@ import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-st
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
+import { SqliteBehaviorApprovalRepository } from '../adapters/sqlite/behavior-approval-repository.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteEvidenceQaQualificationRepository } from '../adapters/sqlite/evidence-qa-qualification-repository.js';
 import { SqliteInstallationRepository, SqliteSettingsRepository } from '../adapters/sqlite/installation-repository.js';
@@ -24,8 +26,6 @@ import { detectExplicitCognitionIntent } from '../application/explicit-intent.js
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { ModelProfileService } from '../application/model-profiles.js';
 import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
-import { SourceDirectorySyncService } from '../application/source-directory-sync.js';
-import { SourceIngestion } from '../application/source-ingestion.js';
 import { RunFeedbackCommand } from '../application/run-feedback-command.js';
 import { config } from '../config.js';
 import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
@@ -44,13 +44,15 @@ import { Context } from '../modules/context/context.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
 import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { Evolution } from '../modules/evolution/evolution.js';
+import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
-import { readDirectoryFileAtCut, readDirectoryRootAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
 import { UserControl } from '../modules/user-control/user-control.js';
+import { BehaviorApproval } from '../modules/user-control/behavior-approval.js';
 import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { type ActivitySupportProjection, recordActivityWithAttention } from '../support/activity-log-support.js';
@@ -78,6 +80,8 @@ import { buildConversationHistoryStack } from './source-conversation-history-sta
 import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
 import { createSourceEvidencePersistenceComposition } from './source-evidence-persistence-composition.js';
 import { createSourceExactQuoteOwner } from './source-exact-quote-index-composition.js';
+import { buildSourceDirectorySync } from './source-directory-sync-composition.js';
+import { buildSourceIngestion } from './source-ingestion-composition.js';
 import { SupportBundleService } from './support-bundle.js';
 
 export type { CoreStack } from './core-stack-contract.js';
@@ -90,6 +94,7 @@ function buildEvidenceAnswer(input: {
   readonly credentials: CoreStackDeps['credentials'];
   readonly modelTransport: CoreStackDeps['modelTransport'];
   readonly vectorGeneration: CognitionVectorGeneration;
+  readonly policyPayloadDigest: () => string;
 }): EvidenceAnswerStage {
   return new EvidenceAnswerStage({
     repository: new SqliteEvidenceQaQualificationRepository(input.database),
@@ -120,6 +125,7 @@ function buildEvidenceAnswer(input: {
         throw error;
       }
     },
+    policyPayloadDigest: input.policyPayloadDigest,
     nowMs: () => Date.now(),
     deadlineNowMs: () => performance.now(),
   });
@@ -168,6 +174,7 @@ function buildAgentGateway(input: {
 function prepareOwnerWork(input: {
   readonly dataLifecycle: DataLifecycle;
   readonly context: Context;
+  readonly evolution: Evolution;
   readonly sourceEvidence: SourceEvidence;
   readonly retryPolicy: BoundedRetryPolicy;
   readonly supportProjection: ActivitySupportProjection;
@@ -181,7 +188,7 @@ function prepareOwnerWork(input: {
   readonly cognitionVectorGeneration: CognitionVectorGeneration;
 }): void {
   input.dataLifecycle.attachSourceDeletion({
-    participants: [input.context, input.sourceEvidence],
+    participants: [input.evolution, input.context, input.sourceEvidence],
     retryPolicy: input.retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     onTerminalFailure: (failure) => {
@@ -201,6 +208,7 @@ function prepareOwnerWork(input: {
   input.sourceEvidence.conversationHistory.recoverExpiredClaims(nowMs);
   input.sourceExactQuoteIndex.recoverExpiredClaims(nowMs);
   input.dataLifecycle.recoverExpiredClaims(nowMs);
+  input.evolution.recoverExpiredClaims(nowMs);
   input.cognition.recoverExpiredClaims(nowMs);
   input.cognitionQuality.recoverExpiredClaims(nowMs);
   input.lexicalIndex.recoverExpiredClaims(nowMs);
@@ -238,6 +246,7 @@ function buildAgentRuntime(
   dataLifecycle: DataLifecycle,
   sourceEvidence: SourceEvidence,
   userControl: UserControl,
+  evolutionRepository: SqliteEvolutionRepository,
 ): AgentRuntime {
   const runtime = new AgentRuntime(
     new SqliteAgentRuntimeRepository(database),
@@ -263,8 +272,21 @@ function buildAgentRuntime(
       };
     },
     (runKey) => dataLifecycle.agentRunDeletionBarrier(runKey) !== null,
+    {
+      snapshot: (nowMs) => (context.listOnlyByUserChoice() ? evolutionRepository.activeContextPolicy(userControl.getState().userId, nowMs) : null),
+      resolve: (record, nowMs) =>
+        context.listOnlyByUserChoice()
+          ? evolutionRepository.frozenContextPolicy(
+              userControl.getState().userId,
+              record.policyCandidateId!,
+              record.policyEvaluationId!,
+              record.policyValidityGeneration!,
+              record.policyPayloadDigest!,
+              nowMs,
+            )
+          : null,
+    },
   );
-  dataLifecycle.attachAgentRunDeletion([context, runtime]);
   return runtime;
 }
 
@@ -297,19 +319,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   // original bytes are staged as bounded temp files inside the data dir.
   const officeParsePool = createOfficeParseWorkerPool(deps.requestedDataDir);
   const sourceEvidence = new SourceEvidence(sourceEvidenceRepository, dataLifecycle, configurationStore, officeParsePool);
-  const sourceIngestion = new SourceIngestion(sourceEvidence, {
-    transact: <T>(operation: () => T): T => database.transaction(operation),
-    grantFileImportUse: ({ userId, operationId }) =>
-      dataLifecycle.grantUse({
-        useKind: 'NEW_FILE_IMPORT',
-        userId,
-        scope: exactDataUseScope({ operation: operationId }),
-      }),
-    // Late-bound: Cognition is constructed below; the enqueue only ever runs
-    // after the whole stack is built.
-    enqueueDistillation: (input) => cognition.enqueueFileDistillation(input),
-    readDistillationTerminalResult: (operationId) => cognition.distillationTerminalResult(operationId),
-  });
+  const sourceIngestion = buildSourceIngestion({ database, sourceEvidence, dataLifecycle, cognition: () => cognition });
   const durableRetryPolicy = new BoundedRetryPolicy({
     maxAttempts: config.durableWorkMaxAttempts.value,
     baseDelayMs: config.durableWorkBaseDelayMs.value,
@@ -335,7 +345,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     supportProjection,
     onTerminalFailure: failureProjection.exactQuote,
   });
-  const { cognitionConfiguration, contextConfiguration, distillationConfiguration, configurationCatalog } = buildConfigurationStack(
+  const { cognitionConfiguration, contextConfiguration, distillationConfiguration, evolutionConfiguration, configurationCatalog } = buildConfigurationStack(
     sourceEvidence,
     configurationStore,
     userControl,
@@ -376,17 +386,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       ...input,
       ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
     });
-  const modelProfiles = new ModelProfileService({
-    userControl,
-    dataLifecycle,
-    credentials: deps.credentials,
-    credentialServiceFor: modelProfileCredentialService,
-    credentialAccountFor: modelProfileCredentialAccount,
-    distillationReserves: () => configurationCatalog.effectiveDistillationReserves(),
-    cognitionAdapterFactory,
-    embeddingAdapterFactory,
-    rerankerAdapterFactory,
-  });
   const modelCredentialCleanup = new ModelCredentialCleanup({
     repository: modelProfileRepository,
     credentials: deps.credentials,
@@ -495,33 +494,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     activitySupport: supportProjection,
   });
-  // Directory scans require an exact binding grant; MISSING drains via deletion.
-  const sourceDirectorySync = new SourceDirectorySyncService({
-    transact: <T>(operation: () => T): T => database.transaction(operation),
-    dataLifecycle,
-    sourceEvidence,
-  });
-  sourceEvidence.directorySync.attach({
-    eligibility: {
-      check: (input) => {
-        const eligibility = dataLifecycle.checkEligibility({
-          useKind: 'DIRECTORY_SYNC',
-          userId: input.userId,
-          scope: exactDataUseScope({ binding: input.bindingId }),
-        });
-        return { eligible: eligibility.eligible, generation: eligibility.generation };
-      },
-    },
-    deletion: {
-      deleteMissingSource: (input) => {
-        sourceDeletionCommands.request(input);
-      },
-    },
-    fileRead: { read: (input) => readDirectoryFileAtCut(input) },
-    rootRead: { read: (rootPath) => readDirectoryRootAtCut(rootPath) },
-    retryPolicy: durableRetryPolicy,
-    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-  });
+  const sourceDirectorySync = buildSourceDirectorySync({ database, dataLifecycle, sourceEvidence, sourceDeletionCommands, retryPolicy: durableRetryPolicy });
   const cliProcesses = new CliProcessRunner();
   const history = buildConversationHistoryStack({
     readerCancellationSettlementMs: deps.readerCancellationSettlementMs,
@@ -568,6 +541,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     rerankerAdapterFactory,
   });
   const contextEvidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
+  const evolutionRepository = new SqliteEvolutionRepository(database, evolutionConfiguration);
+  const baselineBehaviorDigest = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
   const evidenceAnswer = buildEvidenceAnswer({
     database,
     userControl,
@@ -575,6 +550,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     credentials: deps.credentials,
     modelTransport: deps.modelTransport,
     vectorGeneration: cognitionVectorGeneration,
+    policyPayloadDigest: () => evolutionRepository.activeContextPolicy(userControl.getState().userId, Date.now())?.payloadDigest ?? baselineBehaviorDigest,
   });
   const context = new Context({
     repository: contextRepository,
@@ -587,13 +563,49 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   // Context maintenance never writes from the delivery prepare path.
   context.purgeExpired();
-  const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl);
+  const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, evolutionRepository);
+  const evolution = new Evolution(
+    evolutionRepository,
+    sourceEvidence,
+    agentRuntime,
+    context,
+    dataLifecycle,
+    userControl.getState().userId,
+    new BehaviorApproval(new SqliteBehaviorApprovalRepository(database)),
+    configurationCatalog,
+  );
+  contextConfiguration.attachPackRetentionInvalidation(() => evolution.invalidatePackRetention());
+  contextConfiguration.attachSelectionConfigurationInvalidation(() => evolution.invalidateForContextConfiguration());
+  cognitionRepository.attachWithdrawalInvalidation((cognitionId) => evolution.invalidateCognitionWithdrawal(cognitionId));
+  agentRuntime.attachContextShadowObserver((input) => evolution.captureContextShadowFrame(input));
+  const modelProfiles = new ModelProfileService({
+    userControl,
+    dataLifecycle,
+    credentials: deps.credentials,
+    credentialServiceFor: modelProfileCredentialService,
+    credentialAccountFor: modelProfileCredentialAccount,
+    distillationReserves: () => configurationCatalog.effectiveDistillationReserves(),
+    cognitionAdapterFactory,
+    embeddingAdapterFactory,
+    rerankerAdapterFactory,
+    transact: <T>(operation: () => T): T => database.transaction(operation),
+    onEvidenceAnswerAvailabilityChanged: () => evolution.invalidateForQaAvailability(),
+  });
+  dataLifecycle.attachEvolutionInvalidation({
+    source: (sourceId) => evolution.invalidateSource(sourceId),
+    run: (runId) => evolution.invalidateRun(runId),
+    grant: (permissionId) => evolution.invalidateGrant(permissionId),
+    useGranted: (grant) => evolution.invalidateForNewGrant(grant),
+  });
+  dataLifecycle.attachAgentRunDeletion([evolution, context, agentRuntime]);
   const runFeedback = new RunFeedbackCommand({
     transact: <T>(operation: () => T): T => database.transaction(operation),
     dataLifecycle,
     sourceEvidence,
     agentRuntime,
     context,
+    invalidateEvolutionCut: (sourceId, runIds) => evolution.invalidateForFeedbackChange(sourceId, runIds),
+    observeEvolutionFeedback: (input) => evolution.observeFeedback(input),
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
@@ -651,6 +663,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   prepareOwnerWork({
     dataLifecycle,
     context,
+    evolution,
     sourceEvidence,
     retryPolicy: durableRetryPolicy,
     supportProjection,
@@ -689,6 +702,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognitionQuality,
     cognitionVectorGeneration,
     context,
+    evolution,
     dataLifecycle,
     lexicalIndex,
     readModelMaintenance: readModels.maintenance,
@@ -749,6 +763,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     openClawAdapter,
     conversationHistoryDiscovery: history.discovery,
     agentRuntime,
+    evolution,
     runFeedback,
     cognition,
     cognitionQuality,

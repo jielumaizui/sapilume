@@ -37,6 +37,7 @@ export function analyzeSourceContract(files, isProductionPath) {
   const directoryEngine = `${files['apps/core/src/modules/source-evidence/source-directory-bindings.ts'] ?? ''}\n${
     files['apps/core/src/modules/source-evidence/source-directory-scan-reconcile.ts'] ?? ''
   }`;
+  const directoryComposition = files['apps/core/src/composition/source-directory-sync-composition.ts'] ?? '';
   const directoryFs = files['apps/core/src/modules/source-evidence/source-directory-scan-fs.ts'] ?? '';
   const directoryRoutes = files['apps/core/src/adapters/loopback-http/directory-bindings-routes.ts'] ?? '';
   const directoryClient = files['apps/control-center/src/api/directory-bindings-client.ts'] ?? '';
@@ -87,6 +88,7 @@ export function analyzeSourceContract(files, isProductionPath) {
   const retrievalWorker = files['apps/core/src/modules/context/worker/context-worker-selection.ts'] ?? '';
   const retrievalProtocol = files['apps/core/src/modules/context/worker/context-worker-protocol.ts'] ?? '';
   const contextRepository = files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '';
+  const contextExplanation = files['apps/core/src/adapters/sqlite/context-repository-explanation.ts'] ?? '';
   const retrievalTraceWire = files['apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts'] ?? '';
   const globalDiscovery = files['apps/core/src/support/read-models/global-discovery-read-model.ts'] ?? '';
   const hybridPerformance = files['apps/core/performance/p2-hybrid-retrieval.test.ts'] ?? '';
@@ -154,6 +156,7 @@ export function analyzeSourceContract(files, isProductionPath) {
     importFormats,
     directoryContract,
     directoryEngine,
+    directoryComposition,
     directoryFs,
     directoryRoutes,
     directoryClient,
@@ -198,6 +201,7 @@ export function analyzeSourceContract(files, isProductionPath) {
     retrievalWorker,
     retrievalProtocol,
     contextRepository,
+    contextExplanation,
     retrievalTraceWire,
     globalDiscovery,
     hybridPerformance,

@@ -9,6 +9,7 @@ export const DataUseKindSchema = z.enum([
   'CONTEXT_DELIVERY',
   'DIRECTORY_SYNC',
   'USER_COMMAND_CAPTURE',
+  'EVOLUTION_ANALYSIS',
 ]);
 export type DataUseKind = z.infer<typeof DataUseKindSchema>;
 export const DATA_USE_KINDS = DataUseKindSchema.options;
@@ -119,6 +120,12 @@ export function dataUseGrantCovers(useKind: DataUseKind, grantScope: DataUseScop
   ) {
     return false;
   }
+  if (
+    useKind === 'EVOLUTION_ANALYSIS' &&
+    (grantScope.operation.mode !== 'EXACT' || requestScope.operation.mode !== 'EXACT' || grantScope.operation.value !== requestScope.operation.value)
+  ) {
+    return false;
+  }
   return (
     dimensionCovers(grantScope.agent, requestScope.agent) &&
     dimensionCovers(grantScope.source, requestScope.source) &&
@@ -208,6 +215,17 @@ export const GrantDataUseCommandSchema = z
         code: 'custom',
         path: ['scope'],
         message: 'user command capture requires exactly one Source and one command operation',
+      });
+    }
+    if (
+      command.useKind === 'EVOLUTION_ANALYSIS' &&
+      (command.scope.operation.mode !== 'EXACT' ||
+        Object.entries(command.scope).some(([key, value]) => key !== 'operation' && key !== 'source' && key !== 'agent' && value.mode !== 'ANY'))
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scope'],
+        message: 'evolution analysis requires one exact programme and explicit Source and Agent ranges',
       });
     }
     if (

@@ -221,8 +221,14 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
           native_session_id, native_turn_id, initial_context_eligible,
           context_permission_generation, deletion_generation_observed,
           refresh_limit, context_config_revision, context_timeout_ms, context_max_items, context_max_chars,
+          policy_candidate_id, policy_evaluation_id, policy_validity_generation,
+          policy_payload_digest, policy_expires_at_ms,
           observability, state, created_at_ms, last_observed_at_ms)
-       VALUES (?, ?, ?, ?, 1, 'TURN_BOUNDED', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, 1, 'TURN_BOUNDED',
+               ?, ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?,
+               ?, ?, ?, ?)`,
       record.runId,
       runKey,
       record.turnId,
@@ -240,6 +246,11 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       record.contextTimeoutMs,
       record.contextMaxItems,
       record.contextMaxChars,
+      record.policy?.candidateId ?? null,
+      record.policy?.evaluationId ?? null,
+      record.policy?.validityGeneration ?? null,
+      record.policy?.payloadDigest ?? null,
+      record.policy?.validUntilMs ?? null,
       record.observability,
       record.state,
       Date.now(),
@@ -399,6 +410,19 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       facts,
       nextCursor: rows.length > input.limit && last !== undefined ? { createdAtMs: last.createdAtMs, linkId: last.linkId } : null,
     };
+  }
+
+  sourceFamiliesForRuns(runIds: readonly string[]): readonly { readonly runId: string; readonly sourceId: string }[] | null {
+    if (runIds.length === 0) return [];
+    if (runIds.length > 100) throw new AgentRuntimeStateCorrupt();
+    const rows = this.db.all<{ runId: string; sourceId: string }>(
+      `SELECT DISTINCT run_id AS runId, source_id AS sourceId FROM ar_run_fact_links
+       WHERE run_id IN (${runIds.map(() => '?').join(', ')})
+         AND kind IN ('SOURCE_TURN', 'SOURCE_RESULT') AND source_id IS NOT NULL
+       ORDER BY run_id, source_id LIMIT 1001`,
+      ...runIds,
+    );
+    return rows.length > 1000 ? null : rows;
   }
 
   deletionImpact(runId: string) {

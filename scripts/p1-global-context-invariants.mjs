@@ -18,7 +18,7 @@ function hasAtomicContextCommit(contextOwner) {
   const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const calls = [
     new RegExp(`(?:this\\.dependencies\\.)?repository\\.finalRecheck\\(\\s*${escaped}\\s*,\\s*this\\.dependencies\\.nowMs\\(\\)\\s*,?\\s*\\)`),
-    new RegExp(`(?:this\\.dependencies\\.)?repository\\.persist\\(\\s*${escaped}\\s*\\)`),
+    new RegExp(`(?:this\\.dependencies\\.)?repository\\.persist\\(\\s*${escaped}\\s*(?:,\\s*this\\.dependencies\\.retentionDays\\(\\))?\\s*\\)`),
     new RegExp(`committer\\(\\s*${escaped}\\s*\\)`),
   ];
   const positions = calls.map((pattern) => body.search(pattern));

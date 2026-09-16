@@ -42,7 +42,9 @@ function modelScope(
   });
 }
 
-function harness(options: { failFirstSourceCleanup?: boolean; maxAttempts?: number; onFailureStateChange?: () => void } = {}) {
+function harness(
+  options: { failFirstSourceCleanup?: boolean; partialFirstSourceCleanup?: boolean; maxAttempts?: number; onFailureStateChange?: () => void } = {},
+) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-lifecycle-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -55,13 +57,16 @@ function harness(options: { failFirstSourceCleanup?: boolean; maxAttempts?: numb
   const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, new ReadModelStore(database)), dataLifecycle);
   let cleanupAttempts = 0;
   const sourceDeletionParticipant =
-    options.failFirstSourceCleanup === true
+    options.failFirstSourceCleanup === true || options.partialFirstSourceCleanup === true
       ? {
           participantName: sourceEvidence.participantName,
           applySourceDeletion: (operation: Parameters<SourceEvidence['applySourceDeletion']>[0]) => {
             cleanupAttempts += 1;
-            if (cleanupAttempts === 1) throw new Error('synthetic source cleanup failure');
-            sourceEvidence.applySourceDeletion(operation);
+            if (cleanupAttempts === 1) {
+              if (options.failFirstSourceCleanup === true) throw new Error('synthetic source cleanup failure');
+              return false;
+            }
+            return sourceEvidence.applySourceDeletion(operation);
           },
         }
       : sourceEvidence;
@@ -179,6 +184,7 @@ describe('global DataLifecycle owner', () => {
       { useKind: 'CONTEXT_DELIVERY', generation: 0, grants: 0 },
       { useKind: 'DIRECTORY_SYNC', generation: 0, grants: 0 },
       { useKind: 'USER_COMMAND_CAPTURE', generation: 0, grants: 0 },
+      { useKind: 'EVOLUTION_ANALYSIS', generation: 0, grants: 0 },
     ]);
     const granted = dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
@@ -428,7 +434,7 @@ describe('global DataLifecycle owner', () => {
     database.run(legacyInsert, 'legacy-revoked', 'MODEL_PROCESSING', null, null, null, 'REMOTE', 'provider-1', 2, 'revoked', 2);
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+      8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(`SELECT name FROM pragma_table_info('dl_data_use_grants')`).map((column) => column.name)).toEqual([
@@ -861,6 +867,33 @@ describe('global DataLifecycle owner', () => {
     });
     expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM se_content_objects WHERE payload IS NOT NULL`)?.count).toBe(0);
     expect(restartedSourceEvidence.inspectSource(imported.sourceId)?.spans).toEqual(pendingDetail.spans);
+  });
+
+  it('continues an incomplete Source cleanup quantum without consuming a failure retry', async () => {
+    const { database, sourceEvidence, coordinator, dataLifecycle, cleanupAttempts } = harness({ partialFirstSourceCleanup: true });
+    const imported = await commitFileFixture(sourceEvidence, {
+      importRequestId: 'import-partial-cleanup',
+      fileOriginId: 'origin-partial-cleanup',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'partial-cleanup.md',
+      permissionGeneration: 1,
+      originalBytes: Buffer.from('bounded cleanup'),
+      target: null,
+      receivedAtMs: 1,
+    });
+    const first = coordinator.request({ sourceId: imported.sourceId, expectedSourceGeneration: 1 });
+    expect(first).toMatchObject({ completed: false, status: 'pending' });
+    expect(cleanupAttempts()).toBe(1);
+    expect(
+      database.get<{ attempts: number }>('SELECT attempts FROM dl_lifecycle_participant_results WHERE operation_id = ?', first.operationId)?.attempts,
+    ).toBe(0);
+    expect(database.get<{ payload: Buffer }>('SELECT payload FROM se_content_objects WHERE payload IS NOT NULL')?.payload).toBeDefined();
+    const [claim] = dataLifecycle.claimDue(Number.MAX_SAFE_INTEGER, 1);
+    expect(claim).toBeDefined();
+    await dataLifecycle.executeClaim(claim!, new AbortController().signal);
+    expect(cleanupAttempts()).toBe(2);
+    expect(dataLifecycle.sourceDeletionOperationView(first.operationId)).toMatchObject({ completed: true, status: 'completed' });
   });
 
   it('reports terminal deletion failure and its explicit retry resolution', async () => {
