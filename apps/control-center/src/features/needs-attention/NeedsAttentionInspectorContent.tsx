@@ -10,6 +10,7 @@ import inspector from '../../components/inspector-content.module.css';
 import primitives from '../../components/primitives.module.css';
 import { translate as t } from '../../i18n';
 import { QUALITY_FINDING_LABELS, QUALITY_OBJECT_LABELS } from '../../i18n/cognition-quality';
+import { evolutionReasonText } from '../../i18n/evolution';
 import { pathForRoute } from '../../app/route-paths';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { useSession } from '../../session/SessionProvider';
@@ -37,6 +38,9 @@ export function NeedsAttentionInspectorContent({ issue, locale, onDismissed }: {
     quality === null
       ? null
       : `${QUALITY_FINDING_LABELS[quality.findingKind][locale]} · ${QUALITY_OBJECT_LABELS[quality.objectKind][locale]} ${quality.objectId}`;
+  const evolutionIssue = issue.code === 'EVOLUTION_POLICY_SUSPENDED' || issue.code === 'EVOLUTION_INPUT_UNAVAILABLE';
+  const evolutionEvaluationId = evolutionIssue ? issue.detail.split(':')[0] : null;
+  const evolutionReason = evolutionIssue ? evolutionReasonText(issue.detail.split(':').at(-1) ?? '', locale) : null;
 
   const openQualityTarget = (target: HTMLButtonElement) => {
     const cognitionId = quality?.cognitionIds[0];
@@ -79,7 +83,7 @@ export function NeedsAttentionInspectorContent({ issue, locale, onDismissed }: {
       </section>
       <section>
         <p className={primitives.eyebrow}>{t('issueReasonTitle', locale)}</p>
-        <p>{qualityReason ?? issue.detail}</p>
+        <p>{qualityReason ?? evolutionReason ?? issue.detail}</p>
       </section>
       <section>
         <p className={primitives.eyebrow}>{t('issuePreferredActionTitle', locale)}</p>
@@ -89,6 +93,20 @@ export function NeedsAttentionInspectorContent({ issue, locale, onDismissed }: {
             {t(quality.cognitionIds.length > 0 ? 'qualityOpenCognition' : 'qualityOpenWorkshop', locale)}
           </button>
         )}
+        {evolutionIssue ? (
+          <button
+            type="button"
+            onClick={() =>
+              void navigate(
+                evolutionEvaluationId && /^[0-9a-f-]{36}$/iu.test(evolutionEvaluationId)
+                  ? `${pathForRoute('improvements')}?evaluation=${encodeURIComponent(evolutionEvaluationId)}`
+                  : pathForRoute('improvements'),
+              )
+            }
+          >
+            {locale === 'zh' ? '打开对应评价' : 'Open evaluation'}
+          </button>
+        ) : null}
       </section>
       <section>
         <p className={primitives.eyebrow}>{t('technicalDetailsTitle', locale)}</p>
@@ -105,6 +123,14 @@ export function NeedsAttentionInspectorContent({ issue, locale, onDismissed }: {
               <code>{issue.objectKey}</code>
             </dd>
           </div>
+          {evolutionIssue ? (
+            <div>
+              <dt>{locale === 'zh' ? '技术原因' : 'Technical reason'}</dt>
+              <dd>
+                <code>{issue.detail}</code>
+              </dd>
+            </div>
+          ) : null}
           <div>
             <dt>{t('issueUpdatedLabel', locale)}</dt>
             <dd>{new Date(issue.updatedAtMs).toLocaleString(locale)}</dd>

@@ -8,6 +8,15 @@ import { evolutionClient } from '../api/evolution-client';
 import { evolutionText } from '../i18n/evolution';
 import { type Draft, EvaluationDetail } from './ImprovementEvaluationDetail';
 
+const baselineBundle = {
+  context: { weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 },
+  cognition: { guidanceText: '', maxRetryRounds: null },
+  llm: { profileRef: null },
+  nudge: { mode: 'NORMAL' },
+} as const;
+const usage = { attempts: 0, knownInputTokens: 0, knownOutputTokens: 0, unknownUsage: 0 };
+const unitCounts = { training: 0, verification: 0, unavailableOutput: 0 };
+
 it('shows settled shadow counts and an interrupted shadow reason without offering activation', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement('div');
@@ -20,12 +29,16 @@ it('shows settled shadow counts and an interrupted shadow reason without offerin
     mode: 'SHADOW',
     intent: 'NEW_CANDIDATE',
     candidateId: 'candidate',
+    baselineCandidateId: null,
     revision: 2,
     validityGeneration: 1,
-    validUntilMs: 1000,
+    validUntilMs: Date.now() + 86_400_000,
     createdAtMs: 1,
     bundle: null,
     baselineBudgetPercent: null,
+    baselineBundle: null,
+    usage,
+    unitCounts,
   };
   const render = (result: unknown) =>
     root.render(
@@ -45,6 +58,7 @@ it('shows settled shadow counts and an interrupted shadow reason without offerin
         mutate={async () => true}
         label={(key) => evolutionText(key, 'en')}
         stateLabel={(state) => state}
+        locale="en"
       />,
     );
   try {
@@ -55,7 +69,7 @@ it('shows settled shadow counts and an interrupted shadow reason without offerin
     expect(container.textContent).toContain('Without independent judgment 2');
     expect(container.textContent).not.toContain('Approve');
     await act(async () => render({ reasonCode: 'UNKNOWN_ATTEMPT' }));
-    expect(container.textContent).toContain('Shadow observation could not finish: UNKNOWN_ATTEMPT');
+    expect(container.textContent).toContain('Shadow observation could not finish: Improvement evidence or runtime state changed.');
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -77,13 +91,17 @@ it('submits a user judgment against the displayed evaluation and unit revisions'
       mode: 'OFFLINE',
       intent: 'NEW_CANDIDATE',
       candidateId: 'candidate',
+      baselineCandidateId: null,
       revision: 7,
       validityGeneration: 3,
-      validUntilMs: 1000,
+      validUntilMs: Date.now() + 86_400_000,
       createdAtMs: 1,
       result: null,
       bundle: null,
       baselineBudgetPercent: 80,
+      baselineBundle,
+      usage,
+      unitCounts,
     },
     units: [
       {
@@ -123,6 +141,7 @@ it('submits a user judgment against the displayed evaluation and unit revisions'
         }}
         label={(key) => evolutionText(key, 'en')}
         stateLabel={(state) => state}
+        locale="en"
       />
     );
   }
@@ -188,6 +207,7 @@ it('offers separate shadow observation and explicit approval for a passing candi
     signalCount: 12,
     scanFailures: 0,
     scanErrorCode: null,
+    evaluationCounts: { total: 1, inProgress: 0, awaitingJudgment: 0, passed: 1 },
     policy: {
       revision: 5,
       state: 'ACTIVE',
@@ -213,13 +233,17 @@ it('offers separate shadow observation and explicit approval for a passing candi
     mode: 'OFFLINE',
     intent: 'NEW_CANDIDATE',
     candidateId: 'new-candidate',
+    baselineCandidateId: null,
     revision: 8,
     validityGeneration: 2,
-    validUntilMs: 1000,
+    validUntilMs: Date.now() + 86_400_000,
     createdAtMs: 1,
     result: null,
-    bundle: { context: { optionalBudgetPercent: 75 } },
+    bundle: { ...baselineBundle, context: { ...baselineBundle.context, optionalBudgetPercent: 75 } },
     baselineBudgetPercent: 80,
+    baselineBundle,
+    usage,
+    unitCounts,
   };
   const container = document.createElement('div');
   document.body.append(container);
@@ -245,6 +269,7 @@ it('offers separate shadow observation and explicit approval for a passing candi
         }}
         label={(key) => evolutionText(key, 'en')}
         stateLabel={(state) => state}
+        locale="en"
       />,
     );
   try {
@@ -297,6 +322,7 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
     signalCount: 0,
     scanFailures: 0,
     scanErrorCode: null,
+    evaluationCounts: { total: 1, inProgress: 0, awaitingJudgment: 0, passed: 1 },
     policy: {
       revision: 1,
       state: 'BASELINE',
@@ -323,13 +349,17 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
       mode: 'OFFLINE',
       intent: 'NEW_CANDIDATE',
       candidateId: 'retry-candidate',
+      baselineCandidateId: null,
       revision: 1,
       validityGeneration: 1,
-      validUntilMs: 1000,
+      validUntilMs: Date.now() + 86_400_000,
       createdAtMs: 1,
       result: null,
-      bundle: { cognition: { guidanceText: '', maxRetryRounds: 2 } },
+      bundle: { ...baselineBundle, cognition: { ...baselineBundle.cognition, maxRetryRounds: 2 } },
       baselineBudgetPercent: null,
+      baselineBundle: null,
+      usage,
+      unitCounts,
     },
     units: [
       {
@@ -372,6 +402,7 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
           }}
           label={(key) => evolutionText(key, 'en')}
           stateLabel={(state) => state}
+          locale="en"
         />,
       ),
     );
@@ -408,6 +439,7 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
           mutate={async () => true}
           label={(key) => evolutionText(key, 'en')}
           stateLabel={(state) => state}
+          locale="en"
         />,
       ),
     );
@@ -438,6 +470,7 @@ it('shows route consumers and the exact candidate profile in a mixed Context app
     signalCount: 0,
     scanFailures: 0,
     scanErrorCode: null,
+    evaluationCounts: { total: 1, inProgress: 0, awaitingJudgment: 0, passed: 1 },
     routeRequalification: null,
     policy: {
       revision: 1,
@@ -465,13 +498,17 @@ it('shows route consumers and the exact candidate profile in a mixed Context app
       mode: 'OFFLINE',
       intent: 'REQUALIFY_SUSPENDED',
       candidateId: 'new-candidate',
+      baselineCandidateId: null,
       revision: 2,
       validityGeneration: 1,
-      validUntilMs: 1000,
+      validUntilMs: Date.now() + 86_400_000,
       createdAtMs: 1,
       result: null,
-      bundle: { context: { optionalBudgetPercent: 75 }, llm: { profileRef: 'candidate-b' } },
+      bundle: { ...baselineBundle, context: { ...baselineBundle.context, optionalBudgetPercent: 75 }, llm: { profileRef: 'candidate-b' } },
       baselineBudgetPercent: 100,
+      baselineBundle,
+      usage,
+      unitCounts,
     },
     units: ['MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_CONSOLIDATION', 'MODEL_ROUTE_QA'].map((consumer, ordinal) => ({
       ordinal,
@@ -506,6 +543,7 @@ it('shows route consumers and the exact candidate profile in a mixed Context app
           mutate={async () => true}
           label={(key) => evolutionText(key, 'en')}
           stateLabel={(state) => state}
+          locale="en"
         />,
       ),
     );

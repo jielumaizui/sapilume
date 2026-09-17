@@ -63,7 +63,7 @@ export interface EvolutionRepository
     readonly errorCode: string | null;
     readonly nowMs: number;
   }): void;
-  reclaimEvaluationHistoryQuantum(limit: number): 'SPACE' | 'PROGRESS' | 'BLOCKED';
+  reclaimEvaluationHistoryQuantum(limit: number, userRequested?: boolean): 'SPACE' | 'PROGRESS' | 'BLOCKED';
   setScanError(programmeId: string, errorCode: string | null): void;
   transact<T>(operation: () => T): T;
   listEvaluations(
@@ -81,8 +81,11 @@ export interface EvolutionRepository
     readonly revision: number;
     readonly createdAtMs: number;
     readonly validUntilMs: number;
-    readonly resultJson: string | null;
   }[];
+  evaluationCounts(programmeId: string): { readonly total: number; readonly inProgress: number; readonly awaitingJudgment: number; readonly passed: number };
+  latestEvaluationState(
+    programmeId: string,
+  ): { readonly evaluationId: string; readonly state: string; readonly revision: number; readonly reasonCode: string | null } | null;
   evaluationSummary(
     userId: string,
     evaluationId: string,
@@ -93,14 +96,23 @@ export interface EvolutionRepository
     readonly mode: string;
     readonly intent: string;
     readonly candidateId: string | null;
+    readonly baselineCandidateId: string | null;
     readonly revision: number;
     readonly validityGeneration: number;
     readonly validUntilMs: number;
     readonly createdAtMs: number;
     readonly resultJson: string | null;
     readonly bundleJson: string | null;
+    readonly baselineBundleJson: string | null;
     readonly baselineBudgetPercent: number | null;
   } | null;
+  evaluationUsage(evaluationId: string): {
+    readonly attempts: number;
+    readonly knownInputTokens: number;
+    readonly knownOutputTokens: number;
+    readonly unknownUsage: number;
+  };
+  evaluationUnitCounts(evaluationId: string): { readonly training: number; readonly verification: number; readonly unavailableOutput: number };
   activationCandidate(
     userId: string,
     evaluationId: string,

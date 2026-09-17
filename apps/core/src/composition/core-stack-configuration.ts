@@ -6,6 +6,7 @@ import { CognitionConfiguration } from '../modules/cognition/cognition-configura
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import { ContextConfiguration } from '../modules/context/context-configuration.js';
 import { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
+import { StorageWarningConfiguration } from '../modules/data-lifecycle/storage-warning-configuration.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 
@@ -27,6 +28,7 @@ export function buildConfigurationStack(
     },
   });
   const evolutionConfiguration = new EvolutionConfiguration(store);
+  const storageWarningConfiguration = new StorageWarningConfiguration(store);
   const configurationCatalog = new ConfigurationCatalog(
     sourceEvidence,
     cognitionConfiguration,
@@ -34,6 +36,7 @@ export function buildConfigurationStack(
     contextConfiguration,
     new AgentRuntimeConfiguration(store),
     evolutionConfiguration,
+    storageWarningConfiguration,
   );
   return { cognitionConfiguration, contextConfiguration, distillationConfiguration, evolutionConfiguration, configurationCatalog };
 }

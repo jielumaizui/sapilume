@@ -79,6 +79,46 @@ async function fixture() {
 }
 
 describe('unique diagnostics routes', () => {
+  it('reads current storage facts and runs bounded cleanup through the web mutation guard', async () => {
+    const { core, readHeaders, commandHeaders } = await fixture();
+    const measured = await http({ port: core.port, path: '/api/v1/diagnostics/storage', headers: commandHeaders });
+    expect(measured.status, measured.body).toBe(200);
+    const summary = JSON.parse(measured.body) as {
+      measuredAtMs: number;
+      databaseBytes: number;
+      availableDiskBytes: number;
+      warningBudgetGiB: number;
+      warningActive: boolean;
+      counts: Record<string, number>;
+      expiredPackCount: number;
+    };
+    expect(summary.measuredAtMs).toBeGreaterThan(0);
+    expect(summary.databaseBytes).toBeGreaterThan(0);
+    expect(summary.availableDiskBytes).toBeGreaterThan(0);
+    expect(summary.warningBudgetGiB).toBe(0);
+    expect(summary.warningActive).toBe(false);
+    expect(summary.counts).toMatchObject({ sources: 0, cognitions: 0, runs: 0, packs: 0, evaluations: 0, samples: 0 });
+    expect(summary.expiredPackCount).toBe(0);
+    expect(summary).toHaveProperty('lastCleanup', null);
+    const rejected = await http({
+      port: core.port,
+      path: '/api/v1/diagnostics/storage/cleanup',
+      method: 'POST',
+      headers: { ...readHeaders, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(rejected.status).toBe(403);
+    const cleaned = await http({ port: core.port, path: '/api/v1/diagnostics/storage/cleanup', method: 'POST', headers: commandHeaders, body: '{}' });
+    expect(cleaned.status, cleaned.body).toBe(200);
+    expect(JSON.parse(cleaned.body)).toMatchObject({ expiredPacksRemoved: 0, evolutionHistory: 'SPACE' });
+    expect(core.stack.db.get('SELECT kind, summary FROM app_activity_log WHERE kind = ?', 'STORAGE_CLEANUP')).toEqual({
+      kind: 'STORAGE_CLEANUP',
+      summary: 'expiredPacks=0; evolutionHistory=SPACE',
+    });
+    const after = await http({ port: core.port, path: '/api/v1/diagnostics/storage', headers: commandHeaders });
+    expect(JSON.parse(after.body)).toMatchObject({ lastCleanup: { expiredPacksRemoved: 0, evolutionHistory: 'SPACE' } });
+  });
+
   it('keeps summary cheap and makes full checks plus support creation explicit', async () => {
     const { core, outputDir, readHeaders, commandHeaders } = await fixture();
     const summary = await http({ port: core.port, path: '/api/v1/diagnostics/f1', headers: readHeaders });

@@ -43,6 +43,41 @@ export const DiagnosticsFullResponseSchema = z
   .strict();
 export type DiagnosticsFullResponse = z.infer<typeof DiagnosticsFullResponseSchema>;
 
+export const StorageSummaryResponseSchema = z
+  .object({
+    measuredAtMs: z.number().int().nonnegative(),
+    databaseBytes: z.number().int().nonnegative(),
+    walBytes: z.number().int().nonnegative(),
+    availableDiskBytes: z.number().int().nonnegative(),
+    warningBudgetGiB: z.number().int().min(0).max(1024),
+    warningActive: z.boolean(),
+    counts: z
+      .object({
+        sources: z.number().int().nonnegative(),
+        cognitions: z.number().int().nonnegative(),
+        runs: z.number().int().nonnegative(),
+        packs: z.number().int().nonnegative(),
+        evaluations: z.number().int().nonnegative(),
+        samples: z.number().int().nonnegative(),
+      })
+      .strict(),
+    expiredPackCount: z.number().int().nonnegative(),
+    packRetentionDays: z.number().int().positive(),
+    lastCleanup: z
+      .object({
+        atMs: z.number().int().nonnegative(),
+        expiredPacksRemoved: z.number().int().nonnegative(),
+        evolutionHistory: z.enum(['SPACE', 'PROGRESS', 'BLOCKED']),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type StorageSummaryResponse = z.infer<typeof StorageSummaryResponseSchema>;
+export const StorageCleanupResponseSchema = z
+  .object({ expiredPacksRemoved: z.number().int().nonnegative(), evolutionHistory: z.enum(['SPACE', 'PROGRESS', 'BLOCKED']) })
+  .strict();
+
 export const SupportBundlePreviewSchema = z
   .object({
     schema: z.literal('SUPPORT_BUNDLE_PREVIEW_V1'),

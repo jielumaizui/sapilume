@@ -14,6 +14,7 @@ import { ContextConfiguration } from '../modules/context/context-configuration.j
 import { AgentRuntimeConfiguration } from '../modules/agent-runtime/agent-runtime-configuration.js';
 import { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { StorageWarningConfiguration } from '../modules/data-lifecycle/storage-warning-configuration.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
@@ -49,6 +50,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
         new ContextConfiguration(configurationStore),
         new AgentRuntimeConfiguration(configurationStore),
         new EvolutionConfiguration(configurationStore),
+        new StorageWarningConfiguration(configurationStore),
       );
     } catch (error) {
       productionResourceCleanupPolicy.rethrow(error, 'configuration catalog fixture setup and cleanup failed', [
@@ -71,7 +73,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
 
   it('serves the registered file.max_size_mib entry with its default effective value', () => {
     const entries = catalog.describe();
-    expect(entries).toHaveLength(16);
+    expect(entries).toHaveLength(17);
     expect(entries[0]).toMatchObject({
       key: 'file.max_size_mib',
       owner: 'source-evidence',
@@ -89,6 +91,33 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       revision: 0,
       updatedAtMs: null,
     });
+  });
+
+  it('keeps the storage warning disabled by default and applies bounded changes with CAS', () => {
+    const key = 'storage.warning_budget_gib';
+    expect(catalog.describe().find((entry) => entry.key === key)).toMatchObject({
+      owner: 'data-lifecycle',
+      unit: 'GiB',
+      applyMode: 'HOT',
+      defaultValue: 0,
+      hardMinimum: 0,
+      hardMaximum: 1024,
+      savedValue: null,
+      effectiveValue: 0,
+      revision: 0,
+    });
+    expect(catalog.storageWarningBudgetGiB()).toBe(0);
+    catalog.change({ changes: [{ key, value: 1, expectedRevision: 0 }] });
+    expect(catalog.storageWarningBudgetGiB()).toBe(1);
+    expect(() => catalog.change({ changes: [{ key, value: 2, expectedRevision: 0 }] })).toThrowError(
+      expect.objectContaining({ code: 'CONFIGURATION_REVISION_CONFLICT' }),
+    );
+    expect(() => catalog.change({ changes: [{ key, value: 1025, expectedRevision: 1 }] })).toThrowError(
+      expect.objectContaining({ code: 'CONFIGURATION_VALUE_INVALID' }),
+    );
+    catalog.reset({ key, expectedRevision: 1 });
+    expect(catalog.storageWarningBudgetGiB()).toBe(0);
+    expect(catalog.history(key).revisions).toHaveLength(4);
   });
 
   it('serves the F1-07 cognition.semantic_rebase.max entry with its fixed default and bounds', () => {
@@ -284,6 +313,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       new ContextConfiguration(reloadedStore),
       new AgentRuntimeConfiguration(reloadedStore),
       new EvolutionConfiguration(reloadedStore),
+      new StorageWarningConfiguration(reloadedStore),
     );
     expect(reloaded.describe()[0]).toMatchObject({
       savedValue: 3,
@@ -801,6 +831,7 @@ describe('ConfigurationCatalog typed facade (F1-02)', () => {
       new ContextConfiguration(configurationStore),
       new AgentRuntimeConfiguration(configurationStore),
       new EvolutionConfiguration(configurationStore),
+      new StorageWarningConfiguration(configurationStore),
     );
 
     for (const item of cases) {

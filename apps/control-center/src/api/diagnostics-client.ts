@@ -1,6 +1,8 @@
 import {
   DiagnosticsFullResponseSchema,
   F1DiagnosticsResponseSchema,
+  StorageSummaryResponseSchema,
+  StorageCleanupResponseSchema,
   SupportBundleCreateResponseSchema,
   SupportBundlePreviewSchema,
   type DiagnosticsFullResponse,
@@ -31,6 +33,16 @@ export class DiagnosticsClient {
 
   summary(signal?: AbortSignal) {
     return this.transport.read(F1DiagnosticsResponseSchema, '/api/v1/diagnostics/f1', undefined, signal);
+  }
+
+  storageSummary(signal?: AbortSignal) {
+    return this.transport.read(StorageSummaryResponseSchema, '/api/v1/diagnostics/storage', undefined, signal);
+  }
+
+  cleanupStorage() {
+    return this.transport.enqueueCommand('diagnostics-storage-cleanup', async () =>
+      StorageCleanupResponseSchema.parse(await this.transport.command('/api/v1/diagnostics/storage/cleanup')),
+    );
   }
 }
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { BehaviorPolicyBundleSchema } from '../../../modules/evolution/behavior-policy-contract.js';
 import { PairedComparisonJudgmentV1Schema } from '../../../modules/source-evidence/paired-comparison-judgment.js';
 import { NudgeFeedbackV1Schema } from '../../../modules/source-evidence/nudge-feedback.js';
 import { AcceptabilityJudgmentV1Schema } from '../../../modules/source-evidence/acceptability-judgment.js';
@@ -245,6 +246,14 @@ export const EvolutionOverviewResponseSchema = z
     signalCount: z.number().int().nonnegative(),
     scanFailures: z.number().int().nonnegative(),
     scanErrorCode: z.string().nullable(),
+    evaluationCounts: z
+      .object({
+        total: z.number().int().nonnegative(),
+        inProgress: z.number().int().nonnegative(),
+        awaitingJudgment: z.number().int().nonnegative(),
+        passed: z.number().int().nonnegative(),
+      })
+      .strict(),
     activeTarget: z
       .enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1', 'IMPROVEMENT_NUDGE_V1'])
       .nullable(),
@@ -321,7 +330,6 @@ export const EvolutionEvaluationListResponseSchema = z
             revision: z.number().int(),
             createdAtMs: z.number().int(),
             validUntilMs: z.number().int(),
-            resultJson: z.string().nullable(),
           })
           .strict(),
       )
@@ -341,12 +349,25 @@ export const EvolutionEvaluationDetailResponseSchema = z
         mode: z.enum(['OFFLINE', 'SHADOW']),
         intent: z.string(),
         candidateId: z.string().nullable(),
+        baselineCandidateId: z.string().nullable(),
         revision: z.number().int(),
         validityGeneration: z.number().int(),
         validUntilMs: z.number().int(),
         createdAtMs: z.number().int(),
         result: z.unknown().nullable(),
-        bundle: z.unknown().nullable(),
+        bundle: BehaviorPolicyBundleSchema.nullable(),
+        baselineBundle: BehaviorPolicyBundleSchema.nullable(),
+        usage: z
+          .object({
+            attempts: z.number().int().nonnegative(),
+            knownInputTokens: z.number().int().nonnegative(),
+            knownOutputTokens: z.number().int().nonnegative(),
+            unknownUsage: z.number().int().nonnegative(),
+          })
+          .strict(),
+        unitCounts: z
+          .object({ training: z.number().int().nonnegative(), verification: z.number().int().nonnegative(), unavailableOutput: z.number().int().nonnegative() })
+          .strict(),
         baselineBudgetPercent: z.number().int().min(50).max(100).nullable(),
       })
       .strict(),

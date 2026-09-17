@@ -1,7 +1,7 @@
 import { F1_CONFIGURATION_KEYS, type F1ConfigurationKey, type ConfigurationEntryView } from '@sapilume/core/control-center/user-control-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 
-export type ConfigurationGroup = 'source' | 'cognition' | 'distillation' | 'context';
+export type ConfigurationGroup = 'source' | 'cognition' | 'distillation' | 'context' | 'storage';
 
 interface ConfigurationPresentation {
   readonly group: ConfigurationGroup;
@@ -118,6 +118,14 @@ export const CONFIGURATION_PRESENTATIONS = {
     description: {
       zh: '每个新任务允许由 Codex 显式请求补充 Context 的次数。',
       en: 'Explicit Context refreshes that Codex may request for each new Run.',
+    },
+  },
+  'storage.warning_budget_gib': {
+    group: 'storage',
+    label: { zh: '存储软提醒阈值', en: 'Storage warning threshold' },
+    description: {
+      zh: '0 表示关闭；1–1024 GiB 只提示，不阻止采集或自动删除内容。',
+      en: '0 disables the warning. 1–1024 GiB only warns; it never blocks capture or deletes content.',
     },
   },
 } satisfies Record<F1ConfigurationKey, ConfigurationPresentation>;

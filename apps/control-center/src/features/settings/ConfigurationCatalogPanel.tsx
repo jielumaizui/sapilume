@@ -9,7 +9,7 @@ import { translate as t } from '../../i18n';
 import { assertConfigurationCatalogComplete, CONFIGURATION_PRESENTATIONS, type ConfigurationGroup } from './configuration-presentations';
 import styles from './settings.module.css';
 
-const GROUPS: readonly ConfigurationGroup[] = ['source', 'cognition', 'distillation', 'context'];
+const GROUPS: readonly ConfigurationGroup[] = ['source', 'cognition', 'distillation', 'context', 'storage'];
 const CONFIGURATION_HISTORY_PAGE_SIZE = 100;
 
 interface ConfigurationHistoryPageState {
@@ -25,6 +25,7 @@ const GROUP_LABELS: Record<ConfigurationGroup, Record<Locale, string>> = {
   cognition: { zh: '认知与模型', en: 'Cognition & model' },
   distillation: { zh: '提炼预算', en: 'Distillation budgets' },
   context: { zh: 'Context 投递', en: 'Context delivery' },
+  storage: { zh: '存储提醒', en: 'Storage warning' },
 };
 
 function draftOf(entry: ConfigurationEntryView): string {
@@ -206,8 +207,8 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
         <h2 id="configuration-catalog-heading">{locale === 'zh' ? '运行参数与变更历史' : 'Runtime parameters & change history'}</h2>
         <p>
           {locale === 'zh'
-            ? '全部 16 项配置由真实 owner 提供 saved、effective、默认值、边界、应用时机与 CAS 历史。'
-            : 'All 16 owner-backed settings expose saved/effective/default values, bounds, apply timing, and CAS history.'}
+            ? `全部 ${entries?.length ?? '—'} 项配置由真实 owner 提供 saved、effective、默认值、边界、应用时机与 CAS 历史。`
+            : `All ${entries?.length ?? '—'} owner-backed settings expose saved/effective/default values, bounds, apply timing, and CAS history.`}
         </p>
       </div>
       {entries === null && error === null ? <p>{t('loading', locale)}</p> : null}

@@ -54,6 +54,156 @@ async function fixture() {
 }
 
 describe('Evolution Control Center routes', () => {
+  it('pages 26 real SQLite evaluations without loading their result bodies and pages six detail units', async () => {
+    const { core, readHeaders, commandHeaders } = await fixture();
+    const configured = await http({
+      port: core.port,
+      path: '/api/v1/evolution/configure',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 }),
+    });
+    expect(configured.status, configured.body).toBe(200);
+    const { programmeId } = JSON.parse(configured.body) as { programmeId: string };
+    const evaluationIds = Array.from({ length: 26 }, () => randomUUID());
+    const padding = 'synthetic-result-body-'.repeat(400);
+    const insertEvaluation = (evaluationId: string, createdAtMs: number) => {
+      core.stack.db.run(
+        `INSERT INTO ev_evaluations
+           (evaluation_id, programme_id, mode, intent, target, state, metric_version,
+            valid_until_ms, restore_epoch, activation_precondition_json, execution_binding_json,
+            input_validity_json, result_json, created_at_ms, updated_at_ms)
+         VALUES (?, ?, 'OFFLINE', 'NEW_CANDIDATE', 'CONTEXT_SELECTION_V1', 'INSUFFICIENT', 'v1',
+                 ?, 0, '{}', '{}', '{}', ?, ?, ?)`,
+        evaluationId,
+        programmeId,
+        Date.now() + 86_400_000,
+        JSON.stringify({ reasonCode: 'SMALL_SAMPLE', padding }),
+        createdAtMs,
+        createdAtMs,
+      );
+    };
+    for (const [index, evaluationId] of evaluationIds.entries()) insertEvaluation(evaluationId, index + 1);
+    const detailId = evaluationIds[25]!;
+    for (let ordinal = 0; ordinal < 6; ordinal += 1) {
+      core.stack.db.run(
+        `INSERT INTO ev_evaluation_units
+           (evaluation_id, ordinal, unit_id, group_id, split, refs_json, baseline_result_json, candidate_result_json)
+         VALUES (?, ?, ?, ?, ?, '{}', ?, ?)`,
+        detailId,
+        ordinal,
+        `unit-${ordinal}`,
+        `group-${ordinal}`,
+        ordinal < 3 ? 'TRAINING' : 'VERIFICATION',
+        JSON.stringify({ content: `baseline-${ordinal}` }),
+        JSON.stringify({ content: `candidate-${ordinal}` }),
+      );
+    }
+    const first = await http({ port: core.port, path: '/api/v1/evolution/evaluations?limit=25&history=true', headers: readHeaders });
+    expect(first.status, first.body).toBe(200);
+    const page = JSON.parse(first.body) as {
+      items: Array<{ evaluationId: string; createdAtMs: number }>;
+      nextCursor: { createdAtMs: number; evaluationId: string } | null;
+    };
+    expect(page.items).toHaveLength(25);
+    expect(page.items[0]?.evaluationId).toBe(detailId);
+    expect(page.nextCursor).toEqual({ createdAtMs: 2, evaluationId: evaluationIds[1] });
+    expect(Buffer.byteLength(first.body)).toBeLessThan(128 * 1024);
+    expect(first.body).not.toContain(padding);
+    expect((await http({ port: core.port, path: '/api/v1/evolution/evaluations?limit=51', headers: readHeaders })).status).toBe(400);
+    insertEvaluation(randomUUID(), 27);
+
+    const cursor = page.nextCursor;
+    if (cursor === null) throw new Error('expected a second evaluation page');
+    const secondQuery = new URLSearchParams({
+      limit: '25',
+      history: 'true',
+      afterCreatedAtMs: String(cursor.createdAtMs),
+      afterEvaluationId: cursor.evaluationId,
+    });
+    const second = await http({ port: core.port, path: `/api/v1/evolution/evaluations?${secondQuery}`, headers: readHeaders });
+    expect(second.status, second.body).toBe(200);
+    expect(JSON.parse(second.body)).toEqual({ items: [expect.objectContaining({ evaluationId: evaluationIds[0] })], nextCursor: null });
+
+    const firstDetail = await http({ port: core.port, path: `/api/v1/evolution/evaluations/${detailId}`, headers: readHeaders });
+    expect(firstDetail.status, firstDetail.body).toBe(200);
+    expect(JSON.parse(firstDetail.body)).toMatchObject({
+      evaluation: { unitCounts: { training: 3, verification: 3, unavailableOutput: 0 } },
+      units: Array.from({ length: 5 }, (_, ordinal) => ({ ordinal })),
+      nextOrdinal: 4,
+    });
+    const secondDetail = await http({ port: core.port, path: `/api/v1/evolution/evaluations/${detailId}?afterOrdinal=4`, headers: readHeaders });
+    expect(secondDetail.status, secondDetail.body).toBe(200);
+    expect(JSON.parse(secondDetail.body)).toMatchObject({ units: [{ ordinal: 5 }], nextOrdinal: null });
+  });
+
+  it('projects owner suspension and invalid input, respects dismissal, then closes both when owner facts recover', async () => {
+    const { core, commandHeaders } = await fixture();
+    const enabled = await http({
+      port: core.port,
+      path: '/api/v1/evolution/configure',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 }),
+    });
+    expect(enabled.status, enabled.body).toBe(200);
+    const { programmeId } = JSON.parse(enabled.body) as { programmeId: string };
+    const evaluationId = randomUUID();
+    const candidateId = randomUUID();
+    core.stack.db.run(
+      `INSERT INTO ev_candidates
+         (candidate_id,programme_id,target,bundle_json,payload_digest,training_evaluation_id,
+          prediction_json,rationale_code,binding_json,producer_version,created_at_ms,proposal_expires_at_ms)
+       VALUES (?,?,'CONTEXT_SELECTION_V1','{}','synthetic',?,'{}','TEST','{}','v1',1,9999999999999)`,
+      candidateId,
+      programmeId,
+      evaluationId,
+    );
+    core.stack.db.run(
+      `INSERT INTO ev_evaluations
+         (evaluation_id,programme_id,mode,intent,target,candidate_id,state,metric_version,
+          valid_until_ms,restore_epoch,activation_precondition_json,execution_binding_json,
+          input_validity_json,result_json,created_at_ms,updated_at_ms)
+       VALUES (?,?,'OFFLINE','NEW_CANDIDATE','CONTEXT_SELECTION_V1',?,'INVALIDATED','v1',
+               9999999999999,0,'{}','{}','{}','{"reasonCode":"DEPENDENCY_DELETED"}',1,1)`,
+      evaluationId,
+      programmeId,
+      candidateId,
+    );
+    core.stack.db.run(
+      `UPDATE ev_policy_state SET state = 'SUSPENDED', active_candidate_id = ?, active_evaluation_id = ?,
+         active_approval_id = ?, reason_code = 'DEPENDENCY_DELETED', revision = revision + 1
+       WHERE programme_id = ?`,
+      candidateId,
+      evaluationId,
+      randomUUID(),
+      programmeId,
+    );
+    const attention = await http({ port: core.port, path: '/api/v1/needs-attention', headers: commandHeaders });
+    expect(attention.status, attention.body).toBe(200);
+    const issues = (JSON.parse(attention.body) as { issues: Array<{ issueId: string; code: string }> }).issues;
+    expect(issues.map((issue) => issue.code)).toEqual(expect.arrayContaining(['EVOLUTION_POLICY_SUSPENDED', 'EVOLUTION_INPUT_UNAVAILABLE']));
+    const inputIssue = issues.find((issue) => issue.code === 'EVOLUTION_INPUT_UNAVAILABLE');
+    if (inputIssue === undefined) throw new Error('input attention issue missing');
+    const dismissed = await http({
+      port: core.port,
+      path: '/api/v1/needs-attention/dismiss',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ issueId: inputIssue.issueId }),
+    });
+    expect(dismissed.status, dismissed.body).toBe(200);
+    const afterDismiss = await http({ port: core.port, path: '/api/v1/needs-attention', headers: commandHeaders });
+    expect((JSON.parse(afterDismiss.body) as { issues: Array<{ code: string }> }).issues.map((issue) => issue.code)).not.toContain(
+      'EVOLUTION_INPUT_UNAVAILABLE',
+    );
+    core.stack.db.run(`UPDATE ev_evaluations SET state = 'PASS', result_json = NULL, revision = revision + 1 WHERE evaluation_id = ?`, evaluationId);
+    core.stack.db.run(`UPDATE ev_policy_state SET state = 'ACTIVE', reason_code = NULL, revision = revision + 1 WHERE programme_id = ?`, programmeId);
+    const recovered = await http({ port: core.port, path: '/api/v1/needs-attention', headers: commandHeaders });
+    expect((JSON.parse(recovered.body) as { issues: Array<{ code: string }> }).issues.map((issue) => issue.code)).not.toContain('EVOLUTION_POLICY_SUSPENDED');
+    expect(core.stack.db.get('SELECT state FROM app_needs_attention WHERE issue_id = ?', inputIssue.issueId)).toEqual({ state: 'resolved' });
+  });
+
   it('serves real disabled state, configures with CAS, grants an explicit scope, and refuses stale safety commands', async () => {
     const { core, readHeaders, commandHeaders } = await fixture();
     const withoutSession = await http({ port: core.port, path: '/api/v1/evolution', headers: { host: readHeaders.host } });

@@ -11,7 +11,14 @@ describe('P2-06G diagnostics owner boundaries', () => {
     const diagnosticsRoutes = source('adapters/loopback-http/diagnostics-routes.ts');
     const diagnosticsContract = source('adapters/loopback-http/contracts/diagnostics.ts');
     expect(server.match(/registerDiagnosticsRoutes\(controlCenterRoutes\)/gu)).toHaveLength(1);
-    expect(diagnosticsRoutes.match(/\/api\/v1\/diagnostics\//gu)).toHaveLength(4);
+    expect([...diagnosticsRoutes.matchAll(/app\.(?:get|post)\('(\/api\/v1\/diagnostics\/[^']+)'/gu)].map((match) => match[1]).sort()).toEqual([
+      '/api/v1/diagnostics/f1',
+      '/api/v1/diagnostics/recheck',
+      '/api/v1/diagnostics/storage',
+      '/api/v1/diagnostics/storage/cleanup',
+      '/api/v1/diagnostics/support/create',
+      '/api/v1/diagnostics/support/preview',
+    ]);
     expect(systemRoutes).not.toContain('/api/v1/diagnostics/');
     expect(systemContract).not.toContain('DiagnosticsFullResponseSchema');
     expect(diagnosticsContract.match(/export const DiagnosticsFullResponseSchema/gu)).toHaveLength(1);

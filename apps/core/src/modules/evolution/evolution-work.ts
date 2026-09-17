@@ -5,7 +5,7 @@ import type { OwnerWorkClaim, OwnerWorkFailure } from '../../support/durable-wor
 import type { EvolutionDependency } from './evolution-persistence-contract.js';
 import type { NudgeFeedbackV1 } from '../source-evidence/nudge-feedback.js';
 import { reliabilityBins } from './evolution-calibration.js';
-import { BehaviorPolicyBundleSchema, contextQaDigest } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, contextQaDigest } from './behavior-policy.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
 import { SCAN_PAGE_LIMIT } from './evolution-discovery.js';
 import { EvolutionRequalificationWork } from './evolution-requalification-work.js';
@@ -44,6 +44,8 @@ export class EvolutionWork extends EvolutionRequalificationWork {
       ...programme,
       nudgeLimit,
       nudgeLimitRevision,
+      evaluationCounts:
+        programme.programmeId === null ? { total: 0, inProgress: 0, awaitingJudgment: 0, passed: 0 } : this.repository.evaluationCounts(programme.programmeId),
       policy: programme.programmeId === null ? null : this.repository.policyState(programme.programmeId),
       shadow: programme.programmeId === null ? null : this.repository.currentShadow(programme.programmeId),
       nudge: this.eligibleNudge(Date.now()),
@@ -481,6 +483,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
         mode: evaluation.mode,
         intent: evaluation.intent,
         candidateId: evaluation.candidateId,
+        baselineCandidateId: evaluation.baselineCandidateId,
         revision: evaluation.revision,
         validityGeneration: evaluation.validityGeneration,
         validUntilMs: evaluation.validUntilMs,
@@ -490,6 +493,14 @@ export class EvolutionWork extends EvolutionRequalificationWork {
           readable && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state) && evaluation.bundleJson !== null
             ? BehaviorPolicyBundleSchema.parse(JSON.parse(evaluation.bundleJson))
             : null,
+        baselineBundle:
+          readable && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state)
+            ? evaluation.baselineBundleJson === null
+              ? BASELINE_BEHAVIOR_BUNDLE
+              : BehaviorPolicyBundleSchema.parse(JSON.parse(evaluation.baselineBundleJson))
+            : null,
+        usage: this.repository.evaluationUsage(evaluationId),
+        unitCounts: this.repository.evaluationUnitCounts(evaluationId),
         baselineBudgetPercent: readable && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state) ? evaluation.baselineBudgetPercent : null,
       },
       units: rows.map((row) => {

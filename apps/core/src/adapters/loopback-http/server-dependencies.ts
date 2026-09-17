@@ -99,7 +99,13 @@ export interface ControlCenterServerOptions {
   cognitionVectorGeneration: CognitionVectorGeneration;
   context: Pick<
     Context,
-    'explain' | 'latestPackForCognition' | 'qualifyEvidenceAnswer' | 'evidenceAnswerQualificationStatus' | 'countPacksForRun' | 'suggestionEvidenceIssue'
+    | 'explain'
+    | 'latestPackForCognition'
+    | 'qualifyEvidenceAnswer'
+    | 'evidenceAnswerQualificationStatus'
+    | 'countPacksForRun'
+    | 'suggestionEvidenceIssue'
+    | 'purgeExpired'
   >;
   sourceLibraryReadModel: SourceLibraryReadModel;
   cognitionWorkshopReadModel: CognitionWorkshopReadModel;

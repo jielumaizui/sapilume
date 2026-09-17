@@ -21,7 +21,7 @@
   padding: 10px 0;
 }
 
-.checkResults span { color: var(--muted); overflow-wrap: anywhere; }
+.checkResults li > div { color: var(--muted); overflow-wrap: anywhere; }
 
 @media (max-width: 700px) {
   .checkResults li { grid-template-columns: 1fr; }
@@ -30,6 +30,8 @@
 .actions button {
   margin-top: 0;
 }
+
+.actions a { display: inline-flex; align-items: center; min-height: 42px; }
 
 @media (max-width: 860px) {
   .actions { justify-content: flex-start; }

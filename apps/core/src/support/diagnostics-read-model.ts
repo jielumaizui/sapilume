@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statfsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import type { RootIdentityV1 } from '../composition/fs-target-discipline.js';
 import { corePackageJsonUrl } from '../composition/paths.js';
 import { COGNITION_AUTOMATIC_PROCESSOR_VERSION } from '../modules/cognition/cognition-contract.js';
@@ -46,6 +47,26 @@ export interface OnlineDiagnosticsFullReceipt extends DiagnosticRunReceipt {
     readonly ownerWatermark: number;
   };
   readonly stale: boolean;
+}
+
+export interface StorageSummary {
+  readonly measuredAtMs: number;
+  readonly databaseBytes: number;
+  readonly walBytes: number;
+  readonly availableDiskBytes: number;
+  readonly warningBudgetGiB: number;
+  readonly warningActive: boolean;
+  readonly counts: {
+    readonly sources: number;
+    readonly cognitions: number;
+    readonly runs: number;
+    readonly packs: number;
+    readonly evaluations: number;
+    readonly samples: number;
+  };
+  readonly expiredPackCount: number;
+  readonly packRetentionDays: number;
+  readonly lastCleanup: { readonly atMs: number; readonly expiredPacksRemoved: number; readonly evolutionHistory: 'SPACE' | 'PROGRESS' | 'BLOCKED' } | null;
 }
 
 export const DIAGNOSTIC_FULL_RUN_DEADLINE_MS = 50_000;
@@ -138,8 +159,54 @@ export class DiagnosticsReadModel {
     private readonly activityLog: ActivityLog,
     private readonly readModelStatus?: ReadModelStatusReader,
     private readonly lifecycle?: OnlineDiagnosticLifecycle,
+    private readonly storage?: { readonly databasePath: string; readonly dataDir: string; readonly configuration: ConfigurationCatalog },
   ) {
     this.coreVersion = readInstalledCoreVersion();
+  }
+
+  storageSummary(): StorageSummary {
+    if (this.storage === undefined) throw new Error('STORAGE_DIAGNOSTICS_UNAVAILABLE');
+    const measuredAtMs = Date.now();
+    const size = (path: string) => {
+      try {
+        return statSync(path).size;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 0;
+        throw error;
+      }
+    };
+    const databaseBytes = size(this.storage.databasePath);
+    const walBytes = size(`${this.storage.databasePath}-wal`);
+    const volume = statfsSync(this.storage.dataDir);
+    const count = (table: string) => this.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM ${table}`)?.n ?? 0;
+    const warningBudgetGiB = this.storage.configuration.storageWarningBudgetGiB();
+    const cleanup = this.db.get<{ atMs: number; summary: string }>(
+      `SELECT created_at_ms AS atMs, summary FROM app_activity_log
+       WHERE kind = 'STORAGE_CLEANUP' ORDER BY created_at_ms DESC, entry_id DESC LIMIT 1`,
+    );
+    const cleanupResult = /^expiredPacks=(\d+); evolutionHistory=(SPACE|PROGRESS|BLOCKED)$/u.exec(cleanup?.summary ?? '');
+    return {
+      measuredAtMs,
+      databaseBytes,
+      walBytes,
+      availableDiskBytes: volume.bavail * volume.bsize,
+      warningBudgetGiB,
+      warningActive: warningBudgetGiB > 0 && databaseBytes + walBytes >= warningBudgetGiB * 1024 ** 3,
+      counts: {
+        sources: count('se_sources'),
+        cognitions: count('cg_cognitions'),
+        runs: count('ar_run_coordination_records'),
+        packs: count('ct_context_packs'),
+        evaluations: count('ev_evaluations'),
+        samples: count('ev_evaluation_units'),
+      },
+      expiredPackCount: this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM ct_context_packs WHERE expires_at_ms <= ?', measuredAtMs)?.n ?? 0,
+      packRetentionDays: this.storage.configuration.effectiveContextPackReceiptRetentionDays(),
+      lastCleanup:
+        cleanup && cleanupResult
+          ? { atMs: cleanup.atMs, expiredPacksRemoved: Number(cleanupResult[1]), evolutionHistory: cleanupResult[2] as 'SPACE' | 'PROGRESS' | 'BLOCKED' }
+          : null,
+    };
   }
 
   private readSummaryFacts(): DiagnosticsSummary {

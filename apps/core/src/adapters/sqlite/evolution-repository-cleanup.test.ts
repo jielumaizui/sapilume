@@ -9,6 +9,41 @@ import { SqliteEvolutionRepository } from './evolution-repository.js';
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
 
+it('allows explicit cleanup below capacity while keeping active evaluations', () => {
+  const database = harness.databaseAt(`${harness.temporaryDirectory()}/sapilume.db`);
+  runMigrations(database, defaultMigrationsDir);
+  database.run(`INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
+                VALUES ('user', 'en', 'done', 1, 1)`);
+  const repository = new SqliteEvolutionRepository(database, new EvolutionConfiguration(new SqliteConfigurationRepository(database)));
+  const programmeId = randomUUID();
+  repository.createProgramme('user', programmeId, 1);
+  expect(repository.reclaimEvaluationHistoryQuantum(100, true)).toBe('SPACE');
+  const terminalId = randomUUID();
+  const activeId = randomUUID();
+  for (const [evaluationId, nowMs] of [
+    [terminalId, 2],
+    [activeId, 3],
+  ] as const) {
+    repository.freezeContextEvaluation({
+      evaluationId,
+      programmeId,
+      nowMs,
+      validUntilMs: 1_000_000,
+      restoreEpoch: 0,
+      analysisDay: '2026-09-16',
+      baseline: { candidateId: null, evaluationId: null, budgetPercent: 100, policyRevision: 0 },
+      units: [],
+      dependencies: evaluationId === terminalId ? [{ owner: 'SE', refKind: 'SOURCE', refId: 'removed-source', refGeneration: '1' }] : [],
+    });
+    if (evaluationId === terminalId)
+      repository.invalidateDependencies({ owner: 'SE', refKind: 'SOURCE', refId: 'removed-source', reasonCode: 'DEPENDENCY_DELETED', nowMs: 4 });
+  }
+  expect(repository.reclaimEvaluationHistoryQuantum(100)).toBe('SPACE');
+  expect(repository.reclaimEvaluationHistoryQuantum(100, true)).toBe('SPACE');
+  expect(database.get('SELECT COUNT(*) AS count FROM ev_evaluations')).toEqual({ count: 1 });
+  expect(database.get('SELECT evaluation_id AS evaluationId FROM ev_evaluations')).toEqual({ evaluationId: activeId });
+});
+
 it('scrubs 10,000 historical unit refs in exact 100-item deletion quanta', () => {
   const database = harness.databaseAt(`${harness.temporaryDirectory()}/sapilume.db`);
   runMigrations(database, defaultMigrationsDir);

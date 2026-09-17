@@ -726,7 +726,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     dataDir: deps.requestedDataDir,
     sqliteBusyTimeoutMs: config.sqliteBusyTimeoutMs.value,
   });
-  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status, deps.diagnosticsLifecycle);
+  const diagnosticsReadModel = new DiagnosticsReadModel(database, activityLog, readModels.status, deps.diagnosticsLifecycle, {
+    databasePath: deps.databasePath,
+    dataDir: deps.requestedDataDir,
+    configuration: configurationCatalog,
+  });
   const supportBundle = new SupportBundleService(diagnosticsReadModel, deps.requestedDataDir);
   const lifecycle = (deps.createLifecycle ?? createCoreStackLifecycle)({
     cliProcesses,

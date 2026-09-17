@@ -1,8 +1,9 @@
 import type { EvolutionEvaluationDetailResponse, EvolutionOverviewResponse } from '@sapilume/core/control-center/evolution-contract';
+import type { Locale } from '@sapilume/core/user-control-contract';
 import type { Dispatch, SetStateAction } from 'react';
 import { evolutionClient } from '../api/evolution-client';
 import primitives from '../components/primitives.module.css';
-import { evolutionText, nudgeRatingKey } from '../i18n/evolution';
+import { evolutionPolicyValueText, evolutionReasonText, evolutionText, nudgeRatingKey } from '../i18n/evolution';
 import styles from './improvements.module.css';
 
 type PairedChoice = 'A' | 'B' | 'TIE' | 'BOTH_BAD' | 'UNKNOWN';
@@ -11,34 +12,6 @@ type Choice = PairedChoice | AcceptabilityChoice;
 export type Draft = { choice: Choice | ''; note: string };
 type Label = (key: Parameters<typeof evolutionText>[0]) => string;
 type Mutate = (operation: () => Promise<unknown>) => Promise<boolean>;
-
-function optionalBudget(bundle: unknown): number | null {
-  if (bundle === null || typeof bundle !== 'object' || !('context' in bundle)) return null;
-  const context = bundle.context;
-  if (context === null || typeof context !== 'object' || !('optionalBudgetPercent' in context)) return null;
-  return typeof context.optionalBudgetPercent === 'number' ? context.optionalBudgetPercent : null;
-}
-
-function cognitionPolicy(bundle: unknown): { guidanceText: string; maxRetryRounds: number | null } | null {
-  if (bundle === null || typeof bundle !== 'object' || !('cognition' in bundle)) return null;
-  const cognition = bundle.cognition;
-  if (cognition === null || typeof cognition !== 'object' || !('guidanceText' in cognition) || !('maxRetryRounds' in cognition)) return null;
-  return typeof cognition.guidanceText === 'string' && (cognition.maxRetryRounds === null || typeof cognition.maxRetryRounds === 'number')
-    ? { guidanceText: cognition.guidanceText, maxRetryRounds: cognition.maxRetryRounds }
-    : null;
-}
-
-function routeProfileId(bundle: unknown): string | null {
-  if (bundle === null || typeof bundle !== 'object' || !('llm' in bundle)) return null;
-  const llm = bundle.llm;
-  return llm !== null && typeof llm === 'object' && 'profileRef' in llm && typeof llm.profileRef === 'string' ? llm.profileRef : null;
-}
-
-function nudgeMode(bundle: unknown): 'NORMAL' | 'QUIET' | null {
-  if (bundle === null || typeof bundle !== 'object' || !('nudge' in bundle)) return null;
-  const nudge = bundle.nudge;
-  return nudge !== null && typeof nudge === 'object' && 'mode' in nudge && (nudge.mode === 'NORMAL' || nudge.mode === 'QUIET') ? nudge.mode : null;
-}
 
 type CalibrationResult = {
   state: string;
@@ -95,10 +68,12 @@ export function EvaluationDetail({
   busy,
   detailPaging,
   loadMoreUnits,
+  previousUnits = null,
   overview,
   mutate,
   label,
   stateLabel,
+  locale,
 }: {
   detail: EvolutionEvaluationDetailResponse;
   drafts: Record<string, Draft>;
@@ -106,16 +81,20 @@ export function EvaluationDetail({
   busy: boolean;
   detailPaging: boolean;
   loadMoreUnits: () => Promise<void>;
+  previousUnits?: (() => void) | null;
   overview: EvolutionOverviewResponse | null;
   mutate: Mutate;
   label: Label;
   stateLabel: (state: string) => string;
+  locale: Locale;
 }) {
   const selectedState = detail.evaluation.state;
-  const candidateBudget = optionalBudget(detail.evaluation.bundle);
-  const candidateCognition = cognitionPolicy(detail.evaluation.bundle);
-  const candidateRouteProfile = routeProfileId(detail.evaluation.bundle);
-  const candidateNudgeMode = nudgeMode(detail.evaluation.bundle);
+  const candidate = detail.evaluation.bundle;
+  const baseline = detail.evaluation.baselineBundle;
+  const candidateBudget = candidate?.context.optionalBudgetPercent ?? null;
+  const candidateCognition = candidate?.cognition ?? null;
+  const candidateRouteProfile = candidate?.llm.profileRef ?? null;
+  const candidateNudgeMode = candidate?.nudge.mode ?? null;
   const nudge = detail.evaluation.target === 'IMPROVEMENT_NUDGE_V1';
   const renewalEvaluation = detail.evaluation.intent === 'RENEW_ACTIVE';
   const retry = detail.evaluation.target === 'COGNITION_RETRY_BUDGET_V1' && !renewalEvaluation;
@@ -130,6 +109,63 @@ export function EvaluationDetail({
       <p className={primitives.hint}>
         {label(nudge ? 'nudgeSmallSample' : renewalEvaluation ? 'renewalExplanation' : retry ? 'retryExplanation' : 'blindExplanation')}
       </p>
+      <p>
+        {label('sampleDenominator')
+          .replace('{training}', String(detail.evaluation.unitCounts.training))
+          .replace('{verification}', String(detail.evaluation.unitCounts.verification))
+          .replace('{unknown}', String(detail.evaluation.unitCounts.unavailableOutput))}
+      </p>
+      <p>
+        {label('validUntil')}: {new Date(detail.evaluation.validUntilMs).toLocaleString()} ·{' '}
+        {label('costBasis')
+          .replace('{attempts}', String(detail.evaluation.usage.attempts))
+          .replace('{input}', String(detail.evaluation.usage.knownInputTokens))
+          .replace('{output}', String(detail.evaluation.usage.knownOutputTokens))
+          .replace('{unknown}', String(detail.evaluation.usage.unknownUsage))}
+      </p>
+      <p>
+        {label('previousEvaluation')}:{' '}
+        {detail.evaluation.baselineCandidateId === null ? label('baselinePolicy') : <code>{detail.evaluation.baselineCandidateId}</code>}
+      </p>
+      {candidate && baseline ? (
+        <div className={styles.policyDiff}>
+          <h3>{label('policyDiff')}</h3>
+          <dl>
+            <div>
+              <dt>{label('diffContext')}</dt>
+              <dd>
+                {evolutionPolicyValueText(baseline.context.route, locale)} / {evolutionPolicyValueText(baseline.context.weightMode, locale)} /{' '}
+                {baseline.context.optionalBudgetPercent}% → {evolutionPolicyValueText(candidate.context.route, locale)} /{' '}
+                {evolutionPolicyValueText(candidate.context.weightMode, locale)} / {candidate.context.optionalBudgetPercent}%
+              </dd>
+            </div>
+            <div>
+              <dt>{label('diffGuidance')}</dt>
+              <dd>
+                <pre>{baseline.cognition.guidanceText || label('unavailable')}</pre> → <pre>{candidate.cognition.guidanceText || label('unavailable')}</pre>
+              </dd>
+            </div>
+            <div>
+              <dt>{label('diffRetry')}</dt>
+              <dd>
+                {baseline.cognition.maxRetryRounds ?? label('unavailable')} → {candidate.cognition.maxRetryRounds ?? label('unavailable')}
+              </dd>
+            </div>
+            <div>
+              <dt>{label('diffLlm')}</dt>
+              <dd>
+                {baseline.llm.profileRef ?? label('unavailable')} → {candidate.llm.profileRef ?? label('unavailable')}
+              </dd>
+            </div>
+            <div>
+              <dt>{label('diffNudge')}</dt>
+              <dd>
+                {evolutionPolicyValueText(baseline.nudge.mode, locale)} → {evolutionPolicyValueText(candidate.nudge.mode, locale)}
+              </dd>
+            </div>
+          </dl>
+        </div>
+      ) : null}
       {calibration === null ? null : (
         <p>
           {label('calibrationCounts')}: {calibration.counts.win}/{calibration.counts.tie}/{calibration.counts.loss}/{calibration.counts.bothBad}/
@@ -175,9 +211,15 @@ export function EvaluationDetail({
         </p>
       )}
       {shadowFailureCode === null ? null : (
-        <p role="alert">
-          {label('shadowFailed')}: {shadowFailureCode}
-        </p>
+        <div role="alert">
+          <p>
+            {label('shadowFailed')}: {evolutionReasonText(shadowFailureCode, locale)}
+          </p>
+          <details>
+            <summary>{locale === 'zh' ? '技术原因' : 'Technical reason'}</summary>
+            <code>{shadowFailureCode}</code>
+          </details>
+        </div>
       )}
       {detail.evaluation.mode === 'OFFLINE' && ['PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT'].includes(selectedState) ? (
         <button
@@ -350,7 +392,13 @@ export function EvaluationDetail({
           {label('more')}
         </button>
       )}
+      {previousUnits === null ? null : (
+        <button type="button" onClick={previousUnits}>
+          {label('previous')}
+        </button>
+      )}
       {selectedState !== 'PASS' ||
+      detail.evaluation.validUntilMs <= Date.now() ||
       (detail.evaluation.target === 'CONTEXT_SELECTION_V1' && (candidateBudget === null || detail.evaluation.baselineBudgetPercent === null)) ||
       (detail.evaluation.target === 'SAPILUME_LLM_ROUTE_V1'
         ? candidateRouteProfile === null

@@ -100,6 +100,24 @@ const messages = {
       'The frequency change is low risk, but this is a small sample and needs your approval.',
   },
   calibrationCounts: { zh: '独立验证胜/平/负/两者皆差/未知', en: 'Independent win/tie/loss/both bad/unknown' },
+  sampleDenominator: {
+    zh: '训练 {training} 条；独立验证 {verification} 条，其中 {unknown} 条输出不可用。',
+    en: '{training} training units; {verification} independent verification units, with {unknown} unavailable outputs.',
+  },
+  validUntil: { zh: '评价有效期至', en: 'Evaluation valid until' },
+  costBasis: {
+    zh: '评价自身远程尝试 {attempts} 次；已知输入/输出 token {input}/{output}，用量未知 {unknown} 次。实际费用由服务商决定。',
+    en:
+      '{attempts} evaluation-owned remote attempts; known input/output tokens {input}/{output}, ' +
+      'unknown usage for {unknown} attempts. Actual charges depend on the provider.',
+  },
+  previousEvaluation: { zh: '比较基线候选', en: 'Comparison baseline candidate' },
+  policyDiff: { zh: '完整策略差异（原 → 候选）', en: 'Full policy difference (baseline → candidate)' },
+  diffContext: { zh: 'Context 路线 / 权重 / 可选预算', en: 'Context route / weight / optional budget' },
+  diffGuidance: { zh: '认知指导全文', en: 'Full cognition guidance' },
+  diffRetry: { zh: '失败重试上限', en: 'Failure retry limit' },
+  diffLlm: { zh: 'Sapilume LLM 路线', en: 'Sapilume LLM route' },
+  diffNudge: { zh: '改进提示频率', en: 'Improvement prompt frequency' },
   calibrationUnavailable: { zh: '未冻结数值预测，无法计算预测误差', en: 'No frozen numeric prediction; prediction error unavailable' },
   brier: { zh: 'Brier', en: 'Brier' },
   calibrationBias: { zh: '预测胜率减实际胜率', en: 'Predicted minus observed win rate' },
@@ -110,6 +128,15 @@ const messages = {
   reliabilityPredicted: { zh: '预测', en: 'Predicted' },
   reliabilityObserved: { zh: '实际', en: 'Observed' },
   more: { zh: '查看更多', en: 'Load more' },
+  previous: { zh: '上一页', en: 'Previous page' },
+  summaryCounts: {
+    zh: '共 {total} 次评价；{pending} 次进行中，{judgment} 次等待判断，{passed} 次通过。',
+    en: '{total} evaluations; {pending} in progress, {judgment} awaiting judgment, {passed} passed.',
+  },
+  nextJudge: { zh: '下一步：打开候选与评价，完成你的独立判断。', en: 'Next: open Candidates and evaluations to make your independent judgment.' },
+  nextWait: { zh: '下一步：等待当前评价完成，或稍后刷新。', en: 'Next: wait for the current evaluation, or refresh later.' },
+  nextReview: { zh: '下一步：复核已通过的候选，再决定是否批准。', en: 'Next: review a passed candidate before deciding whether to approve it.' },
+  nextDiscover: { zh: '下一步：选择已授权的真实反馈开始评价。', en: 'Next: evaluate eligible real feedback.' },
   details: { zh: '查看评价', en: 'View evaluation' },
   blindTitle: { zh: '独立盲评', en: 'Independent blind judgment' },
   renewalTitle: { zh: '续评可接受性', en: 'Continuation acceptability' },
@@ -191,6 +218,7 @@ const messages = {
   history: { zh: '历史记录', en: 'History' },
   loadError: { zh: '读取改进状态失败，请重试。', en: 'Could not load improvement status. Try again.' },
   retry: { zh: '重试', en: 'Retry' },
+  refresh: { zh: '刷新改进状态', en: 'Refresh improvements' },
   saved: { zh: '已保存', en: 'Saved' },
   training: { zh: '训练组', en: 'Training group' },
   verification: { zh: '独立验证组', en: 'Independent verification group' },
@@ -210,6 +238,64 @@ const messages = {
 
 export function evolutionText(key: keyof typeof messages, locale: Locale): string {
   return messages[key][locale];
+}
+
+const reasonText: Record<string, Record<Locale, string>> = {
+  DEPENDENCY_DELETED: { zh: '这次评价依赖的来源或任务已删除。', en: 'A Source or Run used by this evaluation was deleted.' },
+  EVALUATION_EXPIRED: { zh: '这次评价已超过有效期。', en: 'This evaluation has expired.' },
+  RESTORED_EPOCH_CHANGED: { zh: '恢复数据后，旧评价不再适用于当前数据。', en: 'The restored data no longer supports this earlier evaluation.' },
+  CONTEXT_CONFIGURATION_CHANGED: { zh: 'Context 基础设置已变化，需要重新评价。', en: 'The baseline Context settings changed; reevaluation is needed.' },
+  QA_POLICY_CHANGED: { zh: '证据问答策略已变化，需要重新评价。', en: 'The evidence answer policy changed; reevaluation is needed.' },
+  QA_QUALIFICATION_EXPIRED: { zh: '证据问答资格已到期。', en: 'Evidence answer qualification has expired.' },
+  QA_BINDING_CHANGED: { zh: '证据问答绑定已变化。', en: 'The evidence answer binding changed.' },
+  COGNITION_BINDING_CHANGED: { zh: '认知策略依赖的模型或配置已变化。', en: 'A model or setting used by the cognition policy changed.' },
+  MANUAL_MODEL_CHANGE: { zh: '你已手动切换模型，旧评价不再适用。', en: 'You changed the model manually, so the earlier evaluation no longer applies.' },
+  EVOLUTION_EVALUATION_CAPACITY: { zh: '评价历史已达上限，请清理未引用历史后重试。', en: 'Evaluation history is full. Clean unused history, then retry.' },
+  EVOLUTION_CANDIDATE_CAPACITY: { zh: '候选历史已达上限，请清理未引用历史后重试。', en: 'Candidate history is full. Clean unused history, then retry.' },
+  BEHAVIOR_APPROVAL_CAPACITY: { zh: '批准记录已达上限，当前无法批准新策略。', en: 'Approval records are full; a new policy cannot be approved yet.' },
+  HARMFUL_FEEDBACK: { zh: '观察期收到有害结果反馈，改进策略已停用。', en: 'Harmful feedback during observation stopped the improvement policy.' },
+  NEGATIVE_FEEDBACK_THRESHOLD: { zh: '观察期负面反馈达到停止条件。', en: 'Negative feedback during observation reached the stop threshold.' },
+  RETRY_RECOVERY_LOSS: { zh: '新重试上限导致恢复能力下降，策略已停用。', en: 'The new retry limit reduced recovery, so the policy was stopped.' },
+  NUDGE_MISSED_NEEDED_PROMPT: {
+    zh: '较低提示频率错过了需要的提示，策略已停用。',
+    en: 'The lower prompt frequency missed a needed prompt, so the policy was stopped.',
+  },
+};
+
+export function evolutionReasonText(reasonCode: string, locale: Locale): string {
+  return (
+    reasonText[reasonCode]?.[locale] ??
+    (locale === 'zh'
+      ? '改进依据或运行状态已变化，请查看评价与相关设置。'
+      : 'Improvement evidence or runtime state changed. Review the evaluation and related settings.')
+  );
+}
+
+const observationText: Record<string, Record<Locale, string>> = {
+  OBSERVING: { zh: '观察中', en: 'Observing' },
+  HELPFUL: { zh: '已观察到帮助', en: 'Helpful' },
+  REGRESSED: { zh: '已观察到退化', en: 'Regressed' },
+  INCONCLUSIVE: { zh: '观察结果不确定', en: 'Inconclusive' },
+  INVALIDATED: { zh: '观察依据已失效', en: 'Observation invalidated' },
+};
+
+export function evolutionObservationText(state: string, locale: Locale): string {
+  return observationText[state]?.[locale] ?? state;
+}
+
+const policyValueText: Record<string, Record<Locale, string>> = {
+  CURRENT: { zh: '当前路线', en: 'Current route' },
+  LEXICAL_ONLY: { zh: '仅关键词', en: 'Lexical only' },
+  HYBRID_NO_RERANK: { zh: '混合检索，不重排', en: 'Hybrid without reranking' },
+  EQUAL: { zh: '均衡', en: 'Balanced' },
+  LEXICAL_HEAVY: { zh: '关键词优先', en: 'Lexical priority' },
+  VECTOR_HEAVY: { zh: '向量优先', en: 'Vector priority' },
+  NORMAL: { zh: '最多每 7 天一次', en: 'At most every 7 days' },
+  QUIET: { zh: '最多每 14 天一次', en: 'At most every 14 days' },
+};
+
+export function evolutionPolicyValueText(value: string, locale: Locale): string {
+  return policyValueText[value]?.[locale] ?? value;
 }
 
 export function nudgeRatingKey(rating: NonNullable<EvolutionEvaluationDetailResponse['units'][number]['nudgeRating']>): keyof typeof messages {

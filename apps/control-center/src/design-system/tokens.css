@@ -172,3 +172,11 @@
 :root[data-text-scale='125'] {
   --text-scale: 1.25;
 }
+
+:root[data-text-scale='150'] {
+  --text-scale: 1.5;
+}
+
+:root[data-text-scale='200'] {
+  --text-scale: 2;
+}

@@ -47,6 +47,13 @@ describe('UI preferences', () => {
     });
   });
 
+  it('retains the 150% and 200% text options', () => {
+    for (const textScale of ['150', '200'] as const) {
+      const saved = serializeUiPreferences({ themePreference: 'moon', reduceMotion: 'reduced', textScale });
+      expect(parseUiPreferences(saved).textScale).toBe(textScale);
+    }
+  });
+
   it('resolves system preferences without replacing the saved preference', () => {
     expect(resolveTheme('system', false)).toBe('dawn');
     expect(resolveTheme('system', true)).toBe('moon');

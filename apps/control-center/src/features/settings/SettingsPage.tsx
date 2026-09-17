@@ -11,6 +11,7 @@ import type { ReduceMotionPreference, TextScale, ThemePreference } from '../../p
 import { useSession } from '../../session/SessionProvider';
 import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
 import { ModelRolesPanel } from './ModelRolesPanel';
+import { HelpPanel } from '../help/HelpPanel';
 import styles from './settings.module.css';
 
 type CopyState = 'idle' | 'copied' | 'failed';
@@ -113,6 +114,8 @@ export default function SettingsPage({
               <option value="100">100%</option>
               <option value="112.5">112.5%</option>
               <option value="125">125%</option>
+              <option value="150">150%</option>
+              <option value="200">200%</option>
             </select>
           </label>
         </div>
@@ -121,6 +124,7 @@ export default function SettingsPage({
 
       <ModelRolesPanel locale={locale} platform={session.platform} />
       <ConfigurationCatalogPanel locale={locale} />
+      <HelpPanel locale={locale} platform={session.platform.kind} />
 
       <div className={styles.secondaryGrid}>
         <section aria-labelledby="stable-address-heading">

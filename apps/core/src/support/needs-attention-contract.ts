@@ -18,6 +18,8 @@ export const NEEDS_ATTENTION_CODES = [
   'ACTIVITY_LOG_WRITE_FAILED',
   'LEXICAL_PROJECTION_STALE',
   'COGNITION_QUALITY_FINDING',
+  'EVOLUTION_POLICY_SUSPENDED',
+  'EVOLUTION_INPUT_UNAVAILABLE',
 ] as const;
 export type NeedsAttentionCode = (typeof NEEDS_ATTENTION_CODES)[number];
 
@@ -125,6 +127,30 @@ export const NEEDS_ATTENTION_REGISTRY: Record<NeedsAttentionCode, NeedsAttention
       impact:
         'Cognition found a coverage, evidence, conflict, or freshness issue; Needs Attention is only a navigation view and does not modify the owner fact.',
       action: 'Open Workshop to inspect the typed finding, object, and version, then address its cause from cognition detail.',
+    },
+  },
+  EVOLUTION_POLICY_SUSPENDED: {
+    zh: {
+      title: '改进策略已暂停',
+      impact: '当前批准的改进暂不用于新任务；用户基础设置仍可用。',
+      action: '打开改进页查看暂停原因，并选择重新评价、恢复或回退。',
+    },
+    en: {
+      title: 'Improvement policy suspended',
+      impact: 'The approved improvement is not used for new Runs. Your baseline settings remain available.',
+      action: 'Open Improvements to review the reason, reevaluate, resume, or roll back.',
+    },
+  },
+  EVOLUTION_INPUT_UNAVAILABLE: {
+    zh: {
+      title: '改进评价输入已失效',
+      impact: '最近的候选评价不能凭旧输入继续批准；既有来源和认知不会被通知删除。',
+      action: '打开改进页查看评价与事实范围；修复授权或输入后重新评价。',
+    },
+    en: {
+      title: 'Improvement input unavailable',
+      impact: 'The latest candidate cannot be approved from invalid input. This notice does not delete existing Sources or cognitions.',
+      action: 'Open Improvements to inspect the evaluation and fact scope; then fix permission or input and reevaluate.',
     },
   },
 };

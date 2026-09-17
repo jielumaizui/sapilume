@@ -35,6 +35,7 @@ import {
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 import type { NudgeLimit } from '../modules/evolution/evolution-configuration.js';
+import { STORAGE_WARNING_BUDGET_GIB_KEY, type StorageWarningConfiguration } from '../modules/data-lifecycle/storage-warning-configuration.js';
 import {
   AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_DEFAULT,
   AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY,
@@ -115,7 +116,7 @@ export class ConfigurationKeyUnknown extends Error {
 
 interface RegisteredKey {
   readonly key: string;
-  readonly owner: 'source-evidence' | 'cognition-model' | 'cognition' | 'cognition-model-runner' | 'context' | 'agent-runtime';
+  readonly owner: 'source-evidence' | 'cognition-model' | 'cognition' | 'cognition-model-runner' | 'context' | 'agent-runtime' | 'data-lifecycle';
   readonly unit: string;
   readonly applyMode: 'HOT' | 'NEXT_RUN' | 'NEXT_OPERATION';
   readonly defaultMode: 'FIXED' | 'AUTO';
@@ -209,6 +210,16 @@ const REGISTERED_KEYS: readonly RegisteredKey[] = [
     hardMinimum: AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_MIN,
     hardMaximum: AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_MAX,
   },
+  {
+    key: STORAGE_WARNING_BUDGET_GIB_KEY,
+    owner: 'data-lifecycle',
+    unit: 'GiB',
+    applyMode: 'HOT',
+    defaultMode: 'FIXED',
+    defaultValue: 0,
+    hardMinimum: 0,
+    hardMaximum: 1024,
+  },
 ];
 
 const registeredKeySet = new Set(REGISTERED_KEYS.map((entry) => entry.key));
@@ -234,10 +245,15 @@ export class ConfigurationCatalog {
     private readonly contextConfiguration: ContextConfiguration,
     private readonly agentRuntimeConfiguration: AgentRuntimeConfiguration,
     private readonly evolutionConfiguration: EvolutionConfiguration,
+    private readonly storageWarningConfiguration: StorageWarningConfiguration,
   ) {}
 
   evolutionSettings() {
     return this.evolutionConfiguration.read();
+  }
+
+  storageWarningBudgetGiB(): number {
+    return this.storageWarningConfiguration.view().effectiveValue;
   }
 
   configureEvolutionNudgeLimit(input: { readonly limit: NudgeLimit; readonly expectedRevision: number }): number {
@@ -382,6 +398,8 @@ export class ConfigurationCatalog {
         this.contextConfiguration.reset(registered.key, input.expectedRevision);
       } else if (registered.key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) {
         this.agentRuntimeConfiguration.reset(input.expectedRevision);
+      } else if (registered.key === STORAGE_WARNING_BUDGET_GIB_KEY) {
+        this.storageWarningConfiguration.reset(input.expectedRevision);
       } else {
         throw new ConfigurationKeyUnknown(registered.key);
       }
@@ -454,6 +472,10 @@ export class ConfigurationCatalog {
       this.agentRuntimeConfiguration.configure(value, expectedRevision);
       return;
     }
+    if (key === STORAGE_WARNING_BUDGET_GIB_KEY) {
+      this.storageWarningConfiguration.configure(value, expectedRevision);
+      return;
+    }
     throw new ConfigurationKeyUnknown(key);
   }
 
@@ -471,6 +493,7 @@ export class ConfigurationCatalog {
       return this.contextConfiguration.history(key, input);
     }
     if (key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) return this.agentRuntimeConfiguration.history(input);
+    if (key === STORAGE_WARNING_BUDGET_GIB_KEY) return this.storageWarningConfiguration.history(input);
     throw new ConfigurationKeyUnknown(key);
   }
 
@@ -493,6 +516,7 @@ export class ConfigurationCatalog {
       return this.contextConfiguration.view(key);
     }
     if (key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) return this.agentRuntimeConfiguration.view();
+    if (key === STORAGE_WARNING_BUDGET_GIB_KEY) return this.storageWarningConfiguration.view();
     throw new ConfigurationKeyUnknown(key);
   }
 
@@ -515,6 +539,10 @@ export class ConfigurationCatalog {
     }
     if (key === AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY) {
       this.agentRuntimeConfiguration.recordRejected(expectedRevision, reasonCode);
+      return;
+    }
+    if (key === STORAGE_WARNING_BUDGET_GIB_KEY) {
+      this.storageWarningConfiguration.recordRejected(expectedRevision, reasonCode);
       return;
     }
     throw new ConfigurationKeyUnknown(key);

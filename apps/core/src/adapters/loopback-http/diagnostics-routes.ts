@@ -3,13 +3,18 @@ import { DiagnosticsFullRunBusy } from '../../support/diagnostics-read-model.js'
 import {
   DiagnosticsFullResponseSchema,
   F1DiagnosticsResponseSchema,
+  StorageSummaryResponseSchema,
+  StorageCleanupResponseSchema,
   SupportBundleCreateCommandSchema,
   SupportBundleCreateResponseSchema,
   SupportBundlePreviewSchema,
 } from './contracts/diagnostics.js';
 import type { VerticalRouteContext } from './route-context.js';
 
-type DiagnosticsRouteContext = VerticalRouteContext<'diagnosticsReadModel' | 'supportBundle', 'requireWebSession' | 'requestSignal'>;
+type DiagnosticsRouteContext = VerticalRouteContext<
+  'diagnosticsReadModel' | 'supportBundle' | 'context' | 'evolution' | 'activityLog' | 'transaction',
+  'requireWebSession' | 'requestSignal'
+>;
 
 /** Sole HTTP owner for every diagnostics route. */
 export function registerDiagnosticsRoutes(context: DiagnosticsRouteContext): void {
@@ -28,6 +33,28 @@ export function registerDiagnosticsRoutes(context: DiagnosticsRouteContext): voi
       if (error instanceof DiagnosticsFullRunBusy) return context.sendError(reply, 429, error.code);
       throw error;
     }
+  });
+
+  app.get('/api/v1/diagnostics/storage', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return StorageSummaryResponseSchema.parse(options.diagnosticsReadModel.storageSummary());
+  });
+
+  app.post('/api/v1/diagnostics/storage/cleanup', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return options.transaction(() => {
+      const result = StorageCleanupResponseSchema.parse({
+        expiredPacksRemoved: options.context.purgeExpired(),
+        evolutionHistory: options.evolution.cleanupUnusedHistory(),
+      });
+      options.activityLog.record(
+        'STORAGE_CLEANUP',
+        'local_storage',
+        'owned',
+        `expiredPacks=${result.expiredPacksRemoved}; evolutionHistory=${result.evolutionHistory}`,
+      );
+      return result;
+    });
   });
 
   app.post('/api/v1/diagnostics/support/preview', async (request, reply) => {

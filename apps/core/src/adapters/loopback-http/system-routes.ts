@@ -11,6 +11,7 @@ import {
 import { BackupOperationInProgress, BackupPathInvalid, BackupSecurityReconciliationFailed, RestoreSwitchFailed } from '../../composition/backup-restore.js';
 import { openTicketUrl } from '../../composition/web-session-bootstrap.js';
 import { NeedsAttentionCursorInvalid } from '../../support/needs-attention.js';
+import { synchronizeEvolutionAttention } from '../../support/evolution-attention-projection.js';
 import {
   BackupCreateCommandSchema,
   BackupCreateResponseSchema,
@@ -40,7 +41,7 @@ function backupErrorResponse(reply: FastifyReply, error: unknown, sendError: Sen
 }
 
 type SystemRouteContext = VerticalRouteContext<
-  'activityLog' | 'backupRestore' | 'needsAttention' | 'sessionBootstrap' | 'sessions' | 'transaction',
+  'activityLog' | 'backupRestore' | 'needsAttention' | 'evolution' | 'sessionBootstrap' | 'sessions' | 'transaction',
   'canonicalAddress' | 'webSessionToken' | 'sessionPayload' | 'requireWebSession' | 'requestSignal' | 'runRestoreExclusive'
 >;
 
@@ -87,6 +88,7 @@ export function registerSystemRoutes(context: SystemRouteContext): void {
       .safeParse(request.query);
     if (!parsed.success) return sendError(reply, 400, 'NEEDS_ATTENTION_CURSOR_INVALID');
     try {
+      synchronizeEvolutionAttention(options.evolution, options.needsAttention);
       return NeedsAttentionPageSchema.parse(options.needsAttention.pageOpen(parsed.data.cursor === undefined ? {} : { cursor: parsed.data.cursor }));
     } catch (error) {
       if (error instanceof NeedsAttentionCursorInvalid) {

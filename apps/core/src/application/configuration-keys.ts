@@ -20,6 +20,7 @@ export const F1_CONFIGURATION_KEYS = [
   'context.max_items',
   'context.pack_receipt_retention_days',
   'agentRuntime.contextRefreshLimit',
+  'storage.warning_budget_gib',
 ] as const;
 
 export type F1ConfigurationKey = (typeof F1_CONFIGURATION_KEYS)[number];

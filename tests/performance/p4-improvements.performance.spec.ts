@@ -96,7 +96,7 @@ test('P4 Improvements loads within budget and stops reading after navigation awa
     expect(eagerEvaluationReads).toBe(0);
     let offPageReads = 0;
     await page.goto(`${core.origin}/settings`);
-    await expect(page.getByRole('main')).toBeVisible();
+    await expect(page.locator('[data-configuration-key="storage.warning_budget_gib"]')).toBeVisible();
     page.on('request', (request) => {
       if (new URL(request.url()).pathname.startsWith('/api/v1/evolution')) offPageReads += 1;
     });

@@ -734,13 +734,14 @@ export class SqliteContextRepository implements ContextRepository {
   }
 
   purgeExpired(nowMs: number): number {
-    const packs = this.db.run(
+    const packsRemoved = this.db.run(
       `DELETE FROM ct_context_packs WHERE pack_id IN (
          SELECT pack_id FROM ct_context_packs
          WHERE expires_at_ms <= ? ORDER BY expires_at_ms, pack_id LIMIT 3
        )`,
       nowMs,
     ).changes;
-    return packs + this.modelFacts.purgeExpired(nowMs, 100);
+    this.modelFacts.purgeExpired(nowMs, 100);
+    return packsRemoved;
   }
 }

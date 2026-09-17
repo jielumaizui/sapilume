@@ -5,6 +5,7 @@ import { AGENT_CONNECTOR_WIRE_MAX_BYTES } from '@sapilume/contracts/agent-connec
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import { config } from '../../config.js';
 import { FILE_MAX_SIZE_MIB_MAX } from '../../modules/source-evidence/source-evidence-contract.js';
+import { synchronizeEvolutionAttention } from '../../support/evolution-attention-projection.js';
 import { registerCodexExtensionRoutes } from '../codex/codex-extension-routes.js';
 import { registerAgentConnectorRoutes } from './agent-connector-routes.js';
 import { registerAgentRuntimeRoutes } from './agent-runtime-routes.js';
@@ -195,6 +196,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   });
 
   const sessionPayload = (session: { sessionId: string; csrfToken: string }) => {
+    synchronizeEvolutionAttention(options.evolution, options.needsAttention);
     const readModels = options.readModelStatus.all();
     const userControl = options.userControl.getState();
     return ControlCenterSessionSchema.parse({

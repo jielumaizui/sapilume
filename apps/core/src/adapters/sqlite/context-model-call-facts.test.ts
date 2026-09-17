@@ -67,4 +67,6 @@ it('records one Context fact per actual HTTP attempt with only reported usage', 
     { ordinal: 2, state: 'COMPLETED', input_tokens: 13, output_tokens: 2, error_code: null },
   ]);
   expect(JSON.stringify(db.all('SELECT * FROM ct_model_call_facts'))).not.toContain('synthetic');
+  expect(repository.purgeExpired(Date.now() + 2 * 86_400_000)).toBe(0);
+  expect(db.get('SELECT COUNT(*) AS count FROM ct_model_call_facts')).toEqual({ count: 0 });
 });

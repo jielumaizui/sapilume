@@ -179,7 +179,7 @@ export async function setInterfaceConfiguration(
   page: Page,
   locale: 'en' | 'zh',
   theme: 'system' | 'dawn' | 'moon',
-  textScale: '100' | '125',
+  textScale: '100' | '125' | '150' | '200',
   motion: 'system' | 'full' | 'reduced',
 ): Promise<void> {
   await navigateTo(page, '/settings');

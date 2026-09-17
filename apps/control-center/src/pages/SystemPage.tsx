@@ -12,6 +12,19 @@ import type { PageEntryProps } from './page-entry';
 import styles from './system-page.module.css';
 import { diagnosticsClient } from '../api/diagnostics-client';
 import type { DiagnosticsFullResponse } from '@sapilume/core/control-center/diagnostics-contract';
+import { HelpPanel } from '../features/help/HelpPanel';
+import { StoragePanel } from '../features/diagnostics/StoragePanel';
+import { sessionIdentity } from '../session/session-state';
+
+const diagnosticArea: Record<DiagnosticsFullResponse['checks'][number]['area'], { en: string; zh: string }> = {
+  INSTALLATION: { en: 'Installation', zh: '安装' },
+  STORAGE: { en: 'Storage', zh: '存储' },
+  PROJECTIONS: { en: 'Reading views', zh: '阅读视图' },
+  PORTABLE: { en: 'Portable archives', zh: '便携归档' },
+  RUNTIME: { en: 'Runtime', zh: '运行环境' },
+  BRIDGE: { en: 'Agent connections', zh: 'Agent 接入' },
+  BUILD: { en: 'Build', zh: '版本构建' },
+};
 
 export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: PageEntryProps) {
   const { session, loadMoreNeedsAttention, refreshFailed, cacheMaintenanceFailed, refreshedAtMs } = useSession();
@@ -74,10 +87,41 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
           <ul>
             {checkReceipt.checks.map((check) => (
               <li key={check.checkId} data-diagnostic-status={check.status}>
-                <strong>{check.checkId}</strong>
-                <span>
-                  {check.status} · {check.reasonCode} · {check.recoveryAction}
-                </span>
+                <strong>
+                  {locale === 'zh' ? '系统检查' : 'System check'} · {diagnosticArea[check.area][locale]}
+                </strong>
+                <div>
+                  {check.status === 'PASS'
+                    ? locale === 'zh'
+                      ? '检查通过，暂无影响。'
+                      : 'Passed; no impact found.'
+                    : check.status === 'SKIPPED'
+                      ? locale === 'zh'
+                        ? '此检查未运行；当前状态尚未确认。'
+                        : 'This check did not run; current status is unconfirmed.'
+                      : locale === 'zh'
+                        ? '检查发现问题，相关功能可能暂不可用。'
+                        : 'The check found an issue; related features may be unavailable.'}{' '}
+                  {check.recoveryAction === 'RETRY'
+                    ? locale === 'zh'
+                      ? '下一步：修复原因后重试。'
+                      : 'Next: fix the cause and retry.'
+                    : check.recoveryAction === 'CONTACT_SUPPORT'
+                      ? locale === 'zh'
+                        ? '下一步：保存诊断包并寻求支持。'
+                        : 'Next: save a support bundle and seek help.'
+                      : check.recoveryAction === 'OPEN_SYSTEM_DIAGNOSTICS'
+                        ? locale === 'zh'
+                          ? '下一步：查看系统诊断详情。'
+                          : 'Next: inspect System diagnostics.'
+                        : ''}
+                  <details>
+                    <summary>{locale === 'zh' ? '技术详情' : 'Technical details'}</summary>
+                    <code>
+                      {check.checkId} · {check.reasonCode}
+                    </code>
+                  </details>
+                </div>
               </li>
             ))}
           </ul>
@@ -85,6 +129,7 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
       )}
       {refreshFailed ? <p role="alert">{t('refreshFailed', locale)}</p> : null}
       {cacheMaintenanceFailed ? <p role="alert">{t('displayCacheCleanupFailed', locale)}</p> : null}
+      <StoragePanel key={sessionIdentity(session)} locale={locale} />
       <DiagnosticsSummary session={session} locale={locale} observedAtMs={refreshedAtMs} />
       <NeedsAttentionPanel
         issues={session.needsAttention.issues}
@@ -97,6 +142,7 @@ export default function SystemPage({ eyebrow, displayTitle, dataPrivacyPath }: P
       {attentionLoadFailed ? <p role="alert">{t('needsAttentionLoadFailed', locale)}</p> : null}
       <RecentActivityPanel activity={session.diagnostics.recentActivity} locale={locale} />
       <SupportBundlePanel locale={locale} />
+      <HelpPanel locale={locale} platform={session.platform.kind} />
     </div>
   );
 }

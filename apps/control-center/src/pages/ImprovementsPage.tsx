@@ -1,4 +1,3 @@
-import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import type {
   EvolutionEvaluationCreateCommand,
   EvolutionEvaluationDetailResponse,
@@ -6,18 +5,21 @@ import type {
   EvolutionOverviewResponse,
 } from '@sapilume/core/control-center/evolution-contract';
 import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useLocation } from 'react-router';
 import { commandErrorText } from '../api/command-error';
 import { ApiCommandError } from '../api/transport';
 import { evolutionClient } from '../api/evolution-client';
 import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
-import { StatusBadge } from '../components/StatusBadge';
-import { evolutionText, nudgeRatingKey } from '../i18n/evolution';
+import { evolutionObservationText, evolutionReasonText, evolutionText, nudgeRatingKey } from '../i18n/evolution';
 import { useSession } from '../session/SessionProvider';
+import { sessionIdentity as browserSessionIdentity } from '../session/session-state';
 import type { PageEntryProps } from './page-entry';
 import styles from './improvements.module.css';
 import { EvaluationDetail, type Draft } from './ImprovementEvaluationDetail';
 import { EvaluationCreationActions } from './ImprovementEvaluationCreationActions';
+import { ImprovementGrantControls } from './ImprovementGrantControls';
+import { ImprovementProgrammeControls } from './ImprovementProgrammeControls';
 
 type View = 'DISCOVERY' | 'EVALUATIONS' | 'ACTIVE' | 'HISTORY';
 
@@ -35,25 +37,31 @@ const stateKey = {
   SUSPENDED: 'stateSuspended',
 } as const;
 
-export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageEntryProps) {
+export default function ImprovementsPage(props: PageEntryProps) {
+  const { session } = useSession();
+  const location = useLocation();
+  const requestedEvaluation = new URLSearchParams(location.search).get('evaluation');
+  const linkedEvaluationId = requestedEvaluation && /^[0-9a-f-]{36}$/iu.test(requestedEvaluation) ? requestedEvaluation : null;
+  return <ImprovementsSessionPage key={`${browserSessionIdentity(session)}:${location.search}`} linkedEvaluationId={linkedEvaluationId} {...props} />;
+}
+
+function ImprovementsSessionPage({ eyebrow, title, displayTitle, linkedEvaluationId }: PageEntryProps & { linkedEvaluationId: string | null }) {
   const { session, refresh } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const label = (key: Parameters<typeof evolutionText>[0]) => evolutionText(key, locale);
   const stateLabel = (state: string) => (state in stateKey ? label(stateKey[state as keyof typeof stateKey]) : state);
-  const agents = session?.agents.filter(hasAgentProvider) ?? [];
   const [overview, setOverview] = useState<EvolutionOverviewResponse | null>(null);
-  const [view, setView] = useState<View>('DISCOVERY');
+  const [view, setView] = useState<View>(linkedEvaluationId === null ? 'DISCOVERY' : 'EVALUATIONS');
   const [evaluations, setEvaluations] = useState<EvolutionEvaluationListResponse['items']>([]);
   const [listLoading, setListLoading] = useState(false);
-  const [listPaging, setListPaging] = useState(false);
-  const [detailPaging, setDetailPaging] = useState(false);
   const [evaluationCursor, setEvaluationCursor] = useState<EvolutionEvaluationListResponse['nextCursor']>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [pageCursor, setPageCursor] = useState<EvolutionEvaluationListResponse['nextCursor']>(null);
+  const [previousPages, setPreviousPages] = useState<EvolutionEvaluationListResponse['nextCursor'][]>([]);
+  const [selectedId, setSelectedId] = useState<string | null>(linkedEvaluationId);
   const [detail, setDetail] = useState<EvolutionEvaluationDetailResponse | null>(null);
+  const [unitCursor, setUnitCursor] = useState(-1);
+  const [previousUnitPages, setPreviousUnitPages] = useState<number[]>([]);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
-  const [agentId, setAgentId] = useState('');
-  const [sourceMode, setSourceMode] = useState<'EXACT' | 'ANY'>('EXACT');
-  const [sourceId, setSourceId] = useState('');
   const [budget, setBudget] = useState(0);
   const [nudgeLimit, setNudgeLimit] = useState<'OFF' | 'QUIET' | 'NORMAL'>('NORMAL');
   const [busy, setBusy] = useState(false);
@@ -74,11 +82,36 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
   const refreshEpochRef = useRef(refreshEpoch);
   const listGeneration = useRef(0);
   const detailGeneration = useRef(0);
+  const listRequest = useRef<AbortController | null>(null);
+  const detailRequest = useRef<AbortController | null>(null);
+  const listIdentity = useRef<string | null>(null);
+  const detailIdentity = useRef<string | null>(null);
   const nudgeRef = useRef<HTMLDivElement | null>(null);
   const acknowledgedNudge = useRef<string | null>(null);
   const pendingCreate = useRef<{ key: string; command: EvolutionEvaluationCreateCommand } | null>(null);
+  const pollDelay = useRef(2_000);
   selectedRef.current = selectedId;
   refreshEpochRef.current = refreshEpoch;
+  const currentListIdentity = `${view}:${pageCursor?.createdAtMs ?? ''}:${pageCursor?.evaluationId ?? ''}`;
+  const currentDetailIdentity = selectedId === null ? null : `${selectedId}:${unitCursor}`;
+  const visibleEvaluations = listIdentity.current === currentListIdentity ? evaluations : [];
+  const visibleListLoading = listLoading || listIdentity.current !== currentListIdentity;
+  const visibleDetail = currentDetailIdentity !== null && detailIdentity.current === currentDetailIdentity ? detail : null;
+
+  const cancelListRead = () => {
+    listGeneration.current += 1;
+    listRequest.current?.abort();
+  };
+  const cancelDetailRead = () => {
+    detailGeneration.current += 1;
+    detailRequest.current?.abort();
+  };
+  const selectEvaluation = (id: string) => {
+    if (id !== selectedRef.current || unitCursor !== -1) cancelDetailRead();
+    setSelectedId(id);
+    setUnitCursor(-1);
+    setPreviousUnitPages([]);
+  };
 
   useEffect(() => {
     const nudge = overview?.nudge;
@@ -117,6 +150,7 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
       (nextOverview) => {
         if (!current || refreshEpochRef.current !== refreshEpoch) return;
         setOverview(nextOverview);
+        pollDelay.current = 2_000;
         setBudget(nextOverview.remoteAttemptBudget);
         setNudgeLimit(nextOverview.nudgeLimit);
         setLoading(false);
@@ -135,15 +169,21 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
   }, [refreshEpoch]);
 
   useEffect(() => {
-    if (view !== 'EVALUATIONS' && view !== 'HISTORY') return;
+    if (view !== 'EVALUATIONS' && view !== 'HISTORY') {
+      listIdentity.current = null;
+      return;
+    }
     const controller = new AbortController();
+    listRequest.current = controller;
     const generation = ++listGeneration.current;
     let current = true;
     setListLoading(true);
-    setListPaging(false);
-    setEvaluations([]);
-    setEvaluationCursor(null);
-    void evolutionClient.listEvaluations(undefined, controller.signal, view === 'HISTORY').then(
+    if (listIdentity.current !== currentListIdentity) {
+      listIdentity.current = currentListIdentity;
+      setEvaluations([]);
+      setEvaluationCursor(null);
+    }
+    void evolutionClient.listEvaluations(pageCursor, controller.signal, view === 'HISTORY').then(
       (list) => {
         if (!current || listGeneration.current !== generation || refreshEpochRef.current !== refreshEpoch) return;
         setEvaluations(list.items);
@@ -161,22 +201,26 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
       current = false;
       listGeneration.current += 1;
       controller.abort();
+      if (listRequest.current === controller) listRequest.current = null;
     };
-  }, [view, refreshEpoch]);
+  }, [view, pageCursor, refreshEpoch, currentListIdentity]);
 
   useEffect(() => {
     if (selectedId === null) {
+      detailIdentity.current = null;
       setDetail(null);
-      setDetailPaging(false);
       return;
     }
     const id = selectedId;
     const controller = new AbortController();
+    detailRequest.current = controller;
     const generation = ++detailGeneration.current;
     let current = true;
-    setDetail(null);
-    setDetailPaging(false);
-    void evolutionClient.evaluationDetail(id, -1, controller.signal).then(
+    if (detailIdentity.current !== currentDetailIdentity) {
+      detailIdentity.current = currentDetailIdentity;
+      setDetail(null);
+    }
+    void evolutionClient.evaluationDetail(id, unitCursor, controller.signal).then(
       (value) => {
         if (current && detailGeneration.current === generation && selectedRef.current === id && refreshEpochRef.current === refreshEpoch) setDetail(value);
       },
@@ -188,8 +232,37 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
       current = false;
       detailGeneration.current += 1;
       controller.abort();
+      if (detailRequest.current === controller) detailRequest.current = null;
     };
-  }, [selectedId, refreshEpoch]);
+  }, [selectedId, unitCursor, refreshEpoch, currentDetailIdentity]);
+
+  useEffect(() => {
+    const onFocus = () => setRefreshEpoch((value) => value + 1);
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
+  useEffect(() => {
+    const active = view === 'EVALUATIONS' && (overview?.evaluationCounts.inProgress ?? 0) > 0;
+    if (!active || loading || listLoading) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (document.visibilityState !== 'visible') return;
+      timer = setTimeout(() => setRefreshEpoch((value) => value + 1), pollDelay.current);
+    };
+    if (loadError) pollDelay.current = Math.min(10_000, pollDelay.current * 2);
+    schedule();
+    const onVisibility = () => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      if (document.visibilityState === 'visible') setRefreshEpoch((value) => value + 1);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [view, overview?.evaluationCounts.inProgress, loading, listLoading, loadError]);
 
   const mutate = async (operation: () => Promise<unknown>) => {
     setBusy(true);
@@ -207,40 +280,11 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
     }
   };
 
-  const loadMoreEvaluations = async () => {
-    if (evaluationCursor === null || listPaging) return;
-    const generation = listGeneration.current;
-    const requestEpoch = refreshEpoch;
-    setListPaging(true);
-    try {
-      const page = await evolutionClient.listEvaluations(evaluationCursor, undefined, view === 'HISTORY');
-      if (listGeneration.current === generation && refreshEpochRef.current === requestEpoch) {
-        setEvaluations((previous) => [...previous, ...page.items]);
-        setEvaluationCursor(page.nextCursor);
-      }
-    } catch (failure) {
-      if (listGeneration.current === generation && refreshEpochRef.current === requestEpoch) setError(failure);
-    } finally {
-      if (listGeneration.current === generation && refreshEpochRef.current === requestEpoch) setListPaging(false);
-    }
-  };
-
   const loadMoreUnits = async () => {
-    if (selectedId === null || detail?.nextOrdinal === null || detail === null || detailPaging) return;
-    const id = selectedId;
-    const generation = detailGeneration.current;
-    const requestEpoch = refreshEpoch;
-    setDetailPaging(true);
-    try {
-      const page = await evolutionClient.evaluationDetail(id, detail.nextOrdinal);
-      if (detailGeneration.current === generation && selectedRef.current === id && refreshEpochRef.current === requestEpoch) {
-        setDetail({ ...page, units: [...detail.units, ...page.units] });
-      }
-    } catch (failure) {
-      if (detailGeneration.current === generation && refreshEpochRef.current === requestEpoch) setError(failure);
-    } finally {
-      if (detailGeneration.current === generation && refreshEpochRef.current === requestEpoch) setDetailPaging(false);
-    }
+    if (visibleDetail?.nextOrdinal === null || visibleDetail === null) return;
+    cancelDetailRead();
+    setPreviousUnitPages((pages) => [...pages, unitCursor]);
+    setUnitCursor(visibleDetail.nextOrdinal);
   };
 
   const nudgeDisplay = overview?.nudge ?? shownNudge;
@@ -248,7 +292,7 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
   return (
     <div className={primitives.pageStack} data-page-stack>
       <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={label('description')} />
-      {loading ? <p role="status">{label('loading')}</p> : null}
+      {loading && overview === null ? <p role="status">{label('loading')}</p> : null}
       {loadError ? (
         <p role="alert">
           {label('loadError')}{' '}
@@ -272,10 +316,15 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
             type="button"
             aria-pressed={view === item}
             onClick={() => {
-              listGeneration.current += 1;
-              detailGeneration.current += 1;
+              if (view === item) return;
+              cancelListRead();
+              cancelDetailRead();
               setView(item);
               setSelectedId(null);
+              setPageCursor(null);
+              setPreviousPages([]);
+              setUnitCursor(-1);
+              setPreviousUnitPages([]);
               setLoadError(false);
             }}
           >
@@ -283,21 +332,46 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
           </button>
         ))}
       </nav>
+      <button type="button" onClick={() => setRefreshEpoch((value) => value + 1)}>
+        {label('refresh')}
+      </button>
       {view === 'DISCOVERY' ? (
         <>
           <section className={primitives.surfaceCard} aria-labelledby="improvement-current-summary">
             <h2 id="improvement-current-summary">{label('activePolicy')}</h2>
             <p>{overview?.policy?.state === 'ACTIVE' ? label('learnedPolicy') : label('baselinePolicy')}</p>
+            {overview ? (
+              <p>
+                {label('summaryCounts')
+                  .replace('{total}', String(overview.evaluationCounts.total))
+                  .replace('{pending}', String(overview.evaluationCounts.inProgress))
+                  .replace('{judgment}', String(overview.evaluationCounts.awaitingJudgment))
+                  .replace('{passed}', String(overview.evaluationCounts.passed))}
+              </p>
+            ) : null}
+            {overview ? (
+              <p>
+                {label(
+                  overview.evaluationCounts.awaitingJudgment > 0
+                    ? 'nextJudge'
+                    : overview.evaluationCounts.inProgress > 0
+                      ? 'nextWait'
+                      : overview.evaluationCounts.passed > 0
+                        ? 'nextReview'
+                        : 'nextDiscover',
+                )}
+              </p>
+            ) : null}
             {overview?.policy?.observationState ? (
               <p>
-                {label('observation')}: {overview.policy.observationState}
+                {label('observation')}: {evolutionObservationText(overview.policy.observationState, locale)}
               </p>
             ) : null}
             {overview?.nudge ? (
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedId(overview.nudge!.evaluationId);
+                  selectEvaluation(overview.nudge!.evaluationId);
                   setView('EVALUATIONS');
                 }}
               >
@@ -315,138 +389,28 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
               label={label}
               mutate={mutate}
               onDetails={() => {
-                setSelectedId(nudgeDisplay.evaluationId);
+                selectEvaluation(nudgeDisplay.evaluationId);
                 setView('EVALUATIONS');
               }}
               onFeedbackSent={() => setNudgeFeedbackSent(shownNudge?.presentationId ?? null)}
             />
           ) : null}
-          <section className={primitives.surfaceCard} aria-labelledby="improvement-programme">
-            <h2 id="improvement-programme">{label('programme')}</h2>
-            {overview === null ? null : (
-              <p>
-                <StatusBadge tone={overview.enabled ? 'healthy' : 'neutral'}>{overview.enabled ? label('enabled') : label('disabled')}</StatusBadge>
-              </p>
-            )}
-            <p className={primitives.hint}>{label('localOnly')}</p>
-            {overview === null ? null : (
-              <label className={styles.field}>
-                <span>{label('nudgeLimit')}</span>
-                <select value={nudgeLimit} disabled={busy} onChange={(event) => setNudgeLimit(event.target.value as typeof nudgeLimit)}>
-                  <option value="OFF">{label('nudgeOff')}</option>
-                  <option value="QUIET">{label('nudgeQuiet')}</option>
-                  <option value="NORMAL">{label('nudgeNormal')}</option>
-                </select>
-              </label>
-            )}
-            {overview !== null && nudgeLimit !== overview.nudgeLimit ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void mutate(() => evolutionClient.configureNudgeLimit({ limit: nudgeLimit, expectedRevision: overview.nudgeLimitRevision }))}
-              >
-                {label('saveNudgeLimit')}
-              </button>
-            ) : null}
-            {overview?.scanErrorCode ? (
-              <p role="alert">
-                {label('analysisPaused')} {overview.scanErrorCode}
-              </p>
-            ) : null}
-            <label className={styles.field}>
-              <span>{label('remoteBudget')}</span>
-              <input type="number" min={0} max={20} value={budget} disabled={busy} onChange={(event) => setBudget(Number(event.target.value))} />
-            </label>
-            {overview === null ? null : (
-              <div className={styles.actions}>
-                {overview.enabled && budget !== overview.remoteAttemptBudget ? (
-                  <button
-                    type="button"
-                    disabled={busy || !Number.isInteger(budget) || budget < 0 || budget > 20}
-                    onClick={() =>
-                      void mutate(() =>
-                        evolutionClient.configure({
-                          commandId: crypto.randomUUID(),
-                          expectedRevision: overview.revision,
-                          enabled: true,
-                          remoteAttemptBudget: budget,
-                        }),
-                      )
-                    }
-                  >
-                    {label('saveBudget')}
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  disabled={busy || (!overview.enabled && (!Number.isInteger(budget) || budget < 0 || budget > 20))}
-                  onClick={() =>
-                    void mutate(() =>
-                      evolutionClient.configure({
-                        commandId: crypto.randomUUID(),
-                        expectedRevision: overview.revision,
-                        enabled: !overview.enabled,
-                        remoteAttemptBudget: overview.enabled ? 0 : budget,
-                      }),
-                    )
-                  }
-                >
-                  {overview.enabled ? label('stop') : label('enable')}
-                </button>
-              </div>
-            )}
-          </section>
+          <ImprovementProgrammeControls
+            overview={overview}
+            budget={budget}
+            setBudget={setBudget}
+            nudgeLimit={nudgeLimit}
+            setNudgeLimit={setNudgeLimit}
+            busy={busy}
+            label={label}
+            locale={locale}
+            mutate={mutate}
+          />
 
-          <section className={primitives.surfaceCard} aria-labelledby="improvement-grant">
-            <h2 id="improvement-grant">{label('grantTitle')}</h2>
-            <p className={primitives.hint}>{label('grantExplanation')}</p>
-            <label className={styles.field}>
-              <span>{label('grantAgent')}</span>
-              <select value={agentId} onChange={(event) => setAgentId(event.target.value)}>
-                <option value="">{label('choosePrompt')}</option>
-                {agents.map((agent) => (
-                  <option key={agent.provider.agentRegistrationId} value={agent.provider.agentRegistrationId}>
-                    {agent.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className={styles.radioGroup} role="group" aria-label={label('grantTitle')}>
-              <label>
-                <input type="radio" name="improvement-source-scope" checked={sourceMode === 'EXACT'} onChange={() => setSourceMode('EXACT')} />{' '}
-                {label('grantSource')}
-              </label>
-              <label>
-                <input type="radio" name="improvement-source-scope" checked={sourceMode === 'ANY'} onChange={() => setSourceMode('ANY')} />{' '}
-                {label('grantAllSources')}
-              </label>
-            </div>
-            {sourceMode === 'EXACT' ? (
-              <label className={styles.field}>
-                <span>{label('grantSourceId')}</span>
-                <input value={sourceId} onChange={(event) => setSourceId(event.target.value)} />
-              </label>
-            ) : null}
-            <button
-              type="button"
-              disabled={busy || overview?.programmeId === null || overview === null || agentId === '' || (sourceMode === 'EXACT' && sourceId.trim() === '')}
-              onClick={() => {
-                if (overview?.programmeId === null || overview === null) return;
-                void mutate(() =>
-                  evolutionClient.grant({
-                    programmeId: overview.programmeId!,
-                    agentRegistrationId: agentId,
-                    sourceScope: sourceMode === 'ANY' ? { mode: 'ANY' } : { mode: 'EXACT', sourceId: sourceId.trim() },
-                  }),
-                );
-              }}
-            >
-              {label('grantAction')}
-            </button>
-          </section>
+          <ImprovementGrantControls overview={overview} busy={busy} label={label} mutate={mutate} />
         </>
       ) : null}
-      {view === 'ACTIVE' ? <ActiveView overview={overview} busy={busy} label={label} mutate={mutate} /> : null}
+      {view === 'ACTIVE' ? <ActiveView overview={overview} busy={busy} label={label} mutate={mutate} locale={locale} /> : null}
       {view === 'EVALUATIONS' || view === 'HISTORY' ? (
         <>
           <section className={primitives.surfaceCard} aria-labelledby="improvement-evaluations">
@@ -460,24 +424,26 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
                 refreshEpoch={refreshEpoch}
                 pendingCreate={pendingCreate}
                 onCreated={(evaluationId) => {
-                  setSelectedId(evaluationId);
+                  selectEvaluation(evaluationId);
                   setView('EVALUATIONS');
                 }}
               />
             ) : null}
-            {listLoading ? <p role="status">{label('loading')}</p> : null}
-            {evaluations.length === 0 ? (
-              !listLoading && !loadError ? (
+            {visibleListLoading ? <p role="status">{label('loading')}</p> : null}
+            {visibleEvaluations.length === 0 ? (
+              !visibleListLoading && !loadError ? (
                 <p>{label('noEvaluations')}</p>
               ) : null
             ) : (
               <ul className={styles.list}>
-                {evaluations.map((evaluation) => (
+                {visibleEvaluations.map((evaluation) => (
                   <li key={evaluation.evaluationId}>
                     <button
                       type="button"
                       aria-current={selectedId === evaluation.evaluationId ? 'true' : undefined}
-                      onClick={() => setSelectedId(evaluation.evaluationId)}
+                      onClick={() => {
+                        selectEvaluation(evaluation.evaluationId);
+                      }}
                     >
                       {label('details')} · {stateLabel(evaluation.state)}
                     </button>
@@ -487,24 +453,55 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
               </ul>
             )}
             {evaluationCursor === null ? null : (
-              <button type="button" disabled={listPaging} onClick={() => void loadMoreEvaluations()}>
+              <button
+                type="button"
+                disabled={visibleListLoading}
+                onClick={() => {
+                  cancelListRead();
+                  setPreviousPages((pages) => [...pages, pageCursor]);
+                  setPageCursor(evaluationCursor);
+                }}
+              >
                 {label('more')}
+              </button>
+            )}
+            {pageCursor === null ? null : (
+              <button
+                type="button"
+                disabled={visibleListLoading}
+                onClick={() => {
+                  cancelListRead();
+                  setPageCursor(previousPages.at(-1) ?? null);
+                  setPreviousPages((pages) => pages.slice(0, -1));
+                }}
+              >
+                {label('previous')}
               </button>
             )}
           </section>
 
-          {detail === null ? null : (
+          {visibleDetail === null ? null : (
             <EvaluationDetail
-              detail={detail}
+              detail={visibleDetail}
               drafts={drafts}
               setDrafts={setDrafts}
               busy={busy}
-              detailPaging={detailPaging}
+              detailPaging={false}
               loadMoreUnits={loadMoreUnits}
+              previousUnits={
+                unitCursor === -1
+                  ? null
+                  : () => {
+                      cancelDetailRead();
+                      setUnitCursor(previousUnitPages.at(-1) ?? -1);
+                      setPreviousUnitPages((pages) => pages.slice(0, -1));
+                    }
+              }
               overview={overview}
               mutate={mutate}
               label={label}
               stateLabel={stateLabel}
+              locale={locale}
             />
           )}
         </>
@@ -575,7 +572,19 @@ function NudgeCard({
   );
 }
 
-function ActiveView({ overview, busy, label, mutate }: { overview: EvolutionOverviewResponse | null; busy: boolean; label: Label; mutate: Mutate }) {
+function ActiveView({
+  overview,
+  busy,
+  label,
+  mutate,
+  locale,
+}: {
+  overview: EvolutionOverviewResponse | null;
+  busy: boolean;
+  label: Label;
+  mutate: Mutate;
+  locale: 'zh' | 'en';
+}) {
   return (
     <>
       <section className={primitives.surfaceCard} aria-labelledby="improvement-active">
@@ -584,10 +593,18 @@ function ActiveView({ overview, busy, label, mutate }: { overview: EvolutionOver
         {overview?.policy?.activeEvaluationId ? <p className={styles.identity}>{overview.policy.activeEvaluationId}</p> : null}
         {overview?.policy?.observationState ? (
           <p>
-            {label('observation')}: {overview.policy.observationState}
+            {label('observation')}: {evolutionObservationText(overview.policy.observationState, locale)}
           </p>
         ) : null}
-        {overview?.policy?.reasonCode ? <p>{overview.policy.reasonCode}</p> : null}
+        {overview?.policy?.reasonCode ? (
+          <div>
+            <p>{evolutionReasonText(overview.policy.reasonCode, locale)}</p>
+            <details>
+              <summary>{locale === 'zh' ? '技术原因' : 'Technical reason'}</summary>
+              <code>{overview.policy.reasonCode}</code>
+            </details>
+          </div>
+        ) : null}
         {overview?.policy?.state === 'ACTIVE' ? (
           <button
             type="button"

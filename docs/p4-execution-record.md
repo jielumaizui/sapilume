@@ -1,9 +1,9 @@
 # Sapilume P4 执行记录
 
-> 当前执行投影：`P4_06_IMPLEMENTED / P4_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`
+> 当前执行投影：`P4_07_IMPLEMENTED / P4_08_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_06_IMPLEMENTED","nextSlice":"P4_07_NOT_STARTED","migrationRange":"0001-0042","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_07_IMPLEMENTED","nextSlice":"P4_08_NOT_STARTED","migrationRange":"0001-0042","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P4 产品施工的实际进度与证据。设计真值为桌面蓝图中的 P4 详细设计修订 3；执行顺序为同日 P4 实施计划。计划、旧候选测试和文件存在不等于功能已实现。
@@ -34,8 +34,8 @@
 | 03 | 完整 Context 对照/远程执行/shadow | IMPLEMENTED | 0039、EXACT_SOURCE/受控输入、两arm远程preview、QA资格、attempt/预算/shadow与退出反例完成本地验收；平台和真实内容独立 |
 | 04 | CG guidance 与失败重试预算 | IMPLEMENTED | 0040、真实CG调用事实、guidance提案/对照/批准/消费与失败前缀重试评价、组合续评、删除/恢复已通过本地验收；平台和真实用户内容独立 |
 | 05 | UC 上的 LLM 路线 | IMPLEMENTED | 0041、备用B三用途评价、UC原子切换/回退、手工C、restore与本地验收完成；平台和真实内容独立 |
-| 06 | 提示频率与整包生命周期 | NOT_STARTED | 需 05 完整通过 |
-| 07 | 产品成熟度与界面完整性 | NOT_STARTED | 需 06 完整通过 |
+| 06 | 提示频率与整包生命周期 | IMPLEMENTED | 0042、真实展示/明确反馈、NORMAL/QUIET双向、整包续评及本地验收完成；见第9节 |
+| 07 | 产品成熟度与界面完整性 | IMPLEMENTED | 原owner的改进旅程、双语离线帮助、容量软提醒、清理与恢复指引完成本地验收；见第10节 |
 | 08 | 完整本地验证与交付 | NOT_STARTED | 需 07 完整通过 |
 | 09 | 当前候选平台回归 | NOT_STARTED | 需 08 与独立平台对象授权 |
 
@@ -183,3 +183,29 @@ NORMAL 每 7 天最多 1 次，QUIET 每 14 天最多 1 次，用户 OFF/QUIET �
 首次根测试误与会重建 native addon 的便携门禁并行，出现 addon 暂时缺失与 SQLite 子进程启动失败；这两个环境失败没有改业务代码绕过，改为串行后完整根测试通过。浏览器首次组合运行又因 runtime 构建顺序及第二提示测试的异步时序失败；先完成产品构建、再生成稳定 runtime，修正测试等待真实首份反馈结束并按第二展示的实际 mode 断言后，三条链路 3/3 通过。
 
 本片仅覆盖本机隔离数据、合成模型响应和真实 Core/SQLite/HTTP/Chromium；远程真实费用、当前用户真实内容、P4-09 平台候选、视觉签收、push、cutover、production signing 与 release 保持独立授权和证据边界。
+
+## 10. P4-07 产品成熟度与界面完整性
+
+本片沿现有 EV、NeedsAttention、Diagnostics、DataLifecycle 与 Control Center owner 完成，没有新增迁移或 Connector wire。改进首页只读取计数、当前策略、提示与下一步；评价和历史使用稳定游标每页 25 条，详情按 5 个 unit 分页。列表不传评价正文，详情按需取五字段策略差异、完整 guidance、训练/独立验证/未知分母、有效期、调用尝试及 token 已知/未知口径、前一候选。仅 PASS 且仍有效的评价呈现批准操作。页面切换同步取消旧请求，安装/恢复身份与对象、页游标决定读结果身份；草稿只在页面内存，刷新失败保留。轮询仅在评价页可见且仍有未终态工作时进行，最短 2 秒、失败退避至 10 秒，离开或终态即停。
+
+原 NeedsAttention registry 从 EV owner 的暂停策略与失效输入投影两种入口；dismissal 仅隐藏展示，owner 状态解除后自动关闭。原 Inspector 给出本地化原因、影响、下一步、对应评价入口和折叠的技术码。Settings 与 System 复用同一份随版本打包的中英文离线帮助，覆盖三空间、六 Agent、三模型角色、Context 与采集、停止/撤权/删除、备份恢复、升级修复卸载、改进评价及回退。Windows x64 的完整 reset 明示不可用，保留数据卸载与空目标恢复不冒充 reset。
+
+System 的按需容量摘要只读取 DB/WAL 文件大小、同卷可用空间及现有 SQLite owner 计数，标明测量时间、Pack 期限和最近清理结果，不遍历 Agent 私有目录。DataLifecycle 原配置目录增加 `storage.warning_budget_gib`，默认 0 关闭、启用范围 1—1024 GiB；仅当 DB+WAL 达阈值显示软提醒，回落后自动解除，不阻止采集或自动删除内容。手动清理沿原 admission 在同一事务内调用 CT 到期 Pack 与 EV 未引用历史的有界 owner 清理，展示缓存仍走原可重建缓存；Source、Evidence、Cognition 保留原删除入口。中立 `.md/.txt` 继续从 Data & Privacy 的现役 Sources 导入：仅导入零模型调用，导入并提炼需要 exact remote grant；旧系统 ID 或命令只作为文件文字。
+
+| 必须删除的旧路径 | 原 owner 与消费 | 归零证据 |
+| --- | --- | --- |
+| D19 第二 client/cache、无界预取与离页轮询 | 原 `BrowserSessionTransport`、EV 有界列表/详情、页面生命周期 | 新页面仍调用原 `evolutionClient` 和统一 transport；真实 HTTP 断言 25+1 稳定游标、正文不在列表、详情 5+1、超限拒绝；未终态轮询停启由组件交互测试验证，离页请求与浏览器 DOM/响应预算由性能叶断言 |
+| D19 草稿进入 URL、持久缓存或支持包 | 页面内存草稿、原支持包精确 allowlist | 新页面只有 React state 保存草稿，URL 仅含评价 ID；支持包仍由 Core 的 content-free allowlist 生成，诊断变异门覆盖 envelope/内容扫描，未接入页面草稿 |
+| D19 帮助或错误恢复占位页面、第二状态 owner | 原 Settings/System/NeedsAttention/Diagnostics | 真实 Core/SQLite/HTTP/Chromium 消费原状态与命令；离线帮助、软提醒、清理及恢复入口同页可达，没有新 installer、通知服务或兼容 reader |
+
+| P4-07 本地验收项 | 当前实测结果 |
+| --- | --- |
+| 迁移与恢复 | 无新迁移，0042 restore schema 分类 160 对象、183 索引/触发器 PASS；`test:p2-portable` exit 0、8/8 变异被杀；`test:p2-restore` exit 0、13/13 变异被杀。 |
+| 诊断 owner | `test:p2-diagnostics` exit 0、42/42 变异被杀；真实 Core/SQLite/HTTP 验证按需容量、同一原 admission 的手动清理、拒绝缺少写权限的命令与内容白名单支持包。 |
+| 类型、源码与分支 | 锁定 Node 24.19.0 / pnpm 10.30.3 的 `typecheck`、`check:source-quality` exit 0；Web 完整覆盖门 80.25% branch，通过原 80% 阈值。新增测试实际验证软提醒解除、清理成败、失败后保留摘要、未终态评价离页停轮询、英中诊断恢复文案。 |
+| 功能与回归 | 同一锁定工具链根 `test` exit 0：Core 354 文件通过、16 条件跳过，2357 通过/423 条件跳过；Control Center 73 文件、478 通过；六 Connector 与共享 bridge 通过。真实 Core/SQLite/HTTP 验证稳定 25+1 评价游标、5+1 详情、列表无正文、限额拒绝、存储读写准入及 EV NeedsAttention 的自动关闭。 |
+| 全局不变量 | 完整 `check:p1-global-invariants` exit 0；原 adverse behavior、526/526 变异被杀，末尾静态全局检查通过。首次全局门因新增 Web 分支覆盖率 79.43% 低于原 80% 阈值而停止；补充真实状态变化与失败交互测试后，独立 Web 覆盖门 80.25%，重新执行完整全局门通过。 |
+| 浏览器与可访问性 | 完整 `test:e2e` 在真实 Chromium/Chrome exit 0：108 条分母，99 通过、9 条预设条件跳过；新增 P4-07 三条全部通过。覆盖中英、晨光/月光、reduce motion、150%/200% 文字与真实 Chrome 缩放、1024/1280/1440/1728/1920 视口、离线帮助、存储清理、ImportOnly、Back 与现有三空间/Agent/隐私回归。 |
+| 性能 | 改进页真实浏览器叶 30 次采样 p95 353.5ms、最长任务 0ms、最大响应 437 bytes、首屏评价正文预取 0、离页新 EV 请求 0；P4 真实 Core/SQLite/HTTP 叶 exit 0，policy p95 0.180ms/p99 0.189ms、Context compare p95 0.435ms、scan p95 3.125ms、Inspector p95 1.137ms/6860 bytes、模型路线 p95 0.955ms/1818 bytes。P4-08 的 1000 Run/五 consumer 完整性能分母仍单列。 |
+
+本片只证明隔离数据与合成模型响应上的本地 P4-07 交付。P4-08 完整本地验证与交付、P4-09 当前候选平台回归、真实用户内容/远程费用、用户视觉签收、production signing、push、cutover 与 release 均保持各自证据边界，不由本片代签。

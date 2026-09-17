@@ -24,9 +24,10 @@ export class SqliteEvolutionRepositoryPolicy {
     this.db.run('UPDATE ev_programme SET command_generation = command_generation + 1 WHERE programme_id = ?', programmeId);
   }
 
-  reclaimEvaluationHistoryQuantum(limit: number): 'SPACE' | 'PROGRESS' | 'BLOCKED' {
+  reclaimEvaluationHistoryQuantum(limit: number, userRequested = false): 'SPACE' | 'PROGRESS' | 'BLOCKED' {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('EVOLUTION_CLEANUP_QUANTUM_INVALID');
-    if ((this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_evaluations')?.count ?? 0) < 100) return 'SPACE';
+    const count = this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_evaluations')?.count ?? 0;
+    if (count === 0 || (!userRequested && count < 100)) return 'SPACE';
     const oldest = this.db.get<{ evaluation_id: string; candidate_id: string | null }>(
       `SELECT evaluation.evaluation_id, evaluation.candidate_id FROM ev_evaluations AS evaluation
        WHERE evaluation.state IN ('NO_CANDIDATE', 'PASS', 'FAIL', 'INSUFFICIENT', 'INVALIDATED', 'CANCELLED')
@@ -129,11 +130,10 @@ export class SqliteEvolutionRepositoryPolicy {
       revision: number;
       createdAtMs: number;
       validUntilMs: number;
-      resultJson: string | null;
     }>(
       `SELECT evaluation_id AS evaluationId, state, target, mode, intent,
               candidate_id AS candidateId, revision, created_at_ms AS createdAtMs,
-              valid_until_ms AS validUntilMs, result_json AS resultJson
+              valid_until_ms AS validUntilMs
        FROM ev_evaluations WHERE programme_id = ?
          AND (? = 0 OR state IN ('NO_CANDIDATE', 'PASS', 'FAIL', 'INSUFFICIENT', 'INVALIDATED', 'CANCELLED'))
          AND (? IS NULL OR created_at_ms < ? OR (created_at_ms = ? AND evaluation_id < ?))
@@ -148,6 +148,31 @@ export class SqliteEvolutionRepositoryPolicy {
     );
   }
 
+  evaluationCounts(programmeId: string) {
+    return (
+      this.db.get<{ total: number; inProgress: number; awaitingJudgment: number; passed: number }>(
+        `SELECT COUNT(*) AS total,
+              COALESCE(SUM(state IN ('PROPOSING', 'QUEUED', 'RUNNING')), 0) AS inProgress,
+              COALESCE(SUM(state = 'AWAITING_JUDGMENT'), 0) AS awaitingJudgment,
+              COALESCE(SUM(state = 'PASS'), 0) AS passed
+       FROM ev_evaluations WHERE programme_id = ?`,
+        programmeId,
+      ) ?? { total: 0, inProgress: 0, awaitingJudgment: 0, passed: 0 }
+    );
+  }
+
+  latestEvaluationState(programmeId: string) {
+    return (
+      this.db.get<{ evaluationId: string; state: string; revision: number; reasonCode: string | null }>(
+        `SELECT evaluation_id AS evaluationId, state, revision,
+              json_extract(result_json, '$.reasonCode') AS reasonCode
+       FROM ev_evaluations WHERE programme_id = ? AND mode = 'OFFLINE'
+       ORDER BY created_at_ms DESC, evaluation_id DESC LIMIT 1`,
+        programmeId,
+      ) ?? null
+    );
+  }
+
   evaluationSummary(userId: string, evaluationId: string) {
     return (
       this.db.get<{
@@ -157,28 +182,57 @@ export class SqliteEvolutionRepositoryPolicy {
         mode: string;
         intent: string;
         candidateId: string | null;
+        baselineCandidateId: string | null;
         revision: number;
         validityGeneration: number;
         validUntilMs: number;
         createdAtMs: number;
         resultJson: string | null;
         bundleJson: string | null;
+        baselineBundleJson: string | null;
         baselineBudgetPercent: number | null;
       }>(
         `SELECT evaluation.evaluation_id AS evaluationId, evaluation.state, evaluation.target, evaluation.mode, evaluation.intent,
-              evaluation.candidate_id AS candidateId, evaluation.revision,
+              evaluation.candidate_id AS candidateId, evaluation.baseline_candidate_id AS baselineCandidateId, evaluation.revision,
               evaluation.validity_generation AS validityGeneration,
               evaluation.valid_until_ms AS validUntilMs,
               evaluation.created_at_ms AS createdAtMs, evaluation.result_json AS resultJson,
-              candidate.bundle_json AS bundleJson,
+              candidate.bundle_json AS bundleJson, baseline.bundle_json AS baselineBundleJson,
               json_extract(evaluation.activation_precondition_json, '$.budgetPercent') AS baselineBudgetPercent
        FROM ev_evaluations AS evaluation
        JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
        LEFT JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+       LEFT JOIN ev_candidates AS baseline ON baseline.candidate_id = evaluation.baseline_candidate_id
        WHERE evaluation.evaluation_id = ? AND programme.user_id = ?`,
         evaluationId,
         userId,
       ) ?? null
+    );
+  }
+
+  evaluationUsage(evaluationId: string) {
+    return (
+      this.db.get<{ attempts: number; knownInputTokens: number; knownOutputTokens: number; unknownUsage: number }>(
+        `SELECT COUNT(*) AS attempts,
+              COALESCE(SUM(COALESCE(attempt.input_tokens, 0)), 0) AS knownInputTokens,
+              COALESCE(SUM(COALESCE(attempt.output_tokens, 0)), 0) AS knownOutputTokens,
+              COALESCE(SUM(attempt.input_tokens IS NULL OR attempt.output_tokens IS NULL), 0) AS unknownUsage
+       FROM ev_model_attempts AS attempt JOIN ev_work AS work ON work.work_id = attempt.work_id
+       WHERE work.evaluation_id = ? AND attempt.state != 'RESERVED'`,
+        evaluationId,
+      ) ?? { attempts: 0, knownInputTokens: 0, knownOutputTokens: 0, unknownUsage: 0 }
+    );
+  }
+
+  evaluationUnitCounts(evaluationId: string) {
+    return (
+      this.db.get<{ training: number; verification: number; unavailableOutput: number }>(
+        `SELECT COALESCE(SUM(split = 'TRAINING'), 0) AS training,
+              COALESCE(SUM(split = 'VERIFICATION'), 0) AS verification,
+              COALESCE(SUM(split = 'VERIFICATION' AND (invalidation_reason IS NOT NULL OR candidate_result_json IS NULL)), 0) AS unavailableOutput
+       FROM ev_evaluation_units WHERE evaluation_id = ?`,
+        evaluationId,
+      ) ?? { training: 0, verification: 0, unavailableOutput: 0 }
     );
   }
 

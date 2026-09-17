@@ -16,6 +16,32 @@ import type { CognitionPolicySnapshot } from '../cognition/cognition-policy-port
 export { EvolutionCommandConflict, ModelRouteBusy } from './evolution-comparison.js';
 
 export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParticipant {
+  attentionFacts() {
+    const programme = this.repository.findProgramme(this.userId);
+    if (programme === null) return { policy: null, input: null };
+    const policy = this.repository.policyState(programme.programmeId);
+    const latest = this.repository.latestEvaluationState(programme.programmeId);
+    const nonInputReasons = new Set([
+      'HISTORY_CAPACITY_CLEANUP',
+      'HARMFUL_FEEDBACK',
+      'NEGATIVE_FEEDBACK_THRESHOLD',
+      'RETRY_RECOVERY_LOSS',
+      'NUDGE_MISSED_NEEDED_PROMPT',
+    ]);
+    return {
+      policy:
+        policy.state === 'SUSPENDED' && policy.activeEvaluationId !== null
+          ? `${policy.activeEvaluationId}:${policy.revision}:${policy.reasonCode ?? 'UNKNOWN'}`
+          : null,
+      input:
+        programme.enabled && latest?.state === 'INVALIDATED' && !nonInputReasons.has(latest.reasonCode ?? '')
+          ? `${latest.evaluationId}:${latest.revision}:${latest.reasonCode ?? 'INPUT_INVALIDATED'}`
+          : null,
+    };
+  }
+  cleanupUnusedHistory(): 'SPACE' | 'PROGRESS' | 'BLOCKED' {
+    return this.repository.reclaimEvaluationHistoryQuantum(100, true);
+  }
   override overview() {
     const overview = super.overview();
     const nowMs = Date.now();

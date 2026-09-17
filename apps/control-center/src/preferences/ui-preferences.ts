@@ -2,7 +2,7 @@ export const UI_PREFERENCES_STORAGE_KEY = 'sapilume.ui-preferences.v1';
 
 export type ThemePreference = 'system' | 'dawn' | 'moon';
 export type ReduceMotionPreference = 'system' | 'full' | 'reduced';
-export type TextScale = '100' | '112.5' | '125';
+export type TextScale = '100' | '112.5' | '125' | '150' | '200';
 export type ResolvedTheme = Exclude<ThemePreference, 'system'>;
 export type ResolvedMotion = 'full' | 'reduced';
 
@@ -20,7 +20,7 @@ export const DEFAULT_UI_PREFERENCES: Readonly<UiPreferences> = {
 
 const THEMES = new Set<ThemePreference>(['system', 'dawn', 'moon']);
 const MOTION_PREFERENCES = new Set<ReduceMotionPreference>(['system', 'full', 'reduced']);
-const TEXT_SCALES = new Set<TextScale>(['100', '112.5', '125']);
+const TEXT_SCALES = new Set<TextScale>(['100', '112.5', '125', '150', '200']);
 
 export function parseUiPreferences(raw: string | null): UiPreferences {
   if (raw === null) return { ...DEFAULT_UI_PREFERENCES };
