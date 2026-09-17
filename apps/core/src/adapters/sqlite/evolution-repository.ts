@@ -36,7 +36,10 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRoute im
     );
     this.db.run(
       `UPDATE ev_observations SET state = 'INVALIDATED', revision = revision + 1,
-         result_json = '{"reasonCode":"RESTORED_EPOCH_CHANGED"}' WHERE state = 'OBSERVING'`,
+         result_json = '{"reasonCode":"RESTORED_EPOCH_CHANGED"}',
+         nudge_state = CASE WHEN nudge_state = 'OBSERVING' THEN 'INVALIDATED' ELSE nudge_state END,
+         nudge_result_json = CASE WHEN nudge_state = 'OBSERVING' THEN '{"reasonCode":"RESTORED_EPOCH_CHANGED"}' ELSE nudge_result_json END
+       WHERE state = 'OBSERVING' OR nudge_state = 'OBSERVING'`,
     );
     this.db.run(
       `UPDATE ev_policy_state SET state = 'BASELINE', revision = revision + 1,
@@ -438,6 +441,18 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRoute im
 
   deleteSourceSignals(sourceId: string, limit: number): boolean {
     if (!this.clearDependentEvaluations('SE', 'SOURCE', sourceId, limit)) return false;
+    this.db.run(
+      `UPDATE ev_observations SET nudge_state = 'INCONCLUSIVE', nudge_result_json = '{"reasonCode":"NUDGE_FEEDBACK_DELETED"}',
+         state = CASE WHEN (SELECT target FROM ev_evaluations WHERE evaluation_id = ev_observations.evaluation_id)
+                           = 'IMPROVEMENT_NUDGE_V1' THEN 'INCONCLUSIVE' ELSE state END,
+         revision = revision + 1
+       WHERE nudge_state = 'HELPFUL' AND evaluation_id IN (
+         SELECT presentation.policy_evaluation_id FROM ev_nudge_presentations AS presentation
+         JOIN se_source_revisions AS revision ON revision.source_revision_id = presentation.feedback_ref
+         WHERE revision.source_id = ?
+       )`,
+      sourceId,
+    );
     const clearedNudgeFeedback = this.db.run(
       `UPDATE ev_nudge_presentations SET feedback_ref = NULL WHERE presentation_id IN (
          SELECT presentation.presentation_id FROM ev_nudge_presentations AS presentation

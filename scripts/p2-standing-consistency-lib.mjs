@@ -241,7 +241,7 @@ function p4Summary(execution) {
   const slice = order[index];
   const currentSlice = slice === '08' && slices['08'] === 'IMPLEMENTED' ? 'P4_LOCAL_IMPLEMENTED' : `P4_${slice}_${slices[slice]}`;
   const nextSlice = slice === '08' ? 'P4_09_NOT_STARTED' : `P4_${order[index + 1]}_NOT_STARTED`;
-  const restoreSchemaVersion = [37, 38, 39, 40, 41, 41, 41, 41][index];
+  const restoreSchemaVersion = [37, 38, 39, 40, 41, 42, 42, 42][index];
   return { currentSlice, nextSlice, restoreSchemaVersion };
 }
 

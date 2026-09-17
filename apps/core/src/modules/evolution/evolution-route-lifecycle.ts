@@ -15,7 +15,8 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
       bundle === null ||
       (JSON.stringify(bundle.context) === JSON.stringify(BASELINE_BEHAVIOR_BUNDLE.context) &&
         bundle.cognition.guidanceText === '' &&
-        bundle.cognition.maxRetryRounds === null)
+        bundle.cognition.maxRetryRounds === null &&
+        bundle.nudge.mode === 'NORMAL')
     )
       return super.createModelRouteEvaluation(input);
     const fingerprint = createHash('sha256')

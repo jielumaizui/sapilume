@@ -75,7 +75,8 @@ export abstract class EvolutionRouteDiscovery extends EvolutionCognitionDiscover
         activePolicy !== null &&
         (JSON.stringify(baselineBundle.context) !== JSON.stringify(BASELINE_BEHAVIOR_BUNDLE.context) ||
           baselineBundle.cognition.guidanceText !== '' ||
-          baselineBundle.cognition.maxRetryRounds !== null)
+          baselineBundle.cognition.maxRetryRounds !== null ||
+          this.repository.hasNudgeLineage(activePolicy.candidateId))
       ) {
         const contextPolicy = this.repository.activeContextPolicy(this.userId, nowMs);
         if (contextPolicy === null) throw new EvolutionInputUnavailable();
@@ -107,7 +108,8 @@ export abstract class EvolutionRouteDiscovery extends EvolutionCognitionDiscover
           (requalifiedBundle === null ||
             JSON.stringify(requalifiedBundle.context) !== JSON.stringify(BASELINE_BEHAVIOR_BUNDLE.context) ||
             requalifiedBundle.cognition.guidanceText !== '' ||
-            requalifiedBundle.cognition.maxRetryRounds !== null))
+            requalifiedBundle.cognition.maxRetryRounds !== null ||
+            requalifiedBundle.nudge.mode !== 'NORMAL'))
       )
         throw new EvolutionCommandConflict();
       const candidateBundle =

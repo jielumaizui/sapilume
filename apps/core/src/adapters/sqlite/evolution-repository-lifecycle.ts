@@ -525,7 +525,8 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
        JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
        WHERE unit.evaluation_id = ? AND unit.unit_id = ? AND programme.user_id = ?
          AND evaluation.state = 'AWAITING_JUDGMENT' AND evaluation.intent = 'RENEW_ACTIVE'
-         AND unit.split = 'VERIFICATION' AND unit.candidate_result_json IS NOT NULL`,
+         AND unit.split = 'VERIFICATION' AND unit.candidate_result_json IS NOT NULL
+         AND json_extract(unit.refs_json, '$.consumer') IS NOT 'NUDGE'`,
       evaluationId,
       unitId,
       userId,
@@ -682,7 +683,9 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
       baselineResultJson: string | null;
       candidateResultJson: string | null;
       judgmentRef: string | null;
-      consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY' | 'MODEL_ROUTE_INTERPRETATION' | 'MODEL_ROUTE_CONSOLIDATION' | 'MODEL_ROUTE_QA';
+      nudgeFeedbackRef: string | null;
+      nudgePresentedAtMs: number | null;
+      consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY' | 'MODEL_ROUTE_INTERPRETATION' | 'MODEL_ROUTE_CONSOLIDATION' | 'MODEL_ROUTE_QA' | 'NUDGE';
     }>(
       `SELECT ordinal, unit_id AS unitId, group_id AS groupId, split, blind_left_arm AS leftArm,
               COALESCE(json_extract(refs_json, '$.consumer'),
@@ -691,6 +694,8 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
                 WHEN (SELECT target FROM ev_evaluations WHERE evaluation_id = ev_evaluation_units.evaluation_id)
                   = 'SAPILUME_LLM_ROUTE_V1' THEN 'MODEL_ROUTE_QA'
                 ELSE 'CG_GUIDANCE' END) AS consumer,
+              json_extract(refs_json, '$.feedbackRef') AS nudgeFeedbackRef,
+              (SELECT presented_at_ms FROM ev_nudge_presentations WHERE presentation_id = ev_evaluation_units.unit_id) AS nudgePresentedAtMs,
               baseline_result_json AS baselineResultJson,
               candidate_result_json AS candidateResultJson, judgment_ref AS judgmentRef
        FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?`,

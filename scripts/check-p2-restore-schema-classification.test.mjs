@@ -44,7 +44,7 @@ test.afterEach(() => {
 });
 
 test('classifies every schema object and binds every index and trigger to a classified owner', () => {
-  assert.deepEqual(checkClassification(), { objectCount: 160, ownedSchemaObjectCount: 182 });
+  assert.deepEqual(checkClassification(), { objectCount: 160, ownedSchemaObjectCount: 183 });
 });
 
 test('rejects missing, duplicate and incorrectly bound FTS entries', async (context) => {

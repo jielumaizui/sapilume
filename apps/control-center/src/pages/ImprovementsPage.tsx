@@ -5,14 +5,14 @@ import type {
   EvolutionEvaluationListResponse,
   EvolutionOverviewResponse,
 } from '@sapilume/core/control-center/evolution-contract';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { commandErrorText } from '../api/command-error';
 import { ApiCommandError } from '../api/transport';
 import { evolutionClient } from '../api/evolution-client';
 import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
 import { StatusBadge } from '../components/StatusBadge';
-import { evolutionText } from '../i18n/evolution';
+import { evolutionText, nudgeRatingKey } from '../i18n/evolution';
 import { useSession } from '../session/SessionProvider';
 import type { PageEntryProps } from './page-entry';
 import styles from './improvements.module.css';
@@ -55,6 +55,7 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
   const [sourceMode, setSourceMode] = useState<'EXACT' | 'ANY'>('EXACT');
   const [sourceId, setSourceId] = useState('');
   const [budget, setBudget] = useState(0);
+  const [nudgeLimit, setNudgeLimit] = useState<'OFF' | 'QUIET' | 'NORMAL'>('NORMAL');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -64,9 +65,11 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
     candidateId: string;
     evaluationId: string;
     promptRevision: number;
+    mode: 'NORMAL' | 'QUIET';
+    eligibleAtMs: number;
     presentationId: string;
   } | null>(null);
-  const [nudgeFeedbackSent, setNudgeFeedbackSent] = useState(false);
+  const [nudgeFeedbackSent, setNudgeFeedbackSent] = useState<string | null>(null);
   const selectedRef = useRef<string | null>(null);
   const refreshEpochRef = useRef(refreshEpoch);
   const listGeneration = useRef(0);
@@ -115,6 +118,7 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
         if (!current || refreshEpochRef.current !== refreshEpoch) return;
         setOverview(nextOverview);
         setBudget(nextOverview.remoteAttemptBudget);
+        setNudgeLimit(nextOverview.nudgeLimit);
         setLoading(false);
       },
       () => {
@@ -301,46 +305,21 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
               </button>
             ) : null}
           </section>
-          {overview?.enabled && nudgeDisplay ? (
-            <div ref={nudgeRef} className={primitives.surfaceCard}>
-              <p>{label('candidateNudge')}</p>
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedId(nudgeDisplay.evaluationId);
-                  setView('EVALUATIONS');
-                }}
-              >
-                {label('details')}
-              </button>
-              {shownNudge?.candidateId !== nudgeDisplay.candidateId ||
-              shownNudge?.promptRevision !== nudgeDisplay.promptRevision ||
-              nudgeFeedbackSent ? null : (
-                <div className={styles.actions}>
-                  {(['USEFUL', 'TOO_FREQUENT'] as const).map((rating) => (
-                    <button
-                      key={rating}
-                      type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        const feedbackId = crypto.randomUUID();
-                        void mutate(() =>
-                          evolutionClient.nudgeFeedback({
-                            commandId: crypto.randomUUID(),
-                            expectedFeedbackRevision: 0,
-                            feedback: { kind: 'NudgeFeedbackV1', feedbackId, presentationId: shownNudge.presentationId, rating, note: '', reportedBy: 'USER' },
-                          }),
-                        ).then((saved) => {
-                          if (saved) setNudgeFeedbackSent(true);
-                        });
-                      }}
-                    >
-                      {label(rating === 'USEFUL' ? 'nudgeUseful' : 'nudgeTooFrequent')}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+          {overview?.enabled && overview.nudgeLimit !== 'OFF' && nudgeDisplay ? (
+            <NudgeCard
+              nudge={nudgeDisplay}
+              shownNudge={shownNudge}
+              feedbackSent={nudgeFeedbackSent === shownNudge?.presentationId}
+              busy={busy}
+              nudgeRef={nudgeRef}
+              label={label}
+              mutate={mutate}
+              onDetails={() => {
+                setSelectedId(nudgeDisplay.evaluationId);
+                setView('EVALUATIONS');
+              }}
+              onFeedbackSent={() => setNudgeFeedbackSent(shownNudge?.presentationId ?? null)}
+            />
           ) : null}
           <section className={primitives.surfaceCard} aria-labelledby="improvement-programme">
             <h2 id="improvement-programme">{label('programme')}</h2>
@@ -350,6 +329,25 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
               </p>
             )}
             <p className={primitives.hint}>{label('localOnly')}</p>
+            {overview === null ? null : (
+              <label className={styles.field}>
+                <span>{label('nudgeLimit')}</span>
+                <select value={nudgeLimit} disabled={busy} onChange={(event) => setNudgeLimit(event.target.value as typeof nudgeLimit)}>
+                  <option value="OFF">{label('nudgeOff')}</option>
+                  <option value="QUIET">{label('nudgeQuiet')}</option>
+                  <option value="NORMAL">{label('nudgeNormal')}</option>
+                </select>
+              </label>
+            )}
+            {overview !== null && nudgeLimit !== overview.nudgeLimit ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void mutate(() => evolutionClient.configureNudgeLimit({ limit: nudgeLimit, expectedRevision: overview.nudgeLimitRevision }))}
+              >
+                {label('saveNudgeLimit')}
+              </button>
+            ) : null}
             {overview?.scanErrorCode ? (
               <p role="alert">
                 {label('analysisPaused')} {overview.scanErrorCode}
@@ -517,6 +515,65 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
 
 type Label = (key: Parameters<typeof evolutionText>[0]) => string;
 type Mutate = (operation: () => Promise<unknown>) => Promise<boolean>;
+
+function NudgeCard({
+  nudge,
+  shownNudge,
+  feedbackSent,
+  busy,
+  nudgeRef,
+  label,
+  mutate,
+  onDetails,
+  onFeedbackSent,
+}: {
+  nudge: NonNullable<EvolutionOverviewResponse['nudge']>;
+  shownNudge: { candidateId: string; promptRevision: number; presentationId: string } | null;
+  feedbackSent: boolean;
+  busy: boolean;
+  nudgeRef: RefObject<HTMLDivElement | null>;
+  label: Label;
+  mutate: Mutate;
+  onDetails: () => void;
+  onFeedbackSent: () => void;
+}) {
+  return (
+    <div ref={nudgeRef} className={primitives.surfaceCard}>
+      <p>{label('candidateNudge')}</p>
+      <button type="button" onClick={onDetails}>
+        {label('details')}
+      </button>
+      {shownNudge?.candidateId !== nudge.candidateId || shownNudge?.promptRevision !== nudge.promptRevision || feedbackSent ? null : (
+        <div className={styles.actions}>
+          {(nudge.mode === 'NORMAL'
+            ? (['USEFUL', 'TOO_FREQUENT', 'QUIET_BETTER', 'BOTH_BAD', 'UNKNOWN'] as const)
+            : (['USEFUL', 'MISSED_NEEDED_PROMPT', 'NORMAL_BETTER', 'BOTH_BAD', 'UNKNOWN'] as const)
+          ).map((rating) => (
+            <button
+              key={rating}
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                const feedbackId = crypto.randomUUID();
+                void mutate(() =>
+                  evolutionClient.nudgeFeedback({
+                    commandId: crypto.randomUUID(),
+                    expectedFeedbackRevision: 0,
+                    feedback: { kind: 'NudgeFeedbackV1', feedbackId, presentationId: shownNudge.presentationId, rating, note: '', reportedBy: 'USER' },
+                  }),
+                ).then((saved) => {
+                  if (saved) onFeedbackSent();
+                });
+              }}
+            >
+              {label(nudgeRatingKey(rating))} · {label('useNudgeFeedback')}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function ActiveView({ overview, busy, label, mutate }: { overview: EvolutionOverviewResponse | null; busy: boolean; label: Label; mutate: Mutate }) {
   return (

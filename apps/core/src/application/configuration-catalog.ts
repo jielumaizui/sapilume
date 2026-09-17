@@ -34,6 +34,7 @@ import {
 } from '../modules/context/context-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
+import type { NudgeLimit } from '../modules/evolution/evolution-configuration.js';
 import {
   AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_DEFAULT,
   AGENT_RUNTIME_CONTEXT_REFRESH_LIMIT_KEY,
@@ -237,6 +238,10 @@ export class ConfigurationCatalog {
 
   evolutionSettings() {
     return this.evolutionConfiguration.read();
+  }
+
+  configureEvolutionNudgeLimit(input: { readonly limit: NudgeLimit; readonly expectedRevision: number }): number {
+    return this.evolutionConfiguration.configureNudgeLimit(input);
   }
 
   configureEvolution(input: { readonly enabled: boolean; readonly remoteAttemptBudget: number }): void {

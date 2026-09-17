@@ -4,6 +4,12 @@ import type { ModelRouteEvaluationUnit } from './evolution-model-route-persisten
 import type { RetryComparison, cognitionRetryContinuationFact } from './cognition-retry-comparison.js';
 import type { assessCognitionRetryBudget } from './cognition-retry-gate.js';
 
+export interface NudgeRenewalEvidence {
+  readonly validUntilMs: number;
+  readonly units: readonly { readonly presentationId: string; readonly groupId: string; readonly feedbackRef: string }[];
+  readonly dependencies: readonly EvolutionDependency[];
+}
+
 export interface CognitionRenewalEvidence {
   readonly guidance: boolean;
   readonly retry: boolean;
@@ -50,6 +56,7 @@ export interface ContextRenewalInput {
   readonly dependencies: readonly EvolutionDependency[];
   readonly remote: boolean;
   readonly cognition?: CognitionRenewalEvidence;
+  readonly nudge?: NudgeRenewalEvidence;
   readonly route?: {
     readonly activationRevision: number;
     readonly profile: {
@@ -104,6 +111,7 @@ export interface ContextRequalificationInput {
   readonly dependencies: readonly EvolutionDependency[];
   readonly remote: boolean;
   readonly cognition?: CognitionRequalificationEvidence;
+  readonly nudge?: NudgeRenewalEvidence;
   readonly route?: NonNullable<ContextRenewalInput['route']> & {
     readonly baselineProfile: NonNullable<ContextRenewalInput['route']>['profile'];
   };

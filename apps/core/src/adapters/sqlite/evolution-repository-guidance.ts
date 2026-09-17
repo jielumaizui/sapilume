@@ -25,6 +25,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = unit.evaluation_id
        WHERE unit.evaluation_id = ? AND unit.ordinal > ?
          AND json_extract(unit.refs_json, '$.consumer') IS NOT 'CG_RETRY'
+         AND json_extract(unit.refs_json, '$.consumer') IS NOT 'NUDGE'
          ${shadowCondition}
        ORDER BY unit.ordinal LIMIT 1`,
       evaluationId,

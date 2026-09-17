@@ -6,11 +6,11 @@ import {
   behaviorPolicyDigest,
   type BehaviorPolicyBundle,
 } from '../../modules/evolution/behavior-policy.js';
-import { SqliteEvolutionRepositoryRetry } from './evolution-repository-retry.js';
+import { SqliteEvolutionRepositoryNudge } from './evolution-repository-nudge.js';
 import { insertModelRouteUnits } from './evolution-repository-route-units.js';
 import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
 
-export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionRepositoryRetry {
+export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionRepositoryNudge {
   freezeContextEvaluation(input: {
     readonly evaluationId: string;
     readonly programmeId: string;
@@ -58,7 +58,10 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
   }
 
   freezeContextRenewal(input: ContextRenewalInput): void {
-    if (input.units.length + (input.cognition?.units.length ?? 0) + (input.route?.units.length ?? 0) > 100 || input.dependencies.length > 1_000)
+    if (
+      input.units.length + (input.cognition?.units.length ?? 0) + (input.route?.units.length ?? 0) + (input.nudge?.units.length ?? 0) > 100 ||
+      input.dependencies.length > 1_000
+    )
       throw new EvolutionCapacityExceeded('EVOLUTION_EVALUATION_CAPACITY');
     this.reserveEvaluationSlot();
     this.db.run(
@@ -120,6 +123,12 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     }
     if (input.route !== undefined)
       insertModelRouteUnits(this.db, input.evaluationId, 'RENEW_ACTIVE', input.route.units, input.units.length + (input.cognition?.units.length ?? 0));
+    if (input.nudge !== undefined)
+      this.insertNudgeUnits(
+        input.evaluationId,
+        input.units.length + (input.cognition?.units.length ?? 0) + (input.route?.units.length ?? 0),
+        input.nudge.units,
+      );
     const firstRoute = input.route?.units[0];
     this.db.run(
       `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_step, next_due_at_ms, created_at_ms)
@@ -141,7 +150,10 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
   }
 
   freezeContextRequalification(input: ContextRequalificationInput): void {
-    if (input.units.length + (input.cognition?.units.length ?? 0) + (input.route?.units.length ?? 0) > 100 || input.dependencies.length > 1_000)
+    if (
+      input.units.length + (input.cognition?.units.length ?? 0) + (input.route?.units.length ?? 0) + (input.nudge?.units.length ?? 0) > 100 ||
+      input.dependencies.length > 1_000
+    )
       throw new EvolutionCapacityExceeded('EVOLUTION_EVALUATION_CAPACITY');
     this.reserveEvaluationSlot();
     this.db.run(
@@ -189,6 +201,12 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     if (input.cognition !== undefined) this.insertCognitionRequalificationUnits(input.evaluationId, input.units.length, input.cognition);
     if (input.route !== undefined)
       insertModelRouteUnits(this.db, input.evaluationId, 'REQUALIFY_SUSPENDED', input.route.units, input.units.length + (input.cognition?.units.length ?? 0));
+    if (input.nudge !== undefined)
+      this.insertNudgeUnits(
+        input.evaluationId,
+        input.units.length + (input.cognition?.units.length ?? 0) + (input.route?.units.length ?? 0),
+        input.nudge.units,
+      );
     const firstRoute = input.route?.units[0];
     this.db.run(
       `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_step, next_due_at_ms, created_at_ms)
@@ -350,6 +368,42 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     );
   }
 
+  candidatePrediction(evaluationId: string): unknown {
+    const row = this.db.get<{ prediction_json: string }>(
+      `SELECT candidate.prediction_json FROM ev_evaluations AS evaluation
+       JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+       WHERE evaluation.evaluation_id = ?`,
+      evaluationId,
+    );
+    return row === undefined ? null : JSON.parse(row.prediction_json);
+  }
+
+  calibrationRows(programmeId: string) {
+    return this.db.all<{
+      evaluationId: string;
+      unitId: string;
+      validityGeneration: number;
+      leftArm: 'BASELINE' | 'CANDIDATE';
+      judgmentRef: string;
+      predictedWinRate: number;
+    }>(
+      `SELECT evaluation.evaluation_id AS evaluationId, unit.unit_id AS unitId,
+              evaluation.validity_generation AS validityGeneration, unit.blind_left_arm AS leftArm,
+              unit.judgment_ref AS judgmentRef,
+              json_extract(candidate.prediction_json, '$.predictedWinRate') AS predictedWinRate
+       FROM ev_evaluations AS evaluation
+       JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+       JOIN ev_evaluation_units AS unit ON unit.evaluation_id = evaluation.evaluation_id
+       WHERE evaluation.programme_id = ? AND evaluation.intent != 'RENEW_ACTIVE'
+         AND evaluation.state IN ('PASS', 'FAIL', 'INSUFFICIENT')
+         AND unit.split = 'VERIFICATION' AND unit.judgment_ref IS NOT NULL
+         AND unit.blind_left_arm IN ('BASELINE', 'CANDIDATE')
+         AND json_type(candidate.prediction_json, '$.predictedWinRate') IN ('integer', 'real')
+       ORDER BY evaluation.created_at_ms, evaluation.evaluation_id, unit.ordinal LIMIT 10000`,
+      programmeId,
+    );
+  }
+
   contextCandidatePolicy(candidateId: string): { readonly context: BehaviorPolicyBundle['context']; readonly remote: boolean } | null {
     const row = this.db.get<{ bundle_json: string; payload_digest: string; binding_json: string }>(
       'SELECT bundle_json, payload_digest, binding_json FROM ev_candidates WHERE candidate_id = ?',
@@ -383,92 +437,6 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         evaluationId,
         evaluationId,
       )?.count !== 0
-    );
-  }
-
-  eligibleNudge(programmeId: string, nowMs: number) {
-    const count = this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_nudge_presentations WHERE programme_id = ?', programmeId)?.count ?? 0;
-    if (count >= 1_000) return null;
-    const last = this.db.get<{ presented_at_ms: number }>(
-      `SELECT presented_at_ms FROM ev_nudge_presentations WHERE programme_id = ?
-       ORDER BY presented_at_ms DESC LIMIT 1`,
-      programmeId,
-    );
-    if (last !== undefined && last.presented_at_ms + 7 * 86_400_000 > nowMs) return null;
-    return (
-      this.db.get<{ candidateId: string; evaluationId: string; promptRevision: number }>(
-        `SELECT candidate.candidate_id AS candidateId, evaluation.evaluation_id AS evaluationId,
-              evaluation.revision AS promptRevision
-       FROM ev_evaluations AS evaluation
-       JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
-       JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
-       WHERE evaluation.programme_id = ? AND evaluation.mode = 'OFFLINE'
-         AND evaluation.state IN ('AWAITING_JUDGMENT', 'PASS')
-         AND evaluation.valid_until_ms > ? AND evaluation.restore_epoch = schema.restore_epoch
-         AND NOT EXISTS (SELECT 1 FROM ev_nudge_presentations AS presentation
-           WHERE presentation.candidate_id = candidate.candidate_id AND presentation.prompt_revision = evaluation.revision)
-         AND NOT EXISTS (SELECT 1 FROM ev_policy_state AS policy
-           WHERE policy.programme_id = evaluation.programme_id AND policy.active_candidate_id = candidate.candidate_id)
-       ORDER BY evaluation.created_at_ms DESC, evaluation.evaluation_id DESC LIMIT 1`,
-        programmeId,
-        nowMs,
-      ) ?? null
-    );
-  }
-
-  nudgePresentation(commandId: string) {
-    return (
-      this.db.get<{ programmeId: string; candidateId: string; promptRevision: number; presentationId: string }>(
-        `SELECT programme_id AS programmeId, candidate_id AS candidateId,
-              prompt_revision AS promptRevision, presentation_id AS presentationId
-       FROM ev_nudge_presentations WHERE command_id = ?`,
-        commandId,
-      ) ?? null
-    );
-  }
-
-  nudgeFeedbackTarget(userId: string, presentationId: string) {
-    return (
-      this.db.get<{ programmeId: string; feedbackRef: string | null }>(
-        `SELECT presentation.programme_id AS programmeId, presentation.feedback_ref AS feedbackRef
-       FROM ev_nudge_presentations AS presentation
-       JOIN ev_programme AS programme ON programme.programme_id = presentation.programme_id
-       WHERE presentation.presentation_id = ? AND programme.user_id = ?`,
-        presentationId,
-        userId,
-      ) ?? null
-    );
-  }
-
-  attachNudgeFeedback(presentationId: string, expectedRef: string | null, sourceRevisionId: string): void {
-    const changed = this.db.run(
-      `UPDATE ev_nudge_presentations SET feedback_ref = ?
-       WHERE presentation_id = ? AND feedback_ref IS ?`,
-      sourceRevisionId,
-      presentationId,
-      expectedRef,
-    );
-    if (changed.changes !== 1) throw new Error('EVOLUTION_NUDGE_FEEDBACK_CONFLICT');
-  }
-
-  recordNudgePresentation(input: {
-    readonly programmeId: string;
-    readonly candidateId: string;
-    readonly promptRevision: number;
-    readonly presentationId: string;
-    readonly commandId: string;
-    readonly nowMs: number;
-  }): void {
-    this.db.run(
-      `INSERT INTO ev_nudge_presentations (
-         presentation_id, programme_id, candidate_id, prompt_revision, mode, command_id, presented_at_ms
-       ) VALUES (?, ?, ?, ?, 'NORMAL', ?, ?)`,
-      input.presentationId,
-      input.programmeId,
-      input.candidateId,
-      input.promptRevision,
-      input.commandId,
-      input.nowMs,
     );
   }
 

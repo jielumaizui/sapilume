@@ -1,4 +1,5 @@
 import type { Locale } from '@sapilume/core/user-control-contract';
+import type { EvolutionEvaluationDetailResponse } from '@sapilume/core/control-center/evolution-contract';
 
 const messages = {
   dataUseTitle: { zh: '改进分析', en: 'Improvement analysis' },
@@ -23,6 +24,11 @@ const messages = {
   stop: { zh: '停止改进计划', en: 'Stop improvements' },
   remoteBudget: { zh: '每日远程尝试上限', en: 'Daily remote attempt limit' },
   saveBudget: { zh: '保存上限', en: 'Save limit' },
+  nudgeLimit: { zh: '主动改进提示上限', en: 'Improvement prompt limit' },
+  nudgeOff: { zh: '关闭主动提示', en: 'No proactive prompts' },
+  nudgeNormal: { zh: '最多每 7 天一次', en: 'At most once every 7 days' },
+  nudgeQuiet: { zh: '最多每 14 天一次', en: 'At most once every 14 days' },
+  saveNudgeLimit: { zh: '保存提示上限', en: 'Save prompt limit' },
   loading: { zh: '正在读取改进状态…', en: 'Loading improvement status…' },
   localOnly: {
     zh: '改进分析先使用本机事实；完整 Context 对照仅在单独授权和预算内调用远程模型。',
@@ -76,9 +82,33 @@ const messages = {
   controlledNoSources: { zh: '尚无已有对话来源。', en: 'No conversation Sources are available.' },
   controlledNoUserSpans: { zh: '这个来源暂无可选择的用户消息。', en: 'This Source has no selectable user messages.' },
   noEvaluations: { zh: '尚无可评价的真实反馈。', en: 'No eligible real feedback has been evaluated yet.' },
-  candidateNudge: { zh: '有一项基于已授权事实的 Context 改进待你查看。', en: 'A Context improvement based on authorized facts is ready to review.' },
-  nudgeUseful: { zh: '这个提示有用，并用于改进分析', en: 'Helpful; use this feedback for improvements' },
-  nudgeTooFrequent: { zh: '提示太频繁，并用于改进分析', en: 'Too frequent; use this feedback for improvements' },
+  candidateNudge: { zh: '有一项基于已授权事实的改进待你查看。', en: 'An improvement based on authorized facts is ready to review.' },
+  useNudgeFeedback: { zh: '并用于本次改进分析', en: 'Use for this improvement programme' },
+  nudgeUseful: { zh: '这个提示有用', en: 'Helpful' },
+  nudgeTooFrequent: { zh: '提示太频繁', en: 'Too frequent' },
+  nudgeMissedNeeded: { zh: '我错过了需要的提示', en: 'I missed a prompt I needed' },
+  nudgeQuietBetter: { zh: '我明确认为每 14 天的频率更合适', en: 'I explicitly prefer at most every 14 days' },
+  nudgeNormalBetter: { zh: '我明确认为每 7 天的频率更合适', en: 'I explicitly prefer at most every 7 days' },
+  nudgeBothBad: { zh: '两种频率都不合适', en: 'Neither frequency suits me' },
+  nudgeUnknown: { zh: '目前无法判断', en: 'I cannot judge yet' },
+  createNudgeEvaluation: { zh: '用真实提示反馈评价展示频率', en: 'Evaluate prompt frequency from actual feedback' },
+  nudgeEvaluation: { zh: '提示频率评价', en: 'Prompt frequency evaluation' },
+  nudgeSmallSample: {
+    zh: '仅 3 次不同日期的真实提示：2 次训练、1 次独立验证。频率差异风险较低，但样本很小；需你明确批准。',
+    en:
+      'Only 3 real prompts on different dates: 2 training and 1 independent validation. ' +
+      'The frequency change is low risk, but this is a small sample and needs your approval.',
+  },
+  calibrationCounts: { zh: '独立验证胜/平/负/两者皆差/未知', en: 'Independent win/tie/loss/both bad/unknown' },
+  calibrationUnavailable: { zh: '未冻结数值预测，无法计算预测误差', en: 'No frozen numeric prediction; prediction error unavailable' },
+  brier: { zh: 'Brier', en: 'Brier' },
+  calibrationBias: { zh: '预测胜率减实际胜率', en: 'Predicted minus observed win rate' },
+  reliabilityInsufficient: {
+    zh: '跨评价不重复的独立判断不足 20 条，暂不展示校准图',
+    en: 'Fewer than 20 unique independent judgments across evaluations; no reliability chart yet',
+  },
+  reliabilityPredicted: { zh: '预测', en: 'Predicted' },
+  reliabilityObserved: { zh: '实际', en: 'Observed' },
   more: { zh: '查看更多', en: 'Load more' },
   details: { zh: '查看评价', en: 'View evaluation' },
   blindTitle: { zh: '独立盲评', en: 'Independent blind judgment' },
@@ -180,4 +210,23 @@ const messages = {
 
 export function evolutionText(key: keyof typeof messages, locale: Locale): string {
   return messages[key][locale];
+}
+
+export function nudgeRatingKey(rating: NonNullable<EvolutionEvaluationDetailResponse['units'][number]['nudgeRating']>): keyof typeof messages {
+  switch (rating) {
+    case 'USEFUL':
+      return 'nudgeUseful';
+    case 'TOO_FREQUENT':
+      return 'nudgeTooFrequent';
+    case 'MISSED_NEEDED_PROMPT':
+      return 'nudgeMissedNeeded';
+    case 'QUIET_BETTER':
+      return 'nudgeQuietBetter';
+    case 'NORMAL_BETTER':
+      return 'nudgeNormalBetter';
+    case 'BOTH_BAD':
+      return 'nudgeBothBad';
+    case 'UNKNOWN':
+      return 'nudgeUnknown';
+  }
 }

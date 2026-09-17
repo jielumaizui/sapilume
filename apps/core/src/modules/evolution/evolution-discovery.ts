@@ -4,12 +4,12 @@ import type { ContextSelectionPolicy } from '../context/context-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
 import type { EvolutionProgramme, FrozenContextEvaluationUnit, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
 import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
-import { EvolutionRouteDiscovery } from './evolution-route-discovery.js';
+import { EvolutionNudgeDiscovery } from './evolution-nudge-discovery.js';
 
 export const SCAN_PAGE_LIMIT = 100;
 const SIGNAL_LIMIT = 1_000;
 
-export class EvolutionDiscovery extends EvolutionRouteDiscovery {
+export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
   createCognitionRetryEvaluation(input: {
     readonly commandId: string;
     readonly expectedCommandGeneration: number;
@@ -228,6 +228,7 @@ export class EvolutionDiscovery extends EvolutionRouteDiscovery {
       this.observeCognitionGuidanceShadow(programme.programmeId);
       this.repository.settleDueContextObservations(programme.programmeId, nowMs);
       this.repository.settleDueCognitionObservations(programme.programmeId, nowMs);
+      this.settleNudgeObservations(programme.programmeId, nowMs);
       const grants = this.dataLifecycle
         .listCurrentGrantedGrants('EVOLUTION_ANALYSIS', this.userId)
         .filter((grant) => grant.scope.operation.mode === 'EXACT' && grant.scope.operation.value === programme.programmeId);
@@ -361,7 +362,11 @@ export class EvolutionDiscovery extends EvolutionRouteDiscovery {
       if (freezeEvaluation) {
         const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
         if (active !== null && active.validUntilMs - nowMs <= 7 * 86_400_000) this.maybeFreezeContextEvaluation(programme, nowMs);
-        else if (this.maybeFreezeCognitionGuidanceEvaluation(programme, nowMs) === null && this.maybeFreezeCognitionRetryEvaluation(programme, nowMs) === null)
+        else if (
+          this.maybeFreezeCognitionGuidanceEvaluation(programme, nowMs) === null &&
+          this.maybeFreezeCognitionRetryEvaluation(programme, nowMs) === null &&
+          this.maybeFreezeNudgeEvaluation(programme, nowMs) === null
+        )
           this.maybeFreezeContextEvaluation(programme, nowMs);
       }
       return { scanned, inserted, cursor: nextCursor, state: 'SCANNED' };
@@ -393,7 +398,8 @@ export class EvolutionDiscovery extends EvolutionRouteDiscovery {
         if (
           JSON.stringify(active.bundle.context) === JSON.stringify(BASELINE_BEHAVIOR_BUNDLE.context) &&
           active.bundle.cognition.guidanceText === '' &&
-          active.bundle.cognition.maxRetryRounds === null
+          active.bundle.cognition.maxRetryRounds === null &&
+          !this.repository.hasNudgeLineage(active.candidateId)
         ) {
           if (requested !== undefined) return null;
           try {
@@ -413,7 +419,8 @@ export class EvolutionDiscovery extends EvolutionRouteDiscovery {
       }
       if (
         contextQaDigest(active.bundle) === behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE) &&
-        (active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null)
+        (active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null) &&
+        !this.repository.hasNudgeLineage(active.candidateId)
       )
         return this.maybeFreezeCognitionRenewal(programme, policy, active, nowMs);
       return this.maybeFreezeContextRenewal(programme, policy, active, nowMs);
@@ -555,6 +562,30 @@ export class EvolutionDiscovery extends EvolutionRouteDiscovery {
     const startedAtMs = this.repository.activeContextObservationStartedAt(active.evaluationId);
     if (startedAtMs === null) return null;
     const contextChanged = JSON.stringify(active.bundle.context) !== JSON.stringify(BASELINE_BEHAVIOR_BUNDLE.context);
+    const hasNudge = this.repository.hasNudgeLineage(active.candidateId);
+    const nudge = hasNudge
+      ? this.nudgeRenewalEvidence(programme.programmeId, active.candidateId, active.evaluationId, active.bundle.nudge.mode, startedAtMs, nowMs)
+      : null;
+    if (hasNudge && nudge === null) return null;
+    const cognitionChanged = active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null;
+    if (hasNudge && !contextChanged && !cognitionChanged && active.bundle.llm.profileRef === null) {
+      const evaluationId = randomUUID();
+      this.repository.freezeNudgeRenewal({
+        programmeId: programme.programmeId,
+        evaluationId,
+        candidateId: active.candidateId,
+        previousEvaluationId: active.evaluationId,
+        previousPolicyRevision: policy.revision,
+        contextQaEvaluationId: this.repository.contextQaEvaluationId(active.evaluationId),
+        bundle: active.bundle,
+        nowMs,
+        validUntilMs: nudge!.validUntilMs,
+        restoreEpoch: this.repository.currentRestoreEpoch(),
+        units: nudge!.units,
+        dependencies: nudge!.dependencies,
+      });
+      return evaluationId;
+    }
     const excluded = new Set([
       ...this.repository.priorContextVerificationRunIds(programme.programmeId),
       ...this.repository.latestContextEvaluationRunIds(programme.programmeId),
@@ -566,11 +597,8 @@ export class EvolutionDiscovery extends EvolutionRouteDiscovery {
         ? cut.units.filter((unit) => unit.observedAtMs >= startedAtMs).map((unit): FrozenContextEvaluationUnit => ({ ...unit, split: 'VERIFICATION' }))
         : [];
     if (contextChanged && (units.length < 12 || new Set(units.map((unit) => unit.groupId)).size < 3)) return null;
-    const cognition =
-      active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null
-        ? this.cognitionRenewalEvidence(programme, active, nowMs)
-        : null;
-    if ((active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null) && cognition === null) return null;
+    const cognition = cognitionChanged ? this.cognitionRenewalEvidence(programme, active, nowMs) : null;
+    if (cognitionChanged && cognition === null) return null;
     const dependencies = contextChanged ? this.contextFeedbackDependencies(units, programme.programmeId) : [];
     if (dependencies === null) return null;
     const contextAssetId = contextChanged ? this.repository.contextAssetId(active.candidateId) : null;
@@ -580,17 +608,24 @@ export class EvolutionDiscovery extends EvolutionRouteDiscovery {
     const route =
       active.bundle.llm.profileRef === null ? null : this.modelRouteRenewalEvidence(programme, active, nowMs, new Set(units.flatMap((unit) => unit.runIds)));
     if (active.bundle.llm.profileRef !== null && route === null) return null;
-    if (units.length + (cognition?.units.length ?? 0) + (route?.units.length ?? 0) > 100) return null;
+    if (units.length + (cognition?.units.length ?? 0) + (route?.units.length ?? 0) + (nudge?.units.length ?? 0) > 100) return null;
     const validUntilMs = Math.min(
       nowMs + SIGNAL_RETENTION_MS,
       ...(cut?.state === 'READY' ? cut.units.map((unit) => unit.expiresAtMs) : []),
       asset?.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
       cognition?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
       route?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
+      nudge?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
     );
     if (validUntilMs <= nowMs) return null;
     const allDependencies = new Map<string, EvolutionDependency>();
-    for (const dependency of [...dependencies, ...(asset?.dependencies ?? []), ...(cognition?.dependencies ?? []), ...(route?.dependencies ?? [])])
+    for (const dependency of [
+      ...dependencies,
+      ...(asset?.dependencies ?? []),
+      ...(cognition?.dependencies ?? []),
+      ...(route?.dependencies ?? []),
+      ...(nudge?.dependencies ?? []),
+    ])
       allDependencies.set(JSON.stringify(dependency), dependency);
     if (allDependencies.size > 1_000) return null;
     const evaluationId = randomUUID();
@@ -617,6 +652,7 @@ export class EvolutionDiscovery extends EvolutionRouteDiscovery {
       dependencies: [...allDependencies.values()],
       remote: asset?.remote ?? false,
       ...(cognition === null ? {} : { cognition }),
+      ...(nudge === null ? {} : { nudge }),
       ...(route === null
         ? {}
         : { route: { activationRevision: route.activationRevision, profile: route.profile, purposes: route.purposes, units: route.units } }),

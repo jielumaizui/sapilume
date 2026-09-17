@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ModelTransport } from '../adapters/remote-model/openai-compatible-transport.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort } from '../test-support/core-start-fixture.js';
@@ -642,4 +643,117 @@ it('suspends the approved retry bundle when the user changes its frozen round se
     activeEvaluationId: evaluation.evaluationId,
     reasonCode: 'COGNITION_BINDING_CHANGED',
   });
+});
+
+it('keeps a real retry and QUIET bundle active only until expiry when fresh retry facts lack the nudge consumer', async () => {
+  const { core, userId, runs, drainMaintenance } = await activatedRetryCandidate();
+  const programmeId = core.stack.evolution.summary().programmeId!;
+  const base = Date.now();
+  const epoch = core.stack.db.get<{ restore_epoch: number }>('SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1')!.restore_epoch;
+  const suggestionBundle = {
+    ...BASELINE_BEHAVIOR_BUNDLE,
+    context: { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: 75 as const },
+  };
+  for (const [index, rating] of (['TOO_FREQUENT', 'TOO_FREQUENT', 'QUIET_BETTER'] as const).entries()) {
+    vi.setSystemTime(base + index * 7 * 86_400_000);
+    const candidateId = randomUUID();
+    const evaluationId = randomUUID();
+    core.stack.db.run(
+      `INSERT INTO ev_candidates
+         (candidate_id, programme_id, target, bundle_json, payload_digest, training_evaluation_id,
+          prediction_json, rationale_code, binding_json, producer_version, created_at_ms, proposal_expires_at_ms)
+       VALUES (?, ?, 'CONTEXT_SELECTION_V1', ?, ?, ?, '{"kind":"NOT_ESTIMATED"}', 'TEST_SUGGESTION', '{}', 'TEST', ?, ?)`,
+      candidateId,
+      programmeId,
+      JSON.stringify(suggestionBundle),
+      behaviorPolicyDigest(suggestionBundle),
+      evaluationId,
+      Date.now(),
+      Date.now() + 30 * 86_400_000,
+    );
+    core.stack.db.run(
+      `INSERT INTO ev_evaluations
+         (evaluation_id, programme_id, mode, intent, target, candidate_id, state, result_json,
+          metric_version, valid_until_ms, restore_epoch, activation_precondition_json,
+          execution_binding_json, input_validity_json, created_at_ms, updated_at_ms)
+       VALUES (?, ?, 'OFFLINE', 'NEW_CANDIDATE', 'CONTEXT_SELECTION_V1', ?, 'PASS', '{}',
+               'TEST', ?, ?, '{}', '{}', '{}', ?, ?)`,
+      evaluationId,
+      programmeId,
+      candidateId,
+      Date.now() + 30 * 86_400_000,
+      epoch,
+      Date.now(),
+      Date.now(),
+    );
+    const offer = core.stack.evolution.eligibleNudge(Date.now());
+    expect(offer?.candidateId).toBe(candidateId);
+    const presentation = core.stack.evolution.acknowledgeNudge({
+      commandId: randomUUID(),
+      candidateId,
+      promptRevision: offer!.promptRevision,
+    });
+    core.stack.evolution.recordNudgeFeedback({
+      commandId: randomUUID(),
+      expectedFeedbackRevision: 0,
+      feedback: { kind: 'NudgeFeedbackV1', feedbackId: randomUUID(), presentationId: presentation.presentationId, rating, note: '', reportedBy: 'USER' },
+    });
+  }
+  const before = core.stack.evolution.overview();
+  const nudge = core.stack.evolution.createNudgeEvaluation({
+    commandId: randomUUID(),
+    expectedCommandGeneration: before.commandGeneration,
+    expectedBaselineRevision: before.policy!.revision,
+  });
+  const revision = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_evaluations WHERE evaluation_id = ?', nudge.evaluationId)!.revision;
+  core.stack.evolution.activateContext({
+    commandId: randomUUID(),
+    evaluationId: nudge.evaluationId,
+    expectedProgrammeRevision: core.stack.evolution.summary().revision,
+    expectedEvaluationRevision: revision,
+    expectedPolicyRevision: before.policy!.revision,
+  });
+  const active = core.stack.evolution.activeContextPolicy(Date.now())!;
+  const activeBundle = core.stack.db.get<{ bundle_json: string }>('SELECT bundle_json FROM ev_candidates WHERE candidate_id = ?', active.candidateId)!;
+  expect(JSON.parse(activeBundle.bundle_json)).toMatchObject({ cognition: { maxRetryRounds: 2 }, nudge: { mode: 'QUIET' } });
+  for (let index = 0; index < 13; index += 1) {
+    vi.setSystemTime(Date.now() + 1_000);
+    const failure = (index >= 4 && index < 8) || index === 12;
+    const source = core.stack.runFeedback.record({
+      userId,
+      runId: runs[index < 4 ? 0 : index < 8 ? 1 : 2]!.runId,
+      exposureId: null,
+      commandId: randomUUID(),
+      text: failure ? `Use persistent transport failure mixed continuation ${index}.` : `Use successful mixed continuation ${index}.`,
+    });
+    core.stack.dataLifecycle.grantUse({
+      useKind: 'EVOLUTION_ANALYSIS',
+      userId,
+      scope: exactDataUseScope({ operation: programmeId, source: source.sourceId }),
+    });
+    await drainMaintenance();
+    const key = `retry-nudge-continuation-${index}`;
+    let result = await core.stack.commandRouter.submitBrowserCommand({
+      kind: 'REMEMBER',
+      commandText: `Remember mixed continuation ${index}.`,
+      callerIdempotencyKey: key,
+      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
+    });
+    for (let pass = 0; pass < 5 && result.finalResult === null; pass += 1) {
+      vi.setSystemTime(Date.now() + 60_000);
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      result = core.stack.commandRouter.browserCommandReceipt(key)!;
+    }
+    expect(result.finalResult).toBe(failure ? 'FAILED' : 'SAVED');
+  }
+  const freshTraces = core.stack.cognition.readEvolutionFailureTraces(100).filter((trace) => trace.createdAtMs >= base + 14 * 86_400_000);
+  expect(freshTraces).toHaveLength(13);
+  expect(freshTraces.filter((trace) => trace.state === 'failed')).toHaveLength(5);
+  vi.setSystemTime(active.validUntilMs - 6 * 86_400_000);
+  core.stack.evolution.scanFeedback(Date.now());
+  expect(core.stack.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM ev_evaluations WHERE intent = 'RENEW_ACTIVE'")).toEqual({ count: 0 });
+  expect(core.stack.evolution.overview().policy?.state).toBe('ACTIVE');
+  vi.setSystemTime(active.validUntilMs + 1);
+  core.stack.evolution.scanFeedback(Date.now());
+  expect(core.stack.evolution.overview().policy?.state).toBe('SUSPENDED');
 });

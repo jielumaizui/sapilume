@@ -1,9 +1,9 @@
 # Sapilume P4 执行记录
 
-> 当前执行投影：`P4_05_IMPLEMENTED / P4_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0041 / CONNECTOR_V15`
+> 当前执行投影：`P4_06_IMPLEMENTED / P4_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_05_IMPLEMENTED","nextSlice":"P4_06_NOT_STARTED","migrationRange":"0001-0041","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_06_IMPLEMENTED","nextSlice":"P4_07_NOT_STARTED","migrationRange":"0001-0042","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P4 产品施工的实际进度与证据。设计真值为桌面蓝图中的 P4 详细设计修订 3；执行顺序为同日 P4 实施计划。计划、旧候选测试和文件存在不等于功能已实现。
@@ -154,4 +154,32 @@ shadow 只在正常 Run 捕获既有结果，不额外从 Hook 发模型请求�
 | 性能 | 原 P4 leaf 在真实 Core/SQLite/HTTP 的 12 Run Context 闭环外增加 active A+verified B 模型路线读取：30 次采样 p95 0.757ms、响应 1818 bytes、零额外模型调用；完整 1000 Run/五 consumer 分母仍在 P4-08。 |
 | I | 完整 `check:p1-global-invariants` exit 0：原 adverse behavior、526/526 变异被杀，末尾静态全局检查通过。 |
 
-P4-06 提示频率与整包生命周期尚未开始；真实远程费用/用户内容、当前用户 Agent profile、平台候选、用户视觉签收、push、cutover、production signing 与 release 均不由本地合成结果代签。
+在 P4-05 闭合时，P4-06 提示频率与整包生命周期尚未开始；真实远程费用/用户内容、当前用户 Agent profile、平台候选、用户视觉签收、push、cutover、production signing 与 release 均不由本地合成结果代签。
+
+## 9. P4-06 真实提示频率与整包生命周期
+
+本片沿原 EV、SE、DL、UC 与 Control Center owner 完成。0041 的 EV target CHECK 无法容纳第五个真实 target，因此 0042 前向迁移在原候选、评价和观察表扩充 `IMPROVEMENT_NUDGE_V1`，保留已有外键和历史行；没有通知服务、第二策略 owner 或额外远程调用。提示只在改进页实际进入视口后确认展示，重复确认保持同一展示 ID。明确反馈作为 SE Source 修订，页面按钮同时说明这份反馈将用于本次改进分析，原 DL 在同一事务授予该 Source 的 exact EV 用途；沉默、仅 eligible、关闭页面都不产生好坏标签。
+
+NORMAL 每 7 天最多 1 次，QUIET 每 14 天最多 1 次，用户 OFF/QUIET 上限优先。至少 3 次不同日期的真实展示与明确反馈形成 2 条训练、1 条独立验证；NORMAL→QUIET 需要重复 TOO_FREQUENT，QUIET→NORMAL 需要重复 NORMAL_BETTER，漏必要提示只触发安全回退，不作训练样本。批准后下一次 eligible 展示才使用新频率；风险、失败、暂停和 NeedsAttention 仍由原页面及原 owner 呈现。观察至 30 天或第 3 次真实展示先到，只有至少两次明确更合适且无漏必要提示才标 HELPFUL，其余保持 INCONCLUSIVE。晚到的漏必要提示会沿候选血缘定位当前仍生效的 QUIET 版本并回退，已结算观察不会屏蔽安全信号。
+
+续评继续使用原 EV 三 intent 与整包 CAS。nudge-only 用 3 条新展示专用 cut；包含 Context、CG guidance/retry 或 LLM route 的整包仍分别满足每个非默认 consumer 的门与 union≤100，不能用提示评价代替任务质量。QUIET 49 天仅为容纳 14 天间隔下的新展示，NORMAL 与其他 component 仍受自身 30 天及更早 Source/Pack 期限限制；混合 QUIET bundle 若到期前收不齐新展示会暂停并从用户基础重新取得整包资格。重新取得资格明确保存 2 训练/1 验证划分，继承训练来源仍须可用。RENEW 只记 CONTINUATION_ACCEPTABLE，不重新捏造收益。
+
+评价结果把独立 WIN/LOSS 的数值预测误差、TIE/BOTH_BAD/UNKNOWN 分母分开。只有候选在验证前冻结数值预测才计算 Brier 和偏差；目前真实 producer 冻结的是 NOT_ESTIMATED，页面诚实显示不可计算。可靠性图至少需要跨评价 20 条不重复二元判断，分 5 个固定概率区间；nudge 不计任务校准。
+
+| 必须删除的旧路径 | 原 owner 与消费 | 归零证据 |
+| --- | --- | --- |
+| D18 把 eligible、沉默或关闭页面当正面评价 | EV 提示展示、SE 明确反馈与 DL exact 用途 | 仅可见后的幂等 ack 计展示；只有绑定 Source revision 的明确反馈进入冻结 cut，旧时间提示不再推断满意度 |
+| 只续评已有任务 consumer 或把新提示成功顶替失败的其他 consumer | EV 单一整包续评/恢复与 UC 批准 | 混合 retry+QUIET 的真实 13 条新 CG 序列缺新提示时拒绝部分续评、到期暂停；各 consumer 专用门和总 100 unit 在原评价路径执行 |
+| 观察 HELPFUL 后或续评后忽略旧提示的晚到漏报 | EV 观察与 policy 回退 | 同一旧展示反馈修订使当前 QUIET 策略退回基础，当前评价失效；无需新策略 owner |
+
+| P4-06 本地验收项 | 当前实测结果 |
+| --- | --- |
+| 功能与回归 | 锁定 Node 24.19.0 / pnpm 10.30.3；串行根 `test` exit 0：Core 354 文件通过、16 条件跳过，2352 通过/423 条件跳过；Control Center 70 文件、469 通过；六 Connector 与 shared bridge 通过。nudge 的跨日、双向、两代、重启幂等、到期重获资格、晚到漏报及混合 retry 整包缺提示证据的反例均在真实 Core/SQLite owner 链验证。 |
+| 浏览器、构建与源码 | 最终 `build`、`typecheck`、`check:source-quality` exit 0；真实 Chromium P4 相关 3/3。首个提示来自真实 Context 评价；第二候选仅在隔离测试库构造，用于验证同一页面连续两次展示 ID 与明确反馈落库；用户提示上限、Context 与 CG 既有路径同时通过。 |
+| 迁移与恢复 | 0042 restore schema 分类 160 对象、183 索引/触发器通过；`test:p2-portable` exit 0、8/8 变异被杀；`test:p2-restore` exit 0、13/13 变异被杀。 |
+| 性能 | 原 P4 真实 Core/SQLite/HTTP leaf exit 0：30 次采样的 policy p95 0.143ms、Context compare p95 0.242ms、scan p95 2.988ms、Inspector p95 0.835ms/6478 bytes、模型路线 p95 0.635ms/1818 bytes。P4-08 的 1000 Run/五 consumer 完整性能分母仍独立待办。 |
+| 全局不变量 | 完整 `check:p1-global-invariants` exit 0：原 adverse behavior、526/526 变异被杀，末尾静态全局检查通过。 |
+
+首次根测试误与会重建 native addon 的便携门禁并行，出现 addon 暂时缺失与 SQLite 子进程启动失败；这两个环境失败没有改业务代码绕过，改为串行后完整根测试通过。浏览器首次组合运行又因 runtime 构建顺序及第二提示测试的异步时序失败；先完成产品构建、再生成稳定 runtime，修正测试等待真实首份反馈结束并按第二展示的实际 mode 断言后，三条链路 3/3 通过。
+
+本片仅覆盖本机隔离数据、合成模型响应和真实 Core/SQLite/HTTP/Chromium；远程真实费用、当前用户真实内容、P4-09 平台候选、视觉签收、push、cutover、production signing 与 release 保持独立授权和证据边界。

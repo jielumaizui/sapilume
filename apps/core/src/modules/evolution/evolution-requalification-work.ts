@@ -13,16 +13,34 @@ export class EvolutionRequalificationWork extends EvolutionDiscovery {
     const contextChanged = JSON.stringify(bundle.context) !== JSON.stringify(BASELINE_BEHAVIOR_BUNDLE.context);
     const cognitionChanged = bundle.cognition.guidanceText !== '' || bundle.cognition.maxRetryRounds !== null;
     const routeChanged = bundle.llm.profileRef !== null;
+    const nudgeChanged = bundle.nudge.mode !== 'NORMAL';
     const cognition = cognitionChanged ? this.cognitionRequalificationEvidence(programme, policy.activeCandidateId, bundle, policy.updatedAtMs, nowMs) : null;
     if (cognitionChanged && cognition === null) throw new EvolutionCommandConflict();
+    const nudge = nudgeChanged
+      ? this.nudgeRequalificationEvidence(programme.programmeId, policy.activeCandidateId, bundle.nudge.mode, policy.updatedAtMs, nowMs)
+      : null;
+    if (nudgeChanged && nudge === null) throw new EvolutionCommandConflict();
+    if (!contextChanged && !cognitionChanged && !routeChanged && !nudgeChanged) throw new EvolutionCommandConflict();
     const evaluationId = randomUUID();
     if (!contextChanged) {
-      if (cognition === null) throw new EvolutionCommandConflict();
       const route = routeChanged
         ? this.modelRouteRequalificationEvidence(programme, policy.activeCandidateId, bundle.llm.profileRef!, policy.updatedAtMs, nowMs, new Set())
         : null;
       if (routeChanged && route === null) throw new EvolutionCommandConflict();
-      if (route === null) {
+      if (cognition === null && route === null && nudge !== null) {
+        this.repository.freezeNudgeRequalification({
+          evaluationId,
+          programmeId: programme.programmeId,
+          candidateId: policy.activeCandidateId,
+          suspendedEvaluationId: policy.activeEvaluationId,
+          policyRevision: policy.revision,
+          nowMs,
+          validUntilMs: nudge.validUntilMs,
+          restoreEpoch: this.repository.currentRestoreEpoch(),
+          units: nudge.units,
+          dependencies: nudge.dependencies,
+        });
+      } else if (route === null && nudge === null && cognition !== null) {
         this.repository.freezeCognitionRequalification({
           evaluationId,
           programmeId: programme.programmeId,
@@ -42,12 +60,17 @@ export class EvolutionRequalificationWork extends EvolutionDiscovery {
           policyRevision: policy.revision,
           nowMs,
           restoreEpoch: this.repository.currentRestoreEpoch(),
-          validUntilMs: Math.min(cognition.validUntilMs, route.validUntilMs),
+          validUntilMs: Math.min(
+            cognition?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
+            route?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
+            nudge?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
+          ),
           units: [],
-          dependencies: [...cognition.dependencies, ...route.dependencies],
+          dependencies: [...(cognition?.dependencies ?? []), ...(route?.dependencies ?? []), ...(nudge?.dependencies ?? [])],
           remote: false,
-          cognition,
-          route: route.route,
+          ...(cognition === null ? {} : { cognition }),
+          ...(route === null ? {} : { route: route.route }),
+          ...(nudge === null ? {} : { nudge }),
         });
       }
     } else {
@@ -95,15 +118,22 @@ export class EvolutionRequalificationWork extends EvolutionDiscovery {
       const freshDependencies = this.contextFeedbackDependencies(cut.units, programme.programmeId);
       if (freshDependencies === null) throw new EvolutionCommandConflict();
       const dependencies = new Map<string, EvolutionDependency>();
-      for (const dependency of [...asset.dependencies, ...freshDependencies, ...(cognition?.dependencies ?? []), ...(route?.dependencies ?? [])])
+      for (const dependency of [
+        ...asset.dependencies,
+        ...freshDependencies,
+        ...(cognition?.dependencies ?? []),
+        ...(route?.dependencies ?? []),
+        ...(nudge?.dependencies ?? []),
+      ])
         dependencies.set(JSON.stringify(dependency), dependency);
-      if (dependencies.size > 1_000 || cut.units.length + (cognition?.units.length ?? 0) + (route?.route.units.length ?? 0) > 100)
+      if (dependencies.size > 1_000 || cut.units.length + (cognition?.units.length ?? 0) + (route?.route.units.length ?? 0) + (nudge?.units.length ?? 0) > 100)
         throw new EvolutionCommandConflict();
       const validUntilMs = Math.min(
         nowMs + SIGNAL_RETENTION_MS,
         asset.expiresAtMs,
         cognition?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
         route?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
+        nudge?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
         ...cut.units.map((unit) => unit.expiresAtMs),
       );
       if (validUntilMs <= nowMs) throw new EvolutionCommandConflict();
@@ -121,6 +151,7 @@ export class EvolutionRequalificationWork extends EvolutionDiscovery {
         remote: asset.remote,
         ...(cognition === null ? {} : { cognition }),
         ...(route === null ? {} : { route: route.route }),
+        ...(nudge === null ? {} : { nudge }),
       });
     }
     return evaluationId;

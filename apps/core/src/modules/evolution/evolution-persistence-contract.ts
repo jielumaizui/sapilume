@@ -4,6 +4,7 @@ import type { CognitionRetryObservation } from './cognition-retry-comparison.js'
 import type { EvolutionRetryRepository } from './evolution-retry-persistence-contract.js';
 import type { EvolutionGuidanceShadowRepository } from './evolution-guidance-shadow-contract.js';
 import type { EvolutionModelRouteRepository } from './evolution-model-route-persistence-contract.js';
+import type { EvolutionNudgeRepository } from './evolution-nudge-persistence-contract.js';
 import type { ContextRenewalInput, ContextRequalificationInput } from './evolution-renewal-contract.js';
 import type { EvolutionDependency, FrozenContextEvaluationUnit } from './evolution-evidence-contract.js';
 export type { EvolutionDependency, FrozenContextEvaluationUnit } from './evolution-evidence-contract.js';
@@ -39,7 +40,11 @@ export interface EvolutionAttemptIdentity {
   readonly budgetRevision: number;
 }
 
-export interface EvolutionRepository extends EvolutionRetryRepository, EvolutionGuidanceShadowRepository, EvolutionModelRouteRepository {
+export interface EvolutionRepository
+  extends EvolutionRetryRepository,
+    EvolutionGuidanceShadowRepository,
+    EvolutionModelRouteRepository,
+    EvolutionNudgeRepository {
   currentModelBudgetRevision(): number;
   modelCallBudget(
     workId: string,
@@ -112,7 +117,7 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly baselineCandidateId: string | null;
     readonly baselineEvaluationId: string | null;
     readonly suspendedEvaluationId: string | null;
-    readonly target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1';
+    readonly target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1' | 'IMPROVEMENT_NUDGE_V1';
     readonly profileBindingDigest: string | null;
     readonly cognitionUserMaxRounds: number | null;
     readonly baselinePolicyRevision: number;
@@ -385,8 +390,19 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly baselineResultJson: string | null;
     readonly candidateResultJson: string | null;
     readonly judgmentRef: string | null;
+    readonly nudgeFeedbackRef: string | null;
+    readonly nudgePresentedAtMs: number | null;
     readonly groupId: string;
-    readonly consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY' | 'MODEL_ROUTE_INTERPRETATION' | 'MODEL_ROUTE_CONSOLIDATION' | 'MODEL_ROUTE_QA';
+    readonly consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY' | 'MODEL_ROUTE_INTERPRETATION' | 'MODEL_ROUTE_CONSOLIDATION' | 'MODEL_ROUTE_QA' | 'NUDGE';
+  }[];
+  candidatePrediction(evaluationId: string): unknown;
+  calibrationRows(programmeId: string): readonly {
+    readonly evaluationId: string;
+    readonly unitId: string;
+    readonly validityGeneration: number;
+    readonly leftArm: 'BASELINE' | 'CANDIDATE';
+    readonly judgmentRef: string;
+    readonly predictedWinRate: number;
   }[];
   contextCandidateQaRows(evaluationId: string): readonly {
     readonly split: 'TRAINING' | 'VERIFICATION';
@@ -569,20 +585,6 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
   freezeContextRequalification(input: ContextRequalificationInput): void;
   activeContextObservationStartedAt(evaluationId: string): number | null;
   hasContextRenewal(evaluationId: string): boolean;
-  eligibleNudge(programmeId: string, nowMs: number): { readonly candidateId: string; readonly evaluationId: string; readonly promptRevision: number } | null;
-  nudgePresentation(
-    commandId: string,
-  ): { readonly programmeId: string; readonly candidateId: string; readonly promptRevision: number; readonly presentationId: string } | null;
-  nudgeFeedbackTarget(userId: string, presentationId: string): { readonly programmeId: string; readonly feedbackRef: string | null } | null;
-  attachNudgeFeedback(presentationId: string, expectedRef: string | null, sourceRevisionId: string): void;
-  recordNudgePresentation(input: {
-    readonly programmeId: string;
-    readonly candidateId: string;
-    readonly promptRevision: number;
-    readonly presentationId: string;
-    readonly commandId: string;
-    readonly nowMs: number;
-  }): void;
   latestContextEvaluationRunIds(programmeId: string): readonly string[];
   priorContextVerificationRunIds(programmeId: string): readonly string[];
   settleContextProposal(input: {

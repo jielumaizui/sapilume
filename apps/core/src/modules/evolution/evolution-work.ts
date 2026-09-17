@@ -4,6 +4,7 @@ import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import type { OwnerWorkClaim, OwnerWorkFailure } from '../../support/durable-work/owner-work-contract.js';
 import type { EvolutionDependency } from './evolution-persistence-contract.js';
 import type { NudgeFeedbackV1 } from '../source-evidence/nudge-feedback.js';
+import { reliabilityBins } from './evolution-calibration.js';
 import { BehaviorPolicyBundleSchema, contextQaDigest } from './behavior-policy.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
 import { SCAN_PAGE_LIMIT } from './evolution-discovery.js';
@@ -38,8 +39,11 @@ export class EvolutionWork extends EvolutionRequalificationWork {
 
   overview() {
     const programme = this.summary();
+    const { nudgeLimit, nudgeLimitRevision } = this.configurationCatalog.evolutionSettings();
     return {
       ...programme,
+      nudgeLimit,
+      nudgeLimitRevision,
       policy: programme.programmeId === null ? null : this.repository.policyState(programme.programmeId),
       shadow: programme.programmeId === null ? null : this.repository.currentShadow(programme.programmeId),
       nudge: this.eligibleNudge(Date.now()),
@@ -332,8 +336,17 @@ export class EvolutionWork extends EvolutionRequalificationWork {
   eligibleNudge(nowMs: number) {
     const programme = this.repository.findProgramme(this.userId);
     if (programme === null || !programme.enabled) return null;
-    const nudge = this.repository.eligibleNudge(programme.programmeId, nowMs);
+    const limit = this.configurationCatalog.evolutionSettings().nudgeLimit;
+    if (limit === 'OFF') return null;
+    const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
+    const policyMode = active !== null && this.validEvaluationDependencies(active.evaluationId) ? active.bundle.nudge.mode : 'NORMAL';
+    const mode = limit === 'QUIET' ? 'QUIET' : policyMode;
+    const nudge = this.repository.eligibleNudge(programme.programmeId, nowMs, mode);
     return nudge !== null && this.validEvaluationDependencies(nudge.evaluationId) ? nudge : null;
+  }
+
+  configureNudgeLimit(input: { readonly limit: 'OFF' | 'QUIET' | 'NORMAL'; readonly expectedRevision: number }): number {
+    return this.configurationCatalog.configureEvolutionNudgeLimit(input);
   }
 
   acknowledgeNudge(input: { readonly commandId: string; readonly candidateId: string; readonly promptRevision: number }) {
@@ -363,7 +376,11 @@ export class EvolutionWork extends EvolutionRequalificationWork {
         presentationId,
         commandId: input.commandId,
         nowMs,
+        mode: nudge.mode,
+        policyEvaluationId: this.repository.activeBehaviorPolicy(this.userId, nowMs)?.evaluationId ?? null,
+        eligibleAtMs: nudge.eligibleAtMs,
       });
+      this.settleNudgeObservations(programmeId, nowMs);
       return { presentationId };
     });
   }
@@ -413,6 +430,12 @@ export class EvolutionWork extends EvolutionRequalificationWork {
         scope: exactDataUseScope({ operation: programme.programmeId, source: sourceId }),
       });
       this.repository.attachNudgeFeedback(input.feedback.presentationId, target.feedbackRef, source.record.sourceRevisionId);
+      if (input.feedback.rating === 'MISSED_NEEDED_PROMPT') {
+        const evaluationId = this.repository.regressNudgeObservation(input.feedback.presentationId, source.record.sourceRevisionId, Date.now());
+        if (evaluationId !== null) this.rollbackAfterRegression(programme.programmeId, evaluationId, 'NUDGE_MISSED_NEEDED_PROMPT');
+      }
+      if (existing !== null) this.invalidateForFeedbackChange(sourceId, []);
+      this.settleNudgeObservations(programme.programmeId, Date.now());
       return { sourceRevisionId: source.record.sourceRevisionId };
     });
   }
@@ -429,6 +452,27 @@ export class EvolutionWork extends EvolutionRequalificationWork {
     const readable = evaluation.validUntilMs > Date.now() && evaluation.state !== 'INVALIDATED' && evaluation.state !== 'CANCELLED';
     const page = this.repository.evaluationJudgmentRows(evaluationId, afterOrdinal, limit + 1);
     const rows = page.slice(0, limit);
+    const programme = this.repository.findProgramme(this.userId);
+    const reliability = reliabilityBins(
+      (programme === null ? [] : this.repository.calibrationRows(programme.programmeId)).flatMap((row) => {
+        const judgment = this.sourceEvidence.readPairedJudgment(row.judgmentRef);
+        if (
+          judgment?.evaluationId !== row.evaluationId ||
+          judgment.unitId !== row.unitId ||
+          judgment.validityGeneration !== row.validityGeneration ||
+          (judgment.choice !== 'A' && judgment.choice !== 'B')
+        )
+          return [];
+        return [
+          {
+            evaluationId: row.evaluationId,
+            unitId: row.unitId,
+            predictedWinRate: row.predictedWinRate,
+            won: (judgment.choice === 'A') === (row.leftArm === 'CANDIDATE'),
+          },
+        ];
+      }),
+    );
     return {
       evaluation: {
         evaluationId: evaluation.evaluationId,
@@ -453,6 +497,8 @@ export class EvolutionWork extends EvolutionRequalificationWork {
           readable && evaluation.intent !== 'RENEW_ACTIVE' && row.judgmentRef !== null ? this.sourceEvidence.readPairedJudgment(row.judgmentRef) : null;
         const acceptability =
           readable && evaluation.intent === 'RENEW_ACTIVE' && row.judgmentRef !== null ? this.sourceEvidence.readAcceptabilityJudgment(row.judgmentRef) : null;
+        const nudgeFeedback =
+          readable && row.consumer === 'NUDGE' && row.nudgeFeedbackRef !== null ? this.sourceEvidence.readNudgeFeedback(row.nudgeFeedbackRef) : null;
         const baseline = readable && row.baselineResultJson !== null ? (JSON.parse(row.baselineResultJson) as { content: string }) : null;
         const candidate = readable && row.candidateResultJson !== null ? (JSON.parse(row.candidateResultJson) as { content: string }) : null;
         const retryBaseline =
@@ -474,6 +520,8 @@ export class EvolutionWork extends EvolutionRequalificationWork {
           unitId: row.unitId,
           split: row.split,
           consumer: row.consumer,
+          nudgeRating: nudgeFeedback?.presentationId === row.unitId ? nudgeFeedback.rating : null,
+          nudgePresentedAtMs: row.consumer === 'NUDGE' ? row.nudgePresentedAtMs : null,
           retryComparison:
             retryBaseline === null || retryCandidate === null
               ? null
@@ -505,6 +553,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
         };
       }),
       nextOrdinal: page.length > limit ? rows[rows.length - 1]!.ordinal : null,
+      reliability,
     };
   }
 

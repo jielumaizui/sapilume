@@ -2,6 +2,8 @@ import { type ConfigurationStore, ConfigurationValueInvalid } from '../../applic
 
 const ENABLED_KEY = 'evolution.enabled';
 const REMOTE_BUDGET_KEY = 'evolution.remote_attempt_budget';
+const NUDGE_LIMIT_KEY = 'evolution.nudge_limit';
+export type NudgeLimit = 'OFF' | 'QUIET' | 'NORMAL';
 
 export class EvolutionConfiguration {
   constructor(private readonly store: ConfigurationStore) {}
@@ -9,6 +11,10 @@ export class EvolutionConfiguration {
   read() {
     const enabled = this.store.readValue(ENABLED_KEY);
     const budget = this.store.readValue(REMOTE_BUDGET_KEY);
+    const limit = this.store.readValue(NUDGE_LIMIT_KEY);
+    const parsedLimit: unknown = limit?.valueJson == null ? 'NORMAL' : JSON.parse(limit.valueJson);
+    if (parsedLimit !== 'OFF' && parsedLimit !== 'QUIET' && parsedLimit !== 'NORMAL')
+      throw new ConfigurationValueInvalid(NUDGE_LIMIT_KEY, 'stored value is outside its typed bounds');
     const readNumber = (key: string, valueJson: string | null | undefined, minimum: number, maximum: number) => {
       if (valueJson === null || valueJson === undefined) return minimum;
       const value: unknown = JSON.parse(valueJson);
@@ -22,6 +28,8 @@ export class EvolutionConfiguration {
       remoteAttemptBudget: readNumber(REMOTE_BUDGET_KEY, budget?.valueJson, 0, 20),
       enabledRevision: enabled?.revision ?? 0,
       budgetRevision: budget?.revision ?? 0,
+      nudgeLimit: parsedLimit as NudgeLimit,
+      nudgeLimitRevision: limit?.revision ?? 0,
     };
   }
 
@@ -48,6 +56,16 @@ export class EvolutionConfiguration {
         expectedRevision: current.budgetRevision,
         applyMode: 'HOT',
       });
+    });
+  }
+
+  configureNudgeLimit(input: { readonly limit: NudgeLimit; readonly expectedRevision: number }): number {
+    if (!['OFF', 'QUIET', 'NORMAL'].includes(input.limit)) throw new ConfigurationValueInvalid(NUDGE_LIMIT_KEY, 'invalid nudge limit');
+    return this.store.saveValue({
+      key: NUDGE_LIMIT_KEY,
+      valueJson: JSON.stringify(input.limit),
+      expectedRevision: input.expectedRevision,
+      applyMode: 'HOT',
     });
   }
 }

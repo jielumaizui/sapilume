@@ -593,6 +593,20 @@ test('projects P4 slices from the exact current matrix and rejects false complet
   status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0037_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
   status.p4_execution.restoreSchemaClassificationSha256 = 'e'.repeat(64);
   assert.match(validateP2Standing(snapshot).join('\n'), /classification digest drifted/u);
+
+  status.p4_execution.restoreSchemaClassificationSha256 = 'd'.repeat(64);
+  for (const slice of ['02', '03', '04', '05', '06']) status.p4_execution.local_slice_status[slice] = 'IMPLEMENTED';
+  status.current_slice = 'P4_06_IMPLEMENTED';
+  status.next_slice = 'P4_07_NOT_STARTED';
+  status.phase = 'P4_06_IMPLEMENTED_PROJECTED';
+  status.product_source = 'P4_06_IMPLEMENTED_PROJECTED';
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0042_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  snapshot.migrationIds = Array.from({ length: 42 }, (_, index) => index + 1);
+  snapshot.restoreSchemaClassification.registry.schemaVersion = 42;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
+  assert.deepEqual(validateP2Standing(snapshot), []);
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0041_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  assert.match(validateP2Standing(snapshot).join('\n'), /active migrations do not match the P4/u);
 });
 
 test('derives the C-in-progress summary from the reliability matrix and rejects a hand-edited summary', () => {

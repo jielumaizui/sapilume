@@ -5,7 +5,7 @@ export const NudgeFeedbackV1Schema = z
     kind: z.literal('NudgeFeedbackV1'),
     feedbackId: z.string().uuid(),
     presentationId: z.string().uuid(),
-    rating: z.enum(['USEFUL', 'TOO_FREQUENT']),
+    rating: z.enum(['USEFUL', 'TOO_FREQUENT', 'MISSED_NEEDED_PROMPT', 'QUIET_BETTER', 'NORMAL_BETTER', 'BOTH_BAD', 'UNKNOWN']),
     note: z.string().refine((value) => [...value].length <= 1_000),
     reportedBy: z.literal('USER'),
   })

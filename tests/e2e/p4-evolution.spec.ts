@@ -7,6 +7,10 @@ test('opens the real improvement page, enables scoped analysis, and stops it', a
   await expect(page.getByText('Off', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Enable local analysis' }).click();
   await expect(page.getByText('On', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Improvement prompt limit' }).selectOption('QUIET');
+  await page.getByRole('button', { name: 'Save prompt limit' }).click();
+  await page.reload();
+  await expect(page.getByRole('combobox', { name: 'Improvement prompt limit' })).toHaveValue('QUIET');
   await page.getByRole('button', { name: 'Candidates and evaluations' }).click();
   await expect(page.getByText('No eligible real feedback has been evaluated yet.')).toBeVisible();
   await page.getByRole('button', { name: 'Findings' }).click();

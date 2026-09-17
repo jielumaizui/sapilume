@@ -215,10 +215,68 @@ test('judges and approves a real Context candidate in the browser, then the next
     url.pathname = '/improvements';
     await page.goto(url.href);
     await expect(page.getByRole('heading', { name: 'Improvement programme' })).toBeVisible();
+    const nudge = page.getByText('An improvement based on authorized facts is ready to review.');
+    await expect(nudge).toBeVisible();
+    await nudge.scrollIntoViewIfNeeded();
+    await page.getByRole('button', { name: 'Too frequent · Use for this improvement programme' }).click();
+    await expect
+      .poll(() => core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_nudge_presentations WHERE feedback_ref IS NOT NULL')?.count)
+      .toBe(1);
+    await expect(page.getByRole('button', { name: 'Too frequent · Use for this improvement programme' })).toHaveCount(0);
+    // A second eligible suggestion isolates the page's presentation identity from the first feedback.
+    const secondCandidateId = randomUUID();
+    const secondEvaluationId = randomUUID();
+    core.stack.db.run(
+      `INSERT INTO ev_candidates (candidate_id, programme_id, parent_candidate_id, target, bundle_json,
+         payload_digest, training_evaluation_id, prediction_json, rationale_code, binding_json,
+         producer_version, created_at_ms, proposal_expires_at_ms)
+       SELECT ?, programme_id, candidate_id, target, bundle_json, payload_digest, ?, prediction_json,
+              rationale_code, binding_json, producer_version, ?, proposal_expires_at_ms
+       FROM ev_candidates WHERE candidate_id = ?`,
+      secondCandidateId,
+      secondEvaluationId,
+      Date.now() - 1,
+      evaluation.candidate_id,
+    );
+    core.stack.db.run(
+      `INSERT INTO ev_evaluations (evaluation_id, programme_id, mode, intent, target, candidate_id,
+         baseline_candidate_id, state, result_json, metric_version, revision, validity_generation,
+         valid_until_ms, restore_epoch, activation_precondition_json, execution_binding_json,
+         input_validity_json, created_at_ms, updated_at_ms)
+       SELECT ?, programme_id, mode, intent, target, ?, baseline_candidate_id, 'PASS', result_json,
+              metric_version, revision, validity_generation, valid_until_ms, restore_epoch,
+              activation_precondition_json, execution_binding_json, input_validity_json, ?, ?
+       FROM ev_evaluations WHERE evaluation_id = ?`,
+      secondEvaluationId,
+      secondCandidateId,
+      Date.now() - 1,
+      Date.now() - 1,
+      evaluation.evaluation_id,
+    );
+    core.stack.db.run('UPDATE ev_nudge_presentations SET presented_at_ms = ? WHERE candidate_id = ?', Date.now() - 15 * 86_400_000, evaluation.candidate_id);
+    expect(core.stack.evolution.eligibleNudge(Date.now())).toMatchObject({ candidateId: secondCandidateId, mode: 'NORMAL' });
+    await page.getByRole('combobox', { name: 'Improvement prompt limit' }).selectOption('QUIET');
+    await page.getByRole('button', { name: 'Save prompt limit' }).click();
+    await expect.poll(() => core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_nudge_presentations')?.count).toBe(2);
+    const secondPresentation = core.stack.db.get<{ candidateId: string; mode: 'NORMAL' | 'QUIET'; feedbackRef: string | null }>(
+      `SELECT candidate_id AS candidateId, mode, feedback_ref AS feedbackRef
+       FROM ev_nudge_presentations ORDER BY presented_at_ms DESC LIMIT 1`,
+    );
+    expect(secondPresentation).toMatchObject({ candidateId: secondCandidateId, feedbackRef: null });
+    const secondFeedbackLabel =
+      secondPresentation!.mode === 'QUIET'
+        ? 'I missed a prompt I needed · Use for this improvement programme'
+        : 'Too frequent · Use for this improvement programme';
+    await expect(page.getByRole('button', { name: secondFeedbackLabel })).toBeVisible();
+    await page.getByRole('button', { name: secondFeedbackLabel }).click();
+    await expect
+      .poll(() => core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_nudge_presentations WHERE feedback_ref IS NOT NULL')?.count)
+      .toBe(2);
     await page.getByRole('button', { name: 'Candidates and evaluations' }).click();
     await page
+      .getByRole('listitem')
+      .filter({ hasText: evaluation.evaluation_id })
       .getByRole('button', { name: /View evaluation/u })
-      .first()
       .click();
     await expect(page.getByRole('heading', { name: 'Independent blind judgment · Awaiting judgment' })).toBeVisible();
     await expect(page.getByText('Candidate was A')).toHaveCount(0);
@@ -269,8 +327,9 @@ test('judges and approves a real Context candidate in the browser, then the next
     await page.reload();
     await page.getByRole('button', { name: 'Candidates and evaluations' }).click();
     await page
+      .getByRole('listitem')
+      .filter({ hasText: evaluation.evaluation_id })
       .getByRole('button', { name: /View evaluation/u })
-      .first()
       .click();
     await expect(page.getByRole('button', { name: 'Approve for future Runs' })).toBeVisible();
     await page.getByRole('button', { name: 'Approve for future Runs' }).click();

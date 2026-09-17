@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ConfigurationRevisionConflict } from '../../application/configuration-store.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { EvolutionCommandConflict, ModelRouteBusy } from '../../modules/evolution/evolution.js';
 import { EvolutionInputUnavailable } from '../../modules/evolution/evolution-comparison.js';
@@ -19,6 +20,8 @@ import {
   EvolutionNudgeAckResponseSchema,
   EvolutionNudgeFeedbackCommandSchema,
   EvolutionNudgeFeedbackResponseSchema,
+  EvolutionNudgeLimitCommandSchema,
+  EvolutionNudgeLimitResponseSchema,
   EvolutionOverviewResponseSchema,
   EvolutionRollbackCommandSchema,
   EvolutionRollbackResponseSchema,
@@ -124,7 +127,9 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
             ? options.evolution.createCognitionGuidanceEvaluation(parsed.data)
             : parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'COGNITION_RETRY_BUDGET_V1'
               ? options.evolution.createCognitionRetryEvaluation(parsed.data)
-              : options.evolution.createContextEvaluation(parsed.data),
+              : parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'IMPROVEMENT_NUDGE_V1'
+                ? options.evolution.createNudgeEvaluation(parsed.data)
+                : options.evolution.createContextEvaluation(parsed.data),
       );
       if (result.workId !== null) reply.code(202);
       return result;
@@ -298,6 +303,17 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
       if (error instanceof EvolutionCommandConflict || error instanceof CognitionModelCallAborted)
         return sendError(reply, 409, 'EVOLUTION_QA_QUALIFICATION_CONFLICT');
       if (error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelTransientFailure) return sendError(reply, 502, error.code);
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/evolution/nudges/limit', async (request, reply) => {
+    const parsed = EvolutionNudgeLimitCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_NUDGE_LIMIT_INVALID');
+    try {
+      return EvolutionNudgeLimitResponseSchema.parse({ revision: options.evolution.configureNudgeLimit(parsed.data) });
+    } catch (error) {
+      if (error instanceof ConfigurationRevisionConflict) return sendError(reply, 409, 'EVOLUTION_NUDGE_LIMIT_CONFLICT');
       throw error;
     }
   });

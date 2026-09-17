@@ -12,7 +12,12 @@ function evaluationCreateCommand(
   overview: EvolutionOverviewResponse | null,
   intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE',
   inputScope: EvaluationInputScope = { kind: 'DISCOVERED' },
-  component: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1' = 'CONTEXT_SELECTION_V1',
+  component:
+    | 'CONTEXT_SELECTION_V1'
+    | 'COGNITION_GUIDANCE_V1'
+    | 'COGNITION_RETRY_BUDGET_V1'
+    | 'SAPILUME_LLM_ROUTE_V1'
+    | 'IMPROVEMENT_NUDGE_V1' = 'CONTEXT_SELECTION_V1',
 ): EvolutionEvaluationCreateCommand | null {
   if (!overview?.enabled || overview.policy === null) return null;
   const common = {
@@ -84,7 +89,12 @@ export function EvaluationCreationActions({
   const createEvaluation = (
     intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE',
     inputScope: EvaluationInputScope = { kind: 'DISCOVERED' },
-    component: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1' = 'CONTEXT_SELECTION_V1',
+    component:
+      | 'CONTEXT_SELECTION_V1'
+      | 'COGNITION_GUIDANCE_V1'
+      | 'COGNITION_RETRY_BUDGET_V1'
+      | 'SAPILUME_LLM_ROUTE_V1'
+      | 'IMPROVEMENT_NUDGE_V1' = 'CONTEXT_SELECTION_V1',
   ) => {
     const requested = evaluationCreateCommand(overview, intent, inputScope, component);
     if (requested === null) return;
@@ -163,9 +173,14 @@ export function EvaluationCreationActions({
         <button type="button" disabled={busy} onClick={() => createEvaluation('NEW_CANDIDATE', { kind: 'DISCOVERED' }, 'COGNITION_RETRY_BUDGET_V1')}>
           {label('createRetryEvaluation')}
         </button>
-        {overview.policy.state === 'ACTIVE' &&
-        overview.policy.activeCandidateId !== null &&
-        (overview.activeTarget === 'CONTEXT_SELECTION_V1' || overview.activeTarget === 'SAPILUME_LLM_ROUTE_V1') ? (
+        <button
+          type="button"
+          disabled={busy || overview.nudgeLimit !== 'NORMAL'}
+          onClick={() => createEvaluation('NEW_CANDIDATE', { kind: 'DISCOVERED' }, 'IMPROVEMENT_NUDGE_V1')}
+        >
+          {label('createNudgeEvaluation')}
+        </button>
+        {overview.policy.state === 'ACTIVE' && overview.policy.activeCandidateId !== null ? (
           <button
             type="button"
             disabled={busy}

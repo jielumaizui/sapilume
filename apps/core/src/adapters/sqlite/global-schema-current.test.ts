@@ -68,6 +68,7 @@ const GLOBAL_MIGRATION_NAMES = [
   'p4_context_remote_evaluation',
   'p4_cognition_evolution',
   'p4_model_route_activation',
+  'p4_nudge_target',
 ] as const;
 
 function databaseAtVersion31() {
@@ -116,13 +117,14 @@ describe('sapilume-global-v1 current schema', () => {
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+      42,
     ]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 41,
+      schema_version: 42,
     });
 
     const ledger = database.all<{
@@ -432,7 +434,7 @@ describe('sapilume-global-v1 current schema', () => {
     insertLlmProfile(database, { profileId: 'active-null', state: 'active', generation: 3, capabilityFingerprint: null });
     insertLlmProfile(database, { profileId: 'retired-null', state: 'retired', generation: 4, capabilityFingerprint: null });
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]);
     expect(
       database.all(
         `SELECT profile_id, state, generation, capability_fingerprint
@@ -463,7 +465,7 @@ describe('sapilume-global-v1 current schema', () => {
     const capabilityFingerprint = `sha256:${'c'.repeat(64)}`;
     insertLlmProfile(database, { profileId: 'active-capable', state: 'active', generation: 5, capabilityFingerprint });
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42]);
     const repository = new SqliteModelProfileRepository(database);
     expect(repository.listProfiles()[0]).toMatchObject({
       profileId: 'active-capable',
@@ -587,7 +589,7 @@ describe('sapilume-global-v1 current schema', () => {
     );
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
     ]);
     expect(
       database.all(
@@ -797,7 +799,7 @@ describe('sapilume-global-v1 current schema', () => {
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+      14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     const expectedRetainedProfileIds = [
@@ -988,6 +990,60 @@ describe('sapilume-global-v1 current schema', () => {
     expect(database.get(`SELECT historical_model_role, call_kind FROM cg_model_calls WHERE model_call_id = 'model-call-1'`)).toEqual({
       historical_model_role: 'INTERPRETATION',
       call_kind: 'INTERPRETATION',
+    });
+  });
+
+  it('upgrades populated EV references from 0041 to the fifth target without orphaning rows', () => {
+    const migrationDirectory = temporaryDirectory();
+    for (const [index, suffix] of GLOBAL_MIGRATION_NAMES.slice(0, 41).entries()) {
+      const name = `${String(index + 1).padStart(4, '0')}_${suffix}.sql`;
+      copyFileSync(join(defaultMigrationsDir, name), join(migrationDirectory, name));
+    }
+    const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+    expect(runMigrations(database, migrationDirectory)).toHaveLength(41);
+    database.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");
+    database.run("INSERT INTO ev_programme (user_id, programme_id, created_at_ms, updated_at_ms) VALUES ('user-1', 'programme-1', 1, 1)");
+    database.run(
+      `INSERT INTO ev_candidates (candidate_id, programme_id, target, bundle_json, payload_digest,
+        training_evaluation_id, prediction_json, rationale_code, binding_json, producer_version, created_at_ms, proposal_expires_at_ms)
+       VALUES ('candidate-1', 'programme-1', 'CONTEXT_SELECTION_V1', '{}', 'digest', 'evaluation-1', '{}', 'test', '{}', 'test', 1, 100)`,
+    );
+    database.run(
+      `INSERT INTO ev_evaluations (evaluation_id, programme_id, mode, intent, target, candidate_id, state,
+        metric_version, valid_until_ms, restore_epoch, activation_precondition_json, execution_binding_json,
+        input_validity_json, created_at_ms, updated_at_ms)
+       VALUES ('evaluation-1', 'programme-1', 'OFFLINE', 'NEW_CANDIDATE', 'CONTEXT_SELECTION_V1', 'candidate-1',
+        'PASS', 'test', 100, 0, '{}', '{}', '{}', 1, 1)`,
+    );
+    database.run(
+      `INSERT INTO ev_evaluation_units
+         (evaluation_id, ordinal, unit_id, group_id, split, refs_json)
+       VALUES ('evaluation-1', 0, 'unit-1', 'group-1', 'VERIFICATION', '{}')`,
+    );
+    database.run(
+      `INSERT INTO ev_work
+         (work_id, evaluation_id, kind, state, next_due_at_ms, created_at_ms)
+       VALUES ('work-1', 'evaluation-1', 'EVALUATION', 'COMPLETED', 1, 1)`,
+    );
+    database.run(
+      `INSERT INTO ev_observations
+         (observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms)
+       VALUES ('observation-1', 'evaluation-1', 'candidate-1', 'ACTIVE', 'INCONCLUSIVE', 1, 2)`,
+    );
+    database.run(
+      `INSERT INTO ev_nudge_presentations
+         (presentation_id, programme_id, candidate_id, prompt_revision, mode, command_id, presented_at_ms)
+       VALUES ('presentation-1', 'programme-1', 'candidate-1', 1, 'NORMAL', 'command-1', 1)`,
+    );
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([42]);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(database.all<{ name: string }>("SELECT name FROM sqlite_schema WHERE sql LIKE '%_v41%' AND type IN ('table', 'index', 'trigger')")).toEqual([]);
+    expect(database.get("SELECT evaluation_id FROM ev_evaluation_units WHERE unit_id = 'unit-1'")).toEqual({ evaluation_id: 'evaluation-1' });
+    expect(database.get("SELECT evaluation_id FROM ev_work WHERE work_id = 'work-1'")).toEqual({ evaluation_id: 'evaluation-1' });
+    expect(database.get("SELECT candidate_id FROM ev_observations WHERE observation_id = 'observation-1'")).toEqual({ candidate_id: 'candidate-1' });
+    expect(database.get("SELECT candidate_id, policy_evaluation_id FROM ev_nudge_presentations WHERE presentation_id = 'presentation-1'")).toEqual({
+      candidate_id: 'candidate-1',
+      policy_evaluation_id: null,
     });
   });
 });

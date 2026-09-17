@@ -8,6 +8,7 @@ import { BehaviorPolicyBundleSchema, behaviorPolicyDigest, contextQaDigest } fro
 import { assessContextJudgments } from './context-evaluation-gate.js';
 import { assessGuidanceJudgments } from './cognition-guidance-gate.js';
 import { assessContextAcceptability } from './context-acceptability-gate.js';
+import { pairedCalibration } from './evolution-calibration.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
 import { EvolutionRouteLifecycle } from './evolution-route-lifecycle.js';
 import type { CognitionPolicySnapshot } from '../cognition/cognition-policy-port.js';
@@ -435,6 +436,10 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
         }
         return { row, choice: judgment?.choice ?? null };
       });
+      const calibration = pairedCalibration(
+        this.repository.candidatePrediction(input.judgment.evaluationId),
+        judged.map(({ row, choice }) => ({ split: row.split, choice, leftArm: row.leftArm })),
+      );
       const purposes = this.repository.modelRouteReadiness(input.judgment.evaluationId);
       const routeGates =
         purposes.length === 0
@@ -476,7 +481,7 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
         if (routeState === null) throw new EvolutionCommandConflict();
         const state = routeState;
         if (state !== 'PENDING')
-          this.repository.settleEvaluationJudgments(input.judgment.evaluationId, state, JSON.stringify({ purposes: routeGates }), Date.now());
+          this.repository.settleEvaluationJudgments(input.judgment.evaluationId, state, JSON.stringify({ purposes: routeGates, calibration }), Date.now());
         return { sourceRevisionId: source.record.sourceRevisionId, evaluationState: state === 'PENDING' ? 'AWAITING_JUDGMENT' : state };
       }
       const contextRows = judged.filter(({ row }) => row.consumer === 'CONTEXT');
@@ -543,7 +548,7 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
               purposes: routeGates,
             };
       if (gate.state !== 'PENDING') {
-        this.repository.settleEvaluationJudgments(input.judgment.evaluationId, gate.state, JSON.stringify(gate), Date.now());
+        this.repository.settleEvaluationJudgments(input.judgment.evaluationId, gate.state, JSON.stringify({ ...gate, calibration }), Date.now());
       }
       return { sourceRevisionId: source.record.sourceRevisionId, evaluationState: gate.state === 'PENDING' ? 'AWAITING_JUDGMENT' : gate.state };
     });
@@ -619,7 +624,8 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
         nowMs: Date.now(),
       });
       const gate = assessContextAcceptability(
-        this.repository.evaluationJudgmentRows(input.judgment.evaluationId).map((row) => {
+        this.repository.evaluationJudgmentRows(input.judgment.evaluationId).flatMap((row) => {
+          if (row.consumer === 'NUDGE') return [];
           const judgment = row.judgmentRef === null ? null : this.sourceEvidence.readAcceptabilityJudgment(row.judgmentRef);
           if (
             row.judgmentRef !== null &&
@@ -630,7 +636,7 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
           ) {
             throw new EvolutionCommandConflict();
           }
-          return { groupId: row.groupId, consumer: row.consumer, choice: judgment?.choice ?? null, ready: row.candidateResultJson !== null };
+          return [{ groupId: row.groupId, consumer: row.consumer, choice: judgment?.choice ?? null, ready: row.candidateResultJson !== null }];
         }),
       );
       if (gate.state !== 'PENDING') {

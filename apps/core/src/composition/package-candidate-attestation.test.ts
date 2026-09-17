@@ -69,6 +69,7 @@ describe('verified SAPKG01 candidate', () => {
     const repoRoot = resolve(fileURLToPath(new URL('../../../..', import.meta.url)));
     const executableSource = join(repoRoot, 'apps', 'core', 'dist', 'development-executable');
     const files = readSapkgTestFiles(executableSource);
+    const migrationPlan = JSON.parse(files.find(({ path }) => path === 'candidate/migration-plan.scj1')!.content.toString('utf8'));
     const descriptors = files.map(({ path, content, modeClass }) => ({
       path,
       bytes: content.length,
@@ -88,8 +89,8 @@ describe('verified SAPKG01 candidate', () => {
         arch: process.arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: 41, inputMax: 41, output: 41 },
-        migrationPlan: { schema: 'SAPKG_MIGRATION_PLAN_V1', family: 'sapilume-global-v1', inputMin: 41, inputMax: 41, output: 41, steps: [] },
+        databaseSchema: { family: 'sapilume-global-v1', inputMin: 42, inputMax: 42, output: 42 },
+        migrationPlan,
       },
     });
     const verified = readVerifiedSapkg01({ packagePath: built.packagePath, signerPublicKey: built.publicKey });
@@ -178,7 +179,7 @@ describe('verified SAPKG01 candidate', () => {
       challenge: randomBytes(32).toString('base64url'),
     });
 
-    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 41, toSchema: 41 }, uiSmoke: null });
+    expect(migrated).toMatchObject({ phase: 'MIGRATE', migration: { fromSchema: 42, toSchema: 42 }, uiSmoke: null });
     expect(migrated.restoreEpoch).toBe(5);
     expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });
     await expect(

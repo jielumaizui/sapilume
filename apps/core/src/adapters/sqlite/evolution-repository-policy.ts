@@ -199,7 +199,7 @@ export class SqliteEvolutionRepositoryPolicy {
         baselinePolicyRevision: number;
         baselineEvaluationId: string | null;
         suspendedEvaluationId: string | null;
-        target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1';
+        target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1' | 'IMPROVEMENT_NUDGE_V1';
         profileBindingDigest: string | null;
         cognitionUserMaxRounds: number | null;
         intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';

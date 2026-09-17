@@ -13,6 +13,15 @@ export const EvolutionConfigureCommandSchema = z
   .strict();
 export type EvolutionConfigureCommand = z.infer<typeof EvolutionConfigureCommandSchema>;
 
+export const EvolutionNudgeLimitCommandSchema = z
+  .object({
+    limit: z.enum(['OFF', 'QUIET', 'NORMAL']),
+    expectedRevision: z.number().int().nonnegative(),
+  })
+  .strict();
+export type EvolutionNudgeLimitCommand = z.infer<typeof EvolutionNudgeLimitCommandSchema>;
+export const EvolutionNudgeLimitResponseSchema = z.object({ revision: z.number().int().positive() }).strict();
+
 const EvaluationCreateBase = {
   commandId: z.string().uuid(),
   expectedCommandGeneration: z.number().int().nonnegative(),
@@ -43,6 +52,16 @@ export const EvolutionEvaluationCreateCommandSchema = z.union([
       expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
       intent: z.literal('NEW_CANDIDATE'),
       component: z.literal('COGNITION_RETRY_BUDGET_V1'),
+      inputScope: z.object({ kind: z.literal('DISCOVERED') }).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      commandId: EvaluationCreateBase.commandId,
+      expectedCommandGeneration: EvaluationCreateBase.expectedCommandGeneration,
+      expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
+      intent: z.literal('NEW_CANDIDATE'),
+      component: z.literal('IMPROVEMENT_NUDGE_V1'),
       inputScope: z.object({ kind: z.literal('DISCOVERED') }).strict(),
     })
     .strict(),
@@ -216,6 +235,8 @@ export const EvolutionRollbackResponseSchema = z
 
 export const EvolutionOverviewResponseSchema = z
   .object({
+    nudgeLimit: z.enum(['OFF', 'QUIET', 'NORMAL']),
+    nudgeLimitRevision: z.number().int().nonnegative(),
     programmeId: z.string().nullable(),
     enabled: z.boolean(),
     revision: z.number().int().nonnegative(),
@@ -224,7 +245,9 @@ export const EvolutionOverviewResponseSchema = z
     signalCount: z.number().int().nonnegative(),
     scanFailures: z.number().int().nonnegative(),
     scanErrorCode: z.string().nullable(),
-    activeTarget: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1']).nullable(),
+    activeTarget: z
+      .enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1', 'IMPROVEMENT_NUDGE_V1'])
+      .nullable(),
     routeRequalification: z
       .object({ profileId: z.string().min(1), generation: z.number().int().positive(), modelId: z.string().min(1), needsReverify: z.boolean() })
       .strict()
@@ -274,6 +297,8 @@ export const EvolutionOverviewResponseSchema = z
         candidateId: z.string().uuid(),
         evaluationId: z.string().uuid(),
         promptRevision: z.number().int().positive(),
+        mode: z.enum(['NORMAL', 'QUIET']),
+        eligibleAtMs: z.number().int().nonnegative(),
       })
       .strict()
       .nullable(),
@@ -311,7 +336,7 @@ export const EvolutionEvaluationDetailResponseSchema = z
     evaluation: z
       .object({
         evaluationId: z.string(),
-        target: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1']),
+        target: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1', 'IMPROVEMENT_NUDGE_V1']),
         state: z.string(),
         mode: z.enum(['OFFLINE', 'SHADOW']),
         intent: z.string(),
@@ -332,7 +357,7 @@ export const EvolutionEvaluationDetailResponseSchema = z
             ordinal: z.number().int(),
             unitId: z.string(),
             split: z.enum(['TRAINING', 'VERIFICATION']),
-            consumer: z.enum(['CONTEXT', 'CG_GUIDANCE', 'CG_RETRY', 'MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_CONSOLIDATION', 'MODEL_ROUTE_QA']),
+            consumer: z.enum(['CONTEXT', 'CG_GUIDANCE', 'CG_RETRY', 'MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_CONSOLIDATION', 'MODEL_ROUTE_QA', 'NUDGE']),
             retryComparison: z
               .object({
                 kind: z.enum(['INPUT_UNAVAILABLE', 'CENSORED', 'SAME_SUCCESS', 'RECOVERY_GAIN', 'RECOVERY_LOSS', 'REMAINED_FAILED']),
@@ -349,12 +374,34 @@ export const EvolutionEvaluationDetailResponseSchema = z
             judgmentRevision: z.number().int().nonnegative(),
             choice: z.enum(['A', 'B', 'TIE', 'BOTH_BAD', 'UNKNOWN']).nullable(),
             acceptabilityChoice: z.enum(['ACCEPTABLE', 'UNACCEPTABLE', 'HARMFUL', 'UNKNOWN']).nullable(),
+            nudgeRating: NudgeFeedbackV1Schema.shape.rating.nullable(),
+            nudgePresentedAtMs: z.number().int().nonnegative().nullable(),
             candidateSide: z.enum(['LEFT', 'RIGHT']).nullable(),
           })
           .strict(),
       )
       .max(5),
     nextOrdinal: z.number().int().nullable(),
+    reliability: z
+      .object({
+        state: z.enum(['INSUFFICIENT', 'READY']),
+        sampleCount: z.number().int().nonnegative(),
+        bins: z
+          .array(
+            z
+              .object({
+                lower: z.number().min(0).max(1),
+                upper: z.number().min(0).max(1),
+                count: z.number().int().nonnegative(),
+                predicted: z.number().min(0).max(1).nullable(),
+                observed: z.number().min(0).max(1).nullable(),
+              })
+              .strict(),
+          )
+          .length(5)
+          .nullable(),
+      })
+      .strict(),
   })
   .strict();
 export type EvolutionEvaluationDetailResponse = z.infer<typeof EvolutionEvaluationDetailResponseSchema>;

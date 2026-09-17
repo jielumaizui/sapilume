@@ -30,7 +30,12 @@ it('shows settled shadow counts and an interrupted shadow reason without offerin
   const render = (result: unknown) =>
     root.render(
       <EvaluationDetail
-        detail={EvolutionEvaluationDetailResponseSchema.parse({ evaluation: { ...evaluation, result }, units: [], nextOrdinal: null })}
+        detail={EvolutionEvaluationDetailResponseSchema.parse({
+          evaluation: { ...evaluation, result },
+          units: [],
+          nextOrdinal: null,
+          reliability: { state: 'INSUFFICIENT', sampleCount: 0, bins: null },
+        })}
         drafts={{}}
         setDrafts={() => undefined}
         busy={false}
@@ -93,10 +98,13 @@ it('submits a user judgment against the displayed evaluation and unit revisions'
         judgmentRevision: 2,
         choice: null,
         acceptabilityChoice: null,
+        nudgeRating: null,
+        nudgePresentedAtMs: null,
         candidateSide: 'RIGHT',
       },
     ],
     nextOrdinal: 1,
+    reliability: { state: 'INSUFFICIENT', sampleCount: 0, bins: null },
   });
   function DetailWithDrafts() {
     const [drafts, setDrafts] = useState<Record<string, Draft>>({});
@@ -195,6 +203,8 @@ it('offers separate shadow observation and explicit approval for a passing candi
     },
     shadow: null,
     nudge: null,
+    nudgeLimit: 'NORMAL',
+    nudgeLimitRevision: 0,
   });
   const evaluation = {
     evaluationId: 'passing-evaluation',
@@ -217,7 +227,12 @@ it('offers separate shadow observation and explicit approval for a passing candi
   const render = (intent: string, target = 'CONTEXT_SELECTION_V1') =>
     root.render(
       <EvaluationDetail
-        detail={EvolutionEvaluationDetailResponseSchema.parse({ evaluation: { ...evaluation, intent, target }, units: [], nextOrdinal: null })}
+        detail={EvolutionEvaluationDetailResponseSchema.parse({
+          evaluation: { ...evaluation, intent, target },
+          units: [],
+          nextOrdinal: null,
+          reliability: { state: 'INSUFFICIENT', sampleCount: 0, bins: null },
+        })}
         drafts={{}}
         setDrafts={() => undefined}
         busy={false}
@@ -297,6 +312,8 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
     },
     shadow: null,
     nudge: null,
+    nudgeLimit: 'NORMAL',
+    nudgeLimitRevision: 0,
   });
   const detail = EvolutionEvaluationDetailResponseSchema.parse({
     evaluation: {
@@ -327,10 +344,13 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
         judgmentRevision: 0,
         choice: null,
         acceptabilityChoice: null,
+        nudgeRating: null,
+        nudgePresentedAtMs: null,
         candidateSide: null,
       },
     ],
     nextOrdinal: null,
+    reliability: { state: 'INSUFFICIENT', sampleCount: 0, bins: null },
   });
   const container = document.createElement('div');
   document.body.append(container);
@@ -434,6 +454,8 @@ it('shows route consumers and the exact candidate profile in a mixed Context app
     },
     shadow: null,
     nudge: null,
+    nudgeLimit: 'NORMAL',
+    nudgeLimitRevision: 0,
   });
   const detail = EvolutionEvaluationDetailResponseSchema.parse({
     evaluation: {
@@ -463,9 +485,12 @@ it('shows route consumers and the exact candidate profile in a mixed Context app
       judgmentRevision: 0,
       choice: null,
       acceptabilityChoice: null,
+      nudgeRating: null,
+      nudgePresentedAtMs: null,
       candidateSide: 'RIGHT',
     })),
     nextOrdinal: null,
+    reliability: { state: 'INSUFFICIENT', sampleCount: 0, bins: null },
   });
   try {
     await act(async () =>

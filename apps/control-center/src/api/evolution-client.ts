@@ -18,6 +18,8 @@ import {
   EvolutionNudgeAckResponseSchema,
   type EvolutionNudgeFeedbackCommand,
   EvolutionNudgeFeedbackResponseSchema,
+  type EvolutionNudgeLimitCommand,
+  EvolutionNudgeLimitResponseSchema,
   EvolutionJudgmentResponseSchema,
   type EvolutionOverviewResponse,
   EvolutionOverviewResponseSchema,
@@ -150,6 +152,12 @@ export class EvolutionClient {
   nudgeFeedback(input: EvolutionNudgeFeedbackCommand) {
     return this.transport.enqueueCommand('evolution', async () =>
       EvolutionNudgeFeedbackResponseSchema.parse(await this.transport.command('/api/v1/evolution/nudges/feedback', input)),
+    );
+  }
+
+  configureNudgeLimit(input: EvolutionNudgeLimitCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionNudgeLimitResponseSchema.parse(await this.transport.command('/api/v1/evolution/nudges/limit', input)),
     );
   }
 }

@@ -3,6 +3,20 @@ import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/
 import { SqliteEvolutionRepositoryPolicy } from './evolution-repository-policy.js';
 
 export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionRepositoryPolicy {
+  hasNudgeLineage(candidateId: string): boolean {
+    return (
+      this.db.get<{ count: number }>(
+        `WITH RECURSIVE lineage(candidate_id, parent_candidate_id, target, depth) AS (
+         SELECT candidate_id, parent_candidate_id, target, 0 FROM ev_candidates WHERE candidate_id = ?
+         UNION ALL
+         SELECT parent.candidate_id, parent.parent_candidate_id, parent.target, lineage.depth + 1
+         FROM ev_candidates AS parent JOIN lineage ON parent.candidate_id = lineage.parent_candidate_id
+         WHERE lineage.depth < 100
+       ) SELECT COUNT(*) AS count FROM lineage WHERE target = 'IMPROVEMENT_NUDGE_V1'`,
+        candidateId,
+      )?.count !== 0
+    );
+  }
   captureContextShadowFrame(input: {
     readonly programmeId: string;
     readonly runId: string;
@@ -131,6 +145,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
   }): number {
     const prior = this.policyState(input.programmeId);
     if (prior.revision !== input.expectedPolicyRevision) throw new Error('EVOLUTION_POLICY_CONFLICT');
+    const nudge = this.hasNudgeLineage(input.candidateId);
     const changed = this.db.run(
       `UPDATE ev_policy_state SET revision = revision + 1, state = 'ACTIVE',
          active_candidate_id = ?, active_evaluation_id = ?, active_approval_id = ?,
@@ -151,13 +166,16 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     if (changed.changes !== 1) throw new Error('EVOLUTION_POLICY_CONFLICT');
     this.db.run(
       `INSERT INTO ev_observations (
-         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor
-       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1))`,
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor,
+         nudge_state, nudge_ends_at_ms
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1), ?, ?)`,
       input.approvalId,
       input.evaluationId,
       input.candidateId,
       input.nowMs,
       input.nowMs + 14 * 86_400_000,
+      nudge ? 'OBSERVING' : null,
+      nudge ? input.nowMs + 30 * 86_400_000 : null,
     );
     return prior.revision + 1;
   }
@@ -173,6 +191,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly approvalId: string;
     readonly nowMs: number;
   }): number {
+    const nudge = this.hasNudgeLineage(input.candidateId);
     const changed = this.db.run(
       `UPDATE ev_policy_state SET revision = revision + 1,
          active_evaluation_id = ?, active_approval_id = ?, owner_commit_refs_json = ?,
@@ -191,13 +210,16 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     if (changed.changes !== 1) throw new Error('EVOLUTION_POLICY_CONFLICT');
     this.db.run(
       `INSERT INTO ev_observations (
-         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor
-       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1))`,
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor,
+         nudge_state, nudge_ends_at_ms
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1), ?, ?)`,
       input.approvalId,
       input.evaluationId,
       input.candidateId,
       input.nowMs,
       input.nowMs + 14 * 86_400_000,
+      nudge ? 'OBSERVING' : null,
+      nudge ? input.nowMs + 30 * 86_400_000 : null,
     );
     return input.expectedPolicyRevision + 1;
   }
