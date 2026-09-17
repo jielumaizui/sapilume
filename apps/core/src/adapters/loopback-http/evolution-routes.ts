@@ -1,12 +1,18 @@
 import { z } from 'zod';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { EvolutionCommandConflict } from '../../modules/evolution/evolution.js';
+import { EvolutionInputUnavailable } from '../../modules/evolution/evolution-comparison.js';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
 import {
   EvolutionAcceptabilityCommandSchema,
   EvolutionActivateCommandSchema,
   EvolutionConfigureCommandSchema,
   EvolutionEvaluationDetailResponseSchema,
   EvolutionEvaluationListResponseSchema,
+  EvolutionEvaluationCancelCommandSchema,
+  EvolutionEvaluationCancelResponseSchema,
+  EvolutionEvaluationCreateCommandSchema,
+  EvolutionEvaluationCreateResponseSchema,
   EvolutionGrantCommandSchema,
   EvolutionJudgmentCommandSchema,
   EvolutionNudgeAckCommandSchema,
@@ -16,6 +22,10 @@ import {
   EvolutionOverviewResponseSchema,
   EvolutionRollbackCommandSchema,
   EvolutionRollbackResponseSchema,
+  EvolutionResumeCommandSchema,
+  EvolutionResumeResponseSchema,
+  EvolutionQualifySuspendedQaCommandSchema,
+  EvolutionQualifySuspendedQaResponseSchema,
   EvolutionShadowStartCommandSchema,
   EvolutionShadowCancelCommandSchema,
   EvolutionRequalifyCommandSchema,
@@ -23,9 +33,9 @@ import {
 } from './contracts/evolution.js';
 import type { VerticalRouteContext } from './route-context.js';
 
-type EvolutionRouteContext = VerticalRouteContext<'evolution' | 'dataLifecycle' | 'userControl' | 'sourceEvidence', 'requireWebSession'>;
+type EvolutionRouteContext = VerticalRouteContext<'evolution' | 'dataLifecycle' | 'userControl' | 'sourceEvidence', 'requireWebSession' | 'requestSignal'>;
 
-export function registerEvolutionRoutes({ app, options, requireWebSession, sendError }: EvolutionRouteContext): void {
+export function registerEvolutionRoutes({ app, options, requireWebSession, requestSignal, sendError }: EvolutionRouteContext): void {
   app.get('/api/v1/evolution', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     return EvolutionOverviewResponseSchema.parse(options.evolution.overview());
@@ -103,6 +113,21 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, sendE
     });
   });
 
+  app.post('/api/v1/evolution/evaluations', async (request, reply) => {
+    const parsed = EvolutionEvaluationCreateCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_EVALUATION_CREATE_INVALID');
+    try {
+      const result = EvolutionEvaluationCreateResponseSchema.parse(options.evolution.createContextEvaluation(parsed.data));
+      if (result.workId !== null) reply.code(202);
+      return result;
+    } catch (error) {
+      if (error instanceof EvolutionInputUnavailable) return sendError(reply, 422, error.code);
+      if (error instanceof EvolutionCommandConflict || (error instanceof Error && error.message === 'EVOLUTION_COMMAND_CAPACITY'))
+        return sendError(reply, 409, 'EVOLUTION_EVALUATION_CREATE_CONFLICT');
+      throw error;
+    }
+  });
+
   app.get('/api/v1/evolution/evaluations/:evaluationId', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const params = z.object({ evaluationId: z.string().uuid() }).safeParse(request.params);
@@ -114,6 +139,24 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, sendE
     const detail = options.evolution.evaluationDetail(params.data.evaluationId, query.data.afterOrdinal);
     if (detail === null) return sendError(reply, 404, 'EVOLUTION_EVALUATION_UNKNOWN');
     return EvolutionEvaluationDetailResponseSchema.parse(detail);
+  });
+
+  app.post('/api/v1/evolution/evaluations/:evaluationId/cancel', async (request, reply) => {
+    const params = z.object({ evaluationId: z.string().uuid() }).safeParse(request.params);
+    const parsed = EvolutionEvaluationCancelCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'EVOLUTION_EVALUATION_CANCEL_INVALID');
+    try {
+      return EvolutionEvaluationCancelResponseSchema.parse(
+        options.evolution.cancelEvaluation({
+          ...parsed.data,
+          evaluationId: params.data.evaluationId,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof EvolutionCommandConflict || (error instanceof Error && error.message === 'EVOLUTION_COMMAND_CAPACITY'))
+        return sendError(reply, 409, 'EVOLUTION_EVALUATION_CANCEL_CONFLICT');
+      throw error;
+    }
   });
 
   app.post('/api/v1/evolution/judgments', async (request, reply) => {
@@ -218,6 +261,34 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, sendE
       ) {
         return sendError(reply, 409, 'EVOLUTION_ROLLBACK_CONFLICT');
       }
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/evolution/policies/resume', async (request, reply) => {
+    const parsed = EvolutionResumeCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_RESUME_INVALID');
+    try {
+      return EvolutionResumeResponseSchema.parse(options.evolution.resumeContext(parsed.data));
+    } catch (error) {
+      if (error instanceof Error && error.message === 'BEHAVIOR_APPROVAL_CAPACITY') return sendError(reply, 409, error.message);
+      if (error instanceof EvolutionCommandConflict || (error instanceof Error && error.message === 'EVOLUTION_COMMAND_CAPACITY'))
+        return sendError(reply, 409, 'EVOLUTION_RESUME_CONFLICT');
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/evolution/policies/qualify-qa', async (request, reply) => {
+    const parsed = EvolutionQualifySuspendedQaCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_QA_QUALIFICATION_INVALID');
+    try {
+      return EvolutionQualifySuspendedQaResponseSchema.parse(
+        await options.evolution.qualifySuspendedContextQa({ ...parsed.data, signal: requestSignal(request) }),
+      );
+    } catch (error) {
+      if (error instanceof EvolutionCommandConflict || error instanceof CognitionModelCallAborted)
+        return sendError(reply, 409, 'EVOLUTION_QA_QUALIFICATION_CONFLICT');
+      if (error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelTransientFailure) return sendError(reply, 502, error.code);
       throw error;
     }
   });

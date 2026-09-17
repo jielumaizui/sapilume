@@ -1,6 +1,8 @@
 import Fastify, { type FastifyReply } from 'fastify';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { dataUseScopeAllAny } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { registerDataLifecycleRoutes } from './data-lifecycle-routes.js';
 
 describe('data lifecycle routes', () => {
@@ -76,5 +78,58 @@ describe('data lifecycle routes', () => {
     expect(response.statusCode).toBe(400);
     expect(response.json()).toEqual({ error: { code: 'DATA_USE_COMMAND_REQUIRES_OWNER_COMMAND' } });
     expect(grantUse).not.toHaveBeenCalled();
+  });
+
+  it('preauthorizes exact purposes for same-generation verified profiles without activating them', async () => {
+    const app = Fastify({ logger: false });
+    servers.push(app);
+    const destination = freezeModelDestination('https://models.example.test/v1/chat/completions');
+    if (destination === null) throw new Error('test destination missing');
+    const profile = {
+      profileId: 'verified-llm',
+      role: 'LLM' as const,
+      state: 'verified' as 'candidate' | 'verified' | 'active' | 'retired',
+      generation: 2,
+      capabilityFingerprint: `sha256:${'a'.repeat(64)}`,
+      destination,
+    };
+    const grantUse = vi.fn(() => ({ permissionId: 'grant-1', generation: 1, useKind: 'MODEL_PROCESSING' }));
+    registerDataLifecycleRoutes({
+      app,
+      options: {
+        dataLifecycle: { grantUse, listUseOverviews: () => [] },
+        userControl: { getState: () => ({ userId: 'user-1' }), listCognitionModelProfiles: () => [profile] },
+        transaction: (operation: () => unknown) => operation(),
+        activityLog: { record: vi.fn() },
+      },
+      requireWebSession: () => true,
+      sendError: (reply: FastifyReply, statusCode: number, code: string) => reply.code(statusCode).send({ error: { code } }),
+    } as unknown as Parameters<typeof registerDataLifecycleRoutes>[0]);
+    const grant = (purpose: string, generation = 2, role = 'LLM') =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/data-use-grants',
+        payload: {
+          useKind: 'MODEL_PROCESSING',
+          processingLocation: { mode: 'EXACT', value: 'REMOTE' },
+          provider: { mode: 'EXACT', value: profile.profileId },
+          profileGeneration: { mode: 'EXACT', value: generation },
+          modelRole: { mode: 'EXACT', value: role },
+          modelPurpose: { mode: 'EXACT', value: purpose },
+          destinationFingerprint: { mode: 'EXACT', value: modelDestinationFingerprint(destination) },
+        },
+      });
+
+    expect((await grant('EVOLUTION_EVALUATION')).statusCode).toBe(200);
+    expect((await grant('COGNITION_INTERPRETATION')).statusCode).toBe(200);
+    expect((await grant('EVOLUTION_EVALUATION', 1)).statusCode).toBe(409);
+    expect((await grant('EVOLUTION_EVALUATION', 2, 'EMBEDDING')).statusCode).toBe(409);
+    profile.state = 'candidate';
+    expect((await grant('EVOLUTION_EVALUATION')).statusCode).toBe(409);
+    profile.state = 'retired';
+    expect((await grant('EVOLUTION_EVALUATION')).statusCode).toBe(409);
+    profile.state = 'active';
+    expect((await grant('COGNITION_INTERPRETATION')).statusCode).toBe(200);
+    expect(grantUse).toHaveBeenCalledTimes(3);
   });
 });

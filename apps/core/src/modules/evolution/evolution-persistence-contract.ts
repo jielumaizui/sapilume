@@ -1,7 +1,11 @@
+import type { ContextSelectionPolicy } from '../context/context-contract.js';
+import type { BehaviorPolicyBundle } from './behavior-policy.js';
+
 export interface EvolutionProgramme {
   readonly programmeId: string;
   readonly enabled: boolean;
   readonly revision: number;
+  readonly commandGeneration: number;
   readonly dailyRemoteAttemptBudget: number;
   readonly scanSeSeq: number;
   readonly scanGrantDigest: string;
@@ -17,6 +21,18 @@ export interface FrozenContextEvaluationUnit {
   readonly split: 'TRAINING' | 'VERIFICATION';
   readonly feedbackRefs: readonly { readonly sourceRef: string; readonly sourceVersion: string }[];
   readonly runIds: readonly string[];
+  readonly packId?: string;
+  readonly controlledInput?: {
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+    readonly commandSourceId: string;
+    readonly commandSourceRevisionId: string;
+    readonly agentRegistrationId: string;
+    readonly maxItems: number;
+    readonly outputBudgetChars: number;
+    readonly expiresAtMs: number;
+  };
 }
 
 export interface EvolutionDependency {
@@ -26,7 +42,41 @@ export interface EvolutionDependency {
   readonly refGeneration: string;
 }
 
+export interface EvolutionAttemptIdentity {
+  readonly attemptId: string;
+  readonly workId: string;
+  readonly claimToken: string;
+  readonly unitKey: string;
+  readonly arm: 'BASELINE' | 'CANDIDATE' | 'SHARED' | 'QUALIFICATION';
+  readonly callKind: 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION';
+  readonly ordinal: number;
+  readonly profileId: string;
+  readonly profileGeneration: number;
+  readonly permissionId: string;
+  readonly permissionGeneration: number;
+  readonly destinationFingerprint: string;
+  readonly budgetRevision: number;
+}
+
 export interface EvolutionRepository {
+  currentModelBudgetRevision(): number;
+  modelCallBudget(
+    workId: string,
+    claimToken: string,
+    maxAttempts: number,
+    nowMs: number,
+  ): 'READY' | 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | 'CLAIM_STALE';
+  reserveModelAttempt(input: EvolutionAttemptIdentity, nowMs: number, authorized: () => boolean): void;
+  sendModelAttempt(attemptId: string, claimToken: string, nowMs: number, authorized: () => boolean): void;
+  settleModelAttempt(input: {
+    readonly attemptId: string;
+    readonly state: 'COMPLETED' | 'FAILED';
+    readonly inputTokens: number | null;
+    readonly outputTokens: number | null;
+    readonly latencyMs: number;
+    readonly errorCode: string | null;
+    readonly nowMs: number;
+  }): void;
   reclaimEvaluationHistoryQuantum(limit: number): 'SPACE' | 'PROGRESS' | 'BLOCKED';
   setScanError(programmeId: string, errorCode: string | null): void;
   transact<T>(operation: () => T): T;
@@ -92,7 +142,8 @@ export interface EvolutionRepository {
     readonly validUntilMs: number;
     readonly restoreEpoch: number;
     readonly payloadDigest: string;
-    readonly candidateBudgetPercent: 75 | 50;
+    readonly candidateBudgetPercent: 100 | 75 | 50;
+    readonly remote: boolean;
   } | null;
   currentShadow(programmeId: string): {
     readonly shadowId: string;
@@ -109,8 +160,9 @@ export interface EvolutionRepository {
   } | null;
   shadowEvaluationIdentity(evaluationId: string): {
     readonly programmeId: string;
-    readonly candidateBudgetPercent: 75 | 50;
+    readonly candidateBudgetPercent: 100 | 75 | 50;
     readonly baselineBudgetPercent: 100 | 75 | 50;
+    readonly remote: boolean;
   } | null;
   startContextShadow(input: {
     readonly shadowId: string;
@@ -121,6 +173,8 @@ export interface EvolutionRepository {
     readonly baselineEvaluationId: string | null;
     readonly baselinePolicyRevision: number;
     readonly baselineBudgetPercent: 100 | 75 | 50;
+    readonly baselineContextPolicy: BehaviorPolicyBundle['context'];
+    readonly remote: boolean;
     readonly nowMs: number;
     readonly validUntilMs: number;
     readonly restoreEpoch: number;
@@ -131,6 +185,7 @@ export interface EvolutionRepository {
     readonly packId: string;
     readonly baselineCandidateId: string | null;
     readonly baselineEvaluationId: string | null;
+    readonly dependencies: readonly EvolutionDependency[];
     readonly nowMs: number;
   }): void;
   shadowPendingUnits(evaluationId: string): readonly { readonly ordinal: number; readonly unitId: string; readonly runId: string; readonly packId: string }[];
@@ -168,17 +223,33 @@ export interface EvolutionRepository {
     readonly approvalId: string;
     readonly nowMs: number;
   }): number;
+  suspendContextPolicyForQa(input: {
+    readonly programmeId: string;
+    readonly evaluationId: string;
+    readonly expectedPolicyRevision: number;
+    readonly reasonCode: 'QA_QUALIFICATION_EXPIRED' | 'QA_BINDING_CHANGED';
+    readonly nowMs: number;
+  }): boolean;
+  resumeContextPolicy(input: {
+    readonly programmeId: string;
+    readonly evaluationId: string;
+    readonly candidateId: string;
+    readonly expectedPolicyRevision: number;
+    readonly approvalId: string;
+    readonly nowMs: number;
+  }): boolean;
   activeContextPolicy(
     userId: string,
     nowMs: number,
-  ): {
-    readonly candidateId: string;
-    readonly evaluationId: string;
-    readonly validityGeneration: number;
-    readonly payloadDigest: string;
-    readonly validUntilMs: number;
-    readonly optionalBudgetPercent: 75 | 50;
-  } | null;
+  ):
+    | ({
+        readonly candidateId: string;
+        readonly evaluationId: string;
+        readonly validityGeneration: number;
+        readonly payloadDigest: string;
+        readonly validUntilMs: number;
+      } & ContextSelectionPolicy)
+    | null;
   contextPolicyTokenValid(userId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number): boolean;
   frozenContextPolicy(
     userId: string,
@@ -187,7 +258,7 @@ export interface EvolutionRepository {
     validityGeneration: number,
     payloadDigest: string,
     nowMs: number,
-  ): 75 | 50 | null;
+  ): ContextSelectionPolicy | null;
   observeContextFeedback(input: {
     readonly programmeId: string;
     readonly evaluationId: string;
@@ -247,6 +318,12 @@ export interface EvolutionRepository {
     readonly judgmentRef: string | null;
   } | null;
   evaluationState(userId: string, evaluationId: string): string | null;
+  cancelOfflineEvaluation(input: {
+    readonly userId: string;
+    readonly evaluationId: string;
+    readonly expectedRevision: number;
+    readonly nowMs: number;
+  }): boolean;
   attachPairedJudgment(input: {
     readonly evaluationId: string;
     readonly ordinal: number;
@@ -281,6 +358,15 @@ export interface EvolutionRepository {
     readonly judgmentRef: string | null;
     readonly groupId: string;
   }[];
+  contextCandidateQaRows(evaluationId: string): readonly {
+    readonly split: 'TRAINING' | 'VERIFICATION';
+    readonly present: number;
+    readonly kind: string | null;
+    readonly mode: string | null;
+    readonly bindingDigest: string | null;
+    readonly providerFingerprint: string | null;
+    readonly providerFingerprintPresent: number;
+  }[];
   settleContextJudgments(evaluationId: string, state: 'PASS' | 'FAIL' | 'INSUFFICIENT', resultJson: string, nowMs: number): void;
   findProgramme(userId: string): EvolutionProgramme | null;
   currentRestoreEpoch(): number;
@@ -297,6 +383,7 @@ export interface EvolutionRepository {
       readonly evaluationId: string | null;
       readonly budgetPercent: 100 | 75 | 50;
       readonly policyRevision: number;
+      readonly contextPolicy?: BehaviorPolicyBundle['context'];
     };
     readonly units: readonly FrozenContextEvaluationUnit[];
     readonly dependencies: readonly EvolutionDependency[];
@@ -308,9 +395,16 @@ export interface EvolutionRepository {
     readonly nowMs: number;
     readonly validUntilMs: number;
     readonly restoreEpoch: number;
-    readonly baseline: { readonly candidateId: string; readonly evaluationId: string; readonly budgetPercent: 75 | 50; readonly policyRevision: number };
+    readonly baseline: {
+      readonly candidateId: string;
+      readonly evaluationId: string;
+      readonly budgetPercent: 100 | 75 | 50;
+      readonly policyRevision: number;
+      readonly contextPolicy?: BehaviorPolicyBundle['context'];
+    };
     readonly units: readonly FrozenContextEvaluationUnit[];
     readonly dependencies: readonly EvolutionDependency[];
+    readonly remote: boolean;
   }): void;
   trainingContextUnits(evaluationId: string): readonly FrozenContextEvaluationUnit[];
   contextEvaluationUnits(evaluationId: string): readonly (FrozenContextEvaluationUnit & { readonly ordinal: number })[];
@@ -322,14 +416,16 @@ export interface EvolutionRepository {
     readonly baselineBudgetPercent: 100 | 75 | 50;
     readonly intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
   } | null;
+  contextJudgmentObjective(evaluationId: string): 'QUALITY' | 'RESOURCE';
   contextBaseline(evaluationId: string): {
     readonly candidateId: string | null;
     readonly evaluationId: string | null;
     readonly budgetPercent: 100 | 75 | 50;
     readonly policyRevision: number;
+    readonly contextPolicy: BehaviorPolicyBundle['context'];
   };
   candidateTrainingEvaluationId(candidateId: string): string | null;
-  contextCandidateBudget(candidateId: string): 75 | 50 | null;
+  contextCandidatePolicy(candidateId: string): { readonly context: BehaviorPolicyBundle['context']; readonly remote: boolean } | null;
   freezeContextRequalification(input: {
     readonly evaluationId: string;
     readonly programmeId: string;
@@ -341,6 +437,7 @@ export interface EvolutionRepository {
     readonly restoreEpoch: number;
     readonly units: readonly FrozenContextEvaluationUnit[];
     readonly dependencies: readonly EvolutionDependency[];
+    readonly remote: boolean;
   }): void;
   activeContextObservationStartedAt(evaluationId: string): number | null;
   hasContextRenewal(evaluationId: string): boolean;
@@ -368,11 +465,85 @@ export interface EvolutionRepository {
     readonly payloadDigest: string | null;
     readonly validUntilMs: number;
     readonly reasonCode: string;
+    readonly nextStep: 'LOCAL' | 'SELECT';
     readonly parentCandidateId: string | null;
     readonly nowMs: number;
   }): void;
   recoverExpiredEvaluationClaims(nowMs: number): number;
   claimDueEvaluation(nowMs: number, claimToken: string, leaseUntilMs: number): string | null;
+  claimDueModelEvaluation(nowMs: number, claimToken: string, leaseUntilMs: number): string | null;
+  modelEvaluationStep(
+    workId: string,
+    claimToken: string,
+    nowMs: number,
+  ): {
+    readonly evaluationId: string;
+    readonly programmeId: string;
+    readonly mode: 'OFFLINE' | 'SHADOW';
+    readonly intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
+    readonly ordinal: number;
+    readonly nextStep: 'SELECT' | 'RERANK_BASELINE' | 'RERANK_CANDIDATE' | 'QA_BASELINE' | 'QA_CANDIDATE' | 'QUALIFY_CANDIDATE' | 'SETTLE';
+    readonly qualificationProgressJson: string | null;
+    readonly candidateBundleJson: string;
+    readonly baselineJson: string;
+    readonly validUntilMs: number;
+  } | null;
+  saveModelSelectionCut(input: {
+    readonly workId: string;
+    readonly claimToken: string;
+    readonly ordinal: number;
+    readonly baselineSelectionJson: string;
+    readonly candidateSelectionJson: string;
+    readonly baselineRemainingMs: number;
+    readonly candidateRemainingMs: number;
+    readonly dependencies: readonly EvolutionDependency[];
+    readonly nowMs: number;
+  }): boolean;
+  modelUnitSelections(
+    evaluationId: string,
+    ordinal: number,
+  ): {
+    readonly unitId: string;
+    readonly baselineSelectionJson: string;
+    readonly candidateSelectionJson: string;
+    readonly baselineRemainingMs: number;
+    readonly candidateRemainingMs: number;
+  } | null;
+  saveModelRerank(input: {
+    readonly workId: string;
+    readonly claimToken: string;
+    readonly ordinal: number;
+    readonly arm: 'BASELINE' | 'CANDIDATE';
+    readonly selectionJson: string;
+    readonly remainingMs: number;
+    readonly nowMs: number;
+  }): boolean;
+  saveModelListResult(input: {
+    readonly workId: string;
+    readonly claimToken: string;
+    readonly ordinal: number;
+    readonly arm: 'BASELINE' | 'CANDIDATE';
+    readonly resultJson: string;
+    readonly remainingMs: number;
+    readonly blindLeftArm: 'BASELINE' | 'CANDIDATE' | null;
+    readonly nowMs: number;
+  }): boolean;
+  modelEvaluationRows(evaluationId: string): readonly {
+    readonly split: 'TRAINING' | 'VERIFICATION';
+    readonly baselineReady: boolean;
+    readonly candidateReady: boolean;
+    readonly reason: string | null;
+  }[];
+  skipModelUnit(input: {
+    readonly workId: string;
+    readonly claimToken: string;
+    readonly ordinal: number;
+    readonly reasonCode: string;
+    readonly nowMs: number;
+  }): boolean;
+  deferModelStep(workId: string, claimToken: string, reason: 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED', nowMs: number): boolean;
+  beginModelQualification(workId: string, claimToken: string, progressJson: string, nowMs: number): boolean;
+  advanceModelQualification(workId: string, claimToken: string, progressJson: string | null, nowMs: number): boolean;
   renewEvaluationClaim(workId: string, claimToken: string, leaseUntilMs: number): boolean;
   evaluationClaimCurrent(workId: string, claimToken: string, nowMs: number): boolean;
   saveContextUnitResult(input: {
@@ -418,7 +589,7 @@ export interface EvolutionRepository {
   recordCommand(input: {
     commandId: string;
     programmeId: string;
-    kind: 'CONFIGURE' | 'ACTIVATE' | 'SHADOW_START' | 'SHADOW_CANCEL' | 'REQUALIFY';
+    kind: 'CONFIGURE' | 'ACTIVATE' | 'SHADOW_START' | 'SHADOW_CANCEL' | 'REQUALIFY' | 'EVALUATION_CREATE' | 'EVALUATION_CANCEL' | 'POLICY_RESUME';
     fingerprint: string;
     resultRef: string;
     nowMs: number;
@@ -442,7 +613,7 @@ export interface EvolutionRepository {
     sourceId: string;
     sourceRef: string;
     sourceVersion: string;
-    kind: 'IRRELEVANT_CONTEXT' | 'TOO_LONG';
+    kind: 'MISSING_CONTEXT' | 'IRRELEVANT_CONTEXT' | 'TOO_LONG' | 'TOO_SLOW';
     feedbackId: string;
     observedAtMs: number;
     receivedAtMs: number;

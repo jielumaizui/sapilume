@@ -31,7 +31,121 @@ const preRerankSelection = (): PreRerankCandidateSelection => ({
   },
 });
 
+const skip = (selection: PreRerankCandidateSelection): ContextCandidateSelection => ({
+  ...selection,
+  retrievalTrace: { ...selection.retrievalTrace, rerankCandidateCount: 0, rerankState: 'DISABLED_POLICY', rerankReceipt: null },
+});
+const selectPair = async () => [preRerankSelection(), preRerankSelection()] as const;
+
 describe('HybridRetrievalSelector shared Reranker composition', () => {
+  it('prepares one query embedding and sends both policy arms through one worker snapshot', async () => {
+    const prepare = vi.fn(async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }));
+    const workerPair = vi.fn(selectPair);
+    const rerank = vi.fn(async ({ selection }: { selection: PreRerankCandidateSelection }) => ({
+      ...selection,
+      retrievalTrace: { ...selection.retrievalTrace, rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE' as const, rerankReceipt: null },
+    }));
+    const selector = new HybridRetrievalSelector({
+      worker: { select: async () => preRerankSelection(), selectPair: workerPair, recheck: async () => true, close: async () => undefined },
+      embeddingQuery: { prepare },
+      reranker: { rerank, skip },
+      deadlineNowMs: () => 0,
+      wallNowMs: () => 100,
+    });
+
+    const [baseline, candidate] = await selector.selectPair({
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      queryText: 'same question',
+      terms: ['same', 'question'],
+      limit: 20,
+      deadlineMs: 1_000,
+      signal: new AbortController().signal,
+      purpose: 'EVOLUTION_EVALUATION',
+      embeddingAttempt: { beforeSend: vi.fn(), settle: vi.fn() },
+      arms: [
+        { weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 },
+        { weightMode: 'VECTOR_HEAVY', route: 'HYBRID_NO_RERANK', optionalBudgetPercent: 100 },
+      ],
+    });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(workerPair).toHaveBeenCalledTimes(1);
+    expect(workerPair).toHaveBeenCalledWith(
+      expect.objectContaining({
+        arms: [
+          { weightMode: 'EQUAL', vectorEnabled: true },
+          { weightMode: 'VECTOR_HEAVY', vectorEnabled: true },
+        ],
+      }),
+    );
+    expect(rerank).not.toHaveBeenCalled();
+    expect(baseline.retrievalTrace.eligibilityDigest).toBe(candidate.retrievalTrace.eligibilityDigest);
+    const attempt = { beforeSend: vi.fn(), settle: vi.fn() };
+    await selector.rerankEvaluationArm({
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      queryText: 'same question',
+      selection: baseline,
+      route: 'CURRENT',
+      deadlineMs: 1_000,
+      signal: new AbortController().signal,
+      attempt,
+    });
+    expect(rerank).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'EVOLUTION_EVALUATION', attempt, selection: baseline }));
+    await selector.rerankEvaluationArm({
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      queryText: 'same question',
+      selection: candidate,
+      route: 'HYBRID_NO_RERANK',
+      deadlineMs: 1_000,
+      signal: new AbortController().signal,
+      attempt,
+    });
+    expect(rerank).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['LEXICAL_ONLY', 'HYBRID_NO_RERANK'] as const)('keeps %s on the same worker without invoking disabled remote stages', async (route) => {
+    const prepare = vi.fn(async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }));
+    const workerSelect = vi.fn(async () => preRerankSelection());
+    const rerank = vi.fn(async ({ selection }: { selection: PreRerankCandidateSelection }) => skip(selection));
+    const selector = new HybridRetrievalSelector({
+      worker: { select: workerSelect, selectPair, recheck: async () => true, close: async () => undefined },
+      embeddingQuery: { prepare },
+      reranker: { rerank, skip },
+      deadlineNowMs: () => 0,
+      wallNowMs: () => 100,
+    });
+
+    const result = await selector.select({
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      queryText: 'context query',
+      terms: ['context'],
+      evaluatedAtMs: 10,
+      limit: 20,
+      deadlineMs: 1_000,
+      signal: new AbortController().signal,
+      route,
+      weightMode: 'VECTOR_HEAVY',
+    });
+
+    expect(workerSelect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        consumer: 'CONTEXT',
+        weightMode: 'VECTOR_HEAVY',
+        vectorState: route === 'LEXICAL_ONLY' ? 'DISABLED_POLICY' : 'DISABLED_INDEX',
+      }),
+    );
+    expect(prepare).toHaveBeenCalledTimes(route === 'LEXICAL_ONLY' ? 0 : 1);
+    expect(rerank).not.toHaveBeenCalled();
+    expect(result.retrievalTrace.rerankState).toBe('DISABLED_POLICY');
+  });
+
   it('rejects an unreachable relation-used mode from the selector boundary', async () => {
     const unreachable = preRerankSelection();
     const selector = new HybridRetrievalSelector({
@@ -44,11 +158,13 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
             relationState: 'USED',
           },
         }),
+        selectPair,
         recheck: async () => true,
         close: async () => undefined,
       },
       embeddingQuery: { prepare: async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }) },
       reranker: {
+        skip,
         rerank: async ({ selection }) => ({
           ...selection,
           retrievalTrace: { ...selection.retrievalTrace, rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null },
@@ -78,9 +194,10 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
       return preRerankSelection();
     });
     const selector = new HybridRetrievalSelector({
-      worker: { select: workerSelect, recheck: async () => true, close: async () => undefined },
+      worker: { select: workerSelect, selectPair, recheck: async () => true, close: async () => undefined },
       embeddingQuery: { prepare: async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }) },
       reranker: {
+        skip,
         rerank: async ({ selection }) => ({
           ...selection,
           retrievalTrace: { ...selection.retrievalTrace, rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE', rerankReceipt: null },
@@ -119,11 +236,12 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
     const selector = new HybridRetrievalSelector({
       worker: {
         select: async () => preRerankSelection(),
+        selectPair,
         recheck: async () => true,
         close: async () => undefined,
       },
       embeddingQuery: { prepare },
-      reranker: { rerank },
+      reranker: { rerank, skip },
       deadlineNowMs: () => 0,
       wallNowMs: () => 100,
     });
@@ -158,11 +276,11 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
         }) satisfies ContextCandidateSelection,
     );
     const selector = new HybridRetrievalSelector({
-      worker: { select: workerSelect, recheck: workerRecheck, close: async () => undefined },
+      worker: { select: workerSelect, selectPair, recheck: workerRecheck, close: async () => undefined },
       embeddingQuery: {
         prepare: async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }),
       },
-      reranker: { rerank },
+      reranker: { rerank, skip },
       deadlineNowMs: () => 0,
       wallNowMs: () => 100,
     });

@@ -232,8 +232,9 @@ describe('Run feedback owner transaction', () => {
       expectedFeedbackRevision: 1,
       feedback: { ...feedback, reasonCodes: ['MISSING_CONTEXT'], note: 'revised private note' },
     });
-    expect(core.stack.evolution.scanFeedback(Date.now())).toMatchObject({ state: 'SCANNED', scanned: 1, inserted: 0 });
-    expect(core.stack.evolution.summary().signalCount).toBe(0);
+    expect(core.stack.evolution.scanFeedback(Date.now())).toMatchObject({ state: 'SCANNED', scanned: 1, inserted: 1 });
+    expect(core.stack.evolution.summary().signalCount).toBe(1);
+    expect(core.stack.db.get<{ kind: string }>('SELECT kind FROM ev_signals')).toEqual({ kind: 'MISSING_CONTEXT' });
     core.stack.dataLifecycle.revokeGrant(grant.permissionId);
     expect(core.stack.evolution.scanFeedback(Date.now())).toMatchObject({ state: 'PERMISSION_REQUIRED', inserted: 0 });
   });

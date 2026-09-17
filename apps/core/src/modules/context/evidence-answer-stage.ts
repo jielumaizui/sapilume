@@ -3,6 +3,7 @@ import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
+import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
 import { type DataEligibilityPort, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile, ModelDestinationPolicy } from '../user-control/user-control-contract.js';
@@ -23,6 +24,10 @@ import {
   type EvidenceQaQualificationReceipt,
   type EvidenceQaQualificationRepository,
   type EvidenceQaQualificationStatus,
+  type EvaluationQaProfileRef,
+  type EvaluationQaQualificationPlan,
+  type EvaluationQaQualificationCaseInput,
+  type EvaluationQaQualificationSaveInput,
   evidenceAnswerRetrievalMode,
   executableEvidenceAnswerRetrievalModes,
 } from './evidence-answer-contract.js';
@@ -36,6 +41,8 @@ import {
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
 import { CONTEXT_RENDERER_VERSION } from './context-contract.js';
 import { CONTEXT_POLICY_SELECTION_VERSION } from './context-policy-selection.js';
+import { contextModelCallObserver } from './context-model-call-observer.js';
+import type { ContextRepository } from './context-contract.js';
 
 export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = 'hybrid-filter-first-v2';
 export const EVIDENCE_ANSWER_RELATION_POLICY_VERSION = 'accepted-relation-expansion-v1';
@@ -104,6 +111,8 @@ export class EvidenceAnswerStage {
       readonly adapterFactory: EvidenceAnswerAdapterFactory;
       readonly vectorBinding: () => EvidenceAnswerVectorBinding | null;
       readonly policyPayloadDigest: () => string;
+      readonly modelCallFacts: Pick<ContextRepository, 'modelCallSent' | 'modelCallSettled'>;
+      readonly modelCallRetentionDays: () => number;
       readonly nowMs: () => number;
       readonly deadlineNowMs: () => number;
     },
@@ -145,10 +154,10 @@ export class EvidenceAnswerStage {
     };
   }
 
-  isCurrent(answer: EvidenceAnswer): boolean {
+  isCurrent(answer: EvidenceAnswer, policyPayloadDigest?: string): boolean {
     if (answer.kind === 'EVIDENCE_LIST_ONLY') return true;
     const binding = this.bindingSnapshot();
-    if (binding === null || this.bindingDigest(binding, answer.retrievalMode) !== answer.bindingDigest) return false;
+    if (binding === null || this.bindingDigest(binding, answer.retrievalMode, policyPayloadDigest) !== answer.bindingDigest) return false;
     const access = this.access(binding.llm);
     if (access === null) return false;
     const qualification = this.dependencies.repository.latest(answer.bindingDigest, answer.retrievalMode);
@@ -169,7 +178,11 @@ export class EvidenceAnswerStage {
     return binding !== null && this.access(binding.llm) === null;
   }
 
-  async qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind; readonly signal: AbortSignal }): Promise<void> {
+  async qualify(input: {
+    readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+    readonly signal: AbortSignal;
+    readonly policyPayloadDigest?: string;
+  }): Promise<void> {
     const binding = this.bindingSnapshot();
     if (binding === null) throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'active LLM unavailable');
     const credential = await this.credential(binding.llm);
@@ -183,44 +196,52 @@ export class EvidenceAnswerStage {
     const modes = this.executableModes(binding);
     const qualifiedAtMs = this.dependencies.nowMs();
     const deadlineMs = Date.now() + binding.llm.limits.timeoutMs;
+    const attempt = contextModelCallObserver(
+      this.dependencies.modelCallFacts,
+      {
+        kind: 'QUALIFICATION',
+        id: randomUUID(),
+        expiresAtMs: qualifiedAtMs + this.dependencies.modelCallRetentionDays() * 86_400_000,
+      },
+      'QA_QUALIFICATION',
+    );
+    attempt.bindProfile?.({
+      role: 'LLM',
+      profileId: binding.llm.profileId,
+      profileGeneration: binding.llm.generation,
+      destinationFingerprint: modelDestinationFingerprint(binding.llm.destination),
+      permissionId: null,
+      permissionGeneration: null,
+    });
     const receipts: EvidenceQaQualificationReceipt[] = [];
-    let expectedFingerprint: string | null | undefined;
+    let expectedFingerprint: string | null | undefined =
+      input.policyPayloadDigest === undefined
+        ? undefined
+        : modes
+            .map((mode) => this.dependencies.repository.latest(this.bindingDigest(binding, mode, input.policyPayloadDigest), mode)?.providerFingerprint)
+            .find((fingerprint) => fingerprint !== undefined);
     for (const mode of modes) {
       let passed = 0;
-      for (const benchmark of BENCHMARK_CASES) {
-        if (!this.qualificationBindingIsCurrent(binding, modes)) {
+      for (const [caseIndex] of BENCHMARK_CASES.entries()) {
+        if (!this.qualificationBindingIsCurrent(binding, modes, input.policyPayloadDigest)) {
           throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'model or retrieval binding drifted during qualification');
         }
-        const alias = createOpaqueModelRequestAliases(1)[0]!;
-        const result = await adapter.answer(
-          {
-            question: benchmark.question,
-            retrievalMode: mode,
-            evidence: [{ alias, quote: benchmark.quote }],
-          },
-          {
-            signal: input.signal,
-            deadlineMs,
-          },
-        );
-        if (result.providerModel !== binding.llm.modelId) {
-          throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'provider model drifted during qualification');
-        }
-        if (!benchmarkPasses(benchmark, alias, result.output)) {
-          throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', `evidence QA benchmark failed for ${mode}`);
-        }
-        if (input.modelIdentityKind === 'MUTABLE_ALIAS' && result.providerFingerprint === null) {
-          throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'a mutable model alias requires a provider artifact fingerprint');
-        }
-        if (expectedFingerprint === undefined) expectedFingerprint = result.providerFingerprint;
-        if (result.providerFingerprint !== expectedFingerprint) {
-          throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'provider artifact drifted during qualification');
-        }
+        expectedFingerprint = await this.runBenchmarkCase({
+          adapter,
+          binding,
+          mode,
+          caseIndex,
+          signal: input.signal,
+          deadlineMs,
+          attempt,
+          modelIdentityKind: input.modelIdentityKind,
+          expectedFingerprint,
+        });
         passed += 1;
       }
       receipts.push({
         qualificationId: randomUUID(),
-        bindingDigest: this.bindingDigest(binding, mode),
+        bindingDigest: this.bindingDigest(binding, mode, input.policyPayloadDigest),
         retrievalMode: mode,
         profileId: binding.llm.profileId,
         profileGeneration: binding.llm.generation,
@@ -236,10 +257,121 @@ export class EvidenceAnswerStage {
         expiresAtMs: input.modelIdentityKind === 'MUTABLE_ALIAS' ? qualifiedAtMs + EVIDENCE_QA_MUTABLE_ALIAS_TTL_MS : null,
       });
     }
-    if (!this.qualificationBindingIsCurrent(binding, modes)) {
+    if (!this.qualificationBindingIsCurrent(binding, modes, input.policyPayloadDigest)) {
       throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'LLM profile drifted during qualification');
     }
     this.dependencies.repository.save(receipts);
+  }
+
+  evaluationQualificationPlan(input: {
+    readonly mode: EvidenceAnswerRetrievalMode;
+    readonly policyPayloadDigest: string;
+    readonly profileRef?: EvaluationQaProfileRef;
+    readonly modelIdentityKind?: EvidenceAnswerModelIdentityKind;
+  }): EvaluationQaQualificationPlan {
+    if (!/^[0-9a-f]{64}$/u.test(input.policyPayloadDigest)) throw new Error('EVIDENCE_QA_POLICY_DIGEST_INVALID');
+    const binding = this.bindingSnapshot(input.profileRef);
+    if (binding === null || !this.executableModes(binding).includes(input.mode)) return { state: 'PROFILE_UNAVAILABLE' };
+    if (this.access(binding.llm, 'EVOLUTION_EVALUATION') === null) return { state: 'PERMISSION_REQUIRED' };
+    const bindingDigest = this.bindingDigest(binding, input.mode, input.policyPayloadDigest);
+    const existing = this.dependencies.repository.latest(bindingDigest, input.mode);
+    const modelIdentityKind =
+      input.modelIdentityKind ??
+      existing?.modelIdentityKind ??
+      this.dependencies.repository.latest(this.bindingDigest(binding, input.mode), input.mode)?.modelIdentityKind;
+    if (modelIdentityKind === undefined) return { state: 'IDENTITY_KIND_REQUIRED' };
+    const qualified =
+      existing !== null &&
+      existing.modelIdentityKind === modelIdentityKind &&
+      (existing.expiresAtMs === null || existing.expiresAtMs > this.dependencies.nowMs());
+    return {
+      state: qualified ? 'QUALIFIED' : 'READY',
+      profileRef: { profileId: binding.llm.profileId, generation: binding.llm.generation },
+      bindingDigest,
+      modelIdentityKind,
+      providerFingerprint: existing?.modelIdentityKind === modelIdentityKind ? existing.providerFingerprint : null,
+      expiredQualification:
+        !qualified && existing?.modelIdentityKind === modelIdentityKind && existing.expiresAtMs !== null && existing.expiresAtMs <= this.dependencies.nowMs(),
+      timeoutMs: binding.llm.limits.timeoutMs,
+      caseCount: BENCHMARK_CASES.length,
+    };
+  }
+
+  async runEvaluationQualificationCase(input: EvaluationQaQualificationCaseInput): Promise<string | null> {
+    const current = this.evaluationQualificationPlan({
+      mode: input.mode,
+      policyPayloadDigest: input.policyPayloadDigest,
+      profileRef: input.plan.profileRef,
+      modelIdentityKind: input.plan.modelIdentityKind,
+    });
+    if (current.state !== 'READY' || current.bindingDigest !== input.plan.bindingDigest || input.caseIndex < 0 || input.caseIndex >= current.caseCount)
+      throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'evaluation QA binding changed');
+    const binding = this.bindingSnapshot(current.profileRef);
+    const access = binding === null ? null : this.access(binding.llm, 'EVOLUTION_EVALUATION');
+    if (binding === null || access === null) throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'evaluation QA permission changed');
+    const credential = await this.credential(binding.llm);
+    if (credential.state !== 'READY') throw new CognitionModelTransientFailure('MODEL_CREDENTIAL_UNAVAILABLE', 'evaluation QA credential unavailable');
+    input.attempt.bindProfile?.({
+      role: 'LLM',
+      profileId: binding.llm.profileId,
+      profileGeneration: binding.llm.generation,
+      destinationFingerprint: modelDestinationFingerprint(binding.llm.destination),
+      permissionId: access.permissionId,
+      permissionGeneration: access.permissionGeneration,
+    });
+    const fingerprint = await this.runBenchmarkCase({
+      adapter: this.adapter(binding.llm, credential.secret),
+      binding,
+      mode: input.mode,
+      caseIndex: input.caseIndex,
+      signal: input.signal,
+      deadlineMs: Math.min(input.deadlineMs, Date.now() + binding.llm.limits.timeoutMs),
+      attempt: input.attempt,
+      modelIdentityKind: input.plan.modelIdentityKind,
+      expectedFingerprint: input.expectedFingerprint,
+    });
+    const after = this.evaluationQualificationPlan({
+      mode: input.mode,
+      policyPayloadDigest: input.policyPayloadDigest,
+      profileRef: input.plan.profileRef,
+      modelIdentityKind: input.plan.modelIdentityKind,
+    });
+    if (after.state !== 'READY' || after.bindingDigest !== input.plan.bindingDigest) {
+      throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'evaluation QA binding changed after response');
+    }
+    return fingerprint;
+  }
+
+  saveEvaluationQualification(input: EvaluationQaQualificationSaveInput): void {
+    const current = this.evaluationQualificationPlan({
+      mode: input.mode,
+      policyPayloadDigest: input.policyPayloadDigest,
+      profileRef: input.plan.profileRef,
+      modelIdentityKind: input.plan.modelIdentityKind,
+    });
+    if (current.state !== 'READY' || current.bindingDigest !== input.plan.bindingDigest)
+      throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'evaluation QA binding changed before commit');
+    const binding = this.bindingSnapshot(current.profileRef);
+    if (binding === null) throw new CognitionModelPermanentFailure('MODEL_PROFILE_SNAPSHOT_STALE', 'evaluation QA profile changed');
+    this.dependencies.repository.save([
+      {
+        qualificationId: randomUUID(),
+        bindingDigest: current.bindingDigest,
+        retrievalMode: input.mode,
+        profileId: current.profileRef.profileId,
+        profileGeneration: current.profileRef.generation,
+        modelId: binding.llm.modelId,
+        modelIdentityKind: current.modelIdentityKind,
+        providerFingerprint: input.providerFingerprint,
+        benchmarkVersion: EVIDENCE_QA_BENCHMARK_VERSION,
+        benchmarkDigest: BENCHMARK_DIGEST,
+        benchmarkThresholdPermille: EVIDENCE_QA_BENCHMARK_THRESHOLD_PERMILLE,
+        benchmarkCaseCount: current.caseCount,
+        benchmarkPassedCount: current.caseCount,
+        qualifiedAtMs: input.qualifiedAtMs,
+        expiresAtMs: current.modelIdentityKind === 'MUTABLE_ALIAS' ? input.qualifiedAtMs + EVIDENCE_QA_MUTABLE_ALIAS_TTL_MS : null,
+      },
+    ]);
   }
 
   async answer(input: {
@@ -249,27 +381,66 @@ export class EvidenceAnswerStage {
     readonly deadlineMs: number;
     readonly signal: AbortSignal;
     readonly recheck: () => Promise<boolean>;
+    readonly attempt?: ModelAttemptObserver;
+    readonly policyPayloadDigest?: string;
   }): Promise<EvidenceAnswer> {
+    return this.answerWithBinding(input);
+  }
+
+  async previewAnswer(input: {
+    readonly question: string;
+    readonly retrievalTrace: LiveRetrievalTrace;
+    readonly candidates: readonly PackagedContextCandidate[];
+    readonly deadlineMs: number;
+    readonly signal: AbortSignal;
+    readonly recheck: () => Promise<boolean>;
+    readonly attempt: ModelAttemptObserver;
+    readonly policyPayloadDigest: string;
+    readonly profileRef: EvaluationQaProfileRef;
+  }): Promise<EvidenceAnswer> {
+    return this.answerWithBinding(input, { profileRef: input.profileRef, policyPayloadDigest: input.policyPayloadDigest });
+  }
+
+  private async answerWithBinding(
+    input: {
+      readonly question: string;
+      readonly retrievalTrace: LiveRetrievalTrace;
+      readonly candidates: readonly PackagedContextCandidate[];
+      readonly deadlineMs: number;
+      readonly signal: AbortSignal;
+      readonly recheck: () => Promise<boolean>;
+      readonly attempt?: ModelAttemptObserver;
+      readonly policyPayloadDigest?: string;
+    },
+    evaluation?: { readonly profileRef: EvaluationQaProfileRef; readonly policyPayloadDigest: string },
+  ): Promise<EvidenceAnswer> {
     if (input.question.trim().length === 0) return listOnly('QUESTION_UNAVAILABLE');
     const evidence = modelEvidence(input.candidates);
     if (evidence === null) return listOnly('OWNER_STALE');
     if (evidence.length === 0) return listOnly('NO_EVIDENCE');
-    const binding = this.bindingSnapshot();
+    const binding = this.bindingSnapshot(evaluation?.profileRef);
     if (binding === null) return listOnly('PROFILE_UNAVAILABLE');
     const mode = evidenceAnswerRetrievalMode(input.retrievalTrace);
     if (!traceMatchesBinding(input.retrievalTrace, binding)) return listOnly('OWNER_STALE');
-    const bindingDigest = this.bindingDigest(binding, mode);
+    const policyPayloadDigest = evaluation?.policyPayloadDigest ?? input.policyPayloadDigest;
+    const bindingDigest = this.bindingDigest(binding, mode, policyPayloadDigest);
     const qualification = this.dependencies.repository.latest(bindingDigest, mode);
     if (qualification === null) return listOnly('QUALIFICATION_REQUIRED');
     if (qualification.expiresAtMs !== null && qualification.expiresAtMs <= this.dependencies.nowMs()) {
       return listOnly('QUALIFICATION_EXPIRED');
     }
-    const access = this.access(binding.llm);
+    const purpose = evaluation === undefined ? EVIDENCE_ANSWER_MODEL_PURPOSE : 'EVOLUTION_EVALUATION';
+    const access = this.access(binding.llm, purpose);
     if (access === null) return listOnly('PERMISSION_REQUIRED');
     if (input.deadlineMs - this.dependencies.deadlineNowMs() <= FINAL_RECHECK_RESERVE_MS) {
       return listOnly('MODEL_FAILURE');
     }
-    if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
+    if (
+      !(await input.recheck()) ||
+      !this.answerBindingIsCurrent(binding, mode, bindingDigest, evaluation, policyPayloadDigest) ||
+      !this.sameAccess(access, purpose, evaluation?.profileRef)
+    )
+      return listOnly('OWNER_STALE');
     const aliases = createOpaqueModelRequestAliases(evidence.length);
     try {
       const credential = await this.credential(binding.llm);
@@ -278,8 +449,21 @@ export class EvidenceAnswerStage {
       if (input.deadlineMs - this.dependencies.deadlineNowMs() <= FINAL_RECHECK_RESERVE_MS) {
         return listOnly('MODEL_FAILURE');
       }
-      if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
+      if (
+        !(await input.recheck()) ||
+        !this.answerBindingIsCurrent(binding, mode, bindingDigest, evaluation, policyPayloadDigest) ||
+        !this.sameAccess(access, purpose, evaluation?.profileRef)
+      )
+        return listOnly('OWNER_STALE');
       const adapter = this.adapter(binding.llm, credential.secret);
+      input.attempt?.bindProfile?.({
+        role: 'LLM',
+        profileId: binding.llm.profileId,
+        profileGeneration: binding.llm.generation,
+        destinationFingerprint: modelDestinationFingerprint(binding.llm.destination),
+        permissionId: access.permissionId,
+        permissionGeneration: access.permissionGeneration,
+      });
       const result = await adapter.answer(
         {
           question: input.question,
@@ -289,12 +473,18 @@ export class EvidenceAnswerStage {
         {
           signal: input.signal,
           deadlineMs: Date.now() + Math.min(binding.llm.limits.timeoutMs, input.deadlineMs - this.dependencies.deadlineNowMs() - FINAL_RECHECK_RESERVE_MS),
+          ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
         },
       );
       if (!providerIdentityMatches(qualification, result.providerModel, result.providerFingerprint)) {
         return listOnly('OWNER_STALE');
       }
-      if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
+      if (
+        !(await input.recheck()) ||
+        !this.answerBindingIsCurrent(binding, mode, bindingDigest, evaluation, policyPayloadDigest) ||
+        !this.sameAccess(access, purpose, evaluation?.profileRef)
+      )
+        return listOnly('OWNER_STALE');
       const receipt = {
         qualificationId: qualification.qualificationId,
         bindingDigest,
@@ -328,9 +518,54 @@ export class EvidenceAnswerStage {
     }
   }
 
-  private bindingSnapshot(): EvidenceAnswerBindingSnapshot | null {
+  private async runBenchmarkCase(input: {
+    readonly adapter: EvidenceAnswerModelPort;
+    readonly binding: EvidenceAnswerBindingSnapshot;
+    readonly mode: EvidenceAnswerRetrievalMode;
+    readonly caseIndex: number;
+    readonly signal: AbortSignal;
+    readonly deadlineMs: number;
+    readonly attempt: ModelAttemptObserver;
+    readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+    readonly expectedFingerprint: string | null | undefined;
+  }): Promise<string | null> {
+    const benchmark = BENCHMARK_CASES[input.caseIndex];
+    if (benchmark === undefined) throw new Error('EVIDENCE_QA_BENCHMARK_CASE_INVALID');
+    const alias = createOpaqueModelRequestAliases(1)[0]!;
+    const result = await input.adapter.answer(
+      {
+        question: benchmark.question,
+        retrievalMode: input.mode,
+        evidence: [{ alias, quote: benchmark.quote }],
+      },
+      { signal: input.signal, deadlineMs: input.deadlineMs, attempt: input.attempt },
+    );
+    if (result.providerModel !== input.binding.llm.modelId) {
+      throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'provider model drifted during qualification');
+    }
+    if (!benchmarkPasses(benchmark, alias, result.output)) {
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', `evidence QA benchmark failed for ${input.mode}`);
+    }
+    if (input.modelIdentityKind === 'MUTABLE_ALIAS' && result.providerFingerprint === null) {
+      throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'a mutable model alias requires a provider artifact fingerprint');
+    }
+    if (input.expectedFingerprint !== undefined && result.providerFingerprint !== input.expectedFingerprint) {
+      throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'provider artifact drifted during qualification');
+    }
+    return result.providerFingerprint;
+  }
+
+  private bindingSnapshot(profileRef?: EvaluationQaProfileRef): EvidenceAnswerBindingSnapshot | null {
     const profiles = this.dependencies.profiles();
-    const profile = profiles.find((candidate) => candidate.role === 'LLM' && candidate.state === 'active');
+    const profile = profiles.find(
+      (candidate) =>
+        candidate.role === 'LLM' &&
+        (profileRef === undefined
+          ? candidate.state === 'active'
+          : candidate.profileId === profileRef.profileId &&
+            candidate.generation === profileRef.generation &&
+            (candidate.state === 'active' || candidate.state === 'verified')),
+    );
     if (profile?.limits.kind !== 'LLM' || profile.capabilityFingerprint === null) return null;
     const reranker = profiles.find((candidate) => candidate.role === 'RERANKER' && candidate.state === 'active' && candidate.capabilityFingerprint !== null);
     return {
@@ -340,7 +575,7 @@ export class EvidenceAnswerStage {
     };
   }
 
-  private access(profile: ActiveLlmProfile): AnswerAccess | null {
+  private access(profile: ActiveLlmProfile, purpose: 'EVIDENCE_ANSWER' | 'EVOLUTION_EVALUATION' = EVIDENCE_ANSWER_MODEL_PURPOSE): AnswerAccess | null {
     const grant = exactEligibleDataUseGrant(
       this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
@@ -350,7 +585,7 @@ export class EvidenceAnswerStage {
           provider: profile.profileId,
           profileGeneration: profile.generation,
           modelRole: 'LLM',
-          modelPurpose: EVIDENCE_ANSWER_MODEL_PURPOSE,
+          modelPurpose: purpose,
           destinationFingerprint: modelDestinationFingerprint(profile.destination),
         }),
       }),
@@ -364,9 +599,13 @@ export class EvidenceAnswerStage {
         };
   }
 
-  private sameAccess(expected: AnswerAccess): boolean {
-    const binding = this.bindingSnapshot();
-    const current = binding === null ? null : this.access(binding.llm);
+  private sameAccess(
+    expected: AnswerAccess,
+    purpose: 'EVIDENCE_ANSWER' | 'EVOLUTION_EVALUATION' = EVIDENCE_ANSWER_MODEL_PURPOSE,
+    profileRef?: EvaluationQaProfileRef,
+  ): boolean {
+    const binding = this.bindingSnapshot(profileRef);
+    const current = binding === null ? null : this.access(binding.llm, purpose);
     return (
       current?.profile.profileId === expected.profile.profileId &&
       current.profile.generation === expected.profile.generation &&
@@ -401,22 +640,43 @@ export class EvidenceAnswerStage {
     return executableEvidenceAnswerRetrievalModes({ vectorAvailable: binding.vector !== null, rerankerAvailable: binding.reranker !== null });
   }
 
-  private qualificationBindingIsCurrent(expected: EvidenceAnswerBindingSnapshot, modes: readonly EvidenceAnswerRetrievalMode[]): boolean {
+  private qualificationBindingIsCurrent(
+    expected: EvidenceAnswerBindingSnapshot,
+    modes: readonly EvidenceAnswerRetrievalMode[],
+    policyPayloadDigest?: string,
+  ): boolean {
     const current = this.bindingSnapshot();
     if (current === null) return false;
     const currentModes = this.executableModes(current);
     return (
       currentModes.length === modes.length &&
-      currentModes.every((mode, index) => mode === modes[index] && this.bindingDigest(current, mode) === this.bindingDigest(expected, mode))
+      currentModes.every(
+        (mode, index) =>
+          mode === modes[index] && this.bindingDigest(current, mode, policyPayloadDigest) === this.bindingDigest(expected, mode, policyPayloadDigest),
+      )
     );
   }
 
-  private answerBindingIsCurrent(expected: EvidenceAnswerBindingSnapshot, mode: EvidenceAnswerRetrievalMode, digest: string): boolean {
-    const current = this.bindingSnapshot();
-    return current !== null && this.bindingDigest(expected, mode) === digest && this.bindingDigest(current, mode) === digest;
+  private answerBindingIsCurrent(
+    expected: EvidenceAnswerBindingSnapshot,
+    mode: EvidenceAnswerRetrievalMode,
+    digest: string,
+    evaluation?: { readonly profileRef: EvaluationQaProfileRef; readonly policyPayloadDigest: string },
+    policyPayloadDigest?: string,
+  ): boolean {
+    const current = this.bindingSnapshot(evaluation?.profileRef);
+    return (
+      current !== null &&
+      this.bindingDigest(expected, mode, policyPayloadDigest) === digest &&
+      this.bindingDigest(current, mode, policyPayloadDigest) === digest
+    );
   }
 
-  private bindingDigest(binding: EvidenceAnswerBindingSnapshot, mode: EvidenceAnswerRetrievalMode): string {
+  private bindingDigest(
+    binding: EvidenceAnswerBindingSnapshot,
+    mode: EvidenceAnswerRetrievalMode,
+    policyPayloadDigest = this.dependencies.policyPayloadDigest(),
+  ): string {
     const vector = mode.includes('V1') ? binding.vector : null;
     if (mode.includes('V1') && vector === null) return 'unavailable';
     const reranker = mode.endsWith('R1') ? binding.reranker : null;
@@ -452,7 +712,7 @@ export class EvidenceAnswerStage {
           rendererVersion: EVIDENCE_ANSWER_RENDERER_VERSION,
           retrievalPolicyVersion: EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION,
           relationPolicyVersion: EVIDENCE_ANSWER_RELATION_POLICY_VERSION,
-          contextPolicyPayloadDigest: this.dependencies.policyPayloadDigest(),
+          contextPolicyPayloadDigest: policyPayloadDigest,
           contextSelectorVersion: CONTEXT_POLICY_SELECTION_VERSION,
           contextRendererVersion: CONTEXT_RENDERER_VERSION,
           benchmarkVersion: EVIDENCE_QA_BENCHMARK_VERSION,

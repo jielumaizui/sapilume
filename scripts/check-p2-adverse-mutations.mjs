@@ -84,15 +84,15 @@ const inlineMutations = [
   {
     name: 'embedding role purpose binding',
     target: 'apps/core/src/application/model-profiles.ts',
-    search: '  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE],',
-    replacement: '  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE],',
+    search: "  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],",
+    replacement: "  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],",
     suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
   },
   {
     name: 'reranker role purpose binding',
     target: 'apps/core/src/application/model-profiles.ts',
-    search: '  RERANKER: [RERANK_MODEL_PURPOSE],',
-    replacement: '  RERANKER: [],',
+    search: "  RERANKER: [RERANK_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],",
+    replacement: "  RERANKER: ['EVOLUTION_EVALUATION'],",
     suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
   },
   {
@@ -226,7 +226,7 @@ const inlineMutations = [
   {
     name: 'embedding query post-egress grant fence',
     target: 'apps/core/src/modules/context/embedding-query-stage.ts',
-    search: `if (!this.sameAccess(admission, access.permissionId, access.permissionGeneration)) {
+    search: `if (!this.sameAccess(admission, purpose, access.permissionId, access.permissionGeneration)) {
         return { state: 'DISABLED_STALE', prepared: null };
       }
       return {

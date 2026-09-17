@@ -1,13 +1,64 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import type { ContextSelectionPolicy } from '../context/context-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
 import type { EvolutionProgramme, FrozenContextEvaluationUnit, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
-import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionComparison } from './evolution-comparison.js';
+import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable, EvolutionComparison } from './evolution-comparison.js';
 
 export const SCAN_PAGE_LIMIT = 100;
 const SIGNAL_LIMIT = 1_000;
 
 export class EvolutionDiscovery extends EvolutionComparison {
+  createContextEvaluation(
+    input: {
+      readonly commandId: string;
+      readonly expectedCommandGeneration: number;
+      readonly expectedBaselineRevision: number;
+      readonly inputScope:
+        | { readonly kind: 'DISCOVERED' }
+        | { readonly kind: 'CONTROLLED_NEW'; readonly sourceId: string; readonly sourceRevisionId: string; readonly evidenceSpanId: string };
+    } & (
+      | { readonly intent: 'NEW_CANDIDATE'; readonly component: 'CONTEXT_SELECTION_V1' }
+      | { readonly intent: 'RENEW_ACTIVE'; readonly candidateId: string; readonly inputScope: { readonly kind: 'DISCOVERED' } }
+    ),
+  ): { readonly evaluationId: string; readonly state: string; readonly workId: string | null } {
+    const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    return this.repository.transact(() => {
+      const programme = this.repository.findProgramme(this.userId);
+      const receipt = this.repository.commandReceipt(input.commandId);
+      if (receipt !== null) {
+        if (
+          programme === null ||
+          receipt.programmeId !== programme.programmeId ||
+          receipt.kind !== 'EVALUATION_CREATE' ||
+          receipt.fingerprint !== fingerprint ||
+          receipt.resultRef === null
+        )
+          throw new EvolutionCommandConflict();
+        return JSON.parse(receipt.resultRef) as { evaluationId: string; state: string; workId: string | null };
+      }
+      if (programme === null || !programme.enabled || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId);
+      if (policy.revision !== input.expectedBaselineRevision) throw new EvolutionCommandConflict();
+      const nowMs = Date.now();
+      if (this.scanFeedback(nowMs, false).state !== 'SCANNED') throw new EvolutionInputUnavailable();
+      const evaluationId = this.maybeFreezeContextEvaluation(programme, nowMs, input);
+      if (evaluationId === null) throw new EvolutionInputUnavailable();
+      const state = this.repository.evaluationState(this.userId, evaluationId);
+      if (state === null) throw new Error('EVOLUTION_EVALUATION_MISSING');
+      const result = { evaluationId, state, workId: state === 'QUEUED' ? `evaluation:${evaluationId}` : null };
+      this.repository.recordCommand({
+        commandId: input.commandId,
+        programmeId: programme.programmeId,
+        kind: 'EVALUATION_CREATE',
+        fingerprint,
+        resultRef: JSON.stringify(result),
+        nowMs: Date.now(),
+      });
+      return result;
+    });
+  }
+
   configure(input: { readonly commandId: string; readonly expectedRevision: number; readonly enabled: boolean; readonly remoteAttemptBudget: number }): number {
     if (
       !Number.isSafeInteger(input.expectedRevision) ||
@@ -72,7 +123,10 @@ export class EvolutionDiscovery extends EvolutionComparison {
     });
   }
 
-  scanFeedback(nowMs: number): {
+  scanFeedback(
+    nowMs: number,
+    freezeEvaluation = true,
+  ): {
     readonly scanned: number;
     readonly inserted: number;
     readonly cursor: number;
@@ -134,7 +188,9 @@ export class EvolutionDiscovery extends EvolutionComparison {
         const feedback = this.sourceEvidence.readEvolutionFeedback(fact.commandId);
         if (feedback === null || feedback.runIds.length !== links.length || feedback.runIds.some((runId) => !links.some((link) => link.runId === runId)))
           continue;
-        const reasons = feedback.reasonCodes.filter((reason) => reason === 'IRRELEVANT_CONTEXT' || reason === 'TOO_LONG');
+        const reasons = feedback.reasonCodes.filter(
+          (reason) => reason === 'MISSING_CONTEXT' || reason === 'IRRELEVANT_CONTEXT' || reason === 'TOO_LONG' || reason === 'TOO_SLOW',
+        );
         const oldSignals = this.repository.countSignalsForFeedback(programme.programmeId, feedback.feedbackId);
         if (signalCount - oldSignals + reasons.length > SIGNAL_LIMIT) {
           this.repository.advanceScan(programme.programmeId, previousCursor, nowMs);
@@ -167,20 +223,32 @@ export class EvolutionDiscovery extends EvolutionComparison {
         return { scanned, inserted, cursor: nextCursor, state: capacity === 'BLOCKED' ? 'CAPACITY_BLOCKED' : 'CAPACITY_CLEANUP' };
       }
       this.repository.setScanError(programme.programmeId, null);
-      this.maybeFreezeContextEvaluation(programme, nowMs);
+      if (freezeEvaluation) this.maybeFreezeContextEvaluation(programme, nowMs);
       return { scanned, inserted, cursor: nextCursor, state: 'SCANNED' };
     });
   }
 
-  private maybeFreezeContextEvaluation(programme: EvolutionProgramme, nowMs: number): string | null {
-    if (!this.context.listOnlyByUserChoice()) return null;
+  private maybeFreezeContextEvaluation(
+    programme: EvolutionProgramme,
+    nowMs: number,
+    requested?: {
+      readonly intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE';
+      readonly candidateId?: string;
+      readonly commandId?: string;
+      readonly inputScope?:
+        | { readonly kind: 'DISCOVERED' }
+        | { readonly kind: 'CONTROLLED_NEW'; readonly sourceId: string; readonly sourceRevisionId: string; readonly evidenceSpanId: string };
+    },
+  ): string | null {
     const day = new Date(nowMs).toISOString().slice(0, 10);
     if (this.repository.openOfflineEvaluation(programme.programmeId) !== null) return null;
     const policy = this.repository.policyState(programme.programmeId);
     if (policy.state === 'SUSPENDED') return null;
     const active = policy.state === 'ACTIVE' ? this.repository.activeContextPolicy(this.userId, nowMs) : null;
     if (policy.state === 'ACTIVE' && active === null) return null;
-    if (active !== null && active.validUntilMs - nowMs <= 7 * 86_400_000) {
+    if (requested?.intent === 'RENEW_ACTIVE' && (active === null || active.candidateId !== requested.candidateId)) return null;
+    if (requested?.intent === 'RENEW_ACTIVE' || (requested === undefined && active !== null && active.validUntilMs - nowMs <= 7 * 86_400_000)) {
+      if (active === null || active.validUntilMs - nowMs > 7 * 86_400_000) return null;
       return this.maybeFreezeContextRenewal(programme, policy, active, nowMs);
     }
     if (programme.lastAnalysisDay === day) return null;
@@ -189,14 +257,28 @@ export class EvolutionDiscovery extends EvolutionComparison {
       evaluationId: active?.evaluationId ?? null,
       budgetPercent: active?.optionalBudgetPercent ?? 100,
       policyRevision: policy.revision,
+      contextPolicy:
+        active === null
+          ? BASELINE_BEHAVIOR_BUNDLE.context
+          : {
+              weightMode: active.weightMode,
+              route: active.route,
+              optionalBudgetPercent: active.optionalBudgetPercent,
+            },
     } as const;
     const cut = this.contextCutPreview(nowMs, new Set(this.repository.priorContextVerificationRunIds(programme.programmeId)), baseline.evaluationId);
     if (cut.state !== 'READY') return null;
     const priorRuns = new Set(this.repository.latestContextEvaluationRunIds(programme.programmeId));
     if (cut.units.filter((unit) => unit.runIds.every((runId) => !priorRuns.has(runId))).length < 3) return null;
-    const dependencies = this.contextFeedbackDependencies(cut.units, programme.programmeId);
+    const controlled =
+      requested?.inputScope?.kind === 'CONTROLLED_NEW' && requested.commandId !== undefined
+        ? this.controlledContextUnit(requested.commandId, requested.inputScope, cut.units, programme.programmeId, nowMs)
+        : null;
+    if (requested?.inputScope?.kind === 'CONTROLLED_NEW' && controlled === null) return null;
+    const units = controlled === null ? cut.units : [...cut.units, controlled];
+    const dependencies = this.contextFeedbackDependencies(units, programme.programmeId);
     if (dependencies === null) return null;
-    const validUntilMs = Math.min(nowMs + SIGNAL_RETENTION_MS, ...cut.units.map((unit) => unit.expiresAtMs));
+    const validUntilMs = Math.min(nowMs + SIGNAL_RETENTION_MS, ...units.map((unit) => unit.expiresAtMs));
     if (validUntilMs <= nowMs) return null;
     const evaluationId = randomUUID();
     this.repository.freezeContextEvaluation({
@@ -207,17 +289,126 @@ export class EvolutionDiscovery extends EvolutionComparison {
       restoreEpoch: this.repository.currentRestoreEpoch(),
       analysisDay: day,
       baseline,
-      units: cut.units,
+      units,
       dependencies,
     });
-    this.proposeContextCandidate(evaluationId, programme.programmeId, validUntilMs, nowMs);
+    this.proposeContextCandidate(evaluationId, programme.programmeId, validUntilMs, nowMs, controlled !== null);
     return evaluationId;
+  }
+
+  private controlledContextUnit(
+    commandId: string,
+    scope: { readonly sourceId: string; readonly sourceRevisionId: string; readonly evidenceSpanId: string },
+    cutUnits: readonly { readonly groupId: string; readonly split: 'TRAINING' | 'VERIFICATION'; readonly runIds: readonly string[] }[],
+    programmeId: string,
+    nowMs: number,
+  ): (FrozenContextEvaluationUnit & { readonly observedAtMs: number; readonly expiresAtMs: number }) | null {
+    const selected = this.sourceEvidence.runFeedback.resolveControlledContextSource({ userId: this.userId, ...scope });
+    if (selected === null || cutUnits.length >= 100) return null;
+    const analysisScope = exactDataUseScope({ operation: programmeId, source: scope.sourceId, agent: selected.agentRegistrationId });
+    if (!this.dataLifecycle.checkEligibility({ useKind: 'EVOLUTION_ANALYSIS', userId: this.userId, scope: analysisScope }).eligible) return null;
+    const runIds = [...new Set(cutUnits.flatMap((unit) => unit.runIds))];
+    const families = this.agentRuntime.sourceFamiliesForRuns(runIds);
+    if (families === null) return null;
+    const linkedRuns = new Set(families.filter((family) => family.sourceId === scope.sourceId).map((family) => family.runId));
+    const matching = cutUnits.filter((unit) =>
+      unit.runIds.some((runId) => {
+        const run = this.agentRuntime.findRun(runId);
+        return linkedRuns.has(runId) || (run?.agentRegistrationId === selected.agentRegistrationId && run.nativeSessionId === selected.nativeSessionId);
+      }),
+    );
+    if (matching.some((unit) => unit.split !== 'VERIFICATION') || new Set(matching.map((unit) => unit.groupId)).size > 1) return null;
+    const groupId =
+      matching[0]?.groupId ??
+      createHash('sha256')
+        .update(
+          JSON.stringify(
+            [JSON.stringify(['session', selected.agentRegistrationId, selected.nativeSessionId]), JSON.stringify(['source', scope.sourceId])].sort(),
+          ),
+        )
+        .digest('hex');
+    const commandSourceId = randomUUID();
+    const capture = this.dataLifecycle.grantUse({
+      useKind: 'USER_COMMAND_CAPTURE',
+      userId: this.userId,
+      scope: exactDataUseScope({ source: commandSourceId, operation: commandId }),
+    });
+    const body = this.sourceEvidence.runFeedback.controlledContextInputText({
+      kind: 'ControlledContextInputV1',
+      inputId: commandId,
+      programmeId,
+      sourceId: scope.sourceId,
+      sourceRevisionId: scope.sourceRevisionId,
+      evidenceSpanId: scope.evidenceSpanId,
+      reportedBy: 'USER',
+    });
+    const command = this.sourceEvidence.runFeedback.record({
+      sourceId: commandSourceId,
+      userId: this.userId,
+      commandId,
+      text: body,
+      controlledInputId: commandId,
+      expectedFeedbackRevision: 0,
+      permissionGeneration: capture.generation,
+    });
+    const commandScope = exactDataUseScope({ operation: programmeId, source: commandSourceId, agent: selected.agentRegistrationId });
+    if (!this.dataLifecycle.checkEligibility({ useKind: 'EVOLUTION_ANALYSIS', userId: this.userId, scope: commandScope }).eligible) {
+      this.dataLifecycle.grantUse({ useKind: 'EVOLUTION_ANALYSIS', userId: this.userId, scope: commandScope });
+    }
+    return {
+      unitId: createHash('sha256')
+        .update(JSON.stringify([scope.sourceRevisionId, scope.evidenceSpanId, commandId]))
+        .digest('hex'),
+      groupId,
+      split: 'VERIFICATION',
+      feedbackRefs: [],
+      runIds: [],
+      observedAtMs: selected.committedAtMs,
+      expiresAtMs: nowMs + SIGNAL_RETENTION_MS,
+      controlledInput: {
+        ...scope,
+        commandSourceId,
+        commandSourceRevisionId: command.record.sourceRevisionId,
+        agentRegistrationId: selected.agentRegistrationId,
+        maxItems: this.configurationCatalog.effectiveContextMaxItems(),
+        outputBudgetChars: this.configurationCatalog.effectiveContextOutputBudgetChars(),
+        expiresAtMs: nowMs + SIGNAL_RETENTION_MS,
+      },
+    };
   }
 
   protected contextFeedbackDependencies(units: readonly FrozenContextEvaluationUnit[], programmeId: string): EvolutionDependency[] | null {
     const dependencies = new Map<string, EvolutionDependency>();
     const add = (dependency: EvolutionDependency) => dependencies.set(JSON.stringify(dependency), dependency);
     for (const unit of units) {
+      if (unit.controlledInput !== undefined) {
+        const controlled = unit.controlledInput;
+        const source = this.sourceEvidence.runFeedback.resolveControlledContextSource({
+          userId: this.userId,
+          sourceId: controlled.sourceId,
+          sourceRevisionId: controlled.sourceRevisionId,
+          evidenceSpanId: controlled.evidenceSpanId,
+        });
+        if (
+          source?.agentRegistrationId !== controlled.agentRegistrationId ||
+          !this.sourceEvidence.isSourceRevisionAvailable(controlled.commandSourceId, controlled.commandSourceRevisionId)
+        )
+          return null;
+        for (const [sourceId, sourceRevisionId] of [
+          [controlled.sourceId, controlled.sourceRevisionId],
+          [controlled.commandSourceId, controlled.commandSourceRevisionId],
+        ] as const) {
+          const access = this.dataLifecycle.checkEligibility({
+            useKind: 'EVOLUTION_ANALYSIS',
+            userId: this.userId,
+            scope: exactDataUseScope({ operation: programmeId, source: sourceId, agent: controlled.agentRegistrationId }),
+          });
+          if (!access.eligible || access.matchedGrants.length !== 1) return null;
+          const grant = access.matchedGrants[0]!;
+          add({ owner: 'SE', refKind: 'SOURCE', refId: sourceId, refGeneration: sourceRevisionId });
+          add({ owner: 'DL', refKind: 'GRANT', refId: grant.permissionId, refGeneration: String(grant.generation) });
+        }
+      }
       for (const feedbackRef of unit.feedbackRefs) {
         const header = this.sourceEvidence.readEvolutionFeedbackHeader(feedbackRef.sourceRef);
         if (header === null || header.sourceRevisionId !== feedbackRef.sourceVersion) return null;
@@ -259,7 +450,7 @@ export class EvolutionDiscovery extends EvolutionComparison {
     if (units.length < 12 || new Set(units.map((unit) => unit.groupId)).size < 3) return null;
     const dependencies = this.contextFeedbackDependencies(units, programme.programmeId);
     if (dependencies === null) return null;
-    const asset = this.contextAssetSupport(programme.programmeId, active.candidateId, active.optionalBudgetPercent);
+    const asset = this.contextAssetSupport(programme.programmeId, active.candidateId);
     if (asset === null) return null;
     const validUntilMs = Math.min(nowMs + SIGNAL_RETENTION_MS, ...cut.units.map((unit) => unit.expiresAtMs), asset.expiresAtMs);
     if (validUntilMs <= nowMs) return null;
@@ -278,9 +469,15 @@ export class EvolutionDiscovery extends EvolutionComparison {
         evaluationId: active.evaluationId,
         budgetPercent: active.optionalBudgetPercent,
         policyRevision: policy.revision,
+        contextPolicy: {
+          weightMode: active.weightMode,
+          route: active.route,
+          optionalBudgetPercent: active.optionalBudgetPercent,
+        },
       },
       units,
       dependencies: [...allDependencies.values()],
+      remote: asset.remote,
     });
     return evaluationId;
   }
@@ -288,15 +485,19 @@ export class EvolutionDiscovery extends EvolutionComparison {
   protected contextAssetSupport(
     programmeId: string,
     candidateId: string,
-    candidateBudget: 75 | 50,
   ): {
     readonly dependencies: readonly EvolutionDependency[];
     readonly expiresAtMs: number;
+    readonly remote: boolean;
   } | null {
     const trainingEvaluationId = this.repository.candidateTrainingEvaluationId(candidateId);
     if (trainingEvaluationId === null) return null;
+    const candidate = this.repository.contextCandidatePolicy(candidateId);
+    if (candidate === null) return null;
     const trainingSummary = this.repository.evaluationSummary(this.userId, trainingEvaluationId);
     if (trainingSummary?.baselineBudgetPercent !== 100 && trainingSummary?.baselineBudgetPercent !== 75) return null;
+    const trainingIdentity = this.repository.contextActivationCandidate(this.userId, trainingEvaluationId);
+    if (trainingIdentity === null || !this.candidateQaReady(trainingEvaluationId, trainingIdentity.payloadDigest, 'TRAINING')) return null;
     const training = this.repository.trainingContextUnits(trainingEvaluationId);
     if (training.length < 8) return null;
     const trainingDependencies = this.contextFeedbackDependencies(training, programmeId);
@@ -306,11 +507,17 @@ export class EvolutionDiscovery extends EvolutionComparison {
     for (const dependency of trainingDependencies) add(dependency);
     let expiresAtMs = Number.MAX_SAFE_INTEGER;
     for (const unit of training) {
-      const compared = this.compareContextUnit(unit, programmeId, trainingSummary.baselineBudgetPercent, candidateBudget);
-      if (compared.state !== 'READY') return null;
-      expiresAtMs = Math.min(expiresAtMs, compared.result.expiresAtMs);
-      add({ owner: 'CT', refKind: 'PACK', refId: compared.packId, refGeneration: String(compared.result.expiresAtMs) });
-      for (const source of compared.result.evidenceSources) {
+      const input = this.contextUnitInput(unit, programmeId);
+      if (input.state !== 'READY') return null;
+      if (!candidate.remote) {
+        if (candidate.context.weightMode !== 'EQUAL' || candidate.context.route !== 'CURRENT' || candidate.context.optionalBudgetPercent === 100) return null;
+        const compared = this.compareContextUnit(unit, programmeId, trainingSummary.baselineBudgetPercent, candidate.context.optionalBudgetPercent);
+        if (compared.state !== 'READY') return null;
+      }
+      expiresAtMs = Math.min(expiresAtMs, input.expiresAtMs);
+      if (input.inputRef.kind !== 'EXACT_SOURCE') return null;
+      add({ owner: 'CT', refKind: 'PACK', refId: input.inputRef.packId, refGeneration: String(input.expiresAtMs) });
+      for (const source of input.evidenceSources) {
         add({ owner: 'SE', refKind: 'SOURCE', refId: source.sourceId, refGeneration: source.sourceRevisionId });
         for (const runId of unit.runIds) {
           const run = this.agentRuntime.findRun(runId);
@@ -326,39 +533,44 @@ export class EvolutionDiscovery extends EvolutionComparison {
         }
       }
     }
-    return { dependencies: [...dependencies.values()], expiresAtMs };
+    return { dependencies: [...dependencies.values()], expiresAtMs, remote: candidate.remote };
   }
 
-  private proposeContextCandidate(evaluationId: string, programmeId: string, validUntilMs: number, nowMs: number): void {
+  private proposeContextCandidate(evaluationId: string, programmeId: string, validUntilMs: number, nowMs: number, fullPreview = false): void {
     const baseline = this.repository.contextBaseline(evaluationId);
-    const nextBudget = baseline.budgetPercent === 100 ? 75 : baseline.budgetPercent === 75 ? 50 : null;
-    if (nextBudget === null) {
-      this.repository.settleContextProposal({
-        evaluationId,
-        programmeId,
-        candidateId: null,
-        bundleJson: null,
-        payloadDigest: null,
-        parentCandidateId: baseline.candidateId,
-        validUntilMs,
-        reasonCode: 'NO_ADJACENT_CONTEXT_BUDGET',
-        nowMs,
-      });
-      return;
-    }
     const training = this.repository.trainingContextUnits(evaluationId);
+    const localBudget = this.context.listOnlyByUserChoice() ? this.budgetCandidate(training, programmeId, baseline.contextPolicy) : null;
+    const proposal = localBudget ?? this.remoteCandidate(training, programmeId, baseline.contextPolicy);
+    const bundle: BehaviorPolicyBundle | null = proposal === null ? null : { ...BASELINE_BEHAVIOR_BUNDLE, context: proposal.context };
+    this.repository.settleContextProposal({
+      evaluationId,
+      programmeId,
+      candidateId: bundle === null ? null : randomUUID(),
+      bundleJson: bundle === null ? null : JSON.stringify(bundle),
+      payloadDigest: bundle === null ? null : behaviorPolicyDigest(bundle),
+      validUntilMs,
+      parentCandidateId: baseline.candidateId,
+      reasonCode: proposal?.reasonCode ?? 'INSUFFICIENT_TRAINING_SIGNAL',
+      nextStep: localBudget !== null && !fullPreview ? 'LOCAL' : 'SELECT',
+      nowMs,
+    });
+  }
+
+  private budgetCandidate(
+    training: readonly FrozenContextEvaluationUnit[],
+    programmeId: string,
+    baseline: ContextSelectionPolicy,
+  ): { readonly context: ContextSelectionPolicy; readonly reasonCode: string } | null {
+    const nextBudget = baseline.optionalBudgetPercent === 100 ? 75 : baseline.optionalBudgetPercent === 75 ? 50 : null;
+    if (nextBudget === null) return null;
     const issueGroups = new Set<string>();
     let issueUnits = 0;
     let baselineChars = 0;
     let candidateChars = 0;
     let processed = 0;
-    let reasonCode = 'TRAINING_INPUT_UNAVAILABLE';
     for (const unit of training) {
-      const compared = this.compareContextUnit(unit, programmeId, baseline.budgetPercent, nextBudget);
-      if (compared.state !== 'READY') {
-        reasonCode = compared.reason;
-        break;
-      }
+      const compared = this.compareContextUnit(unit, programmeId, baseline.optionalBudgetPercent, nextBudget);
+      if (compared.state !== 'READY') return null;
       if (compared.result.droppedIrrelevantCount > 0) {
         issueUnits += 1;
         issueGroups.add(unit.groupId);
@@ -366,7 +578,6 @@ export class EvolutionDiscovery extends EvolutionComparison {
       baselineChars += compared.result.baselineOrdinaryChars;
       candidateChars += compared.result.candidateOrdinaryChars;
       processed += 1;
-      reasonCode = 'INSUFFICIENT_TRAINING_SIGNAL';
     }
     if (
       training.length < 8 ||
@@ -375,34 +586,45 @@ export class EvolutionDiscovery extends EvolutionComparison {
       issueUnits < 3 ||
       issueGroups.size < 2 ||
       candidateChars > baselineChars * 0.9
-    ) {
-      this.repository.settleContextProposal({
-        evaluationId,
-        programmeId,
-        candidateId: null,
-        bundleJson: null,
-        payloadDigest: null,
-        parentCandidateId: baseline.candidateId,
-        validUntilMs,
-        reasonCode,
-        nowMs,
-      });
-      return;
-    }
-    const bundle: BehaviorPolicyBundle = {
-      ...BASELINE_BEHAVIOR_BUNDLE,
-      context: { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: nextBudget },
-    };
-    this.repository.settleContextProposal({
-      evaluationId,
-      programmeId,
-      candidateId: randomUUID(),
-      bundleJson: JSON.stringify(bundle),
-      payloadDigest: behaviorPolicyDigest(bundle),
-      validUntilMs,
-      parentCandidateId: baseline.candidateId,
-      reasonCode: 'CONTEXT_OPTIONAL_BUDGET',
-      nowMs,
+    )
+      return null;
+    return { context: { ...baseline, optionalBudgetPercent: nextBudget }, reasonCode: 'CONTEXT_OPTIONAL_BUDGET' };
+  }
+
+  private remoteCandidate(
+    training: readonly FrozenContextEvaluationUnit[],
+    programmeId: string,
+    baseline: ContextSelectionPolicy,
+  ): { readonly context: ContextSelectionPolicy; readonly reasonCode: string } | null {
+    const facts = training.flatMap((unit) => {
+      const input = this.contextUnitInput(unit, programmeId);
+      if (input.state !== 'READY' || input.inputRef.kind !== 'EXACT_SOURCE') return [];
+      const route = this.context.evaluationRouteFacts(input.inputRef.packId);
+      return route === null ? [] : [{ groupId: unit.groupId, input, route }];
     });
+    if (facts.length < 8) return null;
+    const supported = (predicate: (fact: (typeof facts)[number]) => boolean) => {
+      const matching = facts.filter(predicate);
+      return matching.length >= 3 && new Set(matching.map((fact) => fact.groupId)).size >= 2;
+    };
+    if (baseline.route !== 'LEXICAL_ONLY' && supported((fact) => fact.route.vectorState === 'DISABLED_FAILURE')) {
+      return { context: { ...baseline, route: 'LEXICAL_ONLY', weightMode: 'EQUAL' }, reasonCode: 'CONTEXT_VECTOR_FAILURE' };
+    }
+    if (baseline.route === 'CURRENT' && supported((fact) => fact.route.rerankState === 'DISABLED_FAILURE')) {
+      return { context: { ...baseline, route: 'HYBRID_NO_RERANK' }, reasonCode: 'CONTEXT_RERANK_FAILURE' };
+    }
+    if (supported((fact) => fact.input.neededRevisionIds.length > 0 && fact.route.vectorState === 'USED')) {
+      const context = { ...baseline, route: 'CURRENT' as const, weightMode: 'VECTOR_HEAVY' as const };
+      if (JSON.stringify(context) !== JSON.stringify(baseline)) return { context, reasonCode: 'CONTEXT_NEEDED_MISSING' };
+    }
+    if (supported((fact) => fact.input.irrelevantRevisionIds.length > 0 && fact.route.vectorState === 'USED')) {
+      const context = { ...baseline, weightMode: 'LEXICAL_HEAVY' as const };
+      if (JSON.stringify(context) !== JSON.stringify(baseline)) return { context, reasonCode: 'CONTEXT_IRRELEVANT' };
+    }
+    if (supported((fact) => fact.input.reasonCodes.includes('TOO_LONG'))) {
+      const nextBudget = baseline.optionalBudgetPercent === 100 ? 75 : baseline.optionalBudgetPercent === 75 ? 50 : null;
+      if (nextBudget !== null) return { context: { ...baseline, optionalBudgetPercent: nextBudget }, reasonCode: 'CONTEXT_TOO_LONG' };
+    }
+    return null;
   }
 }

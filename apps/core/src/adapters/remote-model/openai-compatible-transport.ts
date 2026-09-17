@@ -125,8 +125,17 @@ export async function postOpenAiCompatibleJson(
     headers['authorization'] = `Bearer ${config.credentialSecret}`;
   }
   const transport = config.transport ?? ((url, init) => fetch(url, init));
+  let state: 'COMPLETED' | 'FAILED' = 'FAILED';
+  let inputTokens: number | null = null;
+  let outputTokens: number | null = null;
+  let errorCode: string | null = null;
+  let started = false;
+  let startedAtMs = 0;
 
   try {
+    options.attempt?.beforeSend();
+    started = true;
+    startedAtMs = performance.now();
     const response = await transport(config.endpointUrl, {
       method: 'POST',
       headers,
@@ -151,21 +160,47 @@ export async function postOpenAiCompatibleJson(
       throw new CognitionModelPermanentFailure('MODEL_HTTP_PERMANENT', `the endpoint answered with status ${response.status}`, response.status);
     }
     const bodyText = await readBoundedResponseText(response, controller);
+    if (controller.signal.aborted) throw new Error('model response arrived after cancellation or deadline');
     try {
-      return JSON.parse(bodyText) as unknown;
+      const envelope = JSON.parse(bodyText) as unknown;
+      const usage = readModelUsage(envelope);
+      inputTokens = usage.inputTokens;
+      outputTokens = usage.outputTokens;
+      state = 'COMPLETED';
+      return envelope;
     } catch {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the endpoint response was not a JSON envelope');
     }
   } catch (error) {
-    if (error instanceof CognitionModelTransientFailure || error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelCallAborted)
+    if (!started) throw error;
+    if (error instanceof CognitionModelTransientFailure || error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelCallAborted) {
+      errorCode = error.code;
       throw error;
-    if (options.signal.aborted) throw new CognitionModelCallAborted();
+    }
+    if (options.signal.aborted) {
+      errorCode = 'MODEL_CALL_ABORTED';
+      throw new CognitionModelCallAborted();
+    }
     if (controller.signal.aborted && controller.signal.reason === DEADLINE_ABORT_REASON) {
+      errorCode = 'MODEL_REQUEST_TIMEOUT';
       throw new CognitionModelTransientFailure('MODEL_REQUEST_TIMEOUT', 'the model call exceeded its deadline');
     }
+    errorCode = 'MODEL_NETWORK_TRANSIENT';
     throw new CognitionModelTransientFailure('MODEL_NETWORK_TRANSIENT', 'the endpoint connection was interrupted');
   } finally {
+    if (started) options.attempt?.settle({ state, inputTokens, outputTokens, latencyMs: Math.max(0, performance.now() - startedAtMs), errorCode });
     clearTimeout(timer);
     options.signal.removeEventListener('abort', onCallerAbort);
   }
+}
+
+function readModelUsage(envelope: unknown): { readonly inputTokens: number | null; readonly outputTokens: number | null } {
+  const usage = envelope !== null && typeof envelope === 'object' && 'usage' in envelope ? envelope.usage : null;
+  if (usage === null || typeof usage !== 'object') return { inputTokens: null, outputTokens: null };
+  const input = 'prompt_tokens' in usage ? usage.prompt_tokens : 'input_tokens' in usage ? usage.input_tokens : null;
+  const output = 'completion_tokens' in usage ? usage.completion_tokens : 'output_tokens' in usage ? usage.output_tokens : null;
+  return {
+    inputTokens: Number.isSafeInteger(input) && (input as number) >= 0 ? (input as number) : null,
+    outputTokens: Number.isSafeInteger(output) && (output as number) >= 0 ? (output as number) : null,
+  };
 }

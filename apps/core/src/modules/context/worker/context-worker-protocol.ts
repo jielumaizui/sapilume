@@ -22,6 +22,7 @@ const VectorStateSchema = z.enum([
   'DISABLED_FAILURE',
   'DISABLED_STALE',
   'DISABLED_CAPACITY',
+  'DISABLED_POLICY',
 ]);
 const SelectionRequestBaseSchema = z.object({
   kind: z.literal('SELECT'),
@@ -47,6 +48,7 @@ const SelectionRequestBaseSchema = z.object({
       dimension: z.number().int().min(1).max(16_384),
       indexPermissionId: WorkerIdSchema,
       indexPermissionGeneration: z.number().int().positive(),
+      queryPurpose: z.enum(['EMBEDDING_QUERY', 'EVOLUTION_EVALUATION']).optional(),
       queryPermissionId: WorkerIdSchema,
       queryPermissionGeneration: z.number().int().positive(),
       deletionGeneration: z.number().int().nonnegative(),
@@ -67,7 +69,20 @@ const RecheckRequestBaseSchema = z.object({
   contextWatermark: z.number().int().nonnegative(),
   deletionGeneration: z.number().int().nonnegative(),
   candidateRefs: z.array(ContextCandidateRefSchema).max(100),
+  exactCutOnly: z.boolean().optional(),
 });
+
+const PairSelectionRequestSchema = SelectionRequestBaseSchema.extend({
+  kind: z.literal('SELECT_PAIR'),
+  limit: z.number().int().min(1).max(80),
+  consumer: z.literal('CONTEXT'),
+  agentRegistrationId: WorkerIdSchema,
+  contextPermissionGeneration: z.number().int().nonnegative(),
+  arms: z.tuple([
+    z.object({ weightMode: z.enum(['EQUAL', 'LEXICAL_HEAVY', 'VECTOR_HEAVY']), vectorEnabled: z.boolean() }).strict(),
+    z.object({ weightMode: z.enum(['EQUAL', 'LEXICAL_HEAVY', 'VECTOR_HEAVY']), vectorEnabled: z.boolean() }).strict(),
+  ]),
+}).strict();
 
 export const ContextWorkerRequestSchema = z
   .discriminatedUnion('consumer', [
@@ -75,11 +90,13 @@ export const ContextWorkerRequestSchema = z
       consumer: z.literal('CONTEXT'),
       agentRegistrationId: WorkerIdSchema,
       contextPermissionGeneration: z.number().int().nonnegative(),
+      weightMode: z.enum(['EQUAL', 'LEXICAL_HEAVY', 'VECTOR_HEAVY']).optional(),
     }).strict(),
     SelectionRequestBaseSchema.extend({
       consumer: z.literal('GLOBAL_SEARCH'),
     }).strict(),
   ])
+  .or(PairSelectionRequestSchema)
   .or(
     z.discriminatedUnion('consumer', [
       RecheckRequestBaseSchema.extend({
@@ -94,6 +111,7 @@ export const ContextWorkerRequestSchema = z
   );
 export type ContextWorkerRequest = z.infer<typeof ContextWorkerRequestSchema>;
 export type ContextWorkerSelectionRequest = Extract<ContextWorkerRequest, { kind: 'SELECT' }>;
+export type ContextWorkerPairSelectionRequest = Extract<ContextWorkerRequest, { kind: 'SELECT_PAIR' }>;
 export type ContextWorkerRecheckRequest = Extract<ContextWorkerRequest, { kind: 'RECHECK' }>;
 
 const RetrievalTraceSchema = z
@@ -125,30 +143,43 @@ const RetrievalTraceSchema = z
     message: 'retrieval execution receipts must match their used states',
   });
 
+const ReadySelectionSchema = z
+  .object({
+    candidateRefs: z.array(ContextCandidateRefSchema).max(100),
+    protectedCount: z.number().int().min(0).max(80),
+    candidateRanks: z
+      .array(
+        z
+          .object({
+            revisionId: WorkerIdSchema,
+            lexical: z.number().int().positive().nullable(),
+            vector: z.number().int().positive().nullable(),
+            relation: z.number().int().positive().nullable(),
+            continuous: z.number().int().positive().nullable(),
+          })
+          .strict(),
+      )
+      .max(100)
+      .optional(),
+    trace: RetrievalTraceSchema,
+  })
+  .strict();
+
 export const ContextWorkerResponseSchema = z.discriminatedUnion('outcome', [
+  ReadySelectionSchema.extend({
+    kind: z.literal('RESULT'),
+    requestId: WorkerIdSchema,
+    generation: z.number().int().positive(),
+    outcome: z.literal('READY'),
+  }).strict(),
   z
     .object({
       kind: z.literal('RESULT'),
       requestId: WorkerIdSchema,
       generation: z.number().int().positive(),
-      outcome: z.literal('READY'),
-      candidateRefs: z.array(ContextCandidateRefSchema).max(100),
-      protectedCount: z.number().int().min(0).max(80),
-      candidateRanks: z
-        .array(
-          z
-            .object({
-              revisionId: WorkerIdSchema,
-              lexical: z.number().int().positive().nullable(),
-              vector: z.number().int().positive().nullable(),
-              relation: z.number().int().positive().nullable(),
-              continuous: z.number().int().positive().nullable(),
-            })
-            .strict(),
-        )
-        .max(100)
-        .optional(),
-      trace: RetrievalTraceSchema,
+      outcome: z.literal('PAIR_READY'),
+      baseline: ReadySelectionSchema,
+      candidate: ReadySelectionSchema,
     })
     .strict(),
   z

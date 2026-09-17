@@ -8,10 +8,14 @@ import { SIGNAL_RETENTION_MS, EvolutionCommandConflict } from './evolution-compa
 import { EvolutionDiscovery, SCAN_PAGE_LIMIT } from './evolution-discovery.js';
 
 export class EvolutionWork extends EvolutionDiscovery {
+  readonly participantId = 'evolution-feedback-scan';
+  readonly participantName = 'EVOLUTION' as const;
+  readonly lane = 'MAINTENANCE' as const;
   summary(): {
     readonly programmeId: string | null;
     readonly enabled: boolean;
     readonly revision: number;
+    readonly commandGeneration: number;
     readonly remoteAttemptBudget: number;
     readonly signalCount: number;
     readonly scanFailures: number;
@@ -22,6 +26,7 @@ export class EvolutionWork extends EvolutionDiscovery {
       programmeId: programme?.programmeId ?? null,
       enabled: programme?.enabled ?? false,
       revision: programme?.revision ?? 0,
+      commandGeneration: programme?.commandGeneration ?? 0,
       remoteAttemptBudget: programme?.dailyRemoteAttemptBudget ?? 0,
       signalCount: programme === null ? 0 : this.repository.countSignals(programme.programmeId),
       scanFailures: programme?.scanFailures ?? 0,
@@ -39,6 +44,41 @@ export class EvolutionWork extends EvolutionDiscovery {
     };
   }
 
+  protected contextPolicyQaReady(evaluationId: string, payloadDigest: string): boolean {
+    return this.candidateQaReady(evaluationId, payloadDigest);
+  }
+
+  protected eligibleContextPolicy(nowMs: number, suspendUnavailable: boolean) {
+    const policy = this.repository.activeContextPolicy(this.userId, nowMs);
+    const programme = this.repository.findProgramme(this.userId);
+    if (policy === null || programme === null) return null;
+    const qaStatus = this.candidateQaStatus(policy.evaluationId, policy.payloadDigest);
+    if (qaStatus === 'QUALIFIED') return policy;
+    if (suspendUnavailable) {
+      const state = this.repository.policyState(programme.programmeId);
+      if (
+        state.activeEvaluationId === policy.evaluationId &&
+        this.repository.suspendContextPolicyForQa({
+          programmeId: programme.programmeId,
+          evaluationId: policy.evaluationId,
+          expectedPolicyRevision: state.revision,
+          reasonCode: qaStatus === 'EXPIRED' ? 'QA_QUALIFICATION_EXPIRED' : 'QA_BINDING_CHANGED',
+          nowMs,
+        })
+      ) {
+        const shadow = this.repository.currentShadow(programme.programmeId);
+        if (shadow !== null)
+          this.repository.cancelContextShadow({
+            programmeId: programme.programmeId,
+            shadowId: shadow.shadowId,
+            reasonCode: 'BASELINE_CHANGED',
+            nowMs,
+          });
+      }
+    }
+    return null;
+  }
+
   startContextShadow(input: { readonly commandId: string; readonly candidateId: string; readonly expectedBaselineRevision: number }): {
     readonly shadowId: string;
   } {
@@ -51,15 +91,15 @@ export class EvolutionWork extends EvolutionDiscovery {
       }
       const nowMs = Date.now();
       const programme = this.repository.findProgramme(this.userId);
-      if (programme === null || !programme.enabled || !this.context.listOnlyByUserChoice() || this.repository.currentShadow(programme.programmeId) !== null)
-        throw new EvolutionCommandConflict();
+      if (programme === null || !programme.enabled || this.repository.currentShadow(programme.programmeId) !== null) throw new EvolutionCommandConflict();
       const source = this.repository.contextShadowSource(this.userId, input.candidateId);
       if (
         source === null ||
         source.programmeId !== programme.programmeId ||
         source.restoreEpoch !== this.repository.currentRestoreEpoch() ||
         source.validUntilMs <= nowMs ||
-        !this.validEvaluationDependencies(source.evaluationId)
+        !this.validEvaluationDependencies(source.evaluationId) ||
+        !this.candidateQaReady(source.evaluationId, source.payloadDigest)
       )
         throw new EvolutionCommandConflict();
       const policy = this.repository.policyState(programme.programmeId);
@@ -77,6 +117,11 @@ export class EvolutionWork extends EvolutionDiscovery {
         baselineEvaluationId: baseline?.evaluationId ?? null,
         baselinePolicyRevision: policy.revision,
         baselineBudgetPercent: baseline?.optionalBudgetPercent ?? 100,
+        baselineContextPolicy:
+          baseline === null
+            ? { weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 }
+            : { weightMode: baseline.weightMode, route: baseline.route, optionalBudgetPercent: baseline.optionalBudgetPercent },
+        remote: source.remote,
         nowMs,
         validUntilMs: Math.min(nowMs + 7 * 86_400_000, source.validUntilMs),
         restoreEpoch: source.restoreEpoch,
@@ -144,7 +189,6 @@ export class EvolutionWork extends EvolutionDiscovery {
         programme === null ||
         !programme.enabled ||
         programme.revision !== input.expectedProgrammeRevision ||
-        !this.context.listOnlyByUserChoice() ||
         this.repository.openOfflineEvaluation(programme.programmeId) !== null
       ) {
         throw new EvolutionCommandConflict();
@@ -157,30 +201,34 @@ export class EvolutionWork extends EvolutionDiscovery {
         policy.activeEvaluationId === null
       )
         throw new EvolutionCommandConflict();
-      const candidateBudget = this.repository.contextCandidateBudget(policy.activeCandidateId);
-      if (candidateBudget === null) throw new EvolutionCommandConflict();
-      const asset = this.contextAssetSupport(programme.programmeId, policy.activeCandidateId, candidateBudget);
+      const candidate = this.repository.contextCandidatePolicy(policy.activeCandidateId);
+      if (candidate === null || (!candidate.remote && !this.context.listOnlyByUserChoice())) throw new EvolutionCommandConflict();
+      const asset = this.contextAssetSupport(programme.programmeId, policy.activeCandidateId);
       if (asset === null) throw new EvolutionCommandConflict();
       const excluded = new Set(this.repository.priorContextVerificationRunIds(programme.programmeId));
       const cut = this.contextCutPreview(nowMs, excluded, null, policy.updatedAtMs);
       if (cut.state !== 'READY') throw new EvolutionCommandConflict();
       const training = cut.units.filter((unit) => unit.split === 'TRAINING');
-      const issueGroups = new Set<string>();
-      let issueUnits = 0;
-      let baselineChars = 0;
-      let candidateChars = 0;
-      for (const unit of training) {
-        const comparison = this.compareContextUnit(unit, programme.programmeId, 100, candidateBudget);
-        if (comparison.state !== 'READY') throw new EvolutionCommandConflict();
-        if (comparison.result.droppedIrrelevantCount > 0) {
-          issueUnits += 1;
-          issueGroups.add(unit.groupId);
+      if (training.length < 8) throw new EvolutionCommandConflict();
+      if (!candidate.remote) {
+        if (candidate.context.weightMode !== 'EQUAL' || candidate.context.route !== 'CURRENT' || candidate.context.optionalBudgetPercent === 100)
+          throw new EvolutionCommandConflict();
+        const issueGroups = new Set<string>();
+        let issueUnits = 0;
+        let baselineChars = 0;
+        let candidateChars = 0;
+        for (const unit of training) {
+          const comparison = this.compareContextUnit(unit, programme.programmeId, 100, candidate.context.optionalBudgetPercent);
+          if (comparison.state !== 'READY') throw new EvolutionCommandConflict();
+          if (comparison.result.droppedIrrelevantCount > 0) {
+            issueUnits += 1;
+            issueGroups.add(unit.groupId);
+          }
+          baselineChars += comparison.result.baselineOrdinaryChars;
+          candidateChars += comparison.result.candidateOrdinaryChars;
         }
-        baselineChars += comparison.result.baselineOrdinaryChars;
-        candidateChars += comparison.result.candidateOrdinaryChars;
+        if (baselineChars === 0 || issueUnits < 3 || issueGroups.size < 2 || candidateChars > baselineChars * 0.9) throw new EvolutionCommandConflict();
       }
-      if (training.length < 8 || baselineChars === 0 || issueUnits < 3 || issueGroups.size < 2 || candidateChars > baselineChars * 0.9)
-        throw new EvolutionCommandConflict();
       const freshDependencies = this.contextFeedbackDependencies(cut.units, programme.programmeId);
       if (freshDependencies === null) throw new EvolutionCommandConflict();
       const dependencies = new Map<string, EvolutionDependency>();
@@ -199,6 +247,7 @@ export class EvolutionWork extends EvolutionDiscovery {
         restoreEpoch: this.repository.currentRestoreEpoch(),
         units: cut.units,
         dependencies: [...dependencies.values()],
+        remote: asset.remote,
       });
       this.repository.recordCommand({
         commandId: input.commandId,
@@ -222,12 +271,25 @@ export class EvolutionWork extends EvolutionDiscovery {
     if (programme === null || !programme.enabled || this.repository.currentShadow(programme.programmeId) === null) return;
     const packId = this.context.packIdForIdentity(input.packIdentity, input.runId);
     if (packId === null) throw new Error('EVOLUTION_SHADOW_COMMITTED_PACK_MISSING');
+    const frame = this.context.samePoolSourceRefs(packId);
+    const query = this.context.evaluationInputRef({ kind: 'EXACT_SOURCE', packId });
+    const dependencies: EvolutionDependency[] = [];
+    if (frame !== null && frame.runId === input.runId) {
+      dependencies.push({ owner: 'CT', refKind: 'PACK', refId: packId, refGeneration: String(frame.expiresAtMs) });
+      for (const source of frame.evidenceSources) {
+        dependencies.push({ owner: 'SE', refKind: 'SOURCE', refId: source.sourceId, refGeneration: source.sourceRevisionId });
+      }
+    }
+    if (query !== null) {
+      dependencies.push({ owner: 'SE', refKind: 'SOURCE', refId: query.sourceId, refGeneration: query.sourceRevisionId });
+    }
     this.repository.captureContextShadowFrame({
       programmeId: programme.programmeId,
       runId: input.runId,
       packId,
       baselineCandidateId: input.policyCandidateId,
       baselineEvaluationId: input.policyEvaluationId,
+      dependencies: [...new Map(dependencies.map((dependency) => [JSON.stringify(dependency), dependency])).values()],
       nowMs: Date.now(),
     });
   }
@@ -336,6 +398,7 @@ export class EvolutionWork extends EvolutionDiscovery {
       evaluation: {
         evaluationId: evaluation.evaluationId,
         state: evaluation.state,
+        mode: evaluation.mode,
         intent: evaluation.intent,
         candidateId: evaluation.candidateId,
         revision: evaluation.revision,
@@ -399,6 +462,7 @@ export class EvolutionWork extends EvolutionDiscovery {
     this.repository.transact(() => {
       const programme = this.repository.findProgramme(this.userId);
       if (programme !== null) {
+        this.eligibleContextPolicy(nowMs, true);
         this.repository.settleDueContextShadows(programme.programmeId, nowMs);
         this.repository.expireContextEvaluations(programme.programmeId, nowMs);
         this.repository.settleDueContextObservations(programme.programmeId, nowMs);
@@ -476,6 +540,7 @@ export class EvolutionWork extends EvolutionDiscovery {
   private evaluateContextShadowBatch(evaluationId: string): void {
     const identity = this.repository.shadowEvaluationIdentity(evaluationId);
     if (identity === null) throw new Error('EVOLUTION_SHADOW_IDENTITY_MISSING');
+    if (identity.remote || identity.candidateBudgetPercent === 100) throw new Error('EVOLUTION_SHADOW_LOCAL_POLICY_INVALID');
     for (const unit of this.repository.shadowPendingUnits(evaluationId)) {
       const frame = this.context.samePoolSourceRefs(unit.packId);
       const run = this.agentRuntime.findRun(unit.runId);

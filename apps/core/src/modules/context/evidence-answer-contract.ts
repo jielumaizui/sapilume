@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
 
 export const EVIDENCE_ANSWER_MAX_SPANS = 100;
 export const EVIDENCE_ANSWER_MAX_CLAIMS = 8;
@@ -15,6 +16,42 @@ export const EVIDENCE_QA_MUTABLE_ALIAS_TTL_MS = 24 * 60 * 60 * 1_000;
 export const EvidenceAnswerModelIdentityKindSchema = z.enum(['IMMUTABLE_REVISION', 'MUTABLE_ALIAS']);
 export type EvidenceAnswerModelIdentityKind = z.infer<typeof EvidenceAnswerModelIdentityKindSchema>;
 export type EvidenceAnswerRetrievalMode = `L${0 | 1}V${0 | 1}N${0 | 1}R${0 | 1}`;
+export interface EvaluationQaProfileRef {
+  readonly profileId: string;
+  readonly generation: number;
+}
+
+export type EvaluationQaQualificationPlan =
+  | { readonly state: 'PROFILE_UNAVAILABLE' | 'PERMISSION_REQUIRED' | 'IDENTITY_KIND_REQUIRED' }
+  | {
+      readonly state: 'READY' | 'QUALIFIED';
+      readonly profileRef: EvaluationQaProfileRef;
+      readonly bindingDigest: string;
+      readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+      readonly providerFingerprint?: string | null;
+      readonly expiredQualification?: boolean;
+      readonly timeoutMs: number;
+      readonly caseCount: number;
+    };
+
+export interface EvaluationQaQualificationCaseInput {
+  readonly plan: Extract<EvaluationQaQualificationPlan, { state: 'READY' | 'QUALIFIED' }>;
+  readonly mode: EvidenceAnswerRetrievalMode;
+  readonly policyPayloadDigest: string;
+  readonly caseIndex: number;
+  readonly expectedFingerprint: string | null | undefined;
+  readonly deadlineMs: number;
+  readonly signal: AbortSignal;
+  readonly attempt: ModelAttemptObserver;
+}
+
+export interface EvaluationQaQualificationSaveInput {
+  readonly plan: Extract<EvaluationQaQualificationPlan, { state: 'READY' | 'QUALIFIED' }>;
+  readonly mode: EvidenceAnswerRetrievalMode;
+  readonly policyPayloadDigest: string;
+  readonly providerFingerprint: string | null;
+  readonly qualifiedAtMs: number;
+}
 export const EvidenceAnswerRetrievalModeSchema = z.custom<EvidenceAnswerRetrievalMode>(
   (value) => typeof value === 'string' && /^L[01]V[01]N[01]R[01]$/u.test(value),
 );

@@ -1,7 +1,6 @@
 import { modelProfileCredentialAccount, modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
-import { OpenAiCompatibleEvidenceAnswerAdapter } from '../adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
 import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
@@ -15,7 +14,6 @@ import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle
 import { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
 import { SqliteBehaviorApprovalRepository } from '../adapters/sqlite/behavior-approval-repository.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import { SqliteEvidenceQaQualificationRepository } from '../adapters/sqlite/evidence-qa-qualification-repository.js';
 import { SqliteInstallationRepository, SqliteSettingsRepository } from '../adapters/sqlite/installation-repository.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
@@ -39,10 +37,9 @@ import {
   type CognitionLexicalProjectionPort,
 } from '../modules/cognition/cognition-contract.js';
 import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
-import { CognitionVectorGeneration, VectorGenerationStale, VectorGenerationUnavailable } from '../modules/context/cognition-vector-generation.js';
+import { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
 import { Context } from '../modules/context/context.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
-import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { Evolution } from '../modules/evolution/evolution.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
@@ -69,6 +66,7 @@ import { createCognitionModelResolver } from './cognition-model-resolver.js';
 import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
 import { buildConfigurationStack } from './core-stack-configuration.js';
 import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
+import { buildEvidenceAnswer } from './evidence-answer-composition.js';
 import { buildOwnerWorkRunner } from './core-stack-owner-work.js';
 import { HumanReadableExportCoordinator } from './export-composer.js';
 import { buildFailureProjection } from './failure-projection.js';
@@ -86,50 +84,6 @@ import { SupportBundleService } from './support-bundle.js';
 
 export type { CoreStack } from './core-stack-contract.js';
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
-
-function buildEvidenceAnswer(input: {
-  readonly database: SqliteDatabase;
-  readonly userControl: UserControl;
-  readonly dataLifecycle: DataLifecycle;
-  readonly credentials: CoreStackDeps['credentials'];
-  readonly modelTransport: CoreStackDeps['modelTransport'];
-  readonly vectorGeneration: CognitionVectorGeneration;
-  readonly policyPayloadDigest: () => string;
-}): EvidenceAnswerStage {
-  return new EvidenceAnswerStage({
-    repository: new SqliteEvidenceQaQualificationRepository(input.database),
-    profiles: () => input.userControl.listCognitionModelProfiles(),
-    userId: () => input.userControl.getState().userId,
-    dataLifecycle: input.dataLifecycle,
-    credentials: input.credentials,
-    credentialService: modelProfileCredentialService('LLM'),
-    adapterFactory: (adapterInput) =>
-      new OpenAiCompatibleEvidenceAnswerAdapter({
-        ...adapterInput,
-        ...(input.modelTransport === undefined ? {} : { transport: input.modelTransport }),
-      }),
-    vectorBinding: () => {
-      try {
-        const admission = input.vectorGeneration.queryAdmission();
-        return {
-          generationId: admission.generationId,
-          profileId: admission.profileId,
-          profileGeneration: admission.profileGeneration,
-          modelId: admission.modelId,
-          dimension: admission.dimension,
-          destinationFingerprint: admission.destinationFingerprint,
-          capabilityFingerprint: admission.capabilityFingerprint,
-        };
-      } catch (error) {
-        if (error instanceof VectorGenerationUnavailable || error instanceof VectorGenerationStale) return null;
-        throw error;
-      }
-    },
-    policyPayloadDigest: input.policyPayloadDigest,
-    nowMs: () => Date.now(),
-    deadlineNowMs: () => performance.now(),
-  });
-}
 
 function buildAgentGateway(input: {
   readonly database: SqliteDatabase;
@@ -246,7 +200,7 @@ function buildAgentRuntime(
   dataLifecycle: DataLifecycle,
   sourceEvidence: SourceEvidence,
   userControl: UserControl,
-  evolutionRepository: SqliteEvolutionRepository,
+  evolution: () => Evolution | null,
 ): AgentRuntime {
   const runtime = new AgentRuntime(
     new SqliteAgentRuntimeRepository(database),
@@ -273,18 +227,15 @@ function buildAgentRuntime(
     },
     (runKey) => dataLifecycle.agentRunDeletionBarrier(runKey) !== null,
     {
-      snapshot: (nowMs) => (context.listOnlyByUserChoice() ? evolutionRepository.activeContextPolicy(userControl.getState().userId, nowMs) : null),
+      snapshot: (nowMs) => evolution()?.snapshotContextPolicyForRun(nowMs) ?? null,
       resolve: (record, nowMs) =>
-        context.listOnlyByUserChoice()
-          ? evolutionRepository.frozenContextPolicy(
-              userControl.getState().userId,
-              record.policyCandidateId!,
-              record.policyEvaluationId!,
-              record.policyValidityGeneration!,
-              record.policyPayloadDigest!,
-              nowMs,
-            )
-          : null,
+        evolution()?.frozenContextPolicy(
+          record.policyCandidateId!,
+          record.policyEvaluationId!,
+          record.policyValidityGeneration!,
+          record.policyPayloadDigest!,
+          nowMs,
+        ) ?? null,
     },
   );
   return runtime;
@@ -303,6 +254,7 @@ function buildAgentRuntime(
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const database = deps.database;
   const contextRepository = new SqliteContextRepository(database);
+  contextRepository.recoverInterruptedModelCalls(Date.now());
   const installations = new SqliteInstallationRepository(database);
   const settings = new SqliteSettingsRepository(database);
   const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
@@ -545,12 +497,14 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const baselineBehaviorDigest = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
   const evidenceAnswer = buildEvidenceAnswer({
     database,
+    contextRepository,
+    modelCallRetentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
     userControl,
     dataLifecycle,
     credentials: deps.credentials,
     modelTransport: deps.modelTransport,
     vectorGeneration: cognitionVectorGeneration,
-    policyPayloadDigest: () => evolutionRepository.activeContextPolicy(userControl.getState().userId, Date.now())?.payloadDigest ?? baselineBehaviorDigest,
+    policyPayloadDigest: () => baselineBehaviorDigest,
   });
   const context = new Context({
     repository: contextRepository,
@@ -563,8 +517,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   // Context maintenance never writes from the delivery prepare path.
   context.purgeExpired();
-  const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, evolutionRepository);
-  const evolution = new Evolution(
+  let evolution: Evolution | null = null;
+  const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, () => evolution);
+  evolution = new Evolution(
     evolutionRepository,
     sourceEvidence,
     agentRuntime,

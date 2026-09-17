@@ -41,7 +41,14 @@ const MODEL_ROLE_COPY = {
   }
 >;
 
-type GrantPurpose = 'COGNITION_INTERPRETATION' | 'COGNITION_CONSOLIDATION' | 'EVIDENCE_ANSWER' | 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY' | 'RERANK';
+type GrantPurpose =
+  | 'COGNITION_INTERPRETATION'
+  | 'COGNITION_CONSOLIDATION'
+  | 'EVIDENCE_ANSWER'
+  | 'EMBEDDING_INDEX'
+  | 'EMBEDDING_QUERY'
+  | 'RERANK'
+  | 'EVOLUTION_EVALUATION';
 
 const REMOTE_GRANTS = {
   LLM: [
@@ -95,6 +102,13 @@ const REMOTE_GRANTS = {
     testId: string;
   }[]
 >;
+
+const EVALUATION_GRANT = {
+  purpose: 'EVOLUTION_EVALUATION',
+  required: 'settingsModelEvaluationGrantRequired',
+  action: 'settingsModelEvaluationGrantAction',
+  testId: 'model-evolution-evaluation-grant-required',
+} as const;
 
 type AsyncOwner = 'profile' | 'qualification' | 'vector';
 
@@ -537,16 +551,13 @@ export function ModelProfileCard({
         profileGeneration: submitted.profile.generation,
         destinationFingerprint: submitted.profile.destinationFingerprint,
       } as const;
-      const processingScope =
-        purpose === 'RERANK'
-          ? { modelRole: 'RERANKER' as const, modelPurpose: purpose }
-          : purpose === 'EMBEDDING_INDEX' || purpose === 'EMBEDDING_QUERY'
-            ? { modelRole: 'EMBEDDING' as const, modelPurpose: purpose }
-            : { modelRole: 'LLM' as const, modelPurpose: purpose };
-      if (processingScope.modelRole !== role) throw new Error('model purpose does not belong to this role');
+      if (purpose !== 'EVOLUTION_EVALUATION' && !REMOTE_GRANTS[role].some((grant) => grant.purpose === purpose)) {
+        throw new Error('model purpose does not belong to this role');
+      }
       await dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
         ...common,
-        ...processingScope,
+        modelRole: role,
+        modelPurpose: purpose,
       });
       if (!request.accepts()) return;
       const refreshed = await userControlClient.modelProfile(role);
@@ -644,8 +655,8 @@ export function ModelProfileCard({
               {t('settingsModelRemoteGrantNotice', locale)}
             </p>
           ) : null}
-          {profile !== null && profile.state === 'active'
-            ? requiredGrants
+          {profile !== null && (profile.state === 'verified' || profile.state === 'active')
+            ? [EVALUATION_GRANT, ...requiredGrants]
                 .filter(({ purpose }) => !grantedPurposes.has(purpose))
                 .map(({ purpose, required, action, testId }) => (
                   <p className={styles.scopeHint} data-testid={testId} key={purpose}>

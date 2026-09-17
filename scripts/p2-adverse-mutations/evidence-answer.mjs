@@ -51,11 +51,13 @@ export const mutations = [
     name: 'AgentRuntime keeps the caller cancellation identity',
     target: 'apps/core/src/modules/agent-runtime/agent-runtime.ts',
     search: `      outputBudgetChars: record.contextMaxChars,
-      optionalBudgetPercent,
+      ...contextPolicy,
+      ...(record.policyPayloadDigest === null ? {} : { policyPayloadDigest: record.policyPayloadDigest }),
       deadlineMs,
       signal: input.signal,`,
     replacement: `      outputBudgetChars: record.contextMaxChars,
-      optionalBudgetPercent,
+      ...contextPolicy,
+      ...(record.policyPayloadDigest === null ? {} : { policyPayloadDigest: record.policyPayloadDigest }),
       deadlineMs,
       signal: new AbortController().signal,`,
     suite: 'src/adapters/sqlite/global-agent-runtime.test.ts',
@@ -77,10 +79,14 @@ export const mutations = [
     search: `      candidates: includedCandidates,
       deadlineMs: request.deadlineMs,
       signal: request.signal,
+      attempt: contextModelCallObserver(this.dependencies.repository, modelSubject, 'EVIDENCE_QA'),
+      ...(request.policyPayloadDigest === undefined ? {} : { policyPayloadDigest: request.policyPayloadDigest }),
       recheck:`,
     replacement: `      candidates: includedCandidates,
       deadlineMs: request.deadlineMs,
       signal: new AbortController().signal,
+      attempt: contextModelCallObserver(this.dependencies.repository, modelSubject, 'EVIDENCE_QA'),
+      ...(request.policyPayloadDigest === undefined ? {} : { policyPayloadDigest: request.policyPayloadDigest }),
       recheck:`,
     suite: 'src/modules/context/global-context.test.ts',
   },
@@ -182,7 +188,12 @@ export const mutations = [
   {
     name: 'Evidence Answer rechecks owners after credential resolution',
     target: 'apps/core/src/modules/context/evidence-answer-stage.ts',
-    search: `      if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
+    search: `      if (
+        !(await input.recheck()) ||
+        !this.answerBindingIsCurrent(binding, mode, bindingDigest, evaluation, policyPayloadDigest) ||
+        !this.sameAccess(access, purpose, evaluation?.profileRef)
+      )
+        return listOnly('OWNER_STALE');
       const adapter = this.adapter(binding.llm, credential.secret);`,
     replacement: `      if (false) return listOnly('OWNER_STALE');
       const adapter = this.adapter(binding.llm, credential.secret);`,
@@ -191,7 +202,12 @@ export const mutations = [
   {
     name: 'Evidence Answer drops a stale result after remote egress',
     target: 'apps/core/src/modules/context/evidence-answer-stage.ts',
-    search: `      if (!(await input.recheck()) || !this.answerBindingIsCurrent(binding, mode, bindingDigest) || !this.sameAccess(access)) return listOnly('OWNER_STALE');
+    search: `      if (
+        !(await input.recheck()) ||
+        !this.answerBindingIsCurrent(binding, mode, bindingDigest, evaluation, policyPayloadDigest) ||
+        !this.sameAccess(access, purpose, evaluation?.profileRef)
+      )
+        return listOnly('OWNER_STALE');
       const receipt = {`,
     replacement: `      if (false) return listOnly('OWNER_STALE');
       const receipt = {`,

@@ -1,7 +1,7 @@
 import type { EvolutionProgramme, EvolutionRepository } from '../../modules/evolution/evolution-persistence-contract.js';
-import { SqliteEvolutionRepositoryEvaluation } from './evolution-repository-evaluation.js';
+import { SqliteEvolutionRepositoryAttempts } from './evolution-repository-attempts.js';
 
-export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryEvaluation implements EvolutionRepository {
+export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts implements EvolutionRepository {
   retireForRestore(nowMs: number): void {
     const configuration = this.settings.read();
     if (configuration.enabled || configuration.remoteAttemptBudget !== 0) this.settings.configure({ enabled: false, remoteAttemptBudget: 0 });
@@ -29,6 +29,11 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryEvaluati
          invalidation_reason = COALESCE(invalidation_reason, 'RESTORED_EPOCH_CHANGED')`,
     );
     this.db.run(`UPDATE ev_work SET state = 'CANCELLED', claim_token = NULL, lease_until_ms = NULL WHERE state IN ('PENDING', 'CLAIMED')`);
+    this.db.run(
+      `UPDATE ev_model_attempts SET state = 'UNKNOWN', error_code = 'RESTORED_EPOCH_CHANGED',
+         settled_at_ms = ? WHERE state IN ('RESERVED', 'SENT')`,
+      nowMs,
+    );
     this.db.run(
       `UPDATE ev_observations SET state = 'INVALIDATED', revision = revision + 1,
          result_json = '{"reasonCode":"RESTORED_EPOCH_CHANGED"}' WHERE state = 'OBSERVING'`,
@@ -203,6 +208,15 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryEvaluati
       input.expectedRevision,
     );
     if (result.changes !== 1) throw new Error('EVOLUTION_REVISION_CONFLICT');
+    if (input.enabled) {
+      this.db.run(
+        `UPDATE ev_work SET wait_reason = NULL, next_due_at_ms = ?
+         WHERE evaluation_id IN (SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ?)
+           AND state = 'PENDING' AND wait_reason IS NOT NULL`,
+        input.nowMs,
+        input.programmeId,
+      );
+    }
     if (!input.enabled) {
       this.db.run(
         `UPDATE ev_work SET state = 'CANCELLED', claim_token = NULL, lease_until_ms = NULL
@@ -265,7 +279,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryEvaluati
   recordCommand(input: {
     commandId: string;
     programmeId: string;
-    kind: 'CONFIGURE' | 'ACTIVATE' | 'SHADOW_START' | 'SHADOW_CANCEL' | 'REQUALIFY';
+    kind: 'CONFIGURE' | 'ACTIVATE' | 'SHADOW_START' | 'SHADOW_CANCEL' | 'REQUALIFY' | 'EVALUATION_CREATE' | 'EVALUATION_CANCEL' | 'POLICY_RESUME';
     fingerprint: string;
     resultRef: string;
     nowMs: number;
@@ -328,7 +342,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryEvaluati
     }>(
       `SELECT source_ref AS sourceRef, source_version AS sourceVersion,
               MIN(observed_at_ms) AS observedAtMs, MIN(expires_at_ms) AS expiresAtMs
-       FROM ev_signals WHERE programme_id = ? AND kind IN ('TOO_LONG', 'IRRELEVANT_CONTEXT')
+       FROM ev_signals WHERE programme_id = ? AND kind IN ('MISSING_CONTEXT', 'IRRELEVANT_CONTEXT', 'TOO_LONG', 'TOO_SLOW')
        GROUP BY source_ref, source_version ORDER BY observedAtMs, sourceRef LIMIT 1000`,
       programmeId,
     );
@@ -517,7 +531,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryEvaluati
     sourceId: string;
     sourceRef: string;
     sourceVersion: string;
-    kind: 'IRRELEVANT_CONTEXT' | 'TOO_LONG';
+    kind: 'MISSING_CONTEXT' | 'IRRELEVANT_CONTEXT' | 'TOO_LONG' | 'TOO_SLOW';
     feedbackId: string;
     observedAtMs: number;
     receivedAtMs: number;

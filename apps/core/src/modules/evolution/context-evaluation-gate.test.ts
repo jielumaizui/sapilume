@@ -31,4 +31,15 @@ describe('Context independent judgment gate', () => {
     sample[0] = { ...sample[0]!, candidateChars: 101 };
     expect(assessContextJudgments(sample)).toMatchObject({ state: 'FAIL', reasonCode: 'RESOURCE_TARGET_NOT_MET' });
   });
+
+  it('requires two independent wins in each split for a declared quality improvement', () => {
+    const sample = units().map((unit) => ({ ...unit, candidateChars: 100 }));
+    sample[0] = { ...sample[0]!, choice: 'B' };
+    sample[1] = { ...sample[1]!, choice: 'A' };
+    sample[8] = { ...sample[8]!, choice: 'B' };
+    expect(assessContextJudgments(sample, 'QUALITY')).toMatchObject({ state: 'FAIL', reasonCode: 'QUALITY_TARGET_NOT_MET' });
+    sample[9] = { ...sample[9]!, choice: 'A' };
+    expect(assessContextJudgments(sample, 'QUALITY')).toMatchObject({ state: 'PASS', reasonCode: 'CONTEXT_QUALITY_IMPROVED' });
+    expect(assessContextJudgments(sample, 'RESOURCE')).toMatchObject({ state: 'FAIL', reasonCode: 'RESOURCE_TARGET_NOT_MET' });
+  });
 });

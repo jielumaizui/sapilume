@@ -14,7 +14,7 @@ import { ContextWorkerPool } from '../context-worker-pool.js';
 import { evidenceAnswerRetrievalMode } from '../evidence-answer-contract.js';
 import { extractRetrievalTerms, RETRIEVAL_TERM_MAX_CHARS } from '../retrieval-terms.js';
 import type { ContextWorkerSelectionRequest } from './context-worker-protocol.js';
-import { recheckContextCandidateSelection, selectContextCandidates } from './context-worker-selection.js';
+import { recheckContextCandidateSelection, selectContextCandidatePair, selectContextCandidates } from './context-worker-selection.js';
 
 describe('readonly Context candidate selection', () => {
   let directory: string;
@@ -166,7 +166,8 @@ describe('readonly Context candidate selection', () => {
       `INSERT INTO app_cognition_fts_work_receipts (
          receipt_id, owner_kind, owner_object_id, owner_watermark, status,
          due_at_ms, created_at_ms, applied_at_ms
-       ) VALUES ('selection-receipt', 'COGNITION_REVISION', 'selection', ?, 'done', 1, 1, 1)`,
+       ) VALUES (?, 'COGNITION_REVISION', 'selection', ?, 'done', 1, 1, 1)`,
+      `selection-receipt-${watermark}`,
       watermark,
     );
     database.run(
@@ -228,6 +229,7 @@ describe('readonly Context candidate selection', () => {
     for (const [permissionId, purpose, generation] of [
       ['index-grant', 'EMBEDDING_INDEX', 1],
       ['query-grant', 'EMBEDDING_QUERY', 2],
+      ['evaluation-grant', 'EVOLUTION_EVALUATION', 3],
     ] as const) {
       database.run(
         `INSERT INTO dl_data_use_grants (
@@ -491,6 +493,44 @@ describe('readonly Context candidate selection', () => {
     ).toMatchObject({ outcome: 'STALE' });
   });
 
+  it('keeps an exact evaluation cut across unrelated owner writes but rejects a changed selected ref', () => {
+    grant('agent-1');
+    addRevision({ id: 'matched', statement: 'Deployment receipt.' });
+    markProjectionCurrent(1);
+    const selected = selectContextCandidates(database, request());
+    if (selected.outcome !== 'READY') throw new Error('expected ready selection');
+    const recheck = () =>
+      recheckContextCandidateSelection(database, {
+        kind: 'RECHECK',
+        requestId: 'evaluation-recheck',
+        generation: 1,
+        consumer: 'CONTEXT',
+        userId: 'user-1',
+        agentRegistrationId: 'agent-1',
+        contextPermissionGeneration: 1,
+        recheckedAtMs: 101,
+        cognitionWatermark: selected.trace.cognitionWatermark,
+        contextWatermark: selected.trace.contextWatermark,
+        deletionGeneration: selected.trace.deletionGeneration,
+        candidateRefs: selected.candidateRefs,
+        exactCutOnly: true,
+      });
+
+    addRevision({ id: 'unrelated', statement: 'A separate planning note.' });
+    markProjectionCurrent(2);
+    expect(recheck()).toMatchObject({ outcome: 'CURRENT' });
+    database.run('UPDATE cg_owner_state SET watermark = 3 WHERE owner_id = 1');
+    expect(recheck()).toMatchObject({ outcome: 'CURRENT' });
+
+    database.run(
+      `INSERT INTO cg_delivery_exceptions (
+         cognition_id, agent_registration_id, decision, authorized_by_user_id,
+         created_at_ms, updated_at_ms
+       ) VALUES ('cognition-matched', 'agent-1', 'DENY', 'user-1', 101, 101)`,
+    );
+    expect(recheck()).toMatchObject({ outcome: 'STALE' });
+  });
+
   it('reports index lag as INDEX_STALE instead of timeout or empty', () => {
     grant('agent-1');
     addRevision({ id: 'matched', statement: 'Deployment receipt.' });
@@ -572,6 +612,59 @@ describe('readonly Context candidate selection', () => {
       candidateRefs: [{ revisionId: 'lexical', cognitionId: 'cognition-lexical' }],
       trace: { lexicalCandidateCount: 1, vectorCandidateCount: 0, vectorState: 'DISABLED_STALE', vectorReceipt: null },
     });
+  });
+
+  it('uses the same eligible snapshot while the Context weight changes the lexical/vector ordering', () => {
+    grant('agent-1');
+    addRevision({ id: 'lexical', statement: 'Deployment receipt.' });
+    addRevision({ id: 'semantic', statement: 'Deployment summary with unrelated details.' });
+    markProjectionCurrent(2);
+    const vectorQuery = installVectorQuery();
+    const selected = (weightMode: 'EQUAL' | 'LEXICAL_HEAVY' | 'VECTOR_HEAVY') =>
+      selectContextCandidates(database, request({ vectorQuery, vectorState: 'USED', weightMode }));
+    const lexical = selected('LEXICAL_HEAVY');
+    const vector = selected('VECTOR_HEAVY');
+    expect(lexical).toMatchObject({ outcome: 'READY', candidateRefs: [{ revisionId: 'lexical' }, { revisionId: 'semantic' }] });
+    expect(vector).toMatchObject({ outcome: 'READY', candidateRefs: [{ revisionId: 'semantic' }, { revisionId: 'lexical' }] });
+    if (lexical.outcome !== 'READY' || vector.outcome !== 'READY') throw new Error('expected ready selection');
+    expect(lexical.trace.eligibilityDigest).toBe(vector.trace.eligibilityDigest);
+    expect(lexical.trace.vectorReceipt).toEqual(vector.trace.vectorReceipt);
+  });
+
+  it('selects both policy arms inside one readonly snapshot with one prepared vector', () => {
+    grant('agent-1');
+    addRevision({ id: 'lexical', statement: 'Deployment receipt.' });
+    addRevision({ id: 'semantic', statement: 'Deployment summary with unrelated details.' });
+    markProjectionCurrent(2);
+    const vectorQuery = installVectorQuery();
+    const wrongPurpose = selectContextCandidatePair(database, {
+      ...request({ vectorQuery, vectorState: 'USED', limit: 2 }),
+      kind: 'SELECT_PAIR',
+      arms: [
+        { weightMode: 'LEXICAL_HEAVY', vectorEnabled: false },
+        { weightMode: 'VECTOR_HEAVY', vectorEnabled: true },
+      ],
+    });
+    expect(wrongPurpose).toMatchObject({ outcome: 'PAIR_READY', candidate: { trace: { vectorState: 'DISABLED_STALE' } } });
+    const pair = selectContextCandidatePair(database, {
+      ...request({
+        vectorQuery: { ...vectorQuery, queryPurpose: 'EVOLUTION_EVALUATION', queryPermissionId: 'evaluation-grant', queryPermissionGeneration: 3 },
+        vectorState: 'USED',
+        limit: 2,
+      }),
+      kind: 'SELECT_PAIR',
+      arms: [
+        { weightMode: 'LEXICAL_HEAVY', vectorEnabled: false },
+        { weightMode: 'VECTOR_HEAVY', vectorEnabled: true },
+      ],
+    });
+    if (pair.outcome !== 'PAIR_READY') throw new Error('expected paired selection');
+    expect(pair.baseline.candidateRefs.map((ref) => ref.revisionId)).toEqual(['lexical', 'semantic']);
+    expect(pair.candidate.candidateRefs.map((ref) => ref.revisionId)).toEqual(['semantic', 'lexical']);
+    expect(pair.baseline.trace).toMatchObject({ vectorState: 'DISABLED_POLICY', vectorReceipt: null });
+    expect(pair.candidate.trace.vectorState).toBe('USED');
+    expect(pair.baseline.trace.eligibilityDigest).toBe(pair.candidate.trace.eligibilityDigest);
+    expect(new Set([...pair.baseline.candidateRefs, ...pair.candidate.candidateRefs].map((ref) => ref.revisionId)).size).toBeLessThanOrEqual(160);
   });
 
   it('produces the qualified L0V1 mode when a one-character query skips lexical search but executes vector search', () => {
@@ -693,6 +786,17 @@ describe('readonly Context candidate selection', () => {
       contextWatermark: 1,
       candidateRefs: [{ revisionId: 'matched', cognitionId: 'cognition-matched' }],
     });
+    const [baseline, candidate] = await pool.selectPair({
+      ...selectionInput,
+      deadlineMs: performance.now() + 1_500,
+      arms: [
+        { weightMode: 'EQUAL', vectorEnabled: false },
+        { weightMode: 'LEXICAL_HEAVY', vectorEnabled: false },
+      ],
+    });
+    expect(baseline.candidateRefs).toEqual(selection.candidateRefs);
+    expect(candidate.candidateRefs).toEqual(selection.candidateRefs);
+    expect(baseline.retrievalTrace.eligibilityDigest).toBe(candidate.retrievalTrace.eligibilityDigest);
     await expect(
       pool.recheck({
         consumer: 'CONTEXT',

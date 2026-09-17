@@ -240,6 +240,32 @@ describe('DurableWorkRunner scheduling only', () => {
     ).toThrow('MODEL lane concurrency is fixed at 1');
   });
 
+  it('advances Cognition before one Evolution call on each MODEL pass', async () => {
+    const trace: string[] = [];
+    const work = runner([
+      participant({
+        id: 'cognition',
+        lane: 'MODEL',
+        work: ['cg-1', 'cg-2'],
+        execute: async (held) => {
+          trace.push(held.workId);
+        },
+      }),
+      participant({
+        id: 'evolution',
+        lane: 'MODEL',
+        work: ['ev-1', 'ev-2'],
+        execute: async (held) => {
+          trace.push(held.workId);
+        },
+      }),
+    ]);
+    expect(await work.runDueNow({ lanes: ['MODEL'] })).toBe(2);
+    expect(trace).toEqual(['cg-1', 'ev-1']);
+    expect(await work.runDueNow({ lanes: ['MODEL'] })).toBe(2);
+    expect(trace).toEqual(['cg-1', 'ev-1', 'cg-2', 'ev-2']);
+  });
+
   it('yields between maintenance claims so loopback work can run during a backlog', async () => {
     const trace: string[] = [];
     const maintenance = participant({

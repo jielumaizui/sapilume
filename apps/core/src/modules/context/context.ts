@@ -1,21 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { AgentRunDeletionOperation } from '../data-lifecycle/data-lifecycle.js';
-import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type {
   ContextDependencies,
+  ContextCandidateSelection,
   ContextExplanationSummary,
   ContextPackExplanation,
-  ContextPackItem,
   ContextPackSnapshot,
   ContextPort,
-  ContextReasonCode,
   ContextRequest,
   ContextSuggestionEvidenceIssue,
   PreparedContextPack,
 } from './context-contract.js';
-import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
-import { sameContextEvidenceSpans } from './context-evidence-packager.js';
+import { CONTEXT_RENDERER_VERSION, ContextIndexStale } from './context-contract.js';
 import {
   CONTEXT_LIST_HEADER,
   compareContextSamePool,
@@ -23,8 +20,11 @@ import {
   selectContextLines,
   type ContextSamePoolComparison,
 } from './context-policy-selection.js';
-import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
+import { type EvidenceAnswerModelIdentityKind, type EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
 import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-terms.js';
+import { contextModelCallObserver } from './context-model-call-observer.js';
+import { renderContextContent, renderContextLine, renderContextSelection } from './context-selection-renderer.js';
+import { ContextEvaluationRunner } from './context-evaluation-preview.js';
 
 export type ContextSamePoolResult =
   | Extract<ContextSamePoolComparison, { state: 'INPUT_UNAVAILABLE' | 'HARD_FAILURE' }>
@@ -35,12 +35,10 @@ export type ContextSamePoolResult =
       readonly evidenceSources: readonly { readonly sourceId: string; readonly sourceRevisionId: string }[];
     });
 
-export class Context implements ContextPort, OwnerWorkParticipant {
+export class Context extends ContextEvaluationRunner implements ContextPort, OwnerWorkParticipant {
   readonly participantName = 'CONTEXT_PACKS';
   readonly participantId = 'context-pack-expiry';
   readonly lane = 'MAINTENANCE' as const;
-
-  constructor(private readonly dependencies: ContextDependencies) {}
 
   recoverExpiredClaims(nowMs: number): number {
     return this.dependencies.repository.recoverPackExpiryClaims(nowMs);
@@ -70,10 +68,6 @@ export class Context implements ContextPort, OwnerWorkParticipant {
     return this.dependencies.repository.validateFeedbackItems(input);
   }
 
-  listOnlyByUserChoice(): boolean {
-    return this.dependencies.evidenceAnswer.listOnlyByUserChoice();
-  }
-
   samePoolSourceRefs(packId: string): {
     readonly runId: string;
     readonly expiresAtMs: number;
@@ -81,6 +75,15 @@ export class Context implements ContextPort, OwnerWorkParticipant {
   } | null {
     const frame = this.dependencies.repository.readSamePoolFrame(packId, this.dependencies.nowMs());
     return frame === null ? null : { runId: frame.runId, expiresAtMs: frame.expiresAtMs, evidenceSources: frame.evidenceSources };
+  }
+
+  evaluationRouteFacts(packId: string): {
+    readonly vectorState: ContextCandidateSelection['retrievalTrace']['vectorState'];
+    readonly rerankState: ContextCandidateSelection['retrievalTrace']['rerankState'];
+  } | null {
+    if (this.dependencies.repository.readEvaluationQuery(packId, this.dependencies.nowMs()) === null) return null;
+    const frame = this.dependencies.repository.readSamePoolFrame(packId, this.dependencies.nowMs());
+    return frame === null ? null : { vectorState: frame.vectorState, rerankState: frame.rerankState };
   }
 
   packIdForIdentity(packIdentity: string, runId: string): string | null {
@@ -168,7 +171,7 @@ export class Context implements ContextPort, OwnerWorkParticipant {
       optionalBudgetPercent: input.optionalBudgetPercent,
     });
     if (compared.state !== 'READY') return compared;
-    const lines = new Map(current.map(({ revision }) => [revision.revisionId, renderLine(revision)]));
+    const lines = new Map(current.map(({ revision }) => [revision.revisionId, renderContextLine(revision)]));
     const render = (revisionIds: readonly string[]) =>
       revisionIds.length === 0 ? '' : CONTEXT_LIST_HEADER + revisionIds.map((revisionId) => lines.get(revisionId)).join('');
     const baselineContent = render(compared.baselineRevisionIds);
@@ -192,6 +195,11 @@ export class Context implements ContextPort, OwnerWorkParticipant {
 
   async prepare(request: ContextRequest): Promise<PreparedContextPack> {
     this.assertBeforeDeadline(request.deadlineMs);
+    const modelSubject = {
+      kind: 'EXPOSURE' as const,
+      id: request.exposureId,
+      expiresAtMs: this.dependencies.nowMs() + this.dependencies.retentionDays() * 86_400_000,
+    };
     const query = request.taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS);
     const terms = extractRetrievalTerms(`${query} ${(request.currentCwd ?? '').slice(0, 512)}`);
     const asOfMs = this.dependencies.nowMs();
@@ -212,105 +220,37 @@ export class Context implements ContextPort, OwnerWorkParticipant {
       limit: Math.max(request.maxItems * 4, 20),
       deadlineMs: request.deadlineMs,
       signal: request.signal,
+      weightMode: request.weightMode ?? 'EQUAL',
+      route: request.route ?? 'CURRENT',
+      embeddingAttempt: contextModelCallObserver(this.dependencies.repository, modelSubject, 'QUERY_EMBEDDING'),
+      rerankAttempt: contextModelCallObserver(this.dependencies.repository, modelSubject, 'RERANK'),
     });
     const candidateRefs = selection.candidateRefs;
     const ownerWatermark = selection.cognitionWatermark;
     this.assertBeforeDeadline(request.deadlineMs);
     const packaged = this.dependencies.evidencePackager.package(candidateRefs);
     this.assertBeforeDeadline(request.deadlineMs);
-    const items: ContextPackItem[] = [];
-    const decisions: Array<{
-      cognitionId: string | null;
-      revisionId: string | null;
-      outcome: 'INCLUDED' | 'EXCLUDED';
-      reasonCodes: readonly ContextReasonCode[];
-    }> = [];
-    const candidates: Array<(typeof packaged)[number]> = [];
-    for (const packagedCandidate of packaged) {
-      this.assertBeforeDeadline(request.deadlineMs);
-      const candidate = packagedCandidate.revision;
-      const exclusion = exclusionReason(candidate, terms.length > 0, asOfMs);
-      if (exclusion === null) {
-        candidates.push(packagedCandidate);
-        continue;
-      }
-      decisions.push({
-        cognitionId: candidate.cognitionId,
-        revisionId: candidate.revisionId,
-        outcome: 'EXCLUDED',
-        reasonCodes: [exclusion],
-      });
-    }
-    this.assertBeforeDeadline(request.deadlineMs);
-    const lineSelection = selectContextLines({
-      candidates: candidates.map(({ revision }) => ({
-        revisionId: revision.revisionId,
-        lineChars: renderLine(revision).length,
-        protected: isProtectedContextCandidate(revision),
-      })),
+    const { items, decisions, candidates, includedCandidates, evidenceList, truncated } = renderContextSelection({
+      packaged,
+      hasTaskTerms: terms.length > 0,
+      asOfMs,
       maxItems: request.maxItems,
       maxChars: request.outputBudgetChars,
       optionalBudgetPercent: request.optionalBudgetPercent ?? 100,
+      checkDeadline: () => this.assertBeforeDeadline(request.deadlineMs),
     });
-    const selectedIds = new Set(lineSelection.selectedRevisionIds);
-    const orderedCandidates = [
-      ...candidates.filter(({ revision }) => isProtectedContextCandidate(revision)),
-      ...candidates.filter(({ revision }) => !isProtectedContextCandidate(revision)),
-    ];
-    let evidenceList = CONTEXT_LIST_HEADER;
-    const truncated = lineSelection.excludedProtectedRevisionIds.length + lineSelection.excludedOrdinaryRevisionIds.length > 0;
-    const includedCandidates: Array<(typeof packaged)[number]> = [];
-    for (const packagedCandidate of orderedCandidates) {
-      this.assertBeforeDeadline(request.deadlineMs);
-      const candidate = packagedCandidate.revision;
-      const inclusionCodes: ContextReasonCode[] = [
-        'INCLUDED_APPLICABILITY_MATCH',
-        'INCLUDED_TEMPORAL_MATCH',
-        ...(terms.length > 0 ? (['INCLUDED_TASK_RELEVANT'] as const) : []),
-        ...(candidate.type === 'UserDirective' ? (['INCLUDED_USER_DIRECTIVE_PRIORITY'] as const) : []),
-      ];
-      const line = renderLine(candidate);
-      if (!selectedIds.has(candidate.revisionId)) {
-        decisions.push({
-          cognitionId: candidate.cognitionId,
-          revisionId: candidate.revisionId,
-          outcome: 'EXCLUDED',
-          reasonCodes: [isProtectedContextCandidate(candidate) ? 'EXCLUDED_PROTECTED_BUDGET' : 'EXCLUDED_TRUNCATED_BY_BUDGET'],
-        });
-        continue;
-      }
-      items.push({
-        cognitionId: candidate.cognitionId,
-        revisionId: candidate.revisionId,
-        type: candidate.type,
-        applicabilitySummary: candidate.applicability.summary,
-        statement: candidate.statement,
-        allowedInfluence: candidate.allowedInfluence,
-        temporalSummary: JSON.stringify(candidate.temporalValidity),
-        uncertainty: candidate.uncertainty,
-        conflictNotice: candidate.conflictNotice,
-        provenanceHealth: candidate.provenanceHealth,
-        evidenceState: 'PACKAGED',
-        evidenceSpans: packagedCandidate.evidenceSpans,
-        inclusionCodes,
-      });
-      includedCandidates.push(packagedCandidate);
-      decisions.push({
-        cognitionId: candidate.cognitionId,
-        revisionId: candidate.revisionId,
-        outcome: 'INCLUDED',
-        reasonCodes: inclusionCodes,
-      });
-      evidenceList += line;
-    }
     if (query.length < request.taskText.length) {
       decisions.push({ cognitionId: null, revisionId: null, outcome: 'EXCLUDED', reasonCodes: ['QUERY_TRUNCATED'] });
     }
-    if (items.length === 0) {
-      evidenceList = '';
-    }
     this.assertBeforeDeadline(request.deadlineMs);
-    const { taskText: _taskText, currentCwd: _currentCwd, deadlineMs: _deadlineMs, signal: _signal, ...identity } = request;
+    const {
+      taskText: _taskText,
+      currentCwd: _currentCwd,
+      deadlineMs: _deadlineMs,
+      signal: _signal,
+      policyPayloadDigest: _policyPayloadDigest,
+      ...identity
+    } = request;
     const base: PreparedContextPack = {
       packId: randomUUID(),
       packIdentity: randomUUID(),
@@ -335,6 +275,8 @@ export class Context implements ContextPort, OwnerWorkParticipant {
       candidates: includedCandidates,
       deadlineMs: request.deadlineMs,
       signal: request.signal,
+      attempt: contextModelCallObserver(this.dependencies.repository, modelSubject, 'EVIDENCE_QA'),
+      ...(request.policyPayloadDigest === undefined ? {} : { policyPayloadDigest: request.policyPayloadDigest }),
       recheck: async () =>
         this.dependencies.repository.transact(
           () => this.evidenceStillCurrent(base.items) && this.dependencies.repository.finalRecheck(base, this.dependencies.nowMs()) === 'OK',
@@ -343,7 +285,7 @@ export class Context implements ContextPort, OwnerWorkParticipant {
     this.assertBeforeDeadline(request.deadlineMs);
     const protectedList = includedCandidates
       .filter(({ revision }) => isProtectedContextCandidate(revision))
-      .map(({ revision }) => renderLine(revision))
+      .map(({ revision }) => renderContextLine(revision))
       .join('');
     const rendered = renderContextContent(
       evidenceAnswer,
@@ -373,7 +315,7 @@ export class Context implements ContextPort, OwnerWorkParticipant {
               vectorRank: ranks?.vector ?? null,
               relationRank: ranks?.relation ?? null,
               continuousRank: ranks?.continuous ?? null,
-              lineChars: candidate === undefined ? 0 : renderLine(candidate).length,
+              lineChars: candidate === undefined ? 0 : renderContextLine(candidate).length,
               protected: protectedCandidate,
               selected,
               renderedLine: selected && (!rendered.protectedOnly || protectedCandidate),
@@ -394,11 +336,11 @@ export class Context implements ContextPort, OwnerWorkParticipant {
     };
   }
 
-  commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T {
+  commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T, policyPayloadDigest?: string): T {
     this.assertBeforeDeadline(prepared.deadlineMs);
     return this.dependencies.repository.transact(() => {
       if (!this.evidenceStillCurrent(prepared.items)) throw new ContextIndexStale();
-      const current = this.dependencies.evidenceAnswer.isCurrent(prepared.evidenceAnswer) ? prepared : downgradeStaleAnswer(prepared);
+      const current = this.dependencies.evidenceAnswer.isCurrent(prepared.evidenceAnswer, policyPayloadDigest) ? prepared : downgradeStaleAnswer(prepared);
       const recheck = this.dependencies.repository.finalRecheck(current, this.dependencies.nowMs());
       if (recheck === 'INDEX_STALE') throw new ContextIndexStale();
       if (recheck === 'REJECTED') throw new ContextCommitRejected();
@@ -450,6 +392,7 @@ export class Context implements ContextPort, OwnerWorkParticipant {
   async qualifyEvidenceAnswer(input: {
     readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
     readonly signal: AbortSignal;
+    readonly policyPayloadDigest?: string;
   }): Promise<EvidenceQaQualificationStatus> {
     await this.dependencies.evidenceAnswer.qualify(input);
     return this.dependencies.evidenceAnswer.status();
@@ -473,20 +416,6 @@ export class Context implements ContextPort, OwnerWorkParticipant {
     this.dependencies.repository.invalidateSource(operation.sourceId, Date.now());
     return true;
   }
-
-  private assertBeforeDeadline(deadlineMs: number): void {
-    if (this.dependencies.deadlineNowMs() >= deadlineMs) {
-      throw new ContextDeadlineExceeded();
-    }
-  }
-
-  private evidenceStillCurrent(items: PreparedContextPack['items']): boolean {
-    const currentEvidence = this.dependencies.evidencePackager.package(items.map(({ revisionId, cognitionId }) => ({ revisionId, cognitionId })));
-    return (
-      currentEvidence.length === items.length &&
-      currentEvidence.every((candidate, index) => sameContextEvidenceSpans(candidate.evidenceSpans, items[index]?.evidenceSpans ?? []))
-    );
-  }
 }
 
 export class ContextCommitRejected extends Error {
@@ -503,60 +432,6 @@ export class ContextStateCorrupt extends Error {
     super('The Context owner state is missing or invalid');
     this.name = 'ContextStateCorrupt';
   }
-}
-
-type ContextEligibilityCandidate = Pick<CurrentCognitionRevision, 'allowedInfluence' | 'type' | 'temporalValidity'>;
-
-function isContinuousContextType(type: string): boolean {
-  return type === 'UserDirective' || type === 'UserPreference' || type === 'UserDecision';
-}
-
-function exclusionReason(candidate: ContextEligibilityCandidate, hasTaskTerms: boolean, asOfMs: number): ContextReasonCode | null {
-  const temporal = candidate.temporalValidity;
-  if ((temporal.kind === 'EFFECTIVE_FROM' || temporal.kind === 'EFFECTIVE_DURING') && asOfMs < temporal.effectiveFromMs) {
-    return 'EXCLUDED_NOT_YET_EFFECTIVE';
-  }
-  if ((temporal.kind === 'EXPIRES_AT' || temporal.kind === 'EFFECTIVE_DURING') && asOfMs >= temporal.expiresAtMs) {
-    return 'EXCLUDED_TEMPORALLY_EXPIRED';
-  }
-  if (!candidate.allowedInfluence.includes('RETRIEVAL')) {
-    return 'EXCLUDED_INFLUENCE_NOT_APPLICABLE';
-  }
-  if (!hasTaskTerms && !isContinuousContextType(candidate.type)) {
-    return 'EXCLUDED_LOW_RELEVANCE';
-  }
-  return null;
-}
-
-function renderLine(candidate: CurrentCognitionRevision): string {
-  return `- [${candidate.type}; ${candidate.applicability.summary}] ${candidate.statement}\n`;
-}
-
-function renderContextContent(
-  answer: EvidenceAnswer,
-  evidenceList: string,
-  protectedList: string,
-  budget: number,
-): { readonly answer: EvidenceAnswer; readonly content: string; readonly truncated: boolean; readonly protectedOnly: boolean } {
-  if (answer.kind === 'EVIDENCE_LIST_ONLY') return { answer, content: evidenceList, truncated: false, protectedOnly: false };
-  const answerContent =
-    answer.kind === 'ABSTAIN'
-      ? 'Sapilume evidence answer: insufficient evidence.\n'
-      : `Sapilume evidence answer:\n${answer.claims
-          .map((claim) => `- ${claim.text} [${claim.evidenceSpanIds.map((id) => `evidence:${id}`).join(', ')}]\n`)
-          .join('')}`;
-  if (answerContent.length + evidenceList.length <= budget) {
-    return { answer, content: answerContent + evidenceList, truncated: false, protectedOnly: false };
-  }
-  if (protectedList.length > 0 && answerContent.length + protectedList.length <= budget) {
-    return { answer, content: answerContent + protectedList, truncated: true, protectedOnly: true };
-  }
-  return {
-    answer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OUTPUT_BUDGET' },
-    content: evidenceList,
-    truncated: true,
-    protectedOnly: false,
-  };
 }
 
 function downgradeStaleAnswer(prepared: PreparedContextPack): PreparedContextPack {

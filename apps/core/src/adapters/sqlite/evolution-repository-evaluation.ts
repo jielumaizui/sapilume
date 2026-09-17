@@ -1,5 +1,10 @@
 import type { FrozenContextEvaluationUnit, EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
-import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
+import {
+  BASELINE_BEHAVIOR_BUNDLE,
+  BehaviorPolicyBundleSchema,
+  behaviorPolicyDigest,
+  type BehaviorPolicyBundle,
+} from '../../modules/evolution/behavior-policy.js';
 import { SqliteEvolutionRepositoryLifecycle } from './evolution-repository-lifecycle.js';
 import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
 
@@ -16,6 +21,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
       readonly evaluationId: string | null;
       readonly budgetPercent: 100 | 75 | 50;
       readonly policyRevision: number;
+      readonly contextPolicy?: BehaviorPolicyBundle['context'];
     };
     readonly units: readonly FrozenContextEvaluationUnit[];
     readonly dependencies: readonly EvolutionDependency[];
@@ -37,6 +43,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
       input.nowMs,
       input.nowMs,
     );
+    this.advanceCommandGeneration(input.programmeId);
     this.insertFrozenContextUnits(input.evaluationId, input.units, input.dependencies);
     this.db.run(
       `UPDATE ev_programme SET last_analysis_day = ?, last_analysis_unit_count = ?
@@ -54,9 +61,16 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     readonly nowMs: number;
     readonly validUntilMs: number;
     readonly restoreEpoch: number;
-    readonly baseline: { readonly candidateId: string; readonly evaluationId: string; readonly budgetPercent: 75 | 50; readonly policyRevision: number };
+    readonly baseline: {
+      readonly candidateId: string;
+      readonly evaluationId: string;
+      readonly budgetPercent: 100 | 75 | 50;
+      readonly policyRevision: number;
+      readonly contextPolicy?: BehaviorPolicyBundle['context'];
+    };
     readonly units: readonly FrozenContextEvaluationUnit[];
     readonly dependencies: readonly EvolutionDependency[];
+    readonly remote: boolean;
   }): void {
     this.reserveEvaluationSlot();
     this.db.run(
@@ -76,12 +90,14 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
       input.nowMs,
       input.nowMs,
     );
+    this.advanceCommandGeneration(input.programmeId);
     this.insertFrozenContextUnits(input.evaluationId, input.units, input.dependencies);
     this.db.run(
-      `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_due_at_ms, created_at_ms)
-       VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?)`,
+      `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_step, next_due_at_ms, created_at_ms)
+       VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?, ?)`,
       `evaluation:${input.evaluationId}`,
       input.evaluationId,
+      input.remote ? 'SELECT' : 'LOCAL',
       input.nowMs,
       input.nowMs,
     );
@@ -98,6 +114,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     readonly restoreEpoch: number;
     readonly units: readonly FrozenContextEvaluationUnit[];
     readonly dependencies: readonly EvolutionDependency[];
+    readonly remote: boolean;
   }): void {
     this.reserveEvaluationSlot();
     this.db.run(
@@ -122,12 +139,14 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
       input.nowMs,
       input.nowMs,
     );
+    this.advanceCommandGeneration(input.programmeId);
     this.insertFrozenContextUnits(input.evaluationId, input.units, input.dependencies);
     this.db.run(
-      `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_due_at_ms, created_at_ms)
-       VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?)`,
+      `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_step, next_due_at_ms, created_at_ms)
+       VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?, ?)`,
       `evaluation:${input.evaluationId}`,
       input.evaluationId,
+      input.remote ? 'SELECT' : 'LOCAL',
       input.nowMs,
       input.nowMs,
     );
@@ -144,7 +163,11 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         unit.unitId,
         unit.groupId,
         unit.split,
-        JSON.stringify({ feedbackRefs: unit.feedbackRefs, runIds: unit.runIds }),
+        JSON.stringify({
+          feedbackRefs: unit.feedbackRefs,
+          runIds: unit.runIds,
+          ...(unit.controlledInput === undefined ? {} : { controlledInput: unit.controlledInput }),
+        }),
       );
     }
     for (const dependency of dependencies) {
@@ -174,7 +197,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         evaluationId,
       )
       .map((row) => {
-        const refs = JSON.parse(row.refs_json) as Pick<FrozenContextEvaluationUnit, 'feedbackRefs' | 'runIds'>;
+        const refs = JSON.parse(row.refs_json) as Pick<FrozenContextEvaluationUnit, 'feedbackRefs' | 'runIds' | 'controlledInput'>;
         return { unitId: row.unit_id, groupId: row.group_id, split: row.split, ...refs };
       });
   }
@@ -197,7 +220,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         unitId: row.unit_id,
         groupId: row.group_id,
         split: row.split,
-        ...(JSON.parse(row.refs_json) as Pick<FrozenContextEvaluationUnit, 'feedbackRefs' | 'runIds'>),
+        ...(JSON.parse(row.refs_json) as Pick<FrozenContextEvaluationUnit, 'feedbackRefs' | 'runIds' | 'packId' | 'controlledInput'>),
       }));
   }
 
@@ -223,6 +246,19 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     );
   }
 
+  contextJudgmentObjective(evaluationId: string): 'QUALITY' | 'RESOURCE' {
+    const row = this.db.get<{ objective: string | null }>(
+      `SELECT json_extract(candidate.binding_json, '$.objective') AS objective
+       FROM ev_evaluations AS evaluation
+       JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+       WHERE evaluation.evaluation_id = ?`,
+      evaluationId,
+    );
+    if (row?.objective === 'QUALITY' || row?.objective === 'RESOURCE') return row.objective;
+    if (row?.objective === null) return 'RESOURCE';
+    throw new Error('EVOLUTION_EVALUATION_OBJECTIVE_INVALID');
+  }
+
   contextBaseline(evaluationId: string) {
     const row = this.db.get<{ activation_precondition_json: string }>(
       "SELECT activation_precondition_json FROM ev_evaluations WHERE evaluation_id = ? AND state = 'PROPOSING'",
@@ -234,9 +270,14 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
       evaluationId: string | null;
       budgetPercent: number;
       policyRevision: number;
+      contextPolicy?: BehaviorPolicyBundle['context'];
     };
     if (![100, 75, 50].includes(baseline.budgetPercent)) throw new Error('EVOLUTION_BASELINE_CORRUPT');
-    return baseline as { candidateId: string | null; evaluationId: string | null; budgetPercent: 100 | 75 | 50; policyRevision: number };
+    const contextPolicy = BehaviorPolicyBundleSchema.parse({
+      ...BASELINE_BEHAVIOR_BUNDLE,
+      context: baseline.contextPolicy ?? { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: baseline.budgetPercent },
+    }).context;
+    return { ...baseline, budgetPercent: baseline.budgetPercent as 100 | 75 | 50, contextPolicy };
   }
 
   candidateTrainingEvaluationId(candidateId: string): string | null {
@@ -246,15 +287,17 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     );
   }
 
-  contextCandidateBudget(candidateId: string): 75 | 50 | null {
-    const row = this.db.get<{ bundle_json: string; payload_digest: string }>(
-      'SELECT bundle_json, payload_digest FROM ev_candidates WHERE candidate_id = ?',
+  contextCandidatePolicy(candidateId: string): { readonly context: BehaviorPolicyBundle['context']; readonly remote: boolean } | null {
+    const row = this.db.get<{ bundle_json: string; payload_digest: string; binding_json: string }>(
+      'SELECT bundle_json, payload_digest, binding_json FROM ev_candidates WHERE candidate_id = ?',
       candidateId,
     );
     if (row === undefined) return null;
     const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(row.bundle_json));
     if (behaviorPolicyDigest(bundle) !== row.payload_digest) return null;
-    return bundle.context.optionalBudgetPercent === 75 || bundle.context.optionalBudgetPercent === 50 ? bundle.context.optionalBudgetPercent : null;
+    const binding = JSON.parse(row.binding_json) as { kind?: string };
+    if (binding.kind !== 'CONTEXT_SAME_POOL_LIST_ONLY' && binding.kind !== 'CONTEXT_REMOTE_PREVIEW') return null;
+    return { context: bundle.context, remote: binding.kind === 'CONTEXT_REMOTE_PREVIEW' };
   }
 
   activeContextObservationStartedAt(evaluationId: string): number | null {
@@ -409,6 +452,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     readonly payloadDigest: string | null;
     readonly validUntilMs: number;
     readonly reasonCode: string;
+    readonly nextStep: 'LOCAL' | 'SELECT';
     readonly parentCandidateId: string | null;
     readonly nowMs: number;
   }): void {
@@ -430,8 +474,11 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         input.evaluationId,
         '{"kind":"NOT_ESTIMATED"}',
         input.reasonCode,
-        '{"kind":"CONTEXT_SAME_POOL_LIST_ONLY"}',
-        'CONTEXT_OPTIONAL_BUDGET_V1',
+        JSON.stringify({
+          kind: input.nextStep === 'LOCAL' ? 'CONTEXT_SAME_POOL_LIST_ONLY' : 'CONTEXT_REMOTE_PREVIEW',
+          objective: input.reasonCode === 'CONTEXT_TOO_LONG' || input.reasonCode === 'CONTEXT_OPTIONAL_BUDGET' ? 'RESOURCE' : 'QUALITY',
+        }),
+        input.nextStep === 'LOCAL' ? 'CONTEXT_OPTIONAL_BUDGET_V1' : 'CONTEXT_REMOTE_PREVIEW_V1',
         input.nowMs,
         input.validUntilMs,
       );
@@ -451,10 +498,11 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     if (input.candidateId !== null) {
       this.db.run(
         `INSERT INTO ev_work (
-           work_id, evaluation_id, kind, state, next_due_at_ms, created_at_ms
-         ) VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?)`,
+           work_id, evaluation_id, kind, state, next_step, next_due_at_ms, created_at_ms
+         ) VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?, ?)`,
         `evaluation:${input.evaluationId}`,
         input.evaluationId,
+        input.nextStep,
         input.nowMs,
         input.nowMs,
       );
@@ -479,6 +527,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
          AND state = 'QUEUED'`,
       nowMs,
     );
+    this.closeFailedShadowObservations();
     return recovered;
   }
 
@@ -489,7 +538,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         `SELECT work.work_id FROM ev_work AS work
          JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
          JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
-         WHERE work.kind = 'EVALUATION' AND work.state = 'PENDING'
+         WHERE work.kind = 'EVALUATION' AND work.next_step = 'LOCAL' AND work.state = 'PENDING'
            AND work.next_due_at_ms <= ?
          ORDER BY CASE evaluation.mode WHEN 'OFFLINE' THEN 0 ELSE 1 END,
                   work.next_due_at_ms, work.work_id LIMIT 1`,
@@ -636,6 +685,19 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
       JSON.stringify({ reasonCode: errorCode }),
       nowMs,
       workId,
+    );
+    this.closeFailedShadowObservations();
+  }
+
+  protected closeFailedShadowObservations(): void {
+    this.db.run(
+      `UPDATE ev_observations SET state = 'INCONCLUSIVE', revision = revision + 1,
+         result_json = (SELECT evaluation.result_json FROM ev_evaluations AS evaluation
+           WHERE evaluation.evaluation_id = ev_observations.evaluation_id)
+       WHERE kind = 'SHADOW' AND state = 'OBSERVING'
+         AND evaluation_id IN (SELECT evaluation_id FROM ev_work WHERE state = 'FAILED')
+         AND EXISTS (SELECT 1 FROM ev_evaluations AS evaluation
+           WHERE evaluation.evaluation_id = ev_observations.evaluation_id AND evaluation.state = 'INSUFFICIENT')`,
     );
   }
 }

@@ -8,70 +8,45 @@ import type {
   ContextQueryBinding,
   ContextRepository,
   ContextSuggestionEvidenceIssue,
+  LiveRetrievalTrace,
   PreparedContextPack,
 } from '../../modules/context/context-contract.js';
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
-import { RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERMS_VERSION } from '../../modules/context/retrieval-terms.js';
 import { canonicalRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
 import { canonicalRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
 import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SqliteDatabase } from './database.js';
+import { bindLiveQuery, readControlledEvaluationQuery, readEvaluationQuery } from './context-query-binding-repository.js';
+import { SqliteContextModelCallFacts } from './context-model-call-facts.js';
 import { SqliteContextExplanationReader, evidenceReceiptShapeIsValid, validateEvidenceAnswer } from './context-repository-explanation.js';
 
 /** Context persistence plus its atomic final reads from canonical owner facts. */
 export class SqliteContextRepository implements ContextRepository {
-  constructor(private readonly db: SqliteDatabase) {}
+  private readonly modelFacts: SqliteContextModelCallFacts;
+
+  constructor(private readonly db: SqliteDatabase) {
+    this.modelFacts = new SqliteContextModelCallFacts(db);
+  }
+
+  modelCallSent(input: Parameters<ContextRepository['modelCallSent']>[0]): void {
+    this.modelFacts.sent(input);
+  }
+
+  modelCallSettled(input: Parameters<ContextRepository['modelCallSettled']>[0]): void {
+    this.modelFacts.settled(input);
+  }
+
+  recoverInterruptedModelCalls(nowMs: number): number {
+    return this.modelFacts.recoverInterrupted(nowMs);
+  }
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
   }
 
   bindLiveQuery(input: { runId: string; nativeTurnId: string; taskText: string; currentCwd: string | null }): ContextQueryBinding {
-    const rows = this.db.all<{
-      source_revision_id: string;
-      evidence_span_id: string;
-      start_utf8_byte: number;
-      end_utf8_byte: number;
-      cwd_hint: string | null;
-      payload: Buffer;
-    }>(
-      `SELECT link.source_revision_id, link.evidence_span_id,
-              span.start_utf8_byte, span.end_utf8_byte, revision.cwd_hint, content.payload
-       FROM ar_run_fact_links AS link
-       JOIN se_evidence_spans AS span ON span.evidence_span_id = link.evidence_span_id
-       JOIN se_source_revisions AS revision ON revision.source_revision_id = link.source_revision_id
-       JOIN se_content_objects AS content ON content.content_id = revision.content_id
-       WHERE link.run_id = ? AND link.native_turn_id = ? AND link.kind = 'SOURCE_TURN'
-         AND content.payload IS NOT NULL
-       ORDER BY link.created_at_ms DESC, link.link_id DESC LIMIT 21`,
-      input.runId,
-      input.nativeTurnId,
-    );
-    if (rows.length === 0) return { kind: 'UNAVAILABLE', reason: 'SOURCE_NOT_READY' };
-    if (rows.length > 20) return { kind: 'UNAVAILABLE', reason: 'AMBIGUOUS_SOURCE' };
-    const matches = rows.filter(
-      (row) =>
-        row.start_utf8_byte >= 0 &&
-        row.end_utf8_byte <= row.payload.length &&
-        row.payload.subarray(row.start_utf8_byte, row.end_utf8_byte).toString('utf8') === input.taskText,
-    );
-    if (matches.length === 0) return { kind: 'UNAVAILABLE', reason: 'SOURCE_MISMATCH' };
-    if (matches.length > 1) return { kind: 'UNAVAILABLE', reason: 'AMBIGUOUS_SOURCE' };
-    const match = matches[0]!;
-    if (match.cwd_hint === null || input.currentCwd === null || match.cwd_hint !== input.currentCwd) {
-      return { kind: 'UNAVAILABLE', reason: 'CWD_UNAVAILABLE' };
-    }
-    return {
-      kind: 'EXACT_SOURCE',
-      sourceRevisionId: match.source_revision_id,
-      evidenceSpanId: match.evidence_span_id,
-      startUtf8Byte: match.start_utf8_byte,
-      endUtf8Byte: match.end_utf8_byte,
-      cwdRevisionRef: match.source_revision_id,
-      queryTruncated: input.taskText.length > RETRIEVAL_QUERY_MAX_CHARS,
-      termsVersion: RETRIEVAL_TERMS_VERSION,
-    };
+    return bindLiveQuery(this.db, input);
   }
 
   validateFeedbackItems(input: {
@@ -107,11 +82,15 @@ export class SqliteContextRepository implements ContextRepository {
       evidence_answer_reason_code: string | null;
       rendered_content: string;
       metadata_json: string;
+      vector_state: LiveRetrievalTrace['vectorState'];
+      rerank_state: LiveRetrievalTrace['rerankState'];
     }>(
       `SELECT pack.run_id, pack.expires_at_ms, pack.evidence_answer_state, pack.rendered_content,
-              pack.evidence_answer_reason_code, frame.metadata_json
+              pack.evidence_answer_reason_code, frame.metadata_json,
+              trace.vector_state, trace.rerank_state
        FROM ct_context_packs AS pack
        JOIN ct_context_selection_frames AS frame ON frame.pack_id = pack.pack_id
+       JOIN ct_context_retrieval_traces AS trace ON trace.pack_id = pack.pack_id
        WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL
          AND pack.expires_at_ms > ? AND frame.expires_at_ms > ?`,
       packId,
@@ -154,6 +133,8 @@ export class SqliteContextRepository implements ContextRepository {
       evidenceAnswerKind: row.evidence_answer_state,
       evidenceAnswerReasonCode: row.evidence_answer_reason_code,
       qaListOnlyByUserChoice: metadata.qaListOnlyByUserChoice ?? false,
+      vectorState: row.vector_state,
+      rerankState: row.rerank_state,
       renderedContent: row.rendered_content,
       evidenceSources,
       candidates: metadata.candidates.map(({ cognitionId, revisionId, lineChars, protected: protectedItem, selected }) => ({
@@ -166,6 +147,14 @@ export class SqliteContextRepository implements ContextRepository {
       maxItems: metadata.maxItems,
       outputBudgetChars: metadata.outputBudgetChars,
     };
+  }
+
+  readEvaluationQuery(packId: string, nowMs: number) {
+    return readEvaluationQuery(this.db, packId, nowMs);
+  }
+
+  readControlledEvaluationQuery(input: Parameters<ContextRepository['readControlledEvaluationQuery']>[0], nowMs: number) {
+    return readControlledEvaluationQuery(this.db, input, nowMs);
   }
 
   packIdForIdentity(packIdentity: string, runId: string): string | null {
@@ -627,6 +616,7 @@ export class SqliteContextRepository implements ContextRepository {
 
   claimDuePackExpiry(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     return this.db.transaction(() => {
+      this.modelFacts.purgeExpired(nowMs, 100);
       const rows = this.db.all<{ receipt_id: string; pack_id: string }>(
         `SELECT receipt_id, pack_id FROM ct_work_receipts
          WHERE receipt_kind = 'PACK_EXPIRY' AND state = 'pending' AND due_at_ms <= ?
@@ -702,12 +692,13 @@ export class SqliteContextRepository implements ContextRepository {
   }
 
   purgeExpired(nowMs: number): number {
-    return this.db.run(
+    const packs = this.db.run(
       `DELETE FROM ct_context_packs WHERE pack_id IN (
          SELECT pack_id FROM ct_context_packs
          WHERE expires_at_ms <= ? ORDER BY expires_at_ms, pack_id LIMIT 3
        )`,
       nowMs,
     ).changes;
+    return packs + this.modelFacts.purgeExpired(nowMs, 100);
   }
 }

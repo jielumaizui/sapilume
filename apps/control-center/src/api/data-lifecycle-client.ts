@@ -4,6 +4,8 @@ import {
   type DataUseOverview,
   DataUsesCommandResponseSchema,
 } from '@sapilume/core/control-center/data-lifecycle-contract';
+import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
+import type { ModelRole } from '@sapilume/core/user-control-contract';
 import { type BrowserSessionTransport, browserSessionTransport } from './transport';
 
 type Dimension<V> = { mode: 'ANY' } | { mode: 'EXACT'; value: V };
@@ -23,14 +25,9 @@ export class DataLifecycleClient {
       providerId: string;
       profileGeneration: number;
       destinationFingerprint: string;
-    } & (
-      | {
-          modelRole: 'LLM';
-          modelPurpose: 'COGNITION_INTERPRETATION' | 'COGNITION_CONSOLIDATION' | 'EVIDENCE_ANSWER';
-        }
-      | { modelRole: 'EMBEDDING'; modelPurpose: 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY' }
-      | { modelRole: 'RERANKER'; modelPurpose: 'RERANK' }
-    ),
+      modelRole: ModelRole;
+      modelPurpose: NonNullable<ModelProfileView['remoteProcessingGrants']>[number];
+    },
   ): Promise<readonly DataUseOverview[]>;
   grantDataUse(
     useKind: Exclude<DataUseOverview['useKind'], 'CONTEXT_DELIVERY' | 'CONVERSATION_HISTORY_READ' | 'MODEL_PROCESSING'>,

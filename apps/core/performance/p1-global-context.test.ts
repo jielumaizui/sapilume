@@ -316,6 +316,18 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
       selector,
       evidencePackager,
       evidenceAnswer: {
+        previewAnswer: async () => {
+          throw new Error('unexpected evaluation preview');
+        },
+        evaluationQualificationPlan: () => {
+          throw new Error('unexpected evaluation qualification');
+        },
+        runEvaluationQualificationCase: async () => {
+          throw new Error('unexpected evaluation qualification case');
+        },
+        saveEvaluationQualification: () => {
+          throw new Error('unexpected evaluation qualification save');
+        },
         answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
         qualify: async () => undefined,
         status: () => ({

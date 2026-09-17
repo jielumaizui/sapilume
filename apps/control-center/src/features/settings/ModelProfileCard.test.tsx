@@ -733,6 +733,25 @@ describe('ModelProfileCard', () => {
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 
+  it.each(['LLM', 'EMBEDDING', 'RERANKER'] as const)('grants exact evaluation use to a verified %s without activating it', async (role) => {
+    const base = role === 'LLM' ? VERIFIED_PROFILE : role === 'EMBEDDING' ? EMBEDDING_PROFILE : RERANKER_PROFILE;
+    const verified = { ...base, state: 'verified' as const, remoteProcessingGrants: [] };
+    const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
+    vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_EVALUATION'] });
+    if (role === 'EMBEDDING') {
+      vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
+    }
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role={role} initialProfile={verified} />));
+    expect(container.querySelector('[data-testid="model-evolution-evaluation-grant-required"]')).not.toBeNull();
+    await click(button(container, 'Grant evaluation'));
+    expect(grant).toHaveBeenCalledWith(
+      'MODEL_PROCESSING',
+      expect.objectContaining({ modelRole: role, modelPurpose: 'EVOLUTION_EVALUATION', profileGeneration: verified.generation }),
+    );
+    expect(container.querySelector('[data-testid="model-evolution-evaluation-grant-required"]')).toBeNull();
+    expect(container.querySelector('[data-testid="model-profile-state"]')?.textContent).toContain('Verified');
+  });
+
   it('edits the Reranker candidate limit and grants only the exact RERANK purpose', async () => {
     const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...RERANKER_PROFILE, state: 'candidate' });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);

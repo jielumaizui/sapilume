@@ -84,7 +84,7 @@ describe('Embedding Query exact-purpose stage', () => {
     });
   }
 
-  function grantQuery() {
+  function grantQuery(purpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION' = 'EMBEDDING_QUERY') {
     return dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
@@ -93,7 +93,7 @@ describe('Embedding Query exact-purpose stage', () => {
         provider: profile.profileId,
         profileGeneration: profile.generation,
         modelRole: 'EMBEDDING',
-        modelPurpose: 'EMBEDDING_QUERY',
+        modelPurpose: purpose,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     });
@@ -156,6 +156,21 @@ describe('Embedding Query exact-purpose stage', () => {
         signal: new AbortController().signal,
       }),
     ).resolves.toEqual({ state: 'DISABLED_STALE', prepared: null });
+    expect(embed).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps evaluation query egress separate from the production query grant', async () => {
+    grantQuery();
+    const input = { queryText: 'bounded evaluation query', deadlineMs: Date.now() + 1_000, signal: new AbortController().signal };
+    await expect(stage().prepare({ ...input, purpose: 'EVOLUTION_EVALUATION' })).rejects.toThrow('EVOLUTION_ATTEMPT_REQUIRED');
+    const attempt = { beforeSend: vi.fn(), settle: vi.fn() };
+    await expect(stage().prepare({ ...input, purpose: 'EVOLUTION_EVALUATION', attempt })).resolves.toEqual({ state: 'DISABLED_PERMISSION', prepared: null });
+    expect(embed).not.toHaveBeenCalled();
+    const evaluation = grantQuery('EVOLUTION_EVALUATION');
+    await expect(stage().prepare({ ...input, purpose: 'EVOLUTION_EVALUATION', attempt })).resolves.toMatchObject({
+      state: 'USED',
+      prepared: { queryPurpose: 'EVOLUTION_EVALUATION', queryPermissionId: evaluation.permissionId },
+    });
     expect(embed).toHaveBeenCalledTimes(1);
   });
 });

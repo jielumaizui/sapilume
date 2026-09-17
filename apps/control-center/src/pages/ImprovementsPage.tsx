@@ -1,10 +1,11 @@
 import { hasAgentProvider } from '@sapilume/core/agent-connection-contract';
 import type {
+  EvolutionEvaluationCreateCommand,
   EvolutionEvaluationDetailResponse,
   EvolutionEvaluationListResponse,
   EvolutionOverviewResponse,
 } from '@sapilume/core/control-center/evolution-contract';
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../api/command-error';
 import { ApiCommandError } from '../api/transport';
 import { evolutionClient } from '../api/evolution-client';
@@ -15,11 +16,9 @@ import { evolutionText } from '../i18n/evolution';
 import { useSession } from '../session/SessionProvider';
 import type { PageEntryProps } from './page-entry';
 import styles from './improvements.module.css';
+import { EvaluationDetail, type Draft } from './ImprovementEvaluationDetail';
+import { ControlledContextInputPicker } from './ControlledContextInputPicker';
 
-type PairedChoice = 'A' | 'B' | 'TIE' | 'BOTH_BAD' | 'UNKNOWN';
-type AcceptabilityChoice = 'ACCEPTABLE' | 'UNACCEPTABLE' | 'HARMFUL' | 'UNKNOWN';
-type Choice = PairedChoice | AcceptabilityChoice;
-type Draft = { choice: Choice | ''; note: string };
 type View = 'DISCOVERY' | 'EVALUATIONS' | 'ACTIVE' | 'HISTORY';
 
 const stateKey = {
@@ -36,17 +35,28 @@ const stateKey = {
   SUSPENDED: 'stateSuspended',
 } as const;
 
-function optionalBudget(bundle: unknown): number | null {
-  if (bundle === null || typeof bundle !== 'object' || !('context' in bundle)) return null;
-  const context = bundle.context;
-  if (context === null || typeof context !== 'object' || !('optionalBudgetPercent' in context)) return null;
-  return typeof context.optionalBudgetPercent === 'number' ? context.optionalBudgetPercent : null;
+function evaluationCreateCommand(
+  overview: EvolutionOverviewResponse | null,
+  intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE',
+  inputScope: EvolutionEvaluationCreateCommand['inputScope'] = { kind: 'DISCOVERED' },
+): EvolutionEvaluationCreateCommand | null {
+  if (!overview?.enabled || overview.policy === null) return null;
+  const common = {
+    commandId: crypto.randomUUID(),
+    inputScope,
+    expectedCommandGeneration: overview.commandGeneration,
+    expectedBaselineRevision: overview.policy.revision,
+  };
+  if (intent === 'NEW_CANDIDATE') return { ...common, intent, component: 'CONTEXT_SELECTION_V1' };
+  const candidateId = overview.policy.activeCandidateId;
+  return candidateId === null ? null : { ...common, intent, candidateId, inputScope: { kind: 'DISCOVERED' } };
 }
 
 export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { session, refresh } = useSession();
   const locale = session?.userControl.locale ?? 'en';
   const label = (key: Parameters<typeof evolutionText>[0]) => evolutionText(key, locale);
+  const stateLabel = (state: string) => (state in stateKey ? label(stateKey[state as keyof typeof stateKey]) : state);
   const agents = session?.agents.filter(hasAgentProvider) ?? [];
   const [overview, setOverview] = useState<EvolutionOverviewResponse | null>(null);
   const [view, setView] = useState<View>('DISCOVERY');
@@ -80,6 +90,7 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
   const detailGeneration = useRef(0);
   const nudgeRef = useRef<HTMLDivElement | null>(null);
   const acknowledgedNudge = useRef<string | null>(null);
+  const pendingCreate = useRef<{ key: string; command: EvolutionEvaluationCreateCommand } | null>(null);
   selectedRef.current = selectedId;
   refreshEpochRef.current = refreshEpoch;
 
@@ -243,6 +254,26 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
     } finally {
       if (detailGeneration.current === generation && refreshEpochRef.current === requestEpoch) setDetailPaging(false);
     }
+  };
+
+  const createEvaluation = (intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE', inputScope: EvolutionEvaluationCreateCommand['inputScope'] = { kind: 'DISCOVERED' }) => {
+    const requested = evaluationCreateCommand(overview, intent, inputScope);
+    if (requested === null) return;
+    const key = JSON.stringify([
+      intent,
+      requested.intent === 'RENEW_ACTIVE' ? requested.candidateId : null,
+      requested.expectedCommandGeneration,
+      requested.expectedBaselineRevision,
+      inputScope,
+    ]);
+    const command = pendingCreate.current?.key === key ? pendingCreate.current.command : requested;
+    pendingCreate.current = { key, command };
+    void mutate(async () => {
+      const result = await evolutionClient.createEvaluation(command);
+      pendingCreate.current = null;
+      setSelectedId(result.evaluationId);
+      setView('EVALUATIONS');
+    });
   };
 
   const nudgeDisplay = overview?.nudge ?? shownNudge;
@@ -459,6 +490,21 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
         <>
           <section className={primitives.surfaceCard} aria-labelledby="improvement-evaluations">
             <h2 id="improvement-evaluations">{label(view === 'HISTORY' ? 'history' : 'evaluations')}</h2>
+            {view === 'EVALUATIONS' && overview?.enabled && overview.policy !== null ? (
+              <div className={styles.actions}>
+                <button type="button" disabled={busy} onClick={() => createEvaluation('NEW_CANDIDATE')}>
+                  {label('createEvaluation')}
+                </button>
+                {overview.policy?.state === 'ACTIVE' && overview.policy.activeCandidateId !== null ? (
+                  <button type="button" disabled={busy} onClick={() => createEvaluation('RENEW_ACTIVE')}>
+                    {label('createRenewal')}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            {view === 'EVALUATIONS' && overview?.enabled && overview.policy !== null ? (
+              <ControlledContextInputPicker busy={busy} label={label} onSelect={(scope) => createEvaluation('NEW_CANDIDATE', scope)} />
+            ) : null}
             {listLoading ? <p role="status">{label('loading')}</p> : null}
             {evaluations.length === 0 ? (
               !listLoading && !loadError ? (
@@ -473,7 +519,7 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
                       aria-current={selectedId === evaluation.evaluationId ? 'true' : undefined}
                       onClick={() => setSelectedId(evaluation.evaluationId)}
                     >
-                      {label('details')} · {evaluation.state in stateKey ? label(stateKey[evaluation.state as keyof typeof stateKey]) : evaluation.state}
+                      {label('details')} · {stateLabel(evaluation.state)}
                     </button>
                     <span className={styles.identity}>{evaluation.evaluationId}</span>
                   </li>
@@ -498,6 +544,7 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
               overview={overview}
               mutate={mutate}
               label={label}
+              stateLabel={stateLabel}
             />
           )}
         </>
@@ -540,22 +587,74 @@ function ActiveView({ overview, busy, label, mutate }: { overview: EvolutionOver
         ) : null}
         {overview?.policy?.state === 'SUSPENDED' ? (
           <>
-            <p className={primitives.hint}>{label('requalifyExplanation')}</p>
-            <button
-              type="button"
-              disabled={busy || !overview.enabled}
-              onClick={() =>
-                void mutate(() =>
-                  evolutionClient.requalify({
-                    commandId: crypto.randomUUID(),
-                    expectedProgrammeRevision: overview.revision,
-                    expectedPolicyRevision: overview.policy!.revision,
-                  }),
-                )
-              }
-            >
-              {label('requalify')}
-            </button>
+            {overview.policy.reasonCode === 'QA_QUALIFICATION_EXPIRED' && overview.policy.activeEvaluationId ? (
+              <>
+                <p className={primitives.hint}>{label('qaResumeExplanation')}</p>
+                <button
+                  type="button"
+                  disabled={busy || !overview.enabled}
+                  onClick={() =>
+                    void mutate(() =>
+                      evolutionClient.qualifySuspendedQa({
+                        evaluationId: overview.policy!.activeEvaluationId!,
+                        expectedPolicyRevision: overview.policy!.revision,
+                      }),
+                    )
+                  }
+                >
+                  {label('qaRequalify')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !overview.enabled}
+                  onClick={() =>
+                    void mutate(() =>
+                      evolutionClient.resume({
+                        commandId: crypto.randomUUID(),
+                        evaluationId: overview.policy!.activeEvaluationId!,
+                        expectedPolicyRevision: overview.policy!.revision,
+                      }),
+                    )
+                  }
+                >
+                  {label('qaResume')}
+                </button>
+                <button
+                  type="button"
+                  disabled={busy || !overview.enabled}
+                  onClick={() =>
+                    void mutate(() =>
+                      evolutionClient.requalify({
+                        commandId: crypto.randomUUID(),
+                        expectedProgrammeRevision: overview.revision,
+                        expectedPolicyRevision: overview.policy!.revision,
+                      }),
+                    )
+                  }
+                >
+                  {label('requalify')}
+                </button>
+              </>
+            ) : (
+              <>
+                <p className={primitives.hint}>{label('requalifyExplanation')}</p>
+                <button
+                  type="button"
+                  disabled={busy || !overview.enabled}
+                  onClick={() =>
+                    void mutate(() =>
+                      evolutionClient.requalify({
+                        commandId: crypto.randomUUID(),
+                        expectedProgrammeRevision: overview.revision,
+                        expectedPolicyRevision: overview.policy!.revision,
+                      }),
+                    )
+                  }
+                >
+                  {label('requalify')}
+                </button>
+              </>
+            )}
           </>
         ) : null}
       </section>
@@ -588,211 +687,5 @@ function ActiveView({ overview, busy, label, mutate }: { overview: EvolutionOver
         ) : null}
       </section>
     </>
-  );
-}
-
-function EvaluationDetail({
-  detail,
-  drafts,
-  setDrafts,
-  busy,
-  detailPaging,
-  loadMoreUnits,
-  overview,
-  mutate,
-  label,
-}: {
-  detail: EvolutionEvaluationDetailResponse;
-  drafts: Record<string, Draft>;
-  setDrafts: Dispatch<SetStateAction<Record<string, Draft>>>;
-  busy: boolean;
-  detailPaging: boolean;
-  loadMoreUnits: () => Promise<void>;
-  overview: EvolutionOverviewResponse | null;
-  mutate: Mutate;
-  label: Label;
-}) {
-  const selectedState = detail.evaluation.state;
-  const candidateBudget = optionalBudget(detail.evaluation.bundle);
-  return (
-    <section className={primitives.surfaceCard} aria-labelledby="improvement-detail">
-      <h2 id="improvement-detail">
-        {label('blindTitle')} · {selectedState && selectedState in stateKey ? label(stateKey[selectedState as keyof typeof stateKey]) : selectedState}
-      </h2>
-      <p className={primitives.hint}>{label(detail.evaluation.intent === 'RENEW_ACTIVE' ? 'renewalExplanation' : 'blindExplanation')}</p>
-      {detail.units.map((unit) => {
-        const key = `${detail.evaluation.evaluationId}:${unit.unitId}`;
-        const renewal = detail.evaluation.intent === 'RENEW_ACTIVE';
-        const draft = drafts[key] ?? { choice: unit.acceptabilityChoice ?? unit.choice ?? '', note: '' };
-        return (
-          <article className={styles.unit} key={key}>
-            <h3>
-              {unit.split === 'TRAINING' ? label('training') : label('verification')} · {unit.ordinal + 1}
-            </h3>
-            {renewal ? (
-              <div>
-                <h4>{label('currentOutput')}</h4>
-                <pre>{unit.leftContent ?? label('unavailable')}</pre>
-              </div>
-            ) : (
-              <div className={styles.pair}>
-                <div>
-                  <h4>{label('left')}</h4>
-                  <pre>{unit.leftContent ?? label('unavailable')}</pre>
-                </div>
-                <div>
-                  <h4>{label('right')}</h4>
-                  <pre>{unit.rightContent ?? label('unavailable')}</pre>
-                </div>
-              </div>
-            )}
-            {unit.candidateSide === null ? null : <p>{unit.candidateSide === 'LEFT' ? label('candidateLeft') : label('candidateRight')}</p>}
-            {selectedState !== 'AWAITING_JUDGMENT' || unit.leftContent === null || (!renewal && unit.rightContent === null) ? null : (
-              <div className={styles.judgment}>
-                <label className={styles.field}>
-                  <span>{label('choose')}</span>
-                  <select
-                    value={draft.choice}
-                    disabled={busy}
-                    onChange={(event) =>
-                      setDrafts((current) => ({
-                        ...current,
-                        [key]: { ...draft, choice: event.target.value as Choice | '' },
-                      }))
-                    }
-                  >
-                    <option value="">{label('choosePrompt')}</option>
-                    {renewal ? (
-                      <>
-                        <option value="ACCEPTABLE">{label('chooseAcceptable')}</option>
-                        <option value="UNACCEPTABLE">{label('chooseUnacceptable')}</option>
-                        <option value="HARMFUL">{label('chooseHarmful')}</option>
-                      </>
-                    ) : (
-                      <>
-                        <option value="A">{label('chooseA')}</option>
-                        <option value="B">{label('chooseB')}</option>
-                        <option value="TIE">{label('chooseTie')}</option>
-                        <option value="BOTH_BAD">{label('chooseBothBad')}</option>
-                      </>
-                    )}
-                    <option value="UNKNOWN">{label('chooseUnknown')}</option>
-                  </select>
-                </label>
-                <label className={styles.field}>
-                  <span>{label('note')}</span>
-                  <textarea
-                    value={draft.note}
-                    maxLength={1000}
-                    disabled={busy}
-                    onChange={(event) => setDrafts((current) => ({ ...current, [key]: { ...draft, note: event.target.value } }))}
-                  />
-                </label>
-                <button
-                  type="button"
-                  disabled={busy || draft.choice === ''}
-                  onClick={() => {
-                    if (draft.choice === '' || detail === null) return;
-                    const command = {
-                      commandId: crypto.randomUUID(),
-                      expectedEvaluationRevision: detail.evaluation.revision,
-                      expectedJudgmentRevision: unit.judgmentRevision,
-                    };
-                    const identity = {
-                      judgmentId: unit.judgmentId ?? crypto.randomUUID(),
-                      evaluationId: detail.evaluation.evaluationId,
-                      unitId: unit.unitId,
-                      validityGeneration: detail.evaluation.validityGeneration,
-                      note: draft.note,
-                      reportedBy: 'USER' as const,
-                    };
-                    void mutate(() =>
-                      renewal
-                        ? evolutionClient.judgeAcceptability({
-                            ...command,
-                            judgment: {
-                              ...identity,
-                              kind: 'AcceptabilityJudgmentV1',
-                              choice: draft.choice as AcceptabilityChoice,
-                            },
-                          })
-                        : evolutionClient.judge({
-                            ...command,
-                            judgment: {
-                              ...identity,
-                              kind: 'PairedComparisonJudgmentV1',
-                              choice: draft.choice as PairedChoice,
-                            },
-                          }),
-                    );
-                  }}
-                >
-                  {label('submitJudgment')}
-                </button>
-              </div>
-            )}
-          </article>
-        );
-      })}
-      {detail.nextOrdinal === null ? null : (
-        <button type="button" disabled={detailPaging} onClick={() => void loadMoreUnits()}>
-          {label('more')}
-        </button>
-      )}
-      {selectedState !== 'PASS' ||
-      candidateBudget === null ||
-      detail.evaluation.baselineBudgetPercent === null ||
-      overview?.policy === null ||
-      overview === null ? null : (
-        <div className={styles.approval}>
-          <h3>{label('candidate')}</h3>
-          {detail.evaluation.intent === 'RENEW_ACTIVE' ? (
-            <p>{label('renewalExplanation')}</p>
-          ) : (
-            <p>
-              {label('baseBudget')}: {detail.evaluation.baselineBudgetPercent}% → {label('newBudget')}: {candidateBudget}%
-            </p>
-          )}
-          <button
-            type="button"
-            disabled={busy || !overview.enabled || overview.policy.activeEvaluationId === detail.evaluation.evaluationId}
-            onClick={() =>
-              void mutate(() =>
-                evolutionClient.activate({
-                  commandId: crypto.randomUUID(),
-                  evaluationId: detail.evaluation.evaluationId,
-                  expectedProgrammeRevision: overview.revision,
-                  expectedEvaluationRevision: detail.evaluation.revision,
-                  expectedPolicyRevision: overview.policy!.revision,
-                }),
-              )
-            }
-          >
-            {label(detail.evaluation.intent === 'RENEW_ACTIVE' ? 'renewalApproval' : 'approve')}
-          </button>
-        </div>
-      )}
-      {overview?.policy &&
-      detail.evaluation.candidateId &&
-      ['AWAITING_JUDGMENT', 'PASS'].includes(detail.evaluation.state) &&
-      detail.evaluation.candidateId !== overview.policy.activeCandidateId &&
-      overview.shadow === null ? (
-        <button
-          type="button"
-          disabled={busy || !overview.enabled}
-          onClick={() =>
-            void mutate(() =>
-              evolutionClient.startShadow({
-                commandId: crypto.randomUUID(),
-                candidateId: detail.evaluation.candidateId!,
-                expectedBaselineRevision: overview.policy!.revision,
-              }),
-            )
-          }
-        >
-          {label('shadowStart')}
-        </button>
-      ) : null}
-    </section>
   );
 }

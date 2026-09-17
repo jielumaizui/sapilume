@@ -10,12 +10,182 @@ import { assessContextJudgments } from './context-evaluation-gate.js';
 import { assessContextAcceptability } from './context-acceptability-gate.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
 import { EvolutionWork } from './evolution-work.js';
+import { EvolutionModelWork } from './evolution-model-work.js';
 
 export { EvolutionCommandConflict } from './evolution-comparison.js';
 
 export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
+  modelWork(): EvolutionModelWork {
+    return new EvolutionModelWork(
+      this.repository,
+      this.sourceEvidence,
+      this.agentRuntime,
+      this.context,
+      this.dataLifecycle,
+      this.userId,
+      this.approvals,
+      this.configurationCatalog,
+    );
+  }
+
   activeContextPolicy(nowMs: number) {
-    return this.repository.activeContextPolicy(this.userId, nowMs);
+    return this.eligibleContextPolicy(nowMs, false);
+  }
+
+  snapshotContextPolicyForRun(nowMs: number) {
+    return this.repository.transact(() => this.eligibleContextPolicy(nowMs, true));
+  }
+
+  frozenContextPolicy(candidateId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number) {
+    const policy = this.repository.frozenContextPolicy(this.userId, candidateId, evaluationId, validityGeneration, payloadDigest, nowMs);
+    return policy !== null && this.contextPolicyQaReady(evaluationId, payloadDigest) ? policy : null;
+  }
+
+  async qualifySuspendedContextQa(input: {
+    readonly evaluationId: string;
+    readonly expectedPolicyRevision: number;
+    readonly signal: AbortSignal;
+  }): Promise<{ readonly qualified: true }> {
+    const policy = this.repository.findProgramme(this.userId);
+    const state = policy === null ? null : this.repository.policyState(policy.programmeId);
+    if (
+      policy === null ||
+      !policy.enabled ||
+      state?.state !== 'SUSPENDED' ||
+      state.reasonCode !== 'QA_QUALIFICATION_EXPIRED' ||
+      state.revision !== input.expectedPolicyRevision ||
+      state.activeEvaluationId !== input.evaluationId
+    )
+      throw new EvolutionCommandConflict();
+    const candidate = this.repository.contextActivationCandidate(this.userId, input.evaluationId);
+    if (
+      candidate === null ||
+      candidate.candidateId !== state.activeCandidateId ||
+      candidate.programmeId !== policy.programmeId ||
+      candidate.restoreEpoch !== this.repository.currentRestoreEpoch() ||
+      candidate.validUntilMs <= Date.now() ||
+      !this.validEvaluationDependencies(input.evaluationId) ||
+      this.candidateQaStatus(input.evaluationId, candidate.payloadDigest) !== 'EXPIRED'
+    )
+      throw new EvolutionCommandConflict();
+    await this.context.qualifyEvidenceAnswer({
+      modelIdentityKind: 'MUTABLE_ALIAS',
+      policyPayloadDigest: candidate.payloadDigest,
+      signal: input.signal,
+    });
+    const current = this.repository.policyState(policy.programmeId);
+    if (
+      current.state !== 'SUSPENDED' ||
+      current.revision !== input.expectedPolicyRevision ||
+      current.activeEvaluationId !== input.evaluationId ||
+      !this.validEvaluationDependencies(input.evaluationId) ||
+      this.candidateQaStatus(input.evaluationId, candidate.payloadDigest) !== 'QUALIFIED'
+    )
+      throw new EvolutionCommandConflict();
+    return { qualified: true };
+  }
+
+  resumeContext(input: { readonly commandId: string; readonly evaluationId: string; readonly expectedPolicyRevision: number }): {
+    readonly candidateId: string;
+    readonly approvalId: string;
+    readonly policyRevision: number;
+  } {
+    const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    return this.repository.transact(() => {
+      const receipt = this.repository.commandReceipt(input.commandId);
+      if (receipt !== null) {
+        if (receipt.kind !== 'POLICY_RESUME' || receipt.fingerprint !== fingerprint || receipt.resultRef === null) throw new EvolutionCommandConflict();
+        return JSON.parse(receipt.resultRef) as { candidateId: string; approvalId: string; policyRevision: number };
+      }
+      const nowMs = Date.now();
+      const programme = this.repository.findProgramme(this.userId);
+      if (programme === null || !programme.enabled) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId);
+      if (
+        policy.state !== 'SUSPENDED' ||
+        policy.reasonCode !== 'QA_QUALIFICATION_EXPIRED' ||
+        policy.revision !== input.expectedPolicyRevision ||
+        policy.activeEvaluationId !== input.evaluationId ||
+        policy.activeCandidateId === null
+      )
+        throw new EvolutionCommandConflict();
+      const candidate = this.repository.contextActivationCandidate(this.userId, input.evaluationId);
+      if (
+        candidate === null ||
+        candidate.candidateId !== policy.activeCandidateId ||
+        candidate.programmeId !== programme.programmeId ||
+        candidate.restoreEpoch !== this.repository.currentRestoreEpoch() ||
+        candidate.validUntilMs <= nowMs ||
+        behaviorPolicyDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson))) !== candidate.payloadDigest ||
+        !this.validEvaluationDependencies(input.evaluationId) ||
+        this.candidateQaStatus(input.evaluationId, candidate.payloadDigest) !== 'QUALIFIED'
+      )
+        throw new EvolutionCommandConflict();
+      const approvalId = randomUUID();
+      this.approvals.record({
+        approvalId,
+        commandId: input.commandId,
+        userId: this.userId,
+        candidateId: candidate.candidateId,
+        evaluationId: input.evaluationId,
+        payloadDigest: candidate.payloadDigest,
+        expectedRevisionsJson: JSON.stringify({ policy: policy.revision, evaluation: candidate.evaluationRevision, restoreEpoch: candidate.restoreEpoch }),
+        previousRefJson: JSON.stringify({ candidateId: policy.previousCandidateId, evaluationId: policy.previousEvaluationId }),
+        approvedAtMs: nowMs,
+      });
+      if (
+        !this.repository.resumeContextPolicy({
+          programmeId: programme.programmeId,
+          evaluationId: input.evaluationId,
+          candidateId: candidate.candidateId,
+          expectedPolicyRevision: policy.revision,
+          approvalId,
+          nowMs,
+        })
+      )
+        throw new EvolutionCommandConflict();
+      const result = { candidateId: candidate.candidateId, approvalId, policyRevision: policy.revision + 1 };
+      this.repository.recordCommand({
+        commandId: input.commandId,
+        programmeId: programme.programmeId,
+        kind: 'POLICY_RESUME',
+        fingerprint,
+        resultRef: JSON.stringify(result),
+        nowMs,
+      });
+      return result;
+    });
+  }
+
+  cancelEvaluation(input: { readonly commandId: string; readonly evaluationId: string; readonly expectedRevision: number }): { readonly cancelled: true } {
+    const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    return this.repository.transact(() => {
+      const receipt = this.repository.commandReceipt(input.commandId);
+      if (receipt !== null) {
+        if (receipt.kind !== 'EVALUATION_CANCEL' || receipt.fingerprint !== fingerprint) throw new EvolutionCommandConflict();
+        return { cancelled: true };
+      }
+      const programme = this.repository.findProgramme(this.userId);
+      if (
+        programme === null ||
+        !this.repository.cancelOfflineEvaluation({
+          userId: this.userId,
+          evaluationId: input.evaluationId,
+          expectedRevision: input.expectedRevision,
+          nowMs: Date.now(),
+        })
+      )
+        throw new EvolutionCommandConflict();
+      this.repository.recordCommand({
+        commandId: input.commandId,
+        programmeId: programme.programmeId,
+        kind: 'EVALUATION_CANCEL',
+        fingerprint,
+        resultRef: input.evaluationId,
+        nowMs: Date.now(),
+      });
+      return { cancelled: true };
+    });
   }
 
   contextPolicyTokenValid(evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number): boolean {
@@ -75,9 +245,9 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         Date.now(),
       );
       const resources =
-        budget === null || exposure.contextPackIdentity === null
+        budget === null || budget.optionalBudgetPercent === 100 || exposure.contextPackIdentity === null
           ? null
-          : this.context.observedSelectionResources(exposure.contextPackIdentity, exposure.runId, budget);
+          : this.context.observedSelectionResources(exposure.contextPackIdentity, exposure.runId, budget.optionalBudgetPercent);
       const reasonCode = this.repository.observeContextFeedback({
         programmeId: programme.programmeId,
         evaluationId: first.policyEvaluationId,
@@ -204,13 +374,9 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
       const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson));
       const expectedBundle: BehaviorPolicyBundle = {
         ...BASELINE_BEHAVIOR_BUNDLE,
-        context: { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: bundle.context.optionalBudgetPercent },
+        context: bundle.context,
       };
-      if (
-        (bundle.context.optionalBudgetPercent !== 75 && bundle.context.optionalBudgetPercent !== 50) ||
-        JSON.stringify(bundle) !== JSON.stringify(expectedBundle) ||
-        behaviorPolicyDigest(bundle) !== candidate.payloadDigest
-      )
+      if (JSON.stringify(bundle) !== JSON.stringify(expectedBundle) || behaviorPolicyDigest(bundle) !== candidate.payloadDigest)
         throw new EvolutionCommandConflict();
       const policy = this.repository.policyState(candidate.programmeId);
       if (
@@ -233,7 +399,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         (policy.state !== 'ACTIVE' || policy.activeEvaluationId !== candidate.baselineEvaluationId || policy.activeCandidateId !== candidate.candidateId)
       )
         throw new EvolutionCommandConflict();
-      if (!this.context.listOnlyByUserChoice()) throw new EvolutionCommandConflict();
+      if (!this.candidateQaReady(input.evaluationId, candidate.payloadDigest)) throw new EvolutionCommandConflict();
       if (!this.validEvaluationDependencies(input.evaluationId)) throw new EvolutionCommandConflict();
       const approvalId = randomUUID();
       this.approvals.record({
@@ -392,6 +558,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
             candidateChars: candidate?.ordinaryChars ?? null,
           };
         }),
+        this.repository.contextJudgmentObjective(input.judgment.evaluationId),
       );
       if (gate.state !== 'PENDING') {
         this.repository.settleContextJudgments(input.judgment.evaluationId, gate.state, JSON.stringify(gate), Date.now());

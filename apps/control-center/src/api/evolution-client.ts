@@ -7,6 +7,10 @@ import {
   EvolutionEvaluationDetailResponseSchema,
   type EvolutionEvaluationListResponse,
   EvolutionEvaluationListResponseSchema,
+  type EvolutionEvaluationCancelCommand,
+  EvolutionEvaluationCancelResponseSchema,
+  type EvolutionEvaluationCreateCommand,
+  EvolutionEvaluationCreateResponseSchema,
   type EvolutionGrantCommand,
   EvolutionGrantResponseSchema,
   type EvolutionJudgmentCommand,
@@ -19,6 +23,10 @@ import {
   EvolutionOverviewResponseSchema,
   type EvolutionRollbackCommand,
   EvolutionRollbackResponseSchema,
+  type EvolutionResumeCommand,
+  EvolutionResumeResponseSchema,
+  type EvolutionQualifySuspendedQaCommand,
+  EvolutionQualifySuspendedQaResponseSchema,
   type EvolutionShadowStartCommand,
   type EvolutionShadowCancelCommand,
   EvolutionShadowStartResponseSchema,
@@ -50,6 +58,20 @@ export class EvolutionClient {
       `/api/v1/evolution/evaluations/${encodeURIComponent(evaluationId)}`,
       queryOf({ afterOrdinal }),
       signal,
+    );
+  }
+
+  cancelEvaluation(evaluationId: string, input: EvolutionEvaluationCancelCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionEvaluationCancelResponseSchema.parse(
+        await this.transport.command(`/api/v1/evolution/evaluations/${encodeURIComponent(evaluationId)}/cancel`, input),
+      ),
+    );
+  }
+
+  createEvaluation(input: EvolutionEvaluationCreateCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionEvaluationCreateResponseSchema.parse(await this.transport.command('/api/v1/evolution/evaluations', input)),
     );
   }
 
@@ -104,6 +126,18 @@ export class EvolutionClient {
   rollback(input: EvolutionRollbackCommand) {
     return this.transport.enqueueCommand('evolution', async () =>
       EvolutionRollbackResponseSchema.parse(await this.transport.command('/api/v1/evolution/policies/rollback', input)),
+    );
+  }
+
+  resume(input: EvolutionResumeCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionResumeResponseSchema.parse(await this.transport.command('/api/v1/evolution/policies/resume', input)),
+    );
+  }
+
+  qualifySuspendedQa(input: EvolutionQualifySuspendedQaCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionQualifySuspendedQaResponseSchema.parse(await this.transport.command('/api/v1/evolution/policies/qualify-qa', input)),
     );
   }
 

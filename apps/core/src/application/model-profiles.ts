@@ -27,7 +27,8 @@ export type ModelProcessingPurpose =
   | 'EMBEDDING_INDEX'
   | 'EMBEDDING_QUERY'
   | 'RERANK'
-  | 'EVIDENCE_ANSWER';
+  | 'EVIDENCE_ANSWER'
+  | 'EVOLUTION_EVALUATION';
 
 export interface ModelProfileView {
   readonly profileId: string;
@@ -45,7 +46,7 @@ export interface ModelProfileView {
   readonly generation: number;
   /** Smoke timestamp of the valid verification receipt (null while unverified). */
   readonly verifiedAtMs: number | null;
-  /** Active only: exact remote purposes currently granted (null otherwise). */
+  /** Exact remote purposes currently granted, including preauthorization on verified profiles. */
   readonly remoteProcessingGrants: readonly ModelProcessingPurpose[] | null;
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
@@ -133,9 +134,9 @@ export type RerankerModelAdapterFactory = (input: {
 }) => RerankerModelPort;
 
 const MODEL_PURPOSES_BY_ROLE = {
-  LLM: [COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE, EVIDENCE_ANSWER_MODEL_PURPOSE],
-  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE],
-  RERANKER: [RERANK_MODEL_PURPOSE],
+  LLM: [COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE, EVIDENCE_ANSWER_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],
+  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],
+  RERANKER: [RERANK_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],
 } as const satisfies Record<ModelRole, readonly ModelProcessingPurpose[]>;
 
 export function modelPurposesForProfileRole(role: ModelRole): readonly ModelProcessingPurpose[] {
@@ -437,7 +438,7 @@ export class ModelProfileService {
 
   /** Exact-purpose grant hints, resolved against the real DataLifecycle truth. */
   private remoteProcessingGrants(profile: CognitionModelProfile): ModelProfileView['remoteProcessingGrants'] {
-    if (profile.state !== 'active') {
+    if (profile.state !== 'active' && profile.state !== 'verified') {
       return null;
     }
     return modelPurposesForProfileRole(profile.role).filter(

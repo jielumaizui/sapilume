@@ -78,8 +78,14 @@ describe('Evolution Control Center routes', () => {
       body: JSON.stringify(configure),
     });
     expect(enabled.status, enabled.body).toBe(200);
-    const overview = JSON.parse(enabled.body) as { programmeId: string; enabled: boolean; revision: number };
-    expect(overview).toMatchObject({ enabled: true, revision: 1 });
+    const overview = JSON.parse(enabled.body) as {
+      programmeId: string;
+      enabled: boolean;
+      revision: number;
+      commandGeneration: number;
+      policy: { revision: number };
+    };
+    expect(overview).toMatchObject({ enabled: true, revision: 1, commandGeneration: 1 });
     const replay = await http({
       port: core.port,
       path: '/api/v1/evolution/configure',
@@ -102,6 +108,39 @@ describe('Evolution Control Center routes', () => {
     const page = await http({ port: core.port, path: '/api/v1/evolution/evaluations?limit=25', headers: readHeaders });
     expect(page.status, page.body).toBe(200);
     expect(JSON.parse(page.body)).toEqual({ items: [], nextCursor: null });
+    const manual = {
+      commandId: randomUUID(),
+      intent: 'NEW_CANDIDATE',
+      component: 'CONTEXT_SELECTION_V1',
+      inputScope: { kind: 'DISCOVERED' },
+      expectedCommandGeneration: overview.commandGeneration,
+      expectedBaselineRevision: overview.policy.revision,
+    };
+    const emptyInput = await http({
+      port: core.port,
+      path: '/api/v1/evolution/evaluations',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify(manual),
+    });
+    expect(emptyInput.status, emptyInput.body).toBe(422);
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluations')).toEqual({ count: 0 });
+    const staleGeneration = await http({
+      port: core.port,
+      path: '/api/v1/evolution/evaluations',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ ...manual, commandId: randomUUID(), expectedCommandGeneration: overview.commandGeneration - 1 }),
+    });
+    expect(staleGeneration.status).toBe(409);
+    const extraPayload = await http({
+      port: core.port,
+      path: '/api/v1/evolution/evaluations',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ ...manual, candidateId: randomUUID() }),
+    });
+    expect(extraPayload.status).toBe(400);
     const history = await http({ port: core.port, path: '/api/v1/evolution/evaluations?limit=25&history=true', headers: readHeaders });
     expect(history.status, history.body).toBe(200);
     expect(JSON.parse(history.body)).toEqual({ items: [], nextCursor: null });
@@ -123,6 +162,22 @@ describe('Evolution Control Center routes', () => {
       body: JSON.stringify({ commandId: randomUUID(), expectedPolicyRevision: 0 }),
     });
     expect(staleRollback.status).toBe(409);
+    const invalidQaQualification = await http({
+      port: core.port,
+      path: '/api/v1/evolution/policies/qualify-qa',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ evaluationId: 'unknown', expectedPolicyRevision: 0 }),
+    });
+    expect(invalidQaQualification.status).toBe(400);
+    const unavailableQaQualification = await http({
+      port: core.port,
+      path: '/api/v1/evolution/policies/qualify-qa',
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ evaluationId: randomUUID(), expectedPolicyRevision: 0 }),
+    });
+    expect(unavailableQaQualification.status).toBe(409);
     const stop = await http({
       port: core.port,
       path: '/api/v1/evolution/configure',

@@ -1,9 +1,9 @@
 # Sapilume P4 执行记录
 
-> 当前执行投影：`P4_02_IMPLEMENTED / P4_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0038 / CONNECTOR_V15`
+> 当前执行投影：`P4_03_IMPLEMENTED / P4_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0039 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_02_IMPLEMENTED","nextSlice":"P4_03_NOT_STARTED","migrationRange":"0001-0038","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_03_IMPLEMENTED","nextSlice":"P4_04_NOT_STARTED","migrationRange":"0001-0039","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P4 产品施工的实际进度与证据。设计真值为桌面蓝图中的 P4 详细设计修订 3；执行顺序为同日 P4 实施计划。计划、旧候选测试和文件存在不等于功能已实现。
@@ -31,7 +31,7 @@
 | 00 | 启动与冻结起点 | IMPLEMENTED | 完成双仓、设计、schema、wire、工具链与起点 standing 核对；随首个完整功能切片提交 |
 | 01 | 反馈、Context 保护与解释 | IMPLEMENTED | schema 0037、原 owner 读写链及 Run Inspector 已落地；本节记录本地切片验收 |
 | 02 | 首个完整 Context Evolution 闭环 | IMPLEMENTED | 0038、真实反馈→候选→盲评→批准→下一Run消费→观察/回退、两代与续评、删除/恢复已通过本地验收；平台验证仍独立 |
-| 03 | 完整 Context 对照/远程执行/shadow | NOT_STARTED | 需 02 完整通过 |
+| 03 | 完整 Context 对照/远程执行/shadow | IMPLEMENTED | 0039、EXACT_SOURCE/受控输入、两arm远程preview、QA资格、attempt/预算/shadow与退出反例完成本地验收；平台和真实内容独立 |
 | 04 | CG guidance 与失败重试预算 | NOT_STARTED | 需 03 完整通过 |
 | 05 | UC 上的 LLM 路线 | NOT_STARTED | 需 04 完整通过 |
 | 06 | 提示频率与整包生命周期 | NOT_STARTED | 需 05 完整通过 |
@@ -78,3 +78,30 @@ P4-01 迁移仅建当片真实 consumer 所需对象；现役 schema、restore �
 本地验证：`build`、`typecheck`、`check:source-quality`、根`test` exit 0（Core 2234通过/423条件跳过，Web 452通过；六Connector和共享bridge随根命令通过）；0038 restore schema分类154对象/174索引及触发器PASS；`test:p2-portable`、`test:p2-restore`均exit 0，后者13个mutation被杀；P4真实浏览器两条路径2/2 PASS；真实Codex stdio MCP 1/1 PASS。`check:p1-global-invariants`完整exit 0，旧P2 adverse 526/526 mutation被杀，最终静态检查PASS。P2 lifecycle 138通过/5条件跳过、P2 package 18/18 mutation PASS，P3 Run性能叶2/2 PASS。P4性能leaf以真实12 Run Context闭环通过，策略解析p95 0.052ms、同池比较p95 0.509ms、扫描p95 0.416ms、HTTP Inspector p95 2.045ms；Web leaf 30采样p95 339.7ms、最长任务0、首页eager evaluation读取0。计划§12.5完整1000 Run等最终分母留在P4-08。本片不代签完整P4、平台、真实远程费用/用户内容或发行。
 
 跨仓standing首次检查发现根性能命令新增P4叶后，正式Windows串行性能计划尚未收录该叶；已直接扩原计划分母与总时限，`p2-performance-command-plan`及蓝图根专项测试11通过/1个既有条件跳过。完成修正后重新运行完整standing，不把首次失败记为通过。
+
+## 6. P4-03 完整 Context 对照、远程执行与 shadow
+
+本片沿原 Context selector/renderer 实现完整 weight、route、optional budget；0039只保存实际 consumer 所需的 Context 模型调用事实与 EV attempt。EXACT_SOURCE 从冻结的 Source revision、USER span、Agent、cwd 重新构造输入；CONTROLLED_NEW 由用户选择已有消息，独立冻结验证 unit，不继承旧 Exposure 质量标签。需要远程能力时，EV 在原 MODEL lane 中先共享一次 query embedding，再由 CT 在同一 SQLite 只读 snapshot 对两 arm 使用原召回、rerank、QA 路径；冻结有界 refs 与资源事实，不持久化 query、cwd 或 query vector。手动创建、取消、续评与受控输入均有原 Web session/CSRF 的 typed API 和实际页面入口。
+
+`EVOLUTION_EVALUATION` 按 LLM/EMBEDDING/RERANKER 的 exact profile、generation、destination 和 grant 校验；已验证备用 profile 可做评价 preview，生产 resolver 仍只取 active。EV 每 claim 至多一个逻辑模型调用，原 CG 在同一 MODEL pass 先执行；attempt 为 RESERVED/SENT/COMPLETED/FAILED/UNKNOWN，跨日预算释放 claim 到下一个 UTC 日，时钟回拨不增加额度。共同 deadline 跨 claim 累计，传输在忽略 abort 的迟到成功上仍返回 timeout，最终 preview 过时不能存 READY。取消阻止后续 egress，已发出的结果按事实结算；崩溃后 UNKNOWN 不自动重发。
+
+CT 原资格 owner 将具体 policy payload、算法版本、QA mode 与 provider 指纹纳入 qualification。候选使用 exact 已验证资格，Run 快路径读取当前资格与 EV 有效性 token；激活和恢复仍逐项复核 Source/Pack/权限。QA 资格到期暂停后，须对同 payload 重新合成资格并由用户显式恢复；provider 漂移会拒绝。隔离 Core 全链以 12 个原生 Run 与反馈形成冻结 cut，执行 4 次 EV 资格、12 次共享 embedding 和两 arm 各 12 次 QA；20 次每日预算在次日继续，所有合格 QA 结果保留 evidence 引用。另有 23 天后的 fresh holdout 续评、删除后失效与重新准入反例，均只使用临时数据库及合成模型响应。
+
+shadow 只在正常 Run 捕获既有结果，不额外从 Hook 发模型请求；之后由同一 EV MODEL work 做独立 preview。7 天或 50 个真实 unit 达到上限时，待处理/在途 work 有界终结，未完成 attempt 记 UNKNOWN，结果分母区分 total、evaluable、technical violation、unknown 与未判断。Source/Run 删除在首事务让 token 和 shadow 失效，远程晚返不能写入仍有效的结果。页面可阅读计数和失败原因，候选判断、批准、暂停及恢复均仍是独立用户动作。
+
+真实 owner 修复：shadow 捕获补全 Pack/Source 反向依赖；共享模型传输拒绝超 deadline 的迟到成功；策略 Run 热路径避免重复扫描完整 Source/Pack，资格仍由 CT 实时核对；评价详情与受控输入的分页、判断、批准和 shadow 操作已用真实组件交互验证。
+
+| P4-03被替换路径 | 原owner与真实consumer | 归零证据 |
+| --- | --- | --- |
+| D09 候选QA沿用无具体payload/算法binding的资格 | CT资格receipt；EV评价与Run策略 | 候选结果保存mode/binding/provider指纹，激活和消费重新读取CT exact receipt；同payload重获资格须显式恢复，provider漂移拒绝；无候选generic资格fallback |
+| D10 每claim重置deadline或另开模型client/预算 | EV work、CT preview、共享remote transport | remaining budget随work落库；迟到response与最终preview超时都失败；EV attempt与生产CT调用事实分属唯一owner，共用原transport |
+| D11 持claim等待预算/人工判断或一claim跑完整评价 | EV ev_work、原MODEL runner | UTC次日`nextDue`、人工判断释放claim；每claim一逻辑调用，CG每pass先于EV；PENDING/CLAIMED shadow到期有界终结 |
+
+| 验收范围 | P4-03 本地结果 |
+| --- | --- |
+| G | 锁定 Node 24.19.0 / pnpm 10.30.3 的根 `test` exit 0：Core 2274通过/423条件跳过，Web 460通过，六Connector与shared bridge通过；`typecheck`、`check:source-quality` exit 0，Web带coverage分支80.39% ≥80% |
+| T04/T06/T07/T08 | 原 Core/SQLite/HTTP 合成全链覆盖EXACT_SOURCE、CONTROLLED_NEW、QA两arm、每日预算续行、同payload再资格与显式恢复、删除及远程晚返；独立反例覆盖三route/weight/budget、160refs、期限/时钟/claim/UNKNOWN、手动命令、shadow 7天/50unit 与CG先行公平性 |
+| M | 当前0039 restore schema分类156对象/177索引及触发器通过；`test:p2-portable` 8个adverse mutation和`test:p2-restore` 13个adverse mutation均被杀；0039新旧库升级、事务回滚与restore路径通过根测试 |
+| Web/性能 | 稳定runtime构建后P4两条真实Chromium路径2/2；P4性能leaf以真实Core/SQLite/HTTP通过，策略读取p95 0.106ms、p99 0.226ms（门限5/10ms）；入口gzip 143358/143360字节 |
+
+这些结果只证明本机隔离合成数据和测试模型响应。真实远程费用/用户内容、当前用户Agent profile、平台候选、用户视觉签收、push、cutover、production signing与release仍各按原授权边界处理。下一命令按计划§8进入P4-04：先在原CG operation/model-call owner完成0040事实、冻结binding和只读preview，再接guidance候选与真实失败序列的重试预算。

@@ -25,7 +25,7 @@ describe('P2-04B Reranker ownership boundaries', () => {
     expect(codexPluginProbe).not.toContain('function canonicalize(');
 
     expect(modelProfiles).toContain('const MODEL_PURPOSES_BY_ROLE = {');
-    expect(modelProfiles).toContain('RERANKER: [RERANK_MODEL_PURPOSE]');
+    expect(modelProfiles).toContain("RERANKER: [RERANK_MODEL_PURPOSE, 'EVOLUTION_EVALUATION']");
     expect(dataLifecycleRoutes).toContain('modelPurposesForProfileRole(profile.role)');
     expect(dataLifecycleRoutes).not.toContain('RERANK_MODEL_PURPOSE');
 

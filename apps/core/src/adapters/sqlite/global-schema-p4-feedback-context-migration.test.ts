@@ -129,8 +129,8 @@ describe('P4 Context Evolution migration', () => {
         destinationFingerprint: { mode: 'ANY' },
       }),
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([38]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 38 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([38, 39]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 39 });
     expect(database.get('SELECT run_id, revision, state FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual(oldRun);
     expect(database.get('SELECT policy_candidate_id, policy_evaluation_id FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual({
       policy_candidate_id: null,
@@ -159,6 +159,40 @@ describe('P4 Context Evolution migration', () => {
     expect(database.all('SELECT * FROM dl_data_use_generations ORDER BY use_kind')).toEqual(grantsBefore);
     expect(database.get('SELECT * FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual(runBefore);
     expect(database.get("SELECT 1 FROM sqlite_schema WHERE name = 'ev_programme'")).toBeUndefined();
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+});
+
+describe('P4 complete Context evaluation migration', () => {
+  it('preserves old command receipts and accepts the controlled input kind at 0039', () => {
+    const database = databaseAtVersion36();
+    seedVersion36Facts(database);
+    expect(runMigrations(database, migrationDirectoryThrough(38))).toEqual([37, 38]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([39]);
+    expect(database.get('SELECT source_id, typed_kind FROM se_user_command_receipts WHERE command_id = ?', 'old-command')).toEqual({
+      source_id: 'source-old',
+      typed_kind: 'PLAIN',
+    });
+    database.run(`INSERT INTO se_user_command_receipts (
+      command_id, typed_kind, source_id, source_revision_id, evidence_span_id, created_at_ms
+    ) VALUES ('controlled-command', 'CONTROLLED_CONTEXT_INPUT', 'source-old', 'revision-old', 'span-old', 200)`);
+    expect(database.get('SELECT typed_kind FROM se_user_command_receipts WHERE command_id = ?', 'controlled-command')).toEqual({
+      typed_kind: 'CONTROLLED_CONTEXT_INPUT',
+    });
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('rolls back the 0039 receipt rebuild and attempt tables if publication fails', () => {
+    const database = databaseAtVersion36();
+    seedVersion36Facts(database);
+    expect(runMigrations(database, migrationDirectoryThrough(38))).toEqual([37, 38]);
+    const receipts = database.all('SELECT * FROM se_user_command_receipts ORDER BY accepted_seq');
+    database.exec(`CREATE TEMP TRIGGER reject_schema_39 BEFORE UPDATE OF schema_version ON sl_schema_metadata
+      WHEN NEW.schema_version = 39 BEGIN SELECT RAISE(ABORT, 'synthetic 0039 publication failure'); END`);
+    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic 0039 publication failure');
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 38 });
+    expect(database.all('SELECT * FROM se_user_command_receipts ORDER BY accepted_seq')).toEqual(receipts);
+    expect(database.get("SELECT 1 FROM sqlite_schema WHERE name = 'ev_model_attempts'")).toBeUndefined();
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

@@ -261,11 +261,18 @@ it('reclaims a settled observation and its exact approval before deleting the hi
     `INSERT INTO ev_command_receipts (command_id,programme_id,kind,fingerprint,result_ref,command_generation,created_at_ms)
      VALUES ('command','programme','ACTIVATE','digest','candidate',0,1)`,
   );
+  database.run(
+    `INSERT INTO ev_command_receipts (command_id,programme_id,kind,fingerprint,result_ref,command_generation,created_at_ms)
+     VALUES ('create-command','programme','EVALUATION_CREATE','digest',?,0,1)`,
+    JSON.stringify({ evaluationId: 'evaluation', state: 'PASS', workId: null }),
+  );
+  const generation = repository.findProgramme('user')!.commandGeneration;
   expect(repository.transact(() => repository.reclaimEvaluationHistoryQuantum(100))).toBe('SPACE');
   expect(database.get('SELECT COUNT(*) AS count FROM ev_observations')).toEqual({ count: 0 });
   expect(database.get('SELECT COUNT(*) AS count FROM ev_observation_units')).toEqual({ count: 0 });
   expect(database.get('SELECT COUNT(*) AS count FROM uc_behavior_approvals')).toEqual({ count: 0 });
   expect(database.get('SELECT COUNT(*) AS count FROM ev_command_receipts')).toEqual({ count: 0 });
+  expect(repository.findProgramme('user')!.commandGeneration).toBe(generation + 1);
   expect(database.get('SELECT COUNT(*) AS count FROM ev_evaluations')).toEqual({ count: 99 });
   expect(database.get('SELECT COUNT(*) AS count FROM ev_candidates')).toEqual({ count: 0 });
 });

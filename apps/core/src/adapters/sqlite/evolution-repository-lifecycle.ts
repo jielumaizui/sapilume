@@ -1,11 +1,13 @@
 import type { EvolutionProgramme } from '../../modules/evolution/evolution-persistence-contract.js';
+import type { ContextSelectionPolicy } from '../../modules/context/context-contract.js';
 import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
 import type { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
-import { SqliteEvolutionRepositoryPolicy } from './evolution-repository-policy.js';
+import { SqliteEvolutionRepositoryPolicyState } from './evolution-repository-policy-state.js';
 
 interface ProgrammeRow {
   programme_id: string;
   revision: number;
+  command_generation: number;
   scan_se_seq: number;
   scan_grant_digest: string;
   scan_failures: number;
@@ -19,6 +21,7 @@ function programme(row: ProgrammeRow, settings: ReturnType<EvolutionConfiguratio
     programmeId: row.programme_id,
     enabled: settings.enabled,
     revision: row.revision,
+    commandGeneration: row.command_generation,
     dailyRemoteAttemptBudget: settings.remoteAttemptBudget,
     scanSeSeq: row.scan_se_seq,
     scanGrantDigest: row.scan_grant_digest,
@@ -29,7 +32,7 @@ function programme(row: ProgrammeRow, settings: ReturnType<EvolutionConfiguratio
   };
 }
 
-export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositoryPolicy {
+export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositoryPolicyState {
   frozenContextPolicy(
     userId: string,
     candidateId: string,
@@ -37,7 +40,7 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     validityGeneration: number,
     payloadDigest: string,
     nowMs: number,
-  ): 75 | 50 | null {
+  ): ContextSelectionPolicy | null {
     if (!this.contextPolicyTokenValid(userId, evaluationId, validityGeneration, payloadDigest, nowMs)) return null;
     const row = this.db.get<{ bundle_json: string; payload_digest: string }>(
       `SELECT candidate.bundle_json, candidate.payload_digest FROM ev_candidates AS candidate
@@ -49,7 +52,7 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     if (row === undefined || row.payload_digest !== payloadDigest) return null;
     const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(row.bundle_json));
     if (behaviorPolicyDigest(bundle) !== payloadDigest) return null;
-    return bundle.context.optionalBudgetPercent === 75 || bundle.context.optionalBudgetPercent === 50 ? bundle.context.optionalBudgetPercent : null;
+    return bundle.context;
   }
 
   observeContextFeedback(input: {
@@ -293,7 +296,7 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
 
   findProgramme(userId: string): EvolutionProgramme | null {
     const row = this.db.get<ProgrammeRow>(
-      `SELECT programme_id, revision,
+      `SELECT programme_id, revision, command_generation,
               scan_se_seq, scan_grant_digest, scan_failures, scan_error_code,
               last_analysis_day, last_analysis_unit_count
        FROM ev_programme WHERE user_id = ?`,
@@ -393,6 +396,38 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
         userId,
       )?.state ?? null
     );
+  }
+
+  cancelOfflineEvaluation(input: {
+    readonly userId: string;
+    readonly evaluationId: string;
+    readonly expectedRevision: number;
+    readonly nowMs: number;
+  }): boolean {
+    const changed = this.db.run(
+      `UPDATE ev_evaluations SET state = 'CANCELLED', validity_generation = validity_generation + 1,
+         result_json = '{"reasonCode":"USER_CANCELLED"}', revision = revision + 1, updated_at_ms = ?
+       WHERE evaluation_id = ? AND revision = ? AND mode = 'OFFLINE'
+         AND state IN ('PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT')
+         AND programme_id IN (SELECT programme_id FROM ev_programme WHERE user_id = ?)`,
+      input.nowMs,
+      input.evaluationId,
+      input.expectedRevision,
+      input.userId,
+    ).changes;
+    if (changed !== 1) return false;
+    this.db.run(
+      `UPDATE ev_work SET state = 'CANCELLED', claim_token = NULL, lease_until_ms = NULL
+       WHERE evaluation_id = ? AND state IN ('PENDING', 'CLAIMED')`,
+      input.evaluationId,
+    );
+    this.db.run(
+      `UPDATE ev_model_attempts SET state = 'UNKNOWN', error_code = 'UNKNOWN_ATTEMPT', settled_at_ms = ?
+       WHERE work_id IN (SELECT work_id FROM ev_work WHERE evaluation_id = ?) AND state = 'RESERVED'`,
+      input.nowMs,
+      input.evaluationId,
+    );
+    return true;
   }
 
   attachPairedJudgment(input: {
@@ -497,6 +532,27 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
       evaluationId,
       afterOrdinal,
       limit,
+    );
+  }
+
+  contextCandidateQaRows(evaluationId: string) {
+    return this.db.all<{
+      split: 'TRAINING' | 'VERIFICATION';
+      present: number;
+      kind: string | null;
+      mode: string | null;
+      bindingDigest: string | null;
+      providerFingerprint: string | null;
+      providerFingerprintPresent: number;
+    }>(
+      `SELECT split, candidate_result_json IS NOT NULL AS present,
+              json_extract(candidate_result_json, '$.kind') AS kind,
+              json_extract(candidate_result_json, '$.qaMode') AS mode,
+              json_extract(candidate_result_json, '$.qaBindingDigest') AS bindingDigest,
+              json_extract(candidate_result_json, '$.qaProviderFingerprint') AS providerFingerprint,
+              json_type(candidate_result_json, '$.qaProviderFingerprint') IS NOT NULL AS providerFingerprintPresent
+       FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal LIMIT 100`,
+      evaluationId,
     );
   }
 

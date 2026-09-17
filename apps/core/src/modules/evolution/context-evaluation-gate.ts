@@ -1,5 +1,27 @@
 export type BlindChoice = 'A' | 'B' | 'TIE' | 'BOTH_BAD' | 'UNKNOWN';
 
+export interface ContextExecutionCounts {
+  readonly total: number;
+  readonly trainingReady: number;
+  readonly verificationReady: number;
+  readonly inputUnavailable: number;
+  readonly hardFailures: number;
+  readonly invalidated: number;
+}
+
+export function assessContextExecution(
+  counts: ContextExecutionCounts,
+  intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED',
+  validUntilMs: number,
+  nowMs: number,
+): 'AWAITING_JUDGMENT' | 'FAIL' | 'INSUFFICIENT' | 'INVALIDATED' {
+  const enough =
+    intent === 'RENEW_ACTIVE'
+      ? counts.verificationReady >= 4 && counts.verificationReady / Math.max(counts.total, 1) >= 0.8
+      : counts.trainingReady >= 8 && counts.verificationReady >= 4 && (counts.trainingReady + counts.verificationReady) / Math.max(counts.total, 1) >= 0.8;
+  return counts.invalidated > 0 || validUntilMs <= nowMs ? 'INVALIDATED' : counts.hardFailures > 0 ? 'FAIL' : enough ? 'AWAITING_JUDGMENT' : 'INSUFFICIENT';
+}
+
 export interface ContextJudgedUnit {
   readonly split: 'TRAINING' | 'VERIFICATION';
   readonly choice: BlindChoice | null;
@@ -20,7 +42,10 @@ export interface ContextGateCounts {
   readonly candidateChars: number;
 }
 
-export function assessContextJudgments(units: readonly ContextJudgedUnit[]): {
+export function assessContextJudgments(
+  units: readonly ContextJudgedUnit[],
+  objective: 'QUALITY' | 'RESOURCE' = 'RESOURCE',
+): {
   readonly state: 'PENDING' | 'PASS' | 'FAIL' | 'INSUFFICIENT';
   readonly training: ContextGateCounts;
   readonly verification: ContextGateCounts;
@@ -68,6 +93,11 @@ export function assessContextJudgments(units: readonly ContextJudgedUnit[]): {
   }
   if (training.loss > 0 || verification.loss > 0 || training.bothBad > 0 || verification.bothBad > 0) {
     return { state: 'FAIL', training, verification, reasonCode: 'QUALITY_REGRESSION' };
+  }
+  if (objective === 'QUALITY') {
+    return training.win >= 2 && verification.win >= 2
+      ? { state: 'PASS', training, verification, reasonCode: 'CONTEXT_QUALITY_IMPROVED' }
+      : { state: 'FAIL', training, verification, reasonCode: 'QUALITY_TARGET_NOT_MET' };
   }
   if (
     training.baselineChars <= 0 ||

@@ -13,6 +13,35 @@ export const EvolutionConfigureCommandSchema = z
   .strict();
 export type EvolutionConfigureCommand = z.infer<typeof EvolutionConfigureCommandSchema>;
 
+const EvaluationCreateBase = {
+  commandId: z.string().uuid(),
+  expectedCommandGeneration: z.number().int().nonnegative(),
+  expectedBaselineRevision: z.number().int().nonnegative(),
+  inputScope: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('DISCOVERED') }).strict(),
+    z
+      .object({ kind: z.literal('CONTROLLED_NEW'), sourceId: z.string().min(1), sourceRevisionId: z.string().min(1), evidenceSpanId: z.string().min(1) })
+      .strict(),
+  ]),
+};
+export const EvolutionEvaluationCreateCommandSchema = z.discriminatedUnion('intent', [
+  z.object({ ...EvaluationCreateBase, intent: z.literal('NEW_CANDIDATE'), component: z.literal('CONTEXT_SELECTION_V1') }).strict(),
+  z
+    .object({
+      ...EvaluationCreateBase,
+      intent: z.literal('RENEW_ACTIVE'),
+      candidateId: z.string().uuid(),
+      inputScope: z.object({ kind: z.literal('DISCOVERED') }).strict(),
+    })
+    .strict(),
+]);
+export type EvolutionEvaluationCreateCommand = z.infer<typeof EvolutionEvaluationCreateCommandSchema>;
+export const EvolutionEvaluationCreateResponseSchema = z.object({ evaluationId: z.string().uuid(), state: z.string(), workId: z.string().nullable() }).strict();
+
+export const EvolutionEvaluationCancelCommandSchema = z.object({ commandId: z.string().uuid(), expectedRevision: z.number().int().positive() }).strict();
+export type EvolutionEvaluationCancelCommand = z.infer<typeof EvolutionEvaluationCancelCommandSchema>;
+export const EvolutionEvaluationCancelResponseSchema = z.object({ cancelled: z.literal(true) }).strict();
+
 export const EvolutionGrantCommandSchema = z
   .object({
     programmeId: z.string().uuid(),
@@ -115,6 +144,18 @@ export const EvolutionNudgeFeedbackResponseSchema = z.object({ sourceRevisionId:
 export const EvolutionGrantResponseSchema = z.object({ permissionId: z.string(), generation: z.number().int().positive() }).strict();
 export const EvolutionJudgmentResponseSchema = z.object({ sourceRevisionId: z.string(), evaluationState: z.string() }).strict();
 export const EvolutionActivateResponseSchema = z.object({ candidateId: z.string(), approvalId: z.string(), policyRevision: z.number().int() }).strict();
+export const EvolutionResumeCommandSchema = z
+  .object({
+    commandId: z.string().uuid(),
+    evaluationId: z.string().uuid(),
+    expectedPolicyRevision: z.number().int().nonnegative(),
+  })
+  .strict();
+export type EvolutionResumeCommand = z.infer<typeof EvolutionResumeCommandSchema>;
+export const EvolutionResumeResponseSchema = EvolutionActivateResponseSchema;
+export const EvolutionQualifySuspendedQaCommandSchema = EvolutionResumeCommandSchema.omit({ commandId: true });
+export type EvolutionQualifySuspendedQaCommand = z.infer<typeof EvolutionQualifySuspendedQaCommandSchema>;
+export const EvolutionQualifySuspendedQaResponseSchema = z.object({ qualified: z.literal(true) }).strict();
 export const EvolutionRollbackResponseSchema = z
   .object({
     state: z.enum(['PREVIOUS', 'BASELINE']),
@@ -128,6 +169,7 @@ export const EvolutionOverviewResponseSchema = z
     programmeId: z.string().nullable(),
     enabled: z.boolean(),
     revision: z.number().int().nonnegative(),
+    commandGeneration: z.number().int().nonnegative(),
     remoteAttemptBudget: z.number().int().nonnegative(),
     signalCount: z.number().int().nonnegative(),
     scanFailures: z.number().int().nonnegative(),
@@ -207,6 +249,7 @@ export const EvolutionEvaluationDetailResponseSchema = z
       .object({
         evaluationId: z.string(),
         state: z.string(),
+        mode: z.enum(['OFFLINE', 'SHADOW']),
         intent: z.string(),
         candidateId: z.string().nullable(),
         revision: z.number().int(),

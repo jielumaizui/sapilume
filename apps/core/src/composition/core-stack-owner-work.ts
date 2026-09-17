@@ -45,6 +45,7 @@ export function buildOwnerWorkRunner(input: {
   ownerWorkRegistry.register(input.cognition);
   ownerWorkRegistry.register(input.cognitionQuality);
   ownerWorkRegistry.register(input.cognitionVectorGeneration);
+  ownerWorkRegistry.register(input.evolution.modelWork());
   ownerWorkRegistry.register(input.context);
   ownerWorkRegistry.register(input.evolution);
   ownerWorkRegistry.register(input.dataLifecycle);

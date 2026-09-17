@@ -31,6 +31,24 @@ import { CONTEXT_MAX_ITEMS_KEY, CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, Context
 import { RerankerStage } from './reranker-stage.js';
 import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERM_MAX_CHARS } from './retrieval-terms.js';
 
+const noEvaluation = {
+  previewAnswer: async () => {
+    throw new Error('unexpected evaluation preview');
+  },
+  evaluationQualificationPlan: () => {
+    throw new Error('unexpected evaluation qualification');
+  },
+  runEvaluationQualificationCase: async () => {
+    throw new Error('unexpected evaluation qualification case');
+  },
+  saveEvaluationQualification: () => {
+    throw new Error('unexpected evaluation qualification save');
+  },
+} satisfies Pick<
+  ContextDependencies['evidenceAnswer'],
+  'previewAnswer' | 'evaluationQualificationPlan' | 'runEvaluationQualificationCase' | 'saveEvaluationQualification'
+>;
+
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
 
@@ -261,6 +279,12 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
               recheckEligibility: async () => true,
             });
       },
+      selectPair: async () => {
+        throw new Error('paired selection is not part of this live Context fixture');
+      },
+      rerankEvaluationArm: async () => {
+        throw new Error('rerank is outside this live Context fixture');
+      },
       close: async () => undefined,
     },
     evidencePackager: {
@@ -294,6 +318,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
         }),
     },
     evidenceAnswer: evidenceAnswer ?? {
+      ...noEvaluation,
       answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
       qualify: async () => undefined,
       status: () => ({
@@ -480,6 +505,7 @@ describe('global Context owner', () => {
     const signal = new AbortController().signal;
     let answerSignal: AbortSignal | undefined;
     const evidenceAnswer: ContextDependencies['evidenceAnswer'] = {
+      ...noEvaluation,
       answer: async (input) => {
         answerSignal = input.signal;
         return { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' };
@@ -521,6 +547,7 @@ describe('global Context owner', () => {
       permissionGeneration: 1,
     };
     const evidenceAnswer: ContextDependencies['evidenceAnswer'] = {
+      ...noEvaluation,
       answer: async () => answer,
       qualify: async () => undefined,
       status: () => ({
@@ -599,6 +626,7 @@ describe('global Context owner', () => {
 
   it('keeps a selected directive when an answer fits alone but not alongside its protected line', async () => {
     const answer: ContextDependencies['evidenceAnswer'] = {
+      ...noEvaluation,
       answer: async () => ({
         kind: 'ANSWER',
         claims: [{ text: 'The source supports this answer with an exact citation.', evidenceSpanIds: ['span-1'] }],
@@ -624,6 +652,7 @@ describe('global Context owner', () => {
 
   it('rejects an answer citing evidence outside the prepared pack before persistence', async () => {
     const foreignAnswer: ContextDependencies['evidenceAnswer'] = {
+      ...noEvaluation,
       answer: async () => ({
         kind: 'ANSWER',
         claims: [{ text: 'Unsupported', evidenceSpanIds: ['span-foreign'] }],

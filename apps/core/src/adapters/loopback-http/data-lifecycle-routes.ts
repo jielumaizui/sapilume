@@ -56,8 +56,8 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
           }
           const profile = options.userControl.listCognitionModelProfiles().find((candidate) => candidate.profileId === provider.value);
           if (profile === undefined) throw new ModelProfileUnknown(provider.value);
-          if (profile.state !== 'active' || profile.capabilityFingerprint === null) {
-            throw new ModelProfileStateInvalid('model processing grants require an active verified profile');
+          if (profile.capabilityFingerprint === null || (profile.state !== 'active' && profile.state !== 'verified')) {
+            throw new ModelProfileStateInvalid('model processing grants require a verified or active profile');
           }
           const expectedPurposes = modelPurposesForProfileRole(profile.role);
           if (

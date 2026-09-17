@@ -54,6 +54,7 @@ type RetrievalWorkerIdentity =
       readonly userId: string;
       readonly agentRegistrationId: string;
       readonly contextPermissionGeneration: number;
+      readonly weightMode?: 'EQUAL' | 'LEXICAL_HEAVY' | 'VECTOR_HEAVY';
     }
   | { readonly consumer: 'GLOBAL_SEARCH'; readonly userId: string };
 
@@ -66,10 +67,18 @@ export type RetrievalWorkerSelectionInput = {
   readonly vectorQuery: PreparedEmbeddingQuery | null;
 } & RetrievalWorkerIdentity;
 
+export type RetrievalWorkerPairSelectionInput = Omit<Extract<RetrievalWorkerSelectionInput, { consumer: 'CONTEXT' }>, 'weightMode'> & {
+  readonly arms: readonly [
+    { readonly weightMode: 'EQUAL' | 'LEXICAL_HEAVY' | 'VECTOR_HEAVY'; readonly vectorEnabled: boolean },
+    { readonly weightMode: 'EQUAL' | 'LEXICAL_HEAVY' | 'VECTOR_HEAVY'; readonly vectorEnabled: boolean },
+  ];
+};
+
 export type RetrievalWorkerRecheckInput = {
   readonly selection: PreRerankCandidateSelection;
   readonly recheckedAtMs: number;
   readonly deadlineMs: number;
+  readonly exactCutOnly?: boolean;
 } & RetrievalWorkerIdentity;
 
 /** Core-owned bounded child pool; no request ever falls back to the main thread. */
@@ -120,17 +129,7 @@ export class ContextWorkerPool {
       );
     }
     const { slot, remainingMs } = available;
-    const vectorQuery =
-      input.vectorQuery === null
-        ? null
-        : {
-            vectorBase64: Buffer.from(input.vectorQuery.vector.buffer, input.vectorQuery.vector.byteOffset, input.vectorQuery.vector.byteLength).toString(
-              'base64',
-            ),
-            ...input.vectorQuery.admission,
-            queryPermissionId: input.vectorQuery.queryPermissionId,
-            queryPermissionGeneration: input.vectorQuery.queryPermissionGeneration,
-          };
+    const vectorQuery = wireVectorQuery(input.vectorQuery);
     const common = {
       kind: 'SELECT' as const,
       requestId: randomUUID(),
@@ -149,6 +148,7 @@ export class ContextWorkerPool {
             consumer: 'CONTEXT',
             agentRegistrationId: input.agentRegistrationId,
             contextPermissionGeneration: input.contextPermissionGeneration,
+            ...(input.weightMode === undefined ? {} : { weightMode: input.weightMode }),
           }
         : { ...common, consumer: 'GLOBAL_SEARCH' };
     if (ipcBytes(request) > CONTEXT_WORKER_IPC_MAX_BYTES) {
@@ -160,17 +160,45 @@ export class ContextWorkerPool {
         if (response.outcome === 'REJECTED') throw new ContextSelectionRejected();
         throw new ContextSelectionUnavailable();
       }
-      return {
-        cognitionWatermark: String(response.trace.cognitionWatermark),
-        contextWatermark: response.trace.contextWatermark,
-        candidateRefs: response.candidateRefs,
-        protectedCount: response.protectedCount,
-        candidateRanks: response.candidateRanks ?? [],
-        retrievalTrace: {
-          ...response.trace,
-          cognitionWatermark: String(response.trace.cognitionWatermark),
-        },
-      };
+      return decodeSelection(response);
+    });
+  }
+
+  selectPair(input: RetrievalWorkerPairSelectionInput): Promise<readonly [PreRerankCandidateSelection, PreRerankCandidateSelection]> {
+    let available: { slot: WorkerSlot; remainingMs: number };
+    try {
+      available = this.availableSlot(input.deadlineMs);
+    } catch (error) {
+      return Promise.reject(
+        error instanceof ContextSelectionUnavailable || error instanceof ContextDeadlineExceeded ? error : new ContextSelectionUnavailable(error),
+      );
+    }
+    const { slot, remainingMs } = available;
+    const request: ContextWorkerRequest = {
+      kind: 'SELECT_PAIR',
+      requestId: randomUUID(),
+      generation: slot.generation,
+      consumer: 'CONTEXT',
+      userId: input.userId,
+      agentRegistrationId: input.agentRegistrationId,
+      contextPermissionGeneration: input.contextPermissionGeneration,
+      terms: [...input.terms],
+      evaluatedAtMs: input.evaluatedAtMs,
+      limit: input.limit,
+      vectorState: input.vectorState,
+      vectorQuery: wireVectorQuery(input.vectorQuery),
+      arms: [...input.arms],
+    };
+    if (input.limit > 80 || ipcBytes(request) > CONTEXT_WORKER_IPC_MAX_BYTES) {
+      return Promise.reject(new ContextSelectionUnavailable());
+    }
+    return this.dispatch(slot, request, remainingMs, (response) => {
+      if (response.outcome !== 'PAIR_READY') {
+        if (response.outcome === 'INDEX_STALE') throw new ContextIndexStale();
+        if (response.outcome === 'REJECTED') throw new ContextSelectionRejected();
+        throw new ContextSelectionUnavailable();
+      }
+      return [decodeSelection(response.baseline), decodeSelection(response.candidate)] as const;
     });
   }
 
@@ -194,6 +222,7 @@ export class ContextWorkerPool {
       contextWatermark: input.selection.contextWatermark,
       deletionGeneration: input.selection.retrievalTrace.deletionGeneration,
       candidateRefs: [...input.selection.candidateRefs],
+      ...(input.exactCutOnly === undefined ? {} : { exactCutOnly: input.exactCutOnly }),
     };
     const request: ContextWorkerRequest =
       input.consumer === 'CONTEXT'
@@ -470,4 +499,29 @@ export class ContextWorkerPool {
     }, 100);
     kill.unref();
   }
+}
+
+function wireVectorQuery(query: PreparedEmbeddingQuery | null) {
+  return query === null
+    ? null
+    : {
+        vectorBase64: Buffer.from(query.vector.buffer, query.vector.byteOffset, query.vector.byteLength).toString('base64'),
+        ...query.admission,
+        queryPurpose: query.queryPurpose,
+        queryPermissionId: query.queryPermissionId,
+        queryPermissionGeneration: query.queryPermissionGeneration,
+      };
+}
+
+function decodeSelection(
+  response: Extract<ContextWorkerResponse, { outcome: 'READY' }> | Extract<ContextWorkerResponse, { outcome: 'PAIR_READY' }>['baseline'],
+): PreRerankCandidateSelection {
+  return {
+    cognitionWatermark: String(response.trace.cognitionWatermark),
+    contextWatermark: response.trace.contextWatermark,
+    candidateRefs: response.candidateRefs,
+    protectedCount: response.protectedCount,
+    candidateRanks: response.candidateRanks ?? [],
+    retrievalTrace: { ...response.trace, cognitionWatermark: String(response.trace.cognitionWatermark) },
+  };
 }

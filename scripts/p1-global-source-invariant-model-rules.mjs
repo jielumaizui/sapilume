@@ -127,10 +127,9 @@ export function analyzeModelOwnerRules(sources) {
         /modelDestinationFingerprint\(profile\.destination\)/.test(dataLifecycleRoutes) &&
         /modelPurposesForProfileRole\(profile\.role\)/.test(dataLifecycleRoutes) &&
         /EMBEDDING_INDEX_MODEL_PURPOSE/.test(modelProfileService) &&
-        /RERANKER: \[RERANK_MODEL_PURPOSE\]/.test(modelProfileService) &&
-        /modelRole: 'LLM' as const/.test(modelCard) &&
-        /modelRole: 'RERANKER' as const/.test(modelCard) &&
-        /modelRole: 'EMBEDDING' as const/.test(modelCard) &&
+        /RERANKER: \[RERANK_MODEL_PURPOSE(?:, 'EVOLUTION_EVALUATION')?\]/.test(modelProfileService) &&
+        /REMOTE_GRANTS\[role\]\.some/.test(modelCard) &&
+        /modelRole: role/.test(modelCard) &&
         /\| 'EMBEDDING_INDEX'/.test(modelCard) &&
         /\| 'EMBEDDING_QUERY'/.test(modelCard) &&
         /modelPurpose: purpose/.test(modelCard) &&

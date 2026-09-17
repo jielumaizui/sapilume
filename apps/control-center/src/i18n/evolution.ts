@@ -24,7 +24,10 @@ const messages = {
   remoteBudget: { zh: '每日远程尝试上限', en: 'Daily remote attempt limit' },
   saveBudget: { zh: '保存上限', en: 'Save limit' },
   loading: { zh: '正在读取改进状态…', en: 'Loading improvement status…' },
-  localOnly: { zh: '当前 Context 改进只在本机比较，不发起远程评价。', en: 'The current Context comparison runs locally and makes no remote evaluation calls.' },
+  localOnly: {
+    zh: '改进分析先使用本机事实；完整 Context 对照仅在单独授权和预算内调用远程模型。',
+    en: 'Local facts come first. Full Context comparison uses remote models only with separate permission and budget.',
+  },
   analysisPaused: { zh: '改进分析已暂停，请检查失败原因：', en: 'Improvement analysis paused. Check the failure reason:' },
   capacityReached: {
     zh: '改进记录已达容量上限，暂时无法创建新的评价或批准。',
@@ -41,6 +44,18 @@ const messages = {
     en: 'This grant covers local analysis only. Remote models require separate permission.',
   },
   evaluations: { zh: '发现与评价', en: 'Findings and evaluations' },
+  createEvaluation: { zh: '用已有反馈开始新评价', en: 'Evaluate existing feedback' },
+  createRenewal: { zh: '用新反馈续评当前策略', en: 'Renew active policy with new feedback' },
+  controlledSource: { zh: '选择已有对话来源', en: 'Choose an existing conversation Source' },
+  controlledInputExplanation: {
+    zh: '选择一条用户消息，用该消息和其已保存的工作目录建立新对照。它不会继承旧 Context 的判断；需要该来源的改进分析授权。',
+    en:
+      'Choose a user message to compare with its saved working directory. This creates a new comparison without old Context judgments ' +
+      'and requires improvement analysis permission for the Source.',
+  },
+  controlledInputAction: { zh: '用这条消息建立新对照', en: 'Compare using this message' },
+  controlledNoSources: { zh: '尚无已有对话来源。', en: 'No conversation Sources are available.' },
+  controlledNoUserSpans: { zh: '这个来源暂无可选择的用户消息。', en: 'This Source has no selectable user messages.' },
   noEvaluations: { zh: '尚无可评价的真实反馈。', en: 'No eligible real feedback has been evaluated yet.' },
   candidateNudge: { zh: '有一项基于已授权事实的 Context 改进待你查看。', en: 'A Context improvement based on authorized facts is ready to review.' },
   nudgeUseful: { zh: '这个提示有用，并用于改进分析', en: 'Helpful; use this feedback for improvements' },
@@ -71,7 +86,19 @@ const messages = {
   shadowStart: { zh: '开始影子观察', en: 'Start shadow observation' },
   shadowCancel: { zh: '停止影子观察', en: 'Cancel shadow observation' },
   shadowProgress: { zh: '已观察输入', en: 'Observed inputs' },
+  shadowResult: { zh: '影子观察结果（不作自动批准依据）', en: 'Shadow observation (never automatic approval)' },
+  shadowEvaluable: { zh: '可评价', en: 'Evaluable' },
+  shadowTechnicalViolations: { zh: '技术违规', en: 'Technical violations' },
+  shadowUnknown: { zh: '输出未知', en: 'Unknown outputs' },
+  shadowUnjudged: { zh: '未获独立判断', en: 'Without independent judgment' },
+  shadowFailed: { zh: '影子观察无法完成', en: 'Shadow observation could not finish' },
   requalify: { zh: '用新事实重新评价已暂停策略', en: 'Reevaluate the suspended policy with new evidence' },
+  qaRequalify: { zh: '重新取得候选 QA 资格', en: 'Requalify candidate QA' },
+  qaResume: { zh: '批准恢复这项策略', en: 'Approve policy resumption' },
+  qaResumeExplanation: {
+    zh: '模型别名 QA 资格已到期。用合成基准重验相同模型和策略，再批准恢复；模型或证据变化须重新评价。',
+    en: 'Alias QA expired. Recheck this model and policy with synthetic cases, then approve resumption. Model or evidence changes require a new evaluation.',
+  },
   requalifyExplanation: {
     zh: '只对支持到期或失效的原策略开放；需要新的独立输入与原训练资产仍有效。',
     en: 'Available when evidence support expired or became invalid. It requires fresh independent inputs and valid original training assets.',
@@ -87,6 +114,7 @@ const messages = {
   chooseUnknown: { zh: '不知道', en: 'Unsure' },
   note: { zh: '备注（可选）', en: 'Note (optional)' },
   submitJudgment: { zh: '保存判断', en: 'Save judgment' },
+  cancelEvaluation: { zh: '取消这次评价', en: 'Cancel this evaluation' },
   candidate: { zh: '候选策略', en: 'Candidate policy' },
   baseBudget: { zh: '原普通 Context 预算', en: 'Original optional Context budget' },
   newBudget: { zh: '候选普通 Context 预算', en: 'Candidate optional Context budget' },

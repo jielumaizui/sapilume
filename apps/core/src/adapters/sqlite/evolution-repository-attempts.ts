@@ -1,0 +1,586 @@
+import { SqliteEvolutionRepositoryEvaluation } from './evolution-repository-evaluation.js';
+import type { EvolutionAttemptIdentity, EvolutionRepository } from '../../modules/evolution/evolution-persistence-contract.js';
+import { ModelDestinationPolicySchema } from '../../modules/user-control/user-control-contract.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+
+function utcDay(nowMs: number): string {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepositoryEvaluation {
+  claimDueModelEvaluation(nowMs: number, claimToken: string, leaseUntilMs: number): string | null {
+    if (!this.settings.read().enabled) return null;
+    return this.db.transaction(() => {
+      const work = this.db.get<{ work_id: string }>(
+        `SELECT work.work_id FROM ev_work AS work
+         JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+         WHERE work.kind = 'EVALUATION' AND work.next_step != 'LOCAL'
+           AND work.state = 'PENDING' AND work.next_due_at_ms <= ?
+           AND ((evaluation.mode = 'OFFLINE' AND evaluation.state = 'QUEUED')
+             OR (evaluation.mode = 'SHADOW' AND evaluation.state = 'AWAITING_JUDGMENT'
+               AND EXISTS (SELECT 1 FROM ev_observations AS observation
+                 WHERE observation.evaluation_id = evaluation.evaluation_id
+                   AND observation.kind = 'SHADOW' AND observation.state = 'OBSERVING')))
+           AND evaluation.valid_until_ms > ?
+           AND evaluation.restore_epoch = (SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1)
+         ORDER BY CASE evaluation.mode WHEN 'OFFLINE' THEN 0 ELSE 1 END,
+                  work.next_due_at_ms, work.work_id LIMIT 1`,
+        nowMs,
+        nowMs,
+      );
+      if (work === undefined) return null;
+      return this.db.run(
+        `UPDATE ev_work SET state = 'CLAIMED', claim_token = ?, lease_until_ms = ?
+         WHERE work_id = ? AND state = 'PENDING'`,
+        claimToken,
+        leaseUntilMs,
+        work.work_id,
+      ).changes === 1
+        ? work.work_id
+        : null;
+    });
+  }
+
+  modelEvaluationStep(workId: string, claimToken: string, nowMs: number): ReturnType<EvolutionRepository['modelEvaluationStep']> {
+    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return null;
+    const row = this.db.get<{
+      evaluationId: string;
+      programmeId: string;
+      mode: 'OFFLINE' | 'SHADOW';
+      intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
+      ordinal: number;
+      nextStep: 'SELECT' | 'RERANK_BASELINE' | 'RERANK_CANDIDATE' | 'QA_BASELINE' | 'QA_CANDIDATE' | 'QUALIFY_CANDIDATE' | 'SETTLE';
+      qualificationProgressJson: string | null;
+      candidateBundleJson: string;
+      baselineJson: string;
+      validUntilMs: number;
+    }>(
+      `SELECT evaluation.evaluation_id AS evaluationId, evaluation.programme_id AS programmeId, evaluation.mode,
+              evaluation.intent,
+              work.current_unit_ordinal AS ordinal, work.next_step AS nextStep,
+              work.qualification_progress_json AS qualificationProgressJson,
+              candidate.bundle_json AS candidateBundleJson,
+              evaluation.activation_precondition_json AS baselineJson,
+              evaluation.valid_until_ms AS validUntilMs
+       FROM ev_work AS work
+       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+       JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+       WHERE work.work_id = ? AND work.claim_token = ? AND work.state = 'CLAIMED'`,
+      workId,
+      claimToken,
+    );
+    return row ?? null;
+  }
+
+  saveModelSelectionCut(input: Parameters<EvolutionRepository['saveModelSelectionCut']>[0]): boolean {
+    return this.db.transaction(() => {
+      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string }>(
+        `SELECT evaluation_id, current_unit_ordinal, next_step FROM ev_work WHERE work_id = ?`,
+        input.workId,
+      );
+      if (work?.current_unit_ordinal !== input.ordinal || work.next_step !== 'SELECT') return false;
+      const changed = this.db.run(
+        `UPDATE ev_evaluation_units SET baseline_selection_json = ?, candidate_selection_json = ?,
+           baseline_remaining_ms = ?, candidate_remaining_ms = ?
+         WHERE evaluation_id = ? AND ordinal = ? AND baseline_selection_json IS NULL
+           AND candidate_selection_json IS NULL`,
+        input.baselineSelectionJson,
+        input.candidateSelectionJson,
+        input.baselineRemainingMs,
+        input.candidateRemainingMs,
+        work.evaluation_id,
+        input.ordinal,
+      ).changes;
+      if (changed !== 1) return false;
+      for (const dependency of input.dependencies) {
+        this.db.run(
+          `INSERT OR IGNORE INTO ev_dependencies (
+             evaluation_id, owner, ref_kind, ref_id, ref_generation
+           ) VALUES (?, ?, ?, ?, ?)`,
+          work.evaluation_id,
+          dependency.owner,
+          dependency.refKind,
+          dependency.refId,
+          dependency.refGeneration,
+        );
+      }
+      const released = this.db.run(
+        `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
+           next_step = 'RERANK_BASELINE', wait_reason = NULL, next_due_at_ms = ?
+         WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
+        input.nowMs,
+        input.workId,
+        input.claimToken,
+      ).changes;
+      if (released !== 1) throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
+      return true;
+    });
+  }
+
+  modelUnitSelections(evaluationId: string, ordinal: number): ReturnType<EvolutionRepository['modelUnitSelections']> {
+    return (
+      this.db.get<NonNullable<ReturnType<EvolutionRepository['modelUnitSelections']>>>(
+        `SELECT unit_id AS unitId, baseline_selection_json AS baselineSelectionJson,
+                candidate_selection_json AS candidateSelectionJson,
+                baseline_remaining_ms AS baselineRemainingMs,
+                candidate_remaining_ms AS candidateRemainingMs
+         FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?
+           AND baseline_selection_json IS NOT NULL AND candidate_selection_json IS NOT NULL
+           AND baseline_remaining_ms IS NOT NULL AND candidate_remaining_ms IS NOT NULL`,
+        evaluationId,
+        ordinal,
+      ) ?? null
+    );
+  }
+
+  saveModelRerank(input: Parameters<EvolutionRepository['saveModelRerank']>[0]): boolean {
+    return this.db.transaction(() => {
+      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string }>(
+        'SELECT evaluation_id, current_unit_ordinal, next_step FROM ev_work WHERE work_id = ?',
+        input.workId,
+      );
+      const expectedStep = input.arm === 'BASELINE' ? 'RERANK_BASELINE' : 'RERANK_CANDIDATE';
+      if (work?.current_unit_ordinal !== input.ordinal || work.next_step !== expectedStep) return false;
+      const selectionColumn = input.arm === 'BASELINE' ? 'baseline_selection_json' : 'candidate_selection_json';
+      const remainingColumn = input.arm === 'BASELINE' ? 'baseline_remaining_ms' : 'candidate_remaining_ms';
+      if (
+        this.db.run(
+          `UPDATE ev_evaluation_units SET ${selectionColumn} = ?, ${remainingColumn} = ?
+           WHERE evaluation_id = ? AND ordinal = ?`,
+          input.selectionJson,
+          input.remainingMs,
+          work.evaluation_id,
+          input.ordinal,
+        ).changes !== 1
+      )
+        return false;
+      const changed = this.db.run(
+        `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
+           wait_reason = NULL, next_step = ?, next_due_at_ms = ?
+         WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
+        input.arm === 'BASELINE' ? 'RERANK_CANDIDATE' : 'QA_BASELINE',
+        input.nowMs,
+        input.workId,
+        input.claimToken,
+      ).changes;
+      if (changed !== 1) throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
+      return true;
+    });
+  }
+
+  saveModelListResult(input: Parameters<EvolutionRepository['saveModelListResult']>[0]): boolean {
+    return this.db.transaction(() => {
+      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string }>(
+        'SELECT evaluation_id, current_unit_ordinal, next_step FROM ev_work WHERE work_id = ?',
+        input.workId,
+      );
+      const expectedStep = input.arm === 'BASELINE' ? 'QA_BASELINE' : 'QA_CANDIDATE';
+      if (work?.current_unit_ordinal !== input.ordinal || work.next_step !== expectedStep) return false;
+      const resultColumn = input.arm === 'BASELINE' ? 'baseline_result_json' : 'candidate_result_json';
+      const remainingColumn = input.arm === 'BASELINE' ? 'baseline_remaining_ms' : 'candidate_remaining_ms';
+      if (
+        this.db.run(
+          `UPDATE ev_evaluation_units SET ${resultColumn} = ?, ${remainingColumn} = ?,
+             blind_left_arm = CASE WHEN ? = 'CANDIDATE' THEN ? ELSE blind_left_arm END
+           WHERE evaluation_id = ? AND ordinal = ? AND ${resultColumn} IS NULL`,
+          input.resultJson,
+          input.remainingMs,
+          input.arm,
+          input.blindLeftArm,
+          work.evaluation_id,
+          input.ordinal,
+        ).changes !== 1
+      )
+        return false;
+      const nextOrdinal = input.ordinal + 1;
+      const more =
+        input.arm === 'CANDIDATE' &&
+        this.db.get('SELECT 1 FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?', work.evaluation_id, nextOrdinal) !== undefined;
+      const changed = this.db.run(
+        `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
+           current_unit_ordinal = ?, next_step = ?, qualification_progress_json = NULL,
+           wait_reason = NULL, next_due_at_ms = ?
+         WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
+        input.arm === 'BASELINE' ? input.ordinal : nextOrdinal,
+        input.arm === 'BASELINE' ? 'QA_CANDIDATE' : more ? 'SELECT' : 'SETTLE',
+        input.nowMs,
+        input.workId,
+        input.claimToken,
+      ).changes;
+      if (changed !== 1) throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
+      return true;
+    });
+  }
+
+  modelEvaluationRows(evaluationId: string): ReturnType<EvolutionRepository['modelEvaluationRows']> {
+    return this.db
+      .all<{
+        split: 'TRAINING' | 'VERIFICATION';
+        baseline_result_json: string | null;
+        candidate_result_json: string | null;
+        invalidation_reason: string | null;
+      }>(
+        `SELECT split, baseline_result_json, candidate_result_json, invalidation_reason
+         FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal LIMIT 100`,
+        evaluationId,
+      )
+      .map((row) => ({
+        split: row.split,
+        baselineReady: row.baseline_result_json !== null,
+        candidateReady: row.candidate_result_json !== null,
+        reason: row.invalidation_reason,
+      }));
+  }
+
+  skipModelUnit(input: Parameters<EvolutionRepository['skipModelUnit']>[0]): boolean {
+    return this.db.transaction(() => {
+      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number }>(
+        `SELECT evaluation_id, current_unit_ordinal FROM ev_work WHERE work_id = ?`,
+        input.workId,
+      );
+      if (work?.current_unit_ordinal !== input.ordinal) return false;
+      const invalidated = this.db.run(
+        `UPDATE ev_evaluation_units SET invalidation_reason = ?
+         WHERE evaluation_id = ? AND ordinal = ? AND invalidation_reason IS NULL`,
+        input.reasonCode,
+        work.evaluation_id,
+        input.ordinal,
+      ).changes;
+      if (invalidated !== 1) throw new Error('EVOLUTION_MODEL_UNIT_STALE');
+      const nextOrdinal = input.ordinal + 1;
+      const more = this.db.get('SELECT 1 FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?', work.evaluation_id, nextOrdinal) !== undefined;
+      const released = this.db.run(
+        `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
+           current_unit_ordinal = ?, next_step = ?, qualification_progress_json = NULL,
+           wait_reason = NULL, next_due_at_ms = ?
+         WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
+        nextOrdinal,
+        more ? 'SELECT' : 'SETTLE',
+        input.nowMs,
+        input.workId,
+        input.claimToken,
+      ).changes;
+      if (released !== 1) throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
+      return true;
+    });
+  }
+
+  deferModelStep(workId: string, claimToken: string, reason: 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED', nowMs: number): boolean {
+    return this.db.transaction(() => {
+      if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
+      const row = this.db.get<{ budget_day: string | null }>(
+        `SELECT programme.budget_day FROM ev_programme AS programme
+         JOIN ev_evaluations AS evaluation ON evaluation.programme_id = programme.programme_id
+         JOIN ev_work AS work ON work.evaluation_id = evaluation.evaluation_id
+         WHERE work.work_id = ?`,
+        workId,
+      );
+      if (row === undefined) return false;
+      const nextDueAtMs =
+        reason === 'BUDGET_CONFIGURATION_REQUIRED'
+          ? 253_402_300_799_000
+          : Date.parse(`${row.budget_day !== null && row.budget_day > utcDay(nowMs) ? row.budget_day : utcDay(nowMs)}T00:00:00.000Z`) + 86_400_000;
+      return (
+        this.db.run(
+          `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
+           wait_reason = ?, next_due_at_ms = ?
+         WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
+          reason,
+          nextDueAtMs,
+          workId,
+          claimToken,
+        ).changes === 1
+      );
+    });
+  }
+
+  beginModelQualification(workId: string, claimToken: string, progressJson: string, nowMs: number): boolean {
+    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
+    return (
+      this.db.run(
+        `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
+           next_step = 'QUALIFY_CANDIDATE', qualification_progress_json = ?, next_due_at_ms = ?
+         WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?
+           AND next_step = 'QA_CANDIDATE' AND qualification_progress_json IS NULL`,
+        progressJson,
+        nowMs,
+        workId,
+        claimToken,
+      ).changes === 1
+    );
+  }
+
+  advanceModelQualification(workId: string, claimToken: string, progressJson: string | null, nowMs: number): boolean {
+    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
+    return (
+      this.db.run(
+        `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
+           next_step = ?, qualification_progress_json = ?, next_due_at_ms = ?
+         WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ? AND next_step = 'QUALIFY_CANDIDATE'`,
+        progressJson === null ? 'QA_CANDIDATE' : 'QUALIFY_CANDIDATE',
+        progressJson,
+        nowMs,
+        workId,
+        claimToken,
+      ).changes === 1
+    );
+  }
+
+  currentModelBudgetRevision(): number {
+    return this.settings.read().budgetRevision;
+  }
+
+  override recoverExpiredEvaluationClaims(nowMs: number): number {
+    return this.db.transaction(() => {
+      const interrupted = this.db.all<{ work_id: string }>(
+        `SELECT work.work_id FROM ev_work AS work
+         WHERE work.kind = 'EVALUATION' AND work.state = 'CLAIMED' AND work.lease_until_ms <= ?
+           AND ${this.currentStepAttemptSql()}
+         ORDER BY work.work_id LIMIT 100`,
+        nowMs,
+      );
+      for (const work of interrupted) this.abandonAttemptedStep(work.work_id, nowMs);
+      return interrupted.length + super.recoverExpiredEvaluationClaims(nowMs);
+    });
+  }
+
+  override failEvaluationClaim(workId: string, claimToken: string, nowMs: number, errorCode: string): void {
+    this.db.transaction(() => {
+      const attempted = this.db.get<{ work_id: string }>(
+        `SELECT work.work_id FROM ev_work AS work
+         WHERE work.work_id = ? AND work.state = 'CLAIMED' AND work.claim_token = ?
+           AND ${this.currentStepAttemptSql()}`,
+        workId,
+        claimToken,
+      );
+      if (attempted === undefined) super.failEvaluationClaim(workId, claimToken, nowMs, errorCode);
+      else this.abandonAttemptedStep(workId, nowMs);
+    });
+  }
+
+  private currentStepAttemptSql(): string {
+    return `EXISTS (
+      SELECT 1 FROM ev_evaluation_units AS unit
+      JOIN ev_model_attempts AS attempt ON attempt.work_id = work.work_id AND attempt.unit_key = unit.unit_id
+      WHERE unit.evaluation_id = work.evaluation_id AND unit.ordinal = work.current_unit_ordinal
+        AND ((work.next_step = 'SELECT' AND attempt.arm = 'SHARED' AND attempt.call_kind = 'QUERY_EMBEDDING')
+          OR (work.next_step = 'RERANK_BASELINE' AND attempt.arm = 'BASELINE' AND attempt.call_kind = 'RERANK')
+          OR (work.next_step = 'RERANK_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind = 'RERANK')
+          OR (work.next_step = 'QA_BASELINE' AND attempt.arm = 'BASELINE' AND attempt.call_kind = 'EVIDENCE_QA')
+          OR (work.next_step = 'QA_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind = 'EVIDENCE_QA')
+          OR (work.next_step = 'QUALIFY_CANDIDATE' AND attempt.arm = 'QUALIFICATION' AND attempt.call_kind = 'QA_QUALIFICATION'
+              AND attempt.ordinal = CAST(json_extract(work.qualification_progress_json, '$.nextCaseIndex') AS INTEGER) + 1))
+    )`;
+  }
+
+  private abandonAttemptedStep(workId: string, nowMs: number): void {
+    const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number }>(
+      `SELECT evaluation_id, current_unit_ordinal FROM ev_work WHERE work_id = ? AND state = 'CLAIMED'`,
+      workId,
+    );
+    if (work === undefined) return;
+    this.db.run(
+      `UPDATE ev_model_attempts SET state = 'UNKNOWN', error_code = 'UNKNOWN_ATTEMPT', settled_at_ms = ?
+       WHERE work_id = ? AND state IN ('RESERVED', 'SENT')`,
+      nowMs,
+      workId,
+    );
+    this.db.run(
+      `UPDATE ev_evaluation_units SET invalidation_reason = 'UNKNOWN_ATTEMPT'
+       WHERE evaluation_id = ? AND ordinal = ?`,
+      work.evaluation_id,
+      work.current_unit_ordinal,
+    );
+    this.db.run(
+      `UPDATE ev_work SET state = 'FAILED', claim_token = NULL, lease_until_ms = NULL,
+         attempts = attempts + 1 WHERE work_id = ? AND state = 'CLAIMED'`,
+      workId,
+    );
+    this.db.run(
+      `UPDATE ev_evaluations SET state = 'INSUFFICIENT',
+         result_json = '{"reasonCode":"UNKNOWN_ATTEMPT"}',
+         revision = revision + 1, updated_at_ms = ?
+       WHERE evaluation_id = ? AND state IN ('QUEUED', 'AWAITING_JUDGMENT')`,
+      nowMs,
+      work.evaluation_id,
+    );
+    this.closeFailedShadowObservations();
+  }
+
+  modelCallBudget(
+    workId: string,
+    claimToken: string,
+    maxAttempts: number,
+    nowMs: number,
+  ): 'READY' | 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | 'CLAIM_STALE' {
+    if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) throw new Error('EVOLUTION_ATTEMPT_LIMIT_INVALID');
+    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return 'CLAIM_STALE';
+    const limit = this.settings.read().remoteAttemptBudget;
+    if (limit < maxAttempts) return 'BUDGET_CONFIGURATION_REQUIRED';
+    const programme = this.db.get<{ budget_day: string | null; budget_attempts: number }>(
+      `SELECT programme.budget_day, programme.budget_attempts FROM ev_programme AS programme
+       JOIN ev_evaluations AS evaluation ON evaluation.programme_id = programme.programme_id
+       JOIN ev_work AS work ON work.evaluation_id = evaluation.evaluation_id
+       WHERE work.work_id = ?`,
+      workId,
+    );
+    if (programme === undefined) return 'CLAIM_STALE';
+    const today = utcDay(nowMs);
+    const used = programme.budget_day !== null && programme.budget_day >= today ? programme.budget_attempts : 0;
+    return used + maxAttempts <= limit ? 'READY' : 'WAIT_NEXT_DAY';
+  }
+
+  reserveModelAttempt(input: EvolutionAttemptIdentity, nowMs: number, authorized: () => boolean): void {
+    this.db.transaction(() => {
+      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
+      if (!authorized()) throw new Error('EVOLUTION_ATTEMPT_PERMISSION_STALE');
+      const profile = this.db.get<{ state: string; model_role: string; generation: number; destination_json: string }>(
+        `SELECT state, model_role, generation, destination_json FROM uc_cognition_model_profiles WHERE profile_id = ?`,
+        input.profileId,
+      );
+      const expectedRole = input.callKind === 'QUERY_EMBEDDING' ? 'EMBEDDING' : input.callKind === 'RERANK' ? 'RERANKER' : 'LLM';
+      if (
+        profile === undefined ||
+        !['verified', 'active'].includes(profile.state) ||
+        profile.model_role !== expectedRole ||
+        profile.generation !== input.profileGeneration ||
+        modelDestinationFingerprint(ModelDestinationPolicySchema.parse(JSON.parse(profile.destination_json))) !== input.destinationFingerprint
+      )
+        throw new Error('EVOLUTION_ATTEMPT_PROFILE_STALE');
+      const configuration = this.settings.read();
+      if (configuration.budgetRevision !== input.budgetRevision) throw new Error('EVOLUTION_ATTEMPT_BUDGET_CHANGED');
+      const limit = configuration.remoteAttemptBudget;
+      const row = this.db.get<{ programme_id: string; evaluation_id: string; budget_day: string | null; budget_attempts: number }>(
+        `SELECT programme.programme_id, evaluation.evaluation_id, programme.budget_day, programme.budget_attempts
+         FROM ev_programme AS programme
+         JOIN ev_evaluations AS evaluation ON evaluation.programme_id = programme.programme_id
+         JOIN ev_work AS work ON work.evaluation_id = evaluation.evaluation_id
+         WHERE work.work_id = ?`,
+        input.workId,
+      );
+      if (row === undefined || limit === 0) throw new Error('EVOLUTION_ATTEMPT_BUDGET_UNAVAILABLE');
+      const today = utcDay(nowMs);
+      const day = row.budget_day !== null && row.budget_day > today ? row.budget_day : today;
+      const used = row.budget_day === day ? row.budget_attempts : 0;
+      if (used >= limit) throw new Error('EVOLUTION_ATTEMPT_BUDGET_EXHAUSTED');
+      this.db.run(
+        `UPDATE ev_programme SET budget_day = ?, budget_attempts = ?, updated_at_ms = ?
+         WHERE programme_id = ?`,
+        day,
+        used + 1,
+        nowMs,
+        row.programme_id,
+      );
+      this.db.run(
+        `INSERT INTO ev_model_attempts (
+           attempt_id, work_id, unit_key, arm, call_kind, ordinal,
+           profile_id, profile_generation, destination_fingerprint, budget_revision, budget_day,
+           state, reserved_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?)`,
+        input.attemptId,
+        input.workId,
+        input.unitKey,
+        input.arm,
+        input.callKind,
+        input.ordinal,
+        input.profileId,
+        input.profileGeneration,
+        input.destinationFingerprint,
+        input.budgetRevision,
+        day,
+        nowMs,
+      );
+      this.db.run(
+        `INSERT OR IGNORE INTO ev_dependencies (evaluation_id, owner, ref_kind, ref_id, ref_generation)
+         VALUES (?, 'DL', 'GRANT', ?, ?)`,
+        row.evaluation_id,
+        input.permissionId,
+        String(input.permissionGeneration),
+      );
+    });
+  }
+
+  sendModelAttempt(attemptId: string, claimToken: string, nowMs: number, authorized: () => boolean): void {
+    this.db.transaction(() => {
+      const attempt = this.db.get<{
+        work_id: string;
+        profile_id: string;
+        profile_generation: number;
+        destination_fingerprint: string;
+        budget_revision: number;
+      }>(
+        `SELECT work_id, profile_id, profile_generation, destination_fingerprint, budget_revision
+         FROM ev_model_attempts WHERE attempt_id = ? AND state = 'RESERVED'`,
+        attemptId,
+      );
+      if (attempt === undefined || !this.evaluationClaimCurrent(attempt.work_id, claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
+      if (!authorized()) throw new Error('EVOLUTION_ATTEMPT_PERMISSION_STALE');
+      const configuration = this.settings.read();
+      if (configuration.budgetRevision !== attempt.budget_revision) throw new Error('EVOLUTION_ATTEMPT_BUDGET_CHANGED');
+      if (configuration.remoteAttemptBudget === 0) throw new Error('EVOLUTION_ATTEMPT_BUDGET_UNAVAILABLE');
+      const profile = this.db.get<{ state: string; generation: number; destination_json: string }>(
+        `SELECT state, generation, destination_json FROM uc_cognition_model_profiles WHERE profile_id = ?`,
+        attempt.profile_id,
+      );
+      if (
+        profile === undefined ||
+        !['verified', 'active'].includes(profile.state) ||
+        profile.generation !== attempt.profile_generation ||
+        modelDestinationFingerprint(ModelDestinationPolicySchema.parse(JSON.parse(profile.destination_json))) !== attempt.destination_fingerprint
+      )
+        throw new Error('EVOLUTION_ATTEMPT_PROFILE_STALE');
+      if (
+        this.db.run(
+          `UPDATE ev_model_attempts SET state = 'SENT', sent_at_ms = ?
+         WHERE attempt_id = ? AND state = 'RESERVED'`,
+          nowMs,
+          attemptId,
+        ).changes !== 1
+      )
+        throw new Error('EVOLUTION_ATTEMPT_NOT_RESERVED');
+    });
+  }
+
+  settleModelAttempt(input: {
+    readonly attemptId: string;
+    readonly state: 'COMPLETED' | 'FAILED';
+    readonly inputTokens: number | null;
+    readonly outputTokens: number | null;
+    readonly latencyMs: number;
+    readonly errorCode: string | null;
+    readonly nowMs: number;
+  }): void {
+    if (
+      this.db.run(
+        `UPDATE ev_model_attempts SET state = ?, input_tokens = ?, output_tokens = ?,
+           latency_ms = ?, error_code = ?, settled_at_ms = ?
+         WHERE attempt_id = ? AND state = 'SENT'`,
+        input.state,
+        input.inputTokens,
+        input.outputTokens,
+        input.latencyMs,
+        input.errorCode,
+        input.nowMs,
+        input.attemptId,
+      ).changes !== 1
+    )
+      throw new Error('EVOLUTION_ATTEMPT_NOT_SENT');
+  }
+
+  markInterruptedModelAttempts(workId: string, nowMs: number): number {
+    return this.db.run(
+      `UPDATE ev_model_attempts SET state = 'UNKNOWN', error_code = 'UNKNOWN_ATTEMPT',
+         settled_at_ms = ?
+       WHERE work_id = ? AND state IN ('RESERVED', 'SENT')
+         AND EXISTS (SELECT 1 FROM ev_work AS work WHERE work.work_id = ev_model_attempts.work_id
+           AND (work.state != 'CLAIMED' OR work.lease_until_ms <= ?))`,
+      nowMs,
+      workId,
+      nowMs,
+    ).changes;
+  }
+}

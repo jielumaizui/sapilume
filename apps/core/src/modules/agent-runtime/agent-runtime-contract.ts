@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { ContextSelectionPolicy } from '../context/context-contract.js';
 
 export const RunSuggestionReasonSchema = z.enum(['DELIVERY_ACCESS_UNAVAILABLE', 'CONTEXT_ATTEMPT_FAILED', 'EVIDENCE_GAP_OR_CONFLICT']);
 export type RunSuggestionReason = z.infer<typeof RunSuggestionReasonSchema>;
@@ -213,13 +214,12 @@ export interface NewRunRecord {
   readonly state: 'OPEN';
 }
 
-export interface ContextPolicySnapshot {
+export interface ContextPolicySnapshot extends ContextSelectionPolicy {
   readonly candidateId: string;
   readonly evaluationId: string;
   readonly validityGeneration: number;
   readonly payloadDigest: string;
   readonly validUntilMs: number;
-  readonly optionalBudgetPercent: 75 | 50;
 }
 
 export interface BeginTurnInput {

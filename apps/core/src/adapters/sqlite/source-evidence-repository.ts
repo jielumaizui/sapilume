@@ -70,7 +70,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     return this.db.all<{
       acceptedSeq: number;
       commandId: string;
-      typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
+      typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
       sourceId: string;
       sourceRevisionId: string;
       evidenceSpanId: string;
@@ -167,7 +167,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     const row = this.db.get<{
       command_id: string;
       feedback_id: string | null;
-      typed_kind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
+      typed_kind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
       source_id: string;
       source_revision_id: string;
       evidence_span_id: string;
@@ -194,7 +194,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   insertUserCommandReceipt(input: {
     readonly commandId: string;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;

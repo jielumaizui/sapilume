@@ -24,7 +24,7 @@ export const PortableRestorePreviewResponseSchema = z
         format: z.literal('SAPPA01'),
         formatVersion: z.literal(1),
         cutCreatedAtMs: z.number().int().nonnegative(),
-        databaseSchemaVersion: z.number().int().min(29).max(38),
+        databaseSchemaVersion: z.number().int().min(29).max(39),
         restoreEpoch: z.number().int().nonnegative(),
         ownerRecordCount: z.number().int().nonnegative(),
         contentCount: z.number().int().nonnegative(),

@@ -740,9 +740,8 @@ test('model settings analysis follows the split copy owner and submitted profile
     'apps/control-center/src/features/settings/ModelRolesPanel.tsx': '<ModelProfileCard role="EMBEDDING" /><ModelProfileCard role="RERANKER" />',
     'apps/control-center/src/features/settings/ModelProfileCard.tsx': [
       'destination.host',
-      "modelRole: 'LLM' as const",
-      "modelRole: 'RERANKER' as const",
-      "modelRole: 'EMBEDDING' as const",
+      'REMOTE_GRANTS[role].some',
+      'modelRole: role',
       "type Purpose = 'EVIDENCE_ANSWER' | 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY';",
       'modelPurpose: purpose',
       'destinationFingerprint: submitted.profile.destinationFingerprint',

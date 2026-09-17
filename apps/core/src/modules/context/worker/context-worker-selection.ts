@@ -6,7 +6,12 @@ import type { SqliteDatabase, SqliteValue } from '../../../adapters/sqlite/datab
 import { modelDestinationFingerprint } from '../../../support/model-destination-fingerprint.js';
 import type { ModelDestinationPolicy } from '../../user-control/user-control-contract.js';
 import { retrievalEligibilityDecision } from '../retrieval-eligibility-sql.js';
-import type { ContextWorkerRecheckRequest, ContextWorkerResponse, ContextWorkerSelectionRequest } from './context-worker-protocol.js';
+import type {
+  ContextWorkerPairSelectionRequest,
+  ContextWorkerRecheckRequest,
+  ContextWorkerResponse,
+  ContextWorkerSelectionRequest,
+} from './context-worker-protocol.js';
 
 interface OwnerState {
   watermark: number;
@@ -50,6 +55,45 @@ export function selectContextCandidates(db: SqliteDatabase, request: ContextWork
   return db.transaction(() => selectFromSnapshot(db, request));
 }
 
+/** Both arms use the published selector under one readonly SQLite snapshot. */
+export function selectContextCandidatePair(db: SqliteDatabase, request: ContextWorkerPairSelectionRequest): ContextWorkerResponse {
+  return db.transaction(() => {
+    const { arms, ...shared } = request;
+    const selectArm = (arm: (typeof arms)[number]) =>
+      selectFromSnapshot(db, {
+        ...shared,
+        kind: 'SELECT',
+        evaluationPair: true,
+        weightMode: arm.weightMode,
+        vectorState: arm.vectorEnabled ? request.vectorState : 'DISABLED_POLICY',
+        vectorQuery: arm.vectorEnabled ? request.vectorQuery : null,
+      });
+    const baseline = selectArm(arms[0]);
+    if (baseline.outcome !== 'READY') return baseline;
+    const candidate = selectArm(arms[1]);
+    if (candidate.outcome !== 'READY') return candidate;
+    if (baseline.trace.eligibilityDigest !== candidate.trace.eligibilityDigest) {
+      return { kind: 'RESULT', requestId: request.requestId, generation: request.generation, outcome: 'INDEX_STALE' };
+    }
+    const { kind: _baselineKind, requestId: _baselineRequestId, generation: _baselineGeneration, outcome: _baselineOutcome, ...baselineResult } = baseline;
+    const {
+      kind: _candidateKind,
+      requestId: _candidateRequestId,
+      generation: _candidateGeneration,
+      outcome: _candidateOutcome,
+      ...candidateResult
+    } = candidate;
+    return {
+      kind: 'RESULT',
+      requestId: request.requestId,
+      generation: request.generation,
+      outcome: 'PAIR_READY',
+      baseline: baselineResult,
+      candidate: candidateResult,
+    };
+  });
+}
+
 /** Rechecks the same owner eligibility family immediately before and after
  * remote reranking. It never re-scores and therefore cannot become a second
  * ranking path. */
@@ -63,15 +107,16 @@ export function recheckContextCandidateSelection(db: SqliteDatabase, request: Co
     if (request.consumer === 'CONTEXT' && !hasContextDelivery(db, request)) {
       return { ...base, outcome: 'STALE' as const };
     }
-    const owner = currentIndexOwner(db);
-    const deletionGeneration = db.get<{ deletion_generation: number }>(
-      `SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`,
-    )?.deletion_generation;
+    const owner = request.exactCutOnly ? null : currentIndexOwner(db);
+    const deletionGeneration = request.exactCutOnly
+      ? null
+      : db.get<{ deletion_generation: number }>(`SELECT deletion_generation FROM dl_owner_generation_watermarks WHERE metadata_id = 1`)?.deletion_generation;
     if (
-      owner === null ||
-      owner.watermark !== request.cognitionWatermark ||
-      owner.context_watermark !== request.contextWatermark ||
-      deletionGeneration !== request.deletionGeneration ||
+      (!request.exactCutOnly &&
+        (owner === null ||
+          owner.watermark !== request.cognitionWatermark ||
+          owner.context_watermark !== request.contextWatermark ||
+          deletionGeneration !== request.deletionGeneration)) ||
       !exactCandidateRefsEligible(db, request, request.recheckedAtMs)
     )
       return { ...base, outcome: 'STALE' as const };
@@ -79,7 +124,7 @@ export function recheckContextCandidateSelection(db: SqliteDatabase, request: Co
   });
 }
 
-function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionRequest): ContextWorkerResponse {
+function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionRequest & { readonly evaluationPair?: true }): ContextWorkerResponse {
   const base = {
     kind: 'RESULT' as const,
     requestId: request.requestId,
@@ -115,13 +160,19 @@ function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionR
       }
     }
   }
-  const relationSeeds = mergeLaneScores(lexical, vector);
+  const weights = request.consumer === 'CONTEXT' ? (request.weightMode ?? 'EQUAL') : 'EQUAL';
+  const lexicalWeight = weights === 'LEXICAL_HEAVY' ? 2 : 1;
+  const vectorWeight = weights === 'VECTOR_HEAVY' ? 2 : 1;
+  const relationSeeds = mergeLaneScores([
+    { candidates: lexical, weight: lexicalWeight },
+    { candidates: vector, weight: vectorWeight },
+  ]);
   const relation = relationCandidates(db, snapshot.relation, relationSeeds, laneLimit);
   const relationState: RetrievalRelationState = relationSeeds.length === 0 ? 'NOT_USED_NO_SEEDS' : relation.length === 0 ? 'NOT_USED_NO_MATCHES' : 'USED';
   const continuous = request.consumer === 'CONTEXT' ? continuousCandidates(db, snapshot.relation, request.limit) : [];
   const protectedRefs = request.consumer === 'CONTEXT' ? protectedCandidates(db, snapshot.relation, lexical, Math.min(request.limit, 80)) : [];
   const protectedIds = new Set(protectedRefs.map(({ revisionId }) => revisionId));
-  const ordinary = rankCandidates(db, request, lexical, vector, relation, continuous, request.limit + protectedRefs.length)
+  const ordinary = rankCandidates(db, request, lexical, vector, relation, continuous, request.limit + protectedRefs.length, lexicalWeight, vectorWeight)
     .filter(({ revisionId }) => !protectedIds.has(revisionId))
     .slice(0, request.limit - protectedRefs.length);
   const candidateRefs = [...protectedRefs, ...ordinary];
@@ -183,7 +234,7 @@ function hasContextDelivery(
     `SELECT current_generation FROM dl_data_use_generations
      WHERE use_kind = 'CONTEXT_DELIVERY'`,
   )?.current_generation;
-  if (permissionGeneration !== request.contextPermissionGeneration) return false;
+  if (!('exactCutOnly' in request && request.exactCutOnly) && permissionGeneration !== request.contextPermissionGeneration) return false;
   const scope = exactDataUseScope({ agent: request.agentRegistrationId });
   return db
     .all<{ scope_json: string }>(
@@ -407,14 +458,14 @@ function protectedCandidates(
     .map((row) => ({ revisionId: row.revision_id, cognitionId: row.cognition_id }));
 }
 
-function mergeLaneScores(...lanes: readonly (readonly RankedCandidate[])[]): readonly RankedCandidate[] {
+function mergeLaneScores(lanes: readonly { readonly candidates: readonly RankedCandidate[]; readonly weight: number }[]): readonly RankedCandidate[] {
   const merged = new Map<string, RankedCandidate>();
   for (const lane of lanes) {
-    for (const candidate of lane) {
+    for (const candidate of lane.candidates) {
       const current = merged.get(candidate.revisionId);
       merged.set(candidate.revisionId, {
         ...candidate,
-        score: (current?.score ?? 0) + candidate.score,
+        score: (current?.score ?? 0) + candidate.score * lane.weight,
       });
     }
   }
@@ -474,9 +525,15 @@ function relationCandidates(
     }));
 }
 
-function validateVectorQuery(db: SqliteDatabase, request: ContextWorkerSelectionRequest, owner: OwnerState): Float32Array | null {
+function validateVectorQuery(
+  db: SqliteDatabase,
+  request: ContextWorkerSelectionRequest & { readonly evaluationPair?: true },
+  owner: OwnerState,
+): Float32Array | null {
   const proof = request.vectorQuery;
   if (proof === null) return null;
+  const queryPurpose = proof.queryPurpose ?? 'EMBEDDING_QUERY';
+  if (queryPurpose !== (request.evaluationPair ? 'EVOLUTION_EVALUATION' : 'EMBEDDING_QUERY')) return null;
   const bytes = Buffer.from(proof.vectorBase64, 'base64');
   if (bytes.byteLength !== proof.dimension * Float32Array.BYTES_PER_ELEMENT) return null;
   const copied = Uint8Array.from(bytes);
@@ -585,7 +642,7 @@ function validateVectorQuery(db: SqliteDatabase, request: ContextWorkerSelection
       proof.queryPermissionGeneration,
       exactDataUseScope({
         ...expectedBase,
-        modelPurpose: 'EMBEDDING_QUERY',
+        modelPurpose: queryPurpose,
       }),
     )
     ? vector
@@ -605,8 +662,15 @@ function rankCandidates(
   relation: readonly RankedCandidate[],
   continuous: readonly RankedCandidate[],
   limit: number,
+  lexicalWeight: number,
+  vectorWeight: number,
 ): readonly { revisionId: string; cognitionId: string }[] {
-  const candidates = mergeLaneScores(lexical, vector, relation, continuous);
+  const candidates = mergeLaneScores([
+    { candidates: lexical, weight: lexicalWeight },
+    { candidates: vector, weight: vectorWeight },
+    { candidates: relation, weight: 1 },
+    { candidates: continuous, weight: 1 },
+  ]);
   if (candidates.length === 0) return [];
   return db
     .all<{ revision_id: string; cognition_id: string }>(

@@ -227,6 +227,7 @@ function installVectors(db: SqliteDatabase, size: number) {
       cognitionWatermark: size,
       currentHeadDigest: 'a'.repeat(64),
     },
+    queryPurpose: 'EMBEDDING_QUERY' as const,
     queryPermissionId: 'query-grant',
     queryPermissionGeneration: 2,
   };

@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 38,
+  "schemaVersion": 39,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -813,6 +813,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "ct_model_call_facts",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Context",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "ct_work_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -976,6 +985,15 @@
     },
     {
       "objectName": "ev_evaluations",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_model_attempts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Evolution",

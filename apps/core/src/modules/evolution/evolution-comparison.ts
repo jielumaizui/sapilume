@@ -5,11 +5,14 @@ import { EVIDENCE_ANSWER_MODEL_PURPOSE } from '../context/evidence-answer-model-
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
 import type { AgentRuntime } from '../agent-runtime/agent-runtime.js';
 import type { Context, ContextSamePoolResult } from '../context/context.js';
+import type { ContextEvaluationInputRef } from '../context/context-contract.js';
+import { EvidenceAnswerRetrievalModeSchema } from '../context/evidence-answer-contract.js';
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import type { BehaviorApproval } from '../user-control/behavior-approval.js';
 import type { ConfigurationCatalog } from '../../application/configuration-catalog.js';
 import { freezeContextEvidenceCut, type ContextEvidenceUnit, type ContextFeedbackFact } from './context-evidence-cut.js';
 import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from './behavior-policy.js';
+import { assessContextExecution } from './context-evaluation-gate.js';
 import type { EvolutionProgramme, EvolutionRepository, FrozenContextEvaluationUnit, EvolutionDependency } from './evolution-persistence-contract.js';
 
 export const SIGNAL_RETENTION_MS = 30 * 86_400_000;
@@ -17,16 +20,37 @@ type ReadyContextComparison = Extract<ContextSamePoolResult, { state: 'READY' }>
 type ContextUnitComparison =
   | { readonly state: 'READY'; readonly packId: string; readonly result: ReadyContextComparison }
   | { readonly state: 'INPUT_UNAVAILABLE' | 'HARD_FAILURE' | 'INVALIDATED'; readonly reason: string };
+type ContextUnitInput =
+  | {
+      readonly state: 'READY';
+      readonly inputRef: Extract<ContextEvaluationInputRef, { kind: 'EXACT_SOURCE' }>;
+      readonly packId: string;
+      readonly expiresAtMs: number;
+      readonly evidenceSources: readonly { readonly sourceId: string; readonly sourceRevisionId: string }[];
+      readonly neededRevisionIds: readonly string[];
+      readonly irrelevantRevisionIds: readonly string[];
+      readonly reasonCodes: readonly string[];
+    }
+  | {
+      readonly state: 'READY';
+      readonly inputRef: Extract<ContextEvaluationInputRef, { kind: 'CONTROLLED_NEW' }>;
+      readonly expiresAtMs: number;
+      readonly evidenceSources: readonly { readonly sourceId: string; readonly sourceRevisionId: string }[];
+      readonly neededRevisionIds: readonly string[];
+      readonly irrelevantRevisionIds: readonly string[];
+      readonly reasonCodes: readonly string[];
+    }
+  | { readonly state: 'INPUT_UNAVAILABLE' | 'INVALIDATED'; readonly reason: string };
 
 export class EvolutionCommandConflict extends Error {
   readonly code = 'EVOLUTION_COMMAND_CONFLICT';
 }
 
-export class EvolutionComparison {
-  readonly participantId = 'evolution-feedback-scan';
-  readonly participantName = 'EVOLUTION' as const;
-  readonly lane = 'MAINTENANCE' as const;
+export class EvolutionInputUnavailable extends Error {
+  readonly code = 'EVOLUTION_INPUT_UNAVAILABLE';
+}
 
+export class EvolutionComparison {
   applySourceDeletion(operation: SourceDeletionOperation): boolean {
     return this.repository.deleteSourceSignals(operation.sourceId, 100);
   }
@@ -85,6 +109,8 @@ export class EvolutionComparison {
       reasonCode: 'EVOLUTION_USE_REVOKED',
       nowMs: Date.now(),
     });
+    const grant = this.dataLifecycle.dataUseGrant(permissionId);
+    if (grant !== null && this.changesProductionContextModel(grant)) this.invalidateForContextConfiguration();
   }
 
   invalidatePackRetention(): void {
@@ -96,9 +122,15 @@ export class EvolutionComparison {
   }
 
   invalidateForNewGrant(grant: DataUseGrant): void {
-    if (grant.useKind === 'MODEL_PROCESSING' && grant.scope.modelPurpose.mode === 'EXACT' && grant.scope.modelPurpose.value === EVIDENCE_ANSWER_MODEL_PURPOSE) {
-      this.invalidateForQaAvailability();
-    }
+    if (this.changesProductionContextModel(grant)) this.invalidateForContextConfiguration();
+  }
+
+  private changesProductionContextModel(grant: DataUseGrant): boolean {
+    return (
+      grant.useKind === 'MODEL_PROCESSING' &&
+      grant.scope.modelPurpose.mode === 'EXACT' &&
+      [EVIDENCE_ANSWER_MODEL_PURPOSE, 'EMBEDDING_QUERY', 'RERANK'].includes(grant.scope.modelPurpose.value)
+    );
   }
 
   invalidateForQaAvailability(): void {
@@ -129,7 +161,21 @@ export class EvolutionComparison {
     protected readonly agentRuntime: Pick<AgentRuntime, 'findRun' | 'findExposure' | 'feedback' | 'sourceFamiliesForRuns'>,
     protected readonly context: Pick<
       Context,
-      'compareSamePool' | 'samePoolSourceRefs' | 'packIdForIdentity' | 'observedSelectionResources' | 'listOnlyByUserChoice'
+      | 'compareSamePool'
+      | 'samePoolSourceRefs'
+      | 'evaluationRouteFacts'
+      | 'packIdForIdentity'
+      | 'observedSelectionResources'
+      | 'listOnlyByUserChoice'
+      | 'prepareEvaluationCut'
+      | 'rerankEvaluationArm'
+      | 'evaluationInputRef'
+      | 'previewEvaluationArm'
+      | 'evaluationQaPlan'
+      | 'evaluationQaPlanForMode'
+      | 'runEvaluationQualificationCase'
+      | 'saveEvaluationQualification'
+      | 'qualifyEvidenceAnswer'
     >,
     protected readonly dataLifecycle: Pick<
       DataLifecycle,
@@ -158,12 +204,110 @@ export class EvolutionComparison {
     return true;
   }
 
+  protected candidateQaReady(evaluationId: string, payloadDigest: string, split?: 'TRAINING'): boolean {
+    return this.candidateQaStatus(evaluationId, payloadDigest, split) === 'QUALIFIED';
+  }
+
+  protected candidateQaStatus(evaluationId: string, payloadDigest: string, split?: 'TRAINING'): 'QUALIFIED' | 'EXPIRED' | 'INVALID' {
+    const listOnly = this.context.listOnlyByUserChoice();
+    const results = this.repository.contextCandidateQaRows(evaluationId).filter((row) => split === undefined || row.split === split);
+    if (results.length === 0) return 'INVALID';
+    const plans = new Map<string, ReturnType<Context['evaluationQaPlanForMode']>>();
+    let checked = 0;
+    let expired = false;
+    for (const row of results) {
+      if (row.present === 0) continue;
+      const kind = row.kind;
+      if (kind === 'LIST_ONLY') {
+        if (!listOnly) return 'INVALID';
+        checked += 1;
+        continue;
+      }
+      if (kind !== 'ANSWER' && kind !== 'ABSTAIN') return 'INVALID';
+      if (listOnly) return 'INVALID';
+      const mode = EvidenceAnswerRetrievalModeSchema.safeParse(row.mode);
+      if (!mode.success) return 'INVALID';
+      let plan = plans.get(mode.data);
+      if (plan === undefined) {
+        plan = this.context.evaluationQaPlanForMode(mode.data, payloadDigest);
+        plans.set(mode.data, plan);
+      }
+      if (plan.state !== 'QUALIFIED' && plan.state !== 'READY') return 'INVALID';
+      if (plan.bindingDigest !== row.bindingDigest || row.providerFingerprintPresent !== 1 || (plan.providerFingerprint ?? null) !== row.providerFingerprint)
+        return 'INVALID';
+      if (plan.state === 'READY') {
+        if (!plan.expiredQualification) return 'INVALID';
+        expired = true;
+      }
+      checked += 1;
+    }
+    return checked === 0 ? 'INVALID' : expired ? 'EXPIRED' : 'QUALIFIED';
+  }
+
   protected compareContextUnit(
     unit: FrozenContextEvaluationUnit,
     programmeId: string,
     baselineOptionalBudgetPercent: 100 | 75 | 50,
     optionalBudgetPercent: 75 | 50,
   ): ContextUnitComparison {
+    const input = this.contextUnitInput(unit, programmeId);
+    if (input.state !== 'READY') return input;
+    if (input.inputRef.kind !== 'EXACT_SOURCE') return { state: 'INPUT_UNAVAILABLE', reason: 'CONTROLLED_REQUIRES_FULL_PREVIEW' };
+    const compared = this.context.compareSamePool({
+      packId: input.inputRef.packId,
+      runIds: unit.runIds,
+      neededRevisionIds: input.neededRevisionIds,
+      irrelevantRevisionIds: input.irrelevantRevisionIds,
+      baselineOptionalBudgetPercent,
+      optionalBudgetPercent,
+    });
+    return compared.state === 'READY' ? { state: 'READY', packId: input.inputRef.packId, result: compared } : compared;
+  }
+
+  protected contextUnitInput(unit: FrozenContextEvaluationUnit, programmeId: string): ContextUnitInput {
+    if (unit.controlledInput !== undefined) {
+      const controlled = unit.controlledInput;
+      const source = this.sourceEvidence.runFeedback.resolveControlledContextSource({
+        userId: this.userId,
+        sourceId: controlled.sourceId,
+        sourceRevisionId: controlled.sourceRevisionId,
+        evidenceSpanId: controlled.evidenceSpanId,
+      });
+      if (
+        source?.agentRegistrationId !== controlled.agentRegistrationId ||
+        !this.sourceEvidence.isSourceRevisionAvailable(controlled.commandSourceId, controlled.commandSourceRevisionId)
+      )
+        return { state: 'INVALIDATED', reason: 'CONTROLLED_SOURCE_UNAVAILABLE' };
+      for (const sourceId of [controlled.sourceId, controlled.commandSourceId]) {
+        const access = this.dataLifecycle.checkEligibility({
+          useKind: 'EVOLUTION_ANALYSIS',
+          userId: this.userId,
+          scope: exactDataUseScope({ operation: programmeId, source: sourceId, agent: controlled.agentRegistrationId }),
+        });
+        if (!access.eligible || access.matchedGrants.length !== 1) return { state: 'INVALIDATED', reason: 'EVOLUTION_USE_REVOKED' };
+      }
+      return {
+        state: 'READY',
+        inputRef: {
+          kind: 'CONTROLLED_NEW',
+          sourceId: controlled.sourceId,
+          sourceRevisionId: controlled.sourceRevisionId,
+          evidenceSpanId: controlled.evidenceSpanId,
+          agentRegistrationId: controlled.agentRegistrationId,
+          maxItems: controlled.maxItems,
+          outputBudgetChars: controlled.outputBudgetChars,
+          expiresAtMs: controlled.expiresAtMs,
+        },
+        expiresAtMs: controlled.expiresAtMs,
+        evidenceSources: [
+          { sourceId: controlled.sourceId, sourceRevisionId: controlled.sourceRevisionId },
+          { sourceId: controlled.commandSourceId, sourceRevisionId: controlled.commandSourceRevisionId },
+        ],
+        neededRevisionIds: [],
+        irrelevantRevisionIds: [],
+        reasonCodes: [],
+      };
+    }
     const feedback = [];
     for (const ref of unit.feedbackRefs) {
       const header = this.sourceEvidence.readEvolutionFeedbackHeader(ref.sourceRef);
@@ -189,9 +333,24 @@ export class EvolutionComparison {
       feedback.push(body);
     }
     const judgments = feedback.flatMap((entry) => entry.itemJudgments);
-    const packs = [...new Set(judgments.map((item) => item.packId).filter((pack): pack is string => pack !== null))];
-    if (packs.length !== 1) return { state: 'INPUT_UNAVAILABLE', reason: 'ONE_EXACT_PACK_REQUIRED' };
-    const frame = this.context.samePoolSourceRefs(packs[0]!);
+    if (unit.packId !== undefined && (feedback.length !== 0 || unit.runIds.length !== 1)) {
+      return { state: 'INPUT_UNAVAILABLE', reason: 'SHADOW_PACK_BINDING_INVALID' };
+    }
+    const packs = new Set(judgments.map((item) => item.packId).filter((pack): pack is string => pack !== null));
+    if (unit.packId !== undefined) packs.add(unit.packId);
+    for (const entry of feedback) {
+      if (entry.primaryExposureId === null) continue;
+      const exposure = this.agentRuntime.findExposure(entry.primaryExposureId);
+      if (exposure === null || !unit.runIds.includes(exposure.runId) || exposure.contextPackIdentity === null) {
+        return { state: 'INPUT_UNAVAILABLE', reason: 'EXACT_EXPOSURE_UNAVAILABLE' };
+      }
+      const packId = this.context.packIdForIdentity(exposure.contextPackIdentity, exposure.runId);
+      if (packId === null) return { state: 'INPUT_UNAVAILABLE', reason: 'PACK_FRAME_UNAVAILABLE' };
+      packs.add(packId);
+    }
+    if (packs.size !== 1) return { state: 'INPUT_UNAVAILABLE', reason: 'ONE_EXACT_PACK_REQUIRED' };
+    const packId = [...packs][0]!;
+    const frame = this.context.samePoolSourceRefs(packId);
     if (frame === null || !unit.runIds.includes(frame.runId)) {
       return { state: 'INPUT_UNAVAILABLE', reason: 'PACK_FRAME_UNAVAILABLE' };
     }
@@ -213,15 +372,16 @@ export class EvolutionComparison {
         }
       }
     }
-    const compared = this.context.compareSamePool({
-      packId: packs[0]!,
-      runIds: unit.runIds,
+    return {
+      state: 'READY',
+      inputRef: { kind: 'EXACT_SOURCE', packId },
+      packId,
+      expiresAtMs: frame.expiresAtMs,
+      evidenceSources: frame.evidenceSources,
       neededRevisionIds: judgments.filter((item) => item.judgment === 'NEEDED_NOT_PROVIDED').map((item) => item.cognitiveRevisionId),
       irrelevantRevisionIds: judgments.filter((item) => item.judgment === 'PROVIDED_IRRELEVANT').map((item) => item.cognitiveRevisionId),
-      baselineOptionalBudgetPercent,
-      optionalBudgetPercent,
-    });
-    return compared.state === 'READY' ? { state: 'READY', packId: packs[0]!, result: compared } : compared;
+      reasonCodes: [...new Set(feedback.flatMap((entry) => entry.reasonCodes))],
+    };
   }
 
   protected evaluateFrozenContext(evaluationId: string): {
@@ -342,12 +502,7 @@ export class EvolutionComparison {
       else verificationReady += 1;
     }
     const counts = { total: units.length, trainingReady, verificationReady, inputUnavailable, hardFailures, invalidated };
-    const enough =
-      identity.intent === 'RENEW_ACTIVE'
-        ? verificationReady >= 4 && verificationReady / Math.max(units.length, 1) >= 0.8
-        : trainingReady >= 8 && verificationReady >= 4 && (trainingReady + verificationReady) / Math.max(units.length, 1) >= 0.8;
-    const state =
-      invalidated > 0 || identity.validUntilMs <= Date.now() ? 'INVALIDATED' : hardFailures > 0 ? 'FAIL' : enough ? 'AWAITING_JUDGMENT' : 'INSUFFICIENT';
+    const state = assessContextExecution(counts, identity.intent, identity.validUntilMs, Date.now());
     return { state, counts };
   }
 

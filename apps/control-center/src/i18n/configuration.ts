@@ -68,12 +68,14 @@ export const CONFIGURATION_STRINGS = {
     en: 'State: {state} · Destination: {destination} · Profile generation: {generation}',
   },
   settingsModelRemoteGrantNotice: {
-    zh: '远程端点：激活后，真实模型处理前还需要在「数据与隐私」授予精确的远程处理授权；合成测试不发送任何真实内容。',
-    en: [
-      'Remote endpoint: after activation, real model processing still needs an exact remote-processing grant',
-      'in Data & privacy; the synthetic test never sends real content.',
-    ].join(' '),
+    zh: '验证后可授权远程用途；合成测试不发送真实内容。',
+    en: 'Verify first, then grant remote use. Smoke sends no real content.',
   },
+  settingsModelEvaluationGrantRequired: {
+    zh: '改进评价单独授权，不激活备用模型。',
+    en: 'Evaluation access leaves standby models inactive.',
+  },
+  settingsModelEvaluationGrantAction: { zh: '授权改进评价', en: 'Grant evaluation' },
   settingsModelGrantSaved: { zh: '模型处理已授权。', en: 'Model processing granted.' },
   settingsModelRemoteGranted: {
     zh: '远程处理已按当前 profile 与纪元授权。',

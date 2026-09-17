@@ -3,7 +3,12 @@ import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import type { CognitionReadPort, CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
+import {
+  CognitionModelCallAborted,
+  CognitionModelPermanentFailure,
+  CognitionModelTransientFailure,
+  type ModelAttemptObserver,
+} from '../cognition/cognition-model-port.js';
 import { type DataEligibilityPort, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
@@ -60,13 +65,20 @@ export class RerankerStage {
     },
   ) {}
 
+  skip(selection: PreRerankCandidateSelection): ContextCandidateSelection {
+    return this.preserveLocalOrder(selection, 'DISABLED_POLICY');
+  }
+
   async rerank(input: {
     readonly selection: PreRerankCandidateSelection;
     readonly queryText: string;
     readonly deadlineMs: number;
     readonly signal: AbortSignal;
+    readonly purpose?: 'EVOLUTION_EVALUATION';
+    readonly attempt?: ModelAttemptObserver;
     readonly recheckEligibility: () => Promise<boolean>;
   }): Promise<ContextCandidateSelection> {
+    if (input.purpose === 'EVOLUTION_EVALUATION' && input.attempt === undefined) throw new Error('EVOLUTION_ATTEMPT_REQUIRED');
     const protectedRefs = input.selection.candidateRefs.slice(0, input.selection.protectedCount);
     const ordinaryRefs = input.selection.candidateRefs.slice(input.selection.protectedCount);
     if (ordinaryRefs.length === 0) {
@@ -77,7 +89,8 @@ export class RerankerStage {
     }
     const profile = this.profile();
     if (profile === null) return this.preserveLocalOrder(input.selection, 'DISABLED_PROFILE');
-    const access = this.access(profile);
+    const purpose = input.purpose ?? RERANK_MODEL_PURPOSE;
+    const access = this.access(profile, purpose);
     if (access === null) return this.preserveLocalOrder(input.selection, 'DISABLED_PERMISSION');
     if (input.deadlineMs - this.dependencies.deadlineNowMs() <= FINAL_RECHECK_RESERVE_MS) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_DEADLINE');
@@ -99,12 +112,12 @@ export class RerankerStage {
     if (profile.credentialRef !== null && credentialSecret === null) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
     }
-    if (!this.sameAccess(access) || !this.sameCut(refs, candidateDigest, input.selection)) {
+    if (!this.sameAccess(access, purpose) || !this.sameCut(refs, candidateDigest, input.selection)) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
     }
     const preEgress = await this.recheck(input.recheckEligibility);
     if (preEgress !== 'CURRENT') return this.preserveLocalOrder(input.selection, preEgress);
-    if (!this.sameAccess(access) || !this.sameCut(refs, candidateDigest, input.selection)) {
+    if (!this.sameAccess(access, purpose) || !this.sameCut(refs, candidateDigest, input.selection)) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
     }
     const remainingMs = input.deadlineMs - this.dependencies.deadlineNowMs();
@@ -122,6 +135,14 @@ export class RerankerStage {
     };
     let aliases: readonly string[];
     try {
+      input.attempt?.bindProfile?.({
+        role: 'RERANKER',
+        profileId: profile.profileId,
+        profileGeneration: profile.generation,
+        destinationFingerprint: receipt.destinationFingerprint,
+        permissionId: access.permissionId,
+        permissionGeneration: access.permissionGeneration,
+      });
       aliases = createOpaqueModelRequestAliases(candidates.length);
       const order = await this.dependencies
         .adapterFactory({
@@ -141,13 +162,14 @@ export class RerankerStage {
           {
             signal: input.signal,
             deadlineMs: this.dependencies.wallNowMs() + Math.min(profile.limits.timeoutMs, remainingMs - FINAL_RECHECK_RESERVE_MS),
+            ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
           },
         );
       const postEgress = await this.recheck(input.recheckEligibility);
       if (postEgress !== 'CURRENT') {
         return this.preserveLocalOrder(input.selection, postEgress, candidates.length);
       }
-      if (!this.sameAccess(access) || !this.sameCut(refs, candidateDigest, input.selection)) {
+      if (!this.sameAccess(access, purpose) || !this.sameCut(refs, candidateDigest, input.selection)) {
         return this.preserveLocalOrder(input.selection, 'DISABLED_STALE', candidates.length);
       }
       const byAlias = new Map(aliases.map((alias, index) => [alias, refs[index]!]));
@@ -175,7 +197,7 @@ export class RerankerStage {
     return profile?.limits.kind === 'RERANKER' && profile.capabilityFingerprint !== null ? (profile as ActiveRerankerProfile) : null;
   }
 
-  private access(profile: ActiveRerankerProfile): RerankAccess | null {
+  private access(profile: ActiveRerankerProfile, purpose: 'RERANK' | 'EVOLUTION_EVALUATION'): RerankAccess | null {
     const eligibility = this.dependencies.dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
       userId: this.dependencies.userId(),
@@ -184,7 +206,7 @@ export class RerankerStage {
         provider: profile.profileId,
         profileGeneration: profile.generation,
         modelRole: 'RERANKER',
-        modelPurpose: RERANK_MODEL_PURPOSE,
+        modelPurpose: purpose,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     });
@@ -198,9 +220,9 @@ export class RerankerStage {
         };
   }
 
-  private sameAccess(expected: RerankAccess): boolean {
+  private sameAccess(expected: RerankAccess, purpose: 'RERANK' | 'EVOLUTION_EVALUATION'): boolean {
     const profile = this.profile();
-    const current = profile === null ? null : this.access(profile);
+    const current = profile === null ? null : this.access(profile, purpose);
     return (
       current?.profile.profileId === expected.profile.profileId &&
       current.profile.generation === expected.profile.generation &&

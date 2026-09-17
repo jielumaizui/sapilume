@@ -159,7 +159,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
       recheckEligibility,
     });
 
-  const grantRerank = () =>
+  const grantRerank = (purpose: 'RERANK' | 'EVOLUTION_EVALUATION' = 'RERANK') =>
     dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
@@ -168,7 +168,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
         provider: profile.profileId,
         profileGeneration: profile.generation,
         modelRole: 'RERANKER',
-        modelPurpose: 'RERANK',
+        modelPurpose: purpose,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     });
@@ -183,6 +183,27 @@ describe('RerankerStage exact-purpose InputCut', () => {
       rerankReceipt: null,
     });
     expect(rerank).not.toHaveBeenCalled();
+  });
+
+  it('requires an independent evaluation grant and never treats it as a production grant', async () => {
+    const production = grantRerank();
+    const evaluationInput = {
+      selection: selection(),
+      queryText: 'which preference applies?',
+      deadlineMs: 1_000,
+      signal: new AbortController().signal,
+      purpose: 'EVOLUTION_EVALUATION' as const,
+      attempt: { beforeSend: vi.fn(), settle: vi.fn() },
+      recheckEligibility,
+    };
+    expect((await stage().rerank(evaluationInput)).retrievalTrace.rerankState).toBe('DISABLED_PERMISSION');
+    expect(rerank).not.toHaveBeenCalled();
+    grantRerank('EVOLUTION_EVALUATION');
+    expect((await stage().rerank(evaluationInput)).retrievalTrace.rerankState).toBe('USED');
+    expect(rerank).toHaveBeenCalledTimes(1);
+    dataLifecycle.revokeGrant(production.permissionId);
+    expect((await rerankSelection()).retrievalTrace.rerankState).toBe('DISABLED_PERMISSION');
+    expect(rerank).toHaveBeenCalledTimes(1);
   });
 
   it('reorders only the exact local candidate cut under an exact RERANK grant', async () => {

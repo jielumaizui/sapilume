@@ -1,0 +1,325 @@
+import type { EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
+import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
+import { SqliteEvolutionRepositoryPolicy } from './evolution-repository-policy.js';
+
+export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionRepositoryPolicy {
+  captureContextShadowFrame(input: {
+    readonly programmeId: string;
+    readonly runId: string;
+    readonly packId: string;
+    readonly baselineCandidateId: string | null;
+    readonly baselineEvaluationId: string | null;
+    readonly dependencies: readonly EvolutionDependency[];
+    readonly nowMs: number;
+  }): void {
+    if (!this.settings.read().enabled) return;
+    const shadow = this.currentShadow(input.programmeId);
+    if (shadow === null) return;
+    const policy = this.policyState(input.programmeId);
+    if (
+      policy.revision !== shadow.baselinePolicyRevision ||
+      policy.activeCandidateId !== shadow.baselineCandidateId ||
+      policy.activeEvaluationId !== shadow.baselineEvaluationId
+    ) {
+      this.cancelContextShadow({ programmeId: input.programmeId, shadowId: shadow.shadowId, reasonCode: 'BASELINE_CHANGED', nowMs: input.nowMs });
+      return;
+    }
+    if (
+      input.nowMs >= shadow.endsAtMs ||
+      shadow.observedUnitCount >= 50 ||
+      input.baselineCandidateId !== shadow.baselineCandidateId ||
+      input.baselineEvaluationId !== shadow.baselineEvaluationId
+    )
+      return;
+    const identity = this.shadowEvaluationIdentity(shadow.evaluationId);
+    if (identity === null) throw new Error('EVOLUTION_SHADOW_IDENTITY_MISSING');
+    const nextStep = identity.remote ? 'SELECT' : 'LOCAL';
+    const inserted = this.db.run(
+      `INSERT OR IGNORE INTO ev_evaluation_units (
+         evaluation_id, ordinal, unit_id, group_id, split, refs_json
+       ) VALUES (?, ?, ?, ?, 'VERIFICATION', ?)`,
+      shadow.evaluationId,
+      shadow.observedUnitCount,
+      input.runId,
+      input.runId,
+      JSON.stringify({ feedbackRefs: [], runIds: [input.runId], packId: input.packId }),
+    );
+    if (inserted.changes !== 1) return;
+    this.db.run(
+      `UPDATE ev_observations SET observed_unit_count = observed_unit_count + 1,
+         revision = revision + 1 WHERE observation_id = ? AND observed_unit_count < 50`,
+      shadow.shadowId,
+    );
+    this.db.run(
+      `INSERT OR IGNORE INTO ev_dependencies (evaluation_id, owner, ref_kind, ref_id, ref_generation)
+       VALUES (?, 'AR', 'RUN', ?, '1')`,
+      shadow.evaluationId,
+      input.runId,
+    );
+    for (const dependency of input.dependencies) {
+      this.db.run(
+        `INSERT OR IGNORE INTO ev_dependencies (evaluation_id, owner, ref_kind, ref_id, ref_generation)
+         VALUES (?, ?, ?, ?, ?)`,
+        shadow.evaluationId,
+        dependency.owner,
+        dependency.refKind,
+        dependency.refId,
+        dependency.refGeneration,
+      );
+    }
+    this.db.run(
+      `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_step, current_unit_ordinal, next_due_at_ms, created_at_ms)
+       VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?, ?, ?)
+       ON CONFLICT (work_id) DO UPDATE SET state = 'PENDING', next_step = excluded.next_step,
+         current_unit_ordinal = excluded.current_unit_ordinal, next_due_at_ms = excluded.next_due_at_ms
+       WHERE ev_work.state = 'COMPLETED' OR (ev_work.state = 'PENDING' AND ev_work.next_step = 'SETTLE')`,
+      `evaluation:${shadow.evaluationId}`,
+      shadow.evaluationId,
+      nextStep,
+      shadow.observedUnitCount,
+      input.nowMs,
+      input.nowMs,
+    );
+  }
+
+  policyState(programmeId: string) {
+    const row = this.db.get<{
+      revision: number;
+      state: 'BASELINE' | 'ACTIVE' | 'SUSPENDED';
+      active_candidate_id: string | null;
+      active_evaluation_id: string | null;
+      active_approval_id: string | null;
+      previous_candidate_id: string | null;
+      previous_evaluation_id: string | null;
+      previous_approval_id: string | null;
+      observation_state: string | null;
+      reason_code: string | null;
+      updated_at_ms: number;
+    }>(
+      `SELECT policy.*,
+              (SELECT observation.state FROM ev_observations AS observation
+               WHERE observation.evaluation_id = policy.active_evaluation_id
+               ORDER BY observation.started_at_ms DESC LIMIT 1) AS observation_state
+         FROM ev_policy_state AS policy WHERE policy.programme_id = ?`,
+      programmeId,
+    );
+    if (row === undefined) throw new Error('EVOLUTION_POLICY_STATE_MISSING');
+    return {
+      revision: row.revision,
+      state: row.state,
+      activeCandidateId: row.active_candidate_id,
+      activeEvaluationId: row.active_evaluation_id,
+      activeApprovalId: row.active_approval_id,
+      previousCandidateId: row.previous_candidate_id,
+      previousEvaluationId: row.previous_evaluation_id,
+      previousApprovalId: row.previous_approval_id,
+      observationState: row.observation_state,
+      reasonCode: row.reason_code,
+      updatedAtMs: row.updated_at_ms,
+    };
+  }
+
+  activateContextPolicy(input: {
+    readonly programmeId: string;
+    readonly expectedPolicyRevision: number;
+    readonly candidateId: string;
+    readonly evaluationId: string;
+    readonly approvalId: string;
+    readonly nowMs: number;
+  }): number {
+    const prior = this.policyState(input.programmeId);
+    if (prior.revision !== input.expectedPolicyRevision) throw new Error('EVOLUTION_POLICY_CONFLICT');
+    const changed = this.db.run(
+      `UPDATE ev_policy_state SET revision = revision + 1, state = 'ACTIVE',
+         active_candidate_id = ?, active_evaluation_id = ?, active_approval_id = ?,
+         previous_candidate_id = ?, previous_evaluation_id = ?, previous_approval_id = ?,
+         owner_commit_refs_json = ?, reason_code = NULL, updated_at_ms = ?
+       WHERE programme_id = ? AND revision = ?`,
+      input.candidateId,
+      input.evaluationId,
+      input.approvalId,
+      prior.state === 'ACTIVE' ? prior.activeCandidateId : null,
+      prior.state === 'ACTIVE' ? prior.activeEvaluationId : null,
+      prior.state === 'ACTIVE' ? prior.activeApprovalId : null,
+      JSON.stringify({ contextEvaluationId: input.evaluationId }),
+      input.nowMs,
+      input.programmeId,
+      input.expectedPolicyRevision,
+    );
+    if (changed.changes !== 1) throw new Error('EVOLUTION_POLICY_CONFLICT');
+    this.db.run(
+      `INSERT INTO ev_observations (
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?)`,
+      input.approvalId,
+      input.evaluationId,
+      input.candidateId,
+      input.nowMs,
+      input.nowMs + 14 * 86_400_000,
+    );
+    return prior.revision + 1;
+  }
+
+  renewContextPolicy(input: {
+    readonly programmeId: string;
+    readonly expectedPolicyRevision: number;
+    readonly candidateId: string;
+    readonly baselineEvaluationId: string;
+    readonly evaluationId: string;
+    readonly approvalId: string;
+    readonly nowMs: number;
+  }): number {
+    const changed = this.db.run(
+      `UPDATE ev_policy_state SET revision = revision + 1,
+         active_evaluation_id = ?, active_approval_id = ?, owner_commit_refs_json = ?,
+         reason_code = NULL, updated_at_ms = ?
+       WHERE programme_id = ? AND revision = ? AND state = 'ACTIVE'
+         AND active_candidate_id = ? AND active_evaluation_id = ?`,
+      input.evaluationId,
+      input.approvalId,
+      JSON.stringify({ contextEvaluationId: input.evaluationId }),
+      input.nowMs,
+      input.programmeId,
+      input.expectedPolicyRevision,
+      input.candidateId,
+      input.baselineEvaluationId,
+    );
+    if (changed.changes !== 1) throw new Error('EVOLUTION_POLICY_CONFLICT');
+    this.db.run(
+      `INSERT INTO ev_observations (
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?)`,
+      input.approvalId,
+      input.evaluationId,
+      input.candidateId,
+      input.nowMs,
+      input.nowMs + 14 * 86_400_000,
+    );
+    return input.expectedPolicyRevision + 1;
+  }
+
+  suspendContextPolicyForQa(input: {
+    readonly programmeId: string;
+    readonly evaluationId: string;
+    readonly expectedPolicyRevision: number;
+    readonly reasonCode: 'QA_QUALIFICATION_EXPIRED' | 'QA_BINDING_CHANGED';
+    readonly nowMs: number;
+  }): boolean {
+    const changed = this.db.run(
+      `UPDATE ev_policy_state SET state = 'SUSPENDED', revision = revision + 1,
+         reason_code = ?, updated_at_ms = ?
+       WHERE programme_id = ? AND active_evaluation_id = ? AND revision = ? AND state = 'ACTIVE'`,
+      input.reasonCode,
+      input.nowMs,
+      input.programmeId,
+      input.evaluationId,
+      input.expectedPolicyRevision,
+    );
+    if (changed.changes !== 1) return false;
+    this.db.run(
+      `UPDATE ev_observations SET state = 'INCONCLUSIVE', revision = revision + 1,
+         result_json = ? WHERE evaluation_id = ? AND kind = 'ACTIVE' AND state = 'OBSERVING'`,
+      JSON.stringify({ reasonCode: input.reasonCode }),
+      input.evaluationId,
+    );
+    return true;
+  }
+
+  resumeContextPolicy(input: {
+    readonly programmeId: string;
+    readonly evaluationId: string;
+    readonly candidateId: string;
+    readonly expectedPolicyRevision: number;
+    readonly approvalId: string;
+    readonly nowMs: number;
+  }): boolean {
+    const changed = this.db.run(
+      `UPDATE ev_policy_state SET state = 'ACTIVE', revision = revision + 1,
+         active_approval_id = ?, reason_code = NULL, updated_at_ms = ?
+       WHERE programme_id = ? AND active_evaluation_id = ? AND active_candidate_id = ?
+         AND revision = ? AND state = 'SUSPENDED' AND reason_code = 'QA_QUALIFICATION_EXPIRED'`,
+      input.approvalId,
+      input.nowMs,
+      input.programmeId,
+      input.evaluationId,
+      input.candidateId,
+      input.expectedPolicyRevision,
+    );
+    if (changed.changes !== 1) return false;
+    this.db.run(
+      `INSERT INTO ev_observations (
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?)`,
+      input.approvalId,
+      input.evaluationId,
+      input.candidateId,
+      input.nowMs,
+      input.nowMs + 14 * 86_400_000,
+    );
+    return true;
+  }
+
+  activeContextPolicy(userId: string, nowMs: number) {
+    if (!this.settings.read().enabled) return null;
+    const row = this.db.get<{
+      candidateId: string;
+      evaluationId: string;
+      validityGeneration: number;
+      payloadDigest: string;
+      validUntilMs: number;
+      bundleJson: string;
+    }>(
+      `SELECT candidate.candidate_id AS candidateId, evaluation.evaluation_id AS evaluationId,
+              evaluation.validity_generation AS validityGeneration,
+              candidate.payload_digest AS payloadDigest, evaluation.valid_until_ms AS validUntilMs,
+              candidate.bundle_json AS bundleJson
+       FROM ev_policy_state AS policy
+       JOIN ev_programme AS programme ON programme.programme_id = policy.programme_id
+       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = policy.active_evaluation_id
+       JOIN ev_candidates AS candidate ON candidate.candidate_id = policy.active_candidate_id
+       JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
+       WHERE programme.user_id = ? AND policy.state = 'ACTIVE'
+         AND evaluation.state = 'PASS' AND evaluation.restore_epoch = schema.restore_epoch
+         AND evaluation.valid_until_ms > ?`,
+      userId,
+      nowMs,
+    );
+    if (row === undefined) return null;
+    const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(row.bundleJson));
+    if (behaviorPolicyDigest(bundle) !== row.payloadDigest) {
+      throw new Error('EVOLUTION_ACTIVE_POLICY_CORRUPT');
+    }
+    return {
+      candidateId: row.candidateId,
+      evaluationId: row.evaluationId,
+      validityGeneration: row.validityGeneration,
+      payloadDigest: row.payloadDigest,
+      validUntilMs: row.validUntilMs,
+      optionalBudgetPercent: bundle.context.optionalBudgetPercent,
+      weightMode: bundle.context.weightMode,
+      route: bundle.context.route,
+    };
+  }
+
+  contextPolicyTokenValid(userId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number): boolean {
+    if (!this.settings.read().enabled) return false;
+    return (
+      this.db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count FROM ev_evaluations AS evaluation
+       JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+       JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
+       JOIN ev_policy_state AS policy ON policy.programme_id = programme.programme_id
+       JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
+       WHERE programme.user_id = ? AND policy.state = 'ACTIVE'
+         AND evaluation.evaluation_id = ? AND evaluation.state = 'PASS'
+         AND evaluation.validity_generation = ? AND candidate.payload_digest = ?
+         AND evaluation.restore_epoch = schema.restore_epoch AND evaluation.valid_until_ms > ?`,
+        userId,
+        evaluationId,
+        validityGeneration,
+        payloadDigest,
+        nowMs,
+      )?.count === 1
+    );
+  }
+}

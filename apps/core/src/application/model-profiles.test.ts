@@ -424,6 +424,35 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     await expect(service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId })).rejects.toBeInstanceOf(ModelCredentialMissing);
   });
 
+  it('shows exact evaluation and production preauthorization on verified profiles', async () => {
+    const remote = await createCandidate('https://models.example.com/v1/chat/completions');
+    userControl.markCognitionModelProfileVerified({
+      profileId: remote.profileId,
+      expectedGeneration: remote.generation,
+      smokedAtMs: Date.now(),
+      capabilityFingerprint: `sha256:${'0'.repeat(64)}`,
+    });
+    const verified = service.currentModelProfile('LLM');
+    if (verified === null) throw new Error('verified profile missing');
+    expect(verified.remoteProcessingGrants).toEqual([]);
+    const userId = userControl.getState().userId;
+    for (const purpose of ['EVOLUTION_EVALUATION', 'COGNITION_INTERPRETATION']) {
+      dataLifecycle.grantUse({
+        useKind: 'MODEL_PROCESSING',
+        userId,
+        scope: exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: remote.profileId,
+          profileGeneration: remote.generation,
+          modelRole: 'LLM',
+          modelPurpose: purpose,
+          destinationFingerprint: verified.destinationFingerprint,
+        }),
+      });
+    }
+    expect(service.currentModelProfile('LLM')?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION', 'EVOLUTION_EVALUATION']);
+  });
+
   it('reports the REMOTE grant hint from the real scoped eligibility truth', async () => {
     const remote = await createCandidate('https://models.example.com/v1/chat/completions');
     // No wire call happens for the hint: mark the profile verified directly

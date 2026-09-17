@@ -6,6 +6,7 @@ import { encodeTaskOutcomeFeedback, type TaskOutcomeFeedbackV1 } from './task-ou
 import { encodePairedComparisonJudgment, type PairedComparisonJudgmentV1 } from './paired-comparison-judgment.js';
 import { encodeNudgeFeedback, type NudgeFeedbackV1 } from './nudge-feedback.js';
 import { encodeAcceptabilityJudgment, type AcceptabilityJudgmentV1 } from './acceptability-judgment.js';
+import { encodeControlledContextInput, type ControlledContextInputV1 } from './controlled-context-input.js';
 
 export class RunFeedbackInvalid extends Error {
   readonly code = 'RUN_FEEDBACK_INVALID';
@@ -71,6 +72,42 @@ export class SourceRunFeedback {
     }
   }
 
+  controlledContextInputText(input: ControlledContextInputV1): string {
+    try {
+      return encodeControlledContextInput(input);
+    } catch {
+      throw new RunFeedbackInvalid('Controlled Context input must be valid and at most 8 KiB');
+    }
+  }
+
+  resolveControlledContextSource(input: {
+    readonly userId: string;
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+  }): { readonly agentRegistrationId: string; readonly nativeSessionId: string; readonly committedAtMs: number } | null {
+    const source = this.repository.findSourceById(input.sourceId);
+    const revision = this.repository.findRevisionById(input.sourceRevisionId);
+    const span = this.repository.findSpanJoinsByIds([input.evidenceSpanId])[0];
+    if (
+      source?.userId !== input.userId ||
+      source.sourceKind !== 'AGENT_CONVERSATION' ||
+      source.lifecycleState !== 'ACTIVE' ||
+      source.originAgentId === null ||
+      source.nativeSessionId === null ||
+      revision?.sourceId !== input.sourceId ||
+      revision.revisionKind !== 'USER_PROMPT_SUBMITTED' ||
+      revision.completeness !== 'COMPLETE' ||
+      revision.cwdHint === null ||
+      span?.sourceRevisionId !== input.sourceRevisionId ||
+      span.sourceId !== input.sourceId ||
+      span.role !== 'USER' ||
+      !this.repository.isSourceRevisionAvailable(input.sourceId, input.sourceRevisionId)
+    )
+      return null;
+    return { agentRegistrationId: source.originAgentId, nativeSessionId: source.nativeSessionId, committedAtMs: revision.committedAtMs };
+  }
+
   findCommand(
     userId: string,
     commandId: string,
@@ -78,7 +115,7 @@ export class SourceRunFeedback {
     readonly record: RunFeedbackSourceRecord;
     readonly fingerprint: string | null;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1';
+    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
   } | null {
     const receipt = this.repository.findUserCommandReceipt(commandId);
     if (receipt === null) return null;
@@ -186,14 +223,18 @@ export class SourceRunFeedback {
     readonly judgmentId?: string;
     readonly acceptabilityJudgmentId?: string;
     readonly nudgeFeedbackId?: string;
+    readonly controlledInputId?: string;
     readonly expectedFeedbackRevision?: number;
     readonly fingerprint?: string;
   }): { readonly record: RunFeedbackSourceRecord; readonly created: boolean } {
     const payload = Buffer.from(input.text, 'utf8');
-    if ([input.feedbackId, input.judgmentId, input.acceptabilityJudgmentId, input.nudgeFeedbackId].filter((id) => id !== undefined).length > 1) {
+    if (
+      [input.feedbackId, input.judgmentId, input.acceptabilityJudgmentId, input.nudgeFeedbackId, input.controlledInputId].filter((id) => id !== undefined)
+        .length > 1
+    ) {
       throw new RunFeedbackInvalid('Ambiguous typed command');
     }
-    let typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' = 'PLAIN';
+    let typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT' = 'PLAIN';
     let typedIdentity: string | undefined;
     let typedOrigin: string | undefined;
     let previous: { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null = null;
@@ -217,6 +258,10 @@ export class SourceRunFeedback {
       typedIdentity = input.nudgeFeedbackId;
       typedOrigin = 'NUDGE_FEEDBACK';
       previous = this.findNudgeFeedback(input.userId, input.nudgeFeedbackId);
+    } else if (input.controlledInputId !== undefined) {
+      typedKind = 'CONTROLLED_CONTEXT_INPUT';
+      typedIdentity = input.controlledInputId;
+      typedOrigin = 'CONTROLLED_CONTEXT_INPUT';
     }
     const typed = typedKind !== 'PLAIN';
     let textSha256: string;
@@ -248,6 +293,10 @@ export class SourceRunFeedback {
           canonical = this.nudgeFeedbackText(payload as NudgeFeedbackV1);
           identity = (payload as NudgeFeedbackV1).feedbackId;
           break;
+        case 'CONTROLLED_CONTEXT_INPUT':
+          canonical = this.controlledContextInputText(payload as ControlledContextInputV1);
+          identity = (payload as ControlledContextInputV1).inputId;
+          break;
       }
       if (canonical !== input.text || identity !== typedIdentity) {
         throw new RunFeedbackInvalid('Typed user command does not match its command identity');
@@ -274,7 +323,15 @@ export class SourceRunFeedback {
             originAgentId: null,
             connectorInstallationId: null,
             nativeSessionId: null,
-            organization: { displayName: input.nudgeFeedbackId === undefined ? 'Run feedback' : 'Improvement feedback', observedPathHint: null },
+            organization: {
+              displayName:
+                input.controlledInputId !== undefined
+                  ? 'Controlled Context input'
+                  : input.nudgeFeedbackId === undefined
+                    ? 'Run feedback'
+                    : 'Improvement feedback',
+              observedPathHint: null,
+            },
           })
         : this.repository.findSourceById(existing.sourceId);
     if (source === null) throw new SourceEvidenceStateCorrupt();

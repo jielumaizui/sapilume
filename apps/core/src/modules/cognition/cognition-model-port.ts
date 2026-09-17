@@ -95,10 +95,34 @@ export interface CognitionModelRequest {
   readonly consolidationRevisionIds?: readonly string[] | undefined;
 }
 
+export interface ModelAttemptProfileIdentity {
+  readonly role: 'LLM' | 'EMBEDDING' | 'RERANKER';
+  readonly profileId: string;
+  readonly profileGeneration: number;
+  readonly destinationFingerprint: string;
+  readonly permissionId: string | null;
+  readonly permissionGeneration: number | null;
+}
+
+export interface ModelAttemptObserver {
+  /** The stage freezes its exact model and grant before the transport egress callback. */
+  readonly bindProfile?: (identity: ModelAttemptProfileIdentity) => void;
+  readonly beforeSend: () => void;
+  readonly settle: (result: {
+    readonly state: 'COMPLETED' | 'FAILED';
+    readonly inputTokens: number | null;
+    readonly outputTokens: number | null;
+    readonly latencyMs: number;
+    readonly errorCode: string | null;
+  }) => void;
+}
+
 export interface CognitionModelCallOptions {
   /** Absolute wall-clock deadline shared by every outbound attempt. */
   readonly deadlineMs: number;
   readonly signal: AbortSignal;
+  /** Evolution attaches this only to its own preview calls. Each transport send is counted separately. */
+  readonly attempt?: ModelAttemptObserver;
 }
 
 /** The bounded structured contract every CognitionModelPort must return. */

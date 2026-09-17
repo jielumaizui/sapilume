@@ -29,6 +29,7 @@ import {
   ContextSelectionRejected,
   ContextSelectionUnavailable,
   type ContextPort,
+  type ContextSelectionPolicy,
   type PreparedContextPack,
 } from '../context/context-contract.js';
 import type { ContextExplanationSummary } from '../context/context-contract.js';
@@ -236,7 +237,7 @@ export class AgentRuntime {
     private readonly runIsDeleted: (runKey: string) => boolean = () => false,
     private readonly contextPolicy?: {
       readonly snapshot: (nowMs: number) => ContextPolicySnapshot | null;
-      readonly resolve: (record: RunCoordinationRecord, nowMs: number) => 75 | 50 | null;
+      readonly resolve: (record: RunCoordinationRecord, nowMs: number) => ContextSelectionPolicy | null;
     },
   ) {
     this.feedback = new AgentRunFeedback(repository.runFeedback);
@@ -494,41 +495,45 @@ export class AgentRuntime {
   ): Promise<TurnDelivery | TransientContextTimeout> {
     const startedAt = performance.now();
     const deadlineMs = startedAt + record.contextTimeoutMs;
-    const optionalBudgetPercent = this.resolveContextPolicy(record);
-    if (optionalBudgetPercent === null) {
+    const contextPolicy = this.resolveContextPolicy(record);
+    if (contextPolicy === null) {
       return this.settleNoPack(record, exposureId, this.noPackDelivery(startedAt, 'REJECTED').delivery, 'POLICY_CHANGED');
     }
-    const build = await this.buildWithBudget(input, record, exposureId, startedAt, deadlineMs, optionalBudgetPercent);
+    const build = await this.buildWithBudget(input, record, exposureId, startedAt, deadlineMs, contextPolicy);
     if ('timedOut' in build) return this.resolveTimeout(record, exposureId, startedAt);
     if (build.prepared === null) {
       return await this.commitNoPack(record, exposureId, build.delivery, commitDisposition, startedAt, deadlineMs);
     }
     try {
-      return this.context.commit(build.prepared, (current) => {
-        // Synchronous inside the Pack+Run transaction: session or deletion
-        // changes cannot interleave after this check and before commit.
-        this.assertRunCommitAllowed(record);
-        this.assertCommitAllowed(commitDisposition);
-        const delivery = this.repository.settleExposureInContextTransaction({
-          runId: record.runId,
-          exposureId,
-          outcome: current.items.length === 0 ? 'EMPTY' : 'PREPARED',
-          contextPackIdentity: current.packIdentity,
-          durationMs: build.durationMs,
-          includedRevisionRefs: current.items.map((item, ordinal) => ({
-            cognitionId: item.cognitionId,
-            cognitiveRevisionId: item.revisionId,
-            ordinal,
-          })),
-        });
-        this.contextShadowObserver?.({
-          runId: record.runId,
-          packIdentity: current.packIdentity,
-          policyCandidateId: record.policyCandidateId,
-          policyEvaluationId: record.policyEvaluationId,
-        });
-        return { record, delivery, content: current.renderedContent };
-      });
+      return this.context.commit(
+        build.prepared,
+        (current) => {
+          // Synchronous inside the Pack+Run transaction: session or deletion
+          // changes cannot interleave after this check and before commit.
+          this.assertRunCommitAllowed(record);
+          this.assertCommitAllowed(commitDisposition);
+          const delivery = this.repository.settleExposureInContextTransaction({
+            runId: record.runId,
+            exposureId,
+            outcome: current.items.length === 0 ? 'EMPTY' : 'PREPARED',
+            contextPackIdentity: current.packIdentity,
+            durationMs: build.durationMs,
+            includedRevisionRefs: current.items.map((item, ordinal) => ({
+              cognitionId: item.cognitionId,
+              cognitiveRevisionId: item.revisionId,
+              ordinal,
+            })),
+          });
+          this.contextShadowObserver?.({
+            runId: record.runId,
+            packIdentity: current.packIdentity,
+            policyCandidateId: record.policyCandidateId,
+            policyEvaluationId: record.policyEvaluationId,
+          });
+          return { record, delivery, content: current.renderedContent };
+        },
+        record.policyPayloadDigest ?? undefined,
+      );
     } catch (error) {
       if (error instanceof AgentRuntimeExposureSettlementLost) {
         const winner = this.repository.findDeliveryByExposureId(error.exposureId);
@@ -560,7 +565,7 @@ export class AgentRuntime {
     exposureId: string,
     startedAt: number,
     deadlineMs: number,
-    optionalBudgetPercent: 100 | 75 | 50,
+    contextPolicy: ContextSelectionPolicy,
   ): Promise<
     | { readonly prepared: PreparedContextPack; readonly durationMs: number }
     | { readonly prepared: null; readonly delivery: NoPackDelivery }
@@ -581,7 +586,8 @@ export class AgentRuntime {
       deletionGenerationObserved: input.deletionGenerationObserved,
       maxItems: record.contextMaxItems,
       outputBudgetChars: record.contextMaxChars,
-      optionalBudgetPercent,
+      ...contextPolicy,
+      ...(record.policyPayloadDigest === null ? {} : { policyPayloadDigest: record.policyPayloadDigest }),
       deadlineMs,
       signal: input.signal,
     };
@@ -725,7 +731,7 @@ export class AgentRuntime {
     if (checkPolicy && this.resolveContextPolicy(current) === null) throw new AgentRuntimeCommitRejected('POLICY_CHANGED');
   }
 
-  private resolveContextPolicy(record: RunCoordinationRecord): 100 | 75 | 50 | null {
+  private resolveContextPolicy(record: RunCoordinationRecord): ContextSelectionPolicy | null {
     if (
       record.policyCandidateId === null ||
       record.policyEvaluationId === null ||
@@ -733,7 +739,7 @@ export class AgentRuntime {
       record.policyPayloadDigest === null ||
       record.policyExpiresAtMs === null
     )
-      return 100;
+      return { weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 };
     if (record.policyExpiresAtMs <= Date.now()) return null;
     return this.contextPolicy?.resolve(record, Date.now()) ?? null;
   }

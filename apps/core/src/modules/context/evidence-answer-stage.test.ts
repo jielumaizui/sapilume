@@ -222,6 +222,8 @@ function stage(
       adapterFactory: () => adapter,
       vectorBinding: input.vectorBinding ?? (() => null),
       policyPayloadDigest: input.policyPayloadDigest ?? (() => 'baseline-policy'),
+      modelCallFacts: { modelCallSent: vi.fn(), modelCallSettled: vi.fn() },
+      modelCallRetentionDays: () => 30,
       nowMs: input.nowMs ?? (() => 1_000),
       deadlineNowMs: () => 0,
     }),
@@ -635,6 +637,117 @@ describe('EvidenceAnswerStage qualification and answer boundary', () => {
         recheck: async () => true,
       }),
     ).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_EXPIRED' });
+  });
+
+  it('qualifies a candidate policy independently and uses its exact receipt for evaluation preview', async () => {
+    const { value, repository } = stage();
+    await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
+    const policyPayloadDigest = 'e'.repeat(64);
+    const mode = 'L1V0N0R0' as const;
+    const plan = value.evaluationQualificationPlan({ mode, policyPayloadDigest });
+    expect(plan.state).toBe('READY');
+    if (plan.state !== 'READY') throw new Error('candidate qualification plan unavailable');
+    const attempt = { beforeSend: vi.fn(), settle: vi.fn(), bindProfile: vi.fn() };
+    let fingerprint: string | null | undefined;
+    for (let caseIndex = 0; caseIndex < plan.caseCount; caseIndex += 1) {
+      fingerprint = await value.runEvaluationQualificationCase({
+        plan,
+        mode,
+        policyPayloadDigest,
+        caseIndex,
+        expectedFingerprint: fingerprint,
+        deadlineMs: Date.now() + 30_000,
+        signal: callSignal,
+        attempt,
+      });
+    }
+    expect(attempt.bindProfile).toHaveBeenCalledTimes(plan.caseCount);
+    expect(repository.latest(plan.bindingDigest, mode)).toBeNull();
+    value.saveEvaluationQualification({ plan, mode, policyPayloadDigest, providerFingerprint: fingerprint ?? null, qualifiedAtMs: 1_000 });
+    expect(value.evaluationQualificationPlan({ mode, policyPayloadDigest }).state).toBe('QUALIFIED');
+    await expect(
+      value.previewAnswer({
+        question: 'How many trees?',
+        retrievalTrace: trace,
+        candidates,
+        deadlineMs: 5_000,
+        signal: callSignal,
+        recheck: async () => true,
+        attempt,
+        policyPayloadDigest,
+        profileRef: plan.profileRef,
+      }),
+    ).resolves.toMatchObject({ kind: 'ANSWER', bindingDigest: plan.bindingDigest });
+    await expect(
+      value.previewAnswer({
+        question: 'How many trees?',
+        retrievalTrace: trace,
+        candidates,
+        deadlineMs: 5_000,
+        signal: callSignal,
+        recheck: async () => true,
+        attempt,
+        policyPayloadDigest: 'f'.repeat(64),
+        profileRef: plan.profileRef,
+      }),
+    ).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' });
+  });
+
+  it('qualifies an exact verified backup for evaluation without using it for production answers', async () => {
+    const backup = { ...profile, profileId: 'llm-backup', modelId: 'backup-2026-08-01', state: 'verified' as const, generation: 1 };
+    let profiles: readonly CognitionModelProfile[] = [profile, backup];
+    const { value } = stage({
+      profiles: () => profiles,
+      adapter: model(async (request) => ({
+        output: request.question.includes('not stated')
+          ? { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }
+          : { kind: 'ANSWER', claims: [{ text: request.evidence[0]!.quote, citations: [request.evidence[0]!.alias] }] },
+        providerModel: backup.modelId,
+        providerFingerprint: 'backup-artifact',
+      })),
+    });
+    const mode = 'L1V0N0R0' as const;
+    const policyPayloadDigest = 'd'.repeat(64);
+    const profileRef = { profileId: backup.profileId, generation: backup.generation };
+    expect(value.evaluationQualificationPlan({ mode, policyPayloadDigest, profileRef }).state).toBe('IDENTITY_KIND_REQUIRED');
+    const plan = value.evaluationQualificationPlan({ mode, policyPayloadDigest, profileRef, modelIdentityKind: 'IMMUTABLE_REVISION' });
+    if (plan.state !== 'READY') throw new Error('verified backup qualification unavailable');
+    const attempt = { beforeSend: vi.fn(), settle: vi.fn(), bindProfile: vi.fn() };
+    let fingerprint: string | null | undefined;
+    for (let caseIndex = 0; caseIndex < plan.caseCount; caseIndex += 1) {
+      fingerprint = await value.runEvaluationQualificationCase({
+        plan,
+        mode,
+        policyPayloadDigest,
+        caseIndex,
+        expectedFingerprint: fingerprint,
+        deadlineMs: Date.now() + 30_000,
+        signal: callSignal,
+        attempt,
+      });
+    }
+    value.saveEvaluationQualification({ plan, mode, policyPayloadDigest, providerFingerprint: fingerprint ?? null, qualifiedAtMs: 1_000 });
+    expect(value.evaluationQualificationPlan({ mode, policyPayloadDigest, profileRef }).state).toBe('QUALIFIED');
+    expect(value.evaluationQualificationPlan({ mode, policyPayloadDigest, profileRef, modelIdentityKind: 'MUTABLE_ALIAS' }).state).toBe('READY');
+    expect(value.status().state).toBe('UNQUALIFIED');
+    await expect(
+      value.answer({ question: 'How many trees?', retrievalTrace: trace, candidates, deadlineMs: 5_000, signal: callSignal, recheck: async () => true }),
+    ).resolves.toMatchObject({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' });
+    await expect(
+      value.previewAnswer({
+        question: 'How many trees?',
+        retrievalTrace: trace,
+        candidates,
+        deadlineMs: 5_000,
+        signal: callSignal,
+        recheck: async () => true,
+        attempt,
+        policyPayloadDigest,
+        profileRef,
+      }),
+    ).resolves.toMatchObject({ kind: 'ANSWER', bindingDigest: plan.bindingDigest });
+    profiles = [profile, { ...backup, state: 'candidate' }];
+    expect(value.evaluationQualificationPlan({ mode, policyPayloadDigest, profileRef }).state).toBe('PROFILE_UNAVAILABLE');
   });
 
   it('degrades typed provider failures but never hides an unexpected owner defect', async () => {

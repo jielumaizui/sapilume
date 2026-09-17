@@ -1,6 +1,6 @@
 import { openReadonlyDatabase } from '../../../composition/database-platform-policy.js';
 import { CONTEXT_WORKER_IPC_MAX_BYTES, ContextWorkerRequestSchema, ipcBytes } from './context-worker-protocol.js';
-import { recheckContextCandidateSelection, selectContextCandidates } from './context-worker-selection.js';
+import { recheckContextCandidateSelection, selectContextCandidatePair, selectContextCandidates } from './context-worker-selection.js';
 
 const databasePath = process.argv[2];
 if (databasePath === undefined || typeof process.send !== 'function') process.exit(64);
@@ -13,7 +13,12 @@ process.on('message', (message: unknown) => {
   if (!parsed.success) process.exit(65);
   busy = true;
   try {
-    const response = parsed.data.kind === 'SELECT' ? selectContextCandidates(db, parsed.data) : recheckContextCandidateSelection(db, parsed.data);
+    const response =
+      parsed.data.kind === 'SELECT'
+        ? selectContextCandidates(db, parsed.data)
+        : parsed.data.kind === 'SELECT_PAIR'
+          ? selectContextCandidatePair(db, parsed.data)
+          : recheckContextCandidateSelection(db, parsed.data);
     if (ipcBytes(response) > CONTEXT_WORKER_IPC_MAX_BYTES) process.exit(66);
     busy = false;
     process.send?.(response, (error) => {

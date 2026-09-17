@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { BrowserRouter } from 'react-router';
 import { AppRouter } from './app/AppRouter';
 import { InspectorOutlet } from './app/inspector/InspectorOutlet';
@@ -12,7 +12,7 @@ import styles from './app/application-gate.module.css';
 
 function Application() {
   const { session, loadState, loadFailure, refresh } = useSession();
-  const [suggestedLocale] = useState<Locale>(detectInitialLocale);
+  const suggestedLocale: Locale = detectInitialLocale();
   const locale = session?.userControl.locale ?? suggestedLocale;
 
   useEffect(() => {

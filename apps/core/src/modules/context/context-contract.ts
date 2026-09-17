@@ -1,8 +1,17 @@
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
+import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
 import type { EvidenceSpanView } from '../source-evidence/source-evidence-contract.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import type { EvidenceAnswer, EvidenceAnswerModelIdentityKind, EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
+import type {
+  EvidenceAnswer,
+  EvidenceAnswerModelIdentityKind,
+  EvidenceQaQualificationStatus,
+  EvaluationQaQualificationPlan,
+  EvaluationQaQualificationCaseInput,
+  EvaluationQaQualificationSaveInput,
+} from './evidence-answer-contract.js';
+import type { ContextModelCallStore } from './context-model-call-observer.js';
 
 export const CONTEXT_RENDERER_VERSION = 'global-context-v3';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
@@ -14,6 +23,25 @@ export const CONTEXT_HARD_TIMEOUT_MS_KEY = 'context.hard_timeout_ms';
 export const CONTEXT_OUTPUT_BUDGET_CHARS_KEY = 'context.output_budget_chars';
 export const CONTEXT_MAX_ITEMS_KEY = 'context.max_items';
 export const CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY = 'context.pack_receipt_retention_days';
+
+export interface ContextSelectionPolicy {
+  readonly weightMode: 'EQUAL' | 'LEXICAL_HEAVY' | 'VECTOR_HEAVY';
+  readonly route: 'CURRENT' | 'LEXICAL_ONLY' | 'HYBRID_NO_RERANK';
+  readonly optionalBudgetPercent: 100 | 75 | 50;
+}
+
+export type ContextEvaluationInputRef =
+  | { readonly kind: 'EXACT_SOURCE'; readonly packId: string }
+  | {
+      readonly kind: 'CONTROLLED_NEW';
+      readonly sourceId: string;
+      readonly sourceRevisionId: string;
+      readonly evidenceSpanId: string;
+      readonly agentRegistrationId: string;
+      readonly maxItems: number;
+      readonly outputBudgetChars: number;
+      readonly expiresAtMs: number;
+    };
 
 export type ContextReasonCode =
   | 'INCLUDED_APPLICABILITY_MATCH'
@@ -58,6 +86,10 @@ export interface ContextRequest {
   readonly maxItems: number;
   readonly outputBudgetChars: number;
   readonly optionalBudgetPercent?: 100 | 75 | 50;
+  readonly weightMode?: ContextSelectionPolicy['weightMode'];
+  readonly route?: ContextSelectionPolicy['route'];
+  /** The Run-frozen policy binding; omitted only for the baseline policy. */
+  readonly policyPayloadDigest?: string;
 }
 
 export interface ContextCandidateSelection {
@@ -88,6 +120,7 @@ export type RetrievalVectorState =
   | 'DISABLED_FAILURE'
   | 'DISABLED_STALE'
   | 'DISABLED_CAPACITY'
+  | 'DISABLED_POLICY'
   | 'UNAVAILABLE_HISTORICAL';
 export type LiveRetrievalVectorState = Exclude<RetrievalVectorState, 'UNAVAILABLE_HISTORICAL'>;
 
@@ -103,6 +136,7 @@ export type RetrievalRerankState =
   | 'DISABLED_PERMISSION'
   | 'DISABLED_PROVENANCE'
   | 'DISABLED_DEADLINE'
+  | 'DISABLED_POLICY'
   | 'DISABLED_FAILURE'
   | 'DISABLED_STALE'
   | 'UNAVAILABLE_HISTORICAL';
@@ -206,6 +240,34 @@ export interface ContextCandidateSelectorPort {
     readonly limit: number;
     readonly deadlineMs: number;
     readonly signal: AbortSignal;
+    readonly weightMode?: ContextSelectionPolicy['weightMode'];
+    readonly route?: ContextSelectionPolicy['route'];
+    readonly embeddingAttempt?: ModelAttemptObserver;
+    readonly rerankAttempt?: ModelAttemptObserver;
+  }): Promise<ContextCandidateSelection>;
+  selectPair(input: {
+    readonly userId: string;
+    readonly agentRegistrationId: string;
+    readonly contextPermissionGeneration: number;
+    readonly queryText: string;
+    readonly terms: readonly string[];
+    readonly limit: number;
+    readonly deadlineMs: number;
+    readonly signal: AbortSignal;
+    readonly purpose: 'EVOLUTION_EVALUATION';
+    readonly embeddingAttempt: ModelAttemptObserver;
+    readonly arms: readonly [ContextSelectionPolicy, ContextSelectionPolicy];
+  }): Promise<readonly [PreRerankCandidateSelection, PreRerankCandidateSelection]>;
+  rerankEvaluationArm(input: {
+    readonly userId: string;
+    readonly agentRegistrationId: string;
+    readonly contextPermissionGeneration: number;
+    readonly queryText: string;
+    readonly selection: PreRerankCandidateSelection;
+    readonly route: ContextSelectionPolicy['route'];
+    readonly deadlineMs: number;
+    readonly signal: AbortSignal;
+    readonly attempt: ModelAttemptObserver;
   }): Promise<ContextCandidateSelection>;
   close(): Promise<void>;
 }
@@ -371,7 +433,8 @@ export interface ContextPackExplanation {
   readonly decisions: readonly ContextExplanationDecision[];
 }
 
-export interface ContextRepository {
+export interface ContextRepository extends ContextModelCallStore {
+  recoverInterruptedModelCalls(nowMs: number): number;
   transact<T>(operation: () => T): T;
   bindLiveQuery(input: { runId: string; nativeTurnId: string; taskText: string; currentCwd: string | null }): ContextQueryBinding;
   validateFeedbackItems(input: {
@@ -387,6 +450,8 @@ export interface ContextRepository {
     readonly evidenceAnswerKind: string;
     readonly evidenceAnswerReasonCode: string | null;
     readonly qaListOnlyByUserChoice: boolean;
+    readonly vectorState: LiveRetrievalTrace['vectorState'];
+    readonly rerankState: LiveRetrievalTrace['rerankState'];
     readonly renderedContent: string;
     readonly evidenceSources: readonly { readonly sourceId: string; readonly sourceRevisionId: string }[];
     readonly candidates: readonly {
@@ -398,6 +463,40 @@ export interface ContextRepository {
     }[];
     readonly maxItems: number;
     readonly outputBudgetChars: number;
+  } | null;
+  readEvaluationQuery(
+    packId: string,
+    nowMs: number,
+  ): {
+    readonly taskText: string;
+    readonly cwd: string;
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly runId: string;
+    readonly exposureId: string;
+    readonly userId: string;
+    readonly agentRegistrationId: string;
+    readonly contextPermissionGeneration: number;
+    readonly maxItems: number;
+    readonly outputBudgetChars: number;
+    readonly evaluatedAtMs: number;
+    readonly expiresAtMs: number;
+  } | null;
+  readControlledEvaluationQuery(
+    input: Extract<ContextEvaluationInputRef, { kind: 'CONTROLLED_NEW' }>,
+    nowMs: number,
+  ): {
+    readonly taskText: string;
+    readonly cwd: string;
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly userId: string;
+    readonly agentRegistrationId: string;
+    readonly contextPermissionGeneration: number;
+    readonly maxItems: number;
+    readonly outputBudgetChars: number;
+    readonly evaluatedAtMs: number;
+    readonly expiresAtMs: number;
   } | null;
   packIdForIdentity(packIdentity: string, runId: string): string | null;
   finalRecheck(prepared: PreparedContextPack, committedAtMs: number): 'OK' | 'INDEX_STALE' | 'REJECTED';
@@ -422,7 +521,7 @@ export interface ContextRepository {
  * explicit deterministic implementation without reintroducing an empty owner. */
 export interface ContextPort {
   prepare(request: ContextRequest): Promise<PreparedContextPack>;
-  commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T): T;
+  commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T, policyPayloadDigest?: string): T;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
   explain(input: { packId: string; cognitionId?: string | undefined }): ContextPackExplanation | null;
@@ -430,6 +529,7 @@ export interface ContextPort {
   qualifyEvidenceAnswer(input: {
     readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
     readonly signal: AbortSignal;
+    readonly policyPayloadDigest?: string;
   }): Promise<EvidenceQaQualificationStatus>;
   evidenceAnswerQualificationStatus(): EvidenceQaQualificationStatus;
   close(): Promise<void>;
@@ -455,10 +555,35 @@ export interface ContextDependencies {
       readonly deadlineMs: number;
       readonly signal: AbortSignal;
       readonly recheck: () => Promise<boolean>;
+      readonly attempt?: ModelAttemptObserver;
+      readonly policyPayloadDigest?: string;
     }): Promise<EvidenceAnswer>;
-    qualify(input: { readonly modelIdentityKind: EvidenceAnswerModelIdentityKind; readonly signal: AbortSignal }): Promise<void>;
+    previewAnswer(input: {
+      readonly question: string;
+      readonly retrievalTrace: LiveRetrievalTrace;
+      readonly candidates: readonly PackagedContextCandidate[];
+      readonly deadlineMs: number;
+      readonly signal: AbortSignal;
+      readonly recheck: () => Promise<boolean>;
+      readonly attempt: ModelAttemptObserver;
+      readonly policyPayloadDigest: string;
+      readonly profileRef: { readonly profileId: string; readonly generation: number };
+    }): Promise<EvidenceAnswer>;
+    evaluationQualificationPlan(input: {
+      readonly mode: import('./evidence-answer-contract.js').EvidenceAnswerRetrievalMode;
+      readonly policyPayloadDigest: string;
+      readonly profileRef?: { readonly profileId: string; readonly generation: number };
+      readonly modelIdentityKind?: EvidenceAnswerModelIdentityKind;
+    }): EvaluationQaQualificationPlan;
+    runEvaluationQualificationCase(input: EvaluationQaQualificationCaseInput): Promise<string | null>;
+    saveEvaluationQualification(input: EvaluationQaQualificationSaveInput): void;
+    qualify(input: {
+      readonly modelIdentityKind: EvidenceAnswerModelIdentityKind;
+      readonly signal: AbortSignal;
+      readonly policyPayloadDigest?: string;
+    }): Promise<void>;
     status(): EvidenceQaQualificationStatus;
-    isCurrent(answer: EvidenceAnswer): boolean;
+    isCurrent(answer: EvidenceAnswer, policyPayloadDigest?: string): boolean;
     listOnlyByUserChoice(): boolean;
   };
   readonly retentionDays: () => number;

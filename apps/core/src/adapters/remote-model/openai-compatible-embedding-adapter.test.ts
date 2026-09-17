@@ -49,6 +49,53 @@ describe('OpenAiCompatibleEmbeddingAdapter', () => {
     expect(transport.mock.calls[0]![1].redirect).toBe('manual');
   });
 
+  it('counts a sent evaluation attempt once and preserves reported usage', async () => {
+    const { adapter: subject, transport } = adapter({
+      model: 'embed-v1',
+      data: [{ index: 0, embedding: [1, 0] }],
+      usage: { prompt_tokens: 7, total_tokens: 7 },
+    });
+    const beforeSend = vi.fn();
+    const settle = vi.fn();
+    await subject.embed('first', { ...options(), attempt: { beforeSend, settle } });
+    expect(beforeSend).toHaveBeenCalledTimes(1);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledWith({ state: 'COMPLETED', inputTokens: 7, outputTokens: null, latencyMs: expect.any(Number), errorCode: null });
+    const blocked = new Error('BUDGET_EXHAUSTED');
+    beforeSend.mockImplementationOnce(() => {
+      throw blocked;
+    });
+    await expect(subject.embed('second', { ...options(), attempt: { beforeSend, settle } })).rejects.toBe(blocked);
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(settle).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a response returned after the deadline by a transport that ignores abort', async () => {
+    const transport: ModelTransport = async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 250));
+      return new Response(JSON.stringify({ model: 'embed-v1', data: [{ index: 0, embedding: [1, 0] }] }), { status: 200 });
+    };
+    const subject = new OpenAiCompatibleEmbeddingAdapter({
+      endpointUrl,
+      destination,
+      modelId: 'embed-v1',
+      credentialSecret: 'secret',
+      dimension: 2,
+      transport,
+    });
+    const settle = vi.fn();
+    await expect(subject.embed('first', { ...options(), deadlineMs: Date.now() + 100, attempt: { beforeSend: vi.fn(), settle } })).rejects.toMatchObject({
+      code: 'MODEL_REQUEST_TIMEOUT',
+    });
+    expect(settle).toHaveBeenCalledWith({
+      state: 'FAILED',
+      inputTokens: null,
+      outputTokens: null,
+      latencyMs: expect.any(Number),
+      errorCode: 'MODEL_REQUEST_TIMEOUT',
+    });
+  });
+
   it.each([
     { model: 'other', data: [{ index: 0, embedding: [1, 0] }] },
     { model: 'embed-v1', data: [{ index: 0, embedding: [1] }] },

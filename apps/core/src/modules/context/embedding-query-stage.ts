@@ -1,6 +1,11 @@
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
+import {
+  CognitionModelCallAborted,
+  CognitionModelPermanentFailure,
+  CognitionModelTransientFailure,
+  type ModelAttemptObserver,
+} from '../cognition/cognition-model-port.js';
 import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
@@ -11,6 +16,7 @@ import type { LiveRetrievalVectorState } from './context-contract.js';
 export interface PreparedEmbeddingQuery {
   readonly vector: Float32Array;
   readonly admission: VectorQueryAdmission;
+  readonly queryPurpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION';
   readonly queryPermissionId: string;
   readonly queryPermissionGeneration: number;
 }
@@ -39,7 +45,14 @@ export class EmbeddingQueryStage {
     },
   ) {}
 
-  async prepare(input: { readonly queryText: string; readonly deadlineMs: number; readonly signal: AbortSignal }): Promise<EmbeddingQueryPreparation> {
+  async prepare(input: {
+    readonly queryText: string;
+    readonly deadlineMs: number;
+    readonly signal: AbortSignal;
+    readonly purpose?: 'EVOLUTION_EVALUATION';
+    readonly attempt?: ModelAttemptObserver;
+  }): Promise<EmbeddingQueryPreparation> {
+    if (input.purpose === 'EVOLUTION_EVALUATION' && input.attempt === undefined) throw new Error('EVOLUTION_ATTEMPT_REQUIRED');
     if (input.queryText.trim().length === 0) {
       return { state: 'DISABLED_EMPTY_QUERY', prepared: null };
     }
@@ -54,7 +67,8 @@ export class EmbeddingQueryStage {
     }
     const profile = this.profile(admission);
     if (profile === null) return { state: 'DISABLED_STALE', prepared: null };
-    const access = this.access(profile);
+    const purpose = input.purpose ?? EMBEDDING_QUERY_MODEL_PURPOSE;
+    const access = this.access(profile, purpose);
     if (access === null) return { state: 'DISABLED_PERMISSION', prepared: null };
     let secret: string | null;
     try {
@@ -68,10 +82,18 @@ export class EmbeddingQueryStage {
     if (access.profile.credentialRef !== null && secret === null) {
       return { state: 'DISABLED_STALE', prepared: null };
     }
-    if (!this.sameAccess(admission, access.permissionId, access.permissionGeneration)) {
+    if (!this.sameAccess(admission, purpose, access.permissionId, access.permissionGeneration)) {
       return { state: 'DISABLED_STALE', prepared: null };
     }
     try {
+      input.attempt?.bindProfile?.({
+        role: 'EMBEDDING',
+        profileId: access.profile.profileId,
+        profileGeneration: access.profile.generation,
+        destinationFingerprint: modelDestinationFingerprint(access.profile.destination),
+        permissionId: access.permissionId,
+        permissionGeneration: access.permissionGeneration,
+      });
       const vector = await this.dependencies
         .adapterFactory({
           endpointUrl: access.profile.endpointUrl,
@@ -83,8 +105,9 @@ export class EmbeddingQueryStage {
         .embed(input.queryText, {
           signal: input.signal,
           deadlineMs: Math.min(input.deadlineMs, Date.now() + access.profile.limits.timeoutMs),
+          ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
         });
-      if (!this.sameAccess(admission, access.permissionId, access.permissionGeneration)) {
+      if (!this.sameAccess(admission, purpose, access.permissionId, access.permissionGeneration)) {
         return { state: 'DISABLED_STALE', prepared: null };
       }
       return {
@@ -92,6 +115,7 @@ export class EmbeddingQueryStage {
         prepared: {
           vector,
           admission,
+          queryPurpose: purpose,
           queryPermissionId: access.permissionId,
           queryPermissionGeneration: access.permissionGeneration,
         },
@@ -137,6 +161,7 @@ export class EmbeddingQueryStage {
       readonly limits: { readonly kind: 'EMBEDDING'; readonly dimension: number; readonly timeoutMs: number };
       readonly capabilityFingerprint: string;
     },
+    purpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION',
   ): {
     readonly profile: CognitionModelProfile & {
       readonly limits: { readonly kind: 'EMBEDDING'; readonly dimension: number; readonly timeoutMs: number };
@@ -153,7 +178,7 @@ export class EmbeddingQueryStage {
         provider: profile.profileId,
         profileGeneration: profile.generation,
         modelRole: 'EMBEDDING',
-        modelPurpose: EMBEDDING_QUERY_MODEL_PURPOSE,
+        modelPurpose: purpose,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
     });
@@ -166,11 +191,16 @@ export class EmbeddingQueryStage {
     };
   }
 
-  private sameAccess(admission: VectorQueryAdmission, permissionId: string, permissionGeneration: number): boolean {
+  private sameAccess(
+    admission: VectorQueryAdmission,
+    purpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION',
+    permissionId: string,
+    permissionGeneration: number,
+  ): boolean {
     try {
       const current = this.dependencies.vectors.queryAdmission();
       const profile = this.profile(current);
-      const access = profile === null ? null : this.access(profile);
+      const access = profile === null ? null : this.access(profile, purpose);
       return sameVectorAdmission(current, admission) && access?.permissionId === permissionId && access.permissionGeneration === permissionGeneration;
     } catch (error) {
       if (error instanceof VectorGenerationUnavailable || error instanceof VectorGenerationStale) return false;
