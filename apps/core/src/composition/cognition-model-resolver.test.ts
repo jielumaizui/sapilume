@@ -3,7 +3,7 @@ import type { CognitionModelPort } from '../modules/cognition/cognition-model-po
 import { freezeModelDestination, type CognitionModelProfile } from '../modules/user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import { createCognitionModelResolver } from './cognition-model-resolver.js';
+import { createCognitionModelPreviewResolver, createCognitionModelResolver } from './cognition-model-resolver.js';
 
 const destinationA = freezeModelDestination('https://a.example/v1/chat/completions')!;
 const destinationB = freezeModelDestination('https://b.example/v1/chat/completions')!;
@@ -45,6 +45,21 @@ function profile(input: {
 }
 
 describe('Cognition exact model resolver', () => {
+  it('resolves only the exact verified preview B while production stays on active A', async () => {
+    const a = profile({ id: 'a', destination: destinationA, state: 'active' });
+    const b = profile({ id: 'b', destination: destinationB, state: 'verified' });
+    let profiles = [a, b];
+    const dependencies = { profiles: () => profiles, readCredential: async () => 'secret', adapterFor: () => adapter };
+    const production = createCognitionModelResolver(dependencies);
+    const preview = createCognitionModelPreviewResolver(dependencies);
+    expect((await production(null))?.profileId).toBe('a');
+    expect((await preview({ profileId: 'b', generation: 1 }))?.profileId).toBe('b');
+    expect(await preview({ profileId: 'b', generation: 2 })).toBeNull();
+    profiles = [a, { ...b, state: 'candidate' }];
+    expect(await preview({ profileId: 'b', generation: 1 })).toBeNull();
+    expect((await production(null))?.profileId).toBe('a');
+  });
+
   it
     .skipIf(process.platform !== 'win32')
     .each(

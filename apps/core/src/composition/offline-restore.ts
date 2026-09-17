@@ -101,6 +101,7 @@ export async function restoreOfflineBackup(input: {
       currentDb,
       installationId,
       controlCenterPort,
+      credentials: input.platform.credentials,
     });
     new SqliteInstallationRepository(staged.stagingDb).bindActivePair({
       installationId,

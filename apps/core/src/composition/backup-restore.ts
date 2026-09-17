@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, statSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -512,7 +513,13 @@ export async function stageRestoredDatabase(
   }
 }
 
-export function reconcileStagedRestore(input: { staged: StagedRestore; currentDb: SqliteDatabase | null; installationId: string; controlCenterPort: number }): {
+export function reconcileStagedRestore(input: {
+  staged: StagedRestore;
+  currentDb: SqliteDatabase | null;
+  installationId: string;
+  controlCenterPort: number;
+  credentials?: SecureCredentialStore;
+}): {
   outcome: 'merged' | 'default-deny';
   snapshot: CurrentSecuritySnapshot | null;
 } {
@@ -524,6 +531,7 @@ export function reconcileStagedRestore(input: { staged: StagedRestore; currentDb
       current: snapshot,
       installationId: input.installationId,
       controlCenterPort: input.controlCenterPort,
+      credentialPresent: (credentialRef) => input.credentials?.isPresent?.(modelProfileCredentialService('LLM'), credentialRef) ?? false,
     });
     return { outcome: result.outcome, snapshot };
   } catch (error) {

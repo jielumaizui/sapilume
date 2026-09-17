@@ -15,7 +15,7 @@ import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-r
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { defaultMigrationsDir } from '../composition/paths.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import { UserControl } from '../modules/user-control/user-control.js';
+import { ModelProfileBackupLimitReached, ModelProfileProtected, UserControl } from '../modules/user-control/user-control.js';
 import { canonicalModelDestinationJson } from '../modules/user-control/user-control-contract.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
@@ -220,6 +220,11 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  const currentModelProfile = (role: 'LLM' | 'EMBEDDING' | 'RERANKER') => {
+    const profiles = service.modelRoleProfiles(role);
+    return profiles.active ?? profiles.backups[0] ?? null;
+  };
+
   async function createCandidate(
     endpointUrl: string,
     overrides: Partial<{
@@ -259,7 +264,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         canonicalModelDestinationJson(verified.destination),
       )},"limits":{"inputBudgetTokens":4096,"kind":"LLM",` + `"outputBudgetTokens":1024,"timeoutMs":30000},"modelId":"qwen3-synthetic"}`;
     expect(verified.capabilityFingerprint).toBe(`sha256:${createHash('sha256').update(capabilityBytes, 'utf8').digest('hex')}`);
-    expect(service.currentModelProfile('LLM')).toMatchObject({
+    expect(currentModelProfile('LLM')).toMatchObject({
       role: 'LLM',
       profileId: candidate.profileId,
       state: 'verified',
@@ -300,6 +305,75 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       ModelProfileVerificationStale,
     );
     expect(userControl.listCognitionModelProfiles().find((profile) => profile.state === 'active')?.profileId).toBe(first.profileId);
+  });
+
+  it('keeps active A visible while B is prepared, bounds backups, and retires only an exact unprotected backup', async () => {
+    const a = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    await service.smokeModelProfile({ role: 'LLM', profileId: a.profileId });
+    await service.activateModelProfile({ role: 'LLM', profileId: a.profileId, expectedGeneration: 1 });
+    const b = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    const c = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    const roles = service.modelRoleProfiles('LLM');
+    expect(roles.active?.profileId).toBe(a.profileId);
+    expect(roles.backups.map((profile) => profile.profileId)).toEqual(expect.arrayContaining([b.profileId, c.profileId]));
+    expect(service.modelProfileById('LLM', b.profileId).state).toBe('candidate');
+    await expect(createCandidate(`${server.baseUrl}/v1/chat/completions`)).rejects.toBeInstanceOf(ModelProfileBackupLimitReached);
+    await service.removeBackup({ role: 'LLM', profileId: b.profileId, expectedGeneration: 1 });
+    expect(service.modelRoleProfiles('LLM').backups.map((profile) => profile.profileId)).toEqual([c.profileId]);
+    expect(userControl.llmRoleActivation()).toMatchObject({
+      origin: 'MANUAL',
+      manualBaseProfileId: a.profileId,
+      manualBaseGeneration: 1,
+      revision: 1,
+    });
+    const edited = await service.saveModelProfile({
+      role: 'LLM',
+      profileId: a.profileId,
+      expectedGeneration: 1,
+      endpointUrl: `${server.baseUrl}/v1/chat/completions`,
+      modelId: 'manual-edited',
+      credential: { action: 'keep' },
+      limits: { kind: 'LLM', inputBudgetTokens: 4096, outputBudgetTokens: 1024, timeoutMs: 30_000 },
+    });
+    expect(userControl.llmRoleActivation()).toMatchObject({
+      origin: 'MANUAL',
+      manualBaseProfileId: a.profileId,
+      manualBaseGeneration: 1,
+      revision: 2,
+    });
+    await expect(service.removeBackup({ role: 'LLM', profileId: a.profileId, expectedGeneration: edited.generation })).rejects.toBeInstanceOf(
+      ModelProfileProtected,
+    );
+  });
+
+  it('treats an explicit selection of the currently EV-active B as a manual override', async () => {
+    const a = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    await service.smokeModelProfile({ role: 'LLM', profileId: a.profileId });
+    await service.activateModelProfile({ role: 'LLM', profileId: a.profileId, expectedGeneration: 1 });
+    const b = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    await service.smokeModelProfile({ role: 'LLM', profileId: b.profileId });
+    expect(
+      new SqliteModelProfileRepository(db).activateProfile({
+        profileId: b.profileId,
+        expectedGeneration: 1,
+        origin: 'EVOLUTION',
+        activationId: 'approved-b',
+      }),
+    ).toBe(true);
+    expect(userControl.llmRoleActivation()).toMatchObject({ origin: 'EVOLUTION', manualBaseProfileId: a.profileId, revision: 2 });
+    await service.activateModelProfile({ role: 'LLM', profileId: b.profileId, expectedGeneration: 1 });
+    expect(userControl.llmRoleActivation()).toMatchObject({ origin: 'MANUAL', manualBaseProfileId: b.profileId, revision: 3 });
+  });
+
+  it('keeps A active when the repository activation CAS rejects stale B', async () => {
+    const a = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    await service.smokeModelProfile({ role: 'LLM', profileId: a.profileId });
+    await service.activateModelProfile({ role: 'LLM', profileId: a.profileId, expectedGeneration: 1 });
+    const b = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    await service.smokeModelProfile({ role: 'LLM', profileId: b.profileId });
+    expect(new SqliteModelProfileRepository(db).activateProfile({ profileId: b.profileId, expectedGeneration: 2, origin: 'MANUAL' })).toBe(false);
+    expect(service.modelRoleProfiles('LLM').active?.profileId).toBe(a.profileId);
+    expect(userControl.llmRoleActivation().revision).toBe(1);
   });
 
   it('invalidates the smoke receipt when the candidate changes: edit bumps generation and returns to unverified', async () => {
@@ -432,7 +506,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       smokedAtMs: Date.now(),
       capabilityFingerprint: `sha256:${'0'.repeat(64)}`,
     });
-    const verified = service.currentModelProfile('LLM');
+    const verified = currentModelProfile('LLM');
     if (verified === null) throw new Error('verified profile missing');
     expect(verified.remoteProcessingGrants).toEqual([]);
     const userId = userControl.getState().userId;
@@ -450,7 +524,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         }),
       });
     }
-    expect(service.currentModelProfile('LLM')?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION', 'EVOLUTION_EVALUATION']);
+    expect(currentModelProfile('LLM')?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION', 'EVOLUTION_EVALUATION']);
   });
 
   it('reports the REMOTE grant hint from the real scoped eligibility truth', async () => {
@@ -484,7 +558,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         destinationFingerprint: activated.destinationFingerprint,
       }),
     });
-    const hinted = service.currentModelProfile('LLM');
+    const hinted = currentModelProfile('LLM');
     expect(hinted?.state).toBe('active');
     expect(hinted?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION']);
     // Editing the profile bumps the generation; the old grant stops matching.
@@ -497,8 +571,8 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credential: { action: 'keep' },
       limits: { kind: 'LLM', inputBudgetTokens: 4096, outputBudgetTokens: 1024, timeoutMs: 30_000 },
     });
-    expect(service.currentModelProfile('LLM')?.remoteProcessingGrants).toBeNull();
-    const edited = service.currentModelProfile('LLM')!;
+    expect(currentModelProfile('LLM')?.remoteProcessingGrants).toBeNull();
+    const edited = currentModelProfile('LLM')!;
     const eligibility = dataLifecycle.checkEligibility({
       useKind: 'MODEL_PROCESSING',
       userId,
@@ -522,7 +596,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credential: { action: 'clear' },
       limits: { kind: 'EMBEDDING', dimension: 1536, timeoutMs: 30_000 },
     });
-    expect(service.currentModelProfile('EMBEDDING')).toMatchObject({
+    expect(currentModelProfile('EMBEDDING')).toMatchObject({
       profileId: embedding.profileId,
       limits: { kind: 'EMBEDDING', dimension: 1536 },
     });
@@ -545,7 +619,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         destinationFingerprint: active.destinationFingerprint,
       }),
     });
-    expect(service.currentModelProfile('EMBEDDING')?.remoteProcessingGrants).toEqual(['EMBEDDING_INDEX']);
+    expect(currentModelProfile('EMBEDDING')?.remoteProcessingGrants).toEqual(['EMBEDDING_INDEX']);
     dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: userControl.getState().userId,
@@ -558,7 +632,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         destinationFingerprint: active.destinationFingerprint,
       }),
     });
-    expect(service.currentModelProfile('EMBEDDING')?.remoteProcessingGrants).toEqual(['EMBEDDING_INDEX', 'EMBEDDING_QUERY']);
+    expect(currentModelProfile('EMBEDDING')?.remoteProcessingGrants).toEqual(['EMBEDDING_INDEX', 'EMBEDDING_QUERY']);
     const reranker = await service.saveModelProfile({
       role: 'RERANKER',
       endpointUrl: 'https://models.example.com/v1/rerank',
@@ -585,7 +659,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         destinationFingerprint: rerankerActive.destinationFingerprint,
       }),
     });
-    expect(service.currentModelProfile('RERANKER')).toMatchObject({
+    expect(currentModelProfile('RERANKER')).toMatchObject({
       state: 'active',
       limits: { kind: 'RERANKER', candidateLimit: 48 },
       remoteProcessingGrants: ['RERANK'],

@@ -3,6 +3,7 @@ import type { BehaviorPolicyBundle } from './behavior-policy.js';
 import type { CognitionRetryObservation } from './cognition-retry-comparison.js';
 import type { EvolutionRetryRepository } from './evolution-retry-persistence-contract.js';
 import type { EvolutionGuidanceShadowRepository } from './evolution-guidance-shadow-contract.js';
+import type { EvolutionModelRouteRepository } from './evolution-model-route-persistence-contract.js';
 import type { ContextRenewalInput, ContextRequalificationInput } from './evolution-renewal-contract.js';
 import type { EvolutionDependency, FrozenContextEvaluationUnit } from './evolution-evidence-contract.js';
 export type { EvolutionDependency, FrozenContextEvaluationUnit } from './evolution-evidence-contract.js';
@@ -27,7 +28,7 @@ export interface EvolutionAttemptIdentity {
   readonly claimToken: string;
   readonly unitKey: string;
   readonly arm: 'BASELINE' | 'CANDIDATE' | 'SHARED' | 'QUALIFICATION' | 'PROPOSAL';
-  readonly callKind: 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION' | 'GUIDANCE_PROPOSAL' | 'CG_INTERPRETATION';
+  readonly callKind: 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION' | 'GUIDANCE_PROPOSAL' | 'CG_INTERPRETATION' | 'CG_CONSOLIDATION';
   readonly roundNo: number;
   readonly ordinal: number;
   readonly profileId: string;
@@ -38,7 +39,7 @@ export interface EvolutionAttemptIdentity {
   readonly budgetRevision: number;
 }
 
-export interface EvolutionRepository extends EvolutionRetryRepository, EvolutionGuidanceShadowRepository {
+export interface EvolutionRepository extends EvolutionRetryRepository, EvolutionGuidanceShadowRepository, EvolutionModelRouteRepository {
   currentModelBudgetRevision(): number;
   modelCallBudget(
     workId: string,
@@ -111,7 +112,7 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly baselineCandidateId: string | null;
     readonly baselineEvaluationId: string | null;
     readonly suspendedEvaluationId: string | null;
-    readonly target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1';
+    readonly target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1';
     readonly profileBindingDigest: string | null;
     readonly cognitionUserMaxRounds: number | null;
     readonly baselinePolicyRevision: number;
@@ -204,6 +205,7 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly candidateId: string;
     readonly evaluationId: string;
     readonly contextQaEvaluationId: string | null;
+    readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly approvalId: string;
     readonly nowMs: number;
   }): number;
@@ -214,6 +216,7 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly baselineEvaluationId: string;
     readonly evaluationId: string;
     readonly contextQaEvaluationId: string | null;
+    readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly approvalId: string;
     readonly nowMs: number;
   }): number;
@@ -310,6 +313,7 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly programmeId: string;
     readonly expectedEvaluationId: string;
     readonly previous: { readonly candidateId: string; readonly evaluationId: string; readonly approvalId: string } | null;
+    readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly reasonCode: string;
     readonly nowMs: number;
   }): 'PREVIOUS' | 'BASELINE' | 'STALE';
@@ -382,7 +386,7 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly candidateResultJson: string | null;
     readonly judgmentRef: string | null;
     readonly groupId: string;
-    readonly consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY';
+    readonly consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY' | 'MODEL_ROUTE_INTERPRETATION' | 'MODEL_ROUTE_CONSOLIDATION' | 'MODEL_ROUTE_QA';
   }[];
   contextCandidateQaRows(evaluationId: string): readonly {
     readonly split: 'TRAINING' | 'VERIFICATION';
@@ -514,6 +518,10 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly mode: 'OFFLINE' | 'SHADOW';
     readonly sourceEvaluationId: string | null;
     readonly intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
+    readonly target: string;
+    readonly consumer: string | null;
+    readonly baselineProfileRef: { readonly profileId: string; readonly generation: number } | null;
+    readonly candidateProfileRef: { readonly profileId: string; readonly generation: number } | null;
   } | null;
   continueCognitionPreviewRound(input: {
     readonly workId: string;
@@ -601,6 +609,10 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
     readonly programmeId: string;
     readonly mode: 'OFFLINE' | 'SHADOW';
     readonly intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
+    readonly target: string;
+    readonly consumer: string | null;
+    readonly baselineProfileRef: { readonly profileId: string; readonly generation: number } | null;
+    readonly candidateProfileRef: { readonly profileId: string; readonly generation: number } | null;
     readonly ordinal: number;
     readonly nextStep: 'SELECT' | 'RERANK_BASELINE' | 'RERANK_CANDIDATE' | 'QA_BASELINE' | 'QA_CANDIDATE' | 'QUALIFY_CANDIDATE' | 'SETTLE';
     readonly qualificationProgressJson: string | null;
@@ -685,8 +697,8 @@ export interface EvolutionRepository extends EvolutionRetryRepository, Evolution
   ): boolean;
   failEvaluationClaim(workId: string, claimToken: string, nowMs: number, errorCode: string): void;
   invalidateDependencies(input: {
-    readonly owner: 'SE' | 'AR' | 'CT' | 'DL';
-    readonly refKind: 'SOURCE' | 'RUN' | 'PACK' | 'GRANT';
+    readonly owner: 'SE' | 'AR' | 'CT' | 'DL' | 'UC';
+    readonly refKind: 'SOURCE' | 'RUN' | 'PACK' | 'GRANT' | 'MODEL_PROFILE';
     readonly refId: string;
     readonly reasonCode: string;
     readonly nowMs: number;

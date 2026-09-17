@@ -26,14 +26,20 @@ type AttemptRow = {
   destinationFingerprint: string;
 };
 
-export function readCognitionFailureTraces(db: SqliteDatabase, limit: number, afterSeq?: number): readonly CognitionFailureTrace[] {
+export function readCognitionFailureTraces(
+  db: SqliteDatabase,
+  limit: number,
+  afterSeq?: number,
+  operationKind: 'INTERPRETATION' | 'CONSOLIDATION' = 'INTERPRETATION',
+): readonly CognitionFailureTrace[] {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('COGNITION_TRACE_LIMIT_INVALID');
   if (afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < 0)) throw new Error('COGNITION_TRACE_CURSOR_INVALID');
   const operations = db
     .all<OperationJoinRow>(
-      `${OPERATION_SELECT} WHERE operation.operation_kind = 'INTERPRETATION' AND operation.state IN ('completed', 'failed')
+      `${OPERATION_SELECT} WHERE operation.operation_kind = ? AND operation.state IN ('completed', 'failed')
        ${afterSeq === undefined ? '' : 'AND operation.terminal_seq > ?'}
        ORDER BY operation.terminal_seq ${afterSeq === undefined ? 'DESC' : 'ASC'} LIMIT ?`,
+      operationKind,
       ...(afterSeq === undefined ? [] : [afterSeq]),
       limit,
     )
@@ -45,9 +51,10 @@ export function readCognitionFailureTraces(db: SqliteDatabase, limit: number, af
     `SELECT operation_id AS operationId, model_call_id AS modelCallId, round_no AS roundNo, status,
             input_binding_digest AS inputBindingDigest, attempt_limit AS attemptLimit, repair_limit AS repairLimit,
             http_attempts AS httpAttempts, repair_used AS repairUsed, latency_ms AS latencyMs
-     FROM cg_model_calls WHERE operation_id IN (${placeholders}) AND call_kind = 'INTERPRETATION'
+     FROM cg_model_calls WHERE operation_id IN (${placeholders}) AND call_kind = ?
      ORDER BY operation_id, round_no, model_call_id`,
     ...ids,
+    operationKind,
   );
   const attempts = db.all<AttemptRow>(
     `SELECT operation_id AS operationId, model_call_id AS modelCallId, round_no AS roundNo, ordinal, state, profile_id AS profileId,

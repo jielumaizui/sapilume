@@ -186,7 +186,6 @@ export interface AgentRuntimeRepository {
     outcome: 'RECORDED' | 'ALREADY_RECORDED' | 'REPORT_CONFLICT' | 'RUN_NOT_FOUND' | 'EXPOSURE_NOT_FOUND' | 'NOT_APPLICABLE';
     handoff: ContextDeliveryResult['handoff'] | null;
   };
-  recordRunStopResult(runId: string, result: string): boolean;
   detachAllOpenRuns(): number;
   detachRunsForAgentSession(input: {
     agentRegistrationId: string;
@@ -240,11 +239,13 @@ export class AgentRuntime {
       readonly snapshot: (nowMs: number) => ContextPolicySnapshot | null;
       readonly resolve: (record: RunCoordinationRecord, nowMs: number) => (ContextSelectionPolicy & { readonly qaPayloadDigest: string }) | null;
     },
+    private readonly modelSwitchRevision?: (() => number) | undefined,
   ) {
     this.feedback = new AgentRunFeedback(repository.runFeedback);
     this.controls = new AgentRunControls({
       end: (input) => this.withActiveRun(input.runId, 'RUN_NOT_FOUND', () => repository.runControls.end(input)),
       dismiss: (input) => this.withActiveRun(input.runId, 'RUN_NOT_FOUND', () => repository.runControls.dismiss(input)),
+      recordStopResult: (runId, result) => this.withActiveRun(runId, false, () => repository.runControls.recordStopResult(runId, result)),
     });
   }
 
@@ -607,6 +608,7 @@ export class AgentRuntime {
         durationMs: Math.trunc(performance.now() - startedAt),
       };
     } catch (error) {
+      this.context.releasePrepared?.(exposureId);
       if (error instanceof ContextDeadlineExceeded) {
         return { timedOut: true };
       }
@@ -738,6 +740,7 @@ export class AgentRuntime {
   }
 
   private resolveContextPolicy(record: RunCoordinationRecord): (ContextSelectionPolicy & { readonly qaPayloadDigest?: string }) | null {
+    if (this.modelSwitchRevision !== undefined && record.modelSwitchRevision !== this.modelSwitchRevision()) return null;
     if (
       record.policyCandidateId === null ||
       record.policyEvaluationId === null ||
@@ -773,6 +776,7 @@ export class AgentRuntime {
       deletionGenerationObserved: initialContext.deletionGenerationObserved,
       ...budget,
       policy: this.contextPolicy?.snapshot(Date.now()) ?? null,
+      modelSwitchRevision: this.modelSwitchRevision?.() ?? 0,
       observability: 'OBSERVABLE',
       state: 'OPEN',
     };
@@ -784,7 +788,7 @@ export class AgentRuntime {
       outcome: 'UNSUPPORTED_BY_CONNECTOR',
       detail: "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
     };
-    if (!this.withActiveRun(runId, false, () => this.repository.recordRunStopResult(runId, result.outcome))) throw new AgentRuntimeRunUnknown(runId);
+    if (!this.controls.recordStopResult(runId, result.outcome)) throw new AgentRuntimeRunUnknown(runId);
     return result;
   }
 }

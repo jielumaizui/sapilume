@@ -49,6 +49,12 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       programmeId: string;
       mode: 'OFFLINE' | 'SHADOW';
       intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
+      target: string;
+      consumer: string | null;
+      baselineProfileId: string | null;
+      baselineProfileGeneration: number | null;
+      candidateProfileId: string | null;
+      candidateProfileGeneration: number | null;
       ordinal: number;
       nextStep: 'SELECT' | 'RERANK_BASELINE' | 'RERANK_CANDIDATE' | 'QA_BASELINE' | 'QA_CANDIDATE' | 'QUALIFY_CANDIDATE' | 'SETTLE';
       qualificationProgressJson: string | null;
@@ -57,7 +63,11 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       validUntilMs: number;
     }>(
       `SELECT evaluation.evaluation_id AS evaluationId, evaluation.programme_id AS programmeId, evaluation.mode,
-              evaluation.intent,
+              evaluation.intent, evaluation.target, json_extract(unit.refs_json, '$.consumer') AS consumer,
+              json_extract(evaluation.activation_precondition_json, '$.baselineProfile.profileId') AS baselineProfileId,
+              json_extract(evaluation.activation_precondition_json, '$.baselineProfile.generation') AS baselineProfileGeneration,
+              json_extract(evaluation.execution_binding_json, '$.candidateProfile.profileId') AS candidateProfileId,
+              json_extract(evaluation.execution_binding_json, '$.candidateProfile.generation') AS candidateProfileGeneration,
               work.current_unit_ordinal AS ordinal, work.next_step AS nextStep,
               work.qualification_progress_json AS qualificationProgressJson,
               candidate.bundle_json AS candidateBundleJson,
@@ -66,18 +76,33 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
        FROM ev_work AS work
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
        JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+       LEFT JOIN ev_evaluation_units AS unit ON unit.evaluation_id = evaluation.evaluation_id
+         AND unit.ordinal = work.current_unit_ordinal
        WHERE work.work_id = ? AND work.claim_token = ? AND work.state = 'CLAIMED'`,
       workId,
       claimToken,
     );
-    return row ?? null;
+    if (row === undefined) return null;
+    return {
+      ...row,
+      baselineProfileRef:
+        row.baselineProfileId === null || row.baselineProfileGeneration === null
+          ? null
+          : { profileId: row.baselineProfileId, generation: row.baselineProfileGeneration },
+      candidateProfileRef:
+        row.candidateProfileId === null || row.candidateProfileGeneration === null
+          ? null
+          : { profileId: row.candidateProfileId, generation: row.candidateProfileGeneration },
+    };
   }
 
   saveModelSelectionCut(input: Parameters<EvolutionRepository['saveModelSelectionCut']>[0]): boolean {
     return this.db.transaction(() => {
       if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
-      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string }>(
-        `SELECT evaluation_id, current_unit_ordinal, next_step FROM ev_work WHERE work_id = ?`,
+      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string; intent: string }>(
+        `SELECT work.evaluation_id, work.current_unit_ordinal, work.next_step, evaluation.intent
+         FROM ev_work AS work JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+         WHERE work.work_id = ?`,
         input.workId,
       );
       if (work?.current_unit_ordinal !== input.ordinal || work.next_step !== 'SELECT') return false;
@@ -108,8 +133,9 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       }
       const released = this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
-           next_step = 'RERANK_BASELINE', wait_reason = NULL, next_due_at_ms = ?
+           next_step = ?, wait_reason = NULL, next_due_at_ms = ?
          WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
+        work.intent === 'RENEW_ACTIVE' ? 'RERANK_CANDIDATE' : 'RERANK_BASELINE',
         input.nowMs,
         input.workId,
         input.claimToken,
@@ -138,8 +164,10 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   saveModelRerank(input: Parameters<EvolutionRepository['saveModelRerank']>[0]): boolean {
     return this.db.transaction(() => {
       if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
-      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string }>(
-        'SELECT evaluation_id, current_unit_ordinal, next_step FROM ev_work WHERE work_id = ?',
+      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string; intent: string }>(
+        `SELECT work.evaluation_id, work.current_unit_ordinal, work.next_step, evaluation.intent
+         FROM ev_work AS work JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+         WHERE work.work_id = ?`,
         input.workId,
       );
       const expectedStep = input.arm === 'BASELINE' ? 'RERANK_BASELINE' : 'RERANK_CANDIDATE';
@@ -161,7 +189,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
            wait_reason = NULL, next_step = ?, next_due_at_ms = ?
          WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
-        input.arm === 'BASELINE' ? 'RERANK_CANDIDATE' : 'QA_BASELINE',
+        input.arm === 'BASELINE' ? 'RERANK_CANDIDATE' : work.intent === 'RENEW_ACTIVE' ? 'QA_CANDIDATE' : 'QA_BASELINE',
         input.nowMs,
         input.workId,
         input.claimToken,
@@ -174,8 +202,10 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   saveModelListResult(input: Parameters<EvolutionRepository['saveModelListResult']>[0]): boolean {
     return this.db.transaction(() => {
       if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
-      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string }>(
-        'SELECT evaluation_id, current_unit_ordinal, next_step FROM ev_work WHERE work_id = ?',
+      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string; intent: string }>(
+        `SELECT work.evaluation_id, work.current_unit_ordinal, work.next_step, evaluation.intent
+         FROM ev_work AS work JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+         WHERE work.work_id = ?`,
         input.workId,
       );
       const expectedStep = input.arm === 'BASELINE' ? 'QA_BASELINE' : 'QA_CANDIDATE';
@@ -196,22 +226,14 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
         ).changes !== 1
       )
         return false;
-      const nextOrdinal = input.ordinal + 1;
-      const more =
-        input.arm === 'CANDIDATE' &&
-        this.db.get(
-          `SELECT 1 FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?
-          AND json_extract(refs_json, '$.consumer') IS NULL`,
-          work.evaluation_id,
-          nextOrdinal,
-        ) !== undefined;
+      const next = input.arm === 'CANDIDATE' ? this.nextEvaluationUnit(work.evaluation_id, input.ordinal, work.intent) : null;
       const changed = this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
            current_unit_ordinal = ?, next_step = ?, qualification_progress_json = NULL,
            wait_reason = NULL, next_due_at_ms = ?
          WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
-        input.arm === 'BASELINE' ? input.ordinal : nextOrdinal,
-        input.arm === 'BASELINE' ? 'QA_CANDIDATE' : more ? 'SELECT' : 'SETTLE',
+        next?.ordinal ?? input.ordinal,
+        input.arm === 'BASELINE' ? 'QA_CANDIDATE' : (next?.step ?? 'SETTLE'),
         input.nowMs,
         input.workId,
         input.claimToken,
@@ -245,8 +267,9 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   skipModelUnit(input: Parameters<EvolutionRepository['skipModelUnit']>[0]): boolean {
     return this.db.transaction(() => {
       if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
-      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number }>(
-        `SELECT evaluation_id, current_unit_ordinal FROM ev_work WHERE work_id = ?`,
+      const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; intent: string }>(
+        `SELECT work.evaluation_id, work.current_unit_ordinal, evaluation.intent FROM ev_work AS work
+         JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id WHERE work.work_id = ?`,
         input.workId,
       );
       if (work?.current_unit_ordinal !== input.ordinal) return false;
@@ -258,21 +281,14 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
         input.ordinal,
       ).changes;
       if (invalidated !== 1) throw new Error('EVOLUTION_MODEL_UNIT_STALE');
-      const nextOrdinal = input.ordinal + 1;
-      const more =
-        this.db.get(
-          `SELECT 1 FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?
-        AND json_extract(refs_json, '$.consumer') IS NULL`,
-          work.evaluation_id,
-          nextOrdinal,
-        ) !== undefined;
+      const next = this.nextEvaluationUnit(work.evaluation_id, input.ordinal, work.intent);
       const released = this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
            current_unit_ordinal = ?, next_step = ?, qualification_progress_json = NULL,
            wait_reason = NULL, next_due_at_ms = ?
          WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
-        nextOrdinal,
-        more ? 'SELECT' : 'SETTLE',
+        next?.ordinal ?? input.ordinal,
+        next?.step ?? 'SETTLE',
         input.nowMs,
         input.workId,
         input.claimToken,
@@ -406,8 +422,8 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
           OR (work.next_step = 'RERANK_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind = 'RERANK')
           OR (work.next_step = 'QA_BASELINE' AND attempt.arm = 'BASELINE' AND attempt.call_kind = 'EVIDENCE_QA')
           OR (work.next_step = 'QA_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind = 'EVIDENCE_QA')
-          OR (work.next_step = 'CG_BASELINE' AND attempt.arm = 'BASELINE' AND attempt.call_kind = 'CG_INTERPRETATION')
-          OR (work.next_step = 'CG_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind = 'CG_INTERPRETATION')
+          OR (work.next_step = 'CG_BASELINE' AND attempt.arm = 'BASELINE' AND attempt.call_kind IN ('CG_INTERPRETATION', 'CG_CONSOLIDATION'))
+          OR (work.next_step = 'CG_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind IN ('CG_INTERPRETATION', 'CG_CONSOLIDATION'))
           OR (work.next_step = 'QUALIFY_CANDIDATE' AND attempt.arm = 'QUALIFICATION' AND attempt.call_kind = 'QA_QUALIFICATION'
               AND attempt.ordinal = CAST(json_extract(work.qualification_progress_json, '$.nextCaseIndex') AS INTEGER) + 1))
     ) OR (work.kind = 'PROPOSAL' AND EXISTS (

@@ -273,11 +273,17 @@ export function ModelProfileCard({
   platform,
   role,
   initialProfile,
+  cardKey,
+  removable = false,
+  onChanged,
 }: {
   locale: Locale;
   platform: ControlCenterSession['platform'];
   role: ModelRole;
   initialProfile: ModelProfileView | null;
+  cardKey?: string;
+  removable?: boolean;
+  onChanged?: () => void;
 }) {
   const [editor, setEditor] = useState(() => modelProfileEditor(initialProfile, role));
   const [vectorStatus, setVectorStatus] = useState<VectorIndexStatusResponse | null>(null);
@@ -519,6 +525,7 @@ export function ModelProfileCard({
       if (!request.accepts()) return;
       setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, next, role) : current));
       if (request.accepts()) setNotice(t('settingsModelSaved', locale));
+      if (request.accepts()) onChanged?.();
     });
   };
 
@@ -533,6 +540,7 @@ export function ModelProfileCard({
       if (!request.accepts()) return;
       setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, next, role) : current));
       if (request.accepts()) setNotice(t('settingsModelSmokePassed', locale));
+      if (request.accepts()) onChanged?.();
     });
   };
 
@@ -547,6 +555,7 @@ export function ModelProfileCard({
       if (!request.accepts()) return;
       setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, next, role) : current));
       if (request.accepts()) setNotice(t('settingsModelActivated', locale));
+      if (request.accepts()) onChanged?.();
     });
   };
 
@@ -573,9 +582,10 @@ export function ModelProfileCard({
         modelPurpose: purpose,
       });
       if (!request.accepts()) return;
-      const refreshed = await userControlClient.modelProfile(role);
+      const refreshed = await userControlClient.modelProfileById(role, submitted.profile.profileId);
       if (!request.accepts()) return;
-      setEditor((current) => (request.accepts() && refreshed !== null ? adoptModelProfileResult(current, submitted, refreshed, role) : current));
+      setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, refreshed, role) : current));
+      if (request.accepts()) onChanged?.();
       if (role === 'EMBEDDING') {
         const vectorRequest = beginRequest('vector', true);
         try {
@@ -605,6 +615,15 @@ export function ModelProfileCard({
       setNotice(status.readiness === 'CURRENT' ? t('settingsEmbeddingRebuildCompleted', locale) : t('settingsEmbeddingRebuildStarted', locale));
     });
 
+  const remove = () => {
+    const submitted = editor.profile;
+    return run('remove', 'profile', async (request) => {
+      if (submitted === null) return;
+      await userControlClient.removeModelProfile(role, submitted.profileId, submitted.generation);
+      if (request.accepts()) onChanged?.();
+    });
+  };
+
   const stateText = (state: ModelProfileView['state']): string => {
     if (state === 'verified') return t('settingsModelStateVerified', locale);
     if (state === 'active') return t('settingsModelStateActive', locale);
@@ -624,13 +643,13 @@ export function ModelProfileCard({
   return (
     <section
       className={`${styles.languageCard} ${styles.modelRoleCard}`}
-      aria-labelledby={`model-profile-heading-${role.toLowerCase()}`}
-      data-testid={`model-profile-${role.toLowerCase()}`}
+      aria-labelledby={`model-profile-heading-${role.toLowerCase()}${cardKey === undefined ? '' : `-${cardKey}`}`}
+      data-testid={`model-profile-${role.toLowerCase()}${cardKey === undefined ? '' : `-${cardKey}`}`}
     >
       <div className={styles.modelRoleBar} aria-hidden="true" />
       <div>
         <p>{t('settingsModelEyebrow', locale)}</p>
-        <h2 id={`model-profile-heading-${role.toLowerCase()}`}>
+        <h2 id={`model-profile-heading-${role.toLowerCase()}${cardKey === undefined ? '' : `-${cardKey}`}`}>
           <span className={styles.modelRoleName}>{role}</span> <span className={styles.modelRoleTitle}>{t(copy.title, locale)}</span>
         </h2>
         <p>{t(copy.description, locale)}</p>
@@ -651,6 +670,11 @@ export function ModelProfileCard({
           <button type="button" disabled={busy !== null || profile === null || profile.state !== 'verified'} onClick={() => void activate()}>
             {t('settingsModelActivate', locale)}
           </button>
+          {removable && profile !== null && profile.state !== 'active' ? (
+            <button type="button" disabled={busy !== null} onClick={() => void remove()}>
+              {locale === 'zh' ? '移除备用' : 'Remove backup'}
+            </button>
+          ) : null}
           {profile !== null ? (
             <p className={styles.scopeHint} data-testid="model-profile-state">
               <span aria-hidden="true">{stateIcon(profile.state)} </span>

@@ -199,7 +199,7 @@ export class SqliteEvolutionRepositoryPolicy {
         baselinePolicyRevision: number;
         baselineEvaluationId: string | null;
         suspendedEvaluationId: string | null;
-        target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1';
+        target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1';
         profileBindingDigest: string | null;
         cognitionUserMaxRounds: number | null;
         intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
@@ -233,7 +233,7 @@ export class SqliteEvolutionRepositoryPolicy {
       evaluationId,
     );
     if (row === undefined) return null;
-    if (row.target === 'CONTEXT_SELECTION_V1') return evaluationId;
+    if (row.target === 'CONTEXT_SELECTION_V1' || row.target === 'SAPILUME_LLM_ROUTE_V1') return evaluationId;
     const binding = JSON.parse(row.bindingJson) as { contextQaEvaluationId?: unknown };
     return typeof binding.contextQaEvaluationId === 'string' ? binding.contextQaEvaluationId : null;
   }

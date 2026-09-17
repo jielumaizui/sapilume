@@ -12,9 +12,11 @@ import { sameContextEvidenceSpans } from './context-evidence-packager.js';
 import { CONTEXT_LIST_HEADER, isProtectedContextCandidate } from './context-policy-selection.js';
 import {
   evidenceAnswerRetrievalMode,
+  type EvidenceAnswerModelIdentityKind,
   type EvidenceAnswer,
   type EvidenceAnswerRetrievalMode,
   type EvaluationQaQualificationPlan,
+  type EvaluationQaProfileRef,
 } from './evidence-answer-contract.js';
 import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-terms.js';
 import { contextExclusionReason, renderContextContent, renderContextLine, renderContextSelection } from './context-selection-renderer.js';
@@ -47,6 +49,10 @@ export type ContextEvaluationPreview =
 
 export class ContextEvaluationRunner {
   constructor(protected readonly dependencies: ContextDependencies) {}
+
+  listEvaluationQaFrames(limit: number) {
+    return this.dependencies.repository.listEvaluationQaFrames(this.dependencies.nowMs(), limit);
+  }
 
   listOnlyByUserChoice(): boolean {
     return this.dependencies.evidenceAnswer.listOnlyByUserChoice();
@@ -203,6 +209,8 @@ export class ContextEvaluationRunner {
     readonly inputRef: ContextEvaluationInputRef;
     readonly selection: ContextCandidateSelection;
     readonly policyPayloadDigest: string;
+    readonly profileRef?: EvaluationQaProfileRef | undefined;
+    readonly modelIdentityKind?: EvidenceAnswerModelIdentityKind | undefined;
   }): EvaluationQaQualificationPlan | { readonly state: 'NOT_REQUIRED' | 'INPUT_UNAVAILABLE' } {
     if (input.inputRef.kind === 'CONTROLLED_NEW') {
       if (this.readEvaluationInput(input.inputRef) === null) return { state: 'INPUT_UNAVAILABLE' };
@@ -211,6 +219,8 @@ export class ContextEvaluationRunner {
         : this.dependencies.evidenceAnswer.evaluationQualificationPlan({
             mode: evidenceAnswerRetrievalMode(input.selection.retrievalTrace),
             policyPayloadDigest: input.policyPayloadDigest,
+            ...(input.profileRef === undefined ? {} : { profileRef: input.profileRef }),
+            ...(input.modelIdentityKind === undefined ? {} : { modelIdentityKind: input.modelIdentityKind }),
           });
     }
     const frame = this.dependencies.repository.readSamePoolFrame(input.inputRef.packId, this.dependencies.nowMs());
@@ -221,11 +231,17 @@ export class ContextEvaluationRunner {
     return this.dependencies.evidenceAnswer.evaluationQualificationPlan({
       mode: evidenceAnswerRetrievalMode(input.selection.retrievalTrace),
       policyPayloadDigest: input.policyPayloadDigest,
+      ...(input.profileRef === undefined ? {} : { profileRef: input.profileRef }),
+      ...(input.modelIdentityKind === undefined ? {} : { modelIdentityKind: input.modelIdentityKind }),
     });
   }
 
-  evaluationQaPlanForMode(mode: EvidenceAnswerRetrievalMode, policyPayloadDigest: string): EvaluationQaQualificationPlan {
-    return this.dependencies.evidenceAnswer.evaluationQualificationPlan({ mode, policyPayloadDigest });
+  evaluationQaPlanForMode(mode: EvidenceAnswerRetrievalMode, policyPayloadDigest: string, profileRef?: EvaluationQaProfileRef): EvaluationQaQualificationPlan {
+    return this.dependencies.evidenceAnswer.evaluationQualificationPlan({
+      mode,
+      policyPayloadDigest,
+      ...(profileRef === undefined ? {} : { profileRef }),
+    });
   }
 
   runEvaluationQualificationCase(input: Parameters<ContextDependencies['evidenceAnswer']['runEvaluationQualificationCase']>[0]): Promise<string | null> {
@@ -245,6 +261,7 @@ export class ContextEvaluationRunner {
     readonly deadlineMs: number;
     readonly signal: AbortSignal;
     readonly attempt: ModelAttemptObserver;
+    readonly profileRef?: EvaluationQaProfileRef | undefined;
   }): Promise<ContextEvaluationPreview> {
     this.assertBeforeDeadline(input.deadlineMs);
     const query = this.readEvaluationInput(input.inputRef);
@@ -294,6 +311,7 @@ export class ContextEvaluationRunner {
       ? this.dependencies.evidenceAnswer.evaluationQualificationPlan({
           mode: evidenceAnswerRetrievalMode(input.selection.retrievalTrace),
           policyPayloadDigest: input.policyPayloadDigest,
+          ...(input.profileRef === undefined ? {} : { profileRef: input.profileRef }),
         })
       : null;
     if (qa && qaPlan?.state !== 'QUALIFIED') return { state: 'INPUT_UNAVAILABLE', reason: 'QA_QUALIFICATION_REQUIRED' };

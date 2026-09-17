@@ -1,4 +1,4 @@
-import { modelProfileCredentialAccount, modelProfileCredentialService } from '@sapilume/contracts/credential-account';
+import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
@@ -12,7 +12,6 @@ import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
 import { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
-import { SqliteBehaviorApprovalRepository } from '../adapters/sqlite/behavior-approval-repository.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository, SqliteSettingsRepository } from '../adapters/sqlite/installation-repository.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
@@ -22,7 +21,6 @@ import { ApplicationCommandRouter } from '../application/application-command-rou
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
-import { ModelProfileService } from '../application/model-profiles.js';
 import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
 import { RunFeedbackCommand } from '../application/run-feedback-command.js';
 import { config } from '../config.js';
@@ -49,7 +47,6 @@ import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
 import { UserControl } from '../modules/user-control/user-control.js';
-import { BehaviorApproval } from '../modules/user-control/behavior-approval.js';
 import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { type ActivitySupportProjection, recordActivityWithAttention } from '../support/activity-log-support.js';
@@ -62,9 +59,9 @@ import type { ReadModelMaintenance } from '../support/read-models/read-model-mai
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { buildAgentAdapterStack } from './agent-adapter-stack.js';
 import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
-import { createCognitionModelResolver, currentCognitionModelIdentity } from './cognition-model-resolver.js';
-import { createEvolutionGuidanceResolver } from './evolution-guidance-resolver.js';
 import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
+import { createCognitionModelPreviewResolver, createCognitionModelResolver } from './cognition-model-resolver.js';
+import { buildEvolutionStack } from './core-evolution-composition.js';
 import { buildConfigurationStack } from './core-stack-configuration.js';
 import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import { buildEvidenceAnswer } from './evidence-answer-composition.js';
@@ -238,6 +235,7 @@ function buildAgentRuntime(
           nowMs,
         ) ?? null,
     },
+    () => userControl.llmRoleActivation().switchRevision,
   );
   return runtime;
 }
@@ -413,6 +411,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     },
   });
   let evolution: Evolution | null = null;
+  const cognitionModelResolverDependencies = {
+    profiles: () => userControl.listCognitionModelProfiles(),
+    readCredential: (credentialRef: string) => deps.credentials.read(modelProfileCredentialService('LLM'), credentialRef),
+    adapterFor: cognitionAdapterFactory,
+    allowActive: (profileId: string, generation: number) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
+  };
   // MODEL work owns cg_operations and resolves the active profile per round.
   const cognitionRepository = new SqliteCognitionRepository(database, readModelStore);
   const cognition: Cognition = new Cognition({
@@ -421,11 +425,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     workshopRepository: new CognitionWorkshopStore(database, cognitionRepository),
     sourceEvidence,
     dataLifecycle,
-    modelResolver: createCognitionModelResolver({
-      profiles: () => userControl.listCognitionModelProfiles(),
-      readCredential: (credentialRef) => deps.credentials.read(modelProfileCredentialService('LLM'), credentialRef),
-      adapterFor: cognitionAdapterFactory,
-    }),
+    modelResolver: createCognitionModelResolver(cognitionModelResolverDependencies),
+    modelProfileCurrent: (profileId, generation) => {
+      const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
+      return active?.profileId === profileId && active.generation === generation && (evolution?.eligibleActiveLlm(profileId, generation) ?? true);
+    },
+    previewModelResolver: createCognitionModelPreviewResolver(cognitionModelResolverDependencies),
     policy: {
       snapshot: (nowMs) => evolution?.snapshotCognitionPolicyForOperation(nowMs) ?? null,
       frozen: (snapshot, nowMs) => evolution?.frozenCognitionPolicy(snapshot, nowMs) ?? null,
@@ -552,9 +557,14 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     modelTransport: deps.modelTransport,
     vectorGeneration: cognitionVectorGeneration,
     policyPayloadDigest: () => baselineBehaviorDigest,
+    allowActiveLlm: (profileId, generation) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
   });
   const context = new Context({
     repository: contextRepository,
+    activeLlmProfile: () => {
+      const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
+      return active === undefined ? null : { profileId: active.profileId, generation: active.generation };
+    },
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
     evidenceAnswer,
@@ -562,46 +572,30 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     nowMs: () => Date.now(),
     deadlineNowMs: () => performance.now(),
   });
+  contextRepository.recoverInterruptedRoutePrepares();
   // Context maintenance never writes from the delivery prepare path.
   context.purgeExpired();
   const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, () => evolution);
-  evolution = new Evolution(
-    evolutionRepository,
+  const evolutionStack = buildEvolutionStack({
+    database,
+    repository: evolutionRepository,
     sourceEvidence,
     agentRuntime,
     context,
     dataLifecycle,
-    userControl.getState().userId,
-    new BehaviorApproval(new SqliteBehaviorApprovalRepository(database)),
+    userControl,
     configurationCatalog,
     cognition,
-    createEvolutionGuidanceResolver(userControl, dataLifecycle, deps.credentials, deps.modelTransport),
-    () => currentCognitionModelIdentity(userControl.listCognitionModelProfiles()),
-  );
-  contextConfiguration.attachPackRetentionInvalidation(() => evolution.invalidatePackRetention());
-  contextConfiguration.attachSelectionConfigurationInvalidation(() => evolution.invalidateForContextConfiguration());
-  cognitionRepository.attachWithdrawalInvalidation((cognitionId) => evolution.invalidateCognitionWithdrawal(cognitionId));
-  agentRuntime.attachContextShadowObserver((input) => evolution.captureContextShadowFrame(input));
-  const modelProfiles = new ModelProfileService({
-    userControl,
-    dataLifecycle,
+    contextConfiguration,
+    cognitionRepository,
     credentials: deps.credentials,
-    credentialServiceFor: modelProfileCredentialService,
-    credentialAccountFor: modelProfileCredentialAccount,
-    distillationReserves: () => configurationCatalog.effectiveDistillationReserves(),
+    modelTransport: deps.modelTransport,
     cognitionAdapterFactory,
     embeddingAdapterFactory,
     rerankerAdapterFactory,
-    transact: <T>(operation: () => T): T => database.transaction(operation),
-    onEvidenceAnswerAvailabilityChanged: () => evolution.invalidateForQaAvailability(),
   });
-  dataLifecycle.attachEvolutionInvalidation({
-    source: (sourceId) => evolution.invalidateSource(sourceId),
-    run: (runId) => evolution.invalidateRun(runId),
-    grant: (permissionId) => evolution.invalidateGrant(permissionId),
-    useGranted: (grant) => evolution.invalidateForNewGrant(grant),
-  });
-  dataLifecycle.attachAgentRunDeletion([evolution, context, agentRuntime]);
+  evolution = evolutionStack.evolution;
+  const modelProfiles = evolutionStack.modelProfiles;
   const runFeedback = new RunFeedbackCommand({
     transact: <T>(operation: () => T): T => database.transaction(operation),
     dataLifecycle,

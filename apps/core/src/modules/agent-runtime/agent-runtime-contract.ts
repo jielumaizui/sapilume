@@ -34,6 +34,7 @@ export const RunCoordinationRecordSchema = z
       .regex(/^[0-9a-f]{64}$/u)
       .nullable(),
     policyExpiresAtMs: z.number().int().nonnegative().nullable(),
+    modelSwitchRevision: z.number().int().nonnegative().default(0),
     observability: z.enum(['OBSERVABLE', 'UNOBSERVABLE']),
     state: z.enum(['OPEN', 'ENDED']),
     stopObservedAtMs: z.number().int().nonnegative().nullable(),
@@ -210,6 +211,7 @@ export interface NewRunRecord {
   readonly contextMaxItems: number;
   readonly contextMaxChars: number;
   readonly policy?: ContextPolicySnapshot | null;
+  readonly modelSwitchRevision?: number;
   readonly observability: 'OBSERVABLE' | 'UNOBSERVABLE';
   readonly state: 'OPEN';
 }

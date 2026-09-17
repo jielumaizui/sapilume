@@ -62,6 +62,19 @@ export class SqliteAgentRunControlsRepository implements AgentRunControlsReposit
     });
   }
 
+  recordStopResult(runId: string, result: string): boolean {
+    const updated = this.db.run(
+      `UPDATE ar_run_coordination_records
+       SET revision = CASE WHEN run_stop_result = ? THEN revision ELSE revision + 1 END,
+           run_stop_result = ?
+       WHERE run_id = ?`,
+      result,
+      result,
+      runId,
+    );
+    return updated.changes === 1;
+  }
+
   private findRun(runId: string) {
     const row = this.db.get<RunRow>(`${RUN_COLUMNS} FROM ar_run_coordination_records WHERE run_id = ?`, runId);
     return row === undefined ? null : parseRunRow(row);

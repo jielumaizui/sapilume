@@ -590,6 +590,10 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   creationOperationForRevision(revisionId: string): string | null;
   getOperation(operationId: string): CognitionOperationRecord | null;
   listEvolutionFailureTraces(limit: number): readonly import('./cognition-failure-trace.js').CognitionFailureTrace[];
+  listModelRouteTraces(
+    operationKind: 'INTERPRETATION' | 'CONSOLIDATION',
+    limit: number,
+  ): readonly import('./cognition-failure-trace.js').CognitionFailureTrace[];
   listEvolutionFailureTracesAfter(afterSeq: number, limit: number): readonly import('./cognition-failure-trace.js').CognitionFailureTrace[];
   findCommandByIdempotency(channel: CognitionChannel, callerIdempotencyKey: string): CognitionCommandRecord | null;
   findCommandByOperationId(operationId: string): CognitionCommandRecord | null;

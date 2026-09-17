@@ -7,6 +7,8 @@ import {
   ConfigurationCatalogResponseSchema,
   ConfigurationHistoryResponseSchema,
   ModelProfileResponseSchema,
+  type ModelRoleProfilesView,
+  ModelRoleProfilesResponseSchema,
   type ModelProfilesOverviewResponse,
   ModelProfilesOverviewResponseSchema,
   type ModelProfileView,
@@ -88,8 +90,23 @@ export class UserControlClient {
     return this.transport.read(ModelProfilesOverviewResponseSchema, '/api/v1/model-profiles').then((response) => response.profiles);
   }
 
-  modelProfile(role: ModelRole): Promise<ModelProfileView | null> {
-    return this.transport.read(ModelProfileResponseSchema, `/api/v1/model-profiles/${role.toLowerCase()}`).then((response) => response.profile);
+  modelProfiles(role: ModelRole): Promise<ModelRoleProfilesView> {
+    return this.transport.read(ModelRoleProfilesResponseSchema, `/api/v1/model-profiles/${role.toLowerCase()}`).then((response) => response.profiles);
+  }
+
+  modelProfileById(role: ModelRole, profileId: string): Promise<ModelProfileView> {
+    return this.transport
+      .read(ModelProfileResponseSchema, `/api/v1/model-profiles/${role.toLowerCase()}/profiles/${encodeURIComponent(profileId)}`)
+      .then((response) => {
+        if (response.profile === null) throw new Error('Exact model profile response was empty');
+        return response.profile;
+      });
+  }
+
+  removeModelProfile(role: ModelRole, profileId: string, expectedGeneration: number): Promise<void> {
+    return this.transport.enqueueCommand(`model-profile-${role}`, async () => {
+      await this.transport.command(`/api/v1/model-profiles/${role.toLowerCase()}/profiles/${encodeURIComponent(profileId)}`, { expectedGeneration }, 'DELETE');
+    });
   }
 
   saveModelProfile(
@@ -132,6 +149,10 @@ export class UserControlClient {
 
   smokeModelProfile(role: ModelRole, input: { profileId: string; expectedGeneration: number }) {
     return this.profileCommand(`/api/v1/model-profiles/${role.toLowerCase()}/smoke`, input, 'POST', 'SMOKE', role);
+  }
+
+  reverifyApprovedModelProfile(input: { profileId: string; expectedGeneration: number }) {
+    return this.profileCommand('/api/v1/model-profiles/llm/reverify-approved', input, 'POST', 'SMOKE', 'LLM');
   }
 
   activateModelProfile(role: ModelRole, input: { profileId: string; expectedGeneration: number }) {

@@ -27,6 +27,7 @@ const run = (overrides: Partial<RunCoordinationRecord> = {}): RunCoordinationRec
   policyValidityGeneration: null,
   policyPayloadDigest: null,
   policyExpiresAtMs: null,
+  modelSwitchRevision: 0,
   observability: 'OBSERVABLE',
   state: 'OPEN',
   stopObservedAtMs: null,

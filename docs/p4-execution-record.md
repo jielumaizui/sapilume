@@ -1,9 +1,9 @@
 # Sapilume P4 执行记录
 
-> 当前执行投影：`P4_04_IMPLEMENTED / P4_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0040 / CONNECTOR_V15`
+> 当前执行投影：`P4_05_IMPLEMENTED / P4_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0041 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_04_IMPLEMENTED","nextSlice":"P4_05_NOT_STARTED","migrationRange":"0001-0040","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_05_IMPLEMENTED","nextSlice":"P4_06_NOT_STARTED","migrationRange":"0001-0041","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P4 产品施工的实际进度与证据。设计真值为桌面蓝图中的 P4 详细设计修订 3；执行顺序为同日 P4 实施计划。计划、旧候选测试和文件存在不等于功能已实现。
@@ -33,7 +33,7 @@
 | 02 | 首个完整 Context Evolution 闭环 | IMPLEMENTED | 0038、真实反馈→候选→盲评→批准→下一Run消费→观察/回退、两代与续评、删除/恢复已通过本地验收；平台验证仍独立 |
 | 03 | 完整 Context 对照/远程执行/shadow | IMPLEMENTED | 0039、EXACT_SOURCE/受控输入、两arm远程preview、QA资格、attempt/预算/shadow与退出反例完成本地验收；平台和真实内容独立 |
 | 04 | CG guidance 与失败重试预算 | IMPLEMENTED | 0040、真实CG调用事实、guidance提案/对照/批准/消费与失败前缀重试评价、组合续评、删除/恢复已通过本地验收；平台和真实用户内容独立 |
-| 05 | UC 上的 LLM 路线 | NOT_STARTED | 需 04 完整通过 |
+| 05 | UC 上的 LLM 路线 | IMPLEMENTED | 0041、备用B三用途评价、UC原子切换/回退、手工C、restore与本地验收完成；平台和真实内容独立 |
 | 06 | 提示频率与整包生命周期 | NOT_STARTED | 需 05 完整通过 |
 | 07 | 产品成熟度与界面完整性 | NOT_STARTED | 需 06 完整通过 |
 | 08 | 完整本地验证与交付 | NOT_STARTED | 需 07 完整通过 |
@@ -108,7 +108,7 @@ shadow 只在正常 Run 捕获既有结果，不额外从 Hook 发模型请求�
 
 ## 7. P4-04 Cognition guidance 与失败重试预算本地闭合
 
-本片目标按计划§8固定：从获准纠正生成具体guidance，由原interpretation消费；仅用真实完整失败序列比较1—3轮的重试cap。施工顺序为0040与CG真实事实/只读preview、EV提案和独立评价、重试前缀比较、同一整包的批准/消费/观察/恢复及界面。P4-04已完成本地切片验收；P4-05尚未开始。
+本片目标按计划§8固定：从获准纠正生成具体guidance，由原interpretation消费；仅用真实完整失败序列比较1—3轮的重试cap。施工顺序为0040与CG真实事实/只读preview、EV提案和独立评价、重试前缀比较、同一整包的批准/消费/观察/恢复及界面。P4-04已完成本地切片验收；在本片闭合时P4-05尚未开始。
 
 | 必须删除的旧路径 | 原owner与真实consumer | 退出证据 |
 | --- | --- | --- |
@@ -130,3 +130,28 @@ shadow 只在正常 Run 捕获既有结果，不额外从 Hook 发模型请求�
 | 性能 | 根P4 Context性能leaf仍通过，策略读取p95 0.177ms、p99 0.233ms；当前叶只覆盖Context，P4-08按计划扩至五个consumer与完整1000 Run分母。 |
 
 首次浏览器复跑曾因根`test`的干净构建移除`stable-runtime`而在fixture启动时ENOENT；执行既定`build:stable-runtime`后原三条测试3/3通过，没有放宽断言。全局门第一轮将526个变异全部杀死，但末尾静态检查器未识别CT现役`isCurrent(..., policyPayloadDigest)`调用；修正检查器并补正确/错误提交值反例后，完整命令第二轮以526/526及末尾静态PASS返回exit 0。真实远程费用/用户内容、当前用户Agent profile、平台候选、用户视觉签收、push、cutover、production signing与release均未由本机合成结果代签。
+
+## 8. P4-05 原 UC 上的 LLM 路线
+
+本片目标按计划§9固定：用户保留手工 active A，添加最多两个备用模型；B 经合成 smoke、exact 用途授权和每个已启用用途的独立评价后，才可由 EV 批准并在原 UC 事务中切入。手工选 C 始终优先；退化时只恢复具体合格的上一模型或手工基础模型。0041 只为原 UC、CG、CT、EV 和 AR owner 增加这一真实路线所需事实，没有新业务状态 owner。
+
+| 必须删除的旧路径 | 原 owner 与真实 consumer | 归零方式 |
+| --- | --- | --- |
+| D15 role GET 用 latest-pending 覆盖 active、Settings 单卡协议 | UC ModelProfileService、Settings | active 与至多两个备用分开列示；新备用以无 profileId 创建，exact ID 编辑、smoke、授权、移除；生产 resolver 只读 active |
+| D16 EV 另存 active、先 UC 后 EV 两事务、任意 retired fallback | UC activation provenance 与 EV 批准/策略 | 同一 SQLite 事务核验 CG/CT busy 并切换 UC/EV/approval/owner refs；回退只接受同代次、凭据与授权仍有效的 exact 已批准模型 |
+| D17 继承路线丢 UC origin、restore 将 EV active 当手工基础 | UC 手工基础与 EV bundle lineage、SAPBK02 restore | Context 子 bundle/续评承接原 EV 来源；手工 C 暂停 EV；恢复按当前安全快照保 C、从 B 回 A、失格 A 留无 active、空目标不激活 archive 候选 |
+
+备用 B 在评价前不进入生产。EV 冻结 A/B 的 generation、credential、destination、用途授权与实际调用事实；当前启用的 interpretation、consolidation、Evidence QA 各取 8 条训练和 4 条独立验证，整体不超过 100 条，并保留训练依赖。QA 另走真实获准 query 的两臂 preview；EV 实验 attempt 只由 EV 计量，CG/CT 正常消费事实仍归原 owner。已冻结的旧 Run 仍可读取历史 Exposure；全局模型切换后旧 Run 的新 Context refresh 明确拒绝。
+
+切换和恢复前在原事务检查旧 profile 绑定的 CG 非终态操作与 CT 在途 prepare/QA；忙碌返回 `MODEL_ROUTE_BUSY` 和原操作身份，不写 UC、EV 或成功回执。用户撤权、删除、暂停和手工变更立即阻止新 token/egress。A→B 后新增 Context bundle、完整续评和暂停后的重新取得资格都保留原 UC 来源与训练血缘；同一 B 的子 bundle 不退役/重新激活 B。Source 删除会使依赖它的评价与 A/B/C 历史 token 同时失效。
+
+| P4-05 验收项 | 当前实测结果 |
+| --- | --- |
+| G/F 局部 | 锁定 Node 24.19.0 / pnpm 10.30.3；根 `test` exit 0：Core 350 文件通过、16 条件跳过，2338 通过/423 条件跳过；Control Center 70 文件、469 通过；六 Connector 和 shared bridge 通过。`typecheck`、`check:source-quality` exit 0。 |
+| T06/T08/T09 | 原 UC/CG/CT/EV/AR 组合测试覆盖 A→B、三用途独立评价、Context 子 bundle/完整续评、busy 零写、旧 Run refresh 拒绝、手工 C、Source 删除、B 凭据缺失及 A 凭据缺失；SAPBK02 七个反例覆盖 C 保留、B→A、无 grant/凭据则无 active、空目标和损坏来源行拒绝。 |
+| M | 0041 restore schema 分类 160 对象、182 索引/触发器通过；`test:p2-portable` exit 0 且 8/8 原变异被杀；`test:p2-restore` exit 0 且 13/13 原变异被杀。 |
+| Web | 完整 `test:e2e` exit 0：真实 Chromium 96 通过、9 条件跳过；包含备用 B 保存/smoke/重载、原 Settings CAS、便携恢复、P4 Context/CG 真实浏览器链。 |
+| 性能 | 原 P4 leaf 在真实 Core/SQLite/HTTP 的 12 Run Context 闭环外增加 active A+verified B 模型路线读取：30 次采样 p95 0.757ms、响应 1818 bytes、零额外模型调用；完整 1000 Run/五 consumer 分母仍在 P4-08。 |
+| I | 完整 `check:p1-global-invariants` exit 0：原 adverse behavior、526/526 变异被杀，末尾静态全局检查通过。 |
+
+P4-06 提示频率与整包生命周期尚未开始；真实远程费用/用户内容、当前用户 Agent profile、平台候选、用户视觉签收、push、cutover、production signing 与 release 均不由本地合成结果代签。

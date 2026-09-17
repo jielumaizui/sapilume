@@ -7,6 +7,7 @@ import {
   type BehaviorPolicyBundle,
 } from '../../modules/evolution/behavior-policy.js';
 import { SqliteEvolutionRepositoryRetry } from './evolution-repository-retry.js';
+import { insertModelRouteUnits } from './evolution-repository-route-units.js';
 import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
 
 export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionRepositoryRetry {
@@ -57,7 +58,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
   }
 
   freezeContextRenewal(input: ContextRenewalInput): void {
-    if (input.units.length + (input.cognition?.units.length ?? 0) > 100 || input.dependencies.length > 1_000)
+    if (input.units.length + (input.cognition?.units.length ?? 0) + (input.route?.units.length ?? 0) > 100 || input.dependencies.length > 1_000)
       throw new EvolutionCapacityExceeded('EVOLUTION_EVALUATION_CAPACITY');
     this.reserveEvaluationSlot();
     this.db.run(
@@ -73,9 +74,17 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
       input.candidateId,
       input.validUntilMs,
       input.restoreEpoch,
-      JSON.stringify(input.baseline),
-      JSON.stringify(
-        input.cognition === undefined
+      JSON.stringify({
+        ...input.baseline,
+        ...(input.route === undefined
+          ? {}
+          : {
+              activationRevision: input.route.activationRevision,
+              baselineProfile: input.route.profile,
+            }),
+      }),
+      JSON.stringify({
+        ...(input.cognition === undefined
           ? {}
           : {
               contextQaEvaluationId: input.evaluationId,
@@ -83,8 +92,9 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
               userMaxRounds: input.cognition.userMaxRounds,
               guidance: input.cognition.guidance,
               retry: input.cognition.retry,
-            },
-      ),
+            }),
+        ...(input.route === undefined ? {} : { candidateProfile: input.route.profile, purposes: input.route.purposes }),
+      }),
       input.nowMs,
       input.nowMs,
     );
@@ -108,19 +118,30 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         input.cognition?.guidance ? null : JSON.stringify({ content: JSON.stringify(unit.retryFact) }),
       );
     }
+    if (input.route !== undefined)
+      insertModelRouteUnits(this.db, input.evaluationId, 'RENEW_ACTIVE', input.route.units, input.units.length + (input.cognition?.units.length ?? 0));
+    const firstRoute = input.route?.units[0];
     this.db.run(
       `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_step, next_due_at_ms, created_at_ms)
        VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?, ?)`,
       `evaluation:${input.evaluationId}`,
       input.evaluationId,
-      input.remote ? 'SELECT' : 'LOCAL',
+      input.units.length > 0
+        ? input.remote
+          ? 'SELECT'
+          : 'LOCAL'
+        : input.cognition?.guidance || (firstRoute !== undefined && firstRoute.purpose !== 'EVIDENCE_ANSWER')
+          ? 'CG_CANDIDATE'
+          : firstRoute?.purpose === 'EVIDENCE_ANSWER'
+            ? 'SELECT'
+            : 'LOCAL',
       input.nowMs,
       input.nowMs,
     );
   }
 
   freezeContextRequalification(input: ContextRequalificationInput): void {
-    if (input.units.length + (input.cognition?.units.length ?? 0) > 100 || input.dependencies.length > 1_000)
+    if (input.units.length + (input.cognition?.units.length ?? 0) + (input.route?.units.length ?? 0) > 100 || input.dependencies.length > 1_000)
       throw new EvolutionCapacityExceeded('EVOLUTION_EVALUATION_CAPACITY');
     this.reserveEvaluationSlot();
     this.db.run(
@@ -142,29 +163,47 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         policyRevision: input.policyRevision,
         suspendedEvaluationId: input.suspendedEvaluationId,
         bundle: BASELINE_BEHAVIOR_BUNDLE,
+        ...(input.route === undefined
+          ? {}
+          : {
+              activationRevision: input.route.activationRevision,
+              baselineProfile: input.route.baselineProfile,
+            }),
       }),
-      JSON.stringify(
-        input.cognition === undefined
+      JSON.stringify({
+        ...(input.cognition === undefined
           ? {}
           : {
               contextQaEvaluationId: input.evaluationId,
               profileBindingDigest: input.cognition.profileBindingDigest,
               userMaxRounds: input.cognition.userMaxRounds,
               retryGate: input.cognition.retryGate,
-            },
-      ),
+            }),
+        ...(input.route === undefined ? {} : { candidateProfile: input.route.profile, purposes: input.route.purposes }),
+      }),
       input.nowMs,
       input.nowMs,
     );
     this.advanceCommandGeneration(input.programmeId);
     this.insertFrozenContextUnits(input.evaluationId, input.units, input.dependencies);
     if (input.cognition !== undefined) this.insertCognitionRequalificationUnits(input.evaluationId, input.units.length, input.cognition);
+    if (input.route !== undefined)
+      insertModelRouteUnits(this.db, input.evaluationId, 'REQUALIFY_SUSPENDED', input.route.units, input.units.length + (input.cognition?.units.length ?? 0));
+    const firstRoute = input.route?.units[0];
     this.db.run(
       `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_step, next_due_at_ms, created_at_ms)
        VALUES (?, ?, 'EVALUATION', 'PENDING', ?, ?, ?)`,
       `evaluation:${input.evaluationId}`,
       input.evaluationId,
-      input.remote ? 'SELECT' : 'LOCAL',
+      input.units.length > 0
+        ? input.remote
+          ? 'SELECT'
+          : 'LOCAL'
+        : input.cognition?.guidance || (firstRoute !== undefined && firstRoute.purpose !== 'EVIDENCE_ANSWER')
+          ? 'CG_BASELINE'
+          : firstRoute?.purpose === 'EVIDENCE_ANSWER'
+            ? 'SELECT'
+            : 'LOCAL',
       input.nowMs,
       input.nowMs,
     );
@@ -231,7 +270,8 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         refs_json: string;
       }>(
         `SELECT ordinal, unit_id, group_id, split, refs_json FROM ev_evaluation_units
-       WHERE evaluation_id = ? AND json_extract(refs_json, '$.consumer') IS NULL
+       WHERE evaluation_id = ? AND (json_extract(refs_json, '$.consumer') IS NULL OR
+         json_extract(refs_json, '$.consumer') = 'MODEL_ROUTE_QA')
        ORDER BY ordinal LIMIT 100`,
         evaluationId,
       )
@@ -646,22 +686,25 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
     resultJson: string,
     nowMs: number,
   ): boolean {
-    const work = this.db.get<{ evaluation_id: string }>(
-      `SELECT evaluation_id FROM ev_work WHERE work_id = ? AND state = 'CLAIMED'
-       AND claim_token = ? AND lease_until_ms > ?`,
+    const work = this.db.get<{ evaluation_id: string; next_step: string; intent: string }>(
+      `SELECT work.evaluation_id, work.next_step, evaluation.intent FROM ev_work AS work
+       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+       WHERE work.work_id = ? AND work.state = 'CLAIMED'
+       AND work.claim_token = ? AND work.lease_until_ms > ?`,
       workId,
       claimToken,
       nowMs,
     );
     if (work === undefined) return false;
-    if (state === 'AWAITING_JUDGMENT') {
-      const cognition = this.db.get<{ ordinal: number }>(
-        `SELECT ordinal FROM ev_evaluation_units WHERE evaluation_id = ?
-         AND json_extract(refs_json, '$.consumer') = 'CG_GUIDANCE'
+    if (state === 'AWAITING_JUDGMENT' && work.next_step === 'LOCAL') {
+      const next = this.db.get<{ ordinal: number; consumer: string }>(
+        `SELECT ordinal, json_extract(refs_json, '$.consumer') AS consumer FROM ev_evaluation_units
+         WHERE evaluation_id = ? AND json_extract(refs_json, '$.consumer') IN
+           ('CG_GUIDANCE', 'MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_CONSOLIDATION', 'MODEL_ROUTE_QA')
          ORDER BY ordinal LIMIT 1`,
         work.evaluation_id,
       );
-      if (cognition !== undefined) {
+      if (next !== undefined) {
         const updated = this.db.run(
           `UPDATE ev_evaluations SET result_json = ?, updated_at_ms = ?
            WHERE evaluation_id = ? AND state = 'QUEUED'
@@ -674,11 +717,11 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         return (
           this.db.run(
             `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
-             next_step = CASE WHEN (SELECT intent FROM ev_evaluations WHERE evaluation_id = ev_work.evaluation_id)
-               = 'RENEW_ACTIVE' THEN 'CG_CANDIDATE' ELSE 'CG_BASELINE' END,
+             next_step = ?,
              current_unit_ordinal = ?, cg_round_no = 1, next_due_at_ms = ?
            WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
-            cognition.ordinal,
+            next.consumer === 'MODEL_ROUTE_QA' ? 'SELECT' : work.intent === 'RENEW_ACTIVE' ? 'CG_CANDIDATE' : 'CG_BASELINE',
+            next.ordinal,
             nowMs,
             workId,
             claimToken,

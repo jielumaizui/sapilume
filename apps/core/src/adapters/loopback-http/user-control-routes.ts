@@ -21,8 +21,11 @@ import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionMod
 import { VectorGenerationStale, VectorGenerationUnavailable, VectorRebuildInProgress } from '../../modules/context/cognition-vector-generation.js';
 import {
   AgentRegistrationUnknown,
+  ModelProfileBackupLimitReached,
+  ModelProfileProtected,
   ModelProfileEndpointInvalid,
   ModelProfileUnknown,
+  ModelProfileUpdateConflict,
   type UserControlState,
   UserControlStateCorrupt,
   UserControlTransitionInvalid,
@@ -46,6 +49,7 @@ import {
   ModelProfileActivateCommandSchema,
   ModelProfilePutCommandSchema,
   ModelProfileResponseSchema,
+  ModelRoleProfilesResponseSchema,
   ModelProfileSmokeCommandSchema,
   ModelProfilesOverviewResponseSchema,
   RerankerModelProfilePutCommandSchema,
@@ -267,9 +271,9 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     if (!requireWebSession(request, reply)) return;
     return ModelProfilesOverviewResponseSchema.parse({
       profiles: {
-        llm: options.modelProfiles.currentModelProfile('LLM'),
-        embedding: options.modelProfiles.currentModelProfile('EMBEDDING'),
-        reranker: options.modelProfiles.currentModelProfile('RERANKER'),
+        llm: options.modelProfiles.modelRoleProfiles('LLM'),
+        embedding: options.modelProfiles.modelRoleProfiles('EMBEDDING'),
+        reranker: options.modelProfiles.modelRoleProfiles('RERANKER'),
       },
     });
   });
@@ -278,9 +282,42 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     const basePath = `/api/v1/model-profiles/${descriptor.segment}`;
     app.get(basePath, async (request, reply) => {
       if (!requireWebSession(request, reply)) return;
-      return ModelProfileResponseSchema.parse({
-        profile: options.modelProfiles.currentModelProfile(descriptor.role),
-      });
+      return ModelRoleProfilesResponseSchema.parse({ profiles: options.modelProfiles.modelRoleProfiles(descriptor.role) });
+    });
+
+    app.get(`${basePath}/profiles/:profileId`, async (request, reply) => {
+      if (!requireWebSession(request, reply)) return;
+      const parsed = z.object({ profileId: z.string().min(1) }).safeParse(request.params);
+      if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+      try {
+        return ModelProfileResponseSchema.parse({ profile: options.modelProfiles.modelProfileById(descriptor.role, parsed.data.profileId) });
+      } catch (error) {
+        if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
+        throw error;
+      }
+    });
+
+    app.delete(`${basePath}/profiles/:profileId`, async (request, reply) => {
+      const params = z.object({ profileId: z.string().min(1) }).safeParse(request.params);
+      const body = z
+        .object({ expectedGeneration: z.number().int().min(1) })
+        .strict()
+        .safeParse(request.body);
+      if (!params.success || !body.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+      try {
+        await options.modelProfiles.removeBackup({
+          role: descriptor.role,
+          profileId: params.data.profileId,
+          expectedGeneration: body.data.expectedGeneration,
+        });
+        return { removed: true };
+      } catch (error) {
+        if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
+        if (error instanceof ModelProfileGenerationConflict || error instanceof ModelProfileStateInvalid || error instanceof ModelProfileProtected) {
+          return sendError(reply, 409, error.code);
+        }
+        throw error;
+      }
     });
 
     app.put(basePath, async (request, reply) => {
@@ -298,6 +335,7 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
         return ModelProfileResponseSchema.parse({ profile });
       } catch (error) {
         if (error instanceof ModelProfileEndpointInvalid) return sendError(reply, 400, error.code);
+        if (error instanceof ModelProfileBackupLimitReached) return sendError(reply, 409, error.code);
         if (error instanceof ModelProfileUnknown || error instanceof ModelCredentialUnknown) {
           return sendError(reply, 404, error.code);
         }
@@ -376,6 +414,24 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       }
     });
   }
+
+  app.post('/api/v1/model-profiles/llm/reverify-approved', async (request, reply) => {
+    const parsed = z
+      .object({ profileId: z.string().min(1), expectedGeneration: z.number().int().positive() })
+      .strict()
+      .safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+    try {
+      const profile = await options.modelProfiles.reverifyApprovedModelProfile(parsed.data);
+      return ModelProfileResponseSchema.parse({ profile });
+    } catch (error) {
+      if (error instanceof ModelProfileUpdateConflict) return sendError(reply, 409, 'MODEL_PROFILE_GENERATION_CONFLICT');
+      if (error instanceof ModelProfileGenerationConflict || error instanceof ModelProfileStateInvalid || error instanceof ModelCredentialMissing)
+        return sendError(reply, 409, error.code);
+      if (error instanceof CognitionModelTransientFailure || error instanceof CognitionModelPermanentFailure) return sendError(reply, 502, error.code);
+      throw error;
+    }
+  });
 
   app.get('/api/v1/vector-index', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;

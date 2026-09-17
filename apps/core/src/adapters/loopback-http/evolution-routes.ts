@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { EvolutionCommandConflict } from '../../modules/evolution/evolution.js';
+import { EvolutionCommandConflict, ModelRouteBusy } from '../../modules/evolution/evolution.js';
 import { EvolutionInputUnavailable } from '../../modules/evolution/evolution-comparison.js';
 import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
 import {
@@ -118,11 +118,13 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
     if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_EVALUATION_CREATE_INVALID');
     try {
       const result = EvolutionEvaluationCreateResponseSchema.parse(
-        parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'COGNITION_GUIDANCE_V1'
-          ? options.evolution.createCognitionGuidanceEvaluation(parsed.data)
-          : parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'COGNITION_RETRY_BUDGET_V1'
-            ? options.evolution.createCognitionRetryEvaluation(parsed.data)
-            : options.evolution.createContextEvaluation(parsed.data),
+        'component' in parsed.data && parsed.data.component === 'SAPILUME_LLM_ROUTE_V1'
+          ? options.evolution.createModelRouteEvaluation(parsed.data)
+          : parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'COGNITION_GUIDANCE_V1'
+            ? options.evolution.createCognitionGuidanceEvaluation(parsed.data)
+            : parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'COGNITION_RETRY_BUDGET_V1'
+              ? options.evolution.createCognitionRetryEvaluation(parsed.data)
+              : options.evolution.createContextEvaluation(parsed.data),
       );
       if (result.workId !== null) reply.code(202);
       return result;
@@ -247,6 +249,7 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
     try {
       return options.evolution.activateContext(parsed.data);
     } catch (error) {
+      if (error instanceof ModelRouteBusy) return reply.code(409).send({ code: 'MODEL_ROUTE_BUSY', operations: error.operations });
       if (error instanceof Error && error.message === 'BEHAVIOR_APPROVAL_CAPACITY') return sendError(reply, 409, error.message);
       if (error instanceof EvolutionCommandConflict || (error instanceof Error && error.message === 'EVOLUTION_POLICY_CONFLICT')) {
         return sendError(reply, 409, 'EVOLUTION_ACTIVATION_CONFLICT');

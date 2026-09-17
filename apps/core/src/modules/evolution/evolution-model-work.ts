@@ -285,6 +285,8 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
     signal: AbortSignal,
   ): Promise<void> {
     const arm = step.nextStep === 'QA_BASELINE' ? 'BASELINE' : 'CANDIDATE';
+    const routeProfile = step.candidateProfileRef !== null ? (arm === 'BASELINE' ? step.baselineProfileRef : step.candidateProfileRef) : null;
+    if (step.consumer === 'MODEL_ROUTE_QA' && routeProfile === null) throw new Error('EVOLUTION_MODEL_ROUTE_BINDING_INVALID');
     const saved = this.repository.modelUnitSelections(step.evaluationId, step.ordinal);
     const unit = this.repository.contextEvaluationUnits(step.evaluationId).find((candidate) => candidate.ordinal === step.ordinal);
     if (saved === null || unit === undefined) throw new Error('EVOLUTION_MODEL_SELECTION_MISSING');
@@ -305,14 +307,16 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
     const baselineFact = JSON.parse(step.baselineJson) as {
       budgetPercent: 100 | 75 | 50;
       contextPolicy?: typeof BASELINE_BEHAVIOR_BUNDLE.context;
+      bundle?: unknown;
     };
+    const baselineBundle = baselineFact.bundle === undefined ? null : BehaviorPolicyBundleSchema.parse(baselineFact.bundle);
     const policy =
       arm === 'BASELINE'
-        ? (baselineFact.contextPolicy ?? { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: baselineFact.budgetPercent })
+        ? (baselineBundle?.context ?? baselineFact.contextPolicy ?? { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: baselineFact.budgetPercent })
         : BehaviorPolicyBundleSchema.parse(JSON.parse(step.candidateBundleJson)).context;
     const policyPayloadDigest =
       arm === 'BASELINE'
-        ? contextQaDigest({ ...BASELINE_BEHAVIOR_BUNDLE, context: policy })
+        ? contextQaDigest(baselineBundle ?? { ...BASELINE_BEHAVIOR_BUNDLE, context: policy })
         : contextQaDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(step.candidateBundleJson)));
     const selectionJson = arm === 'BASELINE' ? saved.baselineSelectionJson : saved.candidateSelectionJson;
     const selection = JSON.parse(selectionJson) as ContextCandidateSelection;
@@ -332,7 +336,13 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
         throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
       return;
     }
-    const qaPlan = this.context.evaluationQaPlan({ inputRef: input.inputRef, selection, policyPayloadDigest });
+    const qaPlan = this.context.evaluationQaPlan({
+      inputRef: input.inputRef,
+      selection,
+      policyPayloadDigest,
+      ...(routeProfile === null ? {} : { profileRef: routeProfile }),
+      ...(routeProfile !== null && arm === 'CANDIDATE' ? { modelIdentityKind: 'MUTABLE_ALIAS' as const } : {}),
+    });
     if (arm === 'CANDIDATE' && qaPlan.state === 'READY') {
       const progress = JSON.stringify({
         bindingDigest: qaPlan.bindingDigest,
@@ -367,7 +377,7 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
       return;
     }
     if (budget !== 'READY') throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
-    const attempt = this.attemptFor(claim, step, saved.unitId, input.inputRef, source, arm, 'EVIDENCE_QA');
+    const attempt = this.attemptFor(claim, step, saved.unitId, input.inputRef, source, arm, 'EVIDENCE_QA', 1, routeProfile);
     const startedAt = performance.now();
     const preview = await this.context.previewEvaluationArm({
       inputRef: input.inputRef,
@@ -378,6 +388,7 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
       deadlineMs: startedAt + remainingMs,
       signal,
       attempt: attempt.observer,
+      ...(routeProfile === null ? {} : { profileRef: routeProfile }),
     });
     const elapsedMs = Math.max(0, performance.now() - startedAt);
     if (signal.aborted) throw new Error('EVOLUTION_MODEL_CLAIM_ABORTED');
@@ -465,7 +476,14 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
       return;
     }
     const selection = JSON.parse(saved.candidateSelectionJson) as ContextCandidateSelection;
-    const plan = this.context.evaluationQaPlan({ inputRef: input.inputRef, selection, policyPayloadDigest: progress.policyPayloadDigest });
+    const routeProfile = step.candidateProfileRef;
+    if (step.consumer === 'MODEL_ROUTE_QA' && routeProfile === null) throw new Error('EVOLUTION_MODEL_ROUTE_BINDING_INVALID');
+    const plan = this.context.evaluationQaPlan({
+      inputRef: input.inputRef,
+      selection,
+      policyPayloadDigest: progress.policyPayloadDigest,
+      ...(routeProfile === null ? {} : { profileRef: routeProfile, modelIdentityKind: 'MUTABLE_ALIAS' as const }),
+    });
     if (plan.state === 'QUALIFIED' && plan.bindingDigest === progress.bindingDigest) {
       if (!this.repository.advanceModelQualification(claim.workId, claim.claimToken, null, Date.now())) throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
       return;
@@ -508,7 +526,17 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
       return;
     }
     if (budget !== 'READY') throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
-    const attempt = this.attemptFor(claim, step, saved.unitId, input.inputRef, source, 'QUALIFICATION', 'QA_QUALIFICATION', progress.nextCaseIndex + 1);
+    const attempt = this.attemptFor(
+      claim,
+      step,
+      saved.unitId,
+      input.inputRef,
+      source,
+      'QUALIFICATION',
+      'QA_QUALIFICATION',
+      progress.nextCaseIndex + 1,
+      routeProfile,
+    );
     const startedAt = performance.now();
     const fingerprint = await this.context.runEvaluationQualificationCase({
       plan,
@@ -564,6 +592,24 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
   }
 
   private settleEvaluation(claim: OwnerWorkClaim, step: NonNullable<ReturnType<EvolutionRepository['modelEvaluationStep']>>): void {
+    const purposes = this.repository.modelRouteReadiness(step.evaluationId);
+    if (step.target === 'SAPILUME_LLM_ROUTE_V1') {
+      const state = !this.validEvaluationDependencies(step.evaluationId)
+        ? 'INVALIDATED'
+        : purposes.length === 0 ||
+            purposes.some(
+              (purpose) => (step.intent !== 'RENEW_ACTIVE' && purpose.trainingReady < 8) || purpose.verificationReady < 4 || purpose.failureCount > 0,
+            )
+          ? 'INSUFFICIENT'
+          : 'AWAITING_JUDGMENT';
+      if (
+        !this.repository.transact(() =>
+          this.repository.finishContextEvaluation(claim.workId, claim.claimToken, state, JSON.stringify({ purposes }), Date.now()),
+        )
+      )
+        throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
+      return;
+    }
     const rows = this.repository.modelEvaluationRows(step.evaluationId);
     const counts = {
       total: rows.length,
@@ -580,8 +626,24 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
       ).length,
       invalidated: this.validEvaluationDependencies(step.evaluationId) ? 0 : 1,
     };
+    const guidance = this.repository.evaluationJudgmentRows(step.evaluationId).filter((row) => row.consumer === 'CG_GUIDANCE');
+    const routeIncomplete = purposes.some(
+      (purpose) => (step.intent !== 'RENEW_ACTIVE' && purpose.trainingReady < 8) || purpose.verificationReady < 4 || purpose.failureCount > 0,
+    );
+    const guidanceIncomplete =
+      guidance.length > 0 &&
+      (guidance.length < 4 ||
+        guidance.some(
+          (row) => row.candidateResultJson === null || typeof (JSON.parse(row.candidateResultJson) as { failureCode?: unknown }).failureCode === 'string',
+        ));
     const nowMs = Date.now();
-    const state = assessContextExecution(counts, step.intent, step.validUntilMs, nowMs);
+    const contextState = rows.length === 0 ? 'AWAITING_JUDGMENT' : assessContextExecution(counts, step.intent, step.validUntilMs, nowMs);
+    const state =
+      counts.invalidated > 0
+        ? 'INVALIDATED'
+        : routeIncomplete || guidanceIncomplete || (purposes.length === 0 && rows.length === 0 && guidance.length === 0)
+          ? 'INSUFFICIENT'
+          : contextState;
     if (!this.repository.transact(() => this.repository.finishContextEvaluation(claim.workId, claim.claimToken, state, JSON.stringify(counts), nowMs)))
       throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
   }
@@ -595,6 +657,7 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
     arm: 'SHARED' | 'BASELINE' | 'CANDIDATE' | 'QUALIFICATION',
     callKind: 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION',
     ordinal = 1,
+    expectedProfile: { readonly profileId: string; readonly generation: number } | null = null,
   ): { readonly observer: ModelAttemptObserver; readonly remoteLatencyMs: () => number } {
     const budgetRevision = this.repository.currentModelBudgetRevision();
     let selectedProfile: ModelAttemptProfileIdentity | null = null;
@@ -617,7 +680,15 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
           scope: exactDataUseScope({ operation: step.programmeId, source: source.sourceId, agent: source.agentRegistrationId }),
         }),
       );
-      if (analysis === null || selectedProfile === null || selectedProfile.permissionId === null || selectedProfile.permissionGeneration === null) return false;
+      if (
+        analysis === null ||
+        selectedProfile === null ||
+        selectedProfile.permissionId === null ||
+        selectedProfile.permissionGeneration === null ||
+        (expectedProfile !== null &&
+          (selectedProfile.profileId !== expectedProfile.profileId || selectedProfile.profileGeneration !== expectedProfile.generation))
+      )
+        return false;
       const model = exactEligibleDataUseGrant(
         this.dataLifecycle.checkEligibility({
           useKind: 'MODEL_PROCESSING',

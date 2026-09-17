@@ -264,6 +264,7 @@ export class CognitionExplicitCoordinator {
       repairLimit: this.dependencies.configuration.effective(COGNITION_MODEL_STRUCTURED_REPAIR_KEY),
     };
     const prepared = this.dependencies.repository.transact(() => {
+      if (frozen === null && this.dependencies.modelProfileCurrent?.(preparation.profileId, preparation.profileGeneration) === false) return false;
       if (frozen === null && !this.dependencies.repository.freezeModelPreparation(operation.operationId, claim.claimToken, preparation)) return false;
       const transitioned = this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
         state: 'interpreting',

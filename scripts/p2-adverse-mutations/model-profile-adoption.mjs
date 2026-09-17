@@ -103,8 +103,8 @@ export const mutations = [
   {
     name: 'grant hydration overwrites a model draft edited after submission',
     target: 'apps/control-center/src/features/settings/ModelProfileCard.tsx',
-    search: '      setEditor((current) => (request.accepts() && refreshed !== null ? adoptModelProfileResult(current, submitted, refreshed, role) : current));',
-    replacement: '      setEditor((current) => (refreshed !== null ? modelProfileEditor(refreshed, role) : current));',
+    search: '      setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, refreshed, role) : current));',
+    replacement: '      setEditor(() => modelProfileEditor(refreshed, role));',
     package: '@sapilume/control-center',
     suite: 'src/features/settings/ModelProfileCard.test.tsx',
     testNamePattern: 'keeps a newer .* draft while hydrating the granted profile',

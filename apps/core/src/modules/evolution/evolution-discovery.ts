@@ -4,12 +4,12 @@ import type { ContextSelectionPolicy } from '../context/context-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
 import type { EvolutionProgramme, FrozenContextEvaluationUnit, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
 import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
-import { EvolutionCognitionDiscovery } from './evolution-cognition-discovery.js';
+import { EvolutionRouteDiscovery } from './evolution-route-discovery.js';
 
 export const SCAN_PAGE_LIMIT = 100;
 const SIGNAL_LIMIT = 1_000;
 
-export class EvolutionDiscovery extends EvolutionCognitionDiscovery {
+export class EvolutionDiscovery extends EvolutionRouteDiscovery {
   createCognitionRetryEvaluation(input: {
     readonly commandId: string;
     readonly expectedCommandGeneration: number;
@@ -389,6 +389,28 @@ export class EvolutionDiscovery extends EvolutionCognitionDiscovery {
     if (requested?.intent === 'RENEW_ACTIVE' && (active === null || active.candidateId !== requested.candidateId)) return null;
     if (requested?.intent === 'RENEW_ACTIVE' || (requested === undefined && active !== null && active.validUntilMs - nowMs <= 7 * 86_400_000)) {
       if (active === null || active.validUntilMs - nowMs > 7 * 86_400_000) return null;
+      if (active.bundle.llm.profileRef !== null) {
+        if (
+          JSON.stringify(active.bundle.context) === JSON.stringify(BASELINE_BEHAVIOR_BUNDLE.context) &&
+          active.bundle.cognition.guidanceText === '' &&
+          active.bundle.cognition.maxRetryRounds === null
+        ) {
+          if (requested !== undefined) return null;
+          try {
+            return this.createModelRouteEvaluation({
+              commandId: randomUUID(),
+              intent: 'RENEW_ACTIVE',
+              candidateId: active.candidateId,
+              expectedCommandGeneration: programme.commandGeneration,
+              expectedBaselineRevision: policy.revision,
+            }).evaluationId;
+          } catch (error) {
+            if (error instanceof EvolutionInputUnavailable) return null;
+            throw error;
+          }
+        }
+        return this.maybeFreezeContextRenewal(programme, policy, active, nowMs);
+      }
       if (
         contextQaDigest(active.bundle) === behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE) &&
         (active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null)
@@ -523,61 +545,7 @@ export class EvolutionDiscovery extends EvolutionCognitionDiscovery {
     };
   }
 
-  protected contextFeedbackDependencies(units: readonly FrozenContextEvaluationUnit[], programmeId: string): EvolutionDependency[] | null {
-    const dependencies = new Map<string, EvolutionDependency>();
-    const add = (dependency: EvolutionDependency) => dependencies.set(JSON.stringify(dependency), dependency);
-    for (const unit of units) {
-      if (unit.controlledInput !== undefined) {
-        const controlled = unit.controlledInput;
-        const source = this.sourceEvidence.runFeedback.resolveControlledContextSource({
-          userId: this.userId,
-          sourceId: controlled.sourceId,
-          sourceRevisionId: controlled.sourceRevisionId,
-          evidenceSpanId: controlled.evidenceSpanId,
-        });
-        if (
-          source?.agentRegistrationId !== controlled.agentRegistrationId ||
-          !this.sourceEvidence.isSourceRevisionAvailable(controlled.commandSourceId, controlled.commandSourceRevisionId)
-        )
-          return null;
-        for (const [sourceId, sourceRevisionId] of [
-          [controlled.sourceId, controlled.sourceRevisionId],
-          [controlled.commandSourceId, controlled.commandSourceRevisionId],
-        ] as const) {
-          const access = this.dataLifecycle.checkEligibility({
-            useKind: 'EVOLUTION_ANALYSIS',
-            userId: this.userId,
-            scope: exactDataUseScope({ operation: programmeId, source: sourceId, agent: controlled.agentRegistrationId }),
-          });
-          if (!access.eligible || access.matchedGrants.length !== 1) return null;
-          const grant = access.matchedGrants[0]!;
-          add({ owner: 'SE', refKind: 'SOURCE', refId: sourceId, refGeneration: sourceRevisionId });
-          add({ owner: 'DL', refKind: 'GRANT', refId: grant.permissionId, refGeneration: String(grant.generation) });
-        }
-      }
-      for (const feedbackRef of unit.feedbackRefs) {
-        const header = this.sourceEvidence.readEvolutionFeedbackHeader(feedbackRef.sourceRef);
-        if (header === null || header.sourceRevisionId !== feedbackRef.sourceVersion) return null;
-        add({ owner: 'SE', refKind: 'SOURCE', refId: header.sourceId, refGeneration: header.sourceRevisionId });
-        for (const runId of unit.runIds) {
-          const run = this.agentRuntime.findRun(runId);
-          if (run === null || this.dataLifecycle.agentRunDeletionBarrier(run.runKey) !== null) return null;
-          const eligibility = this.dataLifecycle.checkEligibility({
-            useKind: 'EVOLUTION_ANALYSIS',
-            userId: this.userId,
-            scope: exactDataUseScope({ operation: programmeId, source: header.sourceId, agent: run.agentRegistrationId }),
-          });
-          if (!eligibility.eligible || eligibility.matchedGrants.length !== 1) return null;
-          const grant = eligibility.matchedGrants[0]!;
-          add({ owner: 'AR', refKind: 'RUN', refId: runId, refGeneration: '1' });
-          add({ owner: 'DL', refKind: 'GRANT', refId: grant.permissionId, refGeneration: String(grant.generation) });
-        }
-      }
-    }
-    return [...dependencies.values()];
-  }
-
-  private maybeFreezeContextRenewal(
+  protected override maybeFreezeContextRenewal(
     programme: EvolutionProgramme,
     policy: ReturnType<EvolutionRepository['policyState']>,
     active: NonNullable<ReturnType<EvolutionRepository['activeContextPolicy']>>,
@@ -586,35 +554,43 @@ export class EvolutionDiscovery extends EvolutionCognitionDiscovery {
     if (this.repository.hasContextRenewal(active.evaluationId) || !this.validEvaluationDependencies(active.evaluationId)) return null;
     const startedAtMs = this.repository.activeContextObservationStartedAt(active.evaluationId);
     if (startedAtMs === null) return null;
+    const contextChanged = JSON.stringify(active.bundle.context) !== JSON.stringify(BASELINE_BEHAVIOR_BUNDLE.context);
     const excluded = new Set([
       ...this.repository.priorContextVerificationRunIds(programme.programmeId),
       ...this.repository.latestContextEvaluationRunIds(programme.programmeId),
     ]);
-    const cut = this.contextCutPreview(nowMs, excluded, active.evaluationId);
-    if (cut.state !== 'READY') return null;
-    const units = cut.units.filter((unit) => unit.observedAtMs >= startedAtMs).map((unit): FrozenContextEvaluationUnit => ({ ...unit, split: 'VERIFICATION' }));
-    if (units.length < 12 || new Set(units.map((unit) => unit.groupId)).size < 3) return null;
+    const cut = contextChanged ? this.contextCutPreview(nowMs, excluded, active.evaluationId) : null;
+    if (cut !== null && cut.state !== 'READY') return null;
+    const units =
+      cut?.state === 'READY'
+        ? cut.units.filter((unit) => unit.observedAtMs >= startedAtMs).map((unit): FrozenContextEvaluationUnit => ({ ...unit, split: 'VERIFICATION' }))
+        : [];
+    if (contextChanged && (units.length < 12 || new Set(units.map((unit) => unit.groupId)).size < 3)) return null;
     const cognition =
       active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null
         ? this.cognitionRenewalEvidence(programme, active, nowMs)
         : null;
     if ((active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null) && cognition === null) return null;
-    if (units.length + (cognition?.units.length ?? 0) > 100) return null;
-    const dependencies = this.contextFeedbackDependencies(units, programme.programmeId);
+    const dependencies = contextChanged ? this.contextFeedbackDependencies(units, programme.programmeId) : [];
     if (dependencies === null) return null;
-    const contextAssetId = this.repository.contextAssetId(active.candidateId);
-    if (contextAssetId === null) return null;
-    const asset = this.contextAssetSupport(programme.programmeId, contextAssetId);
-    if (asset === null) return null;
+    const contextAssetId = contextChanged ? this.repository.contextAssetId(active.candidateId) : null;
+    if (contextChanged && contextAssetId === null) return null;
+    const asset = contextAssetId === null ? null : this.contextAssetSupport(programme.programmeId, contextAssetId);
+    if (contextChanged && asset === null) return null;
+    const route =
+      active.bundle.llm.profileRef === null ? null : this.modelRouteRenewalEvidence(programme, active, nowMs, new Set(units.flatMap((unit) => unit.runIds)));
+    if (active.bundle.llm.profileRef !== null && route === null) return null;
+    if (units.length + (cognition?.units.length ?? 0) + (route?.units.length ?? 0) > 100) return null;
     const validUntilMs = Math.min(
       nowMs + SIGNAL_RETENTION_MS,
-      ...cut.units.map((unit) => unit.expiresAtMs),
-      asset.expiresAtMs,
+      ...(cut?.state === 'READY' ? cut.units.map((unit) => unit.expiresAtMs) : []),
+      asset?.expiresAtMs ?? Number.MAX_SAFE_INTEGER,
       cognition?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
+      route?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
     );
     if (validUntilMs <= nowMs) return null;
     const allDependencies = new Map<string, EvolutionDependency>();
-    for (const dependency of [...dependencies, ...asset.dependencies, ...(cognition?.dependencies ?? [])])
+    for (const dependency of [...dependencies, ...(asset?.dependencies ?? []), ...(cognition?.dependencies ?? []), ...(route?.dependencies ?? [])])
       allDependencies.set(JSON.stringify(dependency), dependency);
     if (allDependencies.size > 1_000) return null;
     const evaluationId = randomUUID();
@@ -639,64 +615,13 @@ export class EvolutionDiscovery extends EvolutionCognitionDiscovery {
       },
       units,
       dependencies: [...allDependencies.values()],
-      remote: asset.remote,
+      remote: asset?.remote ?? false,
       ...(cognition === null ? {} : { cognition }),
+      ...(route === null
+        ? {}
+        : { route: { activationRevision: route.activationRevision, profile: route.profile, purposes: route.purposes, units: route.units } }),
     });
     return evaluationId;
-  }
-
-  protected contextAssetSupport(
-    programmeId: string,
-    candidateId: string,
-  ): {
-    readonly dependencies: readonly EvolutionDependency[];
-    readonly expiresAtMs: number;
-    readonly remote: boolean;
-  } | null {
-    const trainingEvaluationId = this.repository.candidateTrainingEvaluationId(candidateId);
-    if (trainingEvaluationId === null) return null;
-    const candidate = this.repository.contextCandidatePolicy(candidateId);
-    if (candidate === null) return null;
-    const trainingSummary = this.repository.evaluationSummary(this.userId, trainingEvaluationId);
-    if (trainingSummary?.baselineBudgetPercent !== 100 && trainingSummary?.baselineBudgetPercent !== 75) return null;
-    const trainingIdentity = this.repository.activationCandidate(this.userId, trainingEvaluationId);
-    if (trainingIdentity === null || !this.candidateQaReady(trainingEvaluationId, trainingIdentity.payloadDigest, 'TRAINING')) return null;
-    const training = this.repository.trainingContextUnits(trainingEvaluationId);
-    if (training.length < 8) return null;
-    const trainingDependencies = this.contextFeedbackDependencies(training, programmeId);
-    if (trainingDependencies === null) return null;
-    const dependencies = new Map<string, EvolutionDependency>();
-    const add = (dependency: EvolutionDependency) => dependencies.set(JSON.stringify(dependency), dependency);
-    for (const dependency of trainingDependencies) add(dependency);
-    let expiresAtMs = Number.MAX_SAFE_INTEGER;
-    for (const unit of training) {
-      const input = this.contextUnitInput(unit, programmeId);
-      if (input.state !== 'READY') return null;
-      if (!candidate.remote) {
-        if (candidate.context.weightMode !== 'EQUAL' || candidate.context.route !== 'CURRENT' || candidate.context.optionalBudgetPercent === 100) return null;
-        const compared = this.compareContextUnit(unit, programmeId, trainingSummary.baselineBudgetPercent, candidate.context.optionalBudgetPercent);
-        if (compared.state !== 'READY') return null;
-      }
-      expiresAtMs = Math.min(expiresAtMs, input.expiresAtMs);
-      if (input.inputRef.kind !== 'EXACT_SOURCE') return null;
-      add({ owner: 'CT', refKind: 'PACK', refId: input.inputRef.packId, refGeneration: String(input.expiresAtMs) });
-      for (const source of input.evidenceSources) {
-        add({ owner: 'SE', refKind: 'SOURCE', refId: source.sourceId, refGeneration: source.sourceRevisionId });
-        for (const runId of unit.runIds) {
-          const run = this.agentRuntime.findRun(runId);
-          if (run === null) return null;
-          const access = this.dataLifecycle.checkEligibility({
-            useKind: 'EVOLUTION_ANALYSIS',
-            userId: this.userId,
-            scope: exactDataUseScope({ operation: programmeId, source: source.sourceId, agent: run.agentRegistrationId }),
-          });
-          if (!access.eligible || access.matchedGrants.length !== 1) return null;
-          const grant = access.matchedGrants[0]!;
-          add({ owner: 'DL', refKind: 'GRANT', refId: grant.permissionId, refGeneration: String(grant.generation) });
-        }
-      }
-    }
-    return { dependencies: [...dependencies.values()], expiresAtMs, remote: candidate.remote };
   }
 
   private proposeContextCandidate(evaluationId: string, programmeId: string, validUntilMs: number, nowMs: number, fullPreview = false): void {

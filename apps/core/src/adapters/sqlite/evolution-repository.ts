@@ -1,7 +1,7 @@
 import type { EvolutionProgramme, EvolutionRepository } from '../../modules/evolution/evolution-persistence-contract.js';
-import { SqliteEvolutionRepositoryAttempts } from './evolution-repository-attempts.js';
+import { SqliteEvolutionRepositoryRoute } from './evolution-repository-route.js';
 
-export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts implements EvolutionRepository {
+export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRoute implements EvolutionRepository {
   retireForRestore(nowMs: number): void {
     const configuration = this.settings.read();
     if (configuration.enabled || configuration.remoteAttemptBudget !== 0) this.settings.configure({ enabled: false, remoteAttemptBudget: 0 });
@@ -56,8 +56,8 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts
   }
 
   invalidateDependencies(input: {
-    readonly owner: 'SE' | 'AR' | 'CT' | 'DL';
-    readonly refKind: 'SOURCE' | 'RUN' | 'PACK' | 'GRANT';
+    readonly owner: 'SE' | 'AR' | 'CT' | 'DL' | 'UC';
+    readonly refKind: 'SOURCE' | 'RUN' | 'PACK' | 'GRANT' | 'MODEL_PROFILE';
     readonly refId: string;
     readonly reasonCode: string;
     readonly nowMs: number;

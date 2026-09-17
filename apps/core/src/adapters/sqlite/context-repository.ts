@@ -23,6 +23,24 @@ import { SqliteContextExplanationReader, evidenceReceiptShapeIsValid, validateEv
 
 /** Context persistence plus its atomic final reads from canonical owner facts. */
 export class SqliteContextRepository implements ContextRepository {
+  recoverInterruptedRoutePrepares(): number {
+    return this.db.run('DELETE FROM ct_model_route_inflight').changes;
+  }
+
+  beginModelRoutePrepare(exposureId: string, profileId: string, generation: number, nowMs: number): void {
+    this.db.run(
+      `INSERT INTO ct_model_route_inflight (exposure_id, profile_id, profile_generation, started_at_ms)
+       VALUES (?, ?, ?, ?)`,
+      exposureId,
+      profileId,
+      generation,
+      nowMs,
+    );
+  }
+
+  endModelRoutePrepare(exposureId: string): void {
+    this.db.run('DELETE FROM ct_model_route_inflight WHERE exposure_id = ?', exposureId);
+  }
   private readonly modelFacts: SqliteContextModelCallFacts;
 
   constructor(private readonly db: SqliteDatabase) {
@@ -72,6 +90,30 @@ export class SqliteContextRepository implements ContextRepository {
       );
       return pack !== undefined && input.runIds.includes(pack.run_id) && item.judgment !== 'NEEDED_NOT_PROVIDED';
     });
+  }
+
+  listEvaluationQaFrames(
+    nowMs: number,
+    limit: number,
+  ): readonly {
+    readonly packId: string;
+    readonly runId: string;
+    readonly expiresAtMs: number;
+    readonly createdAtMs: number;
+  }[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('CONTEXT_EVALUATION_QA_LIMIT_INVALID');
+    return this.db.all<{ packId: string; runId: string; expiresAtMs: number; createdAtMs: number }>(
+      `SELECT pack.pack_id AS packId, pack.run_id AS runId,
+              frame.expires_at_ms AS expiresAtMs, pack.created_at_ms AS createdAtMs
+       FROM ct_context_selection_frames AS frame
+       JOIN ct_context_packs AS pack ON pack.pack_id = frame.pack_id
+       WHERE pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ? AND frame.expires_at_ms > ?
+         AND pack.evidence_answer_state IN ('ANSWER', 'ABSTAIN')
+       ORDER BY pack.created_at_ms DESC, pack.pack_id DESC LIMIT ?`,
+      nowMs,
+      nowMs,
+      limit,
+    );
   }
 
   readSamePoolFrame(packId: string, nowMs: number) {

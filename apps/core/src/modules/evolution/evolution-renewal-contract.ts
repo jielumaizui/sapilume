@@ -1,5 +1,6 @@
 import type { BehaviorPolicyBundle } from './behavior-policy.js';
 import type { EvolutionDependency, FrozenContextEvaluationUnit } from './evolution-evidence-contract.js';
+import type { ModelRouteEvaluationUnit } from './evolution-model-route-persistence-contract.js';
 import type { RetryComparison, cognitionRetryContinuationFact } from './cognition-retry-comparison.js';
 import type { assessCognitionRetryBudget } from './cognition-retry-gate.js';
 
@@ -49,6 +50,18 @@ export interface ContextRenewalInput {
   readonly dependencies: readonly EvolutionDependency[];
   readonly remote: boolean;
   readonly cognition?: CognitionRenewalEvidence;
+  readonly route?: {
+    readonly activationRevision: number;
+    readonly profile: {
+      readonly profileId: string;
+      readonly generation: number;
+      readonly capabilityFingerprint: string;
+      readonly credentialFingerprint: string | null;
+      readonly destinationFingerprint: string;
+    };
+    readonly purposes: readonly ('COGNITION_INTERPRETATION' | 'COGNITION_CONSOLIDATION' | 'EVIDENCE_ANSWER')[];
+    readonly units: readonly ModelRouteEvaluationUnit[];
+  };
 }
 
 export interface CognitionRequalificationEvidence {
@@ -91,4 +104,7 @@ export interface ContextRequalificationInput {
   readonly dependencies: readonly EvolutionDependency[];
   readonly remote: boolean;
   readonly cognition?: CognitionRequalificationEvidence;
+  readonly route?: NonNullable<ContextRenewalInput['route']> & {
+    readonly baselineProfile: NonNullable<ContextRenewalInput['route']>['profile'];
+  };
 }

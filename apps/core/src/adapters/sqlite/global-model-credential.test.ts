@@ -208,6 +208,7 @@ describe('global model credential switch', () => {
       } else {
         expect(await credentials.read('test.model', stored.credentialRef)).not.toBeNull();
       }
+      await service.removeBackup({ role: 'LLM', profileId: profile.profileId, expectedGeneration: stored.generation });
     }
 
     const profile = await createProfile('keep-set');

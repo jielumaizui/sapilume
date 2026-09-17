@@ -12,6 +12,7 @@ import { EvidenceAnswerRetrievalModeSchema } from '../context/evidence-answer-co
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import type { BehaviorApproval } from '../user-control/behavior-approval.js';
 import type { ConfigurationCatalog } from '../../application/configuration-catalog.js';
+import type { UserControl } from '../user-control/user-control.js';
 import { freezeContextEvidenceCut, type ContextEvidenceUnit, type ContextFeedbackFact } from './context-evidence-cut.js';
 import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
 import { assessContextExecution } from './context-evaluation-gate.js';
@@ -51,6 +52,13 @@ export class EvolutionCommandConflict extends Error {
 
 export class EvolutionInputUnavailable extends Error {
   readonly code = 'EVOLUTION_INPUT_UNAVAILABLE';
+}
+
+export class ModelRouteBusy extends Error {
+  readonly code = 'MODEL_ROUTE_BUSY';
+  constructor(readonly operations: readonly string[]) {
+    super('The current model still has unfinished Cognition or Context work');
+  }
 }
 
 export class EvolutionComparison {
@@ -142,6 +150,21 @@ export class EvolutionComparison {
     if (programme !== null) this.repository.invalidateContextForPolicyChange(programme.programmeId, 'QA_POLICY_CHANGED', Date.now());
   }
 
+  invalidateForManualModelChange(): void {
+    const programme = this.repository.findProgramme(this.userId);
+    if (programme !== null) this.repository.invalidateForManualModelChange(programme.programmeId, Date.now());
+  }
+
+  invalidateModelProfile(profileId: string): void {
+    this.repository.invalidateDependencies({
+      owner: 'UC',
+      refKind: 'MODEL_PROFILE',
+      refId: profileId,
+      reasonCode: 'MODEL_PROFILE_CHANGED',
+      nowMs: Date.now(),
+    });
+  }
+
   invalidateForContextConfiguration(): void {
     const programme = this.repository.findProgramme(this.userId);
     if (programme !== null) this.repository.invalidateContextForPolicyChange(programme.programmeId, 'CONTEXT_CONFIGURATION_CHANGED', Date.now());
@@ -180,6 +203,7 @@ export class EvolutionComparison {
       | 'runEvaluationQualificationCase'
       | 'saveEvaluationQualification'
       | 'qualifyEvidenceAnswer'
+      | 'listEvaluationQaFrames'
     >,
     protected readonly dataLifecycle: Pick<
       DataLifecycle,
@@ -193,6 +217,7 @@ export class EvolutionComparison {
       | 'readEvolutionCorrectionIdentity'
       | 'readEvolutionFailureTraces'
       | 'readEvolutionFailureTracesAfter'
+      | 'readModelRouteTraces'
       | 'configuredInterpretationMaxRounds'
       | 'previewInterpretation'
     >,
@@ -203,15 +228,51 @@ export class EvolutionComparison {
       readonly destinationFingerprint: string;
       readonly capabilityFingerprint: string;
     } | null,
+    protected readonly modelRouteUserControl?: Pick<
+      UserControl,
+      'listCognitionModelProfiles' | 'llmRoleActivation' | 'activateEvaluatedLlm' | 'rebindEvaluatedLlm' | 'restoreApprovedModelProfile'
+    >,
+    protected readonly modelCredentialPresent?: (account: string) => boolean,
   ) {}
 
   protected cognitionBindingCurrent(evaluationId: string): boolean {
     const candidate = this.repository.activationCandidate(this.userId, evaluationId);
     if (candidate === null) return false;
+    if (candidate.target === 'SAPILUME_LLM_ROUTE_V1') {
+      const binding = this.repository.modelRouteActivationBinding(evaluationId);
+      const current = this.currentCognitionModelIdentity?.();
+      return (
+        binding !== null &&
+        current !== null &&
+        current !== undefined &&
+        current.profileId === binding.candidateProfile.profileId &&
+        current.profileGeneration === binding.candidateProfile.generation &&
+        current.capabilityFingerprint === binding.candidateProfile.capabilityFingerprint &&
+        current.destinationFingerprint === binding.candidateProfile.destinationFingerprint
+      );
+    }
     const cognition = BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson)).cognition;
     if (cognition.guidanceText === '' && cognition.maxRetryRounds === null) return true;
     const current = this.currentCognitionModelIdentity?.();
     if (current === null || current === undefined) return false;
+    if (candidate.target === 'CONTEXT_SELECTION_V1') {
+      const routeId =
+        this.repository.modelRouteActivationBinding(evaluationId) === null ? this.repository.modelRouteAncestorEvaluation(candidate.candidateId) : evaluationId;
+      const route = routeId === null ? null : this.repository.modelRouteActivationBinding(routeId);
+      if (route !== null)
+        return (
+          current.profileId === route.candidateProfile.profileId &&
+          current.profileGeneration === route.candidateProfile.generation &&
+          current.capabilityFingerprint === route.candidateProfile.capabilityFingerprint &&
+          current.destinationFingerprint === route.candidateProfile.destinationFingerprint &&
+          routeId !== null &&
+          this.validEvaluationDependencies(routeId) &&
+          (candidate.intent !== 'RENEW_ACTIVE' ||
+            (cognition.guidanceText === '' && cognition.maxRetryRounds === null) ||
+            (candidate.profileBindingDigest === cognitionRetryProfileDigest(current) &&
+              candidate.cognitionUserMaxRounds === this.cognition?.configuredInterpretationMaxRounds()))
+        );
+    }
     if (candidate.intent === 'RENEW_ACTIVE' || candidate.intent === 'REQUALIFY_SUSPENDED')
       return (
         candidate.profileBindingDigest === cognitionRetryProfileDigest(current) &&
@@ -266,6 +327,16 @@ export class EvolutionComparison {
       } else if (dependency.owner === 'DL' && dependency.refKind === 'GRANT') {
         const grant = this.dataLifecycle.dataUseGrant(dependency.refId);
         if (grant?.state !== 'granted' || String(grant.generation) !== dependency.refGeneration) return false;
+      } else if (dependency.owner === 'UC' && dependency.refKind === 'MODEL_PROFILE') {
+        const profile = this.modelRouteUserControl?.listCognitionModelProfiles().find((entry) => entry.profileId === dependency.refId);
+        if (
+          profile === undefined ||
+          profile.role !== 'LLM' ||
+          !['verified', 'active'].includes(profile.state) ||
+          profile.capabilityFingerprint === null ||
+          String(profile.generation) !== dependency.refGeneration
+        )
+          return false;
       } else return false;
     }
     return true;
@@ -273,6 +344,9 @@ export class EvolutionComparison {
 
   protected contextPolicyQaStatus(evaluationId: string, bundle: BehaviorPolicyBundle): 'QUALIFIED' | 'EXPIRED' | 'INVALID' {
     const digest = contextQaDigest(bundle);
+    const route = this.repository.modelRouteActivationBinding(evaluationId);
+    if (route !== null)
+      return route.purposes.includes('EVIDENCE_ANSWER') ? this.candidateQaStatus(evaluationId, digest, undefined, route.candidateProfile) : 'QUALIFIED';
     if (digest === behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE)) return 'QUALIFIED';
     const supportId = this.repository.contextQaEvaluationId(evaluationId);
     if (supportId === null) return 'INVALID';
@@ -316,11 +390,21 @@ export class EvolutionComparison {
     });
   }
 
-  protected candidateQaReady(evaluationId: string, payloadDigest: string, split?: 'TRAINING'): boolean {
-    return this.candidateQaStatus(evaluationId, payloadDigest, split) === 'QUALIFIED';
+  protected candidateQaReady(
+    evaluationId: string,
+    payloadDigest: string,
+    split?: 'TRAINING',
+    profileRef?: { readonly profileId: string; readonly generation: number },
+  ): boolean {
+    return this.candidateQaStatus(evaluationId, payloadDigest, split, profileRef) === 'QUALIFIED';
   }
 
-  protected candidateQaStatus(evaluationId: string, payloadDigest: string, split?: 'TRAINING'): 'QUALIFIED' | 'EXPIRED' | 'INVALID' {
+  protected candidateQaStatus(
+    evaluationId: string,
+    payloadDigest: string,
+    split?: 'TRAINING',
+    profileRef?: { readonly profileId: string; readonly generation: number },
+  ): 'QUALIFIED' | 'EXPIRED' | 'INVALID' {
     const listOnly = this.context.listOnlyByUserChoice();
     const results = this.repository.contextCandidateQaRows(evaluationId).filter((row) => split === undefined || row.split === split);
     if (results.length === 0) return 'INVALID';
@@ -341,7 +425,7 @@ export class EvolutionComparison {
       if (!mode.success) return 'INVALID';
       let plan = plans.get(mode.data);
       if (plan === undefined) {
-        plan = this.context.evaluationQaPlanForMode(mode.data, payloadDigest);
+        plan = this.context.evaluationQaPlanForMode(mode.data, payloadDigest, profileRef);
         plans.set(mode.data, plan);
       }
       if (plan.state !== 'QUALIFIED' && plan.state !== 'READY') return 'INVALID';

@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { BackupInventory } from '../../composition/backup-archive.js';
 import { parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { parseModelDestinationJson } from '../../modules/user-control/user-control-contract.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from './migrations.js';
 import type { SqliteDatabase, SqliteValue } from './database.js';
 import { discardRestoredPortableArchiveOperations } from './portable-archive-operation-repository.js';
@@ -24,6 +26,7 @@ export interface CurrentSecuritySnapshot {
   readonly preferences: readonly Row[];
   readonly bindings: readonly Row[];
   readonly modelProfiles: readonly Row[];
+  readonly modelRoleActivation: readonly Row[];
   readonly credentialCleanups: readonly Row[];
   readonly dataUseGenerations: readonly Row[];
   readonly dataUseGrants: readonly Row[];
@@ -121,27 +124,29 @@ function rows(db: SqliteDatabase, table: string): Row[] {
 }
 
 export function captureCurrentSecurityState(db: SqliteDatabase): CurrentSecuritySnapshot {
-  const metadata = readSchemaMetadata(db);
-  // The live database is not restore payload. Reconciliation only consumes
-  // current owner rows, so validate their relational/schema contract here;
-  // full-file integrity belongs to the snapshot/staging child-process gates.
-  if (metadata === null || !databaseForeignKeysOk(db)) {
-    throw new Error('current global database is not verified');
-  }
-  return {
-    installation: rows(db, 'app_installations'),
-    users: rows(db, 'uc_users'),
-    registrations: rows(db, 'uc_agent_registrations'),
-    preferences: rows(db, 'uc_agent_connection_preferences'),
-    bindings: rows(db, 'uc_local_agent_bindings'),
-    modelProfiles: rows(db, 'uc_cognition_model_profiles'),
-    credentialCleanups: rows(db, 'uc_credential_cleanup_operations'),
-    dataUseGenerations: rows(db, 'dl_data_use_generations'),
-    dataUseGrants: rows(db, 'dl_data_use_grants'),
-    deletionGenerations: rows(db, 'dl_deletion_generations'),
-    deletionTombstones: rows(db, 'dl_deletion_tombstones'),
-    restoreEpoch: metadata.restore_epoch,
-  };
+  return db.transaction(() => {
+    const metadata = readSchemaMetadata(db);
+    if (metadata === null || !databaseForeignKeysOk(db)) throw new Error('current global database is not verified');
+    const modelRoleActivation = rows(db, 'uc_model_role_activation');
+    if (modelRoleActivation.length !== 1 || modelRoleActivation[0]?.['model_role'] !== 'LLM') {
+      throw new Error('current LLM activation provenance is missing');
+    }
+    return {
+      installation: rows(db, 'app_installations'),
+      users: rows(db, 'uc_users'),
+      registrations: rows(db, 'uc_agent_registrations'),
+      preferences: rows(db, 'uc_agent_connection_preferences'),
+      bindings: rows(db, 'uc_local_agent_bindings'),
+      modelProfiles: rows(db, 'uc_cognition_model_profiles'),
+      modelRoleActivation,
+      credentialCleanups: rows(db, 'uc_credential_cleanup_operations'),
+      dataUseGenerations: rows(db, 'dl_data_use_generations'),
+      dataUseGrants: rows(db, 'dl_data_use_grants'),
+      deletionGenerations: rows(db, 'dl_deletion_generations'),
+      deletionTombstones: rows(db, 'dl_deletion_tombstones'),
+      restoreEpoch: metadata.restore_epoch,
+    };
+  });
 }
 
 function insertRow(db: SqliteDatabase, table: string, row: Row, mode: 'INSERT' | 'INSERT OR REPLACE' = 'INSERT'): void {
@@ -187,6 +192,10 @@ function reconcileIdentityAndAuthorization(
           generation = generation + 1, updated_at_ms = ?, capability_fingerprint = NULL`,
       now,
     );
+    db.run(`UPDATE uc_model_role_activation SET origin = 'MANUAL', origin_activation_id = NULL,
+      manual_base_profile_id = NULL, manual_base_generation = NULL,
+      activation_revision = activation_revision + 1, switch_revision = switch_revision + 1
+      WHERE model_role = 'LLM'`);
     db.run('DELETE FROM dl_data_use_grants');
   } else {
     replaceRows(db, 'app_installations', current.installation);
@@ -196,7 +205,9 @@ function reconcileIdentityAndAuthorization(
     }
     replaceRows(db, 'uc_agent_connection_preferences', current.preferences);
     replaceRows(db, 'uc_local_agent_bindings', current.bindings);
+    db.run('DELETE FROM uc_model_role_activation');
     replaceRows(db, 'uc_cognition_model_profiles', current.modelProfiles);
+    replaceRows(db, 'uc_model_role_activation', current.modelRoleActivation);
     db.run('DELETE FROM dl_data_use_grants');
     for (const grant of current.dataUseGrants) {
       const scope = parseDataUseScopeJson(String(grant['scope_json']));
@@ -218,6 +229,97 @@ function reconcileIdentityAndAuthorization(
     db.run('UPDATE dl_data_use_generations SET current_generation = ?, updated_at_ms = ? WHERE use_kind = ?', generation, now, useKind);
     db.run('UPDATE dl_data_use_grants SET generation = ? WHERE use_kind = ?', generation, useKind);
   }
+}
+
+function reconcileModelRoleActivation(
+  db: SqliteDatabase,
+  current: CurrentSecuritySnapshot | null,
+  credentialPresent: ((credentialRef: string) => boolean) | undefined,
+): void {
+  if (current === null) return;
+  const activation = db.get<{
+    origin: string;
+    manual_base_profile_id: string | null;
+    manual_base_generation: number | null;
+  }>(`SELECT origin, manual_base_profile_id, manual_base_generation FROM uc_model_role_activation WHERE model_role = 'LLM'`);
+  if (activation === undefined) throw new Error('current LLM activation provenance is missing');
+  if (activation.origin === 'MANUAL') return;
+  if (activation.origin !== 'EVOLUTION') throw new Error('current LLM activation provenance is invalid');
+  const active = db.get<{ profile_id: string; generation: number }>(
+    `SELECT profile_id, generation FROM uc_cognition_model_profiles WHERE model_role = 'LLM' AND state = 'active'`,
+  );
+  if (active === undefined) throw new Error('EV model route has no current active profile');
+  if (db.run(`UPDATE uc_cognition_model_profiles SET state = 'retired' WHERE profile_id = ? AND state = 'active'`, active.profile_id).changes !== 1) {
+    throw new Error('EV model route retirement failed');
+  }
+  const base =
+    activation.manual_base_profile_id === null
+      ? undefined
+      : db.get<{
+          profile_id: string;
+          generation: number;
+          state: string;
+          destination_json: string;
+          capability_fingerprint: string | null;
+          credential_ref: string | null;
+        }>(
+          `SELECT profile_id, generation, state, destination_json, capability_fingerprint, credential_ref
+      FROM uc_cognition_model_profiles WHERE profile_id = ? AND model_role = 'LLM'`,
+          activation.manual_base_profile_id,
+        );
+  const grantedPurposes = (profileId: string, generation: number, destinationFingerprint: string) =>
+    rows(db, 'dl_data_use_grants').flatMap((grant) => {
+      if (grant['use_kind'] !== 'MODEL_PROCESSING' || grant['state'] !== 'granted') return [];
+      const scope = parseDataUseScopeJson(String(grant['scope_json']));
+      return scope.processingLocation.mode === 'EXACT' &&
+        scope.processingLocation.value === 'REMOTE' &&
+        scope.provider.mode === 'EXACT' &&
+        scope.provider.value === profileId &&
+        scope.profileGeneration.mode === 'EXACT' &&
+        scope.profileGeneration.value === generation &&
+        scope.modelRole.mode === 'EXACT' &&
+        scope.modelRole.value === 'LLM' &&
+        scope.modelPurpose.mode === 'EXACT' &&
+        scope.destinationFingerprint.mode === 'EXACT' &&
+        scope.destinationFingerprint.value === destinationFingerprint
+        ? [scope.modelPurpose.value]
+        : [];
+    });
+  if (base !== undefined && base.generation === activation.manual_base_generation && base.state === 'retired' && base.capability_fingerprint !== null) {
+    const activeProfile = current.modelProfiles.find((profile) => profile['profile_id'] === active.profile_id);
+    if (activeProfile === undefined) throw new Error('current EV model profile is missing');
+    const activeDestination = modelDestinationFingerprint(parseModelDestinationJson(String(activeProfile['destination_json'])));
+    const baseDestination = modelDestinationFingerprint(parseModelDestinationJson(base.destination_json));
+    const used = grantedPurposes(active.profile_id, active.generation, activeDestination).filter(
+      (purpose) => purpose === 'COGNITION_INTERPRETATION' || purpose === 'COGNITION_CONSOLIDATION' || purpose === 'EVIDENCE_ANSWER',
+    );
+    const eligible = grantedPurposes(base.profile_id, base.generation, baseDestination);
+    const credentialRef = base.credential_ref;
+    let credentialAvailable = credentialRef === null;
+    if (credentialRef !== null && credentialPresent !== undefined) {
+      try {
+        credentialAvailable = credentialPresent(credentialRef);
+      } catch {
+        credentialAvailable = false;
+      }
+    }
+    if (credentialAvailable && used.length > 0 && used.every((purpose) => eligible.includes(purpose))) {
+      if (
+        db.run(
+          `UPDATE uc_cognition_model_profiles SET state = 'active' WHERE profile_id = ? AND state = 'retired' AND generation = ?`,
+          base.profile_id,
+          base.generation,
+        ).changes !== 1
+      )
+        throw new Error('manual model route restoration failed');
+    }
+  }
+  const changed = db.run(
+    `UPDATE uc_model_role_activation SET origin = 'MANUAL', origin_activation_id = NULL,
+       activation_revision = activation_revision + 1, switch_revision = switch_revision + 1
+       WHERE model_role = 'LLM' AND origin = 'EVOLUTION'`,
+  );
+  if (changed.changes !== 1) throw new Error('EV model route provenance normalization failed');
 }
 
 function reconcileDeletionState(db: SqliteDatabase, current: CurrentSecuritySnapshot | null, now: number): void {
@@ -574,15 +676,21 @@ export function reconcileRestoredDatabase(input: {
   current: CurrentSecuritySnapshot | null;
   installationId: string;
   controlCenterPort: number;
+  credentialPresent?: ((credentialRef: string) => boolean) | undefined;
   now?: number;
 }): { outcome: 'merged' | 'default-deny'; restoreEpoch: number } {
   const now = input.now ?? Date.now();
   const archiveMetadata = readSchemaMetadata(input.staging);
   if (archiveMetadata === null) throw new Error('staging metadata missing');
+  const archiveActivation = rows(input.staging, 'uc_model_role_activation');
+  if (archiveActivation.length !== 1 || archiveActivation[0]?.['model_role'] !== 'LLM') {
+    throw new Error('staging LLM activation provenance is missing');
+  }
   const restoreEpoch = Math.max(archiveMetadata.restore_epoch, input.current?.restoreEpoch ?? 0) + 1;
   input.staging.transaction(() => {
     reconcileIdentityAndAuthorization(input.staging, input.current, { installationId: input.installationId, controlCenterPort: input.controlCenterPort }, now);
     reconcileDeletionState(input.staging, input.current, now);
+    reconcileModelRoleActivation(input.staging, input.current, input.credentialPresent);
     if (
       input.staging.run(
         `UPDATE dl_owner_generation_watermarks

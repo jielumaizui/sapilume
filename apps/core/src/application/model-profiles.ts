@@ -53,6 +53,11 @@ export interface ModelProfileView {
   readonly updatedAtMs: number;
 }
 
+export interface ModelRoleProfilesView {
+  readonly active: ModelProfileView | null;
+  readonly backups: readonly ModelProfileView[];
+}
+
 export type ModelProfileCredentialCommand = { readonly action: 'keep' } | { readonly action: 'set'; readonly secret: string } | { readonly action: 'clear' };
 
 export class ModelCredentialUnknown extends Error {
@@ -170,11 +175,10 @@ function capabilityFingerprintOf(profile: CognitionModelProfile): string {
 }
 
 /**
- * Model profile coordination (P2-02A): per-role candidate editing, the
- * synthetic structured-output smoke and activation. The secret only ever
- * enters the SecureCredentialStore; SQLite keeps the account reference and
- * the irreversible fingerprint. Smoke never activates and activation never
- * creates a DataUse grant; a failed activation keeps the old active.
+ * Coordinates model profiles, synthetic verification, and explicit activation.
+ * LLM keeps one active profile and at most two backups. Secrets live only in
+ * SecureCredentialStore; SQLite keeps their account references and fingerprints.
+ * Verification never activates or grants remote data use.
  */
 export class ModelProfileService {
   constructor(
@@ -194,21 +198,25 @@ export class ModelProfileService {
       rerankerAdapterFactory: RerankerModelAdapterFactory;
       transact: <T>(operation: () => T) => T;
       onEvidenceAnswerAvailabilityChanged: () => void;
+      onManualLlmChanged?: (() => void) | undefined;
+      onLlmProfileChanged?: ((profileId: string) => void) | undefined;
+      approvedRetiredModelProfile?: ((profileId: string, generation: number, credentialFingerprint: string | null) => boolean) | undefined;
     },
   ) {}
 
-  /**
-   * The working profile for one role's Settings card: the latest pending
-   * candidate or verified profile, otherwise the active profile, otherwise
-   * null. A verified profile must remain visible so Settings can activate it.
-   */
-  currentModelProfile(role: ModelRole): ModelProfileView | null {
+  /** The role view keeps production active separate from unactivated profiles. */
+  modelRoleProfiles(role: ModelRole): ModelRoleProfilesView {
     const profiles = this.dependencies.userControl.listCognitionModelProfiles().filter((profile) => profile.role === role);
-    const pending = profiles
-      .filter((profile) => profile.state === 'candidate' || profile.state === 'verified')
-      .sort((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
-    const current = pending ?? profiles.find((profile) => profile.state === 'active') ?? null;
-    return current === null ? null : this.toView(current);
+    const active = profiles.find((profile) => profile.state === 'active') ?? null;
+    const backups = profiles.filter((profile) => profile.state === 'candidate' || profile.state === 'verified');
+    return { active: active === null ? null : this.toView(active), backups: backups.map((profile) => this.toView(profile)) };
+  }
+
+  /** Exact read never substitutes another role or profile. */
+  modelProfileById(role: ModelRole, profileId: string): ModelProfileView {
+    const profile = this.requireProfile(profileId);
+    if (profile.role !== role || profile.state === 'retired') throw new ModelProfileUnknown(profileId);
+    return this.toView(profile);
   }
 
   /**
@@ -271,17 +279,24 @@ export class ModelProfileService {
         : null;
 
     try {
-      const saved = this.dependencies.userControl.saveCognitionModelProfileCandidate({
-        profileId: input.profileId,
-        expectedGeneration: input.expectedGeneration,
-        createId: input.profileId === undefined ? profileId : undefined,
-        role: input.role,
-        endpointUrl: input.endpointUrl,
-        modelId: input.modelId,
-        credentialRef,
-        credentialFingerprint,
-        limits: input.limits,
-        credentialCleanup: cleanup,
+      const saved = this.dependencies.transact(() => {
+        const before =
+          existing === null ? null : this.dependencies.userControl.listCognitionModelProfiles().find((profile) => profile.profileId === existing.profileId);
+        const result = this.dependencies.userControl.saveCognitionModelProfileCandidate({
+          profileId: input.profileId,
+          expectedGeneration: input.expectedGeneration,
+          createId: input.profileId === undefined ? profileId : undefined,
+          role: input.role,
+          endpointUrl: input.endpointUrl,
+          modelId: input.modelId,
+          credentialRef,
+          credentialFingerprint,
+          limits: input.limits,
+          credentialCleanup: cleanup,
+        });
+        if (result.role === 'LLM' && before !== null) this.dependencies.onLlmProfileChanged?.(result.profileId);
+        if (before?.state === 'active' && before.role === 'LLM') this.dependencies.onManualLlmChanged?.();
+        return result;
       });
       if (cleanup !== null) {
         try {
@@ -322,13 +337,32 @@ export class ModelProfileService {
    * synthetic text to the frozen HTTPS destination.
    */
   async smokeModelProfile(input: { role: ModelRole; profileId: string; expectedGeneration?: number | undefined }): Promise<ModelProfileView> {
+    return this.smokeProfile(input, false);
+  }
+
+  async reverifyApprovedModelProfile(input: { profileId: string; expectedGeneration: number }): Promise<ModelProfileView> {
+    return this.smokeProfile({ role: 'LLM', ...input }, true);
+  }
+
+  private async smokeProfile(
+    input: { role: ModelRole; profileId: string; expectedGeneration?: number | undefined },
+    approvedRetired: boolean,
+  ): Promise<ModelProfileView> {
     const profile = this.requireProfile(input.profileId);
     if (profile.role !== input.role) {
       throw new ModelProfileStateInvalid('the command role does not own this profile');
     }
-    if (profile.state !== 'candidate' && profile.state !== 'verified') {
+    if (approvedRetired) {
+      if (
+        profile.state !== 'retired' ||
+        profile.role !== 'LLM' ||
+        !this.dependencies.approvedRetiredModelProfile?.(profile.profileId, profile.generation, profile.credentialFingerprint)
+      )
+        throw new ModelProfileStateInvalid('only the exact suspended approved LLM can be reverified');
+      if (this.modelRoleProfiles('LLM').backups.length >= 2)
+        throw new ModelProfileStateInvalid('remove an unused backup before reverifying the approved model');
+    } else if (profile.state !== 'candidate' && profile.state !== 'verified')
       throw new ModelProfileStateInvalid('only a candidate or verified profile can be smoked');
-    }
     if (input.expectedGeneration !== undefined && input.expectedGeneration !== profile.generation) {
       throw new ModelProfileGenerationConflict(input.profileId);
     }
@@ -338,6 +372,7 @@ export class ModelProfileService {
       if (credentialSecret === null) {
         throw new ModelCredentialMissing();
       }
+      if (approvedRetired && fingerprintOf(credentialSecret) !== profile.credentialFingerprint) throw new ModelCredentialMissing();
     }
     const callOptions = {
       deadlineMs: Date.now() + profile.limits.timeoutMs,
@@ -385,11 +420,22 @@ export class ModelProfileService {
         throw new ModelProfileStateInvalid('reranker smoke did not return the exact candidate set');
       }
     }
-    const verified = this.dependencies.userControl.markCognitionModelProfileVerified({
-      profileId: profile.profileId,
-      expectedGeneration: profile.generation,
-      smokedAtMs: Date.now(),
-      capabilityFingerprint: capabilityFingerprintOf(profile),
+    const verified = this.dependencies.transact(() => {
+      if (
+        approvedRetired &&
+        (!this.dependencies.approvedRetiredModelProfile?.(profile.profileId, profile.generation, profile.credentialFingerprint) ||
+          this.modelRoleProfiles('LLM').backups.length >= 2)
+      )
+        throw new ModelProfileStateInvalid('the approved retired profile changed during its synthetic smoke');
+      const receipt = {
+        profileId: profile.profileId,
+        expectedGeneration: profile.generation,
+        smokedAtMs: Date.now(),
+        capabilityFingerprint: capabilityFingerprintOf(profile),
+      };
+      return approvedRetired
+        ? this.dependencies.userControl.reverifyApprovedModelProfile(receipt)
+        : this.dependencies.userControl.markCognitionModelProfileVerified(receipt);
     });
     return this.toView(verified);
   }
@@ -410,7 +456,19 @@ export class ModelProfileService {
       throw new ModelProfileGenerationConflict(input.profileId);
     }
     if (profile.state === 'active') {
-      // Re-activating the already-active profile at the same generation is an idempotent read.
+      if (profile.role === 'LLM') {
+        const activation = this.dependencies.userControl.llmRoleActivation();
+        if (activation.origin === 'EVOLUTION') {
+          this.dependencies.transact(() => {
+            this.dependencies.userControl.adoptActiveLlmAsManual({
+              profileId: profile.profileId,
+              expectedGeneration: profile.generation,
+              expectedRevision: activation.revision,
+            });
+            this.dependencies.onManualLlmChanged?.();
+          });
+        }
+      }
       return this.toView(profile);
     }
     if (profile.state !== 'verified') {
@@ -429,10 +487,47 @@ export class ModelProfileService {
         profileId: profile.profileId,
         expectedGeneration: profile.generation,
       });
-      if (current.role === 'LLM') this.dependencies.onEvidenceAnswerAvailabilityChanged();
+      if (current.role === 'LLM') {
+        this.dependencies.onManualLlmChanged?.();
+        this.dependencies.onEvidenceAnswerAvailabilityChanged();
+      }
       return current;
     });
     return this.toView(activated);
+  }
+
+  async removeBackup(input: { role: ModelRole; profileId: string; expectedGeneration: number }): Promise<void> {
+    const profile = this.requireProfile(input.profileId);
+    if (profile.role !== input.role || (profile.state !== 'candidate' && profile.state !== 'verified')) {
+      throw new ModelProfileStateInvalid('only an unactivated backup can be removed');
+    }
+    if (profile.generation !== input.expectedGeneration) throw new ModelProfileGenerationConflict(input.profileId);
+    const cleanup =
+      profile.credentialRef === null
+        ? null
+        : {
+            cleanupId: randomUUID(),
+            service: this.dependencies.credentialServiceFor(profile.role),
+            account: profile.credentialRef,
+            ownerId: profile.profileId,
+            createdAtMs: Date.now(),
+          };
+    this.dependencies.transact(() => {
+      this.dependencies.userControl.retireCognitionModelProfileBackup({
+        profileId: profile.profileId,
+        expectedGeneration: profile.generation,
+        credentialCleanup: cleanup,
+      });
+      if (profile.role === 'LLM') this.dependencies.onLlmProfileChanged?.(profile.profileId);
+    });
+    if (cleanup !== null) {
+      try {
+        await this.dependencies.credentials.delete(cleanup.service, cleanup.account);
+        this.dependencies.userControl.completeCredentialCleanup(cleanup.cleanupId);
+      } catch {
+        // The committed UC cleanup operation retries this external side effect.
+      }
+    }
   }
 
   private requireProfile(profileId: string): CognitionModelProfile {

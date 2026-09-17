@@ -194,6 +194,22 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
   }
 
   async prepare(request: ContextRequest): Promise<PreparedContextPack> {
+    const profile = this.dependencies.activeLlmProfile?.() ?? null;
+    if (profile !== null)
+      this.dependencies.repository.beginModelRoutePrepare(request.exposureId, profile.profileId, profile.generation, this.dependencies.nowMs());
+    try {
+      return await this.prepareRegistered(request);
+    } catch (error) {
+      this.dependencies.repository.endModelRoutePrepare(request.exposureId);
+      throw error;
+    }
+  }
+
+  releasePrepared(exposureId: string): void {
+    this.dependencies.repository.endModelRoutePrepare(exposureId);
+  }
+
+  private async prepareRegistered(request: ContextRequest): Promise<PreparedContextPack> {
     this.assertBeforeDeadline(request.deadlineMs);
     const modelSubject = {
       kind: 'EXPOSURE' as const,
@@ -337,19 +353,23 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
   }
 
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T, policyPayloadDigest?: string): T {
-    this.assertBeforeDeadline(prepared.deadlineMs);
-    return this.dependencies.repository.transact(() => {
-      if (!this.evidenceStillCurrent(prepared.items)) throw new ContextIndexStale();
-      const current = this.dependencies.evidenceAnswer.isCurrent(prepared.evidenceAnswer, policyPayloadDigest) ? prepared : downgradeStaleAnswer(prepared);
-      const recheck = this.dependencies.repository.finalRecheck(current, this.dependencies.nowMs());
-      if (recheck === 'INDEX_STALE') throw new ContextIndexStale();
-      if (recheck === 'REJECTED') throw new ContextCommitRejected();
-      this.dependencies.repository.persist(current, this.dependencies.retentionDays());
-      this.assertBeforeDeadline(current.deadlineMs);
-      const result = committer(current);
-      this.assertBeforeDeadline(current.deadlineMs);
-      return result;
-    });
+    try {
+      this.assertBeforeDeadline(prepared.deadlineMs);
+      return this.dependencies.repository.transact(() => {
+        if (!this.evidenceStillCurrent(prepared.items)) throw new ContextIndexStale();
+        const current = this.dependencies.evidenceAnswer.isCurrent(prepared.evidenceAnswer, policyPayloadDigest) ? prepared : downgradeStaleAnswer(prepared);
+        const recheck = this.dependencies.repository.finalRecheck(current, this.dependencies.nowMs());
+        if (recheck === 'INDEX_STALE') throw new ContextIndexStale();
+        if (recheck === 'REJECTED') throw new ContextCommitRejected();
+        this.dependencies.repository.persist(current, this.dependencies.retentionDays());
+        this.assertBeforeDeadline(current.deadlineMs);
+        const result = committer(current);
+        this.assertBeforeDeadline(current.deadlineMs);
+        return result;
+      });
+    } finally {
+      this.releasePrepared(prepared.request.exposureId);
+    }
   }
 
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null {

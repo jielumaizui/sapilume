@@ -176,6 +176,7 @@ it('offers separate shadow observation and explicit approval for a passing candi
     remoteAttemptBudget: 0,
     cognitionRetry: { userMaxRounds: 3, effectiveMaxRounds: 3, source: 'USER' },
     activeTarget: 'CONTEXT_SELECTION_V1',
+    routeRequalification: null,
     signalCount: 12,
     scanFailures: 0,
     scanErrorCode: null,
@@ -277,6 +278,7 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
     remoteAttemptBudget: 0,
     cognitionRetry: { userMaxRounds: 3, effectiveMaxRounds: 3, source: 'USER' },
     activeTarget: null,
+    routeRequalification: null,
     signalCount: 0,
     scanFailures: 0,
     scanErrorCode: null,
@@ -395,6 +397,99 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
   } finally {
     activate.mockRestore();
     startShadow.mockRestore();
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it('shows route consumers and the exact candidate profile in a mixed Context approval', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const overview = EvolutionOverviewResponseSchema.parse({
+    programmeId: 'programme',
+    enabled: true,
+    revision: 4,
+    commandGeneration: 3,
+    remoteAttemptBudget: 0,
+    cognitionRetry: { userMaxRounds: 3, effectiveMaxRounds: 3, source: 'USER' },
+    activeTarget: 'CONTEXT_SELECTION_V1',
+    signalCount: 0,
+    scanFailures: 0,
+    scanErrorCode: null,
+    routeRequalification: null,
+    policy: {
+      revision: 1,
+      state: 'SUSPENDED',
+      activeCandidateId: 'old-candidate',
+      activeEvaluationId: 'old-evaluation',
+      activeApprovalId: 'old-approval',
+      previousCandidateId: null,
+      previousEvaluationId: null,
+      previousApprovalId: null,
+      observationState: null,
+      reasonCode: null,
+      updatedAtMs: 1,
+    },
+    shadow: null,
+    nudge: null,
+  });
+  const detail = EvolutionEvaluationDetailResponseSchema.parse({
+    evaluation: {
+      evaluationId: 'mixed-requalification',
+      target: 'CONTEXT_SELECTION_V1',
+      state: 'PASS',
+      mode: 'OFFLINE',
+      intent: 'REQUALIFY_SUSPENDED',
+      candidateId: 'new-candidate',
+      revision: 2,
+      validityGeneration: 1,
+      validUntilMs: 1000,
+      createdAtMs: 1,
+      result: null,
+      bundle: { context: { optionalBudgetPercent: 75 }, llm: { profileRef: 'candidate-b' } },
+      baselineBudgetPercent: 100,
+    },
+    units: ['MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_CONSOLIDATION', 'MODEL_ROUTE_QA'].map((consumer, ordinal) => ({
+      ordinal,
+      unitId: `unit-${ordinal}`,
+      split: 'VERIFICATION',
+      consumer,
+      retryComparison: null,
+      leftContent: 'A',
+      rightContent: 'B',
+      judgmentId: null,
+      judgmentRevision: 0,
+      choice: null,
+      acceptabilityChoice: null,
+      candidateSide: 'RIGHT',
+    })),
+    nextOrdinal: null,
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <EvaluationDetail
+          detail={detail}
+          drafts={{}}
+          setDrafts={() => undefined}
+          busy={false}
+          detailPaging={false}
+          loadMoreUnits={async () => undefined}
+          overview={overview}
+          mutate={async () => true}
+          label={(key) => evolutionText(key, 'en')}
+          stateLabel={(state) => state}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain('Cognition interpretation');
+    expect(container.textContent).toContain('Cognition consolidation');
+    expect(container.textContent).toContain('Evidence answer');
+    expect(container.textContent).toContain('Candidate model: candidate-b');
+    expect(container.textContent).toContain('100% → Candidate optional Context budget: 75%');
+  } finally {
     await act(async () => root.unmount());
     container.remove();
   }

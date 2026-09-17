@@ -26,6 +26,10 @@ function errorCode(error: unknown): string | null {
 export class MacosSecureCredentialStore implements InstallationCredentialStore {
   constructor(private readonly owner: MacosCredentialOwner = new MacosKeychain()) {}
 
+  isPresent(service: string, account: string): boolean {
+    return this.owner.has(service, account);
+  }
+
   async read(service: string, account: string): Promise<string | null> {
     return this.owner.read(service, account);
   }

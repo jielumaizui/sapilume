@@ -407,12 +407,42 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
     maxBodyBytes = Math.max(maxBodyBytes, body);
     if (index >= WARMUPS) httpSamples.push(elapsed);
   }
+  const activeLlm = core.stack.modelProfiles.modelRoleProfiles('LLM').active;
+  if (activeLlm === null) throw new Error('performance LLM A missing');
+  const savedBackup = await core.stack.modelProfiles.saveModelProfile({
+    role: 'LLM',
+    endpointUrl: 'https://models.example.test/v1/chat/completions',
+    modelId: 'p4-evolution-performance-backup',
+    credential: { action: 'clear' },
+    limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_024, timeoutMs: 5_000 },
+  });
+  const backup = await core.stack.modelProfiles.smokeModelProfile({
+    role: 'LLM',
+    profileId: savedBackup.profileId,
+    expectedGeneration: savedBackup.generation,
+  });
+  const callsBeforeRoleReads = modelCalls;
+  const roleSamples: number[] = [];
+  let maxRoleBodyBytes = 0;
+  for (let index = 0; index < WARMUPS + SAMPLES; index += 1) {
+    const started = performance.now();
+    const response = await loopbackHttp({ port: core.port, path: '/api/v1/model-profiles/llm', method: 'GET', headers });
+    const elapsed = performance.now() - started;
+    expect(response.status).toBe(200);
+    const body = JSON.parse(response.body) as { profiles: { active: { profileId: string }; backups: Array<{ profileId: string }> } };
+    expect(body.profiles.active.profileId).toBe(activeLlm.profileId);
+    expect(body.profiles.backups.map((profile) => profile.profileId)).toEqual([backup.profileId]);
+    maxRoleBodyBytes = Math.max(maxRoleBodyBytes, Buffer.byteLength(response.body));
+    if (index >= WARMUPS) roleSamples.push(elapsed);
+  }
+  expect(modelCalls).toBe(callsBeforeRoleReads);
   const metrics = {
     corpus: { runs: 12, evaluations: 1, evaluatedMs: evaluateMs },
     policy: { p95: percentile(resolved, 0.95), p99: percentile(resolved, 0.99) },
     contextCompare: { p95: percentile(comparison, 0.95) },
     scan: { p95: percentile(scanSamples, 0.95) },
     inspector: { p95: percentile(httpSamples, 0.95), maxBodyBytes },
+    modelRoute: { p95: percentile(roleSamples, 0.95), maxBodyBytes: maxRoleBodyBytes },
   };
   console.info(`P4 first Context loop performance: ${JSON.stringify(metrics)}`);
   expect(metrics.policy.p95).toBeLessThanOrEqual(5);
@@ -421,4 +451,6 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
   expect(metrics.scan.p95).toBeLessThanOrEqual(20);
   expect(metrics.inspector.p95).toBeLessThanOrEqual(200);
   expect(metrics.inspector.maxBodyBytes).toBeLessThanOrEqual(128 * 1024);
+  expect(metrics.modelRoute.p95).toBeLessThanOrEqual(200);
+  expect(metrics.modelRoute.maxBodyBytes).toBeLessThanOrEqual(32 * 1024);
 });

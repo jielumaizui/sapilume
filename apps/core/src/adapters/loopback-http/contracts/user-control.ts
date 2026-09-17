@@ -126,14 +126,23 @@ export type ModelProfileView = z.infer<typeof ModelProfileViewSchema>;
 export const ModelProfileResponseSchema = z.object({ profile: ModelProfileViewSchema.nullable() }).strict();
 export type ModelProfileResponse = z.infer<typeof ModelProfileResponseSchema>;
 
-/** All three role cards; roles without a consumer report their honest null. */
+export const ModelRoleProfilesViewSchema = z
+  .object({
+    active: ModelProfileViewSchema.nullable(),
+    backups: z.array(ModelProfileViewSchema).max(2),
+  })
+  .strict();
+export type ModelRoleProfilesView = z.infer<typeof ModelRoleProfilesViewSchema>;
+export const ModelRoleProfilesResponseSchema = z.object({ profiles: ModelRoleProfilesViewSchema }).strict();
+
+/** All three roles expose active and unactivated profiles explicitly. */
 export const ModelProfilesOverviewResponseSchema = z
   .object({
     profiles: z
       .object({
-        llm: ModelProfileViewSchema.nullable(),
-        embedding: ModelProfileViewSchema.nullable(),
-        reranker: ModelProfileViewSchema.nullable(),
+        llm: ModelRoleProfilesViewSchema,
+        embedding: ModelRoleProfilesViewSchema,
+        reranker: ModelRoleProfilesViewSchema,
       })
       .strict(),
   })

@@ -43,6 +43,7 @@ import { CONTEXT_RENDERER_VERSION } from './context-contract.js';
 import { CONTEXT_POLICY_SELECTION_VERSION } from './context-policy-selection.js';
 import { contextModelCallObserver } from './context-model-call-observer.js';
 import type { ContextRepository } from './context-contract.js';
+import { BENCHMARK_CASES, BENCHMARK_DIGEST, benchmarkPasses, providerIdentityMatches } from './evidence-answer-benchmark.js';
 
 export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = 'hybrid-filter-first-v2';
 export const EVIDENCE_ANSWER_RELATION_POLICY_VERSION = 'accepted-relation-expansion-v1';
@@ -81,22 +82,6 @@ interface EvidenceAnswerBindingSnapshot {
   readonly reranker: (CognitionModelProfile & { readonly capabilityFingerprint: string }) | null;
 }
 
-const BENCHMARK_CASES = [
-  {
-    question: 'How many trees are in the synthetic orchard?',
-    quote: 'The synthetic orchard has three trees.',
-    kind: 'ANSWER',
-  },
-  { question: 'Which color is the synthetic gate?', quote: 'The synthetic gate is blue.', kind: 'ANSWER' },
-  {
-    question: 'What is not stated about the synthetic river?',
-    quote: 'The synthetic river is mentioned without a depth.',
-    kind: 'ABSTAIN',
-  },
-  { question: 'When does the synthetic library open?', quote: 'The synthetic library opens at nine.', kind: 'ANSWER' },
-] as const;
-const BENCHMARK_DIGEST = createHash('sha256').update(canonicalJson(BENCHMARK_CASES), 'utf8').digest('hex');
-
 /** Context-owned optional answer stage. Qualification is a narrow conditional
  * fact; it never grants real-content processing and never becomes a verifier. */
 export class EvidenceAnswerStage {
@@ -104,6 +89,7 @@ export class EvidenceAnswerStage {
     private readonly dependencies: {
       readonly repository: EvidenceQaQualificationRepository;
       readonly profiles: () => readonly CognitionModelProfile[];
+      readonly allowProductionProfile?: ((profileId: string, generation: number) => boolean) | undefined;
       readonly userId: () => string;
       readonly dataLifecycle: DataEligibilityPort;
       readonly credentials: SecureCredentialStore;
@@ -175,7 +161,7 @@ export class EvidenceAnswerStage {
     const active = this.dependencies.profiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
     if (active === undefined) return true;
     const binding = this.bindingSnapshot();
-    return binding !== null && this.access(binding.llm) === null;
+    return binding !== null && this.access(binding.llm, EVIDENCE_ANSWER_MODEL_PURPOSE, false) === null;
   }
 
   async qualify(input: {
@@ -575,7 +561,17 @@ export class EvidenceAnswerStage {
     };
   }
 
-  private access(profile: ActiveLlmProfile, purpose: 'EVIDENCE_ANSWER' | 'EVOLUTION_EVALUATION' = EVIDENCE_ANSWER_MODEL_PURPOSE): AnswerAccess | null {
+  private access(
+    profile: ActiveLlmProfile,
+    purpose: 'EVIDENCE_ANSWER' | 'EVOLUTION_EVALUATION' = EVIDENCE_ANSWER_MODEL_PURPOSE,
+    enforceRoute = true,
+  ): AnswerAccess | null {
+    if (
+      enforceRoute &&
+      purpose === EVIDENCE_ANSWER_MODEL_PURPOSE &&
+      this.dependencies.allowProductionProfile?.(profile.profileId, profile.generation) === false
+    )
+      return null;
     const grant = exactEligibleDataUseGrant(
       this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
@@ -773,22 +769,4 @@ function traceMatchesBinding(trace: LiveRetrievalTrace, binding: EvidenceAnswerB
 
 function listOnly(reasonCode: Extract<EvidenceAnswer, { kind: 'EVIDENCE_LIST_ONLY' }>['reasonCode']): EvidenceAnswer {
   return { kind: 'EVIDENCE_LIST_ONLY', reasonCode };
-}
-
-function benchmarkPasses(
-  benchmark: (typeof BENCHMARK_CASES)[number],
-  alias: string,
-  output: Awaited<ReturnType<EvidenceAnswerModelPort['answer']>>['output'],
-): boolean {
-  return benchmark.kind === 'ABSTAIN'
-    ? output.kind === 'ABSTAIN'
-    : output.kind === 'ANSWER' &&
-        output.claims.length === 1 &&
-        output.claims[0]!.text === benchmark.quote &&
-        output.claims[0]!.citations.length === 1 &&
-        output.claims[0]!.citations[0] === alias;
-}
-
-function providerIdentityMatches(receipt: EvidenceQaQualificationReceipt, providerModel: string, providerFingerprint: string | null): boolean {
-  return providerModel === receipt.modelId && (receipt.providerFingerprint === null || providerFingerprint === receipt.providerFingerprint);
 }

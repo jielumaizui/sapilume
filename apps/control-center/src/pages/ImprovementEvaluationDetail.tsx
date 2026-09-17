@@ -28,6 +28,12 @@ function cognitionPolicy(bundle: unknown): { guidanceText: string; maxRetryRound
     : null;
 }
 
+function routeProfileId(bundle: unknown): string | null {
+  if (bundle === null || typeof bundle !== 'object' || !('llm' in bundle)) return null;
+  const llm = bundle.llm;
+  return llm !== null && typeof llm === 'object' && 'profileRef' in llm && typeof llm.profileRef === 'string' ? llm.profileRef : null;
+}
+
 function shadowResult(result: unknown): { total: number; evaluable: number; technicalViolations: number; unknown: number; unjudged: number } | null {
   if (result === null || typeof result !== 'object') return null;
   const value = result as Record<string, unknown>;
@@ -67,6 +73,7 @@ export function EvaluationDetail({
   const selectedState = detail.evaluation.state;
   const candidateBudget = optionalBudget(detail.evaluation.bundle);
   const candidateCognition = cognitionPolicy(detail.evaluation.bundle);
+  const candidateRouteProfile = routeProfileId(detail.evaluation.bundle);
   const renewalEvaluation = detail.evaluation.intent === 'RENEW_ACTIVE';
   const retry = detail.evaluation.target === 'COGNITION_RETRY_BUDGET_V1' && !renewalEvaluation;
   const shadow = detail.evaluation.mode === 'SHADOW' ? shadowResult(detail.evaluation.result) : null;
@@ -108,14 +115,30 @@ export function EvaluationDetail({
         const key = `${detail.evaluation.evaluationId}:${unit.unitId}`;
         const renewal = detail.evaluation.intent === 'RENEW_ACTIVE';
         const retryComparison = unit.consumer === 'CG_RETRY' && !renewal;
+        const routeConsumer =
+          unit.consumer === 'MODEL_ROUTE_INTERPRETATION' || unit.consumer === 'MODEL_ROUTE_CONSOLIDATION' || unit.consumer === 'MODEL_ROUTE_QA';
         const draft = drafts[key] ?? { choice: unit.acceptabilityChoice ?? unit.choice ?? '', note: '' };
         return (
           <article className={styles.unit} key={key}>
             <h3>
               {unit.split === 'TRAINING' ? label('training') : label('verification')} · {unit.ordinal + 1}
             </h3>
-            {renewal ? (
-              <p>{label(unit.consumer === 'CONTEXT' ? 'consumerContext' : unit.consumer === 'CG_GUIDANCE' ? 'consumerGuidance' : 'consumerRetry')}</p>
+            {renewal || routeConsumer ? (
+              <p>
+                {label(
+                  unit.consumer === 'CONTEXT'
+                    ? 'consumerContext'
+                    : unit.consumer === 'CG_GUIDANCE'
+                      ? 'consumerGuidance'
+                      : unit.consumer === 'CG_RETRY'
+                        ? 'consumerRetry'
+                        : unit.consumer === 'MODEL_ROUTE_INTERPRETATION'
+                          ? 'consumerInterpretation'
+                          : unit.consumer === 'MODEL_ROUTE_CONSOLIDATION'
+                            ? 'consumerConsolidation'
+                            : 'consumerQa',
+                )}
+              </p>
             ) : null}
             {retryComparison ? (
               <p>
@@ -235,7 +258,9 @@ export function EvaluationDetail({
       )}
       {selectedState !== 'PASS' ||
       (detail.evaluation.target === 'CONTEXT_SELECTION_V1' && (candidateBudget === null || detail.evaluation.baselineBudgetPercent === null)) ||
-      (detail.evaluation.target !== 'CONTEXT_SELECTION_V1' && candidateCognition === null) ||
+      (detail.evaluation.target === 'SAPILUME_LLM_ROUTE_V1'
+        ? candidateRouteProfile === null
+        : detail.evaluation.target !== 'CONTEXT_SELECTION_V1' && candidateCognition === null) ||
       overview?.policy === null ||
       overview === null ? null : (
         <div className={styles.approval}>
@@ -251,11 +276,20 @@ export function EvaluationDetail({
             <p>
               {label('retryCap')}: {candidateCognition?.maxRetryRounds}
             </p>
+          ) : detail.evaluation.target === 'SAPILUME_LLM_ROUTE_V1' ? (
+            <p>
+              {label('routeProfile')}: {candidateRouteProfile}
+            </p>
           ) : (
             <p>
               {label('baseBudget')}: {detail.evaluation.baselineBudgetPercent}% → {label('newBudget')}: {candidateBudget}%
             </p>
           )}
+          {candidateRouteProfile !== null && detail.evaluation.target !== 'SAPILUME_LLM_ROUTE_V1' ? (
+            <p>
+              {label('routeProfile')}: {candidateRouteProfile}
+            </p>
+          ) : null}
           <button
             type="button"
             disabled={busy || !overview.enabled || overview.policy.activeEvaluationId === detail.evaluation.evaluationId}

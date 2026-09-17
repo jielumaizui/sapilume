@@ -36,8 +36,25 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
     SELECT schema_family AS family, payload_kind AS kind, schema_version AS version, restore_epoch AS epoch
     FROM sl_schema_metadata WHERE metadata_id = 1
   `);
-  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 40, epoch: 0 })) {
+  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 41, epoch: 0 })) {
     throw new Error('PORTABLE_STAGING_SCHEMA_INVALID');
+  }
+  if (
+    JSON.stringify(
+      database.get(`SELECT model_role, activation_revision, switch_revision, origin, origin_activation_id,
+      manual_base_profile_id, manual_base_generation FROM uc_model_role_activation`),
+    ) !==
+    JSON.stringify({
+      model_role: 'LLM',
+      activation_revision: 0,
+      switch_revision: 0,
+      origin: 'MANUAL',
+      origin_activation_id: null,
+      manual_base_profile_id: null,
+      manual_base_generation: null,
+    })
+  ) {
+    throw new Error('PORTABLE_STAGING_NOT_FRESH');
   }
   for (const table of [
     'uc_users',
@@ -204,7 +221,7 @@ export async function restorePortableArchiveToStaging(input: {
       },
       signal: input.signal,
     });
-    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 40) {
+    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 41) {
       throw new Error('PORTABLE_ARCHIVE_SCHEMA_UNSUPPORTED');
     }
     sourceEvidence.finalize(archive.cutCreatedAtMs);

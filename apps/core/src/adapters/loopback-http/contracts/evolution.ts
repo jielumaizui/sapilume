@@ -48,6 +48,36 @@ export const EvolutionEvaluationCreateCommandSchema = z.union([
     .strict(),
   z
     .object({
+      commandId: EvaluationCreateBase.commandId,
+      expectedCommandGeneration: EvaluationCreateBase.expectedCommandGeneration,
+      expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
+      intent: z.literal('NEW_CANDIDATE'),
+      component: z.literal('SAPILUME_LLM_ROUTE_V1'),
+      profileId: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      commandId: EvaluationCreateBase.commandId,
+      expectedCommandGeneration: EvaluationCreateBase.expectedCommandGeneration,
+      expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
+      intent: z.literal('RENEW_ACTIVE'),
+      component: z.literal('SAPILUME_LLM_ROUTE_V1'),
+      candidateId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      commandId: EvaluationCreateBase.commandId,
+      expectedCommandGeneration: EvaluationCreateBase.expectedCommandGeneration,
+      expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
+      intent: z.literal('REQUALIFY_SUSPENDED'),
+      component: z.literal('SAPILUME_LLM_ROUTE_V1'),
+      candidateId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
       ...EvaluationCreateBase,
       intent: z.literal('RENEW_ACTIVE'),
       candidateId: z.string().uuid(),
@@ -194,7 +224,11 @@ export const EvolutionOverviewResponseSchema = z
     signalCount: z.number().int().nonnegative(),
     scanFailures: z.number().int().nonnegative(),
     scanErrorCode: z.string().nullable(),
-    activeTarget: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1']).nullable(),
+    activeTarget: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1']).nullable(),
+    routeRequalification: z
+      .object({ profileId: z.string().min(1), generation: z.number().int().positive(), modelId: z.string().min(1), needsReverify: z.boolean() })
+      .strict()
+      .nullable(),
     cognitionRetry: z
       .object({
         userMaxRounds: z.number().int().min(1).max(3),
@@ -277,7 +311,7 @@ export const EvolutionEvaluationDetailResponseSchema = z
     evaluation: z
       .object({
         evaluationId: z.string(),
-        target: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1']),
+        target: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1']),
         state: z.string(),
         mode: z.enum(['OFFLINE', 'SHADOW']),
         intent: z.string(),
@@ -298,7 +332,7 @@ export const EvolutionEvaluationDetailResponseSchema = z
             ordinal: z.number().int(),
             unitId: z.string(),
             split: z.enum(['TRAINING', 'VERIFICATION']),
-            consumer: z.enum(['CONTEXT', 'CG_GUIDANCE', 'CG_RETRY']),
+            consumer: z.enum(['CONTEXT', 'CG_GUIDANCE', 'CG_RETRY', 'MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_CONSOLIDATION', 'MODEL_ROUTE_QA']),
             retryComparison: z
               .object({
                 kind: z.enum(['INPUT_UNAVAILABLE', 'CENSORED', 'SAME_SUCCESS', 'RECOVERY_GAIN', 'RECOVERY_LOSS', 'REMAINED_FAILED']),

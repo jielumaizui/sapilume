@@ -62,8 +62,13 @@ export function portableRestoreStagingIdentity(operationId: string): {
   });
 }
 
-function validateArchive(receipt: PortableArchiveSemanticReadReceipt): void {
-  if (receipt.databaseSchemaVersion < 29 || receipt.databaseSchemaVersion > 40 || !Number.isSafeInteger(receipt.restoreEpoch) || receipt.restoreEpoch < 0) {
+function validateArchive(receipt: PortableArchiveSemanticReadReceipt, targetDatabaseSchemaVersion: number): void {
+  if (
+    receipt.databaseSchemaVersion < 29 ||
+    receipt.databaseSchemaVersion > targetDatabaseSchemaVersion ||
+    !Number.isSafeInteger(receipt.restoreEpoch) ||
+    receipt.restoreEpoch < 0
+  ) {
     throw invalid('archive schema or restore epoch is unsupported');
   }
 }
@@ -92,6 +97,7 @@ export interface PortableRestorePreview {
   readonly operationId: string;
   readonly previewBindingDigest: string;
   readonly archiveFileBytes: number;
+  readonly targetDatabaseSchemaVersion: number;
   readonly archive: PortableArchiveSemanticReadReceipt;
   readonly target: PortableRestoreTargetInspection;
 }
@@ -156,7 +162,8 @@ export class PortableArchiveRestoreCoordinator {
           relationships,
         }),
     });
-    validateArchive(inspected.result);
+    const targetDatabaseSchemaVersion = highestAvailableMigrationVersion(this.dependencies.migrationsDir);
+    validateArchive(inspected.result, targetDatabaseSchemaVersion);
     this.discardExistingOperation(input.userId, input.nowMs);
     const target = inspectPortableRestoreTarget({
       database: this.dependencies.database,
@@ -180,6 +187,7 @@ export class PortableArchiveRestoreCoordinator {
       operationId,
       previewBindingDigest: operation.previewBindingDigest,
       archiveFileBytes: Number(BigInt(operation.archiveFileIdentity.sizeBytesDecimal)),
+      targetDatabaseSchemaVersion,
       archive: inspected.result,
       target,
     });
@@ -207,7 +215,7 @@ export class PortableArchiveRestoreCoordinator {
   }): Promise<PortableRestoreAccepted> {
     let operation = this.requireOperation(input);
     const confirmation = await this.authenticate(input, operation);
-    validateArchive(confirmation);
+    validateArchive(confirmation, highestAvailableMigrationVersion(this.dependencies.migrationsDir));
     if (Math.max(operation.targetRestoreEpoch, confirmation.restoreEpoch) + 1 !== operation.nextRestoreEpoch) {
       throw invalid('authenticated archive restore epoch differs from preview');
     }

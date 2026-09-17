@@ -67,6 +67,7 @@ export function createOnlineBackupRestore(input: {
           currentDb: previousDb,
           installationId: input.installationId,
           controlCenterPort: input.activeControlCenterPort(),
+          credentials: input.backupDeps.credentials,
         });
         outcome = reconciliation.outcome;
         const stagedIssue = restorableDatabaseLogicalIssue(staged.stagingDb, input.installationId);

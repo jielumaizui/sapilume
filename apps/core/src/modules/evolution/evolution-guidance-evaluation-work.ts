@@ -32,6 +32,9 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
     }
     if (budget !== 'READY') throw new Error('EVOLUTION_COGNITION_CLAIM_STALE');
     const arm = step.nextStep === 'CG_BASELINE' ? 'BASELINE' : 'CANDIDATE';
+    const routeConsumer = step.consumer === 'MODEL_ROUTE_INTERPRETATION' || step.consumer === 'MODEL_ROUTE_CONSOLIDATION';
+    const routeProfile = step.candidateProfileRef !== null ? (arm === 'BASELINE' ? step.baselineProfileRef : step.candidateProfileRef) : null;
+    if (routeConsumer && routeProfile === null) throw new Error('EVOLUTION_MODEL_ROUTE_BINDING_INVALID');
     const guidanceText = arm === 'BASELINE' ? step.baselineGuidance : step.candidateGuidance;
     const maxRetryRounds = arm === 'BASELINE' ? step.baselineMaxRetryRounds : step.candidateMaxRetryRounds;
     const budgetRevision = this.repository.currentModelBudgetRevision();
@@ -68,7 +71,12 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
     };
     const attempt: ModelAttemptObserver = {
       bindProfile: (identity) => {
-        if (identity.role !== 'LLM' || profile !== null) throw new Error('EVOLUTION_COGNITION_PROFILE_INVALID');
+        if (
+          identity.role !== 'LLM' ||
+          profile !== null ||
+          (routeProfile !== null && (identity.profileId !== routeProfile.profileId || identity.profileGeneration !== routeProfile.generation))
+        )
+          throw new Error('EVOLUTION_COGNITION_PROFILE_INVALID');
         profile = identity;
       },
       beforeSend: () => {
@@ -85,7 +93,7 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
             claimToken: claim.claimToken,
             unitKey: step.unitId!,
             arm,
-            callKind: 'CG_INTERPRETATION',
+            callKind: step.consumer === 'MODEL_ROUTE_CONSOLIDATION' ? 'CG_CONSOLIDATION' : 'CG_INTERPRETATION',
             roundNo: step.roundNo,
             ordinal: ordinal + 1,
             profileId: selected.profileId,
@@ -114,6 +122,7 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
     try {
       const preview = await this.cognition.previewInterpretation({
         operationId: step.originalOperationId,
+        ...(routeProfile === null ? {} : { profileRef: routeProfile }),
         roundNo: step.roundNo,
         maxRetryRounds,
         guidanceText,

@@ -102,12 +102,12 @@ describe('portable restore exact empty target', () => {
     expect(first.targetEmptyDigest).toMatch(/^[a-f0-9]{64}$/u);
     expect(first.targetBootstrapDigest).toMatch(/^[a-f0-9]{64}$/u);
     expect(first.countsByCategory).toEqual({
-      SEED_FROM_CURRENT_BUILD: 4,
+      SEED_FROM_CURRENT_BUILD: 5,
       TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE: 1,
       RESTORE: 24,
       BLOCK_IF_NONEMPTY: 37,
       REBUILD: 51,
-      DISCARD_AS_DEVICE_LOCAL: 41,
+      DISCARD_AS_DEVICE_LOCAL: 42,
     });
   });
 
@@ -171,6 +171,7 @@ describe('portable restore exact empty target', () => {
       (database) => database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`),
       (database) => database.run(`UPDATE dl_data_use_generations SET current_generation = 1 WHERE use_kind = 'MODEL_PROCESSING'`),
       (database) => database.run(`UPDATE cg_owner_state SET watermark = 1 WHERE owner_id = 1`),
+      (database) => database.run(`UPDATE uc_model_role_activation SET activation_revision = 1 WHERE model_role = 'LLM'`),
       (database) => database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('invented_owner', 1)`),
       (database) => {
         isolateClassificationMutation(database);

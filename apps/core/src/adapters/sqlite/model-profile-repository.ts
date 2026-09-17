@@ -6,7 +6,7 @@ import {
   type CognitionModelProfile,
 } from '../../modules/user-control/user-control-contract.js';
 import { UserControlStateCorrupt } from '../../modules/user-control/user-control.js';
-import type { ModelProfileRepository } from '../../modules/user-control/user-control.js';
+import type { LlmRoleActivation, ModelProfileRepository } from '../../modules/user-control/user-control.js';
 import type { SqliteDatabase } from './database.js';
 
 interface ProfileRow {
@@ -44,6 +44,27 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
   findProfileById(profileId: string): CognitionModelProfile | null {
     const row = this.db.get<ProfileRow>(`${PROFILE_SELECT} WHERE profile_id = ?`, profileId);
     return row === undefined ? null : this.toProfile(row);
+  }
+
+  llmActivation(): LlmRoleActivation {
+    const row = this.db.get<{
+      activation_revision: number;
+      switch_revision: number;
+      origin: 'MANUAL' | 'EVOLUTION';
+      origin_activation_id: string | null;
+      manual_base_profile_id: string | null;
+      manual_base_generation: number | null;
+    }>(`SELECT activation_revision, switch_revision, origin, origin_activation_id, manual_base_profile_id, manual_base_generation
+        FROM uc_model_role_activation WHERE model_role = 'LLM'`);
+    if (row === undefined) throw new UserControlStateCorrupt();
+    return {
+      revision: row.activation_revision,
+      switchRevision: row.switch_revision,
+      origin: row.origin,
+      activationId: row.origin_activation_id,
+      manualBaseProfileId: row.manual_base_profile_id,
+      manualBaseGeneration: row.manual_base_generation,
+    };
   }
 
   insertProfile(profile: CognitionModelProfile): void {
@@ -92,6 +113,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
     credentialCleanup: import('../../modules/user-control/user-control.js').CredentialCleanupRequest | null;
   }): number | null {
     return this.db.transaction(() => {
+      const previous = this.findProfileById(input.profileId);
       const result = this.db.run(
         `UPDATE uc_cognition_model_profiles
          SET endpoint_url = ?, model_id = ?, destination_json = ?,
@@ -111,6 +133,14 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
         input.expectedGeneration,
       );
       if (result.changes === 0) return null;
+      if (previous?.role === 'LLM' && previous.state === 'active') {
+        const changed = this.db.run(
+          `UPDATE uc_model_role_activation SET activation_revision = activation_revision + 1,
+             switch_revision = switch_revision + 1,
+             origin = 'MANUAL', origin_activation_id = NULL WHERE model_role = 'LLM'`,
+        );
+        if (changed.changes !== 1) throw new UserControlStateCorrupt();
+      }
       if (input.credentialCleanup !== null) {
         this.enqueueCredentialCleanup(input.credentialCleanup);
       }
@@ -126,11 +156,17 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
    * structured-output support is proven by the smoke and the context/output
    * limits are the generation-bound declared budgets.
    */
-  transitionProfileToVerified(input: { profileId: string; expectedGeneration: number; smokedAtMs: number; capabilityFingerprint: string }): boolean {
+  transitionProfileToVerified(input: {
+    profileId: string;
+    expectedGeneration: number;
+    smokedAtMs: number;
+    capabilityFingerprint: string;
+    allowRetired?: boolean;
+  }): boolean {
     const result = this.db.run(
       `UPDATE uc_cognition_model_profiles
        SET state = 'verified', updated_at_ms = ?, capability_fingerprint = ?
-       WHERE profile_id = ? AND state IN ('candidate', 'verified') AND generation = ?`,
+       WHERE profile_id = ? AND state ${input.allowRetired ? "= 'retired'" : "IN ('candidate', 'verified')"} AND generation = ?`,
       input.smokedAtMs,
       input.capabilityFingerprint,
       input.profileId,
@@ -145,14 +181,15 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
    * smoke timestamp (updated_at_ms) is preserved so the receipt stays
    * auditable; the partial unique index enforces the single-active invariant.
    */
-  activateProfile(input: { profileId: string; expectedGeneration: number }): boolean {
+  activateProfile(input: { profileId: string; expectedGeneration: number; origin: 'MANUAL' | 'EVOLUTION'; activationId?: string }): boolean {
     return this.db.transaction(() => {
-      const role = this.findProfileById(input.profileId)?.role;
-      if (role === undefined) throw new UserControlStateCorrupt();
+      const profile = this.findProfileById(input.profileId);
+      if (profile === null || profile.state !== 'verified' || profile.generation !== input.expectedGeneration) return false;
+      if (input.origin === 'EVOLUTION' && (profile.role !== 'LLM' || !input.activationId)) throw new UserControlStateCorrupt();
       this.db.run(
         `UPDATE uc_cognition_model_profiles SET state = 'retired'
          WHERE state = 'active' AND model_role = ? AND profile_id != ?`,
-        role,
+        profile.role,
         input.profileId,
       );
       const result = this.db.run(
@@ -161,7 +198,158 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
         input.profileId,
         input.expectedGeneration,
       );
-      return result.changes === 1;
+      if (result.changes !== 1) throw new UserControlStateCorrupt();
+      if (profile.role === 'LLM') {
+        const updated = this.db.run(
+          `UPDATE uc_model_role_activation
+           SET activation_revision = activation_revision + 1, switch_revision = switch_revision + 1,
+               origin = ?, origin_activation_id = ?,
+               manual_base_profile_id = CASE WHEN ? = 'MANUAL' THEN ? ELSE manual_base_profile_id END,
+               manual_base_generation = CASE WHEN ? = 'MANUAL' THEN ? ELSE manual_base_generation END
+           WHERE model_role = 'LLM'`,
+          input.origin,
+          input.origin === 'EVOLUTION' ? (input.activationId ?? null) : null,
+          input.origin,
+          input.profileId,
+          input.origin,
+          input.expectedGeneration,
+        );
+        if (updated.changes !== 1) throw new UserControlStateCorrupt();
+      }
+      return true;
+    });
+  }
+
+  adoptActiveAsManual(input: { profileId: string; expectedGeneration: number; expectedRevision: number }): boolean {
+    return (
+      this.db.run(
+        `UPDATE uc_model_role_activation
+       SET activation_revision = activation_revision + 1, origin = 'MANUAL', origin_activation_id = NULL,
+           manual_base_profile_id = ?, manual_base_generation = ?
+       WHERE model_role = 'LLM' AND origin = 'EVOLUTION' AND activation_revision = ?
+         AND EXISTS (SELECT 1 FROM uc_cognition_model_profiles
+           WHERE profile_id = ? AND model_role = 'LLM' AND state = 'active' AND generation = ?)`,
+        input.profileId,
+        input.expectedGeneration,
+        input.expectedRevision,
+        input.profileId,
+        input.expectedGeneration,
+      ).changes === 1
+    );
+  }
+
+  rebindLlmApproval(input: {
+    profileId: string;
+    expectedGeneration: number;
+    expectedRevision: number;
+    previousActivationId: string;
+    activationId: string;
+  }): boolean {
+    return (
+      this.db.run(
+        `UPDATE uc_model_role_activation SET activation_revision = activation_revision + 1,
+         origin_activation_id = ?
+       WHERE model_role = 'LLM' AND origin = 'EVOLUTION' AND activation_revision = ?
+         AND origin_activation_id = ?
+         AND EXISTS (SELECT 1 FROM uc_cognition_model_profiles
+           WHERE profile_id = ? AND model_role = 'LLM' AND state = 'active' AND generation = ?)`,
+        input.activationId,
+        input.expectedRevision,
+        input.previousActivationId,
+        input.profileId,
+        input.expectedGeneration,
+      ).changes === 1
+    );
+  }
+
+  restoreApprovedLlm(input: {
+    currentProfileId: string;
+    currentGeneration: number;
+    expectedRevision: number;
+    previousActivationId: string;
+    targetProfileId: string | null;
+    targetGeneration: number | null;
+    nextOrigin: 'MANUAL' | 'EVOLUTION';
+    nextActivationId: string | null;
+  }): boolean {
+    return this.db.transaction(() => {
+      const role = this.llmActivation();
+      const current = this.findProfileById(input.currentProfileId);
+      if (
+        role.origin !== 'EVOLUTION' ||
+        role.activationId !== input.previousActivationId ||
+        role.revision !== input.expectedRevision ||
+        current?.role !== 'LLM' ||
+        current.state !== 'active' ||
+        current.generation !== input.currentGeneration ||
+        (input.targetProfileId === null) !== (input.targetGeneration === null) ||
+        (input.nextOrigin === 'MANUAL') !== (input.nextActivationId === null)
+      )
+        return false;
+      const target = input.targetProfileId === null ? null : this.findProfileById(input.targetProfileId);
+      if (
+        target !== null &&
+        (target.role !== 'LLM' ||
+          target.generation !== input.targetGeneration ||
+          !['retired', 'verified'].includes(target.state) ||
+          target.capabilityFingerprint === null)
+      )
+        return false;
+      if (input.targetProfileId !== null && target === null) return false;
+      if (
+        this.db.run(
+          `UPDATE uc_cognition_model_profiles SET state = 'retired', updated_at_ms = ?
+        WHERE profile_id = ? AND state = 'active' AND generation = ?`,
+          Date.now(),
+          input.currentProfileId,
+          input.currentGeneration,
+        ).changes !== 1
+      )
+        throw new UserControlStateCorrupt();
+      if (target !== null) {
+        if (
+          this.db.run(
+            `UPDATE uc_cognition_model_profiles SET state = 'active'
+          WHERE profile_id = ? AND generation = ? AND state IN ('retired', 'verified')`,
+            target.profileId,
+            target.generation,
+          ).changes !== 1
+        )
+          throw new UserControlStateCorrupt();
+      }
+      if (
+        this.db.run(
+          `UPDATE uc_model_role_activation SET activation_revision = activation_revision + 1,
+          switch_revision = switch_revision + 1,
+          origin = ?, origin_activation_id = ?
+          WHERE model_role = 'LLM' AND activation_revision = ? AND origin = 'EVOLUTION' AND origin_activation_id = ?`,
+          input.nextOrigin,
+          input.nextActivationId,
+          input.expectedRevision,
+          input.previousActivationId,
+        ).changes !== 1
+      )
+        throw new UserControlStateCorrupt();
+      return true;
+    });
+  }
+
+  retireBackup(input: {
+    profileId: string;
+    expectedGeneration: number;
+    credentialCleanup: import('../../modules/user-control/user-control.js').CredentialCleanupRequest | null;
+  }): boolean {
+    return this.db.transaction(() => {
+      const changed = this.db.run(
+        `UPDATE uc_cognition_model_profiles SET state = 'retired', generation = generation + 1,
+           capability_fingerprint = NULL, credential_ref = NULL, credential_fingerprint = NULL, updated_at_ms = ?
+         WHERE profile_id = ? AND generation = ? AND state IN ('candidate', 'verified')`,
+        Date.now(),
+        input.profileId,
+        input.expectedGeneration,
+      ).changes;
+      if (changed === 1 && input.credentialCleanup !== null) this.enqueueCredentialCleanup(input.credentialCleanup);
+      return changed === 1;
     });
   }
 

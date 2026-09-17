@@ -259,7 +259,7 @@ test('a real docx file imports through the bounded office worker with parsed fac
   );
 });
 
-test('the seven data uses stay independent and grant/revoke persists across reload', async ({ browser }: { browser: Browser }) => {
+test('the eight data uses stay independent and grant/revoke persists across reload', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   await runE2EWithCleanup(
     'browser context',
@@ -275,27 +275,29 @@ test('the seven data uses stay independent and grant/revoke persists across relo
       const modelCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Cognition model processing', exact: true }) });
       const directoryCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Directory sync', exact: true }) });
       const feedbackCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'User feedback capture', exact: true }) });
+      const improvementCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Improvement analysis', exact: true }) });
 
-      await expect(page.getByText('Off', { exact: true })).toHaveCount(7);
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(8);
       // Capture has one standing toggle; Context and history are Agent-scoped.
       // File, model, directory and per-command feedback never acquire a broad toggle.
       await expect(manualCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
       await expect(modelCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
       await expect(directoryCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
       await expect(feedbackCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
+      await expect(improvementCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
 
       await captureCard.getByRole('button', { name: 'Turn on', exact: true }).click();
       await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
       await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
       await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
-      await expect(page.getByText('Off', { exact: true })).toHaveCount(6);
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(7);
 
       await page.reload();
       await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
       await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
 
       await captureCard.getByRole('button', { name: 'Turn off', exact: true }).click();
-      await expect(page.getByText('Off', { exact: true })).toHaveCount(7);
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(8);
 
       const contextToggle = contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true });
       await contextToggle.click();
@@ -371,7 +373,7 @@ test('Settings saves the file limit and surfaces a CAS conflict at the field', a
       // Previously missing Cognition and Context keys use the same typed owner,
       // persistence and history path as the original file setting.
       const roundsCard = pageA.locator('[data-configuration-key="cognition.interpretation.max_rounds"]');
-      await roundsCard.getByRole('spinbutton', { name: 'Interpretation rounds', exact: true }).fill('2');
+      await roundsCard.getByRole('spinbutton', { name: 'Interpretation retry limit after failure (including first)', exact: true }).fill('2');
       await roundsCard.getByRole('button', { name: 'Check & save', exact: true }).click();
       await expect(roundsCard).toContainText(/Effective\s*2/);
 

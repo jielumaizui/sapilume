@@ -67,7 +67,7 @@ function registry(path: string): readonly ClassificationEntry[] {
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) reject();
   const root = parsed as Record<string, unknown>;
-  if (root.schema !== 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' || root.schemaVersion !== 40 || !Array.isArray(root.objects)) reject();
+  if (root.schema !== 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' || root.schemaVersion !== 41 || !Array.isArray(root.objects)) reject();
   const seen = new Set<string>();
   return Object.freeze(
     root.objects.map((value) => {
@@ -107,7 +107,7 @@ function count(database: SqliteDatabase, objectName: string): number {
 
 function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCount: number): void {
   if (entry.objectName === 'sl_schema_migrations') {
-    if (rowCount !== 40 || database.get<{ version: number }>('SELECT MAX(version) AS version FROM sl_schema_migrations')?.version !== 40) reject();
+    if (rowCount !== 41 || database.get<{ version: number }>('SELECT MAX(version) AS version FROM sl_schema_migrations')?.version !== 41) reject();
     return;
   }
   if (entry.objectName === 'sl_schema_metadata') {
@@ -115,7 +115,7 @@ function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCou
       SELECT schema_family AS family, payload_kind AS kind, schema_version AS version
       FROM sl_schema_metadata WHERE metadata_id = 1
     `);
-    if (rowCount !== 1 || JSON.stringify(value) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 40 })) reject();
+    if (rowCount !== 1 || JSON.stringify(value) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 41 })) reject();
     return;
   }
   if (entry.objectName === 'dl_data_use_generations') {
@@ -124,6 +124,26 @@ function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCou
       FROM dl_data_use_generations ORDER BY use_kind
     `);
     if (JSON.stringify(rows) !== JSON.stringify(DATA_USE_KINDS.map((useKind) => ({ useKind, generation: 0, updatedAtMs: 0 })))) reject();
+    return;
+  }
+  if (entry.objectName === 'uc_model_role_activation') {
+    if (
+      rowCount !== 1 ||
+      JSON.stringify(
+        database.get(`SELECT model_role, activation_revision, switch_revision, origin, origin_activation_id,
+        manual_base_profile_id, manual_base_generation FROM uc_model_role_activation`),
+      ) !==
+        JSON.stringify({
+          model_role: 'LLM',
+          activation_revision: 0,
+          switch_revision: 0,
+          origin: 'MANUAL',
+          origin_activation_id: null,
+          manual_base_profile_id: null,
+          manual_base_generation: null,
+        })
+    )
+      reject();
     return;
   }
   if (entry.objectName !== 'sqlite_sequence') reject();

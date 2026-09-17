@@ -280,7 +280,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(server).toContain('platform: options.platform');
     expect(platformCopy).toContain("platform.kind === 'macos' ? key : PLATFORM_COPY_KEYS[key]");
     expect(backup).toContain("platformCopy('backupHint', locale, platform)");
-    expect(modelRoles.match(/platform=\{platform\}/gu)).toHaveLength(3);
+    expect(modelRoles.match(/platform=\{platform\}/gu)).toHaveLength(5);
     expect(fileImport).toContain('SOURCE_IMPORT_FORMATS.map(');
     expect(fileImport).toContain('FORMAT_SEMANTIC_KEYS[format.parserId]');
     expect(`${platformCopy}\n${backup}\n${modelRoles}`).not.toMatch(/navigator\.(?:platform|userAgent)|process\.platform/u);
@@ -312,7 +312,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(card).toContain("run('rebuild', 'vector'");
     expect(card).toContain("beginRequest('qualification', true)");
     expect(card).toContain('.vectorIndexStatus(request.signal)');
-    expect(card).toContain('request.accepts() && refreshed !== null');
+    expect(card).toMatch(/modelProfileById\(role, submitted\.profile\.profileId\);\s*if \(!request\.accepts\(\)\) return;/u);
     expect(card).toMatch(/qualifyEvidenceAnswer\(modelIdentityKind\);\s*if \(!request\.accepts\(\)\) return;/u);
     expect(card).toMatch(/rebuildVectorIndex\(\);\s*if \(!request\.accepts\(\)\) return;/u);
     expect(card).not.toContain('.then(setVectorStatus)');

@@ -22,6 +22,10 @@ export interface CognitionDependencies {
   dataLifecycle: CognitionEligibilityPort;
   /** Null selects the current active LLM; a snapshot must resolve that exact frozen profile. */
   modelResolver: (snapshot: CognitionPermissionSnapshot | null) => Promise<CognitionModelResolution | null>;
+  /** Recheck the selected active profile inside the first preparation transaction. */
+  modelProfileCurrent?: ((profileId: string, generation: number) => boolean) | undefined;
+  /** Exact verified/active model lookup for authorized EV preview only. */
+  previewModelResolver?: ((ref: { readonly profileId: string; readonly generation: number }) => Promise<CognitionModelResolution | null>) | undefined;
   policy: CognitionPolicyPort;
   configuration: CognitionConfiguration;
   distillation: DistillationConfiguration;

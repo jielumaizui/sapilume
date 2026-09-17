@@ -1,506 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ModelTransport } from '../adapters/remote-model/openai-compatible-transport.js';
-import { startCore, type RunningCore } from './root.js';
 import { openControlCenter } from './control-center-launcher.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
-import { FakePlatformAdapter } from '../platform/platform-adapter.js';
-import { freePort } from '../test-support/core-start-fixture.js';
 import { loopbackHttp } from '../test-support/core-start-fixture.js';
-import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
 import { verifyMixedContextRetryRenewal } from './evolution-mixed-renewal-fixture.js';
+import {
+  cleanupRemoteContextCores,
+  deleteSharedRouteTrainingSource,
+  recordNativeContextUnit,
+  verifyRemoteShadowDeletionRace,
+  captureControlledContextSource,
+  startRemoteContextCore,
+} from '../test-support/evolution-context-remote-fixture.js';
 
-const roots: string[] = [];
-const cores: RunningCore[] = [];
-afterEach(async () => {
-  vi.restoreAllMocks();
-  while (cores.length > 0) await cores.pop()!.close();
-  while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
-});
-
-const cognitionTransport: ModelTransport = async (_url, init) => {
-  const body = JSON.parse(init.body) as { model: string; messages: Array<{ content: string }> };
-  const request = JSON.parse(body.messages[1]!.content) as { spans: Array<{ spanId: string; sourceRevisionId: string; text: string }> };
-  const span = request.spans[0];
-  if (span === undefined) throw new Error('synthetic cognition span missing');
-  if (span.text.includes('persistent transport failure')) return new Response('', { status: 503 });
-  return new Response(
-    JSON.stringify({
-      model: body.model,
-      system_fingerprint: 'evolution-context-replay-fixture',
-      choices: [
-        {
-          message: {
-            content: JSON.stringify({
-              interpretations: [
-                {
-                  statement: span.text,
-                  type: 'WorldClaim',
-                  targetSpanIds: [span.spanId],
-                  sourceRevisionIds: [span.sourceRevisionId],
-                  applicability: {
-                    summary: 'task collaboration',
-                    activities: ['task collaboration'],
-                    objects: [],
-                    toolsTechnologies: [],
-                    environments: [],
-                    audiences: [],
-                  },
-                  allowedInfluence: ['RETRIEVAL'],
-                  temporalValidity: { kind: 'STANDING' },
-                  assertionStatus: 'AUTO_DERIVED',
-                  confidence: 0.9,
-                  rationaleSummary: 'synthetic evidence bound result',
-                  relations: [],
-                },
-              ],
-            }),
-          },
-        },
-      ],
-    }),
-    { status: 200, headers: { 'content-type': 'application/json' } },
-  );
-};
-
-async function recordNativeContextUnit(
-  input: {
-    core: RunningCore;
-    userId: string;
-    agentRegistrationId: string;
-    captureGeneration: number;
-    contextGeneration: number;
-    taskText: string;
-  },
-  index: number,
-  cohort: string,
-  recordFeedback = true,
-): Promise<string> {
-  const { core, userId, agentRegistrationId, captureGeneration, contextGeneration, taskText } = input;
-  const nativeTurnId = `${cohort}-turn-${index}`;
-  const nativeSessionId = `${cohort}-session-${Math.floor(index / 4)}`;
-  const run = core.stack.agentRuntime.ensureNativeRun({
-    turnId: nativeTurnId,
-    agentRegistrationId: agentRegistrationId,
-    connectorInstallationId: 'p4-remote-installation',
-    agentSessionGeneration: 1,
-    nativeSessionId,
-    nativeTurnId,
-  }).record;
-  const payloadSha256 = `sha256:${createHash('sha256').update(taskText).digest('hex')}`;
-  const accepted = core.stack.sourceEvidence.connectorCapture.accept(
-    {
-      agentRegistrationId: agentRegistrationId,
-      connectorInstallationId: 'p4-remote-installation',
-      nativeSessionId,
-      nativeTurnId,
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      origin: 'LIVE',
-      bridgeRequestId: randomUUID(),
-      agentSessionGeneration: 1,
-      permissionGeneration: captureGeneration,
-      deletionGenerationObserved: 0,
-      stopCycle: null,
-      stopHookActive: null,
-      payloadSha256,
-      payload: taskText,
-      cwdHint: '/synthetic/context',
-      occurredAtMs: Date.now(),
-      capturedAtMs: Date.now(),
-    },
-    { maxPendingEvents: 20, maxPendingPayloadBytes: 10_000 },
-  );
-  const source = core.stack.sourceEvidence.connectorCapture.capture({
-    connectorTurnId: accepted.connectorTurnId,
-    userId,
-    agentRegistrationId: agentRegistrationId,
-    connectorInstallationId: 'p4-remote-installation',
-    nativeSessionId,
-    nativeTurnId,
-    eventKind: 'USER_PROMPT_SUBMITTED',
-    payload: taskText,
-    payloadSha256,
-    cwdHint: '/synthetic/context',
-    permissionGeneration: captureGeneration,
-    deletionGenerationObserved: 0,
-    occurredAtMs: Date.now(),
-    capturedAtMs: Date.now(),
-    receivedAtMs: Date.now(),
-  });
-  expect(
-    core.stack.agentRuntime.linkSourceFact({
-      kind: 'SOURCE_TURN',
-      agentRegistrationId: agentRegistrationId,
-      connectorInstallationId: 'p4-remote-installation',
-      nativeSessionId,
-      nativeTurnId,
-      sourceId: source.sourceId,
-      sourceRevisionId: source.sourceRevisionId,
-      evidenceSpanId: source.evidenceSpanId,
-    }),
-  ).toBe(true);
-  if (accepted.inboxId === null) throw new Error('native Source inbox receipt missing');
-  const inboxClaim = core.stack.sourceEvidence.connectorCapture.claim(accepted.inboxId, 30_000);
-  if (inboxClaim === null) throw new Error('native Source inbox not claimable');
-  core.stack.sourceEvidence.connectorCapture.complete(accepted.inboxId, inboxClaim.claimToken, source.sourceRevisionId);
-  const delivery = await core.stack.agentRuntime.requestContextForRun(
-    {
-      turnId: nativeTurnId,
-      nativeTurnId,
-      agentRegistrationId: agentRegistrationId,
-      connectorInstallationId: 'p4-remote-installation',
-      agentSessionGeneration: 1,
-      nativeSessionId,
-      userId,
-      contextPermissionGeneration: contextGeneration,
-      deletionGenerationObserved: 0,
-      taskText,
-      currentCwd: '/synthetic/context',
-      signal: new AbortController().signal,
-    },
-    () => 'ALLOWED',
-  );
-  expect(delivery.delivery.outcome, JSON.stringify(delivery.delivery)).toBe('PREPARED');
-  if (recordFeedback) {
-    core.stack.runFeedback.record({
-      userId,
-      runId: run.runId,
-      commandId: randomUUID(),
-      expectedFeedbackRevision: 0,
-      feedback: {
-        kind: 'TaskOutcomeFeedbackV1',
-        feedbackId: randomUUID(),
-        runIds: [run.runId],
-        primaryExposureId: delivery.delivery.exposureId,
-        contextHelpfulness: 'NOT_HELPFUL',
-        taskOutcome: 'PARTIAL',
-        reasonCodes: ['TOO_LONG'],
-        itemJudgments: [],
-        note: '',
-        reportedBy: 'USER',
-      },
-    });
-  }
-  return source.sourceId;
-}
-
-async function verifyRemoteShadowDeletionRace(input: {
-  core: RunningCore;
-  userId: string;
-  agentRegistrationId: string;
-  captureGeneration: number;
-  contextGeneration: number;
-  taskText: string;
-  candidateId: string;
-  holdEmbedding: (hold: { readonly entered: () => void; readonly release: Promise<void> } | null) => void;
-}): Promise<void> {
-  const shadow = input.core.stack.evolution.startShadow({
-    commandId: randomUUID(),
-    candidateId: input.candidateId,
-    expectedBaselineRevision: 0,
-  });
-  const sourceId = await recordNativeContextUnit(input, 1, 'shadow-delete-race', false);
-  expect(input.core.stack.db.get(`SELECT owner, ref_kind FROM ev_dependencies WHERE evaluation_id = ? AND ref_id = ?`, shadow.shadowId, sourceId)).toEqual({
-    owner: 'SE',
-    ref_kind: 'SOURCE',
-  });
-  let entered!: () => void;
-  let release!: () => void;
-  const started = new Promise<void>((resolve) => {
-    entered = resolve;
-  });
-  const blocked = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  input.holdEmbedding({ entered, release: blocked });
-  let startTimeout: ReturnType<typeof setTimeout> | null = null;
-  try {
-    const pending = input.core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    await Promise.race([
-      started,
-      new Promise<never>((_, reject) => {
-        startTimeout = setTimeout(() => reject(new Error('remote shadow call did not start')), 5_000);
-      }),
-    ]);
-    const target = input.core.stack.sourceEvidence.findSourceDeletionTarget(sourceId);
-    if (target === null) throw new Error('remote shadow Source deletion target missing');
-    const deletion = input.core.stack.sourceDeletionCommands.request({ sourceId, expectedSourceGeneration: target.sourceGeneration });
-    let view = input.core.stack.dataLifecycle.sourceDeletionOperationView(deletion.operationId);
-    for (let pass = 0; pass < 100 && view?.status !== 'completed'; pass += 1) {
-      view = input.core.stack.dataLifecycle.driveSourceDeletion(deletion.operationId);
-    }
-    expect(view?.status).toBe('completed');
-    release();
-    await pending;
-    expect(input.core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId)).toEqual({ state: 'INVALIDATED' });
-    expect(input.core.stack.db.get('SELECT candidate_result_json FROM ev_evaluation_units WHERE evaluation_id = ?', shadow.shadowId)).toEqual({
-      candidate_result_json: null,
-    });
-  } finally {
-    if (startTimeout !== null) clearTimeout(startTimeout);
-    release();
-    input.holdEmbedding(null);
-  }
-}
-
-function captureControlledContextSource(input: {
-  core: RunningCore;
-  userId: string;
-  agentRegistrationId: string;
-  captureGeneration: number;
-  taskText: string;
-}) {
-  const payloadSha256 = `sha256:${createHash('sha256').update(input.taskText).digest('hex')}`;
-  const turn = input.core.stack.sourceEvidence.connectorCapture.accept(
-    {
-      agentRegistrationId: input.agentRegistrationId,
-      connectorInstallationId: 'p4-remote-installation',
-      nativeSessionId: 'controlled-session',
-      nativeTurnId: 'controlled-turn',
-      eventKind: 'USER_PROMPT_SUBMITTED',
-      origin: 'LIVE',
-      bridgeRequestId: randomUUID(),
-      agentSessionGeneration: 1,
-      permissionGeneration: input.captureGeneration,
-      deletionGenerationObserved: 0,
-      stopCycle: null,
-      stopHookActive: null,
-      payloadSha256,
-      payload: input.taskText,
-      cwdHint: '/synthetic/controlled',
-      occurredAtMs: Date.now(),
-      capturedAtMs: Date.now(),
-    },
-    { maxPendingEvents: 20, maxPendingPayloadBytes: 10_000 },
-  );
-  return input.core.stack.sourceEvidence.connectorCapture.capture({
-    connectorTurnId: turn.connectorTurnId,
-    userId: input.userId,
-    agentRegistrationId: input.agentRegistrationId,
-    connectorInstallationId: 'p4-remote-installation',
-    nativeSessionId: 'controlled-session',
-    nativeTurnId: 'controlled-turn',
-    eventKind: 'USER_PROMPT_SUBMITTED',
-    payload: input.taskText,
-    payloadSha256,
-    cwdHint: '/synthetic/controlled',
-    permissionGeneration: input.captureGeneration,
-    deletionGenerationObserved: 0,
-    occurredAtMs: Date.now(),
-    capturedAtMs: Date.now(),
-    receivedAtMs: Date.now(),
-  });
-}
-
-async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS' = 'IMMUTABLE_REVISION') {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-p4-remote-replay-'));
-  roots.push(root);
-  const dataDir = join(root, 'data');
-  const uiDir = join(root, 'ui');
-  mkdirSync(uiDir);
-  writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
-  const start = (await import('../../dist/composition/root.js')).startCore as unknown as typeof startCore;
-  const embeddingCalls: string[] = [];
-  let embeddingHold: { readonly entered: () => void; readonly release: Promise<void> } | null = null;
-  let qaProviderFingerprint = 'evolution-qa-fixture';
-  const platform = new FakePlatformAdapter(dataDir);
-  const core = await start({
-    dataDir,
-    uiDir,
-    platform,
-    port: await freePort(),
-    autoOpen: false,
-    ...ISOLATED_AGENT_PROBES,
-    modelTransport: async (url, init) => {
-      const body = JSON.parse(init.body) as {
-        model: string;
-        input?: string[];
-        messages?: Array<{ content: string }>;
-        response_format?: { json_schema?: { name?: string } };
-      };
-      if (body.response_format?.json_schema?.name === 'sapilume_evidence_answer') {
-        const request = JSON.parse(body.messages![1]!.content) as { question: string; evidence: Array<{ alias: string; quote: string }> };
-        const first = request.evidence[0]!;
-        const result = request.question.includes('not stated')
-          ? { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }
-          : { kind: 'ANSWER', claims: [{ text: first.quote, citations: [first.alias] }] };
-        return new Response(
-          JSON.stringify({
-            model: body.model,
-            system_fingerprint: qaProviderFingerprint,
-            choices: [{ message: { content: JSON.stringify({ result }) } }],
-            usage: { prompt_tokens: 11, completion_tokens: 5, total_tokens: 16 },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-      if (body.input === undefined) return cognitionTransport(url, init);
-      embeddingCalls.push(body.input[0]!);
-      if (embeddingHold !== null) {
-        embeddingHold.entered();
-        await embeddingHold.release;
-      }
-      return new Response(JSON.stringify({ model: body.model, data: [{ index: 0, embedding: [3, 4] }], usage: { prompt_tokens: 7, total_tokens: 7 } }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    },
-  });
-  cores.push(core);
-  const userId = core.stack.userControl.getState().userId;
-  const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
-  if (connection === null) throw new Error('synthetic Agent unavailable');
-  const initial = core.stack.agentRuntime.ensureNativeRun({
-    turnId: 'seed-turn',
-    agentRegistrationId: connection.agentRegistrationId,
-    connectorInstallationId: 'p4-remote-installation',
-    agentSessionGeneration: 1,
-    nativeSessionId: 'seed-session',
-    nativeTurnId: 'seed-turn',
-  }).record;
-  const profile = await core.stack.modelProfiles.saveModelProfile({
-    role: 'LLM',
-    endpointUrl: 'https://models.example.test/v1/chat/completions',
-    modelId: 'p4-remote-cognition-model',
-    credential: { action: 'clear' },
-    limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_024, timeoutMs: 5_000 },
-  });
-  await core.stack.modelProfiles.smokeModelProfile({ role: 'LLM', profileId: profile.profileId, expectedGeneration: profile.generation });
-  const active = await core.stack.modelProfiles.activateModelProfile({ role: 'LLM', profileId: profile.profileId, expectedGeneration: profile.generation });
-  core.stack.dataLifecycle.grantUse({
-    useKind: 'MODEL_PROCESSING',
-    userId,
-    scope: exactDataUseScope({
-      processingLocation: 'REMOTE',
-      provider: active.profileId,
-      profileGeneration: active.generation,
-      modelRole: 'LLM',
-      modelPurpose: 'COGNITION_INTERPRETATION',
-      destinationFingerprint: active.destinationFingerprint,
-    }),
-  });
-  const taskText = 'Synthetic deployment policy';
-  for (const [index, name] of ['alpha', 'bravo', 'cider', 'delta'].entries()) {
-    const source = core.stack.runFeedback.record({
-      userId,
-      runId: initial.runId,
-      exposureId: null,
-      commandId: randomUUID(),
-      text: `${taskText} ${name} uses a fixed rollback window.`,
-    });
-    const remembered = await core.stack.commandRouter.submitBrowserCommand({
-      kind: 'REMEMBER',
-      commandText: `Remember synthetic policy ${name}.`,
-      callerIdempotencyKey: `p4-remote-world-claim-${index}`,
-      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
-    });
-    expect(remembered, JSON.stringify(remembered)).toMatchObject({ finalResult: 'SAVED' });
-    for (let pass = 0; pass < 20; pass += 1) {
-      if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    }
-  }
-  const embeddingProfile = await core.stack.modelProfiles.saveModelProfile({
-    role: 'EMBEDDING',
-    endpointUrl: 'https://models.example.test/v1/embeddings',
-    modelId: 'p4-remote-embedding-model',
-    credential: { action: 'clear' },
-    limits: { kind: 'EMBEDDING', dimension: 2, timeoutMs: 5_000 },
-  });
-  await core.stack.modelProfiles.smokeModelProfile({
-    role: 'EMBEDDING',
-    profileId: embeddingProfile.profileId,
-    expectedGeneration: embeddingProfile.generation,
-  });
-  const activeEmbedding = await core.stack.modelProfiles.activateModelProfile({
-    role: 'EMBEDDING',
-    profileId: embeddingProfile.profileId,
-    expectedGeneration: embeddingProfile.generation,
-  });
-  for (const modelPurpose of ['EMBEDDING_INDEX', 'EMBEDDING_QUERY', 'EVOLUTION_EVALUATION'] as const) {
-    core.stack.dataLifecycle.grantUse({
-      useKind: 'MODEL_PROCESSING',
-      userId,
-      scope: exactDataUseScope({
-        processingLocation: 'REMOTE',
-        provider: activeEmbedding.profileId,
-        profileGeneration: activeEmbedding.generation,
-        modelRole: 'EMBEDDING',
-        modelPurpose,
-        destinationFingerprint: activeEmbedding.destinationFingerprint,
-      }),
-    });
-  }
-  core.stack.cognitionVectorGeneration.requestRebuild();
-  for (let pass = 0; pass < 30 && core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING'; pass += 1) {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-  }
-  expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
-  const captureGrant = core.stack.dataLifecycle.grantUse({
-    useKind: 'NEW_CONVERSATION_CAPTURE',
-    userId,
-    scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
-  });
-  const contextGrant = core.stack.dataLifecycle.grantUse({
-    useKind: 'CONTEXT_DELIVERY',
-    userId,
-    scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
-  });
-  if (qa) {
-    for (const modelPurpose of ['EVIDENCE_ANSWER', 'EVOLUTION_EVALUATION'] as const) {
-      core.stack.dataLifecycle.grantUse({
-        useKind: 'MODEL_PROCESSING',
-        userId,
-        scope: exactDataUseScope({
-          processingLocation: 'REMOTE',
-          provider: active.profileId,
-          profileGeneration: active.generation,
-          modelRole: 'LLM',
-          modelPurpose,
-          destinationFingerprint: active.destinationFingerprint,
-        }),
-      });
-    }
-    expect(await core.stack.context.qualifyEvidenceAnswer({ modelIdentityKind: qaIdentityKind, signal: new AbortController().signal })).toMatchObject({
-      state: 'QUALIFIED',
-    });
-  }
-  const recordNativeUnit = (index: number, cohort: string) =>
-    recordNativeContextUnit(
-      {
-        core,
-        userId,
-        agentRegistrationId: connection.agentRegistrationId,
-        captureGeneration: captureGrant.generation,
-        contextGeneration: contextGrant.generation,
-        taskText,
-      },
-      index,
-      cohort,
-    );
-  return {
-    core,
-    dataDir,
-    platform,
-    userId,
-    connection,
-    captureGrant,
-    contextGrant,
-    taskText,
-    active,
-    embeddingCalls,
-    recordNativeUnit,
-    holdEmbedding: (hold: typeof embeddingHold) => {
-      embeddingHold = hold;
-    },
-    setQaProviderFingerprint: (fingerprint: string) => {
-      qaProviderFingerprint = fingerprint;
-    },
-  };
-}
+afterEach(cleanupRemoteContextCores);
 
 it('replays exact and controlled native Source input and accounts for shared remote embedding attempts', async () => {
   const { core, userId, connection, captureGrant, contextGrant, taskText, embeddingCalls, recordNativeUnit, holdEmbedding } = await startRemoteContextCore();
@@ -829,7 +342,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
     state: 'ACTIVE',
     active_evaluation_id: requalification.evaluationId,
   });
-});
+}, 20_000);
 
 it('renews an approved Context and retry bundle with new evidence for both consumers', async () => {
   const { core, userId, connection, captureGrant, recordNativeUnit } = await startRemoteContextCore();
@@ -901,6 +414,408 @@ it('renews an approved Context and retry bundle with new evidence for both consu
   vi.spyOn(Date, 'now').mockReturnValue(initialTime);
   await verifyMixedContextRetryRenewal(core, userId, programmeId, recordNativeUnit);
 });
+
+it.each(['renewal', 'requalification'] as const)(
+  'keeps the complete A to B route and Context bundle through %s',
+  async (scenario) => {
+    const { core, userId, connection, active: a, captureGrant, recordNativeUnit } = await startRemoteContextCore();
+    for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'route-context-first');
+    let programmeId: string | null = null;
+    const trainingSources: string[] = [];
+    const grantedSources = new Set<string>();
+    const grantSource = (sourceId: string) => {
+      if (programmeId === null || grantedSources.has(sourceId)) return;
+      core.stack.dataLifecycle.grantUse({ useKind: 'EVOLUTION_ANALYSIS', userId, scope: exactDataUseScope({ operation: programmeId, source: sourceId }) });
+      grantedSources.add(sourceId);
+    };
+    const grantAllSources = () => {
+      for (const row of core.stack.db.all<{ source_id: string }>('SELECT source_id FROM se_sources')) grantSource(row.source_id);
+    };
+    const bSaved = await core.stack.modelProfiles.saveModelProfile({
+      role: 'LLM',
+      endpointUrl: 'https://models.example.test/v1/chat/completions',
+      modelId: 'p4-route-B',
+      credential: { action: 'clear' },
+      limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_024, timeoutMs: 5_000 },
+    });
+    const b = await core.stack.modelProfiles.smokeModelProfile({ role: 'LLM', profileId: bSaved.profileId, expectedGeneration: bSaved.generation });
+    for (const profile of [a, b]) {
+      core.stack.dataLifecycle.grantUse({
+        useKind: 'MODEL_PROCESSING',
+        userId,
+        scope: exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: profile.profileId,
+          profileGeneration: profile.generation,
+          modelRole: 'LLM',
+          modelPurpose: 'EVOLUTION_EVALUATION',
+          destinationFingerprint: profile.destinationFingerprint,
+        }),
+      });
+      if (profile.profileId === b.profileId)
+        core.stack.dataLifecycle.grantUse({
+          useKind: 'MODEL_PROCESSING',
+          userId,
+          scope: exactDataUseScope({
+            processingLocation: 'REMOTE',
+            provider: profile.profileId,
+            profileGeneration: profile.generation,
+            modelRole: 'LLM',
+            modelPurpose: 'COGNITION_INTERPRETATION',
+            destinationFingerprint: profile.destinationFingerprint,
+          }),
+        });
+    }
+    const drainMaintenance = async () => {
+      for (let pass = 0; pass < 20; pass += 1) if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
+    };
+    const recordRouteOperation = async (index: number, cohort: string) => {
+      const run = core.stack.agentRuntime.ensureNativeRun({
+        turnId: `${cohort}-turn-${index}`,
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: 'route-context-installation',
+        agentSessionGeneration: 1,
+        nativeSessionId: `${cohort}-session-${index}`,
+        nativeTurnId: `${cohort}-turn-${index}`,
+      }).record;
+      const source = core.stack.runFeedback.record({
+        userId,
+        runId: run.runId,
+        exposureId: null,
+        commandId: randomUUID(),
+        text: `Use independent ${cohort} route instruction ${index}.`,
+      });
+      if (programmeId === null) trainingSources.push(source.sourceId);
+      else grantSource(source.sourceId);
+      await drainMaintenance();
+      const result = await core.stack.commandRouter.submitBrowserCommand({
+        kind: 'REMEMBER',
+        commandText: `Remember ${cohort} route instruction ${index}.`,
+        callerIdempotencyKey: `${cohort}-remember-${index}`,
+        targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
+      });
+      expect(result, JSON.stringify(result)).toMatchObject({ finalResult: 'SAVED' });
+    };
+    const drainEvaluation = async (evaluationId: string) => {
+      for (let pass = 0; pass < 200; pass += 1) {
+        if (core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluationId)?.state !== 'QUEUED') break;
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+        const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
+          'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
+          evaluationId,
+        );
+        if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
+      }
+      const state = core.stack.db.get<{ state: string; result_json: string | null }>(
+        'SELECT state, result_json FROM ev_evaluations WHERE evaluation_id = ?',
+        evaluationId,
+      );
+      expect(state?.state, JSON.stringify(state)).toBe('AWAITING_JUDGMENT');
+    };
+    const approve = (evaluationId: string) => {
+      const evaluation = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_evaluations WHERE evaluation_id = ?', evaluationId);
+      if (evaluation === undefined) throw new Error('route Context approval missing');
+      return core.stack.evolution.activateContext({
+        commandId: randomUUID(),
+        evaluationId,
+        expectedProgrammeRevision: core.stack.evolution.summary().revision,
+        expectedEvaluationRevision: evaluation.revision,
+        expectedPolicyRevision: core.stack.evolution.overview().policy!.revision,
+      });
+    };
+    const rebuildVector = async () => {
+      await core.stack.cognitionLexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
+      expect(core.stack.cognitionLexicalIndex.projectionStatus().isCurrent).toBe(true);
+      core.stack.cognitionVectorGeneration.requestRebuild();
+      for (let pass = 0; pass < 60 && core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING'; pass += 1)
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
+    };
+    for (let index = 0; index < 12; index += 1) await recordRouteOperation(index, 'route-context-training');
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+    programmeId = core.stack.evolution.summary().programmeId;
+    if (programmeId === null) throw new Error('route Context programme missing');
+    for (const sourceId of trainingSources) grantSource(sourceId);
+    grantAllSources();
+    const route = core.stack.evolution.createModelRouteEvaluation({
+      commandId: randomUUID(),
+      intent: 'NEW_CANDIDATE',
+      profileId: b.profileId,
+      expectedCommandGeneration: core.stack.evolution.summary().commandGeneration,
+      expectedBaselineRevision: core.stack.evolution.overview().policy!.revision,
+    });
+    vi.useFakeTimers({ toFake: ['Date'] });
+    await drainEvaluation(route.evaluationId);
+    const routeUnits = core.stack.db.all<{ unit_id: string; split: 'TRAINING' | 'VERIFICATION'; blind_left_arm: 'BASELINE' | 'CANDIDATE' }>(
+      'SELECT unit_id, split, blind_left_arm FROM ev_evaluation_units WHERE evaluation_id = ?',
+      route.evaluationId,
+    );
+    const wins = { TRAINING: 0, VERIFICATION: 0 };
+    for (const unit of routeUnits) {
+      const revision = core.stack.db.get<{ revision: number; validity_generation: number }>(
+        'SELECT revision, validity_generation FROM ev_evaluations WHERE evaluation_id = ?',
+        route.evaluationId,
+      )!;
+      const win = wins[unit.split] < 2;
+      if (win) wins[unit.split] += 1;
+      core.stack.evolution.recordPairedJudgment({
+        userId,
+        commandId: randomUUID(),
+        expectedEvaluationRevision: revision.revision,
+        expectedJudgmentRevision: 0,
+        judgment: {
+          kind: 'PairedComparisonJudgmentV1',
+          judgmentId: randomUUID(),
+          evaluationId: route.evaluationId,
+          unitId: unit.unit_id,
+          validityGeneration: revision.validity_generation,
+          choice: win ? (unit.blind_left_arm === 'CANDIDATE' ? 'A' : 'B') : 'TIE',
+          note: '',
+          reportedBy: 'USER',
+        },
+      });
+    }
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', route.evaluationId)).toEqual({ state: 'PASS' });
+    approve(route.evaluationId);
+    expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(b.profileId);
+    await rebuildVector();
+    for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'route-context-b');
+    const controlled = captureControlledContextSource({
+      core,
+      userId,
+      agentRegistrationId: connection.agentRegistrationId,
+      captureGeneration: captureGrant.generation,
+      taskText: 'Route B Context candidate query',
+    });
+    grantAllSources();
+    expect(core.stack.db.get('SELECT last_analysis_day FROM ev_programme WHERE programme_id = ?', programmeId)).toEqual({ last_analysis_day: null });
+    const context = core.stack.evolution.createContextEvaluation({
+      commandId: randomUUID(),
+      intent: 'NEW_CANDIDATE',
+      component: 'CONTEXT_SELECTION_V1',
+      inputScope: {
+        kind: 'CONTROLLED_NEW',
+        sourceId: controlled.sourceId,
+        sourceRevisionId: controlled.sourceRevisionId,
+        evidenceSpanId: controlled.evidenceSpanId,
+      },
+      expectedCommandGeneration: core.stack.evolution.summary().commandGeneration,
+      expectedBaselineRevision: core.stack.evolution.overview().policy!.revision,
+    });
+    const contextUnits = core.stack.db.all<{ split: string; refs_json: string }>(
+      'SELECT split, refs_json FROM ev_evaluation_units WHERE evaluation_id = ?',
+      context.evaluationId,
+    );
+    expect(contextUnits.filter((unit) => unit.split === 'TRAINING')).toHaveLength(8);
+    await drainEvaluation(context.evaluationId);
+    for (const unit of core.stack.db.all<{ unit_id: string }>('SELECT unit_id FROM ev_evaluation_units WHERE evaluation_id = ?', context.evaluationId)) {
+      const revision = core.stack.db.get<{ revision: number; validity_generation: number }>(
+        'SELECT revision, validity_generation FROM ev_evaluations WHERE evaluation_id = ?',
+        context.evaluationId,
+      )!;
+      core.stack.evolution.recordPairedJudgment({
+        userId,
+        commandId: randomUUID(),
+        expectedEvaluationRevision: revision.revision,
+        expectedJudgmentRevision: 0,
+        judgment: {
+          kind: 'PairedComparisonJudgmentV1',
+          judgmentId: randomUUID(),
+          evaluationId: context.evaluationId,
+          unitId: unit.unit_id,
+          validityGeneration: revision.validity_generation,
+          choice: 'TIE',
+          note: '',
+          reportedBy: 'USER',
+        },
+      });
+    }
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', context.evaluationId)).toEqual({ state: 'PASS' });
+    const contextApproval = approve(context.evaluationId);
+    const approvedContext = core.stack.db.get<{ validity_generation: number; payload_digest: string }>(
+      `SELECT evaluation.validity_generation, candidate.payload_digest FROM ev_evaluations AS evaluation
+     JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+     WHERE evaluation.evaluation_id = ?`,
+      context.evaluationId,
+    )!;
+    const switchRevision = core.stack.userControl.llmRoleActivation().switchRevision;
+    expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(b.profileId);
+    if (scenario === 'requalification') {
+      const cSaved = await core.stack.modelProfiles.saveModelProfile({
+        role: 'LLM',
+        endpointUrl: 'https://models.example.test/v1/chat/completions',
+        modelId: 'p4-route-C',
+        credential: { action: 'clear' },
+        limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_024, timeoutMs: 5_000 },
+      });
+      const c = await core.stack.modelProfiles.smokeModelProfile({ role: 'LLM', profileId: cSaved.profileId, expectedGeneration: cSaved.generation });
+      for (const purpose of ['COGNITION_INTERPRETATION', 'EVOLUTION_EVALUATION'] as const)
+        core.stack.dataLifecycle.grantUse({
+          useKind: 'MODEL_PROCESSING',
+          userId,
+          scope: exactDataUseScope({
+            processingLocation: 'REMOTE',
+            provider: c.profileId,
+            profileGeneration: c.generation,
+            modelRole: 'LLM',
+            modelPurpose: purpose,
+            destinationFingerprint: c.destinationFingerprint,
+          }),
+        });
+      await core.stack.modelProfiles.activateModelProfile({ role: 'LLM', profileId: c.profileId, expectedGeneration: c.generation });
+      expect(core.stack.evolution.overview().policy?.state).toBe('SUSPENDED');
+      expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', context.evaluationId)).toEqual({ state: 'PASS' });
+      expect(
+        core.stack.evolution.contextPolicyTokenValid(context.evaluationId, approvedContext.validity_generation, approvedContext.payload_digest, Date.now()),
+      ).toBe(false);
+      expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(c.profileId);
+      await core.stack.modelProfiles.reverifyApprovedModelProfile({ profileId: b.profileId, expectedGeneration: b.generation });
+      for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'route-context-requalification');
+      for (let index = 0; index < 12; index += 1) await recordRouteOperation(index, 'route-context-requalification-model');
+      grantAllSources();
+      await rebuildVector();
+      const suspended = core.stack.evolution.overview().policy!;
+      const requalificationCommand = {
+        commandId: randomUUID(),
+        intent: 'REQUALIFY_SUSPENDED' as const,
+        candidateId: contextApproval.candidateId,
+        expectedCommandGeneration: core.stack.evolution.summary().commandGeneration,
+        expectedBaselineRevision: suspended.revision,
+      };
+      const requalification = core.stack.evolution.createModelRouteEvaluation(requalificationCommand);
+      expect(core.stack.evolution.createModelRouteEvaluation(requalificationCommand)).toEqual(requalification);
+      expect(core.stack.db.get('SELECT target, intent FROM ev_evaluations WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({
+        target: 'CONTEXT_SELECTION_V1',
+        intent: 'REQUALIFY_SUSPENDED',
+      });
+      const units = core.stack.db.all<{
+        unit_id: string;
+        split: 'TRAINING' | 'VERIFICATION';
+        consumer: string;
+        blind_left_arm: 'BASELINE' | 'CANDIDATE' | null;
+      }>(
+        `SELECT unit_id, split, COALESCE(json_extract(refs_json, '$.consumer'), 'CONTEXT') AS consumer,
+        blind_left_arm FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal`,
+        requalification.evaluationId,
+      );
+      expect(units.filter((unit) => unit.consumer === 'CONTEXT')).toHaveLength(12);
+      expect(units.filter((unit) => unit.consumer === 'MODEL_ROUTE_INTERPRETATION')).toHaveLength(12);
+      await drainEvaluation(requalification.evaluationId);
+      const attempts = core.stack.db.all<{ profileId: string; count: number }>(
+        `SELECT attempt.profile_id AS profileId, COUNT(*) AS count FROM ev_model_attempts AS attempt
+       JOIN ev_work AS work ON work.work_id = attempt.work_id WHERE work.evaluation_id = ?
+         AND attempt.call_kind IN ('EVIDENCE_QA', 'QA_QUALIFICATION', 'CG_INTERPRETATION', 'CG_CONSOLIDATION')
+       GROUP BY attempt.profile_id`,
+        requalification.evaluationId,
+      );
+      expect(new Set(attempts.map((attempt) => attempt.profileId))).toEqual(new Set([b.profileId, c.profileId]));
+      const wins = { TRAINING: 0, VERIFICATION: 0 };
+      for (const unit of units) {
+        const evaluation = core.stack.db.get<{ revision: number; validity_generation: number }>(
+          'SELECT revision, validity_generation FROM ev_evaluations WHERE evaluation_id = ?',
+          requalification.evaluationId,
+        )!;
+        const win = unit.consumer !== 'CONTEXT' && wins[unit.split] < 2;
+        if (win) wins[unit.split] += 1;
+        core.stack.evolution.recordPairedJudgment({
+          userId,
+          commandId: randomUUID(),
+          expectedEvaluationRevision: evaluation.revision,
+          expectedJudgmentRevision: 0,
+          judgment: {
+            kind: 'PairedComparisonJudgmentV1',
+            judgmentId: randomUUID(),
+            evaluationId: requalification.evaluationId,
+            unitId: unit.unit_id,
+            validityGeneration: evaluation.validity_generation,
+            choice: win ? (unit.blind_left_arm === 'CANDIDATE' ? 'A' : 'B') : 'TIE',
+            note: '',
+            reportedBy: 'USER',
+          },
+        });
+      }
+      expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({ state: 'PASS' });
+      approve(requalification.evaluationId);
+      expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(b.profileId);
+      expect(core.stack.evolution.eligibleActiveLlm(b.profileId, b.generation)).toBe(true);
+      expect(core.stack.userControl.llmRoleActivation()).toMatchObject({ origin: 'EVOLUTION', manualBaseProfileId: c.profileId });
+      deleteSharedRouteTrainingSource(core, trainingSources[0]!, [route.evaluationId, context.evaluationId, requalification.evaluationId], b);
+      core.stack.evolution.configure({
+        commandId: randomUUID(),
+        expectedRevision: core.stack.evolution.summary().revision,
+        enabled: false,
+        remoteAttemptBudget: 0,
+      });
+      expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(c.profileId);
+      return;
+    }
+    const validUntil = core.stack.db.get<{ valid_until_ms: number }>(
+      'SELECT valid_until_ms FROM ev_evaluations WHERE evaluation_id = ?',
+      context.evaluationId,
+    )!.valid_until_ms;
+    vi.setSystemTime(validUntil - 6 * 86_400_000);
+    for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'route-context-renewal');
+    for (let index = 0; index < 12; index += 1) await recordRouteOperation(index, 'route-context-renewal-model');
+    grantAllSources();
+    await rebuildVector();
+    const renewal = core.stack.evolution.createModelRouteEvaluation({
+      commandId: randomUUID(),
+      intent: 'RENEW_ACTIVE',
+      candidateId: contextApproval.candidateId,
+      expectedCommandGeneration: core.stack.evolution.summary().commandGeneration,
+      expectedBaselineRevision: core.stack.evolution.overview().policy!.revision,
+    });
+    expect(core.stack.db.get('SELECT target, intent FROM ev_evaluations WHERE evaluation_id = ?', renewal.evaluationId)).toEqual({
+      target: 'CONTEXT_SELECTION_V1',
+      intent: 'RENEW_ACTIVE',
+    });
+    const consumers = core.stack.db
+      .all<{ consumer: string }>(
+        `SELECT COALESCE(json_extract(refs_json, '$.consumer'), 'CONTEXT') AS consumer FROM ev_evaluation_units
+     WHERE evaluation_id = ?`,
+        renewal.evaluationId,
+      )
+      .map((row) => row.consumer);
+    expect(consumers.filter((consumer) => consumer === 'CONTEXT')).toHaveLength(12);
+    expect(consumers.filter((consumer) => consumer === 'MODEL_ROUTE_INTERPRETATION')).toHaveLength(12);
+    await drainEvaluation(renewal.evaluationId);
+    for (const unit of core.stack.db.all<{ unit_id: string }>('SELECT unit_id FROM ev_evaluation_units WHERE evaluation_id = ?', renewal.evaluationId)) {
+      const revision = core.stack.db.get<{ revision: number; validity_generation: number }>(
+        'SELECT revision, validity_generation FROM ev_evaluations WHERE evaluation_id = ?',
+        renewal.evaluationId,
+      )!;
+      core.stack.evolution.recordAcceptabilityJudgment({
+        userId,
+        commandId: randomUUID(),
+        expectedEvaluationRevision: revision.revision,
+        expectedJudgmentRevision: 0,
+        judgment: {
+          kind: 'AcceptabilityJudgmentV1',
+          judgmentId: randomUUID(),
+          evaluationId: renewal.evaluationId,
+          unitId: unit.unit_id,
+          validityGeneration: revision.validity_generation,
+          choice: 'ACCEPTABLE',
+          note: '',
+          reportedBy: 'USER',
+        },
+      });
+    }
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', renewal.evaluationId)).toEqual({ state: 'PASS' });
+    approve(renewal.evaluationId);
+    expect(core.stack.userControl.llmRoleActivation().switchRevision).toBe(switchRevision);
+    expect(core.stack.evolution.eligibleActiveLlm(b.profileId, b.generation)).toBe(true);
+    deleteSharedRouteTrainingSource(core, trainingSources[0]!, [route.evaluationId, context.evaluationId, renewal.evaluationId], b);
+    core.stack.evolution.configure({
+      commandId: randomUUID(),
+      expectedRevision: core.stack.evolution.summary().revision,
+      enabled: false,
+      remoteAttemptBudget: 0,
+    });
+    expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(a.profileId);
+  },
+  20_000,
+);
 
 it('qualifies a changed Context policy and previews both QA arms across the daily remote budget', async () => {
   const initialTime = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 86_390_000;
@@ -1192,4 +1107,191 @@ it('qualifies a changed Context policy and previews both QA arms across the dail
     nativeTurnId: 'resumed-qa-turn-0',
   }).record;
   expect(core.stack.agentRuntime.findRun(resumedRun.runId)).toMatchObject({ policyCandidateId: resumed.candidateId });
+});
+
+it('compares A/B interpretation and real QA queries per purpose, qualifies B, then activates B only after both gates pass', async () => {
+  const { core, userId, connection, active, recordNativeUnit, holdQa } = await startRemoteContextCore(true);
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  const programmeId = core.stack.evolution.summary().programmeId;
+  if (programmeId === null) throw new Error('route programme missing');
+  const backup = await core.stack.modelProfiles.saveModelProfile({
+    role: 'LLM',
+    endpointUrl: 'https://models.example.test/v1/chat/completions',
+    modelId: 'p4-route-qa-B',
+    credential: { action: 'clear' },
+    limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_024, timeoutMs: 5_000 },
+  });
+  const b = await core.stack.modelProfiles.smokeModelProfile({ role: 'LLM', profileId: backup.profileId, expectedGeneration: backup.generation });
+  for (const purpose of ['COGNITION_INTERPRETATION', 'EVIDENCE_ANSWER', 'EVOLUTION_EVALUATION'] as const)
+    core.stack.dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: b.profileId,
+        profileGeneration: b.generation,
+        modelRole: 'LLM',
+        modelPurpose: purpose,
+        destinationFingerprint: b.destinationFingerprint,
+      }),
+    });
+  for (let index = 0; index < 12; index += 1) {
+    const run = core.stack.agentRuntime.ensureNativeRun({
+      turnId: `route-qa-cg-turn-${index}`,
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'p4-remote-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: `route-qa-cg-session-${index}`,
+      nativeTurnId: `route-qa-cg-turn-${index}`,
+    }).record;
+    const source = core.stack.runFeedback.record({
+      userId,
+      runId: run.runId,
+      exposureId: null,
+      commandId: randomUUID(),
+      text: `Route QA interpretation rule ${index}.`,
+    });
+    core.stack.dataLifecycle.grantUse({ useKind: 'EVOLUTION_ANALYSIS', userId, scope: exactDataUseScope({ operation: programmeId, source: source.sourceId }) });
+    for (let pass = 0; pass < 20; pass += 1) if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
+    const result = await core.stack.commandRouter.submitBrowserCommand({
+      kind: 'REMEMBER',
+      commandText: `Remember route QA rule ${index}.`,
+      callerIdempotencyKey: `route-qa-cg-${index}`,
+      targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
+    });
+    expect(result, JSON.stringify(result)).toMatchObject({ finalResult: 'SAVED' });
+  }
+  for (let index = 0; index < 12; index += 1) {
+    const sourceId = await recordNativeUnit(index, 'route-qa-query');
+    core.stack.dataLifecycle.grantUse({ useKind: 'EVOLUTION_ANALYSIS', userId, scope: exactDataUseScope({ operation: programmeId, source: sourceId }) });
+  }
+  expect(core.stack.cognition.readModelRouteTraces('INTERPRETATION', 100).length).toBeGreaterThanOrEqual(12);
+  expect(core.stack.context.listEvaluationQaFrames(100).length).toBeGreaterThanOrEqual(12);
+  const evidenceSourceIds = new Set(
+    core.stack.context
+      .listEvaluationQaFrames(100)
+      .flatMap((frame) => core.stack.context.samePoolSourceRefs(frame.packId)?.evidenceSources.map((source) => source.sourceId) ?? []),
+  );
+  for (const sourceId of evidenceSourceIds)
+    core.stack.dataLifecycle.grantUse({ useKind: 'EVOLUTION_ANALYSIS', userId, scope: exactDataUseScope({ operation: programmeId, source: sourceId }) });
+  const created = core.stack.evolution.createModelRouteEvaluation({
+    commandId: randomUUID(),
+    intent: 'NEW_CANDIDATE',
+    expectedCommandGeneration: core.stack.evolution.summary().commandGeneration,
+    expectedBaselineRevision: core.stack.evolution.overview().policy!.revision,
+    profileId: b.profileId,
+  });
+  expect(
+    core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ?', created.evaluationId)!.count,
+  ).toBeGreaterThanOrEqual(24);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    for (let pass = 0; pass < 300; pass += 1) {
+      const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)?.state;
+      if (state !== 'QUEUED' && state !== 'RUNNING') break;
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
+        'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
+        created.evaluationId,
+      );
+      if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  const units = core.stack.evolution.evaluationDetail(created.evaluationId, -1)?.units;
+  if (units === undefined || units.length !== 5) throw new Error('route QA evaluation detail page missing');
+  const allUnits = core.stack.db.all<{ unitId: string; consumer: string; split: string }>(
+    `SELECT unit_id AS unitId,
+      COALESCE(json_extract(refs_json, '$.consumer'), 'MODEL_ROUTE_QA') AS consumer, split
+     FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal`,
+    created.evaluationId,
+  );
+  expect(new Set(allUnits.map((unit) => unit.consumer))).toEqual(new Set(['MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_QA']));
+  const wins = new Map<string, number>();
+  for (const unit of allUnits) {
+    const key = `${unit.consumer}:${unit.split}`;
+    const win = (wins.get(key) ?? 0) < 2;
+    if (win) wins.set(key, (wins.get(key) ?? 0) + 1);
+    const evaluation = core.stack.db.get<{ revision: number; validity_generation: number }>(
+      'SELECT revision, validity_generation FROM ev_evaluations WHERE evaluation_id = ?',
+      created.evaluationId,
+    )!;
+    const arm = core.stack.db.get<{ blind_left_arm: 'BASELINE' | 'CANDIDATE' }>(
+      'SELECT blind_left_arm FROM ev_evaluation_units WHERE evaluation_id = ? AND unit_id = ?',
+      created.evaluationId,
+      unit.unitId,
+    )!;
+    core.stack.evolution.recordPairedJudgment({
+      userId,
+      commandId: randomUUID(),
+      expectedEvaluationRevision: evaluation.revision,
+      expectedJudgmentRevision: 0,
+      judgment: {
+        kind: 'PairedComparisonJudgmentV1',
+        judgmentId: randomUUID(),
+        evaluationId: created.evaluationId,
+        unitId: unit.unitId,
+        validityGeneration: evaluation.validity_generation,
+        choice: win ? (arm.blind_left_arm === 'CANDIDATE' ? 'A' : 'B') : 'TIE',
+        note: '',
+        reportedBy: 'USER',
+      },
+    });
+  }
+  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'PASS' });
+  const revision = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)!.revision;
+  const activationInput = {
+    commandId: randomUUID(),
+    evaluationId: created.evaluationId,
+    expectedProgrammeRevision: core.stack.evolution.summary().revision,
+    expectedEvaluationRevision: revision,
+    expectedPolicyRevision: core.stack.evolution.overview().policy!.revision,
+  };
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  holdQa({ entered, release: blocked });
+  const pending = recordNativeUnit(12, 'route-qa-busy', `${core.stack.evolution.summary().programmeId} synthetic deployment policy`);
+  let startTimeout: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      started,
+      pending.then(() => {
+        throw new Error('Context prepare completed without QA');
+      }),
+      new Promise<never>((_, reject) => {
+        startTimeout = setTimeout(() => reject(new Error('Context prepare did not start')), 2_000);
+      }),
+    ]);
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ct_model_route_inflight WHERE profile_id = ?', active.profileId)).toEqual({ count: 1 });
+    const beforeApproval = core.stack.db.get('SELECT COUNT(*) AS count FROM uc_behavior_approvals');
+    const beforeRevision = core.stack.userControl.llmRoleActivation().revision;
+    let busy: unknown;
+    try {
+      core.stack.evolution.activateContext(activationInput);
+    } catch (error) {
+      busy = error;
+    }
+    expect(busy).toMatchObject({ code: 'MODEL_ROUTE_BUSY', operations: [expect.stringMatching(/^CT:/u)] });
+    expect(core.stack.userControl.llmRoleActivation().revision).toBe(beforeRevision);
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM uc_behavior_approvals')).toEqual(beforeApproval);
+    expect(core.stack.db.get('SELECT * FROM ev_command_receipts WHERE command_id = ?', activationInput.commandId)).toBeUndefined();
+  } finally {
+    if (startTimeout !== null) clearTimeout(startTimeout);
+    release();
+    holdQa(null);
+  }
+  await pending;
+  expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ct_model_route_inflight')).toEqual({ count: 0 });
+  core.stack.evolution.activateContext(activationInput);
+  expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(b.profileId);
+  expect(core.stack.evolution.eligibleActiveLlm(b.profileId, b.generation)).toBe(true);
+  expect(core.stack.modelProfiles.modelRoleProfiles('LLM').backups.some((profile) => profile.profileId === active.profileId)).toBe(false);
 });

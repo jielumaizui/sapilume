@@ -476,6 +476,10 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return this.dependencies.repository.listEvolutionFailureTraces(limit);
   }
 
+  readModelRouteTraces(operationKind: 'INTERPRETATION' | 'CONSOLIDATION', limit: number) {
+    return this.dependencies.repository.listModelRouteTraces(operationKind, limit);
+  }
+
   readEvolutionFailureTracesAfter(afterSeq: number, limit: number) {
     return this.dependencies.repository.listEvolutionFailureTracesAfter(afterSeq, limit);
   }

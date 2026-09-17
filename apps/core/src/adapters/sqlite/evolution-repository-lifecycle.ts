@@ -402,22 +402,27 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     readonly programmeId: string;
     readonly expectedEvaluationId: string;
     readonly previous: { readonly candidateId: string; readonly evaluationId: string; readonly approvalId: string } | null;
+    readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly reasonCode: string;
     readonly nowMs: number;
   }): 'PREVIOUS' | 'BASELINE' | 'STALE' {
     const prior = this.policyState(input.programmeId);
-    if (prior.state !== 'ACTIVE' || prior.activeEvaluationId !== input.expectedEvaluationId) return 'STALE';
+    if (!['ACTIVE', 'SUSPENDED'].includes(prior.state) || prior.activeEvaluationId !== input.expectedEvaluationId) return 'STALE';
     const changed = this.db.run(
       `UPDATE ev_policy_state SET state = ?, active_candidate_id = ?, active_evaluation_id = ?,
          active_approval_id = ?, previous_candidate_id = NULL, previous_evaluation_id = NULL,
          previous_approval_id = NULL, owner_commit_refs_json = ?, reason_code = ?,
          revision = revision + 1, updated_at_ms = ?
-       WHERE programme_id = ? AND revision = ? AND active_evaluation_id = ? AND state = 'ACTIVE'`,
+       WHERE programme_id = ? AND revision = ? AND active_evaluation_id = ? AND state IN ('ACTIVE', 'SUSPENDED')`,
       input.previous === null ? 'BASELINE' : 'ACTIVE',
       input.previous?.candidateId ?? null,
       input.previous?.evaluationId ?? null,
       input.previous?.approvalId ?? null,
-      JSON.stringify(input.previous === null ? {} : { contextEvaluationId: input.previous.evaluationId }),
+      JSON.stringify(
+        input.previous === null
+          ? {}
+          : { contextEvaluationId: input.previous.evaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) },
+      ),
       input.reasonCode,
       input.nowMs,
       input.programmeId,
@@ -677,12 +682,15 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
       baselineResultJson: string | null;
       candidateResultJson: string | null;
       judgmentRef: string | null;
-      consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY';
+      consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY' | 'MODEL_ROUTE_INTERPRETATION' | 'MODEL_ROUTE_CONSOLIDATION' | 'MODEL_ROUTE_QA';
     }>(
       `SELECT ordinal, unit_id AS unitId, group_id AS groupId, split, blind_left_arm AS leftArm,
               COALESCE(json_extract(refs_json, '$.consumer'),
                 CASE WHEN (SELECT target FROM ev_evaluations WHERE evaluation_id = ev_evaluation_units.evaluation_id)
-                  = 'CONTEXT_SELECTION_V1' THEN 'CONTEXT' ELSE 'CG_GUIDANCE' END) AS consumer,
+                  = 'CONTEXT_SELECTION_V1' THEN 'CONTEXT'
+                WHEN (SELECT target FROM ev_evaluations WHERE evaluation_id = ev_evaluation_units.evaluation_id)
+                  = 'SAPILUME_LLM_ROUTE_V1' THEN 'MODEL_ROUTE_QA'
+                ELSE 'CG_GUIDANCE' END) AS consumer,
               baseline_result_json AS baselineResultJson,
               candidate_result_json AS candidateResultJson, judgment_ref AS judgmentRef
        FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?`,
@@ -709,7 +717,8 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
               json_extract(candidate_result_json, '$.qaProviderFingerprint') AS providerFingerprint,
               json_type(candidate_result_json, '$.qaProviderFingerprint') IS NOT NULL AS providerFingerprintPresent
        FROM ev_evaluation_units WHERE evaluation_id = ?
-         AND json_extract(refs_json, '$.consumer') IS NULL ORDER BY ordinal LIMIT 100`,
+         AND (json_extract(refs_json, '$.consumer') IS NULL OR
+           json_extract(refs_json, '$.consumer') = 'MODEL_ROUTE_QA') ORDER BY ordinal LIMIT 100`,
       evaluationId,
     );
   }

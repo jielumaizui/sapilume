@@ -106,10 +106,29 @@ export class ModelProfileUpdateConflict extends Error {
   }
 }
 
+export class ModelProfileBackupLimitReached extends Error {
+  readonly code = 'MODEL_PROFILE_BACKUP_LIMIT_REACHED';
+
+  constructor() {
+    super('At most two unactivated LLM backups can be kept');
+    this.name = 'ModelProfileBackupLimitReached';
+  }
+}
+
+export class ModelProfileProtected extends Error {
+  readonly code = 'MODEL_PROFILE_PROTECTED';
+
+  constructor(readonly profileId: string) {
+    super(`Profile ${profileId} is active or needed for an approved restoration`);
+    this.name = 'ModelProfileProtected';
+  }
+}
+
 /** Non-secret CognitionModelProfile persistence seam (uc_*). */
 export interface ModelProfileRepository {
   listProfiles(): CognitionModelProfile[];
   findProfileById(profileId: string): CognitionModelProfile | null;
+  llmActivation(): LlmRoleActivation;
   insertProfile(profile: CognitionModelProfile): void;
   updateCandidateProfile(input: {
     profileId: string;
@@ -122,8 +141,33 @@ export interface ModelProfileRepository {
     expectedGeneration: number;
     credentialCleanup: CredentialCleanupRequest | null;
   }): number | null;
-  transitionProfileToVerified(input: { profileId: string; expectedGeneration: number; smokedAtMs: number; capabilityFingerprint: string }): boolean;
-  activateProfile(input: { profileId: string; expectedGeneration: number }): boolean;
+  transitionProfileToVerified(input: {
+    profileId: string;
+    expectedGeneration: number;
+    smokedAtMs: number;
+    capabilityFingerprint: string;
+    allowRetired?: boolean;
+  }): boolean;
+  activateProfile(input: { profileId: string; expectedGeneration: number; origin: 'MANUAL' | 'EVOLUTION'; activationId?: string }): boolean;
+  rebindLlmApproval(input: {
+    profileId: string;
+    expectedGeneration: number;
+    expectedRevision: number;
+    previousActivationId: string;
+    activationId: string;
+  }): boolean;
+  restoreApprovedLlm(input: {
+    currentProfileId: string;
+    currentGeneration: number;
+    expectedRevision: number;
+    previousActivationId: string;
+    targetProfileId: string | null;
+    targetGeneration: number | null;
+    nextOrigin: 'MANUAL' | 'EVOLUTION';
+    nextActivationId: string | null;
+  }): boolean;
+  adoptActiveAsManual(input: { profileId: string; expectedGeneration: number; expectedRevision: number }): boolean;
+  retireBackup(input: { profileId: string; expectedGeneration: number; credentialCleanup: CredentialCleanupRequest | null }): boolean;
   enqueueCredentialCleanup(input: CredentialCleanupRequest): void;
   completeCredentialCleanup(cleanupId: string, completedAtMs: number): boolean;
   claimCredentialCleanups(nowMs: number, limit: number, leaseMs: number): CredentialCleanupClaim[];
@@ -132,6 +176,15 @@ export interface ModelProfileRepository {
   completeCredentialCleanupClaim(claimToken: string, completedAtMs: number): boolean;
   failCredentialCleanupClaim(input: { claimToken: string; failedAtMs: number; errorCode: string; nextDueAtMs: number | null }): boolean;
   recoverExpiredCredentialCleanupClaims(nowMs: number): number;
+}
+
+export interface LlmRoleActivation {
+  readonly revision: number;
+  readonly switchRevision: number;
+  readonly origin: 'MANUAL' | 'EVOLUTION';
+  readonly activationId: string | null;
+  readonly manualBaseProfileId: string | null;
+  readonly manualBaseGeneration: number | null;
 }
 
 export interface CredentialCleanupRequest {
@@ -207,6 +260,10 @@ export class UserControl implements UserControlAccessPort {
     return this.requireModelProfiles().listProfiles();
   }
 
+  llmRoleActivation(): LlmRoleActivation {
+    return this.requireModelProfiles().llmActivation();
+  }
+
   /**
    * Creates or edits a candidate profile for one SapilumeModelRole. Editing
    * any live profile (candidate, verified or active) returns it to the
@@ -242,6 +299,12 @@ export class UserControl implements UserControlAccessPort {
     }
 
     if (input.profileId === undefined) {
+      if (
+        input.role === 'LLM' &&
+        repository.listProfiles().filter((profile) => profile.role === 'LLM' && (profile.state === 'candidate' || profile.state === 'verified')).length >= 2
+      ) {
+        throw new ModelProfileBackupLimitReached();
+      }
       const now = Date.now();
       const profile: CognitionModelProfile = {
         profileId: input.createId ?? randomUUID(),
@@ -329,6 +392,25 @@ export class UserControl implements UserControlAccessPort {
     return verified;
   }
 
+  reverifyApprovedModelProfile(input: {
+    profileId: string;
+    expectedGeneration: number;
+    smokedAtMs: number;
+    capabilityFingerprint: string;
+  }): CognitionModelProfile {
+    const repository = this.requireModelProfiles();
+    if (!repository.transitionProfileToVerified({ ...input, allowRetired: true })) throw new ModelProfileUpdateConflict(input.profileId);
+    const verified = repository.findProfileById(input.profileId);
+    if (
+      verified?.state !== 'verified' ||
+      verified.role !== 'LLM' ||
+      verified.generation !== input.expectedGeneration ||
+      verified.capabilityFingerprint !== input.capabilityFingerprint
+    )
+      throw new UserControlStateCorrupt();
+    return verified;
+  }
+
   /**
    * Activates a verified profile with a generation CAS: the current active
    * profile of the same role retires and exactly one active per role
@@ -338,7 +420,7 @@ export class UserControl implements UserControlAccessPort {
    */
   activateCognitionModelProfile(input: { profileId: string; expectedGeneration: number }): CognitionModelProfile {
     const repository = this.requireModelProfiles();
-    if (!repository.activateProfile(input)) {
+    if (!repository.activateProfile({ ...input, origin: 'MANUAL' })) {
       throw new UserControlStateCorrupt();
     }
     const activated = repository.findProfileById(input.profileId);
@@ -346,6 +428,70 @@ export class UserControl implements UserControlAccessPort {
       throw new UserControlStateCorrupt();
     }
     return activated;
+  }
+
+  adoptActiveLlmAsManual(input: { profileId: string; expectedGeneration: number; expectedRevision: number }): CognitionModelProfile {
+    const repository = this.requireModelProfiles();
+    if (!repository.adoptActiveAsManual(input)) throw new ModelProfileUpdateConflict(input.profileId);
+    const profile = repository.findProfileById(input.profileId);
+    if (profile?.state !== 'active' || profile.role !== 'LLM' || profile.generation !== input.expectedGeneration) throw new UserControlStateCorrupt();
+    return profile;
+  }
+
+  activateEvaluatedLlm(input: { profileId: string; expectedGeneration: number; expectedRevision: number; approvalId: string }): CognitionModelProfile {
+    const repository = this.requireModelProfiles();
+    if (
+      repository.llmActivation().revision !== input.expectedRevision ||
+      !repository.activateProfile({
+        profileId: input.profileId,
+        expectedGeneration: input.expectedGeneration,
+        origin: 'EVOLUTION',
+        activationId: input.approvalId,
+      })
+    )
+      throw new ModelProfileUpdateConflict(input.profileId);
+    const profile = repository.findProfileById(input.profileId);
+    if (profile?.role !== 'LLM' || profile.state !== 'active' || profile.generation !== input.expectedGeneration) throw new UserControlStateCorrupt();
+    return profile;
+  }
+
+  rebindEvaluatedLlm(input: { profileId: string; expectedGeneration: number; expectedRevision: number; previousApprovalId: string; approvalId: string }): void {
+    if (!this.requireModelProfiles().rebindLlmApproval({ ...input, previousActivationId: input.previousApprovalId, activationId: input.approvalId }))
+      throw new ModelProfileUpdateConflict(input.profileId);
+  }
+
+  restoreApprovedModelProfile(input: {
+    currentProfileId: string;
+    currentGeneration: number;
+    expectedRevision: number;
+    previousApprovalId: string;
+    targetProfileId: string | null;
+    targetGeneration: number | null;
+    nextOrigin: 'MANUAL' | 'EVOLUTION';
+    nextApprovalId: string | null;
+  }): void {
+    if (
+      !this.requireModelProfiles().restoreApprovedLlm({
+        currentProfileId: input.currentProfileId,
+        currentGeneration: input.currentGeneration,
+        expectedRevision: input.expectedRevision,
+        previousActivationId: input.previousApprovalId,
+        targetProfileId: input.targetProfileId,
+        targetGeneration: input.targetGeneration,
+        nextOrigin: input.nextOrigin,
+        nextActivationId: input.nextApprovalId,
+      })
+    )
+      throw new ModelProfileUpdateConflict(input.currentProfileId);
+  }
+
+  retireCognitionModelProfileBackup(input: { profileId: string; expectedGeneration: number; credentialCleanup: CredentialCleanupRequest | null }): void {
+    const repository = this.requireModelProfiles();
+    const activation = repository.llmActivation();
+    if (activation.manualBaseProfileId === input.profileId) {
+      throw new ModelProfileProtected(input.profileId);
+    }
+    if (!repository.retireBackup(input)) throw new ModelProfileUpdateConflict(input.profileId);
   }
 
   private requireModelProfiles(): ModelProfileRepository {

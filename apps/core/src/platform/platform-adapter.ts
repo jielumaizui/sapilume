@@ -5,6 +5,8 @@ export interface SecureCredentialStore {
   read(service: string, account: string): Promise<string | null>;
   create(service: string, account: string, secret: string): Promise<void>;
   delete(service: string, account: string): Promise<void>;
+  /** Metadata-only presence check for an atomic model-route decision. */
+  isPresent?(service: string, account: string): boolean;
 }
 
 export interface CredentialAccessObservation {
@@ -37,6 +39,10 @@ export class InMemorySecureCredentialStore implements InstallationCredentialStor
 
   read(service: string, account: string): Promise<string | null> {
     return Promise.resolve(this.values.get(this.key(service, account)) ?? null);
+  }
+
+  isPresent(service: string, account: string): boolean {
+    return this.values.has(this.key(service, account));
   }
 
   inspect(service: string, account: string): Promise<CredentialAccessObservation> {

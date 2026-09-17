@@ -11,6 +11,7 @@ export type DismissRunSuggestionResult = { readonly record: RunCoordinationRecor
 export interface AgentRunControlsRepository {
   end(input: { readonly runId: string; readonly commandId: string; readonly expectedRevision: number; readonly endedAtMs: number }): EndRunCoordinationResult;
   dismiss(input: { readonly runId: string; readonly reason: RunSuggestionReason }): DismissRunSuggestionResult;
+  recordStopResult(runId: string, result: string): boolean;
 }
 
 export const RUN_SUGGESTION_REASON_ORDER: readonly RunSuggestionReason[] = [
@@ -56,6 +57,10 @@ export class AgentRunControls {
 
   dismiss(input: Parameters<AgentRunControlsRepository['dismiss']>[0]): DismissRunSuggestionResult {
     return this.repository.dismiss(input);
+  }
+
+  recordStopResult(runId: string, result: string): boolean {
+    return this.repository.recordStopResult(runId, result);
   }
 
   suggestion(input: Parameters<typeof deriveRunSuggestion>[0]): RunSuggestion | null {

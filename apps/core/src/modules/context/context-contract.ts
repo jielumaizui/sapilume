@@ -435,7 +435,19 @@ export interface ContextPackExplanation {
 
 export interface ContextRepository extends ContextModelCallStore {
   recoverInterruptedModelCalls(nowMs: number): number;
+  recoverInterruptedRoutePrepares(): number;
+  beginModelRoutePrepare(exposureId: string, profileId: string, generation: number, nowMs: number): void;
+  endModelRoutePrepare(exposureId: string): void;
   transact<T>(operation: () => T): T;
+  listEvaluationQaFrames(
+    nowMs: number,
+    limit: number,
+  ): readonly {
+    readonly packId: string;
+    readonly runId: string;
+    readonly expiresAtMs: number;
+    readonly createdAtMs: number;
+  }[];
   bindLiveQuery(input: { runId: string; nativeTurnId: string; taskText: string; currentCwd: string | null }): ContextQueryBinding;
   validateFeedbackItems(input: {
     runIds: readonly string[];
@@ -521,6 +533,7 @@ export interface ContextRepository extends ContextModelCallStore {
  * explicit deterministic implementation without reintroducing an empty owner. */
 export interface ContextPort {
   prepare(request: ContextRequest): Promise<PreparedContextPack>;
+  releasePrepared?(exposureId: string): void;
   commit<T>(prepared: PreparedContextPack, committer: (prepared: PreparedContextPack) => T, policyPayloadDigest?: string): T;
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null;
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null;
@@ -545,6 +558,7 @@ export interface ContextFeedbackItemsPort {
 
 export interface ContextDependencies {
   readonly repository: ContextRepository;
+  readonly activeLlmProfile?: (() => { readonly profileId: string; readonly generation: number } | null) | undefined;
   readonly selector: ContextCandidateSelectorPort;
   readonly evidencePackager: ContextEvidencePackagerPort;
   readonly evidenceAnswer: {

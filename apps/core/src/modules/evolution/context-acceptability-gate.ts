@@ -5,7 +5,7 @@ export function assessContextAcceptability(
     readonly groupId: string;
     readonly choice: AcceptabilityJudgmentV1['choice'] | null;
     readonly ready: boolean;
-    readonly consumer?: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY';
+    readonly consumer?: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY' | 'MODEL_ROUTE_INTERPRETATION' | 'MODEL_ROUTE_CONSOLIDATION' | 'MODEL_ROUTE_QA';
   }[],
 ): {
   readonly state: 'PENDING' | 'PASS' | 'FAIL' | 'INSUFFICIENT';

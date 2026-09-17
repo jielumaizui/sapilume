@@ -200,6 +200,10 @@ export class CognitionOperationStore {
     return readCognitionFailureTraces(this.db, limit, afterSeq);
   }
 
+  listModelRouteTraces(operationKind: 'INTERPRETATION' | 'CONSOLIDATION', limit: number): readonly CognitionFailureTrace[] {
+    return readCognitionFailureTraces(this.db, limit, undefined, operationKind);
+  }
+
   findCommandByIdempotency(channel: string, callerIdempotencyKey: string): CognitionCommandRecord | null {
     const row = this.db.get<CommandRow>('SELECT * FROM cg_explicit_commands WHERE channel = ? AND caller_idempotency_key = ?', channel, callerIdempotencyKey);
     return row === undefined ? null : commandFromRow(row);

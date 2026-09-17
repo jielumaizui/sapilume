@@ -164,6 +164,7 @@ class ModelContractServer {
           return;
         }
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
+          model: string;
           messages: Array<{ role: string; content: string }>;
         };
         const payload = JSON.parse(body.messages.find((message) => message.role === 'user')?.content ?? '{}') as {
@@ -175,7 +176,7 @@ class ModelContractServer {
           JSON.stringify({
             id: 'chatcmpl-e2e-contract',
             object: 'chat.completion',
-            model: 'qwen3-synthetic',
+            model: body.model,
             choices: [
               {
                 index: 0,
@@ -306,6 +307,46 @@ test('the model card walks candidate → synthetic smoke → activate and keeps 
     await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
     await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
     await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('46000');
+  }, [() => context?.close(), () => contract.stop()]);
+});
+
+test('adds a verified LLM backup without changing the active model', async ({ browser }: { browser: Browser }) => {
+  const contract = new ModelContractServer();
+  let context: BrowserContext | null = null;
+  await runE2EWithCleanup('LLM backup model', async () => {
+    await contract.start();
+    context = await browser.newContext({ locale: 'en-US' });
+    const page = await context.newPage();
+    await openReadyControlCenter(page);
+    await navigateTo(page, '/settings');
+    const endpointUrl = `${contract.baseUrl}/v1/chat/completions`;
+    const active = page.getByTestId('model-profile-llm');
+    await saveCandidate(active, endpointUrl);
+    await active.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+    await expect(active.getByTestId('model-profile-state')).toContainText('Verified');
+    await active.getByRole('button', { name: 'Activate', exact: true }).click();
+    await expect(active.getByTestId('model-profile-state')).toContainText('Active');
+
+    await page.getByRole('button', { name: 'Add backup model' }).click();
+    const newBackup = page.getByTestId('model-profile-llm-new-backup');
+    await newBackup.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(endpointUrl);
+    await newBackup.getByRole('textbox', { name: 'Model ID', exact: true }).fill('route-backup-synthetic');
+    await newBackup.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true }).fill('4096');
+    await newBackup.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true }).fill('1024');
+    await newBackup.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('30000');
+    await newBackup.getByRole('combobox', { name: 'Credential action', exact: true }).selectOption('clear');
+    await newBackup.getByRole('button', { name: 'Save candidate', exact: true }).click();
+    const backup = page.getByTestId('model-profile-llm-backup-0');
+    await expect(backup.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('route-backup-synthetic');
+    await backup.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+    await expect(backup.getByTestId('model-profile-state')).toContainText('Verified');
+    await expect(active.getByTestId('model-profile-state')).toContainText('Active');
+    await expect(active.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
+    expect(contract.requestCount).toBe(2);
+
+    await page.reload();
+    await expect(page.getByTestId('model-profile-llm').getByTestId('model-profile-state')).toContainText('Active');
+    await expect(page.getByTestId('model-profile-llm-backup-0').getByTestId('model-profile-state')).toContainText('Verified');
   }, [() => context?.close(), () => contract.stop()]);
 });
 

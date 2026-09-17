@@ -125,6 +125,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly candidateId: string;
     readonly evaluationId: string;
     readonly contextQaEvaluationId: string | null;
+    readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly approvalId: string;
     readonly nowMs: number;
   }): number {
@@ -142,7 +143,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       prior.state === 'ACTIVE' ? prior.activeCandidateId : null,
       prior.state === 'ACTIVE' ? prior.activeEvaluationId : null,
       prior.state === 'ACTIVE' ? prior.activeApprovalId : null,
-      JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId }),
+      JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) }),
       input.nowMs,
       input.programmeId,
       input.expectedPolicyRevision,
@@ -168,6 +169,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly baselineEvaluationId: string;
     readonly evaluationId: string;
     readonly contextQaEvaluationId: string | null;
+    readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly approvalId: string;
     readonly nowMs: number;
   }): number {
@@ -179,7 +181,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
          AND active_candidate_id = ? AND active_evaluation_id = ?`,
       input.evaluationId,
       input.approvalId,
-      JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId }),
+      JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) }),
       input.nowMs,
       input.programmeId,
       input.expectedPolicyRevision,

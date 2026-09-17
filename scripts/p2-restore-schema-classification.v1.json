@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 40,
+  "schemaVersion": 41,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -840,6 +840,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "ct_model_route_inflight",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Context",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "ct_work_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -1413,6 +1422,15 @@
       "owner": "UserControl",
       "predicate": "TARGET_EMPTY",
       "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_model_role_activation",
+      "type": "table",
+      "category": "SEED_FROM_CURRENT_BUILD",
+      "owner": "UserControl",
+      "predicate": "EXACT_CURRENT_BUILD_SEED",
+      "action": "PRESERVE_CURRENT_BUILD_SEED",
       "parentVirtualTable": null
     },
     {

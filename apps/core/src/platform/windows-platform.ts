@@ -18,6 +18,10 @@ const execFileAsync = promisify(execFile);
 export class WindowsSecureCredentialStore implements InstallationCredentialStore {
   constructor(private readonly credentials: Pick<WindowsCredentialManager, 'read' | 'inspect' | 'create' | 'delete'>) {}
 
+  isPresent(service: string, account: string): boolean {
+    return this.credentials.inspect(service, account);
+  }
+
   async read(service: string, account: string): Promise<string | null> {
     return this.credentials.read(service, account);
   }

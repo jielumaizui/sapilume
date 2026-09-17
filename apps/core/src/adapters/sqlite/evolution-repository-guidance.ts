@@ -6,6 +6,45 @@ import { SqliteEvolutionRepositoryLifecycle } from './evolution-repository-lifec
 import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
 
 export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepositoryLifecycle {
+  protected nextEvaluationUnit(
+    evaluationId: string,
+    ordinal: number,
+    intent: string,
+    shadow = false,
+  ): {
+    readonly ordinal: number;
+    readonly step: 'SELECT' | 'CG_BASELINE' | 'CG_CANDIDATE';
+  } | null {
+    const shadowCondition = shadow
+      ? `AND json_extract(unit.refs_json, '$.terminalAtMs') IS NOT NULL
+         AND unit.invalidation_reason IS NULL AND unit.candidate_result_json IS NULL`
+      : '';
+    const next = this.db.get<{ ordinal: number; consumer: string | null; target: string }>(
+      `SELECT unit.ordinal, json_extract(unit.refs_json, '$.consumer') AS consumer, evaluation.target
+       FROM ev_evaluation_units AS unit
+       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = unit.evaluation_id
+       WHERE unit.evaluation_id = ? AND unit.ordinal > ?
+         AND json_extract(unit.refs_json, '$.consumer') IS NOT 'CG_RETRY'
+         ${shadowCondition}
+       ORDER BY unit.ordinal LIMIT 1`,
+      evaluationId,
+      ordinal,
+    );
+    if (next === undefined) return null;
+    return {
+      ordinal: next.ordinal,
+      step:
+        (next.consumer === null && next.target === 'COGNITION_GUIDANCE_V1') ||
+        next.consumer === 'CG_GUIDANCE' ||
+        next.consumer === 'MODEL_ROUTE_INTERPRETATION' ||
+        next.consumer === 'MODEL_ROUTE_CONSOLIDATION'
+          ? intent === 'RENEW_ACTIVE'
+            ? 'CG_CANDIDATE'
+            : 'CG_BASELINE'
+          : 'SELECT',
+    };
+  }
+
   evaluationClaimCurrent(workId: string, claimToken: string, nowMs: number): boolean {
     if (!this.settings.read().enabled) return false;
     return (
@@ -333,6 +372,12 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
       mode: 'OFFLINE' | 'SHADOW';
       sourceEvaluationId: string | null;
       intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
+      target: string;
+      candidateProfileId: string | null;
+      candidateProfileGeneration: number | null;
+      baselineProfileId: string | null;
+      baselineProfileGeneration: number | null;
+      consumer: string | null;
     }>(
       `SELECT evaluation.evaluation_id AS evaluationId, evaluation.programme_id AS programmeId,
               work.current_unit_ordinal AS ordinal, work.cg_round_no AS roundNo, work.next_step AS nextStep,
@@ -340,15 +385,22 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
               evaluation.activation_precondition_json AS baselineJson,
               candidate.bundle_json AS candidateJson, candidate.payload_digest AS payloadDigest,
               evaluation.valid_until_ms AS validUntilMs, evaluation.mode, evaluation.intent,
+              evaluation.target,
+              json_extract(evaluation.execution_binding_json, '$.candidateProfile.profileId') AS candidateProfileId,
+              json_extract(evaluation.execution_binding_json, '$.candidateProfile.generation') AS candidateProfileGeneration,
+              json_extract(evaluation.activation_precondition_json, '$.baselineProfile.profileId') AS baselineProfileId,
+              json_extract(evaluation.activation_precondition_json, '$.baselineProfile.generation') AS baselineProfileGeneration,
+              json_extract(unit.refs_json, '$.consumer') AS consumer,
               json_extract(evaluation.execution_binding_json, '$.sourceEvaluationId') AS sourceEvaluationId
        FROM ev_work AS work JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
        JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
        LEFT JOIN ev_evaluation_units AS unit ON unit.evaluation_id = evaluation.evaluation_id
          AND unit.ordinal = work.current_unit_ordinal
        WHERE work.work_id = ? AND work.claim_token = ? AND work.kind = 'EVALUATION'
-         AND (evaluation.target = 'COGNITION_GUIDANCE_V1' OR
+         AND (evaluation.target IN ('COGNITION_GUIDANCE_V1', 'SAPILUME_LLM_ROUTE_V1') OR
               (evaluation.target = 'CONTEXT_SELECTION_V1' AND evaluation.intent IN ('RENEW_ACTIVE', 'REQUALIFY_SUSPENDED')
-               AND (work.next_step = 'CG_SETTLE' OR json_extract(unit.refs_json, '$.consumer') = 'CG_GUIDANCE')))
+               AND (work.next_step = 'CG_SETTLE' OR json_extract(unit.refs_json, '$.consumer') IN
+                 ('CG_GUIDANCE', 'MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_CONSOLIDATION'))))
          AND ((evaluation.mode = 'OFFLINE' AND evaluation.state = 'QUEUED') OR
               (evaluation.mode = 'SHADOW' AND evaluation.state = 'AWAITING_JUDGMENT'))
          AND (evaluation.mode = 'OFFLINE' OR json_extract(unit.refs_json, '$.terminalAtMs') IS NOT NULL)
@@ -378,6 +430,16 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
       mode: row.mode,
       sourceEvaluationId: row.sourceEvaluationId,
       intent: row.intent,
+      target: row.target,
+      consumer: row.consumer,
+      baselineProfileRef:
+        row.baselineProfileId === null || row.baselineProfileGeneration === null
+          ? null
+          : { profileId: row.baselineProfileId, generation: row.baselineProfileGeneration },
+      candidateProfileRef:
+        row.candidateProfileId === null || row.candidateProfileGeneration === null
+          ? null
+          : { profileId: row.candidateProfileId, generation: row.candidateProfileGeneration },
     };
   }
 
@@ -437,8 +499,9 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
         next_step: string;
         mode: 'OFFLINE' | 'SHADOW';
         intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
+        target: string;
       }>(
-        `SELECT work.current_unit_ordinal, work.next_step, evaluation.mode, evaluation.intent
+        `SELECT work.current_unit_ordinal, work.next_step, evaluation.mode, evaluation.intent, evaluation.target
          FROM ev_work AS work JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
          WHERE work.work_id = ? AND work.evaluation_id = ? AND work.claim_token = ?`,
         input.workId,
@@ -459,12 +522,12 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
       )
         return false;
       if (input.reasonCode !== null) {
-        if (work.mode === 'SHADOW') return this.advanceGuidancePreviewWork(input, 'CG_BASELINE', true);
-        if (work.intent === 'RENEW_ACTIVE') return this.advanceGuidancePreviewWork(input, 'CG_CANDIDATE', false);
+        if (work.mode === 'SHADOW') return this.advanceGuidancePreviewWork(input, true);
+        if (work.intent === 'RENEW_ACTIVE' && work.target !== 'SAPILUME_LLM_ROUTE_V1') return this.advanceGuidancePreviewWork(input, false);
         if (
           this.db.run(
             `UPDATE ev_evaluations SET state = 'INSUFFICIENT', result_json = ?, revision = revision + 1, updated_at_ms = ?
-             WHERE evaluation_id = ? AND state = 'QUEUED' AND target = 'COGNITION_GUIDANCE_V1'`,
+             WHERE evaluation_id = ? AND state = 'QUEUED' AND target IN ('COGNITION_GUIDANCE_V1', 'SAPILUME_LLM_ROUTE_V1')`,
             JSON.stringify({ reasonCode: input.reasonCode }),
             input.nowMs,
             input.evaluationId,
@@ -480,23 +543,27 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
           ).changes === 1
         );
       }
-      if (work.mode === 'SHADOW' && input.arm === 'CANDIDATE') return this.advanceGuidancePreviewWork(input, 'CG_BASELINE', true);
-      if (work.intent === 'RENEW_ACTIVE' && input.arm === 'CANDIDATE') return this.advanceGuidancePreviewWork(input, 'CG_CANDIDATE', false);
-      const nextOrdinal = input.arm === 'BASELINE' ? input.ordinal : input.ordinal + 1;
-      const hasNext =
-        input.arm === 'BASELINE' ||
-        this.db.get<{ count: number }>(
-          'SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?',
-          input.evaluationId,
-          nextOrdinal,
-        )?.count === 1;
+      if (work.mode === 'SHADOW' && input.arm === 'CANDIDATE') return this.advanceGuidancePreviewWork(input, true);
+      if (work.intent === 'RENEW_ACTIVE' && work.target !== 'SAPILUME_LLM_ROUTE_V1' && input.arm === 'CANDIDATE')
+        return this.advanceGuidancePreviewWork(input, false);
+      const next = input.arm === 'BASELINE' ? null : this.nextEvaluationUnit(input.evaluationId, input.ordinal, work.intent);
       return (
         this.db.run(
           `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
              current_unit_ordinal = ?, next_step = ?, cg_round_no = 1, next_due_at_ms = ?, wait_reason = NULL
            WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
-          nextOrdinal,
-          input.arm === 'BASELINE' ? 'CG_CANDIDATE' : hasNext ? (work.intent === 'RENEW_ACTIVE' ? 'CG_CANDIDATE' : 'CG_BASELINE') : 'CG_SETTLE',
+          next?.ordinal ?? input.ordinal,
+          input.arm === 'BASELINE'
+            ? 'CG_CANDIDATE'
+            : (next?.step ??
+                (work.target === 'SAPILUME_LLM_ROUTE_V1' ||
+                this.db.get(
+                  `SELECT 1 FROM ev_evaluations WHERE evaluation_id = ?
+                AND json_extract(execution_binding_json, '$.candidateProfile.profileId') IS NOT NULL`,
+                  input.evaluationId,
+                ) !== undefined
+                  ? 'SETTLE'
+                  : 'CG_SETTLE')),
           input.nowMs,
           input.workId,
           input.claimToken,
@@ -513,24 +580,25 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
       readonly ordinal: number;
       readonly nowMs: number;
     },
-    nextStep: 'CG_BASELINE' | 'CG_CANDIDATE',
     completeAtEnd: boolean,
   ): boolean {
-    const next = this.db.get<{ ordinal: number | null }>(
-      `SELECT MIN(ordinal) AS ordinal FROM ev_evaluation_units WHERE evaluation_id = ?
-       AND ordinal > ? AND json_extract(refs_json, '$.terminalAtMs') IS NOT NULL
-       AND invalidation_reason IS NULL AND candidate_result_json IS NULL`,
+    const work = this.db.get<{ intent: string; target: string; route: string | null }>(
+      `SELECT evaluation.intent, evaluation.target,
+         json_extract(evaluation.execution_binding_json, '$.candidateProfile.profileId') AS route
+       FROM ev_evaluations AS evaluation WHERE evaluation.evaluation_id = ?`,
       input.evaluationId,
-      input.ordinal,
     );
+    if (work === undefined) return false;
+    const next = this.nextEvaluationUnit(input.evaluationId, input.ordinal, work.intent, work.target === 'COGNITION_GUIDANCE_V1' && completeAtEnd);
+    const endStep = work.route !== null || work.target === 'SAPILUME_LLM_ROUTE_V1' ? 'SETTLE' : 'CG_SETTLE';
     return (
       this.db.run(
         `UPDATE ev_work SET state = ?, claim_token = NULL, lease_until_ms = NULL,
            current_unit_ordinal = ?, next_step = ?, cg_round_no = 1, next_due_at_ms = ?
          WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?`,
-        next?.ordinal === null || next?.ordinal === undefined ? (completeAtEnd ? 'COMPLETED' : 'PENDING') : 'PENDING',
+        next === null && completeAtEnd ? 'COMPLETED' : 'PENDING',
         next?.ordinal ?? input.ordinal,
-        next?.ordinal === null || next?.ordinal === undefined ? 'CG_SETTLE' : nextStep,
+        next?.step ?? endStep,
         input.nowMs,
         input.workId,
         input.claimToken,
@@ -541,22 +609,25 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
   settleCognitionPreviews(workId: string, claimToken: string, evaluationId: string, nowMs: number): boolean {
     return this.db.transaction(() => {
       if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
-      const work = this.db.get<{ next_step: string; evaluation_id: string; intent: string }>(
-        `SELECT work.next_step, work.evaluation_id, evaluation.intent FROM ev_work AS work
+      const work = this.db.get<{ next_step: string; evaluation_id: string; intent: string; target: string }>(
+        `SELECT work.next_step, work.evaluation_id, evaluation.intent, evaluation.target FROM ev_work AS work
          JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id WHERE work.work_id = ?`,
         workId,
       );
       if (work?.next_step !== 'CG_SETTLE' || work.evaluation_id !== evaluationId) return false;
       const rows = this.db.all<{
         split: 'TRAINING' | 'VERIFICATION';
+        consumer: string | null;
         baseline_result_json: string | null;
         candidate_result_json: string | null;
         invalidation_reason: string | null;
       }>(
-        `SELECT split, baseline_result_json, candidate_result_json, invalidation_reason
+        `SELECT split, json_extract(refs_json, '$.consumer') AS consumer,
+                baseline_result_json, candidate_result_json, invalidation_reason
          FROM ev_evaluation_units WHERE evaluation_id = ? AND
            (json_extract(refs_json, '$.consumer') = 'CG_GUIDANCE' OR
-            (SELECT target FROM ev_evaluations WHERE evaluation_id = ?) = 'COGNITION_GUIDANCE_V1')
+            (SELECT target FROM ev_evaluations WHERE evaluation_id = ?) = 'COGNITION_GUIDANCE_V1' OR
+            json_extract(refs_json, '$.consumer') IN ('MODEL_ROUTE_INTERPRETATION', 'MODEL_ROUTE_CONSOLIDATION'))
          ORDER BY ordinal`,
         evaluationId,
         evaluationId,
@@ -571,19 +642,37 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
         (row) => row.candidate_result_json !== null && typeof (JSON.parse(row.candidate_result_json) as { failureCode?: unknown }).failureCode === 'string',
       );
       if (candidateFailed) reasons.push('MODEL_CANDIDATE_FAILED');
+      const routeIncomplete =
+        work.target === 'SAPILUME_LLM_ROUTE_V1' &&
+        [...new Set(rows.map((row) => row.consumer))].some(
+          (purpose) =>
+            (!renewal &&
+              rows.filter(
+                (row) => row.consumer === purpose && row.split === 'TRAINING' && row.baseline_result_json !== null && row.candidate_result_json !== null,
+              ).length < 8) ||
+            rows.filter(
+              (row) =>
+                row.consumer === purpose &&
+                row.split === 'VERIFICATION' &&
+                (renewal || row.baseline_result_json !== null) &&
+                row.candidate_result_json !== null,
+            ).length < 4,
+        );
       const state = candidateFailed
         ? 'FAIL'
-        : renewal
-          ? verificationReady >= 4 && verificationReady / Math.max(rows.length, 1) >= 0.8 && reasons.length === 0
-            ? 'AWAITING_JUDGMENT'
-            : 'INSUFFICIENT'
-          : trainingReady >= 8 && verificationReady >= 4 && reasons.length === 0
-            ? 'AWAITING_JUDGMENT'
-            : 'INSUFFICIENT';
+        : routeIncomplete
+          ? 'INSUFFICIENT'
+          : renewal
+            ? verificationReady >= 4 && verificationReady / Math.max(rows.length, 1) >= 0.8 && reasons.length === 0
+              ? 'AWAITING_JUDGMENT'
+              : 'INSUFFICIENT'
+            : trainingReady >= 8 && verificationReady >= 4 && reasons.length === 0
+              ? 'AWAITING_JUDGMENT'
+              : 'INSUFFICIENT';
       const changed = this.db.run(
         `UPDATE ev_evaluations SET state = ?, result_json = ?, revision = revision + 1, updated_at_ms = ?
          WHERE evaluation_id = ? AND state = 'QUEUED'
-           AND target IN ('COGNITION_GUIDANCE_V1', 'CONTEXT_SELECTION_V1')`,
+           AND target IN ('COGNITION_GUIDANCE_V1', 'CONTEXT_SELECTION_V1', 'SAPILUME_LLM_ROUTE_V1')`,
         state,
         JSON.stringify({ trainingReady, verificationReady, total: rows.length, reasons, renewal }),
         nowMs,

@@ -16,6 +16,7 @@ import type { CognitionSourceProvenancePolicy } from './cognition-source-provena
 
 export interface CognitionEvaluationPreviewInput {
   readonly operationId: string;
+  readonly profileRef?: { readonly profileId: string; readonly generation: number } | undefined;
   readonly roundNo: number;
   readonly maxRetryRounds: 1 | 2 | 3 | null;
   readonly guidanceText: string;
@@ -44,7 +45,7 @@ export class CognitionEvaluationPreview {
     const operation = this.dependencies.repository.getOperation(input.operationId);
     const frozen = operation?.modelPreparation;
     if (
-      operation?.operationKind !== 'INTERPRETATION' ||
+      (operation?.operationKind !== 'INTERPRETATION' && operation?.operationKind !== 'CONSOLIDATION') ||
       frozen === null ||
       frozen === undefined ||
       operation.permissionSnapshot === null ||
@@ -54,13 +55,17 @@ export class CognitionEvaluationPreview {
       return { state: 'INPUT_UNAVAILABLE', reason: 'MODEL_PREPARATION_MISSING' };
     const maxRounds = Math.min(operation.userMaxRounds, input.maxRetryRounds ?? operation.userMaxRounds);
     if (!Number.isInteger(input.roundNo) || input.roundNo < 1 || input.roundNo > maxRounds) return { state: 'INPUT_UNAVAILABLE', reason: 'ROUND_OUT_OF_RANGE' };
-    const model = await this.dependencies.modelResolver(operation.permissionSnapshot);
+    const model =
+      input.profileRef === undefined
+        ? await this.dependencies.modelResolver(operation.permissionSnapshot)
+        : ((await this.dependencies.previewModelResolver?.(input.profileRef)) ?? null);
     if (
       model === null ||
-      model.profileId !== frozen.profileId ||
-      model.profileGeneration !== frozen.profileGeneration ||
-      model.destinationFingerprint !== frozen.destinationFingerprint ||
-      model.capabilityFingerprint !== frozen.capabilityFingerprint
+      (input.profileRef === undefined &&
+        (model.profileId !== frozen.profileId ||
+          model.profileGeneration !== frozen.profileGeneration ||
+          model.destinationFingerprint !== frozen.destinationFingerprint ||
+          model.capabilityFingerprint !== frozen.capabilityFingerprint))
     )
       return { state: 'INPUT_UNAVAILABLE', reason: 'MODEL_PROFILE_CHANGED' };
     if (this.provenance.barrierTripped([...operation.targetSpanRefs, ...operation.contextSpanRefs], operation.observedDeletionGeneration)) {
@@ -75,7 +80,12 @@ export class CognitionEvaluationPreview {
       return { state: 'INPUT_UNAVAILABLE', reason: 'FROZEN_REFS_CHANGED' };
     const bundle = this.dependencies.sourceEvidence.read({
       mode: 'EXACT_SPANS',
-      purpose: operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_COVERAGE' : 'EXPLICIT_COMMAND',
+      purpose:
+        operation.operationKind === 'CONSOLIDATION'
+          ? 'COGNITION_CONSOLIDATION'
+          : operation.triggerKind === 'AUTOMATIC_WINDOW'
+            ? 'AUTOMATIC_COVERAGE'
+            : 'EXPLICIT_COMMAND',
       evidenceSpanIds: refs.map((ref) => ref.evidenceSpanId),
     });
     const candidates = this.relations.readFrozenRequestCandidates(frozen.candidateRevisionIds);

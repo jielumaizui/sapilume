@@ -67,6 +67,7 @@ const GLOBAL_MIGRATION_NAMES = [
   'p4_context_evolution',
   'p4_context_remote_evaluation',
   'p4_cognition_evolution',
+  'p4_model_route_activation',
 ] as const;
 
 function databaseAtVersion31() {
@@ -114,14 +115,14 @@ describe('sapilume-global-v1 current schema', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
     ]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 40,
+      schema_version: 41,
     });
 
     const ledger = database.all<{
@@ -431,7 +432,7 @@ describe('sapilume-global-v1 current schema', () => {
     insertLlmProfile(database, { profileId: 'active-null', state: 'active', generation: 3, capabilityFingerprint: null });
     insertLlmProfile(database, { profileId: 'retired-null', state: 'retired', generation: 4, capabilityFingerprint: null });
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
     expect(
       database.all(
         `SELECT profile_id, state, generation, capability_fingerprint
@@ -439,7 +440,7 @@ describe('sapilume-global-v1 current schema', () => {
       ),
     ).toEqual([
       { profile_id: 'active-null', state: 'candidate', generation: 4, capability_fingerprint: null },
-      { profile_id: 'candidate-null', state: 'candidate', generation: 1, capability_fingerprint: null },
+      { profile_id: 'candidate-null', state: 'retired', generation: 2, capability_fingerprint: null },
       { profile_id: 'retired-null', state: 'retired', generation: 4, capability_fingerprint: null },
       { profile_id: 'verified-null', state: 'candidate', generation: 3, capability_fingerprint: null },
     ]);
@@ -462,7 +463,7 @@ describe('sapilume-global-v1 current schema', () => {
     const capabilityFingerprint = `sha256:${'c'.repeat(64)}`;
     insertLlmProfile(database, { profileId: 'active-capable', state: 'active', generation: 5, capabilityFingerprint });
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40, 41]);
     const repository = new SqliteModelProfileRepository(database);
     expect(repository.listProfiles()[0]).toMatchObject({
       profileId: 'active-capable',
@@ -586,7 +587,7 @@ describe('sapilume-global-v1 current schema', () => {
     );
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
     ]);
     expect(
       database.all(
@@ -660,7 +661,7 @@ describe('sapilume-global-v1 current schema', () => {
     ).toThrow(/UNIQUE/);
   });
 
-  it('migrates REMOTE profiles to role-aware destinations and zeroes LOCAL semantics (0014)', async () => {
+  it('migrates REMOTE destinations and limits retained LLM backups after 0041', async () => {
     const migrationDirectory = temporaryDirectory();
     for (const name of [
       '0001_global_baseline.sql',
@@ -796,7 +797,7 @@ describe('sapilume-global-v1 current schema', () => {
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     const expectedRetainedProfileIds = [
@@ -806,6 +807,7 @@ describe('sapilume-global-v1 current schema', () => {
       'profile-empty-port',
       ...destinationCorpus.filter(([, endpointUrl]) => freezeModelDestination(endpointUrl) !== null).map(([profileId]) => profileId),
     ].sort();
+    const retainedBackupIds = new Set(['profile-backslash', 'profile-remote']);
     expect(
       database.all(
         `SELECT profile_id, model_role, state, generation,
@@ -817,8 +819,8 @@ describe('sapilume-global-v1 current schema', () => {
       expectedRetainedProfileIds.map((profileId) => ({
         profile_id: profileId,
         model_role: 'LLM',
-        state: 'candidate',
-        generation: profileId === 'profile-remote' ? 4 : 1,
+        state: retainedBackupIds.has(profileId) ? 'candidate' : 'retired',
+        generation: profileId === 'profile-remote' ? 4 : retainedBackupIds.has(profileId) ? 1 : 2,
         timeout_ms: 45_000,
         capability_fingerprint: null,
       })),
@@ -827,14 +829,35 @@ describe('sapilume-global-v1 current schema', () => {
     // Forms accepted only by the canonical WHATWG owner are restored inside
     // the immutable 0014 transaction; malformed/LOCAL rows are deleted. Every
     // deleted row with a credential leaves a PENDING cleanup operation.
-    expect(
-      database.all(
-        `SELECT cleanup_id, service, account, owner_kind, owner_id, status, attempt_count
-       FROM uc_credential_cleanup_operations ORDER BY cleanup_id`,
-      ),
-    ).toEqual([
+    const cleanups = database.all<{
+      cleanup_id: string;
+      service: string;
+      account: string;
+      owner_kind: string;
+      owner_id: string;
+      status: string;
+      attempt_count: number;
+    }>(`SELECT cleanup_id, service, account, owner_kind, owner_id, status, attempt_count
+       FROM uc_credential_cleanup_operations ORDER BY account`);
+    expect(new Set(cleanups.map(({ cleanup_id }) => cleanup_id)).size).toBe(cleanups.length);
+    expect(cleanups.map(({ cleanup_id: _cleanupId, ...row }) => row)).toEqual([
       {
-        cleanup_id: 'migration-0014:profile-local',
+        service: 'com.sapilume.cognition-model.llm',
+        account: 'cred-ep',
+        owner_kind: 'MODEL_PROFILE',
+        owner_id: 'profile-empty-port',
+        status: 'PENDING',
+        attempt_count: 0,
+      },
+      {
+        service: 'com.sapilume.cognition-model.llm',
+        account: 'cred-idn',
+        owner_kind: 'MODEL_PROFILE',
+        owner_id: 'profile-idn',
+        status: 'PENDING',
+        attempt_count: 0,
+      },
+      {
         service: 'com.sapilume.cognition-model.llm',
         account: 'cred-local',
         owner_kind: 'MODEL_PROFILE',
@@ -843,7 +866,6 @@ describe('sapilume-global-v1 current schema', () => {
         attempt_count: 0,
       },
       {
-        cleanup_id: 'migration-0014:profile-userinfo',
         service: 'com.sapilume.cognition-model.llm',
         account: 'cred-userinfo',
         owner_kind: 'MODEL_PROFILE',

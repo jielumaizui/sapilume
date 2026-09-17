@@ -319,7 +319,7 @@ describe('ModelProfileCard', () => {
     const activate = vi.spyOn(userControlClient, 'activateModelProfile').mockResolvedValue(ACTIVE_PROFILE);
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
     const reload = vi
-      .spyOn(userControlClient, 'modelProfile')
+      .spyOn(userControlClient, 'modelProfileById')
       .mockResolvedValueOnce({
         ...ACTIVE_PROFILE,
         remoteProcessingGrants: ['COGNITION_INTERPRETATION'],
@@ -395,7 +395,7 @@ describe('ModelProfileCard', () => {
       vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
       const grantResult = deferred<Awaited<ReturnType<typeof dataLifecycleClient.grantDataUse>>>();
       vi.spyOn(dataLifecycleClient, 'grantDataUse').mockReturnValue(grantResult.promise);
-      vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue(refreshed);
+      vi.spyOn(userControlClient, 'modelProfileById').mockResolvedValue(refreshed);
       const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({
         ...refreshed,
         state: 'candidate',
@@ -703,7 +703,7 @@ describe('ModelProfileCard', () => {
       failed: null,
     });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'modelProfile')
+    vi.spyOn(userControlClient, 'modelProfileById')
       .mockResolvedValueOnce({ ...EMBEDDING_PROFILE, remoteProcessingGrants: ['EMBEDDING_INDEX'] })
       .mockResolvedValueOnce(EMBEDDING_PROFILE);
     await act(async () =>
@@ -737,7 +737,7 @@ describe('ModelProfileCard', () => {
     const base = role === 'LLM' ? VERIFIED_PROFILE : role === 'EMBEDDING' ? EMBEDDING_PROFILE : RERANKER_PROFILE;
     const verified = { ...base, state: 'verified' as const, remoteProcessingGrants: [] };
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_EVALUATION'] });
+    vi.spyOn(userControlClient, 'modelProfileById').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_EVALUATION'] });
     if (role === 'EMBEDDING') {
       vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
     }
@@ -755,7 +755,7 @@ describe('ModelProfileCard', () => {
   it('offers a separate proposal grant only for a verified LLM', async () => {
     const verified = { ...VERIFIED_PROFILE, state: 'verified' as const, remoteProcessingGrants: [] };
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_PROPOSAL'] });
+    vi.spyOn(userControlClient, 'modelProfileById').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_PROPOSAL'] });
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={verified} />));
     expect(container.querySelector('[data-testid="model-evolution-proposal-grant-required"]')).not.toBeNull();
     await click(button(container, 'Grant proposal generation'));
@@ -773,7 +773,7 @@ describe('ModelProfileCard', () => {
   it('edits the Reranker candidate limit and grants only the exact RERANK purpose', async () => {
     const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...RERANKER_PROFILE, state: 'candidate' });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue({
+    vi.spyOn(userControlClient, 'modelProfileById').mockResolvedValue({
       ...RERANKER_PROFILE,
       generation: RERANKER_PROFILE.generation + 1,
       remoteProcessingGrants: ['RERANK'],

@@ -223,12 +223,12 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
           context_permission_generation, deletion_generation_observed,
           refresh_limit, context_config_revision, context_timeout_ms, context_max_items, context_max_chars,
           policy_candidate_id, policy_evaluation_id, policy_validity_generation,
-          policy_payload_digest, policy_expires_at_ms,
+          policy_payload_digest, policy_expires_at_ms, model_switch_revision,
           observability, state, created_at_ms, last_observed_at_ms)
        VALUES (?, ?, ?, ?, 1, 'TURN_BOUNDED',
                ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?, ?,
-               ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?,
                ?, ?, ?, ?)`,
       record.runId,
       runKey,
@@ -252,6 +252,7 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       record.policy?.validityGeneration ?? null,
       record.policy?.payloadDigest ?? null,
       record.policy?.validUntilMs ?? null,
+      record.modelSwitchRevision ?? 0,
       record.observability,
       record.state,
       Date.now(),
@@ -782,18 +783,5 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       this.db.run('UPDATE ar_run_coordination_records SET revision = revision + 1 WHERE run_id = ?', input.runId);
       return { outcome: 'RECORDED', handoff: this.findDeliveryByExposureId(input.exposureId)!.handoff };
     });
-  }
-
-  recordRunStopResult(runId: string, result: string): boolean {
-    const updated = this.db.run(
-      `UPDATE ar_run_coordination_records
-       SET revision = CASE WHEN run_stop_result = ? THEN revision ELSE revision + 1 END,
-           run_stop_result = ?
-       WHERE run_id = ?`,
-      result,
-      result,
-      runId,
-    );
-    return updated.changes === 1;
   }
 }

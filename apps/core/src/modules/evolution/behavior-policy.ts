@@ -43,7 +43,7 @@ export function contextQaDigest(bundle: BehaviorPolicyBundle): string {
 export function changesOnlyTarget(
   baseline: BehaviorPolicyBundle,
   candidate: BehaviorPolicyBundle,
-  target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1',
+  target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1',
 ): boolean {
   const changed = [
     [baseline.context.weightMode !== candidate.context.weightMode, 'CONTEXT_SELECTION_V1'],

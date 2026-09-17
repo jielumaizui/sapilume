@@ -1,0 +1,87 @@
+import { modelProfileCredentialAccount, modelProfileCredentialService } from '@sapilume/contracts/credential-account';
+import { SqliteBehaviorApprovalRepository } from '../adapters/sqlite/behavior-approval-repository.js';
+import type { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
+import {
+  ModelProfileService,
+  type CognitionModelAdapterFactory,
+  type EmbeddingModelAdapterFactory,
+  type RerankerModelAdapterFactory,
+} from '../application/model-profiles.js';
+import type { ConfigurationCatalog } from '../application/configuration-catalog.js';
+import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import type { Cognition } from '../modules/cognition/cognition.js';
+import type { ContextConfiguration } from '../modules/context/context-configuration.js';
+import type { Context } from '../modules/context/context.js';
+import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { Evolution } from '../modules/evolution/evolution.js';
+import { BehaviorApproval } from '../modules/user-control/behavior-approval.js';
+import type { UserControl } from '../modules/user-control/user-control.js';
+import { currentCognitionModelIdentity } from './cognition-model-resolver.js';
+import type { CoreStackDeps } from './core-stack-contract.js';
+import { createEvolutionGuidanceResolver } from './evolution-guidance-resolver.js';
+
+export function buildEvolutionStack(input: {
+  readonly database: SqliteDatabase;
+  readonly repository: SqliteEvolutionRepository;
+  readonly sourceEvidence: ConstructorParameters<typeof Evolution>[1];
+  readonly agentRuntime: AgentRuntime;
+  readonly context: Context;
+  readonly dataLifecycle: DataLifecycle;
+  readonly userControl: UserControl;
+  readonly configurationCatalog: ConfigurationCatalog;
+  readonly cognition: Cognition;
+  readonly contextConfiguration: ContextConfiguration;
+  readonly cognitionRepository: SqliteCognitionRepository;
+  readonly credentials: CoreStackDeps['credentials'];
+  readonly modelTransport: CoreStackDeps['modelTransport'];
+  readonly cognitionAdapterFactory: CognitionModelAdapterFactory;
+  readonly embeddingAdapterFactory: EmbeddingModelAdapterFactory;
+  readonly rerankerAdapterFactory: RerankerModelAdapterFactory;
+}): { readonly evolution: Evolution; readonly modelProfiles: ModelProfileService } {
+  const evolution = new Evolution(
+    input.repository,
+    input.sourceEvidence,
+    input.agentRuntime,
+    input.context,
+    input.dataLifecycle,
+    input.userControl.getState().userId,
+    new BehaviorApproval(new SqliteBehaviorApprovalRepository(input.database)),
+    input.configurationCatalog,
+    input.cognition,
+    createEvolutionGuidanceResolver(input.userControl, input.dataLifecycle, input.credentials, input.modelTransport),
+    () => currentCognitionModelIdentity(input.userControl.listCognitionModelProfiles()),
+    input.userControl,
+    (account) => input.credentials.isPresent?.(modelProfileCredentialService('LLM'), account) ?? false,
+  );
+  input.contextConfiguration.attachPackRetentionInvalidation(() => evolution.invalidatePackRetention());
+  input.contextConfiguration.attachSelectionConfigurationInvalidation(() => evolution.invalidateForContextConfiguration());
+  input.cognitionRepository.attachWithdrawalInvalidation((cognitionId) => evolution.invalidateCognitionWithdrawal(cognitionId));
+  input.agentRuntime.attachContextShadowObserver((frame) => evolution.captureContextShadowFrame(frame));
+  const modelProfiles = new ModelProfileService({
+    userControl: input.userControl,
+    dataLifecycle: input.dataLifecycle,
+    credentials: input.credentials,
+    credentialServiceFor: modelProfileCredentialService,
+    credentialAccountFor: modelProfileCredentialAccount,
+    distillationReserves: () => input.configurationCatalog.effectiveDistillationReserves(),
+    cognitionAdapterFactory: input.cognitionAdapterFactory,
+    embeddingAdapterFactory: input.embeddingAdapterFactory,
+    rerankerAdapterFactory: input.rerankerAdapterFactory,
+    transact: <T>(operation: () => T): T => input.database.transaction(operation),
+    onEvidenceAnswerAvailabilityChanged: () => evolution.invalidateForQaAvailability(),
+    onManualLlmChanged: () => evolution.invalidateForManualModelChange(),
+    onLlmProfileChanged: (profileId) => evolution.invalidateModelProfile(profileId),
+    approvedRetiredModelProfile: (profileId, generation, credentialFingerprint) =>
+      evolution.approvedRetiredModelProfile(profileId, generation, credentialFingerprint),
+  });
+  input.dataLifecycle.attachEvolutionInvalidation({
+    source: (sourceId) => evolution.invalidateSource(sourceId),
+    run: (runId) => evolution.invalidateRun(runId),
+    grant: (permissionId) => evolution.invalidateGrant(permissionId),
+    useGranted: (grant) => evolution.invalidateForNewGrant(grant),
+  });
+  input.dataLifecycle.attachAgentRunDeletion([evolution, input.context, input.agentRuntime]);
+  return { evolution, modelProfiles };
+}

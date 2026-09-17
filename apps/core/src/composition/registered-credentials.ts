@@ -21,6 +21,10 @@ export class RegisteredSecureCredentialStore implements SecureCredentialStore {
     return this.inner.read(service, account);
   }
 
+  isPresent(service: string, account: string): boolean {
+    return this.inner.isPresent?.(service, account) ?? false;
+  }
+
   listCredentialAccounts(): Array<{ service: string; account: string }> {
     return this.registry.listCredentialAccounts();
   }

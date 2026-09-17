@@ -19,10 +19,12 @@ export function buildEvidenceAnswer(input: {
   readonly modelTransport: CoreStackDeps['modelTransport'];
   readonly vectorGeneration: CognitionVectorGeneration;
   readonly policyPayloadDigest: () => string;
+  readonly allowActiveLlm: (profileId: string, generation: number) => boolean;
 }): EvidenceAnswerStage {
   return new EvidenceAnswerStage({
     repository: new SqliteEvidenceQaQualificationRepository(input.database),
     profiles: () => input.userControl.listCognitionModelProfiles(),
+    allowProductionProfile: input.allowActiveLlm,
     userId: () => input.userControl.getState().userId,
     dataLifecycle: input.dataLifecycle,
     credentials: input.credentials,
