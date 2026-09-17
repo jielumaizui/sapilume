@@ -117,7 +117,13 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
     const parsed = EvolutionEvaluationCreateCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_EVALUATION_CREATE_INVALID');
     try {
-      const result = EvolutionEvaluationCreateResponseSchema.parse(options.evolution.createContextEvaluation(parsed.data));
+      const result = EvolutionEvaluationCreateResponseSchema.parse(
+        parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'COGNITION_GUIDANCE_V1'
+          ? options.evolution.createCognitionGuidanceEvaluation(parsed.data)
+          : parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'COGNITION_RETRY_BUDGET_V1'
+            ? options.evolution.createCognitionRetryEvaluation(parsed.data)
+            : options.evolution.createContextEvaluation(parsed.data),
+      );
       if (result.workId !== null) reply.code(202);
       return result;
     } catch (error) {
@@ -195,7 +201,7 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
     const parsed = EvolutionShadowStartCommandSchema.safeParse(request.body);
     if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_SHADOW_INVALID');
     try {
-      return options.evolution.startContextShadow(parsed.data);
+      return options.evolution.startShadow(parsed.data);
     } catch (error) {
       if (error instanceof Error && error.message === 'EVOLUTION_EVALUATION_CAPACITY') return sendError(reply, 409, error.message);
       if (error instanceof EvolutionCommandConflict || (error instanceof Error && error.message === 'EVOLUTION_COMMAND_CAPACITY')) {
@@ -212,7 +218,7 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
       return sendError(reply, 400, 'EVOLUTION_SHADOW_INVALID');
     }
     try {
-      return options.evolution.cancelContextShadow(parsed.data);
+      return options.evolution.cancelShadow(parsed.data);
     } catch (error) {
       if (error instanceof EvolutionCommandConflict || (error instanceof Error && error.message === 'EVOLUTION_COMMAND_CAPACITY')) {
         return sendError(reply, 409, 'EVOLUTION_SHADOW_CONFLICT');

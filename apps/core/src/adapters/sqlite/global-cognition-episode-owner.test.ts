@@ -11,6 +11,7 @@ import { CognitionConfiguration } from '../../modules/cognition/cognition-config
 import { cognitionModelPermissionScope } from '../../modules/cognition/cognition-model-permission.js';
 import type { CognitionInterpretationBatch, CognitionModelPort, CognitionModelRequest } from '../../modules/cognition/cognition-model-port.js';
 import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
+import type { CognitionPolicyPort, CognitionPolicySnapshot } from '../../modules/cognition/cognition-policy-port.js';
 import { DISTILLATION_TARGET_INPUT_TOKENS_KEY, DistillationConfiguration } from '../../modules/cognition/distillation-configuration.js';
 import { DataLifecycle, type DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
@@ -110,7 +111,10 @@ function fileCovered(reasonCode: string): CognitionInterpretationBatch {
   };
 }
 
-function setup(respond: (request: CognitionModelRequest, call: number) => CognitionInterpretationBatch) {
+function setup(
+  respond: (request: CognitionModelRequest, call: number) => CognitionInterpretationBatch,
+  policy: CognitionPolicyPort = { snapshot: () => null, frozen: () => null, prepared: () => undefined },
+) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-episode-owner-'));
   directories.push(directory);
   const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
@@ -166,6 +170,7 @@ function setup(respond: (request: CognitionModelRequest, call: number) => Cognit
     sourceEvidence,
     dataLifecycle,
     modelResolver: async () => model,
+    policy,
     configuration: new CognitionConfiguration(configurationStore),
     distillation: new DistillationConfiguration({
       configurationStore,
@@ -249,6 +254,167 @@ function setup(respond: (request: CognitionModelRequest, call: number) => Cognit
 }
 
 describe('P2-03A Cognition episode owner', () => {
+  it('previews the frozen interpretation input without writing a CG operation or coverage', async () => {
+    const harness = setup(() => closed('NATIVE_TURN_COMPLETE'));
+    harness.commit('preview-turn', 'USER_PROMPT_SUBMITTED', 'Remember this exact statement.');
+    harness.commit('preview-turn', 'ASSISTANT_STOP_OBSERVED', 'Understood.');
+    await harness.drain();
+    const operation = harness.database.get<{ operation_id: string }>(
+      "SELECT operation_id FROM cg_operations WHERE operation_kind = 'INTERPRETATION' AND state = 'completed' LIMIT 1",
+    );
+    expect(operation).toBeDefined();
+    let sends = 0;
+    const attemptSettled = vi.fn();
+    const preview = new Cognition({
+      ...harness.dependencies,
+      modelResolver: async () => ({
+        adapter: {
+          interpret: async (request, options) => {
+            await options.attempt?.beforeSend();
+            sends += 1;
+            options.attempt?.settle({ state: 'COMPLETED', inputTokens: 12, outputTokens: 4, latencyMs: 2, errorCode: null });
+            expect(request.guidanceText).toBe('Prefer the explicit correction.');
+            return { batch: closed('NATIVE_TURN_COMPLETE'), httpAttempts: 1, repairsUsed: 0 };
+          },
+        },
+        profileId: 'test-profile',
+        profileGeneration: 1,
+        destinationFingerprint: `sha256:${'d'.repeat(64)}`,
+        capabilityFingerprint: `sha256:${'c'.repeat(64)}`,
+        timeoutMs: 30_000,
+      }),
+    });
+    const before = harness.database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes;
+    await expect(
+      preview.previewInterpretation({
+        operationId: operation!.operation_id,
+        roundNo: 1,
+        maxRetryRounds: null,
+        guidanceText: 'Prefer the explicit correction.',
+        deadlineMs: Date.now() + 30_000,
+        signal: new AbortController().signal,
+        canSend: () => false,
+        attempt: { beforeSend: () => undefined, settle: attemptSettled },
+      }),
+    ).rejects.toMatchObject({ code: 'POLICY_INVALIDATED' });
+    expect(sends).toBe(0);
+    const result = await preview.previewInterpretation({
+      operationId: operation!.operation_id,
+      roundNo: 1,
+      maxRetryRounds: null,
+      guidanceText: 'Prefer the explicit correction.',
+      deadlineMs: Date.now() + 30_000,
+      signal: new AbortController().signal,
+      canSend: () => true,
+      attempt: { beforeSend: () => undefined, settle: attemptSettled },
+    });
+    expect(result.state).toBe('READY');
+    expect(sends).toBe(1);
+    expect(attemptSettled).toHaveBeenCalledOnce();
+    const malformed = new Cognition({
+      ...harness.dependencies,
+      modelResolver: async () => ({
+        adapter: {
+          interpret: async (_request, options) => {
+            await options.attempt?.beforeSend();
+            options.attempt?.settle({ state: 'COMPLETED', inputTokens: null, outputTokens: null, latencyMs: 2, errorCode: null });
+            return { batch: { interpretations: [] } as never, httpAttempts: 1, repairsUsed: 0 };
+          },
+        },
+        profileId: 'test-profile',
+        profileGeneration: 1,
+        destinationFingerprint: `sha256:${'d'.repeat(64)}`,
+        capabilityFingerprint: `sha256:${'c'.repeat(64)}`,
+        timeoutMs: 30_000,
+      }),
+    });
+    await expect(
+      malformed.previewInterpretation({
+        operationId: operation!.operation_id,
+        roundNo: 1,
+        maxRetryRounds: null,
+        guidanceText: 'Prefer the explicit correction.',
+        deadlineMs: Date.now() + 30_000,
+        signal: new AbortController().signal,
+        canSend: () => true,
+        attempt: { beforeSend: () => undefined, settle: attemptSettled },
+      }),
+    ).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID' });
+    expect(harness.database.get<{ changes: number }>('SELECT total_changes() AS changes')!.changes).toBe(before);
+  });
+
+  it('freezes approved guidance and the stricter retry cap for the next operation', async () => {
+    const approved: CognitionPolicySnapshot = {
+      candidateId: 'candidate-guidance',
+      evaluationId: 'evaluation-guidance',
+      validityGeneration: 1,
+      payloadDigest: 'a'.repeat(64),
+      guidanceText: "Prefer the user's explicit correction when evidence conflicts.",
+      guidanceAssetId: 'candidate-guidance',
+      maxRetryRounds: 1,
+    };
+    const harness = setup(() => closed('NATIVE_TURN_COMPLETE'), {
+      snapshot: () => approved,
+      frozen: () => approved,
+      prepared: () => undefined,
+    });
+    harness.commit('turn-guidance', 'USER_PROMPT_SUBMITTED', 'Remember this correction.');
+    harness.commit('turn-guidance', 'ASSISTANT_STOP_OBSERVED', 'Understood.');
+    await harness.drain();
+    expect(harness.requests).toHaveLength(1);
+    expect(harness.requests[0]?.guidanceText).toBe(approved.guidanceText);
+    expect(
+      harness.database.get(
+        `SELECT policy_candidate_id AS candidateId, policy_evaluation_id AS evaluationId,
+              user_max_rounds AS userMaxRounds, effective_max_rounds AS effectiveMaxRounds
+       FROM cg_operations WHERE operation_kind = 'INTERPRETATION'`,
+      ),
+    ).toEqual({ candidateId: approved.candidateId, evaluationId: approved.evaluationId, userMaxRounds: 3, effectiveMaxRounds: 1 });
+  });
+
+  it('stops a retry when its frozen policy loses validity', async () => {
+    let valid = true;
+    const approved: CognitionPolicySnapshot = {
+      candidateId: 'candidate-guidance',
+      evaluationId: 'evaluation-guidance',
+      validityGeneration: 1,
+      payloadDigest: 'b'.repeat(64),
+      guidanceText: 'Prefer explicit corrections.',
+      guidanceAssetId: 'candidate-guidance',
+      maxRetryRounds: 3,
+    };
+    const harness = setup(
+      () => {
+        valid = false;
+        throw new CognitionModelTransientFailure('MODEL_HTTP_TRANSIENT', 'synthetic transient failure', 503, 1);
+      },
+      {
+        snapshot: () => approved,
+        frozen: () => (valid ? approved : null),
+        prepared: () => undefined,
+      },
+    );
+    harness.commit('turn-invalidated', 'USER_PROMPT_SUBMITTED', 'A fact to remember.');
+    harness.commit('turn-invalidated', 'ASSISTANT_STOP_OBSERVED', 'Acknowledged.');
+    const states: string[] = [];
+    for (let index = 0; index < 8; index += 1) {
+      const claim = harness.cognition.claimDue(Date.now() + 60_000, 1)[0];
+      if (claim === undefined) break;
+      states.push(JSON.stringify(harness.repository.getOperation(claim.workId)));
+      await harness.cognition.executeClaim(claim, new AbortController().signal);
+    }
+    expect(harness.cognition.claimDue(Date.now() + 60_000, 1), states.join('\n')).toHaveLength(0);
+    expect(harness.requests).toHaveLength(1);
+    expect(
+      harness.database.get(
+        `SELECT operation.state, operation.failure_code AS failureCode
+       FROM cg_operations AS operation
+       JOIN cg_model_calls AS call ON call.operation_id = operation.operation_id
+       WHERE call.status = 'TRANSIENT_FAILURE'`,
+      ),
+    ).toEqual({ state: 'failed', failureCode: 'POLICY_INVALIDATED' });
+  });
+
   it.skipIf(process.platform !== 'win32').each([false, true])(
     'reports unknown stream order without fabricating coverage (existing episode: %s)',
     async (existingEpisode) => {

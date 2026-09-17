@@ -214,6 +214,7 @@ describe('global Cognition owner', () => {
       channel: 'BROWSER' as const,
       kind: 'CORRECT' as const,
       commandText: 'correct this',
+      useForEvolution: false,
       callerIdempotencyKey: commandId,
       agentRegistrationId: null,
       targetHint: {

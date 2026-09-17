@@ -129,11 +129,12 @@ export async function postOpenAiCompatibleJson(
   let inputTokens: number | null = null;
   let outputTokens: number | null = null;
   let errorCode: string | null = null;
+  let responseModelId: string | null = null;
   let started = false;
   let startedAtMs = 0;
 
   try {
-    options.attempt?.beforeSend();
+    await options.attempt?.beforeSend();
     started = true;
     startedAtMs = performance.now();
     const response = await transport(config.endpointUrl, {
@@ -166,6 +167,8 @@ export async function postOpenAiCompatibleJson(
       const usage = readModelUsage(envelope);
       inputTokens = usage.inputTokens;
       outputTokens = usage.outputTokens;
+      const modelId = envelope !== null && typeof envelope === 'object' && 'model' in envelope ? envelope.model : null;
+      responseModelId = typeof modelId === 'string' && modelId.length > 0 && modelId.length <= 512 ? modelId : null;
       state = 'COMPLETED';
       return envelope;
     } catch {
@@ -188,7 +191,8 @@ export async function postOpenAiCompatibleJson(
     errorCode = 'MODEL_NETWORK_TRANSIENT';
     throw new CognitionModelTransientFailure('MODEL_NETWORK_TRANSIENT', 'the endpoint connection was interrupted');
   } finally {
-    if (started) options.attempt?.settle({ state, inputTokens, outputTokens, latencyMs: Math.max(0, performance.now() - startedAtMs), errorCode });
+    if (started)
+      options.attempt?.settle({ state, inputTokens, outputTokens, latencyMs: Math.max(0, performance.now() - startedAtMs), errorCode, responseModelId });
     clearTimeout(timer);
     options.signal.removeEventListener('abort', onCallerAbort);
   }

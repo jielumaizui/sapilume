@@ -165,6 +165,7 @@ function refineCognitionSubmitRequest(
     readonly channel: CognitionChannel;
     readonly agentRegistrationId: string | null;
     readonly targetHint: CognitionTargetHint | null;
+    readonly useForEvolution: boolean;
   },
   context: z.RefinementCtx,
 ): void {
@@ -185,6 +186,9 @@ function refineCognitionSubmitRequest(
       message: 'browser commands carry no agent identity; connector commands require one',
     });
   }
+  if (request.useForEvolution && (request.kind !== 'CORRECT' || request.channel !== 'BROWSER')) {
+    context.addIssue({ code: 'custom', path: ['useForEvolution'], message: 'only an explicit browser correction may enter an improvement cut' });
+  }
 }
 
 /**
@@ -199,10 +203,11 @@ export const CognitionSubmitRequestSchema = z
     callerIdempotencyKey: z.string().min(1).max(COGNITION_CALLER_IDEMPOTENCY_KEY_MAX_CHARS),
     agentRegistrationId: z.string().min(1).nullable(),
     targetHint: CognitionTargetHintSchema.nullable(),
+    useForEvolution: z.boolean().default(false),
   })
   .strict()
   .superRefine(refineCognitionSubmitRequest);
-export type CognitionSubmitRequest = z.infer<typeof CognitionSubmitRequestSchema>;
+export type CognitionSubmitRequest = z.input<typeof CognitionSubmitRequestSchema>;
 
 export interface CognitionSubmitReceipt {
   readonly commandId: string;

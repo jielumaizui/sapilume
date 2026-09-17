@@ -150,6 +150,7 @@ export interface CognitionWorkshopModelCallRecord {
   readonly modelCallId: string;
   readonly roundNo: number;
   readonly httpAttempts: number;
+  readonly usageCompleteness: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE';
   readonly latencyMs: number;
   readonly status: 'SUCCEEDED' | 'TRANSIENT_FAILURE' | 'PERMANENT_FAILURE' | 'ABORTED';
   readonly callKind: 'INTERPRETATION' | 'CONSOLIDATION';
@@ -215,6 +216,7 @@ export type CognitionWorkshopArtifactRecord =
 
 export interface CognitionWorkshopProcessPage {
   readonly operation: CognitionOperationRecord;
+  readonly unknownAttemptCount: number;
   readonly finalDetailCode: string | null;
   readonly artifacts: readonly CognitionWorkshopArtifactRecord[];
   readonly nextCursor: CognitionWorkshopCursor | null;
@@ -240,6 +242,8 @@ export type CognitionWorkshopArtifact =
       readonly consolidationJudgment: CognitionWorkshopModelCallRecord['consolidationJudgment'];
       readonly modelProfileFingerprint: string | null;
       readonly attempt: number;
+      readonly roundNo: number;
+      readonly usageCompleteness: CognitionWorkshopModelCallRecord['usageCompleteness'];
       readonly durationMs: number;
       readonly outcome: CognitionWorkshopModelCallRecord['status'];
       readonly inputTokenCount: number | null;
@@ -306,6 +310,11 @@ export interface CognitionWorkshopDetail {
     readonly kind: CognitionOperationRecord['operationKind'];
     readonly state: CognitionOperationRecord['state'];
     readonly attempt: number;
+    readonly interpretationRounds: number;
+    readonly effectiveMaxRounds: number | null;
+    readonly unknownAttemptCount: number;
+    readonly guidanceAssetId: string | null;
+    readonly policyEvaluationId: string | null;
     readonly createdAtMs: number;
     readonly startedAtMs: number | null;
     readonly finishedAtMs: number | null;

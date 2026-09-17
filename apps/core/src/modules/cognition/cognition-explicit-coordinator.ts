@@ -13,11 +13,15 @@ import {
   CognitionStateCorrupt,
   CognitionWorkInvariantViolation,
   SOURCE_ROLE_ALLOWED_TYPES,
-  TERMINAL_STATE_TO_FINAL_RESULT,
   TYPE_ALLOWED_INFLUENCE,
   type CognitionTargetSpanRef,
 } from './cognition-contract.js';
-import { COGNITION_INTERPRETATION_MAX_ROUNDS_KEY, COGNITION_SEMANTIC_REBASE_MAX_KEY } from './cognition-configuration.js';
+import {
+  COGNITION_INTERPRETATION_MAX_ROUNDS_KEY,
+  COGNITION_MODEL_STRUCTURED_REPAIR_KEY,
+  COGNITION_MODEL_TOTAL_ATTEMPTS_KEY,
+  COGNITION_SEMANTIC_REBASE_MAX_KEY,
+} from './cognition-configuration.js';
 import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import type { CognitionOrganization } from './cognition-organization.js';
@@ -29,8 +33,10 @@ import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import { cognitionModelCallRecord, resumeSuccessfulModelOutput } from './cognition-model-call-record.js';
 import { cognitionRemotePermissionStillValid } from './cognition-remote-permission-fence.js';
+import { cognitionModelAttemptObserver, cognitionModelInputBindingDigest } from './cognition-model-attempt-facts.js';
+import { resolveCognitionOperationGuidance } from './cognition-policy-port.js';
 import { cognitionModelPermissionScope, cognitionModelPurposeFor, freezeCognitionModelPermission } from './cognition-model-permission.js';
-import { ExactQuoteIndexUnavailable, ExactQuoteTooShort } from '../source-evidence/source-evidence-values.js';
+import { CognitionTargetResolver } from './cognition-target-resolver.js';
 import {
   CognitionClaimLost,
   CognitionHeadConflict,
@@ -43,6 +49,8 @@ import {
 const DRIVE_PASS_STATE_GUARD = 8;
 
 export class CognitionExplicitCoordinator {
+  private readonly targets: CognitionTargetResolver;
+
   constructor(
     private readonly dependencies: CognitionDependencies,
     private readonly owner: CognitionOrchestrationOwnerPort,
@@ -53,7 +61,9 @@ export class CognitionExplicitCoordinator {
     private readonly relations: CognitionRelationPolicy,
     private readonly provenance: CognitionSourceProvenancePolicy,
     private readonly organization: CognitionOrganization,
-  ) {}
+  ) {
+    this.targets = new CognitionTargetResolver(dependencies, admission, provenance);
+  }
 
   async driveClaimed(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     try {
@@ -76,7 +86,7 @@ export class CognitionExplicitCoordinator {
             } else if (command !== null && isDirectCognitionCommand(command.kind)) {
               this.direct.applyDirectCommandPhase(claim.claimToken, current);
             } else {
-              await this.resolveTargetPhase(claim.claimToken, current);
+              await this.targets.resolve(claim.claimToken, current);
             }
             continue;
           case 'target_resolved':
@@ -107,138 +117,6 @@ export class CognitionExplicitCoordinator {
     }
   }
 
-  private async resolveTargetPhase(claimToken: string, operation: CognitionOperationRecord): Promise<void> {
-    const command = this.admission.requireCommand(operation.operationId);
-    const terminateAs = (state: 'needs_target' | 'discarded_deleted_generation', detailCode: string): void => {
-      this.admission.terminate(operation, claimToken, {
-        state,
-        finalResult: TERMINAL_STATE_TO_FINAL_RESULT[state],
-        detailCode,
-      });
-    };
-    const waitOrTimeout = (detailCode: string): void => {
-      const now = Date.now();
-      const deadline = operation.createdAtMs + this.dependencies.evidenceWaitMaxMs();
-      if (now >= deadline) {
-        terminateAs('needs_target', detailCode);
-        return;
-      }
-      this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
-        state: 'waiting_for_evidence',
-        nextRunAtMs: now + this.dependencies.retryPolicy.delayMs(1, operation.operationId),
-        waitingDeadlineMs: deadline,
-        lastErrorCode: null,
-        releaseClaim: true,
-      });
-    };
-    const resolveTo = (refs: readonly CognitionTargetSpanRef[]): void => {
-      if (this.provenance.barrierTripped(refs, operation.observedDeletionGeneration)) {
-        terminateAs('discarded_deleted_generation', 'DISCARDED_DELETED_GENERATION');
-        return;
-      }
-      this.dependencies.repository.transact(() => {
-        if (
-          !this.dependencies.repository.transitionOperation(operation.operationId, claimToken, {
-            state: 'target_resolved',
-            nextRunAtMs: null,
-            waitingDeadlineMs: null,
-            lastErrorCode: null,
-          })
-        )
-          return;
-        this.dependencies.repository.updateTriggerTargetRefs(
-          operation.triggerId,
-          refs[0]?.sourceRevisionId ?? null,
-          refs,
-          [],
-          operation.observedDeletionGeneration,
-        );
-      });
-    };
-    const hint = command.targetHint;
-    if (hint === null) {
-      if (command.channel === 'HOOK') {
-        // Target priority level 3 (F1-06): the Hook-detected intent targets
-        // the bounded most recent eligible Agent reply in the single user
-        // space — never a guessed native session or the whole conversation.
-        const recent = this.dependencies.sourceEvidence.findLatestRoleSpan('AGENT_GENERATED');
-        if (recent !== null && recent.eligibleForCognition) {
-          resolveTo([
-            {
-              evidenceSpanId: recent.evidenceSpanId,
-              sourceRevisionId: recent.sourceRevisionId,
-              sourceId: recent.sourceId,
-            },
-          ]);
-          return;
-        }
-      }
-      terminateAs('needs_target', 'TARGET_HINT_MISSING');
-      return;
-    }
-    if (hint.kind === 'EVIDENCE_REFS') {
-      const bundle = this.dependencies.sourceEvidence.read({
-        mode: 'EXACT_SPANS',
-        purpose: 'EXPLICIT_COMMAND',
-        evidenceSpanIds: hint.evidenceSpanIds,
-      });
-      if (bundle.spans.length !== hint.evidenceSpanIds.length) {
-        waitOrTimeout('TARGET_EVIDENCE_REF_NOT_FOUND');
-        return;
-      }
-      if (bundle.spans.some((span) => !span.eligibleForCognition || !this.admission.modelRoleFor(span.role))) {
-        terminateAs('needs_target', 'TARGET_EVIDENCE_INELIGIBLE');
-        return;
-      }
-      resolveTo(
-        bundle.spans.map((span) => ({
-          evidenceSpanId: span.evidenceSpanId,
-          sourceRevisionId: span.sourceRevisionId,
-          sourceId: span.sourceId,
-        })),
-      );
-      return;
-    }
-    if (hint.kind === 'COGNITION_ID') {
-      // Direct commands are dispatched before target resolution. Reaching
-      // this branch means a non-direct command carried an invalid target.
-      throw new CognitionStateCorrupt();
-    }
-    let resolution: Awaited<ReturnType<CognitionDependencies['sourceEvidence']['resolveExactQuote']>>;
-    try {
-      resolution = await this.dependencies.sourceEvidence.resolveExactQuote({ quote: hint.quote });
-    } catch (error) {
-      if (error instanceof ExactQuoteTooShort) {
-        terminateAs('needs_target', 'TARGET_QUOTE_TOO_SHORT');
-        return;
-      }
-      if (error instanceof ExactQuoteIndexUnavailable && error.readiness === 'UPDATING') {
-        waitOrTimeout('TARGET_QUOTE_INDEX_UPDATING');
-        return;
-      }
-      throw error;
-    }
-    if (resolution.outcome === 'NOT_FOUND') {
-      waitOrTimeout('TARGET_QUOTE_NOT_FOUND');
-      return;
-    }
-    if (resolution.outcome === 'AMBIGUOUS') {
-      terminateAs('needs_target', 'TARGET_QUOTE_AMBIGUOUS');
-      return;
-    }
-    if (!resolution.span.eligibleForCognition || !this.admission.modelRoleFor(resolution.span.role)) {
-      terminateAs('needs_target', 'TARGET_EVIDENCE_INELIGIBLE');
-      return;
-    }
-    resolveTo([
-      {
-        evidenceSpanId: resolution.span.evidenceSpanId,
-        sourceRevisionId: resolution.span.sourceRevisionId,
-        sourceId: resolution.span.sourceId,
-      },
-    ]);
-  }
-
   /** target_resolved / retry_pending → interpreting → applying | retry_pending | terminal. */
   private async interpretPhase(claim: OwnerWorkClaim, operation: CognitionOperationRecord, signal: AbortSignal): Promise<void> {
     const command = this.dependencies.repository.findCommandByOperationId(operation.operationId);
@@ -246,7 +124,15 @@ export class CognitionExplicitCoordinator {
     if (refs.length === 0) {
       throw new CognitionStateCorrupt();
     }
-    const maxRounds = this.dependencies.configuration.effective(COGNITION_INTERPRETATION_MAX_ROUNDS_KEY);
+    const maxRounds = operation.effectiveMaxRounds ?? this.dependencies.configuration.effective(COGNITION_INTERPRETATION_MAX_ROUNDS_KEY);
+    if (this.dependencies.repository.hasUnsettledModelRound(operation.operationId)) {
+      this.admission.terminate(operation, claim.claimToken, {
+        state: 'failed',
+        finalResult: 'FAILED',
+        detailCode: 'UNKNOWN_ATTEMPT',
+      });
+      return;
+    }
     if (operation.interpretationRounds >= maxRounds) {
       const terminated = this.admission.terminate(operation, claim.claimToken, {
         state: 'failed',
@@ -308,8 +194,23 @@ export class CognitionExplicitCoordinator {
     }
     const permittedOperation = { ...operation, permissionSnapshot: snapshot };
     if (!(await cognitionRemotePermissionStillValid(this.dependencies, this.admission, permittedOperation))) return;
+    const guidanceText = this.policyGuidance(operation, claim.claimToken);
+    if (guidanceText === null) return;
     if (operation.operationKind === 'CONSOLIDATION' && !this.consolidation.cutFenceStillValid(operation, claim.claimToken)) return;
     const round = operation.interpretationRounds + 1;
+    const frozen = operation.modelPreparation;
+    if (
+      frozen !== null &&
+      (frozen.profileId !== model.profileId ||
+        frozen.profileGeneration !== model.profileGeneration ||
+        frozen.destinationFingerprint !== model.destinationFingerprint ||
+        frozen.capabilityFingerprint !== model.capabilityFingerprint ||
+        frozen.targetSpanIds.join('\0') !== operation.targetSpanRefs.map((ref) => ref.evidenceSpanId).join('\0') ||
+        frozen.contextSpanIds.join('\0') !== operation.contextSpanRefs.map((ref) => ref.evidenceSpanId).join('\0'))
+    ) {
+      this.admission.terminate(operation, claim.claimToken, { state: 'failed', finalResult: 'FAILED', detailCode: 'INPUT_UNAVAILABLE' });
+      return;
+    }
     const spansBundle = this.dependencies.sourceEvidence.read({
       mode: 'EXACT_SPANS',
       purpose:
@@ -328,7 +229,9 @@ export class CognitionExplicitCoordinator {
       requestCandidates =
         operation.operationKind === 'CONSOLIDATION'
           ? (this.consolidation.requestCandidates(operation, claim.claimToken) ?? [])
-          : this.relations.recallRequestCandidates(operation, spansBundle);
+          : frozen === null
+            ? this.relations.recallRequestCandidates(operation, spansBundle)
+            : (this.relations.readFrozenRequestCandidates(frozen.candidateRevisionIds) ?? []);
     } catch (error) {
       if (error instanceof CognitionLexicalIndexStale) {
         this.admission.deferInterpretForStaleLexicalIndex(operation, claim.claimToken);
@@ -336,17 +239,48 @@ export class CognitionExplicitCoordinator {
       }
       throw error;
     }
+    if (frozen !== null && requestCandidates.map((candidate) => candidate.revisionId).join('\0') !== frozen.candidateRevisionIds.join('\0')) {
+      this.admission.terminate(operation, claim.claimToken, { state: 'failed', finalResult: 'FAILED', detailCode: 'INPUT_UNAVAILABLE' });
+      return;
+    }
     if (operation.operationKind === 'CONSOLIDATION' && requestCandidates.length === 0) return;
-    const request = this.admission.buildModelRequest(command, operation, spansBundle, round, requestCandidates);
-    if (
-      !this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
+    const request = { ...this.admission.buildModelRequest(command, operation, spansBundle, round, requestCandidates), guidanceText };
+    const inputBindingDigest = cognitionModelInputBindingDigest(request);
+    if (frozen !== null && frozen.inputBindingDigest !== inputBindingDigest) {
+      this.admission.terminate(operation, claim.claimToken, { state: 'failed', finalResult: 'FAILED', detailCode: 'INPUT_UNAVAILABLE' });
+      return;
+    }
+    const preparation = frozen ?? {
+      profileId: model.profileId,
+      profileGeneration: model.profileGeneration,
+      destinationFingerprint: model.destinationFingerprint,
+      capabilityFingerprint: model.capabilityFingerprint,
+      targetSpanIds: operation.targetSpanRefs.map((ref) => ref.evidenceSpanId),
+      contextSpanIds: operation.contextSpanRefs.map((ref) => ref.evidenceSpanId),
+      candidateRevisionIds: requestCandidates.map((candidate) => candidate.revisionId),
+      referenceTimeMs: request.referenceTimeMs,
+      inputBindingDigest,
+      attemptLimit: this.dependencies.configuration.effective(COGNITION_MODEL_TOTAL_ATTEMPTS_KEY),
+      repairLimit: this.dependencies.configuration.effective(COGNITION_MODEL_STRUCTURED_REPAIR_KEY),
+    };
+    const prepared = this.dependencies.repository.transact(() => {
+      if (frozen === null && !this.dependencies.repository.freezeModelPreparation(operation.operationId, claim.claimToken, preparation)) return false;
+      const transitioned = this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
         state: 'interpreting',
         interpretationRounds: round,
         permissionSnapshot: snapshot,
         lastErrorCode: null,
-      })
-    )
-      return;
+      });
+      if (transitioned && frozen === null && operation.operationKind === 'INTERPRETATION') {
+        this.dependencies.policy.prepared({
+          operationId: operation.operationId,
+          policyCandidateId: operation.policyCandidateId,
+          policyEvaluationId: operation.policyEvaluationId,
+        });
+      }
+      return transitioned;
+    });
+    if (!prepared) return;
     const startedAtMs = Date.now();
     const startedAtMonotonicMs = performance.now();
     const deadlineMs = startedAtMs + model.timeoutMs;
@@ -356,13 +290,34 @@ export class CognitionExplicitCoordinator {
       // Another owner won before egress; never send under a stale claim.
       return;
     }
+    const modelCallId = randomUUID();
+    const callBase = (latencyMs: number) => ({
+      modelCallId,
+      operationId: operation.operationId,
+      roundNo: round,
+      latencyMs,
+      profileId: model.profileId,
+      profileGeneration: model.profileGeneration,
+      callKind: operation.operationKind,
+      inputBindingDigest,
+      attemptLimit: preparation.attemptLimit,
+      repairLimit: preparation.repairLimit,
+      attemptSummary: this.dependencies.repository.modelAttemptSummary(modelCallId),
+      createdAtMs: Date.now(),
+    });
     try {
-      const result = await model.adapter.interpret(request, { deadlineMs, signal });
+      const result = await model.adapter.interpret(request, {
+        deadlineMs,
+        signal,
+        attemptLimit: preparation.attemptLimit,
+        repairLimit: preparation.repairLimit,
+        attempt: cognitionModelAttemptObserver(this.dependencies, permittedOperation, model, modelCallId, round),
+      });
       if (!(await cognitionRemotePermissionStillValid(this.dependencies, this.admission, permittedOperation))) return;
+      if (this.policyGuidance(operation, claim.claimToken) === null) return;
       if (operation.operationKind === 'CONSOLIDATION' && !this.consolidation.cutFenceStillValid(operation, claim.claimToken)) return;
       const batch = this.admission.validateModelBatch(result.batch, request, result.httpAttempts);
       const latencyMs = Math.trunc(performance.now() - startedAtMonotonicMs);
-      const modelCallId = randomUUID();
       // A mid-call delete/claim loss rolls back the whole post-call owner transaction.
       this.dependencies.repository.transact(() => {
         const transitioned = this.dependencies.repository.transitionOperation(operation.operationId, claim.claimToken, {
@@ -374,13 +329,7 @@ export class CognitionExplicitCoordinator {
         this.dependencies.repository.insertModelCall(
           cognitionModelCallRecord(
             {
-              modelCallId,
-              operationId: operation.operationId,
-              roundNo: round,
-              latencyMs,
-              profileId: model.profileId,
-              profileGeneration: model.profileGeneration,
-              callKind: operation.operationKind,
+              ...callBase(latencyMs),
               outcome: {
                 httpAttempts: result.httpAttempts,
                 repairUsed: result.repairsUsed,
@@ -437,15 +386,9 @@ export class CognitionExplicitCoordinator {
             return;
           this.dependencies.repository.insertModelCall(
             cognitionModelCallRecord({
-              modelCallId: randomUUID(),
-              operationId: operation.operationId,
-              roundNo: round,
-              latencyMs,
-              profileId: model.profileId,
-              profileGeneration: model.profileGeneration,
-              callKind: operation.operationKind,
+              ...callBase(latencyMs),
               outcome: {
-                httpAttempts: aborted ? 0 : error.attemptsUsed,
+                httpAttempts: this.dependencies.repository.modelAttemptSummary(modelCallId).attempts || (aborted ? 0 : error.attemptsUsed),
                 repairUsed: 0,
                 status: aborted ? 'ABORTED' : 'TRANSIENT_FAILURE',
                 errorCode: error.code,
@@ -468,15 +411,9 @@ export class CognitionExplicitCoordinator {
             return false;
           this.dependencies.repository.insertModelCall(
             cognitionModelCallRecord({
-              modelCallId: randomUUID(),
-              operationId: operation.operationId,
-              roundNo: round,
-              latencyMs,
-              profileId: model.profileId,
-              profileGeneration: model.profileGeneration,
-              callKind: operation.operationKind,
+              ...callBase(latencyMs),
               outcome: {
-                httpAttempts: error.attemptsUsed,
+                httpAttempts: this.dependencies.repository.modelAttemptSummary(modelCallId).attempts || error.attemptsUsed,
                 repairUsed: 0,
                 status: 'PERMANENT_FAILURE',
                 errorCode: error.code,
@@ -498,8 +435,17 @@ export class CognitionExplicitCoordinator {
     }
   }
 
+  private policyGuidance(operation: CognitionOperationRecord, claimToken: string): string | null {
+    const guidance = resolveCognitionOperationGuidance(this.dependencies.policy, operation, Date.now());
+    if (guidance === null) {
+      this.admission.terminate(operation, claimToken, { state: 'failed', finalResult: 'FAILED', detailCode: 'POLICY_INVALIDATED' });
+    }
+    return guidance;
+  }
+
   /** applying → completed | discarded | failed (the commit transaction). */
   private applyPhase(claimToken: string, operation: CognitionOperationRecord): void {
+    if (this.policyGuidance(operation, claimToken) === null) return;
     const command = this.admission.requireCommand(operation.operationId);
     const refs = operation.targetSpanRefs;
     const refsById = new Map(refs.map((ref) => [ref.evidenceSpanId, ref]));

@@ -26,6 +26,7 @@ export class WorkshopClient {
     exactQuote?: string | undefined;
     cognitionId?: string | undefined;
     expectedRevisionId?: string | undefined;
+    useForEvolution?: boolean | undefined;
     idempotencyKey: string;
   }): Promise<BrowserCognitionCommandResponse> {
     return this.transport.enqueueCommand(

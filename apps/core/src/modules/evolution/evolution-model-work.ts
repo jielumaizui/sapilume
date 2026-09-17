@@ -4,11 +4,11 @@ import type { ContextCandidateSelection, ContextEvaluationInputRef, PreRerankCan
 import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
-import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, behaviorPolicyDigest } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, contextQaDigest } from './behavior-policy.js';
 import { evidenceAnswerRetrievalMode } from '../context/evidence-answer-contract.js';
 import { assessContextExecution } from './context-evaluation-gate.js';
 import type { EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
-import { EvolutionComparison } from './evolution-comparison.js';
+import { EvolutionGuidanceEvaluationWork } from './evolution-guidance-evaluation-work.js';
 import { z } from 'zod';
 
 const QualificationProgressSchema = z.object({
@@ -21,7 +21,7 @@ const QualificationProgressSchema = z.object({
   remainingExecutionBudgetMs: z.number().int().nonnegative(),
 });
 
-export class EvolutionModelWork extends EvolutionComparison implements OwnerWorkParticipant {
+export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implements OwnerWorkParticipant {
   readonly participantId = 'evolution-context-model';
   readonly participantName = 'EVOLUTION_MODEL';
   readonly lane = 'MODEL' as const;
@@ -44,6 +44,15 @@ export class EvolutionModelWork extends EvolutionComparison implements OwnerWork
 
   async executeClaim(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     if (claim.ownerId !== this.participantId || signal.aborted) throw new Error('EVOLUTION_MODEL_CLAIM_INVALID');
+    if (claim.workId.startsWith('proposal:')) {
+      await this.executeGuidanceProposal(claim, signal);
+      return;
+    }
+    const cognitionStep = this.repository.cognitionEvaluationStep(claim.workId, claim.claimToken, Date.now());
+    if (cognitionStep !== null) {
+      await this.executeCognitionPreview(claim, cognitionStep, signal);
+      return;
+    }
     const step = this.repository.modelEvaluationStep(claim.workId, claim.claimToken, Date.now());
     if (step === null) throw new Error('EVOLUTION_MODEL_CLAIM_STALE');
     if (step.nextStep === 'RERANK_BASELINE' || step.nextStep === 'RERANK_CANDIDATE') {
@@ -61,7 +70,7 @@ export class EvolutionModelWork extends EvolutionComparison implements OwnerWork
     if (step.nextStep === 'SETTLE') {
       if (step.mode === 'SHADOW') {
         if (!this.repository.finishShadowBatch(claim.workId, claim.claimToken, Date.now())) throw new Error('EVOLUTION_SHADOW_CLAIM_STALE');
-        this.repository.settleDueContextShadows(step.programmeId, Date.now());
+        this.repository.settleDueShadows(step.programmeId, Date.now());
       } else this.settleEvaluation(claim, step);
       return;
     }
@@ -303,8 +312,8 @@ export class EvolutionModelWork extends EvolutionComparison implements OwnerWork
         : BehaviorPolicyBundleSchema.parse(JSON.parse(step.candidateBundleJson)).context;
     const policyPayloadDigest =
       arm === 'BASELINE'
-        ? behaviorPolicyDigest({ ...BASELINE_BEHAVIOR_BUNDLE, context: policy })
-        : behaviorPolicyDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(step.candidateBundleJson)));
+        ? contextQaDigest({ ...BASELINE_BEHAVIOR_BUNDLE, context: policy })
+        : contextQaDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(step.candidateBundleJson)));
     const selectionJson = arm === 'BASELINE' ? saved.baselineSelectionJson : saved.candidateSelectionJson;
     const selection = JSON.parse(selectionJson) as ContextCandidateSelection;
     if (!Array.isArray(selection.candidateRefs) || selection.candidateRefs.length > 80 || selection.retrievalTrace?.rerankState === undefined)
@@ -642,6 +651,7 @@ export class EvolutionModelWork extends EvolutionComparison implements OwnerWork
             unitKey,
             arm,
             callKind,
+            roundNo: 1,
             ordinal,
             profileId: profile.profileId,
             profileGeneration: profile.profileGeneration,

@@ -21,7 +21,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       policy.activeCandidateId !== shadow.baselineCandidateId ||
       policy.activeEvaluationId !== shadow.baselineEvaluationId
     ) {
-      this.cancelContextShadow({ programmeId: input.programmeId, shadowId: shadow.shadowId, reasonCode: 'BASELINE_CHANGED', nowMs: input.nowMs });
+      this.cancelShadow({ programmeId: input.programmeId, shadowId: shadow.shadowId, reasonCode: 'BASELINE_CHANGED', nowMs: input.nowMs });
       return;
     }
     if (
@@ -124,6 +124,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly expectedPolicyRevision: number;
     readonly candidateId: string;
     readonly evaluationId: string;
+    readonly contextQaEvaluationId: string | null;
     readonly approvalId: string;
     readonly nowMs: number;
   }): number {
@@ -141,7 +142,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       prior.state === 'ACTIVE' ? prior.activeCandidateId : null,
       prior.state === 'ACTIVE' ? prior.activeEvaluationId : null,
       prior.state === 'ACTIVE' ? prior.activeApprovalId : null,
-      JSON.stringify({ contextEvaluationId: input.evaluationId }),
+      JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId }),
       input.nowMs,
       input.programmeId,
       input.expectedPolicyRevision,
@@ -149,8 +150,8 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     if (changed.changes !== 1) throw new Error('EVOLUTION_POLICY_CONFLICT');
     this.db.run(
       `INSERT INTO ev_observations (
-         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms
-       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?)`,
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1))`,
       input.approvalId,
       input.evaluationId,
       input.candidateId,
@@ -166,6 +167,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly candidateId: string;
     readonly baselineEvaluationId: string;
     readonly evaluationId: string;
+    readonly contextQaEvaluationId: string | null;
     readonly approvalId: string;
     readonly nowMs: number;
   }): number {
@@ -177,7 +179,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
          AND active_candidate_id = ? AND active_evaluation_id = ?`,
       input.evaluationId,
       input.approvalId,
-      JSON.stringify({ contextEvaluationId: input.evaluationId }),
+      JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId }),
       input.nowMs,
       input.programmeId,
       input.expectedPolicyRevision,
@@ -187,8 +189,8 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     if (changed.changes !== 1) throw new Error('EVOLUTION_POLICY_CONFLICT');
     this.db.run(
       `INSERT INTO ev_observations (
-         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms
-       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?)`,
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1))`,
       input.approvalId,
       input.evaluationId,
       input.candidateId,
@@ -198,11 +200,11 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     return input.expectedPolicyRevision + 1;
   }
 
-  suspendContextPolicyForQa(input: {
+  suspendBehaviorPolicyForBinding(input: {
     readonly programmeId: string;
     readonly evaluationId: string;
     readonly expectedPolicyRevision: number;
-    readonly reasonCode: 'QA_QUALIFICATION_EXPIRED' | 'QA_BINDING_CHANGED';
+    readonly reasonCode: 'QA_QUALIFICATION_EXPIRED' | 'QA_BINDING_CHANGED' | 'COGNITION_BINDING_CHANGED';
     readonly nowMs: number;
   }): boolean {
     const changed = this.db.run(
@@ -248,8 +250,8 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     if (changed.changes !== 1) return false;
     this.db.run(
       `INSERT INTO ev_observations (
-         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms
-       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?)`,
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1))`,
       input.approvalId,
       input.evaluationId,
       input.candidateId,
@@ -259,7 +261,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     return true;
   }
 
-  activeContextPolicy(userId: string, nowMs: number) {
+  activeBehaviorPolicy(userId: string, nowMs: number) {
     if (!this.settings.read().enabled) return null;
     const row = this.db.get<{
       candidateId: string;
@@ -295,10 +297,39 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       validityGeneration: row.validityGeneration,
       payloadDigest: row.payloadDigest,
       validUntilMs: row.validUntilMs,
-      optionalBudgetPercent: bundle.context.optionalBudgetPercent,
-      weightMode: bundle.context.weightMode,
-      route: bundle.context.route,
+      bundle,
     };
+  }
+
+  activeContextPolicy(userId: string, nowMs: number) {
+    const active = this.activeBehaviorPolicy(userId, nowMs);
+    if (active === null) return null;
+    const { bundle, ...identity } = active;
+    return { ...identity, ...bundle.context, bundle };
+  }
+
+  frozenBehaviorPolicy(userId: string, candidateId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number) {
+    if (!this.settings.read().enabled) return null;
+    const row = this.db.get<{ bundleJson: string }>(
+      `SELECT candidate.bundle_json AS bundleJson
+       FROM ev_evaluations AS evaluation
+       JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
+       JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
+       JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
+       WHERE programme.user_id = ? AND evaluation.evaluation_id = ? AND candidate.candidate_id = ?
+         AND evaluation.state = 'PASS' AND evaluation.validity_generation = ?
+         AND candidate.payload_digest = ? AND evaluation.restore_epoch = schema.restore_epoch
+         AND evaluation.valid_until_ms > ?`,
+      userId,
+      evaluationId,
+      candidateId,
+      validityGeneration,
+      payloadDigest,
+      nowMs,
+    );
+    if (row === undefined) return null;
+    const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(row.bundleJson));
+    return behaviorPolicyDigest(bundle) === payloadDigest ? bundle : null;
   }
 
   contextPolicyTokenValid(userId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number): boolean {

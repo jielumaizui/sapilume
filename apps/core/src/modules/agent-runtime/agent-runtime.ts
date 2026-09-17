@@ -115,6 +115,7 @@ export interface AgentRuntimeRepository {
   latestExposuresForRuns(runIds: readonly string[]): ReadonlyMap<string, ContextExposureRecord>;
   feedbackCountsForRuns(runIds: readonly string[]): ReadonlyMap<string, number>;
   sourceFamiliesForRuns(runIds: readonly string[]): readonly { readonly runId: string; readonly sourceId: string }[] | null;
+  sourceNativeSessionKeys(sourceId: string): readonly string[] | null;
   inspectRun(runId: string, factLimit: number): RunInspection | null;
   listRunFactsPage(input: {
     readonly runId: string;
@@ -237,7 +238,7 @@ export class AgentRuntime {
     private readonly runIsDeleted: (runKey: string) => boolean = () => false,
     private readonly contextPolicy?: {
       readonly snapshot: (nowMs: number) => ContextPolicySnapshot | null;
-      readonly resolve: (record: RunCoordinationRecord, nowMs: number) => ContextSelectionPolicy | null;
+      readonly resolve: (record: RunCoordinationRecord, nowMs: number) => (ContextSelectionPolicy & { readonly qaPayloadDigest: string }) | null;
     },
   ) {
     this.feedback = new AgentRunFeedback(repository.runFeedback);
@@ -334,6 +335,10 @@ export class AgentRuntime {
   sourceFamiliesForRuns(runIds: readonly string[]): readonly { readonly runId: string; readonly sourceId: string }[] | null {
     if (runIds.length > 100) throw new AgentRuntimeStateCorrupt();
     return this.repository.sourceFamiliesForRuns(runIds);
+  }
+
+  sourceNativeSessionKeys(sourceId: string): readonly string[] | null {
+    return this.repository.sourceNativeSessionKeys(sourceId);
   }
 
   inspectRun(runId: string, factLimit = 50): RunInspection | null {
@@ -532,7 +537,7 @@ export class AgentRuntime {
           });
           return { record, delivery, content: current.renderedContent };
         },
-        record.policyPayloadDigest ?? undefined,
+        contextPolicy.qaPayloadDigest,
       );
     } catch (error) {
       if (error instanceof AgentRuntimeExposureSettlementLost) {
@@ -565,12 +570,13 @@ export class AgentRuntime {
     exposureId: string,
     startedAt: number,
     deadlineMs: number,
-    contextPolicy: ContextSelectionPolicy,
+    contextPolicy: ContextSelectionPolicy & { readonly qaPayloadDigest?: string },
   ): Promise<
     | { readonly prepared: PreparedContextPack; readonly durationMs: number }
     | { readonly prepared: null; readonly delivery: NoPackDelivery }
     | { readonly timedOut: true }
   > {
+    const { qaPayloadDigest, ...selectionPolicy } = contextPolicy;
     const request = {
       runId: record.runId,
       exposureId,
@@ -586,8 +592,8 @@ export class AgentRuntime {
       deletionGenerationObserved: input.deletionGenerationObserved,
       maxItems: record.contextMaxItems,
       outputBudgetChars: record.contextMaxChars,
-      ...contextPolicy,
-      ...(record.policyPayloadDigest === null ? {} : { policyPayloadDigest: record.policyPayloadDigest }),
+      ...selectionPolicy,
+      ...(qaPayloadDigest === undefined ? {} : { policyPayloadDigest: qaPayloadDigest }),
       deadlineMs,
       signal: input.signal,
     };
@@ -731,7 +737,7 @@ export class AgentRuntime {
     if (checkPolicy && this.resolveContextPolicy(current) === null) throw new AgentRuntimeCommitRejected('POLICY_CHANGED');
   }
 
-  private resolveContextPolicy(record: RunCoordinationRecord): ContextSelectionPolicy | null {
+  private resolveContextPolicy(record: RunCoordinationRecord): (ContextSelectionPolicy & { readonly qaPayloadDigest?: string }) | null {
     if (
       record.policyCandidateId === null ||
       record.policyEvaluationId === null ||

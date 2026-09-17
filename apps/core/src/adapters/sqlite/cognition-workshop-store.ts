@@ -123,6 +123,12 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
       const last = page.at(-1);
       return {
         operation,
+        unknownAttemptCount:
+          this.db.get<{ count: number }>(
+            `SELECT COUNT(*) AS count FROM cg_model_attempt_facts
+           WHERE operation_id = ? AND state IN ('SENT', 'UNKNOWN')`,
+            operationId,
+          )?.count ?? 0,
         finalDetailCode:
           this.db.get<{ final_detail_code: string | null }>('SELECT final_detail_code FROM cg_explicit_commands WHERE operation_id = ?', operationId)
             ?.final_detail_code ?? null,
@@ -358,6 +364,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
         model_call_id: string;
         round_no: number;
         http_attempts: number;
+        usage_completeness: CognitionWorkshopModelCallRecord['usageCompleteness'];
         latency_ms: number;
         status: CognitionWorkshopModelCallRecord['status'];
         call_kind: 'INTERPRETATION' | 'CONSOLIDATION';
@@ -368,7 +375,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
         cost_microunits: number | null;
         created_at_ms: number;
       }>(
-        `SELECT model_call_id, round_no, http_attempts, latency_ms, status, call_kind,
+        `SELECT model_call_id, round_no, http_attempts, usage_completeness, latency_ms, status, call_kind,
               consolidation_judgment_json,
               model_profile_fingerprint, input_token_count, output_token_count,
               cost_microunits, created_at_ms
@@ -384,6 +391,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
           model_call_id,
           round_no,
           http_attempts,
+          usage_completeness,
           latency_ms,
           status,
           call_kind,
@@ -399,6 +407,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
             modelCallId: model_call_id,
             roundNo: round_no,
             httpAttempts: http_attempts,
+            usageCompleteness: usage_completeness,
             latencyMs: latency_ms,
             status,
             callKind: call_kind,

@@ -9,6 +9,7 @@ import type { CognitionOperationRecord } from './cognition-persistence-contract.
 import { COGNITION_CONSOLIDATION_MAX_DENIED_AGENTS } from './cognition-consolidation-contract.js';
 import type { AdmittedInterpretation, ProposalDecisionBatch } from './cognition-orchestration-internals.js';
 import { COGNITION_SEMANTIC_REBASE_MAX_KEY } from './cognition-configuration.js';
+import { freezeCognitionOperationPolicy } from './cognition-policy-port.js';
 import { CognitionLexicalIndexStale } from './cognition-contract.js';
 
 class CognitionConsolidationCutStale extends Error {
@@ -18,7 +19,7 @@ class CognitionConsolidationCutStale extends Error {
 }
 
 export function scheduleConsolidationCuts(
-  dependencies: Pick<CognitionDependencies, 'repository'>,
+  dependencies: Pick<CognitionDependencies, 'repository' | 'configuration' | 'policy'>,
   episodeId: string,
   subjectKey: string,
   nowMs: number,
@@ -46,6 +47,7 @@ export function scheduleConsolidationCuts(
         state: 'received',
         inputDigest: `sha256:${digestHex}`,
         permissionSnapshot: null,
+        ...freezeCognitionOperationPolicy(dependencies.configuration, dependencies.policy, nowMs, 'CONSOLIDATION'),
         interpretationRounds: 0,
         retryCount: 0,
         nextRunAtMs: nowMs,

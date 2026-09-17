@@ -313,6 +313,7 @@ describe('global backup restore reconciliation', () => {
       channel: 'BROWSER',
       kind: 'CORRECT',
       commandText: 'correct the restored cognition',
+      useForEvolution: false,
       callerIdempotencyKey: 'restore-command-key',
       agentRegistrationId: null,
       targetHint: {

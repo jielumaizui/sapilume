@@ -250,6 +250,15 @@ export interface SourceDirectoryRepository {
   recoverExpiredDirectoryScanClaims(nowMs: number): number;
 }
 
+export type UserCommandTypedKind =
+  | 'PLAIN'
+  | 'TASK_OUTCOME_V1'
+  | 'PAIRED_COMPARISON_V1'
+  | 'ACCEPTABILITY_V1'
+  | 'NUDGE_FEEDBACK_V1'
+  | 'CONTROLLED_CONTEXT_INPUT'
+  | 'COGNITION_CORRECTION_V1';
+
 /** SourceEvidence persistence seam, including its projection watermark and change receipt integration. */
 export interface SourceEvidenceRepository extends SourceDirectoryRepository, SourceHistoryRepository {
   readonly exactQuoteIndex: SourceExactQuoteIndexRepository;
@@ -260,7 +269,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   ): readonly {
     readonly acceptedSeq: number;
     readonly commandId: string;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
+    readonly typedKind: UserCommandTypedKind;
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;
@@ -272,13 +281,14 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     readonly evidenceSpanId: string;
   } | null;
   readEvolutionFeedbackBody(commandId: string): Buffer | null;
+  readEvolutionCorrectionBody(commandId: string): Buffer | null;
   readPairedJudgmentBody(sourceRevisionId: string): Buffer | null;
   readAcceptabilityJudgmentBody(sourceRevisionId: string): Buffer | null;
   readNudgeFeedbackBody(sourceRevisionId: string): Buffer | null;
   findUserCommandReceipt(commandId: string): {
     readonly commandId: string;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
+    readonly typedKind: UserCommandTypedKind;
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;
@@ -287,7 +297,7 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   insertUserCommandReceipt(input: {
     readonly commandId: string;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
+    readonly typedKind: UserCommandTypedKind;
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;

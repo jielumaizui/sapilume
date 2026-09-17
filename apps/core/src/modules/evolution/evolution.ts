@@ -4,17 +4,44 @@ import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js'
 import type { TaskOutcomeFeedbackV1 } from '../source-evidence/task-outcome-feedback.js';
 import type { PairedComparisonJudgmentV1 } from '../source-evidence/paired-comparison-judgment.js';
 import type { AcceptabilityJudgmentV1 } from '../source-evidence/acceptability-judgment.js';
-import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, behaviorPolicyDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
-import type { EvolutionRepository } from './evolution-persistence-contract.js';
+import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, behaviorPolicyDigest, changesOnlyTarget, contextQaDigest } from './behavior-policy.js';
 import { assessContextJudgments } from './context-evaluation-gate.js';
+import { assessGuidanceJudgments } from './cognition-guidance-gate.js';
 import { assessContextAcceptability } from './context-acceptability-gate.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
 import { EvolutionWork } from './evolution-work.js';
 import { EvolutionModelWork } from './evolution-model-work.js';
+import type { CognitionPolicySnapshot } from '../cognition/cognition-policy-port.js';
 
 export { EvolutionCommandConflict } from './evolution-comparison.js';
 
 export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
+  override overview() {
+    const overview = super.overview();
+    const nowMs = Date.now();
+    const userMaxRounds = this.cognition?.configuredInterpretationMaxRounds() ?? null;
+    const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
+    const approved = active === null ? null : this.frozenCognitionPolicy(active, nowMs);
+    const policyCap = approved?.maxRetryRounds ?? null;
+    return {
+      ...overview,
+      activeTarget: active === null ? null : (this.repository.activationCandidate(this.userId, active.evaluationId)?.target ?? null),
+      cognitionRetry:
+        userMaxRounds === null
+          ? null
+          : {
+              userMaxRounds,
+              effectiveMaxRounds: Math.min(userMaxRounds, policyCap ?? userMaxRounds),
+              source: policyCap === null || policyCap >= userMaxRounds ? ('USER' as const) : ('APPROVED_POLICY' as const),
+            },
+    };
+  }
+
+  currentProgrammeForCorrection(): string | null {
+    const programme = this.repository.findProgramme(this.userId);
+    return programme?.enabled ? programme.programmeId : null;
+  }
+
   modelWork(): EvolutionModelWork {
     return new EvolutionModelWork(
       this.repository,
@@ -25,11 +52,52 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
       this.userId,
       this.approvals,
       this.configurationCatalog,
+      this.cognition,
+      this.guidanceModelResolver,
+      this.currentCognitionModelIdentity,
     );
   }
 
   activeContextPolicy(nowMs: number) {
     return this.eligibleContextPolicy(nowMs, false);
+  }
+
+  snapshotCognitionPolicyForOperation(nowMs: number): CognitionPolicySnapshot | null {
+    const programme = this.repository.findProgramme(this.userId);
+    if (programme !== null) this.suspendChangedCognitionPolicy(programme.programmeId, nowMs);
+    const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
+    if (active === null) return null;
+    const cognition = active.bundle.cognition;
+    if (cognition.guidanceText === '' && cognition.maxRetryRounds === null) return null;
+    const guidanceAssetId = cognition.guidanceText === '' ? null : this.repository.guidanceAssetId(active.candidateId);
+    if (cognition.guidanceText !== '' && guidanceAssetId === null) return null;
+    return {
+      candidateId: active.candidateId,
+      evaluationId: active.evaluationId,
+      validityGeneration: active.validityGeneration,
+      payloadDigest: active.payloadDigest,
+      guidanceAssetId,
+      ...cognition,
+    };
+  }
+
+  frozenCognitionPolicy(
+    snapshot: Pick<CognitionPolicySnapshot, 'candidateId' | 'evaluationId' | 'validityGeneration' | 'payloadDigest'>,
+    nowMs: number,
+  ): CognitionPolicySnapshot | null {
+    const bundle = this.repository.frozenBehaviorPolicy(
+      this.userId,
+      snapshot.candidateId,
+      snapshot.evaluationId,
+      snapshot.validityGeneration,
+      snapshot.payloadDigest,
+      nowMs,
+    );
+    if (bundle === null || !this.validEvaluationDependencies(snapshot.evaluationId) || !this.cognitionBindingCurrent(snapshot.evaluationId)) return null;
+    if (this.contextPolicyQaStatus(snapshot.evaluationId, bundle) !== 'QUALIFIED') return null;
+    const guidanceAssetId = bundle.cognition.guidanceText === '' ? null : this.repository.guidanceAssetId(snapshot.candidateId);
+    if (bundle.cognition.guidanceText !== '' && guidanceAssetId === null) return null;
+    return { ...snapshot, guidanceAssetId, ...bundle.cognition };
   }
 
   snapshotContextPolicyForRun(nowMs: number) {
@@ -38,7 +106,10 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
 
   frozenContextPolicy(candidateId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number) {
     const policy = this.repository.frozenContextPolicy(this.userId, candidateId, evaluationId, validityGeneration, payloadDigest, nowMs);
-    return policy !== null && this.contextPolicyQaReady(evaluationId, payloadDigest) ? policy : null;
+    const bundle = this.repository.frozenBehaviorPolicy(this.userId, candidateId, evaluationId, validityGeneration, payloadDigest, nowMs);
+    return policy !== null && bundle !== null && this.contextPolicyQaStatus(evaluationId, bundle) === 'QUALIFIED'
+      ? { ...policy, qaPayloadDigest: contextQaDigest(bundle) }
+      : null;
   }
 
   async qualifySuspendedContextQa(input: {
@@ -57,7 +128,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
       state.activeEvaluationId !== input.evaluationId
     )
       throw new EvolutionCommandConflict();
-    const candidate = this.repository.contextActivationCandidate(this.userId, input.evaluationId);
+    const candidate = this.repository.activationCandidate(this.userId, input.evaluationId);
     if (
       candidate === null ||
       candidate.candidateId !== state.activeCandidateId ||
@@ -65,12 +136,12 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
       candidate.restoreEpoch !== this.repository.currentRestoreEpoch() ||
       candidate.validUntilMs <= Date.now() ||
       !this.validEvaluationDependencies(input.evaluationId) ||
-      this.candidateQaStatus(input.evaluationId, candidate.payloadDigest) !== 'EXPIRED'
+      this.contextPolicyQaStatus(input.evaluationId, BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson))) !== 'EXPIRED'
     )
       throw new EvolutionCommandConflict();
     await this.context.qualifyEvidenceAnswer({
       modelIdentityKind: 'MUTABLE_ALIAS',
-      policyPayloadDigest: candidate.payloadDigest,
+      policyPayloadDigest: contextQaDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson))),
       signal: input.signal,
     });
     const current = this.repository.policyState(policy.programmeId);
@@ -79,7 +150,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
       current.revision !== input.expectedPolicyRevision ||
       current.activeEvaluationId !== input.evaluationId ||
       !this.validEvaluationDependencies(input.evaluationId) ||
-      this.candidateQaStatus(input.evaluationId, candidate.payloadDigest) !== 'QUALIFIED'
+      this.contextPolicyQaStatus(input.evaluationId, BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson))) !== 'QUALIFIED'
     )
       throw new EvolutionCommandConflict();
     return { qualified: true };
@@ -109,7 +180,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         policy.activeCandidateId === null
       )
         throw new EvolutionCommandConflict();
-      const candidate = this.repository.contextActivationCandidate(this.userId, input.evaluationId);
+      const candidate = this.repository.activationCandidate(this.userId, input.evaluationId);
       if (
         candidate === null ||
         candidate.candidateId !== policy.activeCandidateId ||
@@ -118,7 +189,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         candidate.validUntilMs <= nowMs ||
         behaviorPolicyDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson))) !== candidate.payloadDigest ||
         !this.validEvaluationDependencies(input.evaluationId) ||
-        this.candidateQaStatus(input.evaluationId, candidate.payloadDigest) !== 'QUALIFIED'
+        this.contextPolicyQaStatus(input.evaluationId, BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson))) !== 'QUALIFIED'
       )
         throw new EvolutionCommandConflict();
       const approvalId = randomUUID();
@@ -264,36 +335,6 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
     });
   }
 
-  private rollbackAfterRegression(programmeId: string, evaluationId: string, reasonCode: string): void {
-    const policy = this.repository.policyState(programmeId);
-    if (policy.activeEvaluationId !== evaluationId || policy.state !== 'ACTIVE') return;
-    const previous = this.validPreviousContextPolicy(policy);
-    this.repository.rollbackContextPolicy({
-      programmeId,
-      expectedEvaluationId: evaluationId,
-      previous,
-      reasonCode: policy.previousEvaluationId !== null && previous === null ? `${reasonCode}:PREVIOUS_POLICY_UNAVAILABLE` : reasonCode,
-      nowMs: Date.now(),
-    });
-  }
-
-  private validPreviousContextPolicy(policy: ReturnType<EvolutionRepository['policyState']>): {
-    readonly candidateId: string;
-    readonly evaluationId: string;
-    readonly approvalId: string;
-  } | null {
-    const prior = policy.previousEvaluationId === null ? null : this.repository.contextActivationCandidate(this.userId, policy.previousEvaluationId);
-    return prior !== null &&
-      policy.previousEvaluationId !== policy.activeEvaluationId &&
-      policy.previousCandidateId === prior.candidateId &&
-      policy.previousApprovalId !== null &&
-      prior.restoreEpoch === this.repository.currentRestoreEpoch() &&
-      prior.validUntilMs > Date.now() &&
-      this.validEvaluationDependencies(policy.previousEvaluationId!)
-      ? { candidateId: prior.candidateId, evaluationId: policy.previousEvaluationId!, approvalId: policy.previousApprovalId }
-      : null;
-  }
-
   rollbackContext(input: { readonly commandId: string; readonly expectedPolicyRevision: number }): {
     readonly state: 'PREVIOUS' | 'BASELINE';
     readonly policyRevision: number;
@@ -312,13 +353,13 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
       const policy = this.repository.policyState(programme.programmeId);
       if (policy.state !== 'ACTIVE' || policy.activeEvaluationId === null || policy.revision !== input.expectedPolicyRevision)
         throw new EvolutionCommandConflict();
-      const previous = this.validPreviousContextPolicy(policy);
+      const previous = this.validPreviousPolicy(policy);
       const reasonCode = policy.previousEvaluationId !== null && previous === null ? 'USER_ROLLBACK:PREVIOUS_POLICY_UNAVAILABLE' : 'USER_ROLLBACK';
       const nowMs = Date.now();
       this.repository.invalidateContextEvaluation(policy.activeEvaluationId, 'USER_ROLLBACK', nowMs);
       const shadow = this.repository.currentShadow(programme.programmeId);
       if (shadow !== null)
-        this.repository.cancelContextShadow({
+        this.repository.cancelShadow({
           programmeId: programme.programmeId,
           shadowId: shadow.shadowId,
           reasonCode: 'BASELINE_CHANGED',
@@ -361,7 +402,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         return JSON.parse(receipt.resultRef) as { candidateId: string; approvalId: string; policyRevision: number };
       }
       const nowMs = Date.now();
-      const candidate = this.repository.contextActivationCandidate(this.userId, input.evaluationId);
+      const candidate = this.repository.activationCandidate(this.userId, input.evaluationId);
       if (
         candidate === null ||
         candidate.programmeRevision !== input.expectedProgrammeRevision ||
@@ -372,12 +413,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         throw new EvolutionCommandConflict();
       }
       const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson));
-      const expectedBundle: BehaviorPolicyBundle = {
-        ...BASELINE_BEHAVIOR_BUNDLE,
-        context: bundle.context,
-      };
-      if (JSON.stringify(bundle) !== JSON.stringify(expectedBundle) || behaviorPolicyDigest(bundle) !== candidate.payloadDigest)
-        throw new EvolutionCommandConflict();
+      if (behaviorPolicyDigest(bundle) !== candidate.payloadDigest) throw new EvolutionCommandConflict();
       const policy = this.repository.policyState(candidate.programmeId);
       if (
         policy.revision !== input.expectedPolicyRevision ||
@@ -394,13 +430,18 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         )
           throw new EvolutionCommandConflict();
       } else if (policy.activeCandidateId !== candidate.baselineCandidateId) throw new EvolutionCommandConflict();
+      if (candidate.intent === 'NEW_CANDIDATE') {
+        const baseline = policy.state === 'ACTIVE' ? this.repository.activeBehaviorPolicy(this.userId, nowMs)?.bundle : BASELINE_BEHAVIOR_BUNDLE;
+        if (baseline === undefined || !changesOnlyTarget(baseline, bundle, candidate.target)) throw new EvolutionCommandConflict();
+      }
       if (
         candidate.intent === 'RENEW_ACTIVE' &&
         (policy.state !== 'ACTIVE' || policy.activeEvaluationId !== candidate.baselineEvaluationId || policy.activeCandidateId !== candidate.candidateId)
       )
         throw new EvolutionCommandConflict();
-      if (!this.candidateQaReady(input.evaluationId, candidate.payloadDigest)) throw new EvolutionCommandConflict();
+      if (this.contextPolicyQaStatus(input.evaluationId, bundle) !== 'QUALIFIED') throw new EvolutionCommandConflict();
       if (!this.validEvaluationDependencies(input.evaluationId)) throw new EvolutionCommandConflict();
+      if (!this.cognitionBindingCurrent(input.evaluationId)) throw new EvolutionCommandConflict();
       const approvalId = randomUUID();
       this.approvals.record({
         approvalId,
@@ -423,7 +464,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
       });
       const shadow = this.repository.currentShadow(candidate.programmeId);
       if (shadow !== null)
-        this.repository.cancelContextShadow({
+        this.repository.cancelShadow({
           programmeId: candidate.programmeId,
           shadowId: shadow.shadowId,
           reasonCode: 'BASELINE_CHANGED',
@@ -437,6 +478,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
               candidateId: candidate.candidateId,
               baselineEvaluationId: candidate.baselineEvaluationId!,
               evaluationId: input.evaluationId,
+              contextQaEvaluationId: this.repository.contextQaEvaluationId(input.evaluationId),
               approvalId,
               nowMs,
             })
@@ -445,6 +487,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
               expectedPolicyRevision: input.expectedPolicyRevision,
               candidateId: candidate.candidateId,
               evaluationId: input.evaluationId,
+              contextQaEvaluationId: this.repository.contextQaEvaluationId(input.evaluationId),
               approvalId,
               nowMs,
             });
@@ -533,35 +576,73 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         grantGeneration: analysisGrant.generation,
         nowMs: Date.now(),
       });
-      if (this.repository.evaluationSummary(this.userId, input.judgment.evaluationId)?.mode === 'SHADOW') {
+      const summary = this.repository.evaluationSummary(this.userId, input.judgment.evaluationId);
+      if (summary?.mode === 'SHADOW') {
         return { sourceRevisionId: source.record.sourceRevisionId, evaluationState: 'AWAITING_JUDGMENT' };
       }
-      const gate = assessContextJudgments(
-        this.repository.contextJudgmentRows(input.judgment.evaluationId).map((row) => {
-          const judgment = row.judgmentRef === null ? null : this.sourceEvidence.readPairedJudgment(row.judgmentRef);
-          if (
-            row.judgmentRef !== null &&
-            (judgment === null ||
-              judgment.evaluationId !== input.judgment.evaluationId ||
-              judgment.unitId !== row.unitId ||
-              judgment.validityGeneration !== target.validityGeneration)
-          ) {
-            throw new EvolutionCommandConflict();
-          }
-          const baseline = row.baselineResultJson === null ? null : (JSON.parse(row.baselineResultJson) as { ordinaryChars: number });
-          const candidate = row.candidateResultJson === null ? null : (JSON.parse(row.candidateResultJson) as { ordinaryChars: number });
-          return {
-            split: row.split,
-            choice: judgment?.choice ?? null,
-            leftArm: row.leftArm,
-            baselineChars: baseline?.ordinaryChars ?? null,
-            candidateChars: candidate?.ordinaryChars ?? null,
-          };
-        }),
-        this.repository.contextJudgmentObjective(input.judgment.evaluationId),
-      );
+      if (summary?.target !== 'CONTEXT_SELECTION_V1' && summary?.target !== 'COGNITION_GUIDANCE_V1') throw new EvolutionCommandConflict();
+      const judged = this.repository.evaluationJudgmentRows(input.judgment.evaluationId).map((row) => {
+        const judgment = row.judgmentRef === null ? null : this.sourceEvidence.readPairedJudgment(row.judgmentRef);
+        if (
+          row.judgmentRef !== null &&
+          (judgment === null ||
+            judgment.evaluationId !== input.judgment.evaluationId ||
+            judgment.unitId !== row.unitId ||
+            judgment.validityGeneration !== target.validityGeneration)
+        ) {
+          throw new EvolutionCommandConflict();
+        }
+        return { row, choice: judgment?.choice ?? null };
+      });
+      const contextRows = judged.filter(({ row }) => row.consumer === 'CONTEXT');
+      const guidanceRows = judged.filter(({ row }) => row.consumer === 'CG_GUIDANCE');
+      const contextGate =
+        contextRows.length === 0
+          ? null
+          : assessContextJudgments(
+              contextRows.map(({ row, choice }) => {
+                const baseline = row.baselineResultJson === null ? null : (JSON.parse(row.baselineResultJson) as { ordinaryChars: number });
+                const candidate = row.candidateResultJson === null ? null : (JSON.parse(row.candidateResultJson) as { ordinaryChars: number });
+                return {
+                  split: row.split,
+                  choice,
+                  leftArm: row.leftArm,
+                  baselineChars: baseline?.ordinaryChars ?? null,
+                  candidateChars: candidate?.ordinaryChars ?? null,
+                };
+              }),
+              this.repository.contextJudgmentObjective(input.judgment.evaluationId),
+            );
+      const guidanceGate =
+        guidanceRows.length === 0
+          ? null
+          : assessGuidanceJudgments(
+              guidanceRows.map(({ row, choice }) => {
+                if (row.leftArm === null || row.baselineResultJson === null || row.candidateResultJson === null) throw new EvolutionCommandConflict();
+                return { split: row.split, choice, leftArm: row.leftArm };
+              }),
+            );
+      if (contextGate === null && guidanceGate === null) throw new EvolutionCommandConflict();
+      const gate =
+        contextGate === null
+          ? guidanceGate!
+          : guidanceGate === null
+            ? contextGate
+            : {
+                state:
+                  contextGate.state === 'PENDING' || guidanceGate.state === 'PENDING'
+                    ? ('PENDING' as const)
+                    : contextGate.state === 'FAIL' || guidanceGate.state === 'FAIL'
+                      ? ('FAIL' as const)
+                      : contextGate.state === 'INSUFFICIENT' || guidanceGate.state === 'INSUFFICIENT'
+                        ? ('INSUFFICIENT' as const)
+                        : ('PASS' as const),
+                reasonCode: 'BUNDLE_REQUALIFICATION',
+                context: contextGate,
+                guidance: guidanceGate,
+              };
       if (gate.state !== 'PENDING') {
-        this.repository.settleContextJudgments(input.judgment.evaluationId, gate.state, JSON.stringify(gate), Date.now());
+        this.repository.settleEvaluationJudgments(input.judgment.evaluationId, gate.state, JSON.stringify(gate), Date.now());
       }
       return { sourceRevisionId: source.record.sourceRevisionId, evaluationState: gate.state === 'PENDING' ? 'AWAITING_JUDGMENT' : gate.state };
     });
@@ -637,7 +718,7 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
         nowMs: Date.now(),
       });
       const gate = assessContextAcceptability(
-        this.repository.contextJudgmentRows(input.judgment.evaluationId).map((row) => {
+        this.repository.evaluationJudgmentRows(input.judgment.evaluationId).map((row) => {
           const judgment = row.judgmentRef === null ? null : this.sourceEvidence.readAcceptabilityJudgment(row.judgmentRef);
           if (
             row.judgmentRef !== null &&
@@ -648,11 +729,11 @@ export class Evolution extends EvolutionWork implements OwnerWorkParticipant {
           ) {
             throw new EvolutionCommandConflict();
           }
-          return { groupId: row.groupId, choice: judgment?.choice ?? null, ready: row.candidateResultJson !== null };
+          return { groupId: row.groupId, consumer: row.consumer, choice: judgment?.choice ?? null, ready: row.candidateResultJson !== null };
         }),
       );
       if (gate.state !== 'PENDING') {
-        this.repository.settleContextJudgments(input.judgment.evaluationId, gate.state, JSON.stringify(gate), Date.now());
+        this.repository.settleEvaluationJudgments(input.judgment.evaluationId, gate.state, JSON.stringify(gate), Date.now());
       }
       return { sourceRevisionId: source.record.sourceRevisionId, evaluationState: gate.state === 'PENDING' ? 'AWAITING_JUDGMENT' : gate.state };
     });

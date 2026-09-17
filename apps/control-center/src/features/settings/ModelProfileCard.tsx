@@ -8,6 +8,7 @@ import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { userControlClient } from '../../api/user-control-client';
 import type { StringKey } from '../../i18n';
 import { translate as t } from '../../i18n';
+import { evolutionText } from '../../i18n/evolution';
 import { platformCopy } from '../../i18n/platform-copy';
 import { adoptModelProfileResult, editModelProfileDraft, type ModelProfileDraft, modelProfileEditor, refreshModelProfileEditor } from './model-profile-editor';
 import styles from './settings.module.css';
@@ -48,6 +49,7 @@ type GrantPurpose =
   | 'EMBEDDING_INDEX'
   | 'EMBEDDING_QUERY'
   | 'RERANK'
+  | 'EVOLUTION_PROPOSAL'
   | 'EVOLUTION_EVALUATION';
 
 const REMOTE_GRANTS = {
@@ -108,6 +110,13 @@ const EVALUATION_GRANT = {
   required: 'settingsModelEvaluationGrantRequired',
   action: 'settingsModelEvaluationGrantAction',
   testId: 'model-evolution-evaluation-grant-required',
+} as const;
+
+const PROPOSAL_GRANT = {
+  purpose: 'EVOLUTION_PROPOSAL',
+  required: 'modelProposalGrantRequired',
+  action: 'modelProposalGrantAction',
+  testId: 'model-evolution-proposal-grant-required',
 } as const;
 
 type AsyncOwner = 'profile' | 'qualification' | 'vector';
@@ -551,7 +560,11 @@ export function ModelProfileCard({
         profileGeneration: submitted.profile.generation,
         destinationFingerprint: submitted.profile.destinationFingerprint,
       } as const;
-      if (purpose !== 'EVOLUTION_EVALUATION' && !REMOTE_GRANTS[role].some((grant) => grant.purpose === purpose)) {
+      if (
+        purpose !== 'EVOLUTION_EVALUATION' &&
+        !(role === 'LLM' && purpose === 'EVOLUTION_PROPOSAL') &&
+        !REMOTE_GRANTS[role].some((grant) => grant.purpose === purpose)
+      ) {
         throw new Error('model purpose does not belong to this role');
       }
       await dataLifecycleClient.grantDataUse('MODEL_PROCESSING', {
@@ -656,13 +669,13 @@ export function ModelProfileCard({
             </p>
           ) : null}
           {profile !== null && (profile.state === 'verified' || profile.state === 'active')
-            ? [EVALUATION_GRANT, ...requiredGrants]
+            ? [...(role === 'LLM' ? [PROPOSAL_GRANT] : []), EVALUATION_GRANT, ...requiredGrants]
                 .filter(({ purpose }) => !grantedPurposes.has(purpose))
                 .map(({ purpose, required, action, testId }) => (
                   <p className={styles.scopeHint} data-testid={testId} key={purpose}>
-                    {t(required, locale)}{' '}
+                    {purpose === 'EVOLUTION_PROPOSAL' ? evolutionText(required, locale) : t(required, locale)}{' '}
                     <button type="button" disabled={busy !== null} onClick={() => void grantProcessing(purpose)}>
-                      {t(action, locale)}
+                      {purpose === 'EVOLUTION_PROPOSAL' ? evolutionText(action, locale) : t(action, locale)}
                     </button>
                   </p>
                 ))

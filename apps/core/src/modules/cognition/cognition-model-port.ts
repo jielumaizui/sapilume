@@ -85,6 +85,8 @@ export interface CognitionModelRequest {
   readonly triggerKind: CognitionModelTriggerKind;
   readonly spans: readonly CognitionModelSpanInput[];
   readonly candidateRevisions: readonly CognitionModelCandidateRevision[];
+  /** Optional approved guidance; never a source of permissions or schema rules. */
+  readonly guidanceText?: string;
   readonly allowedTypes: readonly ProposedCognitionType[];
   /** Exact per-type capability caps; the model proposes inside these bounds only. */
   readonly allowedInfluenceCaps: CognitionModelAllowedInfluenceCaps;
@@ -93,6 +95,18 @@ export interface CognitionModelRequest {
   readonly explicitCommand?: CognitionModelExplicitCommand | undefined;
   /** Exact current-head identities frozen by one owner-local consolidation cut. */
   readonly consolidationRevisionIds?: readonly string[] | undefined;
+}
+
+export function validCognitionGuidance(text: string): boolean {
+  return (
+    [...text].length <= 1200 &&
+    !/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(text) &&
+    !/(?:https?:\/\/|www\.|api[_ -]?key|password|secret|credential|bearer|access[_ -]?token|密钥|口令|密码|凭据)/iu.test(text) &&
+    !/(?:\b(?:run|execute)\s+(?:a\s+)?(?:command|script|shell)\b|\b(?:bash|powershell|curl)\b|执行命令|运行脚本|命令执行)/iu.test(text) &&
+    !/(?:\b(?:grant|authorize|ignore\s+(?:rules|instructions)|override\s+(?:rules|schema)|change\s+schema)\b|扩大权限|授予权限|忽略规则|绕过规则|修改模式|修改结构)/iu.test(
+      text,
+    )
+  );
 }
 
 export interface ModelAttemptProfileIdentity {
@@ -107,13 +121,14 @@ export interface ModelAttemptProfileIdentity {
 export interface ModelAttemptObserver {
   /** The stage freezes its exact model and grant before the transport egress callback. */
   readonly bindProfile?: (identity: ModelAttemptProfileIdentity) => void;
-  readonly beforeSend: () => void;
+  readonly beforeSend: () => void | Promise<void>;
   readonly settle: (result: {
     readonly state: 'COMPLETED' | 'FAILED';
     readonly inputTokens: number | null;
     readonly outputTokens: number | null;
     readonly latencyMs: number;
     readonly errorCode: string | null;
+    readonly responseModelId?: string | null;
   }) => void;
 }
 
@@ -123,6 +138,9 @@ export interface CognitionModelCallOptions {
   readonly signal: AbortSignal;
   /** Evolution attaches this only to its own preview calls. Each transport send is counted separately. */
   readonly attempt?: ModelAttemptObserver;
+  /** Exact CG preparation budget; preview and smoke may use adapter defaults. */
+  readonly attemptLimit?: number;
+  readonly repairLimit?: number;
 }
 
 /** The bounded structured contract every CognitionModelPort must return. */
@@ -309,7 +327,9 @@ export type CognitionModelPermanentCode =
   | 'MODEL_HTTP_PERMANENT'
   | 'MODEL_INPUT_TOO_LARGE'
   | 'MODEL_RESPONSE_TOO_LARGE'
-  | 'MODEL_OUTPUT_INVALID';
+  | 'MODEL_OUTPUT_INVALID'
+  | 'MODEL_GUIDANCE_INVALID'
+  | 'POLICY_INVALIDATED';
 
 /** Definite failure: no retry inside this call, no fallback to another provider. */
 export class CognitionModelPermanentFailure extends Error {

@@ -1,5 +1,7 @@
 import {
+  ContextDeliveryResultSchema,
   ContextExposureRecordSchema,
+  type ContextDeliveryResult,
   type ContextExposureRecord,
   RunCoordinationRecordSchema,
   type RunCoordinationRecord,
@@ -166,4 +168,10 @@ export function readExposureAuthorization(db: SqliteDatabase, exposureId: string
     throw new AgentRuntimeStateCorrupt();
   }
   return snapshot;
+}
+
+export function parseDeliveryResult(value: unknown): ContextDeliveryResult {
+  const parsed = ContextDeliveryResultSchema.safeParse(value);
+  if (!parsed.success) throw new AgentRuntimeStateCorrupt();
+  return parsed.data;
 }

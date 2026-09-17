@@ -129,8 +129,8 @@ describe('P4 Context Evolution migration', () => {
         destinationFingerprint: { mode: 'ANY' },
       }),
     );
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([38, 39]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 39 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([38, 39, 40]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 40 });
     expect(database.get('SELECT run_id, revision, state FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual(oldRun);
     expect(database.get('SELECT policy_candidate_id, policy_evaluation_id FROM ar_run_coordination_records WHERE run_id = ?', 'run-old')).toEqual({
       policy_candidate_id: null,
@@ -168,7 +168,7 @@ describe('P4 complete Context evaluation migration', () => {
     const database = databaseAtVersion36();
     seedVersion36Facts(database);
     expect(runMigrations(database, migrationDirectoryThrough(38))).toEqual([37, 38]);
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([39]);
+    expect(runMigrations(database, migrationDirectoryThrough(39))).toEqual([39]);
     expect(database.get('SELECT source_id, typed_kind FROM se_user_command_receipts WHERE command_id = ?', 'old-command')).toEqual({
       source_id: 'source-old',
       typed_kind: 'PLAIN',
@@ -193,6 +193,76 @@ describe('P4 complete Context evaluation migration', () => {
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 38 });
     expect(database.all('SELECT * FROM se_user_command_receipts ORDER BY accepted_seq')).toEqual(receipts);
     expect(database.get("SELECT 1 FROM sqlite_schema WHERE name = 'ev_model_attempts'")).toBeUndefined();
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+});
+
+describe('P4 Cognition Evolution migration', () => {
+  function version39WithEvaluation() {
+    const database = databaseAtVersion36();
+    seedVersion36Facts(database);
+    expect(runMigrations(database, migrationDirectoryThrough(39))).toEqual([37, 38, 39]);
+    database.run(`INSERT INTO ev_programme (user_id, programme_id, created_at_ms, updated_at_ms)
+      VALUES ('user-1', 'programme-1', 1, 1)`);
+    const bundle = JSON.stringify({
+      context: { weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 },
+      cognition: { guidanceText: '', maxRetryRounds: null },
+      llm: { profileRef: null },
+      nudge: { mode: 'NORMAL' },
+    });
+    const digest = createHash('sha256').update(bundle).digest('hex');
+    database.run(
+      `INSERT INTO ev_candidates (
+      candidate_id, programme_id, target, bundle_json, payload_digest, training_evaluation_id,
+      prediction_json, rationale_code, binding_json, producer_version, created_at_ms, proposal_expires_at_ms
+    ) VALUES ('candidate-1', 'programme-1', 'CONTEXT_SELECTION_V1', ?, ?, 'evaluation-1',
+      '{}', 'TEST', '{}', 'fixture', 1, 1000)`,
+      bundle,
+      digest,
+    );
+    database.run(`INSERT INTO ev_evaluations (
+      evaluation_id, programme_id, mode, intent, target, candidate_id, state, metric_version,
+      valid_until_ms, restore_epoch, activation_precondition_json, execution_binding_json,
+      input_validity_json, created_at_ms, updated_at_ms
+    ) VALUES ('evaluation-1', 'programme-1', 'OFFLINE', 'NEW_CANDIDATE', 'CONTEXT_SELECTION_V1',
+      'candidate-1', 'PASS', 'fixture', 1000, 0, '{}', '{}', '{}', 1, 1)`);
+    database.run(`INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_due_at_ms, created_at_ms)
+      VALUES ('work-1', 'evaluation-1', 'EVALUATION', 'COMPLETED', 1, 1)`);
+    return database;
+  }
+
+  it('preserves linked candidates, evaluations and work while widening their canonical target checks', () => {
+    const database = version39WithEvaluation();
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([40]);
+    expect(database.get(`SELECT target FROM ev_candidates WHERE candidate_id = 'candidate-1'`)).toEqual({ target: 'CONTEXT_SELECTION_V1' });
+    expect(database.get(`SELECT target FROM ev_evaluations WHERE evaluation_id = 'evaluation-1'`)).toEqual({ target: 'CONTEXT_SELECTION_V1' });
+    expect(database.get(`SELECT evaluation_id, next_step FROM ev_work WHERE work_id = 'work-1'`)).toEqual({
+      evaluation_id: 'evaluation-1',
+      next_step: 'LOCAL',
+    });
+    database.run(`UPDATE ev_candidates SET target = 'COGNITION_GUIDANCE_V1' WHERE candidate_id = 'candidate-1'`);
+    database.run(`UPDATE ev_evaluations SET target = 'COGNITION_GUIDANCE_V1' WHERE evaluation_id = 'evaluation-1'`);
+    database.run(`UPDATE ev_work SET next_step = 'CG_BASELINE' WHERE work_id = 'work-1'`);
+    expect(database.get(`SELECT typed_kind FROM se_user_command_receipts WHERE command_id = 'old-command'`)).toEqual({ typed_kind: 'PLAIN' });
+    database.run(`INSERT INTO se_user_command_receipts (
+      command_id, typed_kind, source_id, source_revision_id, evidence_span_id, created_at_ms
+    ) VALUES ('correction-command', 'COGNITION_CORRECTION_V1', 'source-old', 'revision-old', 'span-old', 200)`);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('rolls back all 0040 rebuilds when publication fails', () => {
+    const database = version39WithEvaluation();
+    const candidate = database.get(`SELECT * FROM ev_candidates WHERE candidate_id = 'candidate-1'`);
+    const evaluation = database.get(`SELECT * FROM ev_evaluations WHERE evaluation_id = 'evaluation-1'`);
+    const work = database.get(`SELECT * FROM ev_work WHERE work_id = 'work-1'`);
+    database.exec(`CREATE TEMP TRIGGER reject_schema_40 BEFORE UPDATE OF schema_version ON sl_schema_metadata
+      WHEN NEW.schema_version = 40 BEGIN SELECT RAISE(ABORT, 'synthetic 0040 publication failure'); END`);
+    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic 0040 publication failure');
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 39 });
+    expect(database.get(`SELECT * FROM ev_candidates WHERE candidate_id = 'candidate-1'`)).toEqual(candidate);
+    expect(database.get(`SELECT * FROM ev_evaluations WHERE evaluation_id = 'evaluation-1'`)).toEqual(evaluation);
+    expect(database.get(`SELECT * FROM ev_work WHERE work_id = 'work-1'`)).toEqual(work);
+    expect(database.get("SELECT 1 FROM sqlite_schema WHERE name = 'cg_model_attempt_facts'")).toBeUndefined();
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

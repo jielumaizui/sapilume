@@ -62,7 +62,8 @@ import type { ReadModelMaintenance } from '../support/read-models/read-model-mai
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { buildAgentAdapterStack } from './agent-adapter-stack.js';
 import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
-import { createCognitionModelResolver } from './cognition-model-resolver.js';
+import { createCognitionModelResolver, currentCognitionModelIdentity } from './cognition-model-resolver.js';
+import { createEvolutionGuidanceResolver } from './evolution-guidance-resolver.js';
 import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
 import { buildConfigurationStack } from './core-stack-configuration.js';
 import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
@@ -251,6 +252,50 @@ function buildAgentRuntime(
  * process-local read-model epoch that cannot survive a restart. The Context
  * worker pool is warmed only after the complete owned stack is constructed.
  */
+function recordCorrectionForEvolution(
+  evolution: Evolution | null,
+  userControl: UserControl,
+  dataLifecycle: DataLifecycle,
+  sourceEvidence: SourceEvidence,
+  commandId: string,
+  text: string,
+): boolean {
+  const programmeId = evolution?.currentProgrammeForCorrection();
+  if (programmeId === null || programmeId === undefined) return false;
+  const userId = userControl.getState().userId;
+  const sourceId = sourceEvidence.runFeedback.allocateSourceId();
+  const captureGrant = dataLifecycle.grantUse({
+    useKind: 'USER_COMMAND_CAPTURE',
+    userId,
+    scope: exactDataUseScope({ source: sourceId, operation: commandId }),
+  });
+  sourceEvidence.runFeedback.record({
+    sourceId,
+    userId,
+    commandId,
+    correctionId: commandId,
+    text,
+    permissionGeneration: captureGrant.generation,
+  });
+  dataLifecycle.grantUse({
+    useKind: 'EVOLUTION_ANALYSIS',
+    userId,
+    scope: exactDataUseScope({ operation: programmeId, source: sourceId }),
+  });
+  return true;
+}
+
+function createSupportProjection(database: SqliteDatabase) {
+  const activityLog = new ActivityLog(database);
+  const needsAttention = new NeedsAttention(database);
+  const supportProjection: ActivitySupportProjection = {
+    transaction: <T>(operation: () => T): T => database.transaction(operation),
+    activityLog,
+    needsAttention,
+  };
+  return { activityLog, needsAttention, supportProjection };
+}
+
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const database = deps.database;
   const contextRepository = new SqliteContextRepository(database);
@@ -277,13 +322,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     baseDelayMs: config.durableWorkBaseDelayMs.value,
     jitterRatio: config.durableWorkJitterRatio.value,
   });
-  const activityLog = new ActivityLog(database);
-  const needsAttention = new NeedsAttention(database);
-  const supportProjection: ActivitySupportProjection = {
-    transaction: <T>(operation: () => T): T => database.transaction(operation),
-    activityLog,
-    needsAttention,
-  };
+  const { activityLog, needsAttention, supportProjection } = createSupportProjection(database);
   const failureProjection = buildFailureProjection({
     dataLifecycle,
     sourceEvidence,
@@ -373,6 +412,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       );
     },
   });
+  let evolution: Evolution | null = null;
   // MODEL work owns cg_operations and resolves the active profile per round.
   const cognitionRepository = new SqliteCognitionRepository(database, readModelStore);
   const cognition: Cognition = new Cognition({
@@ -386,6 +426,13 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       readCredential: (credentialRef) => deps.credentials.read(modelProfileCredentialService('LLM'), credentialRef),
       adapterFor: cognitionAdapterFactory,
     }),
+    policy: {
+      snapshot: (nowMs) => evolution?.snapshotCognitionPolicyForOperation(nowMs) ?? null,
+      frozen: (snapshot, nowMs) => evolution?.frozenCognitionPolicy(snapshot, nowMs) ?? null,
+      prepared: (input) => evolution?.capturePreparedCognitionOperation(input),
+    },
+    evolutionProgrammeId: () => evolution?.currentProgrammeForCorrection() ?? null,
+    onCorrectionCommitted: ({ commandId, text }) => recordCorrectionForEvolution(evolution, userControl, dataLifecycle, sourceEvidence, commandId, text),
     configuration: cognitionConfiguration,
     distillation: distillationConfiguration,
     relationCandidates: lexicalIndex,
@@ -517,7 +564,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   // Context maintenance never writes from the delivery prepare path.
   context.purgeExpired();
-  let evolution: Evolution | null = null;
   const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, () => evolution);
   evolution = new Evolution(
     evolutionRepository,
@@ -528,6 +574,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl.getState().userId,
     new BehaviorApproval(new SqliteBehaviorApprovalRepository(database)),
     configurationCatalog,
+    cognition,
+    createEvolutionGuidanceResolver(userControl, dataLifecycle, deps.credentials, deps.modelTransport),
+    () => currentCognitionModelIdentity(userControl.listCognitionModelProfiles()),
   );
   contextConfiguration.attachPackRetentionInvalidation(() => evolution.invalidatePackRetention());
   contextConfiguration.attachSelectionConfigurationInvalidation(() => evolution.invalidateForContextConfiguration());

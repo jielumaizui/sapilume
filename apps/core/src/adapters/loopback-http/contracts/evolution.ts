@@ -24,8 +24,28 @@ const EvaluationCreateBase = {
       .strict(),
   ]),
 };
-export const EvolutionEvaluationCreateCommandSchema = z.discriminatedUnion('intent', [
+export const EvolutionEvaluationCreateCommandSchema = z.union([
   z.object({ ...EvaluationCreateBase, intent: z.literal('NEW_CANDIDATE'), component: z.literal('CONTEXT_SELECTION_V1') }).strict(),
+  z
+    .object({
+      commandId: EvaluationCreateBase.commandId,
+      expectedCommandGeneration: EvaluationCreateBase.expectedCommandGeneration,
+      expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
+      intent: z.literal('NEW_CANDIDATE'),
+      component: z.literal('COGNITION_GUIDANCE_V1'),
+      inputScope: z.object({ kind: z.literal('DISCOVERED') }).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      commandId: EvaluationCreateBase.commandId,
+      expectedCommandGeneration: EvaluationCreateBase.expectedCommandGeneration,
+      expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
+      intent: z.literal('NEW_CANDIDATE'),
+      component: z.literal('COGNITION_RETRY_BUDGET_V1'),
+      inputScope: z.object({ kind: z.literal('DISCOVERED') }).strict(),
+    })
+    .strict(),
   z
     .object({
       ...EvaluationCreateBase,
@@ -174,6 +194,15 @@ export const EvolutionOverviewResponseSchema = z
     signalCount: z.number().int().nonnegative(),
     scanFailures: z.number().int().nonnegative(),
     scanErrorCode: z.string().nullable(),
+    activeTarget: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1']).nullable(),
+    cognitionRetry: z
+      .object({
+        userMaxRounds: z.number().int().min(1).max(3),
+        effectiveMaxRounds: z.number().int().min(1).max(3),
+        source: z.enum(['USER', 'APPROVED_POLICY']),
+      })
+      .strict()
+      .nullable(),
     policy: z
       .object({
         revision: z.number().int().nonnegative(),
@@ -248,6 +277,7 @@ export const EvolutionEvaluationDetailResponseSchema = z
     evaluation: z
       .object({
         evaluationId: z.string(),
+        target: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1']),
         state: z.string(),
         mode: z.enum(['OFFLINE', 'SHADOW']),
         intent: z.string(),
@@ -268,6 +298,17 @@ export const EvolutionEvaluationDetailResponseSchema = z
             ordinal: z.number().int(),
             unitId: z.string(),
             split: z.enum(['TRAINING', 'VERIFICATION']),
+            consumer: z.enum(['CONTEXT', 'CG_GUIDANCE', 'CG_RETRY']),
+            retryComparison: z
+              .object({
+                kind: z.enum(['INPUT_UNAVAILABLE', 'CENSORED', 'SAME_SUCCESS', 'RECOVERY_GAIN', 'RECOVERY_LOSS', 'REMAINED_FAILED']),
+                baselineAttempts: z.number().int().nonnegative().nullable(),
+                candidateAttempts: z.number().int().nonnegative().nullable(),
+                baselineLatencyMs: z.number().int().nonnegative().nullable(),
+                candidateLatencyMs: z.number().int().nonnegative().nullable(),
+              })
+              .strict()
+              .nullable(),
             leftContent: z.string().nullable(),
             rightContent: z.string().nullable(),
             judgmentId: z.string().nullable(),

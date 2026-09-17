@@ -15,6 +15,7 @@ it('shows settled shadow counts and an interrupted shadow reason without offerin
   const root = createRoot(container);
   const evaluation = {
     evaluationId: 'shadow-evaluation',
+    target: 'CONTEXT_SELECTION_V1',
     state: 'INSUFFICIENT',
     mode: 'SHADOW',
     intent: 'NEW_CANDIDATE',
@@ -66,6 +67,7 @@ it('submits a user judgment against the displayed evaluation and unit revisions'
   const detail = EvolutionEvaluationDetailResponseSchema.parse({
     evaluation: {
       evaluationId: 'offline-evaluation',
+      target: 'CONTEXT_SELECTION_V1',
       state: 'AWAITING_JUDGMENT',
       mode: 'OFFLINE',
       intent: 'NEW_CANDIDATE',
@@ -83,6 +85,8 @@ it('submits a user judgment against the displayed evaluation and unit revisions'
         ordinal: 0,
         unitId: 'unit-one',
         split: 'VERIFICATION',
+        consumer: 'CONTEXT',
+        retryComparison: null,
         leftContent: 'Baseline answer',
         rightContent: 'Candidate answer',
         judgmentId: null,
@@ -170,6 +174,8 @@ it('offers separate shadow observation and explicit approval for a passing candi
     revision: 11,
     commandGeneration: 1,
     remoteAttemptBudget: 0,
+    cognitionRetry: { userMaxRounds: 3, effectiveMaxRounds: 3, source: 'USER' },
+    activeTarget: 'CONTEXT_SELECTION_V1',
     signalCount: 12,
     scanFailures: 0,
     scanErrorCode: null,
@@ -191,6 +197,7 @@ it('offers separate shadow observation and explicit approval for a passing candi
   });
   const evaluation = {
     evaluationId: 'passing-evaluation',
+    target: 'CONTEXT_SELECTION_V1',
     state: 'PASS',
     mode: 'OFFLINE',
     intent: 'NEW_CANDIDATE',
@@ -206,10 +213,10 @@ it('offers separate shadow observation and explicit approval for a passing candi
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const render = (intent: string) =>
+  const render = (intent: string, target = 'CONTEXT_SELECTION_V1') =>
     root.render(
       <EvaluationDetail
-        detail={EvolutionEvaluationDetailResponseSchema.parse({ evaluation: { ...evaluation, intent }, units: [], nextOrdinal: null })}
+        detail={EvolutionEvaluationDetailResponseSchema.parse({ evaluation: { ...evaluation, intent, target }, units: [], nextOrdinal: null })}
         drafts={{}}
         setDrafts={() => undefined}
         busy={false}
@@ -243,6 +250,8 @@ it('offers separate shadow observation and explicit approval for a passing candi
       candidateId: 'new-candidate',
       expectedBaselineRevision: 5,
     });
+    await act(async () => render('NEW_CANDIDATE', 'COGNITION_GUIDANCE_V1'));
+    expect([...container.querySelectorAll('button')].some((button) => button.textContent === 'Start shadow observation')).toBe(true);
     await act(async () => render('RENEW_ACTIVE'));
     const renew = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Approve renewal with new evidence');
     if (renew === undefined) throw new Error('Renewal approval missing');
@@ -253,5 +262,140 @@ it('offers separate shadow observation and explicit approval for a passing candi
     await act(async () => root.unmount());
     container.remove();
     vi.restoreAllMocks();
+  }
+});
+
+it('shows actual retry evidence and lets the user approve the changed retry cap', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const activate = vi.spyOn(evolutionClient, 'activate').mockResolvedValue(undefined as never);
+  const startShadow = vi.spyOn(evolutionClient, 'startShadow').mockResolvedValue(undefined as never);
+  const overview = EvolutionOverviewResponseSchema.parse({
+    programmeId: 'programme',
+    enabled: true,
+    revision: 4,
+    commandGeneration: 3,
+    remoteAttemptBudget: 0,
+    cognitionRetry: { userMaxRounds: 3, effectiveMaxRounds: 3, source: 'USER' },
+    activeTarget: null,
+    signalCount: 0,
+    scanFailures: 0,
+    scanErrorCode: null,
+    policy: {
+      revision: 1,
+      state: 'BASELINE',
+      activeCandidateId: null,
+      activeEvaluationId: null,
+      activeApprovalId: null,
+      previousCandidateId: null,
+      previousEvaluationId: null,
+      previousApprovalId: null,
+      observationState: null,
+      reasonCode: null,
+      updatedAtMs: 1,
+    },
+    shadow: null,
+    nudge: null,
+  });
+  const detail = EvolutionEvaluationDetailResponseSchema.parse({
+    evaluation: {
+      evaluationId: 'retry-evaluation',
+      target: 'COGNITION_RETRY_BUDGET_V1',
+      state: 'PASS',
+      mode: 'OFFLINE',
+      intent: 'NEW_CANDIDATE',
+      candidateId: 'retry-candidate',
+      revision: 1,
+      validityGeneration: 1,
+      validUntilMs: 1000,
+      createdAtMs: 1,
+      result: null,
+      bundle: { cognition: { guidanceText: '', maxRetryRounds: 2 } },
+      baselineBudgetPercent: null,
+    },
+    units: [
+      {
+        ordinal: 0,
+        unitId: 'operation',
+        split: 'VERIFICATION',
+        consumer: 'CG_RETRY',
+        retryComparison: { kind: 'REMAINED_FAILED', baselineAttempts: 9, candidateAttempts: 6, baselineLatencyMs: 900, candidateLatencyMs: 600 },
+        leftContent: null,
+        rightContent: null,
+        judgmentId: null,
+        judgmentRevision: 0,
+        choice: null,
+        acceptabilityChoice: null,
+        candidateSide: null,
+      },
+    ],
+    nextOrdinal: null,
+  });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <EvaluationDetail
+          detail={detail}
+          drafts={{}}
+          setDrafts={() => undefined}
+          busy={false}
+          detailPaging={false}
+          loadMoreUnits={async () => undefined}
+          overview={overview}
+          mutate={async (operation) => {
+            await operation();
+            return true;
+          }}
+          label={(key) => evolutionText(key, 'en')}
+          stateLabel={(state) => state}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain('REMAINED_FAILED');
+    expect(container.textContent).toContain('Original attempts: 9');
+    expect(container.textContent).toContain('Candidate attempts: 6');
+    expect(container.textContent).toContain('Interpretation retry limit after failure (including first): 2');
+    const shadow = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Start shadow observation');
+    if (shadow === undefined) throw new Error('retry shadow action missing');
+    await act(async () => shadow.click());
+    expect(startShadow).toHaveBeenCalledWith({ commandId: expect.any(String), candidateId: 'retry-candidate', expectedBaselineRevision: 1 });
+    const button = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Approve for future Runs');
+    if (button === undefined) throw new Error('retry approval missing');
+    await act(async () => button.click());
+    expect(activate).toHaveBeenCalledWith(expect.objectContaining({ evaluationId: 'retry-evaluation' }));
+    await act(async () =>
+      root.render(
+        <EvaluationDetail
+          detail={{
+            ...detail,
+            evaluation: { ...detail.evaluation, intent: 'RENEW_ACTIVE', state: 'AWAITING_JUDGMENT' },
+            units: detail.units.map((unit) => ({
+              ...unit,
+              retryComparison: null,
+              leftContent: '{"kind":"FAILED","attempts":6}',
+            })),
+          }}
+          drafts={{}}
+          setDrafts={() => undefined}
+          busy={false}
+          detailPaging={false}
+          loadMoreUnits={async () => undefined}
+          overview={overview}
+          mutate={async () => true}
+          label={(key) => evolutionText(key, 'en')}
+          stateLabel={(state) => state}
+        />,
+      ),
+    );
+    expect(container.textContent).toContain('Continuation acceptability');
+    expect(container.textContent).toContain('Retry outcome facts');
+    expect(container.querySelector('select')).not.toBeNull();
+  } finally {
+    activate.mockRestore();
+    startShadow.mockRestore();
+    await act(async () => root.unmount());
+    container.remove();
   }
 });

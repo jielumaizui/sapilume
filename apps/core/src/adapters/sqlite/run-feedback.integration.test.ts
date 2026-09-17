@@ -588,8 +588,8 @@ describe('Run feedback owner transaction', () => {
       )?.feedback_ref,
     ).toBeNull();
     const shadowStart = { commandId: randomUUID(), candidateId: evaluation!.candidate_id, expectedBaselineRevision: 0 };
-    const shadow = core.stack.evolution.startContextShadow(shadowStart);
-    expect(core.stack.evolution.startContextShadow(shadowStart)).toEqual(shadow);
+    const shadow = core.stack.evolution.startShadow(shadowStart);
+    expect(core.stack.evolution.startShadow(shadowStart)).toEqual(shadow);
     const shadowDelivery = await core.stack.agentRuntime.requestContextForRun(
       {
         turnId: 'p4-shadow-turn',
@@ -628,8 +628,8 @@ describe('Run feedback owner transaction', () => {
     const shadowRevision = core.stack.evolution.overview().shadow?.revision;
     if (shadowRevision === undefined) throw new Error('shadow session revision missing');
     const shadowCancel = { commandId: randomUUID(), shadowId: shadow.shadowId, expectedSessionRevision: shadowRevision };
-    expect(core.stack.evolution.cancelContextShadow(shadowCancel)).toEqual({ cancelled: true });
-    expect(core.stack.evolution.cancelContextShadow(shadowCancel)).toEqual({ cancelled: true });
+    expect(core.stack.evolution.cancelShadow(shadowCancel)).toEqual({ cancelled: true });
+    expect(core.stack.evolution.cancelShadow(shadowCancel)).toEqual({ cancelled: true });
     expect(core.stack.evolution.overview().shadow).toBeNull();
     expect(core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId)?.state).toBe('CANCELLED');
     expect(core.stack.evolution.listEvaluations(null, 25, true).map((item) => item.evaluationId)).toEqual([shadow.shadowId]);

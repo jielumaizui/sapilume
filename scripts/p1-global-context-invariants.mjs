@@ -9,7 +9,7 @@ function hasAtomicContextCommit(contextOwner) {
   const currentAnswerPattern = new RegExp(
     [
       'const\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*this\\.dependencies\\.evidenceAnswer',
-      '\\.isCurrent\\(prepared\\.evidenceAnswer\\)\\s*\\?\\s*prepared\\s*:',
+      '\\.isCurrent\\(prepared\\.evidenceAnswer(?:,\\s*policyPayloadDigest)?\\)\\s*\\?\\s*prepared\\s*:',
       '\\s*downgradeStaleAnswer\\(prepared\\)\\s*;',
     ].join(''),
   );

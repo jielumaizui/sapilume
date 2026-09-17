@@ -60,7 +60,14 @@ describe('OpenAiCompatibleEmbeddingAdapter', () => {
     await subject.embed('first', { ...options(), attempt: { beforeSend, settle } });
     expect(beforeSend).toHaveBeenCalledTimes(1);
     expect(transport).toHaveBeenCalledTimes(1);
-    expect(settle).toHaveBeenCalledWith({ state: 'COMPLETED', inputTokens: 7, outputTokens: null, latencyMs: expect.any(Number), errorCode: null });
+    expect(settle).toHaveBeenCalledWith({
+      state: 'COMPLETED',
+      inputTokens: 7,
+      outputTokens: null,
+      latencyMs: expect.any(Number),
+      errorCode: null,
+      responseModelId: 'embed-v1',
+    });
     const blocked = new Error('BUDGET_EXHAUSTED');
     beforeSend.mockImplementationOnce(() => {
       throw blocked;
@@ -93,6 +100,7 @@ describe('OpenAiCompatibleEmbeddingAdapter', () => {
       outputTokens: null,
       latencyMs: expect.any(Number),
       errorCode: 'MODEL_REQUEST_TIMEOUT',
+      responseModelId: null,
     });
   });
 

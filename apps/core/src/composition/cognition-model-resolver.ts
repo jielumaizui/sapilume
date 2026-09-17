@@ -19,6 +19,18 @@ interface CognitionModelResolverDependencies {
   readonly adapterFor: (input: CognitionModelAdapterInput) => CognitionModelPort;
 }
 
+export function currentCognitionModelIdentity(profiles: readonly CognitionModelProfile[]) {
+  const profile = profiles.find((candidate) => candidate.role === 'LLM' && candidate.state === 'active');
+  return profile?.capabilityFingerprint === null || profile === undefined || profile.limits.kind !== 'LLM'
+    ? null
+    : {
+        profileId: profile.profileId,
+        profileGeneration: profile.generation,
+        destinationFingerprint: modelDestinationFingerprint(profile.destination),
+        capabilityFingerprint: profile.capabilityFingerprint,
+      };
+}
+
 /**
  * Builds the single production resolver used by Cognition. A null snapshot
  * selects the active LLM only long enough to freeze a new operation. Once a

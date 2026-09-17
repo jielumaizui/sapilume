@@ -5,11 +5,13 @@ import type { CognitionOperationRecord } from './cognition-persistence-contract.
 import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 
 /** Rechecks the exact profile and grant immediately before egress or an owner write. */
-export async function cognitionRemotePermissionStillValid(
-  dependencies: CognitionDependencies,
-  admission: CognitionAdmissionPolicy,
+export async function cognitionRemotePermissionValid(
+  dependencies: Pick<CognitionDependencies, 'modelResolver' | 'dataLifecycle' | 'userId'>,
   operation: CognitionOperationRecord,
-): Promise<boolean> {
+): Promise<{
+  readonly valid: boolean;
+  readonly modelMissing: boolean;
+}> {
   const snapshot = operation.permissionSnapshot;
   if (snapshot === null || !('contractVersion' in snapshot)) throw new CognitionStateCorrupt();
   const model = await dependencies.modelResolver(snapshot);
@@ -19,12 +21,24 @@ export async function cognitionRemotePermissionStillValid(
     scope: snapshot.permissionScope,
   });
   const grant = exactEligibleDataUseGrant(eligibility);
-  if (model !== null && grant?.permissionId === snapshot.permissionId && grant.generation === snapshot.permissionGeneration) return true;
+  return {
+    valid: model !== null && grant?.permissionId === snapshot.permissionId && grant.generation === snapshot.permissionGeneration,
+    modelMissing: model === null,
+  };
+}
+
+export async function cognitionRemotePermissionStillValid(
+  dependencies: CognitionDependencies,
+  admission: CognitionAdmissionPolicy,
+  operation: CognitionOperationRecord,
+): Promise<boolean> {
+  const status = await cognitionRemotePermissionValid(dependencies, operation);
+  if (status.valid) return true;
   if (operation.claimToken !== null) {
     admission.terminate(operation, operation.claimToken, {
       state: 'failed',
       finalResult: 'FAILED',
-      detailCode: model === null ? 'MODEL_PROFILE_SNAPSHOT_STALE' : 'MODEL_PERMISSION_SNAPSHOT_STALE',
+      detailCode: status.modelMissing ? 'MODEL_PROFILE_SNAPSHOT_STALE' : 'MODEL_PERMISSION_SNAPSHOT_STALE',
     });
   }
   return false;

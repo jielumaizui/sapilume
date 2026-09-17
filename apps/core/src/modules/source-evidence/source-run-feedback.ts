@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { RunFeedbackSourceRecord } from './source-evidence-contract.js';
-import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
+import type { SourceEvidenceRepository, UserCommandTypedKind } from './source-evidence-persistence-contract.js';
 import { sourceDigest, SourceEvidenceStateCorrupt, stableOriginKey, unicodeScalarLength } from './source-evidence-values.js';
-import { encodeTaskOutcomeFeedback, type TaskOutcomeFeedbackV1 } from './task-outcome-feedback.js';
+import { encodeTaskOutcomeFeedback, TaskOutcomeFeedbackV1Schema, type TaskOutcomeFeedbackV1 } from './task-outcome-feedback.js';
 import { encodePairedComparisonJudgment, type PairedComparisonJudgmentV1 } from './paired-comparison-judgment.js';
 import { encodeNudgeFeedback, type NudgeFeedbackV1 } from './nudge-feedback.js';
 import { encodeAcceptabilityJudgment, type AcceptabilityJudgmentV1 } from './acceptability-judgment.js';
@@ -115,7 +115,7 @@ export class SourceRunFeedback {
     readonly record: RunFeedbackSourceRecord;
     readonly fingerprint: string | null;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
+    readonly typedKind: UserCommandTypedKind;
   } | null {
     const receipt = this.repository.findUserCommandReceipt(commandId);
     if (receipt === null) return null;
@@ -160,6 +160,39 @@ export class SourceRunFeedback {
 
   findAcceptabilityJudgment(userId: string, judgmentId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
     return this.findVersionedCommand(userId, 'ACCEPTABILITY_JUDGMENT', judgmentId);
+  }
+
+  findCognitionCorrection(userId: string, commandId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, 'COGNITION_CORRECTION', commandId);
+  }
+
+  readEvolutionCorrection(commandId: string): string | null {
+    const payload = this.repository.readEvolutionCorrectionBody(commandId);
+    if (payload === null) return null;
+    const text = payload.toString('utf8');
+    const length = unicodeScalarLength(text);
+    if (!Buffer.from(text, 'utf8').equals(payload) || length === null || length < 1 || length > 4_000) throw new SourceEvidenceStateCorrupt();
+    return text;
+  }
+
+  readEvolutionFeedback(
+    commandId: string,
+  ): Pick<
+    TaskOutcomeFeedbackV1,
+    'feedbackId' | 'runIds' | 'primaryExposureId' | 'contextHelpfulness' | 'taskOutcome' | 'reasonCodes' | 'itemJudgments'
+  > | null {
+    const payload = this.repository.readEvolutionFeedbackBody(commandId);
+    if (payload === null) return null;
+    const feedback = TaskOutcomeFeedbackV1Schema.parse(JSON.parse(payload.toString('utf8')));
+    return {
+      feedbackId: feedback.feedbackId,
+      runIds: feedback.runIds,
+      primaryExposureId: feedback.primaryExposureId,
+      contextHelpfulness: feedback.contextHelpfulness,
+      taskOutcome: feedback.taskOutcome,
+      reasonCodes: feedback.reasonCodes,
+      itemJudgments: feedback.itemJudgments,
+    };
   }
 
   private findVersionedCommand(
@@ -224,17 +257,19 @@ export class SourceRunFeedback {
     readonly acceptabilityJudgmentId?: string;
     readonly nudgeFeedbackId?: string;
     readonly controlledInputId?: string;
+    readonly correctionId?: string;
     readonly expectedFeedbackRevision?: number;
     readonly fingerprint?: string;
   }): { readonly record: RunFeedbackSourceRecord; readonly created: boolean } {
     const payload = Buffer.from(input.text, 'utf8');
     if (
-      [input.feedbackId, input.judgmentId, input.acceptabilityJudgmentId, input.nudgeFeedbackId, input.controlledInputId].filter((id) => id !== undefined)
-        .length > 1
+      [input.feedbackId, input.judgmentId, input.acceptabilityJudgmentId, input.nudgeFeedbackId, input.controlledInputId, input.correctionId].filter(
+        (id) => id !== undefined,
+      ).length > 1
     ) {
       throw new RunFeedbackInvalid('Ambiguous typed command');
     }
-    let typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT' = 'PLAIN';
+    let typedKind: UserCommandTypedKind = 'PLAIN';
     let typedIdentity: string | undefined;
     let typedOrigin: string | undefined;
     let previous: { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null = null;
@@ -262,10 +297,18 @@ export class SourceRunFeedback {
       typedKind = 'CONTROLLED_CONTEXT_INPUT';
       typedIdentity = input.controlledInputId;
       typedOrigin = 'CONTROLLED_CONTEXT_INPUT';
+    } else if (input.correctionId !== undefined) {
+      typedKind = 'COGNITION_CORRECTION_V1';
+      typedIdentity = input.correctionId;
+      typedOrigin = 'COGNITION_CORRECTION';
+      previous = this.findCognitionCorrection(input.userId, input.correctionId);
     }
     const typed = typedKind !== 'PLAIN';
     let textSha256: string;
-    if (typed) {
+    if (typedKind === 'COGNITION_CORRECTION_V1') {
+      if (input.correctionId !== input.commandId) throw new RunFeedbackInvalid('Correction source must name its exact command');
+      textSha256 = this.textSha256(input.text);
+    } else if (typed) {
       let payload: unknown;
       try {
         payload = JSON.parse(input.text);
@@ -305,8 +348,12 @@ export class SourceRunFeedback {
     } else {
       textSha256 = this.textSha256(input.text);
     }
-    if (typed && (previous?.revisionSeq ?? 0) !== input.expectedFeedbackRevision) throw new RunFeedbackConflict();
+    if (typed && typedKind !== 'COGNITION_CORRECTION_V1' && (previous?.revisionSeq ?? 0) !== input.expectedFeedbackRevision) throw new RunFeedbackConflict();
     const existing = typed ? (previous?.record ?? null) : this.find(input.userId, input.commandId);
+    if (typedKind === 'COGNITION_CORRECTION_V1' && existing !== null) {
+      if (existing.sourceId !== input.sourceId || existing.textSha256 !== textSha256 || existing.lifecycleState !== 'ACTIVE') throw new RunFeedbackConflict();
+      return { record: existing, created: false };
+    }
     if (!typed && existing !== null) {
       if (existing.sourceId !== input.sourceId || existing.textSha256 !== textSha256) throw new RunFeedbackConflict();
       return { record: existing, created: false };
@@ -325,11 +372,13 @@ export class SourceRunFeedback {
             nativeSessionId: null,
             organization: {
               displayName:
-                input.controlledInputId !== undefined
-                  ? 'Controlled Context input'
-                  : input.nudgeFeedbackId === undefined
-                    ? 'Run feedback'
-                    : 'Improvement feedback',
+                input.correctionId !== undefined
+                  ? 'Cognition correction'
+                  : input.controlledInputId !== undefined
+                    ? 'Controlled Context input'
+                    : input.nudgeFeedbackId === undefined
+                      ? 'Run feedback'
+                      : 'Improvement feedback',
               observedPathHint: null,
             },
           })

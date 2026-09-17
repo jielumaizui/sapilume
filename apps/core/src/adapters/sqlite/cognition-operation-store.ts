@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { readCognitionFailureTraces } from './cognition-failure-trace-reader.js';
+import type { CognitionFailureTrace } from '../../modules/cognition/cognition-failure-trace.js';
 import { z } from 'zod';
 import { CognitionConsolidationJudgmentSchema } from '../../modules/cognition/cognition-consolidation-contract.js';
 import { CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
@@ -16,6 +18,10 @@ import type {
   CognitionExplicitCommandInsert,
   CognitionInterpretationInsert,
   CognitionModelCallInsert,
+  CognitionModelAttemptInsert,
+  CognitionModelAttemptSettlement,
+  CognitionModelAttemptSummary,
+  CognitionModelPreparation,
   CognitionOperationClaim,
   CognitionOperationInsert,
   CognitionOperationRecord,
@@ -27,6 +33,12 @@ import type {
 } from '../../modules/cognition/cognition-persistence-contract.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { type CognitionInterpretationRow, decodeCognitionInterpretationRow } from './cognition-interpretation-row-codec.js';
+import {
+  cognitionModelAttemptSummary,
+  hasUnsettledCognitionModelRound,
+  insertCognitionModelAttempt,
+  settleCognitionModelAttempt,
+} from './cognition-model-attempt-store.js';
 import { type CommandRow, commandFromRow, OPERATION_SELECT, type OperationJoinRow, operationFromRow } from './cognition-operation-row-codec.js';
 import { temporalColumns, temporalValidityFromRow } from './cognition-temporal-columns.js';
 import type { SqliteDatabase } from './database.js';
@@ -89,17 +101,26 @@ export class CognitionOperationStore {
         this.db.run(
           `INSERT INTO cg_operations
            (operation_id, trigger_id, operation_kind, state, input_digest, permission_snapshot_json,
+            policy_evaluation_id, policy_candidate_id, policy_validity_generation, policy_payload_digest, guidance_asset_id,
+            user_max_rounds, effective_max_rounds,
             interpretation_rounds, retry_count, due_at_ms, waiting_deadline_ms,
             last_error_code, claim_token, claimed_at_ms, lease_until_ms,
             result_revision_id, failure_code, created_at_ms, updated_at_ms, terminal_at_ms,
             started_at_ms, finished_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
           record.operationId,
           record.triggerId,
           record.operationKind,
           record.state,
           record.inputDigest,
           record.permissionSnapshot === null ? null : JSON.stringify(record.permissionSnapshot),
+          record.policyEvaluationId ?? null,
+          record.policyCandidateId ?? null,
+          record.policyValidityGeneration ?? null,
+          record.policyPayloadDigest ?? null,
+          record.guidanceAssetId ?? null,
+          record.userMaxRounds ?? null,
+          record.effectiveMaxRounds ?? null,
           record.interpretationRounds,
           record.retryCount,
           record.nextRunAtMs,
@@ -125,16 +146,17 @@ export class CognitionOperationStore {
     this.requireOne(
       this.db.run(
         `INSERT INTO cg_explicit_commands
-           (command_id, operation_id, channel, command_kind, command_text,
+           (command_id, operation_id, channel, command_kind, command_text, use_for_evolution,
             caller_idempotency_key, agent_registration_id, target_hint_json, target_cognition_id, final_result,
             final_cognition_id, final_detail_code, notification_delivered_at_ms,
             created_at_ms, finalized_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.commandId,
         record.operationId,
         record.channel,
         record.kind,
         record.commandText,
+        record.useForEvolution ? 1 : 0,
         record.callerIdempotencyKey,
         record.agentRegistrationId,
         record.targetHint === null ? null : JSON.stringify(record.targetHint),
@@ -149,9 +171,33 @@ export class CognitionOperationStore {
     );
   }
 
+  redactEvolutionCorrectionText(commandId: string): void {
+    this.requireOne(
+      this.db.run(
+        "UPDATE cg_explicit_commands SET command_text = '' WHERE command_id = ? AND command_kind = 'CORRECT' AND use_for_evolution = 1 AND command_text <> ''",
+        commandId,
+      ),
+    );
+  }
+
+  creationOperationForRevision(revisionId: string): string | null {
+    return (
+      this.db.get<{ operationId: string }>('SELECT created_by_operation_id AS operationId FROM cg_revisions WHERE cognitive_revision_id = ?', revisionId)
+        ?.operationId ?? null
+    );
+  }
+
   getOperation(operationId: string): CognitionOperationRecord | null {
     const row = this.db.get<OperationJoinRow>(`${OPERATION_SELECT} WHERE operation.operation_id = ?`, operationId);
     return row === undefined ? null : operationFromRow(row);
+  }
+
+  listEvolutionFailureTraces(limit: number): readonly CognitionFailureTrace[] {
+    return readCognitionFailureTraces(this.db, limit);
+  }
+
+  listEvolutionFailureTracesAfter(afterSeq: number, limit: number): readonly CognitionFailureTrace[] {
+    return readCognitionFailureTraces(this.db, limit, afterSeq);
   }
 
   findCommandByIdempotency(channel: string, callerIdempotencyKey: string): CognitionCommandRecord | null {
@@ -283,19 +329,31 @@ export class CognitionOperationStore {
 
   recoverExpiredClaims(nowMs: number, errorCode: string): number {
     const nonTerminal = NON_TERMINAL_STATES.map(() => '?').join(', ');
-    return this.db.run(
-      `UPDATE cg_operations
+    return this.db.transaction(() => {
+      this.db.run(
+        `UPDATE cg_model_attempt_facts
+         SET state = 'UNKNOWN', error_code = 'MODEL_ATTEMPT_UNSETTLED', settled_at_ms = ?
+         WHERE state = 'SENT' AND operation_id IN (
+           SELECT operation_id FROM cg_operations
+           WHERE claim_token IS NOT NULL AND lease_until_ms <= ? AND state = 'interpreting'
+         )`,
+        nowMs,
+        nowMs,
+      );
+      return this.db.run(
+        `UPDATE cg_operations
        SET claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL,
            due_at_ms = ?, last_error_code = ?, updated_at_ms = ?,
            state = CASE WHEN state = 'interpreting' THEN 'retry_pending' ELSE state END
        WHERE claim_token IS NOT NULL AND lease_until_ms <= ?
          AND state IN (${nonTerminal})`,
-      nowMs,
-      errorCode,
-      nowMs,
-      nowMs,
-      ...NON_TERMINAL_STATES,
-    ).changes;
+        nowMs,
+        errorCode,
+        nowMs,
+        nowMs,
+        ...NON_TERMINAL_STATES,
+      ).changes;
+    });
   }
 
   transitionOperation(operationId: string, claimToken: string, transition: CognitionOperationTransition): boolean {
@@ -449,9 +507,10 @@ export class CognitionOperationStore {
            (model_call_id, operation_id, round_no, http_attempts, repair_used,
             latency_ms, status, error_code, call_kind, model_profile_fingerprint,
             input_token_count, output_token_count, cost_microunits,
+            input_binding_digest, attempt_limit, repair_limit, usage_completeness,
             window_content_result_json, window_boundary_review_json,
             consolidation_judgment_json, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.modelCallId,
         record.operationId,
         record.roundNo,
@@ -465,12 +524,46 @@ export class CognitionOperationStore {
         record.inputTokenCount,
         record.outputTokenCount,
         record.costMicrounits,
+        record.inputBindingDigest ?? null,
+        record.attemptLimit ?? null,
+        record.repairLimit ?? null,
+        record.usageCompleteness ?? 'UNAVAILABLE',
         record.windowContentResult === null ? null : JSON.stringify(record.windowContentResult),
         record.windowBoundaryReview === null ? null : JSON.stringify(record.windowBoundaryReview),
         record.consolidationJudgment === null ? null : JSON.stringify(record.consolidationJudgment),
         record.createdAtMs,
       ),
     );
+  }
+
+  freezeModelPreparation(operationId: string, claimToken: string, preparation: CognitionModelPreparation): boolean {
+    return (
+      this.db.run(
+        `UPDATE cg_operations SET model_preparation_json = ?, updated_at_ms = ?
+       WHERE operation_id = ? AND claim_token = ? AND model_preparation_json IS NULL
+         AND state IN ('target_resolved', 'retry_pending')`,
+        JSON.stringify(preparation),
+        Date.now(),
+        operationId,
+        claimToken,
+      ).changes === 1
+    );
+  }
+
+  insertModelAttempt(record: CognitionModelAttemptInsert): void {
+    insertCognitionModelAttempt(this.db, record);
+  }
+
+  settleModelAttempt(attemptId: string, settlement: CognitionModelAttemptSettlement): void {
+    settleCognitionModelAttempt(this.db, attemptId, settlement);
+  }
+
+  modelAttemptSummary(modelCallId: string): CognitionModelAttemptSummary {
+    return cognitionModelAttemptSummary(this.db, modelCallId);
+  }
+
+  hasUnsettledModelRound(operationId: string): boolean {
+    return hasUnsettledCognitionModelRound(this.db, operationId);
   }
 
   successfulModelOutput(operationId: string): CognitionSuccessfulModelOutput | null {

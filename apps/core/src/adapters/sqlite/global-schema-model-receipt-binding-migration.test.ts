@@ -34,29 +34,29 @@ function version21Repository() {
     subjectKey: null,
   });
   for (const operationId of ['operation-1', 'operation-2']) {
-    repository.insertOperation({
+    database.run(
+      `INSERT INTO cg_operations (
+         operation_id, trigger_id, operation_kind, state, input_digest,
+         interpretation_rounds, retry_count, claim_token, claimed_at_ms, lease_until_ms,
+         created_at_ms, updated_at_ms
+       ) VALUES (?, 'trigger-1', 'INTERPRETATION', 'applying', ?, 1, 0, ?, 1, 10, 1, 1)`,
       operationId,
-      operationKind: 'INTERPRETATION',
-      triggerId: 'trigger-1',
-      state: 'applying',
-      inputDigest: operationId,
-      permissionSnapshot: null,
-      interpretationRounds: 1,
-      retryCount: 0,
-      nextRunAtMs: null,
-      waitingDeadlineMs: null,
-      lastErrorCode: null,
-      claimToken: `claim-${operationId}`,
-      claimedAtMs: 1,
-      leaseUntilMs: 10,
-      resultRevisionId: null,
-      failureCode: null,
-      createdAtMs: 1,
-      updatedAtMs: 1,
-      terminalAtMs: null,
-    });
+      operationId,
+      `claim-${operationId}`,
+    );
   }
   return { database, repository };
+}
+
+function insertVersion21ModelCall(database: ReturnType<typeof databaseAt>, modelCallId: string, operationId: string): void {
+  database.run(
+    `INSERT INTO cg_model_calls (
+       model_call_id, operation_id, round_no, http_attempts, repair_used,
+       latency_ms, status, call_kind, created_at_ms
+     ) VALUES (?, ?, 1, 1, 0, 1, 'SUCCEEDED', 'INTERPRETATION', 1)`,
+    modelCallId,
+    operationId,
+  );
 }
 
 const modelCall = (modelCallId: string, operationId: string) => ({
@@ -205,9 +205,9 @@ describe('migration 0022 Cognition model receipt binding', () => {
   });
 
   it('fails closed instead of legitimizing replayed operation rounds', () => {
-    const { database, repository } = version21Repository();
-    repository.insertModelCall(modelCall('call-1', 'operation-1'));
-    repository.insertModelCall(modelCall('call-replay', 'operation-1'));
+    const { database } = version21Repository();
+    insertVersion21ModelCall(database, 'call-1', 'operation-1');
+    insertVersion21ModelCall(database, 'call-replay', 'operation-1');
 
     expect(() => runMigrations(database, defaultMigrationsDir)).toThrow();
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 21 });
@@ -221,7 +221,7 @@ describe('migration 0022 Cognition model receipt binding', () => {
 
   it('fails closed on a foreign interpretation receipt before publishing version 22', () => {
     const { database, repository } = version21Repository();
-    repository.insertModelCall(modelCall('call-1', 'operation-1'));
+    insertVersion21ModelCall(database, 'call-1', 'operation-1');
     repository.insertInterpretation({
       interpretationId: 'foreign',
       operationId: 'operation-2',

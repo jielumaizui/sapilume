@@ -7,6 +7,7 @@ export interface ResumableCognitionCommand {
   readonly expectedRevisionId: string;
   readonly idempotencyKey: string;
   readonly sessionId: string;
+  readonly useForEvolution?: boolean;
 }
 
 type StoredCommands = Record<string, ResumableCognitionCommand>;
@@ -41,15 +42,16 @@ function readCommands(): StoredCommands {
     return Object.fromEntries(
       Object.entries(value).filter((entry): entry is [string, ResumableCognitionCommand] => {
         const command: unknown = entry[1];
+        if (command === null || typeof command !== 'object') return false;
+        const saved = command as Record<string, unknown>;
         return (
-          command !== null &&
-          typeof command === 'object' &&
-          (Reflect.get(command, 'action') === 'CORRECT' || Reflect.get(command, 'action') === 'FORGET') &&
-          typeof Reflect.get(command, 'commandText') === 'string' &&
-          Reflect.get(command, 'cognitionId') === entry[0] &&
-          typeof Reflect.get(command, 'expectedRevisionId') === 'string' &&
-          typeof Reflect.get(command, 'idempotencyKey') === 'string' &&
-          typeof Reflect.get(command, 'sessionId') === 'string'
+          (saved.action === 'CORRECT' || saved.action === 'FORGET') &&
+          typeof saved.commandText === 'string' &&
+          saved.cognitionId === entry[0] &&
+          typeof saved.expectedRevisionId === 'string' &&
+          typeof saved.idempotencyKey === 'string' &&
+          typeof saved.sessionId === 'string' &&
+          (saved.useForEvolution === undefined || typeof saved.useForEvolution === 'boolean')
         );
       }),
     );

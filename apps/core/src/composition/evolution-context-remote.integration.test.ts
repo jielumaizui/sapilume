@@ -12,6 +12,7 @@ import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort } from '../test-support/core-start-fixture.js';
 import { loopbackHttp } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
+import { verifyMixedContextRetryRenewal } from './evolution-mixed-renewal-fixture.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -26,6 +27,7 @@ const cognitionTransport: ModelTransport = async (_url, init) => {
   const request = JSON.parse(body.messages[1]!.content) as { spans: Array<{ spanId: string; sourceRevisionId: string; text: string }> };
   const span = request.spans[0];
   if (span === undefined) throw new Error('synthetic cognition span missing');
+  if (span.text.includes('persistent transport failure')) return new Response('', { status: 503 });
   return new Response(
     JSON.stringify({
       model: body.model,
@@ -196,7 +198,7 @@ async function verifyRemoteShadowDeletionRace(input: {
   candidateId: string;
   holdEmbedding: (hold: { readonly entered: () => void; readonly release: Promise<void> } | null) => void;
 }): Promise<void> {
-  const shadow = input.core.stack.evolution.startContextShadow({
+  const shadow = input.core.stack.evolution.startShadow({
     commandId: randomUUID(),
     candidateId: input.candidateId,
     expectedBaselineRevision: 0,
@@ -620,7 +622,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
   }
   expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluation!.evaluation_id)).toEqual({ state: 'PASS' });
   const beforeShadowCalls = embeddingCalls.length;
-  const shadow = core.stack.evolution.startContextShadow({
+  const shadow = core.stack.evolution.startShadow({
     commandId: randomUUID(),
     candidateId: evaluation!.candidate_id!,
     expectedBaselineRevision: 0,
@@ -650,7 +652,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
   expect(embeddingCalls).toHaveLength(beforeShadowCalls + 2);
   const shadowRevision = core.stack.evolution.overview().shadow?.revision;
   if (shadowRevision === undefined) throw new Error('remote shadow revision missing');
-  core.stack.evolution.cancelContextShadow({ commandId: randomUUID(), shadowId: shadow.shadowId, expectedSessionRevision: shadowRevision });
+  core.stack.evolution.cancelShadow({ commandId: randomUUID(), shadowId: shadow.shadowId, expectedSessionRevision: shadowRevision });
   await verifyRemoteShadowDeletionRace({
     core,
     userId,
@@ -827,6 +829,77 @@ it('replays exact and controlled native Source input and accounts for shared rem
     state: 'ACTIVE',
     active_evaluation_id: requalification.evaluationId,
   });
+});
+
+it('renews an approved Context and retry bundle with new evidence for both consumers', async () => {
+  const { core, userId, connection, captureGrant, recordNativeUnit } = await startRemoteContextCore();
+  for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'mixed-first');
+  const controlled = captureControlledContextSource({
+    core,
+    userId,
+    agentRegistrationId: connection.agentRegistrationId,
+    captureGeneration: captureGrant.generation,
+    taskText: 'Mixed Context candidate query',
+  });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  const programmeId = core.stack.evolution.summary().programmeId;
+  if (programmeId === null) throw new Error('mixed programme missing');
+  core.stack.dataLifecycle.grantUse({
+    useKind: 'EVOLUTION_ANALYSIS',
+    userId,
+    scope: exactDataUseScope({ operation: programmeId, agent: connection.agentRegistrationId }),
+  });
+  const overview = core.stack.evolution.overview();
+  const created = core.stack.evolution.createContextEvaluation({
+    commandId: randomUUID(),
+    intent: 'NEW_CANDIDATE',
+    component: 'CONTEXT_SELECTION_V1',
+    inputScope: {
+      kind: 'CONTROLLED_NEW',
+      sourceId: controlled.sourceId,
+      sourceRevisionId: controlled.sourceRevisionId,
+      evidenceSpanId: controlled.evidenceSpanId,
+    },
+    expectedCommandGeneration: overview.commandGeneration,
+    expectedBaselineRevision: overview.policy!.revision,
+  });
+  for (let pass = 0; pass < 120; pass += 1) {
+    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] })) === 0) break;
+  }
+  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  const units = core.stack.db.all<{ unit_id: string }>('SELECT unit_id FROM ev_evaluation_units WHERE evaluation_id = ?', created.evaluationId);
+  for (const unit of units) {
+    const revision = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId);
+    if (revision === undefined) throw new Error('mixed Context revision missing');
+    core.stack.evolution.recordPairedJudgment({
+      userId,
+      commandId: randomUUID(),
+      expectedEvaluationRevision: revision.revision,
+      expectedJudgmentRevision: 0,
+      judgment: {
+        kind: 'PairedComparisonJudgmentV1',
+        judgmentId: randomUUID(),
+        evaluationId: created.evaluationId,
+        unitId: unit.unit_id,
+        validityGeneration: 1,
+        choice: 'TIE',
+        note: '',
+        reportedBy: 'USER',
+      },
+    });
+  }
+  const ready = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId);
+  if (ready === undefined) throw new Error('mixed Context approval missing');
+  core.stack.evolution.activateContext({
+    commandId: randomUUID(),
+    evaluationId: created.evaluationId,
+    expectedProgrammeRevision: core.stack.evolution.summary().revision,
+    expectedEvaluationRevision: ready.revision,
+    expectedPolicyRevision: overview.policy!.revision,
+  });
+  const initialTime = Date.now();
+  vi.spyOn(Date, 'now').mockReturnValue(initialTime);
+  await verifyMixedContextRetryRenewal(core, userId, programmeId, recordNativeUnit);
 });
 
 it('qualifies a changed Context policy and previews both QA arms across the daily remote budget', async () => {

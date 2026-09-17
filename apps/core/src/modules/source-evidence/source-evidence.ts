@@ -33,7 +33,13 @@ import {
   type SourceRecord,
   type SourceRevisionRecord,
 } from './source-evidence-contract.js';
-import type { ExactQuoteResolution, SourceEvidenceRepository, SourceRepresentationRecord, SourceSpanCursor } from './source-evidence-persistence-contract.js';
+import type {
+  ExactQuoteResolution,
+  SourceEvidenceRepository,
+  SourceRepresentationRecord,
+  SourceSpanCursor,
+  UserCommandTypedKind,
+} from './source-evidence-persistence-contract.js';
 import {
   ConfigurationStoreMissing,
   sourceDigest as digest,
@@ -52,7 +58,7 @@ import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import type { OfficeParsePort } from './source-parsers.js';
 import { SourceRunFeedback } from './source-run-feedback.js';
 import { type SourceSpanNativeLocator, SourceSpanNativeLocatorSchema } from './source-span-locators.js';
-import { TaskOutcomeFeedbackV1Schema, type TaskOutcomeFeedbackV1 } from './task-outcome-feedback.js';
+import type { TaskOutcomeFeedbackV1 } from './task-outcome-feedback.js';
 import { PairedComparisonJudgmentV1Schema, type PairedComparisonJudgmentV1 } from './paired-comparison-judgment.js';
 import { NudgeFeedbackV1Schema, type NudgeFeedbackV1 } from './nudge-feedback.js';
 import { AcceptabilityJudgmentV1Schema, type AcceptabilityJudgmentV1 } from './acceptability-judgment.js';
@@ -673,7 +679,7 @@ export class SourceEvidence {
   ): readonly {
     readonly acceptedSeq: number;
     readonly commandId: string;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
+    readonly typedKind: UserCommandTypedKind;
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;
@@ -697,18 +703,11 @@ export class SourceEvidence {
     TaskOutcomeFeedbackV1,
     'feedbackId' | 'runIds' | 'primaryExposureId' | 'contextHelpfulness' | 'taskOutcome' | 'reasonCodes' | 'itemJudgments'
   > | null {
-    const payload = this.repository.readEvolutionFeedbackBody(commandId);
-    if (payload === null) return null;
-    const feedback = TaskOutcomeFeedbackV1Schema.parse(JSON.parse(payload.toString('utf8')));
-    return {
-      feedbackId: feedback.feedbackId,
-      runIds: feedback.runIds,
-      primaryExposureId: feedback.primaryExposureId,
-      contextHelpfulness: feedback.contextHelpfulness,
-      taskOutcome: feedback.taskOutcome,
-      reasonCodes: feedback.reasonCodes,
-      itemJudgments: feedback.itemJudgments,
-    };
+    return this.runFeedback.readEvolutionFeedback(commandId);
+  }
+
+  readEvolutionCorrection(commandId: string): string | null {
+    return this.runFeedback.readEvolutionCorrection(commandId);
   }
 
   readPairedJudgment(sourceRevisionId: string): PairedComparisonJudgmentV1 | null {

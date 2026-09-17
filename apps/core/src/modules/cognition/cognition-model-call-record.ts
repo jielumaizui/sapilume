@@ -28,6 +28,14 @@ export function cognitionModelCallRecord(
     readonly profileGeneration: number;
     readonly callKind?: CognitionModelCallInsert['callKind'];
     readonly outcome: ModelCallOutcome;
+    readonly inputBindingDigest?: string | null;
+    readonly attemptLimit?: number | null;
+    readonly repairLimit?: number | null;
+    readonly attemptSummary?: {
+      readonly inputTokens: number | null;
+      readonly outputTokens: number | null;
+      readonly completeness: CognitionModelCallInsert['usageCompleteness'];
+    };
     readonly createdAtMs: number;
   },
   output: Partial<Pick<CognitionModelCallInsert, 'windowContentResult' | 'windowBoundaryReview' | 'consolidationJudgment'>> = {
@@ -44,9 +52,13 @@ export function cognitionModelCallRecord(
     modelProfileFingerprint: createHash('sha256').update(`${input.profileId}\u0000${input.profileGeneration}`, 'utf8').digest('hex'),
     ...input.outcome,
     callKind: input.callKind ?? 'INTERPRETATION',
-    inputTokenCount: null,
-    outputTokenCount: null,
+    inputTokenCount: input.attemptSummary?.inputTokens ?? null,
+    outputTokenCount: input.attemptSummary?.outputTokens ?? null,
     costMicrounits: null,
+    inputBindingDigest: input.inputBindingDigest ?? null,
+    attemptLimit: input.attemptLimit ?? null,
+    repairLimit: input.repairLimit ?? null,
+    usageCompleteness: input.attemptSummary?.completeness ?? 'UNAVAILABLE',
     windowContentResult: output.windowContentResult ?? null,
     windowBoundaryReview: output.windowBoundaryReview ?? null,
     consolidationJudgment: output.consolidationJudgment ?? null,

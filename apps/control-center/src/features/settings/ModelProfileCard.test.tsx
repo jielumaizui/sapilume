@@ -752,6 +752,24 @@ describe('ModelProfileCard', () => {
     expect(container.querySelector('[data-testid="model-profile-state"]')?.textContent).toContain('Verified');
   });
 
+  it('offers a separate proposal grant only for a verified LLM', async () => {
+    const verified = { ...VERIFIED_PROFILE, state: 'verified' as const, remoteProcessingGrants: [] };
+    const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
+    vi.spyOn(userControlClient, 'modelProfile').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_PROPOSAL'] });
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={verified} />));
+    expect(container.querySelector('[data-testid="model-evolution-proposal-grant-required"]')).not.toBeNull();
+    await click(button(container, 'Grant proposal generation'));
+    expect(grant).toHaveBeenCalledWith(
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'LLM',
+        modelPurpose: 'EVOLUTION_PROPOSAL',
+        profileGeneration: verified.generation,
+      }),
+    );
+    expect(container.querySelector('[data-testid="model-evolution-proposal-grant-required"]')).toBeNull();
+  });
+
   it('edits the Reranker candidate limit and grants only the exact RERANK purpose', async () => {
     const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...RERANKER_PROFILE, state: 'candidate' });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);

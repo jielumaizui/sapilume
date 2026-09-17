@@ -34,6 +34,7 @@ export interface BrowserCognitionCommandInput {
   readonly commandText: string;
   readonly callerIdempotencyKey: string;
   readonly targetHint: CognitionTargetHint | null;
+  readonly useForEvolution?: boolean;
 }
 
 export interface ConnectorCognitionCommandInput {
@@ -97,6 +98,7 @@ export class ApplicationCommandRouter {
         callerIdempotencyKey: input.callerIdempotencyKey,
         agentRegistrationId: null,
         targetHint: input.targetHint,
+        useForEvolution: input.useForEvolution ?? false,
       });
       return this.driveAndProject(admitted.receipt.operationId, admitted.claim);
     });

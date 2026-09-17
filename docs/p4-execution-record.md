@@ -1,9 +1,9 @@
 # Sapilume P4 执行记录
 
-> 当前执行投影：`P4_03_IMPLEMENTED / P4_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0039 / CONNECTOR_V15`
+> 当前执行投影：`P4_04_IMPLEMENTED / P4_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0040 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_03_IMPLEMENTED","nextSlice":"P4_04_NOT_STARTED","migrationRange":"0001-0039","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_04_IMPLEMENTED","nextSlice":"P4_05_NOT_STARTED","migrationRange":"0001-0040","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P4 产品施工的实际进度与证据。设计真值为桌面蓝图中的 P4 详细设计修订 3；执行顺序为同日 P4 实施计划。计划、旧候选测试和文件存在不等于功能已实现。
@@ -32,7 +32,7 @@
 | 01 | 反馈、Context 保护与解释 | IMPLEMENTED | schema 0037、原 owner 读写链及 Run Inspector 已落地；本节记录本地切片验收 |
 | 02 | 首个完整 Context Evolution 闭环 | IMPLEMENTED | 0038、真实反馈→候选→盲评→批准→下一Run消费→观察/回退、两代与续评、删除/恢复已通过本地验收；平台验证仍独立 |
 | 03 | 完整 Context 对照/远程执行/shadow | IMPLEMENTED | 0039、EXACT_SOURCE/受控输入、两arm远程preview、QA资格、attempt/预算/shadow与退出反例完成本地验收；平台和真实内容独立 |
-| 04 | CG guidance 与失败重试预算 | NOT_STARTED | 需 03 完整通过 |
+| 04 | CG guidance 与失败重试预算 | IMPLEMENTED | 0040、真实CG调用事实、guidance提案/对照/批准/消费与失败前缀重试评价、组合续评、删除/恢复已通过本地验收；平台和真实用户内容独立 |
 | 05 | UC 上的 LLM 路线 | NOT_STARTED | 需 04 完整通过 |
 | 06 | 提示频率与整包生命周期 | NOT_STARTED | 需 05 完整通过 |
 | 07 | 产品成熟度与界面完整性 | NOT_STARTED | 需 06 完整通过 |
@@ -105,3 +105,28 @@ shadow 只在正常 Run 捕获既有结果，不额外从 Hook 发模型请求�
 | Web/性能 | 稳定runtime构建后P4两条真实Chromium路径2/2；P4性能leaf以真实Core/SQLite/HTTP通过，策略读取p95 0.106ms、p99 0.226ms（门限5/10ms）；入口gzip 143358/143360字节 |
 
 这些结果只证明本机隔离合成数据和测试模型响应。真实远程费用/用户内容、当前用户Agent profile、平台候选、用户视觉签收、push、cutover、production signing与release仍各按原授权边界处理。下一命令按计划§8进入P4-04：先在原CG operation/model-call owner完成0040事实、冻结binding和只读preview，再接guidance候选与真实失败序列的重试预算。
+
+## 7. P4-04 Cognition guidance 与失败重试预算本地闭合
+
+本片目标按计划§8固定：从获准纠正生成具体guidance，由原interpretation消费；仅用真实完整失败序列比较1—3轮的重试cap。施工顺序为0040与CG真实事实/只读preview、EV提案和独立评价、重试前缀比较、同一整包的批准/消费/观察/恢复及界面。P4-04已完成本地切片验收；P4-05尚未开始。
+
+| 必须删除的旧路径 | 原owner与真实consumer | 退出证据 |
+| --- | --- | --- |
+| D12 每次retry读取当前配置/profile/guidance，成功后仍追加解释轮 | CG operation/模型prepare与原interpretation | 创建时冻结有效cap，首次prepare冻结模型与输入；成功仅apply，失败按已发生轮次推进 |
+| D13 新调用usage恒null、仅终态call汇总HTTP attempt | 原CG adapter、model-call及operation附属attempt事实 | 每次发送前记录占用，失败保留已知usage与UNKNOWN；新call真实reported tokens及完整性，旧null仍为历史unknown |
+| D14 prompt复制或preview写CG head/coverage/index | CG唯一prompt builder与只读preview，EV仅持结果refs | 固定安全规则不被guidance覆盖；preview零业务效果；训练来源删除清asset正文并失效 |
+
+本片已按原owner完成0040与两种真实consumer。CG operation创建时冻结策略与失败重试上限，首次prepare冻结exact模型、输入和时间；每次HTTP发送在CG attempt表占用并结算已知用量，崩溃未终态保留UNKNOWN。唯一prompt builder承接production、synthetic smoke与只读preview；首次成功直接apply，临时失败才按冻结上限续轮。EV只读获准纠正与完整终态失败序列：guidance由明确勾选的CORRECT、独立训练/验证cut及真实远程proposal生成，经两arm preview和用户盲评后批准；重试候选只用相同输入绑定的真实前缀证明收益，删掉较高cap的实际晚轮恢复会FAIL，未发生的更高轮次记CENSORED。批准后原CG消费该bundle，观察、shadow、续评、删除与重新取得资格沿原EV/DL/UC owner运作，不新增第二模型client或状态机。
+
+真实组合链覆盖guidance批准→在该guidance下用13条完整CG失败/成功序列批准2轮cap→在同一完整bundle下以13条新序列续评guidance和retry→用户判断/再批准→下一CG真实使用→三次明确纠正触发退回上一代→删除原guidance训练Source立即暂停并清除asset正文。纯retry链另覆盖新证据续评、Source删除后的重新取得资格、零远程预算shadow、晚轮恢复反例和用户max_rounds变化。真实浏览器从13条Core/SQLite CG操作产生失败证据，批准后下一条失败命令确实只产生2轮、6个HTTP attempt事实；另两条P4 Context/授权浏览器旅程保持通过。
+
+| P4-04 验收项 | 当前实测结果 |
+| --- | --- |
+| G/F局部 | 锁定Node 24.19.0 / pnpm 10.30.3；根`test` exit 0：Core 347文件通过、16条件跳过，2314通过/423条件跳过；Control Center 70文件、463通过；六Connector和shared bridge通过。`typecheck`、`check:source-quality` exit 0。 |
+| T05/T06/T08 | CG attempt/部分usage/崩溃孤儿、真实proposal、两arm只读preview、9attempt上限、独立用户判断、相同bundle续评、late recovery回退、Source清除和restore回归由Core/SQLite集成及原owner单测覆盖。 |
+| T07 | 稳定runtime构建后，`p4-cognition-retry.spec.ts`、`p4-evolution-lifecycle.spec.ts`、`p4-evolution.spec.ts`真实Chromium 3/3通过；浏览器前置Google Chrome没有fallback。 |
+| M | `check:p2-restore-schema`：158个分类对象、182个索引/触发器通过；`test:p2-portable`通过且8/8原变异被杀；`test:p2-restore`通过且13/13原变异被杀。 |
+| I | 完整`check:p1-global-invariants`最终exit 0：原adverse behavior、526/526 mutation杀变异及末尾P1静态检查均PASS。五处旧mutation定位已在原测试owner重锚，CT提交检查器识别现役policy digest参数并以新反例确认错误提交值仍会失败。 |
+| 性能 | 根P4 Context性能leaf仍通过，策略读取p95 0.177ms、p99 0.233ms；当前叶只覆盖Context，P4-08按计划扩至五个consumer与完整1000 Run分母。 |
+
+首次浏览器复跑曾因根`test`的干净构建移除`stable-runtime`而在fixture启动时ENOENT；执行既定`build:stable-runtime`后原三条测试3/3通过，没有放宽断言。全局门第一轮将526个变异全部杀死，但末尾静态检查器未识别CT现役`isCurrent(..., policyPayloadDigest)`调用；修正检查器并补正确/错误提交值反例后，完整命令第二轮以526/526及末尾静态PASS返回exit 0。真实远程费用/用户内容、当前用户Agent profile、平台候选、用户视觉签收、push、cutover、production signing与release均未由本机合成结果代签。

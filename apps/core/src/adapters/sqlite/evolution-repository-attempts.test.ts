@@ -94,6 +94,7 @@ it('charges each physical send once and does not refund interrupted or duplicate
     unitKey: 'unit',
     arm: 'SHARED' as const,
     callKind: 'QUERY_EMBEDDING' as const,
+    roundNo: 1,
     ordinal,
     profileId: 'embedding',
     profileGeneration: 2,
@@ -146,6 +147,7 @@ it('cancels an offline evaluation by revision without losing a sent attempt or a
     unitKey: 'unit',
     arm: 'SHARED' as const,
     callKind: 'QUERY_EMBEDDING' as const,
+    roundNo: 1,
     ordinal: 1,
     profileId: 'embedding',
     profileGeneration: 2,
@@ -198,6 +200,7 @@ it('holds the UTC budget highwater on clock rollback and respects a lowered cap'
     unitKey: 'unit',
     arm: 'SHARED' as const,
     callKind: 'QUERY_EMBEDDING' as const,
+    roundNo: 1,
     profileId: 'embedding',
     profileGeneration: 2,
     permissionId: 'evaluation-grant',
@@ -254,6 +257,7 @@ it('defers an exhausted budget to the next UTC day and keeps the claim free', ()
       unitKey: 'unit',
       arm: 'SHARED',
       callKind: 'QUERY_EMBEDDING',
+      roundNo: 1,
       ordinal: 1,
       profileId: 'embedding',
       profileGeneration: 2,
@@ -316,6 +320,7 @@ it('closes an expired sent claim as unknown without putting it back on the due q
       unitKey: 'unit',
       arm: 'SHARED',
       callKind: 'QUERY_EMBEDDING',
+      roundNo: 1,
       ordinal: 1,
       profileId: 'embedding',
       profileGeneration: 2,
@@ -352,6 +357,7 @@ it('does not send again when a completed model response is lost before the stage
       unitKey: 'unit',
       arm: 'SHARED',
       callKind: 'QUERY_EMBEDDING',
+      roundNo: 1,
       ordinal: 1,
       profileId: 'embedding',
       profileGeneration: 2,
@@ -391,6 +397,7 @@ it('closes a failed claimed step after a send while allowing a later step to rec
       unitKey: 'unit',
       arm: 'SHARED',
       callKind: 'QUERY_EMBEDDING',
+      roundNo: 1,
       ordinal: 1,
       profileId: 'embedding',
       profileGeneration: 2,
@@ -417,6 +424,7 @@ it('closes a failed claimed step after a send while allowing a later step to rec
       unitKey: 'unit',
       arm: 'SHARED',
       callKind: 'QUERY_EMBEDDING',
+      roundNo: 1,
       ordinal: 1,
       profileId: 'embedding',
       profileGeneration: 2,
@@ -465,6 +473,7 @@ it('resumes the next QA qualification case without replaying a completed earlier
     unitKey: 'unit',
     arm: 'QUALIFICATION' as const,
     callKind: 'QA_QUALIFICATION' as const,
+    roundNo: 1,
     ordinal,
     profileId: 'llm',
     profileGeneration: 2,
@@ -712,6 +721,7 @@ it('queues remote shadow frames in the same model work row and reopens it for th
       unitKey: 'run-3',
       arm: 'SHARED',
       callKind: 'QUERY_EMBEDDING',
+      roundNo: 1,
       ordinal: 1,
       profileId: 'embedding',
       profileGeneration: 2,
@@ -774,6 +784,7 @@ it.each(['PENDING', 'CLAIMED'] as const)('settles an expired remote shadow with 
         unitKey: 'expiring-run',
         arm: 'SHARED',
         callKind: 'QUERY_EMBEDDING',
+        roundNo: 1,
         ordinal: 1,
         profileId: 'embedding',
         profileGeneration: 2,
@@ -787,7 +798,7 @@ it.each(['PENDING', 'CLAIMED'] as const)('settles an expired remote shadow with 
     );
     ctx.repository.sendModelAttempt(attemptId, claimToken, ctx.nowMs + 4, () => true);
   }
-  expect(ctx.repository.settleDueContextShadows(ctx.programmeId, ctx.nowMs + 10)).toBe(1);
+  expect(ctx.repository.settleDueShadows(ctx.programmeId, ctx.nowMs + 10)).toBe(1);
   expect(ctx.db.get('SELECT state FROM ev_work WHERE work_id = ?', workId)).toEqual({ state: 'CANCELLED' });
   expect(ctx.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', shadowId)).toEqual({ state: 'INSUFFICIENT' });
   expect(ctx.db.get('SELECT state FROM ev_observations WHERE observation_id = ?', shadowId)).toEqual({ state: 'INCONCLUSIVE' });
@@ -841,7 +852,7 @@ it('stops accepting remote shadow frames at fifty and settles the unevaluated ta
     });
   }
   expect(ctx.db.get('SELECT observed_unit_count FROM ev_observations WHERE observation_id = ?', shadowId)).toEqual({ observed_unit_count: 50 });
-  expect(ctx.repository.settleDueContextShadows(ctx.programmeId, ctx.nowMs + 52)).toBe(1);
+  expect(ctx.repository.settleDueShadows(ctx.programmeId, ctx.nowMs + 52)).toBe(1);
   expect(ctx.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', shadowId)).toEqual({ state: 'INSUFFICIENT' });
   expect(ctx.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ?', shadowId)).toEqual({ count: 50 });
   expect(ctx.db.get('SELECT state FROM ev_work WHERE evaluation_id = ?', shadowId)).toEqual({ state: 'CANCELLED' });

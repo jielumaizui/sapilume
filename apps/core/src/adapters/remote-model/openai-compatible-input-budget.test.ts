@@ -32,7 +32,7 @@ describe('OpenAI-compatible serialized input budget', () => {
         deadlineMs: Date.now() + 5_000,
         signal: new AbortController().signal,
       }),
-    ).rejects.toMatchObject({ code: 'MODEL_INPUT_TOO_LARGE', attemptsUsed: 1 });
+    ).rejects.toMatchObject({ code: 'MODEL_INPUT_TOO_LARGE', attemptsUsed: 0 });
     expect(transport).not.toHaveBeenCalled();
   });
 });

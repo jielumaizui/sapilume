@@ -11,8 +11,8 @@ export const mutations = [
   {
     name: 'Cognition command pointer accepts a legacy record without session identity',
     target: 'apps/control-center/src/api/cognition-command-resume.ts',
-    search: "          typeof Reflect.get(command, 'idempotencyKey') === 'string' &&\n          typeof Reflect.get(command, 'sessionId') === 'string'",
-    replacement: "          typeof Reflect.get(command, 'idempotencyKey') === 'string'",
+    search: "typeof saved.sessionId === 'string' &&",
+    replacement: 'true &&',
     package: '@sapilume/control-center',
     suite: 'src/api/cognition-command-resume.test.ts',
     testNamePattern: 'fails closed on malformed or cross-cognition storage records',

@@ -59,8 +59,8 @@ export const mutations = [
   {
     name: 'operation transition commits before a failed Quality invalidation',
     target: 'apps/core/src/adapters/sqlite/cognition-operation-store.ts',
-    search: '    return this.db.transaction(() => {',
-    replacement: '    return ((operation: () => boolean) => operation())(() => {',
+    search: '    return this.db.transaction(() => {\n      const changed =',
+    replacement: '    return ((operation: () => boolean) => operation())(() => {\n      const changed =',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
     testNamePattern: 'rolls back a consolidation transition when its Quality invalidation cannot commit',
   },

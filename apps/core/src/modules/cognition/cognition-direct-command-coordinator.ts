@@ -26,13 +26,7 @@ export class CognitionDirectCommandCoordinator {
     return { ...input.targetHint, expectedRevisionId: head.revisionId };
   }
 
-  /**
-   * CORRECT and FORGET are Cognition-local state transitions:
-   * they never call a model, never alter Source/Evidence and always create an
-   * immutable successor. The expected head captured at submit is checked by
-   * CAS at commit, deliberately without the semantic rebase used for model
-   * reinforcement.
-   */
+  /** Direct commands use the submitted head as their CAS boundary. */
   applyDirectCommandPhase(claimToken: string, operation: CognitionOperationRecord): void {
     const command = this.admission.requireCommand(operation.operationId);
     if (!isDirectCognitionCommand(command.kind)) {
@@ -139,6 +133,17 @@ export class CognitionDirectCommandCoordinator {
         if (!this.repository.compareAndSwapHead(head.cognitionId, target.expectedRevisionId, successorRevisionId, nextLifecycle)) {
           throw new CognitionHeadConflict();
         }
+        let improvementRecorded = false;
+        if (command.kind === 'CORRECT' && command.useForEvolution) {
+          if (this.dependencies.onCorrectionCommitted === undefined) throw new CognitionStateCorrupt();
+          improvementRecorded = this.dependencies.onCorrectionCommitted({
+            commandId: command.commandId,
+            text: command.commandText,
+            cognitionId: head.cognitionId,
+            previousRevisionId: head.revisionId,
+            successorRevisionId,
+          });
+        }
         this.dependencies.lexicalReceipts.recordProjectionWork({
           revisionId: successorRevisionId,
           cognitionId: head.cognitionId,
@@ -148,10 +153,16 @@ export class CognitionDirectCommandCoordinator {
         this.admission.transitionTerminalLocked(current, claimToken, command.commandId, {
           state: 'completed',
           finalResult: 'SAVED',
-          detailCode: command.kind === 'CORRECT' ? 'COGNITION_CORRECTED' : 'COGNITION_WITHDRAWN',
+          detailCode:
+            command.kind === 'FORGET'
+              ? 'COGNITION_WITHDRAWN'
+              : command.useForEvolution && !improvementRecorded
+                ? 'COGNITION_CORRECTED_IMPROVEMENT_PAUSED'
+                : 'COGNITION_CORRECTED',
           cognitionId: head.cognitionId,
           resultRevisionId: successorRevisionId,
         });
+        if (improvementRecorded) this.repository.redactEvolutionCorrectionText(command.commandId);
       });
     } catch (error) {
       if (error instanceof CognitionHeadConflict) {

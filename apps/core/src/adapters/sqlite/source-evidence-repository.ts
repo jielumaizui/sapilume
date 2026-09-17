@@ -12,6 +12,7 @@ import type {
   SourceEvidenceRepository,
   SourceRepresentationRecord,
   SourceSpanCursor,
+  UserCommandTypedKind,
 } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
@@ -70,7 +71,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     return this.db.all<{
       acceptedSeq: number;
       commandId: string;
-      typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
+      typedKind: UserCommandTypedKind;
       sourceId: string;
       sourceRevisionId: string;
       evidenceSpanId: string;
@@ -116,6 +117,20 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
        JOIN se_source_revisions AS revision ON revision.source_revision_id = receipt.source_revision_id
        LEFT JOIN se_content_objects AS content ON content.content_id = revision.content_id
        WHERE receipt.command_id = ? AND receipt.typed_kind = 'TASK_OUTCOME_V1'`,
+        commandId,
+      )?.payload ?? null
+    );
+  }
+
+  readEvolutionCorrectionBody(commandId: string): Buffer | null {
+    return (
+      this.db.get<{ payload: Buffer | null }>(
+        `SELECT content.payload AS payload
+       FROM se_user_command_receipts AS receipt
+       JOIN se_sources AS source ON source.source_id = receipt.source_id AND source.lifecycle_state = 'ACTIVE'
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = receipt.source_revision_id
+       JOIN se_content_objects AS content ON content.content_id = revision.content_id
+       WHERE receipt.command_id = ? AND receipt.typed_kind = 'COGNITION_CORRECTION_V1'`,
         commandId,
       )?.payload ?? null
     );
@@ -167,7 +182,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     const row = this.db.get<{
       command_id: string;
       feedback_id: string | null;
-      typed_kind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
+      typed_kind: UserCommandTypedKind;
       source_id: string;
       source_revision_id: string;
       evidence_span_id: string;
@@ -194,7 +209,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   insertUserCommandReceipt(input: {
     readonly commandId: string;
     readonly feedbackId: string | null;
-    readonly typedKind: 'PLAIN' | 'TASK_OUTCOME_V1' | 'PAIRED_COMPARISON_V1' | 'ACCEPTABILITY_V1' | 'NUDGE_FEEDBACK_V1' | 'CONTROLLED_CONTEXT_INPUT';
+    readonly typedKind: UserCommandTypedKind;
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;

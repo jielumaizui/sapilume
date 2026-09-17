@@ -66,6 +66,7 @@ const GLOBAL_MIGRATION_NAMES = [
   'p4_feedback_context_facts',
   'p4_context_evolution',
   'p4_context_remote_evaluation',
+  'p4_cognition_evolution',
 ] as const;
 
 function databaseAtVersion31() {
@@ -113,14 +114,14 @@ describe('sapilume-global-v1 current schema', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
     ]);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([]);
     expect(database.get('SELECT * FROM sl_schema_metadata')).toMatchObject({
       metadata_id: 1,
       schema_family: GLOBAL_SCHEMA_FAMILY,
       payload_kind: GLOBAL_SCHEMA_PAYLOAD_KIND,
-      schema_version: 39,
+      schema_version: 40,
     });
 
     const ledger = database.all<{
@@ -430,7 +431,7 @@ describe('sapilume-global-v1 current schema', () => {
     insertLlmProfile(database, { profileId: 'active-null', state: 'active', generation: 3, capabilityFingerprint: null });
     insertLlmProfile(database, { profileId: 'retired-null', state: 'retired', generation: 4, capabilityFingerprint: null });
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40]);
     expect(
       database.all(
         `SELECT profile_id, state, generation, capability_fingerprint
@@ -461,7 +462,7 @@ describe('sapilume-global-v1 current schema', () => {
     const capabilityFingerprint = `sha256:${'c'.repeat(64)}`;
     insertLlmProfile(database, { profileId: 'active-capable', state: 'active', generation: 5, capabilityFingerprint });
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([32, 33, 34, 35, 36, 37, 38, 39, 40]);
     const repository = new SqliteModelProfileRepository(database);
     expect(repository.listProfiles()[0]).toMatchObject({
       profileId: 'active-capable',
@@ -585,7 +586,7 @@ describe('sapilume-global-v1 current schema', () => {
     );
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+      5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
     ]);
     expect(
       database.all(
@@ -795,7 +796,7 @@ describe('sapilume-global-v1 current schema', () => {
        ) VALUES ('model-call-1', 'operation-1', 1, 1, 0, 10, 'SUCCEEDED', NULL, 1)`,
     );
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39,
+      14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     const expectedRetainedProfileIds = [

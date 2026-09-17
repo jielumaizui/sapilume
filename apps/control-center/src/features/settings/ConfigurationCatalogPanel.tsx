@@ -2,6 +2,7 @@ import type { ConfigurationEntryView, ConfigurationRevisionView, F1Configuration
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
+import { evolutionClient } from '../../api/evolution-client';
 import { ApiCommandError } from '../../api/transport';
 import { userControlClient } from '../../api/user-control-client';
 import { translate as t } from '../../i18n';
@@ -36,6 +37,7 @@ function valueText(value: number | null, locale: Locale): string {
 
 export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
   const [entries, setEntries] = useState<readonly ConfigurationEntryView[] | null>(null);
+  const [cognitionRetry, setCognitionRetry] = useState<{ effectiveMaxRounds: number; source: 'USER' | 'APPROVED_POLICY' } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [historyPage, setHistoryPage] = useState<ConfigurationHistoryPageState | null>(null);
   const [historyKey, setHistoryKey] = useState<string | null>(null);
@@ -63,9 +65,10 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
     setCatalogLoading(true);
     setError(null);
     try {
-      const catalog = await userControlClient.configurationCatalog(controller.signal);
+      const [catalog, evolution] = await Promise.all([userControlClient.configurationCatalog(controller.signal), evolutionClient.overview(controller.signal)]);
       if (catalogRequest.current !== controller || controller.signal.aborted) return;
       applyCatalog(catalog);
+      setCognitionRetry(evolution.cognitionRetry);
     } catch (failure) {
       if (catalogRequest.current === controller && !controller.signal.aborted) setError(() => failure);
     } finally {
@@ -248,6 +251,21 @@ export function ConfigurationCatalogPanel({ locale }: { locale: Locale }) {
                           <dd>{valueText(entry.savedValue, locale)}</dd>
                           <dt>Effective</dt>
                           <dd>{valueText(entry.effectiveValue, locale)}</dd>
+                          {entry.key === 'cognition.interpretation.max_rounds' && cognitionRetry !== null ? (
+                            <>
+                              <dt>{locale === 'zh' ? '实际解释轮数上限' : 'Actual retry limit'}</dt>
+                              <dd>
+                                {cognitionRetry.effectiveMaxRounds} ·{' '}
+                                {cognitionRetry.source === 'APPROVED_POLICY'
+                                  ? locale === 'zh'
+                                    ? '经批准的策略'
+                                    : 'Approved policy'
+                                  : locale === 'zh'
+                                    ? '用户设置'
+                                    : 'User setting'}
+                              </dd>
+                            </>
+                          ) : null}
                           <dt>Default</dt>
                           <dd>{entry.defaultMode === 'AUTO' ? 'Auto' : entry.defaultValue}</dd>
                           <dt>Range</dt>

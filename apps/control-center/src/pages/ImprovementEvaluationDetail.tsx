@@ -19,6 +19,15 @@ function optionalBudget(bundle: unknown): number | null {
   return typeof context.optionalBudgetPercent === 'number' ? context.optionalBudgetPercent : null;
 }
 
+function cognitionPolicy(bundle: unknown): { guidanceText: string; maxRetryRounds: number | null } | null {
+  if (bundle === null || typeof bundle !== 'object' || !('cognition' in bundle)) return null;
+  const cognition = bundle.cognition;
+  if (cognition === null || typeof cognition !== 'object' || !('guidanceText' in cognition) || !('maxRetryRounds' in cognition)) return null;
+  return typeof cognition.guidanceText === 'string' && (cognition.maxRetryRounds === null || typeof cognition.maxRetryRounds === 'number')
+    ? { guidanceText: cognition.guidanceText, maxRetryRounds: cognition.maxRetryRounds }
+    : null;
+}
+
 function shadowResult(result: unknown): { total: number; evaluable: number; technicalViolations: number; unknown: number; unjudged: number } | null {
   if (result === null || typeof result !== 'object') return null;
   const value = result as Record<string, unknown>;
@@ -57,14 +66,17 @@ export function EvaluationDetail({
 }) {
   const selectedState = detail.evaluation.state;
   const candidateBudget = optionalBudget(detail.evaluation.bundle);
+  const candidateCognition = cognitionPolicy(detail.evaluation.bundle);
+  const renewalEvaluation = detail.evaluation.intent === 'RENEW_ACTIVE';
+  const retry = detail.evaluation.target === 'COGNITION_RETRY_BUDGET_V1' && !renewalEvaluation;
   const shadow = detail.evaluation.mode === 'SHADOW' ? shadowResult(detail.evaluation.result) : null;
   const shadowFailureCode = detail.evaluation.mode === 'SHADOW' ? shadowFailure(detail.evaluation.result) : null;
   return (
     <section className={primitives.surfaceCard} aria-labelledby="improvement-detail">
       <h2 id="improvement-detail">
-        {label('blindTitle')} · {stateLabel(selectedState)}
+        {label(renewalEvaluation ? 'renewalTitle' : retry ? 'retryTitle' : 'blindTitle')} · {stateLabel(selectedState)}
       </h2>
-      <p className={primitives.hint}>{label(detail.evaluation.intent === 'RENEW_ACTIVE' ? 'renewalExplanation' : 'blindExplanation')}</p>
+      <p className={primitives.hint}>{label(renewalEvaluation ? 'renewalExplanation' : retry ? 'retryExplanation' : 'blindExplanation')}</p>
       {shadow === null ? null : (
         <p>
           {label('shadowResult')}: {label('shadowEvaluable')} {shadow.evaluable}/{shadow.total} · {label('shadowTechnicalViolations')}{' '}
@@ -95,6 +107,7 @@ export function EvaluationDetail({
       {detail.units.map((unit) => {
         const key = `${detail.evaluation.evaluationId}:${unit.unitId}`;
         const renewal = detail.evaluation.intent === 'RENEW_ACTIVE';
+        const retryComparison = unit.consumer === 'CG_RETRY' && !renewal;
         const draft = drafts[key] ?? { choice: unit.acceptabilityChoice ?? unit.choice ?? '', note: '' };
         return (
           <article className={styles.unit} key={key}>
@@ -102,6 +115,15 @@ export function EvaluationDetail({
               {unit.split === 'TRAINING' ? label('training') : label('verification')} · {unit.ordinal + 1}
             </h3>
             {renewal ? (
+              <p>{label(unit.consumer === 'CONTEXT' ? 'consumerContext' : unit.consumer === 'CG_GUIDANCE' ? 'consumerGuidance' : 'consumerRetry')}</p>
+            ) : null}
+            {retryComparison ? (
+              <p>
+                {label('retryClassification')}: {unit.retryComparison?.kind ?? label('unavailable')} · {label('retryBaselineAttempts')}:{' '}
+                {unit.retryComparison?.baselineAttempts ?? label('unavailable')} → {label('retryCandidateAttempts')}:{' '}
+                {unit.retryComparison?.candidateAttempts ?? label('unavailable')}
+              </p>
+            ) : renewal ? (
               <div>
                 <h4>{label('currentOutput')}</h4>
                 <pre>{unit.leftContent ?? label('unavailable')}</pre>
@@ -118,8 +140,8 @@ export function EvaluationDetail({
                 </div>
               </div>
             )}
-            {unit.candidateSide === null ? null : <p>{unit.candidateSide === 'LEFT' ? label('candidateLeft') : label('candidateRight')}</p>}
-            {selectedState !== 'AWAITING_JUDGMENT' || unit.leftContent === null || (!renewal && unit.rightContent === null) ? null : (
+            {retryComparison || unit.candidateSide === null ? null : <p>{unit.candidateSide === 'LEFT' ? label('candidateLeft') : label('candidateRight')}</p>}
+            {retryComparison || selectedState !== 'AWAITING_JUDGMENT' || unit.leftContent === null || (!renewal && unit.rightContent === null) ? null : (
               <div className={styles.judgment}>
                 <label className={styles.field}>
                   <span>{label('choose')}</span>
@@ -212,14 +234,23 @@ export function EvaluationDetail({
         </button>
       )}
       {selectedState !== 'PASS' ||
-      candidateBudget === null ||
-      detail.evaluation.baselineBudgetPercent === null ||
+      (detail.evaluation.target === 'CONTEXT_SELECTION_V1' && (candidateBudget === null || detail.evaluation.baselineBudgetPercent === null)) ||
+      (detail.evaluation.target !== 'CONTEXT_SELECTION_V1' && candidateCognition === null) ||
       overview?.policy === null ||
       overview === null ? null : (
         <div className={styles.approval}>
           <h3>{label('candidate')}</h3>
           {detail.evaluation.intent === 'RENEW_ACTIVE' ? (
             <p>{label('renewalExplanation')}</p>
+          ) : detail.evaluation.target === 'COGNITION_GUIDANCE_V1' ? (
+            <div>
+              <p>{label('guidanceAsset')}</p>
+              <pre>{candidateCognition?.guidanceText}</pre>
+            </div>
+          ) : retry ? (
+            <p>
+              {label('retryCap')}: {candidateCognition?.maxRetryRounds}
+            </p>
           ) : (
             <p>
               {label('baseBudget')}: {detail.evaluation.baselineBudgetPercent}% → {label('newBudget')}: {candidateBudget}%
@@ -246,7 +277,11 @@ export function EvaluationDetail({
       )}
       {overview?.policy &&
       detail.evaluation.candidateId &&
-      ['AWAITING_JUDGMENT', 'PASS'].includes(detail.evaluation.state) &&
+      detail.evaluation.mode === 'OFFLINE' &&
+      detail.evaluation.intent === 'NEW_CANDIDATE' &&
+      (detail.evaluation.target === 'CONTEXT_SELECTION_V1'
+        ? ['AWAITING_JUDGMENT', 'PASS'].includes(detail.evaluation.state)
+        : ['COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1'].includes(detail.evaluation.target) && detail.evaluation.state === 'PASS') &&
       detail.evaluation.candidateId !== overview.policy.activeCandidateId &&
       overview.shadow === null ? (
         <button

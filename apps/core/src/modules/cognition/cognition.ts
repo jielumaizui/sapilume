@@ -23,6 +23,9 @@ import {
   type DistillationSubjectRef,
 } from './cognition-contract.js';
 import { CognitionContextReadFacade } from './cognition-context-read-facade.js';
+import { freezeCognitionOperationPolicy } from './cognition-policy-port.js';
+import { COGNITION_INTERPRETATION_MAX_ROUNDS_KEY } from './cognition-configuration.js';
+import { CognitionEvaluationPreview, type CognitionEvaluationPreviewInput, type CognitionEvaluationPreviewResult } from './cognition-evaluation-preview.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import { CognitionExplicitCoordinator } from './cognition-explicit-coordinator.js';
 import { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
@@ -123,6 +126,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   private readonly explicit: CognitionExplicitCoordinator;
   private readonly organization: CognitionOrganization;
   private readonly workshop: CognitionWorkshop;
+  private readonly evaluationPreview: CognitionEvaluationPreview;
 
   constructor(private readonly dependencies: CognitionDependencies) {
     const owner: CognitionOrchestrationOwnerPort = {
@@ -135,6 +139,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     this.provenance = new CognitionSourceProvenancePolicy(dependencies);
     this.relations = new CognitionRelationPolicy(dependencies, owner, this.provenance);
     this.admission = new CognitionAdmissionPolicy(dependencies, owner, this.provenance);
+    this.evaluationPreview = new CognitionEvaluationPreview(dependencies, this.admission, this.relations, this.provenance);
     this.automatic = new CognitionAutomaticWorker(dependencies, owner, this.admission, this.relations, this.provenance);
     this.consolidation = new CognitionConsolidationWorker(dependencies, this.admission, this.relations, this.provenance);
     this.direct = new CognitionDirectCommandCoordinator(dependencies, this.admission);
@@ -290,11 +295,16 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return this.dependencies.repository.transact(() => {
       const existing = this.dependencies.repository.findCommandByIdempotency(input.channel, input.callerIdempotencyKey);
       if (existing !== null) {
+        if (existing.useForEvolution !== input.useForEvolution)
+          throw new CognitionCommandInvalid('the correction improvement choice changed for this command id');
         return {
           commandId: existing.commandId,
           operationId: existing.operationId,
           replayed: true,
         };
+      }
+      if (input.useForEvolution && this.dependencies.evolutionProgrammeId?.() == null) {
+        throw new CognitionCommandInvalid('Enable improvements before using a correction for this improvement');
       }
       const targetHint = this.direct.captureDirectTargetHead(input);
       const targetCognitionId = targetHint?.kind === 'COGNITION_ID' ? targetHint.cognitionId : null;
@@ -326,11 +336,13 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
               kind: input.kind,
               commandText: normalizeStatementText(input.commandText),
               targetHint,
+              useForEvolution: input.useForEvolution,
             }),
             'utf8',
           )
           .digest('hex')}`,
         permissionSnapshot: null,
+        ...freezeCognitionOperationPolicy(this.dependencies.configuration, this.dependencies.policy, now, 'INTERPRETATION'),
         interpretationRounds: 0,
         retryCount: 0,
         nextRunAtMs: now,
@@ -351,6 +363,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
         channel: input.channel,
         kind: input.kind,
         commandText: input.commandText,
+        useForEvolution: input.useForEvolution,
         callerIdempotencyKey: input.callerIdempotencyKey,
         agentRegistrationId: input.agentRegistrationId,
         targetHint,
@@ -418,6 +431,61 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   /** Narrow status-scoping read: which Agent registration owns this command. */
   commandAgentRegistrationId(commandId: string): string | null {
     return this.dependencies.repository.findCommandById(commandId)?.agentRegistrationId ?? null;
+  }
+
+  /** Content-free proof that one opted-in correction committed a real successor. */
+  readEvolutionCorrectionIdentity(commandId: string): {
+    readonly cognitionId: string;
+    readonly previousRevisionId: string;
+    readonly successorRevisionId: string;
+    readonly originalOperationId: string;
+    readonly policyCandidateId: string | null;
+    readonly policyEvaluationId: string | null;
+    readonly previewEligible: boolean;
+    readonly originalSourceIds: readonly string[];
+  } | null {
+    const command = this.dependencies.repository.findCommandById(commandId);
+    if (command?.kind !== 'CORRECT' || !command.useForEvolution || command.finalResult !== 'SAVED' || command.finalDetailCode !== 'COGNITION_CORRECTED')
+      return null;
+    const operation = this.dependencies.repository.getOperation(command.operationId);
+    const hint = command.targetHint;
+    if (
+      operation?.state !== 'completed' ||
+      operation.resultRevisionId === null ||
+      hint?.kind !== 'COGNITION_ID' ||
+      hint.expectedRevisionId === undefined ||
+      command.finalCognitionId !== hint.cognitionId
+    )
+      return null;
+    const originalOperationId = this.repository.creationOperationForRevision(hint.expectedRevisionId);
+    if (originalOperationId === null) return null;
+    const original = this.dependencies.repository.getOperation(originalOperationId);
+    return {
+      cognitionId: hint.cognitionId,
+      previousRevisionId: hint.expectedRevisionId,
+      successorRevisionId: operation.resultRevisionId,
+      originalOperationId,
+      policyCandidateId: original?.policyCandidateId ?? null,
+      policyEvaluationId: original?.policyEvaluationId ?? null,
+      previewEligible: original?.operationKind === 'INTERPRETATION' && original.modelPreparation !== null && original.state === 'completed',
+      originalSourceIds: [...new Set([...(original?.targetSpanRefs ?? []), ...(original?.contextSpanRefs ?? [])].map((ref) => ref.sourceId))],
+    };
+  }
+
+  readEvolutionFailureTraces(limit: number) {
+    return this.dependencies.repository.listEvolutionFailureTraces(limit);
+  }
+
+  readEvolutionFailureTracesAfter(afterSeq: number, limit: number) {
+    return this.dependencies.repository.listEvolutionFailureTracesAfter(afterSeq, limit);
+  }
+
+  configuredInterpretationMaxRounds() {
+    return this.dependencies.configuration.effective(COGNITION_INTERPRETATION_MAX_ROUNDS_KEY);
+  }
+
+  previewInterpretation(input: CognitionEvaluationPreviewInput): Promise<CognitionEvaluationPreviewResult> {
+    return this.evaluationPreview.run(input);
   }
 
   /**
@@ -561,6 +629,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       state: 'received',
       inputDigest: `sha256:${createHash('sha256').update(subjectKey, 'utf8').digest('hex')}`,
       permissionSnapshot: null,
+      ...freezeCognitionOperationPolicy(this.dependencies.configuration, this.dependencies.policy, now, 'INTERPRETATION'),
       interpretationRounds: 0,
       retryCount: 0,
       nextRunAtMs: now,

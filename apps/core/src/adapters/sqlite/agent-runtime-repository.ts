@@ -12,7 +12,7 @@ import {
   type NewRunRecord,
 } from '../../modules/agent-runtime/agent-runtime.js';
 import { initialContextRequestId, nativeRunKey } from '../../modules/agent-runtime/agent-runtime-identity.js';
-import { ContextDeliveryResultSchema, RunFactLinkRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
+import { RunFactLinkRecordSchema } from '../../modules/agent-runtime/agent-runtime-contract.js';
 import type {
   CommittedContextDeliveryOutcome,
   ContextDeliveryResult,
@@ -26,6 +26,7 @@ import {
   EXPOSURE_COLUMNS,
   type ExposureRow,
   parseExposureRow,
+  parseDeliveryResult,
   parseRunRow,
   readExposureAuthorization,
   RUN_COLUMNS,
@@ -425,6 +426,20 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     return rows.length > 1000 ? null : rows;
   }
 
+  sourceNativeSessionKeys(sourceId: string): readonly string[] | null {
+    const rows = this.db.all<{ agentRegistrationId: string; nativeSessionId: string | null }>(
+      `SELECT DISTINCT run.agent_registration_id AS agentRegistrationId, run.native_session_id AS nativeSessionId
+       FROM ar_run_fact_links AS link
+       JOIN ar_run_coordination_records AS run ON run.run_id = link.run_id
+       WHERE link.source_id = ? AND link.kind IN ('SOURCE_TURN', 'SOURCE_RESULT', 'USER_FEEDBACK')
+       ORDER BY run.agent_registration_id, run.native_session_id LIMIT 21`,
+      sourceId,
+    );
+    return rows.length > 20 || rows.some((row) => !row.nativeSessionId)
+      ? null
+      : rows.map((row) => JSON.stringify([row.agentRegistrationId, row.nativeSessionId]));
+  }
+
   deletionImpact(runId: string) {
     if (this.findRunById(runId) === null) return null;
     const exposureCount = this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_context_delivery_results WHERE run_id = ?', runId)?.count ?? 0;
@@ -781,12 +796,4 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
     );
     return updated.changes === 1;
   }
-}
-
-function parseDeliveryResult(value: unknown): ContextDeliveryResult {
-  const parsed = ContextDeliveryResultSchema.safeParse(value);
-  if (!parsed.success) {
-    throw new AgentRuntimeStateCorrupt();
-  }
-  return parsed.data;
 }

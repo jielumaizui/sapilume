@@ -463,6 +463,18 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   );
   assert.match(failures(splitCommit).join('\n'), /atomic final recheck/);
 
+  const policyBoundCommit = p1r06Fixture();
+  policyBoundCommit['apps/core/src/modules/context/context.ts'] = policyBoundCommit['apps/core/src/modules/context/context.ts'].replace(
+    'isCurrent(prepared.evidenceAnswer)',
+    'isCurrent(prepared.evidenceAnswer, policyPayloadDigest)',
+  );
+  assert.deepEqual(failures(policyBoundCommit), []);
+  policyBoundCommit['apps/core/src/modules/context/context.ts'] = policyBoundCommit['apps/core/src/modules/context/context.ts'].replace(
+    'committer(current);',
+    'committer(prepared);',
+  );
+  assert.match(failures(policyBoundCommit).join('\n'), /atomic final recheck/);
+
   for (const [ownerCall, mismatchedCall] of [
     ['repository.persist(current);', 'repository.persist(prepared);'],
     ['committer(current);', 'committer(prepared);'],

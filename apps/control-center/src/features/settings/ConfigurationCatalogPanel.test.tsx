@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiCommandError, ApiCommandOutcomeUnknown } from '../../api/transport';
+import { evolutionClient } from '../../api/evolution-client';
 import { userControlClient } from '../../api/user-control-client';
 import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
 
@@ -78,6 +79,13 @@ describe('ConfigurationCatalogPanel history paging', () => {
     document.body.append(container);
     root = createRoot(container);
     vi.spyOn(userControlClient, 'configurationCatalog').mockResolvedValue([...CATALOG]);
+    vi.spyOn(evolutionClient, 'overview').mockResolvedValue({
+      cognitionRetry: {
+        userMaxRounds: 3,
+        effectiveMaxRounds: 2,
+        source: 'APPROVED_POLICY',
+      },
+    } as never);
   });
 
   afterEach(async () => {
@@ -98,6 +106,14 @@ describe('ConfigurationCatalogPanel history paging', () => {
       vi.restoreAllMocks();
     }
     if (failures.length > 0) throw new AggregateError(failures, 'configuration fixture cleanup failed');
+  });
+
+  it('shows the user retry cap and the approved effective source separately', async () => {
+    await act(async () => root.render(<ConfigurationCatalogPanel locale="en" />));
+    const retry = container.querySelector('[data-configuration-key="cognition.interpretation.max_rounds"]');
+    expect(retry?.textContent).toContain('Interpretation retry limit after failure (including first)');
+    expect(retry?.textContent).toContain('Actual retry limit');
+    expect(retry?.textContent).toContain('2 · Approved policy');
   });
 
   it.each(['save', 'reset'].flatMap((action) => ['success', 'conflict', 'unknown'].map((outcome) => ({ action, outcome }))))(

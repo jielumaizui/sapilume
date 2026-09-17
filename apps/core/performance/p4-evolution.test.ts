@@ -294,7 +294,7 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
   expect(core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluation.evaluation_id)).toEqual({
     state: 'AWAITING_JUDGMENT',
   });
-  const shadow = core.stack.evolution.startContextShadow({
+  const shadow = core.stack.evolution.startShadow({
     commandId: randomUUID(),
     candidateId: evaluation.candidate_id,
     expectedBaselineRevision: 0,
@@ -334,7 +334,7 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
   ).toBe(1);
   const shadowRevision = core.stack.evolution.overview().shadow?.revision;
   if (shadowRevision === undefined) throw new Error('shadow revision missing');
-  core.stack.evolution.cancelContextShadow({
+  core.stack.evolution.cancelShadow({
     commandId: randomUUID(),
     shadowId: shadow.shadowId,
     expectedSessionRevision: shadowRevision,

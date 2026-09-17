@@ -41,6 +41,9 @@ export class SqliteEvolutionRepositoryPolicy {
            WHERE observation.baseline_evaluation_id = evaluation.evaluation_id OR observation.source_evaluation_id = evaluation.evaluation_id)
          AND NOT EXISTS (SELECT 1 FROM ev_candidates AS candidate
            WHERE candidate.training_evaluation_id = evaluation.evaluation_id AND candidate.candidate_id != evaluation.candidate_id)
+         AND NOT EXISTS (SELECT 1 FROM ev_evaluations AS child
+           WHERE child.evaluation_id != evaluation.evaluation_id
+             AND json_extract(child.execution_binding_json, '$.contextQaEvaluationId') = evaluation.evaluation_id)
          AND (evaluation.candidate_id IS NULL OR (
            NOT EXISTS (SELECT 1 FROM ev_evaluations AS other
              WHERE other.evaluation_id != evaluation.evaluation_id
@@ -150,6 +153,7 @@ export class SqliteEvolutionRepositoryPolicy {
       this.db.get<{
         evaluationId: string;
         state: string;
+        target: string;
         mode: string;
         intent: string;
         candidateId: string | null;
@@ -161,7 +165,7 @@ export class SqliteEvolutionRepositoryPolicy {
         bundleJson: string | null;
         baselineBudgetPercent: number | null;
       }>(
-        `SELECT evaluation.evaluation_id AS evaluationId, evaluation.state, evaluation.mode, evaluation.intent,
+        `SELECT evaluation.evaluation_id AS evaluationId, evaluation.state, evaluation.target, evaluation.mode, evaluation.intent,
               evaluation.candidate_id AS candidateId, evaluation.revision,
               evaluation.validity_generation AS validityGeneration,
               evaluation.valid_until_ms AS validUntilMs,
@@ -178,7 +182,7 @@ export class SqliteEvolutionRepositoryPolicy {
     );
   }
 
-  contextActivationCandidate(userId: string, evaluationId: string) {
+  activationCandidate(userId: string, evaluationId: string) {
     if (!this.settings.read().enabled) return null;
     return (
       this.db.get<{
@@ -195,6 +199,9 @@ export class SqliteEvolutionRepositoryPolicy {
         baselinePolicyRevision: number;
         baselineEvaluationId: string | null;
         suspendedEvaluationId: string | null;
+        target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1';
+        profileBindingDigest: string | null;
+        cognitionUserMaxRounds: number | null;
         intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';
       }>(
         `SELECT evaluation.programme_id AS programmeId, programme.revision AS programmeRevision,
@@ -206,16 +213,91 @@ export class SqliteEvolutionRepositoryPolicy {
               json_extract(evaluation.activation_precondition_json, '$.evaluationId') AS baselineEvaluationId,
               json_extract(evaluation.activation_precondition_json, '$.suspendedEvaluationId') AS suspendedEvaluationId,
               json_extract(evaluation.activation_precondition_json, '$.policyRevision') AS baselinePolicyRevision,
-              evaluation.intent
+              evaluation.intent, evaluation.target,
+              json_extract(evaluation.execution_binding_json, '$.profileBindingDigest') AS profileBindingDigest,
+              json_extract(evaluation.execution_binding_json, '$.userMaxRounds') AS cognitionUserMaxRounds
        FROM ev_evaluations AS evaluation
        JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
        JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
        WHERE evaluation.evaluation_id = ? AND programme.user_id = ?
-         AND evaluation.state = 'PASS' AND evaluation.target = 'CONTEXT_SELECTION_V1'`,
+         AND evaluation.state = 'PASS'`,
         evaluationId,
         userId,
       ) ?? null
     );
+  }
+
+  contextQaEvaluationId(evaluationId: string): string | null {
+    const row = this.db.get<{ target: string; bindingJson: string }>(
+      'SELECT target, execution_binding_json AS bindingJson FROM ev_evaluations WHERE evaluation_id = ?',
+      evaluationId,
+    );
+    if (row === undefined) return null;
+    if (row.target === 'CONTEXT_SELECTION_V1') return evaluationId;
+    const binding = JSON.parse(row.bindingJson) as { contextQaEvaluationId?: unknown };
+    return typeof binding.contextQaEvaluationId === 'string' ? binding.contextQaEvaluationId : null;
+  }
+
+  guidanceAssetId(candidateId: string): string | null {
+    return (
+      this.db.get<{ candidate_id: string }>(
+        `WITH RECURSIVE lineage(candidate_id, parent_candidate_id, target, depth) AS (
+         SELECT candidate_id, parent_candidate_id, target, 0 FROM ev_candidates WHERE candidate_id = ?
+         UNION ALL
+         SELECT parent.candidate_id, parent.parent_candidate_id, parent.target, lineage.depth + 1
+         FROM ev_candidates AS parent JOIN lineage ON parent.candidate_id = lineage.parent_candidate_id
+         WHERE lineage.depth < 200
+       )
+       SELECT candidate_id FROM lineage WHERE target = 'COGNITION_GUIDANCE_V1' ORDER BY depth LIMIT 1`,
+        candidateId,
+      )?.candidate_id ?? null
+    );
+  }
+
+  contextAssetId(candidateId: string): string | null {
+    return (
+      this.db.get<{ candidate_id: string }>(
+        `WITH RECURSIVE lineage(candidate_id, parent_candidate_id, target, depth) AS (
+         SELECT candidate_id, parent_candidate_id, target, 0 FROM ev_candidates WHERE candidate_id = ?
+         UNION ALL
+         SELECT parent.candidate_id, parent.parent_candidate_id, parent.target, lineage.depth + 1
+         FROM ev_candidates AS parent JOIN lineage ON parent.candidate_id = lineage.parent_candidate_id
+         WHERE lineage.depth < 200
+       )
+       SELECT candidate_id FROM lineage WHERE target = 'CONTEXT_SELECTION_V1' ORDER BY depth LIMIT 1`,
+        candidateId,
+      )?.candidate_id ?? null
+    );
+  }
+
+  candidateBundle(candidateId: string): BehaviorPolicyBundle | null {
+    const row = this.db.get<{ bundle_json: string; payload_digest: string }>(
+      'SELECT bundle_json, payload_digest FROM ev_candidates WHERE candidate_id = ?',
+      candidateId,
+    );
+    if (row === undefined) return null;
+    const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(row.bundle_json));
+    return behaviorPolicyDigest(bundle) === row.payload_digest ? bundle : null;
+  }
+
+  cognitionSupportEvaluations(candidateId: string): { readonly guidance: string | null; readonly retry: string | null } {
+    const lineage = this.db.all<{ target: string; evaluationId: string }>(
+      `WITH RECURSIVE lineage(candidate_id, parent_candidate_id, target, training_evaluation_id, depth) AS (
+         SELECT candidate_id, parent_candidate_id, target, training_evaluation_id, 0
+         FROM ev_candidates WHERE candidate_id = ?
+         UNION ALL
+         SELECT parent.candidate_id, parent.parent_candidate_id, parent.target, parent.training_evaluation_id, lineage.depth + 1
+         FROM ev_candidates AS parent JOIN lineage ON parent.candidate_id = lineage.parent_candidate_id
+         WHERE lineage.depth < 200
+       )
+       SELECT target, training_evaluation_id AS evaluationId FROM lineage
+       WHERE target IN ('COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1') ORDER BY depth`,
+      candidateId,
+    );
+    return {
+      guidance: lineage.find((entry) => entry.target === 'COGNITION_GUIDANCE_V1')?.evaluationId ?? null,
+      retry: lineage.find((entry) => entry.target === 'COGNITION_RETRY_BUDGET_V1')?.evaluationId ?? null,
+    };
   }
 
   contextShadowSource(userId: string, candidateId: string) {
@@ -227,15 +309,19 @@ export class SqliteEvolutionRepositoryPolicy {
       payloadDigest: string;
       bundleJson: string;
       bindingJson: string;
+      preconditionJson: string;
     }>(
       `SELECT evaluation.evaluation_id AS evaluationId, evaluation.programme_id AS programmeId,
               evaluation.valid_until_ms AS validUntilMs, evaluation.restore_epoch AS restoreEpoch,
               candidate.payload_digest AS payloadDigest, candidate.bundle_json AS bundleJson,
-              candidate.binding_json AS bindingJson
+              candidate.binding_json AS bindingJson,
+              evaluation.activation_precondition_json AS preconditionJson
        FROM ev_evaluations AS evaluation
        JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
        JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
        WHERE programme.user_id = ? AND candidate.candidate_id = ? AND evaluation.mode = 'OFFLINE'
+         AND evaluation.intent = 'NEW_CANDIDATE'
+         AND evaluation.target = 'CONTEXT_SELECTION_V1'
          AND evaluation.state IN ('AWAITING_JUDGMENT', 'PASS')
        ORDER BY evaluation.created_at_ms DESC, evaluation.evaluation_id DESC LIMIT 1`,
       userId,
@@ -245,12 +331,16 @@ export class SqliteEvolutionRepositoryPolicy {
     const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(row.bundleJson));
     if (behaviorPolicyDigest(bundle) !== row.payloadDigest) return null;
     const binding = JSON.parse(row.bindingJson) as { kind?: string };
+    const precondition = JSON.parse(row.preconditionJson) as { candidateId?: string | null; evaluationId?: string | null; policyRevision?: number };
     return {
       evaluationId: row.evaluationId,
       programmeId: row.programmeId,
       validUntilMs: row.validUntilMs,
       restoreEpoch: row.restoreEpoch,
       payloadDigest: row.payloadDigest,
+      baselineCandidateId: precondition.candidateId ?? null,
+      baselineEvaluationId: precondition.evaluationId ?? null,
+      baselinePolicyRevision: precondition.policyRevision ?? null,
       candidateBudgetPercent: bundle.context.optionalBudgetPercent,
       remote: binding.kind === 'CONTEXT_REMOTE_PREVIEW',
     };
@@ -425,7 +515,7 @@ export class SqliteEvolutionRepositoryPolicy {
     });
   }
 
-  cancelContextShadow(input: { readonly programmeId: string; readonly shadowId: string; readonly reasonCode: string; readonly nowMs: number }): boolean {
+  cancelShadow(input: { readonly programmeId: string; readonly shadowId: string; readonly reasonCode: string; readonly nowMs: number }): boolean {
     const state = input.reasonCode === 'USER_CANCELLED' ? 'CANCELLED' : 'INVALIDATED';
     const changed = this.db.run(
       `UPDATE ev_evaluations SET state = ?, revision = revision + 1,
@@ -452,7 +542,7 @@ export class SqliteEvolutionRepositoryPolicy {
     return true;
   }
 
-  settleDueContextShadows(programmeId: string, nowMs: number): number {
+  settleDueShadows(programmeId: string, nowMs: number): number {
     for (const work of this.db.all<{ work_id: string }>(
       `SELECT work.work_id FROM ev_work AS work
        JOIN ev_observations AS observation ON observation.evaluation_id = work.evaluation_id
@@ -477,8 +567,8 @@ export class SqliteEvolutionRepositoryPolicy {
       );
     }
     let settled = 0;
-    for (const row of this.db.all<{ evaluation_id: string; observation_id: string }>(
-      `SELECT evaluation.evaluation_id, observation.observation_id
+    for (const row of this.db.all<{ evaluation_id: string; observation_id: string; target: string }>(
+      `SELECT evaluation.evaluation_id, observation.observation_id, evaluation.target
        FROM ev_evaluations AS evaluation
        JOIN ev_observations AS observation ON observation.evaluation_id = evaluation.evaluation_id
        WHERE evaluation.programme_id = ? AND evaluation.mode = 'SHADOW'
@@ -490,7 +580,23 @@ export class SqliteEvolutionRepositoryPolicy {
       nowMs,
     )) {
       const facts = this.db.get<{ total: number; evaluable: number; technicalViolations: number; unknown: number; unjudged: number }>(
-        `SELECT COUNT(*) AS total,
+        row.target === 'COGNITION_RETRY_BUDGET_V1'
+          ? `SELECT COUNT(*) AS total,
+                COALESCE(SUM(json_extract(candidate_result_json, '$.kind') NOT IN ('INPUT_UNAVAILABLE', 'CENSORED')), 0) AS evaluable,
+                COALESCE(SUM(json_extract(candidate_result_json, '$.kind') = 'RECOVERY_LOSS'), 0) AS technicalViolations,
+                COALESCE(SUM(candidate_result_json IS NULL OR
+                  json_extract(candidate_result_json, '$.kind') IN ('INPUT_UNAVAILABLE', 'CENSORED')), 0) AS unknown,
+                0 AS unjudged
+         FROM ev_evaluation_units WHERE evaluation_id = ?`
+          : row.target === 'COGNITION_GUIDANCE_V1'
+            ? `SELECT COUNT(*) AS total,
+                COALESCE(SUM(baseline_result_json IS NOT NULL AND candidate_result_json IS NOT NULL
+                  AND invalidation_reason IS NULL), 0) AS evaluable,
+                COALESCE(SUM(json_extract(candidate_result_json, '$.failureCode') IS NOT NULL), 0) AS technicalViolations,
+                COALESCE(SUM(candidate_result_json IS NULL OR invalidation_reason IS NOT NULL), 0) AS unknown,
+                COALESCE(SUM(judgment_ref IS NULL), 0) AS unjudged
+         FROM ev_evaluation_units WHERE evaluation_id = ?`
+            : `SELECT COUNT(*) AS total,
                 COALESCE(SUM(baseline_result_json IS NOT NULL AND candidate_result_json IS NOT NULL AND invalidation_reason IS NULL), 0) AS evaluable,
                 COALESCE(SUM(invalidation_reason IN ('NEEDED_CONTEXT_MISSING', 'QA_MODEL_FAILURE', 'QA_OUTPUT_BUDGET')), 0) AS technicalViolations,
                 COALESCE(SUM(candidate_result_json IS NULL AND (invalidation_reason IS NULL OR invalidation_reason NOT IN

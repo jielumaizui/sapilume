@@ -500,9 +500,8 @@ export const mutations = [
   {
     name: 'configuration obsolete catalog rejection publishes an error',
     target: 'apps/control-center/src/features/settings/ConfigurationCatalogPanel.tsx',
-    search:
-      '      applyCatalog(catalog);\n    } catch (failure) {\n      if (catalogRequest.current === controller && !controller.signal.aborted) setError(() => failure);',
-    replacement: '      applyCatalog(catalog);\n    } catch (failure) {\n      if (true) setError(() => failure);',
+    search: 'if (catalogRequest.current === controller && !controller.signal.aborted) setError(() => failure);',
+    replacement: 'if (true) setError(() => failure);',
     package: '@sapilume/control-center',
     suite: 'src/features/settings/ConfigurationCatalogPanel.test.tsx',
     testNamePattern: 'ignores an obsolete catalog rejection after a newer configuration command commits',

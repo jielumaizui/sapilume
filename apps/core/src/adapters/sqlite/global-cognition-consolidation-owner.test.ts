@@ -352,6 +352,7 @@ async function setup(respond: (request: CognitionModelRequest, call: number) => 
     sourceEvidence,
     dataLifecycle,
     modelResolver: async () => (profileActive ? model : null),
+    policy: { snapshot: () => null, frozen: () => null, prepared: () => undefined },
     configuration: new CognitionConfiguration(configurationStore),
     distillation: new DistillationConfiguration({
       configurationStore,

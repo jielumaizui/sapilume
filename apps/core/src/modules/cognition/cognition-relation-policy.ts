@@ -328,6 +328,16 @@ export class CognitionRelationPolicy {
     }
     return candidates;
   }
+
+  readFrozenRequestCandidates(revisionIds: readonly string[]): CognitionModelCandidateRevision[] | null {
+    const candidates: CognitionModelCandidateRevision[] = [];
+    for (const revisionId of revisionIds) {
+      const projection = this.owner.readLexicalProjection(revisionId);
+      if (projection === null) return null;
+      candidates.push({ revisionId, statement: projection.statement, temporalValidity: projection.temporalValidity });
+    }
+    return candidates;
+  }
 }
 
 function relationAdmissible(

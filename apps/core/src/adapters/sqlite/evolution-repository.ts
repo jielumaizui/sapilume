@@ -67,6 +67,13 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts
     return this.invalidateByQuery(affected, [input.owner, input.refKind, input.refId], input.reasonCode, input.nowMs);
   }
 
+  expireBehaviorEvaluations(programmeId: string, nowMs: number): number {
+    const affected = `SELECT evaluation_id FROM ev_evaluations
+      WHERE programme_id = ? AND mode = 'OFFLINE' AND valid_until_ms <= ?
+        AND state IN ('PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT', 'PASS')`;
+    return this.invalidateByQuery(affected, [programmeId, nowMs], 'EVALUATION_EXPIRED', nowMs);
+  }
+
   invalidatePackRetention(nowMs: number): number {
     const affected = `SELECT DISTINCT dependency.evaluation_id FROM ev_dependencies AS dependency
       LEFT JOIN ct_context_selection_frames AS frame ON frame.pack_id = dependency.ref_id
@@ -86,39 +93,50 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts
   invalidateCognitionWithdrawal(cognitionId: string, nowMs: number): number {
     const affected = `SELECT DISTINCT dependency.evaluation_id FROM ev_dependencies AS dependency
       JOIN ct_context_decisions AS decision ON decision.pack_id = dependency.ref_id
-      WHERE dependency.owner = 'CT' AND dependency.ref_kind = 'PACK' AND decision.cognition_id = ?`;
-    return this.invalidateByQuery(affected, [cognitionId], 'COGNITION_WITHDRAWN', nowMs);
+      WHERE dependency.owner = 'CT' AND dependency.ref_kind = 'PACK' AND decision.cognition_id = ?
+      UNION SELECT DISTINCT dependency.evaluation_id FROM ev_dependencies AS dependency
+      JOIN cg_explicit_commands AS command ON command.command_id = dependency.ref_id
+      WHERE dependency.owner = 'CG' AND dependency.ref_kind = 'COMMAND' AND command.final_cognition_id = ?`;
+    return this.invalidateByQuery(affected, [cognitionId, cognitionId], 'COGNITION_WITHDRAWN', nowMs);
   }
 
   private invalidateByQuery(affected: string, parameters: readonly (string | number)[], reasonCode: string, nowMs: number): number {
+    const ids = this.db
+      .all<{ evaluationId: string }>(`SELECT DISTINCT evaluation_id AS evaluationId FROM (${affected}) LIMIT 101`, ...parameters)
+      .map((row) => row.evaluationId);
+    if (ids.length > 100) throw new Error('EVOLUTION_INVALIDATION_SCOPE_EXCEEDED');
+    if (ids.length === 0) return 0;
+    const frozen = `SELECT evaluation_id FROM ev_evaluations WHERE evaluation_id IN (${ids.map(() => '?').join(', ')})`;
+    if (reasonCode !== 'EVALUATION_EXPIRED') this.scrubGuidanceCandidates(frozen, ids);
+    const expanded = this.withGuidanceDescendants(frozen);
     const changed = this.db.run(
       `UPDATE ev_evaluations SET state = 'INVALIDATED',
          validity_generation = validity_generation + 1,
          result_json = ?, revision = revision + 1, updated_at_ms = ?
-       WHERE evaluation_id IN (${affected}) AND state != 'INVALIDATED'`,
+       WHERE evaluation_id IN (${expanded}) AND state != 'INVALIDATED'`,
       JSON.stringify({ reasonCode }),
       nowMs,
-      ...parameters,
+      ...ids,
     ).changes;
     this.db.run(
       `UPDATE ev_policy_state SET state = 'SUSPENDED', reason_code = ?,
          revision = revision + 1, updated_at_ms = ?
-       WHERE active_evaluation_id IN (${affected}) AND state = 'ACTIVE'`,
+       WHERE active_evaluation_id IN (${expanded}) AND state = 'ACTIVE'`,
       reasonCode,
       nowMs,
-      ...parameters,
+      ...ids,
     );
     this.db.run(
       `UPDATE ev_observations SET state = 'INVALIDATED', revision = revision + 1,
-         result_json = ? WHERE kind = 'SHADOW' AND state = 'OBSERVING'
-         AND evaluation_id IN (${affected})`,
+         result_json = ? WHERE kind IN ('SHADOW', 'ACTIVE') AND state = 'OBSERVING'
+         AND evaluation_id IN (${expanded})`,
       JSON.stringify({ reasonCode }),
-      ...parameters,
+      ...ids,
     );
     this.db.run(
       `UPDATE ev_work SET state = 'CANCELLED', claim_token = NULL, lease_until_ms = NULL
-       WHERE state IN ('PENDING', 'CLAIMED') AND evaluation_id IN (${affected})`,
-      ...parameters,
+       WHERE state IN ('PENDING', 'CLAIMED') AND evaluation_id IN (${expanded})`,
+      ...ids,
     );
     return changed;
   }
@@ -348,6 +366,46 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts
     );
   }
 
+  listCognitionCorrectionSignals(programmeId: string, nowMs: number) {
+    return this.db.all<{
+      signalId: number;
+      commandId: string;
+      sourceId: string;
+      sourceRevisionId: string;
+      observedAtMs: number;
+      expiresAtMs: number;
+    }>(
+      `SELECT signal_id AS signalId, source_ref AS commandId, source_id AS sourceId,
+              source_version AS sourceRevisionId, observed_at_ms AS observedAtMs,
+              expires_at_ms AS expiresAtMs
+       FROM ev_signals WHERE programme_id = ? AND kind = 'COGNITION_CORRECTION'
+         AND expires_at_ms > ? ORDER BY observed_at_ms DESC, signal_id DESC LIMIT 100`,
+      programmeId,
+      nowMs,
+    );
+  }
+
+  cognitionGuidanceHistory(programmeId: string) {
+    const latest = this.db.get<{ evaluation_id: string }>(
+      `SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ? AND mode = 'OFFLINE'
+         AND target = 'COGNITION_GUIDANCE_V1' ORDER BY created_at_ms DESC, evaluation_id DESC LIMIT 1`,
+      programmeId,
+    );
+    const rows = this.db.all<{ evaluation_id: string; command_id: string; split: string }>(
+      `SELECT evaluation.evaluation_id, json_extract(unit.refs_json, '$.commandId') AS command_id, unit.split
+       FROM ev_evaluation_units AS unit
+       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = unit.evaluation_id
+       WHERE evaluation.programme_id = ? AND evaluation.mode = 'OFFLINE'
+         AND evaluation.target = 'COGNITION_GUIDANCE_V1'
+       ORDER BY evaluation.created_at_ms DESC, evaluation.evaluation_id DESC, unit.ordinal`,
+      programmeId,
+    );
+    return {
+      latestCommandIds: latest === undefined ? [] : rows.filter((row) => row.evaluation_id === latest.evaluation_id).map((row) => row.command_id),
+      verificationCommandIds: rows.filter((row) => row.split === 'VERIFICATION').map((row) => row.command_id),
+    };
+  }
+
   countSignalsForFeedback(programmeId: string, feedbackId: string): number {
     return (
       this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_signals WHERE programme_id = ? AND feedback_id = ?', programmeId, feedbackId)?.count ?? 0
@@ -431,12 +489,14 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts
   private clearDependentEvaluations(owner: 'SE' | 'AR', refKind: 'SOURCE' | 'RUN', refId: string, limit: number): boolean {
     const affected = `SELECT evaluation_id FROM ev_dependencies
       WHERE owner = ? AND ref_kind = ? AND ref_id = ?`;
+    this.scrubGuidanceCandidates(affected, [owner, refKind, refId]);
+    const expanded = this.withGuidanceDescendants(affected);
     this.db.run(
       `UPDATE ev_evaluations SET state = 'INVALIDATED',
          validity_generation = validity_generation + 1,
          result_json = '{"reasonCode":"DEPENDENCY_DELETED"}',
          revision = revision + 1, updated_at_ms = ?
-       WHERE evaluation_id IN (${affected}) AND state != 'INVALIDATED'`,
+       WHERE evaluation_id IN (${expanded}) AND state != 'INVALIDATED'`,
       Date.now(),
       owner,
       refKind,
@@ -445,8 +505,23 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts
     this.db.run(
       `UPDATE ev_policy_state SET state = 'SUSPENDED', reason_code = 'DEPENDENCY_DELETED',
          revision = revision + 1, updated_at_ms = ?
-       WHERE active_evaluation_id IN (${affected}) AND state = 'ACTIVE'`,
+       WHERE active_evaluation_id IN (${expanded}) AND state = 'ACTIVE'`,
       Date.now(),
+      owner,
+      refKind,
+      refId,
+    );
+    this.db.run(
+      `UPDATE ev_observations SET state = 'INVALIDATED', revision = revision + 1,
+         result_json = '{"reasonCode":"DEPENDENCY_DELETED"}'
+       WHERE evaluation_id IN (${expanded}) AND state = 'OBSERVING'`,
+      owner,
+      refKind,
+      refId,
+    );
+    this.db.run(
+      `UPDATE ev_work SET state = 'CANCELLED', claim_token = NULL, lease_until_ms = NULL
+       WHERE evaluation_id IN (${expanded}) AND state IN ('PENDING', 'CLAIMED')`,
       owner,
       refKind,
       refId,
@@ -526,12 +601,53 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryAttempts
     );
   }
 
+  private scrubGuidanceCandidates(affected: string, parameters: readonly (string | number)[]): void {
+    const descendants = this.guidanceDescendants(affected);
+    this.db.run(
+      `UPDATE ev_candidates SET bundle_json = json_set(bundle_json, '$.cognition.guidanceText', '')
+       WHERE candidate_id IN (${descendants})
+         AND json_extract(bundle_json, '$.cognition.guidanceText') != ''`,
+      ...parameters,
+    );
+    this.db.run(
+      `UPDATE ev_evaluations SET activation_precondition_json = json_set(
+         activation_precondition_json, '$.bundle.cognition.guidanceText', '')
+       WHERE baseline_candidate_id IN (${descendants})
+         AND json_type(activation_precondition_json, '$.bundle.cognition.guidanceText') IS NOT NULL`,
+      ...parameters,
+    );
+  }
+
+  private guidanceDescendants(affected: string): string {
+    return `WITH RECURSIVE direct(evaluation_id) AS (${affected}), inherited(candidate_id) AS (
+      SELECT candidate_id FROM ev_candidates
+      WHERE target = 'COGNITION_GUIDANCE_V1' AND training_evaluation_id IN (SELECT evaluation_id FROM direct)
+      UNION ALL
+      SELECT child.candidate_id FROM ev_candidates AS child JOIN inherited AS parent ON child.parent_candidate_id = parent.candidate_id
+      WHERE child.target != 'COGNITION_GUIDANCE_V1'
+    ) SELECT candidate_id FROM inherited`;
+  }
+
+  private withGuidanceDescendants(affected: string): string {
+    return `WITH RECURSIVE direct(evaluation_id) AS (${affected}), inherited(candidate_id) AS (
+      SELECT candidate_id FROM ev_candidates
+      WHERE target = 'COGNITION_GUIDANCE_V1' AND training_evaluation_id IN (SELECT evaluation_id FROM direct)
+      UNION ALL
+      SELECT child.candidate_id FROM ev_candidates AS child JOIN inherited AS parent ON child.parent_candidate_id = parent.candidate_id
+      WHERE child.target != 'COGNITION_GUIDANCE_V1'
+    ) SELECT evaluation_id FROM direct UNION
+      SELECT evaluation_id FROM ev_evaluations
+      WHERE candidate_id IN (SELECT candidate_id FROM inherited)
+         OR baseline_candidate_id IN (SELECT candidate_id FROM inherited)
+         OR json_extract(execution_binding_json, '$.contextQaEvaluationId') IN (SELECT evaluation_id FROM direct)`;
+  }
+
   insertSignal(input: {
     programmeId: string;
     sourceId: string;
     sourceRef: string;
     sourceVersion: string;
-    kind: 'MISSING_CONTEXT' | 'IRRELEVANT_CONTEXT' | 'TOO_LONG' | 'TOO_SLOW';
+    kind: 'MISSING_CONTEXT' | 'IRRELEVANT_CONTEXT' | 'TOO_LONG' | 'TOO_SLOW' | 'COGNITION_CORRECTION';
     feedbackId: string;
     observedAtMs: number;
     receivedAtMs: number;

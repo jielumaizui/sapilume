@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
 import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { SqliteDataLifecycleRepository } from '../adapters/sqlite/data-lifecycle-repository.js';
@@ -137,7 +138,8 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     sourceEvidence,
     dataLifecycle,
     modelResolver: async (_snapshot) => null,
-    configuration: new CognitionConfiguration(),
+    policy: { snapshot: () => null, frozen: () => null, prepared: () => undefined },
+    configuration: new CognitionConfiguration(new SqliteConfigurationRepository(database)),
     distillation: new DistillationConfiguration({ configurationStore: null, activeModelBudgets: () => null }),
     relationCandidates: { relationCandidates: () => [] },
     lexicalReceipts: { recordProjectionWork: () => undefined, writtenWatermark: () => 0 },

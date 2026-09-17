@@ -5,8 +5,10 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { scheduleConsolidationCuts } from '../src/modules/cognition/cognition-consolidation-worker.js';
+import { CognitionConfiguration } from '../src/modules/cognition/cognition-configuration.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
+import { SqliteConfigurationRepository } from '../src/adapters/sqlite/configuration-repository.js';
 import { openDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { productionResourceCleanupPolicy } from '../src/support/resource-cleanup.js';
@@ -164,7 +166,11 @@ afterAll(() => {
 
 describe('P2-03B/C consolidation and semantic merge backlog performance', () => {
   it('materializes bounded cuts and atomically merges every eight-head group', () => {
-    const dependencies = { repository };
+    const dependencies = {
+      repository,
+      configuration: new CognitionConfiguration(new SqliteConfigurationRepository(database)),
+      policy: { snapshot: () => null, frozen: () => null, prepared: () => undefined },
+    };
     const started = performance.now();
     let cuts = 0;
     for (let episode = 0; episode < EPISODES; episode += 1) {

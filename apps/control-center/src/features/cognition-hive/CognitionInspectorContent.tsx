@@ -9,7 +9,9 @@ import { pathForRoute } from '../../app/route-paths';
 import { Dialog } from '../../components/Dialog';
 import inspector from '../../components/inspector-content.module.css';
 import { translate as t } from '../../i18n';
+import { COGNITION_ACTION_STRINGS as actionText } from '../../i18n/cognition-actions';
 import { COGNITION_FRESHNESS_LABELS, QUALITY_FINDING_LABELS } from '../../i18n/cognition-quality';
+import { evolutionText } from '../../i18n/evolution';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { useSession } from '../../session/SessionProvider';
 import { observeDurableOperation } from '../durable-operation-observation';
@@ -48,6 +50,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
   const [refresh, setRefresh] = useState(0);
   const [action, setAction] = useState<DirectAction | null>(null);
   const [correction, setCorrection] = useState('');
+  const [useForEvolution, setUseForEvolution] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<unknown | null>(null);
   const [actionResult, setActionResult] = useState<CognitionCommandReceipt | null>(null);
@@ -87,6 +90,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     setReconfirmationCommand(null);
     setAction(null);
     setActionError(null);
+    setUseForEvolution(false);
   };
   const applyFinalResult = useCallback(
     (result: CognitionCommandReceipt, completedCommand: ResumableCognitionCommand) => {
@@ -99,6 +103,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         if (completedCommand.action === 'FORGET') setWithdrawn(true);
         else setRefresh((value) => value + 1);
         setAction(null);
+        setUseForEvolution(false);
       }
     },
     [cognitionId],
@@ -119,7 +124,10 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     if (resume === null) return;
     const { command } = resume;
     setAction(command.action);
-    if (command.action === 'CORRECT') setCorrection(command.commandText);
+    if (command.action === 'CORRECT') {
+      setCorrection(command.commandText);
+      setUseForEvolution(command.useForEvolution === true);
+    }
     if (resume.kind === 'RECONFIRM') {
       setReconfirmationCommand(command);
       return;
@@ -184,7 +192,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
 
   const submitAction = async () => {
     if (action === null || detail === null || session === null) return;
-    const commandText = action === 'CORRECT' ? correction.trim() : t('cognitionForgetCommandText', locale);
+    const commandText = action === 'CORRECT' ? correction.trim() : actionText.cognitionForgetCommandText[locale];
     if (commandText.length === 0) return;
     setActionBusy(true);
     setActionError(null);
@@ -195,6 +203,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
       expectedRevisionId: detail.cognitiveRevisionId,
       idempotencyKey: `cognition-${crypto.randomUUID()}`,
       sessionId: session.sessionId,
+      useForEvolution: action === 'CORRECT' && useForEvolution,
     };
     setReconfirmationCommand(null);
     rememberCognitionCommand(command);
@@ -206,6 +215,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
         cognitionId: command.cognitionId,
         expectedRevisionId: command.expectedRevisionId,
         idempotencyKey: command.idempotencyKey,
+        useForEvolution: command.useForEvolution,
       });
       if (result.outcome === 'PROCESSING') {
         setActionResult(result);
@@ -233,7 +243,7 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     }
   };
 
-  if (withdrawn) return <p role="status">{t('cognitionForgotten', locale)}</p>;
+  if (withdrawn) return <p role="status">{actionText.cognitionForgotten[locale]}</p>;
   if (error !== null) return <p role="alert">{commandErrorText(error, locale)}</p>;
   if (detail === null) return <p>{t('cognitionLoading', locale)}</p>;
   return (
@@ -319,26 +329,26 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
           )}
         </section>
       )}
-      <div className={inspector.actionRow} aria-label={t('cognitionActionsLabel', locale)}>
+      <div className={inspector.actionRow} aria-label={actionText.cognitionActionsLabel[locale]}>
         <button type="button" disabled={processing} onClick={() => setAction('CORRECT')}>
-          {t('cognitionCorrect', locale)}
+          {actionText.cognitionCorrect[locale]}
         </button>
         <button type="button" disabled={processing} onClick={() => setAction('FORGET')}>
-          {t('cognitionForget', locale)}
+          {actionText.cognitionForget[locale]}
         </button>
       </div>
       {actionResult === null ? null : (
         <p role="status">
           {actionResult.outcome === 'PROCESSING'
-            ? t('cognitionActionProcessing', locale)
+            ? actionText.cognitionActionProcessing[locale]
             : actionResult.finalResult === 'SAVED' || actionResult.finalResult === 'SAVED_WITH_LIMITS' || actionResult.finalResult === 'NO_CHANGE'
-              ? t('cognitionActionSaved', locale)
-              : (actionResult.userAction?.[locale] ?? t('cognitionActionNotApplied', locale))}
+              ? actionText.cognitionActionSaved[locale]
+              : (actionResult.userAction?.[locale] ?? actionText.cognitionActionNotApplied[locale])}
         </p>
       )}
       {observation.kind !== 'PAUSED' ? null : (
         <div role="status" className={inspector.stack}>
-          <p>{t(observation.reason === 'PAGE_HIDDEN' ? 'cognitionObservationPausedHidden' : 'cognitionObservationPausedManual', locale)}</p>
+          <p>{actionText[observation.reason === 'PAGE_HIDDEN' ? 'cognitionObservationPausedHidden' : 'cognitionObservationPausedManual'][locale]}</p>
           {observation.reason !== 'AUTOMATIC_WINDOW_EXHAUSTED' ? null : (
             <button
               type="button"
@@ -347,32 +357,38 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
                 setObservationCycle((value) => value + 1);
               }}
             >
-              {t('cognitionObservationRecheck', locale)}
+              {actionText.cognitionObservationRecheck[locale]}
             </button>
           )}
         </div>
       )}
       <Dialog
         open={action !== null}
-        title={action === 'CORRECT' ? t('cognitionCorrectTitle', locale) : t('cognitionForgetTitle', locale)}
+        title={action === 'CORRECT' ? actionText.cognitionCorrectTitle[locale] : actionText.cognitionForgetTitle[locale]}
         closeLabel={t('dialogClose', locale)}
         closeDisabled={actionBusy}
         onClose={closeAction}
       >
-        {reconfirmationCommand === null ? null : <p role="status">{t('cognitionActionReconfirmationRequired', locale)}</p>}
+        {reconfirmationCommand === null ? null : <p role="status">{actionText.cognitionActionReconfirmationRequired[locale]}</p>}
         {action === 'CORRECT' ? (
-          <label className={inspector.dialogForm}>
-            <span>{t('cognitionCorrectionLabel', locale)}</span>
-            <textarea
-              value={correction}
-              onChange={(event) => setCorrection(event.target.value)}
-              placeholder={t('cognitionCorrectionPlaceholder', locale)}
-              maxLength={2000}
-              rows={5}
-            />
-          </label>
+          <div className={inspector.dialogForm}>
+            <label className={inspector.dialogForm}>
+              <span>{actionText.cognitionCorrectionLabel[locale]}</span>
+              <textarea
+                value={correction}
+                onChange={(event) => setCorrection(event.target.value)}
+                placeholder={actionText.cognitionCorrectionPlaceholder[locale]}
+                maxLength={2000}
+                rows={5}
+              />
+            </label>
+            <label>
+              <input type="checkbox" checked={useForEvolution} onChange={(event) => setUseForEvolution(event.target.checked)} />
+              {evolutionText('correctionUseForEvolution', locale)}
+            </label>
+          </div>
         ) : (
-          <p>{t('cognitionForgetConfirm', locale)}</p>
+          <p>{actionText.cognitionForgetConfirm[locale]}</p>
         )}
         {actionError === null ? null : <p role="alert">{commandErrorText(actionError, locale, { recovery: 'IDEMPOTENT_RECEIPT' })}</p>}
         <div className={inspector.dialogActions}>
@@ -382,10 +398,10 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
             disabled={actionBusy || processing || (action === 'CORRECT' && correction.trim().length === 0)}
             onClick={() => void submitAction()}
           >
-            {action === 'FORGET' ? t('cognitionForgetConfirmButton', locale) : t('cognitionActionConfirm', locale)}
+            {action === 'FORGET' ? actionText.cognitionForgetConfirmButton[locale] : actionText.cognitionActionConfirm[locale]}
           </button>
           <button type="button" disabled={actionBusy} onClick={closeAction}>
-            {t('cognitionActionCancel', locale)}
+            {actionText.cognitionActionCancel[locale]}
           </button>
         </div>
       </Dialog>

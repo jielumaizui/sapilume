@@ -66,8 +66,10 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     readonly resources: { readonly baselineOrdinaryChars: number; readonly actualOrdinaryChars: number } | null;
   }): 'HARMFUL_FEEDBACK' | 'NEGATIVE_FEEDBACK_THRESHOLD' | null {
     const observation = this.db.get<{ observation_id: string; ends_at_ms: number; state: string }>(
-      `SELECT observation_id, ends_at_ms, state FROM ev_observations
-       WHERE evaluation_id = ? AND candidate_id = ? AND kind = 'ACTIVE'
+      `SELECT observation.observation_id, observation.ends_at_ms, observation.state
+       FROM ev_observations AS observation JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
+       WHERE observation.evaluation_id = ? AND observation.candidate_id = ? AND observation.kind = 'ACTIVE'
+         AND evaluation.target = 'CONTEXT_SELECTION_V1'
        ORDER BY started_at_ms DESC LIMIT 1`,
       input.evaluationId,
       input.candidateId,
@@ -140,7 +142,8 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     for (const row of this.db.all<{ observation_id: string }>(
       `SELECT observation.observation_id FROM ev_observations AS observation
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
-       WHERE evaluation.programme_id = ? AND observation.kind = 'ACTIVE' AND observation.state = 'OBSERVING'
+       WHERE evaluation.programme_id = ? AND evaluation.target = 'CONTEXT_SELECTION_V1'
+         AND observation.kind = 'ACTIVE' AND observation.state = 'OBSERVING'
        ORDER BY observation.ends_at_ms, observation.observation_id LIMIT 100`,
       programmeId,
     )) {
@@ -149,44 +152,193 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     return settled;
   }
 
-  expireContextEvaluations(programmeId: string, nowMs: number): number {
-    const changed = this.db.run(
+  observeCognitionCorrection(input: {
+    readonly evaluationId: string;
+    readonly candidateId: string;
+    readonly operationId: string;
+    readonly feedbackRef: string;
+    readonly nowMs: number;
+  }): 'NEGATIVE_FEEDBACK_THRESHOLD' | null {
+    const observation = this.db.get<{ observation_id: string; ends_at_ms: number }>(
+      `SELECT observation.observation_id, observation.ends_at_ms FROM ev_observations AS observation
+       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
+       WHERE observation.evaluation_id = ? AND observation.candidate_id = ? AND observation.kind = 'ACTIVE'
+         AND observation.state = 'OBSERVING'
+         AND evaluation.target IN ('COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1')
+       ORDER BY observation.started_at_ms DESC LIMIT 1`,
+      input.evaluationId,
+      input.candidateId,
+    );
+    if (observation === undefined || observation.ends_at_ms <= input.nowMs) return null;
+    const original = this.db.get<{ operation_id: string }>(
+      `SELECT operation_id FROM cg_operations
+       WHERE operation_id = ? AND policy_evaluation_id = ? AND policy_candidate_id = ?
+         AND state = 'completed'`,
+      input.operationId,
+      input.evaluationId,
+      input.candidateId,
+    );
+    if (original === undefined) return null;
+    const inserted = this.db.run(
+      `INSERT OR IGNORE INTO ev_observation_units (observation_id, unit_id, feedback_ref, result, observed_at_ms)
+       VALUES (?, ?, ?, 'NEGATIVE', ?)`,
+      observation.observation_id,
+      input.operationId,
+      input.feedbackRef,
+      input.nowMs,
+    );
+    if (inserted.changes === 0) return null;
+    const recent = this.db.all<{ result: string }>(
+      `SELECT result FROM ev_observation_units WHERE observation_id = ? ORDER BY observed_at_ms DESC, unit_id DESC LIMIT 10`,
+      observation.observation_id,
+    );
+    if (recent.filter((row) => row.result === 'NEGATIVE' || row.result === 'HARMFUL').length < 3) return null;
+    const reasonCode = 'NEGATIVE_FEEDBACK_THRESHOLD';
+    this.db.run(
+      `UPDATE ev_observations SET state = 'REGRESSED', revision = revision + 1, result_json = ?
+       WHERE observation_id = ? AND state = 'OBSERVING'`,
+      JSON.stringify({ reasonCode, feedbackRef: input.feedbackRef }),
+      observation.observation_id,
+    );
+    this.db.run(
       `UPDATE ev_evaluations SET state = 'INVALIDATED', validity_generation = validity_generation + 1,
-         result_json = '{"reasonCode":"EVALUATION_EXPIRED"}', revision = revision + 1, updated_at_ms = ?
-       WHERE programme_id = ? AND mode = 'OFFLINE' AND target = 'CONTEXT_SELECTION_V1' AND valid_until_ms <= ?
-         AND state IN ('PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT', 'PASS')`,
-      nowMs,
+         result_json = ?, revision = revision + 1, updated_at_ms = ?
+       WHERE evaluation_id = ? AND state = 'PASS'`,
+      JSON.stringify({ reasonCode }),
+      input.nowMs,
+      input.evaluationId,
+    );
+    return reasonCode;
+  }
+
+  settleDueCognitionObservations(programmeId: string, nowMs: number): number {
+    let settled = 0;
+    for (const row of this.db.all<{ observation_id: string; evaluation_id: string; ends_at_ms: number; started_at_ms: number }>(
+      `SELECT observation.observation_id, observation.evaluation_id, observation.ends_at_ms, observation.started_at_ms
+       FROM ev_observations AS observation JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
+       WHERE evaluation.programme_id = ?
+         AND evaluation.target IN ('COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1')
+         AND observation.kind = 'ACTIVE' AND observation.state = 'OBSERVING'
+       ORDER BY observation.ends_at_ms, observation.observation_id LIMIT 100`,
       programmeId,
-      nowMs,
-    ).changes;
-    if (changed === 0) return 0;
+    )) {
+      const operations =
+        this.db.get<{ count: number }>(
+          `SELECT COUNT(*) AS count FROM (SELECT operation_id FROM cg_operations
+         WHERE policy_evaluation_id = ? AND terminal_at_ms IS NOT NULL
+           AND created_at_ms >= ? AND created_at_ms <= ? LIMIT 50)`,
+          row.evaluation_id,
+          row.started_at_ms,
+          Math.min(nowMs, row.ends_at_ms),
+        )?.count ?? 0;
+      if (nowMs < row.ends_at_ms && operations < 50) continue;
+      const feedbackCount =
+        this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_observation_units WHERE observation_id = ?', row.observation_id)?.count ?? 0;
+      this.db.run(
+        `UPDATE ev_observations SET state = 'INCONCLUSIVE', revision = revision + 1, result_json = ?
+         WHERE observation_id = ? AND state = 'OBSERVING'`,
+        JSON.stringify({ operations, feedbackCount, reasonCode: 'OBSERVATION_INCONCLUSIVE' }),
+        row.observation_id,
+      );
+      settled += 1;
+    }
+    return settled;
+  }
+
+  activeCognitionRetryObservation(programmeId: string) {
+    const row = this.db.get<{
+      observationId: string;
+      evaluationId: string;
+      candidateId: string;
+      cursor: number;
+      bundleJson: string;
+      bindingJson: string;
+    }>(
+      `SELECT observation.observation_id AS observationId, observation.evaluation_id AS evaluationId,
+              observation.candidate_id AS candidateId, observation.cg_terminal_cursor AS cursor,
+              candidate.bundle_json AS bundleJson, evaluation.execution_binding_json AS bindingJson
+       FROM ev_observations AS observation
+       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
+       JOIN ev_candidates AS candidate ON candidate.candidate_id = observation.candidate_id
+       JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
+       WHERE evaluation.programme_id = ? AND evaluation.target = 'COGNITION_RETRY_BUDGET_V1'
+         AND observation.kind = 'ACTIVE' AND observation.state IN ('OBSERVING', 'INCONCLUSIVE', 'HELPFUL')
+         AND policy.state = 'ACTIVE' AND policy.active_evaluation_id = observation.evaluation_id
+       ORDER BY observation.started_at_ms DESC LIMIT 1`,
+      programmeId,
+    );
+    if (row === undefined) return null;
+    const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(row.bundleJson));
+    const binding = JSON.parse(row.bindingJson) as { baselineCap?: unknown; profileBindingDigest?: unknown };
+    const baselineCap = binding.baselineCap;
+    const candidateCap = bundle.cognition.maxRetryRounds;
+    if (
+      typeof baselineCap !== 'number' ||
+      !Number.isInteger(baselineCap) ||
+      baselineCap < 1 ||
+      baselineCap > 3 ||
+      candidateCap === null ||
+      Math.abs(candidateCap - baselineCap) !== 1 ||
+      typeof binding.profileBindingDigest !== 'string' ||
+      !/^[0-9a-f]{64}$/.test(binding.profileBindingDigest)
+    )
+      return null;
+    const guidanceAssetId = bundle.cognition.guidanceText === '' ? null : this.guidanceAssetId(row.candidateId);
+    if (bundle.cognition.guidanceText !== '' && guidanceAssetId === null) return null;
+    return {
+      observationId: row.observationId,
+      evaluationId: row.evaluationId,
+      candidateId: row.candidateId,
+      cursor: row.cursor,
+      baselineCap,
+      candidateCap,
+      profileBindingDigest: binding.profileBindingDigest,
+      guidanceAssetId,
+    };
+  }
+
+  advanceCognitionRetryObservation(observationId: string, previousCursor: number, nextCursor: number): boolean {
+    return (
+      this.db.run(
+        `UPDATE ev_observations SET cg_terminal_cursor = ?
+         WHERE observation_id = ? AND kind = 'ACTIVE' AND state IN ('OBSERVING', 'INCONCLUSIVE', 'HELPFUL')
+           AND cg_terminal_cursor = ? AND ? > cg_terminal_cursor`,
+        nextCursor,
+        observationId,
+        previousCursor,
+        nextCursor,
+      ).changes === 1
+    );
+  }
+
+  regressCognitionRetryObservation(observationId: string, operationId: string, nowMs: number): string | null {
+    const row = this.db.get<{ evaluationId: string }>(
+      `SELECT observation.evaluation_id AS evaluationId FROM ev_observations AS observation
+       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
+       JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
+       WHERE observation.observation_id = ? AND observation.kind = 'ACTIVE'
+         AND observation.state IN ('OBSERVING', 'INCONCLUSIVE', 'HELPFUL')
+         AND evaluation.target = 'COGNITION_RETRY_BUDGET_V1' AND evaluation.state = 'PASS'
+         AND policy.state = 'ACTIVE' AND policy.active_evaluation_id = observation.evaluation_id`,
+      observationId,
+    );
+    if (row === undefined) return null;
+    const reasonCode = 'RETRY_RECOVERY_LOSS';
     this.db.run(
-      `UPDATE ev_work SET state = 'CANCELLED', claim_token = NULL, lease_until_ms = NULL
-       WHERE evaluation_id IN (SELECT evaluation_id FROM ev_evaluations
-         WHERE programme_id = ? AND mode = 'OFFLINE' AND target = 'CONTEXT_SELECTION_V1' AND valid_until_ms <= ?)
-         AND state IN ('PENDING', 'CLAIMED')`,
-      programmeId,
-      nowMs,
+      `UPDATE ev_observations SET state = 'REGRESSED', revision = revision + 1, result_json = ?
+       WHERE observation_id = ? AND state IN ('OBSERVING', 'INCONCLUSIVE', 'HELPFUL')`,
+      JSON.stringify({ reasonCode, operationId }),
+      observationId,
     );
     this.db.run(
-      `UPDATE ev_observations SET state = 'INVALIDATED', revision = revision + 1,
-         result_json = '{"reasonCode":"EVALUATION_EXPIRED"}'
-       WHERE state = 'OBSERVING' AND evaluation_id IN (SELECT evaluation_id FROM ev_evaluations
-         WHERE programme_id = ? AND mode = 'OFFLINE' AND target = 'CONTEXT_SELECTION_V1' AND valid_until_ms <= ?)`,
-      programmeId,
+      `UPDATE ev_evaluations SET state = 'INVALIDATED', validity_generation = validity_generation + 1,
+         result_json = ?, revision = revision + 1, updated_at_ms = ?
+       WHERE evaluation_id = ? AND state = 'PASS'`,
+      JSON.stringify({ reasonCode, operationId }),
       nowMs,
+      row.evaluationId,
     );
-    this.db.run(
-      `UPDATE ev_policy_state SET state = 'SUSPENDED', reason_code = 'EVALUATION_EXPIRED',
-         revision = revision + 1, updated_at_ms = ?
-       WHERE programme_id = ? AND state = 'ACTIVE' AND active_evaluation_id IN
-         (SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ? AND valid_until_ms <= ?)`,
-      nowMs,
-      programmeId,
-      programmeId,
-      nowMs,
-    );
-    return changed;
+    return row.evaluationId;
   }
 
   private settleContextObservation(observationId: string, nowMs: number): boolean {
@@ -329,7 +481,8 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = unit.evaluation_id
        JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
        WHERE unit.evaluation_id = ? AND unit.unit_id = ? AND programme.user_id = ?
-         AND evaluation.state = 'AWAITING_JUDGMENT' AND evaluation.intent != 'RENEW_ACTIVE'`,
+         AND evaluation.state = 'AWAITING_JUDGMENT' AND evaluation.intent != 'RENEW_ACTIVE'
+         AND unit.baseline_result_json IS NOT NULL AND unit.candidate_result_json IS NOT NULL`,
       evaluationId,
       unitId,
       userId,
@@ -512,7 +665,7 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     );
   }
 
-  contextJudgmentRows(evaluationId: string, afterOrdinal = -1, limit = 100) {
+  evaluationJudgmentRows(evaluationId: string, afterOrdinal = -1, limit = 100) {
     if (!Number.isSafeInteger(afterOrdinal) || afterOrdinal < -1 || afterOrdinal > 99 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100)
       throw new Error('EVOLUTION_UNIT_PAGE_INVALID');
     return this.db.all<{
@@ -524,8 +677,12 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
       baselineResultJson: string | null;
       candidateResultJson: string | null;
       judgmentRef: string | null;
+      consumer: 'CONTEXT' | 'CG_GUIDANCE' | 'CG_RETRY';
     }>(
       `SELECT ordinal, unit_id AS unitId, group_id AS groupId, split, blind_left_arm AS leftArm,
+              COALESCE(json_extract(refs_json, '$.consumer'),
+                CASE WHEN (SELECT target FROM ev_evaluations WHERE evaluation_id = ev_evaluation_units.evaluation_id)
+                  = 'CONTEXT_SELECTION_V1' THEN 'CONTEXT' ELSE 'CG_GUIDANCE' END) AS consumer,
               baseline_result_json AS baselineResultJson,
               candidate_result_json AS candidateResultJson, judgment_ref AS judgmentRef
        FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?`,
@@ -551,12 +708,13 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
               json_extract(candidate_result_json, '$.qaBindingDigest') AS bindingDigest,
               json_extract(candidate_result_json, '$.qaProviderFingerprint') AS providerFingerprint,
               json_type(candidate_result_json, '$.qaProviderFingerprint') IS NOT NULL AS providerFingerprintPresent
-       FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal LIMIT 100`,
+       FROM ev_evaluation_units WHERE evaluation_id = ?
+         AND json_extract(refs_json, '$.consumer') IS NULL ORDER BY ordinal LIMIT 100`,
       evaluationId,
     );
   }
 
-  settleContextJudgments(evaluationId: string, state: 'PASS' | 'FAIL' | 'INSUFFICIENT', resultJson: string, nowMs: number): void {
+  settleEvaluationJudgments(evaluationId: string, state: 'PASS' | 'FAIL' | 'INSUFFICIENT', resultJson: string, nowMs: number): void {
     const changed = this.db.run(
       `UPDATE ev_evaluations SET state = ?, result_json = ?, revision = revision + 1, updated_at_ms = ?
        WHERE evaluation_id = ? AND state = 'AWAITING_JUDGMENT'`,

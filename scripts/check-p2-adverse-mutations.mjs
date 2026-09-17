@@ -364,8 +364,8 @@ const inlineMutations = [
   {
     name: 'consolidation post-egress grant generation fence',
     target: 'apps/core/src/modules/cognition/cognition-remote-permission-fence.ts',
-    search: '    grant.generation === snapshot.permissionGeneration) return true;',
-    replacement: '    true) return true;',
+    search: 'grant.generation === snapshot.permissionGeneration',
+    replacement: 'true',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
   },
   {

@@ -121,6 +121,8 @@ describe('data lifecycle routes', () => {
       });
 
     expect((await grant('EVOLUTION_EVALUATION')).statusCode).toBe(200);
+    expect((await grant('EVOLUTION_PROPOSAL')).statusCode).toBe(200);
+    expect((await grant('EVOLUTION_PROPOSAL', 2, 'EMBEDDING')).statusCode).toBe(409);
     expect((await grant('COGNITION_INTERPRETATION')).statusCode).toBe(200);
     expect((await grant('EVOLUTION_EVALUATION', 1)).statusCode).toBe(409);
     expect((await grant('EVOLUTION_EVALUATION', 2, 'EMBEDDING')).statusCode).toBe(409);
@@ -130,6 +132,6 @@ describe('data lifecycle routes', () => {
     expect((await grant('EVOLUTION_EVALUATION')).statusCode).toBe(409);
     profile.state = 'active';
     expect((await grant('COGNITION_INTERPRETATION')).statusCode).toBe(200);
-    expect(grantUse).toHaveBeenCalledTimes(3);
+    expect(grantUse).toHaveBeenCalledTimes(4);
   });
 });

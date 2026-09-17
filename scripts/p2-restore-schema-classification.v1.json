@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 39,
+  "schemaVersion": 40,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -543,6 +543,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "cg_model_attempt_facts",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Cognition",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "cg_model_calls",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
@@ -693,6 +702,15 @@
       "owner": "Cognition",
       "predicate": "TARGET_EMPTY",
       "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_terminal_sequence",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Cognition",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {

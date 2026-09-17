@@ -5,14 +5,17 @@ import { EVIDENCE_ANSWER_MODEL_PURPOSE } from '../context/evidence-answer-model-
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
 import type { AgentRuntime } from '../agent-runtime/agent-runtime.js';
 import type { Context, ContextSamePoolResult } from '../context/context.js';
+import type { Cognition } from '../cognition/cognition.js';
+import type { EvolutionGuidanceModelResolver } from './evolution-guidance-port.js';
 import type { ContextEvaluationInputRef } from '../context/context-contract.js';
 import { EvidenceAnswerRetrievalModeSchema } from '../context/evidence-answer-contract.js';
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import type { BehaviorApproval } from '../user-control/behavior-approval.js';
 import type { ConfigurationCatalog } from '../../application/configuration-catalog.js';
 import { freezeContextEvidenceCut, type ContextEvidenceUnit, type ContextFeedbackFact } from './context-evidence-cut.js';
-import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
 import { assessContextExecution } from './context-evaluation-gate.js';
+import { cognitionRetryProfileDigest } from './cognition-retry-comparison.js';
 import type { EvolutionProgramme, EvolutionRepository, FrozenContextEvaluationUnit, EvolutionDependency } from './evolution-persistence-contract.js';
 
 export const SIGNAL_RETENTION_MS = 30 * 86_400_000;
@@ -157,8 +160,9 @@ export class EvolutionComparison {
       | 'readEvolutionFeedbackHeaders'
       | 'readEvolutionFeedbackHeader'
       | 'readEvolutionFeedback'
+      | 'readEvolutionCorrection'
     >,
-    protected readonly agentRuntime: Pick<AgentRuntime, 'findRun' | 'findExposure' | 'feedback' | 'sourceFamiliesForRuns'>,
+    protected readonly agentRuntime: Pick<AgentRuntime, 'findRun' | 'findExposure' | 'feedback' | 'sourceFamiliesForRuns' | 'sourceNativeSessionKeys'>,
     protected readonly context: Pick<
       Context,
       | 'compareSamePool'
@@ -184,7 +188,68 @@ export class EvolutionComparison {
     protected readonly userId: string,
     protected readonly approvals: BehaviorApproval,
     protected readonly configurationCatalog: ConfigurationCatalog,
+    protected readonly cognition?: Pick<
+      Cognition,
+      | 'readEvolutionCorrectionIdentity'
+      | 'readEvolutionFailureTraces'
+      | 'readEvolutionFailureTracesAfter'
+      | 'configuredInterpretationMaxRounds'
+      | 'previewInterpretation'
+    >,
+    protected readonly guidanceModelResolver?: EvolutionGuidanceModelResolver,
+    protected readonly currentCognitionModelIdentity?: () => {
+      readonly profileId: string;
+      readonly profileGeneration: number;
+      readonly destinationFingerprint: string;
+      readonly capabilityFingerprint: string;
+    } | null,
   ) {}
+
+  protected cognitionBindingCurrent(evaluationId: string): boolean {
+    const candidate = this.repository.activationCandidate(this.userId, evaluationId);
+    if (candidate === null) return false;
+    const cognition = BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson)).cognition;
+    if (cognition.guidanceText === '' && cognition.maxRetryRounds === null) return true;
+    const current = this.currentCognitionModelIdentity?.();
+    if (current === null || current === undefined) return false;
+    if (candidate.intent === 'RENEW_ACTIVE' || candidate.intent === 'REQUALIFY_SUSPENDED')
+      return (
+        candidate.profileBindingDigest === cognitionRetryProfileDigest(current) &&
+        candidate.cognitionUserMaxRounds === this.cognition?.configuredInterpretationMaxRounds()
+      );
+    const supports = this.repository.cognitionSupportEvaluations(candidate.candidateId);
+    const ids = [cognition.guidanceText === '' ? null : supports.guidance, cognition.maxRetryRounds === null ? null : supports.retry];
+    if ((cognition.guidanceText !== '' && supports.guidance === null) || (cognition.maxRetryRounds !== null && supports.retry === null)) return false;
+    return ids.every((id) => {
+      if (id === null) return true;
+      const support = this.repository.activationCandidate(this.userId, id);
+      return (
+        support !== null &&
+        support.profileBindingDigest === cognitionRetryProfileDigest(current) &&
+        support.cognitionUserMaxRounds === this.cognition?.configuredInterpretationMaxRounds()
+      );
+    });
+  }
+
+  protected suspendChangedCognitionPolicy(programmeId: string, nowMs: number): void {
+    const policy = this.repository.policyState(programmeId);
+    if (policy.state !== 'ACTIVE' || policy.activeEvaluationId === null) return;
+    const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
+    if (active === null || (active.bundle.cognition.guidanceText === '' && active.bundle.cognition.maxRetryRounds === null)) return;
+    if (this.cognitionBindingCurrent(policy.activeEvaluationId)) return;
+    if (
+      this.repository.suspendBehaviorPolicyForBinding({
+        programmeId,
+        evaluationId: policy.activeEvaluationId,
+        expectedPolicyRevision: policy.revision,
+        reasonCode: 'COGNITION_BINDING_CHANGED',
+        nowMs,
+      })
+    ) {
+      const shadow = this.repository.currentShadow(programmeId);
+      if (shadow !== null) this.repository.cancelShadow({ programmeId, shadowId: shadow.shadowId, reasonCode: 'BASELINE_CHANGED', nowMs });
+    }
+  }
 
   protected validEvaluationDependencies(evaluationId: string): boolean {
     for (const dependency of this.repository.evaluationDependencies(evaluationId)) {
@@ -196,12 +261,59 @@ export class EvolutionComparison {
       } else if (dependency.owner === 'CT' && dependency.refKind === 'PACK') {
         const frame = this.context.samePoolSourceRefs(dependency.refId);
         if (frame === null || String(frame.expiresAtMs) !== dependency.refGeneration) return false;
+      } else if (dependency.owner === 'CG' && dependency.refKind === 'COMMAND') {
+        if (this.cognition?.readEvolutionCorrectionIdentity(dependency.refId)?.successorRevisionId !== dependency.refGeneration) return false;
       } else if (dependency.owner === 'DL' && dependency.refKind === 'GRANT') {
         const grant = this.dataLifecycle.dataUseGrant(dependency.refId);
         if (grant?.state !== 'granted' || String(grant.generation) !== dependency.refGeneration) return false;
       } else return false;
     }
     return true;
+  }
+
+  protected contextPolicyQaStatus(evaluationId: string, bundle: BehaviorPolicyBundle): 'QUALIFIED' | 'EXPIRED' | 'INVALID' {
+    const digest = contextQaDigest(bundle);
+    if (digest === behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE)) return 'QUALIFIED';
+    const supportId = this.repository.contextQaEvaluationId(evaluationId);
+    if (supportId === null) return 'INVALID';
+    const support = this.repository.evaluationSummary(this.userId, supportId);
+    if (
+      support === null ||
+      support.state !== 'PASS' ||
+      support.validUntilMs <= Date.now() ||
+      support.bundleJson === null ||
+      contextQaDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(support.bundleJson))) !== digest
+    )
+      return 'INVALID';
+    return this.candidateQaStatus(supportId, digest);
+  }
+
+  protected validPreviousPolicy(policy: ReturnType<EvolutionRepository['policyState']>): {
+    readonly candidateId: string;
+    readonly evaluationId: string;
+    readonly approvalId: string;
+  } | null {
+    const evaluationId = policy.previousEvaluationId;
+    if (evaluationId === null || evaluationId === policy.activeEvaluationId) return null;
+    const prior = this.repository.activationCandidate(this.userId, evaluationId);
+    if (prior === null || policy.previousCandidateId !== prior.candidateId || policy.previousApprovalId === null) return null;
+    if (prior.restoreEpoch !== this.repository.currentRestoreEpoch() || prior.validUntilMs <= Date.now()) return null;
+    if (!this.validEvaluationDependencies(evaluationId)) return null;
+    if (this.contextPolicyQaStatus(evaluationId, BehaviorPolicyBundleSchema.parse(JSON.parse(prior.bundleJson))) !== 'QUALIFIED') return null;
+    return { candidateId: prior.candidateId, evaluationId, approvalId: policy.previousApprovalId };
+  }
+
+  protected rollbackAfterRegression(programmeId: string, evaluationId: string, reasonCode: string): void {
+    const policy = this.repository.policyState(programmeId);
+    if (policy.activeEvaluationId !== evaluationId || policy.state !== 'ACTIVE') return;
+    const previous = this.validPreviousPolicy(policy);
+    this.repository.rollbackContextPolicy({
+      programmeId,
+      expectedEvaluationId: evaluationId,
+      previous,
+      reasonCode: policy.previousEvaluationId !== null && previous === null ? `${reasonCode}:PREVIOUS_POLICY_UNAVAILABLE` : reasonCode,
+      nowMs: Date.now(),
+    });
   }
 
   protected candidateQaReady(evaluationId: string, payloadDigest: string, split?: 'TRAINING'): boolean {

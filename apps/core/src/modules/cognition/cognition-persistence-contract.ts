@@ -38,6 +38,8 @@ export type {
   CognitionSuccessorInsert,
 } from './cognition-revision-commit-contract.js';
 import type { CognitionModelPort } from './cognition-model-port.js';
+import type { CognitionModelPreparation } from './cognition-model-preparation.js';
+export type { CognitionModelPreparation } from './cognition-model-preparation.js';
 
 export interface CognitionTriggerInsert {
   readonly triggerId: string;
@@ -59,6 +61,13 @@ export interface CognitionOperationInsert {
   readonly state: CognitionOperationState;
   readonly inputDigest: string;
   readonly permissionSnapshot: CognitionPermissionSnapshot | null;
+  readonly policyEvaluationId?: string | null;
+  readonly policyCandidateId?: string | null;
+  readonly policyValidityGeneration?: number | null;
+  readonly policyPayloadDigest?: string | null;
+  readonly guidanceAssetId?: string | null;
+  readonly userMaxRounds?: number | null;
+  readonly effectiveMaxRounds?: number | null;
   readonly interpretationRounds: number;
   readonly retryCount: number;
   readonly nextRunAtMs: number | null;
@@ -80,6 +89,7 @@ export interface CognitionExplicitCommandInsert {
   readonly channel: CognitionChannel;
   readonly kind: CognitionCommandKind;
   readonly commandText: string;
+  readonly useForEvolution: boolean;
   readonly callerIdempotencyKey: string;
   readonly agentRegistrationId: string | null;
   readonly targetHint: CognitionTargetHint | null;
@@ -99,6 +109,14 @@ export interface CognitionOperationRecord {
   readonly state: CognitionOperationState;
   readonly inputDigest: string;
   readonly permissionSnapshot: CognitionPermissionSnapshot | null;
+  readonly policyEvaluationId: string | null;
+  readonly policyCandidateId: string | null;
+  readonly policyValidityGeneration: number | null;
+  readonly policyPayloadDigest: string | null;
+  readonly guidanceAssetId: string | null;
+  readonly userMaxRounds: number | null;
+  readonly effectiveMaxRounds: number | null;
+  readonly modelPreparation: CognitionModelPreparation | null;
   readonly interpretationRounds: number;
   readonly retryCount: number;
   readonly nextRunAtMs: number | null;
@@ -112,6 +130,7 @@ export interface CognitionOperationRecord {
   readonly createdAtMs: number;
   readonly updatedAtMs: number;
   readonly terminalAtMs: number | null;
+  readonly terminalSeq: number | null;
   readonly startedAtMs: number | null;
   readonly finishedAtMs: number | null;
   readonly triggerKind: CognitionTriggerKind;
@@ -136,6 +155,7 @@ export interface CognitionCommandRecord {
   readonly channel: CognitionChannel;
   readonly kind: CognitionCommandKind;
   readonly commandText: string;
+  readonly useForEvolution: boolean;
   readonly callerIdempotencyKey: string;
   readonly agentRegistrationId: string | null;
   readonly targetHint: CognitionTargetHint | null;
@@ -192,10 +212,43 @@ export interface CognitionModelCallInsert {
   readonly inputTokenCount: number | null;
   readonly outputTokenCount: number | null;
   readonly costMicrounits: number | null;
+  readonly inputBindingDigest?: string | null;
+  readonly attemptLimit?: number | null;
+  readonly repairLimit?: number | null;
+  readonly usageCompleteness?: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE';
   readonly windowContentResult: import('./cognition-model-port.js').CognitionWindowContentResult | null;
   readonly windowBoundaryReview: import('./cognition-model-port.js').CognitionWindowBoundaryReview | null;
   readonly consolidationJudgment: CognitionConsolidationJudgment | null;
   readonly createdAtMs: number;
+}
+
+export interface CognitionModelAttemptInsert {
+  readonly attemptId: string;
+  readonly operationId: string;
+  readonly modelCallId: string;
+  readonly roundNo: number;
+  readonly ordinal: number;
+  readonly profileId: string;
+  readonly profileGeneration: number;
+  readonly destinationFingerprint: string;
+  readonly sentAtMs: number;
+}
+
+export interface CognitionModelAttemptSettlement {
+  readonly state: 'COMPLETED' | 'FAILED';
+  readonly responseModelId: string | null;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly latencyMs: number;
+  readonly errorCode: string | null;
+  readonly settledAtMs: number;
+}
+
+export interface CognitionModelAttemptSummary {
+  readonly attempts: number;
+  readonly inputTokens: number | null;
+  readonly outputTokens: number | null;
+  readonly completeness: 'COMPLETE' | 'PARTIAL' | 'UNAVAILABLE';
 }
 
 export interface CognitionSuccessfulModelCallRecord {
@@ -533,7 +586,11 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
     readonly createdAtMs: number;
   }): void;
   insertExplicitCommand(record: CognitionExplicitCommandInsert): void;
+  redactEvolutionCorrectionText(commandId: string): void;
+  creationOperationForRevision(revisionId: string): string | null;
   getOperation(operationId: string): CognitionOperationRecord | null;
+  listEvolutionFailureTraces(limit: number): readonly import('./cognition-failure-trace.js').CognitionFailureTrace[];
+  listEvolutionFailureTracesAfter(afterSeq: number, limit: number): readonly import('./cognition-failure-trace.js').CognitionFailureTrace[];
   findCommandByIdempotency(channel: CognitionChannel, callerIdempotencyKey: string): CognitionCommandRecord | null;
   findCommandByOperationId(operationId: string): CognitionCommandRecord | null;
   findActiveCommandByTarget(cognitionId: string): CognitionCommandRecord | null;
@@ -558,6 +615,11 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   finalizeCommandForOperation(operationId: string, finalization: CognitionCommandFinalization): boolean;
   markCommandNotificationDelivered(commandId: string, deliveredAtMs: number): boolean;
   insertModelCall(record: CognitionModelCallInsert): void;
+  freezeModelPreparation(operationId: string, claimToken: string, preparation: CognitionModelPreparation): boolean;
+  insertModelAttempt(record: CognitionModelAttemptInsert): void;
+  settleModelAttempt(attemptId: string, settlement: CognitionModelAttemptSettlement): void;
+  modelAttemptSummary(modelCallId: string): CognitionModelAttemptSummary;
+  hasUnsettledModelRound(operationId: string): boolean;
   successfulModelOutput(operationId: string): CognitionSuccessfulModelOutput | null;
   insertInterpretation(record: CognitionInterpretationInsert): void;
   findProposalByIdentity(proposalIdentity: string): CognitionProposalRecord | null;

@@ -76,4 +76,26 @@ describe('SourceEvidence Run feedback', () => {
       RunFeedbackInvalid,
     );
   });
+
+  it('stores an opted-in correction as one typed Source and reads only its exact body', () => {
+    const { database, sourceEvidence } = fixture();
+    const commandId = '55555555-5555-4555-8555-555555555555';
+    const input = {
+      sourceId: sourceEvidence.runFeedback.allocateSourceId(),
+      userId: 'user-1',
+      commandId,
+      correctionId: commandId,
+      text: 'Use the corrected meaning.',
+      permissionGeneration: 1,
+    };
+    const first = sourceEvidence.runFeedback.record(input);
+    expect(first.created).toBe(true);
+    expect(sourceEvidence.readEvolutionCorrection(commandId)).toBe(input.text);
+    expect(database.get<{ typed_kind: string }>('SELECT typed_kind FROM se_user_command_receipts WHERE command_id = ?', commandId)).toEqual({
+      typed_kind: 'COGNITION_CORRECTION_V1',
+    });
+    expect(sourceEvidence.runFeedback.record(input)).toMatchObject({ created: false });
+    expect(() => sourceEvidence.runFeedback.record({ ...input, text: 'Different correction' })).toThrow(RunFeedbackConflict);
+    expect(() => sourceEvidence.runFeedback.record({ ...input, correctionId: 'different-command' })).toThrow(RunFeedbackInvalid);
+  });
 });

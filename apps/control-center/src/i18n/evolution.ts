@@ -45,6 +45,17 @@ const messages = {
   },
   evaluations: { zh: '发现与评价', en: 'Findings and evaluations' },
   createEvaluation: { zh: '用已有反馈开始新评价', en: 'Evaluate existing feedback' },
+  createGuidanceEvaluation: { zh: '用明确纠正评价认知指导', en: 'Evaluate cognition guidance from corrections' },
+  correctionUseForEvolution: {
+    zh: '将这条更正用于本次改进分析，并仅对这条更正授予改进分析用途',
+    en: 'Use this correction for improvement analysis and grant that use only for this correction',
+  },
+  modelProposalGrantRequired: {
+    zh: '改进建议生成单独使用远程 LLM，需明确授权。',
+    en: 'Generating improvement proposals with a remote LLM requires a separate grant.',
+  },
+  modelProposalGrantAction: { zh: '授权建议生成', en: 'Grant proposal generation' },
+  createRetryEvaluation: { zh: '用真实失败记录评价重试上限', en: 'Evaluate retry budget from actual failures' },
   createRenewal: { zh: '用新反馈续评当前策略', en: 'Renew active policy with new feedback' },
   controlledSource: { zh: '选择已有对话来源', en: 'Choose an existing conversation Source' },
   controlledInputExplanation: {
@@ -63,6 +74,17 @@ const messages = {
   more: { zh: '查看更多', en: 'Load more' },
   details: { zh: '查看评价', en: 'View evaluation' },
   blindTitle: { zh: '独立盲评', en: 'Independent blind judgment' },
+  renewalTitle: { zh: '续评可接受性', en: 'Continuation acceptability' },
+  retryTitle: { zh: '失败重试事实对照', en: 'Failure retry evidence comparison' },
+  retryExplanation: {
+    zh: '只比较已经发生的完整轮次；未发生的后续轮次计为未知。',
+    en: 'Only completed actual rounds are compared. Unobserved later rounds remain unknown.',
+  },
+  retryClassification: { zh: '结果分类', en: 'Outcome class' },
+  retryBaselineAttempts: { zh: '原策略尝试数', en: 'Original attempts' },
+  retryCandidateAttempts: { zh: '候选尝试数', en: 'Candidate attempts' },
+  retryCap: { zh: '失败后的解释重试上限（含首次）', en: 'Interpretation retry limit after failure (including first)' },
+  guidanceAsset: { zh: '认知指导全文', en: 'Full cognition guidance' },
   blindExplanation: {
     zh: '左右结果固定排列；全部判断提交后才显示候选身份。可以选择“不知道”。',
     en: 'Left and right stay fixed. The candidate is revealed after all judgments are submitted. You may choose “Unsure”.',
@@ -72,16 +94,19 @@ const messages = {
     en: 'Renewal checks whether the current policy remains acceptable on new evidence.',
   },
   currentOutput: { zh: '当前策略的输出', en: 'Current policy output' },
+  consumerContext: { zh: 'Context 实际交付', en: 'Context delivery' },
+  consumerGuidance: { zh: '认知解释', en: 'Cognition interpretation' },
+  consumerRetry: { zh: '失败重试事实', en: 'Retry outcome facts' },
   chooseAcceptable: { zh: '可接受', en: 'Acceptable' },
   chooseUnacceptable: { zh: '不可接受', en: 'Unacceptable' },
   chooseHarmful: { zh: '有害', en: 'Harmful' },
   renewalApproval: { zh: '批准以新证据续评当前策略', en: 'Approve renewal with new evidence' },
   shadowTitle: { zh: '本机影子观察', en: 'Local shadow observation' },
   shadowExplanation: {
-    zh: '随后最多 50 个真实 Context 输入只在本机比较，Agent 仍收到当前策略输出；7 天后冻结观察分母，不自动生效。',
+    zh: '后续最多 50 个真实输入进入影子观察；Context 按授权与预算做只读预览，重试上限只比较真实 CG 终态。实际交付继续使用当前策略；7 天或 50 个输入后结束，不自动批准。',
     en:
-      'Compare up to 50 later Context inputs locally. The Agent still receives the active output. Observation ends after seven days; ' +
-      'it never activates a candidate.',
+      'Observe up to 50 later real inputs. Context may use authorized read-only previews; retry caps use actual CG terminal facts. ' +
+      'Production keeps the current policy. Observation ends after seven days or 50 inputs and never approves a candidate.',
   },
   shadowStart: { zh: '开始影子观察', en: 'Start shadow observation' },
   shadowCancel: { zh: '停止影子观察', en: 'Cancel shadow observation' },

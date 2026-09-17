@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import type { OwnerWorkClaim, OwnerWorkFailure } from '../../support/durable-work/owner-work-contract.js';
 import type { EvolutionDependency } from './evolution-persistence-contract.js';
 import type { NudgeFeedbackV1 } from '../source-evidence/nudge-feedback.js';
-import { BehaviorPolicyBundleSchema } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, contextQaDigest } from './behavior-policy.js';
 import { SIGNAL_RETENTION_MS, EvolutionCommandConflict } from './evolution-comparison.js';
 import { EvolutionDiscovery, SCAN_PAGE_LIMIT } from './evolution-discovery.js';
 
@@ -44,31 +45,31 @@ export class EvolutionWork extends EvolutionDiscovery {
     };
   }
 
-  protected contextPolicyQaReady(evaluationId: string, payloadDigest: string): boolean {
-    return this.candidateQaReady(evaluationId, payloadDigest);
-  }
-
   protected eligibleContextPolicy(nowMs: number, suspendUnavailable: boolean) {
-    const policy = this.repository.activeContextPolicy(this.userId, nowMs);
+    const policy = this.repository.activeBehaviorPolicy(this.userId, nowMs);
     const programme = this.repository.findProgramme(this.userId);
     if (policy === null || programme === null) return null;
-    const qaStatus = this.candidateQaStatus(policy.evaluationId, policy.payloadDigest);
-    if (qaStatus === 'QUALIFIED') return policy;
+    const qaStatus = this.contextPolicyQaStatus(policy.evaluationId, policy.bundle);
+    const cognitionCurrent = this.cognitionBindingCurrent(policy.evaluationId);
+    if (qaStatus === 'QUALIFIED' && cognitionCurrent) {
+      const { bundle, ...identity } = policy;
+      return { ...identity, ...bundle.context, qaPayloadDigest: contextQaDigest(bundle) };
+    }
     if (suspendUnavailable) {
       const state = this.repository.policyState(programme.programmeId);
       if (
         state.activeEvaluationId === policy.evaluationId &&
-        this.repository.suspendContextPolicyForQa({
+        this.repository.suspendBehaviorPolicyForBinding({
           programmeId: programme.programmeId,
           evaluationId: policy.evaluationId,
           expectedPolicyRevision: state.revision,
-          reasonCode: qaStatus === 'EXPIRED' ? 'QA_QUALIFICATION_EXPIRED' : 'QA_BINDING_CHANGED',
+          reasonCode: !cognitionCurrent ? 'COGNITION_BINDING_CHANGED' : qaStatus === 'EXPIRED' ? 'QA_QUALIFICATION_EXPIRED' : 'QA_BINDING_CHANGED',
           nowMs,
         })
       ) {
         const shadow = this.repository.currentShadow(programme.programmeId);
         if (shadow !== null)
-          this.repository.cancelContextShadow({
+          this.repository.cancelShadow({
             programmeId: programme.programmeId,
             shadowId: shadow.shadowId,
             reasonCode: 'BASELINE_CHANGED',
@@ -79,7 +80,7 @@ export class EvolutionWork extends EvolutionDiscovery {
     return null;
   }
 
-  startContextShadow(input: { readonly commandId: string; readonly candidateId: string; readonly expectedBaselineRevision: number }): {
+  startShadow(input: { readonly commandId: string; readonly candidateId: string; readonly expectedBaselineRevision: number }): {
     readonly shadowId: string;
   } {
     const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -92,40 +93,109 @@ export class EvolutionWork extends EvolutionDiscovery {
       const nowMs = Date.now();
       const programme = this.repository.findProgramme(this.userId);
       if (programme === null || !programme.enabled || this.repository.currentShadow(programme.programmeId) !== null) throw new EvolutionCommandConflict();
-      const source = this.repository.contextShadowSource(this.userId, input.candidateId);
+      const contextSource = this.repository.contextShadowSource(this.userId, input.candidateId);
+      const retrySource = contextSource === null ? this.repository.retryShadowSource(this.userId, input.candidateId) : null;
+      const guidanceSource = contextSource === null && retrySource === null ? this.repository.guidanceShadowSource(this.userId, input.candidateId) : null;
+      const source = contextSource ?? retrySource ?? guidanceSource;
+      const retryCandidate = retrySource === null ? null : this.repository.activationCandidate(this.userId, retrySource.evaluationId);
+      const guidanceCandidate = guidanceSource === null ? null : this.repository.activationCandidate(this.userId, guidanceSource.evaluationId);
+      const profile = guidanceSource === null ? null : this.currentCognitionModelIdentity?.();
+      const remoteGrant =
+        profile === null || profile === undefined
+          ? null
+          : exactEligibleDataUseGrant(
+              this.dataLifecycle.checkEligibility({
+                useKind: 'MODEL_PROCESSING',
+                userId: this.userId,
+                scope: exactDataUseScope({
+                  processingLocation: 'REMOTE',
+                  provider: profile.profileId,
+                  profileGeneration: profile.profileGeneration,
+                  modelRole: 'LLM',
+                  modelPurpose: 'EVOLUTION_EVALUATION',
+                  destinationFingerprint: profile.destinationFingerprint,
+                }),
+              }),
+            );
       if (
         source === null ||
         source.programmeId !== programme.programmeId ||
         source.restoreEpoch !== this.repository.currentRestoreEpoch() ||
         source.validUntilMs <= nowMs ||
         !this.validEvaluationDependencies(source.evaluationId) ||
-        !this.candidateQaReady(source.evaluationId, source.payloadDigest)
+        (contextSource !== null && !this.candidateQaReady(contextSource.evaluationId, contextSource.payloadDigest)) ||
+        (retrySource !== null &&
+          (retryCandidate === null ||
+            !this.cognitionBindingCurrent(retrySource.evaluationId) ||
+            this.contextPolicyQaStatus(retrySource.evaluationId, BehaviorPolicyBundleSchema.parse(JSON.parse(retryCandidate.bundleJson))) !== 'QUALIFIED')) ||
+        (guidanceSource !== null &&
+          (guidanceCandidate === null ||
+            !this.cognitionBindingCurrent(guidanceSource.evaluationId) ||
+            this.contextPolicyQaStatus(guidanceSource.evaluationId, BehaviorPolicyBundleSchema.parse(JSON.parse(guidanceCandidate.bundleJson))) !==
+              'QUALIFIED' ||
+            remoteGrant === null ||
+            !this.repository.remoteShadowBudgetAvailable(programme.programmeId, nowMs)))
       )
         throw new EvolutionCommandConflict();
       const policy = this.repository.policyState(programme.programmeId);
-      if (policy.revision !== input.expectedBaselineRevision || policy.state === 'SUSPENDED' || policy.activeCandidateId === input.candidateId)
+      if (
+        policy.revision !== input.expectedBaselineRevision ||
+        policy.revision !== source.baselinePolicyRevision ||
+        policy.activeCandidateId !== source.baselineCandidateId ||
+        policy.activeEvaluationId !== source.baselineEvaluationId ||
+        policy.state === 'SUSPENDED' ||
+        policy.activeCandidateId === input.candidateId
+      )
         throw new EvolutionCommandConflict();
-      const baseline = policy.state === 'ACTIVE' ? this.repository.activeContextPolicy(this.userId, nowMs) : null;
+      const baseline = policy.state === 'ACTIVE' ? this.eligibleContextPolicy(nowMs, false) : null;
       if (policy.state === 'ACTIVE' && baseline === null) throw new EvolutionCommandConflict();
       const shadowId = randomUUID();
-      this.repository.startContextShadow({
-        shadowId,
-        programmeId: programme.programmeId,
-        candidateId: input.candidateId,
-        sourceEvaluationId: source.evaluationId,
-        baselineCandidateId: baseline?.candidateId ?? null,
-        baselineEvaluationId: baseline?.evaluationId ?? null,
-        baselinePolicyRevision: policy.revision,
-        baselineBudgetPercent: baseline?.optionalBudgetPercent ?? 100,
-        baselineContextPolicy:
-          baseline === null
-            ? { weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 }
-            : { weightMode: baseline.weightMode, route: baseline.route, optionalBudgetPercent: baseline.optionalBudgetPercent },
-        remote: source.remote,
-        nowMs,
-        validUntilMs: Math.min(nowMs + 7 * 86_400_000, source.validUntilMs),
-        restoreEpoch: source.restoreEpoch,
-      });
+      if (contextSource !== null) {
+        this.repository.startContextShadow({
+          shadowId,
+          programmeId: programme.programmeId,
+          candidateId: input.candidateId,
+          sourceEvaluationId: contextSource.evaluationId,
+          baselineCandidateId: baseline?.candidateId ?? null,
+          baselineEvaluationId: baseline?.evaluationId ?? null,
+          baselinePolicyRevision: policy.revision,
+          baselineBudgetPercent: baseline?.optionalBudgetPercent ?? 100,
+          baselineContextPolicy:
+            baseline === null
+              ? { weightMode: 'EQUAL', route: 'CURRENT', optionalBudgetPercent: 100 }
+              : { weightMode: baseline.weightMode, route: baseline.route, optionalBudgetPercent: baseline.optionalBudgetPercent },
+          remote: contextSource.remote,
+          nowMs,
+          validUntilMs: Math.min(nowMs + 7 * 86_400_000, contextSource.validUntilMs),
+          restoreEpoch: contextSource.restoreEpoch,
+        });
+      } else if (retrySource !== null) {
+        this.repository.startRetryShadow({
+          shadowId,
+          programmeId: programme.programmeId,
+          candidateId: input.candidateId,
+          sourceEvaluationId: retrySource.evaluationId,
+          baselineCandidateId: baseline?.candidateId ?? null,
+          baselineEvaluationId: baseline?.evaluationId ?? null,
+          baselinePolicyRevision: policy.revision,
+          nowMs,
+          validUntilMs: Math.min(nowMs + 7 * 86_400_000, retrySource.validUntilMs),
+          restoreEpoch: retrySource.restoreEpoch,
+        });
+      } else if (guidanceSource !== null) {
+        this.repository.startGuidanceShadow({
+          shadowId,
+          programmeId: programme.programmeId,
+          candidateId: input.candidateId,
+          sourceEvaluationId: guidanceSource.evaluationId,
+          baselineCandidateId: baseline?.candidateId ?? null,
+          baselineEvaluationId: baseline?.evaluationId ?? null,
+          baselinePolicyRevision: policy.revision,
+          nowMs,
+          validUntilMs: Math.min(nowMs + 7 * 86_400_000, guidanceSource.validUntilMs),
+          restoreEpoch: guidanceSource.restoreEpoch,
+        });
+      }
       this.repository.recordCommand({
         commandId: input.commandId,
         programmeId: programme.programmeId,
@@ -138,7 +208,7 @@ export class EvolutionWork extends EvolutionDiscovery {
     });
   }
 
-  cancelContextShadow(input: { readonly commandId: string; readonly shadowId: string; readonly expectedSessionRevision: number }): {
+  cancelShadow(input: { readonly commandId: string; readonly shadowId: string; readonly expectedSessionRevision: number }): {
     readonly cancelled: true;
   } {
     const fingerprint = createHash('sha256').update(JSON.stringify(input)).digest('hex');
@@ -153,7 +223,7 @@ export class EvolutionWork extends EvolutionDiscovery {
       if (programme === null || shadow?.shadowId !== input.shadowId || shadow.revision !== input.expectedSessionRevision) throw new EvolutionCommandConflict();
       const nowMs = Date.now();
       if (
-        !this.repository.cancelContextShadow({
+        !this.repository.cancelShadow({
           programmeId: programme.programmeId,
           shadowId: input.shadowId,
           reasonCode: 'USER_CANCELLED',
@@ -201,54 +271,84 @@ export class EvolutionWork extends EvolutionDiscovery {
         policy.activeEvaluationId === null
       )
         throw new EvolutionCommandConflict();
-      const candidate = this.repository.contextCandidatePolicy(policy.activeCandidateId);
-      if (candidate === null || (!candidate.remote && !this.context.listOnlyByUserChoice())) throw new EvolutionCommandConflict();
-      const asset = this.contextAssetSupport(programme.programmeId, policy.activeCandidateId);
-      if (asset === null) throw new EvolutionCommandConflict();
-      const excluded = new Set(this.repository.priorContextVerificationRunIds(programme.programmeId));
-      const cut = this.contextCutPreview(nowMs, excluded, null, policy.updatedAtMs);
-      if (cut.state !== 'READY') throw new EvolutionCommandConflict();
-      const training = cut.units.filter((unit) => unit.split === 'TRAINING');
-      if (training.length < 8) throw new EvolutionCommandConflict();
-      if (!candidate.remote) {
-        if (candidate.context.weightMode !== 'EQUAL' || candidate.context.route !== 'CURRENT' || candidate.context.optionalBudgetPercent === 100)
-          throw new EvolutionCommandConflict();
-        const issueGroups = new Set<string>();
-        let issueUnits = 0;
-        let baselineChars = 0;
-        let candidateChars = 0;
-        for (const unit of training) {
-          const comparison = this.compareContextUnit(unit, programme.programmeId, 100, candidate.context.optionalBudgetPercent);
-          if (comparison.state !== 'READY') throw new EvolutionCommandConflict();
-          if (comparison.result.droppedIrrelevantCount > 0) {
-            issueUnits += 1;
-            issueGroups.add(unit.groupId);
-          }
-          baselineChars += comparison.result.baselineOrdinaryChars;
-          candidateChars += comparison.result.candidateOrdinaryChars;
-        }
-        if (baselineChars === 0 || issueUnits < 3 || issueGroups.size < 2 || candidateChars > baselineChars * 0.9) throw new EvolutionCommandConflict();
-      }
-      const freshDependencies = this.contextFeedbackDependencies(cut.units, programme.programmeId);
-      if (freshDependencies === null) throw new EvolutionCommandConflict();
-      const dependencies = new Map<string, EvolutionDependency>();
-      for (const dependency of [...asset.dependencies, ...freshDependencies]) dependencies.set(JSON.stringify(dependency), dependency);
-      const validUntilMs = Math.min(nowMs + SIGNAL_RETENTION_MS, asset.expiresAtMs, ...cut.units.map((unit) => unit.expiresAtMs));
-      if (validUntilMs <= nowMs) throw new EvolutionCommandConflict();
+      const bundle = this.repository.candidateBundle(policy.activeCandidateId);
+      if (bundle === null) throw new EvolutionCommandConflict();
+      const contextChanged = contextQaDigest(bundle) !== contextQaDigest(BASELINE_BEHAVIOR_BUNDLE);
+      const cognitionChanged = bundle.cognition.guidanceText !== '' || bundle.cognition.maxRetryRounds !== null;
+      const cognition = cognitionChanged ? this.cognitionRequalificationEvidence(programme, policy.activeCandidateId, bundle, policy.updatedAtMs, nowMs) : null;
+      if (cognitionChanged && cognition === null) throw new EvolutionCommandConflict();
       const evaluationId = randomUUID();
-      this.repository.freezeContextRequalification({
-        evaluationId,
-        programmeId: programme.programmeId,
-        candidateId: policy.activeCandidateId,
-        suspendedEvaluationId: policy.activeEvaluationId,
-        policyRevision: policy.revision,
-        nowMs,
-        validUntilMs,
-        restoreEpoch: this.repository.currentRestoreEpoch(),
-        units: cut.units,
-        dependencies: [...dependencies.values()],
-        remote: asset.remote,
-      });
+      if (!contextChanged) {
+        if (cognition === null) throw new EvolutionCommandConflict();
+        this.repository.freezeCognitionRequalification({
+          evaluationId,
+          programmeId: programme.programmeId,
+          candidateId: policy.activeCandidateId,
+          suspendedEvaluationId: policy.activeEvaluationId,
+          policyRevision: policy.revision,
+          nowMs,
+          restoreEpoch: this.repository.currentRestoreEpoch(),
+          ...cognition,
+        });
+      } else {
+        const contextAssetId = this.repository.contextAssetId(policy.activeCandidateId);
+        if (contextAssetId === null) throw new EvolutionCommandConflict();
+        const candidate = this.repository.contextCandidatePolicy(contextAssetId);
+        if (candidate === null || (!candidate.remote && !this.context.listOnlyByUserChoice())) throw new EvolutionCommandConflict();
+        const asset = this.contextAssetSupport(programme.programmeId, contextAssetId);
+        if (asset === null) throw new EvolutionCommandConflict();
+        const excluded = new Set(this.repository.priorContextVerificationRunIds(programme.programmeId));
+        const cut = this.contextCutPreview(nowMs, excluded, null, policy.updatedAtMs);
+        if (cut.state !== 'READY') throw new EvolutionCommandConflict();
+        const training = cut.units.filter((unit) => unit.split === 'TRAINING');
+        if (training.length < 8) throw new EvolutionCommandConflict();
+        if (!candidate.remote) {
+          if (candidate.context.weightMode !== 'EQUAL' || candidate.context.route !== 'CURRENT' || candidate.context.optionalBudgetPercent === 100)
+            throw new EvolutionCommandConflict();
+          const issueGroups = new Set<string>();
+          let issueUnits = 0;
+          let baselineChars = 0;
+          let candidateChars = 0;
+          for (const unit of training) {
+            const comparison = this.compareContextUnit(unit, programme.programmeId, 100, candidate.context.optionalBudgetPercent);
+            if (comparison.state !== 'READY') throw new EvolutionCommandConflict();
+            if (comparison.result.droppedIrrelevantCount > 0) {
+              issueUnits += 1;
+              issueGroups.add(unit.groupId);
+            }
+            baselineChars += comparison.result.baselineOrdinaryChars;
+            candidateChars += comparison.result.candidateOrdinaryChars;
+          }
+          if (baselineChars === 0 || issueUnits < 3 || issueGroups.size < 2 || candidateChars > baselineChars * 0.9) throw new EvolutionCommandConflict();
+        }
+        const freshDependencies = this.contextFeedbackDependencies(cut.units, programme.programmeId);
+        if (freshDependencies === null) throw new EvolutionCommandConflict();
+        const dependencies = new Map<string, EvolutionDependency>();
+        for (const dependency of [...asset.dependencies, ...freshDependencies, ...(cognition?.dependencies ?? [])])
+          dependencies.set(JSON.stringify(dependency), dependency);
+        if (dependencies.size > 1_000 || cut.units.length + (cognition?.units.length ?? 0) > 100) throw new EvolutionCommandConflict();
+        const validUntilMs = Math.min(
+          nowMs + SIGNAL_RETENTION_MS,
+          asset.expiresAtMs,
+          cognition?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
+          ...cut.units.map((unit) => unit.expiresAtMs),
+        );
+        if (validUntilMs <= nowMs) throw new EvolutionCommandConflict();
+        this.repository.freezeContextRequalification({
+          evaluationId,
+          programmeId: programme.programmeId,
+          candidateId: policy.activeCandidateId,
+          suspendedEvaluationId: policy.activeEvaluationId,
+          policyRevision: policy.revision,
+          nowMs,
+          validUntilMs,
+          restoreEpoch: this.repository.currentRestoreEpoch(),
+          units: cut.units,
+          dependencies: [...dependencies.values()],
+          remote: asset.remote,
+          ...(cognition === null ? {} : { cognition }),
+        });
+      }
       this.repository.recordCommand({
         commandId: input.commandId,
         programmeId: programme.programmeId,
@@ -292,6 +392,17 @@ export class EvolutionWork extends EvolutionDiscovery {
       dependencies: [...new Map(dependencies.map((dependency) => [JSON.stringify(dependency), dependency])).values()],
       nowMs: Date.now(),
     });
+  }
+
+  capturePreparedCognitionOperation(input: {
+    readonly operationId: string;
+    readonly policyCandidateId: string | null;
+    readonly policyEvaluationId: string | null;
+  }): void {
+    const programme = this.repository.findProgramme(this.userId);
+    if (programme === null || !programme.enabled) return;
+    this.repository.captureRetryShadowPrepared({ programmeId: programme.programmeId, ...input, nowMs: Date.now() });
+    this.repository.captureGuidanceShadowPrepared({ programmeId: programme.programmeId, ...input, nowMs: Date.now() });
   }
 
   eligibleNudge(nowMs: number) {
@@ -392,11 +503,12 @@ export class EvolutionWork extends EvolutionDiscovery {
     const evaluation = this.repository.evaluationSummary(this.userId, evaluationId);
     if (evaluation === null) return null;
     const readable = evaluation.validUntilMs > Date.now() && evaluation.state !== 'INVALIDATED' && evaluation.state !== 'CANCELLED';
-    const page = this.repository.contextJudgmentRows(evaluationId, afterOrdinal, limit + 1);
+    const page = this.repository.evaluationJudgmentRows(evaluationId, afterOrdinal, limit + 1);
     const rows = page.slice(0, limit);
     return {
       evaluation: {
         evaluationId: evaluation.evaluationId,
+        target: evaluation.target,
         state: evaluation.state,
         mode: evaluation.mode,
         intent: evaluation.intent,
@@ -419,6 +531,14 @@ export class EvolutionWork extends EvolutionDiscovery {
           readable && evaluation.intent === 'RENEW_ACTIVE' && row.judgmentRef !== null ? this.sourceEvidence.readAcceptabilityJudgment(row.judgmentRef) : null;
         const baseline = readable && row.baselineResultJson !== null ? (JSON.parse(row.baselineResultJson) as { content: string }) : null;
         const candidate = readable && row.candidateResultJson !== null ? (JSON.parse(row.candidateResultJson) as { content: string }) : null;
+        const retryBaseline =
+          readable && row.consumer === 'CG_RETRY' && row.baselineResultJson !== null
+            ? (JSON.parse(row.baselineResultJson) as { kind: string; attempts: number | null; latencyMs: number | null })
+            : null;
+        const retryCandidate =
+          readable && row.consumer === 'CG_RETRY' && row.candidateResultJson !== null
+            ? (JSON.parse(row.candidateResultJson) as { attempts: number | null; latencyMs: number | null })
+            : null;
         const latestJudgment =
           paired !== null
             ? this.sourceEvidence.runFeedback.findPairedJudgment(this.userId, paired.judgmentId)
@@ -429,6 +549,17 @@ export class EvolutionWork extends EvolutionDiscovery {
           ordinal: row.ordinal,
           unitId: row.unitId,
           split: row.split,
+          consumer: row.consumer,
+          retryComparison:
+            retryBaseline === null || retryCandidate === null
+              ? null
+              : {
+                  kind: retryBaseline.kind,
+                  baselineAttempts: retryBaseline.attempts,
+                  candidateAttempts: retryCandidate.attempts,
+                  baselineLatencyMs: retryBaseline.latencyMs,
+                  candidateLatencyMs: retryCandidate.latencyMs,
+                },
           leftContent:
             evaluation.intent === 'RENEW_ACTIVE'
               ? (candidate?.content ?? null)
@@ -463,9 +594,14 @@ export class EvolutionWork extends EvolutionDiscovery {
       const programme = this.repository.findProgramme(this.userId);
       if (programme !== null) {
         this.eligibleContextPolicy(nowMs, true);
-        this.repository.settleDueContextShadows(programme.programmeId, nowMs);
-        this.repository.expireContextEvaluations(programme.programmeId, nowMs);
+        this.repository.settleDueShadows(programme.programmeId, nowMs);
+        this.repository.expireBehaviorEvaluations(programme.programmeId, nowMs);
+        this.suspendChangedCognitionPolicy(programme.programmeId, nowMs);
+        this.observeCognitionRetryLoss(programme.programmeId, nowMs);
+        this.observeCognitionRetryShadow(programme.programmeId);
+        this.observeCognitionGuidanceShadow(programme.programmeId);
         this.repository.settleDueContextObservations(programme.programmeId, nowMs);
+        this.repository.settleDueCognitionObservations(programme.programmeId, nowMs);
       }
     });
     const claimToken = randomUUID();
@@ -517,7 +653,7 @@ export class EvolutionWork extends EvolutionDiscovery {
             throw new Error('EVOLUTION_SHADOW_CLAIM_STALE');
           }
           const programme = this.repository.findProgramme(this.userId);
-          if (programme !== null) this.repository.settleDueContextShadows(programme.programmeId, Date.now());
+          if (programme !== null) this.repository.settleDueShadows(programme.programmeId, Date.now());
           return;
         }
         const result = this.evaluateFrozenContext(evaluationId);

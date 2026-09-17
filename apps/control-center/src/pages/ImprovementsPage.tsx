@@ -39,6 +39,7 @@ function evaluationCreateCommand(
   overview: EvolutionOverviewResponse | null,
   intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE',
   inputScope: EvolutionEvaluationCreateCommand['inputScope'] = { kind: 'DISCOVERED' },
+  component: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' = 'CONTEXT_SELECTION_V1',
 ): EvolutionEvaluationCreateCommand | null {
   if (!overview?.enabled || overview.policy === null) return null;
   const common = {
@@ -47,9 +48,51 @@ function evaluationCreateCommand(
     expectedCommandGeneration: overview.commandGeneration,
     expectedBaselineRevision: overview.policy.revision,
   };
-  if (intent === 'NEW_CANDIDATE') return { ...common, intent, component: 'CONTEXT_SELECTION_V1' };
+  if (intent === 'NEW_CANDIDATE') {
+    if (component !== 'CONTEXT_SELECTION_V1') return { ...common, intent, component, inputScope: { kind: 'DISCOVERED' } };
+    return { ...common, intent, component };
+  }
   const candidateId = overview.policy.activeCandidateId;
   return candidateId === null ? null : { ...common, intent, candidateId, inputScope: { kind: 'DISCOVERED' } };
+}
+
+function EvaluationCreationActions({
+  overview,
+  busy,
+  label,
+  createEvaluation,
+}: {
+  overview: EvolutionOverviewResponse | null;
+  busy: boolean;
+  label: (key: Parameters<typeof evolutionText>[0]) => string;
+  createEvaluation: (
+    intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE',
+    inputScope?: EvolutionEvaluationCreateCommand['inputScope'],
+    component?: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1',
+  ) => void;
+}) {
+  if (!overview?.enabled || overview.policy === null) return null;
+  return (
+    <>
+      <div className={styles.actions}>
+        <button type="button" disabled={busy} onClick={() => createEvaluation('NEW_CANDIDATE')}>
+          {label('createEvaluation')}
+        </button>
+        <button type="button" disabled={busy} onClick={() => createEvaluation('NEW_CANDIDATE', { kind: 'DISCOVERED' }, 'COGNITION_GUIDANCE_V1')}>
+          {label('createGuidanceEvaluation')}
+        </button>
+        <button type="button" disabled={busy} onClick={() => createEvaluation('NEW_CANDIDATE', { kind: 'DISCOVERED' }, 'COGNITION_RETRY_BUDGET_V1')}>
+          {label('createRetryEvaluation')}
+        </button>
+        {overview.policy.state === 'ACTIVE' && overview.policy.activeCandidateId !== null && overview.activeTarget === 'CONTEXT_SELECTION_V1' ? (
+          <button type="button" disabled={busy} onClick={() => createEvaluation('RENEW_ACTIVE')}>
+            {label('createRenewal')}
+          </button>
+        ) : null}
+      </div>
+      <ControlledContextInputPicker busy={busy} label={label} onSelect={(scope) => createEvaluation('NEW_CANDIDATE', scope)} />
+    </>
+  );
 }
 
 export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageEntryProps) {
@@ -256,11 +299,16 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
     }
   };
 
-  const createEvaluation = (intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE', inputScope: EvolutionEvaluationCreateCommand['inputScope'] = { kind: 'DISCOVERED' }) => {
-    const requested = evaluationCreateCommand(overview, intent, inputScope);
+  const createEvaluation = (
+    intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE',
+    inputScope: EvolutionEvaluationCreateCommand['inputScope'] = { kind: 'DISCOVERED' },
+    component: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' = 'CONTEXT_SELECTION_V1',
+  ) => {
+    const requested = evaluationCreateCommand(overview, intent, inputScope, component);
     if (requested === null) return;
     const key = JSON.stringify([
       intent,
+      component,
       requested.intent === 'RENEW_ACTIVE' ? requested.candidateId : null,
       requested.expectedCommandGeneration,
       requested.expectedBaselineRevision,
@@ -490,21 +538,7 @@ export default function ImprovementsPage({ eyebrow, title, displayTitle }: PageE
         <>
           <section className={primitives.surfaceCard} aria-labelledby="improvement-evaluations">
             <h2 id="improvement-evaluations">{label(view === 'HISTORY' ? 'history' : 'evaluations')}</h2>
-            {view === 'EVALUATIONS' && overview?.enabled && overview.policy !== null ? (
-              <div className={styles.actions}>
-                <button type="button" disabled={busy} onClick={() => createEvaluation('NEW_CANDIDATE')}>
-                  {label('createEvaluation')}
-                </button>
-                {overview.policy?.state === 'ACTIVE' && overview.policy.activeCandidateId !== null ? (
-                  <button type="button" disabled={busy} onClick={() => createEvaluation('RENEW_ACTIVE')}>
-                    {label('createRenewal')}
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-            {view === 'EVALUATIONS' && overview?.enabled && overview.policy !== null ? (
-              <ControlledContextInputPicker busy={busy} label={label} onSelect={(scope) => createEvaluation('NEW_CANDIDATE', scope)} />
-            ) : null}
+            {view === 'EVALUATIONS' ? <EvaluationCreationActions overview={overview} busy={busy} label={label} createEvaluation={createEvaluation} /> : null}
             {listLoading ? <p role="status">{label('loading')}</p> : null}
             {evaluations.length === 0 ? (
               !listLoading && !loadError ? (

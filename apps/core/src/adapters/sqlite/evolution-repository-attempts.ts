@@ -14,9 +14,10 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       const work = this.db.get<{ work_id: string }>(
         `SELECT work.work_id FROM ev_work AS work
          JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
-         WHERE work.kind = 'EVALUATION' AND work.next_step != 'LOCAL'
+         WHERE work.kind IN ('EVALUATION', 'PROPOSAL') AND work.next_step != 'LOCAL'
            AND work.state = 'PENDING' AND work.next_due_at_ms <= ?
-           AND ((evaluation.mode = 'OFFLINE' AND evaluation.state = 'QUEUED')
+           AND ((work.kind = 'PROPOSAL' AND evaluation.mode = 'OFFLINE' AND evaluation.state = 'PROPOSING')
+             OR (work.kind = 'EVALUATION' AND evaluation.mode = 'OFFLINE' AND evaluation.state = 'QUEUED')
              OR (evaluation.mode = 'SHADOW' AND evaluation.state = 'AWAITING_JUDGMENT'
                AND EXISTS (SELECT 1 FROM ev_observations AS observation
                  WHERE observation.evaluation_id = evaluation.evaluation_id
@@ -198,7 +199,12 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       const nextOrdinal = input.ordinal + 1;
       const more =
         input.arm === 'CANDIDATE' &&
-        this.db.get('SELECT 1 FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?', work.evaluation_id, nextOrdinal) !== undefined;
+        this.db.get(
+          `SELECT 1 FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?
+          AND json_extract(refs_json, '$.consumer') IS NULL`,
+          work.evaluation_id,
+          nextOrdinal,
+        ) !== undefined;
       const changed = this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
            current_unit_ordinal = ?, next_step = ?, qualification_progress_json = NULL,
@@ -224,7 +230,8 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
         invalidation_reason: string | null;
       }>(
         `SELECT split, baseline_result_json, candidate_result_json, invalidation_reason
-         FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal LIMIT 100`,
+         FROM ev_evaluation_units WHERE evaluation_id = ?
+           AND json_extract(refs_json, '$.consumer') IS NULL ORDER BY ordinal LIMIT 100`,
         evaluationId,
       )
       .map((row) => ({
@@ -252,7 +259,13 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       ).changes;
       if (invalidated !== 1) throw new Error('EVOLUTION_MODEL_UNIT_STALE');
       const nextOrdinal = input.ordinal + 1;
-      const more = this.db.get('SELECT 1 FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?', work.evaluation_id, nextOrdinal) !== undefined;
+      const more =
+        this.db.get(
+          `SELECT 1 FROM ev_evaluation_units WHERE evaluation_id = ? AND ordinal = ?
+        AND json_extract(refs_json, '$.consumer') IS NULL`,
+          work.evaluation_id,
+          nextOrdinal,
+        ) !== undefined;
       const released = this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
            current_unit_ordinal = ?, next_step = ?, qualification_progress_json = NULL,
@@ -269,7 +282,12 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
     });
   }
 
-  deferModelStep(workId: string, claimToken: string, reason: 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED', nowMs: number): boolean {
+  deferModelStep(
+    workId: string,
+    claimToken: string,
+    reason: 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | 'PERMISSION_REQUIRED',
+    nowMs: number,
+  ): boolean {
     return this.db.transaction(() => {
       if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
       const row = this.db.get<{ budget_day: string | null }>(
@@ -283,7 +301,9 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       const nextDueAtMs =
         reason === 'BUDGET_CONFIGURATION_REQUIRED'
           ? 253_402_300_799_000
-          : Date.parse(`${row.budget_day !== null && row.budget_day > utcDay(nowMs) ? row.budget_day : utcDay(nowMs)}T00:00:00.000Z`) + 86_400_000;
+          : reason === 'PERMISSION_REQUIRED'
+            ? nowMs + 60_000
+            : Date.parse(`${row.budget_day !== null && row.budget_day > utcDay(nowMs) ? row.budget_day : utcDay(nowMs)}T00:00:00.000Z`) + 86_400_000;
       return (
         this.db.run(
           `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
@@ -338,13 +358,27 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
     return this.db.transaction(() => {
       const interrupted = this.db.all<{ work_id: string }>(
         `SELECT work.work_id FROM ev_work AS work
-         WHERE work.kind = 'EVALUATION' AND work.state = 'CLAIMED' AND work.lease_until_ms <= ?
+         WHERE work.kind IN ('EVALUATION', 'PROPOSAL') AND work.state = 'CLAIMED' AND work.lease_until_ms <= ?
            AND ${this.currentStepAttemptSql()}
          ORDER BY work.work_id LIMIT 100`,
         nowMs,
       );
       for (const work of interrupted) this.abandonAttemptedStep(work.work_id, nowMs);
-      return interrupted.length + super.recoverExpiredEvaluationClaims(nowMs);
+      const unattempted = this.db.run(
+        `UPDATE ev_work SET state = CASE WHEN attempts >= 2 THEN 'FAILED' ELSE 'PENDING' END,
+           attempts = attempts + 1, claim_token = NULL, lease_until_ms = NULL, next_due_at_ms = ?
+         WHERE kind = 'PROPOSAL' AND state = 'CLAIMED' AND lease_until_ms <= ?`,
+        nowMs + 60_000,
+        nowMs,
+      ).changes;
+      this.db.run(
+        `UPDATE ev_evaluations SET state = 'INSUFFICIENT',
+           result_json = '{"reasonCode":"PROPOSAL_LEASE_EXHAUSTED"}', revision = revision + 1, updated_at_ms = ?
+         WHERE evaluation_id IN (SELECT evaluation_id FROM ev_work WHERE kind = 'PROPOSAL' AND state = 'FAILED')
+           AND state = 'PROPOSING'`,
+        nowMs,
+      );
+      return interrupted.length + unattempted + super.recoverExpiredEvaluationClaims(nowMs);
     });
   }
 
@@ -363,7 +397,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   }
 
   private currentStepAttemptSql(): string {
-    return `EXISTS (
+    return `(EXISTS (
       SELECT 1 FROM ev_evaluation_units AS unit
       JOIN ev_model_attempts AS attempt ON attempt.work_id = work.work_id AND attempt.unit_key = unit.unit_id
       WHERE unit.evaluation_id = work.evaluation_id AND unit.ordinal = work.current_unit_ordinal
@@ -372,14 +406,20 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
           OR (work.next_step = 'RERANK_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind = 'RERANK')
           OR (work.next_step = 'QA_BASELINE' AND attempt.arm = 'BASELINE' AND attempt.call_kind = 'EVIDENCE_QA')
           OR (work.next_step = 'QA_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind = 'EVIDENCE_QA')
+          OR (work.next_step = 'CG_BASELINE' AND attempt.arm = 'BASELINE' AND attempt.call_kind = 'CG_INTERPRETATION')
+          OR (work.next_step = 'CG_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind = 'CG_INTERPRETATION')
           OR (work.next_step = 'QUALIFY_CANDIDATE' AND attempt.arm = 'QUALIFICATION' AND attempt.call_kind = 'QA_QUALIFICATION'
               AND attempt.ordinal = CAST(json_extract(work.qualification_progress_json, '$.nextCaseIndex') AS INTEGER) + 1))
-    )`;
+    ) OR (work.kind = 'PROPOSAL' AND EXISTS (
+      SELECT 1 FROM ev_model_attempts AS attempt
+      WHERE attempt.work_id = work.work_id AND attempt.arm = 'PROPOSAL'
+        AND attempt.call_kind = 'GUIDANCE_PROPOSAL'
+    )))`;
   }
 
   private abandonAttemptedStep(workId: string, nowMs: number): void {
-    const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number }>(
-      `SELECT evaluation_id, current_unit_ordinal FROM ev_work WHERE work_id = ? AND state = 'CLAIMED'`,
+    const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; kind: string }>(
+      `SELECT evaluation_id, current_unit_ordinal, kind FROM ev_work WHERE work_id = ? AND state = 'CLAIMED'`,
       workId,
     );
     if (work === undefined) return;
@@ -389,12 +429,13 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       nowMs,
       workId,
     );
-    this.db.run(
-      `UPDATE ev_evaluation_units SET invalidation_reason = 'UNKNOWN_ATTEMPT'
-       WHERE evaluation_id = ? AND ordinal = ?`,
-      work.evaluation_id,
-      work.current_unit_ordinal,
-    );
+    if (work.kind !== 'PROPOSAL')
+      this.db.run(
+        `UPDATE ev_evaluation_units SET invalidation_reason = 'UNKNOWN_ATTEMPT'
+         WHERE evaluation_id = ? AND ordinal = ?`,
+        work.evaluation_id,
+        work.current_unit_ordinal,
+      );
     this.db.run(
       `UPDATE ev_work SET state = 'FAILED', claim_token = NULL, lease_until_ms = NULL,
          attempts = attempts + 1 WHERE work_id = ? AND state = 'CLAIMED'`,
@@ -404,7 +445,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       `UPDATE ev_evaluations SET state = 'INSUFFICIENT',
          result_json = '{"reasonCode":"UNKNOWN_ATTEMPT"}',
          revision = revision + 1, updated_at_ms = ?
-       WHERE evaluation_id = ? AND state IN ('QUEUED', 'AWAITING_JUDGMENT')`,
+       WHERE evaluation_id = ? AND state IN ('PROPOSING', 'QUEUED', 'AWAITING_JUDGMENT')`,
       nowMs,
       work.evaluation_id,
     );
@@ -477,15 +518,16 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       );
       this.db.run(
         `INSERT INTO ev_model_attempts (
-           attempt_id, work_id, unit_key, arm, call_kind, ordinal,
+           attempt_id, work_id, unit_key, arm, call_kind, round_no, ordinal,
            profile_id, profile_generation, destination_fingerprint, budget_revision, budget_day,
            state, reserved_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?)`,
         input.attemptId,
         input.workId,
         input.unitKey,
         input.arm,
         input.callKind,
+        input.roundNo,
         input.ordinal,
         input.profileId,
         input.profileGeneration,

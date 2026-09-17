@@ -17,10 +17,10 @@ export const CONFIGURATION_PRESENTATIONS = {
   },
   'cognition.interpretation.max_rounds': {
     group: 'cognition',
-    label: { zh: '解释轮数上限', en: 'Interpretation rounds' },
+    label: { zh: '失败后的解释重试上限（含首次）', en: 'Interpretation retry limit after failure (including first)' },
     description: {
-      zh: '一次认知操作允许进入解释阶段的最大轮数。',
-      en: 'Maximum interpretation rounds for one cognition operation.',
+      zh: '首次成功就结束；仅临时失败才进入下一轮。经批准的策略可以进一步降低这个上限。',
+      en: 'Stops after the first success. Only a transient failure can start another round. An approved policy may lower this limit.',
     },
   },
   'cognition.model.total_attempts': {

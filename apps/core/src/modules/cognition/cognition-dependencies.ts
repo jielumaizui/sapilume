@@ -12,6 +12,7 @@ import type { DistillationConfiguration } from './distillation-configuration.js'
 import type { CognitionWorkshopRepository } from './cognition-workshop-contract.js';
 import type { CognitionOrganizationRepository } from './cognition-organization-contract.js';
 import type { CognitionPermissionSnapshot } from './cognition-contract.js';
+import type { CognitionPolicyPort } from './cognition-policy-port.js';
 
 export interface CognitionDependencies {
   repository: CognitionRepository;
@@ -21,6 +22,7 @@ export interface CognitionDependencies {
   dataLifecycle: CognitionEligibilityPort;
   /** Null selects the current active LLM; a snapshot must resolve that exact frozen profile. */
   modelResolver: (snapshot: CognitionPermissionSnapshot | null) => Promise<CognitionModelResolution | null>;
+  policy: CognitionPolicyPort;
   configuration: CognitionConfiguration;
   distillation: DistillationConfiguration;
   relationCandidates: CognitionLexicalCandidatePort;
@@ -29,5 +31,15 @@ export interface CognitionDependencies {
   evidenceWaitMaxMs: () => number;
   retryPolicy: DeletionRetryPolicy;
   claimLeaseMs: number;
+  evolutionProgrammeId?: (() => string | null) | undefined;
+  onCorrectionCommitted?:
+    | ((input: {
+        readonly commandId: string;
+        readonly text: string;
+        readonly cognitionId: string;
+        readonly previousRevisionId: string;
+        readonly successorRevisionId: string;
+      }) => boolean)
+    | undefined;
   onTerminalFailure?: ((failure: CognitionTerminalFailure) => void) | undefined;
 }

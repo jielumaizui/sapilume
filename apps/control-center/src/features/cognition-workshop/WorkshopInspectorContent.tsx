@@ -83,6 +83,15 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
         <p>
           {locale === 'zh' ? '尝试次数' : 'Attempt'}: {detail.operation.attempt}
         </p>
+        <p>
+          {locale === 'zh' ? '实际解释轮次' : 'Actual interpretation rounds'}: {detail.operation.interpretationRounds}/
+          {detail.operation.effectiveMaxRounds ?? '—'} · {locale === 'zh' ? '未知 HTTP 尝试' : 'Unknown HTTP attempts'}: {detail.operation.unknownAttemptCount}
+        </p>
+        {detail.operation.guidanceAssetId === null ? null : (
+          <p>
+            {locale === 'zh' ? '经批准的指导槽' : 'Approved guidance slot'}: {detail.operation.guidanceAssetId}
+          </p>
+        )}
       </section>
       <section>
         <h3>{t('workshopBoundary', locale)}</h3>
@@ -248,8 +257,8 @@ function InspectableWorkshopArtifactRow({ artifact, locale }: { artifact: Exclud
         <p>
           {locale === 'zh' ? '模型调用' : 'Model call'} · {artifact.callKind} · {artifact.outcome} · {artifact.durationMs}ms ·{' '}
           {artifact.consolidationJudgment === null ? '' : `${artifact.consolidationJudgment.decision}/${artifact.consolidationJudgment.reasonCode} · `}
-          attempt {artifact.attempt} · {artifact.modelProfileFingerprint ?? '—'} · tokens {artifact.inputTokenCount ?? '—'}/{artifact.outputTokenCount ?? '—'} ·
-          cost {artifact.costMicrounits ?? '—'} μ
+          {locale === 'zh' ? '轮次' : 'Round'} {artifact.roundNo} · HTTP attempt {artifact.attempt} · {artifact.modelProfileFingerprint ?? '—'} · tokens{' '}
+          {artifact.inputTokenCount ?? '—'}/{artifact.outputTokenCount ?? '—'} ({artifact.usageCompleteness}) · cost {artifact.costMicrounits ?? '—'} μ
         </p>
       );
     case 'INTERPRETATION':

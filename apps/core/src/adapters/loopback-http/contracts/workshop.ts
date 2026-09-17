@@ -157,6 +157,8 @@ const WorkshopArtifactSchema = z.discriminatedUnion('kind', [
         .regex(/^[0-9a-f]{64}$/)
         .nullable(),
       attempt: z.number().int().nonnegative(),
+      roundNo: z.number().int().min(1),
+      usageCompleteness: z.enum(['COMPLETE', 'PARTIAL', 'UNAVAILABLE']),
       durationMs: z.number().int().nonnegative(),
       outcome: z.enum(['SUCCEEDED', 'TRANSIENT_FAILURE', 'PERMANENT_FAILURE', 'ABORTED']),
       inputTokenCount: z.number().int().nonnegative().nullable(),
@@ -262,6 +264,11 @@ export const WorkshopDetailResponseSchema = z
         kind: CognitionOperationKindSchema,
         state: CognitionOperationStateSchema,
         attempt: z.number().int().min(1),
+        interpretationRounds: z.number().int().nonnegative(),
+        effectiveMaxRounds: z.number().int().min(1).max(3).nullable(),
+        unknownAttemptCount: z.number().int().nonnegative(),
+        guidanceAssetId: z.string().nullable(),
+        policyEvaluationId: z.string().nullable(),
         createdAtMs: z.number().int().nonnegative(),
         startedAtMs: z.number().int().nonnegative().nullable(),
         finishedAtMs: z.number().int().nonnegative().nullable(),
@@ -356,11 +363,15 @@ export const BrowserCognitionCommandRequestSchema = z
     exactQuote: z.string().min(1).max(COGNITION_COMMAND_TEXT_MAX_CHARS).nullable().default(null),
     cognitionId: z.string().min(1).nullable().default(null),
     expectedRevisionId: z.string().min(1).nullable().default(null),
+    useForEvolution: z.boolean().default(false),
     idempotencyKey: z.string().min(1).max(COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS),
   })
   .strict()
   .superRefine((command, context) => {
     refineCognitionCommandIntent(command, context);
+    if (command.useForEvolution && command.operation !== 'CORRECT') {
+      context.addIssue({ code: 'custom', path: ['useForEvolution'], message: 'only a correction can be used for this improvement' });
+    }
     if (command.cognitionId === null && command.expectedRevisionId !== null) {
       context.addIssue({
         code: 'custom',

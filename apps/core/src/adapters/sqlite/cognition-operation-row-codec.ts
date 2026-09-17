@@ -75,6 +75,22 @@ const WindowPlanSchema = z
   })
   .strict();
 
+const ModelPreparationSchema = z
+  .object({
+    profileId: z.string().min(1),
+    profileGeneration: z.number().int().min(1),
+    destinationFingerprint: z.string().min(1),
+    capabilityFingerprint: z.string().min(1),
+    targetSpanIds: z.array(z.string().min(1)),
+    contextSpanIds: z.array(z.string().min(1)),
+    candidateRevisionIds: z.array(z.string().min(1)),
+    referenceTimeMs: z.number().int(),
+    inputBindingDigest: z.string().regex(/^[0-9a-f]{64}$/),
+    attemptLimit: z.number().int().min(1).max(3),
+    repairLimit: z.number().int().min(0).max(1),
+  })
+  .strict();
+
 const OperationRecordSchema = z
   .object({
     operationId: z.string().min(1),
@@ -83,6 +99,17 @@ const OperationRecordSchema = z
     state: CognitionOperationStateSchema,
     inputDigest: z.string().min(1),
     permissionSnapshot: PermissionSnapshotSchema.nullable(),
+    policyEvaluationId: z.string().min(1).nullable(),
+    policyCandidateId: z.string().min(1).nullable(),
+    policyValidityGeneration: z.number().int().min(1).nullable(),
+    policyPayloadDigest: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .nullable(),
+    guidanceAssetId: z.string().min(1).nullable(),
+    userMaxRounds: z.number().int().min(1).max(3).nullable(),
+    effectiveMaxRounds: z.number().int().min(1).max(3).nullable(),
+    modelPreparation: ModelPreparationSchema.nullable(),
     interpretationRounds: z.number().int().nonnegative(),
     retryCount: z.number().int().nonnegative(),
     nextRunAtMs: z.number().int().nullable(),
@@ -96,6 +123,7 @@ const OperationRecordSchema = z
     createdAtMs: z.number().int(),
     updatedAtMs: z.number().int(),
     terminalAtMs: z.number().int().nullable(),
+    terminalSeq: z.number().int().positive().nullable(),
     startedAtMs: z.number().int().nullable(),
     finishedAtMs: z.number().int().nullable(),
     triggerKind: CognitionTriggerKindSchema,
@@ -122,7 +150,8 @@ const CommandRecordSchema = z
     operationId: z.string().min(1),
     channel: CognitionChannelSchema,
     kind: CognitionCommandKindSchema,
-    commandText: z.string().min(1),
+    commandText: z.string(),
+    useForEvolution: z.boolean(),
     callerIdempotencyKey: z.string().min(1),
     agentRegistrationId: z.string().min(1).nullable(),
     targetHint: CognitionTargetHintSchema.nullable(),
@@ -134,7 +163,16 @@ const CommandRecordSchema = z
     createdAtMs: z.number().int(),
     finalizedAtMs: z.number().int().nullable(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (command) =>
+      command.commandText.length > 0 ||
+      (command.kind === 'CORRECT' &&
+        command.useForEvolution &&
+        command.finalResult === 'SAVED' &&
+        command.finalDetailCode === 'COGNITION_CORRECTED' &&
+        command.finalizedAtMs !== null),
+  );
 
 export interface OperationJoinRow {
   operation_id: string;
@@ -143,6 +181,14 @@ export interface OperationJoinRow {
   state: string;
   input_digest: string;
   permission_snapshot_json: string | null;
+  policy_evaluation_id: string | null;
+  policy_candidate_id: string | null;
+  policy_validity_generation: number | null;
+  policy_payload_digest: string | null;
+  guidance_asset_id: string | null;
+  user_max_rounds: number | null;
+  effective_max_rounds: number | null;
+  model_preparation_json: string | null;
   interpretation_rounds: number;
   retry_count: number;
   next_run_at_ms: number | null;
@@ -156,6 +202,7 @@ export interface OperationJoinRow {
   created_at_ms: number;
   updated_at_ms: number;
   terminal_at_ms: number | null;
+  terminal_seq: number | null;
   started_at_ms: number | null;
   finished_at_ms: number | null;
   kind: string;
@@ -178,6 +225,7 @@ export interface CommandRow {
   channel: string;
   command_kind: string;
   command_text: string;
+  use_for_evolution: number;
   caller_idempotency_key: string;
   agent_registration_id: string | null;
   target_hint_json: string | null;
@@ -192,11 +240,14 @@ export interface CommandRow {
 
 export const OPERATION_SELECT = `SELECT operation.operation_id, operation.trigger_id, operation.state,
        operation.operation_kind, operation.input_digest, operation.permission_snapshot_json,
+       operation.policy_evaluation_id, operation.policy_candidate_id, operation.policy_validity_generation,
+       operation.policy_payload_digest, operation.guidance_asset_id,
+       operation.user_max_rounds, operation.effective_max_rounds, operation.model_preparation_json,
        operation.interpretation_rounds, operation.retry_count, operation.due_at_ms AS next_run_at_ms,
        operation.waiting_deadline_ms, operation.last_error_code, operation.claim_token,
        operation.claimed_at_ms, operation.lease_until_ms, operation.result_revision_id,
        operation.failure_code, operation.created_at_ms, operation.updated_at_ms,
-       operation.terminal_at_ms, operation.started_at_ms, operation.finished_at_ms,
+       operation.terminal_at_ms, operation.terminal_seq, operation.started_at_ms, operation.finished_at_ms,
        trigger.kind, trigger.source_id, trigger.source_revision_id,
        trigger.created_at_ms AS trigger_created_at_ms, trigger.request_id_fingerprint,
        trigger.target_span_refs_json, trigger.context_span_refs_json,
@@ -220,6 +271,14 @@ export function operationFromRow(row: OperationJoinRow): CognitionOperationRecor
     state: row.state,
     inputDigest: row.input_digest,
     permissionSnapshot: row.permission_snapshot_json === null ? null : JSON.parse(row.permission_snapshot_json),
+    policyEvaluationId: row.policy_evaluation_id,
+    policyCandidateId: row.policy_candidate_id,
+    policyValidityGeneration: row.policy_validity_generation,
+    policyPayloadDigest: row.policy_payload_digest,
+    guidanceAssetId: row.guidance_asset_id,
+    userMaxRounds: row.user_max_rounds,
+    effectiveMaxRounds: row.effective_max_rounds,
+    modelPreparation: row.model_preparation_json === null ? null : JSON.parse(row.model_preparation_json),
     interpretationRounds: row.interpretation_rounds,
     retryCount: row.retry_count,
     nextRunAtMs: row.next_run_at_ms,
@@ -233,6 +292,7 @@ export function operationFromRow(row: OperationJoinRow): CognitionOperationRecor
     createdAtMs: row.created_at_ms,
     updatedAtMs: row.updated_at_ms,
     terminalAtMs: row.terminal_at_ms,
+    terminalSeq: row.terminal_seq,
     startedAtMs: row.started_at_ms,
     finishedAtMs: row.finished_at_ms,
     triggerKind: row.kind,
@@ -259,6 +319,7 @@ export function commandFromRow(row: CommandRow): CognitionCommandRecord {
     channel: row.channel,
     kind: row.command_kind,
     commandText: row.command_text,
+    useForEvolution: row.use_for_evolution === 1,
     callerIdempotencyKey: row.caller_idempotency_key,
     agentRegistrationId: row.agent_registration_id,
     targetHint: row.target_hint_json === null ? null : JSON.parse(row.target_hint_json),

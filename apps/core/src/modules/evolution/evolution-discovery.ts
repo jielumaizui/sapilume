@@ -1,14 +1,99 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { ContextSelectionPolicy } from '../context/context-contract.js';
-import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
 import type { EvolutionProgramme, FrozenContextEvaluationUnit, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
-import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable, EvolutionComparison } from './evolution-comparison.js';
+import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
+import { EvolutionCognitionDiscovery } from './evolution-cognition-discovery.js';
 
 export const SCAN_PAGE_LIMIT = 100;
 const SIGNAL_LIMIT = 1_000;
 
-export class EvolutionDiscovery extends EvolutionComparison {
+export class EvolutionDiscovery extends EvolutionCognitionDiscovery {
+  createCognitionRetryEvaluation(input: {
+    readonly commandId: string;
+    readonly expectedCommandGeneration: number;
+    readonly expectedBaselineRevision: number;
+  }): { readonly evaluationId: string; readonly state: string; readonly workId: null } {
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify({ ...input, component: 'COGNITION_RETRY_BUDGET_V1' }))
+      .digest('hex');
+    return this.repository.transact(() => {
+      const programme = this.repository.findProgramme(this.userId);
+      const receipt = this.repository.commandReceipt(input.commandId);
+      if (receipt !== null) {
+        if (
+          programme === null ||
+          receipt.programmeId !== programme.programmeId ||
+          receipt.kind !== 'EVALUATION_CREATE' ||
+          receipt.fingerprint !== fingerprint ||
+          receipt.resultRef === null
+        )
+          throw new EvolutionCommandConflict();
+        return JSON.parse(receipt.resultRef) as { evaluationId: string; state: string; workId: null };
+      }
+      if (programme === null || !programme.enabled || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId);
+      if (policy.revision !== input.expectedBaselineRevision) throw new EvolutionCommandConflict();
+      const nowMs = Date.now();
+      if (this.scanFeedback(nowMs, false).state !== 'SCANNED') throw new EvolutionInputUnavailable();
+      const evaluationId = this.maybeFreezeCognitionRetryEvaluation(programme, nowMs);
+      if (evaluationId === null) throw new EvolutionInputUnavailable();
+      const result = { evaluationId, state: 'PASS', workId: null } as const;
+      this.repository.recordCommand({
+        commandId: input.commandId,
+        programmeId: programme.programmeId,
+        kind: 'EVALUATION_CREATE',
+        fingerprint,
+        resultRef: JSON.stringify(result),
+        nowMs,
+      });
+      return result;
+    });
+  }
+
+  createCognitionGuidanceEvaluation(input: {
+    readonly commandId: string;
+    readonly expectedCommandGeneration: number;
+    readonly expectedBaselineRevision: number;
+  }): { readonly evaluationId: string; readonly state: string; readonly workId: string } {
+    const fingerprint = createHash('sha256')
+      .update(JSON.stringify({ ...input, component: 'COGNITION_GUIDANCE_V1' }))
+      .digest('hex');
+    return this.repository.transact(() => {
+      const programme = this.repository.findProgramme(this.userId);
+      const receipt = this.repository.commandReceipt(input.commandId);
+      if (receipt !== null) {
+        if (
+          programme === null ||
+          receipt.programmeId !== programme.programmeId ||
+          receipt.kind !== 'EVALUATION_CREATE' ||
+          receipt.fingerprint !== fingerprint ||
+          receipt.resultRef === null
+        )
+          throw new EvolutionCommandConflict();
+        return JSON.parse(receipt.resultRef) as { evaluationId: string; state: string; workId: string };
+      }
+      if (programme === null || !programme.enabled || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId);
+      if (policy.revision !== input.expectedBaselineRevision) throw new EvolutionCommandConflict();
+      const nowMs = Date.now();
+      if (this.scanFeedback(nowMs, false).state !== 'SCANNED') throw new EvolutionInputUnavailable();
+      const evaluationId = this.maybeFreezeCognitionGuidanceEvaluation(programme, nowMs);
+      if (evaluationId === null) throw new EvolutionInputUnavailable();
+      const result = { evaluationId, state: 'PROPOSING', workId: `proposal:${evaluationId}` };
+      this.repository.recordCommand({
+        commandId: input.commandId,
+        programmeId: programme.programmeId,
+        kind: 'EVALUATION_CREATE',
+        fingerprint,
+        resultRef: JSON.stringify(result),
+        nowMs,
+      });
+      return result;
+    });
+  }
+
   createContextEvaluation(
     input: {
       readonly commandId: string;
@@ -136,8 +221,13 @@ export class EvolutionDiscovery extends EvolutionComparison {
     return this.repository.transact(() => {
       const programme = this.repository.findProgramme(this.userId);
       if (programme === null || !programme.enabled) return { scanned: 0, inserted: 0, cursor: programme?.scanSeSeq ?? 0, state: 'DISABLED' };
-      this.repository.expireContextEvaluations(programme.programmeId, nowMs);
+      this.repository.expireBehaviorEvaluations(programme.programmeId, nowMs);
+      this.suspendChangedCognitionPolicy(programme.programmeId, nowMs);
+      this.observeCognitionRetryLoss(programme.programmeId, nowMs);
+      this.observeCognitionRetryShadow(programme.programmeId);
+      this.observeCognitionGuidanceShadow(programme.programmeId);
       this.repository.settleDueContextObservations(programme.programmeId, nowMs);
+      this.repository.settleDueCognitionObservations(programme.programmeId, nowMs);
       const grants = this.dataLifecycle
         .listCurrentGrantedGrants('EVOLUTION_ANALYSIS', this.userId)
         .filter((grant) => grant.scope.operation.mode === 'EXACT' && grant.scope.operation.value === programme.programmeId);
@@ -161,6 +251,51 @@ export class EvolutionDiscovery extends EvolutionComparison {
         const previousCursor = nextCursor;
         scanned += 1;
         nextCursor = fact.acceptedSeq;
+        if (fact.typedKind === 'COGNITION_CORRECTION_V1' && fact.createdAtMs + SIGNAL_RETENTION_MS > nowMs) {
+          const correction = this.cognition?.readEvolutionCorrectionIdentity(fact.commandId);
+          if (
+            correction === null ||
+            correction === undefined ||
+            !this.sourceEvidence.isSourceRevisionAvailable(fact.sourceId, fact.sourceRevisionId) ||
+            !this.dataLifecycle.checkEligibility({
+              useKind: 'EVOLUTION_ANALYSIS',
+              userId: this.userId,
+              scope: exactDataUseScope({ operation: programme.programmeId, source: fact.sourceId }),
+            }).eligible
+          )
+            continue;
+          if (signalCount >= SIGNAL_LIMIT && this.repository.countSignalsForFeedback(programme.programmeId, fact.commandId) === 0) {
+            this.repository.advanceScan(programme.programmeId, previousCursor, nowMs);
+            return { scanned: scanned - 1, inserted, cursor: previousCursor, state: 'SIGNAL_LIMIT' };
+          }
+          if (
+            this.repository.insertSignal({
+              programmeId: programme.programmeId,
+              sourceId: fact.sourceId,
+              sourceRef: fact.commandId,
+              sourceVersion: fact.sourceRevisionId,
+              kind: 'COGNITION_CORRECTION',
+              feedbackId: fact.commandId,
+              observedAtMs: fact.createdAtMs,
+              receivedAtMs: nowMs,
+              expiresAtMs: fact.createdAtMs + SIGNAL_RETENTION_MS,
+            })
+          ) {
+            inserted += 1;
+            signalCount += 1;
+          }
+          if (correction.policyEvaluationId !== null && correction.policyCandidateId !== null) {
+            const reasonCode = this.repository.observeCognitionCorrection({
+              evaluationId: correction.policyEvaluationId,
+              candidateId: correction.policyCandidateId,
+              operationId: correction.originalOperationId,
+              feedbackRef: fact.sourceRevisionId,
+              nowMs,
+            });
+            if (reasonCode !== null) this.rollbackAfterRegression(programme.programmeId, correction.policyEvaluationId, reasonCode);
+          }
+          continue;
+        }
         if (fact.typedKind !== 'TASK_OUTCOME_V1' || fact.createdAtMs + SIGNAL_RETENTION_MS <= nowMs) continue;
         const links = this.agentRuntime.feedback.findLinks(fact.commandId);
         if (
@@ -223,7 +358,12 @@ export class EvolutionDiscovery extends EvolutionComparison {
         return { scanned, inserted, cursor: nextCursor, state: capacity === 'BLOCKED' ? 'CAPACITY_BLOCKED' : 'CAPACITY_CLEANUP' };
       }
       this.repository.setScanError(programme.programmeId, null);
-      if (freezeEvaluation) this.maybeFreezeContextEvaluation(programme, nowMs);
+      if (freezeEvaluation) {
+        const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
+        if (active !== null && active.validUntilMs - nowMs <= 7 * 86_400_000) this.maybeFreezeContextEvaluation(programme, nowMs);
+        else if (this.maybeFreezeCognitionGuidanceEvaluation(programme, nowMs) === null && this.maybeFreezeCognitionRetryEvaluation(programme, nowMs) === null)
+          this.maybeFreezeContextEvaluation(programme, nowMs);
+      }
       return { scanned, inserted, cursor: nextCursor, state: 'SCANNED' };
     });
   }
@@ -249,6 +389,11 @@ export class EvolutionDiscovery extends EvolutionComparison {
     if (requested?.intent === 'RENEW_ACTIVE' && (active === null || active.candidateId !== requested.candidateId)) return null;
     if (requested?.intent === 'RENEW_ACTIVE' || (requested === undefined && active !== null && active.validUntilMs - nowMs <= 7 * 86_400_000)) {
       if (active === null || active.validUntilMs - nowMs > 7 * 86_400_000) return null;
+      if (
+        contextQaDigest(active.bundle) === behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE) &&
+        (active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null)
+      )
+        return this.maybeFreezeCognitionRenewal(programme, policy, active, nowMs);
       return this.maybeFreezeContextRenewal(programme, policy, active, nowMs);
     }
     if (programme.lastAnalysisDay === day) return null;
@@ -257,6 +402,7 @@ export class EvolutionDiscovery extends EvolutionComparison {
       evaluationId: active?.evaluationId ?? null,
       budgetPercent: active?.optionalBudgetPercent ?? 100,
       policyRevision: policy.revision,
+      bundle: active?.bundle ?? BASELINE_BEHAVIOR_BUNDLE,
       contextPolicy:
         active === null
           ? BASELINE_BEHAVIOR_BUNDLE.context
@@ -448,14 +594,29 @@ export class EvolutionDiscovery extends EvolutionComparison {
     if (cut.state !== 'READY') return null;
     const units = cut.units.filter((unit) => unit.observedAtMs >= startedAtMs).map((unit): FrozenContextEvaluationUnit => ({ ...unit, split: 'VERIFICATION' }));
     if (units.length < 12 || new Set(units.map((unit) => unit.groupId)).size < 3) return null;
+    const cognition =
+      active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null
+        ? this.cognitionRenewalEvidence(programme, active, nowMs)
+        : null;
+    if ((active.bundle.cognition.guidanceText !== '' || active.bundle.cognition.maxRetryRounds !== null) && cognition === null) return null;
+    if (units.length + (cognition?.units.length ?? 0) > 100) return null;
     const dependencies = this.contextFeedbackDependencies(units, programme.programmeId);
     if (dependencies === null) return null;
-    const asset = this.contextAssetSupport(programme.programmeId, active.candidateId);
+    const contextAssetId = this.repository.contextAssetId(active.candidateId);
+    if (contextAssetId === null) return null;
+    const asset = this.contextAssetSupport(programme.programmeId, contextAssetId);
     if (asset === null) return null;
-    const validUntilMs = Math.min(nowMs + SIGNAL_RETENTION_MS, ...cut.units.map((unit) => unit.expiresAtMs), asset.expiresAtMs);
+    const validUntilMs = Math.min(
+      nowMs + SIGNAL_RETENTION_MS,
+      ...cut.units.map((unit) => unit.expiresAtMs),
+      asset.expiresAtMs,
+      cognition?.validUntilMs ?? Number.MAX_SAFE_INTEGER,
+    );
     if (validUntilMs <= nowMs) return null;
     const allDependencies = new Map<string, EvolutionDependency>();
-    for (const dependency of [...dependencies, ...asset.dependencies]) allDependencies.set(JSON.stringify(dependency), dependency);
+    for (const dependency of [...dependencies, ...asset.dependencies, ...(cognition?.dependencies ?? [])])
+      allDependencies.set(JSON.stringify(dependency), dependency);
+    if (allDependencies.size > 1_000) return null;
     const evaluationId = randomUUID();
     this.repository.freezeContextRenewal({
       evaluationId,
@@ -469,6 +630,7 @@ export class EvolutionDiscovery extends EvolutionComparison {
         evaluationId: active.evaluationId,
         budgetPercent: active.optionalBudgetPercent,
         policyRevision: policy.revision,
+        bundle: active.bundle,
         contextPolicy: {
           weightMode: active.weightMode,
           route: active.route,
@@ -478,6 +640,7 @@ export class EvolutionDiscovery extends EvolutionComparison {
       units,
       dependencies: [...allDependencies.values()],
       remote: asset.remote,
+      ...(cognition === null ? {} : { cognition }),
     });
     return evaluationId;
   }
@@ -496,7 +659,7 @@ export class EvolutionDiscovery extends EvolutionComparison {
     if (candidate === null) return null;
     const trainingSummary = this.repository.evaluationSummary(this.userId, trainingEvaluationId);
     if (trainingSummary?.baselineBudgetPercent !== 100 && trainingSummary?.baselineBudgetPercent !== 75) return null;
-    const trainingIdentity = this.repository.contextActivationCandidate(this.userId, trainingEvaluationId);
+    const trainingIdentity = this.repository.activationCandidate(this.userId, trainingEvaluationId);
     if (trainingIdentity === null || !this.candidateQaReady(trainingEvaluationId, trainingIdentity.payloadDigest, 'TRAINING')) return null;
     const training = this.repository.trainingContextUnits(trainingEvaluationId);
     if (training.length < 8) return null;
@@ -541,7 +704,7 @@ export class EvolutionDiscovery extends EvolutionComparison {
     const training = this.repository.trainingContextUnits(evaluationId);
     const localBudget = this.context.listOnlyByUserChoice() ? this.budgetCandidate(training, programmeId, baseline.contextPolicy) : null;
     const proposal = localBudget ?? this.remoteCandidate(training, programmeId, baseline.contextPolicy);
-    const bundle: BehaviorPolicyBundle | null = proposal === null ? null : { ...BASELINE_BEHAVIOR_BUNDLE, context: proposal.context };
+    const bundle: BehaviorPolicyBundle | null = proposal === null ? null : { ...baseline.bundle, context: proposal.context };
     this.repository.settleContextProposal({
       evaluationId,
       programmeId,
