@@ -179,7 +179,7 @@ export class DurableWorkRunner {
 
   /**
    * Stops admission, aborts in-flight owner work, then waits for already
-   * admitted ticks to finish. Callers must await this before closing SQLite:
+   * admitted ticks and foreground passes to finish. Callers must await this before closing SQLite:
    * an owner is otherwise able to report its final receipt against a closed
    * database during shutdown or a restore switch.
    */
@@ -192,7 +192,7 @@ export class DurableWorkRunner {
       controller.abort();
     }
     this.controllers.clear();
-    await Promise.all([...this.activeTicks]);
+    await Promise.all([...this.activeTicks, ...this.activeForegroundPasses]);
   }
 
   private startTick(lane: OwnerWorkLane, controller: AbortController): void {

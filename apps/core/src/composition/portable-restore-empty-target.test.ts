@@ -164,26 +164,30 @@ describe('portable restore exact empty target', () => {
     expect(result.discardedRows).toBe(expected.DISCARD_AS_DEVICE_LOCAL);
   });
 
-  it('rejects bootstrap, canonical, authority-work, seed and singleton drift', () => {
-    const mutations: ((database: ReturnType<typeof target>) => void)[] = [
-      (database) => database.run(`UPDATE uc_users SET locale = 'en'`),
+  const driftMutations: ReadonlyArray<readonly [string, (database: ReturnType<typeof target>) => void]> = [
+    ['bootstrap locale', (database) => database.run(`UPDATE uc_users SET locale = 'en'`)],
+    [
+      'canonical Source',
       (database) => database.run(`INSERT INTO se_portable_origins VALUES (?, 'FILE', 'FILE', NULL, NULL, NULL, NULL, 'CANONICAL', 1)`, 'p'.repeat(43)),
-      (database) => database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`),
-      (database) => database.run(`UPDATE dl_data_use_generations SET current_generation = 1 WHERE use_kind = 'MODEL_PROCESSING'`),
-      (database) => database.run(`UPDATE cg_owner_state SET watermark = 1 WHERE owner_id = 1`),
-      (database) => database.run(`UPDATE uc_model_role_activation SET activation_revision = 1 WHERE model_role = 'LLM'`),
-      (database) => database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('invented_owner', 1)`),
+    ],
+    ['Agent authority', (database) => database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`)],
+    ['DataUse generation', (database) => database.run(`UPDATE dl_data_use_generations SET current_generation = 1 WHERE use_kind = 'MODEL_PROCESSING'`)],
+    ['Cognition watermark', (database) => database.run(`UPDATE cg_owner_state SET watermark = 1 WHERE owner_id = 1`)],
+    ['model role activation', (database) => database.run(`UPDATE uc_model_role_activation SET activation_revision = 1 WHERE model_role = 'LLM'`)],
+    ['foreign SQLite sequence', (database) => database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('invented_owner', 1)`)],
+    [
+      'canonical SQLite sequence',
       (database) => {
         isolateClassificationMutation(database);
         insertStructuralRow(database, 'app_cognition_moc_nodes');
         database.run(`UPDATE sqlite_sequence SET seq = 0 WHERE name = 'app_cognition_moc_nodes'`);
       },
-    ];
-    for (const mutate of mutations) {
-      const database = target();
-      mutate(database);
-      expect(() => inspectPortableRestoreTarget({ database, currentRestoreOperationId: operationId })).toThrow();
-    }
+    ],
+  ];
+  it.each(driftMutations)('rejects %s drift', (_name, mutate) => {
+    const database = target();
+    mutate(database);
+    expect(() => inspectPortableRestoreTarget({ database, currentRestoreOperationId: operationId })).toThrow();
   });
 
   it('never generalizes the current-operation exception to another restore row', () => {

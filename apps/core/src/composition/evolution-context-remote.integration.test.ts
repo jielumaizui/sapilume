@@ -15,6 +15,82 @@ import {
 
 afterEach(cleanupRemoteContextCores);
 
+it('drains a foreground EV MODEL claim over real loopback TLS before Core closes SQLite', async () => {
+  const { core, userId, connection, captureGrant, providerRequests, recordNativeUnit, holdEmbedding } = await startRemoteContextCore(
+    false,
+    'IMMUTABLE_REVISION',
+    true,
+  );
+  expect(providerRequests).toContain('/v1/chat/completions');
+  expect(providerRequests).toContain('/v1/embeddings');
+  for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'tls-drain');
+  const controlled = captureControlledContextSource({
+    core,
+    userId,
+    agentRegistrationId: connection.agentRegistrationId,
+    captureGeneration: captureGrant.generation,
+    taskText: 'Synthetic TLS shutdown policy query',
+  });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  const programmeId = core.stack.evolution.summary().programmeId;
+  if (programmeId === null) throw new Error('TLS evolution programme missing');
+  core.stack.dataLifecycle.grantUse({
+    useKind: 'EVOLUTION_ANALYSIS',
+    userId,
+    scope: exactDataUseScope({ operation: programmeId, agent: connection.agentRegistrationId }),
+  });
+  const overview = core.stack.evolution.overview();
+  const created = core.stack.evolution.createContextEvaluation({
+    commandId: randomUUID(),
+    intent: 'NEW_CANDIDATE',
+    component: 'CONTEXT_SELECTION_V1',
+    inputScope: {
+      kind: 'CONTROLLED_NEW',
+      sourceId: controlled.sourceId,
+      sourceRevisionId: controlled.sourceRevisionId,
+      evidenceSpanId: controlled.evidenceSpanId,
+    },
+    expectedCommandGeneration: overview.commandGeneration,
+    expectedBaselineRevision: overview.policy!.revision,
+  });
+  let entered!: () => void;
+  const providerEntered = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let release!: () => void;
+  const providerReleased = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  holdEmbedding({ entered, release: providerReleased });
+  let foreground: Promise<number> | null = null;
+  let closing: Promise<void> | null = null;
+  let closed = false;
+  try {
+    for (let pass = 0; pass < 120; pass += 1) {
+      const work = core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      const result = await Promise.race([work.then(() => 'completed' as const), providerEntered.then(() => 'entered' as const)]);
+      if (result === 'entered') {
+        foreground = work;
+        break;
+      }
+      if ((await work) === 0) break;
+    }
+    expect(foreground).not.toBeNull();
+    closing = core.close().then(() => {
+      closed = true;
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(closed).toBe(false);
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toBeDefined();
+  } finally {
+    release();
+    holdEmbedding(null);
+  }
+  await Promise.all([foreground, closing]);
+  expect(closed).toBe(true);
+  expect(providerRequests.filter((path) => path === '/v1/embeddings').length).toBeGreaterThan(1);
+}, 20_000);
+
 it('replays exact and controlled native Source input and accounts for shared remote embedding attempts', async () => {
   const { core, userId, connection, captureGrant, contextGrant, taskText, embeddingCalls, recordNativeUnit, holdEmbedding } = await startRemoteContextCore();
   const modelOwners = core.stack.ownerWorkRegistry.participantsForLane('MODEL').map((entry) => entry.participantId);

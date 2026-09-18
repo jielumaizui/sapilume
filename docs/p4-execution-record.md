@@ -36,8 +36,8 @@
 | 05 | UC 上的 LLM 路线 | IMPLEMENTED | 0041、备用B三用途评价、UC原子切换/回退、手工C、restore与本地验收完成；平台和真实内容独立 |
 | 06 | 提示频率与整包生命周期 | IMPLEMENTED | 0042、真实展示/明确反馈、NORMAL/QUIET双向、整包续评及本地验收完成；见第9节 |
 | 07 | 产品成熟度与界面完整性 | IMPLEMENTED | 原owner的改进旅程、双语离线帮助、容量软提醒、清理与恢复指引完成本地验收；见第10节 |
-| 08 | 完整本地验证与交付 | NOT_STARTED | 需 07 完整通过 |
-| 09 | 当前候选平台回归 | NOT_STARTED | 需 08 与独立平台对象授权 |
+| 08 | 完整本地验证与交付 | IMPLEMENTED | 第 11 节已记录本地完整门；不代签平台 |
+| 09 | 当前候选平台回归 | IN_PROGRESS | 仅 Windows x64 正在施工；第 12 节逐 cell 记录，尚未闭合 |
 
 ## 3. P4-01 change ledger
 
@@ -230,3 +230,42 @@ P4 性能叶在真实 Core/SQLite/HTTP 上建立 1000 Run × 3 Exposure、每 Ru
 按计划 §17 对照 V01—V30：V01—V18、V20—V30 的本地功能由前七片记录中的 T01—T11 实际 consumer、迁移/恢复/生命周期和本片完整门承接；V19 的 N/R 本地合同已过，其平台旅程仍属于 P4-09，未标为平台通过。D01—D20 逐项对照前片删旧路径表、活动 schema、端口与调用图：本片无生产代码变更，也没有恢复第二 owner/client/cache、旧 Project、`app_durable_jobs`、Action 壳、本地模型、兼容读写或旧 Connector 分支。新增测试文件由现役门真实调用；没有为绿缩小测试、浏览器、六 Agent、1000 Run 或性能分母。
 
 本地结论为 `P4_LOCAL_IMPLEMENTED / P4_09_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`。P4-09须以**本次产品候选 SHA**在计划 §16 的 macOS ARM64、macOS x64 和 Windows x64 逐平台记录原生安装、六 Agent、EV 与 Web cell；macOS Keychain/launchd、Windows 物理机及 remote CI 按精确对象另行授权。真实远程费用/当前用户内容、真实收益、用户视觉签收、production signing、push、cutover、actual reset 和 release 都没有由这些本地合成结果代签。下一具体动作是 P4-09 的平台候选与授权对象清单，P4-08 到此停止。
+
+## 12. P4-09 Windows x64 当前候选平台回归
+
+### 12.1 起点与冻结分母
+
+2026-09-18 开始前复核：产品本地 `main`、`origin/main` 均为 `97ced7983e57916e8bb9c427bb25cfd0799744c4`（tree `d585f6ff737ba858898ab78d163f47e8c0813045`），工作区干净；蓝图本地 `main` 为 `e29210b8cf9f4da9797fd934960ccab35d44fa76`（tree `a9327672cca81fce6ccaf1782c8d90719908af9a`），工作区干净。当前机器是 Windows 10.0.19045 x64，已发布 Node 24.19.0 / pnpm 10.30.3 工具链自检通过。此身份只固定施工起点；源码或文档改变后，正式轮次另记最终产品与蓝图 SHA，不能拼接不同候选的 PASS。
+
+本机只执行 Windows x64。计划 §16 的 Windows 分母在运行前固定为下列四组，所有子项均需实际结果与日志；某子项未执行时整组不写 PASS。Windows ARM64、macOS 两架构、真实用户 Agent profile/正文、真实远程内容质量、用户视觉签收、production signing、cutover、actual reset 和 release 不在本机结论内。P2 `1+7` 远端门保留原状态，不能由本轮更名代签。
+
+| Cell | Windows x64 必须证明的旅程 | 当前结果 |
+| --- | --- | --- |
+| W-LIFECYCLE | 隔离 test-signed 安装、首次打开、稳定地址重开、repair、0036→0042 测试升级、失败版本回退、SAPBK02 同机恢复、SAPPA01 空目标恢复、保留数据卸载；原 InstallationLifecycleStore / PackageTrust / Task Scheduler / Credential Manager owner | BLOCKED：无可登录的空白隔离 Windows 测试账户；原 owner 的隔离测试及 OS 探针通过，但完整安装旅程 NOT_RUN |
+| W-EV | 本机 Context 评价→批准→下一次使用；guidance、retry、LLM route、nudge 五表面真实 consumer；busy、立即失效、EV MODEL claim 中 Core drain、restore 归一、删除正文；模型以确定性真实 HTTP fixture 验机制 | WORKTREE_VERIFIED：六个 Core 集成文件 33/33，通过真实 loopback TLS 的 EV MODEL drain；最终固定 SHA 平台轮尚未运行 |
+| W-NATIVE | Claude Code、Codex、OpenClaw、Hermes、OpenCode、Cline 各自精确版本与隔离 profile；合成输入→初始 Context 受获批 P4 策略影响→原生交接→Run/反馈可读；Codex 单独 refresh 冻结/LLM 切换失效，另外五个没有 refresh | PARTIAL：六个固定版本的隔离 native 探针通过；P4 获批策略到各原生交接和 Run/反馈的连贯旅程 NOT_RUN |
+| W-WEB | Windows Chromium/Chrome 中反馈、盲评、批准、暂停、恢复、中英和真实缩放；请求/草稿隔离、可访问性及布局 | WORKTREE_VERIFIED：四个 P4 浏览器文件 6/6，含批准后停止/再启用不复活旧策略；最终固定 SHA 平台轮尚未运行 |
+
+原 owner/consumer：安装链沿 `production-installation-lifecycle`、Windows platform adapter 和现有 package/backup/portable test harness；EV 沿 Core/SQLite/HTTP 的 `evolution-*` integration；native 沿六个 Windows adapter test 与原 connector/bridge；Web 沿 `tests/e2e/p4-*` 和现有 Playwright fixture。先补真实场景缺口，再按同一候选完整执行，不新建第二 Windows orchestrator。必须删除的旧路径：本批没有设计中的兼容路径；若审计发现重复 owner，应在对应原 owner 修复并记录归零证据。回退：仅清理本轮明确创建的隔离目录、Task Scheduler 条目和凭据；保留数据卸载按原生命周期执行，不执行 Windows reset。
+
+### 12.2 本机事实、R0 问题台账与同批修复
+
+本机为 Windows 10 Pro `10.0.19045` x64 物理机、标准权限会话。起点无 `\\Sapilume.Core` Task Scheduler 条目、默认 Sapilume 数据或对应凭据。Windows 原生 Task Scheduler / Credential Manager 隔离集成 3/3 通过，测试创建的临时任务与凭据已清理。现役 service descriptor 不接受自定义环境块，调度任务也不会继承本次 CLI 的临时 `LOCALAPPDATA`；在当前账户运行完整 test-signed 安装会触及该账户的真实默认 profile，不能冒充隔离旅程。现有 `CodexSandboxOffline/Online` 账户不属于本轮新建的空白测试账户，也没有本次可用的登录凭据；未修改它们。
+
+R0 在修改生产代码前已完成冻结范围内可执行的 Windows 基线：P4 EV Core 六文件 32/32、P4 Web 四文件 6/6、六 native 安装探针和四个 connector→Core 隔离 integration 均通过；原 `test:p2-lifecycle` 143/143、`test:p2-portable`、`test:p2-package`（24/24 mutation）通过。原 `test:p2-restore` 在空目标分类测试的一个 5 秒用例上 RED：该用例串行做八次独立迁移/检查，17 个 Core 文件中 16 通过、1 失败，152 通过、1 失败、1 条条件跳过。按同一 R0 候选继续执行剩余可执行项：Control Center 23/23、浏览器 1/1 PASS；restore mutation 因同一基线超时 RED 无法进入 18 项 mutation，记为前提阻塞。没有修改门限、重跑挑绿或把跳过项算通过。
+
+| ID | 原 owner / 影响 | 同批修复与反例 | 当前结果 |
+| --- | --- | --- | --- |
+| W09-01 | `portable-restore-empty-target.test.ts`：八个独立漂移反例共用一个 5 秒计时，导致恢复门无法完成 | 原八种 bootstrap/canonical/authority/seed/SQLite sequence 漂移断言改为八个独立 `it.each`；每条仍用原默认时限，无阈值变化 | 聚焦 40/40；新完整 `test:p2-restore` 17/17 Core 文件、160 通过/1 条条件跳过，Control Center 23/23、浏览器 1/1、18/18 mutation PASS |
+| W09-02 | `DurableWorkRunner.stop()` 只等 timer tick，不等已进入的前台 `runDueNow`；Core 可能在 EV MODEL claim 仍写 SQLite 时关闭 DB | 原 runner 同时 drain 已进入的 `activeForegroundPasses`；单元反例和真实 Core/SQLite/loopback TLS provider hold→close→release 反例；不加第二 scheduler | 聚焦三文件 40/40、最终 TLS 文件 6/6；六个 P4 Core 集成文件 33/33 PASS |
+| W09-03 | P4 Web 原旅程未覆盖停止后的中英重启与已批准策略停止后再启用 | 扩原 `p4-evolution` 和 `p4-evolution-lifecycle` 浏览器用例：语言切换、持久启用、批准后停止、再启用不得自动复活旧策略 | Windows P4 四浏览器文件 6/6；真实 Chrome 150%/200% 缩放、布局及可访问性同轮 PASS |
+
+原 transport、EV/CT/CG、安装、Task Scheduler、native adapter 和 Mac/POSIX owner 未改。确定性 HTTPS fixture 只在既有测试入口注入，并复用原 `loopback-https` 测试证书与 transport；真实远程内容质量未测。新增 fixture 的延迟和释放在用例退出时清理，避免失败后遗留服务。
+
+### 12.3 已完成的工作树验证与未完成的正式平台轮
+
+锁定 Node `24.19.0` / pnpm `10.30.3`、Windows x64、隔离 `TEMP/TMP` 与已有 Playwright 浏览器目录。`build`、`build:stable-runtime`、`typecheck`、`check:source-quality`、`git diff --check` 均 PASS。受 runner 改动影响的原门重新运行：`test:p2-lifecycle` 143/143，`test:p2-portable` Core 311 通过/1 条条件跳过、浏览器 5/5、20/20 mutation 与工具链 30/30，`test:p2-restore` 如上，`test:p2-package` Core 85/85、24/24 mutation，均 exit 0；这些是原 P2 owner 的回归证明，**不改变 P2-06I 原状态**。对应原始日志在本次工作目录 `work/p4-09-*-r1.log`、`work/p4-09-*-r2.log`、`work/p4-09-native-*/native-test.log`；各门的 Windows Job Object 回执均报告工作负载与清理 PASS、结束后活跃子进程 0。
+
+六个隔离 native 版本为 Claude Code `2.1.231`（1/1）、Codex `0.146.0`（Windows native、真实 app-server、stdio Context MCP 合计 3 文件/12 用例）、OpenClaw `2026.9.4`（2/2）、Hermes `0.20.2`（1/1）、OpenCode `1.18.18`（1/1）、Cline `3.0.61`（1/1）。OpenCode、Hermes、Cline、OpenClaw 的 connector→Core 隔离集成亦通过；这些结果没有证明六个 Agent 的 P4 获批策略影响及真实原生交接，因此 W-NATIVE 不写 PASS。
+
+本轮所有上述验证是在提交前的工作树上分批执行，最后一次仅改变测试夹具异常清理、未改产品运行路径。**P4-09 Windows 正式同一产品/蓝图 SHA 全分母轮尚未开始，当前为 0/4 cell 正式 PASS、2 组工作树功能验证、1 组部分探针、1 组环境阻塞。**后续先准备可登录且空白的 Windows 隔离测试账户，在该账户内通过原安装 owner 完成 W-LIFECYCLE，并让六个固定版本 Agent 从合成原生输入到获批策略 Context、交接、Run/反馈形成每 Agent 的连贯证据；Codex 另验证 refresh 冻结和 LLM 切换失效。完成缺口后以同一最终产品/蓝图 SHA 重跑 W-EV、W-WEB、W-NATIVE 与 W-LIFECYCLE，逐项记录日志/对象/结果；任何 RED 保留并完成同轮其余可执行项，审清后再修原 owner 和开启新整轮。Windows 部分未闭合，不标记 `P4_PLATFORM_VERIFIED`，也不借本轮关闭 P2。

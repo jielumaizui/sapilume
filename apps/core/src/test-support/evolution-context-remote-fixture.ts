@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, vi } from 'vitest';
@@ -10,12 +12,15 @@ import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort } from './core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
+import { loopbackHttpsCertificate, loopbackHttpsTransport } from './loopback-https.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
+const providerServers: Array<() => Promise<void>> = [];
 export async function cleanupRemoteContextCores(): Promise<void> {
   vi.restoreAllMocks();
   while (cores.length > 0) await cores.pop()!.close();
+  while (providerServers.length > 0) await providerServers.pop()!();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 }
 
@@ -329,7 +334,7 @@ export function captureControlledContextSource(input: {
   });
 }
 
-export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS' = 'IMMUTABLE_REVISION') {
+export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS' = 'IMMUTABLE_REVISION', realHttps = false) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-p4-remote-replay-'));
   roots.push(root);
   const dataDir = join(root, 'data');
@@ -342,6 +347,84 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
   let qaHold: { readonly entered: () => void; readonly release: Promise<void> } | null = null;
   let qaProviderFingerprint = 'evolution-qa-fixture';
   const platform = new FakePlatformAdapter(dataDir);
+  const providerRequests: string[] = [];
+  const fixtureTransport: ModelTransport = async (url, init) => {
+    const body = JSON.parse(init.body) as {
+      model: string;
+      input?: string[];
+      messages?: Array<{ content: string }>;
+      response_format?: { json_schema?: { name?: string } };
+    };
+    if (body.response_format?.json_schema?.name === 'sapilume_evidence_answer') {
+      if (qaHold !== null) {
+        qaHold.entered();
+        await qaHold.release;
+      }
+      const request = JSON.parse(body.messages![1]!.content) as { question: string; evidence: Array<{ alias: string; quote: string }> };
+      const first = request.evidence[0]!;
+      const result = request.question.includes('not stated')
+        ? { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }
+        : { kind: 'ANSWER', claims: [{ text: first.quote, citations: [first.alias] }] };
+      return new Response(
+        JSON.stringify({
+          model: body.model,
+          system_fingerprint: qaProviderFingerprint,
+          choices: [{ message: { content: JSON.stringify({ result }) } }],
+          usage: { prompt_tokens: 11, completion_tokens: 5, total_tokens: 16 },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    if (body.input === undefined) return cognitionTransport(url, init);
+    embeddingCalls.push(body.input[0]!);
+    if (embeddingHold !== null) {
+      embeddingHold.entered();
+      await embeddingHold.release;
+    }
+    return new Response(JSON.stringify({ model: body.model, data: [{ index: 0, embedding: [3, 4] }], usage: { prompt_tokens: 7, total_tokens: 7 } }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  let providerUrl = 'https://models.example.test';
+  if (realHttps) {
+    const server = createServer(loopbackHttpsCertificate(), (request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        providerRequests.push(request.url ?? '');
+        void (async () => {
+          const result = await fixtureTransport(`https://localhost${request.url ?? ''}`, {
+            method: request.method ?? 'POST',
+            headers: {},
+            body: Buffer.concat(chunks).toString('utf8'),
+            signal: new AbortController().signal,
+            redirect: 'manual',
+          });
+          if (response.destroyed) return;
+          response.writeHead(result.status, { 'content-type': result.headers.get('content-type') ?? 'application/json' });
+          response.end(await result.text());
+        })().catch((error: unknown) => {
+          if (!response.destroyed) response.destroy(error instanceof Error ? error : new Error('fixture provider failure'));
+        });
+      });
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve();
+      });
+    });
+    providerUrl = `https://localhost:${(server.address() as AddressInfo).port}`;
+    providerServers.push(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          server.close((error) => (error === undefined ? resolve() : reject(error)));
+          server.closeAllConnections();
+        }),
+    );
+  }
   const core = await start({
     dataDir,
     uiDir,
@@ -349,44 +432,7 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
     port: await freePort(),
     autoOpen: false,
     ...ISOLATED_AGENT_PROBES,
-    modelTransport: async (url, init) => {
-      const body = JSON.parse(init.body) as {
-        model: string;
-        input?: string[];
-        messages?: Array<{ content: string }>;
-        response_format?: { json_schema?: { name?: string } };
-      };
-      if (body.response_format?.json_schema?.name === 'sapilume_evidence_answer') {
-        if (qaHold !== null) {
-          qaHold.entered();
-          await qaHold.release;
-        }
-        const request = JSON.parse(body.messages![1]!.content) as { question: string; evidence: Array<{ alias: string; quote: string }> };
-        const first = request.evidence[0]!;
-        const result = request.question.includes('not stated')
-          ? { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }
-          : { kind: 'ANSWER', claims: [{ text: first.quote, citations: [first.alias] }] };
-        return new Response(
-          JSON.stringify({
-            model: body.model,
-            system_fingerprint: qaProviderFingerprint,
-            choices: [{ message: { content: JSON.stringify({ result }) } }],
-            usage: { prompt_tokens: 11, completion_tokens: 5, total_tokens: 16 },
-          }),
-          { status: 200, headers: { 'content-type': 'application/json' } },
-        );
-      }
-      if (body.input === undefined) return cognitionTransport(url, init);
-      embeddingCalls.push(body.input[0]!);
-      if (embeddingHold !== null) {
-        embeddingHold.entered();
-        await embeddingHold.release;
-      }
-      return new Response(JSON.stringify({ model: body.model, data: [{ index: 0, embedding: [3, 4] }], usage: { prompt_tokens: 7, total_tokens: 7 } }), {
-        status: 200,
-        headers: { 'content-type': 'application/json' },
-      });
-    },
+    modelTransport: realHttps ? loopbackHttpsTransport() : fixtureTransport,
   });
   cores.push(core);
   const userId = core.stack.userControl.getState().userId;
@@ -402,7 +448,7 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
   }).record;
   const profile = await core.stack.modelProfiles.saveModelProfile({
     role: 'LLM',
-    endpointUrl: 'https://models.example.test/v1/chat/completions',
+    endpointUrl: `${providerUrl}/v1/chat/completions`,
     modelId: 'p4-remote-cognition-model',
     credential: { action: 'clear' },
     limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_024, timeoutMs: 5_000 },
@@ -443,7 +489,7 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
   }
   const embeddingProfile = await core.stack.modelProfiles.saveModelProfile({
     role: 'EMBEDDING',
-    endpointUrl: 'https://models.example.test/v1/embeddings',
+    endpointUrl: `${providerUrl}/v1/embeddings`,
     modelId: 'p4-remote-embedding-model',
     credential: { action: 'clear' },
     limits: { kind: 'EMBEDDING', dimension: 2, timeoutMs: 5_000 },
@@ -530,6 +576,7 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
     taskText,
     active,
     embeddingCalls,
+    providerRequests,
     recordNativeUnit,
     holdEmbedding: (hold: typeof embeddingHold) => {
       embeddingHold = hold;

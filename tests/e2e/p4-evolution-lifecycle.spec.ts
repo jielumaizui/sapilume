@@ -361,6 +361,31 @@ test('judges and approves a real Context candidate in the browser, then the next
     );
     expect(next.record.policyCandidateId).toBe(evaluation.candidate_id);
     expect(next.delivery.outcome).toBe('PREPARED');
+    await page.getByRole('button', { name: 'Findings' }).click();
+    await page.getByRole('button', { name: 'Stop improvements' }).click();
+    await expect(page.getByText('Off', { exact: true })).toBeVisible();
+    expect(core.stack.evolution.activeContextPolicy(Date.now())).toBeNull();
+    await page.getByRole('button', { name: 'Enable local analysis' }).click();
+    await expect(page.getByText('On', { exact: true })).toBeVisible();
+    expect(core.stack.evolution.overview().policy?.state).toBe('BASELINE');
+    const resumedProgrammeRun = await core.stack.agentRuntime.requestContextForRun(
+      {
+        turnId: 'p4-browser-after-programme-restart',
+        nativeTurnId: 'p4-browser-after-programme-restart',
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: 'p4-browser',
+        agentSessionGeneration: 1,
+        nativeSessionId: 'p4-browser-after-programme-restart',
+        userId,
+        contextPermissionGeneration: contextGrant.generation,
+        deletionGenerationObserved: 0,
+        taskText: 'Blue deployment policy',
+        currentCwd: null,
+        signal: new AbortController().signal,
+      },
+      () => 'ALLOWED',
+    );
+    expect(resumedProgrammeRun.record.policyCandidateId).toBeNull();
   } finally {
     await core.close();
     rmSync(root, { recursive: true, force: true });

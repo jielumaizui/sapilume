@@ -21,4 +21,11 @@ test('opens the real improvement page, enables scoped analysis, and stops it', a
   await expectNoSeriousAccessibilityViolations(page, 'Improvement programme');
   await page.getByRole('button', { name: 'Stop improvements' }).click();
   await expect(page.getByText('Off', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Language' }).click();
+  await expect(page.getByRole('heading', { name: '改进计划' })).toBeVisible();
+  await expect(page.getByText('已关闭', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '启用本机分析' }).click();
+  await expect(page.getByText('已启用', { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('已启用', { exact: true })).toBeVisible();
 });

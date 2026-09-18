@@ -132,6 +132,42 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(trace).toEqual(['capture']);
   });
 
+  it('waits for an admitted foreground MODEL claim before shutdown closes its database', async () => {
+    let entered!: () => void;
+    const claimEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let release!: () => void;
+    const claimReleased = new Promise<void>((resolve) => {
+      release = resolve;
+      if (process.platform === 'win32') releases.push(resolve);
+    });
+    const work = runner([
+      participant({
+        id: 'evolution-model',
+        lane: 'MODEL',
+        execute: async () => {
+          entered();
+          await claimReleased;
+        },
+      }),
+    ]);
+    const foreground = work.runDueNow({ lanes: ['MODEL'] });
+    await claimEntered;
+    let stopped = false;
+    const stopping = work.stop().then(() => {
+      stopped = true;
+    });
+    try {
+      await Promise.resolve();
+      expect(stopped).toBe(false);
+    } finally {
+      release();
+    }
+    await Promise.all([foreground, stopping]);
+    expect(stopped).toBe(true);
+  });
+
   it('holds every claim behind the same mutation-exclusive admission owner', async () => {
     const admissionGate = new ApplicationAdmissionGate();
     await admissionGate.enter('portable-cut', 'MUTATION');
