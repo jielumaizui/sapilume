@@ -99,6 +99,9 @@ test('Windows standing entry reads the current support decision and cannot subst
     const projection = productReadme.match(/当前(?:产品)?(?:\s+standing|执行投影)[：:]\s*`([^`\r\n]+)`/u)?.[1];
     assert.ok(projection, 'product README must expose the current standing for this path-selection fixture');
     const [currentSlice, nextSlice, migration, connector] = projection.split(' / ');
+    const currentStandingBlock = productReadme.match(/<!-- SAPILUME_CURRENT_STANDING_BEGIN -->\s*([^\r\n]+)\s*<!-- SAPILUME_CURRENT_STANDING_END -->/u)?.[1];
+    assert.ok(currentStandingBlock, 'product README must expose the structured current standing');
+    const structuredStanding = JSON.parse(currentStandingBlock);
     const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: repositoryRoot, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
     assert.equal(head.status, 0, head.stderr);
     const classificationBytes = readFileSync(join(repositoryRoot, 'scripts/p2-restore-schema-classification.v1.json'));
@@ -114,7 +117,8 @@ test('Windows standing entry reads the current support decision and cannot subst
       receiptPath: null,
       receiptDigest: null,
     });
-    const localSliceStatus = Object.fromEntries(['00', '01', '02', '03', '04', '05', '06'].map((slice) => [slice, 'IMPLEMENTED']));
+    const p3LocalSliceStatus = Object.fromEntries(['00', '01', '02', '03', '04', '05', '06'].map((slice) => [slice, 'IMPLEMENTED']));
+    const classificationDigest = createHash('sha256').update(classificationBytes).digest('hex');
     const status = {
       phase: currentSlice,
       product_source: currentSlice,
@@ -124,8 +128,13 @@ test('Windows standing entry reads the current support decision and cannot subst
       connector_contract: connector,
       current_product_head: head.stdout.trim(),
       p3_execution: {
-        local_slice_status: localSliceStatus,
-        restoreSchemaClassificationSha256: createHash('sha256').update(classificationBytes).digest('hex'),
+        local_slice_status: p3LocalSliceStatus,
+        restoreSchemaClassificationSha256: classificationDigest,
+      },
+      p4_execution: {
+        local_slice_status: structuredStanding.localSliceStatus,
+        restoreSchemaClassificationSha256: classificationDigest,
+        productExecutionRecord: 'docs/p4-execution-record.md',
       },
       p2_06_reliability: {
         local_slice_status: {
@@ -175,14 +184,6 @@ test('Windows standing entry reads the current support decision and cannot subst
     );
     const currentDecision = '00-入口与当前架构/2026-08-23-Sapilume-Windows-x64唯一支持与ARM64退出裁决-v1.md';
     const retiredDecision = '00-入口与当前架构/2026-08-22-Sapilume-Windows-x64正式支持与ARM64兼容性预览裁决-v1.md';
-    const structuredStanding = {
-      schemaVersion: 'sapilume.current-standing.v6',
-      currentSlice,
-      nextSlice,
-      migrationRange: migration.replace('SAPILUME_GLOBAL_V1_', '').replace('_TO_', '-'),
-      connectorContract: connector,
-      localSliceStatus,
-    };
     const currentText = [
       `> 当前执行投影：\`${projection}\``,
       '<!-- SAPILUME_CURRENT_STANDING_BEGIN -->',
@@ -215,13 +216,14 @@ test('Windows standing entry reads the current support decision and cannot subst
       currentDecision,
       '00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md',
       '02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md',
+      '02-P4详细设计/2026-09-16-Sapilume-P4受控Evolution与产品成熟度详细设计-v1.md',
       '02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md',
       '03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md',
       '90-来源与完整性/来源清单.md',
     ])
       write(path, currentText);
     write(
-      '03-P3实施计划/2026-09-14-Sapilume-P3任务认知闭环与真实Action准入实施计划-v1.md',
+      '03-P4实施计划/2026-09-16-Sapilume-P4受控Evolution与产品成熟度实施计划-v1.md',
       `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`,
     );
     for (const path of [

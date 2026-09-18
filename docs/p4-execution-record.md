@@ -259,6 +259,7 @@ R0 在修改生产代码前已完成冻结范围内可执行的 Windows 基线�
 | W09-01 | `portable-restore-empty-target.test.ts`：八个独立漂移反例共用一个 5 秒计时，导致恢复门无法完成 | 原八种 bootstrap/canonical/authority/seed/SQLite sequence 漂移断言改为八个独立 `it.each`；每条仍用原默认时限，无阈值变化 | 聚焦 40/40；新完整 `test:p2-restore` 17/17 Core 文件、160 通过/1 条条件跳过，Control Center 23/23、浏览器 1/1、18/18 mutation PASS |
 | W09-02 | `DurableWorkRunner.stop()` 只等 timer tick，不等已进入的前台 `runDueNow`；Core 可能在 EV MODEL claim 仍写 SQLite 时关闭 DB | 原 runner 同时 drain 已进入的 `activeForegroundPasses`；单元反例和真实 Core/SQLite/loopback TLS provider hold→close→release 反例；不加第二 scheduler | 聚焦三文件 40/40、最终 TLS 文件 6/6；六个 P4 Core 集成文件 33/33 PASS |
 | W09-03 | P4 Web 原旅程未覆盖停止后的中英重启与已批准策略停止后再启用 | 扩原 `p4-evolution` 和 `p4-evolution-lifecycle` 浏览器用例：语言切换、持久启用、批准后停止、再启用不得自动复活旧策略 | Windows P4 四浏览器文件 6/6；真实 Chrome 150%/200% 缩放、布局及可访问性同轮 PASS |
+| W09-04 | Windows standing 测试夹具仍用 P3 执行矩阵模拟当前蓝图；产品现已投影 P4，导致 `--run-tests` 中 1/36 RED | 在原 `p2-standing-blueprint-root.test.mjs` 中读取产品 README 的现行结构化 standing，用 P4 矩阵、P4 设计/施工文档及活动 restore 分类构造同一支持裁决反例；保留旧裁决拒绝断言 | 聚焦 Windows standing 5/5；完整 `check-p2-standing-consistency --run-tests` 36/36 及当前蓝图静态 standing PASS；最终提交后须再按双仓 SHA 核对 |
 
 原 transport、EV/CT/CG、安装、Task Scheduler、native adapter 和 Mac/POSIX owner 未改。确定性 HTTPS fixture 只在既有测试入口注入，并复用原 `loopback-https` 测试证书与 transport；真实远程内容质量未测。新增 fixture 的延迟和释放在用例退出时清理，避免失败后遗留服务。
 
