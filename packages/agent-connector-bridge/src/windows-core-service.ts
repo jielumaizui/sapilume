@@ -47,7 +47,7 @@ interface WindowsTaskPolicy {
 
 const WINDOWS_CORE_TASK_POLICY: WindowsTaskPolicy = {
   executionTimeLimit: 'PT0S',
-  multipleInstances: 2,
+  multipleInstances: 1,
   principalCurrentUser: true,
   interactiveTokenLogon: true,
   leastPrivilegeRunLevel: true,
@@ -347,6 +347,13 @@ export class WindowsCoreService implements CoreServiceController {
     const task = this.installedExactOwnedTask();
     if (task === null) throw new Error('WINDOWS_CORE_SERVICE_MISSING');
     await this.restartTask(task);
+  }
+
+  /** Queue one exact task launch before the current Core retires for a portable restore. */
+  queueRestartAfterCurrentExit(currentPid: number): void {
+    const task = this.installedExactOwnedTask();
+    if (task === null || task.pid !== currentPid) throw new Error('WINDOWS_CORE_SERVICE_RESTART_OWNER_CHANGED');
+    this.runTask(task);
   }
 
   async activateExisting(): Promise<boolean> {

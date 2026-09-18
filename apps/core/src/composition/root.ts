@@ -104,6 +104,7 @@ export interface StartCoreOptions {
         readonly pair: ActivePair;
         readonly baton: InstallationLifecycleLockBaton;
         readonly activate: (facts: { readonly url: string; readonly uiRoot: string }) => Promise<boolean>;
+        readonly queueServiceRestart?: (() => void) | undefined;
       }
     | undefined;
 }
@@ -464,7 +465,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
       admissionGate,
       cryptoPolicy: portableArchiveCryptoPolicy,
       readModelPublication: runtimePlatformPolicy.readModelPublication,
-      scheduleGracefulExit: () => runtimeComposition?.scheduleGracefulExit(),
+      scheduleGracefulExit: () => runtimeComposition?.schedulePortableRestoreRestart(),
     });
     const rewireServerStack = (stack: CoreStack): void => {
       const target = liveServerOptions.current;
@@ -508,6 +509,7 @@ export async function startCore(options: StartCoreOptions = {}): Promise<Running
         publishedRuntimeId = null;
       },
       serialization: instanceLock,
+      queueServiceRestart: lifecycle?.queueServiceRestart,
     });
     runtimeComposition = runtimeOwner;
     const backupRestore = runtimeOwner.backupRestore;

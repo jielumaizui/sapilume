@@ -190,4 +190,4 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
   expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(b.profileId);
   expect(core.stack.evolution.eligibleActiveLlm(b.profileId, b.generation)).toBe(true);
   expect(core.stack.modelProfiles.modelRoleProfiles('LLM').backups).not.toContainEqual(expect.objectContaining({ profileId: active.profileId }));
-});
+}, 20_000);

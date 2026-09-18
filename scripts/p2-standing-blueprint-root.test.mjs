@@ -222,10 +222,7 @@ test('Windows standing entry reads the current support decision and cannot subst
       '90-来源与完整性/来源清单.md',
     ])
       write(path, currentText);
-    write(
-      '03-P4实施计划/2026-09-16-Sapilume-P4受控Evolution与产品成熟度实施计划-v1.md',
-      `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`,
-    );
+    write('03-P4实施计划/2026-09-16-Sapilume-P4受控Evolution与产品成熟度实施计划-v1.md', `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`);
     for (const path of [
       '01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md',
       '01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md',

@@ -42,6 +42,7 @@ export interface CoreRuntimeCompositionInput {
   readonly admissionGate: ApplicationAdmissionGate;
   readonly clearPublishedRuntime: () => void;
   readonly serialization: SerializationOwner;
+  readonly queueServiceRestart?: (() => void) | undefined;
 }
 
 export interface CoreRuntimeStartupRetirement {
@@ -52,6 +53,7 @@ export interface CoreRuntimeStartupRetirement {
 export interface CoreRuntimeComposition {
   readonly backupRestore: BackupRestoreRoutes;
   scheduleGracefulExit(): void;
+  schedulePortableRestoreRestart(): void;
   closeFailedIngress(ingress: CoreRuntimeIngress): Promise<void>;
   attachIngress(ingress: CoreRuntimeIngress): void;
   running(input: { readonly url: string; readonly port: number; readonly dataDir: string }): RunningCore;
@@ -103,6 +105,10 @@ export class BaselineCoreRuntimeComposition implements CoreRuntimeComposition {
 
   scheduleGracefulExit(): void {
     this.gracefulExit?.();
+  }
+
+  schedulePortableRestoreRestart(): void {
+    this.scheduleGracefulExit();
   }
 
   async closeFailedIngress(ingress: CoreRuntimeIngress): Promise<void> {

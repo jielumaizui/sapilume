@@ -7,7 +7,7 @@ import type { CoreRuntimeCompositionInput } from './running-core-lifecycle.js';
 import { WebSessionBootstrap } from './web-session-bootstrap.js';
 import { requireWindowsRunningCoreShutdown, WindowsCoreRuntimeComposition } from './windows-core-runtime-composition.js';
 
-function windowsOwner(): {
+function windowsOwner(queueServiceRestart?: () => void): {
   readonly owner: WindowsCoreRuntimeComposition;
   readonly stack: CoreStack;
   readonly release: ReturnType<typeof vi.fn>;
@@ -61,6 +61,7 @@ function windowsOwner(): {
     admissionGate: new ApplicationAdmissionGate(false),
     clearPublishedRuntime: vi.fn(),
     serialization: { release },
+    queueServiceRestart,
   };
   return { owner: new WindowsCoreRuntimeComposition(input), stack, release };
 }
@@ -82,6 +83,26 @@ it('routes an early fail-closed request through the typed Windows shutdown port 
   expect(serverClose).toHaveBeenCalledOnce();
   expect(watcherClose).toHaveBeenCalledOnce();
   expect(retiredClose(stack)).toHaveBeenCalledOnce();
+  expect(release).toHaveBeenCalledOnce();
+});
+
+it('queues the owned task before portable restore retirement and only once per accepted response', async () => {
+  const events: string[] = [];
+  const { owner, release } = windowsOwner(() => events.push('queue'));
+  owner.attachIngress({
+    server: {
+      close: async () => {
+        events.push('close-server');
+      },
+    },
+    watcher: { close: async () => undefined },
+  });
+  const shutdown = requireWindowsRunningCoreShutdown(owner.running({ url: 'http://localhost/', port: 43119, dataDir: 'data' }));
+
+  owner.schedulePortableRestoreRestart();
+  await expect(shutdown.closed).resolves.toBeUndefined();
+  expect(events[0]).toBe('queue');
+  expect(events).toContain('close-server');
   expect(release).toHaveBeenCalledOnce();
 });
 

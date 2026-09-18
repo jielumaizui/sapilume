@@ -86,7 +86,7 @@ describe.skipIf(!nativeWindowsCi)('Windows desktop native remote-CI integration'
       await service.install(descriptor);
       expect(windowsDesktopNative.describeWindowsCoreTask(service.definitionPath)).toMatchObject({
         executionTimeLimit: 'PT0S',
-        multipleInstances: 2,
+        multipleInstances: 1,
         principalCurrentUser: true,
         interactiveTokenLogon: true,
         leastPrivilegeRunLevel: true,

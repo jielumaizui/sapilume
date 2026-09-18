@@ -419,7 +419,7 @@ bool exact_task(const WindowsTaskDescription& actual, const std::string& program
                 const std::string& working_directory, const std::string& metadata) {
   return actual.program == program && actual.arguments == arguments && actual.working_directory == working_directory &&
          actual.metadata == metadata && actual.execution_time_limit == "PT0S" &&
-         actual.multiple_instances == TASK_INSTANCES_IGNORE_NEW && actual.principal_current_user &&
+         actual.multiple_instances == TASK_INSTANCES_QUEUE && actual.principal_current_user &&
          actual.interactive_token_logon && actual.least_privilege_run_level && actual.task_enabled &&
          actual.allow_demand_start && actual.start_when_available && !actual.disallow_start_if_on_batteries &&
          !actual.stop_if_going_on_batteries && !actual.run_only_if_idle && !actual.run_only_if_network_available &&
@@ -565,7 +565,7 @@ bool populate_task_definition(napi_env env, const std::vector<std::string>& valu
   if (SUCCEEDED(result))
     result = settings.get()->put_Hidden(VARIANT_FALSE);
   if (SUCCEEDED(result))
-    result = settings.get()->put_MultipleInstances(TASK_INSTANCES_IGNORE_NEW);
+    result = settings.get()->put_MultipleInstances(TASK_INSTANCES_QUEUE);
   const Bstr execution_time_limit(L"PT0S");
   if (SUCCEEDED(result))
     result = settings.get()->put_ExecutionTimeLimit(execution_time_limit.get());

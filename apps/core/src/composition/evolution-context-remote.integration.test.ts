@@ -3,6 +3,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { openControlCenter } from './control-center-launcher.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { loopbackHttp } from '../test-support/core-start-fixture.js';
+import {
+  CLAUDE_CODE_AGENT_TYPE,
+  CLINE_AGENT_TYPE,
+  HERMES_AGENT_TYPE,
+  OPENCLAW_AGENT_TYPE,
+  OPENCODE_AGENT_TYPE,
+} from '../modules/user-control/agent-catalog.js';
 import { verifyMixedContextRetryRenewal } from './evolution-mixed-renewal-fixture.js';
 import {
   cleanupRemoteContextCores,
@@ -442,6 +449,58 @@ it('replays exact and controlled native Source input and accounts for shared rem
     state: 'ACTIVE',
     active_evaluation_id: requalification.evaluationId,
   });
+  for (const [agentType, label] of [
+    [connection.agentType, 'codex'],
+    [CLAUDE_CODE_AGENT_TYPE, 'claude-code'],
+    [OPENCLAW_AGENT_TYPE, 'openclaw'],
+    [HERMES_AGENT_TYPE, 'hermes'],
+    [OPENCODE_AGENT_TYPE, 'opencode'],
+    [CLINE_AGENT_TYPE, 'cline'],
+  ] as const) {
+    const nativeConnection = label === 'codex' ? connection : core.stack.userControl.registerAgent(agentType, 'enabled');
+    const nativeCapture =
+      label === 'codex'
+        ? captureGrant
+        : core.stack.dataLifecycle.grantUse({
+            useKind: 'NEW_CONVERSATION_CAPTURE',
+            userId,
+            scope: exactDataUseScope({ agent: nativeConnection.agentRegistrationId }),
+          });
+    const nativeContext =
+      label === 'codex'
+        ? contextGrant
+        : core.stack.dataLifecycle.grantUse({
+            useKind: 'CONTEXT_DELIVERY',
+            userId,
+            scope: exactDataUseScope({ agent: nativeConnection.agentRegistrationId }),
+          });
+    const cohort = `requalified-${label}`;
+    await recordNativeContextUnit(
+      {
+        core,
+        userId,
+        agentRegistrationId: nativeConnection.agentRegistrationId,
+        captureGeneration: nativeCapture.generation,
+        contextGeneration: nativeContext.generation,
+        taskText,
+      },
+      0,
+      cohort,
+    );
+    const run = core.stack.db.get<{ run_id: string }>(
+      'SELECT run_id FROM ar_run_coordination_records WHERE agent_registration_id = ? AND native_turn_id = ?',
+      nativeConnection.agentRegistrationId,
+      `${cohort}-turn-0`,
+    );
+    expect(run, label).toBeDefined();
+    expect(core.stack.agentRuntime.findRun(run!.run_id), label).toMatchObject({
+      policyCandidateId: requalified.candidateId,
+      policyEvaluationId: requalification.evaluationId,
+    });
+    expect(core.stack.db.get('SELECT 1 AS present FROM ar_run_fact_links WHERE run_id = ? AND kind = ?', run!.run_id, 'USER_FEEDBACK'), label).toEqual({
+      present: 1,
+    });
+  }
 }, 20_000);
 
 it('renews an approved Context and retry bundle with new evidence for both consumers', async () => {

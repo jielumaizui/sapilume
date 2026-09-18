@@ -1,6 +1,6 @@
 import { cleanupAndRethrow } from '../support/resource-cleanup.js';
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, lstatSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
@@ -17,6 +17,7 @@ import type { prepareTrustedPackageUpgrade } from '../composition/package-upgrad
 import type { ActivePair } from '../composition/installation-lifecycle-contract.js';
 import { lifecyclePayloadFixture } from './installation-lifecycle-fixture.js';
 import { readSapkgTestFiles, writeSapkgTestPackage, type SapkgTestFile } from './sapkg-test-package.js';
+import type { SapkgManifestV1 } from '../composition/package-format.js';
 
 const invalid = (detail: string): Error => new Error(detail);
 
@@ -26,6 +27,8 @@ export function createPackageUpgradeScenario(
   options: {
     readonly writePreviousEntrypoint?: ((path: string, installationRoot: string) => void) | undefined;
     readonly packageFiles?: readonly SapkgTestFile[] | undefined;
+    readonly initialMigrationVersion?: number | undefined;
+    readonly candidateMigrationPlan?: SapkgManifestV1['migrationPlan'] | undefined;
   } = {},
 ): {
   readonly installationRoot: string;
@@ -83,7 +86,17 @@ export function createPackageUpgradeScenario(
   const liveDatabase = openDatabase(join(previous.dataDir, 'sapilume.db'), 5_000);
   let baton: InstallationLifecycleLockBaton | undefined;
   try {
-    runMigrations(liveDatabase, defaultMigrationsDir);
+    let initialMigrationsDir = defaultMigrationsDir;
+    if (options.initialMigrationVersion !== undefined) {
+      initialMigrationsDir = join(installationRoot, 'initial-migrations');
+      mkdirSync(initialMigrationsDir, { mode: 0o700 });
+      for (const name of readdirSync(defaultMigrationsDir)) {
+        if (/^\d{4}_[a-z0-9_]+\.sql$/u.test(name) && Number(name.slice(0, 4)) <= options.initialMigrationVersion) {
+          copyFileSync(join(defaultMigrationsDir, name), join(initialMigrationsDir, name));
+        }
+      }
+    }
+    runMigrations(liveDatabase, initialMigrationsDir);
     const schemaVersion = liveDatabase.get<{ schema_version: number }>('SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1')?.schema_version;
     if (schemaVersion === undefined) throw new Error('package fixture schema is missing');
     liveDatabase.run(
@@ -160,6 +173,14 @@ export function createPackageUpgradeScenario(
     });
     const packageRoot = join(installationRoot, 'package-input');
     mkdirSync(packageRoot, { mode: 0o700 });
+    const migrationPlan = options.candidateMigrationPlan ?? {
+      schema: 'SAPKG_MIGRATION_PLAN_V1' as const,
+      family: 'sapilume-global-v1',
+      inputMin: schemaVersion,
+      inputMax: schemaVersion,
+      output: schemaVersion,
+      steps: [],
+    };
     const built = writeSapkgTestPackage({
       root: packageRoot,
       files,
@@ -168,15 +189,8 @@ export function createPackageUpgradeScenario(
         arch,
         buildIdentity: contract.buildIdentity,
         uiRootRelative: 'control-center',
-        databaseSchema: { family: 'sapilume-global-v1', inputMin: schemaVersion, inputMax: schemaVersion, output: schemaVersion },
-        migrationPlan: {
-          schema: 'SAPKG_MIGRATION_PLAN_V1',
-          family: 'sapilume-global-v1',
-          inputMin: schemaVersion,
-          inputMax: schemaVersion,
-          output: schemaVersion,
-          steps: [],
-        },
+        databaseSchema: { family: migrationPlan.family, inputMin: migrationPlan.inputMin, inputMax: migrationPlan.inputMax, output: migrationPlan.output },
+        migrationPlan,
         buildSequence: 1,
         policyEpoch: 1,
       },

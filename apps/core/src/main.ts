@@ -101,6 +101,14 @@ export async function startStableCore(input: StableCoreLaunchInput, baton: Insta
         baselineAttested = !ready && new InstallationLifecycleStore(storePath).read()?.coordinatorPayload.currentOperation?.kind === 'BASELINE_ADOPT';
         return ready;
       },
+      queueServiceRestart:
+        platform.kind === 'windows'
+          ? () => {
+              const queue = (service as typeof service & { queueRestartAfterCurrentExit?: (pid: number) => void }).queueRestartAfterCurrentExit;
+              if (typeof queue !== 'function') throw new Error('WINDOWS_CORE_SERVICE_RESTART_OWNER_INVALID');
+              queue.call(service, process.pid);
+            }
+          : undefined,
     },
     autoOpen: false,
   });

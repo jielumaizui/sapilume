@@ -21,7 +21,7 @@ function descriptor(): CoreServiceDescriptor {
 
 const exactTaskPolicy = {
   executionTimeLimit: 'PT0S',
-  multipleInstances: 2,
+  multipleInstances: 1,
   principalCurrentUser: true,
   interactiveTokenLogon: true,
   leastPrivilegeRunLevel: true,
@@ -187,6 +187,20 @@ describe('Windows Core service', () => {
     await service.unload(descriptor());
     await expect(service.isLoaded()).resolves.toBe(false);
     expect(service.readInstalledDefinition()).not.toBeNull();
+  });
+
+  it('queues a portable restore restart only for the current exact task process', async () => {
+    const native = new FakeWindowsTaskNative();
+    const service = new WindowsCoreService(undefined, native);
+    await service.install(descriptor());
+    expect(() => service.queueRestartAfterCurrentExit(9876)).toThrow('WINDOWS_CORE_SERVICE_RESTART_OWNER_CHANGED');
+    expect(native.calls).toEqual(['install', 'run']);
+
+    service.queueRestartAfterCurrentExit(4242);
+    expect(native.calls).toEqual(['install', 'run', 'run']);
+    native.task = { ...native.task!, multipleInstances: 2 };
+    expect(() => service.queueRestartAfterCurrentExit(4242)).toThrow('WINDOWS_CORE_SERVICE_FOREIGN_DEFINITION');
+    expect(native.calls).toEqual(['install', 'run', 'run']);
   });
 
   it('only removes the exact owned definition after stopping it', async () => {

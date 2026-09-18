@@ -112,6 +112,15 @@ export class WindowsCoreRuntimeComposition implements CoreRuntimeComposition {
     this.shutdown();
   }
 
+  schedulePortableRestoreRestart(): void {
+    try {
+      this.input.queueServiceRestart?.();
+    } catch (error) {
+      process.stderr.write(`[sapilume] portable restore service restart could not queue (${supportErrorCode(error)})\n`);
+    }
+    this.scheduleGracefulExit();
+  }
+
   async closeFailedIngress(ingress: CoreRuntimeIngress): Promise<void> {
     const failures: unknown[] = [];
     try {
