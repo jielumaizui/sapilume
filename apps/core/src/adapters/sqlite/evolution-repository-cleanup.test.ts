@@ -61,10 +61,12 @@ it('scrubs 10,000 historical unit refs in exact 100-item deletion quanta', () =>
     feedbackRefs: [{ sourceRef: `feedback-${index}`, sourceVersion: '1' }],
     runIds: [`run-${index}`],
   }));
+  let finalEvaluationId = '';
   repository.transact(() => {
     for (let index = 0; index < 100; index += 1) {
+      finalEvaluationId = randomUUID();
       repository.freezeContextEvaluation({
-        evaluationId: randomUUID(),
+        evaluationId: finalEvaluationId,
         programmeId,
         nowMs: index + 2,
         validUntilMs: 1_000_000,
@@ -87,6 +89,8 @@ it('scrubs 10,000 historical unit refs in exact 100-item deletion quanta', () =>
         });
     }
   });
+  expect(repository.trainingContextUnits(finalEvaluationId)).toHaveLength(80);
+  expect(repository.trainingContextUnits(finalEvaluationId).every((unit) => unit.split === 'TRAINING')).toBe(true);
   expect(database.get('SELECT COUNT(*) AS count FROM ev_evaluation_units')).toEqual({ count: 10_000 });
   for (let quantum = 1; quantum <= 100; quantum += 1) {
     const beforeRefs = database.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_dependencies')!.count;

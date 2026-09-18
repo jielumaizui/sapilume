@@ -224,12 +224,19 @@ function runMutationGate(mutations, buildPackages) {
     }
 
     validateExecutableBaselines(scratch, mutations);
+    const baselineCoreDist = resolve(scratch, '.mutation-baseline-core-dist');
+    if (mutations.some((mutation) => mutation.compiled === true)) cpSync(resolve(scratch, 'apps/core/dist'), baselineCoreDist, { recursive: true });
     for (const mutation of mutations) {
       const target = resolve(scratch, mutation.target);
       const original = readFileSync(target, 'utf8');
       writeFileSync(target, replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name));
+      if (mutation.compiled === true) buildPackage(scratch, '@sapilume/core');
       const mutated = runSuite(scratch, mutation);
       writeFileSync(target, original);
+      if (mutation.compiled === true) {
+        rmSync(resolve(scratch, 'apps/core/dist'), { recursive: true, force: true });
+        cpSync(baselineCoreDist, resolve(scratch, 'apps/core/dist'), { recursive: true });
+      }
       if (mutated.error !== undefined) throw mutated.error;
       const output = normalizeMutationTestOutput(`${mutated.stdout}\n${mutated.stderr}`);
       const failurePattern = mutation.failurePattern ?? /Tests\s+\d+ failed/u;

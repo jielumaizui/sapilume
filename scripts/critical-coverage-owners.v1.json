@@ -33,12 +33,19 @@
     ]
   },
   "apps/control-center/src/api/diagnostics-client.ts": {
-    "sourceSha256": "232d67efa5457b62f6decc723e93a67d25124453f112886604939aa9d02c90b8",
+    "sourceSha256": "4a3b14bef634dfee468eea7a59cef7d9468e80ed822d28082a43c1fd527e6117",
     "evidence": [
       {
         "path": "tests/e2e/p2-diagnostics.spec.ts",
         "assertionMarkers": [
           "await expect(page.getByRole('heading', { name: 'Check results', exact: true })).toBeVisible();"
+        ]
+      },
+      {
+        "path": "tests/e2e/p4-product-maturity.spec.ts",
+        "assertionMarkers": [
+          "await expect(page.getByText('Database / WAL:', { exact: false })).toBeVisible();",
+          "await expect(page.getByRole('status').filter({ hasText: 'Removed 0 expired Pack items' })).toBeVisible();"
         ]
       }
     ]
@@ -77,12 +84,13 @@
     ]
   },
   "apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx": {
-    "sourceSha256": "62ac602b311e9a3d328cc2ac72a5bb32951b64372e4ce920d59a250e957fbcc3",
+    "sourceSha256": "af9a63d7cae780f0586f531da2ce950c7d7a20f4cb979da6bdb918e0ff436ec2",
     "evidence": [
       {
         "path": "tests/e2e/f1-cognition-loop.spec.ts",
         "assertionMarkers": [
-          "await expect(page.getByRole('dialog', { name: 'Cognition Workshop' })).toBeVisible();"
+          "await expect(page.getByRole('dialog', { name: 'Cognition Workshop' })).toBeVisible();",
+          "await expect(correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true })).toHaveValue('A local draft');"
         ]
       }
     ]
@@ -143,12 +151,31 @@
     ]
   },
   "apps/control-center/src/features/settings/SettingsPage.tsx": {
-    "sourceSha256": "13d40d463efa943d7e000ce1212e7fe75ae23acc6baf683a52f9d29c9aaba342",
+    "sourceSha256": "a8242af219f18bac8eccca735694b9b3d0ae29f7c42da7de8d867ab39e66fea0",
     "evidence": [
       {
         "path": "tests/e2e/f1-model-profile.spec.ts",
         "assertionMarkers": [
           "await expect(card.getByTestId('model-profile-state')).toContainText('Active');"
+        ]
+      },
+      {
+        "path": "tests/e2e/p4-product-maturity.spec.ts",
+        "assertionMarkers": [
+          "await expect(warning.getByRole('spinbutton', { name: 'Storage warning threshold' })).toBeVisible();",
+          "await expect(page.getByRole('heading', { name: '离线帮助' })).toBeVisible();"
+        ]
+      }
+    ]
+  },
+  "apps/control-center/src/i18n/cognition-actions.ts": {
+    "sourceSha256": "a31a05a9c2205d6a348247a8e93406596e7af223faab3d6d3df4ad10369f4a8b",
+    "evidence": [
+      {
+        "path": "tests/e2e/f1-cognition-loop.spec.ts",
+        "assertionMarkers": [
+          "const correctionDialog = page.getByRole('dialog', { name: 'Correct cognition' });",
+          "await expect(correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true })).toHaveValue('A local draft');"
         ]
       }
     ]
@@ -305,12 +332,14 @@
     ]
   },
   "apps/core/src/modules/context/worker/context-worker-entry.ts": {
-    "sourceSha256": "7a3089a9a2fd30ed26f4e9543542187d7f2598765533788a9842ca28662e8cff",
+    "sourceSha256": "fc9151ef3ff64101223f28ab8bd3069a0c97a0e9ad3b40b0d11b1fc9316b4942",
     "evidence": [
       {
         "path": "apps/core/src/modules/context/worker/context-worker-selection.test.ts",
         "assertionMarkers": [
-          "expect(selection).toMatchObject({"
+          "expect(selection).toMatchObject({",
+          "expect(baseline.candidateRefs).toEqual(selection.candidateRefs);",
+          "expect(candidate.candidateRefs).toEqual(selection.candidateRefs);"
         ]
       }
     ]

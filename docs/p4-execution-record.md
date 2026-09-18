@@ -1,9 +1,9 @@
 # Sapilume P4 执行记录
 
-> 当前执行投影：`P4_07_IMPLEMENTED / P4_08_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`
+> 当前执行投影：`P4_LOCAL_IMPLEMENTED / P4_09_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_07_IMPLEMENTED","nextSlice":"P4_08_NOT_STARTED","migrationRange":"0001-0042","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_LOCAL_IMPLEMENTED","nextSlice":"P4_09_NOT_STARTED","migrationRange":"0001-0042","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P4 产品施工的实际进度与证据。设计真值为桌面蓝图中的 P4 详细设计修订 3；执行顺序为同日 P4 实施计划。计划、旧候选测试和文件存在不等于功能已实现。
@@ -209,3 +209,24 @@ System 的按需容量摘要只读取 DB/WAL 文件大小、同卷可用空间�
 | 性能 | 改进页真实浏览器叶 30 次采样 p95 353.5ms、最长任务 0ms、最大响应 437 bytes、首屏评价正文预取 0、离页新 EV 请求 0；P4 真实 Core/SQLite/HTTP 叶 exit 0，policy p95 0.180ms/p99 0.189ms、Context compare p95 0.435ms、scan p95 3.125ms、Inspector p95 1.137ms/6860 bytes、模型路线 p95 0.955ms/1818 bytes。P4-08 的 1000 Run/五 consumer 完整性能分母仍单列。 |
 
 本片只证明隔离数据与合成模型响应上的本地 P4-07 交付。P4-08 完整本地验证与交付、P4-09 当前候选平台回归、真实用户内容/远程费用、用户视觉签收、production signing、push、cutover 与 release 均保持各自证据边界，不由本片代签。
+
+## 11. P4-08 完整本地交付
+
+本片在 P4-00—07 的真实 consumer 上闭合计划 §15 的本地分母，没有改生产源码、活动 schema 或 Connector wire。测试起点为产品 `47b1cd4edafbed4e8a67cd43ec2aa7745d2420b5` / tree `490101859cbc60b071442c086a351d93d6ab9fde`；本片的测试、性能脚本及文档改动在同一最终工作树完成以下门。提交后的产品 HEAD 由蓝图 `manifest.status.current_product_head` 精确记录，不把测试起点冒充最终提交。执行机为 macOS 15.7.4 ARM64，锁定 Node 24.19.0 / pnpm 10.30.3，所有 Core、SQLite、HTTP、浏览器和模型响应测试使用隔离数据与合成内容。下表省略目录的日志名均位于 `/private/tmp/`。
+
+| 完整分母 | 最终结果与可复核日志 |
+| --- | --- |
+| G | `build`、`typecheck`、`check:source-quality` 均 exit 0：`/private/tmp/p4-08-build-final.log`、`p4-08-typecheck-final.log`、`p4-08-source-quality-final.log`。 |
+| M | `check:p2-restore-schema` exit 0，活动 0042 分类 160 对象、183 索引/触发器；`test:p2-portable` exit 0 且 8/8 变异被杀；`test:p2-restore` exit 0 且 13/13 变异被杀。日志为 `/private/tmp/p4-08-restore-schema-final2.log`、`p4-08-portable-final.log`、`p4-08-restore-final.log`。跨仓 `check:p2-standing` 在产品和蓝图提交后按本计划 §14 验证。 |
+| I | 完整 `check:p1-global-invariants` exit 0：146 个可执行 adverse behavior 测试文件，534/534 个变异被杀，包含本片新增的 8 个 P4 边界变异，末尾静态不变量通过。日志 `/private/tmp/p4-08-invariants-final.log`。 |
+| N | 六个原生 Connector 和共享 bridge 的确切包测试均 exit 0；真实 Codex stdio MCP integration 1/1 通过。日志 `/private/tmp/p4-08-connectors-final.log`。 |
+| F | 根 `test` exit 0：Core 2358 通过/423 条件跳过，Control Center 480 通过，六 Connector 和 bridge 同步通过；完整 `test:coverage` exit 0，Web 分支 80.06% ≥原 80% 门槛，32 个零覆盖生产文件有可执行替代证据 owner；完整 `test:e2e` exit 0，108 条分母中 99 通过、9 条预设条件跳过；完整根 `test:performance` exit 0，保留全部 P1/P2/P3 子门并加入 P4。日志 `/private/tmp/p4-08-test-closure.log`、`p4-08-coverage-closure.log`、`p4-08-e2e-closure.log`、`p4-08-performance-complete.log`。 |
+| R | `test:p2-lifecycle` exit 0，138 通过/5 条原有条件跳过；`test:p2-package` exit 0，18/18 变异被杀；`test:p2-diagnostics` exit 0，42/42 变异被杀；`test:stable-runtime` exit 0，1/1。日志 `/private/tmp/p4-08-lifecycle-closure.log`、`p4-08-package-closure.log`、`p4-08-diagnostics-closure.log`、`p4-08-stable-runtime-closure.log`。 |
+
+P4 性能叶在真实 Core/SQLite/HTTP 上建立 1000 Run × 3 Exposure、每 Run 20 条 Context revision refs 和 5 条反馈 refs，实际得到 3000 Exposure、60000 Context refs、5000 反馈 refs、1000 个原反馈扫描信号、100 个历史评价及 10000 个评价 unit refs；另有首个 12 Run 的完整 Context 评价→批准→下一次使用及 shadow 零额外模型调用。固定 3 次 warmup / 30 次采样；policy p95/p99 为 0.145/0.150ms，Context 同池比较 p95 0.264ms，纯 100 unit evaluator p95 0.028ms、额外 heap 1.28MB，1000 信号扫描 p95 1.621ms，历史 25 条 HTTP 列表 p95 0.738ms/6133 bytes，100 refs 清理量子 p95 1.382ms；Pack 最多 20 项，实际交付逐次检验 ≤1500ms/2200 chars。真实浏览器改进页 30 次采样 p95 344.2ms、同步长任务 0，首页评价正文预取 0，离页无持续请求。MODEL 公平性、每日预算和 claim 释放仍由原 P4-03—05 Core 组合测试及本次全局变异门验证，没有拿纯 evaluator 时间代替远程服务耗时。
+
+本片增加八个原框架变异并实际逐个杀死：最终 DL grant generation、Context frame 与 Run 绑定、producer 不读 holdout、preview 专用用途、历史 evaluation token 全部失效、模型路线 busy 零写、跨 claim 累计 deadline、UNKNOWN 不自动重发。变异 runner 原先只改 TypeScript 源码，部分 Core 组合测试却读未变的 `dist`，会假绿；现由原 runner 在隔离副本为这些变异重建 Core 并恢复基线 `dist`，未建立第二验证平台。Web 新增真实组件交互测试覆盖评价创建、备用模型和 Agent/Source exact grant；Core 新增 frame、训练集和最终 grant 反例。此前两次根性能失败均保留为失败事实：P1 Hive 测量把先跑的独立 100k star 语料 RSS 高水位带进 200k incremental 测量，已在原测试把 star 场景移至 incremental 断言之后，原 200k/100k 语料、30 样本及 512MiB 阈值不变；P2 便携性能把 33 次 preview/cancel 的高水位与随后完整 archive 的 native scrypt 峰值误算为同一被测阶段，已在原脚本先做完整 archive 再做 3+30 cut 采样，原 RSS 监控、语料、样本及阈值不变。修正后完整根性能门通过，P1 incremental RSS 519454720B，便携 cut 峰值 421953536B，均低于原 536870912B 上限。
+
+按计划 §17 对照 V01—V30：V01—V18、V20—V30 的本地功能由前七片记录中的 T01—T11 实际 consumer、迁移/恢复/生命周期和本片完整门承接；V19 的 N/R 本地合同已过，其平台旅程仍属于 P4-09，未标为平台通过。D01—D20 逐项对照前片删旧路径表、活动 schema、端口与调用图：本片无生产代码变更，也没有恢复第二 owner/client/cache、旧 Project、`app_durable_jobs`、Action 壳、本地模型、兼容读写或旧 Connector 分支。新增测试文件由现役门真实调用；没有为绿缩小测试、浏览器、六 Agent、1000 Run 或性能分母。
+
+本地结论为 `P4_LOCAL_IMPLEMENTED / P4_09_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`。P4-09须以**本次产品候选 SHA**在计划 §16 的 macOS ARM64、macOS x64 和 Windows x64 逐平台记录原生安装、六 Agent、EV 与 Web cell；macOS Keychain/launchd、Windows 物理机及 remote CI 按精确对象另行授权。真实远程费用/当前用户内容、真实收益、用户视觉签收、production signing、push、cutover、actual reset 和 release 都没有由这些本地合成结果代签。下一具体动作是 P4-09 的平台候选与授权对象清单，P4-08 到此停止。

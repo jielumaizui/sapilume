@@ -362,26 +362,6 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     reportLatency(measurement.label, measurement.metrics);
   }
 
-  const starCorpusDataDir = join(root, 'star-corpus');
-  mkdirSync(starCorpusDataDir);
-  const starOwnerDigest = await buildCanonicalHiveCorpus(starCorpusDataDir, 100_001, 'star', 'CURRENT');
-  const starDataDir = join(root, 'star-hot');
-  mkdirSync(starDataDir);
-  copyFileSync(join(starCorpusDataDir, 'sapilume.db'), join(starDataDir, 'sapilume.db'));
-  starCore = await startIsolatedCore(starDataDir);
-  const starConvergence = await waitForHiveProjection(starCore, HIVE_COLD_SAMPLES + 1);
-  await waitForWorkshopProjection(starCore, '100k star Hive');
-  const activeStarCore = starCore;
-  const starMetrics = await measureConcurrentHttp(activeStarCore, 3, 30, 1, () => hiveTile(activeStarCore, central, true));
-  reportLatency('Hive 1-to-100k star tile', starMetrics);
-  await activeStarCore.close();
-  starCore = null;
-  const starVerified = openDatabase(join(starDataDir, 'sapilume.db'), 5_000);
-  try {
-    observedOwnerDigests.push(await canonicalHiveOwnerDigest(starVerified));
-  } finally {
-    starVerified.close();
-  }
   await activeHotCore.close();
   hotCore = null;
 
@@ -457,7 +437,6 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   } finally {
     reference.close();
   }
-  expect(observedOwnerDigests).toEqual([...Array.from({ length: HIVE_COLD_SAMPLES - 1 }, () => corpusOwnerDigest), starOwnerDigest, corpusOwnerDigest]);
   expect(await canonicalHiveOwnerDigest(database), 'incremental Hive projection must not mutate canonical Cognition owners').toBe(
     expectedIncrementalOwnerDigest,
   );
@@ -470,10 +449,6 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   for (const measurement of tileMeasurements) {
     expectLatency(measurement.label, measurement.metrics, HIVE_TILE_BUDGETS);
   }
-  expect.soft(starConvergence.elapsedMs, '100k star Hive convergence').toBeLessThanOrEqual(10_000);
-  expect.soft(starConvergence.bindMs, '100k star Hive Core HTTP bind').toBeLessThanOrEqual(HIVE_COLD_BUDGETS.bindMaxMs);
-  expect.soft(starConvergence.peakRssBytes, '100k star Hive peak RSS').toBeLessThanOrEqual(512 * 1024 * 1024);
-  expectLatency('Hive 1-to-100k star tile', starMetrics, HIVE_TILE_BUDGETS);
   expect.soft(incremental.p95, 'incremental Hive p95').toBeLessThanOrEqual(100);
   expect.soft(incremental.p99, 'incremental Hive p99').toBeLessThanOrEqual(200);
   expect.soft(incremental.max, 'incremental Hive max').toBeLessThanOrEqual(350);
@@ -485,4 +460,30 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
     freshnessStatus: 'NEEDS_ATTENTION',
     qualityFindingCount: 1,
   });
+
+  const starCorpusDataDir = join(root, 'star-corpus');
+  mkdirSync(starCorpusDataDir);
+  const starOwnerDigest = await buildCanonicalHiveCorpus(starCorpusDataDir, 100_001, 'star', 'CURRENT');
+  const starDataDir = join(root, 'star-hot');
+  mkdirSync(starDataDir);
+  copyFileSync(join(starCorpusDataDir, 'sapilume.db'), join(starDataDir, 'sapilume.db'));
+  starCore = await startIsolatedCore(starDataDir);
+  const starConvergence = await waitForHiveProjection(starCore, HIVE_COLD_SAMPLES + 1);
+  await waitForWorkshopProjection(starCore, '100k star Hive');
+  const activeStarCore = starCore;
+  const starMetrics = await measureConcurrentHttp(activeStarCore, 3, 30, 1, () => hiveTile(activeStarCore, central, true));
+  reportLatency('Hive 1-to-100k star tile', starMetrics);
+  await activeStarCore.close();
+  starCore = null;
+  const starVerified = openDatabase(join(starDataDir, 'sapilume.db'), 5_000);
+  try {
+    observedOwnerDigests.push(await canonicalHiveOwnerDigest(starVerified));
+  } finally {
+    starVerified.close();
+  }
+  expect(observedOwnerDigests).toEqual([...Array.from({ length: HIVE_COLD_SAMPLES - 1 }, () => corpusOwnerDigest), corpusOwnerDigest, starOwnerDigest]);
+  expect.soft(starConvergence.elapsedMs, '100k star Hive convergence').toBeLessThanOrEqual(10_000);
+  expect.soft(starConvergence.bindMs, '100k star Hive Core HTTP bind').toBeLessThanOrEqual(HIVE_COLD_BUDGETS.bindMaxMs);
+  expect.soft(starConvergence.peakRssBytes, '100k star Hive peak RSS').toBeLessThanOrEqual(512 * 1024 * 1024);
+  expectLatency('Hive 1-to-100k star tile', starMetrics, HIVE_TILE_BUDGETS);
 });

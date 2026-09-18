@@ -274,10 +274,10 @@ async function main() {
         await Promise.allSettled(lateWriter === null ? [preview] : [preview, lateWriter]);
       }
     };
-    for (let warmup = 0; warmup < WARMUPS; warmup += 1) await sampleCut(1_000 + warmup * 10, false);
+    const verifiedArchive = await sampleCut(1_000, true);
+    for (let warmup = 0; warmup < WARMUPS; warmup += 1) await sampleCut(2_000 + warmup * 10, false);
     const samples = [];
     for (let sample = 0; sample < SAMPLES; sample += 1) samples.push(await sampleCut(10_000 + sample * 10, false));
-    const verifiedArchive = await sampleCut(20_000, true);
     peakRssBytes = rssMonitor.stop();
     const cutDrainSamples = samples.map((sample) => sample.cutDrainMs);
     const cutPreparationSamples = samples.map((sample) => sample.cutPreparationMs);

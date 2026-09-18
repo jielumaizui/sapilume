@@ -140,6 +140,25 @@ it('replays exact and controlled native Source input and accounts for shared rem
   );
   expect(JSON.parse(calibrationResult!.result_json).calibration).toMatchObject({ state: 'NOT_ESTIMATED', brier: null });
   const beforeShadowCalls = embeddingCalls.length;
+  const dependencyCheck = core.stack.evolution as unknown as { validEvaluationDependencies(evaluationId: string): boolean };
+  expect(dependencyCheck.validEvaluationDependencies(evaluation!.evaluation_id)).toBe(true);
+  const frozenGrant = core.stack.db.get<{ ref_id: string }>(
+    `SELECT ref_id FROM ev_dependencies WHERE evaluation_id = ? AND owner = 'DL' AND ref_kind = 'GRANT' LIMIT 1`,
+    evaluation!.evaluation_id,
+  );
+  if (frozenGrant === undefined) throw new Error('frozen DataUse grant dependency missing');
+  const originalGrantRead = core.stack.dataLifecycle.dataUseGrant.bind(core.stack.dataLifecycle);
+  const grantRead = vi.spyOn(core.stack.dataLifecycle, 'dataUseGrant').mockImplementation((permissionId) => {
+    const grant = originalGrantRead(permissionId);
+    return permissionId === frozenGrant.ref_id && grant !== null ? { ...grant, generation: grant.generation + 1 } : grant;
+  });
+  try {
+    expect(dependencyCheck.validEvaluationDependencies(evaluation!.evaluation_id)).toBe(false);
+    expect(() => core.stack.evolution.startShadow({ commandId: randomUUID(), candidateId: evaluation!.candidate_id!, expectedBaselineRevision: 0 })).toThrow();
+    expect(grantRead).toHaveBeenCalledWith(frozenGrant.ref_id);
+  } finally {
+    grantRead.mockRestore();
+  }
   const shadow = core.stack.evolution.startShadow({
     commandId: randomUUID(),
     candidateId: evaluation!.candidate_id!,

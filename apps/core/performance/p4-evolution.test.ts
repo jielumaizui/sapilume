@@ -5,10 +5,14 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterAll, expect, it } from 'vitest';
 import type { ModelTransport } from '../src/adapters/remote-model/openai-compatible-transport.js';
+import { SqliteConfigurationRepository } from '../src/adapters/sqlite/configuration-repository.js';
+import { SqliteEvolutionRepository } from '../src/adapters/sqlite/evolution-repository.js';
 import { openControlCenter } from '../src/composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../src/composition/root.js';
 import { selectContextLines, type ContextSelectionLine } from '../src/modules/context/context-policy-selection.js';
 import { exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
+import { assessContextJudgments, type ContextJudgedUnit } from '../src/modules/evolution/context-evaluation-gate.js';
+import { EvolutionConfiguration } from '../src/modules/evolution/evolution-configuration.js';
 import { CODEX_AGENT_TYPE } from '../src/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../src/platform/platform-adapter.js';
 import { freePort, loopbackHttp } from '../src/test-support/core-start-fixture.js';
@@ -102,7 +106,7 @@ const modelTransport: ModelTransport = async (_url, init) => {
   );
 };
 
-async function fixture() {
+async function fixture(cognitionCount = 4) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-p4-evolution-performance-'));
   roots.push(root);
   const dataDir = join(root, 'data');
@@ -157,7 +161,8 @@ async function fixture() {
     nativeSessionId: 'p4-performance-seed-session',
     nativeTurnId: 'p4-performance-seed',
   }).record;
-  for (const [index, name] of ['alpha', 'bravo', 'cider', 'delta'].entries()) {
+  const names = ['alpha', 'bravo', 'cider', 'delta', ...Array.from({ length: Math.max(0, cognitionCount - 4) }, (_, index) => `extra-${index}`)];
+  for (const [index, name] of names.entries()) {
     const source = core.stack.runFeedback.record({
       userId,
       runId: seedRun.runId,
@@ -454,3 +459,187 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
   expect(metrics.modelRoute.p95).toBeLessThanOrEqual(200);
   expect(metrics.modelRoute.maxBodyBytes).toBeLessThanOrEqual(32 * 1024);
 });
+
+it('measures the complete Run, signal, evaluation and cleanup corpus through the original owners', async () => {
+  executed = true;
+  const { core, userId, connection, contextGrant, programmeId, headers } = await fixture(20);
+  const repository = new SqliteEvolutionRepository(core.stack.db, new EvolutionConfiguration(new SqliteConfigurationRepository(core.stack.db)));
+  const deletionGeneration = core.stack.dataLifecycle.ownerGenerations().deletionGeneration;
+  const cutRefs: Array<{ sourceId: string; sourceRevisionId: string; commandId: string; runId: string }> = [];
+  let cleanupSourceId: string | null = null;
+  for (let runIndex = 0; runIndex < 1_000; runIndex += 1) {
+    const turnId = `p4-large-turn-${runIndex}`;
+    const common = {
+      userId,
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'p4-large-corpus',
+      agentSessionGeneration: 1,
+      nativeSessionId: 'p4-large-corpus-session',
+      nativeTurnId: turnId,
+      contextPermissionGeneration: contextGrant.generation,
+      deletionGenerationObserved: deletionGeneration,
+      currentCwd: null,
+      signal: new AbortController().signal,
+    };
+    const initial = await core.stack.agentRuntime.requestContextForRun({ ...common, turnId, taskText: 'Blue deployment policy' }, () => 'ALLOWED');
+    if ('transient' in initial || initial.delivery.outcome !== 'PREPARED') throw new Error(`large Run initial Context failed at ${runIndex}`);
+    if (initial.content === null || initial.content.length > 2_200 || initial.delivery.durationMs > 1_500)
+      throw new Error(`large Run initial Context exceeded budget at ${runIndex}`);
+    let exposureId = initial.delivery.exposureId;
+    for (let refreshIndex = 1; refreshIndex < 3; refreshIndex += 1) {
+      const refresh = await core.stack.agentRuntime.requestExplicitContext(
+        { ...common, runId: initial.record.runId, baseExposureId: exposureId, requestId: randomUUID(), queryText: 'Blue deployment policy' },
+        () => 'ALLOWED',
+      );
+      if ('transient' in refresh || refresh.delivery.outcome !== 'PREPARED') throw new Error(`large Run refresh failed at ${runIndex}:${refreshIndex}`);
+      if (refresh.content === null || refresh.content.length > 2_200 || refresh.delivery.durationMs > 1_500)
+        throw new Error(`large Run refresh exceeded budget at ${runIndex}:${refreshIndex}`);
+      exposureId = refresh.delivery.exposureId;
+    }
+    for (let feedbackIndex = 0; feedbackIndex < 5; feedbackIndex += 1) {
+      const feedback =
+        feedbackIndex === 0
+          ? core.stack.runFeedback.record({
+              userId,
+              runId: initial.record.runId,
+              commandId: randomUUID(),
+              expectedFeedbackRevision: 0,
+              feedback: {
+                kind: 'TaskOutcomeFeedbackV1',
+                feedbackId: randomUUID(),
+                runIds: [initial.record.runId],
+                primaryExposureId: exposureId,
+                contextHelpfulness: 'NOT_HELPFUL',
+                taskOutcome: 'PARTIAL',
+                reasonCodes: ['TOO_LONG'],
+                itemJudgments: [],
+                note: '',
+                reportedBy: 'USER',
+              },
+            })
+          : core.stack.runFeedback.record({
+              userId,
+              runId: initial.record.runId,
+              exposureId: null,
+              commandId: randomUUID(),
+              text: `Synthetic P4 Run feedback ${runIndex}:${feedbackIndex}`,
+            });
+      if (feedbackIndex !== 0) continue;
+      cleanupSourceId ??= feedback.sourceId;
+      if (cutRefs.length < 100)
+        cutRefs.push({ sourceId: feedback.sourceId, sourceRevisionId: feedback.sourceRevisionId, commandId: feedback.commandId, runId: initial.record.runId });
+    }
+  }
+  const scanSamples: number[] = [];
+  let insertedSignals = 0;
+  for (let page = 0; page < 60; page += 1) {
+    const started = performance.now();
+    const result = core.stack.evolution.scanFeedback(Date.now(), false);
+    const elapsed = performance.now() - started;
+    expect(result.state).toBe('SCANNED');
+    insertedSignals += result.inserted;
+    if (page >= WARMUPS && page < WARMUPS + SAMPLES) {
+      expect(result.scanned).toBe(100);
+      scanSamples.push(elapsed);
+    }
+    if (result.scanned === 0) break;
+  }
+  expect(scanSamples).toHaveLength(SAMPLES);
+  expect(insertedSignals).toBe(1_000);
+  expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_signals')).toEqual({ count: 1_000 });
+  expect(core.stack.db.get("SELECT COUNT(*) AS count FROM ar_context_delivery_results WHERE outcome = 'PREPARED'")).toEqual({ count: 3_000 });
+  expect(core.stack.db.get("SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE kind = 'CONTEXT_COGNITION'")).toEqual({ count: 60_000 });
+  expect(
+    core.stack.db.get(
+      `SELECT COUNT(*) AS count FROM ar_run_fact_links AS fact
+       JOIN ar_run_coordination_records AS run ON run.run_id = fact.run_id
+       WHERE fact.kind = 'USER_FEEDBACK' AND run.connector_installation_id = 'p4-large-corpus'`,
+    ),
+  ).toEqual({ count: 5_000 });
+  if (cleanupSourceId === null) throw new Error('large corpus lacked a Source');
+  expect(core.stack.db.get('SELECT MAX(items) AS maxItems FROM (SELECT COUNT(*) AS items FROM ct_context_pack_items GROUP BY pack_id)')).toEqual({
+    maxItems: 20,
+  });
+  const judged: ContextJudgedUnit[] = Array.from({ length: 100 }, (_, index) => ({
+    split: index < 80 ? 'TRAINING' : 'VERIFICATION',
+    choice: index % 5 === 0 ? 'A' : 'TIE',
+    leftArm: 'CANDIDATE',
+    baselineChars: 100,
+    candidateChars: 75,
+  }));
+  const beforeHeap = process.memoryUsage().heapUsed;
+  const evaluationSamples = measure(
+    () => assessContextJudgments(judged),
+    (result) => expect(result).toMatchObject({ state: 'PASS', training: { total: 80 }, verification: { total: 20 } }),
+  );
+  const evaluationHeapBytes = Math.max(0, process.memoryUsage().heapUsed - beforeHeap);
+  const units = Array.from({ length: 100 }, (_, index) => ({
+    unitId: `p4-large-unit-${index}`,
+    groupId: `p4-large-group-${Math.floor(index / 4)}`,
+    split: index < 80 ? ('TRAINING' as const) : ('VERIFICATION' as const),
+    feedbackRefs: [{ sourceRef: cutRefs[index]!.commandId, sourceVersion: cutRefs[index]!.sourceRevisionId }],
+    runIds: [cutRefs[index]!.runId],
+  }));
+  for (let index = 0; index < 100; index += 1) {
+    repository.freezeContextEvaluation({
+      evaluationId: randomUUID(),
+      programmeId,
+      nowMs: Date.now() + index,
+      validUntilMs: Date.now() + 86_400_000,
+      restoreEpoch: 0,
+      analysisDay: '2026-09-18',
+      baseline: { candidateId: null, evaluationId: null, budgetPercent: 100, policyRevision: 0 },
+      units,
+      dependencies: cutRefs.map((ref) => ({ owner: 'SE' as const, refKind: 'SOURCE' as const, refId: ref.sourceId, refGeneration: ref.sourceRevisionId })),
+    });
+    repository.invalidateDependencies({
+      owner: 'SE',
+      refKind: 'SOURCE',
+      refId: cleanupSourceId,
+      reasonCode: 'DEPENDENCY_DELETED',
+      nowMs: Date.now(),
+    });
+  }
+  expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluations')).toEqual({ count: 100 });
+  expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units')).toEqual({ count: 10_000 });
+  const listSamples: number[] = [];
+  let maxListBytes = 0;
+  for (let index = 0; index < WARMUPS + SAMPLES; index += 1) {
+    const started = performance.now();
+    const response = await loopbackHttp({ port: core.port, path: '/api/v1/evolution/evaluations?history=true&limit=25', method: 'GET', headers });
+    const elapsed = performance.now() - started;
+    expect(response.status).toBe(200);
+    expect((JSON.parse(response.body) as { items: unknown[]; nextCursor: unknown }).items).toHaveLength(25);
+    maxListBytes = Math.max(maxListBytes, Buffer.byteLength(response.body));
+    if (index >= WARMUPS) listSamples.push(elapsed);
+  }
+  const cleanupSamples: number[] = [];
+  for (let index = 0; index < WARMUPS + SAMPLES; index += 1) {
+    const before = core.stack.db.get<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE invalidation_reason = 'DEPENDENCY_DELETED'",
+    )?.count;
+    const started = performance.now();
+    const complete = repository.transact(() => repository.deleteSourceSignals(cleanupSourceId, 100));
+    const elapsed = performance.now() - started;
+    const after = core.stack.db.get<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE invalidation_reason = 'DEPENDENCY_DELETED'",
+    )?.count;
+    expect(complete).toBe(false);
+    expect(after).toBe((before ?? 0) + 100);
+    if (index >= WARMUPS) cleanupSamples.push(elapsed);
+  }
+  const metrics = {
+    corpus: { runs: 1_000, exposures: 3_000, cognitionRefs: 60_000, feedbackRefs: 5_000, signals: 1_000, historyEvaluations: 100, unitRefs: 10_000 },
+    evaluator: { p95: percentile(evaluationSamples, 0.95), heapBytes: evaluationHeapBytes },
+    signalScan: { p95: percentile(scanSamples, 0.95) },
+    historyList: { p95: percentile(listSamples, 0.95), maxBodyBytes: maxListBytes },
+    cleanupQuantum: { p95: percentile(cleanupSamples, 0.95) },
+  };
+  console.info(`P4 historical evaluation performance: ${JSON.stringify(metrics)}`);
+  expect(metrics.evaluator.p95).toBeLessThanOrEqual(500);
+  expect(metrics.evaluator.heapBytes).toBeLessThanOrEqual(16 * 1024 * 1024);
+  expect(metrics.signalScan.p95).toBeLessThanOrEqual(20);
+  expect(metrics.historyList.p95).toBeLessThanOrEqual(200);
+  expect(metrics.historyList.maxBodyBytes).toBeLessThanOrEqual(128 * 1024);
+  expect(metrics.cleanupQuantum.p95).toBeLessThanOrEqual(20);
+}, 180_000);
