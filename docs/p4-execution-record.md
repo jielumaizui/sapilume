@@ -1,9 +1,9 @@
 # Sapilume P4 执行记录
 
-> 当前执行投影：`P4_LOCAL_IMPLEMENTED / P4_09_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`
+> 当前执行投影：`P4_09_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_LOCAL_IMPLEMENTED","nextSlice":"P4_09_NOT_STARTED","migrationRange":"0001-0042","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v7","currentSlice":"P4_09_IN_PROGRESS","nextSlice":"NEXT_SLICE_NOT_STARTED","migrationRange":"0001-0042","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P4 产品施工的实际进度与证据。设计真值为桌面蓝图中的 P4 详细设计修订 3；执行顺序为同日 P4 实施计划。计划、旧候选测试和文件存在不等于功能已实现。
@@ -229,7 +229,7 @@ P4 性能叶在真实 Core/SQLite/HTTP 上建立 1000 Run × 3 Exposure、每 Ru
 
 按计划 §17 对照 V01—V30：V01—V18、V20—V30 的本地功能由前七片记录中的 T01—T11 实际 consumer、迁移/恢复/生命周期和本片完整门承接；V19 的 N/R 本地合同已过，其平台旅程仍属于 P4-09，未标为平台通过。D01—D20 逐项对照前片删旧路径表、活动 schema、端口与调用图：本片无生产代码变更，也没有恢复第二 owner/client/cache、旧 Project、`app_durable_jobs`、Action 壳、本地模型、兼容读写或旧 Connector 分支。新增测试文件由现役门真实调用；没有为绿缩小测试、浏览器、六 Agent、1000 Run 或性能分母。
 
-本地结论为 `P4_LOCAL_IMPLEMENTED / P4_09_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`。P4-09须以**本次产品候选 SHA**在计划 §16 的 macOS ARM64、macOS x64 和 Windows x64 逐平台记录原生安装、六 Agent、EV 与 Web cell；macOS Keychain/launchd、Windows 物理机及 remote CI 按精确对象另行授权。真实远程费用/当前用户内容、真实收益、用户视觉签收、production signing、push、cutover、actual reset 和 release 都没有由这些本地合成结果代签。下一具体动作是 P4-09 的平台候选与授权对象清单，P4-08 到此停止。
+P4-08 在当时的本地结论为 `P4_LOCAL_IMPLEMENTED / P4_09_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`。后续 P4-09 平台事实见 §12—§13；2026-09-19 用户明确把 macOS x64 从当前 P4 验证分母移除，现役分母只含 macOS ARM64 与 Windows x64。真实远程费用/当前用户内容、真实收益、用户视觉签收、production signing、push、cutover、actual reset 和 release 仍没有由本地合成或平台结果代签。
 
 ## 12. P4-09 Windows x64 当前候选平台回归
 
@@ -315,3 +315,28 @@ runtime/headers/import library 下，本 repair tree 的完整验证如下：
 SHA 上重跑 Windows P4-09 四 cell，并让 `main` 以纯 fast-forward 触发新的 GitHub Windows 1+7；
 只有该最终 SHA 的 8/8 全绿才可写远端 Windows CI PASS。P2 全局 standing、macOS、真实用户内容、
 production signing、cutover 与 release 均未由本节关闭。
+
+## 13. P4-09 macOS ARM64 当前候选平台回归
+
+### 13.1 候选、支持分母与授权
+
+2026-09-19 在产品提交 `674d7233b322d14f088d6a8ca0af980010d66dd3` / tree `11676089121045213e8798b4944a7edb13322e56` 上执行 macOS ARM64 固定候选轮；运行环境为 macOS `15.7.4` build `24G517`、Darwin ARM64，工具链为已发布 Node `24.19.0` / pnpm `10.30.3`。运行前产品 `main`、`origin/main` 与上述 SHA 一致且工作区干净。用户明确授权 P4-09 macOS ARM64 所需隔离原生宿主、临时 Keychain 和 `launchd` 实测，并明确 macOS x64 不再进入本次验证分母；因此当前 P4 平台分母为 macOS ARM64 与 Windows x64，macOS x64 记为 `NOT_REQUIRED`，不是跳过或待补。
+
+真实系统门的冻结计划 digest 为 `sha256:10e1f545a11dc607cad8fbbde6d5721804445fd3dbc2491282d8185031e353f5`。对象严格限定为临时根 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p4-09-674d723-arm64-r1`、不加入 search list 的专用 `isolated-test.keychain-db`、label `com.sapilume.core.test.p4-09-674d723-arm64-r1`、target `gui/501/com.sapilume.core.test.p4-09-674d723-arm64-r1` 及该临时根内 plist/process。未读取或修改当前用户 Agent profile、真实内容、登录 Keychain、常驻 launchd、远程模型服务、production signing、cutover 或 release。
+
+### 13.2 四 cell 结果
+
+| Cell | 固定候选结果 | 关键证据 |
+| --- | --- | --- |
+| M-LIFECYCLE | PASS | `test:p2-lifecycle`：138 PASS / 5 条件跳过；`test:p2-package`：75 PASS / 3 条件跳过、18/18 mutation；`test:p2-restore`：Core 151 PASS / 8 条件跳过、Control Center 23/23、browser 1/1、13/13 mutation；`test:p2-portable`：bridge 13 PASS / 10 条件跳过、Core 272 PASS / 40 条件跳过、Control Center 20/20、browser 5/5、8/8 mutation、toolchain 24 PASS / 6 Windows-only 跳过。授权后的 `test:macos-real` 4/4 PASS，覆盖专用临时 Keychain create/read/delete、ACL/非交互行为，以及 launchd load、kill 后 respawn、uninstall 后无进程。 |
+| M-EV | PASS | P4 六个 Evolution 集成文件 6/6、33/33 PASS，覆盖真实 Core/SQLite/HTTP 的评价、批准、消费、失效、drain 与恢复边界。 |
+| M-NATIVE | PASS | 四个 connector→真实隔离 Core、Codex stdio MCP 与 shared binding 共 6 文件、18/18 PASS；真实 Codex CLI 的 installer/trust + POSIX probe 43 PASS / 88 条件跳过，opt-in real app-server 1/1 PASS。隔离生产 owner probe 完成 OpenClaw/Hermes/OpenCode/Cline install/repair/probe/uninstall 与清理。版本：Claude Code `2.1.274`、Codex `0.147.0`、OpenClaw `2026.9.4`、Hermes `0.20.2`（upstream commit `f8f43c95237ca26f935be7b2d7ec41080837457d`）、OpenCode `1.18.25`、Cline `3.0.61`；实际宿主/解释器均为 ARM64。 |
+| M-WEB | PASS | P4 四个 Playwright spec 在系统 Google Chrome 中 6/6 PASS，覆盖反馈、盲评、批准、暂停/恢复、中英、缩放、可访问性与布局的现役旅程。 |
+
+同轮 `build`、`typecheck`、`check:source-quality`、`git diff --check` 与 `check:p2-standing` 均通过；standing 当时为 35 PASS / 0 FAIL / 1 个 Windows-only 条件跳过。Node runtime archive 为 27,162,556 bytes、SHA-256 `3f1cf157479c1480352083105e13faf9d008ede98e7e157746b6df940d197b94`；headers archive 为 9,967,494 bytes、SHA-256 `54f14a297d47ea0794fe272363703d9dc419c96ac68f20d890f98b63754a3e4c`。OpenClaw tarball SHA-512 base64 与 lock 精确一致：`lTQpEEe1Xm3u2PCHaPEr+vP8paGk1vLdHuzdItsNToaLI6hAqRVvgJYg+GxukJhETJp4tPy/S1Gftl4KuB8n7A==`。
+
+### 13.3 清理与未闭合边界
+
+真实系统门 exit 0 后，冻结临时根已不存在，launchd target 查询 exit 113，专用 keychain 不在 search list；产品工作区仍保持候选 SHA/tree 干净。以上只证明 `674d7233b322d14f088d6a8ca0af980010d66dd3` 的 macOS ARM64 四 cell。GitHub Windows run `35444810835` 在同一产品 SHA 上因账户 billing/spending limit 于 job 建立前失败：shared preflight 未执行步骤，七个 suite 均未展开，因此 Windows x64 固定候选四 cell仍为 0/4，不得用 §12 的工作树结果或旧 SHA 回执代签。
+
+当前 standing 由此进入 `P4_09_IN_PROGRESS / NEXT_SLICE_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0042 / CONNECTOR_V15`：macOS ARM64 4/4 PASS、macOS x64 `NOT_REQUIRED`、Windows x64 0/4 且受 GitHub 计费阻断。`P4_PLATFORM_VERIFIED`、P2 历史闭合、真实用户内容/收益、远程模型费用、用户视觉签收、production signing、push、cutover、actual reset 与 release 均未关闭。

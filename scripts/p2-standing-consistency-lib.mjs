@@ -227,10 +227,14 @@ function p4Summary(execution) {
     slices === undefined ||
     Object.keys(slices).sort().join(',') !== '00,01,02,03,04,05,06,07,08,09' ||
     slices['00'] !== 'IMPLEMENTED' ||
-    slices['09'] !== NOT_STARTED ||
+    ![NOT_STARTED, IN_PROGRESS].includes(slices['09']) ||
     !order.every((slice) => [NOT_STARTED, IN_PROGRESS, 'IMPLEMENTED'].includes(slices[slice]))
   )
     return null;
+  if (slices['09'] === IN_PROGRESS) {
+    if (!order.every((slice) => slices[slice] === 'IMPLEMENTED')) return null;
+    return { currentSlice: 'P4_09_IN_PROGRESS', nextSlice: 'NEXT_SLICE_NOT_STARTED', restoreSchemaVersion: 42 };
+  }
   const inProgress = order.findIndex((slice) => slices[slice] === IN_PROGRESS);
   const index = inProgress >= 0 ? inProgress : order.findLastIndex((slice) => slices[slice] === 'IMPLEMENTED');
   if (

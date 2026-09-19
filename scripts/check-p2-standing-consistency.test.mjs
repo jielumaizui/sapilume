@@ -607,6 +607,19 @@ test('projects P4 slices from the exact current matrix and rejects false complet
   assert.deepEqual(validateP2Standing(snapshot), []);
   status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0041_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
   assert.match(validateP2Standing(snapshot).join('\n'), /active migrations do not match the P4/u);
+
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0042_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  for (const slice of ['07', '08']) status.p4_execution.local_slice_status[slice] = 'IMPLEMENTED';
+  status.p4_execution.local_slice_status['09'] = 'IN_PROGRESS';
+  status.current_slice = 'P4_09_IN_PROGRESS';
+  status.next_slice = 'NEXT_SLICE_NOT_STARTED';
+  status.phase = 'P4_09_IN_PROGRESS_PROJECTED';
+  status.product_source = 'P4_09_IN_PROGRESS_PROJECTED';
+  snapshot.currentDocuments.current = p3StandingDocument(status);
+  assert.deepEqual(validateP2Standing(snapshot), []);
+
+  status.p4_execution.local_slice_status['08'] = 'NOT_STARTED';
+  assert.match(validateP2Standing(snapshot).join('\n'), /P4 execution matrix is invalid/u);
 });
 
 test('derives the C-in-progress summary from the reliability matrix and rejects a hand-edited summary', () => {
