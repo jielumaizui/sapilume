@@ -274,3 +274,44 @@ R0 在修改生产代码前已完成冻结范围内可执行的 Windows 基线�
 安装阶段先在 D 盘隔离 profile 完成真实任务计划程序注册、首次浏览器打开、稳定地址重开、repair、SAPBK02 同机恢复；全新 D 盘空目标通过真实 Chromium 提交 SAPPA01，确认后 Task Scheduler `Queue` 自动拉起 Core，医生 `PASS`、barrier OPEN、`PORTABLE_RESTORE_COMPLETED`、合成 Source 可见。之后仅停止该精确 D 盘任务并调用原保留数据卸载，最终 `\Sapilume.Core` 不存在。0036→0042 另用原 package-upgrade owner 与测试签名 SAPKG01 完成六个 canonical SQL/ledger 迁移和失败目标回退；该子旅程以隔离 lifecycle/test service controller 验证，不冒充 Task Scheduler 上的实包发行升级。
 
 浏览器运行前，D 盘隔离 `LOCALAPPDATA` 缺已有 Chrome 与 Playwright 程序，预检和五条 Chromium 用例曾因程序路径阻塞；仅将程序目录 junction 到已安装二进制目录，不接入浏览器 User Data，随后四文件 6/6 PASS。EV 首轮 32/33 RED 与调整隔离 TEMP、串行执行后的第二轮 32/33 RED 均保留；W09-06 后新完整 33/33 PASS。上述为变更工作树的聚焦/整组事实，仍需冻结产品与蓝图提交后按同一双仓 SHA 运行 Windows 四 cell 完整轮；**当前正式结论仍为 0/4 固定 SHA cell PASS**。不标记全平台 `P4_PLATFORM_VERIFIED`，也不借本轮关闭 P2。
+
+### 12.4 GitHub Windows 1+7 完整 RED 台账与 canonical repair
+
+产品 `67e7d229d774a6bd3eb8e1a6bee216533968da48` 的 GitHub `P2 Windows validation`
+两次同 SHA 运行均已完成：`main` run `35435395385` 与已删除候选分支 run
+`35434942889`。完整分母都是 2 PASS / 6 RED / 0 BLOCKED：shared preflight 与 Claude Code
+PASS；Codex、core-lifecycle、Cline、Hermes、OpenCode、OpenClaw RED。所有可执行 job 与 artifact
+均先收集完成，未在旧 SHA 上 retry 挑绿。
+
+| RED family | 完整事实 | canonical repair |
+| --- | --- | --- |
+| Codex process tree | 两个 Codex 用例在 Windows `taskkill /T /F` 的后代已自行退出竞态中返回非零；根与报告后代最终均无运行实例，Job Object cleanup PASS | 原 `windows-process-tree` 只在 stderr 至少报告一个后代 PID、根与全部报告 PID 均由 native process identity owner 确认不存在、且 helper 已关闭后接受该竞态；单根缺失、存活后代和探针异常反例仍 fail closed |
+| portable archive tests | core-lifecycle 的 SAPBK02 三阶段和 SAPPA01 七阶段真实用例分别触及默认单阶段 5 秒 watchdog；本机同分母可完成 | 仅 Windows 上按实际阶段数使用 15 秒与 35 秒用例 watchdog；macOS/POSIX 仍使用原默认值，语义字节、恢复、样本和断言均不变 |
+| resource-bounded Core coverage | Cline、Hermes、OpenCode、OpenClaw 的精确完整 Core coverage 命令在 15 分钟 generic child deadline 时仍在正常推进 | 仅精确 `vitest run --coverage --maxWorkers=2 --testTimeout=30000` 使用 35 分钟 owner deadline，仍严格小于 45 分钟 suite stage；其余命令继续使用原 15 分钟 deadline |
+| P4 Evolution qualification | 完整覆盖暴露多日 mutable-alias QA 重新资格化时残留 `wait_reason`，且从 ordinal 1 重用唯一 attempt identity | 原 Evolution repository 在资格化开始/推进时清除旧等待原因，并从同 work/unit 已有资格化 attempt 最大 ordinal 后继续；旧 progress JSON 以 offset 0 兼容，不建第二 owner |
+
+同批还修正了随完整 coverage 暴露的当前测试 expected 漂移：当前迁移 0033—0042、durable work
+foreground drain、Context 幂等 replay、Windows package service attestation 均改为读取或断言现役 canonical
+owner，不改变生产 owner、schema、Connector wire 或 Mac/POSIX 行为。OpenClaw lifecycle 静态 checker
+同步到已存在的直接 cleanup-state owner，并增加对应 mutation；没有增加兼容 wrapper。
+
+在锁定 Node `24.19.0` / pnpm `10.30.3`、D 盘隔离 profile 与显式已验证 Node
+runtime/headers/import library 下，本 repair tree 的完整验证如下：
+
+- `build`、`typecheck`、`check:source-quality`、`git diff --check` PASS；源码质量为 1587
+  format files、971 lint files、9/9 checker tests。
+- 精确完整 Core coverage：363 files PASS、9 条件跳过；2804 tests PASS、56 条件跳过；
+  statements 87.22%、branches 77.76%、functions 90.59%、lines 87.22%。
+- `check:p2-platform-reliability`：90/90，static PASS，302/302 platform mutations、3/3
+  shared source mutations、7/7 Windows source mutations；最终 811 owned processes，cleanup 0 active。
+- `test:p2-lifecycle`：143/143；`test:p2-package`：85/85、24/24 mutations；
+  `test:p2-restore`：Core 160 PASS/1 条件跳过、Control Center 23/23、browser 1/1、
+  18/18 mutations；`test:p2-portable`：native 20 PASS/3 条件跳过、Core 311 PASS/1
+  条件跳过、Control Center 20/20、browser 5/5、20/20 mutations、toolchain 30/30。
+- 隔离 `LOCALAPPDATA` 仅 junction 到已安装 Chrome `Application` 与 Playwright runtime 程序目录，
+  未连接浏览器 `User Data`；补齐此前缺失的两个程序前置后，portable 完整轮从头执行并 PASS。
+
+上述结果证明 repair tree 的 owner 回归，不自动覆盖其后形成的产品 SHA。提交后必须在同一最终产品
+SHA 上重跑 Windows P4-09 四 cell，并让 `main` 以纯 fast-forward 触发新的 GitHub Windows 1+7；
+只有该最终 SHA 的 8/8 全绿才可写远端 Windows CI PASS。P2 全局 standing、macOS、真实用户内容、
+production signing、cutover 与 release 均未由本节关闭。

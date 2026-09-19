@@ -616,7 +616,12 @@ describe('global Context owner', () => {
           packIdentity: first.delivery.contextPackIdentity!,
         });
         expect(frozen?.content).toBe(first.content);
-        expect(await runtime.requestContextForRun(input, () => 'ALLOWED')).toEqual(first);
+        const replay = await runtime.requestContextForRun(input, () => 'ALLOWED');
+        expect(replay).toHaveProperty('content');
+        if (!('content' in replay)) throw new Error('expected the settled delivery replay');
+        expect(replay.delivery).toEqual(first.delivery);
+        expect(replay.content).toBe(first.content);
+        expect(replay.record).toEqual(runtime.findRun(first.record.runId));
         expect(spy).toHaveBeenCalledTimes(1);
       } finally {
         spy.mockRestore();

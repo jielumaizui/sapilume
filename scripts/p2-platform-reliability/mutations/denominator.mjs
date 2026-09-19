@@ -471,4 +471,22 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
       "const TWO_GIB_SAMPLES = process.platform === 'win32' ? 5 : 5;",
     ],
   },
+  {
+    order: 213,
+    mutation: [
+      'Windows backup archive multiphase watchdog contracts to one phase',
+      'apps/core/src/composition/backup-archive.test.ts',
+      "const BACKUP_ARCHIVE_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 3 * 5_000 } : {};",
+      "const BACKUP_ARCHIVE_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 1 * 5_000 } : {};",
+    ],
+  },
+  {
+    order: 214,
+    mutation: [
+      'Windows cross-platform semantic multiphase watchdog contracts to one phase',
+      'apps/core/src/composition/portable-archive-semantic.test.ts',
+      "const CROSS_PLATFORM_SEMANTIC_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 7 * 5_000 } : {};",
+      "const CROSS_PLATFORM_SEMANTIC_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 1 * 5_000 } : {};",
+    ],
+  },
 ]);

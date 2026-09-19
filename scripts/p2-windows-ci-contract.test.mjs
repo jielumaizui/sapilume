@@ -18,7 +18,9 @@ import {
   WINDOWS_CI_SUITES,
   WINDOWS_CODEX_REAL_APP_SERVER_TEST,
   WINDOWS_CORE_COVERAGE_COMMAND,
+  WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS,
   WINDOWS_CORE_COVERAGE_SUITES,
+  windowsCiCommandTimeoutMs,
   writeWindowsCiSuiteTestFilterReceipt,
 } from './p2-windows-ci-contract.mjs';
 
@@ -58,6 +60,10 @@ test('owns the exact Windows 1+7 denominator and every suite has real commands',
     '--testTimeout=30000',
   ]);
   assert.deepEqual(WINDOWS_CORE_COVERAGE_SUITES, ['cline', 'hermes', 'openclaw', 'opencode']);
+  assert.equal(WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS, 35 * 60_000);
+  assert.equal(windowsCiCommandTimeoutMs(WINDOWS_CORE_COVERAGE_COMMAND), WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS);
+  assert.equal(windowsCiCommandTimeoutMs(['build']), undefined);
+  assert.equal(windowsCiCommandTimeoutMs([...WINDOWS_CORE_COVERAGE_COMMAND, '--changed']), undefined);
   for (const suite of WINDOWS_CORE_COVERAGE_SUITES) {
     assert.equal(WINDOWS_CI_SUITE_COMMANDS[suite].filter((command) => JSON.stringify(command) === JSON.stringify(WINDOWS_CORE_COVERAGE_COMMAND)).length, 1);
   }

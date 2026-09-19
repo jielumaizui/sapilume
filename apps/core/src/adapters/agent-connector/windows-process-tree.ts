@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 
 const WINDOWS_PID_MAX = 0xffff_ffff;
 const WINDOWS_PROCESS_TREE_TERMINATION_MAX_MS = 5_000;
@@ -13,11 +14,18 @@ export interface WindowsTaskkillProcess {
 
 export interface WindowsProcessTreeTerminationOptions {
   readonly deadlineMs?: number | undefined;
-  readonly launchTaskkill?: ((args: readonly string[], complete: (error: Error | null) => void) => WindowsTaskkillProcess) | undefined;
+  readonly launchTaskkill?: ((args: readonly string[], complete: (error: Error | null, stderr?: string) => void) => WindowsTaskkillProcess) | undefined;
+  readonly readProcessIdentity?: ((pid: number) => string | null) | undefined;
 }
 
-function launchTaskkill(args: readonly string[], complete: (error: Error | null) => void): WindowsTaskkillProcess {
-  return execFile('taskkill.exe', [...args], { windowsHide: true }, (error) => complete(error)) as WindowsTaskkillProcess;
+function launchTaskkill(args: readonly string[], complete: (error: Error | null, stderr?: string) => void): WindowsTaskkillProcess {
+  return execFile('taskkill.exe', [...args], { windowsHide: true }, (error, _stdout, stderr) => complete(error, stderr)) as WindowsTaskkillProcess;
+}
+
+function taskkillFailureDescribesOnlyExitedTree(pid: number, stderr: string, readProcessIdentity: (pid: number) => string | null): boolean {
+  const referencedPids = [...stderr.matchAll(/\bPID\s+(\d+)\b/gu)].map((match) => Number(match[1]));
+  if (!referencedPids.some((referencedPid) => referencedPid !== pid)) return false;
+  return [...new Set([pid, ...referencedPids])].every((referencedPid) => readProcessIdentity(referencedPid) === null);
 }
 
 /** The one bounded Windows process-tree termination primitive. */
@@ -84,8 +92,22 @@ export function terminateWindowsProcessTree(pid: number, force: boolean, options
       }, WINDOWS_TASKKILL_HELPER_CLOSE_MAX_MS);
     }, deadlineMs);
     try {
-      taskkill = (options.launchTaskkill ?? launchTaskkill)(['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], (error) => {
-        taskkillResult = error;
+      taskkill = (options.launchTaskkill ?? launchTaskkill)(['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], (error, stderr = '') => {
+        if (error === null) {
+          taskkillResult = null;
+        } else {
+          try {
+            taskkillResult = taskkillFailureDescribesOnlyExitedTree(
+              pid,
+              stderr,
+              options.readProcessIdentity ?? ((referencedPid) => secureNativeFiles.windowsProcessIdentity(referencedPid)),
+            )
+              ? null
+              : error;
+          } catch (verificationError) {
+            taskkillResult = new AggregateError([error, verificationError], 'WINDOWS_PROCESS_TREE_TERMINATION_VERIFICATION_FAILED');
+          }
+        }
         settleCompletedHelper();
       });
       taskkill.once('close', helperClosed);

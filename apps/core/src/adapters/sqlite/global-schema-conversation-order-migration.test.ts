@@ -17,6 +17,7 @@ import { runMigrations } from './migrations.js';
 
 const directories: string[] = [];
 const databases = new Set<SqliteDatabase>();
+const currentMigrationsAfterConversationOrder = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42];
 afterEach(() =>
   runAllCleanups('conversation order fixture cleanup failed', [
     ...[...databases].map((database) => () => {
@@ -198,7 +199,7 @@ describe.runIf(process.platform === 'win32')('durable conversation acceptance or
     cognition.createConversationEpisode({ episodeId: 'legacy-episode', subjectKey, startSeq: 7, processorVersion: 'legacy-fixture', createdAtMs: 2 });
     const legacyState = database.all('SELECT * FROM cg_distillation_states');
     const legacyEpisodes = database.all('SELECT * FROM cg_conversation_episodes');
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([33]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual(currentMigrationsAfterConversationOrder);
     expect(database.all('SELECT * FROM cg_distillation_states')).toEqual(legacyState);
     expect(database.all('SELECT * FROM cg_conversation_episodes')).toEqual(legacyEpisodes);
     expect(cognition.coverageScanProgress(subjectKey)).toEqual({ scanThroughSeq: 7, partialThroughOrdinal: 2 });
@@ -232,7 +233,7 @@ describe.runIf(process.platform === 'win32')('durable conversation acceptance or
   it.each([0, Number.MAX_SAFE_INTEGER])('retains an empty legacy allocator boundary without partial acceptance (%s)', (highwater) => {
     const database = legacyDatabase();
     if (highwater > 0) database.run(`INSERT INTO sqlite_sequence (name, seq) VALUES ('se_connector_inbox', ?)`, highwater);
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([33]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual(currentMigrationsAfterConversationOrder);
     const { repository, evidence } = owner(database);
     const accept = () => evidence.connectorCapture.accept(event('USER_PROMPT_SUBMITTED'), { maxPendingEvents: 10, maxPendingPayloadBytes: 10_000 });
     if (highwater === 0) {

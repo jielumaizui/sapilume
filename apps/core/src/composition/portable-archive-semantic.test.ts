@@ -593,6 +593,8 @@ async function encodeProducerFixture(archive: Buffer, producer: { readonly platf
   return Buffer.concat(parts);
 }
 
+const CROSS_PLATFORM_SEMANTIC_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 7 * 5_000 } : {};
+
 describe('SAPPA01 semantic writer', () => {
   it('rejects every multi-node folder and collection cycle before archive publication', async () => {
     const cases = [
@@ -637,36 +639,40 @@ describe('SAPPA01 semantic writer', () => {
     await expect(writeGraphRecords(graphRecords({ folders, collections, collectionEdges }))).resolves.toBeUndefined();
   });
 
-  it('matches fixed macOS and Windows semantic bytes and restores both through the production reader', async () => {
-    const fixed = JSON.parse(readFileSync(CROSS_PLATFORM_FIXTURE_PATH, 'utf8')) as CrossPlatformFixture;
-    expect(fixed.schema).toBe('SAPPA01_CROSS_PLATFORM_FIXTURES_V1');
-    expect(fixed.fixtures.map(({ producer }) => producer)).toEqual([
-      { platform: 'darwin', arch: 'arm64' },
-      { platform: 'win32', arch: 'x64' },
-    ]);
-    const source = await minimalSemanticArchive(undefined, 31);
-    for (const fixture of fixed.fixtures) {
-      const generated = await encodeProducerFixture(source, fixture.producer);
-      expect(generated.toString('base64')).toBe(fixture.archiveBase64);
-      expect(createHash('sha256').update(generated).digest('hex')).toBe(fixture.archiveSha256);
-
-      const targets = (['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const).map((ownerId) => new MemoryRestoreTarget(ownerId));
-      const receipt = await readPortableArchive({
-        chunks: [Buffer.from(fixture.archiveBase64, 'base64')],
-        passphrase: CROSS_PLATFORM_PASSPHRASE,
-        inventory: new MemoryInventoryJournal(),
-        relationships: new MemoryRelationshipIndex(),
-        restore: { codecs: createPortableOwnerCodecs(), targets, contentTarget: new MemoryContentTarget() },
-      });
-      expect(receipt.producer).toEqual(fixture.producer);
-      expect(receipt).toMatchObject({ databaseSchemaVersion: 31, restoreEpoch: 7, ownerRecordCount: 2 });
-      expect(targets.flatMap((target) => target.records.map(({ ownerId, recordType }) => `${ownerId}/${recordType}`))).toEqual([
-        'user-control/USER',
-        'data-lifecycle/RESTORE_EPOCH',
+  it(
+    'matches fixed macOS and Windows semantic bytes and restores both through the production reader',
+    CROSS_PLATFORM_SEMANTIC_MULTIPHASE_TEST_OPTIONS,
+    async () => {
+      const fixed = JSON.parse(readFileSync(CROSS_PLATFORM_FIXTURE_PATH, 'utf8')) as CrossPlatformFixture;
+      expect(fixed.schema).toBe('SAPPA01_CROSS_PLATFORM_FIXTURES_V1');
+      expect(fixed.fixtures.map(({ producer }) => producer)).toEqual([
+        { platform: 'darwin', arch: 'arm64' },
+        { platform: 'win32', arch: 'x64' },
       ]);
-    }
-    expect(fixed.fixtures[0]!.archiveSha256).not.toBe(fixed.fixtures[1]!.archiveSha256);
-  });
+      const source = await minimalSemanticArchive(undefined, 31);
+      for (const fixture of fixed.fixtures) {
+        const generated = await encodeProducerFixture(source, fixture.producer);
+        expect(generated.toString('base64')).toBe(fixture.archiveBase64);
+        expect(createHash('sha256').update(generated).digest('hex')).toBe(fixture.archiveSha256);
+
+        const targets = (['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const).map((ownerId) => new MemoryRestoreTarget(ownerId));
+        const receipt = await readPortableArchive({
+          chunks: [Buffer.from(fixture.archiveBase64, 'base64')],
+          passphrase: CROSS_PLATFORM_PASSPHRASE,
+          inventory: new MemoryInventoryJournal(),
+          relationships: new MemoryRelationshipIndex(),
+          restore: { codecs: createPortableOwnerCodecs(), targets, contentTarget: new MemoryContentTarget() },
+        });
+        expect(receipt.producer).toEqual(fixture.producer);
+        expect(receipt).toMatchObject({ databaseSchemaVersion: 31, restoreEpoch: 7, ownerRecordCount: 2 });
+        expect(targets.flatMap((target) => target.records.map(({ ownerId, recordType }) => `${ownerId}/${recordType}`))).toEqual([
+          'user-control/USER',
+          'data-lifecycle/RESTORE_EPOCH',
+        ]);
+      }
+      expect(fixed.fixtures[0]!.archiveSha256).not.toBe(fixed.fixtures[1]!.archiveSha256);
+    },
+  );
 
   it('returns the inventory iterator when semantic inventory comparison fails', async () => {
     const archive = await minimalSemanticArchive();

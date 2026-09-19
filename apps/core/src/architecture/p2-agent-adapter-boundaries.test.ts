@@ -268,6 +268,8 @@ describe('shared local Agent gateway boundary', () => {
     expect(processTree).toContain("new Error('WINDOWS_PROCESS_TREE_HELPER_UNREAPED'");
     expect(processTree).toContain('finish(unreaped, unreaped.message);');
     expect(processTree).not.toContain('processIsGone');
+    expect(processTree).toContain('secureNativeFiles.windowsProcessIdentity(referencedPid)');
+    expect(processTree).toContain('referencedPids.some((referencedPid) => referencedPid !== pid)');
     expect(runner).toContain('await terminateWindowsProcessTree(child.pid, true);');
     expect(runner).toContain('await waitForChildClose(closed, WINDOWS_CHILD_CLOSE_MAX_MS)');
     expect(runner).toContain("child.kill('SIGKILL')");

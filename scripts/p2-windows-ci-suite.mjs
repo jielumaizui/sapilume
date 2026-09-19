@@ -5,6 +5,7 @@ import {
   assertWindowsCiContract,
   assertWindowsCiSuiteCommands,
   WINDOWS_CI_SUITE_COMMANDS,
+  windowsCiCommandTimeoutMs,
   writeWindowsCiSuiteTestFilterReceipt,
 } from './p2-windows-ci-contract.mjs';
 
@@ -32,6 +33,13 @@ const runtime = createP2GateRuntime({
   requireNativeHeaders: true,
 });
 for (const args of [['build'], ...commands]) {
-  if (!runtime.pnpm(...args)) fail(`${suite} command failed: pnpm ${args.join(' ')}`);
+  const timeoutMs = windowsCiCommandTimeoutMs(args);
+  if (timeoutMs === undefined) {
+    if (!runtime.pnpm(...args)) fail(`${suite} command failed: pnpm ${args.join(' ')}`);
+    continue;
+  }
+  const result = runtime.pnpmResult(args, { timeoutMs });
+  if (result.error !== undefined) fail(`${suite} command failed: pnpm ${args.join(' ')}: ${result.error.message}`);
+  if (result.status !== 0) fail(`${suite} command failed: pnpm ${args.join(' ')}`);
 }
 process.stdout.write(`${JSON.stringify({ schema: 'P2_WINDOWS_CI_SUITE_RESULT_V1', suite, status: 'PASS' })}\n`);

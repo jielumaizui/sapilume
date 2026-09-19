@@ -20,6 +20,14 @@ export const mutations = [
       ]
     : []),
   {
+    name: 'Windows taskkill race accepts a missing root without descendant evidence',
+    target: 'apps/core/src/adapters/agent-connector/windows-process-tree.ts',
+    search: '  if (!referencedPids.some((referencedPid) => referencedPid !== pid)) return false;',
+    replacement: '  if (referencedPids.length === 0) return false;',
+    suite: 'src/adapters/agent-connector/windows-process-tree.test.ts',
+    testNamePattern: 'fails closed when taskkill reports only the missing root without descendant evidence',
+  },
+  {
     name: 'Bounded Codex decodes UTF-8 across stdout chunks',
     target: 'apps/core/src/adapters/codex/codex-app-server-client.ts',
     search: 'input.decoder.decode(chunk, { stream: true })',

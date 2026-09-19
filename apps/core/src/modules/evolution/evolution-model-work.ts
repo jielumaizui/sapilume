@@ -12,6 +12,7 @@ import { EvolutionGuidanceEvaluationWork } from './evolution-guidance-evaluation
 import { z } from 'zod';
 
 const QualificationProgressSchema = z.object({
+  attemptOrdinalOffset: z.number().int().nonnegative().default(0),
   bindingDigest: z.string().regex(/^[0-9a-f]{64}$/u),
   modelIdentityKind: z.enum(['IMMUTABLE_REVISION', 'MUTABLE_ALIAS']),
   mode: z.custom<ReturnType<typeof evidenceAnswerRetrievalMode>>((value) => typeof value === 'string' && /^L[01]V[01]N[01]R[01]$/u.test(value)),
@@ -345,6 +346,7 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
     });
     if (arm === 'CANDIDATE' && qaPlan.state === 'READY') {
       const progress = JSON.stringify({
+        attemptOrdinalOffset: this.repository.modelQualificationAttemptOffset(claim.workId, saved.unitId),
         bindingDigest: qaPlan.bindingDigest,
         modelIdentityKind: qaPlan.modelIdentityKind,
         mode: evidenceAnswerRetrievalMode(selection.retrievalTrace),
@@ -534,7 +536,7 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
       source,
       'QUALIFICATION',
       'QA_QUALIFICATION',
-      progress.nextCaseIndex + 1,
+      progress.attemptOrdinalOffset + progress.nextCaseIndex + 1,
       routeProfile,
     );
     const startedAt = performance.now();

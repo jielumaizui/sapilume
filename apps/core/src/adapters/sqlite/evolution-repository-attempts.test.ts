@@ -453,6 +453,7 @@ it('closes a failed claimed step after a send while allowing a later step to rec
 
 it('resumes the next QA qualification case without replaying a completed earlier case', () => {
   const ctx = preparedWork(5);
+  expect(ctx.repository.modelQualificationAttemptOffset(ctx.workId, 'unit')).toBe(0);
   ctx.db.run(
     `INSERT INTO uc_cognition_model_profiles (
        profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json,
@@ -493,6 +494,7 @@ it('resumes the next QA qualification case without replaying a completed earlier
     errorCode: null,
     nowMs: ctx.nowMs + 2,
   });
+  expect(ctx.repository.modelQualificationAttemptOffset(ctx.workId, 'unit')).toBe(1);
   expect(ctx.repository.advanceModelQualification(ctx.workId, ctx.claimToken, progress(1), ctx.nowMs + 3)).toBe(true);
   const nextToken = randomUUID();
   expect(ctx.repository.claimDueModelEvaluation(ctx.nowMs + 4, nextToken, ctx.nowMs + 60_004)).toBe(ctx.workId);
@@ -506,6 +508,27 @@ it('resumes the next QA qualification case without replaying a completed earlier
   expect(ctx.db.get('SELECT state FROM ev_work WHERE work_id = ?', ctx.workId)).toEqual({ state: 'FAILED' });
   expect(ctx.db.get('SELECT state FROM ev_model_attempts WHERE attempt_id = ?', first)).toEqual({ state: 'COMPLETED' });
   expect(ctx.db.get('SELECT state FROM ev_model_attempts WHERE attempt_id = ?', second)).toEqual({ state: 'UNKNOWN' });
+});
+
+it('clears a prior budget wait when QA qualification starts and advances', () => {
+  const ctx = preparedWork(2, 'SELECT');
+  const progress = (nextCaseIndex: number) => JSON.stringify({ nextCaseIndex });
+  ctx.db.run(`UPDATE ev_work SET next_step = 'QA_CANDIDATE', wait_reason = 'WAIT_NEXT_DAY' WHERE work_id = ?`, ctx.workId);
+  expect(ctx.repository.beginModelQualification(ctx.workId, ctx.claimToken, progress(0), ctx.nowMs + 1)).toBe(true);
+  expect(ctx.db.get('SELECT state, next_step, wait_reason FROM ev_work WHERE work_id = ?', ctx.workId)).toEqual({
+    state: 'PENDING',
+    next_step: 'QUALIFY_CANDIDATE',
+    wait_reason: null,
+  });
+  const nextToken = randomUUID();
+  expect(ctx.repository.claimDueModelEvaluation(ctx.nowMs + 2, nextToken, ctx.nowMs + 60_002)).toBe(ctx.workId);
+  ctx.db.run(`UPDATE ev_work SET wait_reason = 'WAIT_NEXT_DAY' WHERE work_id = ?`, ctx.workId);
+  expect(ctx.repository.advanceModelQualification(ctx.workId, nextToken, progress(1), ctx.nowMs + 3)).toBe(true);
+  expect(ctx.db.get('SELECT state, next_step, wait_reason FROM ev_work WHERE work_id = ?', ctx.workId)).toEqual({
+    state: 'PENDING',
+    next_step: 'QUALIFY_CANDIDATE',
+    wait_reason: null,
+  });
 });
 
 it('preserves QA benchmark execution time across claims without charging time spent queued', async () => {

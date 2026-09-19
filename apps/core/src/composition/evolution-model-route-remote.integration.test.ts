@@ -57,6 +57,16 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
     });
     expect(result, JSON.stringify(result)).toMatchObject({ finalResult: 'SAVED' });
   }
+  await core.stack.cognitionLexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
+  expect(core.stack.cognitionLexicalIndex.projectionStatus().isCurrent).toBe(true);
+  core.stack.cognitionVectorGeneration.requestRebuild();
+  for (let pass = 0; pass < 60 && core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING'; pass += 1) {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+  }
+  expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
+  expect(await core.stack.context.qualifyEvidenceAnswer({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: new AbortController().signal })).toMatchObject({
+    state: 'QUALIFIED',
+  });
   for (let index = 0; index < 12; index += 1) {
     const sourceId = await recordNativeUnit(index, 'route-qa-query');
     core.stack.dataLifecycle.grantUse({ useKind: 'EVOLUTION_ANALYSIS', userId, scope: exactDataUseScope({ operation: programmeId, source: sourceId }) });
@@ -95,7 +105,29 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
   } finally {
     vi.useRealTimers();
   }
-  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  const routeOutcome = core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId);
+  const routeReadiness = core.stack.db.all<{
+    consumer: string;
+    split: string;
+    total: number;
+    baselineReady: number;
+    candidateReady: number;
+    invalidated: number;
+    failures: number;
+    invalidationReasons: string | null;
+  }>(
+    `SELECT COALESCE(json_extract(refs_json, '$.consumer'), 'UNKNOWN') AS consumer, split,
+       COUNT(*) AS total,
+       SUM(baseline_result_json IS NOT NULL) AS baselineReady,
+       SUM(candidate_result_json IS NOT NULL) AS candidateReady,
+       SUM(invalidation_reason IS NOT NULL) AS invalidated,
+       SUM(CASE WHEN json_type(baseline_result_json, '$.failureCode') = 'text'
+         OR json_type(candidate_result_json, '$.failureCode') = 'text' THEN 1 ELSE 0 END) AS failures,
+       GROUP_CONCAT(DISTINCT invalidation_reason) AS invalidationReasons
+     FROM ev_evaluation_units WHERE evaluation_id = ? GROUP BY consumer, split ORDER BY consumer, split`,
+    created.evaluationId,
+  );
+  expect(routeOutcome, JSON.stringify({ routeOutcome, routeReadiness }, null, 2)).toEqual({ state: 'AWAITING_JUDGMENT' });
   const units = core.stack.evolution.evaluationDetail(created.evaluationId, -1)?.units;
   if (units === undefined || units.length !== 5) throw new Error('route QA evaluation detail page missing');
   const allUnits = core.stack.db.all<{ unitId: string; consumer: string; split: string }>(

@@ -57,6 +57,8 @@ function manifest() {
   } as const;
 }
 
+const BACKUP_ARCHIVE_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 3 * 5_000 } : {};
+
 describe('SAPBK02 chunked archive', () => {
   it('preserves Windows sealing and close failures in order', async () => {
     const primary = new Error('seal failed');
@@ -98,7 +100,7 @@ describe('SAPBK02 chunked archive', () => {
     expect(closed).toBe(true);
   });
 
-  it('streams multiple authenticated chunks and validates the final manifest', async () => {
+  it('streams multiple authenticated chunks and validates the final manifest', BACKUP_ARCHIVE_MULTIPHASE_TEST_OPTIONS, async () => {
     const directory = temporaryDirectory();
     const databasePath = join(directory, 'source.db');
     const archivePath = join(directory, 'backup.sapbk');

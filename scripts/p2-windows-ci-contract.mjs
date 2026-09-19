@@ -36,6 +36,7 @@ export const WINDOWS_CORE_COVERAGE_COMMAND = Object.freeze([
   '--maxWorkers=2',
   '--testTimeout=30000',
 ]);
+export const WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS = 35 * 60_000;
 export const WINDOWS_CORE_COVERAGE_SUITES = Object.freeze(['cline', 'hermes', 'openclaw', 'opencode']);
 export const WINDOWS_CI_SUITE_COMMANDS = Object.freeze({
   'claude-code': freezeCommands([
@@ -143,6 +144,10 @@ export const WINDOWS_CI_PROCESS_STAGE_MANIFEST = Object.freeze(
     ]),
   ),
 );
+
+export function windowsCiCommandTimeoutMs(command) {
+  return JSON.stringify(command) === JSON.stringify(WINDOWS_CORE_COVERAGE_COMMAND) ? WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS : undefined;
+}
 
 export function assertWindowsCiSuiteCommands(suite, commands, fail) {
   if (!WINDOWS_CI_SUITES.includes(suite) || !Array.isArray(commands) || commands.length === 0) {
@@ -293,5 +298,8 @@ export function assertWindowsCiContract(fail, suiteCommands = WINDOWS_CI_SUITE_C
     .filter((command) => JSON.stringify(command) === expectedCoreCoverage).length;
   if (coreCoverageCount !== WINDOWS_CORE_COVERAGE_SUITES.length) {
     fail('resource-bounded Core coverage must not be duplicated outside its four owning Windows cells');
+  }
+  if (WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS >= WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS.suite) {
+    fail('resource-bounded Core coverage deadline must remain inside the owning suite-stage deadline');
   }
 }

@@ -171,7 +171,7 @@ export function checkPlatformCompositionContract(context) {
   );
   requireText(
     productionLifecycleEffects,
-    "query: () => ('queryRegistrationCleanupState' in adapter ? adapter.queryRegistrationCleanupState() : adapter.queryRegistration()),",
+    'query: () => adapter.queryRegistrationCleanupState(),',
     'OpenClaw lifecycle mistakes incomplete registration configuration for absence',
   );
   requireText(

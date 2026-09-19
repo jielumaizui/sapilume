@@ -22,8 +22,7 @@ describe('durable-work ownership boundary', () => {
     expect(contract).not.toMatch(/Continuation|ExecutionContext|ExecutionResult|releaseClaim/u);
     expect(runner).not.toMatch(/process\.platform|AsyncLocalStorage|STOPPING|STOPPED|DURABLE_WORK_STOP_TIMEOUT|Continuation/u);
     expect(runner).not.toMatch(/protected (?:suspendClaimAdmission|resumeClaimAdmission|stopAdmission|yieldMaintenanceParticipant)/u);
-    expect(runner).toContain('await Promise.all([...this.activeTicks, ...this.activeForegroundPasses]);');
-    expect(runner).toContain('await Promise.all([...this.activeTicks]);');
+    expect(runner.match(/await Promise\.all\(\[\.\.\.this\.activeTicks, \.\.\.this\.activeForegroundPasses\]\);/gu)).toHaveLength(2);
     expect(runner).toContain('attempted += await this.executeClaims(participant, claims, signal, 1, inheritedExclusive);');
   });
 

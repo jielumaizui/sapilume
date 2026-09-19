@@ -334,12 +334,22 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
     });
   }
 
+  modelQualificationAttemptOffset(workId: string, unitKey: string): number {
+    return this.db.get<{ attemptOffset: number }>(
+      `SELECT COALESCE(MAX(ordinal), 0) AS attemptOffset FROM ev_model_attempts
+       WHERE work_id = ? AND unit_key = ? AND arm = 'QUALIFICATION' AND call_kind = 'QA_QUALIFICATION'`,
+      workId,
+      unitKey,
+    )!.attemptOffset;
+  }
+
   beginModelQualification(workId: string, claimToken: string, progressJson: string, nowMs: number): boolean {
     if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
     return (
       this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
-           next_step = 'QUALIFY_CANDIDATE', qualification_progress_json = ?, next_due_at_ms = ?
+           next_step = 'QUALIFY_CANDIDATE', qualification_progress_json = ?,
+           wait_reason = NULL, next_due_at_ms = ?
          WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ?
            AND next_step = 'QA_CANDIDATE' AND qualification_progress_json IS NULL`,
         progressJson,
@@ -355,7 +365,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
     return (
       this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
-           next_step = ?, qualification_progress_json = ?, next_due_at_ms = ?
+           next_step = ?, qualification_progress_json = ?, wait_reason = NULL, next_due_at_ms = ?
          WHERE work_id = ? AND state = 'CLAIMED' AND claim_token = ? AND next_step = 'QUALIFY_CANDIDATE'`,
         progressJson === null ? 'QA_CANDIDATE' : 'QUALIFY_CANDIDATE',
         progressJson,
@@ -425,7 +435,8 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
           OR (work.next_step = 'CG_BASELINE' AND attempt.arm = 'BASELINE' AND attempt.call_kind IN ('CG_INTERPRETATION', 'CG_CONSOLIDATION'))
           OR (work.next_step = 'CG_CANDIDATE' AND attempt.arm = 'CANDIDATE' AND attempt.call_kind IN ('CG_INTERPRETATION', 'CG_CONSOLIDATION'))
           OR (work.next_step = 'QUALIFY_CANDIDATE' AND attempt.arm = 'QUALIFICATION' AND attempt.call_kind = 'QA_QUALIFICATION'
-              AND attempt.ordinal = CAST(json_extract(work.qualification_progress_json, '$.nextCaseIndex') AS INTEGER) + 1))
+              AND attempt.ordinal = COALESCE(CAST(json_extract(work.qualification_progress_json, '$.attemptOrdinalOffset') AS INTEGER), 0)
+                + CAST(json_extract(work.qualification_progress_json, '$.nextCaseIndex') AS INTEGER) + 1))
     ) OR (work.kind = 'PROPOSAL' AND EXISTS (
       SELECT 1 FROM ev_model_attempts AS attempt
       WHERE attempt.work_id = work.work_id AND attempt.arm = 'PROPOSAL'

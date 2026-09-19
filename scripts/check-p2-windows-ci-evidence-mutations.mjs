@@ -6,6 +6,12 @@ export const WINDOWS_CI_EVIDENCE_MUTATIONS = Object.freeze([
     "for (const args of [['build'], ['typecheck'], ...commands])",
   ],
   [
+    'resource-bounded Core coverage contracts to the generic command deadline',
+    'scripts/p2-windows-ci-contract.mjs',
+    'export const WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS = 35 * 60_000;',
+    'export const WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS = 15 * 60_000;',
+  ],
+  [
     'shared Windows CLI shim preflight omitted',
     'scripts/p2-windows-shared-preflight.mjs',
     "'scripts/install-p2-windows-agent.test.mjs'",

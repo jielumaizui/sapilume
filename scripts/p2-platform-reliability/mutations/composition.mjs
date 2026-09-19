@@ -387,4 +387,13 @@ export const COMPOSITION_PLATFORM_MUTATIONS = Object.freeze([
       '        receipt.activeAfterCleanup >= 0 &&\n',
     ],
   },
+  {
+    order: 215,
+    mutation: [
+      'OpenClaw lifecycle mistakes incomplete registration configuration for absence',
+      'apps/core/src/composition/production-lifecycle-external-effects.ts',
+      'query: () => adapter.queryRegistrationCleanupState(),',
+      'query: () => adapter.queryRegistration(),',
+    ],
+  },
 ]);

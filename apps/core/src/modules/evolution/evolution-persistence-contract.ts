@@ -688,6 +688,7 @@ export interface EvolutionRepository
     readonly nowMs: number;
   }): boolean;
   deferModelStep(workId: string, claimToken: string, reason: 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | 'PERMISSION_REQUIRED', nowMs: number): boolean;
+  modelQualificationAttemptOffset(workId: string, unitKey: string): number;
   beginModelQualification(workId: string, claimToken: string, progressJson: string, nowMs: number): boolean;
   advanceModelQualification(workId: string, claimToken: string, progressJson: string | null, nowMs: number): boolean;
   renewEvaluationClaim(workId: string, claimToken: string, leaseUntilMs: number): boolean;

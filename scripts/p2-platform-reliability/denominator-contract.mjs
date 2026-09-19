@@ -115,6 +115,12 @@ export function checkPlatformDenominatorContract(context) {
   requireText(windowsSuiteContract, 'contains a command with no test owner', 'x64 suite commands can omit their test owner');
   requireText(windowsSuiteContract, 'passWithNoTests|allowNoTests', 'x64 suite commands can opt into a zero-test green');
   requireText(windowsSuiteScript, "for (const args of [['build'], ...commands])", 'x64 suites do not materialize their isolated build outputs');
+  requireText(
+    windowsSuiteContract,
+    'export const WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS = 35 * 60_000;',
+    'resource-bounded Core coverage contracts to the generic command deadline',
+  );
+  requireText(windowsSuiteScript, 'runtime.pnpmResult(args, { timeoutMs })', 'x64 suites bypass the Core coverage command deadline owner');
   if (
     `${windowsSuiteScript}\n${windowsSuiteContract}`.includes("['typecheck']") ||
     `${windowsSuiteScript}\n${windowsSuiteContract}`.includes('check:p2-windows-shared-preflight')
@@ -162,6 +168,16 @@ export function checkPlatformDenominatorContract(context) {
   const portableGate = read('scripts/p2-portable-gate.mjs');
   requireText(portableGate, "checked('--test', '--test-concurrency=1', ...TOOLCHAIN_TEST_FILES)", 'portable gate runs process-spawning CLI tests concurrently');
   requireText(portableGate, "'src/composition/portable-archive-recovery.test.ts'", 'portable gate omits durable export recovery');
+  requireText(
+    read('apps/core/src/composition/backup-archive.test.ts'),
+    "const BACKUP_ARCHIVE_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 3 * 5_000 } : {};",
+    'Windows backup archive multiphase test loses its phase-derived watchdog',
+  );
+  requireText(
+    read('apps/core/src/composition/portable-archive-semantic.test.ts'),
+    "const CROSS_PLATFORM_SEMANTIC_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 7 * 5_000 } : {};",
+    'Windows cross-platform semantic multiphase test loses its phase-derived watchdog',
+  );
   const totalGate = read('scripts/p2-06-local-gate.mjs');
   requireText(totalGate, 'runCompleteGatePlan(plan,', 'H total gate does not preserve the complete PASS/RED/BLOCKED denominator');
   if (totalGate.includes('TOTAL_GATE_COMMANDS.every')) fail('H total gate still stops at the first RED');

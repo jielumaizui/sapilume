@@ -120,10 +120,12 @@ it.skipIf(process.platform !== 'win32')(
         }),
         scenario.baton,
       );
+      const serviceRef = scenario.store.readV3()!.coordinatorPayload.serviceRef;
+      if (serviceRef === null) throw new Error('package upgrade service binding missing');
       const service: CoreServiceController = {
-        serviceKind: 'windows-task',
-        serviceId: 'com.sapilume.package-upgrade-test',
-        definitionPath: join(root, 'control', 'package-service'),
+        serviceKind: serviceRef.serviceKind,
+        serviceId: serviceRef.serviceId,
+        definitionPath: serviceRef.definitionPath,
         renderDefinition: () => 'stable-package-service',
         readInstalledDefinition: () => 'stable-package-service',
         install: async () => {},

@@ -38,6 +38,91 @@ describe('Windows process-tree termination state machine', () => {
     expect(taskkill.kill).not.toHaveBeenCalled();
   });
 
+  it('accepts a taskkill descendant race only after every referenced process is natively absent and the helper closes', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+    const descendantPid = process.pid + 10_000;
+    const readProcessIdentity = vi.fn(() => null);
+    let settled = false;
+    const termination = terminateWindowsProcessTree(process.pid, true, {
+      deadlineMs: 500,
+      readProcessIdentity,
+      launchTaskkill: (_args, complete) => {
+        queueMicrotask(() => complete(new Error('synthetic descendant race'), `ERROR: PID ${descendantPid} child of PID ${process.pid} is not running.`));
+        return taskkill;
+      },
+    }).then(() => {
+      settled = true;
+    });
+
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    taskkill.emit('close');
+    await termination;
+    expect(readProcessIdentity).toHaveBeenCalledWith(process.pid);
+    expect(readProcessIdentity).toHaveBeenCalledWith(descendantPid);
+  });
+
+  it('fails closed when taskkill reports only the missing root without descendant evidence', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+    const readProcessIdentity = vi.fn(() => null);
+    const termination = terminateWindowsProcessTree(process.pid, true, {
+      deadlineMs: 500,
+      readProcessIdentity,
+      launchTaskkill: (_args, complete) => {
+        queueMicrotask(() => {
+          complete(new Error('synthetic missing root'), `ERROR: PID ${process.pid} is not running.`);
+          taskkill.emit('close');
+        });
+        return taskkill;
+      },
+    });
+
+    await expect(termination).rejects.toThrow('WINDOWS_PROCESS_TREE_TERMINATION_FAILED');
+    expect(readProcessIdentity).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when any taskkill-referenced descendant is still live', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+    const descendantPid = process.pid + 10_000;
+    const termination = terminateWindowsProcessTree(process.pid, true, {
+      deadlineMs: 500,
+      readProcessIdentity: (pid) => (pid === descendantPid ? 'still-live' : null),
+      launchTaskkill: (_args, complete) => {
+        queueMicrotask(() => {
+          complete(new Error('synthetic live descendant'), `ERROR: PID ${descendantPid} child of PID ${process.pid} is still running.`);
+          taskkill.emit('close');
+        });
+        return taskkill;
+      },
+    });
+
+    await expect(termination).rejects.toThrow('WINDOWS_PROCESS_TREE_TERMINATION_FAILED');
+  });
+
+  it('fails closed when native absence verification cannot be completed', async () => {
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+    const descendantPid = process.pid + 10_000;
+    const termination = terminateWindowsProcessTree(process.pid, true, {
+      deadlineMs: 500,
+      readProcessIdentity: () => {
+        throw new Error('synthetic identity probe failure');
+      },
+      launchTaskkill: (_args, complete) => {
+        queueMicrotask(() => {
+          complete(new Error('synthetic taskkill failure'), `ERROR: PID ${descendantPid} child of PID ${process.pid} is not running.`);
+          taskkill.emit('close');
+        });
+        return taskkill;
+      },
+    });
+
+    await expect(termination).rejects.toThrow('WINDOWS_PROCESS_TREE_TERMINATION_FAILED');
+  });
+
   it('kills and exactly closes a hung taskkill before reporting its deadline', async () => {
     const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
     taskkill.kill = vi.fn(() => {
