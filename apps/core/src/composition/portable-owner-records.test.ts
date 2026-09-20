@@ -215,6 +215,7 @@ const cognition: CognitionPortableExportReadPort = {
   },
   collectionItems: function* () {},
   collectionEdges: function* () {},
+  judgmentStandardProposals: function* () {},
 };
 
 describe('portable owner records', () => {

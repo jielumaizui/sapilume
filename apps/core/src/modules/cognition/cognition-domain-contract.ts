@@ -132,5 +132,6 @@ export const CognitionAdmissionReasonCodeSchema = z.enum([
   'ADMITTED_NEW_COGNITION',
   'REINFORCED_CURRENT_HEAD',
   'MULTI_HEAD_SEMANTIC_MERGE',
+  'DIRECT_USER_NORM',
 ]);
 export type CognitionAdmissionReasonCode = z.infer<typeof CognitionAdmissionReasonCodeSchema>;

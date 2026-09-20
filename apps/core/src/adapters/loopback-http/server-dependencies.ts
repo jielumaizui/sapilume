@@ -17,12 +17,14 @@ import type { LocalAgentGateway } from '../../gateway/local-agent-gateway/local-
 import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import type { Cognition } from '../../modules/cognition/cognition.js';
 import type { CognitionQuality } from '../../modules/cognition/cognition-quality.js';
+import type { JudgmentStandards } from '../../modules/cognition/judgment-standards.js';
 import type { CognitionVectorGeneration } from '../../modules/context/cognition-vector-generation.js';
 import type { Context } from '../../modules/context/context.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import type { Evolution } from '../../modules/evolution/evolution.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../../modules/user-control/user-control.js';
+import type { P5Settings } from '../../modules/user-control/p5-settings.js';
 import type { ActivityLog } from '../../support/activity-log.js';
 import type { DiagnosticsReadModel } from '../../support/diagnostics-read-model.js';
 import type { CognitionLexicalIndex } from '../../support/lexical-index/cognition-lexical-index.js';
@@ -68,6 +70,7 @@ export interface ControlCenterServerOptions {
   };
   sessions: WebSessions;
   userControl: UserControl;
+  p5Settings: P5Settings;
   /** Runs the one Agent catalog owner after a lifecycle fresh install leaves onboarding. */
   synchronizeAgentCatalog(): Promise<void>;
   dataLifecycle: DataLifecycle;
@@ -94,6 +97,7 @@ export interface ControlCenterServerOptions {
   portableRestore: PortableArchiveRestoreCoordinator | null;
   sourceEvidence: SourceEvidence;
   cognition: Cognition;
+  judgmentStandards: JudgmentStandards;
   cognitionQuality: CognitionQuality;
   cognitionLexicalIndex: CognitionLexicalIndex;
   cognitionVectorGeneration: CognitionVectorGeneration;

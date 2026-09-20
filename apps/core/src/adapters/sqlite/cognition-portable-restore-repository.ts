@@ -1,4 +1,9 @@
+import { createHash } from 'node:crypto';
 import type { PortableOwnerRestoreRecord, PortableOwnerRestoreWritePort } from '../../composition/portable-owner-records.js';
+import { canonicalJudgmentStandardPayloadV1, JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX } from '../../modules/cognition/judgment-standard-contract.js';
+import { judgmentStandardPayloadDigest } from '../../modules/cognition/judgment-standard-digest.js';
+import { TemporalValiditySchema } from '../../modules/cognition/cognition-domain-contract.js';
+import { temporalColumns } from './cognition-temporal-columns.js';
 import type { SqliteDatabase } from './database.js';
 
 const CONTEXT_RECORD_TYPES = new Set(['REVISION', 'RELATION', 'TOPIC', 'TOPIC_MEMBERSHIP', 'COLLECTION', 'COLLECTION_ITEM', 'COLLECTION_EDGE']);
@@ -37,6 +42,86 @@ export class SqliteCognitionPortableRestoreRepository implements PortableOwnerRe
           body.currentStatementUtf8Bytes as number | null,
         );
         return;
+      case 'JUDGMENT_STANDARD_PROPOSAL': {
+        const payload = canonicalJudgmentStandardPayloadV1(body.payload);
+        const payloadDigest = judgmentStandardPayloadDigest(payload);
+        if (payloadDigest !== body.payloadDigest) throw new Error('PORTABLE_JUDGMENT_STANDARD_PAYLOAD_INVALID');
+        const temporal = temporalColumns(TemporalValiditySchema.parse(body.temporalValidity));
+        const portableStandardId = body.portableStandardId as string;
+        const proposalId = createHash('sha256').update(`p5-portable-proposal\0${portableStandardId}`, 'utf8').digest('hex');
+        const proposalIdentity = `${JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX}${portableStandardId}`;
+        const triggerId = `p5-portable-trigger-${proposalId}`;
+        const operationId = `p5-portable-operation-${proposalId}`;
+        const sourceRevisionId = body.sourceRevisionId as string;
+        const evidenceSpanId = body.evidenceSpanId as string;
+        const createdAtMs = body.createdAtMs as number;
+        const source = this.database.get<{ source_id: string; deletion_generation_observed: number }>(
+          `SELECT source_id, deletion_generation_observed
+           FROM se_source_revisions WHERE source_revision_id = ?`,
+          sourceRevisionId,
+        );
+        if (source === undefined) throw new Error('PORTABLE_JUDGMENT_STANDARD_SOURCE_MISSING');
+        this.database.run(
+          `INSERT INTO cg_triggers (
+             trigger_id, kind, source_id, source_revision_id, request_id_fingerprint,
+             target_span_refs_json, context_span_refs_json, observed_deletion_generation,
+             processor_version, priority, created_at_ms
+           ) VALUES (?, 'USER_REVISION', ?, ?, ?, ?, '[]', ?, 'p5-portable-judgment-standard-v1', 0, ?)`,
+          triggerId,
+          source.source_id,
+          sourceRevisionId,
+          proposalId,
+          JSON.stringify([{ sourceRevisionId, evidenceSpanId }]),
+          source.deletion_generation_observed,
+          createdAtMs,
+        );
+        this.database.run(
+          `INSERT INTO cg_operations (
+             operation_id, trigger_id, state, input_digest, permission_snapshot_json,
+             priority, interpretation_rounds, retry_count, due_at_ms, waiting_deadline_ms,
+             last_error_code, claim_token, claimed_at_ms, lease_until_ms, result_revision_id,
+             failure_code, created_at_ms, updated_at_ms, terminal_at_ms
+           ) VALUES (?, ?, 'completed', ?, NULL, 0, 0, 0, NULL, NULL, NULL, NULL, NULL, NULL,
+                     NULL, NULL, ?, ?, ?)`,
+          operationId,
+          triggerId,
+          `sha256:${proposalId}`,
+          createdAtMs,
+          createdAtMs,
+          createdAtMs,
+        );
+        this.database.run(
+          `INSERT INTO cg_proposals (
+             proposal_id, proposal_identity, operation_id, canonical_statement, statement_digest,
+             cognition_type, applicability_json, allowed_influence_json, temporal_validity,
+             effective_from_ms, expires_at_ms, uncertainty, assertion_status, disposition,
+             cognition_id, terminal_admission_decision_id, created_at_ms
+           ) VALUES (?, ?, ?, ?, ?, 'UserDecision', ?, '["RETRIEVAL","REASONING","PLANNING"]',
+                     ?, ?, ?, 1, 'SOURCE_ASSERTED_UNVERIFIED', 'DEFERRED', NULL, NULL, ?)`,
+          proposalId,
+          proposalIdentity,
+          operationId,
+          body.canonicalStatement as string,
+          createHash('sha256')
+            .update(body.canonicalStatement as string, 'utf8')
+            .digest('hex'),
+          JSON.stringify(payload.applicability),
+          temporal.kind,
+          temporal.effectiveFromMs,
+          temporal.expiresAtMs,
+          createdAtMs,
+        );
+        this.database.run(
+          `INSERT INTO cg_judgment_standard_proposal_payloads (
+             proposal_id, semantic_form, payload_version, payload_json, canonical_digest, created_at_ms
+           ) VALUES (?, 'JUDGMENT_STANDARD_V1', 1, ?, ?, ?)`,
+          proposalId,
+          JSON.stringify(payload),
+          payloadDigest,
+          createdAtMs,
+        );
+        return;
+      }
       case 'REVISION': {
         const encoded = Buffer.from(body.uncertaintyF64Be as string, 'base64url');
         const uncertainty = encoded.readDoubleBE(0);

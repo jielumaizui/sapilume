@@ -59,6 +59,10 @@
       "types": "./src/adapters/loopback-http/contracts/hive.ts",
       "import": "./dist/adapters/loopback-http/contracts/hive.js"
     },
+    "./control-center/judgment-contract": {
+      "types": "./src/adapters/loopback-http/contracts/judgment.ts",
+      "import": "./dist/adapters/loopback-http/contracts/judgment.js"
+    },
     "./control-center/context-contract": {
       "types": "./src/adapters/loopback-http/contracts/context.ts",
       "import": "./dist/adapters/loopback-http/contracts/context.js"

@@ -364,6 +364,44 @@ export class CognitionSourceDeletionRepository {
       // the canonical copy itself, so its affected-row count proves both
       // existence and completion without repeating the same 10k evidence join.
       if (evidence < rows.length) throw new CognitionStateCorrupt();
+      const expectedStandardPayloads = this.db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count
+         FROM json_each(?) AS item
+         JOIN cg_judgment_standard_payloads AS standard
+           ON standard.cognitive_revision_id = json_extract(item.value, '$.expectedRevisionId')`,
+        payload,
+      )?.count;
+      if (!Number.isSafeInteger(expectedStandardPayloads) || expectedStandardPayloads === undefined || expectedStandardPayloads < 0) {
+        throw new CognitionStateCorrupt();
+      }
+      const admittedStandardRevisions = this.db.get<{ count: number }>(
+        `SELECT COUNT(*) AS count
+         FROM json_each(?) AS item
+         WHERE EXISTS (
+           SELECT 1 FROM cg_admission_decisions AS decision
+           WHERE decision.result_revision_id = json_extract(item.value, '$.expectedRevisionId')
+             AND decision.reason_code = 'DIRECT_USER_NORM'
+         )`,
+        payload,
+      )?.count;
+      if (admittedStandardRevisions !== expectedStandardPayloads) throw new CognitionStateCorrupt();
+      const copiedStandardPayloads = this.db.run(
+        `INSERT INTO cg_judgment_standard_payloads (
+           cognitive_revision_id, semantic_form, command_id, payload_version,
+           payload_json, canonical_digest, norm_source_revision_id,
+           norm_evidence_span_id, material_applicability_covered, created_at_ms
+         )
+         SELECT json_extract(item.value, '$.nextRevisionId'), standard.semantic_form,
+                NULL, standard.payload_version, standard.payload_json,
+                standard.canonical_digest, standard.norm_source_revision_id,
+                standard.norm_evidence_span_id, standard.material_applicability_covered, ?
+         FROM json_each(?) AS item
+         JOIN cg_judgment_standard_payloads AS standard
+           ON standard.cognitive_revision_id = json_extract(item.value, '$.expectedRevisionId')`,
+        input.createdAtMs,
+        payload,
+      ).changes;
+      if (copiedStandardPayloads !== expectedStandardPayloads) throw new CognitionStateCorrupt();
       const changed = this.db.run(
         `UPDATE cg_cognitions AS cognition
          SET current_revision_id = json_extract(item.value, '$.nextRevisionId'),

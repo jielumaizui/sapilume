@@ -70,8 +70,8 @@ export const mutations = [
   {
     name: 'portable restored Cognition remains in the canonical re-export path',
     target: 'apps/core/src/adapters/sqlite/cognition-portable-export-repository.ts',
-    search: '      FROM cg_cognitions ORDER BY json_array(cognition_id) COLLATE BINARY',
-    replacement: '      FROM cg_cognitions WHERE 0 ORDER BY json_array(cognition_id) COLLATE BINARY',
+    search: '      FROM cg_cognitions cognition\n      WHERE NOT EXISTS (',
+    replacement: '      FROM cg_cognitions cognition\n      WHERE 0 AND NOT EXISTS (',
     suite: 'src/composition/portable-staging-restore.test.ts',
   },
   {

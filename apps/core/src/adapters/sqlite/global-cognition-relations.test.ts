@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { judgmentStandardPayloadDigest } from '../../modules/cognition/judgment-standard-digest.js';
 import {
-  createGlobalCognitionTestHarness,
   broadApplicability,
-  createHash,
   CognitionStateCorrupt,
+  createGlobalCognitionTestHarness,
+  createHash,
   insertFinalRevision,
   sourceDeletionSnapshot,
 } from '../../test-support/global-cognition-test-support.js';
@@ -191,8 +192,48 @@ describe('global Cognition relations', () => {
        VALUES ('span-2', 'evidence-2', 0, 4, ?, 1)`,
       createHash('sha256').update('test').digest('hex'),
     );
-    insertFinalRevision(repository, 'exclusive', 'exclusive-r1', 'WorldClaim');
+    insertFinalRevision(repository, 'exclusive', 'exclusive-r1', 'UserDecision');
     insertFinalRevision(repository, 'mixed', 'mixed-r1', 'WorldClaim');
+    const judgmentPayload = {
+      trigger: { decisionDomain: 'test', situationSummary: 'test', requiredCues: ['test'], excludedCues: [] },
+      judgmentMoves: [{ kind: 'CHECK', prompt: 'test', materiality: 'REQUIRED' }],
+      evidenceRequirements: [
+        {
+          role: 'SUPPORT',
+          description: 'test',
+          acceptableSourceKindIds: ['USER_COMMAND'],
+          minIndependentGroups: 1,
+          requiresObjectiveObservation: false,
+        },
+      ],
+      applicability: broadApplicability,
+      recommendedObservation: null,
+    } as const;
+    database.run(
+      `INSERT INTO se_user_command_receipts (
+         command_id, feedback_id, typed_kind, source_id, source_revision_id,
+         evidence_span_id, command_fingerprint, created_at_ms
+       ) VALUES ('standard-command', NULL, 'JUDGMENT_STANDARD_COMMAND_V1', 'source-1',
+                 'source-revision-1', 'span-1', ?, 3)`,
+      'a'.repeat(64),
+    );
+    database.run(
+      `INSERT INTO cg_judgment_standard_payloads (
+         cognitive_revision_id, semantic_form, command_id, payload_version, payload_json,
+         canonical_digest, norm_source_revision_id, norm_evidence_span_id,
+         material_applicability_covered, created_at_ms
+       ) VALUES ('exclusive-r1', 'JUDGMENT_STANDARD_V1', 'standard-command', 1, ?, ?,
+                 'source-revision-1', 'span-1', 1, 3)`,
+      JSON.stringify(judgmentPayload),
+      judgmentStandardPayloadDigest(judgmentPayload),
+    );
+    database.run(
+      `INSERT INTO cg_admission_decisions (
+         admission_decision_id, operation_id, proposal_id, decision, reason_code,
+         result_cognition_id, result_revision_id, created_at_ms
+       ) VALUES ('standard-admission', 'operation-1', NULL, 'ACCEPT', 'DIRECT_USER_NORM',
+                 'exclusive', 'exclusive-r1', 3)`,
+    );
     database.run(
       `INSERT INTO se_evidence_spans
          (evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte, quote_sha256, created_at_ms)
@@ -218,7 +259,7 @@ describe('global Cognition relations', () => {
       expect.objectContaining({
         cognitionId: 'exclusive',
         currentRevisionId: 'exclusive-r1',
-        cognitionType: 'WorldClaim',
+        cognitionType: 'UserDecision',
         basisCount: 2,
       }),
     ]);
@@ -279,6 +320,15 @@ describe('global Cognition relations', () => {
       relation: 'RETRACTS',
     });
     expect(
+      database.get(
+        `SELECT payload.command_id, payload.canonical_digest
+         FROM cg_cognitions AS cognition
+         JOIN cg_judgment_standard_payloads AS payload
+           ON payload.cognitive_revision_id = cognition.current_revision_id
+         WHERE cognition.cognition_id = 'exclusive'`,
+      ),
+    ).toEqual({ command_id: null, canonical_digest: judgmentStandardPayloadDigest(judgmentPayload) });
+    expect(
       database.get<{ count: number }>(
         `SELECT COUNT(*) AS count FROM cg_revision_evidence
        WHERE cognitive_revision_id <> 'exclusive-r1'
@@ -287,6 +337,32 @@ describe('global Cognition relations', () => {
          )`,
       )?.count,
     ).toBe(2);
+  });
+
+  it('fails an exclusive Source retraction when a direct standard lost its payload companion', () => {
+    const { database, repository } = setup();
+    insertFinalRevision(repository, 'standard', 'standard-r1', 'UserDecision');
+    database.run(
+      `INSERT INTO cg_admission_decisions (
+         admission_decision_id, operation_id, proposal_id, decision, reason_code,
+         result_cognition_id, result_revision_id, created_at_ms
+       ) VALUES ('missing-standard-admission', 'operation-1', NULL, 'ACCEPT', 'DIRECT_USER_NORM',
+                 'standard', 'standard-r1', 3)`,
+    );
+    const snapshot = sourceDeletionSnapshot(repository, ['source-revision-1']);
+
+    expect(() =>
+      repository.retractExclusiveSourceCognitions({
+        operationId: 'operation-1',
+        items: snapshot.items,
+        createdAtMs: 4,
+      }),
+    ).toThrow(CognitionStateCorrupt);
+    expect(database.get(`SELECT current_revision_id, lifecycle_state FROM cg_cognitions WHERE cognition_id = 'standard'`)).toEqual({
+      current_revision_id: 'standard-r1',
+      lifecycle_state: 'ACTIVE',
+    });
+    expect(database.get(`SELECT COUNT(*) AS count FROM cg_revisions WHERE cognition_id = 'standard'`)).toEqual({ count: 1 });
   });
 
   it('keyset-pages exclusive Source candidates and fails closed on a missing statement-size scalar', () => {

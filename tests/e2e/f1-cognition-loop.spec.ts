@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import type { CognitionDetailResponse } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
 import { SOURCE_DELETE_STATUS_ROUTE } from '../../apps/control-center/src/api/sources-client';
 import { routeFetchViaPage } from './browser-fetch';
@@ -790,7 +791,7 @@ test('same-kind Inspector navigation isolates entity state and late asynchronous
     const page = await context.newPage();
     await openReadyControlCenter(page);
 
-    const detailResponse = (cognitionId: string, statement: string, contextPackId: string) => ({
+    const detailResponse = (cognitionId: string, statement: string, contextPackId: string): CognitionDetailResponse => ({
       cognitionId,
       cognitiveRevisionId: `revision-${cognitionId}`,
       statement,
@@ -806,6 +807,7 @@ test('same-kind Inspector navigation isolates entity state and late asynchronous
       evidenceRefs: [],
       contextPackId,
       quality: { freshness: 'FRESH', findings: [], findingCount: 0, findingsTruncated: false, evaluatedAtMs: 1 },
+      judgmentStandard: null,
     });
     const navigateWithinSpa = async (path: string) => {
       await page.evaluate((nextPath) => {

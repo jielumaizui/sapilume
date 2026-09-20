@@ -15,7 +15,9 @@ import { evolutionText } from '../../i18n/evolution';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { useSession } from '../../session/SessionProvider';
 import { observeDurableOperation } from '../durable-operation-observation';
+import { JudgmentStandardEditor } from '../cognition-workshop/JudgmentStandardEditor';
 import { ContextEvidenceLinks } from './ContextEvidenceLinks';
+import { JudgmentStandardDetails } from '../cognition/JudgmentStandardDetails';
 
 type DirectAction = 'CORRECT' | 'FORGET';
 type CognitionCommandReceipt = Awaited<ReturnType<typeof workshopClient.submitCognitionCommand>>;
@@ -123,6 +125,10 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
     const resume = cognitionCommandResume(cognitionId, session.sessionId);
     if (resume === null) return;
     const { command } = resume;
+    if (detail.judgmentStandard !== null && command.action === 'CORRECT') {
+      forgetCognitionCommand(cognitionId, command.idempotencyKey);
+      return;
+    }
     setAction(command.action);
     if (command.action === 'CORRECT') {
       setCorrection(command.commandText);
@@ -329,10 +335,18 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
           )}
         </section>
       )}
+      {detail.judgmentStandard === null ? null : (
+        <>
+          <JudgmentStandardDetails standard={detail.judgmentStandard} locale={locale} />
+          <JudgmentStandardEditor locale={locale} initial={detail.judgmentStandard} onSaved={() => setRefresh((value) => value + 1)} />
+        </>
+      )}
       <div className={inspector.actionRow} aria-label={actionText.cognitionActionsLabel[locale]}>
-        <button type="button" disabled={processing} onClick={() => setAction('CORRECT')}>
-          {actionText.cognitionCorrect[locale]}
-        </button>
+        {detail.judgmentStandard === null ? (
+          <button type="button" disabled={processing} onClick={() => setAction('CORRECT')}>
+            {actionText.cognitionCorrect[locale]}
+          </button>
+        ) : null}
         <button type="button" disabled={processing} onClick={() => setAction('FORGET')}>
           {actionText.cognitionForget[locale]}
         </button>

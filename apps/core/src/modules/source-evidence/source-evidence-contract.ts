@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import type { SourceParserId } from './source-import-formats.js';
+import { SourceKindSchema } from './source-kind-contract.js';
 import type { SourceParseWarning } from './source-parsers.js';
 import type { SourceSpanNativeLocator } from './source-span-locators.js';
 
-export const SourceKindSchema = z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']);
-export type SourceKind = z.infer<typeof SourceKindSchema>;
+export { SourceKindSchema } from './source-kind-contract.js';
+export type { SourceKind } from './source-kind-contract.js';
 
 export const SourceLifecycleStateSchema = z.enum(['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']);
 export type SourceLifecycleState = z.infer<typeof SourceLifecycleStateSchema>;

@@ -1,4 +1,5 @@
 import { runE2EWithCleanup } from './process-message';
+import type { CognitionDetailResponse } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
 import type { Page, TestInfo } from '@playwright/test';
 import {
   agentCard,
@@ -145,7 +146,8 @@ test('a restored browser session requires explicit confirmation before replaying
             evidenceRefs: [],
             contextPackId: null,
             quality: { freshness: 'FRESH', findings: [], findingCount: 0, findingsTruncated: false, evaluatedAtMs: 1 },
-          }),
+            judgmentStandard: null,
+          } satisfies CognitionDetailResponse),
         });
       });
       await page.route('**/api/v1/cognition-commands', async (route) => {

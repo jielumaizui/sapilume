@@ -29,6 +29,7 @@ import {
 } from '../../../modules/cognition/cognition-workshop-contract.js';
 import { ReadModelMetaSchema } from './read-model.js';
 import { COGNITION_QUALITY_FINDING_KINDS, COGNITION_QUALITY_OBJECT_KINDS } from '../../../modules/cognition/cognition-quality-contract.js';
+import { JudgmentStandardViewSchema } from './judgment.js';
 
 export const WorkshopRowSchema = z
   .object({
@@ -289,6 +290,7 @@ export const WorkshopDetailResponseSchema = z
       .nullable(),
     artifacts: z.array(WorkshopArtifactSchema).max(COGNITION_WORKSHOP_PAGE_MAX),
     nextCursor: z.string().min(1).max(COGNITION_WORKSHOP_CURSOR_MAX_CHARS).nullable(),
+    judgmentStandard: JudgmentStandardViewSchema.nullable(),
   })
   .strict();
 export type WorkshopDetailResponse = z.infer<typeof WorkshopDetailResponseSchema>;

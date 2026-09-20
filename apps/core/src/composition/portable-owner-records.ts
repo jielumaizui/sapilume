@@ -30,6 +30,7 @@ export const PORTABLE_RECORD_TYPES: Readonly<Record<PortableOwnerId, readonly st
     'COLLECTION',
     'COLLECTION_EDGE',
     'COLLECTION_ITEM',
+    'JUDGMENT_STANDARD_PROPOSAL',
     'RELATION',
     'REVISION',
     'REVISION_EVIDENCE',
@@ -432,6 +433,18 @@ function* cognitionDefinitions(port: CognitionPortableExportReadPort, origins: P
       collectionId: item.collectionId,
       createdAtMs: item.createdAtMs,
       itemSeq: item.itemSeq,
+    });
+  }
+  for (const proposal of port.judgmentStandardProposals()) {
+    yield definition('JUDGMENT_STANDARD_PROPOSAL', [proposal.portableStandardId], {
+      canonicalStatement: proposal.canonicalStatement,
+      createdAtMs: proposal.createdAtMs,
+      evidenceSpanId: proposal.evidenceSpanId,
+      payload: proposal.payload,
+      payloadDigest: proposal.payloadDigest,
+      portableStandardId: proposal.portableStandardId,
+      sourceRevisionId: proposal.sourceRevisionId,
+      temporalValidity: proposal.temporalValidity,
     });
   }
   for (const relation of port.relations()) {

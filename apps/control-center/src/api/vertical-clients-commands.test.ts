@@ -597,6 +597,7 @@ describe('vertical clients F1-02 commands', () => {
           failure: null,
           artifacts: [],
           nextCursor: null,
+          judgmentStandard: null,
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
       ),

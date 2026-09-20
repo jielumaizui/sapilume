@@ -5,6 +5,8 @@ import {
   CognitionTypeSchema,
   TemporalValiditySchema,
 } from '../modules/cognition/cognition-domain-contract.js';
+import { JudgmentStandardPayloadV1Schema } from '../modules/cognition/judgment-standard-contract.js';
+import { judgmentStandardPayloadDigest } from '../modules/cognition/judgment-standard-digest.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { PortableArchiveRelationshipList, PortableArchiveRelationshipMap } from './portable-archive-relationship-index.js';
 import {
@@ -144,6 +146,10 @@ export class PortableArchiveRelationships {
     readonly collectionId: string;
     readonly cognitionId: string;
   }>;
+  private readonly judgmentStandardProposals: PortableArchiveRelationshipMap<{
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+  }>;
   private readonly collectionEdges: PortableArchiveRelationshipMap<{
     readonly parentCollectionId: string;
     readonly childCollectionId: string;
@@ -179,6 +185,7 @@ export class PortableArchiveRelationships {
     this.topicMemberships = new PortableArchiveRelationshipList(index, 'topic-memberships');
     this.collections = new PortableArchiveRelationshipMap(index, 'collections');
     this.collectionItems = new PortableArchiveRelationshipList(index, 'collection-items');
+    this.judgmentStandardProposals = new PortableArchiveRelationshipMap(index, 'judgment-standard-proposals');
     this.collectionEdges = new PortableArchiveRelationshipMap(index, 'collection-edges');
     this.contentMetadata = new PortableArchiveRelationshipMap(index, 'content-metadata');
   }
@@ -440,6 +447,26 @@ export class PortableArchiveRelationships {
         )
           invalid();
         this.cognitions.set(id, currentRevisionId);
+        return;
+      }
+      if (recordType === 'JUDGMENT_STANDARD_PROPOSAL') {
+        const portableStandardId = stringValue(body.portableStandardId, 512);
+        const sourceRevisionId = stringValue(body.sourceRevisionId, 512);
+        const evidenceSpanId = stringValue(body.evidenceSpanId, 512);
+        const payload = JudgmentStandardPayloadV1Schema.safeParse(body.payload);
+        const temporalValidity = TemporalValiditySchema.safeParse(body.temporalValidity);
+        if (
+          this.judgmentStandardProposals.has(portableStandardId) ||
+          !validText(stringValue(body.canonicalStatement, 16 * 1024 * 1024), 16 * 1024 * 1024) ||
+          !payload.success ||
+          !validSha256(body.payloadDigest) ||
+          judgmentStandardPayloadDigest(payload.data) !== body.payloadDigest ||
+          !temporalValidity.success ||
+          !validNonnegative(numberValue(body.createdAtMs))
+        ) {
+          invalid();
+        }
+        this.judgmentStandardProposals.set(portableStandardId, { sourceRevisionId, evidenceSpanId });
         return;
       }
       if (recordType === 'REVISION') {
@@ -744,6 +771,15 @@ export class PortableArchiveRelationships {
     for (const member of this.topicMemberships) if (!this.topics.has(member.topicId) || !this.cognitions.has(member.cognitionId)) invalid();
     for (const collection of this.collections.values()) if (collection.authorizedByUserId !== this.userId) invalid();
     for (const item of this.collectionItems) if (!this.collections.has(item.collectionId) || !this.cognitions.has(item.cognitionId)) invalid();
+    for (const proposal of this.judgmentStandardProposals.values()) {
+      const evidenceId = this.evidenceSpans.get(proposal.evidenceSpanId);
+      if (
+        !this.sourceRevisions.has(proposal.sourceRevisionId) ||
+        evidenceId === undefined ||
+        this.evidence.get(evidenceId)?.sourceRevisionId !== proposal.sourceRevisionId
+      )
+        invalid();
+    }
     this.assertCollectionGraphAcyclic();
     for (const metadata of this.contentMetadata.values()) if (metadata.hasPayload !== metadata.seen) invalid();
   }

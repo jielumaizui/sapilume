@@ -83,18 +83,6 @@
       }
     ]
   },
-  "apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx": {
-    "sourceSha256": "af9a63d7cae780f0586f531da2ce950c7d7a20f4cb979da6bdb918e0ff436ec2",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-cognition-loop.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('dialog', { name: 'Cognition Workshop' })).toBeVisible();",
-          "await expect(correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true })).toHaveValue('A local draft');"
-        ]
-      }
-    ]
-  },
   "apps/control-center/src/features/diagnostics/DiagnosticsPanels.tsx": {
     "sourceSha256": "fa00a7e1b353e50157f3aaa434699a7162d0c46e74d3432051324d030bbb1c9a",
     "evidence": [
@@ -164,18 +152,6 @@
         "assertionMarkers": [
           "await expect(warning.getByRole('spinbutton', { name: 'Storage warning threshold' })).toBeVisible();",
           "await expect(page.getByRole('heading', { name: '离线帮助' })).toBeVisible();"
-        ]
-      }
-    ]
-  },
-  "apps/control-center/src/i18n/cognition-actions.ts": {
-    "sourceSha256": "a31a05a9c2205d6a348247a8e93406596e7af223faab3d6d3df4ad10369f4a8b",
-    "evidence": [
-      {
-        "path": "tests/e2e/f1-cognition-loop.spec.ts",
-        "assertionMarkers": [
-          "const correctionDialog = page.getByRole('dialog', { name: 'Correct cognition' });",
-          "await expect(correctionDialog.getByRole('textbox', { name: 'Corrected statement', exact: true })).toHaveValue('A local draft');"
         ]
       }
     ]

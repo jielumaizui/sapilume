@@ -103,6 +103,18 @@ export interface PortableCognitionCollectionEdgeRecord {
   readonly createdAtMs: number;
 }
 
+/** Current structured standard exported as an untrusted, readmission-only proposal. */
+export interface PortableJudgmentStandardProposalRecord {
+  readonly portableStandardId: string;
+  readonly canonicalStatement: string;
+  readonly payload: Readonly<Record<string, unknown>>;
+  readonly payloadDigest: string;
+  readonly temporalValidity: Readonly<Record<string, unknown>>;
+  readonly sourceRevisionId: string;
+  readonly evidenceSpanId: string;
+  readonly createdAtMs: number;
+}
+
 /** Snapshot-only Cognition seam; work, admission, quality and projection tables never cross it. */
 export interface CognitionPortableExportReadPort {
   originFacts(): Iterable<PortableCognitionOriginFact>;
@@ -116,4 +128,5 @@ export interface CognitionPortableExportReadPort {
   collections(): Iterable<PortableCognitionCollectionRecord>;
   collectionItems(): Iterable<PortableCognitionCollectionItemRecord>;
   collectionEdges(): Iterable<PortableCognitionCollectionEdgeRecord>;
+  judgmentStandardProposals(): Iterable<PortableJudgmentStandardProposalRecord>;
 }

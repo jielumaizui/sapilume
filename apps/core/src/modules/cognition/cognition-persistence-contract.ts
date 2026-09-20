@@ -8,22 +8,22 @@ import type {
   SourceDistillationContext,
 } from '../source-evidence/source-evidence-contract.js';
 import type { ExactQuoteResolution } from '../source-evidence/source-evidence-persistence-contract.js';
+import type { CognitionConsolidationJudgment, CognitionConsolidationPersistence } from './cognition-consolidation-contract.js';
 import type {
   CognitionChannel,
-  CognitionLexicalProjection,
   CognitionCommandKind,
-  CognitionOperationState,
+  CognitionLexicalProjection,
   CognitionOperationKind,
+  CognitionOperationState,
   CognitionPermissionSnapshot,
   CognitionTargetHint,
   CognitionTargetSpanRef,
-  ExplicitCommandResult,
   CognitionTriggerKind,
+  ExplicitCommandResult,
 } from './cognition-contract.js';
-import type { CognitionConsolidationJudgment, CognitionConsolidationPersistence } from './cognition-consolidation-contract.js';
 import type {
-  ApplicabilityProfile,
   AllowedInfluence,
+  ApplicabilityProfile,
   CognitionAdmissionReasonCode,
   CognitionRelationJudgment,
   CognitionRelationType,
@@ -32,13 +32,16 @@ import type {
   TemporalValidity,
 } from './cognition-domain-contract.js';
 import type { CognitionMultiHeadMergeInsert, CognitionSuccessorInsert } from './cognition-revision-commit-contract.js';
+
 export type {
   CognitionMultiHeadMergeInsert,
   CognitionRevisionEvidenceLinkInsert,
   CognitionSuccessorInsert,
 } from './cognition-revision-commit-contract.js';
+
 import type { CognitionModelPort } from './cognition-model-port.js';
 import type { CognitionModelPreparation } from './cognition-model-preparation.js';
+
 export type { CognitionModelPreparation } from './cognition-model-preparation.js';
 
 export interface CognitionTriggerInsert {
@@ -311,7 +314,7 @@ export interface CognitionProposalRecord extends Omit<CognitionProposalInsert, '
 export interface CognitionAdmissionDecisionInsert {
   readonly admissionDecisionId: string;
   readonly operationId: string;
-  readonly proposalId: string;
+  readonly proposalId: string | null;
   readonly decision: 'ACCEPT' | 'REJECT' | 'DUPLICATE' | 'MERGE' | 'DEFERRED';
   readonly reasonCode: CognitionAdmissionReasonCode;
   readonly explanation: string | null;
@@ -692,6 +695,10 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   getRevisionHead(revisionId: string): CognitionRevisionHeadRecord | null;
   /** The current head of one cognition (null when the cognition is unknown). */
   getCurrentHead(cognitionId: string): CognitionRevisionHeadRecord | null;
+  /** Whether a revision is owned by the structured JudgmentStandard correction path. */
+  hasJudgmentStandardPayload(revisionId: string): boolean;
+  /** Copies an unchanged structured payload onto its generic RETRACTS successor. */
+  copyJudgmentStandardPayloadForRetraction(sourceRevisionId: string, targetRevisionId: string, createdAtMs: number): boolean;
   /** The raw BASIS links of one revision (span + source revision ids). */
   listRevisionBasisRefs(revisionId: string): readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string }[];
   /** All provenance links, preserving BASIS/SUPPORT for F1-10 re-evaluation. */

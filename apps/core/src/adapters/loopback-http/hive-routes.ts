@@ -18,7 +18,7 @@ import {
 import type { VerticalRouteContext } from './route-context.js';
 
 type HiveRouteContext = VerticalRouteContext<
-  'cognition' | 'cognitionQuality' | 'cognitionHiveReadModel' | 'cognitionMocReadModel' | 'context' | 'readModelStatus',
+  'cognition' | 'judgmentStandards' | 'cognitionQuality' | 'cognitionHiveReadModel' | 'cognitionMocReadModel' | 'context' | 'readModelStatus',
   'requireWebSession'
 >;
 
@@ -121,6 +121,7 @@ export function registerHiveRoutes(context: HiveRouteContext): void {
       evidenceRefs: detail.basis,
       contextPackId: options.context.latestPackForCognition(detail.revision.cognitionId),
       quality: options.cognitionQuality.inspectCognition(detail.revision.cognitionId),
+      judgmentStandard: options.judgmentStandards.read(detail.revision.cognitionId),
     });
   });
 

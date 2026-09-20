@@ -5,6 +5,7 @@ type StackBoundServerOptions = Pick<
   ControlCenterServerOptions,
   | 'sessions'
   | 'userControl'
+  | 'p5Settings'
   | 'dataLifecycle'
   | 'evolution'
   | 'agentRuntime'
@@ -23,6 +24,7 @@ type StackBoundServerOptions = Pick<
   | 'portableArchive'
   | 'sourceEvidence'
   | 'cognition'
+  | 'judgmentStandards'
   | 'cognitionQuality'
   | 'cognitionLexicalIndex'
   | 'cognitionVectorGeneration'
@@ -45,6 +47,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
   return {
     sessions: stack.sessions,
     userControl: stack.userControl,
+    p5Settings: stack.p5Settings,
     dataLifecycle: stack.dataLifecycle,
     evolution: stack.evolution,
     agentRuntime: stack.agentRuntime,
@@ -63,6 +66,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     portableArchive: stack.portableArchive,
     sourceEvidence: stack.sourceEvidence,
     cognition: stack.cognition,
+    judgmentStandards: stack.judgmentStandards,
     cognitionQuality: stack.cognitionQuality,
     cognitionLexicalIndex: stack.cognitionLexicalIndex,
     cognitionVectorGeneration: stack.cognitionVectorGeneration,

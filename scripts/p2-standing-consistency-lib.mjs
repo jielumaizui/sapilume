@@ -1,5 +1,8 @@
 import { execFileSync } from 'node:child_process';
 import { validateP206IClosurePredicateV3, validateP206IReleaseBoundary } from './p2-standing-closure-predicate-v3.mjs';
+import { p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
+
+export { p5Summary } from './p5-standing-consistency-lib.mjs';
 
 export function isFirstParentAncestor(root, ancestor, descendant, strict) {
   if (strict && ancestor === descendant) return false;
@@ -251,11 +254,18 @@ function p4Summary(execution) {
 
 export function canonicalStandingFromManifest(manifest, { p206iClosed = false } = {}) {
   const migrationMax = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
+  const p5 = manifest.p5_execution === undefined ? null : p5Summary(manifest.p5_execution);
   const p4 = manifest.p4_execution === undefined ? null : p4Summary(manifest.p4_execution);
   const p3 = manifest.p3_execution === undefined ? null : p3Summary(manifest.p3_execution);
   const reliability = reliabilitySummary(manifest.p2_06_reliability, p206iClosed);
-  const currentSlice = p4?.currentSlice ?? p3?.currentSlice ?? reliability?.currentSlice ?? manifest.current_slice;
-  const nextSlice = p4?.nextSlice ?? p3?.nextSlice ?? reliability?.nextSlice ?? manifest.next_slice;
+  const currentSlice =
+    manifest.p5_execution === undefined
+      ? (p4?.currentSlice ?? p3?.currentSlice ?? reliability?.currentSlice ?? manifest.current_slice)
+      : (p5?.currentSlice ?? 'INVALID_P5_EXECUTION');
+  const nextSlice =
+    manifest.p5_execution === undefined
+      ? (p4?.nextSlice ?? p3?.nextSlice ?? reliability?.nextSlice ?? manifest.next_slice)
+      : (p5?.nextSlice ?? 'INVALID_P5_EXECUTION');
   return `${currentSlice} / ${nextSlice} / SAPILUME_GLOBAL_V1_0001_TO_${migrationMax} / ${manifest.connector_contract}`;
 }
 
@@ -271,12 +281,18 @@ function projectsCurrentStanding(text, canonicalStanding) {
 export function currentStandingBlock(manifest) {
   const migrationMaximum = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
   return {
-    schemaVersion: manifest.p4_execution === undefined ? 'sapilume.current-standing.v6' : 'sapilume.current-standing.v7',
+    schemaVersion:
+      manifest.p5_execution !== undefined
+        ? 'sapilume.current-standing.v8'
+        : manifest.p4_execution === undefined
+          ? 'sapilume.current-standing.v6'
+          : 'sapilume.current-standing.v7',
     currentSlice: manifest.current_slice,
     nextSlice: manifest.next_slice,
     migrationRange: `0001-${migrationMaximum}`,
     connectorContract: manifest.connector_contract,
-    localSliceStatus: manifest.p4_execution?.local_slice_status ?? manifest.p3_execution?.local_slice_status ?? null,
+    localSliceStatus:
+      manifest.p5_execution?.local_slice_status ?? manifest.p4_execution?.local_slice_status ?? manifest.p3_execution?.local_slice_status ?? null,
   };
 }
 
@@ -383,6 +399,8 @@ export function validateP2Standing(snapshot) {
   const migrationMax = migrationMatch ? Number(migrationMatch[1]) : undefined;
   const connectorMatch = manifest.connector_contract?.match(CONNECTOR);
   const connectorVersion = connectorMatch ? Number(connectorMatch[1]) : undefined;
+  const p5 = manifest.p5_execution === undefined ? null : p5Summary(manifest.p5_execution);
+  const p5Active = manifest.p5_execution !== undefined;
   const p3 = manifest.p3_execution === undefined ? null : p3Summary(manifest.p3_execution);
   const p3Active = manifest.p3_execution !== undefined;
   const p4 = manifest.p4_execution === undefined ? null : p4Summary(manifest.p4_execution);
@@ -393,7 +411,12 @@ export function validateP2Standing(snapshot) {
   const reliability = manifest.p2_06_reliability === undefined ? undefined : reliabilitySummary(manifest.p2_06_reliability, p206iClosed);
   const canonicalStanding = canonicalStandingFromManifest(manifest, { p206iClosed });
 
-  if (p4Active) {
+  if (p5Active) {
+    errors.push(...validateP5Execution(snapshot, manifest, p5, migrationMax, connectorVersion, validateRestoreSchemaClassification));
+    addError(errors, p4 !== null, 'manifest P4 history is invalid');
+    addError(errors, p3?.currentSlice === 'P3_LOCAL_IMPLEMENTED', 'manifest P3 history is not complete');
+    addError(errors, reliability !== null, 'manifest P2 reliability history is invalid');
+  } else if (p4Active) {
     addError(errors, p4 !== null, 'manifest P4 execution matrix is invalid');
     addError(errors, p3?.currentSlice === 'P3_LOCAL_IMPLEMENTED', 'manifest P3 history is not complete');
     addError(errors, reliability !== null, 'manifest P2 reliability history is invalid');
@@ -461,7 +484,7 @@ export function validateP2Standing(snapshot) {
       }),
     );
   }
-  const projectedCurrentSlice = p4?.currentSlice ?? p3?.currentSlice ?? reliability?.currentSlice ?? manifest.current_slice;
+  const projectedCurrentSlice = p5?.currentSlice ?? p4?.currentSlice ?? p3?.currentSlice ?? reliability?.currentSlice ?? manifest.current_slice;
   addError(errors, manifest.phase?.includes(projectedCurrentSlice), 'manifest phase does not project current_slice');
   addError(errors, manifest.product_source?.includes(projectedCurrentSlice), 'manifest product_source does not project current_slice');
   addError(errors, migrationMax !== undefined, 'manifest migration range is invalid');

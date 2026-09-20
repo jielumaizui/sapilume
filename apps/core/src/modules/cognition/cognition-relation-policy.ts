@@ -3,23 +3,23 @@ import type { EvidenceBundle } from '../source-evidence/source-evidence-contract
 import { COGNITION_RELATION_CANDIDATE_LIMIT, CognitionStateCorrupt, type CognitionTargetSpanRef } from './cognition-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import {
-  temporalValidityEquals,
-  canonicalTemporalValidity,
   type ApplicabilityProfile,
   type CognitionType,
+  canonicalTemporalValidity,
   type TemporalValidity,
+  temporalValidityEquals,
 } from './cognition-domain-contract.js';
 import type { CognitionModelCandidateRevision } from './cognition-model-port.js';
 import {
-  digestOfStatement,
-  proposalIdentityOf,
   type AdmittedInterpretation,
   type CognitionOrchestrationOwnerPort,
+  digestOfStatement,
   type ProposalDecision,
   type ProposalDecisionBatch,
+  type ProposalDecisionMerged,
   type ProposalDecisionNew,
   type ProposalDecisionReinforced,
-  type ProposalDecisionMerged,
+  proposalIdentityOf,
 } from './cognition-orchestration-internals.js';
 import type { CognitionOperationRecord, CognitionProposalRecord, CognitionRevisionHeadRecord } from './cognition-persistence-contract.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
@@ -79,6 +79,7 @@ export class CognitionRelationPolicy {
     const head = this.dependencies.repository.getRevisionHead(revisionId);
     if (
       head === null ||
+      this.dependencies.repository.hasJudgmentStandardPayload(revisionId) ||
       !head.isCurrentHead ||
       head.lifecycle !== 'ACTIVE' ||
       head.deleted ||
@@ -317,6 +318,7 @@ export class CognitionRelationPolicy {
         if (seen.has(candidate.revisionId)) continue;
         seen.add(candidate.revisionId);
         if (candidates.length >= COGNITION_RELATION_CANDIDATE_LIMIT) break;
+        if (this.dependencies.repository.hasJudgmentStandardPayload(candidate.revisionId)) continue;
         const projection = this.owner.readLexicalProjection(candidate.revisionId);
         if (projection === null) continue;
         candidates.push({
@@ -332,6 +334,7 @@ export class CognitionRelationPolicy {
   readFrozenRequestCandidates(revisionIds: readonly string[]): CognitionModelCandidateRevision[] | null {
     const candidates: CognitionModelCandidateRevision[] = [];
     for (const revisionId of revisionIds) {
+      if (this.dependencies.repository.hasJudgmentStandardPayload(revisionId)) return null;
       const projection = this.owner.readLexicalProjection(revisionId);
       if (projection === null) return null;
       candidates.push({ revisionId, statement: projection.statement, temporalValidity: projection.temporalValidity });

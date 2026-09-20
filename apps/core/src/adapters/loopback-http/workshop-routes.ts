@@ -84,7 +84,10 @@ export function qualityCursorMatchesStatuses(cursor: NonNullable<ReturnType<type
   return JSON.stringify(cursor.statuses) === JSON.stringify(statuses);
 }
 
-type WorkshopRouteContext = VerticalRouteContext<'cognition' | 'cognitionWorkshopReadModel' | 'commandRouter' | 'readModelStatus', 'requireWebSession'>;
+type WorkshopRouteContext = VerticalRouteContext<
+  'cognition' | 'cognitionWorkshopReadModel' | 'commandRouter' | 'judgmentStandards' | 'readModelStatus',
+  'requireWebSession'
+>;
 
 export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
   const { app, options, requireWebSession, sendError } = context;
@@ -216,7 +219,10 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
         limit: query.data.limit,
       });
       if (detail === null) return sendError(reply, 404, 'COGNITION_OPERATION_NOT_FOUND');
-      return WorkshopDetailResponseSchema.parse(detail);
+      return WorkshopDetailResponseSchema.parse({
+        ...detail,
+        judgmentStandard: options.judgmentStandards.readOperationResult(params.data.operationId),
+      });
     } catch (error) {
       if (error instanceof CognitionWorkshopCursorInvalid) {
         return sendError(reply, 400, 'WORKSHOP_CURSOR_INVALID');

@@ -1,9 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { CognitionStateCorrupt, type CognitionSubmitRequestSchema, normalizeStatementText, type CognitionTargetHint } from './cognition-contract.js';
-import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
+import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
+import {
+  CognitionCommandInvalid,
+  CognitionStateCorrupt,
+  type CognitionSubmitRequestSchema,
+  type CognitionTargetHint,
+  normalizeStatementText,
+} from './cognition-contract.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
 import { CognitionHeadConflict, isDirectCognitionCommand } from './cognition-orchestration-internals.js';
-import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
+import type { CognitionOperationRecord } from './cognition-persistence-contract.js';
 
 export class CognitionDirectCommandCoordinator {
   constructor(
@@ -22,6 +28,9 @@ export class CognitionDirectCommandCoordinator {
     const head = this.dependencies.repository.getCurrentHead(input.targetHint.cognitionId);
     if (head === null || !this.admission.headVisible(head)) {
       return { ...input.targetHint, expectedRevisionId: undefined };
+    }
+    if (input.kind === 'CORRECT' && this.repository.hasJudgmentStandardPayload(head.revisionId)) {
+      throw new CognitionCommandInvalid('Structured judgment standards require the judgment-standard correction command');
     }
     return { ...input.targetHint, expectedRevisionId: head.revisionId };
   }
@@ -111,6 +120,7 @@ export class CognitionDirectCommandCoordinator {
 
         const successorRevisionId = randomUUID();
         const now = Date.now();
+        const retractsJudgmentStandard = command.kind === 'FORGET' && this.repository.hasJudgmentStandardPayload(head.revisionId);
         this.repository.insertRevisionSuccessor({
           revisionId: successorRevisionId,
           cognitionId: head.cognitionId,
@@ -130,6 +140,9 @@ export class CognitionDirectCommandCoordinator {
           supportSpanRefs,
           createdAtMs: now,
         });
+        if (retractsJudgmentStandard && !this.repository.copyJudgmentStandardPayloadForRetraction(head.revisionId, successorRevisionId, now)) {
+          throw new CognitionStateCorrupt();
+        }
         if (!this.repository.compareAndSwapHead(head.cognitionId, target.expectedRevisionId, successorRevisionId, nextLifecycle)) {
           throw new CognitionHeadConflict();
         }

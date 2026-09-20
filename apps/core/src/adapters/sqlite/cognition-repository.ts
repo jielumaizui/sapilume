@@ -516,6 +516,40 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
     return this.getRevisionHead(row.current_revision_id);
   }
 
+  hasJudgmentStandardPayload(revisionId: string): boolean {
+    if (this.db.get('SELECT 1 FROM cg_judgment_standard_payloads WHERE cognitive_revision_id = ?', revisionId) !== undefined) return true;
+    if (
+      this.db.get(
+        `SELECT 1 FROM cg_admission_decisions
+         WHERE result_revision_id = ? AND reason_code = 'DIRECT_USER_NORM'`,
+        revisionId,
+      ) !== undefined
+    ) {
+      throw new CognitionStateCorrupt();
+    }
+    return false;
+  }
+
+  copyJudgmentStandardPayloadForRetraction(sourceRevisionId: string, targetRevisionId: string, createdAtMs: number): boolean {
+    return (
+      this.db.run(
+        `INSERT INTO cg_judgment_standard_payloads (
+           cognitive_revision_id, semantic_form, command_id, payload_version,
+           payload_json, canonical_digest, norm_source_revision_id,
+           norm_evidence_span_id, material_applicability_covered, created_at_ms
+         )
+         SELECT ?, semantic_form, NULL, payload_version, payload_json,
+                canonical_digest, norm_source_revision_id, norm_evidence_span_id,
+                material_applicability_covered, ?
+         FROM cg_judgment_standard_payloads
+         WHERE cognitive_revision_id = ?`,
+        targetRevisionId,
+        createdAtMs,
+        sourceRevisionId,
+      ).changes === 1
+    );
+  }
+
   insertSemanticRelation(record: CognitionSemanticRelationInsert): void {
     const symmetric = record.relation === 'CONTRADICTS' || record.relation === 'RELATED';
     const [fromRevisionId, toRevisionId] =

@@ -11,6 +11,7 @@ import {
   canonicalStandingFromManifest,
   currentStandingBlock,
   isFirstParentAncestor,
+  p5Summary,
   SUPERSEDED_MARKER,
   validateP2Standing,
   validateRestoreSchemaClassification,
@@ -620,6 +621,200 @@ test('projects P4 slices from the exact current matrix and rejects false complet
 
   status.p4_execution.local_slice_status['08'] = 'NOT_STARTED';
   assert.match(validateP2Standing(snapshot).join('\n'), /P4 execution matrix is invalid/u);
+});
+
+function p5Snapshot() {
+  const p4Candidate = 'a'.repeat(40);
+  const p4Tree = '1'.repeat(40);
+  const parent = 'c'.repeat(40);
+  const parentTree = '2'.repeat(40);
+  const result = 'e'.repeat(40);
+  const resultTree = '3'.repeat(40);
+  const blueprintInput = 'b'.repeat(40);
+  const recordDigest = 'f'.repeat(64);
+  const status = reliabilityStatus({ currentSlice: 'P5_01_IMPLEMENTED', nextSlice: 'P5_02_NOT_STARTED' });
+  status.phase = 'P5_01_IMPLEMENTED_PROJECTED';
+  status.product_source = 'P5_01_IMPLEMENTED_PROJECTED';
+  status.current_product_head = result;
+  status.migration = 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0043_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY';
+  status.connector_contract = 'CONNECTOR_V15';
+  status.p2_06_reliability = closedSnapshot().manifest.status.p2_06_reliability;
+  status.p2_06_reliability.local_slice_status.I = 'IN_PROGRESS';
+  status.p2_06_reliability.closureProductCommit = null;
+  status.p3_execution = {
+    local_slice_status: Object.fromEntries(['00', '01', '02', '03', '04', '05', '06'].map((slice) => [slice, IMPLEMENTED])),
+  };
+  status.p4_execution = {
+    local_slice_status: Object.fromEntries(['00', '01', '02', '03', '04', '05', '06', '07', '08'].map((slice) => [slice, IMPLEMENTED])),
+    restoreSchemaClassificationSha256: 'd'.repeat(64),
+    productExecutionRecord: 'docs/p4-execution-record.md',
+    platform_validation: { testedProductCommit: p4Candidate, testedProductTree: p4Tree },
+  };
+  status.p4_execution.local_slice_status['09'] = IN_PROGRESS;
+  const pendingMigration = { status: 'PENDING', version: null, slice: null, covered_by: null };
+  const dormantTrack = {
+    status: NOT_STARTED,
+    tested_product_commit: null,
+    tested_product_tree: null,
+    blueprint_input_commit: null,
+    evidence_refs: [],
+  };
+  status.p5_execution = {
+    schemaVersion: 'sapilume.p5-execution.v1',
+    entry_gate: {
+      disposition: 'SUPERSEDED_BY_USER',
+      p4_candidate_product_commit: p4Candidate,
+      p4_candidate_product_tree: p4Tree,
+    },
+    baseline: {
+      product_parent_commit: parent,
+      product_parent_tree: parentTree,
+      blueprint_input_commit: blueprintInput,
+      provider_snapshot_sha256: '9'.repeat(64),
+    },
+    local_slice_status: {
+      '00': IMPLEMENTED,
+      '01': IMPLEMENTED,
+      '02': NOT_STARTED,
+      '03': NOT_STARTED,
+      '04': NOT_STARTED,
+      '05': NOT_STARTED,
+      '06': NOT_STARTED,
+      '07': NOT_STARTED,
+      '08': NOT_STARTED,
+      '09': NOT_STARTED,
+    },
+    local_slice_receipts: {
+      '01': {
+        parent_product_commit: parent,
+        resulting_product_commit: result,
+        tested_product_tree: resultTree,
+        blueprint_input_commit: blueprintInput,
+        product_execution_record_sha256: recordDigest,
+      },
+    },
+    migration_version_by_logical_id: {
+      'P5-M1': { status: 'APPLIED', version: 43, slice: '01', covered_by: null },
+      'P5-M2': { ...pendingMigration },
+      'P5-M3': { ...pendingMigration },
+      'P5-M4': { ...pendingMigration },
+      'P5-M5': { ...pendingMigration },
+      'P5-M6': { ...pendingMigration },
+      'P5-M7': { ...pendingMigration },
+      'P5-M8': { ...pendingMigration },
+    },
+    migration_after_slice: { '00': 42, '01': 43, '02': null, '03': null, '04': null, '05': null, '06': null, '07': null, '08': null },
+    connector_contract: 'CONNECTOR_V15',
+    restoreSchemaClassificationSha256: 'd'.repeat(64),
+    productExecutionRecord: 'docs/p5-execution-record.md',
+    p5_09_tracks: Object.fromEntries(P5_TRACKS.map((track) => [track, structuredClone(dormantTrack)])),
+  };
+  const snapshot = reliabilitySnapshot(status);
+  snapshot.productHead = result;
+  snapshot.migrationIds = Array.from({ length: 43 }, (_, index) => index + 1);
+  snapshot.connectorVersion = 15;
+  snapshot.restoreSchemaClassification = {
+    ...closedSnapshot().restoreSchemaClassification,
+    sha256: 'd'.repeat(64),
+    registry: { ...closedSnapshot().restoreSchemaClassification.registry, schemaVersion: 43 },
+  };
+  snapshot.productTree = (commit) =>
+    new Map([
+      [p4Candidate, p4Tree],
+      [parent, parentTree],
+      [result, resultTree],
+    ]).get(commit) ?? null;
+  snapshot.productFirstParent = (commit) => (commit === result ? parent : null);
+  snapshot.productFileSha256 = (commit, path) => (commit === result && path === 'docs/p5-execution-record.md' ? recordDigest : null);
+  snapshot.isBlueprintAncestor = (commit) => commit === blueprintInput;
+  snapshot.p5EvidenceExists = () => true;
+  snapshot.currentDocuments.current = p3StandingDocument(status);
+  return snapshot;
+}
+
+const IMPLEMENTED = 'IMPLEMENTED';
+const NOT_STARTED = 'NOT_STARTED';
+const IN_PROGRESS = 'IN_PROGRESS';
+const P5_TRACKS = ['platform', 'synthetic_remote', 'real_remote', 'real_user'];
+
+test('projects P5 from one canonical owner and rejects fallback, skipped slices, premature migrations and mixed evidence', () => {
+  const snapshot = p5Snapshot();
+  const status = snapshot.manifest.status;
+  assert.deepEqual(p5Summary(status.p5_execution), {
+    currentSlice: 'P5_01_IMPLEMENTED',
+    nextSlice: 'P5_02_NOT_STARTED',
+    restoreSchemaVersion: 43,
+  });
+  assert.equal(currentStandingBlock(status).schemaVersion, 'sapilume.current-standing.v8');
+  assert.deepEqual(validateP2Standing(snapshot), []);
+
+  const p508InProgress = structuredClone(status.p5_execution);
+  for (const slice of ['02', '03', '04', '05', '06', '07']) {
+    p508InProgress.local_slice_status[slice] = IMPLEMENTED;
+    p508InProgress.migration_after_slice[slice] = 43;
+  }
+  p508InProgress.local_slice_status['08'] = IN_PROGRESS;
+  p508InProgress.migration_after_slice['08'] = null;
+  assert.deepEqual(p5Summary(p508InProgress), {
+    currentSlice: 'P5_08_IN_PROGRESS',
+    nextSlice: 'P5_09_NOT_STARTED',
+    restoreSchemaVersion: 43,
+  });
+
+  const execution = status.p5_execution;
+  const saved = structuredClone(execution);
+  delete execution.baseline.provider_snapshot_sha256;
+  assert.equal(canonicalStandingFromManifest(status).startsWith('P4_09_IN_PROGRESS'), false);
+  assert.match(validateP2Standing(snapshot).join('\n'), /P5 baseline is malformed/u);
+  status.p5_execution = structuredClone(saved);
+
+  status.p5_execution.local_slice_status['03'] = IMPLEMENTED;
+  assert.match(validateP2Standing(snapshot).join('\n'), /P5 execution matrix is invalid/u);
+  status.p5_execution = structuredClone(saved);
+  status.p5_execution.local_slice_status['01'] = IN_PROGRESS;
+  status.p5_execution.local_slice_status['02'] = IN_PROGRESS;
+  assert.match(validateP2Standing(snapshot).join('\n'), /P5 execution matrix is invalid/u);
+  status.p5_execution = structuredClone(saved);
+
+  status.p5_execution.migration_version_by_logical_id['P5-M2'] = { status: 'APPLIED', version: 44, slice: '02', covered_by: null };
+  assert.match(validateP2Standing(snapshot).join('\n'), /unfinished slice 02/u);
+  status.p5_execution = structuredClone(saved);
+  status.p5_execution.migration_version_by_logical_id['P5-M2'] = { status: 'OMITTED', version: null, slice: '01', covered_by: 'P5-M1' };
+  assert.match(validateP2Standing(snapshot).join('\n'), /mandatory and cannot be omitted/u);
+  status.p5_execution = structuredClone(saved);
+
+  status.p5_execution.local_slice_receipts['01'].parent_product_commit = '4'.repeat(40);
+  assert.match(validateP2Standing(snapshot).join('\n'), /parent does not continue/u);
+  status.p5_execution = structuredClone(saved);
+  status.p5_execution.local_slice_receipts['01'].tested_product_tree = '5'.repeat(40);
+  assert.match(validateP2Standing(snapshot).join('\n'), /tested tree does not match/u);
+  status.p5_execution = structuredClone(saved);
+  status.p5_execution.local_slice_receipts['01'].blueprint_input_commit = '6'.repeat(40);
+  assert.match(validateP2Standing(snapshot).join('\n'), /blueprint input/u);
+  status.p5_execution = structuredClone(saved);
+
+  const evidenceRef = '04-P5执行证据/P5-09/shared.json';
+  for (const track of P5_TRACKS) {
+    status.p5_execution.p5_09_tracks[track] = {
+      status: 'PASSED',
+      tested_product_commit: saved.local_slice_receipts['01'].resulting_product_commit,
+      tested_product_tree: saved.local_slice_receipts['01'].tested_product_tree,
+      blueprint_input_commit: saved.baseline.blueprint_input_commit,
+      evidence_refs: [`04-P5执行证据/P5-09/${track}.json`],
+    };
+  }
+  status.p5_execution.local_slice_status['02'] = IMPLEMENTED;
+  for (const slice of ['03', '04', '05', '06', '07', '08']) status.p5_execution.local_slice_status[slice] = IMPLEMENTED;
+  status.p5_execution.local_slice_status['09'] = IMPLEMENTED;
+  status.p5_execution.p5_09_tracks.real_user.tested_product_commit = '7'.repeat(40);
+  assert.match(validateP2Standing(snapshot).join('\n'), /passed tracks do not share one exact candidate identity/u);
+  status.p5_execution.p5_09_tracks.real_user.tested_product_commit = saved.local_slice_receipts['01'].resulting_product_commit;
+  status.p5_execution.p5_09_tracks.real_user.evidence_refs = [evidenceRef];
+  status.p5_execution.p5_09_tracks.platform.evidence_refs = [evidenceRef];
+  assert.match(validateP2Standing(snapshot).join('\n'), /reuses platform evidence/u);
+
+  delete status.p5_execution;
+  assert.equal(canonicalStandingFromManifest(status).startsWith('P4_09_IN_PROGRESS'), true);
 });
 
 test('derives the C-in-progress summary from the reliability matrix and rejects a hand-edited summary', () => {

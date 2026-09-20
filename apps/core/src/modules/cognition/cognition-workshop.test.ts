@@ -232,18 +232,19 @@ describe('Cognition Workshop content-safe owner read', () => {
       if (text.value !== null) expect(Buffer.byteLength(text.value, 'utf8')).toBeLessThanOrEqual(4_096);
     }
 
-    expect(WorkshopDetailResponseSchema.safeParse(detail).success).toBe(true);
-    expect(WorkshopDetailResponseSchema.safeParse({ ...detail, prompt: 'leak' }).success).toBe(false);
+    const response = { ...detail!, judgmentStandard: null };
+    expect(WorkshopDetailResponseSchema.safeParse(response).success).toBe(true);
+    expect(WorkshopDetailResponseSchema.safeParse({ ...response, prompt: 'leak' }).success).toBe(false);
     expect(
       WorkshopDetailResponseSchema.safeParse({
-        ...detail,
+        ...response,
         artifacts: [{ ...detail!.artifacts[0], providerResponse: 'leak' }],
       }).success,
     ).toBe(false);
     const proposal = detail!.artifacts.find((artifact) => artifact.kind === 'PROPOSAL');
     expect(
       WorkshopDetailResponseSchema.safeParse({
-        ...detail,
+        ...response,
         artifacts: [
           {
             ...proposal,
@@ -255,7 +256,7 @@ describe('Cognition Workshop content-safe owner read', () => {
     const admission = detail!.artifacts.find((artifact) => artifact.kind === 'ADMISSION');
     expect(
       WorkshopDetailResponseSchema.safeParse({
-        ...detail,
+        ...response,
         artifacts: [{ ...admission, reasonCode: 'UNBOUNDED_INTERNAL_REASON' }],
       }).success,
     ).toBe(false);
@@ -273,7 +274,7 @@ describe('Cognition Workshop content-safe owner read', () => {
     const detail = workshop.inspect('operation-1');
     expect(detail?.operation.terminalReasonCode).toBe('OPERATION_FAILED_UNCLASSIFIED');
     expect(JSON.stringify(detail)).not.toContain('SECRET_INTERNAL_FAILURE_CLASS');
-    expect(WorkshopDetailResponseSchema.safeParse(detail).success).toBe(true);
+    expect(WorkshopDetailResponseSchema.safeParse({ ...detail!, judgmentStandard: null }).success).toBe(true);
   });
 
   it('rejects malformed and out-of-contract cursors before repository access', () => {

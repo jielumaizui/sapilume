@@ -41,6 +41,7 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
     ['@sapilume/core/control-center/conversation-history-contract', 'apps/core/src/adapters/loopback-http/contracts/conversation-history.ts'],
     ['@sapilume/core/control-center/workshop-contract', 'apps/core/src/adapters/loopback-http/contracts/workshop.ts'],
     ['@sapilume/core/control-center/hive-contract', 'apps/core/src/adapters/loopback-http/contracts/hive.ts'],
+    ['@sapilume/core/control-center/judgment-contract', 'apps/core/src/adapters/loopback-http/contracts/judgment.ts'],
     ['@sapilume/core/control-center/context-contract', 'apps/core/src/adapters/loopback-http/contracts/context.ts'],
     ['@sapilume/core/control-center/discovery-contract', 'apps/core/src/adapters/loopback-http/contracts/discovery.ts'],
     ['@sapilume/core/control-center/system-contract', 'apps/core/src/adapters/loopback-http/contracts/system.ts'],

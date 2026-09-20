@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 42,
+  "schemaVersion": 43,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -543,6 +543,24 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "cg_judgment_standard_payloads",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_judgment_standard_proposal_payloads",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "cg_model_attempt_facts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -563,10 +581,10 @@
     {
       "objectName": "cg_operations",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "RESTORE",
       "owner": "Cognition",
       "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
       "parentVirtualTable": null
     },
     {
@@ -590,10 +608,10 @@
     {
       "objectName": "cg_proposals",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "RESTORE",
       "owner": "Cognition",
       "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
       "parentVirtualTable": null
     },
     {
@@ -734,10 +752,10 @@
     {
       "objectName": "cg_triggers",
       "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
+      "category": "RESTORE",
       "owner": "Cognition",
       "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
       "parentVirtualTable": null
     },
     {

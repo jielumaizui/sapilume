@@ -4,6 +4,7 @@ import { COGNITION_QUALITY_FINDING_KINDS, COGNITION_QUALITY_OBJECT_KINDS } from 
 import { COGNITION_MOC_CURSOR_MAX_CHARS, COGNITION_MOC_PAGE_LIMIT_MAX, HIVE_EDGE_OMISSION_REASONS } from '../../../support/read-models/read-model-contract.js';
 import { ReadModelMetaSchema } from './read-model.js';
 import { EvidenceCoordinatesSchema } from './sources.js';
+import { JudgmentStandardViewSchema } from './judgment.js';
 
 export const COGNITION_LIST_ROUTE = '/api/v1/cognitions' as const;
 export const COGNITION_HIVE_TILE_ROUTE = '/api/v1/cognition-hive/tiles' as const;
@@ -129,6 +130,7 @@ export const CognitionDetailResponseSchema = z
         evaluatedAtMs: z.number().int().nonnegative(),
       })
       .strict(),
+    judgmentStandard: JudgmentStandardViewSchema.nullable(),
   })
   .strict();
 export type CognitionDetailResponse = z.infer<typeof CognitionDetailResponseSchema>;

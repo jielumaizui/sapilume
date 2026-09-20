@@ -91,6 +91,7 @@ const cognition: CognitionPortableExportReadPort = {
   collections: function* () {},
   collectionItems: function* () {},
   collectionEdges: function* () {},
+  judgmentStandardProposals: function* () {},
 };
 
 describe('portable export origin coordinator', () => {

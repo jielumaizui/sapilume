@@ -11,6 +11,7 @@ import { sessionCacheRevision } from '../session/session-state';
 import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
+import { JudgmentStandardEditor } from '../features/cognition-workshop/JudgmentStandardEditor';
 import { WorkshopQualityPanel } from '../features/cognition-workshop/WorkshopQualityPanel';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
@@ -46,6 +47,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
   const [dataSnapshot, setData] = useState<{ revision: string; value: WorkshopResponse } | null>(null);
   const [failureSnapshot, setError] = useState<{ revision: string; value: unknown } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [judgmentRevision, setJudgmentRevision] = useState(0);
   const readRequest = useRef<AbortController | null>(null);
   const cacheRevision = sessionCacheRevision(session, 'workshop');
   const queryKey = state || 'all';
@@ -114,6 +116,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
   };
   useEffect(() => {
     void convergence.revision;
+    void judgmentRevision;
     void resetKey;
     if (!convergence.visible) {
       setBusy(false);
@@ -126,7 +129,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
       controller.abort();
       if (readRequest.current === controller) readRequest.current = null;
     };
-  }, [convergence.revision, convergence.visible, loadInitial, resetKey]);
+  }, [convergence.revision, convergence.visible, judgmentRevision, loadInitial, resetKey]);
   const rows = useMemo(() => data?.rows ?? [], [data]);
   const readState = globalReadState({ data, queryError: error, rowCount: rows.length });
   const readModel = data?.readModel ?? null;
@@ -158,6 +161,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
           </label>
         </aside>
         <div className={space.stage}>
+          <JudgmentStandardEditor locale={locale} onSaved={() => setJudgmentRevision((value) => value + 1)} />
           {readState.kind === 'failed' ? (
             <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p>
           ) : null}

@@ -9,6 +9,7 @@ import { translate as t } from '../../i18n';
 import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { pathForRoute } from '../../app/route-paths';
+import { JudgmentStandardDetails } from '../cognition/JudgmentStandardDetails';
 
 const STATE_LABELS = {
   received: 'workshopStateReceived',
@@ -93,6 +94,7 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
           </p>
         )}
       </section>
+      {detail.judgmentStandard === null ? null : <JudgmentStandardDetails standard={detail.judgmentStandard} locale={locale} />}
       <section>
         <h3>{t('workshopBoundary', locale)}</h3>
         <p>

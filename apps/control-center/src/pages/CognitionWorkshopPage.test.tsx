@@ -18,6 +18,7 @@ vi.mock('../display-cache/read-model-cache', async (original) => ({
   cacheResponse: async () => undefined,
 }));
 vi.mock('../features/cognition-workshop/WorkshopQualityPanel', () => ({ WorkshopQualityPanel: () => null }));
+vi.mock('../features/cognition-workshop/JudgmentStandardEditor', () => ({ JudgmentStandardEditor: () => null }));
 
 function page(index: number, nextCursor: string | null): WorkshopResponse {
   return {
