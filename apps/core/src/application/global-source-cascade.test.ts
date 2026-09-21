@@ -135,6 +135,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     repository,
     organizationRepository: new CognitionOrganizationStore(database, readModels),
     workshopRepository: new CognitionWorkshopStore(database, repository),
+    canonicalDirectSignalCount: () => 0,
     sourceEvidence,
     dataLifecycle,
     modelResolver: async (_snapshot) => null,

@@ -116,6 +116,27 @@ export class SqliteJudgmentStandardStore {
     return row === undefined ? null : this.decode(row);
   }
 
+  findRevision(revisionId: string): StoredJudgmentStandard | null {
+    const row = this.db.get<JudgmentStandardRow>(
+      `${SELECT_STANDARD} WHERE revision.cognitive_revision_id = ? AND revision.lifecycle_state = 'ACTIVE' AND cognition.lifecycle_state = 'ACTIVE'`,
+      revisionId,
+    );
+    return row === undefined ? null : this.decode(row);
+  }
+
+  findQuotedRevisions(text: string): readonly StoredJudgmentStandard[] {
+    return this.db
+      .all<JudgmentStandardRow>(
+        `${SELECT_STANDARD}
+         WHERE revision.lifecycle_state = 'ACTIVE'
+           AND cognition.lifecycle_state = 'ACTIVE'
+           AND instr(lower(?), lower(revision.statement)) > 0
+         ORDER BY revision.created_at_ms DESC, revision.cognitive_revision_id DESC LIMIT 3`,
+        text,
+      )
+      .map((row) => this.decode(row));
+  }
+
   isStructuredRevision(revisionId: string): boolean {
     return this.db.get('SELECT 1 FROM cg_judgment_standard_payloads WHERE cognitive_revision_id = ?', revisionId) !== undefined;
   }

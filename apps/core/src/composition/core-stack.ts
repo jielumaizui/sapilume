@@ -21,6 +21,7 @@ import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { RunFeedbackCommand } from '../application/run-feedback-command.js';
+import { JudgmentFeedbackObserver } from '../application/judgment-feedback-observer.js';
 import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
 import { config } from '../config.js';
 import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
@@ -421,12 +422,21 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     adapterFor: cognitionAdapterFactory,
     allowActive: (profileId: string, generation: number) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
   };
-  // MODEL work owns cg_operations and resolves the active profile per round.
   const cognitionRepository = new SqliteCognitionRepository(database, readModelStore);
+  const { judgmentStandards, judgmentSignals } = buildP5Stack({
+    database,
+    cognitionRepository,
+    sourceEvidence,
+    dataLifecycle,
+    userControl,
+    lexicalReceipts: lexicalStore,
+    p5Settings,
+  });
   const cognition: Cognition = new Cognition({
     repository: cognitionRepository,
     organizationRepository: new CognitionOrganizationStore(database, readModelStore),
     workshopRepository: new CognitionWorkshopStore(database, cognitionRepository),
+    canonicalDirectSignalCount: (input) => judgmentSignals.canonicalDirectSignalCount(input),
     sourceEvidence,
     dataLifecycle,
     modelResolver: createCognitionModelResolver(cognitionModelResolverDependencies),
@@ -462,15 +472,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     },
   });
   const cognitionQuality = buildCognitionQuality(database, readModelStore, config.ownerWorkClaimLeaseMs.value);
-  const { judgmentStandards } = buildP5Stack({
-    database,
-    cognitionRepository,
-    sourceEvidence,
-    dataLifecycle,
-    userControl,
-    lexicalReceipts: lexicalStore,
-    p5Settings,
-  });
   const cognitionVectorGeneration = buildCognitionVectorGeneration({
     database,
     cognition,
@@ -565,6 +566,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     repository: contextRepository,
     p5Settings,
     judgmentStandards,
+    judgmentSignals,
     userControl,
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
@@ -600,6 +602,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     context,
     invalidateEvolutionCut: (sourceId, runIds) => evolution.invalidateForFeedbackChange(sourceId, runIds),
     observeEvolutionFeedback: (input) => evolution.observeFeedback(input),
+    judgmentFeedback: new JudgmentFeedbackObserver(agentRuntime, context, judgmentSignals, p5Settings),
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
@@ -640,7 +643,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognition,
   });
   const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = adapters;
-  // Spaces read projections; detail routes re-read canonical owners.
   const readModels = buildReadModelStack({
     database,
     store: readModelStore,

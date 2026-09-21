@@ -181,6 +181,18 @@ export class JudgmentStandards {
     return stored === null ? null : this.view(stored);
   }
 
+  feedbackTarget(revisionId: string): JudgmentStandardView | null {
+    const stored = this.dependencies.store.findRevision(revisionId);
+    return stored === null || !this.basisReadable(stored) ? null : this.view(stored);
+  }
+
+  quotedFeedbackTargets(text: string): readonly JudgmentStandardView[] {
+    return this.dependencies.store
+      .findQuotedRevisions(text)
+      .filter((stored) => this.basisReadable(stored))
+      .map((stored) => this.view(stored));
+  }
+
   isStructuredRevision(revisionId: string): boolean {
     return this.dependencies.store.isStructuredRevision(revisionId);
   }
@@ -323,16 +335,6 @@ export class JudgmentStandards {
   }
 
   private view(stored: StoredJudgmentStandard): JudgmentStandardView {
-    const evidence = this.dependencies.sourceEvidence.read({
-      mode: 'EXACT_SPANS',
-      purpose: 'USER_INSPECTION',
-      evidenceSpanIds: [stored.evidenceSpanId],
-    }).spans[0];
-    const exactUserNormBasisReadable =
-      evidence?.role === 'USER' &&
-      evidence.eligibleForCognition &&
-      evidence.sourceRevisionId === stored.sourceRevisionId &&
-      evidence.quote === stored.normativeText;
     return {
       semanticForm: 'JUDGMENT_STANDARD_V1',
       cognitionId: stored.cognitionId,
@@ -347,7 +349,7 @@ export class JudgmentStandards {
       materialApplicabilityCovered: stored.materialApplicabilityCovered,
       projection: deriveJudgmentStandardProjectionV1({
         currentRevision: stored.isCurrentRevision,
-        exactUserNormBasisReadable,
+        exactUserNormBasisReadable: this.basisReadable(stored),
         materialApplicabilityCovered: stored.materialApplicabilityCovered,
         normativeText: stored.normativeText,
         payload: stored.payload,
@@ -357,6 +359,20 @@ export class JudgmentStandards {
       gaps: this.dependencies.gaps.listForJudgmentRevision(stored.revisionId),
       createdAtMs: stored.createdAtMs,
     };
+  }
+
+  private basisReadable(stored: StoredJudgmentStandard): boolean {
+    const evidence = this.dependencies.sourceEvidence.read({
+      mode: 'EXACT_SPANS',
+      purpose: 'USER_INSPECTION',
+      evidenceSpanIds: [stored.evidenceSpanId],
+    }).spans[0];
+    return (
+      evidence?.role === 'USER' &&
+      evidence.eligibleForCognition &&
+      evidence.sourceRevisionId === stored.sourceRevisionId &&
+      evidence.quote === stored.normativeText
+    );
   }
 
   private materializeRequirementGaps(

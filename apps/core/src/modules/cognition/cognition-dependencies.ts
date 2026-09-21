@@ -13,11 +13,18 @@ import type { CognitionWorkshopRepository } from './cognition-workshop-contract.
 import type { CognitionOrganizationRepository } from './cognition-organization-contract.js';
 import type { CognitionPermissionSnapshot } from './cognition-contract.js';
 import type { CognitionPolicyPort } from './cognition-policy-port.js';
+import type { TemporalValidity } from './cognition-domain-contract.js';
 
 export interface CognitionDependencies {
   repository: CognitionRepository;
   organizationRepository: CognitionOrganizationRepository;
   workshopRepository: CognitionWorkshopRepository;
+  canonicalDirectSignalCount: (input: {
+    readonly evidenceSpanIds: readonly string[];
+    readonly normativeText: string;
+    readonly payloadDigest: string;
+    readonly temporalValidity: TemporalValidity;
+  }) => number;
   sourceEvidence: CognitionEvidencePort;
   dataLifecycle: CognitionEligibilityPort;
   /** Null selects the current active LLM; a snapshot must resolve that exact frozen profile. */

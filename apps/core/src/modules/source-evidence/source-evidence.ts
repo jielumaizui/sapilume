@@ -379,14 +379,15 @@ export class SourceEvidence {
 
   /**
    * Content-free P5 provenance fold owned by SourceEvidence. Existing source
-   * identity is deliberately conservative: one native session is one group,
-   * while a file with no proven upstream lineage remains UNKNOWN.
+   * identity is deliberately conservative: one native session or origin Run is
+   * one group, while a file with no proven upstream lineage remains UNKNOWN.
    */
   evidenceProvenance(evidenceSpanIds: readonly string[]): EvidenceProvenanceProjection {
     return deriveEvidenceProvenance({
       evidenceSpanIds,
       readSpans: (ids) => this.read({ mode: 'EXACT_SPANS', purpose: 'AUTOMATIC_COVERAGE', evidenceSpanIds: [...ids] }).spans,
       findSource: (sourceId) => this.repository.findSourceById(sourceId),
+      originRunIdForRevision: (sourceId, sourceRevisionId) => this.repository.userCommandOriginRunId(sourceId, sourceRevisionId),
     });
   }
 

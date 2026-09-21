@@ -15,6 +15,11 @@ import {
   type CognitionWorkshopRepository,
 } from './cognition-workshop-contract.js';
 import { deriveJudgmentStandardProjectionV1 } from './judgment-standard-maturity.js';
+import { judgmentStandardPayloadDigest } from './judgment-standard-digest.js';
+import type { TemporalValidity } from './cognition-domain-contract.js';
+import type { EvidenceProvenanceProjection } from '../source-evidence/source-evidence-contract.js';
+import { SourceEvidenceReadInvalid } from '../source-evidence/source-evidence-values.js';
+import type { CognitionEvidencePort } from './cognition-evidence-port.js';
 
 const RowIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,18})$/u);
 const CursorSchema = z
@@ -78,7 +83,25 @@ const encodeCursor = (cursor: CognitionWorkshopCursor | null): string | null =>
 
 /** Cognition-owned content-safe process view; HTTP only serializes this DTO. */
 export class CognitionWorkshop {
-  constructor(private readonly repository: CognitionWorkshopRepository) {}
+  constructor(
+    private readonly repository: CognitionWorkshopRepository,
+    private readonly canonicalDirectSignalCount: (input: {
+      readonly evidenceSpanIds: readonly string[];
+      readonly normativeText: string;
+      readonly payloadDigest: string;
+      readonly temporalValidity: TemporalValidity;
+    }) => number,
+    private readonly sourceEvidence: Pick<CognitionEvidencePort, 'evidenceProvenance'>,
+  ) {}
+
+  private currentProvenance(evidenceSpanIds: readonly string[]): EvidenceProvenanceProjection | null {
+    try {
+      return this.sourceEvidence.evidenceProvenance(evidenceSpanIds);
+    } catch (error) {
+      if (error instanceof SourceEvidenceReadInvalid) return null;
+      throw error;
+    }
+  }
 
   inspect(operationId: string, input: { readonly cursor?: string | null; readonly limit?: number } = {}): CognitionWorkshopDetail | null {
     if (operationId.length < 1 || operationId.length > COGNITION_WORKSHOP_ID_MAX_CHARS) {
@@ -173,6 +196,10 @@ export class CognitionWorkshop {
             };
           case 'PROPOSAL': {
             const standard = artifact.record.judgmentStandard;
+            const citedSpanIds = artifact.record.evidenceSpans.filter((span) => span.sourceId !== null).map((span) => span.evidenceSpanId);
+            const provenance = standard === null ? null : this.currentProvenance(citedSpanIds);
+            const episodeCount = new Set(provenance?.items.map((item) => item.decisionEpisodeKey)).size;
+            const groupCount = new Set(provenance?.items.flatMap((item) => (item.provenanceGroupKey === null ? [] : [item.provenanceGroupKey]))).size;
             return {
               kind: artifact.kind,
               proposalId: artifact.record.proposalId,
@@ -191,10 +218,10 @@ export class CognitionWorkshop {
                       payload: standard.payload,
                       authorEvidenceSpanId: standard.authorEvidenceSpanId,
                       applicabilityEvidenceSpanIds: standard.applicabilityEvidenceSpanIds,
-                      decisionEpisodeCount: standard.decisionEpisodeCount,
-                      provenanceGroupCount: standard.provenanceGroupCount,
-                      groupProjectionGeneration: standard.groupProjectionGeneration,
-                      sourceCutDigest: standard.sourceCutDigest,
+                      decisionEpisodeCount: episodeCount,
+                      provenanceGroupCount: groupCount,
+                      groupProjectionGeneration: provenance?.groupProjectionGeneration ?? standard.groupProjectionGeneration,
+                      sourceCutDigest: provenance?.sourceCutDigest ?? null,
                       admissionReasonCode: standard.admissionReasonCode,
                       evidenceEligible: standard.evidenceEligible,
                     },
@@ -215,9 +242,14 @@ export class CognitionWorkshop {
                         ),
                       normativeText: artifact.record.statement,
                       payload: standard.payload,
-                      independentDecisionEpisodeCount: standard.decisionEpisodeCount,
-                      independentProvenanceGroupCount: standard.provenanceGroupCount,
-                      canonicalDirectSignalCount: 0,
+                      independentDecisionEpisodeCount: episodeCount,
+                      independentProvenanceGroupCount: groupCount,
+                      canonicalDirectSignalCount: this.canonicalDirectSignalCount({
+                        evidenceSpanIds: citedSpanIds,
+                        normativeText: artifact.record.statement,
+                        payloadDigest: judgmentStandardPayloadDigest(standard.payload),
+                        temporalValidity: artifact.record.temporalValidity,
+                      }),
                       materialChallengePresent: standard.materialChallengePresent,
                       temporalReviewDue:
                         artifact.record.temporalValidity.kind === 'EXPIRES_AT'

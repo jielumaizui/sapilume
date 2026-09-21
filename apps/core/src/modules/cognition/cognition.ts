@@ -149,7 +149,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       repository: dependencies.repository,
       sourceEvidence: dependencies.sourceEvidence,
     });
-    this.workshop = new CognitionWorkshop(dependencies.workshopRepository);
+    this.workshop = new CognitionWorkshop(dependencies.workshopRepository, dependencies.canonicalDirectSignalCount, dependencies.sourceEvidence);
   }
 
   organizationCatalog(kind: CognitionOrganizationCatalogKind, cursor: string | null, limit: number): CognitionOrganizationCatalogPage {

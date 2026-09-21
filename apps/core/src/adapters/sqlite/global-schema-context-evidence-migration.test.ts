@@ -69,8 +69,8 @@ describe('migration 0025 Context exact EvidenceSpan packaging', () => {
         1, 'USED', 1, 'USED', 0, 'NOT_USED_NO_MATCHES'
       );
     `);
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 45 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 46 });
     expect(database.all('SELECT * FROM ct_context_pack_evidence_spans')).toEqual([]);
     expect(database.get(`SELECT evidence_state FROM ct_context_pack_items WHERE pack_id = 'pack-old'`)).toEqual({
       evidence_state: 'UNAVAILABLE_HISTORICAL',

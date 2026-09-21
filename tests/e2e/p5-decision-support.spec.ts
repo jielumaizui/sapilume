@@ -149,6 +149,21 @@ test('a real Context Pack reaches Agent handoff, then only the mounted Run Inspe
     await expect(panel).toContainText('Missing condition');
     await expect.poll(() => core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport?.presentation.renderConfirmed).toBe(true);
     expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_p5_render_receipts WHERE pack_id = ?', pack.pack_id)).toEqual({ count: 1 });
+
+    await page.getByRole('button', { name: 'Record feedback' }).click();
+    await page.getByLabel('Feedback text').fill('This rule you just showed is useful.');
+    await page.getByRole('button', { name: 'Save to Sources and link to run' }).click();
+    await expect(page.getByText('Explicit feedback linked to a judgment standard')).toBeVisible();
+    await expect(page.getByText(created.normativeText, { exact: false }).last()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'View or correct judgment standard' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'View or delete feedback Source' })).toBeVisible();
+    expect(
+      core.stack.db.get<{ target_revision_id: string; kind: string; presentation_pack_id: string }>(
+        `SELECT signal.target_revision_id, signal.kind, reference.presentation_pack_id
+         FROM cg_judgment_signals AS signal
+         JOIN cg_user_reference_facts AS reference ON reference.reference_id = signal.reference_id`,
+      ),
+    ).toEqual({ target_revision_id: created.revisionId, kind: 'REPORTS_USEFUL', presentation_pack_id: pack.pack_id });
   } finally {
     await core.close();
     rmSync(root, { recursive: true, force: true });

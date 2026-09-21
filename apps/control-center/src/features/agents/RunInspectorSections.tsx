@@ -171,6 +171,8 @@ export function RunFeedbackSection({
   onOpen,
   onCancel,
   onSave,
+  onInspectSource,
+  onInspectJudgment,
 }: {
   readonly runId: string;
   readonly form: RunFeedbackFormState;
@@ -186,6 +188,8 @@ export function RunFeedbackSection({
   readonly onOpen: () => void;
   readonly onCancel: () => void;
   readonly onSave: (draft: RunFeedbackDraft) => void;
+  readonly onInspectSource: (sourceId: string, evidenceSpanId: string, trigger: HTMLButtonElement) => void;
+  readonly onInspectJudgment: (cognitionId: string, trigger: HTMLButtonElement) => void;
 }) {
   const { mode, exposureId, note, runIds, helpfulness, outcome, reasons, judgments } = form;
   const update = (change: Partial<RunFeedbackFormState>) => onFormChange({ ...form, ...change });
@@ -242,9 +246,25 @@ export function RunFeedbackSection({
       <p className={primitives.eyebrow}>{t('agentRunFeedback', locale)}</p>
       <p>{t('agentRunFeedbackBoundary', locale)}</p>
       {feedbackResult === null ? null : (
-        <p role="status">
-          {t(feedbackResult.state === 'ACTIVE' ? 'agentRunFeedbackSaved' : 'agentRunFeedbackDeleted', locale)} · {feedbackResult.sourceId}
-        </p>
+        <div role="status">
+          <p>
+            {t(feedbackResult.state === 'ACTIVE' ? 'agentRunFeedbackSaved' : 'agentRunFeedbackDeleted', locale)} · {feedbackResult.sourceId}
+          </p>
+          {feedbackResult.judgmentReference === undefined ? null : (
+            <p>
+              {t(feedbackResult.judgmentAttribution === undefined ? 'agentRunFeedbackReferenceOnly' : 'agentRunFeedbackJudgmentLinked', locale)} ·{' '}
+              {feedbackResult.judgmentReference.targetNormativeText}
+            </p>
+          )}
+          <button type="button" onClick={(event) => onInspectSource(feedbackResult.sourceId, feedbackResult.evidenceSpanId, event.currentTarget)}>
+            {t('agentRunFeedbackOpenSource', locale)}
+          </button>
+          {feedbackResult.judgmentReference === undefined ? null : (
+            <button type="button" onClick={(event) => onInspectJudgment(feedbackResult.judgmentReference!.targetCognitionId, event.currentTarget)}>
+              {t('agentRunFeedbackOpenStandard', locale)}
+            </button>
+          )}
+        </div>
       )}
       {feedbackError === null ? null : <p role="alert">{commandErrorText(feedbackError, locale)}</p>}
       {feedbackOpen ? (

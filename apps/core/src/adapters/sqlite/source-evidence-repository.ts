@@ -214,13 +214,14 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;
     readonly commandFingerprint: string;
+    readonly originRunId: string | null;
     readonly createdAtMs: number;
   }): void {
     this.db.run(
       `INSERT INTO se_user_command_receipts (
          command_id, feedback_id, typed_kind, source_id, source_revision_id,
-         evidence_span_id, command_fingerprint, created_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+         evidence_span_id, command_fingerprint, created_at_ms, origin_run_id
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       input.commandId,
       input.feedbackId,
       input.typedKind,
@@ -229,6 +230,17 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
       input.evidenceSpanId,
       input.commandFingerprint,
       input.createdAtMs,
+      input.originRunId,
+    );
+  }
+  userCommandOriginRunId(sourceId: string, sourceRevisionId: string): string | null {
+    return (
+      this.db.get<{ origin_run_id: string | null }>(
+        `SELECT origin_run_id FROM se_user_command_receipts
+       WHERE source_id = ? AND source_revision_id = ?`,
+        sourceId,
+        sourceRevisionId,
+      )?.origin_run_id ?? null
     );
   }
   findRevisionById(sourceRevisionId: string): SourceRevisionRecord | null {

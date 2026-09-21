@@ -2,6 +2,7 @@ import { SqliteP5InterventionBudget } from '../adapters/sqlite/p5-intervention-b
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import type { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
 import type { JudgmentStandards } from '../modules/cognition/judgment-standards.js';
+import type { JudgmentSignals } from '../modules/cognition/judgment-signals.js';
 import { Context } from '../modules/context/context.js';
 import type { ContextDependencies } from '../modules/context/context-contract.js';
 import type { P5Settings } from '../modules/user-control/p5-settings.js';
@@ -12,6 +13,7 @@ export function buildContext(input: {
   readonly repository: SqliteContextRepository;
   readonly p5Settings: P5Settings;
   readonly judgmentStandards: JudgmentStandards;
+  readonly judgmentSignals: JudgmentSignals;
   readonly userControl: UserControl;
   readonly selector: ContextDependencies['selector'];
   readonly evidencePackager: ContextDependencies['evidencePackager'];
@@ -23,6 +25,7 @@ export function buildContext(input: {
     interventionBudget: new SqliteP5InterventionBudget(input.database),
     p5Settings: input.p5Settings,
     judgmentStandards: input.judgmentStandards,
+    judgmentSignals: input.judgmentSignals,
     activeLlmProfile: () => {
       const active = input.userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
       return active === undefined ? null : { profileId: active.profileId, generation: active.generation };

@@ -286,7 +286,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
         if (this.dependencies.deadlineNowMs() + 100 < request.deadlineMs && situation.gateResult === 'ELIGIBLE_EXPLICIT') {
           const standards = structured.slice(0, 40).flatMap(({ revision }) => {
             const view = this.dependencies.judgmentStandards.read(revision.cognitionId);
-            return view?.revisionId === revision.revisionId ? [view] : [];
+            return view?.revisionId === revision.revisionId && !this.dependencies.judgmentSignals.presentationHold(revision.revisionId) ? [view] : [];
           });
           const initial = selectDecisionSupport({
             taskText: request.taskText,
@@ -600,7 +600,9 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
         return 'POLICY_CHANGED';
       const currentViews = block.standards.map(({ cognitionId, revisionId }) => {
         const view = this.dependencies.judgmentStandards.read(cognitionId);
-        return view?.revisionId === revisionId && view.projection.eligibility === 'ELIGIBLE' ? view : null;
+        return view?.revisionId === revisionId && view.projection.eligibility === 'ELIGIBLE' && !this.dependencies.judgmentSignals.presentationHold(revisionId)
+          ? view
+          : null;
       });
       if (currentViews.some((view) => view === null)) return 'STANDARD_STALE';
       const gaps = block.missingConditions;

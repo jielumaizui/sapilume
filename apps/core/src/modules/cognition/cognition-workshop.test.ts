@@ -184,9 +184,17 @@ const process: CognitionWorkshopProcessPage = {
 describe('Cognition Workshop content-safe owner read', () => {
   it('exposes only the strict process allowlist and byte-bounds every content field', () => {
     const readWorkshopProcess = vi.fn(() => process);
-    const workshop = new CognitionWorkshop({
-      readWorkshopProcess,
-    } satisfies CognitionWorkshopRepository);
+    const workshop = new CognitionWorkshop(
+      {
+        readWorkshopProcess,
+      } satisfies CognitionWorkshopRepository,
+      () => 0,
+      {
+        evidenceProvenance: () => {
+          throw new Error('not used');
+        },
+      },
+    );
 
     const detail = workshop.inspect('operation-1', { limit: 5 });
 
@@ -266,13 +274,21 @@ describe('Cognition Workshop content-safe owner read', () => {
   });
 
   it('maps an unknown internal failure to one closed content-safe code', () => {
-    const workshop = new CognitionWorkshop({
-      readWorkshopProcess: () => ({
-        ...process,
-        finalDetailCode: 'SECRET_INTERNAL_FAILURE_CLASS',
-        nextCursor: null,
-      }),
-    });
+    const workshop = new CognitionWorkshop(
+      {
+        readWorkshopProcess: () => ({
+          ...process,
+          finalDetailCode: 'SECRET_INTERNAL_FAILURE_CLASS',
+          nextCursor: null,
+        }),
+      },
+      () => 0,
+      {
+        evidenceProvenance: () => {
+          throw new Error('not used');
+        },
+      },
+    );
 
     const detail = workshop.inspect('operation-1');
     expect(detail?.operation.terminalReasonCode).toBe('OPERATION_FAILED_UNCLASSIFIED');
@@ -282,7 +298,11 @@ describe('Cognition Workshop content-safe owner read', () => {
 
   it('rejects malformed and out-of-contract cursors before repository access', () => {
     const readWorkshopProcess = vi.fn(() => process);
-    const workshop = new CognitionWorkshop({ readWorkshopProcess });
+    const workshop = new CognitionWorkshop({ readWorkshopProcess }, () => 0, {
+      evidenceProvenance: () => {
+        throw new Error('not used');
+      },
+    });
 
     expect(() => workshop.inspect('operation-1', { cursor: 'not-a-cursor' })).toThrow(CognitionWorkshopCursorInvalid);
     expect(() => workshop.inspect('operation-1', { limit: 101 })).toThrow(CognitionWorkshopCursorInvalid);

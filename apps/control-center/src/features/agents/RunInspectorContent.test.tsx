@@ -933,6 +933,22 @@ describe('RunInspectorContent', () => {
       sourceRevisionId: 'feedback-revision-1',
       evidenceId: 'feedback-evidence-1',
       evidenceSpanId: 'feedback-span-1',
+      judgmentReference: {
+        referenceId: 'reference-1',
+        targetCognitionId: 'cognition-1',
+        targetRevisionId: 'revision-1',
+        targetNormativeText: 'Check maintenance history before choosing a dependency.',
+        presentationPackId: 'pack-1',
+        explicitness: 'REFERENTIAL',
+      },
+      judgmentAttribution: {
+        signalId: 'signal-1',
+        referenceId: 'reference-1',
+        targetRevisionId: 'revision-1',
+        presentationPackId: 'pack-1',
+        explicitness: 'REFERENTIAL',
+        kind: 'REPORTS_USEFUL',
+      },
     });
     await renderInspector();
     await act(async () => button(container, 'Record feedback').click());
@@ -958,6 +974,16 @@ describe('RunInspectorContent', () => {
     expect(mocks.recordFeedback.mock.calls[0]?.[1]).toEqual(mocks.recordFeedback.mock.calls[1]?.[1]);
     expect(mocks.recordFeedback.mock.calls[0]?.[1]).toMatchObject({ exposureId: 'exposure-1', text: 'Keep this exact assessment.' });
     expect(container.textContent).toContain('Saved as a local Source · feedback-source-1');
+    expect(container.textContent).toContain('Explicit feedback linked to a judgment standard');
+    expect(container.textContent).toContain('Check maintenance history before choosing a dependency.');
+    await act(async () => button(container, 'View or correct judgment standard').click());
+    expect(mocks.openInspector).toHaveBeenCalledWith({ kind: 'cognition', id: 'cognition-1' }, expect.any(HTMLButtonElement), '/hive');
+    await act(async () => button(container, 'View or delete feedback Source').click());
+    expect(mocks.openInspector).toHaveBeenCalledWith(
+      { kind: 'source', id: 'feedback-source-1', evidenceSpanId: 'feedback-span-1' },
+      expect.any(HTMLButtonElement),
+      '/sources',
+    );
     expect(container.textContent).toContain('Record feedback');
   });
 

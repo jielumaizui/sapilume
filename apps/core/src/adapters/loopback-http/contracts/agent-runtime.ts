@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { RunFactLinkViewSchema, RunSuggestionReasonSchema } from '../../../modules/agent-runtime/agent-runtime-contract.js';
 import { ContextDeliveryOutcomeSchema } from '../../../modules/agent-runtime/agent-runtime-contract.js';
 import { TaskOutcomeFeedbackV1Schema } from '../../../modules/source-evidence/task-outcome-feedback.js';
+import { JudgmentSignalKindSchema } from '../../../modules/cognition/judgment-signal.js';
 
 export const AgentRunSummarySchema = z
   .object({
@@ -125,6 +126,28 @@ export const AgentRunFeedbackResponseSchema = z
     sourceRevisionId: z.string().min(1),
     evidenceId: z.string().min(1),
     evidenceSpanId: z.string().min(1),
+    judgmentAttribution: z
+      .object({
+        signalId: z.string().min(1),
+        referenceId: z.string().min(1),
+        targetRevisionId: z.string().min(1),
+        presentationPackId: z.string().min(1).nullable(),
+        explicitness: z.enum(['DIRECT', 'REFERENTIAL']),
+        kind: JudgmentSignalKindSchema,
+      })
+      .strict()
+      .optional(),
+    judgmentReference: z
+      .object({
+        referenceId: z.string().min(1),
+        targetRevisionId: z.string().min(1),
+        targetCognitionId: z.string().min(1),
+        targetNormativeText: z.string().min(1).max(4_000),
+        presentationPackId: z.string().min(1).nullable(),
+        explicitness: z.enum(['DIRECT', 'REFERENTIAL']),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type AgentRunFeedbackResponse = z.infer<typeof AgentRunFeedbackResponseSchema>;

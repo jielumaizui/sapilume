@@ -127,8 +127,11 @@ export const AGENT_STRINGS = {
   agentRunFeedback: { zh: '任务反馈', en: 'Run feedback' },
   agentRunRecordFeedback: { zh: '记录反馈', en: 'Record feedback' },
   agentRunFeedbackBoundary: {
-    zh: '提交只会把本次反馈保存为本地来源并关联任务；不会自动提炼、调用模型或改变长期认知。',
-    en: 'Submitting saves this feedback as a local Source linked to the run. It does not distill, call a model, or change long-term cognition.',
+    zh: '提交会把反馈保存为本地来源并关联任务；明确且目标唯一的判断反馈也可形成认知引用，但不会自动修改当前标准或调用模型。',
+    en:
+      'Submitting saves this feedback as a local Source linked to the run. ' +
+      'Explicit feedback with one exact judgment target can also create a cognition reference, ' +
+      'but never changes the current standard or calls a model automatically.',
   },
   agentRunFeedbackTarget: { zh: '反馈目标', en: 'Feedback target' },
   agentRunFeedbackWholeRun: { zh: '整个任务', en: 'Whole run' },
@@ -165,6 +168,10 @@ export const AGENT_STRINGS = {
   agentRunFeedbackSaving: { zh: '正在保存…', en: 'Saving…' },
   agentRunFeedbackSaved: { zh: '已保存为本地来源', en: 'Saved as a local Source' },
   agentRunFeedbackDeleted: { zh: '原反馈来源已删除', en: 'The original feedback Source was deleted' },
+  agentRunFeedbackJudgmentLinked: { zh: '已识别对判断标准的明确反馈', en: 'Explicit feedback linked to a judgment standard' },
+  agentRunFeedbackReferenceOnly: { zh: '已识别对判断标准的引用；未推测态度', en: 'Judgment standard referenced; no attitude inferred' },
+  agentRunFeedbackOpenStandard: { zh: '查看或纠正判断标准', en: 'View or correct judgment standard' },
+  agentRunFeedbackOpenSource: { zh: '查看或删除反馈来源', en: 'View or delete feedback Source' },
   agentRunDangerZone: { zh: '危险区', en: 'Danger zone' },
   agentRunDeleteBoundary: {
     zh: '删除任务记录会清理 Run、Context 尝试和关联；来源与认知默认保留。',

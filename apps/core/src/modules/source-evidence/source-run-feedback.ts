@@ -256,6 +256,7 @@ export class SourceRunFeedback {
     readonly commandId: string;
     readonly text: string;
     readonly permissionGeneration: number;
+    readonly originRunId?: string;
     readonly feedbackId?: string;
     readonly judgmentId?: string;
     readonly acceptabilityJudgmentId?: string;
@@ -452,6 +453,7 @@ export class SourceRunFeedback {
       sourceRevisionId: revision.sourceRevisionId,
       evidenceSpanId: span.evidenceSpanId,
       commandFingerprint: input.fingerprint ?? textSha256,
+      originRunId: input.originRunId ?? null,
       createdAtMs: nowMs,
     });
     return {

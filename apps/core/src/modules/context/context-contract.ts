@@ -615,6 +615,7 @@ export interface ContextDependencies {
       readonly otherRevisionId: string;
     }[];
   };
+  readonly judgmentSignals: { presentationHold(revisionId: string): boolean };
   readonly activeLlmProfile?: (() => { readonly profileId: string; readonly generation: number } | null) | undefined;
   readonly selector: ContextCandidateSelectorPort;
   readonly evidencePackager: ContextEvidencePackagerPort;

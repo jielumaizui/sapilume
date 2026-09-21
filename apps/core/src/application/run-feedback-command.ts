@@ -7,6 +7,9 @@ import type { SourceEvidence } from '../modules/source-evidence/source-evidence.
 import type { RunFeedbackSourceRecord } from '../modules/source-evidence/source-evidence-contract.js';
 import { RunFeedbackConflict } from '../modules/source-evidence/source-run-feedback.js';
 import type { TaskOutcomeFeedbackV1 } from '../modules/source-evidence/task-outcome-feedback.js';
+import type { JudgmentFeedbackObserver } from './judgment-feedback-observer.js';
+import type { StoredJudgmentSignal, StoredUserReferenceFact } from '../adapters/sqlite/cognition-judgment-signal-store.js';
+import type { JudgmentFeedbackFacts } from '../modules/cognition/judgment-signals.js';
 
 export type RunFeedbackCheckpoint = 'GRANT_WRITTEN' | 'SOURCE_WRITTEN' | 'LINK_WRITTEN';
 
@@ -35,6 +38,11 @@ export interface RunFeedbackResult {
   readonly sourceRevisionId: string;
   readonly evidenceId: string;
   readonly evidenceSpanId: string;
+  readonly judgmentAttribution?: Pick<StoredJudgmentSignal, 'signalId' | 'referenceId' | 'targetRevisionId' | 'presentationPackId' | 'explicitness' | 'kind'>;
+  readonly judgmentReference?: Pick<StoredUserReferenceFact, 'referenceId' | 'targetRevisionId' | 'presentationPackId' | 'explicitness'> & {
+    readonly targetCognitionId: string;
+    readonly targetNormativeText: string;
+  };
 }
 
 /** One application transaction coordinating the three existing owners. */
@@ -52,6 +60,7 @@ export class RunFeedbackCommand {
         readonly sourceRevisionId: string;
         readonly feedback: TaskOutcomeFeedbackV1;
       }) => void;
+      readonly judgmentFeedback?: JudgmentFeedbackObserver;
       readonly checkpoint?: (checkpoint: RunFeedbackCheckpoint) => void;
     },
   ) {}
@@ -128,7 +137,17 @@ export class RunFeedbackCommand {
         if (!matches) throw new RunFeedbackConflict();
         const run = this.dependencies.agentRuntime.findRun(input.runId);
         if (run === null) throw new RunFeedbackRunDeleted();
-        return this.result(input.runId, runIds, exposureId, input.commandId, source, run.revision, typed ? input.expectedFeedbackRevision + 1 : 1, false);
+        return this.result(
+          input.runId,
+          runIds,
+          exposureId,
+          input.commandId,
+          source,
+          run.revision,
+          typed ? input.expectedFeedbackRevision + 1 : 1,
+          false,
+          typed ? undefined : this.dependencies.judgmentFeedback?.forEvidenceSpan(source.evidenceSpanId),
+        );
       }
 
       const previous = typed ? this.dependencies.sourceEvidence.runFeedback.findFeedback(input.userId, input.feedback.feedbackId) : null;
@@ -155,6 +174,7 @@ export class RunFeedbackCommand {
         commandId: input.commandId,
         text,
         permissionGeneration: grant.generation,
+        ...(runIds.length === 1 ? { originRunId: input.runId } : {}),
         ...(typed ? { feedbackId: input.feedback.feedbackId, expectedFeedbackRevision: input.expectedFeedbackRevision } : {}),
         fingerprint,
       });
@@ -184,6 +204,14 @@ export class RunFeedbackCommand {
           feedback: input.feedback,
         });
       }
+      const judgmentFeedback = typed
+        ? undefined
+        : this.dependencies.judgmentFeedback?.record({
+            runId: input.runId,
+            exposureId,
+            sourceRevisionId: source.record.sourceRevisionId,
+            userEvidenceSpanId: source.record.evidenceSpanId,
+          });
       this.dependencies.checkpoint?.('LINK_WRITTEN');
       return this.result(
         input.runId,
@@ -194,6 +222,7 @@ export class RunFeedbackCommand {
         primaryRevision,
         typed ? input.expectedFeedbackRevision + 1 : 1,
         true,
+        judgmentFeedback,
       );
     });
   }
@@ -207,6 +236,7 @@ export class RunFeedbackCommand {
     runRevision: number,
     feedbackRevision: number,
     created: boolean,
+    judgmentFeedback?: JudgmentFeedbackFacts | null,
   ): RunFeedbackResult {
     return {
       created,
@@ -221,6 +251,30 @@ export class RunFeedbackCommand {
       sourceRevisionId: source.sourceRevisionId,
       evidenceId: source.evidenceId,
       evidenceSpanId: source.evidenceSpanId,
+      ...(judgmentFeedback == null
+        ? {}
+        : {
+            judgmentReference: {
+              referenceId: judgmentFeedback.reference.referenceId,
+              targetRevisionId: judgmentFeedback.reference.targetRevisionId,
+              targetCognitionId: judgmentFeedback.targetCognitionId,
+              targetNormativeText: judgmentFeedback.targetNormativeText,
+              presentationPackId: judgmentFeedback.reference.presentationPackId,
+              explicitness: judgmentFeedback.reference.explicitness,
+            },
+          }),
+      ...(judgmentFeedback?.signals[0] === undefined
+        ? {}
+        : {
+            judgmentAttribution: {
+              signalId: judgmentFeedback.signals[0].signalId,
+              referenceId: judgmentFeedback.signals[0].referenceId,
+              targetRevisionId: judgmentFeedback.signals[0].targetRevisionId,
+              presentationPackId: judgmentFeedback.signals[0].presentationPackId,
+              explicitness: judgmentFeedback.signals[0].explicitness,
+              kind: judgmentFeedback.signals[0].kind,
+            },
+          }),
     };
   }
 }

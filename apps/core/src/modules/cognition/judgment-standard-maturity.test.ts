@@ -113,4 +113,20 @@ describe('JudgmentStandard composite maturity', () => {
       }),
     ).toMatchObject({ eligibility: 'INELIGIBLE', reason: 'NO_USER_NORM_BASIS' });
   });
+
+  it('reports a deleted USER norm basis before the resulting provenance shortfall', () => {
+    expect(
+      deriveJudgmentStandardProjectionV1({
+        currentRevision: false,
+        proposal: true,
+        exactUserNormBasisReadable: false,
+        materialApplicabilityCovered: true,
+        normativeText: 'Check maintenance before adopting a dependency.',
+        payload,
+        independentDecisionEpisodeCount: 0,
+        independentProvenanceGroupCount: 0,
+        canonicalDirectSignalCount: 2,
+      }),
+    ).toMatchObject({ eligibility: 'INELIGIBLE', reason: 'NO_USER_NORM_BASIS' });
+  });
 });

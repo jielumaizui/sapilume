@@ -272,6 +272,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
   let reranker: Pick<RerankerStage, 'rerank'> | null = null;
   let standardView: JudgmentStandardView | null = null;
   let decisionSupportEnabled = false;
+  let heldStandard = false;
   let judgmentLaneUnavailable = false;
   let budgetAvailable = true;
   let staleAnswerCheck = 0;
@@ -379,6 +380,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
       read: (cognitionId) => (standardView?.cognitionId === cognitionId ? standardView : null),
       currentEvidenceRelations: () => [],
     },
+    judgmentSignals: { presentationHold: () => heldStandard },
     evidenceAnswer: evidenceAnswer ?? {
       ...noEvaluation,
       answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
@@ -481,6 +483,9 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
     setDecisionSupportEnabled: (value: boolean) => {
       decisionSupportEnabled = value;
     },
+    setHeldStandard: (value: boolean) => {
+      heldStandard = value;
+    },
     setJudgmentLaneUnavailable: (value: boolean) => {
       judgmentLaneUnavailable = value;
     },
@@ -567,6 +572,26 @@ describe('global Context owner', () => {
     expect(committed.decisionSupport?.block).toBeNull();
     expect(committed.renderedContent).toContain('ordinary fallback');
     expect(committed.renderedContent).not.toContain('Sapilume decision support:');
+  });
+
+  it('excludes a rejected standard and drops an already prepared decision block when rejection arrives before commit', async () => {
+    const fixture = harness();
+    fixture.setRevisions([revision('ordinary', { statement: 'ordinary fallback' }), revision('structured-standard', { type: 'UserDecision' })]);
+    fixture.setDecisionSupportEnabled(true);
+    fixture.setDecisionStandard(
+      structuredStandard('choose while checking maintenance history and exit cost', 'production dependency', ['maintenance history', 'exit cost'], true),
+    );
+    const input = request({ taskText: 'Should I choose a production dependency A or B? Check maintenance history and exit cost.', deadlineMs: 1_000 });
+    fixture.setHeldStandard(true);
+    expect((await fixture.context.prepare(input)).decisionSupport?.block).toBeNull();
+    fixture.setHeldStandard(false);
+    const prepared = await fixture.context.prepare(input);
+    expect(prepared.decisionSupport?.block).not.toBeNull();
+    fixture.setHeldStandard(true);
+    const committed = fixture.context.commit(prepared, (current) => current);
+    expect(committed.decisionSupport?.reason).toBe('STANDARD_STALE');
+    expect(committed.decisionSupport?.block).toBeNull();
+    expect(committed.renderedContent).toContain('ordinary fallback');
   });
 
   it('keeps ordinary Context when the P5 work reaches its soft deadline', async () => {

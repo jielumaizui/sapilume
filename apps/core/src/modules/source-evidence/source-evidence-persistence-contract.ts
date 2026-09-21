@@ -303,8 +303,10 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;
     readonly commandFingerprint: string;
+    readonly originRunId: string | null;
     readonly createdAtMs: number;
   }): void;
+  userCommandOriginRunId(sourceId: string, sourceRevisionId: string): string | null;
   findSourceByStableOrigin(input: { userId: string; sourceKind: SourceKind; stableOriginKey: Buffer }): SourceRecord | null;
   findSourceById(sourceId: string): SourceRecord | null;
   insertSource(input: {

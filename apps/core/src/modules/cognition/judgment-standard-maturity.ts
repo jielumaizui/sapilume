@@ -40,13 +40,10 @@ export function deriveJudgmentStandardProjectionV1(input: JudgmentStandardProjec
   };
   if (!JudgmentStandardPayloadV1Schema.safeParse(input.payload).success) return ineligible('INVALID_PAYLOAD', overlays);
   if (input.proposal === true) {
+    if (!input.exactUserNormBasisReadable) return ineligible('NO_USER_NORM_BASIS', overlays);
     if ((input.independentDecisionEpisodeCount ?? 0) < 3 || (input.independentProvenanceGroupCount ?? 0) < 2) {
       return ineligible('PROVENANCE_GATE_INSUFFICIENT', overlays);
     }
-    if (!input.exactUserNormBasisReadable) return ineligible('NO_USER_NORM_BASIS', overlays);
-    // P5-04 owns the first canonical direct-signal producer. P5-02 therefore
-    // keeps every machine-derived proposal in Workshop even after its local
-    // episode/provenance gate is structurally sufficient.
     if ((input.canonicalDirectSignalCount ?? 0) < 2) return ineligible('DIRECT_SIGNALS_NOT_AVAILABLE', overlays);
   } else {
     if (!input.currentRevision) return ineligible('NOT_CURRENT_REVISION', overlays);

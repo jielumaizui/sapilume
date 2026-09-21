@@ -6,6 +6,7 @@ import { coreRuntimePlatformPolicyFor } from '../../apps/core/dist/composition/c
 import { startCore } from '../../apps/core/dist/composition/root.js';
 import { executeOpenCommand, toStartCoreOptions } from '../../apps/core/dist/main.js';
 import { exactDataUseScope } from '../../apps/core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
+import { CODEX_AGENT_TYPE } from '../../apps/core/dist/modules/user-control/agent-catalog.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
 import { loopbackHttpsTransport } from '../../apps/core/src/test-support/loopback-https.ts';
 import { seedCognitionFixtures } from '../../apps/core/src/test-support/cognition-fixture.mjs';
@@ -322,6 +323,8 @@ async function seedPortableArchiveFixture(core) {
 async function seedJudgmentProposalFixture(core) {
   const stack = core.stack;
   const userId = stack.userControl.getState().userId;
+  const connection = stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+  if (connection === null) throw new Error('isolated Codex registration missing');
   const saved = await stack.modelProfiles.saveModelProfile({
     role: 'LLM',
     endpointUrl: P5_MODEL_ENDPOINT,
@@ -349,16 +352,22 @@ async function seedJudgmentProposalFixture(core) {
     `${P5_STATEMENT} This rule held in a second independent episode.`,
     `${P5_STATEMENT} This rule held in a third independent episode.`,
   ].entries()) {
-    const sourceId = stack.sourceEvidence.runFeedback.allocateSourceId();
-    stack.sourceEvidence.runFeedback.record({
-      sourceId,
+    const run = stack.agentRuntime.ensureNativeRun({
+      turnId: `p5-e2e-turn-${index + 1}`,
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'p5-e2e-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: `p5-e2e-session-${index + 1}`,
+      nativeTurnId: `p5-e2e-native-turn-${index + 1}`,
+    }).record;
+    const feedback = stack.runFeedback.record({
       userId,
+      runId: run.runId,
+      exposureId: null,
       commandId: `p5-e2e-evidence-${index + 1}`,
       text,
-      permissionGeneration: 1,
-      fingerprint: `p5-e2e-evidence-${index + 1}`,
     });
-    sourceIds.push(sourceId);
+    sourceIds.push(feedback.sourceId);
   }
   return { sourceIds };
 }

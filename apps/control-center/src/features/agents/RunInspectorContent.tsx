@@ -541,6 +541,10 @@ export function RunInspectorContent({
           setFeedbackError(null);
         }}
         onSave={saveFeedback}
+        onInspectSource={(sourceId, evidenceSpanId, trigger) =>
+          openInspector({ kind: 'source', id: sourceId, evidenceSpanId }, trigger, pathForRoute('sources'))
+        }
+        onInspectJudgment={(cognitionId, trigger) => openInspector({ kind: 'cognition', id: cognitionId }, trigger, pathForRoute('hive'))}
       />
       <RunDeletionSection
         preview={preview}

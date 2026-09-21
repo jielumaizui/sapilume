@@ -185,6 +185,8 @@ async function setup(input: {
   const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(database, readModels), { deletionBarrierFor: () => null });
   const requests: CognitionModelRequest[] = [];
   let formationEnabled = input.formationEnabled !== false;
+  let directSignalCount = 0;
+  let countedSignalSpanIds: readonly string[] = [];
   let authorMode = input.author;
   const adapter: CognitionModelPort = {
     async interpret(request, options) {
@@ -237,6 +239,10 @@ async function setup(input: {
     repository,
     organizationRepository: new CognitionOrganizationStore(database, readModels),
     workshopRepository: new CognitionWorkshopStore(database, repository),
+    canonicalDirectSignalCount: (proposal) => {
+      countedSignalSpanIds = proposal.evidenceSpanIds;
+      return directSignalCount;
+    },
     sourceEvidence,
     dataLifecycle: {
       checkEligibility: (request: DataEligibilityRequest) => ({
@@ -293,6 +299,10 @@ async function setup(input: {
     setAuthorMode: (mode: 'EXACT_USER' | 'ABSENT') => {
       authorMode = mode;
     },
+    setDirectSignalCount: (count: number) => {
+      directSignalCount = count;
+    },
+    countedSignalSpanIds: () => countedSignalSpanIds,
   };
 }
 
@@ -444,6 +454,21 @@ describe('P5-02 JudgmentStandard evidence proposal', () => {
     expect(detail.artifacts).toEqual(
       expect.arrayContaining([expect.objectContaining({ kind: 'ADMISSION', reasonCode: 'JUDGMENT_STANDARD_PROVENANCE_GATE_INSUFFICIENT' })]),
     );
+  });
+
+  it('projects review eligibility from the canonical signal owner only for cited proposal spans, without changing admission', async () => {
+    const fixture = await setup({ author: 'EXACT_USER', independent: true, extraUncitedTarget: true });
+    const { receipt } = await extract(fixture);
+    expect(fixture.countedSignalSpanIds()).toEqual(fixture.spanIds.slice(0, 3));
+    fixture.setDirectSignalCount(2);
+    const detail = fixture.cognition.inspectOperation(receipt.operationId)!;
+    expect(detail.artifacts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'PROPOSAL', projection: expect.objectContaining({ eligibility: 'ELIGIBLE' }) }),
+        expect.objectContaining({ kind: 'ADMISSION', reasonCode: 'JUDGMENT_STANDARD_DIRECT_SIGNALS_NOT_AVAILABLE' }),
+      ]),
+    );
+    expect(fixture.database.get('SELECT COUNT(*) AS count FROM cg_judgment_standard_payloads')).toEqual({ count: 0 });
   });
 
   it('exports only the exact evidence refs cited by the proposal, not every model input ref', async () => {

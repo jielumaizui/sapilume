@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_03_IMPLEMENTED / P5_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0045 / CONNECTOR_V15`
+> 当前执行投影：`P5_04_IMPLEMENTED / P5_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0046 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_03_IMPLEMENTED","nextSlice":"P5_04_NOT_STARTED","migrationRange":"0001-0045","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_04_IMPLEMENTED","nextSlice":"P5_05_NOT_STARTED","migrationRange":"0001-0046","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -31,7 +31,7 @@ P5-00 只完成非规范事实冻结，没有改产品 standing、schema 或 run
 | 01 | 直接用户判断标准 | IMPLEMENTED | 结构化 `UserDecision` 的创建、纠正、Workshop/Hive 阅读、成熟度投影、proposal-only portable 与 0043 已完成本地全链验证 |
 | 02 | Evidence proposal、准入、成熟度、关系与基础 EvidenceGap | IMPLEMENTED | exact-purpose 本地 Source 提案只进 Workshop；结构门、关系/组合成熟度与标准 requirement gap 经 0044 原子持久化及全链验证 |
 | 03 | DecisionSituation、统一 Context selector 与诚实 presentation | IMPLEMENTED | 0045 记录有界判断支持、独立handoff/render事实与共享干预预算；整链验收见§10 |
-| 04 | exact 自然语言反馈、UserReferenceFact 与 outcome 分离 | NOT_STARTED | 未建 judgment signal、UserReferenceFact 或 outcome 归因路径 |
+| 04 | exact 自然语言反馈、UserReferenceFact 与 outcome 分离 | IMPLEMENTED | 0046沿现役 Run反馈事务写入 exact Cognition signal/reference；V05、V15、V16 的本地整链见§11 |
 | 05 | 主动复盘、answer-first 与 finding→gap | NOT_STARTED | 无 review opportunity/finding、answer capture、worker 或 UI |
 | 06 | EvidenceGap 驱动的安全外部证据闭环 | NOT_STARTED | 无 Tavily credential、quota、request、result、Web Source 或 remote data-use consumer |
 | 07 | DecisionSupportDelivery、一次性包络与 V1/V2 policy 演进 | NOT_STARTED | 未建 P5 policy target、automation envelope 或 V2 bundle consumer |
@@ -157,3 +157,23 @@ P5-02只关闭合资格本地Evidence提案、结构门、准入/关系/成熟�
 本地验收以同一工作树代码为分母：锁定Node 24.19.0 / pnpm 10.30.3的source quality、strict typecheck、完整build与根test通过；Core 369个文件/2453条通过，Control Center 83个文件/512条通过，六connector与shared bridge同门通过。根coverage通过，critical alternate owners 30/30有效。完整浏览器E2E为102 PASS、9条既有Windows-only条件skip；根performance、portable与restore全门通过。Context/Inspector实链验证了Pack→native handoff→真正挂载后的render，handoff-only仍为render=false；三个P5首杀变异已在现役隔离runner中实际杀死。全局不变量门完整exit 0：28/28规则测试、146个可执行对抗行为文件、542/542个变异实际被杀死，45个活动migration、0个生产依赖SCC、0个大文件和旧路径命中。
 
 0045只新增Context判断frame、受控render receipt和UserControl intervention reservation三个本地表；没有新Module、第二selector、第二模型/搜索client、P5-04 signal、P5-05 review或P5-06 provider consumer。真实用户内容、远程模型/Tavily、平台、Keychain/launchd、push、actual reset、production signing、cutover与release不在本片授权或证据内。下一片为P5-04，按用户本次要求在P5-03闭合后暂停。
+
+## 11. P5-04 exact 自然语言反馈施工记录
+
+本片从产品 `04dafa036dd4f4c61f2393336589fd4ad6c4771c` / tree `2bb94dd1b139761c070fa1afd3bd78d72618d656` 与蓝图 `166dde4970bff535b6f13d1be0e7f2c2a230bbb5` 开始。正文仍由 SourceEvidence 保存为 exact USER span；`0046_p5_judgment_feedback.sql` 在现役Source命令receipt中保留反馈 origin Run ID，并在 Cognition 增加不可变 `UserReferenceFact` 与 `NaturalLanguageJudgmentSignal` 引用，不复制原话，也不创建第二反馈路由或 Action TargetObservation。migration SHA-256 为 `d8318e55b801658ed114b6fe0dfb7a68fd9076182974f5bd3c50296dbf17a6c8`，restore 分类 SHA-256 为 `d88dd29e77f17cbe2a76e03d3e755d50b775e01624fd7ea3c3155fac2aa64d1b`。
+
+| 用户结果 | canonical owner 与真实 consumer | 必须删除的旧路径及归零证据 |
+| --- | --- | --- |
+| 普通自然语言反馈的唯一归因 | 现役 `RunFeedbackCommand` 外层事务在 Source/Run link 后调用 Cognition observer；只读 exact USER span 与当前可读的标准 revision/Pack | 删除 P5-02 Workshop 中写死的 `canonicalDirectSignalCount=0`；没有第二入口、第二幂等 owner、请求侧补写或模型提案自动 current |
+| DIRECT/REFERENTIAL 与展示事实分开 | 原话明确包含唯一标准正文才是 DIRECT；指代反馈仅在当前 Exposure 的唯一受控 render Pack target 上归因；`UserReferenceFact` 可记录用户 exact 引用但不改写 render/handoff | 弱词、仅 outcome、时间邻近、多卡片歧义、handoff-only 无 signal；未证明展示时不写 `RENDER_CONFIRMED` |
+| 纠正、撤销与删除即时生效 | Run Inspector显示归因状态并通向现有 Source 删除与标准纠正；Source/标准 basis 删除使归因不可读，后续已删除的反对反馈不再压住先前肯定信号 | 不建撤销旁路或保留已删除 Source 的票；信号只存 span/target/version，正文和客观 outcome 仍由原 owner 持有 |
+| V05 的 canonical 明确信号门 | Workshop 只在所引 exact span 中计入与规范正文、payload digest、TemporalValidity 相容、未被后续有效反例解除的不同 decision episode；DIRECT 肯定或唯一受控展示的 REFERENTIAL 明确有用都可计入，proposal 仍留 Workshop | 删除固定零计数；不扫描旁边会话，同一 Run 的重复反馈不扩 episode、group 或 signal 票；合成模型→真实 Run 反馈 signal→Workshop 投影整链通过且不移动 current head，不预建 P5-05 review owner |
+| 否定后的主动展示保护 | Cognition 从目标 revision 最新可读的 `REJECTS_STANDARD`/`AFFIRMS_STANDARD` 派生 `presentationHold`；Context 同一 selector 的初选和提交前复核都读取该值 | 不建可变暂停旗标；拒绝后真实 Run→Context 不再给出该标准，后续精确肯定或反馈 Source 删除才按当前事实恢复 |
+
+本片没有模型辅助解释调用，因此没有空置的 `JUDGMENT_SIGNAL_INTERPRETATION` 远程 client/purpose/grant。无精确解释能力时只运行保守的本地 exact-cue 规则，含糊语句仅保存 Source；真实远程模型费用仍须单独授权。Run Inspector 在内存中的保存结果上显示被归因标准的原文，只读展开自现有 Cognition revision，不在 signal 表中复制正文。复核时直接修复了否定/不确定词误判、已删除反对反馈继续压票，以及 0046 造成的恢复分类、包候选当前 schema 夹具等原测试责任点。整链复核还发现同一 Run 的多个 feedback source 原会被按不同 stable origin 算成三个独立 episode；若只读现存 Run link，Run 删除后又会反弹成多票。修复在 SourceEvidence 原receipt中原子保存单Run origin ID；新多Run汇总不任取一个Run，0046也仅回填唯一可证明的历史 Run 身份，历史多Run歧义及无法证明的旧来源保守折入未知组。Source provenance 与 Cognition signal 计数共享该事实。Workshop资格继续按当前可读 Source 重算 episode/group，不盲信旧接收回执的缓存计数。已补同 Run 三条反馈在真实 Run 删除后仍不合格、跨三个 Run 才合格、新旧多Run不任取origin、模拟旧3/2回执也不误升格的纵切测试。全量测试还发现删除Source后成熟度原因被结构门抢先覆盖；现役唯一成熟度函数改为先报告已失效的用户依据并补反例。未增加兼容 fallback、降低门槛或把失败尝试记为通过。
+
+`REQUESTS_MORE_EVIDENCE` 仅记录有 exact USER span 和唯一标准 target 的请求；当原话没有确定到具体 evidence requirement 时，不猜测 requirementOrdinal，不以此重开 gap 或触发 P5-06 搜索。现役 gap 重开仍须有明确的 requirement 和新的合资格 source cut。完整 E2E 首轮也发现旧 P5-02 测试夹具把三次没有真实 Run/link 的直接 Source 写入当作三个独立 episode；修复该夹具为三个真实且不同的 Run 经现役反馈命令提交后，focused 浏览器链已通过。旧夹具的错误预期不作为产品回归或绿色证明。
+
+本地最终验收保持同一工作树和原有门槛：完整 `pnpm test`、`pnpm typecheck` 与 `pnpm check:source-quality` 通过；`pnpm test:coverage` 完整退出0，Core 373文件/2476条通过，Control Center 83文件/512条通过，critical coverage 5/5、30个有效alternate owner、0 stale；`pnpm check:p2-restore-schema` 8/8，活动0046为168 objects/205 indexes和triggers；`pnpm test:p2-portable` 与 `pnpm test:p2-restore` 完整退出0，后者13/13变异被杀死；`pnpm check:p1-global-invariants` 完整退出0。根 `pnpm test:performance` 完整退出0，保留30万Source、20万Hive、1000 Run×3 Exposure/6万Context refs、浏览器30样本、lifecycle与平台可靠性原有分母和阈值。修正夹具后的完整 `pnpm test:e2e` 为102 PASS、9项既有Windows-only条件skip、0 fail（11.2分钟），覆盖合成模型→真实Run反馈→exact归因→Workshop结构门，以及原有受控render、Source删除、恢复与UI链路。完整根测试在最后的E2E夹具修复后于同一工作树重跑，未把先前失败或中断尝试记为绿色。
+
+P5-04仅闭合本地产品能力与V05/V15/V16，不代表真实远程模型/Tavily、当前用户profile/内容、macOS Keychain/launchd、Windows平台、push、actual reset、production signing、cutover或release已获授权或完成。P5-05主动复盘/answer-first/finding、P5-06搜索及后续策略consumer未预建；下一切片为P5-05。

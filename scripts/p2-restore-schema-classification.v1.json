@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 45,
+  "schemaVersion": 46,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -552,6 +552,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "cg_judgment_signals",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "cg_judgment_standard_payloads",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
@@ -864,6 +873,15 @@
       "owner": "Context",
       "predicate": "DEVICE_LOCAL",
       "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_user_reference_facts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
       "parentVirtualTable": null
     },
     {

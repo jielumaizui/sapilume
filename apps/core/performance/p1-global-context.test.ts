@@ -321,6 +321,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
         read: () => null,
         currentEvidenceRelations: () => [],
       },
+      judgmentSignals: { presentationHold: () => false },
       selector,
       evidencePackager,
       evidenceAnswer: {

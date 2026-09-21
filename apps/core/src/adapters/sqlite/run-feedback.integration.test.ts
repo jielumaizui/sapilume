@@ -958,6 +958,7 @@ describe('Run feedback owner transaction', () => {
     };
     const first = core.stack.runFeedback.record(input);
     expect(first).toMatchObject({ created: true, runIds: feedback.runIds, feedbackRevision: 1 });
+    expect(core.stack.db.get('SELECT origin_run_id FROM se_user_command_receipts WHERE command_id = ?', input.commandId)).toEqual({ origin_run_id: null });
     expect(core.stack.runFeedback.record(input)).toEqual({ ...first, created: false });
     expect(core.stack.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE command_id = ?`, input.commandId)?.count).toBe(2);
     expect(() =>
@@ -974,6 +975,12 @@ describe('Run feedback owner transaction', () => {
     });
     expect(revised).toMatchObject({ created: true, sourceId: first.sourceId, feedbackRevision: 2 });
     expect(revised.sourceRevisionId).not.toBe(first.sourceRevisionId);
+    expect(core.stack.db.get('SELECT origin_run_id FROM se_user_command_receipts WHERE command_id = ?', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc')).toEqual({
+      origin_run_id: null,
+    });
+    expect(core.stack.sourceEvidence.evidenceProvenance([revised.evidenceSpanId]).items).toMatchObject([
+      { decisionEpisodeKey: 'UNKNOWN_ORIGIN_EPISODE', provenanceGroupKey: null },
+    ]);
     expect(core.stack.sourceEvidence.isSourceRevisionAvailable(first.sourceId, first.sourceRevisionId)).toBe(false);
     expect(core.stack.sourceEvidence.isSourceRevisionAvailable(first.sourceId, revised.sourceRevisionId)).toBe(true);
     const headers = core.stack.sourceEvidence.readEvolutionFeedbackHeaders(0, 100);

@@ -190,6 +190,7 @@ describe('Context live query binding', () => {
       interventionBudget: { reserve: () => true },
       p5Settings: { read: () => ({ p5Enabled: false, p5Revision: 0, decisionSupportEnabled: false, decisionSupportRevision: 0 }) },
       judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [] },
+      judgmentSignals: { presentationHold: () => false },
       selector: {
         select: async () => selection,
         selectPair,
@@ -296,6 +297,7 @@ describe('Context live query binding', () => {
       interventionBudget: { reserve: () => true },
       p5Settings: { read: () => ({ p5Enabled: false, p5Revision: 0, decisionSupportEnabled: false, decisionSupportRevision: 0 }) },
       judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [] },
+      judgmentSignals: { presentationHold: () => false },
       selector: {
         select: async () => {
           addTurn('late', 'Same task', '/workspace');

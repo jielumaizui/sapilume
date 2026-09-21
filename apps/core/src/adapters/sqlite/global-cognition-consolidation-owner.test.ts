@@ -349,6 +349,7 @@ async function setup(respond: (request: CognitionModelRequest, call: number) => 
     repository,
     organizationRepository: new CognitionOrganizationStore(database, readModels),
     workshopRepository,
+    canonicalDirectSignalCount: () => 0,
     sourceEvidence,
     dataLifecycle,
     modelResolver: async () => (profileActive ? model : null),
