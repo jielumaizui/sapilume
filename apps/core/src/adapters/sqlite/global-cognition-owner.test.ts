@@ -509,6 +509,7 @@ describe('global Cognition owner', () => {
         },
         {
           requestId: 'explicit:1',
+          modelPurpose: 'COGNITION_INTERPRETATION',
           referenceTimeMs: 1,
           triggerKind: 'EXPLICIT_COMMAND',
           spans: [

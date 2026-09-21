@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 43,
+  "schemaVersion": 44,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -517,6 +517,15 @@
     },
     {
       "objectName": "cg_distillation_states",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_evidence_gaps",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
       "owner": "Cognition",

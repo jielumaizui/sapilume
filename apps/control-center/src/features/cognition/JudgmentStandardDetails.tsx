@@ -15,6 +15,12 @@ const APPLICABILITY_LABELS = {
   environments: 'judgmentEnvironments',
   audiences: 'judgmentAudiences',
 } as const;
+const GAP_STATE_LABELS = {
+  OPEN: 'judgmentGapOpen',
+  PARTIALLY_ADDRESSED: 'judgmentGapPartiallyAddressed',
+  ADDRESSED: 'judgmentGapAddressed',
+  INVALIDATED: 'judgmentGapInvalidated',
+} as const;
 export function JudgmentStandardDetails({ standard, locale }: { readonly standard: JudgmentStandardViewResponse; readonly locale: Locale }) {
   const maturity = standard.projection.baseMaturity === 'ESTABLISHED' ? 'judgmentEstablished' : 'judgmentTentative';
   return (
@@ -33,6 +39,18 @@ export function JudgmentStandardDetails({ standard, locale }: { readonly standar
           <dt>{t('judgmentMaturityBasis', locale)}</dt>
           <dd>{t(JUDGMENT_PROJECTION_REASON_LABEL_KEYS[standard.projection.reason], locale)}</dd>
         </div>
+        {standard.projection.contested ? (
+          <div>
+            <dt>{t('judgmentContested', locale)}</dt>
+            <dd>{t('judgmentContested', locale)}</dd>
+          </div>
+        ) : null}
+        {standard.projection.reviewDue ? (
+          <div>
+            <dt>{t('judgmentReviewDue', locale)}</dt>
+            <dd>{t('judgmentReviewDue', locale)}</dd>
+          </div>
+        ) : null}
         <div>
           <dt>{t('judgmentExactBasis', locale)}</dt>
           <dd>{standard.normativeText}</dd>
@@ -53,6 +71,21 @@ export function JudgmentStandardDetails({ standard, locale }: { readonly standar
             <li key={cue}>{cue}</li>
           ))}
         </ul>
+      </div>
+      <div>
+        <strong>{t('judgmentEvidenceGaps', locale)}</strong>
+        {standard.gaps.length === 0 ? (
+          <p>{t('judgmentNoEvidenceGaps', locale)}</p>
+        ) : (
+          <ol>
+            {standard.gaps.map((gap) => (
+              <li key={gap.gapId}>
+                {t(GAP_STATE_LABELS[gap.state], locale)} · {gap.requirement.description} · {t('judgmentIndependentGroups', locale)}:{' '}
+                {gap.requirement.minIndependentGroups}
+              </li>
+            ))}
+          </ol>
+        )}
       </div>
       <div>
         <strong>{t('judgmentExcludedCues', locale)}</strong>

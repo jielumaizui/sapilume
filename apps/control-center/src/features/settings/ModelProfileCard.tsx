@@ -45,6 +45,7 @@ const MODEL_ROLE_COPY = {
 type GrantPurpose =
   | 'COGNITION_INTERPRETATION'
   | 'COGNITION_CONSOLIDATION'
+  | 'JUDGMENT_STANDARD_EXTRACTION'
   | 'EVIDENCE_ANSWER'
   | 'EMBEDDING_INDEX'
   | 'EMBEDDING_QUERY'
@@ -65,6 +66,12 @@ const REMOTE_GRANTS = {
       required: 'settingsConsolidationGrantRequired',
       action: 'settingsConsolidationGrantAction',
       testId: 'consolidation-grant-required',
+    },
+    {
+      purpose: 'JUDGMENT_STANDARD_EXTRACTION',
+      required: 'settingsJudgmentExtractionGrantRequired',
+      action: 'settingsJudgmentExtractionGrantAction',
+      testId: 'judgment-extraction-grant-required',
     },
     {
       purpose: 'EVIDENCE_ANSWER',

@@ -137,6 +137,19 @@ export class SqliteJudgmentStandardStore {
     if (result.changes !== 1) throw new CognitionStateCorrupt();
   }
 
+  hasActiveChallenge(revisionId: string): boolean {
+    return (
+      this.db.get(
+        `SELECT 1 FROM cg_relations
+         WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'CONTRADICTS'
+           AND (from_revision_id = ? OR to_revision_id = ?)
+         LIMIT 1`,
+        revisionId,
+        revisionId,
+      ) !== undefined
+    );
+  }
+
   completeOperation(operationId: string, revisionId: string, nowMs: number): void {
     const result = this.db.run(
       `UPDATE cg_operations

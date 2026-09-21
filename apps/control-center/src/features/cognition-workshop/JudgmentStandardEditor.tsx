@@ -127,10 +127,12 @@ export function JudgmentStandardEditor({
   locale,
   initial,
   onSaved,
+  onSettingsChanged,
 }: {
   readonly locale: Locale;
   readonly initial?: JudgmentStandardViewResponse;
   readonly onSaved?: (standard: JudgmentStandardViewResponse) => void;
+  readonly onSettingsChanged?: () => void;
 }) {
   const [settings, setSettings] = useState<Awaited<ReturnType<typeof judgmentClient.settings>> | null>(null);
   const [draft, setDraft] = useState(() => draftFor(initial));
@@ -205,6 +207,7 @@ export function JudgmentStandardEditor({
           expectedJudgmentStandardFormationRevision: settings.judgmentStandardFormationRevision,
         }),
       );
+      onSettingsChanged?.();
     } catch (failure) {
       setError(failure);
     } finally {

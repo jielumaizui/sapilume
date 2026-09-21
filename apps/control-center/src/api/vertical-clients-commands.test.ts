@@ -521,6 +521,47 @@ describe('vertical clients F1-02 commands', () => {
     });
   });
 
+  it('submits standard extraction through the same cognition command route with its exact purpose', async () => {
+    const localStorage = new MemoryStorage();
+    localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');
+    vi.stubGlobal('window', {
+      location: { hash: '', pathname: '/', search: '' },
+      history: { replaceState: vi.fn() },
+      localStorage,
+      sessionStorage: new MemoryStorage(),
+    });
+    const request = vi.fn().mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          outcome: 'PROCESSING',
+          operationId: 'operation-extraction-1',
+          commandId: 'command-extraction-1',
+          finalResult: null,
+          cognitionId: null,
+          detailCode: null,
+          userAction: null,
+        }),
+        { status: 202, headers: { 'content-type': 'application/json' } },
+      ),
+    );
+    vi.stubGlobal('fetch', request);
+
+    await makeClients().workshop.submitCognitionCommand({
+      operation: 'DISTILL',
+      commandText: 'Extract a structured judgment standard from these exact spans.',
+      evidenceRefs: ['span-1', 'span-2', 'span-3'],
+      modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
+      idempotencyKey: 'extraction-key-1',
+    });
+
+    const [, init] = request.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      operation: 'DISTILL',
+      evidenceRefs: ['span-1', 'span-2', 'span-3'],
+      modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
+    });
+  });
+
   it('recovers a pending cognition command through its idempotent receipt', async () => {
     const localStorage = new MemoryStorage();
     localStorage.setItem('sapilume.web-session.v1', 'session-token-more-than-thirty-two-chars');

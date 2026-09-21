@@ -1,5 +1,38 @@
 export const mutations = [
   {
+    name: 'P5 external evidence alone cannot establish a user judgment standard',
+    target: 'apps/core/src/modules/cognition/cognition-judgment-standard-proposal.ts',
+    search: "author === null\n          ? 'JUDGMENT_STANDARD_NO_EXACT_USER_NORM'",
+    replacement: "false\n          ? 'JUDGMENT_STANDARD_NO_EXACT_USER_NORM'",
+    suite: 'src/adapters/sqlite/judgment-standard-proposal.integration.test.ts',
+    testNamePattern: 'keeps a structurally valid external-document proposal reviewable when the exact USER norm basis is absent',
+  },
+  {
+    name: 'P5 provenance gate counts independent groups rather than cited spans',
+    target: 'apps/core/src/modules/cognition/cognition-judgment-standard-proposal.ts',
+    search:
+      'const provenanceGroupCount = new Set(projection.items.flatMap((item) => (item.provenanceGroupKey === null ? [] : [item.provenanceGroupKey]))).size;',
+    replacement: 'const provenanceGroupCount = projection.items.length;',
+    suite: 'src/adapters/sqlite/judgment-standard-proposal.integration.test.ts',
+    testNamePattern: 'does not let repeated same-source evidence satisfy the structural gate',
+  },
+  {
+    name: 'P5 unknown document lineage cannot inflate independent groups',
+    target: 'apps/core/src/modules/source-evidence/source-evidence-provenance.ts',
+    search: "source.sourceKind === 'FILE'\n        ? null",
+    replacement: "source.sourceKind === 'FILE'\n        ? { kind: source.sourceKind, origin: sourceDigest(source.stableOriginKey) }",
+    suite: 'src/adapters/sqlite/judgment-standard-proposal.integration.test.ts',
+    testNamePattern: 'keeps a structurally valid external-document proposal reviewable when the exact USER norm basis is absent',
+  },
+  {
+    name: 'P5 ProcedureHypothesis cannot become a current structured judgment standard',
+    target: 'apps/core/src/modules/cognition/cognition-model-port.ts',
+    search: "if (interpretation.type !== 'UserDecision' || standard == null) return 'judgment-standard-structure-missing';",
+    replacement: "if (standard == null) return 'judgment-standard-structure-missing';",
+    suite: 'src/modules/cognition/cognition-judgment-standard-output.test.ts',
+    testNamePattern: 'keeps ProcedureHypothesis Workshop-only instead of accepting it as a structured standard',
+  },
+  {
     name: 'P4 final policy read checks its exact grant generation',
     target: 'apps/core/src/modules/evolution/evolution-comparison.ts',
     search: "if (grant?.state !== 'granted' || String(grant.generation) !== dependency.refGeneration) return false;",

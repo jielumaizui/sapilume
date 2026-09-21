@@ -3,6 +3,7 @@ import type { EvidenceBundle } from '../source-evidence/source-evidence-contract
 import {
   CognitionModelEvidenceTimeSchema,
   CognitionInterpretationBatchSchema,
+  cognitionJudgmentStandardBatchIssue,
   CognitionModelPermanentFailure,
   type CognitionModelCandidateRevision,
   type CognitionInterpretationBatch,
@@ -10,6 +11,7 @@ import {
   type CognitionModelSpanRole,
 } from './cognition-model-port.js';
 import { temporalValidityEquals } from './cognition-domain-contract.js';
+import type { CognitionAdmissionReasonCode } from './cognition-domain-contract.js';
 import { applySemanticMerge, commitCognitionProposal } from './cognition-admission-commit.js';
 import {
   COGNITION_AUTOMATIC_WINDOW_PRIORITY,
@@ -45,6 +47,18 @@ import {
   type TerminalFinalization,
   type CognitionOrchestrationOwnerPort,
 } from './cognition-orchestration-internals.js';
+import { judgmentStandardPayloadDigest, judgmentStandardProposalSemanticDigest } from './judgment-standard-digest.js';
+
+export interface JudgmentStandardProposalAssessment {
+  readonly reasonCode:
+    | 'JUDGMENT_STANDARD_NO_EXACT_USER_NORM'
+    | 'JUDGMENT_STANDARD_PROVENANCE_GATE_INSUFFICIENT'
+    | 'JUDGMENT_STANDARD_DIRECT_SIGNALS_NOT_AVAILABLE';
+  readonly decisionEpisodeCount: number;
+  readonly provenanceGroupCount: number;
+  readonly groupProjectionGeneration: number;
+  readonly sourceCutDigest: string;
+}
 
 export class CognitionAdmissionPolicy {
   constructor(
@@ -114,7 +128,16 @@ export class CognitionAdmissionPolicy {
   }
 
   /** Persist a Workshop-only proposal and its terminal admission trace. */
-  deferWorkshopProposal(operation: CognitionOperationRecord, candidate: AdmittedInterpretation, nowMs: number): string {
+  deferWorkshopProposal(
+    operation: CognitionOperationRecord,
+    candidate: AdmittedInterpretation,
+    nowMs: number,
+    standardAssessment: JudgmentStandardProposalAssessment | null = null,
+  ): string {
+    const standard = candidate.interpretation.judgmentStandard ?? null;
+    if ((standard === null) !== (standardAssessment === null)) throw new CognitionStateCorrupt();
+    const standardPayloadDigest = standard === null ? null : judgmentStandardPayloadDigest(standard.payload);
+    const standardSemanticDigest = standard === null ? null : judgmentStandardProposalSemanticDigest(standard);
     const identity = cognitionProposalIdentity({
       sourceRevisionIds: candidate.citedRevisionIds,
       evidenceSpanIds: candidate.citedSpanIds,
@@ -122,6 +145,7 @@ export class CognitionAdmissionPolicy {
       type: candidate.interpretation.proposedType,
       applicability: candidate.interpretation.applicability,
       temporalValidity: candidate.interpretation.temporalValidity,
+      semanticDigest: standardSemanticDigest,
     });
     const existing = this.repository.findProposalByIdentity(identity);
     const proposalId = existing?.proposalId ?? randomUUID();
@@ -143,14 +167,31 @@ export class CognitionAdmissionPolicy {
         cognitionId: null,
         createdAtMs: nowMs,
       });
+      if (standard !== null && standardAssessment !== null) {
+        this.repository.insertJudgmentStandardProposalPayload({
+          proposalId,
+          payload: standard.payload,
+          authorEvidenceSpanId: standard.authorEvidenceSpanId,
+          applicabilityEvidenceSpanIds: standard.applicabilityEvidenceSpanIds,
+          decisionEpisodeCount: standardAssessment.decisionEpisodeCount,
+          provenanceGroupCount: standardAssessment.provenanceGroupCount,
+          groupProjectionGeneration: standardAssessment.groupProjectionGeneration,
+          sourceCutDigest: standardAssessment.sourceCutDigest,
+          createdAtMs: nowMs,
+        });
+      }
+    } else if (standardPayloadDigest !== null && this.repository.judgmentStandardProposalPayloadDigest(proposalId) !== standardPayloadDigest) {
+      throw new CognitionStateCorrupt();
     }
     const admissionDecisionId = randomUUID();
+    const reasonCode: CognitionAdmissionReasonCode =
+      existing === null ? (standardAssessment?.reasonCode ?? 'WORKSHOP_REVIEW_REQUIRED') : 'DUPLICATE_PROPOSAL_IDENTITY';
     this.repository.insertAdmissionDecision({
       admissionDecisionId,
       operationId: operation.operationId,
       proposalId,
       decision: existing === null ? 'DEFERRED' : 'DUPLICATE',
-      reasonCode: existing === null ? 'WORKSHOP_REVIEW_REQUIRED' : 'DUPLICATE_PROPOSAL_IDENTITY',
+      reasonCode,
       explanation: null,
       resultCognitionId: existing?.cognitionId ?? null,
       resultRevisionId: null,
@@ -158,6 +199,24 @@ export class CognitionAdmissionPolicy {
     });
     if (existing === null) {
       this.repository.attachProposalAdmissionDecision(proposalId, admissionDecisionId);
+    }
+    for (const relation of standard === null ? [] : candidate.interpretation.relationJudgments) {
+      if (relation.kind === 'SAME') throw new CognitionStateCorrupt();
+      this.repository.insertRelationCandidate({
+        candidateId: randomUUID(),
+        interpretationId: candidate.interpretation.interpretationId,
+        operationId: operation.operationId,
+        fromProposalId: proposalId,
+        fromCognitionId: null,
+        fromRevisionId: null,
+        toRevisionId: relation.revisionId,
+        relationType: relation.kind,
+        confidence: relation.confidence,
+        explanation: relation.explanation,
+        state: 'PROPOSED',
+        decisionReasonCode: reasonCode,
+        createdAtMs: nowMs,
+      });
     }
     return proposalId;
   }
@@ -517,7 +576,9 @@ export class CognitionAdmissionPolicy {
     const consolidating = request.triggerKind === 'CONSOLIDATION';
     const boundaryExpected = request.windowBoundaryConstraint !== undefined;
     const waiting = boundary?.decision === 'WAIT_FOR_CONTEXT';
+    const judgmentStandardIssue = cognitionJudgmentStandardBatchIssue(parsed.data, request);
     if (
+      judgmentStandardIssue !== null ||
       automatic !== (content !== null) ||
       consolidating !== (consolidation !== null) ||
       boundaryExpected !== (boundary !== null) ||
@@ -532,7 +593,7 @@ export class CognitionAdmissionPolicy {
     ) {
       throw new CognitionModelPermanentFailure(
         'MODEL_OUTPUT_INVALID',
-        'the model port returned a batch inconsistent with its request kind or window review',
+        `the model port returned a batch inconsistent with its request: ${judgmentStandardIssue ?? 'window-review'}`,
         null,
         attemptsUsed,
       );
@@ -584,9 +645,13 @@ export class CognitionAdmissionPolicy {
         cut === null ? values : values.filter((value) => cut.allowedInfluence.includes(value)),
       ]),
     ) as typeof TYPE_ALLOWED_INFLUENCE;
-    const allowedTypes = sourceAllowedTypes.filter((type) => influenceCaps[type].length > 0);
+    const allowedTypes =
+      operation.modelPurpose === 'JUDGMENT_STANDARD_EXTRACTION'
+        ? (['UserDecision'] as const)
+        : sourceAllowedTypes.filter((type) => influenceCaps[type].length > 0);
     return {
       requestId: `${operation.operationId}:${round}`,
+      modelPurpose: operation.modelPurpose,
       referenceTimeMs: operation.createdAtMs,
       triggerKind:
         operation.operationKind === 'CONSOLIDATION' ? 'CONSOLIDATION' : operation.triggerKind === 'AUTOMATIC_WINDOW' ? 'AUTOMATIC_WINDOW' : 'EXPLICIT_COMMAND',

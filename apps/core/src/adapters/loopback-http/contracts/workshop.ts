@@ -8,9 +8,13 @@ import {
   CognitionCommandKindSchema,
   refineCognitionCommandIntent,
 } from '@sapilume/contracts/cognition-command-contract';
+export { COGNITION_COMMAND_TARGET_REFS_MAX } from '@sapilume/contracts/cognition-command-contract';
 import {
   CognitionOperationStateSchema,
   CognitionOperationKindSchema,
+  CognitionModelPurposeSchema,
+  COGNITION_INTERPRETATION_MODEL_PURPOSE,
+  JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE,
   CognitionTriggerKindSchema,
   ExplicitCommandResultSchema,
 } from '../../../modules/cognition/cognition-contract.js';
@@ -29,7 +33,8 @@ import {
 } from '../../../modules/cognition/cognition-workshop-contract.js';
 import { ReadModelMetaSchema } from './read-model.js';
 import { COGNITION_QUALITY_FINDING_KINDS, COGNITION_QUALITY_OBJECT_KINDS } from '../../../modules/cognition/cognition-quality-contract.js';
-import { JudgmentStandardViewSchema } from './judgment.js';
+import { JudgmentStandardProjectionV1Schema, JudgmentStandardViewSchema } from './judgment.js';
+import { JudgmentStandardPayloadV1Schema } from '../../../modules/cognition/judgment-standard-contract.js';
 
 export const WorkshopRowSchema = z
   .object({
@@ -146,6 +151,7 @@ const WorkshopArtifactSchema = z.discriminatedUnion('kind', [
       kind: z.literal('MODEL_CALL'),
       modelCallId: WorkshopIdSchema,
       callKind: z.enum(['INTERPRETATION', 'CONSOLIDATION']),
+      modelPurpose: CognitionModelPurposeSchema,
       consolidationJudgment: z
         .object({
           decision: z.enum(['NO_CHANGE', 'PROPOSE']),
@@ -214,6 +220,24 @@ const WorkshopArtifactSchema = z.discriminatedUnion('kind', [
         )
         .max(16),
       disposition: z.enum(['COMMITTED', 'NO_CHANGE_IDEMPOTENT', 'DEFERRED']),
+      judgmentStandard: z
+        .object({
+          payload: JudgmentStandardPayloadV1Schema,
+          authorEvidenceSpanId: WorkshopIdSchema.nullable(),
+          applicabilityEvidenceSpanIds: z.array(WorkshopIdSchema).max(16),
+          decisionEpisodeCount: z.number().int().nonnegative(),
+          provenanceGroupCount: z.number().int().nonnegative(),
+          groupProjectionGeneration: z.number().int().min(1),
+          sourceCutDigest: z
+            .string()
+            .regex(/^[0-9a-f]{64}$/)
+            .nullable(),
+          admissionReasonCode: CognitionAdmissionReasonCodeSchema,
+          evidenceEligible: z.boolean(),
+        })
+        .strict()
+        .nullable(),
+      projection: JudgmentStandardProjectionV1Schema.nullable(),
     })
     .strict(),
   z
@@ -366,6 +390,7 @@ export const BrowserCognitionCommandRequestSchema = z
     cognitionId: z.string().min(1).nullable().default(null),
     expectedRevisionId: z.string().min(1).nullable().default(null),
     useForEvolution: z.boolean().default(false),
+    modelPurpose: CognitionModelPurposeSchema.default(COGNITION_INTERPRETATION_MODEL_PURPOSE),
     idempotencyKey: z.string().min(1).max(COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS),
   })
   .strict()
@@ -380,6 +405,16 @@ export const BrowserCognitionCommandRequestSchema = z
         path: ['expectedRevisionId'],
         message: 'an expected revision requires a cognition id',
       });
+    }
+    if (command.modelPurpose === JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE && (command.operation !== 'DISTILL' || command.evidenceRefs === null)) {
+      context.addIssue({
+        code: 'custom',
+        path: ['modelPurpose'],
+        message: 'judgment-standard extraction requires DISTILL with exact evidence refs',
+      });
+    }
+    if (command.modelPurpose === 'COGNITION_CONSOLIDATION') {
+      context.addIssue({ code: 'custom', path: ['modelPurpose'], message: 'browser commands cannot request consolidation' });
     }
   });
 

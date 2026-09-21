@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_01_IMPLEMENTED / P5_02_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0043 / CONNECTOR_V15`
+> 当前执行投影：`P5_02_IMPLEMENTED / P5_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0044 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_01_IMPLEMENTED","nextSlice":"P5_02_NOT_STARTED","migrationRange":"0001-0043","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"NOT_STARTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_02_IMPLEMENTED","nextSlice":"P5_03_NOT_STARTED","migrationRange":"0001-0044","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -29,7 +29,7 @@ P5-00 只完成非规范事实冻结，没有改产品 standing、schema 或 run
 | --- | --- | --- | --- |
 | 00 | 启动、边界与基线冻结 | IMPLEMENTED | 双仓身份、P4-09 用户裁决、架构/schema/owner、工具链、provider 公开合同与权限边界已冻结 |
 | 01 | 直接用户判断标准 | IMPLEMENTED | 结构化 `UserDecision` 的创建、纠正、Workshop/Hive 阅读、成熟度投影、proposal-only portable 与 0043 已完成本地全链验证 |
-| 02 | Evidence proposal、准入、成熟度、关系与基础 EvidenceGap | NOT_STARTED | 未建自动提取、provenance fold、relation 或 EvidenceGap owner |
+| 02 | Evidence proposal、准入、成熟度、关系与基础 EvidenceGap | IMPLEMENTED | exact-purpose 本地 Source 提案只进 Workshop；结构门、关系/组合成熟度与标准 requirement gap 经 0044 原子持久化及全链验证 |
 | 03 | DecisionSituation、统一 Context selector 与诚实 presentation | NOT_STARTED | 未建 DecisionSituation、DecisionSupportBlock 或 presentation receipt |
 | 04 | exact 自然语言反馈、UserReferenceFact 与 outcome 分离 | NOT_STARTED | 未建 judgment signal、UserReferenceFact 或 outcome 归因路径 |
 | 05 | 主动复盘、answer-first 与 finding→gap | NOT_STARTED | 无 review opportunity/finding、answer capture、worker 或 UI |
@@ -59,7 +59,7 @@ P5-01 没有增加第九 Module、第二 SQLite、第二业务状态 bridge、�
 2. 增加 current/historical revision 的 `cg_judgment_standard_payloads` 1:1 companion；
 3. 增加 proposal-only portable 恢复的 `cg_judgment_standard_proposal_payloads` 1:1 companion。
 
-fresh schema 现为 162 个对象、190 个 index/trigger；restore 分类 SHA-256 为 `3344f827c1e20c77cc6bec1e11f70534d1f2aea55ce8eb5d2038dd91d8204f30`。P5-M1=`0043/APPLIED`；P5-M2—M8 全部保持 `PENDING/null`。
+P5-01验收时的 fresh schema 为 162 个对象、190 个 index/trigger；当时的restore分类 SHA-256 为 `3344f827c1e20c77cc6bec1e11f70534d1f2aea55ce8eb5d2038dd91d8204f30`。当时P5-M1=`0043/APPLIED`、P5-M2—M8=`PENDING/null`；当前0044事实见§9。
 
 实现初版把 `USER_COMMAND_CAPTURE` grant 写在 Cognition outer transaction 之外，disabled/stale/payload failure 可能留下孤儿 grant。修复没有增加补偿清理器：直接把 grant 创建移入现有 `repository.transact()` canonical transaction，并在所有失败反例中断言 `dl_data_use_grants=0`。这使 Source、grant、operation、Cognition revision/head 与 payload companion 同成同败。
 
@@ -109,4 +109,34 @@ portable 导出对 current revision 与已恢复的 deferred proposal 都执行 
 - P5-01 不提供跨设备 current trust：portable 数据只能由用户在 Workshop 后续判断。
 - P4-09 历史证据仍按原执行记录解释；用户入口裁决只允许进入 P5，不重写平台回执。
 - `P5_PLATFORM_VERIFIED`、真实 Tavily/模型费用、真实 profile/内容、production signing、push、cutover、actual reset 与 release 均未关闭。
-- 下一切片固定为 P5-02。开始前必须重新读取当前架构、P5 设计/计划、本记录与蓝图 manifest；不得把 P5-01 的 proposal companion 扩成预建 review/search 引擎。
+- P5-01 完成时的下一切片固定为 P5-02；其后续施工继续遵守当前架构、P5 设计/计划与蓝图 manifest。
+
+## 8. P5-02 change ledger 与本地边界
+
+| 用户结果 | canonical owner 与真实 consumer | 必须删除或不得存在的路径 | 归零/证明 |
+| --- | --- | --- | --- |
+| 合资格本地 Source 形成结构化提案 | Cognition 现役 explicit operation、`JUDGMENT_STANDARD_EXTRACTION` 模型用途与原有 profile/permission/attempt/transport；Workshop 读取 typed proposal companion | 第二模型 client、自动 current、无 grant 的远程替代路线、模型 confidence 准入 | form/author/applicability/temporal/influence/引用窗口在适配器和 Cognition 写前复核；幂等重放与真实 SQLite→HTTP→浏览器链均有反例 |
+| 独立来源与成熟度诚实 | SourceEvidence 现役 exact span read 派生 episode/group/cut；唯一 `deriveJudgmentStandardProjectionV1` 派生结构门、contested/reviewDue | 按 URL、文件路径、重复 span、镜像/未知上游扩票；持久化总分或第二 maturity owner | 同源重复只计一次；无 canonical lineage 的本地文件为 UNKNOWN、不增加独立来源组；挑战 relation candidate 与删除后失效由 Workshop 读链复算；direct signals 尚无 producer，所有模型 proposal 保持 Workshop-only |
+| 标准 requirement 的真实缺口 | Cognition-owned `cg_evidence_gaps`，直接 current standard 事务内物化；Hive/标准详情读取同一 gap | 预建 review/search target、claim/lease、把本地未知写成 CLOSED_UNRESOLVED、请求侧补写 | 0044 只准 `STANDARD_REQUIREMENT` 与四个本地合法状态；digest、generation CAS、转换约束、来源删除失效及 portable proposal-only 有测试 |
+| 删除与便携边界 | Source delete generation/barrier、Cognition 事务内 relation/gap 失效；现有 portable record V2 保留 exact basis refs，restore 仍只成 proposal | 迟到来源再准入、复制成熟度/信任、导入即 current、只在 UI 隐藏已失效来源 | 删除源后提案 evidenceEligible=false、挑战消失；加密 archive→staging restore、旧 record 兼容与无 current head 断言通过 |
+
+P5-02 没有添加第九 Module、第二 SQLite、第二业务状态 bridge、通用 job、主动 review/search worker 或 Tavily credential。`AcceptedInputCut` 继续由现役模型 attempt owner 在发送/未知结果边界记录，prepared 不伪称远程接受。P5-04 的 canonical direct signals、P5-03 DecisionSituation 和 P5-06 外部证据用途均未预建；本地验证只用合成模型端点，不构成真实 provider、平台或用户内容签收。
+
+复核时直接修复了四个原责任点：SourceEvidence 不再把缺 canonical lineage 的不同文件路径当成独立来源；Workshop proposal 的 `contested` 读取 live `CONTRADICTS` relation candidate，并在删除后从同一投影回落；P4 远程 Context 测试 fixture 不再以瞬间 30 次空轮询代替 MODEL lane 的最终收敛，而是在有界时间内等待真实 `CURRENT` 状态且保留硬断言；Workshop 详情在真实浏览器链发现内部 challenge 标记泄漏到严格公开 HTTP 契约，直接修正原输出投影，补上 SQLite→domain→wire 契约回归测试，focused 浏览器链重新通过。没有新增回避路径或放宽测试门。
+
+## 9. P5-02 本地验收与下一边界
+
+产品施工输入为 `71648ce166f4dbec15dfde9af7eac21ea270f5cd` / tree `5d46739d1d640efe5d908e138478023069cab46f`；蓝图输入为 `72b8154e22795775831ce23d69560f06f650139c`。`0044_p5_evidence_proposal_and_gap.sql` SHA-256 为 `a3ffe6bdf6a4c8678d47f59c86877f7089655c0be88a8d35f18d6e746267b58f`，restore 分类 registry SHA-256 为 `36363d24fe5a0f9cbe7c7af0c10c79053b304ee43d8f7316681ee66ad743fa4d`。P5-M2=`0044/APPLIED`；M3—M8仍为`PENDING/null`。本文件不预写包含自身的产品结果 commit/tree 或未来蓝图 commit；它们由蓝图 manifest 在产品提交后单向记录。
+
+| 最终门 | 同一代码候选的实测结果 |
+| --- | --- |
+| 构建与质量 | `pnpm test` 完整 exit 0，Core 365 files / 2419 passed / 424 platform-conditioned skipped，Control Center 82 files / 504 passed，六个 connectors 与 shared bridge 同命令通过；`pnpm typecheck`、`pnpm check:source-quality`、`git diff --check` PASS。初始 JS 459382 raw / 143125 gzip，未提高阈值 |
+| 覆盖率 | `pnpm test:coverage` 完整 exit 0；critical coverage 5/5，30个有效 alternate owner，0 stale owner |
+| 浏览器整链 | `pnpm test:e2e` 最终 101 passed / 9个既有Windows-only条件跳过 / 0 fail，11.1分钟；包含本地合成模型授权→精确Source→结构化Workshop-only proposal→HTTP/Inspector、Hive纠正、备份恢复及旧链路 |
+| 性能 | 根 `pnpm test:performance` 完整 exit 0；30万Source、20万Hive、1000 Run × 3 Exposure/60k Context refs、浏览器30样本与平台可靠性均保留既有阈值；Workshop cold/hot p95约844/823ms、无long task |
+| 便携与恢复 | `pnpm test:p2-portable` exit 0且8/8 mutation killed；`pnpm test:p2-restore` exit 0且13/13 mutation killed；`pnpm check:p2-restore-schema` 8/8，163 objects / 198 indexes/triggers PASS。现役加密archive→staging restore仍只恢复proposal，不恢复current成熟度或授权 |
+| 全局反例 | `pnpm check:p1-global-invariants` 完整 exit 0：28/28 rule tests、146个行为文件、539/539 mutations killed、44个活动migration、无第二owner/旧路径/生产import SCC；没有新增skip/only、缩分母或失败后降低阈值 |
+
+第一次根测试与全局 mutation 并发时，原P4 remote Context fixture 在后台MODEL claim未真正settle时即耗尽30次瞬时轮询而失败；修复原fixture后独立根测试及覆盖率完整通过。第一次全E2E在P5 Inspector暴露内部challenge字段时失败；补上严格公开契约测试并修正原Workshop输出边界后，focused与整套101条浏览器链完整通过。这些失败均未作为最终绿色回执，且没有通过跳过、mock终态或第二读取路径绕开。
+
+P5-02只关闭合资格本地Evidence提案、结构门、准入/关系/成熟度投影和`STANDARD_REQUIREMENT`基础gap。canonical direct/explicit use signals尚待P5-04，故自动提案始终只在Workshop待用户审阅；P5-03 DecisionSituation/Context selector尚未实现。真实远程模型/Tavily、当前用户profile/内容、Keychain/launchd、Windows平台、push、actual reset、production signing、cutover和release均未调用或授权。下一切片为P5-03，须继续按当前架构、P5设计与计划实施。

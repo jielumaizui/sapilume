@@ -27,6 +27,11 @@ function brokerResponse(raw) {
 export class BrokerSecureCredentialStore {
   constructor(socketPath) {
     this.socketPath = socketPath;
+    this.presentCredentials = new Set();
+  }
+
+  credentialKey(service, account) {
+    return `${service}\u0000${account}`;
   }
 
   request(payload) {
@@ -120,15 +125,24 @@ export class BrokerSecureCredentialStore {
 
   async read(service, account) {
     const result = await this.request({ operation: 'read', service, account });
+    const key = this.credentialKey(service, account);
+    if (result.value === null) this.presentCredentials.delete(key);
+    else this.presentCredentials.add(key);
     return result.value;
+  }
+
+  isPresent(service, account) {
+    return this.presentCredentials.has(this.credentialKey(service, account));
   }
 
   async create(service, account, secret) {
     await this.request({ operation: 'create', service, account, secret });
+    this.presentCredentials.add(this.credentialKey(service, account));
   }
 
   async delete(service, account) {
     await this.request({ operation: 'delete', service, account });
+    this.presentCredentials.delete(this.credentialKey(service, account));
   }
 
   // The broker has no OS access-policy surface; the isolated store reports the

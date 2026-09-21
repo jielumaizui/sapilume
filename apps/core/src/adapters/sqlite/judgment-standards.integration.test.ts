@@ -159,6 +159,7 @@ describe('JudgmentStandard direct vertical slice', () => {
       revisionNo: 1,
       normativeText: command.normativeText,
       projection: { eligibility: 'ELIGIBLE', baseMaturity: 'ESTABLISHED', reason: 'DIRECT_USER_NORM' },
+      gaps: [{ target: { kind: 'STANDARD_REQUIREMENT', requirementOrdinal: 0 }, state: 'OPEN', generation: 1 }],
     });
     expect(core.stack.judgmentStandards.create(command)).toEqual({ ...created, created: false });
     expect(() => core.stack.judgmentStandards.create({ ...command, materialApplicabilityCovered: false })).toThrow(JudgmentStandardConflict);
@@ -209,6 +210,7 @@ describe('JudgmentStandard direct vertical slice', () => {
       relation_type: 'NARROWS',
     });
     expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_judgment_standard_payloads')).toEqual({ count: 2 });
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_evidence_gaps')).toEqual({ count: 2 });
     expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_revisions WHERE cognition_id = ?', created.standard.cognitionId)).toEqual({ count: 2 });
     expect(
       core.stack.db.all(
@@ -416,8 +418,10 @@ describe('JudgmentStandard direct vertical slice', () => {
       canonicalStatement: created.standard.normativeText,
       payload,
       payloadDigest: created.standard.payloadDigest,
-      sourceRevisionId: created.standard.sourceRevisionId,
-      evidenceSpanId: created.standard.evidenceSpanId,
+      recordVersion: 2,
+      basisRefs: [{ sourceRevisionId: created.standard.sourceRevisionId, evidenceSpanId: created.standard.evidenceSpanId }],
+      authorEvidenceSpanId: created.standard.evidenceSpanId,
+      applicabilityEvidenceSpanIds: [created.standard.evidenceSpanId],
     });
     expect(records[0]?.body).not.toHaveProperty('projection');
     expect(records[0]?.body).not.toHaveProperty('maturity');
@@ -470,9 +474,11 @@ describe('JudgmentStandard direct vertical slice', () => {
     });
     expect(core.stack.db.get('SELECT source_revision_id, target_span_refs_json FROM cg_triggers')).toEqual({
       source_revision_id: source.sourceRevisionId,
-      target_span_refs_json: JSON.stringify([{ sourceRevisionId: source.sourceRevisionId, evidenceSpanId: source.evidenceSpanId }]),
+      target_span_refs_json: JSON.stringify([{ sourceRevisionId: source.sourceRevisionId, evidenceSpanId: source.evidenceSpanId, sourceId }]),
     });
     expect([...new SqliteCognitionPortableExportRepository(core.stack.db).judgmentStandardProposals()]).toMatchObject([{ portableStandardId }]);
+    core.stack.db.run(`UPDATE se_sources SET lifecycle_state = 'CONTENT_REMOVED' WHERE source_id = ?`, sourceId);
+    expect([...new SqliteCognitionPortableExportRepository(core.stack.db).judgmentStandardProposals()]).toEqual([]);
   });
 
   it('fails closed when a restored portable proposal loses its typed companion', async () => {
@@ -524,6 +530,42 @@ describe('JudgmentStandard direct vertical slice', () => {
     });
     const created = core.stack.judgmentStandards.create(createCommand('portable-roundtrip-command'));
     const userId = core.stack.db.get<{ user_id: string }>('SELECT user_id FROM uc_users')!.user_id;
+    const multiSourceStatement = 'I will compare independent evidence before choosing a production dependency.';
+    const multiSourceRefs = ['first', 'second', 'third'].map((suffix, index) => {
+      const sourceId = core.stack.sourceEvidence.runFeedback.allocateSourceId();
+      const record = core.stack.sourceEvidence.runFeedback.record({
+        sourceId,
+        userId,
+        commandId: `portable-multi-${suffix}`,
+        judgmentStandardCommandId: `portable-multi-${suffix}`,
+        text: index === 0 ? multiSourceStatement : `${multiSourceStatement} Repeated in the ${suffix} episode.`,
+        permissionGeneration: 1,
+        fingerprint: `portable-multi-${suffix}-fingerprint`,
+      }).record;
+      return { sourceId, sourceRevisionId: record.sourceRevisionId, evidenceSpanId: record.evidenceSpanId };
+    });
+    const multiSourcePortableId = `sha256:${'c'.repeat(64)}`;
+    new SqliteCognitionPortableRestoreRepository(core.stack.db).writeRecord({
+      ownerId: 'cognition',
+      ownerOrdinal: 3,
+      recordId: 'portable-multi-source-record-id',
+      recordType: 'JUDGMENT_STANDARD_PROPOSAL',
+      ordinal: 0,
+      primaryKeyScj1: Buffer.from(JSON.stringify([multiSourcePortableId])),
+      contentRefs: [],
+      body: {
+        recordVersion: 2,
+        portableStandardId: multiSourcePortableId,
+        canonicalStatement: multiSourceStatement,
+        payload,
+        payloadDigest: judgmentStandardPayloadDigest(payload),
+        temporalValidity: { kind: 'STANDING' },
+        basisRefs: multiSourceRefs.map(({ sourceRevisionId, evidenceSpanId }) => ({ sourceRevisionId, evidenceSpanId })),
+        authorEvidenceSpanId: multiSourceRefs[0]!.evidenceSpanId,
+        applicabilityEvidenceSpanIds: [multiSourceRefs[0]!.evidenceSpanId],
+        createdAtMs: 10,
+      },
+    });
     const databasePath = core.stack.db.all<{ name: string; file: string }>('PRAGMA database_list').find((row) => row.name === 'main')!.file;
     await core.close();
     cores.splice(cores.indexOf(core), 1);
@@ -560,7 +602,7 @@ describe('JudgmentStandard direct vertical slice', () => {
     roots.push(targetRoot);
     const target = openDatabase(join(targetRoot, 'sapilume.db'), 1_000);
     databases.push(target);
-    expect(runMigrations(target, defaultMigrationsDir)).toHaveLength(43);
+    expect(runMigrations(target, defaultMigrationsDir)).toHaveLength(44);
     const receipt = await restorePortableArchiveToStaging({
       database: target,
       readModelPublication: baselineReadModelPublication,
@@ -580,14 +622,51 @@ describe('JudgmentStandard direct vertical slice', () => {
     expect(receipt.checks.portableRoundTripCheck).toBe('PASSED');
     expect(target.get('SELECT COUNT(*) AS count FROM cg_cognitions')).toEqual({ count: 0 });
     expect(target.get('SELECT COUNT(*) AS count FROM cg_judgment_standard_payloads')).toEqual({ count: 0 });
-    expect(target.get('SELECT disposition, cognition_id, canonical_statement FROM cg_proposals')).toEqual({
+    expect(
+      target.get('SELECT disposition, cognition_id, canonical_statement FROM cg_proposals WHERE canonical_statement = ?', created.standard.normativeText),
+    ).toEqual({
       disposition: 'DEFERRED',
       cognition_id: null,
       canonical_statement: created.standard.normativeText,
     });
-    expect(target.get('SELECT payload_json, canonical_digest FROM cg_judgment_standard_proposal_payloads')).toEqual({
+    expect(
+      target.get(
+        `SELECT payload.payload_json, payload.canonical_digest
+         FROM cg_judgment_standard_proposal_payloads AS payload
+         JOIN cg_proposals AS proposal ON proposal.proposal_id = payload.proposal_id
+         WHERE proposal.canonical_statement = ?`,
+        created.standard.normativeText,
+      ),
+    ).toEqual({
       payload_json: JSON.stringify(payload),
       canonical_digest: created.standard.payloadDigest,
     });
+    expect(
+      target.get(
+        `SELECT payload.author_evidence_span_id, payload.applicability_evidence_span_refs_json,
+                payload.decision_episode_count, payload.provenance_group_count
+         FROM cg_judgment_standard_proposal_payloads AS payload
+         JOIN cg_proposals AS proposal ON proposal.proposal_id = payload.proposal_id
+         WHERE proposal.proposal_identity = ?`,
+        `${JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX}${multiSourcePortableId}`,
+      ),
+    ).toEqual({
+      author_evidence_span_id: multiSourceRefs[0]!.evidenceSpanId,
+      applicability_evidence_span_refs_json: JSON.stringify([multiSourceRefs[0]!.evidenceSpanId]),
+      decision_episode_count: 0,
+      provenance_group_count: 0,
+    });
+    expect(
+      JSON.parse(
+        target.get<{ target_span_refs_json: string }>(
+          `SELECT trigger.target_span_refs_json
+           FROM cg_triggers AS trigger
+           JOIN cg_operations AS operation ON operation.trigger_id = trigger.trigger_id
+           JOIN cg_proposals AS proposal ON proposal.operation_id = operation.operation_id
+           WHERE proposal.proposal_identity = ?`,
+          `${JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX}${multiSourcePortableId}`,
+        )!.target_span_refs_json,
+      ),
+    ).toEqual(multiSourceRefs);
   });
 });

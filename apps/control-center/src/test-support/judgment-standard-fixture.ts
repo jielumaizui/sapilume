@@ -46,6 +46,33 @@ export function judgmentStandardFixture(overrides: Partial<JudgmentStandardViewR
       reviewDue: false,
       reason: 'DIRECT_USER_NORM',
     },
+    gaps: [
+      {
+        gapId: 'evidence-gap-1',
+        target: { kind: 'STANDARD_REQUIREMENT', judgmentRevisionId: 'cognitive-revision-1', requirementOrdinal: 0 },
+        requirement: {
+          role: 'CHALLENGE',
+          description: 'An independent source must challenge the proposed change.',
+          acceptableSourceKindIds: ['USER_COMMAND', 'FILE'],
+          minIndependentGroups: 1,
+          requiresObjectiveObservation: false,
+        },
+        applicability: {
+          summary: 'Architecture changes with incomplete evidence.',
+          activities: ['implementation'],
+          objects: ['architecture'],
+          toolsTechnologies: [],
+          environments: [],
+          audiences: [],
+        },
+        state: 'OPEN',
+        sourceCutDigest: 'b'.repeat(64),
+        causalRootRef: 'judgment-standard:cognitive-revision-1:requirement:0',
+        generation: 1,
+        createdAtMs: 1,
+        updatedAtMs: 1,
+      },
+    ],
     createdAtMs: 1,
     ...overrides,
   };

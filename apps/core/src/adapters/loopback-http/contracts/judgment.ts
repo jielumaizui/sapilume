@@ -6,11 +6,12 @@ import {
   JudgmentStandardPayloadV1Schema,
 } from '../../../modules/cognition/judgment-standard-contract.js';
 import { TemporalValiditySchema } from '../../../modules/cognition/cognition-domain-contract.js';
+import { EvidenceGapRecordSchema } from '../../../modules/cognition/evidence-gap-contract.js';
 
 export const CreateJudgmentStandardRequestSchema = CreateJudgmentStandardCommandSchema;
 export const CorrectJudgmentStandardRequestSchema = CorrectJudgmentStandardCommandSchema.omit({ cognitionId: true });
 
-const JudgmentStandardProjectionV1Schema = z
+export const JudgmentStandardProjectionV1Schema = z
   .object({
     eligibility: z.enum(['ELIGIBLE', 'INELIGIBLE']),
     baseMaturity: z.enum(['TENTATIVE', 'ESTABLISHED']),
@@ -20,6 +21,8 @@ const JudgmentStandardProjectionV1Schema = z
       'DIRECT_USER_NORM',
       'DIRECT_USER_NORM_TRIAL',
       'MATERIAL_APPLICABILITY_UNCOVERED',
+      'PROVENANCE_GATE_INSUFFICIENT',
+      'DIRECT_SIGNALS_NOT_AVAILABLE',
       'NO_USER_NORM_BASIS',
       'NOT_CURRENT_REVISION',
       'INVALID_PAYLOAD',
@@ -41,6 +44,7 @@ export const JudgmentStandardViewSchema = z
     evidenceSpanId: z.string().min(1),
     materialApplicabilityCovered: z.boolean(),
     projection: JudgmentStandardProjectionV1Schema,
+    gaps: z.array(EvidenceGapRecordSchema).max(8),
     createdAtMs: z.number().int().nonnegative(),
   })
   .strict();

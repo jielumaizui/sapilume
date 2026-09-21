@@ -110,8 +110,12 @@ export interface PortableJudgmentStandardProposalRecord {
   readonly payload: Readonly<Record<string, unknown>>;
   readonly payloadDigest: string;
   readonly temporalValidity: Readonly<Record<string, unknown>>;
-  readonly sourceRevisionId: string;
-  readonly evidenceSpanId: string;
+  readonly basisRefs: readonly {
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+  }[];
+  readonly authorEvidenceSpanId: string | null;
+  readonly applicabilityEvidenceSpanIds: readonly string[];
   readonly createdAtMs: number;
 }
 

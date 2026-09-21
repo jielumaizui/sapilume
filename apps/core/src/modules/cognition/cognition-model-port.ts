@@ -17,6 +17,8 @@ import {
 } from './cognition-domain-contract.js';
 import { CognitionConsolidationJudgmentSchema } from './cognition-consolidation-contract.js';
 import { COGNITION_ORGANIZATION_NAME_MAX_BYTES } from './cognition-organization-contract.js';
+import { normalizeStatementText, type CognitionModelPurpose } from './cognition-contract.js';
+import { JudgmentStandardPayloadV1Schema, type JudgmentStandardPayloadV1 } from './judgment-standard-contract.js';
 
 /**
  * CognitionModelPort (detailed design §9.3, implementation plan §9.3): the
@@ -80,6 +82,7 @@ export interface CognitionModelExplicitCommand {
  */
 export interface CognitionModelRequest {
   readonly requestId: string;
+  readonly modelPurpose: CognitionModelPurpose;
   /** Stable operation reference time used for temporal interpretation. */
   readonly referenceTimeMs: number;
   readonly triggerKind: CognitionModelTriggerKind;
@@ -222,6 +225,26 @@ export const CognitionWindowBoundaryReviewSchema = z
   });
 export type CognitionWindowBoundaryReview = z.infer<typeof CognitionWindowBoundaryReviewSchema>;
 
+export interface CognitionInterpretationJudgmentStandard {
+  readonly payload: JudgmentStandardPayloadV1;
+  readonly authorEvidenceSpanId: string | null;
+  readonly applicabilityEvidenceSpanIds: readonly string[];
+}
+
+export const CognitionInterpretationJudgmentStandardSchema = z
+  .object({
+    payload: JudgmentStandardPayloadV1Schema,
+    authorEvidenceSpanId: z.string().min(1).nullable(),
+    applicabilityEvidenceSpanIds: z
+      .array(z.string().min(1))
+      .min(1)
+      .max(COGNITION_MODEL_OUTPUT_MAX_REFERENCES)
+      .superRefine((ids, context) => {
+        if (new Set(ids).size !== ids.length) context.addIssue({ code: 'custom', message: 'applicability evidence refs must be unique' });
+      }),
+  })
+  .strict();
+
 /**
  * One structured candidate the model returned. Applicability and
  * AllowedInfluence proposals join admission: code intersects them with
@@ -250,6 +273,7 @@ export const CognitionInterpretationSchema = z
           context.addIssue({ code: 'custom', message: 'relation revision references must be unique' });
         }
       }),
+    judgmentStandard: CognitionInterpretationJudgmentStandardSchema.nullable().optional(),
   })
   .strict();
 export type CognitionInterpretation = z.infer<typeof CognitionInterpretationSchema>;
@@ -276,6 +300,37 @@ export const CognitionInterpretationBatchSchema = z
   })
   .strict();
 export type CognitionInterpretationBatch = z.infer<typeof CognitionInterpretationBatchSchema>;
+
+export function cognitionJudgmentStandardBatchIssue(
+  batch: CognitionInterpretationBatch,
+  request: Pick<CognitionModelRequest, 'modelPurpose' | 'spans'>,
+): string | null {
+  if (request.modelPurpose !== 'JUDGMENT_STANDARD_EXTRACTION') {
+    return batch.interpretations.some((interpretation) => interpretation.judgmentStandard != null) ? 'judgment-standard-outside-extraction-purpose' : null;
+  }
+  if (batch.interpretations.length !== 1) return 'judgment-standard-extraction-cardinality';
+  const interpretation = batch.interpretations[0]!;
+  const standard = interpretation.judgmentStandard;
+  if (interpretation.type !== 'UserDecision' || standard == null) return 'judgment-standard-structure-missing';
+  if (JSON.stringify(standard.payload.applicability) !== JSON.stringify(interpretation.applicability)) {
+    return 'judgment-standard-applicability-mismatch';
+  }
+  const cited = new Set(interpretation.targetSpanIds);
+  if (standard.applicabilityEvidenceSpanIds.some((spanId) => !cited.has(spanId))) {
+    return 'judgment-standard-applicability-reference-out-of-citation';
+  }
+  if (interpretation.relations.some((relation) => relation.kind === 'SAME')) {
+    return 'judgment-standard-same-relation-invalid';
+  }
+  if (standard.authorEvidenceSpanId !== null) {
+    const author = request.spans.find((span) => span.spanId === standard.authorEvidenceSpanId);
+    const statement = normalizeStatementText(interpretation.statement);
+    if (author === undefined || !cited.has(author.spanId) || author.role !== 'USER' || !normalizeStatementText(author.bodyText).includes(statement)) {
+      return 'judgment-standard-author-edge-invalid';
+    }
+  }
+  return null;
+}
 
 /**
  * Content-free accounting of one logical call: how much of the shared
@@ -365,6 +420,7 @@ export const PROFILE_SMOKE_REVISION_ID = 'smoke-revision-1';
 export function buildProfileSmokeRequest(requestId: string): CognitionModelRequest {
   return {
     requestId,
+    modelPurpose: 'COGNITION_INTERPRETATION',
     referenceTimeMs: 1_700_000_000_000,
     triggerKind: 'PROFILE_SMOKE',
     spans: [

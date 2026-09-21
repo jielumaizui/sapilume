@@ -746,7 +746,8 @@ test('model settings analysis follows the split copy owner and submitted profile
     ].join('\n'),
     'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts':
       'modelDestinationFingerprint(profile.destination); modelPurposesForProfileRole(profile.role);',
-    'apps/core/src/application/model-profiles.ts': 'EMBEDDING_INDEX_MODEL_PURPOSE; RERANKER: [RERANK_MODEL_PURPOSE];',
+    'apps/core/src/application/model-profiles.ts':
+      'EMBEDDING_INDEX_MODEL_PURPOSE; JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE; RERANKER: [RERANK_MODEL_PURPOSE];',
     'apps/control-center/src/api/user-control-client.ts': 'modelProfilesOverview(); saveModelProfile();',
     'apps/control-center/src/features/settings/SettingsPage.tsx': '<ModelRolesPanel />',
     'apps/control-center/src/features/settings/ModelRolesPanel.tsx': '<ModelProfileCard role="EMBEDDING" /><ModelProfileCard role="RERANKER" />',
@@ -754,7 +755,7 @@ test('model settings analysis follows the split copy owner and submitted profile
       'destination.host',
       'REMOTE_GRANTS[role].some',
       'modelRole: role',
-      "type Purpose = 'EVIDENCE_ANSWER' | 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY';",
+      "type Purpose = 'EVIDENCE_ANSWER' | 'JUDGMENT_STANDARD_EXTRACTION' | 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY';",
       'modelPurpose: purpose',
       'destinationFingerprint: submitted.profile.destinationFingerprint',
       "rebuildVectorIndex(); vectorStatus?.readiness !== 'BUILDING'; settingsEmbeddingVectorFailure;",
@@ -780,6 +781,13 @@ test('model settings analysis follows the split copy owner and submitted profile
     'apps/control-center/src/features/settings/ModelProfileCard.tsx'
   ].replace('submitted.profile.destinationFingerprint', 'profile.destinationFingerprint');
   assert.equal(contract(mixedProfileSnapshot).modelDataUseContract.httpWeb, false);
+
+  const missingJudgmentPurpose = fixture();
+  missingJudgmentPurpose['apps/core/src/application/model-profiles.ts'] = missingJudgmentPurpose['apps/core/src/application/model-profiles.ts'].replace(
+    'JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE; ',
+    '',
+  );
+  assert.equal(contract(missingJudgmentPurpose).modelDataUseContract.httpWeb, false);
 });
 
 function modelContractFailures(files, maximumMigrationVersion = 32) {

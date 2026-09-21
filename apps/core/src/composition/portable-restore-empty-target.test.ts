@@ -105,7 +105,7 @@ describe('portable restore exact empty target', () => {
       SEED_FROM_CURRENT_BUILD: 5,
       TARGET_EPHEMERAL_BOOTSTRAP_REPLACED_BY_ARCHIVE: 1,
       RESTORE: 28,
-      BLOCK_IF_NONEMPTY: 35,
+      BLOCK_IF_NONEMPTY: 36,
       REBUILD: 51,
       DISCARD_AS_DEVICE_LOCAL: 42,
     });

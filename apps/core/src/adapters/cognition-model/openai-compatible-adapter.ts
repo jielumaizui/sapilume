@@ -3,6 +3,7 @@ import type { ModelDestinationPolicy } from '../../modules/user-control/user-con
 import {
   COGNITION_MODEL_MAX_STRUCTURED_REPAIRS,
   COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET,
+  cognitionJudgmentStandardBatchIssue,
   CognitionModelPermanentFailure,
   CognitionModelTransientFailure,
   type CognitionInterpretationBatch,
@@ -223,7 +224,9 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
     const consolidating = request.triggerKind === 'CONSOLIDATION';
     const boundaryExpected = request.windowBoundaryConstraint !== undefined;
     const waiting = boundary?.decision === 'WAIT_FOR_CONTEXT';
+    const judgmentStandardIssue = cognitionJudgmentStandardBatchIssue(parsed.data, request);
     if (
+      judgmentStandardIssue !== null ||
       automatic !== (windowResult !== null) ||
       consolidating !== (consolidation !== null) ||
       boundaryExpected !== (boundary !== null) ||
@@ -235,7 +238,7 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
       (boundary !== null && waiting !== (windowResult?.kind === 'DEFERRED')) ||
       (windowResult?.kind === 'DEFERRED' && windowResult.revisitTrigger !== boundary?.revisitTrigger)
     ) {
-      return { ok: false, issues: ['window-review-inconsistent'] };
+      return { ok: false, issues: [judgmentStandardIssue ?? 'window-review-inconsistent'] };
     }
     if (boundary !== null && boundary.openClaimSpanIds.some((spanId) => !spanWindow.has(spanId))) {
       return { ok: false, issues: ['open-claim-reference-out-of-window'] };

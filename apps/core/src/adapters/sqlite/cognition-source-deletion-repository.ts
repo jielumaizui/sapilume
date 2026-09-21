@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import { CognitionTypeSchema } from '../../modules/cognition/cognition-domain-contract.js';
+import { evidenceGapSourceCutDigest } from '../../modules/cognition/evidence-gap-digest.js';
 import type {
   CognitionHeadIdentity,
   ExclusiveSourceCognition,
@@ -302,11 +303,12 @@ export class CognitionSourceDeletionRepository {
 
   retractExclusiveSourceCognitions(input: {
     readonly operationId: string;
+    readonly sourceId: string;
     readonly items: readonly ExclusiveSourceCognition[];
     readonly createdAtMs: number;
   }): void {
-    if (input.items.length === 0) return;
     this.db.transaction(() => {
+      if (input.sourceId.length === 0) throw new CognitionStateCorrupt();
       const rows = input.items.map((item) => ({
         cognitionId: item.cognitionId,
         expectedRevisionId: item.currentRevisionId,
@@ -421,6 +423,44 @@ export class CognitionSourceDeletionRepository {
         ).changes !== 1
       )
         throw new CognitionStateCorrupt();
+      const invalidatedGapCut = evidenceGapSourceCutDigest([]);
+      this.db.run(
+        `UPDATE cg_evidence_gaps
+         SET state = 'INVALIDATED', source_cut_digest = ?, generation = generation + 1,
+             updated_at_ms = ?
+         WHERE state <> 'INVALIDATED' AND judgment_revision_id IN (
+           SELECT DISTINCT evidence.cognitive_revision_id
+           FROM cg_revision_evidence AS evidence
+           JOIN se_source_revisions AS source_revision
+             ON source_revision.source_revision_id = evidence.source_revision_id
+           WHERE source_revision.source_id = ?
+         )`,
+        invalidatedGapCut,
+        input.createdAtMs,
+        input.sourceId,
+      );
+      this.db.run(
+        `UPDATE cg_relation_candidates
+         SET state = 'REJECTED', decision_reason_code = 'SOURCE_EVIDENCE_DELETED',
+             updated_at_ms = ?
+         WHERE state = 'PROPOSED' AND from_proposal_id IN (
+           SELECT proposal.proposal_id
+           FROM cg_proposals AS proposal
+           JOIN cg_judgment_standard_proposal_payloads AS standard
+             ON standard.proposal_id = proposal.proposal_id
+           JOIN cg_interpretations AS interpretation
+             ON interpretation.interpretation_id = proposal.interpretation_id
+           JOIN json_each(interpretation.target_span_refs_json) AS target_ref
+           JOIN se_evidence_spans AS span
+             ON span.evidence_span_id = CAST(target_ref.value AS TEXT)
+           JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
+           JOIN se_source_revisions AS source_revision
+             ON source_revision.source_revision_id = evidence.source_revision_id
+           WHERE source_revision.source_id = ?
+         )`,
+        input.createdAtMs,
+        input.sourceId,
+      );
       const previousRevisionIds = JSON.stringify(rows.map((row) => row.expectedRevisionId));
       const historicalRelations = this.db.run(
         `UPDATE cg_relations SET lifecycle_state = 'HISTORICAL'

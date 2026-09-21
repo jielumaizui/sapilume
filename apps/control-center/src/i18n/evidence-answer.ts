@@ -23,6 +23,14 @@ export const EVIDENCE_ANSWER_STRINGS = {
     zh: '授权认知合并',
     en: 'Grant consolidation',
   },
+  settingsJudgmentExtractionGrantRequired: {
+    zh: '远程判断标准提取尚未授权：',
+    en: 'Remote judgment-standard extraction is not authorized:',
+  },
+  settingsJudgmentExtractionGrantAction: {
+    zh: '授权判断标准提取',
+    en: 'Grant judgment-standard extraction',
+  },
   settingsEvidenceAnswerQualificationTitle: {
     zh: '证据回答资格',
     en: 'Evidence answer qualification',

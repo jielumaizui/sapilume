@@ -73,6 +73,7 @@ export function cognitionProposalIdentity(input: {
   readonly type: ProposedCognitionType;
   readonly applicability: ApplicabilityProfile;
   readonly temporalValidity: TemporalValidity;
+  readonly semanticDigest?: string | null;
 }): string {
   const canonical = {
     evidenceSpanIds: [...new Set(input.evidenceSpanIds)].sort(),
@@ -81,6 +82,7 @@ export function cognitionProposalIdentity(input: {
     type: input.type,
     applicability: input.applicability,
     temporalValidity: canonicalTemporalValidity(input.temporalValidity),
+    ...(input.semanticDigest == null ? {} : { semanticDigest: input.semanticDigest }),
   };
   return `sha256:${createHash('sha256').update(JSON.stringify(canonical), 'utf8').digest('hex')}`;
 }

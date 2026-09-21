@@ -32,6 +32,10 @@ export interface CognitionDependencies {
   relationCandidates: CognitionLexicalCandidatePort;
   lexicalReceipts: CognitionLexicalReceiptSink;
   userId: () => string;
+  judgmentStandardFormation: () => {
+    readonly p5Enabled: boolean;
+    readonly judgmentStandardFormationEnabled: boolean;
+  };
   evidenceWaitMaxMs: () => number;
   retryPolicy: DeletionRetryPolicy;
   claimLeaseMs: number;

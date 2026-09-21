@@ -1,4 +1,47 @@
-import { expect, expectLayoutIntegrity, expectNoSeriousAccessibilityViolations, navigateTo, openReadyControlCenter, test } from './control-center-fixture';
+import {
+  expect,
+  expectLayoutIntegrity,
+  expectNoSeriousAccessibilityViolations,
+  navigateTo,
+  openReadyControlCenter,
+  seedJudgmentProposalEvidence,
+  test,
+} from './control-center-fixture';
+
+test('exact local evidence reaches a structured review-only proposal through the real Workshop command chain', async ({ page }) => {
+  test.setTimeout(90_000);
+  await openReadyControlCenter(page, 'en');
+  const sourceIds = await seedJudgmentProposalEvidence();
+  await navigateTo(page, '/workshop');
+
+  await page.getByRole('region', { name: 'Judgment standard', exact: true }).getByRole('button', { name: 'Enable judgment standards' }).click();
+  const extractor = page.getByRole('region', { name: 'Form a standard proposal from Sources', exact: true });
+  const source = extractor.getByRole('combobox', { name: 'Source', exact: true });
+  const evidenceNames = [
+    /Always compare reversal cost before choosing a production dependency\.$/u,
+    /second independent episode\.$/u,
+    /third independent episode\.$/u,
+  ];
+  for (const [index, sourceId] of sourceIds.entries()) {
+    await source.selectOption(sourceId);
+    const evidence = extractor.getByRole('checkbox', { name: evidenceNames[index]! });
+    await expect(evidence).toBeVisible();
+    await evidence.check();
+  }
+  await expect(extractor.getByRole('region', { name: 'Selected evidence', exact: true }).getByRole('listitem')).toHaveCount(3);
+  await extractor.getByRole('button', { name: 'Form structured proposal', exact: true }).click();
+  await expect(extractor.getByRole('status')).toHaveText('Proposal saved, but it is not currently admissible.');
+
+  const completed = page.getByRole('button', { name: /Completed/u }).first();
+  await expect(completed).toBeVisible();
+  await completed.click();
+  const inspector = page.getByRole('dialog', { name: 'Cognition Workshop' });
+  await expect(inspector.getByRole('region', { name: 'Judgment standard proposal assessment', exact: true })).toContainText('independent episodes 3/3');
+  await expect(inspector.getByRole('region', { name: 'Judgment standard proposal assessment', exact: true })).toContainText('provenance groups 3/2');
+  await expect(inspector).toContainText('DIRECT_SIGNALS_NOT_AVAILABLE');
+  await expect(inspector).toContainText('Always compare reversal cost before choosing a production dependency.');
+  await expectNoSeriousAccessibilityViolations(page, 'P5 evidence proposal Workshop chain');
+});
 
 test('a judgment standard stays structured from Workshop creation through Hive correction', async ({ page }) => {
   test.setTimeout(90_000);

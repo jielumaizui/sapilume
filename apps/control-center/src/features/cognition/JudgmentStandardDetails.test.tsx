@@ -47,5 +47,27 @@ describe('JudgmentStandardDetails', () => {
     expect(markup).toContain('Optional');
     expect(markup).toContain('Requires objective observation');
     expect(markup).toContain('No recommended observation');
+    expect(markup).toContain('Evidence gaps');
+    expect(markup).toContain('Open');
+  });
+
+  it('renders challenge and review overlays independently from base maturity', () => {
+    const markup = renderToStaticMarkup(
+      <JudgmentStandardDetails
+        locale="en"
+        standard={judgmentStandardFixture({
+          projection: {
+            eligibility: 'ELIGIBLE',
+            baseMaturity: 'ESTABLISHED',
+            contested: true,
+            reviewDue: true,
+            reason: 'DIRECT_USER_NORM',
+          },
+        })}
+      />,
+    );
+
+    expect(markup).toContain('Contested by eligible evidence');
+    expect(markup).toContain('Review due');
   });
 });

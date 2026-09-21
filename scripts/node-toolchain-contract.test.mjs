@@ -8,6 +8,7 @@ import {
   PNPM_VERSION,
   nodeArtifactFor,
   nodeImportLibraryArtifactFor,
+  pnpmToolFileModeClass,
   runtimeNodeRelativePath,
   toolchainInventoryBytes,
   toolchainDirectoryName,
@@ -50,6 +51,20 @@ test('maps the only supported platform runtime layouts without a shared fallback
   assert.throws(() => nodeImportLibraryArtifactFor('darwin', 'arm64'), /unsupported Node import library target/u);
   assert.throws(() => nodeImportLibraryArtifactFor('win32', 'arm64'), /unsupported Node import library target/u);
   assert.throws(() => runtimeNodeRelativePath('linux'), /unsupported Node toolchain platform/u);
+});
+
+test('preserves the approved pnpm executable modes on POSIX only', () => {
+  for (const path of [
+    'bin/pnpm.cjs',
+    'bin/pnpx.cjs',
+    'dist/node-gyp-bin/node-gyp',
+    'dist/node-gyp-bin/node-gyp.cmd',
+    'dist/node_modules/node-gyp/bin/node-gyp.js',
+  ]) {
+    assert.equal(pnpmToolFileModeClass(path, 'darwin'), 'EXECUTABLE_0755');
+    assert.equal(pnpmToolFileModeClass(path, 'win32'), 'REGULAR_0644');
+  }
+  assert.equal(pnpmToolFileModeClass('dist/pnpm.cjs', 'darwin'), 'REGULAR_0644');
 });
 
 test('writes the toolchain inventory in its one fixed SCJ1 field order', () => {

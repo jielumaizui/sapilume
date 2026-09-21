@@ -133,5 +133,8 @@ export const CognitionAdmissionReasonCodeSchema = z.enum([
   'REINFORCED_CURRENT_HEAD',
   'MULTI_HEAD_SEMANTIC_MERGE',
   'DIRECT_USER_NORM',
+  'JUDGMENT_STANDARD_NO_EXACT_USER_NORM',
+  'JUDGMENT_STANDARD_PROVENANCE_GATE_INSUFFICIENT',
+  'JUDGMENT_STANDARD_DIRECT_SIGNALS_NOT_AVAILABLE',
 ]);
 export type CognitionAdmissionReasonCode = z.infer<typeof CognitionAdmissionReasonCodeSchema>;

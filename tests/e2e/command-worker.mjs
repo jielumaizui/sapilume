@@ -82,7 +82,88 @@ function send(message) {
   process.send?.(message);
 }
 
-const e2eModelTransport = loopbackHttpsTransport();
+const passthroughModelTransport = loopbackHttpsTransport();
+const P5_MODEL_ENDPOINT = 'https://p5-model.e2e.invalid/v1/chat/completions';
+const P5_STATEMENT = 'Always compare reversal cost before choosing a production dependency.';
+const p5Applicability = {
+  summary: 'Choosing a production dependency',
+  activities: ['dependency selection'],
+  objects: ['production dependency'],
+  toolsTechnologies: [],
+  environments: ['production'],
+  audiences: [],
+};
+const p5ModelTransport = async (url, init) => {
+  if (url !== P5_MODEL_ENDPOINT) return passthroughModelTransport(url, init);
+  const body = JSON.parse(init.body);
+  const request = JSON.parse(body.messages[1].content);
+  const extraction = request.modelPurpose === 'JUDGMENT_STANDARD_EXTRACTION';
+  const targetSpanIds = extraction ? request.spans.map((span) => span.spanId) : [request.spans[0].spanId];
+  const sourceRevisionIds = [...new Set((extraction ? request.spans : [request.spans[0]]).map((span) => span.sourceRevisionId))];
+  const content = {
+    interpretations: [
+      {
+        statement: extraction ? P5_STATEMENT : 'The synthetic test orchard has three trees.',
+        type: extraction ? 'UserDecision' : 'WorldClaim',
+        targetSpanIds,
+        sourceRevisionIds,
+        applicability: extraction
+          ? p5Applicability
+          : {
+              summary: 'Synthetic profile verification',
+              activities: ['model profile verification'],
+              objects: ['synthetic orchard'],
+              toolsTechnologies: [],
+              environments: ['test'],
+              audiences: [],
+            },
+        allowedInfluence: ['RETRIEVAL'],
+        temporalValidity: { kind: 'STANDING' },
+        assertionStatus: 'AUTO_DERIVED',
+        confidence: 0.99,
+        rationaleSummary: 'Synthetic, exact-reference E2E result.',
+        relations: [],
+        ...(extraction
+          ? {
+              judgmentStandard: {
+                payload: {
+                  trigger: {
+                    decisionDomain: 'dependency selection',
+                    situationSummary: 'A production dependency has meaningful reversal cost.',
+                    requiredCues: ['production dependency'],
+                    excludedCues: ['throwaway spike'],
+                  },
+                  judgmentMoves: [{ kind: 'COMPARE', prompt: 'Compare reversal cost before committing.', materiality: 'REQUIRED' }],
+                  evidenceRequirements: [
+                    {
+                      role: 'MISSING_CONDITION',
+                      description: 'Record the migration and rollback cost.',
+                      acceptableSourceKindIds: ['USER_COMMAND'],
+                      minIndependentGroups: 2,
+                      requiresObjectiveObservation: false,
+                    },
+                  ],
+                  applicability: p5Applicability,
+                  recommendedObservation: 'Record the actual rollback effort after the decision.',
+                },
+                authorEvidenceSpanId: request.spans.find((span) => span.role === 'USER' && span.text.includes(P5_STATEMENT))?.spanId ?? null,
+                applicabilityEvidenceSpanIds: [request.spans[0].spanId],
+              },
+            }
+          : {}),
+      },
+    ],
+  };
+  return new Response(
+    JSON.stringify({
+      model: body.model,
+      system_fingerprint: 'p5-e2e-model',
+      choices: [{ message: { content: JSON.stringify(content) } }],
+      usage: { prompt_tokens: 200, completion_tokens: 100, total_tokens: 300 },
+    }),
+    { status: 200, headers: { 'content-type': 'application/json' } },
+  );
+};
 
 // P2-01D: the optional synthetic conversation history reader. The fixture JSON
 // lives inside the isolated installation root; the reader is injected through the
@@ -238,6 +319,50 @@ async function seedPortableArchiveFixture(core) {
   return { sourceId: committed.sourceId, contentBytes: originalBytes.byteLength };
 }
 
+async function seedJudgmentProposalFixture(core) {
+  const stack = core.stack;
+  const userId = stack.userControl.getState().userId;
+  const saved = await stack.modelProfiles.saveModelProfile({
+    role: 'LLM',
+    endpointUrl: P5_MODEL_ENDPOINT,
+    modelId: 'p5-e2e-model',
+    credential: { action: 'set', secret: 'p5-e2e-model-secret' },
+    limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 2_048, timeoutMs: 5_000 },
+  });
+  const verified = await stack.modelProfiles.smokeModelProfile({ role: 'LLM', profileId: saved.profileId, expectedGeneration: saved.generation });
+  await stack.modelProfiles.activateModelProfile({ role: 'LLM', profileId: verified.profileId, expectedGeneration: verified.generation });
+  stack.dataLifecycle.grantUse({
+    useKind: 'MODEL_PROCESSING',
+    userId,
+    scope: exactDataUseScope({
+      processingLocation: 'REMOTE',
+      provider: verified.profileId,
+      profileGeneration: verified.generation,
+      modelRole: 'LLM',
+      modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
+      destinationFingerprint: verified.destinationFingerprint,
+    }),
+  });
+  const sourceIds = [];
+  for (const [index, text] of [
+    P5_STATEMENT,
+    `${P5_STATEMENT} This rule held in a second independent episode.`,
+    `${P5_STATEMENT} This rule held in a third independent episode.`,
+  ].entries()) {
+    const sourceId = stack.sourceEvidence.runFeedback.allocateSourceId();
+    stack.sourceEvidence.runFeedback.record({
+      sourceId,
+      userId,
+      commandId: `p5-e2e-evidence-${index + 1}`,
+      text,
+      permissionGeneration: 1,
+      fingerprint: `p5-e2e-evidence-${index + 1}`,
+    });
+    sourceIds.push(sourceId);
+  }
+  return { sourceIds };
+}
+
 async function runCore(platform) {
   const rawPort = process.argv[5];
   const installed = await acquireE2EInstalledCore({
@@ -265,7 +390,7 @@ async function runCore(platform) {
       lifecycle: installed.lifecycle,
       runtimePlatformPolicy: E2E_RUNTIME_PLATFORM_POLICY,
       ...agentProbes,
-      modelTransport: e2eModelTransport,
+      modelTransport: p5ModelTransport,
       ...(historyReader === null ? {} : { conversationHistoryReaders: [historyReader] }),
     });
   } catch (error) {
@@ -347,6 +472,18 @@ async function runCore(platform) {
     } else if (message?.type === 'seed-portable-archive') {
       seedPortableArchiveFixture(core)
         .then((seeded) => send({ type: 'portable-archive-seeded', ...seeded }))
+        .catch((error) =>
+          send({
+            type: 'fatal',
+            error: {
+              code: error?.code,
+              message: error instanceof Error ? error.message : String(error),
+            },
+          }),
+        );
+    } else if (message?.type === 'seed-judgment-proposal') {
+      seedJudgmentProposalFixture(core)
+        .then((seeded) => send({ type: 'judgment-proposal-seeded', ...seeded }))
         .catch((error) =>
           send({
             type: 'fatal',

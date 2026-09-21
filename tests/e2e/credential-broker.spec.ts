@@ -200,10 +200,15 @@ test('credential client reports an unknown create result without replaying it af
 test('credential broker preserves normal create, read and delete semantics', async () => {
   await withCredentialBroker(async (socketPath) => {
     const store = new BrokerSecureCredentialStore(socketPath);
+    expect(store.isPresent('service', 'account')).toBe(false);
     await store.create('service', 'account', 'synthetic-secret');
+    expect(store.isPresent('service', 'account')).toBe(true);
     await expect(store.read('service', 'account')).resolves.toBe('synthetic-secret');
+    expect(store.isPresent('service', 'account')).toBe(true);
     await store.delete('service', 'account');
+    expect(store.isPresent('service', 'account')).toBe(false);
     await expect(store.read('service', 'account')).resolves.toBeNull();
+    expect(store.isPresent('service', 'account')).toBe(false);
   });
 });
 

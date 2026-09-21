@@ -55,6 +55,7 @@ interface SourceCascadeCognitionPort {
   exclusiveSourceDeletionSnapshot(sourceId: string): Promise<ExclusiveSourceCognitionSnapshot | null>;
   retractExclusiveSourceCognitions(input: {
     readonly operationId: string;
+    readonly sourceId: string;
     readonly items: readonly ExclusiveSourceCognition[];
     readonly sourceRevisionId: string | null;
     readonly observedDeletionGeneration: number;
@@ -257,6 +258,7 @@ export class SourceDeletionCommandCoordinator {
       const nowMs = Date.now();
       this.dependencies.cognition.retractExclusiveSourceCognitions({
         operationId,
+        sourceId: input.sourceId,
         items: snapshot.items,
         sourceRevisionId: null,
         observedDeletionGeneration: preview.deletionGeneration,

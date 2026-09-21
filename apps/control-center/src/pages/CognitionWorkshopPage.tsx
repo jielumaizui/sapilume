@@ -12,6 +12,7 @@ import { useReadModelConvergence } from '../display-cache/use-read-model-converg
 import space from '../features/cognition-space/cognition-space.module.css';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
 import { JudgmentStandardEditor } from '../features/cognition-workshop/JudgmentStandardEditor';
+import { JudgmentStandardProposalExtractor } from '../features/cognition-workshop/JudgmentStandardProposalExtractor';
 import { WorkshopQualityPanel } from '../features/cognition-workshop/WorkshopQualityPanel';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
@@ -161,7 +162,12 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
           </label>
         </aside>
         <div className={space.stage}>
-          <JudgmentStandardEditor locale={locale} onSaved={() => setJudgmentRevision((value) => value + 1)} />
+          <JudgmentStandardEditor
+            locale={locale}
+            onSaved={() => setJudgmentRevision((value) => value + 1)}
+            onSettingsChanged={() => setJudgmentRevision((value) => value + 1)}
+          />
+          <JudgmentStandardProposalExtractor locale={locale} revision={judgmentRevision} onSubmitted={() => setJudgmentRevision((value) => value + 1)} />
           {readState.kind === 'failed' ? (
             <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p>
           ) : null}

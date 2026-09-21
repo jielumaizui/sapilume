@@ -5,8 +5,6 @@ import {
   CognitionTypeSchema,
   TemporalValiditySchema,
 } from '../modules/cognition/cognition-domain-contract.js';
-import { JudgmentStandardPayloadV1Schema } from '../modules/cognition/judgment-standard-contract.js';
-import { judgmentStandardPayloadDigest } from '../modules/cognition/judgment-standard-digest.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { PortableArchiveRelationshipList, PortableArchiveRelationshipMap } from './portable-archive-relationship-index.js';
 import {
@@ -19,6 +17,7 @@ import {
   validSha256,
   validText,
 } from './portable-archive-semantic-base.js';
+import { parsePortableJudgmentStandardProposal, type PortableJudgmentStandardBasisRef } from './portable-judgment-standard-semantic.js';
 
 export * from './portable-archive-semantic-base.js';
 
@@ -65,6 +64,7 @@ interface PortableSourceRelation {
   readonly sourceGeneration: number;
   readonly originAlias: string;
   readonly sourceKind: SourceKind;
+  readonly lifecycleState: 'ACTIVE' | 'DELETE_PENDING' | 'CONTENT_REMOVED';
 }
 
 interface PortableSourceRevisionRelation {
@@ -103,6 +103,7 @@ export class PortableArchiveRelationships {
   private readonly evidence: PortableArchiveRelationshipMap<{
     readonly sourceRevisionId: string;
     readonly originAlias: string;
+    readonly role: string;
   }>;
   private readonly evidenceSpans: PortableArchiveRelationshipMap<string>;
   private readonly folders: PortableArchiveRelationshipMap<{
@@ -147,8 +148,8 @@ export class PortableArchiveRelationships {
     readonly cognitionId: string;
   }>;
   private readonly judgmentStandardProposals: PortableArchiveRelationshipMap<{
-    readonly sourceRevisionId: string;
-    readonly evidenceSpanId: string;
+    readonly basisRefs: readonly PortableJudgmentStandardBasisRef[];
+    readonly authorEvidenceSpanId: string | null;
   }>;
   private readonly collectionEdges: PortableArchiveRelationshipMap<{
     readonly parentCollectionId: string;
@@ -308,14 +309,9 @@ export class PortableArchiveRelationships {
           sourceGeneration: numberValue(body.sourceGeneration),
           originAlias: aliasValue(body.originAlias),
           sourceKind: oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']) as SourceKind,
+          lifecycleState: oneOf(body.lifecycleState, ['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']) as PortableSourceRelation['lifecycleState'],
         };
-        if (
-          relation.sourceGeneration < 1 ||
-          !['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED'].includes(String(body.lifecycleState)) ||
-          !validNonnegative(numberValue(body.createdAtMs)) ||
-          this.sources.has(sourceId)
-        )
-          invalid();
+        if (relation.sourceGeneration < 1 || !validNonnegative(numberValue(body.createdAtMs)) || this.sources.has(sourceId)) invalid();
         this.sources.set(sourceId, relation);
         return;
       }
@@ -383,6 +379,7 @@ export class PortableArchiveRelationships {
         this.evidence.set(id, {
           sourceRevisionId: stringValue(body.sourceRevisionId, 512),
           originAlias: aliasValue(body.originAlias),
+          role: String(body.role),
         });
         return;
       }
@@ -450,23 +447,9 @@ export class PortableArchiveRelationships {
         return;
       }
       if (recordType === 'JUDGMENT_STANDARD_PROPOSAL') {
-        const portableStandardId = stringValue(body.portableStandardId, 512);
-        const sourceRevisionId = stringValue(body.sourceRevisionId, 512);
-        const evidenceSpanId = stringValue(body.evidenceSpanId, 512);
-        const payload = JudgmentStandardPayloadV1Schema.safeParse(body.payload);
-        const temporalValidity = TemporalValiditySchema.safeParse(body.temporalValidity);
-        if (
-          this.judgmentStandardProposals.has(portableStandardId) ||
-          !validText(stringValue(body.canonicalStatement, 16 * 1024 * 1024), 16 * 1024 * 1024) ||
-          !payload.success ||
-          !validSha256(body.payloadDigest) ||
-          judgmentStandardPayloadDigest(payload.data) !== body.payloadDigest ||
-          !temporalValidity.success ||
-          !validNonnegative(numberValue(body.createdAtMs))
-        ) {
-          invalid();
-        }
-        this.judgmentStandardProposals.set(portableStandardId, { sourceRevisionId, evidenceSpanId });
+        const { portableStandardId, basisRefs, authorEvidenceSpanId } = parsePortableJudgmentStandardProposal(body);
+        if (this.judgmentStandardProposals.has(portableStandardId)) invalid();
+        this.judgmentStandardProposals.set(portableStandardId, { basisRefs, authorEvidenceSpanId });
         return;
       }
       if (recordType === 'REVISION') {
@@ -772,13 +755,23 @@ export class PortableArchiveRelationships {
     for (const collection of this.collections.values()) if (collection.authorizedByUserId !== this.userId) invalid();
     for (const item of this.collectionItems) if (!this.collections.has(item.collectionId) || !this.cognitions.has(item.cognitionId)) invalid();
     for (const proposal of this.judgmentStandardProposals.values()) {
-      const evidenceId = this.evidenceSpans.get(proposal.evidenceSpanId);
-      if (
-        !this.sourceRevisions.has(proposal.sourceRevisionId) ||
-        evidenceId === undefined ||
-        this.evidence.get(evidenceId)?.sourceRevisionId !== proposal.sourceRevisionId
-      )
-        invalid();
+      for (const ref of proposal.basisRefs) {
+        const evidenceId = this.evidenceSpans.get(ref.evidenceSpanId);
+        const revision = this.sourceRevisions.get(ref.sourceRevisionId);
+        if (
+          revision === undefined ||
+          this.sources.get(revision.sourceId)?.lifecycleState !== 'ACTIVE' ||
+          revision.contentId === null ||
+          this.contentMetadata.get(revision.contentId)?.hasPayload !== true ||
+          evidenceId === undefined ||
+          this.evidence.get(evidenceId)?.sourceRevisionId !== ref.sourceRevisionId
+        )
+          invalid();
+      }
+      if (proposal.authorEvidenceSpanId !== null) {
+        const authorEvidenceId = this.evidenceSpans.get(proposal.authorEvidenceSpanId);
+        if (authorEvidenceId === undefined || this.evidence.get(authorEvidenceId)?.role !== 'USER') invalid();
+      }
     }
     this.assertCollectionGraphAcyclic();
     for (const metadata of this.contentMetadata.values()) if (metadata.hasPayload !== metadata.seen) invalid();

@@ -80,4 +80,82 @@ describe('WorkshopInspectorContent judgment history', () => {
     expect(container.textContent).toContain('This is a historical revision, not the current version');
     expect(container.textContent).toContain(historical.sourceRevisionId);
   });
+
+  it('shows why a structured standard proposal remains Workshop-only', async () => {
+    const payload = judgmentStandardFixture().payload;
+    mocks.cognitionOperationDetail.mockResolvedValue({
+      operationId: 'operation-2',
+      trigger: {
+        triggerId: 'trigger-2',
+        triggerKind: 'EXPLICIT_COMMAND',
+        sourceId: null,
+        sourceRevisionId: null,
+        createdAtMs: 1,
+        requestIdFingerprint: null,
+      },
+      operation: {
+        kind: 'INTERPRETATION',
+        state: 'completed',
+        attempt: 1,
+        interpretationRounds: 1,
+        effectiveMaxRounds: 3,
+        unknownAttemptCount: 0,
+        guidanceAssetId: null,
+        policyEvaluationId: null,
+        createdAtMs: 1,
+        startedAtMs: 1,
+        finishedAtMs: 2,
+        deadlineMs: null,
+        terminalReasonCode: 'JUDGMENT_STANDARD_PROPOSAL_DEFERRED',
+      },
+      failure: null,
+      artifacts: [
+        {
+          kind: 'PROPOSAL',
+          proposalId: 'proposal-1',
+          statement: { value: 'Prefer reversible changes.', truncated: false },
+          type: 'UserDecision',
+          applicabilitySummary: { value: payload.applicability.summary, truncated: false },
+          allowedInfluence: ['RETRIEVAL', 'REASONING', 'PLANNING'],
+          temporalValidity: { kind: 'STANDING' },
+          uncertainty: 0.2,
+          evidenceSpans: [{ evidenceSpanId: 'span-1', sourceId: null }],
+          disposition: 'DEFERRED',
+          judgmentStandard: {
+            payload,
+            authorEvidenceSpanId: null,
+            applicabilityEvidenceSpanIds: ['span-1'],
+            decisionEpisodeCount: 3,
+            provenanceGroupCount: 2,
+            groupProjectionGeneration: 1,
+            sourceCutDigest: 'c'.repeat(64),
+            admissionReasonCode: 'JUDGMENT_STANDARD_NO_EXACT_USER_NORM',
+            evidenceEligible: false,
+          },
+          projection: {
+            eligibility: 'INELIGIBLE',
+            baseMaturity: 'TENTATIVE',
+            contested: false,
+            reviewDue: false,
+            reason: 'NO_USER_NORM_BASIS',
+          },
+        },
+      ],
+      nextCursor: null,
+      judgmentStandard: null,
+    });
+
+    await act(async () => root.render(<WorkshopInspectorContent operationId="operation-2" />));
+    await act(async () => vi.waitFor(() => expect(container.querySelector('[aria-label="Judgment standard proposal assessment"]')).not.toBeNull()));
+
+    expect(container.textContent).toContain('Admission: The exact user norm basis is not currently readable');
+    expect(container.textContent).toContain('Exact USER norm basis: missing');
+    expect(container.textContent).toContain('independent episodes 3/3');
+    expect(container.textContent).toContain('provenance groups 2/2');
+    expect(container.textContent).toContain('evidence invalidated');
+    expect(container.textContent).toContain('Maturity: Tentative · Not currently eligible · The exact user norm basis is not currently readable');
+    expect(container.textContent).not.toContain('JUDGMENT_STANDARD_NO_EXACT_USER_NORM');
+    expect(container.textContent).not.toContain('TENTATIVE · INELIGIBLE · NO_USER_NORM_BASIS');
+    expect(container.textContent).toContain(payload.evidenceRequirements[0]!.description);
+  });
 });

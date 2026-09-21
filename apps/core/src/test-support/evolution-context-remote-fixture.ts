@@ -519,8 +519,12 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
     });
   }
   core.stack.cognitionVectorGeneration.requestRebuild();
-  for (let pass = 0; pass < 30 && core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING'; pass += 1) {
+  const rebuildDeadlineMs = Date.now() + 30_000;
+  while (core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING' && Date.now() < rebuildDeadlineMs) {
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    if (core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING') {
+      await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    }
   }
   expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
   const captureGrant = core.stack.dataLifecycle.grantUse({

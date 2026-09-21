@@ -27,6 +27,7 @@ export class WorkshopClient {
     cognitionId?: string | undefined;
     expectedRevisionId?: string | undefined;
     useForEvolution?: boolean | undefined;
+    modelPurpose?: 'COGNITION_INTERPRETATION' | 'JUDGMENT_STANDARD_EXTRACTION' | undefined;
     idempotencyKey: string;
   }): Promise<BrowserCognitionCommandResponse> {
     return this.transport.enqueueCommand(

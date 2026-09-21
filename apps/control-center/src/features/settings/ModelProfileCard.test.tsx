@@ -54,7 +54,7 @@ const VERIFIED_PROFILE: ModelProfileView = {
 };
 const GRANTED_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
-  remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'EVIDENCE_ANSWER'],
+  remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'JUDGMENT_STANDARD_EXTRACTION', 'EVIDENCE_ANSWER'],
 };
 const EMBEDDING_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
@@ -328,6 +328,10 @@ describe('ModelProfileCard', () => {
         ...ACTIVE_PROFILE,
         remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION'],
       })
+      .mockResolvedValueOnce({
+        ...ACTIVE_PROFILE,
+        remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'JUDGMENT_STANDARD_EXTRACTION'],
+      })
       .mockResolvedValueOnce(GRANTED_PROFILE);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
@@ -357,16 +361,25 @@ describe('ModelProfileCard', () => {
         modelPurpose: 'COGNITION_CONSOLIDATION',
       }),
     );
-    await click(button(container, 'Grant evidence answers'));
+    await click(button(container, 'Grant judgment-standard extraction'));
     expect(grant).toHaveBeenNthCalledWith(
       3,
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'LLM',
+        modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
+      }),
+    );
+    await click(button(container, 'Grant evidence answers'));
+    expect(grant).toHaveBeenNthCalledWith(
+      4,
       'MODEL_PROCESSING',
       expect.objectContaining({
         modelRole: 'LLM',
         modelPurpose: 'EVIDENCE_ANSWER',
       }),
     );
-    expect(reload).toHaveBeenCalledTimes(3);
+    expect(reload).toHaveBeenCalledTimes(4);
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 

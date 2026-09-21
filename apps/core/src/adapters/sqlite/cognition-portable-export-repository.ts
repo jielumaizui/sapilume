@@ -58,6 +58,59 @@ function validCognitionLifecycle(value: string): value is PortableCognitionRecor
   return value === 'ACTIVE' || value === 'WITHDRAWN';
 }
 
+function portableJudgmentStandardBasisRefs(value: string): PortableJudgmentStandardProposalRecord['basisRefs'] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    throw new CognitionStateCorrupt();
+  }
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > 16) throw new CognitionStateCorrupt();
+  const refs = raw.map((item) => {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) throw new CognitionStateCorrupt();
+    const ref = item as Record<string, unknown>;
+    const fields = Object.keys(ref).sort().join('\0');
+    if (fields !== 'evidenceSpanId\0sourceRevisionId' && fields !== 'evidenceSpanId\0sourceId\0sourceRevisionId') {
+      throw new CognitionStateCorrupt();
+    }
+    if (!boundedText(typeof ref.sourceRevisionId === 'string' ? ref.sourceRevisionId : '', 4096)) throw new CognitionStateCorrupt();
+    if (!boundedText(typeof ref.evidenceSpanId === 'string' ? ref.evidenceSpanId : '', 4096)) throw new CognitionStateCorrupt();
+    if (ref.sourceId !== undefined && !boundedText(typeof ref.sourceId === 'string' ? ref.sourceId : '', 4096)) throw new CognitionStateCorrupt();
+    return { sourceRevisionId: ref.sourceRevisionId as string, evidenceSpanId: ref.evidenceSpanId as string };
+  });
+  if (new Set(refs.map((ref) => ref.evidenceSpanId)).size !== refs.length) throw new CognitionStateCorrupt();
+  return refs;
+}
+
+function portableJudgmentStandardSpanIds(value: string): readonly string[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(value);
+  } catch {
+    throw new CognitionStateCorrupt();
+  }
+  if (!Array.isArray(raw) || raw.length > 16 || raw.some((entry) => !boundedText(typeof entry === 'string' ? entry : '', 4096))) {
+    throw new CognitionStateCorrupt();
+  }
+  const values = raw as string[];
+  if (new Set(values).size !== values.length) throw new CognitionStateCorrupt();
+  return values;
+}
+
+function portableJudgmentStandardProposalBasisRefs(db: SqliteDatabase, value: string): PortableJudgmentStandardProposalRecord['basisRefs'] {
+  return portableJudgmentStandardSpanIds(value).map((evidenceSpanId) => {
+    const row = db.get<{ source_revision_id: string }>(
+      `SELECT evidence.source_revision_id
+       FROM se_evidence_spans AS span
+       JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
+       WHERE span.evidence_span_id = ?`,
+      evidenceSpanId,
+    );
+    if (row === undefined || !boundedText(row.source_revision_id, 4096)) throw new CognitionStateCorrupt();
+    return { sourceRevisionId: row.source_revision_id, evidenceSpanId };
+  });
+}
+
 /** SQLite snapshot reader for the exact canonical Cognition export domain. */
 export class SqliteCognitionPortableExportRepository implements CognitionPortableExportReadPort {
   constructor(private readonly db: SqliteDatabase) {}
@@ -553,21 +606,29 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
     this.assertJudgmentStandardCompanions();
     for (const row of this.db.iterate<{
       portable_standard_id: string;
-      imported: number;
+      proposal_kind: number;
+      span_id_refs: number;
       statement: string;
       payload_json: string;
       canonical_digest: string;
       temporal_validity: string;
       effective_from_ms: number | null;
       expires_at_ms: number | null;
-      norm_source_revision_id: string;
-      norm_evidence_span_id: string;
+      basis_refs_json: string;
+      author_evidence_span_id: string | null;
+      applicability_evidence_span_refs_json: string;
       created_at_ms: number;
     }>(`
-      SELECT cognition.cognition_id AS portable_standard_id, 0 AS imported,
+      SELECT cognition.cognition_id AS portable_standard_id, 0 AS proposal_kind, 0 AS span_id_refs,
              revision.statement, payload.payload_json, payload.canonical_digest,
              revision.temporal_validity, revision.effective_from_ms, revision.expires_at_ms,
-             payload.norm_source_revision_id, payload.norm_evidence_span_id, revision.created_at_ms,
+             json_array(json_object(
+               'sourceRevisionId', payload.norm_source_revision_id,
+               'evidenceSpanId', payload.norm_evidence_span_id
+             )) AS basis_refs_json,
+             payload.norm_evidence_span_id AS author_evidence_span_id,
+             json_array(payload.norm_evidence_span_id) AS applicability_evidence_span_refs_json,
+             revision.created_at_ms,
              json_array(cognition.cognition_id) AS sort_key
       FROM cg_cognitions cognition
       JOIN cg_revisions revision ON revision.cognitive_revision_id = cognition.current_revision_id
@@ -575,25 +636,30 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
         ON payload.cognitive_revision_id = revision.cognitive_revision_id
       WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'
       UNION ALL
-      SELECT proposal.proposal_identity AS portable_standard_id, 1 AS imported,
+      SELECT proposal.proposal_identity AS portable_standard_id, 1 AS proposal_kind,
+             CASE WHEN interpretation.interpretation_id IS NULL THEN 0 ELSE 1 END AS span_id_refs,
              proposal.canonical_statement AS statement,
              payload.payload_json, payload.canonical_digest,
              proposal.temporal_validity, proposal.effective_from_ms, proposal.expires_at_ms,
-             trigger.source_revision_id AS norm_source_revision_id,
-             json_extract(trigger.target_span_refs_json, '$[0].evidenceSpanId') AS norm_evidence_span_id,
+             COALESCE(interpretation.target_span_refs_json, trigger.target_span_refs_json) AS basis_refs_json,
+             payload.author_evidence_span_id,
+             payload.applicability_evidence_span_refs_json,
              proposal.created_at_ms, json_array(proposal.proposal_identity) AS sort_key
       FROM cg_proposals proposal
       JOIN cg_judgment_standard_proposal_payloads payload ON payload.proposal_id = proposal.proposal_id
       JOIN cg_operations operation ON operation.operation_id = proposal.operation_id
       JOIN cg_triggers trigger ON trigger.trigger_id = operation.trigger_id
+      LEFT JOIN cg_interpretations interpretation ON interpretation.interpretation_id = proposal.interpretation_id
       WHERE proposal.disposition = 'DEFERRED'
       ORDER BY sort_key COLLATE BINARY
     `)) {
       const portableStandardId =
-        row.imported === 0
+        row.proposal_kind === 0
           ? row.portable_standard_id
-          : row.imported === 1 && row.portable_standard_id.startsWith(JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX)
-            ? row.portable_standard_id.slice(JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX.length)
+          : row.proposal_kind === 1
+            ? row.portable_standard_id.startsWith(JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX)
+              ? row.portable_standard_id.slice(JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX.length)
+              : row.portable_standard_id
             : null;
       let rawPayload: unknown;
       try {
@@ -603,6 +669,31 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
       }
       const payload = JudgmentStandardPayloadV1Schema.safeParse(rawPayload);
       const temporalValidity = TemporalValiditySchema.safeParse(temporalValidityFromRow(row.temporal_validity, row.effective_from_ms, row.expires_at_ms));
+      const basisRefs =
+        row.span_id_refs === 0
+          ? portableJudgmentStandardBasisRefs(row.basis_refs_json)
+          : row.span_id_refs === 1
+            ? portableJudgmentStandardProposalBasisRefs(this.db, row.basis_refs_json)
+            : null;
+      if (basisRefs === null) throw new CognitionStateCorrupt();
+      const basisEligible = basisRefs.every(
+        (ref) =>
+          this.db.get(
+            `SELECT 1
+             FROM se_source_revisions AS revision
+             JOIN se_sources AS source ON source.source_id = revision.source_id
+             JOIN se_content_objects AS content ON content.content_id = revision.content_id
+             JOIN se_evidence AS evidence ON evidence.source_revision_id = revision.source_revision_id
+             JOIN se_evidence_spans AS span ON span.evidence_id = evidence.evidence_id
+             WHERE revision.source_revision_id = ? AND span.evidence_span_id = ?
+               AND source.lifecycle_state = 'ACTIVE' AND content.payload IS NOT NULL`,
+            ref.sourceRevisionId,
+            ref.evidenceSpanId,
+          ) !== undefined,
+      );
+      if (!basisEligible && row.proposal_kind === 1) continue;
+      const applicabilityEvidenceSpanIds = portableJudgmentStandardSpanIds(row.applicability_evidence_span_refs_json);
+      const basisSpanIds = new Set(basisRefs.map((ref) => ref.evidenceSpanId));
       if (
         portableStandardId === null ||
         !boundedText(portableStandardId, 512) ||
@@ -610,8 +701,9 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
         !payload.success ||
         judgmentStandardPayloadDigest(payload.data) !== row.canonical_digest ||
         !temporalValidity.success ||
-        !boundedText(row.norm_source_revision_id, 4096) ||
-        !boundedText(row.norm_evidence_span_id, 4096) ||
+        !basisEligible ||
+        (row.author_evidence_span_id !== null && (!boundedText(row.author_evidence_span_id, 4096) || !basisSpanIds.has(row.author_evidence_span_id))) ||
+        applicabilityEvidenceSpanIds.some((spanId) => !basisSpanIds.has(spanId)) ||
         !validNonnegative(row.created_at_ms)
       ) {
         throw new CognitionStateCorrupt();
@@ -622,8 +714,9 @@ export class SqliteCognitionPortableExportRepository implements CognitionPortabl
         payload: payload.data,
         payloadDigest: row.canonical_digest,
         temporalValidity: temporalValidity.data,
-        sourceRevisionId: row.norm_source_revision_id,
-        evidenceSpanId: row.norm_evidence_span_id,
+        basisRefs,
+        authorEvidenceSpanId: row.author_evidence_span_id,
+        applicabilityEvidenceSpanIds,
         createdAtMs: row.created_at_ms,
       };
     }

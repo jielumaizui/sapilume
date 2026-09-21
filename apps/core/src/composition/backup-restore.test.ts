@@ -272,8 +272,8 @@ describe('global backup restore reconciliation', () => {
        open_claim_span_refs_json,processor_version,created_at_ms,updated_at_ms,closed_at_ms)
       VALUES ('restore-episode','restore-subject',1,'CLOSED',1,1,'RESTORE_TEST','[]','v1',1,1,1)`);
     archive.db.run(`INSERT INTO cg_operations
-      (operation_id,operation_kind,trigger_id,state,input_digest,priority,created_at_ms,updated_at_ms)
-      VALUES ('operation-1','CONSOLIDATION','trigger-1','received','sha256:${'d'.repeat(64)}',0,1,1)`);
+      (operation_id,operation_kind,model_purpose,trigger_id,state,input_digest,priority,created_at_ms,updated_at_ms)
+      VALUES ('operation-1','CONSOLIDATION','COGNITION_CONSOLIDATION','trigger-1','received','sha256:${'d'.repeat(64)}',0,1,1)`);
     archive.db.run(`INSERT INTO cg_consolidation_cuts
       (cut_id,operation_id,episode_id,subject_key,cut_seq,cut_digest,input_revision_ids_json,
        evidence_span_refs_json,allowed_influence_json,denied_agent_ids_json,created_at_ms)

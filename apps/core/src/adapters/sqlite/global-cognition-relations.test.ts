@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { judgmentStandardPayloadDigest } from '../../modules/cognition/judgment-standard-digest.js';
+import { evidenceGapSourceCutDigest } from '../../modules/cognition/evidence-gap-digest.js';
 import {
   broadApplicability,
   CognitionStateCorrupt,
@@ -155,6 +156,7 @@ describe('global Cognition relations', () => {
     expect(unrelated).toBeDefined();
     repository.retractExclusiveSourceCognitions({
       operationId: 'operation-1',
+      sourceId: 'source-1',
       items: [unrelated!],
       createdAtMs: 5,
     });
@@ -193,7 +195,7 @@ describe('global Cognition relations', () => {
       createHash('sha256').update('test').digest('hex'),
     );
     insertFinalRevision(repository, 'exclusive', 'exclusive-r1', 'UserDecision');
-    insertFinalRevision(repository, 'mixed', 'mixed-r1', 'WorldClaim');
+    insertFinalRevision(repository, 'mixed', 'mixed-r1', 'UserDecision');
     const judgmentPayload = {
       trigger: { decisionDomain: 'test', situationSummary: 'test', requiredCues: ['test'], excludedCues: [] },
       judgmentMoves: [{ kind: 'CHECK', prompt: 'test', materiality: 'REQUIRED' }],
@@ -218,6 +220,14 @@ describe('global Cognition relations', () => {
       'a'.repeat(64),
     );
     database.run(
+      `INSERT INTO se_user_command_receipts (
+         command_id, feedback_id, typed_kind, source_id, source_revision_id,
+         evidence_span_id, command_fingerprint, created_at_ms
+       ) VALUES ('mixed-standard-command', NULL, 'JUDGMENT_STANDARD_COMMAND_V1', 'source-1',
+                 'source-revision-1', 'span-1', ?, 3)`,
+      'c'.repeat(64),
+    );
+    database.run(
       `INSERT INTO cg_judgment_standard_payloads (
          cognitive_revision_id, semantic_form, command_id, payload_version, payload_json,
          canonical_digest, norm_source_revision_id, norm_evidence_span_id,
@@ -233,6 +243,47 @@ describe('global Cognition relations', () => {
          result_cognition_id, result_revision_id, created_at_ms
        ) VALUES ('standard-admission', 'operation-1', NULL, 'ACCEPT', 'DIRECT_USER_NORM',
                  'exclusive', 'exclusive-r1', 3)`,
+    );
+    database.run(
+      `INSERT INTO cg_judgment_standard_payloads (
+         cognitive_revision_id, semantic_form, command_id, payload_version, payload_json,
+         canonical_digest, norm_source_revision_id, norm_evidence_span_id,
+         material_applicability_covered, created_at_ms
+       ) VALUES ('mixed-r1', 'JUDGMENT_STANDARD_V1', 'mixed-standard-command', 1, ?, ?,
+                 'source-revision-1', 'span-1', 1, 3)`,
+      JSON.stringify(judgmentPayload),
+      judgmentStandardPayloadDigest(judgmentPayload),
+    );
+    database.run(
+      `INSERT INTO cg_admission_decisions (
+         admission_decision_id, operation_id, proposal_id, decision, reason_code,
+         result_cognition_id, result_revision_id, created_at_ms
+       ) VALUES ('mixed-standard-admission', 'operation-1', NULL, 'ACCEPT', 'DIRECT_USER_NORM',
+                 'mixed', 'mixed-r1', 3)`,
+    );
+    database.run(
+      `INSERT INTO cg_evidence_gaps (
+         gap_id, gap_identity, target_kind, judgment_revision_id, requirement_ordinal,
+         requirement_json, applicability_json, state, source_cut_digest,
+         causal_root_ref, generation, created_at_ms, updated_at_ms
+       ) VALUES ('gap-1', ?, 'STANDARD_REQUIREMENT', 'exclusive-r1', 0,
+                 ?, ?, 'OPEN', ?, 'judgment:exclusive-r1', 1, 3, 3)`,
+      'b'.repeat(64),
+      JSON.stringify(judgmentPayload.evidenceRequirements[0]),
+      JSON.stringify(judgmentPayload.applicability),
+      evidenceGapSourceCutDigest([{ sourceRevisionId: 'source-revision-1', evidenceSpanId: 'span-1', sourceGeneration: 1 }]),
+    );
+    database.run(
+      `INSERT INTO cg_evidence_gaps (
+         gap_id, gap_identity, target_kind, judgment_revision_id, requirement_ordinal,
+         requirement_json, applicability_json, state, source_cut_digest,
+         causal_root_ref, generation, created_at_ms, updated_at_ms
+       ) VALUES ('gap-2', ?, 'STANDARD_REQUIREMENT', 'mixed-r1', 0,
+                 ?, ?, 'OPEN', ?, 'judgment:mixed-r1', 1, 3, 3)`,
+      'd'.repeat(64),
+      JSON.stringify(judgmentPayload.evidenceRequirements[0]),
+      JSON.stringify(judgmentPayload.applicability),
+      evidenceGapSourceCutDigest([{ sourceRevisionId: 'source-revision-1', evidenceSpanId: 'span-1', sourceGeneration: 1 }]),
     );
     database.run(
       `INSERT INTO se_evidence_spans
@@ -299,6 +350,7 @@ describe('global Cognition relations', () => {
       terminalAtMs: 4,
     });
     repository.retractExclusiveSourceCognitions({
+      sourceId: 'source-1',
       operationId: 'cascade-operation',
       items: snapshot.items,
       createdAtMs: 4,
@@ -337,6 +389,16 @@ describe('global Cognition relations', () => {
          )`,
       )?.count,
     ).toBe(2);
+    expect(database.get(`SELECT state, generation, source_cut_digest FROM cg_evidence_gaps WHERE gap_id = 'gap-1'`)).toEqual({
+      state: 'INVALIDATED',
+      generation: 2,
+      source_cut_digest: evidenceGapSourceCutDigest([]),
+    });
+    expect(database.get(`SELECT state, generation, source_cut_digest FROM cg_evidence_gaps WHERE gap_id = 'gap-2'`)).toEqual({
+      state: 'INVALIDATED',
+      generation: 2,
+      source_cut_digest: evidenceGapSourceCutDigest([]),
+    });
   });
 
   it('fails an exclusive Source retraction when a direct standard lost its payload companion', () => {
@@ -353,6 +415,7 @@ describe('global Cognition relations', () => {
 
     expect(() =>
       repository.retractExclusiveSourceCognitions({
+        sourceId: 'source-1',
         operationId: 'operation-1',
         items: snapshot.items,
         createdAtMs: 4,
@@ -478,6 +541,7 @@ describe('global Cognition relations', () => {
     });
     repository.retractExclusiveSourceCognitions({
       operationId: 'batch-cascade-operation',
+      sourceId: 'source-1',
       items,
       createdAtMs: 4,
     });

@@ -35,8 +35,9 @@ import { cognitionModelCallRecord, resumeSuccessfulModelOutput } from './cogniti
 import { cognitionRemotePermissionStillValid } from './cognition-remote-permission-fence.js';
 import { cognitionModelAttemptObserver, cognitionModelInputBindingDigest } from './cognition-model-attempt-facts.js';
 import { resolveCognitionOperationGuidance } from './cognition-policy-port.js';
-import { cognitionModelPermissionScope, cognitionModelPurposeFor, freezeCognitionModelPermission } from './cognition-model-permission.js';
+import { cognitionModelPermissionScope, freezeCognitionModelPermission } from './cognition-model-permission.js';
 import { CognitionTargetResolver } from './cognition-target-resolver.js';
+import { applyJudgmentStandardProposal } from './cognition-judgment-standard-proposal.js';
 import {
   CognitionClaimLost,
   CognitionHeadConflict,
@@ -166,7 +167,7 @@ export class CognitionExplicitCoordinator {
       return;
     }
     if (snapshot === null) {
-      const modelPurpose = cognitionModelPurposeFor(operation.operationKind);
+      const modelPurpose = operation.modelPurpose;
       const permissionScope = cognitionModelPermissionScope(model, modelPurpose);
       const eligibility = this.dependencies.dataLifecycle.checkEligibility({
         useKind: 'MODEL_PROCESSING',
@@ -300,6 +301,7 @@ export class CognitionExplicitCoordinator {
       profileId: model.profileId,
       profileGeneration: model.profileGeneration,
       callKind: operation.operationKind,
+      modelPurpose: operation.modelPurpose,
       inputBindingDigest,
       attemptLimit: preparation.attemptLimit,
       repairLimit: preparation.repairLimit,
@@ -364,6 +366,7 @@ export class CognitionExplicitCoordinator {
             targetSpanIds: [...interpretation.targetSpanIds],
             sourceRevisionIds: [...interpretation.sourceRevisionIds],
             relationJudgments: [...interpretation.relations],
+            judgmentStandard: interpretation.judgmentStandard ?? null,
             createdAtMs: Date.now(),
           });
         }
@@ -455,6 +458,20 @@ export class CognitionExplicitCoordinator {
     const interpretations = modelOutput.interpretations;
     if (interpretations.length === 0) {
       throw new CognitionStateCorrupt();
+    }
+    if (operation.modelPurpose === 'JUDGMENT_STANDARD_EXTRACTION') {
+      applyJudgmentStandardProposal({
+        claimToken,
+        operation,
+        commandId: command.commandId,
+        refs,
+        refsById,
+        interpretations,
+        dependencies: this.dependencies,
+        admission: this.admission,
+        provenance: this.provenance,
+      });
+      return;
     }
     const spanRoles = new Map(
       this.dependencies.sourceEvidence

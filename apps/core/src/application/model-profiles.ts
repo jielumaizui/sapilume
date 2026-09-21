@@ -2,7 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { EVIDENCE_ANSWER_MODEL_PURPOSE } from '../modules/context/evidence-answer-model-port.js';
 import { buildProfileSmokeRequest, type CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
-import { COGNITION_CONSOLIDATION_MODEL_PURPOSE, COGNITION_INTERPRETATION_MODEL_PURPOSE } from '../modules/cognition/cognition-contract.js';
+import {
+  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
+  COGNITION_INTERPRETATION_MODEL_PURPOSE,
+  JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE,
+} from '../modules/cognition/cognition-contract.js';
 import { MIN_EFFECTIVE_INPUT_TOKENS, distillationAutoTargetTokens } from '../modules/cognition/distillation-configuration.js';
 import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
 import { EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, type EmbeddingModelPort } from '../modules/context/embedding-model-port.js';
@@ -24,6 +28,7 @@ import { modelDestinationFingerprint } from '../support/model-destination-finger
 export type ModelProcessingPurpose =
   | 'COGNITION_INTERPRETATION'
   | 'COGNITION_CONSOLIDATION'
+  | 'JUDGMENT_STANDARD_EXTRACTION'
   | 'EMBEDDING_INDEX'
   | 'EMBEDDING_QUERY'
   | 'RERANK'
@@ -143,6 +148,7 @@ const MODEL_PURPOSES_BY_ROLE = {
   LLM: [
     COGNITION_INTERPRETATION_MODEL_PURPOSE,
     COGNITION_CONSOLIDATION_MODEL_PURPOSE,
+    JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE,
     EVIDENCE_ANSWER_MODEL_PURPOSE,
     'EVOLUTION_PROPOSAL',
     'EVOLUTION_EVALUATION',

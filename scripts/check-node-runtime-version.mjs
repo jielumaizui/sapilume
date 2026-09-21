@@ -11,6 +11,7 @@ import {
   PNPM_VERSION,
   nodeArtifactFor,
   pnpmInventoryBytes,
+  pnpmToolFileModeClass,
   runtimeInventoryBytes,
   runtimeNodeRelativePath,
   toolchainInventoryBytes,
@@ -226,7 +227,9 @@ async function main() {
   if (discoveredPnpmFiles.length !== 1087 || !discoveredPnpmFiles.includes('bin/pnpm.cjs') || !discoveredPnpmFiles.includes('dist/pnpm.cjs')) {
     fail('published pnpm inventory does not match the approved bounded file set');
   }
-  const pnpmFiles = discoveredPnpmFiles.map((path) => fileDescriptor(toolchainRoot, `pnpm/${path}`, 'REGULAR_0644'));
+  const pnpmFiles = discoveredPnpmFiles.map((path) => {
+    return fileDescriptor(toolchainRoot, `pnpm/${path}`, pnpmToolFileModeClass(path, process.platform));
+  });
   const expectedInventory = toolchainInventoryBytes({
     platform: process.platform,
     arch: process.arch,

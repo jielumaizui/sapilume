@@ -9,6 +9,7 @@ import {
   type DeletionBarrierPort,
   EVIDENCE_READ_MAX_SPANS,
   type EvidenceBundle,
+  type EvidenceProvenanceProjection,
   type EvidenceReadRequest,
   EvidenceReadRequestSchema,
   type EvidenceSpanJoin,
@@ -54,6 +55,8 @@ import {
   unicodeScalarLength,
 } from './source-evidence-values.js';
 import { SourceFileCommitService } from './source-file-commit-service.js';
+import { deriveEvidenceProvenance } from './source-evidence-provenance.js';
+import { evidenceSpanView } from './source-evidence-span-view.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import type { OfficeParsePort } from './source-parsers.js';
 import { SourceRunFeedback } from './source-run-feedback.js';
@@ -372,6 +375,19 @@ export class SourceEvidence {
       );
     }
     return { spans: this.views(joins) };
+  }
+
+  /**
+   * Content-free P5 provenance fold owned by SourceEvidence. Existing source
+   * identity is deliberately conservative: one native session is one group,
+   * while a file with no proven upstream lineage remains UNKNOWN.
+   */
+  evidenceProvenance(evidenceSpanIds: readonly string[]): EvidenceProvenanceProjection {
+    return deriveEvidenceProvenance({
+      evidenceSpanIds,
+      readSpans: (ids) => this.read({ mode: 'EXACT_SPANS', purpose: 'AUTOMATIC_COVERAGE', evidenceSpanIds: [...ids] }).spans,
+      findSource: (sourceId) => this.repository.findSourceById(sourceId),
+    });
   }
 
   readConversationStreamWindow(input: {
@@ -753,34 +769,7 @@ export class SourceEvidence {
     content = this.repository.readContentObject(join.contentId),
     barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId),
   ): EvidenceSpanView {
-    const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;
-    const eligible = readable;
-    let quote = '';
-    if (readable) {
-      const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);
-      if (digest(bytes) !== join.quoteSha256) throw new SourceEvidenceStateCorrupt();
-      quote = bytes.toString('utf8');
-    }
-    return {
-      evidenceSpanId: join.evidenceSpanId,
-      evidenceId: join.evidenceId,
-      sourceRevisionId: join.sourceRevisionId,
-      sourceId: join.sourceId,
-      revisionSeq: join.revisionSeq,
-      fragmentOrdinal: join.fragmentOrdinal,
-      role: join.role,
-      occurredAtMs: join.occurredAtMs,
-      capturedAtMs: join.capturedAtMs,
-      receivedAtMs: join.committedAtMs,
-      startUtf8Byte: join.startUtf8Byte,
-      endUtf8Byte: join.endUtf8Byte,
-      quoteSha256: join.quoteSha256,
-      lineStart: join.lineStart,
-      lineEnd: join.lineEnd,
-      quote,
-      eligibleForCognition: eligible,
-      eligibleForContext: eligible,
-    };
+    return evidenceSpanView(join, content, barrier);
   }
 
   private folderName(value: string): string {

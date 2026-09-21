@@ -14,6 +14,7 @@ import {
   type CognitionWorkshopDetail,
   type CognitionWorkshopRepository,
 } from './cognition-workshop-contract.js';
+import { deriveJudgmentStandardProjectionV1 } from './judgment-standard-maturity.js';
 
 const RowIdSchema = z.string().regex(/^(0|[1-9][0-9]{0,18})$/u);
 const CursorSchema = z
@@ -146,6 +147,7 @@ export class CognitionWorkshop {
               kind: artifact.kind,
               modelCallId: artifact.record.modelCallId,
               callKind: artifact.record.callKind,
+              modelPurpose: artifact.record.modelPurpose,
               consolidationJudgment: artifact.record.consolidationJudgment,
               modelProfileFingerprint: artifact.record.modelProfileFingerprint,
               attempt: artifact.record.httpAttempts,
@@ -169,7 +171,8 @@ export class CognitionWorkshop {
               confidence: 1 - artifact.record.uncertainty,
               rationaleSummary: boundedText(artifact.record.rationaleSummary, 512),
             };
-          case 'PROPOSAL':
+          case 'PROPOSAL': {
+            const standard = artifact.record.judgmentStandard;
             return {
               kind: artifact.kind,
               proposalId: artifact.record.proposalId,
@@ -181,7 +184,50 @@ export class CognitionWorkshop {
               uncertainty: artifact.record.uncertainty,
               evidenceSpans: artifact.record.evidenceSpans,
               disposition: artifact.record.disposition,
+              judgmentStandard:
+                standard === null
+                  ? null
+                  : {
+                      payload: standard.payload,
+                      authorEvidenceSpanId: standard.authorEvidenceSpanId,
+                      applicabilityEvidenceSpanIds: standard.applicabilityEvidenceSpanIds,
+                      decisionEpisodeCount: standard.decisionEpisodeCount,
+                      provenanceGroupCount: standard.provenanceGroupCount,
+                      groupProjectionGeneration: standard.groupProjectionGeneration,
+                      sourceCutDigest: standard.sourceCutDigest,
+                      admissionReasonCode: standard.admissionReasonCode,
+                      evidenceEligible: standard.evidenceEligible,
+                    },
+              projection:
+                standard === null
+                  ? null
+                  : deriveJudgmentStandardProjectionV1({
+                      currentRevision: false,
+                      proposal: true,
+                      exactUserNormBasisReadable:
+                        standard.evidenceEligible &&
+                        standard.authorEvidenceSpanId !== null &&
+                        artifact.record.evidenceSpans.some((span) => span.evidenceSpanId === standard.authorEvidenceSpanId && span.sourceId !== null),
+                      materialApplicabilityCovered:
+                        standard.evidenceEligible &&
+                        standard.applicabilityEvidenceSpanIds.every((spanId) =>
+                          artifact.record.evidenceSpans.some((span) => span.evidenceSpanId === spanId && span.sourceId !== null),
+                        ),
+                      normativeText: artifact.record.statement,
+                      payload: standard.payload,
+                      independentDecisionEpisodeCount: standard.decisionEpisodeCount,
+                      independentProvenanceGroupCount: standard.provenanceGroupCount,
+                      canonicalDirectSignalCount: 0,
+                      materialChallengePresent: standard.materialChallengePresent,
+                      temporalReviewDue:
+                        artifact.record.temporalValidity.kind === 'EXPIRES_AT'
+                          ? artifact.record.temporalValidity.expiresAtMs <= Date.now()
+                          : artifact.record.temporalValidity.kind === 'EFFECTIVE_DURING'
+                            ? artifact.record.temporalValidity.expiresAtMs <= Date.now()
+                            : false,
+                    }),
             };
+          }
           case 'RELATION_CANDIDATE':
             return {
               kind: artifact.kind,

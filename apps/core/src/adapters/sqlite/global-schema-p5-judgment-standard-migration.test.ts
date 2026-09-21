@@ -86,7 +86,7 @@ describe('migration 0043 P5 JudgmentStandard contract', () => {
   it('adds only the two typed companions and widens the canonical user-command receipt', () => {
     const database = databaseAtVersion42();
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([43]);
+    expect(runMigrations(database, migrationDirectoryThrough(43))).toEqual([43]);
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 43 });
     expect(database.get(`SELECT typed_kind FROM se_user_command_receipts WHERE command_id = 'old-command'`)).toEqual({
       typed_kind: 'COGNITION_CORRECTION_V1',
@@ -151,7 +151,7 @@ describe('migration 0043 P5 JudgmentStandard contract', () => {
     database.exec(`CREATE TEMP TRIGGER reject_schema_43 BEFORE UPDATE OF schema_version ON sl_schema_metadata
       WHEN NEW.schema_version = 43 BEGIN SELECT RAISE(ABORT, 'synthetic schema 43 failure'); END`);
 
-    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic schema 43 failure');
+    expect(() => runMigrations(database, migrationDirectoryThrough(43))).toThrow('synthetic schema 43 failure');
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 42 });
     expect(database.all('SELECT * FROM se_user_command_receipts')).toEqual(receipts);
     expect(database.get(`SELECT name FROM sqlite_schema WHERE name = 'cg_judgment_standard_payloads'`)).toBeUndefined();

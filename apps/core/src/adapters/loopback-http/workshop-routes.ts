@@ -127,6 +127,7 @@ export function registerWorkshopRoutes(context: WorkshopRouteContext): void {
         callerIdempotencyKey: parsed.data.idempotencyKey,
         targetHint,
         useForEvolution: parsed.data.useForEvolution,
+        modelPurpose: parsed.data.modelPurpose,
       });
       return BrowserCognitionCommandResponseSchema.parse(outcome);
     } catch (error) {

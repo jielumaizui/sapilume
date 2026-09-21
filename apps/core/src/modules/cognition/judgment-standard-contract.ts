@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ApplicabilityProfileSchema, TemporalValiditySchema, type TemporalValidity } from './cognition-domain-contract.js';
+import { ApplicabilityProfileSchema, TemporalValiditySchema } from './cognition-domain-contract.js';
 import { SourceKindSchema } from '../source-evidence/source-kind-contract.js';
 
 export const JUDGMENT_STANDARD_SEMANTIC_FORM = 'JUDGMENT_STANDARD_V1' as const;
@@ -66,6 +66,8 @@ export type JudgmentStandardProjectionReason =
   | 'DIRECT_USER_NORM'
   | 'DIRECT_USER_NORM_TRIAL'
   | 'MATERIAL_APPLICABILITY_UNCOVERED'
+  | 'PROVENANCE_GATE_INSUFFICIENT'
+  | 'DIRECT_SIGNALS_NOT_AVAILABLE'
   | 'NO_USER_NORM_BASIS'
   | 'NOT_CURRENT_REVISION'
   | 'INVALID_PAYLOAD';
@@ -103,27 +105,6 @@ export const CorrectJudgmentStandardCommandSchema = z
   })
   .strict();
 export type CorrectJudgmentStandardCommand = z.infer<typeof CorrectJudgmentStandardCommandSchema>;
-
-export interface JudgmentStandardView {
-  readonly semanticForm: typeof JUDGMENT_STANDARD_SEMANTIC_FORM;
-  readonly cognitionId: string;
-  readonly revisionId: string;
-  readonly revisionNo: number;
-  readonly normativeText: string;
-  readonly payload: JudgmentStandardPayloadV1;
-  readonly payloadDigest: string;
-  readonly temporalValidity: TemporalValidity;
-  readonly sourceRevisionId: string;
-  readonly evidenceSpanId: string;
-  readonly materialApplicabilityCovered: boolean;
-  readonly projection: JudgmentStandardProjectionV1;
-  readonly createdAtMs: number;
-}
-
-export interface JudgmentStandardCommandResult {
-  readonly created: boolean;
-  readonly standard: JudgmentStandardView;
-}
 
 export function canonicalJudgmentStandardPayloadV1(input: unknown): JudgmentStandardPayloadV1 {
   const payload = JudgmentStandardPayloadV1Schema.parse(input);

@@ -8,8 +8,7 @@ import {
   CognitionTriggerKindSchema,
   ExplicitCommandResultSchema,
   CognitionStateCorrupt,
-  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
-  COGNITION_INTERPRETATION_MODEL_PURPOSE,
+  CognitionModelPurposeSchema,
   type CognitionTargetSpanRef,
 } from '../../modules/cognition/cognition-contract.js';
 import type { CognitionCommandRecord, CognitionOperationRecord } from '../../modules/cognition/cognition-persistence-contract.js';
@@ -31,7 +30,7 @@ const PermissionSnapshotSchema = z.union([
       permissionGeneration: z.number().int().min(1),
       permissionScope: DataUseScopeSchema,
       modelRole: z.literal('LLM'),
-      modelPurpose: z.enum([COGNITION_INTERPRETATION_MODEL_PURPOSE, COGNITION_CONSOLIDATION_MODEL_PURPOSE]),
+      modelPurpose: CognitionModelPurposeSchema,
       providerId: z.string().min(1),
       profileGeneration: z.number().int().min(1),
       processingLocation: z.literal('REMOTE'),
@@ -95,6 +94,7 @@ const OperationRecordSchema = z
   .object({
     operationId: z.string().min(1),
     operationKind: CognitionOperationKindSchema,
+    modelPurpose: CognitionModelPurposeSchema,
     triggerId: z.string().min(1),
     state: CognitionOperationStateSchema,
     inputDigest: z.string().min(1),
@@ -177,6 +177,7 @@ const CommandRecordSchema = z
 export interface OperationJoinRow {
   operation_id: string;
   operation_kind: string;
+  model_purpose: string;
   trigger_id: string;
   state: string;
   input_digest: string;
@@ -239,7 +240,7 @@ export interface CommandRow {
 }
 
 export const OPERATION_SELECT = `SELECT operation.operation_id, operation.trigger_id, operation.state,
-       operation.operation_kind, operation.input_digest, operation.permission_snapshot_json,
+       operation.operation_kind, operation.model_purpose, operation.input_digest, operation.permission_snapshot_json,
        operation.policy_evaluation_id, operation.policy_candidate_id, operation.policy_validity_generation,
        operation.policy_payload_digest, operation.guidance_asset_id,
        operation.user_max_rounds, operation.effective_max_rounds, operation.model_preparation_json,
@@ -267,6 +268,7 @@ export function operationFromRow(row: OperationJoinRow): CognitionOperationRecor
   const parsed = OperationRecordSchema.safeParse({
     operationId: row.operation_id,
     operationKind: row.operation_kind,
+    modelPurpose: row.model_purpose,
     triggerId: row.trigger_id,
     state: row.state,
     inputDigest: row.input_digest,

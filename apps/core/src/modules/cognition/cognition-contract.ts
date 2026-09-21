@@ -101,6 +101,18 @@ export const COGNITION_CONSOLIDATION_PRIORITY = 5;
 /** `WAITING_FOR_EVIDENCE` is bounded at 30 seconds (implementation plan §11 F1-05). */
 export const COGNITION_EVIDENCE_WAIT_MAX_MS = 30_000;
 
+export const COGNITION_INTERPRETATION_MODEL_PURPOSE = 'COGNITION_INTERPRETATION' as const;
+export const COGNITION_CONSOLIDATION_MODEL_PURPOSE = 'COGNITION_CONSOLIDATION' as const;
+export const JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE = 'JUDGMENT_STANDARD_EXTRACTION' as const;
+export const CognitionOperationKindSchema = z.enum(['INTERPRETATION', 'CONSOLIDATION']);
+export type CognitionOperationKind = z.infer<typeof CognitionOperationKindSchema>;
+export const CognitionModelPurposeSchema = z.enum([
+  COGNITION_INTERPRETATION_MODEL_PURPOSE,
+  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
+  JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE,
+]);
+export type CognitionModelPurpose = z.infer<typeof CognitionModelPurposeSchema>;
+
 /** Wire/domain bounds of one explicit command. */
 export { COGNITION_COMMAND_TEXT_MAX_CHARS };
 export const COGNITION_EXACT_QUOTE_MAX_CHARS = COGNITION_COMMAND_TEXT_MAX_CHARS;
@@ -166,6 +178,7 @@ function refineCognitionSubmitRequest(
     readonly agentRegistrationId: string | null;
     readonly targetHint: CognitionTargetHint | null;
     readonly useForEvolution: boolean;
+    readonly modelPurpose: CognitionModelPurpose;
   },
   context: z.RefinementCtx,
 ): void {
@@ -189,6 +202,19 @@ function refineCognitionSubmitRequest(
   if (request.useForEvolution && (request.kind !== 'CORRECT' || request.channel !== 'BROWSER')) {
     context.addIssue({ code: 'custom', path: ['useForEvolution'], message: 'only an explicit browser correction may enter an improvement cut' });
   }
+  if (
+    request.modelPurpose === JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE &&
+    (request.channel !== 'BROWSER' || request.kind !== 'DISTILL' || request.targetHint?.kind !== 'EVIDENCE_REFS')
+  ) {
+    context.addIssue({
+      code: 'custom',
+      path: ['modelPurpose'],
+      message: 'judgment-standard extraction requires a browser DISTILL command with exact evidence refs',
+    });
+  }
+  if (request.modelPurpose === COGNITION_CONSOLIDATION_MODEL_PURPOSE) {
+    context.addIssue({ code: 'custom', path: ['modelPurpose'], message: 'explicit commands cannot request consolidation' });
+  }
 }
 
 /**
@@ -204,6 +230,7 @@ export const CognitionSubmitRequestSchema = z
     agentRegistrationId: z.string().min(1).nullable(),
     targetHint: CognitionTargetHintSchema.nullable(),
     useForEvolution: z.boolean().default(false),
+    modelPurpose: CognitionModelPurposeSchema.default(COGNITION_INTERPRETATION_MODEL_PURPOSE),
   })
   .strict()
   .superRefine(refineCognitionSubmitRequest);
@@ -237,13 +264,6 @@ export interface CognitionTargetSpanRef {
   readonly sourceRevisionId: string;
   readonly sourceId: string;
 }
-
-/** The first real LLM DataUse purpose; later consumers add their own purpose. */
-export const COGNITION_INTERPRETATION_MODEL_PURPOSE = 'COGNITION_INTERPRETATION' as const;
-export const COGNITION_CONSOLIDATION_MODEL_PURPOSE = 'COGNITION_CONSOLIDATION' as const;
-export const CognitionOperationKindSchema = z.enum(['INTERPRETATION', 'CONSOLIDATION']);
-export type CognitionOperationKind = z.infer<typeof CognitionOperationKindSchema>;
-export type CognitionModelPurpose = typeof COGNITION_INTERPRETATION_MODEL_PURPOSE | typeof COGNITION_CONSOLIDATION_MODEL_PURPOSE;
 
 /**
  * The frozen permission and destination facts of a started operation. New

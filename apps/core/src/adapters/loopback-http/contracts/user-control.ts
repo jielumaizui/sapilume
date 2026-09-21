@@ -107,6 +107,7 @@ export const ModelProfileViewSchema = z
         z.enum([
           'COGNITION_INTERPRETATION',
           'COGNITION_CONSOLIDATION',
+          'JUDGMENT_STANDARD_EXTRACTION',
           'EMBEDDING_INDEX',
           'EMBEDDING_QUERY',
           'RERANK',
@@ -115,7 +116,7 @@ export const ModelProfileViewSchema = z
           'EVOLUTION_EVALUATION',
         ]),
       )
-      .max(5)
+      .max(6)
       .nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),

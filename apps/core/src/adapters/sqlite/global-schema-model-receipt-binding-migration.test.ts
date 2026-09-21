@@ -220,33 +220,28 @@ describe('migration 0022 Cognition model receipt binding', () => {
   });
 
   it('fails closed on a foreign interpretation receipt before publishing version 22', () => {
-    const { database, repository } = version21Repository();
+    const { database } = version21Repository();
     insertVersion21ModelCall(database, 'call-1', 'operation-1');
-    repository.insertInterpretation({
-      interpretationId: 'foreign',
-      operationId: 'operation-2',
-      modelCallId: 'call-1',
-      roundNo: 1,
-      statement: 'foreign receipt',
-      proposedType: 'WorldClaim',
-      applicability: {
+    database.run(
+      `INSERT INTO cg_interpretations (
+         interpretation_id, operation_id, model_call_id, round_no, statement,
+         proposed_type, applicability_json, allowed_influence_json, temporal_validity,
+         uncertainty, assertion_status, rationale_summary, target_span_refs_json,
+         source_revision_refs_json, relation_judgments_json, created_at_ms
+       ) VALUES (
+         'foreign', 'operation-2', 'call-1', 1, 'foreign receipt',
+         'WorldClaim', ?, '["RETRIEVAL"]', 'STANDING', 0.1,
+         'AUTO_DERIVED', 'foreign', '["span-1"]', '[]', '[]', 1
+       )`,
+      JSON.stringify({
         summary: 'foreign receipt',
         activities: [],
         objects: [],
         toolsTechnologies: [],
         environments: [],
         audiences: [],
-      },
-      proposedAllowedInfluence: ['RETRIEVAL'],
-      temporalValidity: { kind: 'STANDING' },
-      uncertainty: 0.1,
-      assertionStatus: 'AUTO_DERIVED',
-      rationaleSummary: 'foreign',
-      targetSpanIds: ['span-1'],
-      sourceRevisionIds: [],
-      relationJudgments: [],
-      createdAtMs: 1,
-    });
+      }),
+    );
 
     expect(() => runMigrations(database, defaultMigrationsDir)).toThrow();
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 21 });

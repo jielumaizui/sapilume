@@ -1,19 +1,11 @@
 import type { DataEligibility, DataEligibilityRequest } from '../data-lifecycle/data-lifecycle.js';
-import type {
-  ConversationStreamWindow,
-  EvidenceBundle,
-  EvidenceReadRequest,
-  EvidenceSpanView,
-  FileDistillationWindow,
-  SourceDistillationContext,
-} from '../source-evidence/source-evidence-contract.js';
-import type { ExactQuoteResolution } from '../source-evidence/source-evidence-persistence-contract.js';
 import type { CognitionConsolidationJudgment, CognitionConsolidationPersistence } from './cognition-consolidation-contract.js';
 import type {
   CognitionChannel,
   CognitionCommandKind,
   CognitionLexicalProjection,
   CognitionOperationKind,
+  CognitionModelPurpose,
   CognitionOperationState,
   CognitionPermissionSnapshot,
   CognitionTargetHint,
@@ -43,6 +35,7 @@ import type { CognitionModelPort } from './cognition-model-port.js';
 import type { CognitionModelPreparation } from './cognition-model-preparation.js';
 
 export type { CognitionModelPreparation } from './cognition-model-preparation.js';
+export type { CognitionEvidencePort } from './cognition-evidence-port.js';
 
 export interface CognitionTriggerInsert {
   readonly triggerId: string;
@@ -60,6 +53,7 @@ export interface CognitionTriggerInsert {
 export interface CognitionOperationInsert {
   readonly operationId: string;
   readonly operationKind: CognitionOperationKind;
+  readonly modelPurpose?: CognitionModelPurpose;
   readonly triggerId: string;
   readonly state: CognitionOperationState;
   readonly inputDigest: string;
@@ -108,6 +102,7 @@ export interface CognitionExplicitCommandInsert {
 export interface CognitionOperationRecord {
   readonly operationId: string;
   readonly operationKind: CognitionOperationKind;
+  readonly modelPurpose: CognitionModelPurpose;
   readonly triggerId: string;
   readonly state: CognitionOperationState;
   readonly inputDigest: string;
@@ -211,6 +206,7 @@ export interface CognitionModelCallInsert {
   readonly errorCode: string | null;
   /** The pipeline call-purpose axis (not a SapilumeModelRole; the profile link is the fingerprint). */
   readonly callKind: CognitionOperationKind;
+  readonly modelPurpose?: CognitionModelPurpose;
   readonly modelProfileFingerprint: string | null;
   readonly inputTokenCount: number | null;
   readonly outputTokenCount: number | null;
@@ -283,6 +279,7 @@ export interface CognitionInterpretationInsert {
   readonly sourceRevisionIds: readonly string[];
   /** Bounded semantic judgments; one canonical owner handles duplicate/relation/merge. */
   readonly relationJudgments: readonly CognitionRelationJudgment[];
+  readonly judgmentStandard?: import('./cognition-model-port.js').CognitionInterpretationJudgmentStandard | null;
   readonly createdAtMs: number;
 }
 
@@ -309,6 +306,18 @@ export interface CognitionProposalInsert {
 export interface CognitionProposalRecord extends Omit<CognitionProposalInsert, 'interpretationId'> {
   /** Null only for proposals preserved from before the Workshop link existed. */
   readonly interpretationId: string | null;
+}
+
+export interface CognitionJudgmentStandardProposalPayloadInsert {
+  readonly proposalId: string;
+  readonly payload: import('./judgment-standard-contract.js').JudgmentStandardPayloadV1;
+  readonly authorEvidenceSpanId: string | null;
+  readonly applicabilityEvidenceSpanIds: readonly string[];
+  readonly decisionEpisodeCount: number;
+  readonly provenanceGroupCount: number;
+  readonly groupProjectionGeneration: number;
+  readonly sourceCutDigest: string;
+  readonly createdAtMs: number;
 }
 
 export interface CognitionAdmissionDecisionInsert {
@@ -585,6 +594,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   }): ExclusiveSourceCognitionSnapshot | null;
   retractExclusiveSourceCognitions(input: {
     readonly operationId: string;
+    readonly sourceId: string;
     readonly items: readonly ExclusiveSourceCognition[];
     readonly createdAtMs: number;
   }): void;
@@ -631,6 +641,8 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   insertInterpretation(record: CognitionInterpretationInsert): void;
   findProposalByIdentity(proposalIdentity: string): CognitionProposalRecord | null;
   insertProposal(record: CognitionProposalInsert): void;
+  insertJudgmentStandardProposalPayload(record: CognitionJudgmentStandardProposalPayloadInsert): void;
+  judgmentStandardProposalPayloadDigest(proposalId: string): string | null;
   insertAdmissionDecision(record: CognitionAdmissionDecisionInsert): void;
   attachProposalAdmissionDecision(proposalId: string, admissionDecisionId: string): void;
   /** Cognition head + first revision + BASIS evidence links in one call. */
@@ -742,33 +754,6 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   revisionIdsWithBasisIn(sourceRevisionIds: readonly string[]): readonly string[];
   /** A DEFERRED-held proposal identity converges to the commit that produced it. */
   commitExistingProposal(proposalId: string, cognitionId: string, changedAtMs: number): boolean;
-}
-
-/** The narrow Evidence read the Cognition owner may use. */
-export interface CognitionEvidencePort {
-  read(request: EvidenceReadRequest): EvidenceBundle;
-  resolveExactQuote(input: { quote: string }): Promise<ExactQuoteResolution>;
-  findSourceDeletionTarget(sourceId: string): {
-    readonly sourceId: string;
-    readonly sourceGeneration: number;
-  } | null;
-  /** Id-only source dependency read for deletion re-evaluation. */
-  listSourceRevisionIds(sourceId: string): readonly string[];
-  /** F1-06 read-only coverage windows (SourceEvidence never learns why). */
-  readConversationStreamWindow(input: {
-    agentRegistrationId: string;
-    connectorInstallationId: string;
-    nativeSessionId: string;
-    afterAcceptanceSeq: number;
-    limit: number;
-  }): ConversationStreamWindow;
-  readFileDistillationWindow(sourceRevisionId: string): FileDistillationWindow | null;
-  /** Byte-verified paragraph sub-spans for token-safe chunking (idempotent). */
-  ensureParagraphSpans(sourceRevisionId: string): EvidenceSpanView[];
-  /** The durable-subject facts of one revision (null when ineligible). */
-  distillationSubjectForRevision(sourceRevisionId: string): SourceDistillationContext | null;
-  /** The bounded most recent span of one role (Hook target level 3). */
-  findLatestRoleSpan(role: 'AGENT_GENERATED'): EvidenceSpanView | null;
 }
 
 /** The narrow eligibility/barrier read the Cognition owner may use. */

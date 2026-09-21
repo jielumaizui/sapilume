@@ -7,6 +7,8 @@ import type {
   TemporalValidity,
 } from './cognition-domain-contract.js';
 import type { CognitionInterpretationRecord, CognitionOperationRecord } from './cognition-persistence-contract.js';
+import type { JudgmentStandardPayloadV1, JudgmentStandardProjectionV1 } from './judgment-standard-contract.js';
+import type { CognitionModelPurpose } from './cognition-contract.js';
 
 export const COGNITION_WORKSHOP_PAGE_DEFAULT = 32;
 export const COGNITION_WORKSHOP_PAGE_MAX = 100;
@@ -28,6 +30,7 @@ export const COGNITION_WORKSHOP_OPERATION_REASON_CODES = [
   'COGNITION_EVIDENCE_VANISHED',
   'NO_CHANGE_IDEMPOTENT',
   'PROCEDURE_HYPOTHESIS_DEFERRED_TO_WORKSHOP',
+  'JUDGMENT_STANDARD_PROPOSAL_DEFERRED',
   'DISTILLATION_SUBJECT_MISSING',
   'TURN_ACCEPTANCE_ORDER_UNKNOWN',
   'COGNITION_LEXICAL_INDEX_STALE',
@@ -154,6 +157,7 @@ export interface CognitionWorkshopModelCallRecord {
   readonly latencyMs: number;
   readonly status: 'SUCCEEDED' | 'TRANSIENT_FAILURE' | 'PERMANENT_FAILURE' | 'ABORTED';
   readonly callKind: 'INTERPRETATION' | 'CONSOLIDATION';
+  readonly modelPurpose: CognitionModelPurpose;
   readonly consolidationJudgment: { readonly decision: 'NO_CHANGE' | 'PROPOSE'; readonly reasonCode: string } | null;
   readonly modelProfileFingerprint: string | null;
   readonly inputTokenCount: number | null;
@@ -173,6 +177,18 @@ export interface CognitionWorkshopProposalRecord {
   readonly assertionStatus: 'AUTO_DERIVED' | 'SOURCE_ASSERTED_UNVERIFIED';
   readonly evidenceSpans: readonly CognitionWorkshopEvidenceSpanRef[];
   readonly disposition: 'COMMITTED' | 'NO_CHANGE_IDEMPOTENT' | 'DEFERRED';
+  readonly judgmentStandard: {
+    readonly payload: JudgmentStandardPayloadV1;
+    readonly authorEvidenceSpanId: string | null;
+    readonly applicabilityEvidenceSpanIds: readonly string[];
+    readonly decisionEpisodeCount: number;
+    readonly provenanceGroupCount: number;
+    readonly groupProjectionGeneration: number;
+    readonly sourceCutDigest: string | null;
+    readonly admissionReasonCode: CognitionAdmissionReasonCode;
+    readonly evidenceEligible: boolean;
+    readonly materialChallengePresent: boolean;
+  } | null;
   readonly createdAtMs: number;
 }
 
@@ -239,6 +255,7 @@ export type CognitionWorkshopArtifact =
       readonly kind: 'MODEL_CALL';
       readonly modelCallId: string;
       readonly callKind: 'INTERPRETATION' | 'CONSOLIDATION';
+      readonly modelPurpose: CognitionModelPurpose;
       readonly consolidationJudgment: CognitionWorkshopModelCallRecord['consolidationJudgment'];
       readonly modelProfileFingerprint: string | null;
       readonly attempt: number;
@@ -272,6 +289,8 @@ export type CognitionWorkshopArtifact =
       readonly uncertainty: number;
       readonly evidenceSpans: readonly CognitionWorkshopEvidenceSpanRef[];
       readonly disposition: CognitionWorkshopProposalRecord['disposition'];
+      readonly judgmentStandard: Omit<NonNullable<CognitionWorkshopProposalRecord['judgmentStandard']>, 'materialChallengePresent'> | null;
+      readonly projection: JudgmentStandardProjectionV1 | null;
     }
   | {
       readonly kind: 'RELATION_CANDIDATE';

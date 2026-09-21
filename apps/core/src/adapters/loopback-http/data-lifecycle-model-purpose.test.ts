@@ -6,6 +6,7 @@ describe('model processing role-purpose binding', () => {
     expect(modelPurposesForProfileRole('LLM')).toEqual([
       'COGNITION_INTERPRETATION',
       'COGNITION_CONSOLIDATION',
+      'JUDGMENT_STANDARD_EXTRACTION',
       'EVIDENCE_ANSWER',
       'EVOLUTION_PROPOSAL',
       'EVOLUTION_EVALUATION',

@@ -361,6 +361,7 @@ async function setup(respond: (request: CognitionModelRequest, call: number) => 
     relationCandidates: { relationCandidates: () => [] },
     lexicalReceipts: { recordProjectionWork: () => undefined, writtenWatermark: () => 0 },
     userId: () => 'user-1',
+    judgmentStandardFormation: () => ({ p5Enabled: false, judgmentStandardFormationEnabled: false }),
     evidenceWaitMaxMs: () => 30_000,
     retryPolicy: { maxAttempts: 3, delayMs: () => 0 },
     claimLeaseMs: 30_000,

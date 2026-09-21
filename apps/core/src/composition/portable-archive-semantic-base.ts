@@ -10,6 +10,18 @@ export const MAX_INVENTORY_BYTES = 2 * 1024 * 1024 * 1024;
 export const PORTABLE_INVENTORY_ENTRY_MAX_BYTES = 4 * 1024;
 export const INVENTORY_CHUNK_SCHEMA = 'INVENTORY_CHUNK_V1';
 export const OWNER_IDS = ['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const;
+const JUDGMENT_STANDARD_PROPOSAL_V2_BODY_FIELDS = [
+  'applicabilityEvidenceSpanIds',
+  'authorEvidenceSpanId',
+  'basisRefs',
+  'canonicalStatement',
+  'createdAtMs',
+  'payload',
+  'payloadDigest',
+  'portableStandardId',
+  'recordVersion',
+  'temporalValidity',
+] as const;
 
 export const RECORD_BODY_FIELDS: Readonly<Record<PortableArchiveOwnerId, Readonly<Record<string, readonly string[]>>>> = Object.freeze({
   'user-control': Object.freeze({
@@ -374,7 +386,15 @@ export function decodeOwnerRecord(
     !/^[A-Za-z0-9_-]{43}$/u.test(object.recordId)
   )
     invalid();
-  const fields = RECORD_BODY_FIELDS[id][object.recordType];
+  const fields =
+    id === 'cognition' &&
+    object.recordType === 'JUDGMENT_STANDARD_PROPOSAL' &&
+    object.body !== null &&
+    typeof object.body === 'object' &&
+    !Array.isArray(object.body) &&
+    (object.body as Record<string, unknown>).recordVersion === 2
+      ? JUDGMENT_STANDARD_PROPOSAL_V2_BODY_FIELDS
+      : RECORD_BODY_FIELDS[id][object.recordType];
   if (fields === undefined) invalid();
   const body = exactObject(object.body, fields);
   const primaryKeyScj1 = recordPrimaryKeyScj1(id, object.recordType, body);

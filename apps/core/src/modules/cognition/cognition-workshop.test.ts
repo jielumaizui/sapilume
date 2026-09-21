@@ -10,6 +10,7 @@ const process: CognitionWorkshopProcessPage = {
   operation: {
     operationId: 'operation-1',
     operationKind: 'INTERPRETATION',
+    modelPurpose: 'COGNITION_INTERPRETATION',
     triggerId: 'trigger-1',
     state: 'completed',
     inputDigest: 'SECRET_INPUT_DIGEST',
@@ -72,6 +73,7 @@ const process: CognitionWorkshopProcessPage = {
         latencyMs: 10,
         status: 'SUCCEEDED',
         callKind: 'INTERPRETATION',
+        modelPurpose: 'COGNITION_INTERPRETATION',
         consolidationJudgment: null,
         modelProfileFingerprint: 'f'.repeat(64),
         inputTokenCount: 20,
@@ -128,6 +130,7 @@ const process: CognitionWorkshopProcessPage = {
         assertionStatus: 'AUTO_DERIVED',
         evidenceSpans: [{ evidenceSpanId: 'span-1', sourceId: 'source-1' }],
         disposition: 'COMMITTED',
+        judgmentStandard: null,
         createdAtMs: 1,
       },
     },

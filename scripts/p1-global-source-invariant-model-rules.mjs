@@ -110,15 +110,15 @@ export function analyzeModelOwnerRules(sources) {
         /dimensionCovers\(grantScope\.modelPurpose/.test(lifecycleContract) &&
         /dimensionCovers\(grantScope\.destinationFingerprint/.test(lifecycleContract),
       ownerWiring:
-        /cognitionModelPurposeFor\(operation\.operationKind\)/.test(cognitionCoordinator) &&
+        /const modelPurpose = operation\.modelPurpose/.test(cognitionCoordinator) &&
         /cognitionModelPermissionScope\(model, modelPurpose\)/.test(cognitionCoordinator) &&
         /freezeCognitionModelPermission\(model, eligibility, modelPurpose\)/.test(cognitionCoordinator) &&
         /contractVersion: 2/.test(cognitionModelPermission) &&
         /permissionId: grant\.permissionId/.test(cognitionModelPermission) &&
         /permissionGeneration: grant\.generation/.test(cognitionModelPermission) &&
         /permissionScope: grant\.scope/.test(cognitionModelPermission) &&
-        /COGNITION_CONSOLIDATION_MODEL_PURPOSE/.test(cognitionModelPermission) &&
-        /COGNITION_INTERPRETATION_MODEL_PURPOSE/.test(cognitionModelPermission) &&
+        /modelPurpose: CognitionModelPurpose/.test(cognitionModelPermission) &&
+        /modelPurpose,/.test(cognitionModelPermission) &&
         /scope: snapshot\.permissionScope/.test(cognitionRemotePermissionFence) &&
         /grant\?\.permissionId === snapshot\.permissionId/.test(cognitionRemotePermissionFence) &&
         /grant\.generation === snapshot\.permissionGeneration/.test(cognitionRemotePermissionFence) &&
@@ -126,12 +126,14 @@ export function analyzeModelOwnerRules(sources) {
       httpWeb:
         /modelDestinationFingerprint\(profile\.destination\)/.test(dataLifecycleRoutes) &&
         /modelPurposesForProfileRole\(profile\.role\)/.test(dataLifecycleRoutes) &&
+        /JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE/.test(modelProfileService) &&
         /EMBEDDING_INDEX_MODEL_PURPOSE/.test(modelProfileService) &&
         /RERANKER: \[RERANK_MODEL_PURPOSE(?:, 'EVOLUTION_EVALUATION')?\]/.test(modelProfileService) &&
         /REMOTE_GRANTS\[role\]\.some/.test(modelCard) &&
         /modelRole: role/.test(modelCard) &&
         /\| 'EMBEDDING_INDEX'/.test(modelCard) &&
         /\| 'EMBEDDING_QUERY'/.test(modelCard) &&
+        /\| 'JUDGMENT_STANDARD_EXTRACTION'/.test(modelCard) &&
         /modelPurpose: purpose/.test(modelCard) &&
         /destinationFingerprint: submitted\.profile\.destinationFingerprint/.test(modelCard),
       modelIdentity: /model: z\.string\(\)\.min\(1\)/.test(modelAdapter) && /MODEL_IDENTITY_DRIFT/.test(modelAdapter),

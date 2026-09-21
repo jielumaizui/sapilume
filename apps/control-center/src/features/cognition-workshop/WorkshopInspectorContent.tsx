@@ -10,23 +10,8 @@ import { useSession } from '../../session/SessionProvider';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { pathForRoute } from '../../app/route-paths';
 import { JudgmentStandardDetails } from '../cognition/JudgmentStandardDetails';
-
-const STATE_LABELS = {
-  received: 'workshopStateReceived',
-  waiting_for_evidence: 'workshopStateWaiting',
-  target_resolved: 'workshopStateTargetResolved',
-  interpreting: 'workshopStateInterpreting',
-  retry_pending: 'workshopStateRetry',
-  applying: 'workshopStateApplying',
-  completed: 'workshopStateCompleted',
-  needs_target: 'workshopStateNeedsTarget',
-  blocked_model_setup: 'workshopStateModelSetup',
-  blocked_permission: 'workshopStatePermission',
-  conflict: 'workshopStateConflict',
-  failed: 'workshopStateFailed',
-  discarded_deleted_generation: 'workshopStateDiscarded',
-  discarded_by_restore: 'workshopStateDiscardedByRestore',
-} as const;
+import { JudgmentStandardProposalAssessment } from './JudgmentStandardProposalAssessment';
+import { WORKSHOP_STATE_LABELS } from './workshop-state-labels';
 
 export function WorkshopInspectorContent({ operationId }: { operationId: string }) {
   const { session } = useSession();
@@ -79,7 +64,8 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
           {detail.trigger.triggerKind} · {detail.trigger.sourceId ?? '—'}
         </p>
         <p>
-          {t('detailOperationState', locale)}: {t(STATE_LABELS[detail.operation.state as keyof typeof STATE_LABELS] ?? 'workshopAllStates', locale)}
+          {t('detailOperationState', locale)}:{' '}
+          {t(WORKSHOP_STATE_LABELS[detail.operation.state as keyof typeof WORKSHOP_STATE_LABELS] ?? 'workshopAllStates', locale)}
         </p>
         <p>
           {locale === 'zh' ? '尝试次数' : 'Attempt'}: {detail.operation.attempt}
@@ -257,7 +243,7 @@ function InspectableWorkshopArtifactRow({ artifact, locale }: { artifact: Exclud
     case 'MODEL_CALL':
       return (
         <p>
-          {locale === 'zh' ? '模型调用' : 'Model call'} · {artifact.callKind} · {artifact.outcome} · {artifact.durationMs}ms ·{' '}
+          {locale === 'zh' ? '模型调用' : 'Model call'} · {artifact.callKind}/{artifact.modelPurpose} · {artifact.outcome} · {artifact.durationMs}ms ·{' '}
           {artifact.consolidationJudgment === null ? '' : `${artifact.consolidationJudgment.decision}/${artifact.consolidationJudgment.reasonCode} · `}
           {locale === 'zh' ? '轮次' : 'Round'} {artifact.roundNo} · HTTP attempt {artifact.attempt} · {artifact.modelProfileFingerprint ?? '—'} · tokens{' '}
           {artifact.inputTokenCount ?? '—'}/{artifact.outputTokenCount ?? '—'} ({artifact.usageCompleteness}) · cost {artifact.costMicrounits ?? '—'} μ
@@ -278,6 +264,7 @@ function InspectableWorkshopArtifactRow({ artifact, locale }: { artifact: Exclud
             {locale === 'zh' ? '提案' : 'Proposal'} · {artifact.type} · {boundedValue(artifact.statement)} · {boundedValue(artifact.applicabilitySummary)} ·{' '}
             {artifact.allowedInfluence.join(', ')} · {JSON.stringify(artifact.temporalValidity)} · uncertainty {artifact.uncertainty} · {artifact.disposition}
           </p>
+          <JudgmentStandardProposalAssessment artifact={artifact} locale={locale} />
           <div className={inspector.linkList}>
             {artifact.evidenceSpans.map((span, index) => {
               const sourceId = span.sourceId;

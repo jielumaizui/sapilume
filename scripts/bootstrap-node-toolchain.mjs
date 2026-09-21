@@ -23,6 +23,7 @@ import {
   PNPM_ARTIFACT,
   PNPM_VERSION,
   nodeArtifactFor,
+  pnpmToolFileModeClass,
   runtimeNodeRelativePath,
   toolchainInventoryBytes,
   toolchainDirectoryName,
@@ -207,9 +208,10 @@ function main() {
       .map((entry) => {
         const relativePath = entry.slice('package/'.length);
         const destination = join(staging, 'pnpm', relativePath);
+        const modeClass = pnpmToolFileModeClass(relativePath, process.platform);
         createDirectory(dirname(destination), staging);
-        copyRegularFileNoFollow(join(extracted, entry), destination, 0o644);
-        return { path: `pnpm/${relativePath}`, ...fileDescriptor(destination, 'REGULAR_0644') };
+        copyRegularFileNoFollow(join(extracted, entry), destination, modeClass === 'EXECUTABLE_0755' ? 0o755 : 0o644);
+        return { path: `pnpm/${relativePath}`, ...fileDescriptor(destination, modeClass) };
       });
     const nodePath = runtimePath;
     const runtimeFiles = [{ path: runtimeRelativePath, ...fileDescriptor(nodePath, 'EXECUTABLE_0755') }];

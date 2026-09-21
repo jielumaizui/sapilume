@@ -1,0 +1,16 @@
+export const WORKSHOP_STATE_LABELS = {
+  received: 'workshopStateReceived',
+  waiting_for_evidence: 'workshopStateWaiting',
+  target_resolved: 'workshopStateTargetResolved',
+  interpreting: 'workshopStateInterpreting',
+  retry_pending: 'workshopStateRetry',
+  applying: 'workshopStateApplying',
+  completed: 'workshopStateCompleted',
+  needs_target: 'workshopStateNeedsTarget',
+  blocked_model_setup: 'workshopStateModelSetup',
+  blocked_permission: 'workshopStatePermission',
+  conflict: 'workshopStateConflict',
+  failed: 'workshopStateFailed',
+  discarded_deleted_generation: 'workshopStateDiscarded',
+  discarded_by_restore: 'workshopStateDiscardedByRestore',
+} as const;

@@ -47,7 +47,6 @@ import type {
   CognitionOrganizationCatalogPage,
 } from './cognition-organization-contract.js';
 import type { CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
-
 export type { CognitionDependencies } from './cognition-dependencies.js';
 import type {
   CognitionCommandRecord,
@@ -57,7 +56,6 @@ import type {
   ExclusiveSourceCognition,
   ExclusiveSourceCognitionSnapshot,
 } from './cognition-persistence-contract.js';
-
 export type {
   CognitionTriggerInsert,
   CognitionOperationInsert,
@@ -104,15 +102,7 @@ export {
   type CognitionConfigurationKey,
   type CognitionConfigurationView,
 } from './cognition-configuration.js';
-/**
- * Cognition (detailed design §9, implementation plan §11 F1-05): the single
- * owner of cg_* truth. Browser and Agent-adapter detected explicit intent
- * all enter through `submit`; the MODEL lane owns cg_operations, and the
- * delete-barrier participant discards in-flight work of a deleted source.
- * The model call never holds a SQLite transaction; the
- * commit transaction re-checks evidence, the deletion barrier, the frozen
- * permission snapshot, the proposal identity and the expected head.
- */
+/** Single cg_* owner; commit re-checks evidence, deletion, permission, proposal identity and head. */
 export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   readonly participantId = 'cognition';
   readonly lane = 'MODEL' as const;
@@ -231,6 +221,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
 
   retractExclusiveSourceCognitions(input: {
     readonly operationId: string;
+    readonly sourceId: string;
     readonly items: readonly ExclusiveSourceCognition[];
     readonly sourceRevisionId: string | null;
     readonly observedDeletionGeneration: number;
@@ -276,8 +267,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return this.dependencies.repository;
   }
 
-  // ---- submit / status (the unified entry) ----
-
   /**
    * The one explicit-command entry. Idempotent per (channel, caller key);
    * the command, trigger and MODEL operation commit in one transaction —
@@ -297,11 +286,20 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       if (existing !== null) {
         if (existing.useForEvolution !== input.useForEvolution)
           throw new CognitionCommandInvalid('the correction improvement choice changed for this command id');
+        if (this.dependencies.repository.getOperation(existing.operationId)?.modelPurpose !== input.modelPurpose) {
+          throw new CognitionCommandInvalid('the model purpose changed for this command id');
+        }
         return {
           commandId: existing.commandId,
           operationId: existing.operationId,
           replayed: true,
         };
+      }
+      if (input.modelPurpose === 'JUDGMENT_STANDARD_EXTRACTION') {
+        const formation = this.dependencies.judgmentStandardFormation();
+        if (!formation.p5Enabled || !formation.judgmentStandardFormationEnabled) {
+          throw new CognitionCommandInvalid('judgment-standard formation is disabled');
+        }
       }
       if (input.useForEvolution && this.dependencies.evolutionProgrammeId?.() == null) {
         throw new CognitionCommandInvalid('Enable improvements before using a correction for this improvement');
@@ -328,6 +326,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       this.dependencies.repository.insertOperation({
         operationId,
         operationKind: 'INTERPRETATION',
+        modelPurpose: input.modelPurpose,
         triggerId,
         state: 'received',
         inputDigest: `sha256:${createHash('sha256')
@@ -337,6 +336,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
               commandText: normalizeStatementText(input.commandText),
               targetHint,
               useForEvolution: input.useForEvolution,
+              modelPurpose: input.modelPurpose,
             }),
             'utf8',
           )

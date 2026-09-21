@@ -10,6 +10,18 @@ export const PNPM_ARTIFACT = Object.freeze({
   distEntrypointSha256: 'e7499b13968f344210a03c50efa23139eba1207ee8a3ec0e3e44e0d35a4fb2ea',
 });
 
+const PNPM_POSIX_EXECUTABLE_PATHS = new Set([
+  'bin/pnpm.cjs',
+  'bin/pnpx.cjs',
+  'dist/node-gyp-bin/node-gyp',
+  'dist/node-gyp-bin/node-gyp.cmd',
+  'dist/node_modules/node-gyp/bin/node-gyp.js',
+]);
+
+export function pnpmToolFileModeClass(path, platform) {
+  return platform !== 'win32' && PNPM_POSIX_EXECUTABLE_PATHS.has(path) ? 'EXECUTABLE_0755' : 'REGULAR_0644';
+}
+
 export const NODE_HEADERS_ARTIFACT = Object.freeze({
   name: 'node-v24.19.0-headers.tar.gz',
   url: 'https://nodejs.org/dist/v24.19.0/node-v24.19.0-headers.tar.gz',

@@ -36,11 +36,14 @@ describe('P2-04C exact Context evidence ownership boundaries', () => {
 
   it('keeps committed Source deletion barriers ahead of every content read', () => {
     const sourceEvidence = read('apps/core/src/modules/source-evidence/source-evidence.ts');
+    const spanView = read('apps/core/src/modules/source-evidence/source-evidence-span-view.ts');
     const route = read('apps/core/src/adapters/loopback-http/sources-routes.ts');
     const oracle = read('apps/core/src/adapters/sqlite/global-data-lifecycle.test.ts');
 
-    expect(sourceEvidence).toContain("const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;");
-    expect(sourceEvidence).toContain('if (readable) {');
+    expect(sourceEvidence).toContain("import { evidenceSpanView } from './source-evidence-span-view.js';");
+    expect(sourceEvidence).toContain('return evidenceSpanView(join, content, barrier);');
+    expect(spanView).toContain("const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;");
+    expect(spanView).toContain('if (readable) {');
     expect(sourceEvidence.match(/source\?\.lifecycleState !== 'ACTIVE'/gu)).toHaveLength(2);
     expect(sourceEvidence).toContain("this.deletionBarriers.deletionBarrierFor('source', revision.sourceId) !== null");
     expect(sourceEvidence).toContain("this.deletionBarriers.deletionBarrierFor('source', source.sourceId) !== null");

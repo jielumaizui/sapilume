@@ -221,6 +221,17 @@ export async function seedPortableArchiveContent(): Promise<ProcessMessage> {
   return seeded;
 }
 
+/** Seeds three independent exact USER spans plus an isolated synthetic LLM route. */
+export async function seedJudgmentProposalEvidence(): Promise<readonly string[]> {
+  const child = coreProcess;
+  if (child === null) throw new Error('Core is not running');
+  const seeded = waitForProcessMessage(child, 'judgment-proposal-seeded');
+  child.send?.({ type: 'seed-judgment-proposal' });
+  const result = await seeded;
+  if (result.sourceIds?.length !== 3) throw new Error('P5 judgment proposal fixture did not return three Sources');
+  return result.sourceIds;
+}
+
 export async function expectGardenHealthy(page: Page): Promise<void> {
   await expect(page.getByRole('region', { name: 'System health: Healthy', exact: true })).toBeVisible();
 }

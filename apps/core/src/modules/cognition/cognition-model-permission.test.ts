@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
-import { cognitionModelPermissionScope, freezeCognitionModelPermission } from './cognition-model-permission.js';
+import { cognitionModelPermissionScope, cognitionModelPurposeFor, freezeCognitionModelPermission } from './cognition-model-permission.js';
 
 const destinationFingerprint = `sha256:${'d'.repeat(64)}`;
 const model = {
@@ -27,6 +27,11 @@ function grant(): DataUseGrant {
 }
 
 describe('Cognition model permission InputCut', () => {
+  it('defaults only legacy operation kinds to their established purposes', () => {
+    expect(cognitionModelPurposeFor('INTERPRETATION')).toBe('COGNITION_INTERPRETATION');
+    expect(cognitionModelPurposeFor('CONSOLIDATION')).toBe('COGNITION_CONSOLIDATION');
+  });
+
   it('asks DataLifecycle for the exact role, purpose, profile and destination', () => {
     expect(cognitionModelPermissionScope(model)).toMatchObject({
       processingLocation: { mode: 'EXACT', value: 'REMOTE' },
@@ -73,5 +78,28 @@ describe('Cognition model permission InputCut', () => {
         matchedGrants: [exactGrant, { ...exactGrant, permissionId: 'grant-2' }],
       }),
     ).toBeNull();
+  });
+
+  it('freezes judgment-standard extraction as its own exact remote purpose', () => {
+    const scope = cognitionModelPermissionScope(model, 'JUDGMENT_STANDARD_EXTRACTION');
+    const exactGrant = { ...grant(), scope };
+
+    expect(scope.modelPurpose).toEqual({ mode: 'EXACT', value: 'JUDGMENT_STANDARD_EXTRACTION' });
+    expect(
+      freezeCognitionModelPermission(
+        model,
+        {
+          eligible: true,
+          generation: exactGrant.generation,
+          matchedGrants: [exactGrant],
+        },
+        'JUDGMENT_STANDARD_EXTRACTION',
+      ),
+    ).toMatchObject({
+      permissionId: exactGrant.permissionId,
+      permissionGeneration: exactGrant.generation,
+      permissionScope: scope,
+      modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
+    });
   });
 });

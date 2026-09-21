@@ -3,6 +3,7 @@ import {
   CognitionCommandInvalid,
   type CognitionCommandKind,
   type CognitionCommandView,
+  type CognitionModelPurpose,
   type CognitionTargetHint,
   type ExplicitCommandResult,
 } from '../modules/cognition/cognition-contract.js';
@@ -35,6 +36,7 @@ export interface BrowserCognitionCommandInput {
   readonly callerIdempotencyKey: string;
   readonly targetHint: CognitionTargetHint | null;
   readonly useForEvolution?: boolean;
+  readonly modelPurpose?: CognitionModelPurpose;
 }
 
 export interface ConnectorCognitionCommandInput {
@@ -99,6 +101,7 @@ export class ApplicationCommandRouter {
         agentRegistrationId: null,
         targetHint: input.targetHint,
         useForEvolution: input.useForEvolution ?? false,
+        modelPurpose: input.modelPurpose ?? 'COGNITION_INTERPRETATION',
       });
       return this.driveAndProject(admitted.receipt.operationId, admitted.claim);
     });
@@ -117,6 +120,7 @@ export class ApplicationCommandRouter {
         callerIdempotencyKey: input.callerIdempotencyKey,
         agentRegistrationId: input.agentRegistrationId,
         targetHint: input.targetHint,
+        modelPurpose: 'COGNITION_INTERPRETATION',
       });
       return this.driveAndProject(admitted.receipt.operationId, admitted.claim);
     });

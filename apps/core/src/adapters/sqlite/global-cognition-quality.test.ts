@@ -510,10 +510,10 @@ describe('P2-03D Cognition quality owner', () => {
       `INSERT INTO cg_operations (
          operation_id, trigger_id, state, input_digest, priority,
          interpretation_rounds, retry_count, failure_code, created_at_ms,
-         updated_at_ms, terminal_at_ms, operation_kind
+         updated_at_ms, terminal_at_ms, operation_kind, model_purpose
        ) VALUES (
          'quality-consolidation', 'quality-trigger-2', 'conflict', 'quality-input', 0,
-         1, 0, 'CONSOLIDATION_CONFLICT', 600, 700, 700, 'CONSOLIDATION'
+         1, 0, 'CONSOLIDATION_CONFLICT', 600, 700, 700, 'CONSOLIDATION', 'COGNITION_CONSOLIDATION'
        )`,
     );
     database.run(
@@ -685,9 +685,10 @@ describe('P2-03D Cognition quality owner', () => {
        INSERT INTO cg_operations (
          operation_id, trigger_id, state, input_digest, priority,
          interpretation_rounds, retry_count, created_at_ms, updated_at_ms,
-         terminal_at_ms, operation_kind
+         terminal_at_ms, operation_kind, model_purpose
        ) VALUES ('unrelated-consolidation-repair', 'unrelated-repair-trigger', 'completed',
-                 'unrelated-repair-input', 0, 1, 0, 61600, 61610, 61610, 'CONSOLIDATION');
+                 'unrelated-repair-input', 0, 1, 0, 61600, 61610, 61610,
+                 'CONSOLIDATION', 'COGNITION_CONSOLIDATION');
        INSERT INTO cg_conversation_episodes (
          episode_id, subject_key, episode_seq, status, start_seq, end_seq,
          boundary_reason_code, open_claim_span_refs_json, processor_version,
@@ -731,9 +732,10 @@ describe('P2-03D Cognition quality owner', () => {
        INSERT INTO cg_operations (
          operation_id, trigger_id, state, input_digest, priority,
          interpretation_rounds, retry_count, created_at_ms, updated_at_ms,
-         terminal_at_ms, operation_kind
+         terminal_at_ms, operation_kind, model_purpose
        ) VALUES ('quality-consolidation-repair', 'quality-repair-trigger', 'completed',
-                 'quality-repair-input', 0, 1, 0, 61700, 61800, 61800, 'CONSOLIDATION');
+                 'quality-repair-input', 0, 1, 0, 61700, 61800, 61800,
+                 'CONSOLIDATION', 'COGNITION_CONSOLIDATION');
        INSERT INTO cg_conversation_episodes (
          episode_id, subject_key, episode_seq, status, start_seq, end_seq,
          boundary_reason_code, open_claim_span_refs_json, processor_version,

@@ -330,6 +330,23 @@ export interface EvidenceBundle {
   readonly spans: readonly EvidenceSpanView[];
 }
 
+export interface EvidenceProvenanceItem {
+  readonly evidenceSpanId: string;
+  readonly sourceRevisionId: string;
+  readonly sourceId: string;
+  readonly sourceKind: import('./source-kind-contract.js').SourceKind;
+  readonly sourceGeneration: number;
+  readonly decisionEpisodeKey: string;
+  /** Null means the local lineage cannot establish an independent origin. */
+  readonly provenanceGroupKey: string | null;
+}
+
+export interface EvidenceProvenanceProjection {
+  readonly items: readonly EvidenceProvenanceItem[];
+  readonly sourceCutDigest: string;
+  readonly groupProjectionGeneration: number;
+}
+
 /** One resolved evidence span for the human-readable export (P2-01E). */
 export interface ExportEvidenceSpan {
   readonly evidenceSpanId: string;

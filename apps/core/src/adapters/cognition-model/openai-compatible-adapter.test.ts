@@ -387,6 +387,84 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(JSON.stringify(userPayload['spans'])).toContain('smoke-span-1');
   });
 
+  it('binds standard extraction to one structured UserDecision and exact cited author edge', async () => {
+    const request: CognitionModelRequest = {
+      ...smokeRequest(),
+      requestId: 'standard-extraction-1',
+      modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
+      allowedTypes: ['UserDecision'],
+    };
+    const applicability = {
+      summary: 'Synthetic orchard decisions.',
+      activities: ['orchard planning'],
+      objects: ['test orchard'],
+      toolsTechnologies: [],
+      environments: [],
+      audiences: [],
+    };
+    server.respondWith([
+      {
+        status: 200,
+        body: chatCompletion(
+          JSON.stringify({
+            interpretations: [
+              {
+                statement: 'remember that the test orchard has three trees.',
+                type: 'UserDecision',
+                targetSpanIds: ['smoke-span-1', 'smoke-span-2'],
+                sourceRevisionIds: ['smoke-revision-1'],
+                applicability,
+                allowedInfluence: ['RETRIEVAL', 'REASONING'],
+                temporalValidity: { kind: 'STANDING' },
+                assertionStatus: 'AUTO_DERIVED',
+                confidence: 0.9,
+                rationaleSummary: 'The exact USER span states the norm.',
+                relations: [],
+                judgmentStandard: {
+                  payload: {
+                    trigger: {
+                      decisionDomain: 'orchard planning',
+                      situationSummary: 'Planning the synthetic orchard.',
+                      requiredCues: ['test orchard'],
+                      excludedCues: [],
+                    },
+                    judgmentMoves: [{ kind: 'CHECK', prompt: 'Count the trees.', materiality: 'REQUIRED' }],
+                    evidenceRequirements: [
+                      {
+                        role: 'SUPPORT',
+                        description: 'Use an exact orchard observation.',
+                        acceptableSourceKindIds: ['VERIFIED_OBSERVATION'],
+                        minIndependentGroups: 1,
+                        requiresObjectiveObservation: true,
+                      },
+                    ],
+                    applicability,
+                    recommendedObservation: 'Observe the orchard count.',
+                  },
+                  authorEvidenceSpanId: 'smoke-span-1',
+                  applicabilityEvidenceSpanIds: ['smoke-span-1'],
+                },
+              },
+            ],
+          }),
+        ),
+      },
+    ]);
+
+    const result = await adapterFor(`${server.baseUrl}/v1/chat/completions`).interpret(request, callOptions());
+
+    expect(result.batch.interpretations[0]?.judgmentStandard).toMatchObject({ authorEvidenceSpanId: 'smoke-span-1' });
+    const responseFormat = server.recorded[0]!.body['response_format'] as { json_schema: { schema: Record<string, unknown> } };
+    const rootProperties = responseFormat.json_schema.schema['properties'] as Record<string, unknown>;
+    const interpretations = rootProperties['interpretations'] as Record<string, unknown>;
+    const itemProperties = (interpretations['items'] as Record<string, unknown>)['properties'] as Record<string, unknown>;
+    expect(interpretations).toMatchObject({ minItems: 1, maxItems: 1 });
+    expect(itemProperties['type']).toEqual({ enum: ['UserDecision'] });
+    expect(itemProperties['judgmentStandard']).not.toMatchObject({ type: 'null' });
+    const messages = server.recorded[0]!.body['messages'] as Array<{ role: string; content: string }>;
+    expect(messages[0]!.content).toContain('exact purpose JUDGMENT_STANDARD_EXTRACTION');
+  });
+
   it('leaves a cap-exceeding proposal for the Cognition owner to intersect', async () => {
     const invalid = chatCompletion(
       JSON.stringify({

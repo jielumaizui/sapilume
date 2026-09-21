@@ -1,17 +1,17 @@
 export const mutations = [
   {
     name: 'deleted Source quote slicing ignores lifecycle and deletion barrier',
-    target: 'apps/core/src/modules/source-evidence/source-evidence.ts',
-    search: "    const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;",
-    replacement: '    const readable = content !== null;',
+    target: 'apps/core/src/modules/source-evidence/source-evidence-span-view.ts',
+    search: "  const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;",
+    replacement: '  const readable = content !== null;',
     suite: 'src/adapters/sqlite/global-data-lifecycle.test.ts',
     testNamePattern: 'resumes durable physical Source cleanup after an owner restart',
   },
   {
     name: 'deleted Source quote slicing bypasses its readable decision',
-    target: 'apps/core/src/modules/source-evidence/source-evidence.ts',
-    search: '    if (readable) {\n      const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);',
-    replacement: '    if (content !== null) {\n      const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);',
+    target: 'apps/core/src/modules/source-evidence/source-evidence-span-view.ts',
+    search: '  if (readable) {\n    const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);',
+    replacement: '  if (content !== null) {\n    const bytes = content.payload.subarray(join.startUtf8Byte, join.endUtf8Byte);',
     suite: 'src/adapters/sqlite/global-data-lifecycle.test.ts',
     testNamePattern: 'resumes durable physical Source cleanup after an owner restart',
   },

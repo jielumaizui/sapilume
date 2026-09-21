@@ -27,6 +27,7 @@ export function cognitionModelCallRecord(
     readonly profileId: string;
     readonly profileGeneration: number;
     readonly callKind?: CognitionModelCallInsert['callKind'];
+    readonly modelPurpose?: CognitionModelCallInsert['modelPurpose'];
     readonly outcome: ModelCallOutcome;
     readonly inputBindingDigest?: string | null;
     readonly attemptLimit?: number | null;
@@ -52,6 +53,7 @@ export function cognitionModelCallRecord(
     modelProfileFingerprint: createHash('sha256').update(`${input.profileId}\u0000${input.profileGeneration}`, 'utf8').digest('hex'),
     ...input.outcome,
     callKind: input.callKind ?? 'INTERPRETATION',
+    modelPurpose: input.modelPurpose ?? (input.callKind === 'CONSOLIDATION' ? 'COGNITION_CONSOLIDATION' : 'COGNITION_INTERPRETATION'),
     inputTokenCount: input.attemptSummary?.inputTokens ?? null,
     outputTokenCount: input.attemptSummary?.outputTokens ?? null,
     costMicrounits: null,

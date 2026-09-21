@@ -45,6 +45,7 @@ import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-co
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
+import { P5Settings } from '../modules/user-control/p5-settings.js';
 import { UserControl } from '../modules/user-control/user-control.js';
 import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { ActivityLog } from '../support/activity-log.js';
@@ -309,6 +310,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const userControl = new UserControl(new SqliteUserControlRepository(database), modelProfileRepository, agentCatalog);
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, readModelStore));
   const configurationStore = new SqliteConfigurationRepository(database);
+  const p5Settings = new P5Settings(configurationStore);
   const sourcePersistence = createSourceEvidencePersistenceComposition(database, readModelStore);
   const sourceEvidenceRepository = sourcePersistence.repository;
   // P2-01B: office/pdf/html parsing runs only in the bounded worker pool;
@@ -444,6 +446,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     relationCandidates: lexicalIndex,
     lexicalReceipts: lexicalStore,
     userId: () => userControl.getState().userId,
+    judgmentStandardFormation: () => p5Settings.read(),
     evidenceWaitMaxMs: () => COGNITION_EVIDENCE_WAIT_MAX_MS,
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
@@ -458,14 +461,14 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     },
   });
   const cognitionQuality = buildCognitionQuality(database, readModelStore, config.ownerWorkClaimLeaseMs.value);
-  const { p5Settings, judgmentStandards } = buildP5Stack({
+  const { judgmentStandards } = buildP5Stack({
     database,
-    configurationStore,
     cognitionRepository,
     sourceEvidence,
     dataLifecycle,
     userControl,
     lexicalReceipts: lexicalStore,
+    p5Settings,
   });
   const cognitionVectorGeneration = buildCognitionVectorGeneration({
     database,

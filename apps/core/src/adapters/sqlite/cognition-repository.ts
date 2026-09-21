@@ -111,6 +111,7 @@ export class SqliteCognitionRepository extends CognitionOperationStore implement
 
   retractExclusiveSourceCognitions(input: {
     readonly operationId: string;
+    readonly sourceId: string;
     readonly items: readonly ExclusiveSourceCognition[];
     readonly createdAtMs: number;
   }): void {

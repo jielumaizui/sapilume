@@ -53,7 +53,10 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_STAGING_DIR !== un
     }
   };
 
+  const networkPermissionDenied = () => process.permission?.has('net') === false;
+
   async function tcpResult(port) {
+    if (networkPermissionDenied()) return capabilityErrorResult({ code: 'ERR_ACCESS_DENIED' });
     try {
       return await new Promise((resolve) => {
         const socket = createConnection({ host: '127.0.0.1', port });
@@ -85,6 +88,7 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_STAGING_DIR !== un
   }
 
   async function udpResult(port) {
+    if (networkPermissionDenied()) return capabilityErrorResult({ code: 'ERR_ACCESS_DENIED' });
     let socket;
     let timer;
     try {
@@ -108,7 +112,7 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_STAGING_DIR !== un
       return capabilityErrorResult(error);
     } finally {
       clearTimeout(timer);
-      if (process.platform === 'win32' && socket !== undefined) {
+      if (socket !== undefined) {
         await new Promise((resolveClose, rejectClose) => {
           try {
             socket.close(resolveClose);
@@ -117,13 +121,12 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_STAGING_DIR !== un
             else rejectClose(error);
           }
         });
-      } else {
-        socket?.close();
       }
     }
   }
 
   async function tcpListenResult() {
+    if (networkPermissionDenied()) return capabilityErrorResult({ code: 'ERR_ACCESS_DENIED' });
     const server = createServer();
     let timer;
     const closeServer = () => {
@@ -175,6 +178,7 @@ if (process.send !== undefined && process.env.SAPILUME_OFFICE_STAGING_DIR !== un
   }
 
   async function dnsResult() {
+    if (networkPermissionDenied()) return capabilityErrorResult({ code: 'ERR_ACCESS_DENIED' });
     return boundedCapabilityResult(() => lookup('sapilume-appcontainer-probe.invalid'), 250);
   }
 

@@ -1,15 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { readCognitionFailureTraces } from './cognition-failure-trace-reader.js';
 import type { CognitionFailureTrace } from '../../modules/cognition/cognition-failure-trace.js';
-import { z } from 'zod';
 import { CognitionConsolidationJudgmentSchema } from '../../modules/cognition/cognition-consolidation-contract.js';
 import { CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
-import {
-  AllowedInfluenceSchema,
-  ApplicabilityProfileSchema,
-  ProposedCognitionTypeSchema,
-  TemporalValiditySchema,
-} from '../../modules/cognition/cognition-domain-contract.js';
 import { CognitionWindowBoundaryReviewSchema, CognitionWindowContentResultSchema } from '../../modules/cognition/cognition-model-port.js';
 import type {
   CognitionAdmissionDecisionInsert,
@@ -17,6 +10,7 @@ import type {
   CognitionCommandRecord,
   CognitionExplicitCommandInsert,
   CognitionInterpretationInsert,
+  CognitionJudgmentStandardProposalPayloadInsert,
   CognitionModelCallInsert,
   CognitionModelAttemptInsert,
   CognitionModelAttemptSettlement,
@@ -42,28 +36,11 @@ import {
 import { type CommandRow, commandFromRow, OPERATION_SELECT, type OperationJoinRow, operationFromRow } from './cognition-operation-row-codec.js';
 import { temporalColumns, temporalValidityFromRow } from './cognition-temporal-columns.js';
 import type { SqliteDatabase } from './database.js';
+import { cognitionModelPurposeFor } from '../../modules/cognition/cognition-model-permission.js';
+import { insertJudgmentStandardProposalPayload, judgmentStandardProposalPayloadDigest } from './cognition-judgment-standard-proposal-store.js';
+import { CognitionProposalRecordSchema } from './cognition-proposal-row-schema.js';
 
 const NON_TERMINAL_STATES = ['received', 'waiting_for_evidence', 'target_resolved', 'interpreting', 'retry_pending', 'applying'] as const;
-
-const ProposalRecordSchema = z
-  .object({
-    proposalId: z.string().min(1),
-    proposalIdentity: z.string().min(1),
-    operationId: z.string().min(1),
-    interpretationId: z.string().min(1).nullable(),
-    canonicalStatement: z.string().min(1),
-    statementDigest: z.string().min(1),
-    type: ProposedCognitionTypeSchema,
-    applicability: ApplicabilityProfileSchema,
-    effectiveAllowedInfluence: z.array(AllowedInfluenceSchema).min(1),
-    temporalValidity: TemporalValiditySchema,
-    uncertainty: z.number().min(0).max(1),
-    assertionStatus: z.enum(['AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']),
-    disposition: z.enum(['COMMITTED', 'NO_CHANGE_IDEMPOTENT', 'DEFERRED']),
-    cognitionId: z.string().min(1).nullable(),
-    createdAtMs: z.number().int(),
-  })
-  .strict();
 
 /** Persists Cognition operations and their read-model invalidations atomically. */
 export class CognitionOperationStore {
@@ -100,17 +77,18 @@ export class CognitionOperationStore {
       this.requireOne(
         this.db.run(
           `INSERT INTO cg_operations
-           (operation_id, trigger_id, operation_kind, state, input_digest, permission_snapshot_json,
+           (operation_id, trigger_id, operation_kind, model_purpose, state, input_digest, permission_snapshot_json,
             policy_evaluation_id, policy_candidate_id, policy_validity_generation, policy_payload_digest, guidance_asset_id,
             user_max_rounds, effective_max_rounds,
             interpretation_rounds, retry_count, due_at_ms, waiting_deadline_ms,
             last_error_code, claim_token, claimed_at_ms, lease_until_ms,
             result_revision_id, failure_code, created_at_ms, updated_at_ms, terminal_at_ms,
             started_at_ms, finished_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
           record.operationId,
           record.triggerId,
           record.operationKind,
+          record.modelPurpose ?? cognitionModelPurposeFor(record.operationKind),
           record.state,
           record.inputDigest,
           record.permissionSnapshot === null ? null : JSON.stringify(record.permissionSnapshot),
@@ -509,12 +487,12 @@ export class CognitionOperationStore {
       this.db.run(
         `INSERT INTO cg_model_calls
            (model_call_id, operation_id, round_no, http_attempts, repair_used,
-            latency_ms, status, error_code, call_kind, model_profile_fingerprint,
+            latency_ms, status, error_code, call_kind, model_purpose, model_profile_fingerprint,
             input_token_count, output_token_count, cost_microunits,
             input_binding_digest, attempt_limit, repair_limit, usage_completeness,
             window_content_result_json, window_boundary_review_json,
             consolidation_judgment_json, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.modelCallId,
         record.operationId,
         record.roundNo,
@@ -524,6 +502,7 @@ export class CognitionOperationStore {
         record.status,
         record.errorCode,
         record.callKind,
+        record.modelPurpose ?? cognitionModelPurposeFor(record.callKind),
         record.modelProfileFingerprint,
         record.inputTokenCount,
         record.outputTokenCount,
@@ -626,8 +605,10 @@ export class CognitionOperationStore {
             temporal_validity, effective_from_ms, expires_at_ms, uncertainty,
             assertion_status, rationale_summary,
             target_span_refs_json, source_revision_refs_json,
-            relation_judgments_json, created_at_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            relation_judgments_json, judgment_standard_payload_json,
+            judgment_standard_author_evidence_span_id,
+            judgment_standard_applicability_evidence_span_refs_json, created_at_ms)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         record.interpretationId,
         record.operationId,
         record.modelCallId,
@@ -645,6 +626,9 @@ export class CognitionOperationStore {
         JSON.stringify(record.targetSpanIds),
         JSON.stringify(record.sourceRevisionIds),
         JSON.stringify(record.relationJudgments),
+        record.judgmentStandard == null ? null : JSON.stringify(record.judgmentStandard.payload),
+        record.judgmentStandard?.authorEvidenceSpanId ?? null,
+        record.judgmentStandard == null ? null : JSON.stringify(record.judgmentStandard.applicabilityEvidenceSpanIds),
         record.createdAtMs,
       ),
     );
@@ -674,7 +658,7 @@ export class CognitionOperationStore {
     if (row === undefined) {
       return null;
     }
-    const parsed = ProposalRecordSchema.safeParse({
+    const parsed = CognitionProposalRecordSchema.safeParse({
       proposalId: row.proposal_id,
       proposalIdentity: row.proposal_identity,
       operationId: row.operation_id,
@@ -726,6 +710,14 @@ export class CognitionOperationStore {
         record.createdAtMs,
       ),
     );
+  }
+
+  insertJudgmentStandardProposalPayload(record: CognitionJudgmentStandardProposalPayloadInsert): void {
+    this.requireOne(insertJudgmentStandardProposalPayload(this.db, record));
+  }
+
+  judgmentStandardProposalPayloadDigest(proposalId: string): string | null {
+    return judgmentStandardProposalPayloadDigest(this.db, proposalId);
   }
 
   insertAdmissionDecision(record: CognitionAdmissionDecisionInsert): void {

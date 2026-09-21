@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
+import { CognitionModelPurposeSchema } from '../../modules/cognition/cognition-contract.js';
 import { ConsolidationCutJsonSchema } from '../../modules/cognition/cognition-consolidation-contract.js';
 import {
   AllowedInfluenceSchema,
@@ -29,6 +30,8 @@ import type { SqliteDatabase, SqliteValue } from './database.js';
 import type { CognitionOperationStore } from './cognition-operation-store.js';
 import { temporalValidityFromRow } from './cognition-temporal-columns.js';
 import { decodeCognitionInterpretationRow, type CognitionInterpretationRow } from './cognition-interpretation-row-codec.js';
+import { canonicalJudgmentStandardPayloadV1 } from '../../modules/cognition/judgment-standard-contract.js';
+import { judgmentStandardPayloadDigest } from '../../modules/cognition/judgment-standard-digest.js';
 
 type OperationReads = Pick<CognitionOperationStore, 'getOperation'>;
 
@@ -368,6 +371,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
         latency_ms: number;
         status: CognitionWorkshopModelCallRecord['status'];
         call_kind: 'INTERPRETATION' | 'CONSOLIDATION';
+        model_purpose: string;
         consolidation_judgment_json: string | null;
         model_profile_fingerprint: string | null;
         input_token_count: number | null;
@@ -375,7 +379,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
         cost_microunits: number | null;
         created_at_ms: number;
       }>(
-        `SELECT model_call_id, round_no, http_attempts, usage_completeness, latency_ms, status, call_kind,
+        `SELECT model_call_id, round_no, http_attempts, usage_completeness, latency_ms, status, call_kind, model_purpose,
               consolidation_judgment_json,
               model_profile_fingerprint, input_token_count, output_token_count,
               cost_microunits, created_at_ms
@@ -395,6 +399,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
           latency_ms,
           status,
           call_kind,
+          model_purpose,
           consolidation_judgment_json,
           model_profile_fingerprint,
           input_token_count,
@@ -411,6 +416,7 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
             latencyMs: latency_ms,
             status,
             callKind: call_kind,
+            modelPurpose: CognitionModelPurposeSchema.parse(model_purpose),
             consolidationJudgment:
               consolidation_judgment_json === null
                 ? null
@@ -461,16 +467,41 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
       assertion_status: CognitionWorkshopProposalRecord['assertionStatus'];
       disposition: CognitionWorkshopProposalRecord['disposition'];
       target_span_refs_json: string | null;
+      payload_json: string | null;
+      canonical_digest: string | null;
+      author_evidence_span_id: string | null;
+      applicability_evidence_span_refs_json: string | null;
+      decision_episode_count: number | null;
+      provenance_group_count: number | null;
+      group_projection_generation: number | null;
+      source_cut_digest: string | null;
+      admission_reason_code: string | null;
+      material_challenge_present: number;
       created_at_ms: number;
     }>(
       `SELECT proposal.proposal_id, proposal.canonical_statement, proposal.cognition_type,
               proposal.applicability_json, proposal.allowed_influence_json,
               proposal.temporal_validity, proposal.effective_from_ms, proposal.expires_at_ms,
               proposal.uncertainty, proposal.assertion_status, proposal.disposition,
-              interpretation.target_span_refs_json, proposal.created_at_ms
+              interpretation.target_span_refs_json,
+              standard.payload_json, standard.canonical_digest, standard.author_evidence_span_id,
+              standard.applicability_evidence_span_refs_json, standard.decision_episode_count,
+              standard.provenance_group_count, standard.group_projection_generation,
+              standard.source_cut_digest, admission.reason_code AS admission_reason_code,
+              EXISTS (
+                SELECT 1 FROM cg_relation_candidates AS candidate
+                WHERE candidate.operation_id = proposal.operation_id
+                  AND candidate.from_proposal_id = proposal.proposal_id
+                  AND candidate.state = 'PROPOSED' AND candidate.relation_type = 'CONTRADICTS'
+              ) AS material_challenge_present,
+              proposal.created_at_ms
        FROM cg_proposals AS proposal
        LEFT JOIN cg_interpretations AS interpretation
          ON interpretation.interpretation_id = proposal.interpretation_id
+       LEFT JOIN cg_judgment_standard_proposal_payloads AS standard
+         ON standard.proposal_id = proposal.proposal_id
+       LEFT JOIN cg_admission_decisions AS admission
+         ON admission.admission_decision_id = proposal.terminal_admission_decision_id
        WHERE proposal.operation_id = ? AND proposal.rowid <= CAST(? AS INTEGER)${after.sql}
        ORDER BY proposal.created_at_ms, proposal.proposal_id LIMIT ?`,
       operationId,
@@ -488,25 +519,56 @@ export class CognitionWorkshopStore implements CognitionWorkshopRepository {
       ]),
     );
     const sourceBySpan = this.sourceIdsForEvidenceSpans([...new Set([...spanIdsByProposal.values()].flat())]);
-    return rows.map((row) => ({
-      kind: 'PROPOSAL' as const,
-      record: {
-        proposalId: row.proposal_id,
-        statement: row.canonical_statement,
-        type: ProposedCognitionTypeSchema.parse(row.cognition_type),
-        applicability: ApplicabilityProfileSchema.parse(JSON.parse(row.applicability_json)),
-        allowedInfluence: z.array(AllowedInfluenceSchema).parse(JSON.parse(row.allowed_influence_json)),
-        temporalValidity: temporalValidityFromRow(row.temporal_validity, row.effective_from_ms, row.expires_at_ms),
-        uncertainty: row.uncertainty,
-        assertionStatus: row.assertion_status,
-        evidenceSpans: spanIdsByProposal.get(row.proposal_id)!.map((evidenceSpanId) => ({
-          evidenceSpanId,
-          sourceId: sourceBySpan.get(evidenceSpanId) ?? null,
-        })),
-        disposition: row.disposition,
-        createdAtMs: row.created_at_ms,
-      },
-    }));
+    return rows.map((row) => {
+      let judgmentStandard: CognitionWorkshopProposalRecord['judgmentStandard'] = null;
+      if (row.payload_json !== null) {
+        if (
+          row.canonical_digest === null ||
+          row.applicability_evidence_span_refs_json === null ||
+          row.decision_episode_count === null ||
+          row.provenance_group_count === null ||
+          row.group_projection_generation === null
+        ) {
+          throw new CognitionStateCorrupt();
+        }
+        const payload = canonicalJudgmentStandardPayloadV1(JSON.parse(row.payload_json));
+        if (judgmentStandardPayloadDigest(payload) !== row.canonical_digest) throw new CognitionStateCorrupt();
+        const applicabilityEvidenceSpanIds = z.array(z.string().min(1).max(256)).max(16).parse(JSON.parse(row.applicability_evidence_span_refs_json));
+        const evidenceSpanIds = spanIdsByProposal.get(row.proposal_id)!;
+        judgmentStandard = {
+          payload,
+          authorEvidenceSpanId: row.author_evidence_span_id,
+          applicabilityEvidenceSpanIds,
+          decisionEpisodeCount: row.decision_episode_count,
+          provenanceGroupCount: row.provenance_group_count,
+          groupProjectionGeneration: row.group_projection_generation,
+          sourceCutDigest: row.source_cut_digest,
+          admissionReasonCode: admissionReasonCode(row.admission_reason_code ?? 'WORKSHOP_REVIEW_REQUIRED'),
+          evidenceEligible: evidenceSpanIds.every((evidenceSpanId) => sourceBySpan.has(evidenceSpanId)),
+          materialChallengePresent: row.material_challenge_present === 1,
+        };
+      }
+      return {
+        kind: 'PROPOSAL' as const,
+        record: {
+          proposalId: row.proposal_id,
+          statement: row.canonical_statement,
+          type: ProposedCognitionTypeSchema.parse(row.cognition_type),
+          applicability: ApplicabilityProfileSchema.parse(JSON.parse(row.applicability_json)),
+          allowedInfluence: z.array(AllowedInfluenceSchema).parse(JSON.parse(row.allowed_influence_json)),
+          temporalValidity: temporalValidityFromRow(row.temporal_validity, row.effective_from_ms, row.expires_at_ms),
+          uncertainty: row.uncertainty,
+          assertionStatus: row.assertion_status,
+          evidenceSpans: spanIdsByProposal.get(row.proposal_id)!.map((evidenceSpanId) => ({
+            evidenceSpanId,
+            sourceId: sourceBySpan.get(evidenceSpanId) ?? null,
+          })),
+          disposition: row.disposition,
+          judgmentStandard,
+          createdAtMs: row.created_at_ms,
+        },
+      };
+    });
   }
 
   private relationCandidates(operationId: string, cursor: CognitionWorkshopCursor | null, highRowId: string, limit: number) {

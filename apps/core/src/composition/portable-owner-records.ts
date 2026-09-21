@@ -437,13 +437,15 @@ function* cognitionDefinitions(port: CognitionPortableExportReadPort, origins: P
   }
   for (const proposal of port.judgmentStandardProposals()) {
     yield definition('JUDGMENT_STANDARD_PROPOSAL', [proposal.portableStandardId], {
+      applicabilityEvidenceSpanIds: proposal.applicabilityEvidenceSpanIds,
+      authorEvidenceSpanId: proposal.authorEvidenceSpanId,
+      basisRefs: proposal.basisRefs,
       canonicalStatement: proposal.canonicalStatement,
       createdAtMs: proposal.createdAtMs,
-      evidenceSpanId: proposal.evidenceSpanId,
       payload: proposal.payload,
       payloadDigest: proposal.payloadDigest,
       portableStandardId: proposal.portableStandardId,
-      sourceRevisionId: proposal.sourceRevisionId,
+      recordVersion: 2,
       temporalValidity: proposal.temporalValidity,
     });
   }

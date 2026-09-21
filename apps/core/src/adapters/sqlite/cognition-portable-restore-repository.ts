@@ -52,27 +52,41 @@ export class SqliteCognitionPortableRestoreRepository implements PortableOwnerRe
         const proposalIdentity = `${JUDGMENT_STANDARD_PORTABLE_PROPOSAL_PREFIX}${portableStandardId}`;
         const triggerId = `p5-portable-trigger-${proposalId}`;
         const operationId = `p5-portable-operation-${proposalId}`;
-        const sourceRevisionId = body.sourceRevisionId as string;
-        const evidenceSpanId = body.evidenceSpanId as string;
+        const version2 = body.recordVersion === 2;
+        const basisRefs = version2
+          ? (body.basisRefs as readonly { readonly sourceRevisionId: string; readonly evidenceSpanId: string }[])
+          : [{ sourceRevisionId: body.sourceRevisionId as string, evidenceSpanId: body.evidenceSpanId as string }];
+        const authorEvidenceSpanId = version2 ? (body.authorEvidenceSpanId as string | null) : null;
+        const applicabilityEvidenceSpanIds = version2 ? (body.applicabilityEvidenceSpanIds as readonly string[]) : [];
         const createdAtMs = body.createdAtMs as number;
-        const source = this.database.get<{ source_id: string; deletion_generation_observed: number }>(
-          `SELECT source_id, deletion_generation_observed
-           FROM se_source_revisions WHERE source_revision_id = ?`,
-          sourceRevisionId,
-        );
-        if (source === undefined) throw new Error('PORTABLE_JUDGMENT_STANDARD_SOURCE_MISSING');
+        const targetSpanRefs = basisRefs.map((ref) => {
+          const source = this.database.get<{ source_id: string; deletion_generation_observed: number }>(
+            `SELECT revision.source_id, revision.deletion_generation_observed
+             FROM se_source_revisions AS revision
+             JOIN se_evidence AS evidence ON evidence.source_revision_id = revision.source_revision_id
+             JOIN se_evidence_spans AS span ON span.evidence_id = evidence.evidence_id
+             WHERE revision.source_revision_id = ? AND span.evidence_span_id = ?`,
+            ref.sourceRevisionId,
+            ref.evidenceSpanId,
+          );
+          if (source === undefined) throw new Error('PORTABLE_JUDGMENT_STANDARD_SOURCE_MISSING');
+          return { ...ref, sourceId: source.source_id, deletionGenerationObserved: source.deletion_generation_observed };
+        });
+        const firstRef = targetSpanRefs[0];
+        if (firstRef === undefined) throw new Error('PORTABLE_JUDGMENT_STANDARD_SOURCE_MISSING');
         this.database.run(
           `INSERT INTO cg_triggers (
              trigger_id, kind, source_id, source_revision_id, request_id_fingerprint,
              target_span_refs_json, context_span_refs_json, observed_deletion_generation,
              processor_version, priority, created_at_ms
-           ) VALUES (?, 'USER_REVISION', ?, ?, ?, ?, '[]', ?, 'p5-portable-judgment-standard-v1', 0, ?)`,
+           ) VALUES (?, 'USER_REVISION', ?, ?, ?, ?, '[]', ?, ?, 0, ?)`,
           triggerId,
-          source.source_id,
-          sourceRevisionId,
+          firstRef.sourceId,
+          firstRef.sourceRevisionId,
           proposalId,
-          JSON.stringify([{ sourceRevisionId, evidenceSpanId }]),
-          source.deletion_generation_observed,
+          JSON.stringify(targetSpanRefs.map(({ sourceRevisionId, evidenceSpanId, sourceId }) => ({ sourceRevisionId, evidenceSpanId, sourceId }))),
+          firstRef.deletionGenerationObserved,
+          version2 ? 'p5-portable-judgment-standard-v2' : 'p5-portable-judgment-standard-v1',
           createdAtMs,
         );
         this.database.run(
@@ -113,11 +127,16 @@ export class SqliteCognitionPortableRestoreRepository implements PortableOwnerRe
         );
         this.database.run(
           `INSERT INTO cg_judgment_standard_proposal_payloads (
-             proposal_id, semantic_form, payload_version, payload_json, canonical_digest, created_at_ms
-           ) VALUES (?, 'JUDGMENT_STANDARD_V1', 1, ?, ?, ?)`,
+             proposal_id, semantic_form, payload_version, payload_json, canonical_digest,
+             author_evidence_span_id, applicability_evidence_span_refs_json,
+             decision_episode_count, provenance_group_count, group_projection_generation,
+             source_cut_digest, created_at_ms
+           ) VALUES (?, 'JUDGMENT_STANDARD_V1', 1, ?, ?, ?, ?, 0, 0, 1, NULL, ?)`,
           proposalId,
           JSON.stringify(payload),
           payloadDigest,
+          authorEvidenceSpanId,
+          JSON.stringify(applicabilityEvidenceSpanIds),
           createdAtMs,
         );
         return;

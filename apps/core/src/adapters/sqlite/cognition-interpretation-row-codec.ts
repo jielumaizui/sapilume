@@ -8,6 +8,7 @@ import {
 } from '../../modules/cognition/cognition-domain-contract.js';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
 import type { CognitionInterpretationRecord } from '../../modules/cognition/cognition-persistence-contract.js';
+import { CognitionInterpretationJudgmentStandardSchema } from '../../modules/cognition/cognition-model-port.js';
 import { temporalValidityFromRow } from './cognition-temporal-columns.js';
 
 export interface CognitionInterpretationRow {
@@ -28,6 +29,9 @@ export interface CognitionInterpretationRow {
   target_span_refs_json: string;
   source_revision_refs_json: string;
   relation_judgments_json: string;
+  judgment_standard_payload_json: string | null;
+  judgment_standard_author_evidence_span_id: string | null;
+  judgment_standard_applicability_evidence_span_refs_json: string | null;
   created_at_ms: number;
 }
 
@@ -48,6 +52,7 @@ const InterpretationRecordSchema = z
     targetSpanIds: z.array(z.string().min(1)).min(1),
     sourceRevisionIds: z.array(z.string().min(1)),
     relationJudgments: z.array(CognitionRelationJudgmentSchema).max(8),
+    judgmentStandard: CognitionInterpretationJudgmentStandardSchema.nullable(),
     createdAtMs: z.number().int(),
   })
   .strict();
@@ -70,6 +75,14 @@ export function decodeCognitionInterpretationRow(row: CognitionInterpretationRow
       targetSpanIds: JSON.parse(row.target_span_refs_json),
       sourceRevisionIds: JSON.parse(row.source_revision_refs_json),
       relationJudgments: JSON.parse(row.relation_judgments_json),
+      judgmentStandard:
+        row.judgment_standard_payload_json == null || row.judgment_standard_applicability_evidence_span_refs_json == null
+          ? null
+          : {
+              payload: JSON.parse(row.judgment_standard_payload_json),
+              authorEvidenceSpanId: row.judgment_standard_author_evidence_span_id,
+              applicabilityEvidenceSpanIds: JSON.parse(row.judgment_standard_applicability_evidence_span_refs_json),
+            },
       createdAtMs: row.created_at_ms,
     });
     if (parsed.success) return parsed.data;

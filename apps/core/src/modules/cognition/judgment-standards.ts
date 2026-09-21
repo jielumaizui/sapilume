@@ -12,11 +12,11 @@ import {
   CorrectJudgmentStandardCommandSchema,
   type CreateJudgmentStandardCommand,
   CreateJudgmentStandardCommandSchema,
-  type JudgmentStandardCommandResult,
-  type JudgmentStandardView,
 } from './judgment-standard-contract.js';
+import type { JudgmentStandardCommandResult, JudgmentStandardView } from './judgment-standard-view.js';
 import { judgmentStandardPayloadDigest } from './judgment-standard-digest.js';
 import { deriveJudgmentStandardProjectionV1 } from './judgment-standard-maturity.js';
+import type { SqliteCognitionEvidenceGapStore } from '../../adapters/sqlite/cognition-evidence-gap-store.js';
 
 const JUDGMENT_STANDARD_PROCESSOR_VERSION = 'p5-judgment-standard-direct-v1';
 
@@ -46,6 +46,7 @@ export class JudgmentStandards {
     private readonly dependencies: {
       readonly repository: CognitionRepository;
       readonly store: SqliteJudgmentStandardStore;
+      readonly gaps: SqliteCognitionEvidenceGapStore;
       readonly sourceEvidence: SourceEvidence;
       readonly dataLifecycle: DataLifecycle;
       readonly settings: P5Settings;
@@ -83,6 +84,7 @@ export class JudgmentStandards {
         materialApplicabilityCovered: command.materialApplicabilityCovered,
         createdAtMs: nowMs,
       });
+      this.materializeRequirementGaps(revisionId, command.payload, [source.evidenceSpanId], nowMs);
       this.dependencies.repository.insertAdmissionDecision({
         admissionDecisionId: randomUUID(),
         operationId: operation.operationId,
@@ -138,6 +140,7 @@ export class JudgmentStandards {
         materialApplicabilityCovered: command.materialApplicabilityCovered,
         createdAtMs: nowMs,
       });
+      this.materializeRequirementGaps(revisionId, command.payload, [source.evidenceSpanId], nowMs);
       const admissionDecisionId = randomUUID();
       this.dependencies.repository.insertAdmissionDecision({
         admissionDecisionId,
@@ -340,9 +343,40 @@ export class JudgmentStandards {
         materialApplicabilityCovered: stored.materialApplicabilityCovered,
         normativeText: stored.normativeText,
         payload: stored.payload,
+        materialChallengePresent: this.dependencies.store.hasActiveChallenge(stored.revisionId),
+        temporalReviewDue: this.temporalReviewDue(stored.temporalValidity, Date.now()),
       }),
+      gaps: this.dependencies.gaps.listForJudgmentRevision(stored.revisionId),
       createdAtMs: stored.createdAtMs,
     };
+  }
+
+  private materializeRequirementGaps(
+    revisionId: string,
+    payload: CreateJudgmentStandardCommand['payload'],
+    evidenceSpanIds: readonly string[],
+    createdAtMs: number,
+  ): void {
+    const provenance = this.dependencies.sourceEvidence.evidenceProvenance(evidenceSpanIds);
+    payload.evidenceRequirements.forEach((requirement, requirementOrdinal) => {
+      this.dependencies.gaps.ensureStandardRequirement({
+        judgmentRevisionId: revisionId,
+        requirementOrdinal,
+        requirement,
+        applicability: payload.applicability,
+        sourceCutDigest: provenance.sourceCutDigest,
+        causalRootRef: `judgment:${revisionId}`,
+        createdAtMs,
+      });
+    });
+  }
+
+  private temporalReviewDue(temporalValidity: CreateJudgmentStandardCommand['temporalValidity'], nowMs: number): boolean {
+    return temporalValidity.kind === 'EXPIRES_AT'
+      ? temporalValidity.expiresAtMs <= nowMs
+      : temporalValidity.kind === 'EFFECTIVE_DURING'
+        ? temporalValidity.expiresAtMs <= nowMs
+        : false;
   }
 
   private fingerprint(input: Record<string, unknown>): string {

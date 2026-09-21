@@ -14,6 +14,7 @@ export interface ProcessMessage {
   url?: string;
   cognitionCount?: number;
   sourceId?: string | null;
+  sourceIds?: string[];
   contentBytes?: number;
   pid?: number;
   port?: number;

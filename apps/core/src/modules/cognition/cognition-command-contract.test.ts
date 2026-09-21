@@ -10,6 +10,7 @@ interface IntentCase {
   readonly exactQuote?: string | null;
   readonly cognitionId?: string | null;
   readonly expectedRevisionId?: string | null;
+  readonly modelPurpose?: 'COGNITION_INTERPRETATION' | 'COGNITION_CONSOLIDATION' | 'JUDGMENT_STANDARD_EXTRACTION';
 }
 
 function browser(input: IntentCase): unknown {
@@ -20,6 +21,7 @@ function browser(input: IntentCase): unknown {
     exactQuote: input.exactQuote ?? null,
     cognitionId: input.cognitionId ?? null,
     expectedRevisionId: input.expectedRevisionId ?? null,
+    ...(input.modelPurpose === undefined ? {} : { modelPurpose: input.modelPurpose }),
     idempotencyKey: 'key',
   };
 }
@@ -44,6 +46,7 @@ function domain(input: IntentCase, channel: 'BROWSER' | 'MCP' | 'HOOK'): unknown
     callerIdempotencyKey: 'key',
     agentRegistrationId: channel === 'BROWSER' ? null : 'agent-1',
     targetHint,
+    ...(input.modelPurpose === undefined ? {} : { modelPurpose: input.modelPurpose }),
   };
 }
 
@@ -84,6 +87,21 @@ describe('global explicit Cognition command acceptance matrix', () => {
           exactQuote: 'quoted evidence',
         }),
       ).success,
+    ).toBe(false);
+  });
+
+  it('accepts extraction only for browser DISTILL with exact evidence refs', () => {
+    const exact = { operation: 'DISTILL' as const, evidenceRefs: ['span-1'], modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION' as const };
+    expect(BrowserCognitionCommandRequestSchema.safeParse(browser(exact)).success).toBe(true);
+    expect(CognitionSubmitRequestSchema.safeParse(domain(exact, 'BROWSER')).success).toBe(true);
+    expect(CognitionSubmitRequestSchema.safeParse(domain(exact, 'MCP')).success).toBe(false);
+    expect(
+      BrowserCognitionCommandRequestSchema.safeParse(browser({ operation: 'REMEMBER', evidenceRefs: ['span-1'], modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION' }))
+        .success,
+    ).toBe(false);
+    expect(
+      BrowserCognitionCommandRequestSchema.safeParse(browser({ operation: 'DISTILL', exactQuote: 'quote', modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION' }))
+        .success,
     ).toBe(false);
   });
 

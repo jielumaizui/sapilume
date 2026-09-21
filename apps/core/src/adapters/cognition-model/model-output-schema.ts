@@ -9,6 +9,7 @@ import {
 } from '../../modules/cognition/cognition-model-port.js';
 import { ALLOWED_INFLUENCES, COGNITION_RELATION_JUDGMENT_KINDS, COGNITION_TYPES } from '../../modules/cognition/cognition-domain-contract.js';
 import { COGNITION_ORGANIZATION_NAME_MAX_BYTES } from '../../modules/cognition/cognition-organization-contract.js';
+import { SourceKindSchema } from '../../modules/source-evidence/source-kind-contract.js';
 
 /**
  * The structured-output contract of the OpenAI-compatible adapter (F1-04,
@@ -71,6 +72,65 @@ const APPLICABILITY_JSON_SCHEMA: Record<string, unknown> = {
     toolsTechnologies: { type: 'array', maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 128 } },
     environments: { type: 'array', maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 128 } },
     audiences: { type: 'array', maxItems: 16, items: { type: 'string', minLength: 1, maxLength: 128 } },
+  },
+};
+
+const JUDGMENT_STANDARD_PAYLOAD_JSON_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['trigger', 'judgmentMoves', 'evidenceRequirements', 'applicability', 'recommendedObservation'],
+  properties: {
+    trigger: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['decisionDomain', 'situationSummary', 'requiredCues', 'excludedCues'],
+      properties: {
+        decisionDomain: { type: 'string', minLength: 1, maxLength: 128 },
+        situationSummary: { type: 'string', minLength: 1, maxLength: 512 },
+        requiredCues: { type: 'array', minItems: 1, maxItems: 8, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+        excludedCues: { type: 'array', maxItems: 8, uniqueItems: true, items: { type: 'string', minLength: 1, maxLength: 128 } },
+      },
+    },
+    judgmentMoves: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 8,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['kind', 'prompt', 'materiality'],
+        properties: {
+          kind: { enum: ['CHECK', 'COMPARE', 'SEEK_COUNTEREVIDENCE', 'REQUIRE_CONDITION', 'ABSTAIN', 'ESCALATE'] },
+          prompt: { type: 'string', minLength: 1, maxLength: 512 },
+          materiality: { enum: ['REQUIRED', 'OPTIONAL'] },
+        },
+      },
+    },
+    evidenceRequirements: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 8,
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['role', 'description', 'acceptableSourceKindIds', 'minIndependentGroups', 'requiresObjectiveObservation'],
+        properties: {
+          role: { enum: ['SUPPORT', 'CHALLENGE', 'MISSING_CONDITION'] },
+          description: { type: 'string', minLength: 1, maxLength: 512 },
+          acceptableSourceKindIds: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 8,
+            uniqueItems: true,
+            items: { enum: [...SourceKindSchema.options] },
+          },
+          minIndependentGroups: { type: 'integer', minimum: 1, maximum: 5 },
+          requiresObjectiveObservation: { type: 'boolean' },
+        },
+      },
+    },
+    applicability: APPLICABILITY_JSON_SCHEMA,
+    recommendedObservation: { anyOf: [{ type: 'string', minLength: 1, maxLength: 512 }, { type: 'null' }] },
   },
 };
 
@@ -162,6 +222,27 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
                 },
               },
             },
+          },
+          judgmentStandard: {
+            anyOf: [
+              {
+                type: 'object',
+                additionalProperties: false,
+                required: ['payload', 'authorEvidenceSpanId', 'applicabilityEvidenceSpanIds'],
+                properties: {
+                  payload: JUDGMENT_STANDARD_PAYLOAD_JSON_SCHEMA,
+                  authorEvidenceSpanId: { anyOf: [{ type: 'string', minLength: 1 }, { type: 'null' }] },
+                  applicabilityEvidenceSpanIds: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: COGNITION_MODEL_OUTPUT_MAX_REFERENCES,
+                    uniqueItems: true,
+                    items: { type: 'string', minLength: 1 },
+                  },
+                },
+              },
+              { type: 'null' },
+            ],
           },
         },
       },
@@ -260,7 +341,7 @@ function narrowedStringItems(values: readonly string[]): JsonSchemaObject | null
  * before a costly repair round. Local validation remains mandatory.
  */
 export function createCognitionInterpretationBatchJsonSchema(
-  request: Pick<CognitionModelRequest, 'triggerKind' | 'allowedTypes' | 'spans' | 'candidateRevisions' | 'windowBoundaryConstraint'>,
+  request: Pick<CognitionModelRequest, 'modelPurpose' | 'triggerKind' | 'allowedTypes' | 'spans' | 'candidateRevisions' | 'windowBoundaryConstraint'>,
 ): JsonSchemaObject {
   const schema = JSON.parse(JSON.stringify(COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA)) as JsonSchemaObject;
   const properties = interpretationProperties(schema);
@@ -304,6 +385,24 @@ export function createCognitionInterpretationBatchJsonSchema(
   if (targetSpanItems !== null) {
     const targetSpanIds = properties['targetSpanIds'] as JsonSchemaObject;
     targetSpanIds['items'] = targetSpanItems;
+  }
+
+  if (request.modelPurpose === 'JUDGMENT_STANDARD_EXTRACTION') {
+    interpretations['minItems'] = 1;
+    interpretations['maxItems'] = 1;
+    properties['type'] = { enum: ['UserDecision'] };
+    const judgment = properties['judgmentStandard'] as JsonSchemaObject;
+    const judgmentObject = (judgment['anyOf'] as JsonSchemaObject[])[0];
+    if (judgmentObject === undefined) throw new Error('judgment-standard schema is missing');
+    properties['judgmentStandard'] = judgmentObject;
+    const judgmentProperties = judgmentObject['properties'] as JsonSchemaObject;
+    judgmentProperties['authorEvidenceSpanId'] = {
+      anyOf: [targetSpanItems ?? { type: 'string', minLength: 1 }, { type: 'null' }],
+    };
+    const applicabilityRefs = judgmentProperties['applicabilityEvidenceSpanIds'] as JsonSchemaObject;
+    if (targetSpanItems !== null) applicabilityRefs['items'] = targetSpanItems;
+  } else {
+    properties['judgmentStandard'] = { type: 'null' };
   }
 
   const sourceRevisionItems = narrowedStringItems(request.spans.map((span) => span.sourceRevisionId));
