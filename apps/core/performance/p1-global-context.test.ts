@@ -8,6 +8,7 @@ import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runti
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { SqliteContextRepository } from '../src/adapters/sqlite/context-repository.js';
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
+import { SqliteJudgmentStandardStore } from '../src/adapters/sqlite/judgment-standard-store.js';
 import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-evidence-repository.js';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
@@ -313,6 +314,13 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
     });
     return new Context({
       repository: new SqliteContextRepository(contextDatabase),
+      interventionBudget: { reserve: () => true },
+      p5Settings: { read: () => ({ p5Enabled: false, p5Revision: 0, decisionSupportEnabled: false, decisionSupportRevision: 0 }) },
+      judgmentStandards: {
+        isStructuredRevision: (revisionId) => new SqliteJudgmentStandardStore(contextDatabase).isStructuredRevision(revisionId),
+        read: () => null,
+        currentEvidenceRelations: () => [],
+      },
       selector,
       evidencePackager,
       evidenceAnswer: {

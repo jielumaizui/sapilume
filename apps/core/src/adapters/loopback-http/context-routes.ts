@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
 import {
   ContextPackExplanationResponseSchema,
+  ContextRenderReceiptCommandSchema,
+  ContextRenderReceiptResponseSchema,
   EvidenceAnswerQualificationCommandSchema,
   EvidenceAnswerQualificationStatusResponseSchema,
 } from './contracts/context.js';
@@ -65,7 +67,20 @@ export function registerContextRoutes(context: ContextRouteContext): void {
       evidenceAnswer: explanation.evidenceAnswer,
       selectedDecision: explanation.selectedDecision === null ? null : decisionResponse(explanation.selectedDecision),
       decisions: explanation.decisions.map(decisionResponse),
+      ...(explanation.decisionSupport === undefined ? {} : { decisionSupport: explanation.decisionSupport }),
     });
+  });
+
+  app.post('/api/v1/context-packs/:packId/render-receipt', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = z
+      .object({ packId: z.string().min(1) })
+      .strict()
+      .safeParse(request.params);
+    const body = ContextRenderReceiptCommandSchema.safeParse(request.body);
+    if (!params.success || !body.success) return sendError(reply, 400, 'CONTEXT_RENDER_RECEIPT_INVALID');
+    const state = options.context.recordDecisionRender({ packId: params.data.packId, ...body.data });
+    return state === 'NOT_CURRENT' ? sendError(reply, 409, 'CONTEXT_RENDER_TARGET_NOT_CURRENT') : ContextRenderReceiptResponseSchema.parse({ state });
   });
 
   app.get('/api/v1/evidence-answer/qualification', async (request, reply) => {

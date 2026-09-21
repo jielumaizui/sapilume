@@ -65,10 +65,10 @@ export const mutations = [
   {
     name: 'Context selector keeps the caller cancellation identity',
     target: 'apps/core/src/modules/context/context.ts',
-    search: `      limit: Math.max(request.maxItems * 4, 20),
+    search: `      limit: 40,
       deadlineMs: request.deadlineMs,
       signal: request.signal,`,
-    replacement: `      limit: Math.max(request.maxItems * 4, 20),
+    replacement: `      limit: 40,
       deadlineMs: request.deadlineMs,
       signal: new AbortController().signal,`,
     suite: 'src/modules/context/global-context.test.ts',

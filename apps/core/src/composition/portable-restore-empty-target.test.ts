@@ -107,7 +107,7 @@ describe('portable restore exact empty target', () => {
       RESTORE: 28,
       BLOCK_IF_NONEMPTY: 36,
       REBUILD: 51,
-      DISCARD_AS_DEVICE_LOCAL: 42,
+      DISCARD_AS_DEVICE_LOCAL: 45,
     });
   });
 

@@ -12,6 +12,7 @@ import { RunInspectorContent } from './RunInspectorContent';
 const mocks = vi.hoisted(() => ({
   closeInspector: vi.fn(),
   contextPackExplanation: vi.fn(),
+  recordDecisionRender: vi.fn(),
   deleteRun: vi.fn(),
   dismissSuggestion: vi.fn(),
   endCoordination: vi.fn(),
@@ -37,7 +38,9 @@ vi.mock('../../api/agent-runtime-client', () => ({
     stopRun: mocks.stopRun,
   },
 }));
-vi.mock('../../api/context-client', () => ({ contextClient: { contextPackExplanation: mocks.contextPackExplanation } }));
+vi.mock('../../api/context-client', () => ({
+  contextClient: { contextPackExplanation: mocks.contextPackExplanation, recordDecisionRender: mocks.recordDecisionRender },
+}));
 vi.mock('../../inspector/InspectorProvider', () => ({
   useInspector: () => ({ closeInspector: mocks.closeInspector, openInspector: mocks.openInspector }),
 }));
@@ -170,6 +173,46 @@ const explanation: ContextPackExplanationResponse = {
   ],
 };
 
+const supportedExplanation: ContextPackExplanationResponse = {
+  ...explanation,
+  decisionSupport: {
+    frame: {
+      situation: {
+        kind: 'DECISION',
+        gateResult: 'ELIGIBLE_EXPLICIT',
+        cueSpans: [{ start: 3, end: 5, text: '选择' }],
+        exclusionReasons: [],
+        inputDigest: 'a'.repeat(64),
+        interpreterVersion: 'decision-situation-v1',
+      },
+      reason: 'INCLUDED',
+      shortlistRevisionIds: ['revision-standard'],
+      selectorVersion: 'decision-support-selector-v1',
+      rendererVersion: 'decision-support-renderer-v1',
+      budgetChars: 550,
+      outputBudgetChars: 2200,
+      maxItems: 20,
+      p5Revision: 1,
+      decisionSupportRevision: 1,
+      standards: [
+        {
+          cognitionId: 'cognition-standard',
+          revisionId: 'revision-standard',
+          eligibility: 'ELIGIBLE',
+          baseMaturity: 'ESTABLISHED',
+          contested: false,
+          reviewDue: false,
+        },
+      ],
+      supportItems: [],
+      challengeItems: [],
+      missingConditions: [],
+    },
+    block: { blockId: 'b'.repeat(64), content: 'Sapilume decision support:\n- [已建立] check maintenance history\n' },
+    presentation: { packIncluded: true, handoffReported: true, renderConfirmed: false, renderedAtMs: null },
+  },
+};
+
 function button(container: HTMLElement, label: string): HTMLButtonElement {
   const match = [...container.querySelectorAll('button')].find((candidate) => candidate.textContent === label);
   if (match === undefined) throw new Error(`Missing button: ${label}`);
@@ -192,6 +235,7 @@ describe('RunInspectorContent', () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
     mocks.contextPackExplanation.mockResolvedValue(explanation);
+    mocks.recordDecisionRender.mockResolvedValue({ state: 'RECORDED' });
     mocks.inspectRun.mockResolvedValue(detail);
     mocks.listRunFacts.mockResolvedValue({ facts: [], nextCursor: null });
     mocks.listRuns.mockResolvedValue({ items: [detail.run], nextCursor: null });
@@ -270,6 +314,113 @@ describe('RunInspectorContent', () => {
     expect(container.textContent).toContain('Handoff reported; Agent use was not observed');
     expect(container.textContent).toContain('CONTEXT_COGNITIONrevision-1');
     expect(container.textContent).toContain('Sources and cognition remain by default.');
+  });
+
+  it('acks only after the controlled decision block has committed to the mounted Inspector', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const animation = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    const cancellation = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+    try {
+      mocks.contextPackExplanation.mockResolvedValue(supportedExplanation);
+      await renderInspector();
+      await act(async () => button(container, 'View exact Context basis').click());
+      expect(container.textContent).toContain('check maintenance history');
+      expect(container.textContent).toContain('The structured situation matches the standard’s scope.');
+      expect(mocks.recordDecisionRender).not.toHaveBeenCalled();
+      await act(async () => {
+        frames.splice(0).forEach((frame) => frame(0));
+      });
+      expect(mocks.recordDecisionRender).toHaveBeenCalledWith(
+        'pack-id-1',
+        { blockId: 'b'.repeat(64), rendererGeneration: expect.any(Number) },
+        expect.any(AbortSignal),
+      );
+      expect(container.textContent).toContain('Inspector render confirmed: ✓');
+    } finally {
+      animation.mockRestore();
+      cancellation.mockRestore();
+    }
+  });
+
+  it('does not ack a decision block when the Inspector unmounts before its render frame', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const animation = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    const cancellation = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+    try {
+      mocks.contextPackExplanation.mockResolvedValue(supportedExplanation);
+      await renderInspector();
+      await act(async () => button(container, 'View exact Context basis').click());
+      await act(async () =>
+        root.render(
+          <MemoryRouter>
+            <div>Another view</div>
+          </MemoryRouter>,
+        ),
+      );
+      await act(async () => {
+        frames.splice(0).forEach((frame) => frame(0));
+      });
+      expect(mocks.recordDecisionRender).not.toHaveBeenCalled();
+    } finally {
+      animation.mockRestore();
+      cancellation.mockRestore();
+    }
+  });
+
+  it('explains an omitted block without claiming an Agent handoff or Inspector render', async () => {
+    mocks.contextPackExplanation.mockResolvedValue({
+      ...supportedExplanation,
+      decisionSupport: {
+        ...supportedExplanation.decisionSupport!,
+        frame: { ...supportedExplanation.decisionSupport!.frame, reason: 'BUDGET_EXHAUSTED', standards: [] },
+        block: null,
+        presentation: { packIncluded: false, handoffReported: false, renderConfirmed: false, renderedAtMs: null },
+      },
+    });
+    await renderInspector();
+    await act(async () => button(container, 'View exact Context basis').click());
+    expect(container.textContent).toContain('The session or recent intervention budget is exhausted.');
+    expect(container.textContent).toContain('Pack included: —');
+    expect(mocks.recordDecisionRender).not.toHaveBeenCalled();
+  });
+
+  it('aborts a pending render receipt when the Inspector leaves after the frame', async () => {
+    const frames: FrameRequestCallback[] = [];
+    const pending = deferred<{ state: 'RECORDED' }>();
+    const animation = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      frames.push(callback);
+      return frames.length;
+    });
+    mocks.recordDecisionRender.mockReturnValueOnce(pending.promise);
+    try {
+      mocks.contextPackExplanation.mockResolvedValue(supportedExplanation);
+      await renderInspector();
+      await act(async () => button(container, 'View exact Context basis').click());
+      await act(async () => frames.splice(0).forEach((frame) => frame(0)));
+      const signal = mocks.recordDecisionRender.mock.calls[0]?.[2] as AbortSignal;
+      expect(signal.aborted).toBe(false);
+      await act(async () =>
+        root.render(
+          <MemoryRouter>
+            <div>Another view</div>
+          </MemoryRouter>,
+        ),
+      );
+      expect(signal.aborted).toBe(true);
+      await act(async () => {
+        pending.resolve({ state: 'RECORDED' });
+        await pending.promise;
+      });
+      expect(container.textContent).not.toContain('Inspector render confirmed: ✓');
+    } finally {
+      animation.mockRestore();
+    }
   });
 
   it('shows the initial delivery and both explicit refresh attempts in their stable order', async () => {

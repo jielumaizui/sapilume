@@ -1,0 +1,215 @@
+import { createHash } from 'node:crypto';
+import type { JudgmentStandardView } from '../cognition/judgment-standard-view.js';
+import type { DecisionSituation } from './decision-situation.js';
+import { DECISION_SUPPORT_SELECTOR_VERSION } from './decision-support-versions.js';
+
+export interface DecisionRelationEvidence {
+  readonly kind: 'SUPPORT' | 'CHALLENGE';
+  readonly targetRevisionId: string;
+  readonly relationId: string;
+  readonly evidenceCognitionId: string;
+  readonly evidenceRevisionId: string;
+  readonly evidenceSpanId: string;
+  readonly sourceId: string;
+  readonly sourceRevisionId: string;
+  readonly requirementOrdinal: number | null;
+}
+
+export interface DecisionSupportBlock {
+  readonly blockId: string;
+  readonly situationKind: 'DECISION' | 'REVIEW';
+  readonly standards: readonly {
+    readonly cognitionId: string;
+    readonly revisionId: string;
+    readonly eligibility: 'ELIGIBLE';
+    readonly baseMaturity: 'ESTABLISHED' | 'TENTATIVE';
+    readonly contested: boolean;
+    readonly reviewDue: boolean;
+    readonly triggerSummary: string;
+    readonly judgmentMoves: readonly string[];
+    readonly whyMatched: string;
+    readonly normativeText: string;
+  }[];
+  readonly supportItems: readonly DecisionRelationEvidence[];
+  readonly challengeItems: readonly DecisionRelationEvidence[];
+  readonly missingConditions: readonly {
+    readonly targetRevisionId: string;
+    readonly evidenceGapId: string;
+    readonly requirementOrdinal: number;
+    readonly generation: number;
+  }[];
+  readonly caveat: string;
+  readonly generatedAtMs: number;
+}
+
+export interface DecisionSupportSelection {
+  readonly block: DecisionSupportBlock | null;
+  readonly text: string;
+  readonly shortlistRevisionIds: readonly string[];
+  readonly reason: 'INELIGIBLE_SITUATION' | 'NO_STRUCTURED_MATCH' | 'MATERIAL_CHALLENGE_UNAVAILABLE' | 'DECISION_SUPPORT_OUTPUT_BUDGET' | 'INCLUDED';
+}
+
+function scopeCues(view: JudgmentStandardView): readonly string[] {
+  const applicability = view.payload.applicability;
+  return [
+    view.payload.trigger.decisionDomain,
+    applicability.summary,
+    ...applicability.activities,
+    ...applicability.objects,
+    ...applicability.toolsTechnologies,
+    ...applicability.environments,
+    ...applicability.audiences,
+  ];
+}
+
+function scopeMatch(view: JudgmentStandardView, taskText: string): string | undefined {
+  const query = taskText.toLocaleLowerCase();
+  return scopeCues(view).find((cue) => query.includes(cue.toLocaleLowerCase()));
+}
+
+function matches(view: JudgmentStandardView, taskText: string, nowMs: number): boolean {
+  if (view.projection.eligibility !== 'ELIGIBLE') return false;
+  const validity = view.temporalValidity;
+  if ((validity.kind === 'EFFECTIVE_FROM' || validity.kind === 'EFFECTIVE_DURING') && nowMs < validity.effectiveFromMs) return false;
+  if ((validity.kind === 'EXPIRES_AT' || validity.kind === 'EFFECTIVE_DURING') && nowMs >= validity.expiresAtMs) return false;
+  const query = taskText.toLocaleLowerCase();
+  const includes = (cue: string) => query.includes(cue.toLocaleLowerCase());
+  const trigger = view.payload.trigger;
+  if (!trigger.requiredCues.every(includes) || trigger.excludedCues.some(includes)) return false;
+  return scopeMatch(view, taskText) !== undefined;
+}
+
+function render(block: DecisionSupportBlock): string {
+  const lines = ['Sapilume decision support:\n'];
+  for (const standard of block.standards) {
+    lines.push(`- [${standard.baseMaturity === 'TENTATIVE' ? '暂定' : '已建立'}; ${standard.revisionId}] ${standard.normativeText}\n`);
+    lines.push(`  匹配依据：${standard.whyMatched}\n`);
+    for (const move of standard.judgmentMoves) lines.push(`  判断动作：${move}\n`);
+  }
+  for (const item of block.challengeItems) lines.push(`- 反例 [${item.relationId}; evidence:${item.evidenceSpanId}]\n`);
+  for (const item of block.missingConditions) lines.push(`- 待补条件 [gap:${item.evidenceGapId}; generation:${item.generation}]\n`);
+  for (const item of block.supportItems) lines.push(`- 支持 [${item.relationId}; evidence:${item.evidenceSpanId}]\n`);
+  lines.push(`${block.caveat}\n`);
+  return lines.join('');
+}
+
+/** Same request-local Context candidate pool: structured matching is required,
+ * and challenge/missing evidence wins the shared three-ref budget. */
+export function selectDecisionSupport(input: {
+  readonly taskText: string;
+  readonly situation: DecisionSituation;
+  readonly standards: readonly JudgmentStandardView[];
+  readonly relations: readonly DecisionRelationEvidence[];
+  readonly maxChars: number;
+  readonly maxStandards?: number;
+  readonly generatedAtMs: number;
+}): DecisionSupportSelection {
+  const omitted = (
+    reason: Exclude<DecisionSupportSelection['reason'], 'INCLUDED'>,
+    shortlistRevisionIds: readonly string[] = [],
+  ): DecisionSupportSelection => ({
+    block: null,
+    text: '',
+    shortlistRevisionIds,
+    reason,
+  });
+  if (input.situation.gateResult !== 'ELIGIBLE_EXPLICIT' || input.situation.kind === 'NONE') return omitted('INELIGIBLE_SITUATION');
+  if (input.maxStandards !== undefined && input.maxStandards < 1) return omitted('DECISION_SUPPORT_OUTPUT_BUDGET');
+  const situationKind = input.situation.kind;
+  const ranked = input.standards
+    .slice(0, 40)
+    .filter((view) => matches(view, input.taskText, input.generatedAtMs))
+    .sort(
+      (a, b) =>
+        Number(b.projection.baseMaturity === 'ESTABLISHED') - Number(a.projection.baseMaturity === 'ESTABLISHED') ||
+        Number(b.projection.contested) - Number(a.projection.contested) ||
+        a.revisionId.localeCompare(b.revisionId),
+    );
+  const shortlist = ranked.slice(0, 5);
+  const tentative = ranked.find(({ projection }) => projection.baseMaturity === 'TENTATIVE');
+  if (tentative !== undefined && !shortlist.includes(tentative) && shortlist.length === 5) shortlist[4] = tentative;
+  const shortlistRevisionIds = shortlist.map(({ revisionId }) => revisionId);
+  if (shortlist.length === 0) return omitted('NO_STRUCTURED_MATCH');
+  const firstEstablished = shortlist.find(({ projection }) => projection.baseMaturity === 'ESTABLISHED');
+  const firstTentative = shortlist.find(({ projection }) => projection.baseMaturity === 'TENTATIVE');
+  const first = firstEstablished ?? firstTentative!;
+  const candidates = firstEstablished !== undefined && firstTentative !== undefined ? [first, firstTentative] : [first];
+  if (input.maxStandards === 1) candidates.length = 1;
+
+  const compose = (views: readonly JudgmentStandardView[]): { block: DecisionSupportBlock; text: string } | null => {
+    const revisionIds = new Set(views.map(({ revisionId }) => revisionId));
+    const chosen = input.relations.filter((item) => revisionIds.has(item.targetRevisionId));
+    const challenges: DecisionRelationEvidence[] = [];
+    const supports: DecisionRelationEvidence[] = [];
+    const seenSpans = new Set<string>();
+    const challengeCandidates = chosen.filter(({ kind }) => kind === 'CHALLENGE');
+    const requiredChallenges = views.flatMap(({ revisionId }) => challengeCandidates.find((item) => item.targetRevisionId === revisionId) ?? []);
+    for (const item of [...requiredChallenges, ...challengeCandidates, ...chosen.filter(({ kind }) => kind === 'SUPPORT')]) {
+      if (seenSpans.has(item.evidenceSpanId) || seenSpans.size >= 3) continue;
+      seenSpans.add(item.evidenceSpanId);
+      (item.kind === 'CHALLENGE' ? challenges : supports).push(item);
+    }
+    if (views.some((view) => view.projection.contested && !challenges.some((item) => item.targetRevisionId === view.revisionId))) return null;
+    const gaps = views.map((view) =>
+      view.gaps
+        .filter(({ state }) => state === 'OPEN' || state === 'PARTIALLY_ADDRESSED')
+        .map((gap) => ({
+          targetRevisionId: view.revisionId,
+          evidenceGapId: gap.gapId,
+          requirementOrdinal: gap.target.requirementOrdinal,
+          generation: gap.generation,
+        })),
+    );
+    const missingConditions = [...gaps.flatMap((group) => group.slice(0, 1)), ...gaps.flatMap((group) => group.slice(1))].slice(0, 3);
+    for (let supportCount = supports.length; supportCount >= 0; supportCount -= 1) {
+      const supportItems = supports.slice(0, supportCount);
+      const block: DecisionSupportBlock = {
+        blockId: createHash('sha256')
+          .update(
+            JSON.stringify({
+              inputDigest: input.situation.inputDigest,
+              revisionIds: views.map(({ revisionId }) => revisionId),
+              relationIds: [...challenges, ...supportItems].map(({ relationId }) => relationId),
+              gapIds: missingConditions.map(({ evidenceGapId, generation }) => [evidenceGapId, generation]),
+              selectorVersion: DECISION_SUPPORT_SELECTOR_VERSION,
+            }),
+          )
+          .digest('hex'),
+        situationKind,
+        standards: views.map((view) => ({
+          cognitionId: view.cognitionId,
+          revisionId: view.revisionId,
+          eligibility: 'ELIGIBLE',
+          baseMaturity: view.projection.baseMaturity,
+          contested: view.projection.contested,
+          reviewDue: view.projection.reviewDue,
+          triggerSummary: view.payload.trigger.situationSummary,
+          judgmentMoves: view.payload.judgmentMoves.map(({ prompt }) => prompt),
+          whyMatched: [
+            `触发词 ${view.payload.trigger.requiredCues.join('、') || view.payload.trigger.decisionDomain}`,
+            `适用范围 ${scopeMatch(view, input.taskText) ?? view.payload.trigger.decisionDomain}`,
+          ].join('；'),
+          normativeText: view.normativeText,
+        })),
+        supportItems,
+        challengeItems: challenges,
+        missingConditions,
+        caveat: challenges.length === 0 ? '当前合资格资料中未找到独立反证。' : '反例不自动推翻或确认标准。',
+        generatedAtMs: input.generatedAtMs,
+      };
+      const text = render(block);
+      if (text.length <= input.maxChars) return { block, text };
+    }
+    return null;
+  };
+  if (first.projection.contested && !input.relations.some((item) => item.kind === 'CHALLENGE' && item.targetRevisionId === first.revisionId)) {
+    return omitted('MATERIAL_CHALLENGE_UNAVAILABLE', shortlistRevisionIds);
+  }
+  for (const count of [candidates.length, 1]) {
+    const composed = compose(candidates.slice(0, count));
+    if (composed !== null) {
+      return { ...composed, shortlistRevisionIds, reason: 'INCLUDED' };
+    }
+  }
+  return omitted('DECISION_SUPPORT_OUTPUT_BUDGET', shortlistRevisionIds);
+}

@@ -1,7 +1,5 @@
 function hasAtomicContextCommit(contextOwner) {
-  const transactionBodies = [...contextOwner.matchAll(/(?:this\.dependencies\.)?repository\.transact\(\(\) => \{([\s\S]*?)\n\s*\}\)/g)].map(
-    (match) => match[1] ?? '',
-  );
+  const transactionBodies = [...contextOwner.matchAll(/^([ \t]*)[^\n]*?repository\.transact\(\(\) => \{([\s\S]*?)\n\1\}\);/gm)].map((match) => match[2] ?? '');
   const body = transactionBodies.find(
     (candidate) => candidate.includes('finalRecheck(') && candidate.includes('repository.persist(') && candidate.includes('committer('),
   );
@@ -9,8 +7,8 @@ function hasAtomicContextCommit(contextOwner) {
   const currentAnswerPattern = new RegExp(
     [
       'const\\s+([A-Za-z_$][\\w$]*)\\s*=\\s*this\\.dependencies\\.evidenceAnswer',
-      '\\.isCurrent\\(prepared\\.evidenceAnswer(?:,\\s*policyPayloadDigest)?\\)\\s*\\?\\s*prepared\\s*:',
-      '\\s*downgradeStaleAnswer\\(prepared\\)\\s*;',
+      '\\.isCurrent\\((prepared|candidate)\\.evidenceAnswer(?:,\\s*policyPayloadDigest)?\\)\\s*\\?\\s*\\2\\s*:',
+      '\\s*downgradeStaleAnswer\\(\\2\\)\\s*;',
     ].join(''),
   );
   const value = body.match(currentAnswerPattern)?.[1];

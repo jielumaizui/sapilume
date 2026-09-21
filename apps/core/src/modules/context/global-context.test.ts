@@ -16,8 +16,10 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { reportPreparedContextHandoff } from '../../test-support/prepared-context-handoff.js';
 import { AgentRuntime } from '../agent-runtime/agent-runtime.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
+import type { JudgmentStandardView } from '../cognition/judgment-standard-view.js';
 import { CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
 import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { EvolutionConfiguration } from '../evolution/evolution-configuration.js';
@@ -146,6 +148,41 @@ function revision(revisionId: string, overrides: Partial<CurrentCognitionRevisio
   };
 }
 
+function structuredStandard(normativeText: string, domain: string, requiredCues: string[], challenge = false): JudgmentStandardView {
+  return {
+    semanticForm: 'JUDGMENT_STANDARD_V1',
+    cognitionId: 'cognition-structured-standard',
+    revisionId: 'structured-standard',
+    revisionNo: 1,
+    normativeText,
+    payload: {
+      trigger: { decisionDomain: domain, situationSummary: domain, requiredCues, excludedCues: [] },
+      judgmentMoves: [{ kind: 'CHECK', prompt: requiredCues[0]!, materiality: 'REQUIRED' }],
+      evidenceRequirements: challenge
+        ? [
+            {
+              role: 'CHALLENGE',
+              description: 'independent counterexample',
+              acceptableSourceKindIds: ['FILE'],
+              minIndependentGroups: 1,
+              requiresObjectiveObservation: false,
+            },
+          ]
+        : [],
+      applicability: { summary: domain, activities: [], objects: [domain], toolsTechnologies: [], environments: [], audiences: [] },
+      recommendedObservation: null,
+    },
+    payloadDigest: 'a'.repeat(64),
+    temporalValidity: { kind: 'STANDING' },
+    sourceRevisionId: 'source-revision-1',
+    evidenceSpanId: 'span-1',
+    materialApplicabilityCovered: true,
+    projection: { eligibility: 'ELIGIBLE', baseMaturity: 'ESTABLISHED', contested: false, reviewDue: false, reason: 'DIRECT_USER_NORM' },
+    gaps: [],
+    createdAtMs: 1,
+  };
+}
+
 function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-context-owner-'));
   directories.push(directory);
@@ -231,13 +268,22 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
   let monotonicNowMs = 0;
   let selectorSignal: AbortSignal | undefined;
   let selectorTerms: readonly string[] | undefined;
+  let selectorLimit = 0;
   let reranker: Pick<RerankerStage, 'rerank'> | null = null;
+  let standardView: JudgmentStandardView | null = null;
+  let decisionSupportEnabled = false;
+  let judgmentLaneUnavailable = false;
+  let budgetAvailable = true;
+  let staleAnswerCheck = 0;
+  let staleAnswerOnSecondCheck = false;
   const context = new Context({
     repository: new SqliteContextRepository(database),
+    interventionBudget: { reserve: () => budgetAvailable },
     selector: {
       select: async (input) => {
         selectorSignal = input.signal;
         selectorTerms = input.terms;
+        selectorLimit = input.limit;
         if (appliedWatermark !== ownerWatermark) throw new ContextIndexStale();
         const selection = {
           cognitionWatermark: appliedWatermark,
@@ -317,6 +363,22 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
           };
         }),
     },
+    p5Settings: {
+      read: () => ({
+        p5Enabled: decisionSupportEnabled,
+        p5Revision: Number(decisionSupportEnabled),
+        decisionSupportEnabled,
+        decisionSupportRevision: Number(decisionSupportEnabled),
+      }),
+    },
+    judgmentStandards: {
+      isStructuredRevision: (revisionId) => {
+        if (judgmentLaneUnavailable) throw new Error('synthetic P5 index failure');
+        return revisionId === 'structured-standard';
+      },
+      read: (cognitionId) => (standardView?.cognitionId === cognitionId ? standardView : null),
+      currentEvidenceRelations: () => [],
+    },
     evidenceAnswer: evidenceAnswer ?? {
       ...noEvaluation,
       answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' }),
@@ -328,7 +390,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
         modelIdentityKind: null,
         expiresAtMs: null,
       }),
-      isCurrent: () => true,
+      isCurrent: () => !staleAnswerOnSecondCheck || ++staleAnswerCheck !== 2,
       listOnlyByUserChoice: () => true,
     },
     retentionDays: () => 30,
@@ -409,8 +471,25 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
     },
     selectorSignal: () => selectorSignal,
     selectorTerms: () => selectorTerms,
+    selectorLimit: () => selectorLimit,
     setReranker: (value: Pick<RerankerStage, 'rerank'>) => {
       reranker = value;
+    },
+    setDecisionStandard: (value: JudgmentStandardView) => {
+      standardView = value;
+    },
+    setDecisionSupportEnabled: (value: boolean) => {
+      decisionSupportEnabled = value;
+    },
+    setJudgmentLaneUnavailable: (value: boolean) => {
+      judgmentLaneUnavailable = value;
+    },
+    setBudgetAvailable: (value: boolean) => {
+      budgetAvailable = value;
+    },
+    staleAnswerOnSecondCheck: () => {
+      staleAnswerCheck = 0;
+      staleAnswerOnSecondCheck = true;
     },
   };
 }
@@ -423,6 +502,131 @@ afterEach(() => {
 });
 
 describe('global Context owner', () => {
+  it('uses the same bounded Pack for an explicit choice and excludes the standard from ordinary lines', async () => {
+    const fixture = harness();
+    fixture.setRevisions([
+      revision('ordinary', { statement: 'ordinary user preference' }),
+      revision('structured-standard', { type: 'UserDecision', statement: '选择生产依赖时检查维护历史和退出成本' }),
+    ]);
+    fixture.setDecisionStandard(structuredStandard('选择生产依赖时检查维护历史和退出成本', '生产依赖', ['维护历史', '退出成本'], true));
+    fixture.setDecisionSupportEnabled(true);
+    const taskText = '我应该选择生产依赖A还是生产依赖B？请检查维护历史和退出成本。';
+    const pack = await fixture.context.prepare(request({ taskText, deadlineMs: 1_000 }));
+    expect(pack.decisionSupport?.reason).toBe('INCLUDED');
+    expect(pack.decisionSupport?.block?.standards.map(({ revisionId }) => revisionId)).toEqual(['structured-standard']);
+    expect(pack.renderedContent).toContain('Sapilume decision support:');
+    expect(pack.renderedContent).toContain('ordinary user preference');
+    expect(pack.items.map(({ revisionId }) => revisionId)).not.toContain('structured-standard');
+    expect(JSON.stringify(pack.decisionSupport?.situation)).not.toContain(taskText);
+    fixture.staleAnswerOnSecondCheck();
+    fixture.context.commit(pack, () => undefined);
+    const receipt = fixture.database.get<{ receipt_json: string; block_id: string }>(
+      'SELECT receipt_json, block_id FROM ct_p5_decision_frames WHERE pack_id = ?',
+      pack.packId,
+    );
+    expect(receipt?.block_id).toBe(pack.decisionSupport?.block?.blockId);
+    expect(receipt?.receipt_json).not.toContain(taskText);
+    expect(receipt?.receipt_json).not.toContain('选择生产依赖时检查维护历史和退出成本');
+    const explanation = fixture.context.explain({ packId: pack.packId });
+    expect(explanation?.evidenceAnswer).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
+    expect(explanation?.decisionSupport?.block?.content).toContain('Sapilume decision support:');
+    expect(explanation?.decisionSupport?.presentation).toEqual({
+      packIncluded: true,
+      handoffReported: false,
+      renderConfirmed: false,
+      renderedAtMs: null,
+    });
+    expect(reportPreparedContextHandoff(fixture.database, pack.packIdentity)).toMatchObject({ outcome: 'RECORDED', handoff: 'REPORTED' });
+    expect(fixture.context.explain({ packId: pack.packId })?.decisionSupport?.presentation).toMatchObject({
+      packIncluded: true,
+      handoffReported: true,
+      renderConfirmed: false,
+    });
+    expect(fixture.context.recordDecisionRender({ packId: pack.packId, blockId: '0'.repeat(64), rendererGeneration: 1 })).toBe('NOT_CURRENT');
+    const recordRender = () =>
+      fixture.context.recordDecisionRender({ packId: pack.packId, blockId: pack.decisionSupport!.block!.blockId, rendererGeneration: 1 });
+    expect(recordRender()).toBe('RECORDED');
+    expect(recordRender()).toBe('ALREADY_RECORDED');
+    expect(fixture.context.explain({ packId: pack.packId })?.decisionSupport?.presentation.renderConfirmed).toBe(true);
+  });
+
+  it('commits the ordinary Pack when the P5 setting changes after prepare', async () => {
+    const fixture = harness();
+    fixture.setRevisions([revision('ordinary', { statement: 'ordinary fallback' }), revision('structured-standard', { type: 'UserDecision' })]);
+    fixture.setDecisionSupportEnabled(true);
+    fixture.setDecisionStandard(
+      structuredStandard('choose while checking maintenance history and exit cost', 'production dependency', ['maintenance history', 'exit cost'], true),
+    );
+    const pack = await fixture.context.prepare(
+      request({ taskText: 'Should I choose a production dependency A or B? Check maintenance history and exit cost.', deadlineMs: 1_000 }),
+    );
+    expect(pack.decisionSupport?.block).not.toBeNull();
+    fixture.setDecisionSupportEnabled(false);
+    const committed = fixture.context.commit(pack, (current) => current);
+    expect(committed.decisionSupport?.reason).toBe('POLICY_CHANGED');
+    expect(committed.decisionSupport?.block).toBeNull();
+    expect(committed.renderedContent).toContain('ordinary fallback');
+    expect(committed.renderedContent).not.toContain('Sapilume decision support:');
+  });
+
+  it('keeps ordinary Context when the P5 work reaches its soft deadline', async () => {
+    const fixture = harness();
+    fixture.setRevisions([revision('ordinary', { statement: 'ordinary fallback' }), revision('structured-standard', { type: 'UserDecision' })]);
+    fixture.setDecisionSupportEnabled(true);
+    fixture.setDeadlineNow(901);
+    const pack = await fixture.context.prepare(request({ taskText: 'Should I choose option Alpha or option Beta?', deadlineMs: 1_000, maxItems: 1 }));
+    expect(fixture.selectorLimit()).toBe(40);
+    expect(pack.decisionSupport?.reason).toBe('P5_UNAVAILABLE');
+    expect(pack.decisionSupport?.block).toBeNull();
+    expect(pack.renderedContent).toContain('ordinary fallback');
+    fixture.context.commit(pack, () => undefined);
+  });
+
+  it('omits only the judgment lane when its P5 index is unavailable', async () => {
+    const fixture = harness();
+    fixture.setRevisions([revision('ordinary', { statement: 'ordinary fallback' }), revision('structured-standard', { type: 'UserDecision' })]);
+    fixture.setDecisionSupportEnabled(true);
+    fixture.setJudgmentLaneUnavailable(true);
+    const pack = await fixture.context.prepare(request({ taskText: 'Should I choose option Alpha or option Beta?', deadlineMs: 1_000 }));
+    expect(pack.decisionSupport?.reason).toBe('P5_UNAVAILABLE');
+    expect(pack.renderedContent).toContain('ordinary fallback');
+    expect(pack.renderedContent).not.toContain('blue policy structured-standard');
+    fixture.context.commit(pack, () => undefined);
+  });
+
+  it('commits ordinary Context when the shared intervention budget denies P5', async () => {
+    const fixture = harness();
+    fixture.setRevisions([revision('ordinary', { statement: 'ordinary fallback' }), revision('structured-standard', { type: 'UserDecision' })]);
+    fixture.setDecisionStandard(structuredStandard('choose while checking maintenance history', 'dependency', ['maintenance history']));
+    fixture.setDecisionSupportEnabled(true);
+    const pack = await fixture.context.prepare(request({ taskText: 'Should I choose dependency A or B? Check maintenance history.', deadlineMs: 1_000 }));
+    expect(pack.decisionSupport?.block).not.toBeNull();
+    fixture.setBudgetAvailable(false);
+    const committed = fixture.context.commit(pack, (current) => current);
+    expect(committed.decisionSupport?.reason).toBe('BUDGET_EXHAUSTED');
+    expect(committed.decisionSupport?.block).toBeNull();
+    expect(committed.renderedContent).toContain('ordinary fallback');
+    expect(committed.renderedContent).not.toContain('Sapilume decision support:');
+  });
+
+  it('never leaks a structured UserDecision through the ordinary protected line', async () => {
+    const prepared = harness();
+    prepared.setRevisions([
+      revision('ordinary', { statement: 'ordinary user preference' }),
+      revision('structured-standard', { type: 'UserDecision', statement: 'private structured judgment text' }),
+    ]);
+
+    const pack = await prepared.context.prepare(request());
+    expect(pack.renderedContent).toContain('ordinary user preference');
+    expect(pack.renderedContent).not.toContain('private structured judgment text');
+    expect(pack.decisions).toContainEqual({
+      cognitionId: 'cognition-structured-standard',
+      revisionId: 'structured-standard',
+      outcome: 'EXCLUDED',
+      reasonCodes: ['EXCLUDED_JUDGMENT_LANE'],
+    });
+  });
+
   it('normalizes long task and cwd tokens to the shared worker term contract', async () => {
     const prepared = harness();
     const taskText = 'abcdefghijklmnopqrstuvwxyz'.repeat(47).slice(0, 1_200);
@@ -1043,13 +1247,11 @@ describe('global Context owner', () => {
     expect(database.get('SELECT state FROM ev_policy_state WHERE programme_id = ?', 'programme-1')).toEqual({ state: 'SUSPENDED' });
     expect(context.readFrozen(identity)).toBeNull();
     expect(context.explain({ packId: prepared.packId })).toBeNull();
-
     expect(configuration.configure(CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, 30, 1)).toBe(2);
     expect(database.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', prepared.packId)).toEqual(shortened);
     expect(evolution.contextPolicyTokenValid('user-1', 'evaluation-1', 1, digest, Date.now())).toBe(false);
     expect(context.readFrozen(identity)).toBeNull();
   });
-
   it('rolls back a failed run write and invalidates the frozen pack by normalized Source identity', async () => {
     const { database, context, setRevisions } = harness();
     setRevisions([revision('source-backed')]);
@@ -1060,22 +1262,9 @@ describe('global Context owner', () => {
       }),
     ).toThrow('run write failed');
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM ct_context_packs')?.count).toBe(0);
-
     context.commit(prepared, () => undefined);
-    expect(
-      context.readFrozen({
-        runId: 'run-1',
-        nativeTurnId: 'turn-1',
-        packIdentity: prepared.packIdentity,
-      }),
-    ).not.toBeNull();
+    expect(context.readFrozen({ runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: prepared.packIdentity })).not.toBeNull();
     context.applySourceDeletion({ sourceId: 'source-1' });
-    expect(
-      context.readFrozen({
-        runId: 'run-1',
-        nativeTurnId: 'turn-1',
-        packIdentity: prepared.packIdentity,
-      }),
-    ).toBeNull();
+    expect(context.readFrozen({ runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: prepared.packIdentity })).toBeNull();
   });
 });

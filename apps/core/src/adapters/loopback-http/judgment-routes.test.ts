@@ -124,6 +124,8 @@ describe('judgment standard routes', () => {
       p5Revision: 0,
       judgmentStandardFormationEnabled: false,
       judgmentStandardFormationRevision: 0,
+      decisionSupportEnabled: false,
+      decisionSupportRevision: 0,
       restoreEpoch: 0,
     });
     const noCsrf = await post(core, { ...readHeaders, 'content-type': 'application/json' }, '/api/v1/p5/settings', {
@@ -131,6 +133,8 @@ describe('judgment standard routes', () => {
       judgmentStandardFormationEnabled: true,
       expectedP5Revision: 0,
       expectedJudgmentStandardFormationRevision: 0,
+      decisionSupportEnabled: true,
+      expectedDecisionSupportRevision: 0,
     });
     expect(noCsrf.status).toBe(403);
 
@@ -139,8 +143,13 @@ describe('judgment standard routes', () => {
       judgmentStandardFormationEnabled: true,
       expectedP5Revision: 0,
       expectedJudgmentStandardFormationRevision: 0,
+      decisionSupportEnabled: true,
+      expectedDecisionSupportRevision: 0,
     });
-    expect(configured).toMatchObject({ status: 200, body: { p5Enabled: true, p5Revision: 1, judgmentStandardFormationRevision: 1 } });
+    expect(configured).toMatchObject({
+      status: 200,
+      body: { p5Enabled: true, p5Revision: 1, judgmentStandardFormationRevision: 1, decisionSupportEnabled: true, decisionSupportRevision: 1 },
+    });
 
     const invalid = await post(core, commandHeaders, '/api/v1/cognition/judgment-standards', { commandId: 'invalid' });
     expect(invalid).toMatchObject({ status: 400, body: { error: { code: 'JUDGMENT_STANDARD_COMMAND_INVALID' } } });

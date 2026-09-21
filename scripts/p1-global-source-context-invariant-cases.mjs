@@ -463,6 +463,19 @@ test('P1R-06 Context mutations fail for denominator, child boundary, budgets and
   );
   assert.match(failures(splitCommit).join('\n'), /atomic final recheck/);
 
+  const p5FallbackCommit = p1r06Fixture();
+  p5FallbackCommit['apps/core/src/modules/context/context.ts'] = p5FallbackCommit['apps/core/src/modules/context/context.ts']
+    .replace('  const current =', '  const candidate = prepared;\n  const current =')
+    .replaceAll('isCurrent(prepared.evidenceAnswer)', 'isCurrent(candidate.evidenceAnswer)')
+    .replace('    ? prepared', '    ? candidate')
+    .replace('downgradeStaleAnswer(prepared)', 'downgradeStaleAnswer(candidate)');
+  assert.deepEqual(failures(p5FallbackCommit), []);
+  p5FallbackCommit['apps/core/src/modules/context/context.ts'] = p5FallbackCommit['apps/core/src/modules/context/context.ts'].replace(
+    'committer(current);',
+    'committer(candidate);',
+  );
+  assert.match(failures(p5FallbackCommit).join('\n'), /atomic final recheck/);
+
   const policyBoundCommit = p1r06Fixture();
   policyBoundCommit['apps/core/src/modules/context/context.ts'] = policyBoundCommit['apps/core/src/modules/context/context.ts'].replace(
     'isCurrent(prepared.evidenceAnswer)',

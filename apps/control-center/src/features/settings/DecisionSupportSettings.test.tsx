@@ -1,0 +1,99 @@
+// @vitest-environment happy-dom
+import type { P5SettingsResponse } from '@sapilume/core/control-center/judgment-contract';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DecisionSupportSettings } from './DecisionSupportSettings';
+
+const mocks = vi.hoisted(() => ({ settings: vi.fn(), configure: vi.fn() }));
+vi.mock('../../api/judgment-client', () => ({ judgmentClient: mocks }));
+
+const initial: P5SettingsResponse = {
+  p5Enabled: false,
+  p5Revision: 0,
+  judgmentStandardFormationEnabled: false,
+  judgmentStandardFormationRevision: 0,
+  decisionSupportEnabled: false,
+  decisionSupportRevision: 0,
+  restoreEpoch: 0,
+};
+
+describe('DecisionSupportSettings', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  beforeEach(() => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.clearAllMocks();
+    mocks.settings.mockResolvedValue(initial);
+    mocks.configure.mockResolvedValue({ ...initial, p5Enabled: true, p5Revision: 1, decisionSupportEnabled: true, decisionSupportRevision: 1 });
+    container = document.createElement('div');
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+  });
+
+  it('enables only the P5 master and decision-support key using their current CAS revisions', async () => {
+    await act(async () => root.render(<DecisionSupportSettings locale="en" />));
+    const enable = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Enable decision support');
+    if (enable === undefined) throw new Error('missing setting control');
+    await act(async () => enable.click());
+    expect(mocks.configure).toHaveBeenCalledWith({
+      p5Enabled: true,
+      judgmentStandardFormationEnabled: false,
+      decisionSupportEnabled: true,
+      expectedP5Revision: 0,
+      expectedJudgmentStandardFormationRevision: 0,
+      expectedDecisionSupportRevision: 0,
+    });
+    expect(container.textContent).toContain('Disable decision support');
+  });
+
+  it('disables decision support without turning off the existing P5 master or formation setting', async () => {
+    const enabled = {
+      ...initial,
+      p5Enabled: true,
+      p5Revision: 1,
+      judgmentStandardFormationEnabled: true,
+      judgmentStandardFormationRevision: 1,
+      decisionSupportEnabled: true,
+      decisionSupportRevision: 1,
+    };
+    mocks.settings.mockResolvedValueOnce(enabled);
+    mocks.configure.mockResolvedValueOnce({ ...enabled, decisionSupportEnabled: false, decisionSupportRevision: 2 });
+    await act(async () => root.render(<DecisionSupportSettings locale="zh" />));
+    const disable = [...container.querySelectorAll('button')].find((button) => button.textContent === '关闭判断支持');
+    if (disable === undefined) throw new Error('missing disable control');
+    await act(async () => disable.click());
+    expect(mocks.configure).toHaveBeenCalledWith({
+      p5Enabled: true,
+      judgmentStandardFormationEnabled: true,
+      decisionSupportEnabled: false,
+      expectedP5Revision: 1,
+      expectedJudgmentStandardFormationRevision: 1,
+      expectedDecisionSupportRevision: 1,
+    });
+    expect(container.textContent).toContain('启用判断支持');
+  });
+
+  it('keeps the switch disabled and explains a settings read failure', async () => {
+    mocks.settings.mockRejectedValueOnce(new Error('synthetic read failure'));
+    await act(async () => root.render(<DecisionSupportSettings locale="en" />));
+    expect(container.querySelector('button')?.disabled).toBe(true);
+    expect(container.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+    expect(mocks.configure).not.toHaveBeenCalled();
+  });
+
+  it('does not paint an enabled switch when the configuration command fails', async () => {
+    mocks.configure.mockRejectedValueOnce(new Error('synthetic write failure'));
+    await act(async () => root.render(<DecisionSupportSettings locale="en" />));
+    const enable = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Enable decision support');
+    if (enable === undefined) throw new Error('missing setting control');
+    await act(async () => enable.click());
+    expect(container.querySelector('[role="alert"]')?.textContent).toBeTruthy();
+    expect(container.textContent).not.toContain('Disable decision support');
+    expect(enable.disabled).toBe(false);
+  });
+});

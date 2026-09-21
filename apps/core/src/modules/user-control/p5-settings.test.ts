@@ -15,12 +15,14 @@ function settings() {
 }
 
 describe('P5Settings', () => {
-  it('defaults only the P5 master and judgment-standard formation switches to disabled', () => {
+  it('defaults P5 formation and decision support to disabled', () => {
     expect(settings().settings.read()).toEqual({
       p5Enabled: false,
       p5Revision: 0,
       judgmentStandardFormationEnabled: false,
       judgmentStandardFormationRevision: 0,
+      decisionSupportEnabled: false,
+      decisionSupportRevision: 0,
     });
   });
 
@@ -38,6 +40,8 @@ describe('P5Settings', () => {
       p5Revision: 1,
       judgmentStandardFormationEnabled: true,
       judgmentStandardFormationRevision: 1,
+      decisionSupportEnabled: false,
+      decisionSupportRevision: 0,
     });
 
     expect(() =>
@@ -49,5 +53,49 @@ describe('P5Settings', () => {
       }),
     ).toThrow(ConfigurationRevisionConflict);
     expect(fixture.settings.read()).toMatchObject({ p5Enabled: true, judgmentStandardFormationEnabled: true });
+  });
+
+  it('updates decision support with its own CAS revision without changing formation', () => {
+    const fixture = settings();
+    expect(
+      fixture.settings.configure({
+        p5Enabled: true,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 0,
+        expectedJudgmentStandardFormationRevision: 0,
+        decisionSupportEnabled: true,
+        expectedDecisionSupportRevision: 0,
+      }),
+    ).toMatchObject({
+      decisionSupportEnabled: true,
+      decisionSupportRevision: 1,
+      judgmentStandardFormationEnabled: false,
+      judgmentStandardFormationRevision: 0,
+    });
+    expect(() =>
+      fixture.settings.configure({
+        p5Enabled: true,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 1,
+        expectedJudgmentStandardFormationRevision: 1,
+        decisionSupportEnabled: false,
+        expectedDecisionSupportRevision: 0,
+      }),
+    ).toThrow(ConfigurationRevisionConflict);
+    expect(fixture.settings.read().decisionSupportEnabled).toBe(true);
+  });
+
+  it('does not create redundant revisions when the submitted state is unchanged', () => {
+    const fixture = settings();
+    expect(
+      fixture.settings.configure({
+        p5Enabled: false,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 0,
+        expectedJudgmentStandardFormationRevision: 0,
+        decisionSupportEnabled: false,
+        expectedDecisionSupportRevision: 0,
+      }),
+    ).toMatchObject({ p5Revision: 0, judgmentStandardFormationRevision: 0, decisionSupportRevision: 0 });
   });
 });

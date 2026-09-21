@@ -45,6 +45,14 @@ export interface StoredJudgmentStandard {
   readonly createdAtMs: number;
 }
 
+export interface CurrentJudgmentRelation {
+  readonly relationId: string;
+  readonly kind: 'SUPPORT' | 'CHALLENGE';
+  readonly targetRevisionId: string;
+  readonly otherCognitionId: string;
+  readonly otherRevisionId: string;
+}
+
 const SELECT_STANDARD = `SELECT revision.cognition_id, revision.cognitive_revision_id,
        revision.revision_no, revision.statement, revision.temporal_validity,
        revision.effective_from_ms, revision.expires_at_ms, revision.lifecycle_state,
@@ -106,6 +114,45 @@ export class SqliteJudgmentStandardStore {
       if (current !== undefined) this.assertNoMissingRevisionPayload(current.revision_id);
     }
     return row === undefined ? null : this.decode(row);
+  }
+
+  isStructuredRevision(revisionId: string): boolean {
+    return this.db.get('SELECT 1 FROM cg_judgment_standard_payloads WHERE cognitive_revision_id = ?', revisionId) !== undefined;
+  }
+
+  currentEvidenceRelations(revisionId: string): readonly CurrentJudgmentRelation[] {
+    return this.db
+      .all<{
+        relation_id: string;
+        relation_type: 'SUPPORTS' | 'CONTRADICTS';
+        cognition_id: string;
+        cognitive_revision_id: string;
+      }>(
+        `SELECT relation.relation_id, relation.relation_type,
+              other.cognition_id, other.cognitive_revision_id
+       FROM cg_relations AS relation
+       JOIN cg_revisions AS other ON other.cognitive_revision_id = CASE
+         WHEN relation.from_revision_id = ? THEN relation.to_revision_id ELSE relation.from_revision_id END
+       JOIN cg_cognitions AS cognition ON cognition.cognition_id = other.cognition_id
+       WHERE relation.lifecycle_state = 'ACTIVE'
+         AND relation.relation_type IN ('SUPPORTS', 'CONTRADICTS')
+         AND (relation.from_revision_id = ? OR relation.to_revision_id = ?)
+         AND other.lifecycle_state = 'ACTIVE'
+         AND cognition.lifecycle_state = 'ACTIVE'
+         AND cognition.current_revision_id = other.cognitive_revision_id
+       ORDER BY CASE relation.relation_type WHEN 'CONTRADICTS' THEN 0 ELSE 1 END,
+                relation.relation_id LIMIT 12`,
+        revisionId,
+        revisionId,
+        revisionId,
+      )
+      .map((row) => ({
+        relationId: row.relation_id,
+        kind: row.relation_type === 'CONTRADICTS' ? 'CHALLENGE' : 'SUPPORT',
+        targetRevisionId: revisionId,
+        otherCognitionId: row.cognition_id,
+        otherRevisionId: row.cognitive_revision_id,
+      }));
   }
 
   insertPayload(input: {

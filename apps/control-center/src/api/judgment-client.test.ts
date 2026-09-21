@@ -3,6 +3,16 @@ import { judgmentStandardFixture } from '../test-support/judgment-standard-fixtu
 import { BrowserSessionTransport, type ApiPath } from './transport';
 import { JudgmentClient } from './judgment-client';
 
+const settingsResponse = {
+  p5Enabled: true,
+  p5Revision: 1,
+  judgmentStandardFormationEnabled: true,
+  judgmentStandardFormationRevision: 1,
+  decisionSupportEnabled: true,
+  decisionSupportRevision: 1,
+  restoreEpoch: 0,
+};
+
 class JudgmentTransport extends BrowserSessionTransport {
   readonly reads: ApiPath[] = [];
   readonly commands: Array<{ readonly path: ApiPath; readonly body: unknown }> = [];
@@ -10,32 +20,13 @@ class JudgmentTransport extends BrowserSessionTransport {
 
   override read<T>(schema: { parse(input: unknown): T }, path: ApiPath): Promise<T> {
     this.reads.push(path);
-    const body =
-      path === '/api/v1/p5/settings'
-        ? {
-            p5Enabled: true,
-            p5Revision: 1,
-            judgmentStandardFormationEnabled: true,
-            judgmentStandardFormationRevision: 1,
-            restoreEpoch: 0,
-          }
-        : judgmentStandardFixture();
+    const body = path === '/api/v1/p5/settings' ? settingsResponse : judgmentStandardFixture();
     return Promise.resolve(schema.parse(body));
   }
 
   override command(path: ApiPath, body?: unknown): Promise<unknown> {
     this.commands.push({ path, body });
-    return Promise.resolve(
-      path === '/api/v1/p5/settings'
-        ? {
-            p5Enabled: true,
-            p5Revision: 1,
-            judgmentStandardFormationEnabled: true,
-            judgmentStandardFormationRevision: 1,
-            restoreEpoch: 0,
-          }
-        : { created: true, standard: judgmentStandardFixture() },
-    );
+    return Promise.resolve(path === '/api/v1/p5/settings' ? settingsResponse : { created: true, standard: judgmentStandardFixture() });
   }
 
   override enqueueCommand<T>(resourceKey: string, operation: () => Promise<T>): Promise<T> {
@@ -47,8 +38,10 @@ class JudgmentTransport extends BrowserSessionTransport {
 const settingsCommand = {
   p5Enabled: true,
   judgmentStandardFormationEnabled: true,
+  decisionSupportEnabled: true,
   expectedP5Revision: 0,
   expectedJudgmentStandardFormationRevision: 0,
+  expectedDecisionSupportRevision: 0,
 } as const;
 
 const standardCommand = {

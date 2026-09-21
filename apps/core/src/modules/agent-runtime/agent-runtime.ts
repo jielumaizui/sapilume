@@ -521,10 +521,13 @@ export class AgentRuntime {
           const delivery = this.repository.settleExposureInContextTransaction({
             runId: record.runId,
             exposureId,
-            outcome: current.items.length === 0 ? 'EMPTY' : 'PREPARED',
+            outcome: current.items.length === 0 && current.decisionSupport?.block == null ? 'EMPTY' : 'PREPARED',
             contextPackIdentity: current.packIdentity,
             durationMs: build.durationMs,
-            includedRevisionRefs: current.items.map((item, ordinal) => ({
+            includedRevisionRefs: [
+              ...current.items,
+              ...(current.decisionSupport?.block?.standards ?? []).map(({ cognitionId, revisionId }) => ({ cognitionId, revisionId })),
+            ].map((item, ordinal) => ({
               cognitionId: item.cognitionId,
               cognitiveRevisionId: item.revisionId,
               ordinal,

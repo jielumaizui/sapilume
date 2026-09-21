@@ -12,6 +12,10 @@ import type {
   EvaluationQaQualificationSaveInput,
 } from './evidence-answer-contract.js';
 import type { ContextModelCallStore } from './context-model-call-observer.js';
+import type { JudgmentStandardView } from '../cognition/judgment-standard-view.js';
+import type { DecisionSituation } from './decision-situation.js';
+import type { DecisionSupportBlock, DecisionSupportSelection } from './decision-support-selection.js';
+import type { DecisionSupportExplanation } from './decision-support-receipt.js';
 
 export const CONTEXT_RENDERER_VERSION = 'global-context-v3';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
@@ -48,6 +52,7 @@ export type ContextReasonCode =
   | 'INCLUDED_TEMPORAL_MATCH'
   | 'INCLUDED_TASK_RELEVANT'
   | 'INCLUDED_USER_DIRECTIVE_PRIORITY'
+  | 'INCLUDED_JUDGMENT_SUPPORT'
   | 'EXCLUDED_APPLICABILITY_MISMATCH'
   | 'EXCLUDED_NOT_YET_EFFECTIVE'
   | 'EXCLUDED_TEMPORALLY_EXPIRED'
@@ -61,6 +66,7 @@ export type ContextReasonCode =
   | 'TYPE_CAP_APPLIED'
   | 'DUPLICATE_REINFORCED'
   | 'SOURCE_ROLE_LIMIT_APPLIED'
+  | 'EXCLUDED_JUDGMENT_LANE'
   | 'QUERY_TRUNCATED';
 
 export interface ContextRequest {
@@ -372,6 +378,19 @@ export interface PreparedContextPack {
   };
   readonly renderedContent: string;
   readonly truncated: boolean;
+  readonly decisionSupport?: {
+    readonly situation: Omit<DecisionSituation, 'subject'>;
+    readonly reason: DecisionSupportSelection['reason'] | 'DISABLED_BY_USER' | 'P5_UNAVAILABLE' | 'POLICY_CHANGED' | 'STANDARD_STALE' | 'BUDGET_EXHAUSTED';
+    readonly block: DecisionSupportBlock | null;
+    readonly shortlistRevisionIds: readonly string[];
+    readonly budgetChars: number;
+    readonly p5Revision: number;
+    readonly decisionSupportRevision: number;
+    readonly blockStart: number | null;
+    readonly blockLength: number | null;
+  };
+  /** Request-local ordinary fallback, never persisted as a second Pack. */
+  readonly ordinaryFallback?: PreparedContextPack;
 }
 
 export type ContextQueryBinding =
@@ -431,9 +450,16 @@ export interface ContextPackExplanation {
    * frozen pack evidence set required to validate pack-level answers. */
   readonly selectedDecision: ContextExplanationDecision | null;
   readonly decisions: readonly ContextExplanationDecision[];
+  readonly decisionSupport?: DecisionSupportExplanation;
 }
 
 export interface ContextRepository extends ContextModelCallStore {
+  recordDecisionRender(input: {
+    readonly packId: string;
+    readonly blockId: string;
+    readonly rendererGeneration: number;
+    readonly renderedAtMs: number;
+  }): 'RECORDED' | 'ALREADY_RECORDED' | 'NOT_CURRENT';
   recoverInterruptedModelCalls(nowMs: number): number;
   recoverInterruptedRoutePrepares(): number;
   beginModelRoutePrepare(exposureId: string, profileId: string, generation: number, nowMs: number): void;
@@ -558,6 +584,37 @@ export interface ContextFeedbackItemsPort {
 
 export interface ContextDependencies {
   readonly repository: ContextRepository;
+  readonly interventionBudget: {
+    reserve(input: {
+      readonly userId: string;
+      readonly agentRegistrationId: string;
+      readonly connectorInstallationId: string;
+      readonly agentSessionGeneration: number;
+      readonly nativeSessionId: string;
+      readonly packId: string;
+      readonly blockId: string;
+      readonly nowMs: number;
+    }): boolean;
+  };
+  readonly p5Settings: {
+    read(): {
+      readonly p5Enabled: boolean;
+      readonly p5Revision: number;
+      readonly decisionSupportEnabled: boolean;
+      readonly decisionSupportRevision: number;
+    };
+  };
+  readonly judgmentStandards: {
+    isStructuredRevision(revisionId: string): boolean;
+    read(cognitionId: string): JudgmentStandardView | null;
+    currentEvidenceRelations(revisionId: string): readonly {
+      readonly relationId: string;
+      readonly kind: 'SUPPORT' | 'CHALLENGE';
+      readonly targetRevisionId: string;
+      readonly otherCognitionId: string;
+      readonly otherRevisionId: string;
+    }[];
+  };
   readonly activeLlmProfile?: (() => { readonly profileId: string; readonly generation: number } | null) | undefined;
   readonly selector: ContextCandidateSelectorPort;
   readonly evidencePackager: ContextEvidencePackagerPort;

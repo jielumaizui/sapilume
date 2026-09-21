@@ -602,7 +602,7 @@ describe('JudgmentStandard direct vertical slice', () => {
     roots.push(targetRoot);
     const target = openDatabase(join(targetRoot, 'sapilume.db'), 1_000);
     databases.push(target);
-    expect(runMigrations(target, defaultMigrationsDir)).toHaveLength(44);
+    expect(runMigrations(target, defaultMigrationsDir)).toHaveLength(45);
     const receipt = await restorePortableArchiveToStaging({
       database: target,
       readModelPublication: baselineReadModelPublication,

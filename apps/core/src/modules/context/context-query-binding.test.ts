@@ -187,6 +187,9 @@ describe('Context live query binding', () => {
     const rerankEvaluationArm = vi.fn(async () => selection);
     const context = new Context({
       repository,
+      interventionBudget: { reserve: () => true },
+      p5Settings: { read: () => ({ p5Enabled: false, p5Revision: 0, decisionSupportEnabled: false, decisionSupportRevision: 0 }) },
+      judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [] },
       selector: {
         select: async () => selection,
         selectPair,
@@ -290,6 +293,9 @@ describe('Context live query binding', () => {
     const { repository, addTurn } = fixture();
     const context = new Context({
       repository,
+      interventionBudget: { reserve: () => true },
+      p5Settings: { read: () => ({ p5Enabled: false, p5Revision: 0, decisionSupportEnabled: false, decisionSupportRevision: 0 }) },
+      judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [] },
       selector: {
         select: async () => {
           addTurn('late', 'Same task', '/workspace');

@@ -104,6 +104,7 @@ export interface ControlCenterServerOptions {
   context: Pick<
     Context,
     | 'explain'
+    | 'recordDecisionRender'
     | 'latestPackForCognition'
     | 'qualifyEvidenceAnswer'
     | 'evidenceAnswerQualificationStatus'

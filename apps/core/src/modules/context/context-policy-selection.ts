@@ -1,5 +1,3 @@
-import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
-
 export const CONTEXT_LIST_HEADER = 'Sapilume cognition:\n';
 export const CONTEXT_POLICY_SELECTION_VERSION = 'protected-optional-v1';
 
@@ -73,7 +71,7 @@ export function compareContextSamePool(input: {
   };
 }
 
-export function isProtectedContextCandidate(candidate: CurrentCognitionRevision): boolean {
+export function isProtectedContextCandidate(candidate: { readonly type: string; readonly conflictNotice: string | null }): boolean {
   return candidate.type === 'UserDirective' || candidate.type === 'UserDecision' || candidate.type === 'UserPreference' || candidate.conflictNotice !== null;
 }
 

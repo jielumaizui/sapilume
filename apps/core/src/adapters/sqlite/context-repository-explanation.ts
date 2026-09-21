@@ -12,6 +12,11 @@ import {
 import { parseRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
 import { parseRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
 import type { SqliteDatabase } from './database.js';
+import {
+  DecisionSupportExplanationSchema,
+  DecisionSupportFrameSchema,
+  type DecisionSupportExplanation,
+} from '../../modules/context/decision-support-receipt.js';
 
 export function evidenceReceiptShapeIsValid(state: ContextPackItem['evidenceState'], spans: ContextPackItem['evidenceSpans']): boolean {
   return state === 'PACKAGED' ? spans.length >= 1 : spans.length === 0;
@@ -73,6 +78,7 @@ export class SqliteContextExplanationReader {
       evidence_retrieval_mode: string | null;
       evidence_permission_id: string | null;
       evidence_permission_generation: number | null;
+      rendered_content: string;
     }>(
       `SELECT pack.pack_id, pack.pack_identity, pack.run_id, pack.native_turn_id,
               pack.truncated, pack.evaluated_at_ms,
@@ -88,7 +94,7 @@ export class SqliteContextExplanationReader {
               pack.evidence_answer_state, pack.evidence_answer_reason_code,
               pack.evidence_qualification_id, pack.evidence_binding_digest,
               pack.evidence_retrieval_mode, pack.evidence_permission_id,
-              pack.evidence_permission_generation
+              pack.evidence_permission_generation, pack.rendered_content
        FROM ct_context_packs AS pack
        JOIN ct_context_retrieval_traces AS trace ON trace.pack_id = pack.pack_id
        WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ?`,
@@ -267,6 +273,7 @@ export class SqliteContextExplanationReader {
       throw new ContextStateCorrupt();
     }
     const evidenceAnswer = historical ? storedEvidenceAnswer : validateEvidenceAnswer(storedEvidenceAnswer, retrievalTrace, [...items.values()]);
+    const decisionSupport = this.readDecisionSupport(pack);
     return {
       packId: pack.pack_id,
       packIdentity: pack.pack_identity,
@@ -279,7 +286,65 @@ export class SqliteContextExplanationReader {
       evidenceAnswer,
       selectedDecision: null,
       decisions,
+      ...(decisionSupport === undefined ? {} : { decisionSupport }),
     };
+  }
+
+  private readDecisionSupport(pack: {
+    readonly pack_id: string;
+    readonly pack_identity: string;
+    readonly run_id: string;
+    readonly rendered_content: string;
+  }): DecisionSupportExplanation | undefined {
+    const row = this.db.get<{ receipt_json: string; block_id: string | null; block_start: number | null; block_length: number | null }>(
+      'SELECT receipt_json, block_id, block_start, block_length FROM ct_p5_decision_frames WHERE pack_id = ?',
+      pack.pack_id,
+    );
+    if (row === undefined) return undefined;
+    const frame = DecisionSupportFrameSchema.safeParse(JSON.parse(row.receipt_json));
+    if (!frame.success) throw new ContextStateCorrupt();
+    const block =
+      row.block_id === null
+        ? null
+        : {
+            blockId: row.block_id,
+            content: pack.rendered_content.slice(row.block_start!, row.block_start! + row.block_length!),
+          };
+    if (
+      (block === null) !== (frame.data.reason !== 'INCLUDED') ||
+      (block !== null &&
+        (row.block_start === null ||
+          row.block_length === null ||
+          block.content.length !== row.block_length ||
+          row.block_start + row.block_length !== pack.rendered_content.length ||
+          !block.content.startsWith('Sapilume decision support:')))
+    ) {
+      throw new ContextStateCorrupt();
+    }
+    const handoffReported =
+      this.db.get(
+        `SELECT 1 FROM ar_context_delivery_results
+       WHERE run_id = ? AND context_pack_identity = ? AND handoff = 'REPORTED' LIMIT 1`,
+        pack.run_id,
+        pack.pack_identity,
+      ) !== undefined;
+    const rendered = this.db.get<{ block_id: string; rendered_at_ms: number }>(
+      'SELECT block_id, rendered_at_ms FROM ct_p5_render_receipts WHERE pack_id = ?',
+      pack.pack_id,
+    );
+    if (rendered !== undefined && rendered.block_id !== row.block_id) throw new ContextStateCorrupt();
+    const explanation = DecisionSupportExplanationSchema.safeParse({
+      frame: frame.data,
+      block,
+      presentation: {
+        packIncluded: block !== null,
+        handoffReported,
+        renderConfirmed: rendered !== undefined,
+        renderedAtMs: rendered?.rendered_at_ms ?? null,
+      },
+    });
+    if (!explanation.success) throw new ContextStateCorrupt();
+    return explanation.data;
   }
 
   private readEvidenceAnswer(pack: {

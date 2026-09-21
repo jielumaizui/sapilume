@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 44,
+  "schemaVersion": 45,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -876,6 +876,24 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "ct_p5_decision_frames",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Context",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_p5_render_receipts",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Context",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "ct_work_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -1458,6 +1476,15 @@
       "owner": "UserControl",
       "predicate": "EXACT_CURRENT_BUILD_SEED",
       "action": "PRESERVE_CURRENT_BUILD_SEED",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_p5_intervention_reservations",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "UserControl",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {

@@ -117,6 +117,8 @@ describe('JudgmentStandardProposalExtractor', () => {
       p5Revision: 1,
       judgmentStandardFormationEnabled: true,
       judgmentStandardFormationRevision: 1,
+      decisionSupportEnabled: false,
+      decisionSupportRevision: 0,
       restoreEpoch: 0,
     });
     mocks.sources.mockResolvedValue(sourcePage);
@@ -165,6 +167,8 @@ describe('JudgmentStandardProposalExtractor', () => {
       p5Revision: 0,
       judgmentStandardFormationEnabled: false,
       judgmentStandardFormationRevision: 0,
+      decisionSupportEnabled: false,
+      decisionSupportRevision: 0,
       restoreEpoch: 0,
     });
     await act(async () => root.render(<JudgmentStandardProposalExtractor locale="en" revision={0} onSubmitted={() => undefined} />));

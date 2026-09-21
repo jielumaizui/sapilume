@@ -20,6 +20,8 @@ const disabledSettings = {
   p5Revision: 0,
   judgmentStandardFormationEnabled: false,
   judgmentStandardFormationRevision: 0,
+  decisionSupportEnabled: false,
+  decisionSupportRevision: 0,
   restoreEpoch: 0,
 };
 const enabledSettings = {
@@ -27,6 +29,8 @@ const enabledSettings = {
   p5Revision: 1,
   judgmentStandardFormationEnabled: true,
   judgmentStandardFormationRevision: 1,
+  decisionSupportEnabled: false,
+  decisionSupportRevision: 0,
   restoreEpoch: 0,
 };
 

@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_02_IMPLEMENTED / P5_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0044 / CONNECTOR_V15`
+> 当前执行投影：`P5_03_IMPLEMENTED / P5_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0045 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_02_IMPLEMENTED","nextSlice":"P5_03_NOT_STARTED","migrationRange":"0001-0044","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_03_IMPLEMENTED","nextSlice":"P5_04_NOT_STARTED","migrationRange":"0001-0045","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -30,7 +30,7 @@ P5-00 只完成非规范事实冻结，没有改产品 standing、schema 或 run
 | 00 | 启动、边界与基线冻结 | IMPLEMENTED | 双仓身份、P4-09 用户裁决、架构/schema/owner、工具链、provider 公开合同与权限边界已冻结 |
 | 01 | 直接用户判断标准 | IMPLEMENTED | 结构化 `UserDecision` 的创建、纠正、Workshop/Hive 阅读、成熟度投影、proposal-only portable 与 0043 已完成本地全链验证 |
 | 02 | Evidence proposal、准入、成熟度、关系与基础 EvidenceGap | IMPLEMENTED | exact-purpose 本地 Source 提案只进 Workshop；结构门、关系/组合成熟度与标准 requirement gap 经 0044 原子持久化及全链验证 |
-| 03 | DecisionSituation、统一 Context selector 与诚实 presentation | NOT_STARTED | 未建 DecisionSituation、DecisionSupportBlock 或 presentation receipt |
+| 03 | DecisionSituation、统一 Context selector 与诚实 presentation | IMPLEMENTED | 0045 记录有界判断支持、独立handoff/render事实与共享干预预算；整链验收见§10 |
 | 04 | exact 自然语言反馈、UserReferenceFact 与 outcome 分离 | NOT_STARTED | 未建 judgment signal、UserReferenceFact 或 outcome 归因路径 |
 | 05 | 主动复盘、answer-first 与 finding→gap | NOT_STARTED | 无 review opportunity/finding、answer capture、worker 或 UI |
 | 06 | EvidenceGap 驱动的安全外部证据闭环 | NOT_STARTED | 无 Tavily credential、quota、request、result、Web Source 或 remote data-use consumer |
@@ -140,3 +140,20 @@ P5-02 没有添加第九 Module、第二 SQLite、第二业务状态 bridge、�
 第一次根测试与全局 mutation 并发时，原P4 remote Context fixture 在后台MODEL claim未真正settle时即耗尽30次瞬时轮询而失败；修复原fixture后独立根测试及覆盖率完整通过。第一次全E2E在P5 Inspector暴露内部challenge字段时失败；补上严格公开契约测试并修正原Workshop输出边界后，focused与整套101条浏览器链完整通过。这些失败均未作为最终绿色回执，且没有通过跳过、mock终态或第二读取路径绕开。
 
 P5-02只关闭合资格本地Evidence提案、结构门、准入/关系/成熟度投影和`STANDARD_REQUIREMENT`基础gap。canonical direct/explicit use signals尚待P5-04，故自动提案始终只在Workshop待用户审阅；P5-03 DecisionSituation/Context selector尚未实现。真实远程模型/Tavily、当前用户profile/内容、Keychain/launchd、Windows平台、push、actual reset、production signing、cutover和release均未调用或授权。下一切片为P5-03，须继续按当前架构、P5设计与计划实施。
+
+## 10. P5-03 本地闭合与验收边界
+
+本片以产品 `726e8c3f4dc7be11f1321feb570345717ddd0d18` / tree `196847cb40b6672a5e75cbc1e28a2f3b446068f5` 和蓝图 `22c5cf7862bcc98d00bd2998cf56c63c6de7574b` 为输入。下表记录实际 owner 改动；结果产品提交/tree与本文件 SHA-256 在蓝图 manifest 中单向登记。
+
+| 用户结果 | canonical owner 与真实消费 | 旧路径归零及反例 |
+| --- | --- | --- |
+| 明确选择/权衡/复核才出现有界判断支持 | Context request-local 版本化 DecisionSituation；现役单一 selector 的 top-40 候选、≤5 shortlist、≤2 render、≤3 exact EvidenceSpan 引用与同一 ContextPack | structured UserDecision 不再从普通 protected 行旁路输出；翻译/改写/控制/执行/多主题拒绝，P5 索引或 deadline 出错仅省略 block，不建立第二 selector 或 Cognition 写入 |
+| 反例与缺口优先、普通 Context 不丢 | Context 只读 Cognition current 标准、relation、gap，commit 事务复核 head/资格/权限；普通受保护 anchor 优先，challenge/missing 先于 support/tentative | 不用相似度单独认定标准、不伪造 EvidenceGap；低预算、settings/head 漂移、预算拒绝回落现有普通 Pack；远程回答过期的原降级路径保留有效 block 与一致的偏移回执 |
+| 默认关闭、共享干预预算 | UserControl 原 configuration CAS 扩 decision-support 开关；0045 的 `uc_p5_intervention_reservations` 在 Pack 事务内限制同会话/24h/滚动7天各1次 | 不建第二 settings/usage owner、P5-05 review 空状态或未来 cadence 引擎；失败 Pack 不消耗 reservation |
+| 诚实交付和受控渲染 | Context Pack/selection frame 记 exact refs、版本、纳入/排除及有界输出；AgentRuntime handoff 只报交付；Run Inspector 真正挂载后写 content-free renderer receipt | v15 六 adapter 继续同一文本链，不加 `shown=true`；handoff、离页、aborted 响应不代签 render；Hive/Workshop 只读同一投影，不另设渲染 owner |
+
+`0045_p5_decision_support.sql` SHA-256 为 `d23e54e8ff8ae71bd31f76db4096836c32cc67918f4339888dc23ad387ca64e3`；当前 restore 分类 registry SHA-256 为 `50ee3ff20ce8ba9f73cae744e8a9a87f36a40d09ad6372762fe915d9484eee10`。新三表均为设备本地事实，不进入 portable 可信内容；0045 是 forward-only，旧 binary 不能打开新 schema。本片不添加 P5-04 direct signal、P5-05 review 或 P5-06 搜索/provider consumer。
+
+本地验收以同一工作树代码为分母：锁定Node 24.19.0 / pnpm 10.30.3的source quality、strict typecheck、完整build与根test通过；Core 369个文件/2453条通过，Control Center 83个文件/512条通过，六connector与shared bridge同门通过。根coverage通过，critical alternate owners 30/30有效。完整浏览器E2E为102 PASS、9条既有Windows-only条件skip；根performance、portable与restore全门通过。Context/Inspector实链验证了Pack→native handoff→真正挂载后的render，handoff-only仍为render=false；三个P5首杀变异已在现役隔离runner中实际杀死。全局不变量门完整exit 0：28/28规则测试、146个可执行对抗行为文件、542/542个变异实际被杀死，45个活动migration、0个生产依赖SCC、0个大文件和旧路径命中。
+
+0045只新增Context判断frame、受控render receipt和UserControl intervention reservation三个本地表；没有新Module、第二selector、第二模型/搜索client、P5-04 signal、P5-05 review或P5-06 provider consumer。真实用户内容、远程模型/Tavily、平台、Keychain/launchd、push、actual reset、production signing、cutover与release不在本片授权或证据内。下一片为P5-04，按用户本次要求在P5-03闭合后暂停。

@@ -6,12 +6,14 @@ import {
   evidenceAnswerRetrievalMode,
 } from '../../../modules/context/evidence-answer-contract.js';
 import { RetrievalTraceResponseSchema } from './retrieval-trace.js';
+import { DecisionSupportExplanationSchema } from '../../../modules/context/decision-support-receipt.js';
 
 const ContextReasonCodeViewSchema = z.enum([
   'INCLUDED_APPLICABILITY_MATCH',
   'INCLUDED_TEMPORAL_MATCH',
   'INCLUDED_TASK_RELEVANT',
   'INCLUDED_USER_DIRECTIVE_PRIORITY',
+  'INCLUDED_JUDGMENT_SUPPORT',
   'EXCLUDED_APPLICABILITY_MISMATCH',
   'EXCLUDED_NOT_YET_EFFECTIVE',
   'EXCLUDED_TEMPORALLY_EXPIRED',
@@ -21,6 +23,8 @@ const ContextReasonCodeViewSchema = z.enum([
   'EXCLUDED_INFLUENCE_NOT_APPLICABLE',
   'EXCLUDED_LOW_RELEVANCE',
   'EXCLUDED_TRUNCATED_BY_BUDGET',
+  'EXCLUDED_PROTECTED_BUDGET',
+  'EXCLUDED_JUDGMENT_LANE',
   'TYPE_CAP_APPLIED',
   'DUPLICATE_REINFORCED',
   'SOURCE_ROLE_LIMIT_APPLIED',
@@ -100,6 +104,7 @@ export const ContextPackExplanationResponseSchema = z
     evidenceAnswer: z.union([EvidenceAnswerResponseSchema, z.object({ kind: z.literal('UNAVAILABLE_HISTORICAL') }).strict()]),
     selectedDecision: ContextExplanationDecisionResponseSchema.nullable(),
     decisions: z.array(ContextExplanationDecisionResponseSchema).max(100),
+    decisionSupport: DecisionSupportExplanationSchema.optional(),
   })
   .strict()
   .superRefine((explanation, context) => {
@@ -147,6 +152,16 @@ export const ContextPackExplanationResponseSchema = z
     }
   });
 export type ContextPackExplanationResponse = z.infer<typeof ContextPackExplanationResponseSchema>;
+
+export const ContextRenderReceiptCommandSchema = z
+  .object({
+    blockId: z.string().regex(/^[a-f0-9]{64}$/u),
+    rendererGeneration: z.number().int().positive(),
+  })
+  .strict();
+export const ContextRenderReceiptResponseSchema = z.object({ state: z.enum(['RECORDED', 'ALREADY_RECORDED']) }).strict();
+export type ContextRenderReceiptCommand = z.infer<typeof ContextRenderReceiptCommandSchema>;
+export type ContextRenderReceiptResponse = z.infer<typeof ContextRenderReceiptResponseSchema>;
 
 export const EvidenceAnswerQualificationStatusResponseSchema = EvidenceQaQualificationStatusSchema;
 export type EvidenceAnswerQualificationStatusResponse = z.infer<typeof EvidenceAnswerQualificationStatusResponseSchema>;

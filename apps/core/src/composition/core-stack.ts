@@ -35,7 +35,7 @@ import {
 } from '../modules/cognition/cognition-contract.js';
 import type { CognitionQuality } from '../modules/cognition/cognition-quality.js';
 import type { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
-import { Context } from '../modules/context/context.js';
+import type { Context } from '../modules/context/context.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -64,6 +64,7 @@ import { buildCognitionQuality } from './cognition-quality-composition.js';
 import { buildCognitionVectorGeneration } from './cognition-vector-composition.js';
 import { buildEvolutionStack } from './core-evolution-composition.js';
 import { buildP5Stack } from './core-p5-composition.js';
+import { buildContext } from './core-context-composition.js';
 import { buildConfigurationStack } from './core-stack-configuration.js';
 import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
 import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
@@ -559,22 +560,17 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     policyPayloadDigest: () => baselineBehaviorDigest,
     allowActiveLlm: (profileId, generation) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
   });
-  const context = new Context({
+  const context = buildContext({
+    database,
     repository: contextRepository,
-    activeLlmProfile: () => {
-      const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
-      return active === undefined ? null : { profileId: active.profileId, generation: active.generation };
-    },
+    p5Settings,
+    judgmentStandards,
+    userControl,
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
     evidenceAnswer,
     retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
-    nowMs: () => Date.now(),
-    deadlineNowMs: () => performance.now(),
   });
-  contextRepository.recoverInterruptedRoutePrepares();
-  // Context maintenance never writes from the delivery prepare path.
-  context.purgeExpired();
   const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, () => evolution);
   const evolutionStack = buildEvolutionStack({
     database,

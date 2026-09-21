@@ -13,6 +13,7 @@ import type {
 } from '../../modules/context/context-contract.js';
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
+import { persistDecisionSupportFrame } from './context-repository-decision-support.js';
 import { canonicalRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
 import { canonicalRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
 import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -61,6 +62,36 @@ export class SqliteContextRepository implements ContextRepository {
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
+  }
+
+  recordDecisionRender(input: {
+    readonly packId: string;
+    readonly blockId: string;
+    readonly rendererGeneration: number;
+    readonly renderedAtMs: number;
+  }): 'RECORDED' | 'ALREADY_RECORDED' | 'NOT_CURRENT' {
+    return this.db.transaction(() => {
+      const frame = this.db.get<{ block_id: string; receipt_block_id: string | null }>(
+        `SELECT frame.block_id, receipt.block_id AS receipt_block_id
+         FROM ct_p5_decision_frames AS frame
+         JOIN ct_context_packs AS pack ON pack.pack_id = frame.pack_id
+         LEFT JOIN ct_p5_render_receipts AS receipt ON receipt.pack_id = frame.pack_id
+         WHERE frame.pack_id = ? AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ?`,
+        input.packId,
+        input.renderedAtMs,
+      );
+      if (frame === undefined || frame.block_id === null || frame.block_id !== input.blockId) return 'NOT_CURRENT';
+      if (frame.receipt_block_id !== null) return frame.receipt_block_id === input.blockId ? 'ALREADY_RECORDED' : 'NOT_CURRENT';
+      this.db.run(
+        `INSERT INTO ct_p5_render_receipts (pack_id, block_id, surface_subject, renderer_generation, rendered_at_ms)
+         VALUES (?, ?, 'RUN_INSPECTOR', ?, ?)`,
+        input.packId,
+        input.blockId,
+        input.rendererGeneration,
+        input.renderedAtMs,
+      );
+      return 'RECORDED';
+    });
   }
 
   bindLiveQuery(input: { runId: string; nativeTurnId: string; taskText: string; currentCwd: string | null }): ContextQueryBinding {
@@ -235,7 +266,19 @@ export class SqliteContextRepository implements ContextRepository {
       owner.context_watermark !== prepared.contextWatermark
     )
       return 'INDEX_STALE';
-    const checkedRefs = prepared.selectionFrame?.candidates ?? prepared.items;
+    const checkedRefs = [
+      ...new Map([
+        ...(prepared.selectionFrame?.candidates ?? prepared.items).map(
+          (item) => [item.revisionId, { cognitionId: item.cognitionId, revisionId: item.revisionId }] as const,
+        ),
+        ...(prepared.decisionSupport?.block?.standards ?? []).map(
+          (item) => [item.revisionId, { cognitionId: item.cognitionId, revisionId: item.revisionId }] as const,
+        ),
+        ...[...(prepared.decisionSupport?.block?.challengeItems ?? []), ...(prepared.decisionSupport?.block?.supportItems ?? [])].map(
+          (item) => [item.evidenceRevisionId, { cognitionId: item.evidenceCognitionId, revisionId: item.evidenceRevisionId }] as const,
+        ),
+      ]).values(),
+    ];
     if (checkedRefs.length === 0) return 'OK';
     const refs = JSON.stringify(
       checkedRefs.map((item) => ({
@@ -329,6 +372,7 @@ export class SqliteContextRepository implements ContextRepository {
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.permissionId,
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.permissionGeneration,
     );
+    persistDecisionSupportFrame(this.db, prepared);
     if (prepared.selectionFrame !== undefined) {
       if (prepared.selectionFrame.candidates.length > 80) throw new ContextStateCorrupt();
       const { queryBinding, ...metadata } = prepared.selectionFrame;

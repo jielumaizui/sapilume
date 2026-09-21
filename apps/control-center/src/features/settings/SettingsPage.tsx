@@ -10,6 +10,7 @@ import { useUiPreferences } from '../../preferences/UiPreferencesProvider';
 import type { ReduceMotionPreference, TextScale, ThemePreference } from '../../preferences/ui-preferences';
 import { useSession } from '../../session/SessionProvider';
 import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
+import { DecisionSupportSettings } from './DecisionSupportSettings';
 import { ModelRolesPanel } from './ModelRolesPanel';
 import { HelpPanel } from '../help/HelpPanel';
 import styles from './settings.module.css';
@@ -123,6 +124,7 @@ export default function SettingsPage({
       </section>
 
       <ModelRolesPanel locale={locale} platform={session.platform} />
+      <DecisionSupportSettings locale={locale} />
       <ConfigurationCatalogPanel locale={locale} />
       <HelpPanel locale={locale} platform={session.platform.kind} />
 

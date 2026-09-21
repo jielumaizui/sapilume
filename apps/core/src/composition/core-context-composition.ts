@@ -1,0 +1,40 @@
+import { SqliteP5InterventionBudget } from '../adapters/sqlite/p5-intervention-budget.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
+import type { JudgmentStandards } from '../modules/cognition/judgment-standards.js';
+import { Context } from '../modules/context/context.js';
+import type { ContextDependencies } from '../modules/context/context-contract.js';
+import type { P5Settings } from '../modules/user-control/p5-settings.js';
+import type { UserControl } from '../modules/user-control/user-control.js';
+
+export function buildContext(input: {
+  readonly database: SqliteDatabase;
+  readonly repository: SqliteContextRepository;
+  readonly p5Settings: P5Settings;
+  readonly judgmentStandards: JudgmentStandards;
+  readonly userControl: UserControl;
+  readonly selector: ContextDependencies['selector'];
+  readonly evidencePackager: ContextDependencies['evidencePackager'];
+  readonly evidenceAnswer: ContextDependencies['evidenceAnswer'];
+  readonly retentionDays: ContextDependencies['retentionDays'];
+}): Context {
+  const context = new Context({
+    repository: input.repository,
+    interventionBudget: new SqliteP5InterventionBudget(input.database),
+    p5Settings: input.p5Settings,
+    judgmentStandards: input.judgmentStandards,
+    activeLlmProfile: () => {
+      const active = input.userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
+      return active === undefined ? null : { profileId: active.profileId, generation: active.generation };
+    },
+    selector: input.selector,
+    evidencePackager: input.evidencePackager,
+    evidenceAnswer: input.evidenceAnswer,
+    retentionDays: input.retentionDays,
+    nowMs: () => Date.now(),
+    deadlineNowMs: () => performance.now(),
+  });
+  input.repository.recoverInterruptedRoutePrepares();
+  context.purgeExpired();
+  return context;
+}

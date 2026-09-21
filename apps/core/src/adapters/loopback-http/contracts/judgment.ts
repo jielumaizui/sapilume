@@ -62,6 +62,8 @@ export const P5SettingsResponseSchema = z
     p5Revision: z.number().int().nonnegative(),
     judgmentStandardFormationEnabled: z.boolean(),
     judgmentStandardFormationRevision: z.number().int().nonnegative(),
+    decisionSupportEnabled: z.boolean(),
+    decisionSupportRevision: z.number().int().nonnegative(),
     restoreEpoch: z.number().int().nonnegative(),
   })
   .strict();
@@ -72,8 +74,11 @@ export const ConfigureP5SettingsRequestSchema = z
     judgmentStandardFormationEnabled: z.boolean(),
     expectedP5Revision: z.number().int().nonnegative(),
     expectedJudgmentStandardFormationRevision: z.number().int().nonnegative(),
+    decisionSupportEnabled: z.boolean().optional(),
+    expectedDecisionSupportRevision: z.number().int().nonnegative().optional(),
   })
-  .strict();
+  .strict()
+  .refine((value) => (value.decisionSupportEnabled === undefined) === (value.expectedDecisionSupportRevision === undefined));
 
 export type CreateJudgmentStandardRequest = z.infer<typeof CreateJudgmentStandardRequestSchema>;
 export type CorrectJudgmentStandardRequest = z.infer<typeof CorrectJudgmentStandardRequestSchema>;

@@ -181,6 +181,14 @@ export class JudgmentStandards {
     return stored === null ? null : this.view(stored);
   }
 
+  isStructuredRevision(revisionId: string): boolean {
+    return this.dependencies.store.isStructuredRevision(revisionId);
+  }
+
+  currentEvidenceRelations(revisionId: string) {
+    return this.dependencies.store.currentEvidenceRelations(revisionId);
+  }
+
   readOperationResult(operationId: string): JudgmentStandardView | null {
     const stored = this.dependencies.store.findByOperationId(operationId);
     return stored === null ? null : this.view(stored);

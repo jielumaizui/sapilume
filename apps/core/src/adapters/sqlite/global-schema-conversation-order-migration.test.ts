@@ -17,7 +17,7 @@ import { runMigrations } from './migrations.js';
 
 const directories: string[] = [];
 const databases = new Set<SqliteDatabase>();
-const currentMigrationsAfterConversationOrder = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44];
+const currentMigrationsAfterConversationOrder = [33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45];
 afterEach(() =>
   runAllCleanups('conversation order fixture cleanup failed', [
     ...[...databases].map((database) => () => {

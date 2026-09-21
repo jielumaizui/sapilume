@@ -139,8 +139,15 @@
     ]
   },
   "apps/control-center/src/features/settings/SettingsPage.tsx": {
-    "sourceSha256": "a8242af219f18bac8eccca735694b9b3d0ae29f7c42da7de8d867ab39e66fea0",
+    "sourceSha256": "ace784b74114443f83639bdfeba5292998bdd318d6d84de43bc7f4ba1b47f2ba",
     "evidence": [
+      {
+        "path": "tests/e2e/p5-decision-support.spec.ts",
+        "assertionMarkers": [
+          "await page.getByRole('button', { name: 'Enable decision support', exact: true }).click();",
+          "await expect(page.getByRole('button', { name: 'Disable decision support', exact: true })).toBeVisible();"
+        ]
+      },
       {
         "path": "tests/e2e/f1-model-profile.spec.ts",
         "assertionMarkers": [

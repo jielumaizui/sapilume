@@ -1,7 +1,4 @@
-import {
-  type EvidenceAnswerQualificationStatusResponse,
-  EvidenceAnswerQualificationStatusResponseSchema,
-} from '@sapilume/core/control-center/context-contract';
+import type { EvidenceAnswerQualificationStatusResponse } from '@sapilume/core/control-center/context-contract';
 import { AgentsCommandResponseSchema } from '@sapilume/core/control-center/system-contract';
 import {
   ConfigurationCatalogResponseSchema,
@@ -169,13 +166,14 @@ export class UserControlClient {
     );
   }
 
-  evidenceAnswerQualificationStatus(signal?: AbortSignal): Promise<EvidenceAnswerQualificationStatusResponse> {
+  async evidenceAnswerQualificationStatus(signal?: AbortSignal): Promise<EvidenceAnswerQualificationStatusResponse> {
+    const { EvidenceAnswerQualificationStatusResponseSchema } = await import('@sapilume/core/control-center/context-contract');
     return this.transport.read(EvidenceAnswerQualificationStatusResponseSchema, '/api/v1/evidence-answer/qualification', undefined, signal);
   }
 
   qualifyEvidenceAnswer(modelIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS'): Promise<EvidenceAnswerQualificationStatusResponse> {
     return this.transport.enqueueCommand('evidence-answer-qualification', async () =>
-      EvidenceAnswerQualificationStatusResponseSchema.parse(
+      (await import('@sapilume/core/control-center/context-contract')).EvidenceAnswerQualificationStatusResponseSchema.parse(
         await this.transport.command('/api/v1/evidence-answer/qualification', {
           modelIdentityKind,
         }),
