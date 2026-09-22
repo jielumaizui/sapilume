@@ -170,6 +170,10 @@ export class SourceRunFeedback {
     return this.findVersionedCommand(userId, 'JUDGMENT_STANDARD_COMMAND', commandId);
   }
 
+  findJudgmentReviewAnswer(userId: string, commandId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, 'JUDGMENT_REVIEW_ANSWER', commandId);
+  }
+
   readEvolutionCorrection(commandId: string): string | null {
     const payload = this.repository.readEvolutionCorrectionBody(commandId);
     if (payload === null) return null;
@@ -264,6 +268,7 @@ export class SourceRunFeedback {
     readonly controlledInputId?: string;
     readonly correctionId?: string;
     readonly judgmentStandardCommandId?: string;
+    readonly judgmentReviewAnswerId?: string;
     readonly expectedFeedbackRevision?: number;
     readonly fingerprint?: string;
   }): { readonly record: RunFeedbackSourceRecord; readonly created: boolean } {
@@ -277,6 +282,7 @@ export class SourceRunFeedback {
         input.controlledInputId,
         input.correctionId,
         input.judgmentStandardCommandId,
+        input.judgmentReviewAnswerId,
       ].filter((id) => id !== undefined).length > 1
     ) {
       throw new RunFeedbackInvalid('Ambiguous typed command');
@@ -319,10 +325,15 @@ export class SourceRunFeedback {
       typedIdentity = input.judgmentStandardCommandId;
       typedOrigin = 'JUDGMENT_STANDARD_COMMAND';
       previous = this.findJudgmentStandardCommand(input.userId, input.judgmentStandardCommandId);
+    } else if (input.judgmentReviewAnswerId !== undefined) {
+      typedKind = 'JUDGMENT_REVIEW_ANSWER_V1';
+      typedIdentity = input.judgmentReviewAnswerId;
+      typedOrigin = 'JUDGMENT_REVIEW_ANSWER';
+      previous = this.findJudgmentReviewAnswer(input.userId, input.judgmentReviewAnswerId);
     }
     const typed = typedKind !== 'PLAIN';
     let textSha256: string;
-    if (typedKind === 'COGNITION_CORRECTION_V1' || typedKind === 'JUDGMENT_STANDARD_COMMAND_V1') {
+    if (typedKind === 'COGNITION_CORRECTION_V1' || typedKind === 'JUDGMENT_STANDARD_COMMAND_V1' || typedKind === 'JUDGMENT_REVIEW_ANSWER_V1') {
       if (typedIdentity !== input.commandId) throw new RunFeedbackInvalid('Cognition source must name its exact command');
       textSha256 = this.textSha256(input.text);
     } else if (typed) {
@@ -369,11 +380,15 @@ export class SourceRunFeedback {
       typed &&
       typedKind !== 'COGNITION_CORRECTION_V1' &&
       typedKind !== 'JUDGMENT_STANDARD_COMMAND_V1' &&
+      typedKind !== 'JUDGMENT_REVIEW_ANSWER_V1' &&
       (previous?.revisionSeq ?? 0) !== input.expectedFeedbackRevision
     )
       throw new RunFeedbackConflict();
     const existing = typed ? (previous?.record ?? null) : this.find(input.userId, input.commandId);
-    if ((typedKind === 'COGNITION_CORRECTION_V1' || typedKind === 'JUDGMENT_STANDARD_COMMAND_V1') && existing !== null) {
+    if (
+      (typedKind === 'COGNITION_CORRECTION_V1' || typedKind === 'JUDGMENT_STANDARD_COMMAND_V1' || typedKind === 'JUDGMENT_REVIEW_ANSWER_V1') &&
+      existing !== null
+    ) {
       if (existing.sourceId !== input.sourceId || existing.textSha256 !== textSha256 || existing.lifecycleState !== 'ACTIVE') throw new RunFeedbackConflict();
       return { record: existing, created: false };
     }
@@ -397,13 +412,15 @@ export class SourceRunFeedback {
               displayName:
                 input.judgmentStandardCommandId !== undefined
                   ? 'Judgment standard command'
-                  : input.correctionId !== undefined
-                    ? 'Cognition correction'
-                    : input.controlledInputId !== undefined
-                      ? 'Controlled Context input'
-                      : input.nudgeFeedbackId === undefined
-                        ? 'Run feedback'
-                        : 'Improvement feedback',
+                  : input.judgmentReviewAnswerId !== undefined
+                    ? 'Judgment review answer'
+                    : input.correctionId !== undefined
+                      ? 'Cognition correction'
+                      : input.controlledInputId !== undefined
+                        ? 'Controlled Context input'
+                        : input.nudgeFeedbackId === undefined
+                          ? 'Run feedback'
+                          : 'Improvement feedback',
               observedPathHint: null,
             },
           })

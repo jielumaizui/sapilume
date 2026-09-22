@@ -6,11 +6,14 @@ import {
   cognitionJudgmentStandardBatchIssue,
   CognitionModelPermanentFailure,
   CognitionModelTransientFailure,
+  CognitionReviewResultSchema,
   type CognitionInterpretationBatch,
   type CognitionModelCallOptions,
   type CognitionModelPort,
   type CognitionModelRequest,
   type CognitionModelResult,
+  type CognitionReviewRequest,
+  type CognitionReviewResult,
 } from '../../modules/cognition/cognition-model-port.js';
 import { CognitionInterpretationBatchSchema, createCognitionInterpretationBatchJsonSchema } from './model-output-schema.js';
 import { buildCognitionPrompt, type ChatMessage } from './cognition-prompt-builder.js';
@@ -111,6 +114,75 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
     ) {
       throw new CognitionModelPermanentFailure('MODEL_ENDPOINT_INVALID', 'the shared attempt budget and structured repair bound are outside their ranges');
     }
+  }
+
+  async review(request: CognitionReviewRequest, options: CognitionModelCallOptions): Promise<CognitionReviewResult> {
+    const envelope = await postOpenAiCompatibleJson(
+      this.adapterConfig,
+      {
+        model: this.adapterConfig.modelId,
+        messages: [
+          {
+            role: 'system',
+            content: 'JUDGMENT_REVIEW: use only the exact USER answer and listed target. Return bounded JSON; do not change standards or invent evidence.',
+          },
+          { role: 'user', content: JSON.stringify({ modelPurpose: 'JUDGMENT_REVIEW', ...request }) },
+        ],
+        temperature: 0,
+        stream: false,
+        max_tokens: this.adapterConfig.outputBudgetTokens,
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'sapilume_judgment_review',
+            strict: true,
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              required: ['items'],
+              properties: {
+                items: {
+                  type: 'array',
+                  minItems: 1,
+                  maxItems: 8,
+                  items: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['kind', 'requirementOrdinal'],
+                    properties: {
+                      kind: { type: 'string', enum: ['SUPPORT', 'CHALLENGE', 'MISSING', 'OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT'] },
+                      requirementOrdinal: { type: ['integer', 'null'], minimum: 0, maximum: 7 },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      options,
+      this.adapterConfig.inputBudgetTokens,
+    );
+    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
+    if (!parsedEnvelope.success || parsedEnvelope.data.model !== this.adapterConfig.modelId)
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the review response lacked its configured model identity');
+    let content: unknown;
+    try {
+      content = JSON.parse(parsedEnvelope.data.choices[0]?.message.content ?? '');
+    } catch {
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the review response was not JSON');
+    }
+    const parsed = CognitionReviewResultSchema.safeParse(content);
+    if (
+      !parsed.success ||
+      parsed.data.items.some(
+        (item) =>
+          (item.requirementOrdinal !== null && item.requirementOrdinal >= request.evidenceRequirements.length) ||
+          (request.target.kind === 'OUTCOME_REF' && !['OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT'].includes(item.kind)),
+      )
+    )
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the review finding exceeded its frozen target or requirement window');
+    return parsed.data;
   }
 
   async interpret(request: CognitionModelRequest, options: CognitionModelCallOptions): Promise<CognitionModelResult> {

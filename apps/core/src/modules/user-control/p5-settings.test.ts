@@ -23,6 +23,10 @@ describe('P5Settings', () => {
       judgmentStandardFormationRevision: 0,
       decisionSupportEnabled: false,
       decisionSupportRevision: 0,
+      proactiveReviewEnabled: false,
+      proactiveReviewRevision: 0,
+      disabledReviewKinds: [],
+      disabledReviewKindsRevision: 0,
     });
   });
 
@@ -42,6 +46,10 @@ describe('P5Settings', () => {
       judgmentStandardFormationRevision: 1,
       decisionSupportEnabled: false,
       decisionSupportRevision: 0,
+      proactiveReviewEnabled: false,
+      proactiveReviewRevision: 0,
+      disabledReviewKinds: [],
+      disabledReviewKindsRevision: 0,
     });
 
     expect(() =>
@@ -97,5 +105,39 @@ describe('P5Settings', () => {
         expectedDecisionSupportRevision: 0,
       }),
     ).toMatchObject({ p5Revision: 0, judgmentStandardFormationRevision: 0, decisionSupportRevision: 0 });
+  });
+
+  it('persists disabled review kinds with their own CAS revision and rejects duplicates', () => {
+    const fixture = settings();
+    expect(
+      fixture.settings.configure({
+        p5Enabled: false,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 0,
+        expectedJudgmentStandardFormationRevision: 0,
+        disabledReviewKinds: ['OUTCOME', 'CONTESTED'],
+        expectedDisabledReviewKindsRevision: 0,
+      }),
+    ).toMatchObject({ disabledReviewKinds: ['CONTESTED', 'OUTCOME'], disabledReviewKindsRevision: 1 });
+    expect(() =>
+      fixture.settings.configure({
+        p5Enabled: false,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 0,
+        expectedJudgmentStandardFormationRevision: 0,
+        disabledReviewKinds: ['CONTESTED'],
+        expectedDisabledReviewKindsRevision: 0,
+      }),
+    ).toThrow(ConfigurationRevisionConflict);
+    expect(() =>
+      fixture.settings.configure({
+        p5Enabled: false,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 0,
+        expectedJudgmentStandardFormationRevision: 0,
+        disabledReviewKinds: ['OUTCOME', 'OUTCOME'],
+        expectedDisabledReviewKindsRevision: 1,
+      }),
+    ).toThrow();
   });
 });

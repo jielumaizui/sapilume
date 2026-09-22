@@ -3,10 +3,11 @@ import { z } from 'zod';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { ApplicabilityProfileSchema } from './cognition-domain-contract.js';
 import {
-  StandardRequirementGapTargetSchema,
+  EvidenceGapTargetSchema,
   type EvidenceGapRecord,
   type EvidenceGapSourceCutRef,
   type StandardRequirementGapTarget,
+  type ReviewFindingItemGapTarget,
 } from './evidence-gap-contract.js';
 import { JudgmentStandardPayloadV1Schema } from './judgment-standard-contract.js';
 
@@ -28,7 +29,7 @@ export function evidenceGapSourceCutDigest(refs: readonly EvidenceGapSourceCutRe
 }
 
 export function evidenceGapIdentity(input: {
-  readonly target: StandardRequirementGapTarget;
+  readonly target: StandardRequirementGapTarget | ReviewFindingItemGapTarget;
   readonly requirement: EvidenceGapRecord['requirement'];
   readonly applicability: EvidenceGapRecord['applicability'];
   readonly causalRootRef: string;
@@ -36,7 +37,7 @@ export function evidenceGapIdentity(input: {
   return createHash('sha256')
     .update(
       canonicalJsonScj1({
-        target: StandardRequirementGapTargetSchema.parse(input.target),
+        target: EvidenceGapTargetSchema.parse(input.target),
         requirement: JudgmentStandardPayloadV1Schema.shape.evidenceRequirements.element.parse(input.requirement),
         applicability: ApplicabilityProfileSchema.parse(input.applicability),
         causalRootRef: z.string().min(1).max(512).parse(input.causalRootRef),

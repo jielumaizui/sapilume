@@ -106,6 +106,7 @@ export class SourceDeletionCommandCoordinator {
       readonly transact: <T>(operation: () => T) => T;
       readonly dataLifecycle: DataLifecycle;
       readonly cognition: SourceCascadeCognitionPort;
+      readonly judgmentReviews?: { invalidateForSource(sourceId: string, nowMs: number): number };
       readonly sourceEvidence: SourceEvidence;
       readonly activitySupport: ActivitySupportProjection;
     },
@@ -265,6 +266,7 @@ export class SourceDeletionCommandCoordinator {
         inputDigest: preview.candidateDigest,
         createdAtMs: nowMs,
       });
+      this.dependencies.judgmentReviews?.invalidateForSource(input.sourceId, nowMs);
       const pending = this.dependencies.sourceEvidence.markSourceDeletePending(input.sourceId, preview.sourceGeneration);
       const deletion = this.dependencies.dataLifecycle.beginSourceDeletion(
         input.sourceId,
@@ -285,6 +287,7 @@ export class SourceDeletionCommandCoordinator {
       if (target.sourceGeneration !== input.expectedSourceGeneration) {
         throw new SourceDeletionTargetStale(input.sourceId, input.expectedSourceGeneration, target.sourceGeneration);
       }
+      this.dependencies.judgmentReviews?.invalidateForSource(input.sourceId, Date.now());
       const pending = this.dependencies.sourceEvidence.markSourceDeletePending(input.sourceId, input.expectedSourceGeneration);
       return this.dependencies.dataLifecycle.beginSourceDeletion(input.sourceId, pending.sourceGeneration);
     });

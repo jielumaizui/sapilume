@@ -16,6 +16,9 @@ interface EvidenceGapRow {
   gap_id: string;
   judgment_revision_id: string;
   requirement_ordinal: number;
+  target_kind: 'STANDARD_REQUIREMENT' | 'REVIEW_FINDING_ITEM';
+  review_finding_id: string | null;
+  finding_item_ordinal: number | null;
   requirement_json: string;
   applicability_json: string;
   state: string;
@@ -87,9 +90,58 @@ export class SqliteCognitionEvidenceGapStore {
     return this.require(gapId);
   }
 
+  ensureReviewFindingItem(input: {
+    readonly judgmentRevisionId: string;
+    readonly reviewFindingId: string;
+    readonly findingItemOrdinal: number;
+    readonly requirementOrdinal: number;
+    readonly requirement: EvidenceGapRecord['requirement'];
+    readonly applicability: EvidenceGapRecord['applicability'];
+    readonly sourceCutDigest: string;
+    readonly causalRootRef: string;
+    readonly createdAtMs: number;
+  }): EvidenceGapRecord {
+    const target = {
+      kind: 'REVIEW_FINDING_ITEM' as const,
+      judgmentRevisionId: input.judgmentRevisionId,
+      reviewFindingId: input.reviewFindingId,
+      findingItemOrdinal: input.findingItemOrdinal,
+      requirementOrdinal: input.requirementOrdinal,
+    };
+    const requirement = JudgmentStandardPayloadV1Schema.shape.evidenceRequirements.element.parse(input.requirement);
+    const applicability = ApplicabilityProfileSchema.parse(input.applicability);
+    const identity = evidenceGapIdentity({ target, requirement, applicability, causalRootRef: input.causalRootRef });
+    const existing = this.db.get<EvidenceGapRow>('SELECT * FROM cg_evidence_gaps WHERE gap_identity = ?', identity);
+    if (existing !== undefined) return this.decode(existing);
+    const gapId = randomUUID();
+    this.db.run(
+      `INSERT INTO cg_evidence_gaps (
+         gap_id, gap_identity, target_kind, judgment_revision_id, requirement_ordinal,
+         review_finding_id, finding_item_ordinal, requirement_json, applicability_json, state,
+         source_cut_digest, causal_root_ref, generation, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, 'REVIEW_FINDING_ITEM', ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, 1, ?, ?)`,
+      gapId,
+      identity,
+      target.judgmentRevisionId,
+      target.requirementOrdinal,
+      target.reviewFindingId,
+      target.findingItemOrdinal,
+      JSON.stringify(requirement),
+      JSON.stringify(applicability),
+      input.sourceCutDigest,
+      input.causalRootRef,
+      input.createdAtMs,
+      input.createdAtMs,
+    );
+    return this.require(gapId);
+  }
+
   listForJudgmentRevision(judgmentRevisionId: string): readonly EvidenceGapRecord[] {
     return this.db
-      .all<EvidenceGapRow>('SELECT * FROM cg_evidence_gaps WHERE judgment_revision_id = ? ORDER BY requirement_ordinal', judgmentRevisionId)
+      .all<EvidenceGapRow>(
+        "SELECT * FROM cg_evidence_gaps WHERE judgment_revision_id = ? AND target_kind = 'STANDARD_REQUIREMENT' ORDER BY requirement_ordinal",
+        judgmentRevisionId,
+      )
       .map((row) => this.decode(row));
   }
 
@@ -158,7 +210,7 @@ export class SqliteCognitionEvidenceGapStore {
 
   private findByTarget(judgmentRevisionId: string, requirementOrdinal: number): EvidenceGapRecord | null {
     const row = this.db.get<EvidenceGapRow>(
-      'SELECT * FROM cg_evidence_gaps WHERE judgment_revision_id = ? AND requirement_ordinal = ?',
+      "SELECT * FROM cg_evidence_gaps WHERE judgment_revision_id = ? AND requirement_ordinal = ? AND target_kind = 'STANDARD_REQUIREMENT'",
       judgmentRevisionId,
       requirementOrdinal,
     );
@@ -179,11 +231,20 @@ export class SqliteCognitionEvidenceGapStore {
   private decode(row: EvidenceGapRow): EvidenceGapRecord {
     const parsed = EvidenceGapRecordSchema.safeParse({
       gapId: row.gap_id,
-      target: {
-        kind: 'STANDARD_REQUIREMENT',
-        judgmentRevisionId: row.judgment_revision_id,
-        requirementOrdinal: row.requirement_ordinal,
-      },
+      target:
+        row.target_kind === 'REVIEW_FINDING_ITEM'
+          ? {
+              kind: 'REVIEW_FINDING_ITEM',
+              judgmentRevisionId: row.judgment_revision_id,
+              reviewFindingId: row.review_finding_id,
+              findingItemOrdinal: row.finding_item_ordinal,
+              requirementOrdinal: row.requirement_ordinal,
+            }
+          : {
+              kind: 'STANDARD_REQUIREMENT',
+              judgmentRevisionId: row.judgment_revision_id,
+              requirementOrdinal: row.requirement_ordinal,
+            },
       requirement: JSON.parse(row.requirement_json),
       applicability: JSON.parse(row.applicability_json),
       state: row.state,

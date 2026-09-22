@@ -258,7 +258,8 @@ export type UserCommandTypedKind =
   | 'NUDGE_FEEDBACK_V1'
   | 'CONTROLLED_CONTEXT_INPUT'
   | 'COGNITION_CORRECTION_V1'
-  | 'JUDGMENT_STANDARD_COMMAND_V1';
+  | 'JUDGMENT_STANDARD_COMMAND_V1'
+  | 'JUDGMENT_REVIEW_ANSWER_V1';
 
 /** SourceEvidence persistence seam, including its projection watermark and change receipt integration. */
 export interface SourceEvidenceRepository extends SourceDirectoryRepository, SourceHistoryRepository {

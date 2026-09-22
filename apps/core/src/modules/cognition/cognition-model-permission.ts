@@ -9,7 +9,10 @@ import {
 import type { CognitionModelResolution } from './cognition-persistence-contract.js';
 
 /** Pure encoding of the exact DataLifecycle question for one LLM resolution. */
-export function cognitionModelPermissionScope(model: CognitionModelResolution, modelPurpose: CognitionModelPurpose = COGNITION_INTERPRETATION_MODEL_PURPOSE) {
+export function cognitionModelPermissionScope(
+  model: CognitionModelResolution,
+  modelPurpose: CognitionModelPurpose | 'JUDGMENT_REVIEW' = COGNITION_INTERPRETATION_MODEL_PURPOSE,
+) {
   return exactDataUseScope({
     processingLocation: 'REMOTE',
     provider: model.profileId,

@@ -60,6 +60,7 @@ import type { ReadModelMaintenance } from '../support/read-models/read-model-mai
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { buildAgentAdapterStack } from './agent-adapter-stack.js';
 import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
+import { buildCognitionFailureReporting } from './cognition-failure-reporting.js';
 import { createCognitionModelPreviewResolver, createCognitionModelResolver } from './cognition-model-resolver.js';
 import { buildCognitionQuality } from './cognition-quality-composition.js';
 import { buildCognitionVectorGeneration } from './cognition-vector-composition.js';
@@ -326,6 +327,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     jitterRatio: config.durableWorkJitterRatio.value,
   });
   const { activityLog, needsAttention, supportProjection } = createSupportProjection(database);
+  const cognitionFailures = buildCognitionFailureReporting(needsAttention, supportProjection);
   const failureProjection = buildFailureProjection({
     dataLifecycle,
     sourceEvidence,
@@ -400,20 +402,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     projectionSource: (): CognitionLexicalProjectionPort => cognition,
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    onTerminalFailure: (failure) => {
-      needsAttention.open(
-        'LEXICAL_PROJECTION_STALE',
-        'cognition-lexical-index',
-        `lexical projection work exhausted bounded retries (${failure.errorCode}); the index rebuilds in the background`,
-      );
-      recordActivityWithAttention(
-        supportProjection,
-        'LEXICAL_PROJECTION_FAILED',
-        'cognition-lexical-index',
-        failure.receiptId,
-        `lexical projection receipt exhausted bounded retries (${failure.errorCode})`,
-      );
-    },
+    onTerminalFailure: cognitionFailures.lexical,
   });
   let evolution: Evolution | null = null;
   const cognitionModelResolverDependencies = {
@@ -423,7 +412,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     allowActive: (profileId: string, generation: number) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
   };
   const cognitionRepository = new SqliteCognitionRepository(database, readModelStore);
-  const { judgmentStandards, judgmentSignals } = buildP5Stack({
+  const modelResolver = createCognitionModelResolver(cognitionModelResolverDependencies);
+  const { judgmentStandards, judgmentSignals, judgmentReviews, judgmentReviewCommands } = buildP5Stack({
     database,
     cognitionRepository,
     sourceEvidence,
@@ -431,6 +421,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     lexicalReceipts: lexicalStore,
     p5Settings,
+    modelResolver: () => modelResolver(null),
+    allowActiveLlm: (profileId, generation) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
   });
   const cognition: Cognition = new Cognition({
     repository: cognitionRepository,
@@ -439,7 +431,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     canonicalDirectSignalCount: (input) => judgmentSignals.canonicalDirectSignalCount(input),
     sourceEvidence,
     dataLifecycle,
-    modelResolver: createCognitionModelResolver(cognitionModelResolverDependencies),
+    modelResolver,
     modelProfileCurrent: (profileId, generation) => {
       const active = userControl.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
       return active?.profileId === profileId && active.generation === generation && (evolution?.eligibleActiveLlm(profileId, generation) ?? true);
@@ -461,15 +453,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     evidenceWaitMaxMs: () => COGNITION_EVIDENCE_WAIT_MAX_MS,
     retryPolicy: durableRetryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    onTerminalFailure: (failure) => {
-      recordActivityWithAttention(
-        supportProjection,
-        'COGNITION_MODEL_WORK_FAILED',
-        'cognition-operation',
-        failure.operationId,
-        `cognition operation exhausted bounded retries (${failure.errorCode})`,
-      );
-    },
+    onTerminalFailure: cognitionFailures.operation,
   });
   const cognitionQuality = buildCognitionQuality(database, readModelStore, config.ownerWorkClaimLeaseMs.value);
   const cognitionVectorGeneration = buildCognitionVectorGeneration({
@@ -487,6 +471,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     transact: <T>(operation: () => T): T => database.transaction(operation),
     dataLifecycle,
     cognition,
+    judgmentReviews,
     sourceEvidence,
     activitySupport: supportProjection,
   });
@@ -602,7 +587,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     context,
     invalidateEvolutionCut: (sourceId, runIds) => evolution.invalidateForFeedbackChange(sourceId, runIds),
     observeEvolutionFeedback: (input) => evolution.observeFeedback(input),
-    judgmentFeedback: new JudgmentFeedbackObserver(agentRuntime, context, judgmentSignals, p5Settings),
+    judgmentFeedback: new JudgmentFeedbackObserver(agentRuntime, context, judgmentSignals, p5Settings, judgmentReviews),
+    judgmentReviews,
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
@@ -695,6 +681,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     sourceExactQuoteIndex,
     cognition,
+    judgmentReviews,
     cognitionQuality,
     cognitionVectorGeneration,
     context,
@@ -768,6 +755,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     runFeedback,
     cognition,
     judgmentStandards,
+    judgmentReviews,
+    judgmentReviewCommands,
     cognitionQuality,
     context,
     contextConfiguration,

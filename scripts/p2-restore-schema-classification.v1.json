@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 46,
+  "schemaVersion": 47,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -552,6 +552,24 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "cg_judgment_review_findings",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_judgment_review_opportunities",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "cg_judgment_signals",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
@@ -904,6 +922,15 @@
     },
     {
       "objectName": "ct_p5_render_receipts",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Context",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ct_p5_review_render_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Context",

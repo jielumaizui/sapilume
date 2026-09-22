@@ -17,6 +17,7 @@ import type { JudgmentStandardCommandResult, JudgmentStandardView } from './judg
 import { judgmentStandardPayloadDigest } from './judgment-standard-digest.js';
 import { deriveJudgmentStandardProjectionV1 } from './judgment-standard-maturity.js';
 import type { SqliteCognitionEvidenceGapStore } from '../../adapters/sqlite/cognition-evidence-gap-store.js';
+import type { SqliteCognitionJudgmentReviewStore } from '../../adapters/sqlite/cognition-judgment-review-store.js';
 
 const JUDGMENT_STANDARD_PROCESSOR_VERSION = 'p5-judgment-standard-direct-v1';
 
@@ -47,6 +48,7 @@ export class JudgmentStandards {
       readonly repository: CognitionRepository;
       readonly store: SqliteJudgmentStandardStore;
       readonly gaps: SqliteCognitionEvidenceGapStore;
+      readonly reviews: SqliteCognitionJudgmentReviewStore;
       readonly sourceEvidence: SourceEvidence;
       readonly dataLifecycle: DataLifecycle;
       readonly settings: P5Settings;
@@ -156,6 +158,7 @@ export class JudgmentStandards {
       if (!this.dependencies.repository.compareAndSwapHead(current.cognitionId, current.revisionId, revisionId)) {
         throw new JudgmentStandardStaleBaseRevision();
       }
+      this.dependencies.reviews.invalidateForRevision(current.revisionId, nowMs);
       this.dependencies.repository.insertSemanticRelation({
         relationId: randomUUID(),
         fromRevisionId: revisionId,
@@ -184,6 +187,11 @@ export class JudgmentStandards {
   feedbackTarget(revisionId: string): JudgmentStandardView | null {
     const stored = this.dependencies.store.findRevision(revisionId);
     return stored === null || !this.basisReadable(stored) ? null : this.view(stored);
+  }
+
+  activeReviewTarget(revisionId: string): JudgmentStandardView | null {
+    const stored = this.dependencies.store.findRevision(revisionId);
+    return stored === null || !stored.isCurrentRevision || !this.basisReadable(stored) ? null : this.view(stored);
   }
 
   quotedFeedbackTargets(text: string): readonly JudgmentStandardView[] {

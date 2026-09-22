@@ -19,6 +19,15 @@ function databaseAtVersion45() {
   return database;
 }
 
+function migrationsThrough46() {
+  const directory = harness.temporaryDirectory();
+  for (const name of readdirSync(defaultMigrationsDir)
+    .filter((entry) => /^\d{4}_.+\.sql$/u.test(entry) && Number(entry.slice(0, 4)) <= 46)
+    .sort())
+    copyFileSync(join(defaultMigrationsDir, name), join(directory, name));
+  return directory;
+}
+
 describe('migration 0046 P5 exact feedback', () => {
   it.each([1, 2])('backfills only a provable historical Run origin when linked Run count is %i', (runCount) => {
     const database = databaseAtVersion45();
@@ -71,7 +80,7 @@ describe('migration 0046 P5 exact feedback', () => {
         link_id, run_id, exposure_id, kind, source_id, source_revision_id, evidence_span_id, command_id, created_at_ms
       ) VALUES ('link-other', 'run-other', NULL, 'USER_FEEDBACK', 'source-old', 'revision-old', 'span-old', 'command-old', 100)`);
     }
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([46]);
+    expect(runMigrations(database, migrationsThrough46())).toEqual([46]);
     expect(database.get('SELECT origin_run_id FROM se_user_command_receipts WHERE command_id = ?', 'command-old')).toEqual({
       origin_run_id: runCount === 1 ? 'run-old' : null,
     });
@@ -83,7 +92,7 @@ describe('migration 0046 P5 exact feedback', () => {
 
   it('retains Source feedback origin and adds only Cognition-owned exact signal and reference facts', () => {
     const database = databaseAtVersion45();
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([46]);
+    expect(runMigrations(database, migrationsThrough46())).toEqual([46]);
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 46 });
     expect(database.all<{ name: string }>('PRAGMA table_info(se_user_command_receipts)').some((column) => column.name === 'origin_run_id')).toBe(true);
     expect(
@@ -99,7 +108,7 @@ describe('migration 0046 P5 exact feedback', () => {
     const database = databaseAtVersion45();
     database.exec(`CREATE TEMP TRIGGER reject_schema_46 BEFORE UPDATE OF schema_version ON sl_schema_metadata
       WHEN NEW.schema_version = 46 BEGIN SELECT RAISE(ABORT, 'synthetic schema 46 failure'); END`);
-    expect(() => runMigrations(database, defaultMigrationsDir)).toThrow('synthetic schema 46 failure');
+    expect(() => runMigrations(database, migrationsThrough46())).toThrow('synthetic schema 46 failure');
     expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 45 });
     expect(database.get("SELECT name FROM sqlite_schema WHERE name = 'cg_judgment_signals'")).toBeUndefined();
     expect(database.all<{ name: string }>('PRAGMA table_info(se_user_command_receipts)').some((column) => column.name === 'origin_run_id')).toBe(false);

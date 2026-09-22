@@ -18,6 +18,8 @@ import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js'
 import type { Cognition } from '../../modules/cognition/cognition.js';
 import type { CognitionQuality } from '../../modules/cognition/cognition-quality.js';
 import type { JudgmentStandards } from '../../modules/cognition/judgment-standards.js';
+import type { JudgmentReviews } from '../../modules/cognition/judgment-reviews.js';
+import type { JudgmentReviewCommands } from '../../application/judgment-review-commands.js';
 import type { CognitionVectorGeneration } from '../../modules/context/cognition-vector-generation.js';
 import type { Context } from '../../modules/context/context.js';
 import type { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
@@ -98,6 +100,8 @@ export interface ControlCenterServerOptions {
   sourceEvidence: SourceEvidence;
   cognition: Cognition;
   judgmentStandards: JudgmentStandards;
+  judgmentReviews: JudgmentReviews;
+  judgmentReviewCommands: JudgmentReviewCommands;
   cognitionQuality: CognitionQuality;
   cognitionLexicalIndex: CognitionLexicalIndex;
   cognitionVectorGeneration: CognitionVectorGeneration;

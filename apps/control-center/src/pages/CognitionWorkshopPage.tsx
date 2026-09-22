@@ -13,6 +13,7 @@ import space from '../features/cognition-space/cognition-space.module.css';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
 import { JudgmentStandardEditor } from '../features/cognition-workshop/JudgmentStandardEditor';
 import { JudgmentStandardProposalExtractor } from '../features/cognition-workshop/JudgmentStandardProposalExtractor';
+import { JudgmentReviewPanel } from '../features/cognition-workshop/JudgmentReviewPanel';
 import { WorkshopQualityPanel } from '../features/cognition-workshop/WorkshopQualityPanel';
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
@@ -162,6 +163,7 @@ export default function CognitionWorkshopPage({ eyebrow, title, displayTitle }: 
           </label>
         </aside>
         <div className={space.stage}>
+          <JudgmentReviewPanel key={judgmentRevision} locale={locale} interactionBusy={readState.kind === 'loading' || readState.kind === 'updating' || busy} />
           <JudgmentStandardEditor
             locale={locale}
             onSaved={() => setJudgmentRevision((value) => value + 1)}

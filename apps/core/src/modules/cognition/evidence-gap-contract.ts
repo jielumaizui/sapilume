@@ -14,10 +14,23 @@ export const StandardRequirementGapTargetSchema = z
   .strict();
 export type StandardRequirementGapTarget = z.infer<typeof StandardRequirementGapTargetSchema>;
 
+export const ReviewFindingItemGapTargetSchema = z
+  .object({
+    kind: z.literal('REVIEW_FINDING_ITEM'),
+    judgmentRevisionId: z.string().min(1),
+    reviewFindingId: z.string().min(1),
+    findingItemOrdinal: z.number().int().nonnegative().max(7),
+    requirementOrdinal: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ReviewFindingItemGapTarget = z.infer<typeof ReviewFindingItemGapTargetSchema>;
+
+export const EvidenceGapTargetSchema = z.discriminatedUnion('kind', [StandardRequirementGapTargetSchema, ReviewFindingItemGapTargetSchema]);
+
 export const EvidenceGapRecordSchema = z
   .object({
     gapId: z.string().min(1),
-    target: StandardRequirementGapTargetSchema,
+    target: EvidenceGapTargetSchema,
     requirement: JudgmentStandardPayloadV1Schema.shape.evidenceRequirements.element,
     applicability: ApplicabilityProfileSchema,
     state: EvidenceGapStateSchema,

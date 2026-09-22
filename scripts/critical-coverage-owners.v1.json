@@ -139,8 +139,15 @@
     ]
   },
   "apps/control-center/src/features/settings/SettingsPage.tsx": {
-    "sourceSha256": "ace784b74114443f83639bdfeba5292998bdd318d6d84de43bc7f4ba1b47f2ba",
+    "sourceSha256": "ed1f94a99e2570b724781d51bd8281e84788989923a2a72a26c4ebd11104bf5f",
     "evidence": [
+      {
+        "path": "tests/e2e/p5-judgment-review.spec.ts",
+        "assertionMarkers": [
+          "await page.getByRole('button', { name: 'Enable proactive review' }).click();",
+          "await expect(page.getByRole('button', { name: 'Disable proactive review' })).toBeVisible();"
+        ]
+      },
       {
         "path": "tests/e2e/p5-decision-support.spec.ts",
         "assertionMarkers": [

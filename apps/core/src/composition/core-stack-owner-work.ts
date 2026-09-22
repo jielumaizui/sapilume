@@ -1,6 +1,7 @@
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { Cognition } from '../modules/cognition/cognition.js';
+import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
 import { CognitionQuality } from '../modules/cognition/cognition-quality.js';
 import { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
 import { Context } from '../modules/context/context.js';
@@ -23,6 +24,7 @@ export function buildOwnerWorkRunner(input: {
   readonly sourceEvidence: SourceEvidence;
   readonly sourceExactQuoteIndex: SourceExactQuoteIndexWork;
   readonly cognition: Cognition;
+  readonly judgmentReviews: JudgmentReviews;
   readonly cognitionQuality: CognitionQuality;
   readonly cognitionVectorGeneration: CognitionVectorGeneration;
   readonly context: Context;
@@ -43,6 +45,7 @@ export function buildOwnerWorkRunner(input: {
   ownerWorkRegistry.register(input.sourceEvidence.conversationHistory);
   ownerWorkRegistry.register(input.sourceExactQuoteIndex);
   ownerWorkRegistry.register(input.cognition);
+  ownerWorkRegistry.register(input.judgmentReviews.work());
   ownerWorkRegistry.register(input.cognitionQuality);
   ownerWorkRegistry.register(input.cognitionVectorGeneration);
   ownerWorkRegistry.register(input.evolution.modelWork());

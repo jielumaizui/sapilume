@@ -3,6 +3,7 @@ import type { Context } from '../modules/context/context.js';
 import type { JudgmentSignals } from '../modules/cognition/judgment-signals.js';
 import type { P5Settings } from '../modules/user-control/p5-settings.js';
 import type { JudgmentFeedbackFacts } from '../modules/cognition/judgment-signals.js';
+import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
 
 /** Joins canonical Run and Pack facts inside the existing feedback transaction. */
 export class JudgmentFeedbackObserver {
@@ -11,6 +12,7 @@ export class JudgmentFeedbackObserver {
     private readonly context: Context,
     private readonly judgmentSignals: JudgmentSignals,
     private readonly settings: P5Settings,
+    private readonly reviews?: JudgmentReviews,
   ) {}
 
   record(input: {
@@ -25,7 +27,7 @@ export class JudgmentFeedbackObserver {
     const summary = run !== null && exposure?.runId === run.runId ? this.agentRuntime.explanationSummary(run, exposure) : null;
     const explanation = summary === null ? null : this.context.explain({ packId: summary.packId });
     const support = explanation?.decisionSupport;
-    return this.judgmentSignals.record({
+    const facts = this.judgmentSignals.record({
       sourceRevisionId: input.sourceRevisionId,
       userEvidenceSpanId: input.userEvidenceSpanId,
       presentationTargets:
@@ -37,6 +39,12 @@ export class JudgmentFeedbackObserver {
             }))
           : [],
     });
+    for (const signal of facts?.signals ?? []) {
+      if (signal.kind === 'REJECTS_STANDARD') {
+        this.reviews?.observeMaterialChallenge({ judgmentRevisionId: signal.targetRevisionId, evidenceSpanId: signal.userEvidenceSpanId });
+      }
+    }
+    return facts;
   }
 
   forEvidenceSpan(userEvidenceSpanId: string): JudgmentFeedbackFacts | null {

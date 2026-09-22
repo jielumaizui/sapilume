@@ -10,6 +10,10 @@ const settingsResponse = {
   judgmentStandardFormationRevision: 1,
   decisionSupportEnabled: true,
   decisionSupportRevision: 1,
+  proactiveReviewEnabled: false,
+  proactiveReviewRevision: 0,
+  disabledReviewKinds: [],
+  disabledReviewKindsRevision: 0,
   restoreEpoch: 0,
 };
 

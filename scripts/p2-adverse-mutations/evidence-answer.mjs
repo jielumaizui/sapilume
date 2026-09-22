@@ -29,8 +29,16 @@ export const mutations = [
   {
     name: 'Cognition adapter uses the active profile input budget',
     target: 'apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts',
-    search: '      this.adapterConfig.inputBudgetTokens,',
-    replacement: '      null,',
+    search: `      options,
+      this.adapterConfig.inputBudgetTokens,
+    );
+    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
+    if (!parsedEnvelope.success) {`,
+    replacement: `      options,
+      null,
+    );
+    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
+    if (!parsedEnvelope.success) {`,
     suite: 'src/adapters/remote-model/openai-compatible-input-budget.test.ts',
   },
   {

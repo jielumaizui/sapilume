@@ -7,6 +7,7 @@ import {
 } from '../../../modules/cognition/judgment-standard-contract.js';
 import { TemporalValiditySchema } from '../../../modules/cognition/cognition-domain-contract.js';
 import { EvidenceGapRecordSchema } from '../../../modules/cognition/evidence-gap-contract.js';
+import { P5ReviewKindSchema } from '../../../modules/user-control/p5-settings.js';
 
 export const CreateJudgmentStandardRequestSchema = CreateJudgmentStandardCommandSchema;
 export const CorrectJudgmentStandardRequestSchema = CorrectJudgmentStandardCommandSchema.omit({ cognitionId: true });
@@ -64,6 +65,10 @@ export const P5SettingsResponseSchema = z
     judgmentStandardFormationRevision: z.number().int().nonnegative(),
     decisionSupportEnabled: z.boolean(),
     decisionSupportRevision: z.number().int().nonnegative(),
+    proactiveReviewEnabled: z.boolean(),
+    proactiveReviewRevision: z.number().int().nonnegative(),
+    disabledReviewKinds: z.array(P5ReviewKindSchema).max(3),
+    disabledReviewKindsRevision: z.number().int().nonnegative(),
     restoreEpoch: z.number().int().nonnegative(),
   })
   .strict();
@@ -76,9 +81,82 @@ export const ConfigureP5SettingsRequestSchema = z
     expectedJudgmentStandardFormationRevision: z.number().int().nonnegative(),
     decisionSupportEnabled: z.boolean().optional(),
     expectedDecisionSupportRevision: z.number().int().nonnegative().optional(),
+    proactiveReviewEnabled: z.boolean().optional(),
+    expectedProactiveReviewRevision: z.number().int().nonnegative().optional(),
+    disabledReviewKinds: z
+      .array(P5ReviewKindSchema)
+      .max(3)
+      .refine((value) => new Set(value).size === value.length)
+      .optional(),
+    expectedDisabledReviewKindsRevision: z.number().int().nonnegative().optional(),
   })
   .strict()
-  .refine((value) => (value.decisionSupportEnabled === undefined) === (value.expectedDecisionSupportRevision === undefined));
+  .refine((value) => (value.decisionSupportEnabled === undefined) === (value.expectedDecisionSupportRevision === undefined))
+  .refine((value) => (value.proactiveReviewEnabled === undefined) === (value.expectedProactiveReviewRevision === undefined))
+  .refine((value) => (value.disabledReviewKinds === undefined) === (value.expectedDisabledReviewKindsRevision === undefined));
+
+export const JudgmentReviewOpportunitySchema = z
+  .object({
+    opportunityId: z.string().min(1),
+    target: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('JUDGMENT_REVISION'), judgmentRevisionId: z.string().min(1) }).strict(),
+      z.object({ kind: z.literal('OUTCOME_REF'), outcomeOwner: z.literal('SOURCE_EVIDENCE'), outcomeRef: z.string().min(1) }).strict(),
+    ]),
+    triggerRef: z.string().min(1),
+    reviewKind: z.enum(['MATERIAL_CHALLENGE', 'TASK_OUTCOME', 'TEMPORAL']),
+    state: z.enum([
+      'PENDING',
+      'ELIGIBLE',
+      'DEFERRED',
+      'DELIVERY_UNCONFIRMED',
+      'OFFERED',
+      'ANSWERED',
+      'ANALYSIS_PENDING',
+      'COMPLETED',
+      'DISMISSED',
+      'EXPIRED',
+      'INVALIDATED',
+    ]),
+    reason: z.string().nullable(),
+    generation: z.number().int().min(1),
+    notBeforeMs: z.number().int().nonnegative(),
+    expiresAtMs: z.number().int().nonnegative(),
+    nextEligibleAtMs: z.number().int().nonnegative().nullable(),
+    presentationRef: z.string().nullable(),
+    answerEvidenceSpanId: z.string().nullable(),
+    restoreEpoch: z.number().int().nonnegative(),
+    modelAttemptState: z.enum(['SEND_INTENT_DURABLE', 'SENT', 'SENT_UNKNOWN']).nullable(),
+  })
+  .strict();
+export const JudgmentReviewCardSchema = JudgmentReviewOpportunitySchema.extend({ normativeText: z.string().min(1).max(4_000).nullable() });
+export const JudgmentReviewListSchema = z.array(JudgmentReviewCardSchema).max(3);
+export const JudgmentReviewFindingListSchema = z
+  .array(
+    z
+      .object({
+        findingId: z.string().min(1),
+        opportunityId: z.string().min(1),
+        items: z
+          .array(
+            z
+              .object({
+                kind: z.enum(['SUPPORT', 'CHALLENGE', 'MISSING', 'OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT']),
+                requirementDescription: z.string().min(1).nullable(),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(8),
+        reason: z.string().nullable(),
+      })
+      .strict(),
+  )
+  .max(3);
+export const PrepareJudgmentReviewRequestSchema = z.object({ expectedGeneration: z.number().int().min(1), safeToInterrupt: z.boolean() }).strict();
+export const ConfirmJudgmentReviewRenderRequestSchema = z.object({ expectedGeneration: z.number().int().min(1), presentationRef: z.string().min(1) }).strict();
+export const CaptureJudgmentReviewAnswerRequestSchema = z
+  .object({ expectedGeneration: z.number().int().min(1), commandId: z.string().min(1).max(256), text: z.string().min(1).max(4_000) })
+  .strict();
 
 export type CreateJudgmentStandardRequest = z.infer<typeof CreateJudgmentStandardRequestSchema>;
 export type CorrectJudgmentStandardRequest = z.infer<typeof CorrectJudgmentStandardRequestSchema>;
@@ -86,3 +164,6 @@ export type JudgmentStandardCommandResponse = z.infer<typeof JudgmentStandardCom
 export type JudgmentStandardViewResponse = z.infer<typeof JudgmentStandardViewSchema>;
 export type P5SettingsResponse = z.infer<typeof P5SettingsResponseSchema>;
 export type ConfigureP5SettingsRequest = z.infer<typeof ConfigureP5SettingsRequestSchema>;
+export type JudgmentReviewCard = z.infer<typeof JudgmentReviewCardSchema>;
+export type JudgmentReviewFindingView = z.infer<typeof JudgmentReviewFindingListSchema>[number];
+export type JudgmentReviewOpportunityResponse = z.infer<typeof JudgmentReviewOpportunitySchema>;

@@ -22,6 +22,10 @@ const disabledSettings = {
   judgmentStandardFormationRevision: 0,
   decisionSupportEnabled: false,
   decisionSupportRevision: 0,
+  proactiveReviewEnabled: false,
+  proactiveReviewRevision: 0,
+  disabledReviewKinds: [],
+  disabledReviewKindsRevision: 0,
   restoreEpoch: 0,
 };
 const enabledSettings = {
@@ -31,6 +35,10 @@ const enabledSettings = {
   judgmentStandardFormationRevision: 1,
   decisionSupportEnabled: false,
   decisionSupportRevision: 0,
+  proactiveReviewEnabled: false,
+  proactiveReviewRevision: 0,
+  disabledReviewKinds: [],
+  disabledReviewKindsRevision: 0,
   restoreEpoch: 0,
 };
 

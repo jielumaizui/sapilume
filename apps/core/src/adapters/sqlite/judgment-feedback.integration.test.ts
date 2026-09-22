@@ -251,6 +251,15 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
 
   it('requires an exact rendered Pack for deictic feedback and never promotes handoff alone', async () => {
     const { core, connection, run, standard } = await enabledStandard();
+    const settings = core.stack.p5Settings.read();
+    core.stack.p5Settings.configure({
+      p5Enabled: true,
+      judgmentStandardFormationEnabled: true,
+      proactiveReviewEnabled: true,
+      expectedP5Revision: settings.p5Revision,
+      expectedJudgmentStandardFormationRevision: settings.judgmentStandardFormationRevision,
+      expectedProactiveReviewRevision: settings.proactiveReviewRevision,
+    });
     await drainMaintenance(core);
     const userId = core.stack.userControl.getState().userId;
     const grant = core.stack.dataLifecycle.grantUse({
@@ -320,6 +329,10 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
         observedAtMs: Date.now(),
       }),
     ).toMatchObject({ handoff: 'REPORTED' });
+    expect(core.stack.db.get('SELECT review_kind FROM cg_judgment_review_opportunities')).toEqual({ review_kind: 'MATERIAL_CHALLENGE' });
+    expect(core.stack.judgmentReviews.list()).toEqual(
+      expect.arrayContaining([expect.objectContaining({ state: 'PENDING', reviewKind: 'MATERIAL_CHALLENGE' })]),
+    );
     const feedback = (text: string) =>
       core.stack.runFeedback.record({
         userId,

@@ -343,8 +343,29 @@ export interface CognitionModelResult {
   readonly repairsUsed: number;
 }
 
+/** One bounded review of one already-captured USER answer; no whole profile or search input. */
+export interface CognitionReviewRequest {
+  readonly requestId: string;
+  readonly answerEvidenceSpanId: string;
+  readonly answerText: string;
+  readonly target: { readonly kind: 'JUDGMENT_REVISION'; readonly judgmentRevisionId: string } | { readonly kind: 'OUTCOME_REF'; readonly outcomeRef: string };
+  readonly normativeText: string | null;
+  readonly evidenceRequirements: readonly string[];
+}
+
+export const CognitionReviewItemSchema = z
+  .object({
+    kind: z.enum(['SUPPORT', 'CHALLENGE', 'MISSING', 'OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT']),
+    requirementOrdinal: z.number().int().min(0).max(7).nullable(),
+  })
+  .strict()
+  .refine((item) => (item.kind === 'MISSING') === (item.requirementOrdinal !== null));
+export const CognitionReviewResultSchema = z.object({ items: z.array(CognitionReviewItemSchema).min(1).max(8) }).strict();
+export type CognitionReviewResult = z.infer<typeof CognitionReviewResultSchema>;
+
 export interface CognitionModelPort {
   interpret(request: CognitionModelRequest, options: CognitionModelCallOptions): Promise<CognitionModelResult>;
+  review?(request: CognitionReviewRequest, options: CognitionModelCallOptions): Promise<CognitionReviewResult>;
 }
 
 /**

@@ -3,7 +3,7 @@ import type { P5SettingsResponse } from '@sapilume/core/control-center/judgment-
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DecisionSupportSettings } from './DecisionSupportSettings';
+import { P5InterventionSettings } from './P5InterventionSettings';
 
 const mocks = vi.hoisted(() => ({ settings: vi.fn(), configure: vi.fn() }));
 vi.mock('../../api/judgment-client', () => ({ judgmentClient: mocks }));
@@ -15,10 +15,14 @@ const initial: P5SettingsResponse = {
   judgmentStandardFormationRevision: 0,
   decisionSupportEnabled: false,
   decisionSupportRevision: 0,
+  proactiveReviewEnabled: false,
+  proactiveReviewRevision: 0,
+  disabledReviewKinds: [],
+  disabledReviewKindsRevision: 0,
   restoreEpoch: 0,
 };
 
-describe('DecisionSupportSettings', () => {
+describe('P5InterventionSettings', () => {
   let container: HTMLDivElement;
   let root: Root;
   beforeEach(() => {
@@ -36,7 +40,7 @@ describe('DecisionSupportSettings', () => {
   });
 
   it('enables only the P5 master and decision-support key using their current CAS revisions', async () => {
-    await act(async () => root.render(<DecisionSupportSettings locale="en" />));
+    await act(async () => root.render(<P5InterventionSettings locale="en" />));
     const enable = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Enable decision support');
     if (enable === undefined) throw new Error('missing setting control');
     await act(async () => enable.click());
@@ -63,7 +67,7 @@ describe('DecisionSupportSettings', () => {
     };
     mocks.settings.mockResolvedValueOnce(enabled);
     mocks.configure.mockResolvedValueOnce({ ...enabled, decisionSupportEnabled: false, decisionSupportRevision: 2 });
-    await act(async () => root.render(<DecisionSupportSettings locale="zh" />));
+    await act(async () => root.render(<P5InterventionSettings locale="zh" />));
     const disable = [...container.querySelectorAll('button')].find((button) => button.textContent === '关闭判断支持');
     if (disable === undefined) throw new Error('missing disable control');
     await act(async () => disable.click());
@@ -80,7 +84,7 @@ describe('DecisionSupportSettings', () => {
 
   it('keeps the switch disabled and explains a settings read failure', async () => {
     mocks.settings.mockRejectedValueOnce(new Error('synthetic read failure'));
-    await act(async () => root.render(<DecisionSupportSettings locale="en" />));
+    await act(async () => root.render(<P5InterventionSettings locale="en" />));
     expect(container.querySelector('button')?.disabled).toBe(true);
     expect(container.querySelector('[role="alert"]')?.textContent).toBeTruthy();
     expect(mocks.configure).not.toHaveBeenCalled();
@@ -88,12 +92,31 @@ describe('DecisionSupportSettings', () => {
 
   it('does not paint an enabled switch when the configuration command fails', async () => {
     mocks.configure.mockRejectedValueOnce(new Error('synthetic write failure'));
-    await act(async () => root.render(<DecisionSupportSettings locale="en" />));
+    await act(async () => root.render(<P5InterventionSettings locale="en" />));
     const enable = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Enable decision support');
     if (enable === undefined) throw new Error('missing setting control');
     await act(async () => enable.click());
     expect(container.querySelector('[role="alert"]')?.textContent).toBeTruthy();
     expect(container.textContent).not.toContain('Disable decision support');
     expect(enable.disabled).toBe(false);
+  });
+
+  it('turns off one review kind without disabling decision support or all reviews', async () => {
+    const enabled = { ...initial, p5Enabled: true, p5Revision: 1, proactiveReviewEnabled: true, proactiveReviewRevision: 1 };
+    mocks.settings.mockResolvedValueOnce(enabled);
+    mocks.configure.mockResolvedValueOnce({ ...enabled, disabledReviewKinds: ['CONTESTED'], disabledReviewKindsRevision: 1 });
+    await act(async () => root.render(<P5InterventionSettings locale="en" />));
+    const checkbox = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')][0];
+    if (checkbox === undefined) throw new Error('review kind control missing');
+    await act(async () => checkbox.click());
+    expect(mocks.configure).toHaveBeenCalledWith({
+      p5Enabled: true,
+      judgmentStandardFormationEnabled: false,
+      expectedP5Revision: 1,
+      expectedJudgmentStandardFormationRevision: 0,
+      disabledReviewKinds: ['CONTESTED'],
+      expectedDisabledReviewKindsRevision: 0,
+    });
+    expect(checkbox.checked).toBe(false);
   });
 });

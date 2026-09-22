@@ -119,6 +119,10 @@ describe('JudgmentStandardProposalExtractor', () => {
       judgmentStandardFormationRevision: 1,
       decisionSupportEnabled: false,
       decisionSupportRevision: 0,
+      proactiveReviewEnabled: false,
+      proactiveReviewRevision: 0,
+      disabledReviewKinds: [],
+      disabledReviewKindsRevision: 0,
       restoreEpoch: 0,
     });
     mocks.sources.mockResolvedValue(sourcePage);
@@ -169,6 +173,10 @@ describe('JudgmentStandardProposalExtractor', () => {
       judgmentStandardFormationRevision: 0,
       decisionSupportEnabled: false,
       decisionSupportRevision: 0,
+      proactiveReviewEnabled: false,
+      proactiveReviewRevision: 0,
+      disabledReviewKinds: [],
+      disabledReviewKindsRevision: 0,
       restoreEpoch: 0,
     });
     await act(async () => root.render(<JudgmentStandardProposalExtractor locale="en" revision={0} onSubmitted={() => undefined} />));

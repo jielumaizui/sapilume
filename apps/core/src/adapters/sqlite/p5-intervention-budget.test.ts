@@ -54,4 +54,46 @@ describe('UserControl intervention budget', () => {
     ).toThrow('Pack write failed');
     expect(db.get('SELECT 1 FROM uc_p5_intervention_reservations')).toBeUndefined();
   });
+
+  it('charges each renewed review presentation against the same session and rolling-week budget', () => {
+    const db = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
+    runMigrations(db, defaultMigrationsDir);
+    db.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");
+    const budget = new SqliteP5InterventionBudget(db);
+    const first = budget.reserveReview({ userId: 'user-1', sessionId: 'session-one', opportunityId: 'review-one', generation: 1, nowMs: 1_000_000_000 });
+    const sameAttempt = budget.reserveReview({
+      userId: 'user-1',
+      sessionId: 'session-one',
+      opportunityId: 'review-one',
+      generation: 1,
+      nowMs: 1_000_000_000,
+    });
+    const sameSession = budget.reserveReview({
+      userId: 'user-1',
+      sessionId: 'session-one',
+      opportunityId: 'review-one',
+      generation: 2,
+      nowMs: 1_000_000_000 + 8 * 86_400_000,
+    });
+    const sameWeek = budget.reserveReview({
+      userId: 'user-1',
+      sessionId: 'session-two',
+      opportunityId: 'review-one',
+      generation: 2,
+      nowMs: 1_000_000_000 + 6 * 86_400_000,
+    });
+    const nextWeek = budget.reserveReview({
+      userId: 'user-1',
+      sessionId: 'session-two',
+      opportunityId: 'review-one',
+      generation: 2,
+      nowMs: 1_000_000_000 + 8 * 86_400_000,
+    });
+    expect(first.reserved).toBe(true);
+    expect(sameAttempt.reserved).toBe(true);
+    expect(sameSession.reserved).toBe(false);
+    expect(sameWeek.reserved).toBe(false);
+    expect(nextWeek.reserved).toBe(true);
+    expect(db.get('SELECT COUNT(*) AS count FROM uc_p5_intervention_reservations')).toEqual({ count: 2 });
+  });
 });
