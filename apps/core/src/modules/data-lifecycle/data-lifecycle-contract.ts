@@ -10,6 +10,8 @@ export const DataUseKindSchema = z.enum([
   'DIRECTORY_SYNC',
   'USER_COMMAND_CAPTURE',
   'EVOLUTION_ANALYSIS',
+  'EXTERNAL_SEARCH_QUERY',
+  'EXTERNAL_PUBLIC_FETCH',
 ]);
 export type DataUseKind = z.infer<typeof DataUseKindSchema>;
 export const DATA_USE_KINDS = DataUseKindSchema.options;
@@ -126,6 +128,37 @@ export function dataUseGrantCovers(useKind: DataUseKind, grantScope: DataUseScop
   ) {
     return false;
   }
+  if (useKind === 'EXTERNAL_SEARCH_QUERY') {
+    if (
+      grantScope.operation.mode !== 'EXACT' ||
+      requestScope.operation.mode !== 'EXACT' ||
+      grantScope.operation.value !== 'EXTERNAL_EVIDENCE_SEARCH' ||
+      requestScope.operation.value !== 'EXTERNAL_EVIDENCE_SEARCH' ||
+      grantScope.provider.mode !== 'EXACT' ||
+      requestScope.provider.mode !== 'EXACT' ||
+      grantScope.profileGeneration.mode !== 'EXACT' ||
+      requestScope.profileGeneration.mode !== 'EXACT' ||
+      grantScope.binding.mode !== 'EXACT' ||
+      requestScope.binding.mode !== 'EXACT' ||
+      grantScope.binding.value !== 'PUBLIC_ABSTRACTED_GAP_V1' ||
+      requestScope.binding.value !== 'PUBLIC_ABSTRACTED_GAP_V1' ||
+      grantScope.destinationFingerprint.mode !== 'EXACT' ||
+      requestScope.destinationFingerprint.mode !== 'EXACT'
+    )
+      return false;
+  }
+  if (useKind === 'EXTERNAL_PUBLIC_FETCH') {
+    if (
+      grantScope.operation.mode !== 'EXACT' ||
+      requestScope.operation.mode !== 'EXACT' ||
+      grantScope.operation.value !== 'EXTERNAL_EVIDENCE_FETCH' ||
+      requestScope.operation.value !== 'EXTERNAL_EVIDENCE_FETCH' ||
+      grantScope.binding.mode !== 'EXACT' ||
+      requestScope.binding.mode !== 'EXACT' ||
+      !['PUBLIC_HTTPS_SSRF_GUARDED', 'HOST_ALLOWLIST'].includes(grantScope.binding.value)
+    )
+      return false;
+  }
   return (
     dimensionCovers(grantScope.agent, requestScope.agent) &&
     dimensionCovers(grantScope.source, requestScope.source) &&
@@ -229,6 +262,32 @@ export const GrantDataUseCommandSchema = z
       });
     }
     if (
+      command.useKind === 'EXTERNAL_SEARCH_QUERY' &&
+      (command.scope.operation.mode !== 'EXACT' ||
+        command.scope.operation.value !== 'EXTERNAL_EVIDENCE_SEARCH' ||
+        command.scope.provider.mode !== 'EXACT' ||
+        command.scope.provider.value !== 'TAVILY_SEARCH_V1' ||
+        command.scope.profileGeneration.mode !== 'EXACT' ||
+        command.scope.destinationFingerprint.mode !== 'EXACT' ||
+        command.scope.binding.mode !== 'EXACT' ||
+        command.scope.binding.value !== 'PUBLIC_ABSTRACTED_GAP_V1' ||
+        Object.entries(command.scope).some(
+          ([key, value]) => !['operation', 'provider', 'profileGeneration', 'destinationFingerprint', 'binding'].includes(key) && value.mode !== 'ANY',
+        ))
+    ) {
+      context.addIssue({ code: 'custom', path: ['scope'], message: 'external search requires its exact provider destination and profile generation' });
+    }
+    if (
+      command.useKind === 'EXTERNAL_PUBLIC_FETCH' &&
+      (command.scope.operation.mode !== 'EXACT' ||
+        command.scope.operation.value !== 'EXTERNAL_EVIDENCE_FETCH' ||
+        command.scope.binding.mode !== 'EXACT' ||
+        !['PUBLIC_HTTPS_SSRF_GUARDED', 'HOST_ALLOWLIST'].includes(command.scope.binding.value) ||
+        Object.entries(command.scope).some(([key, value]) => !['operation', 'binding'].includes(key) && value.mode !== 'ANY'))
+    ) {
+      context.addIssue({ code: 'custom', path: ['scope'], message: 'external fetch requires one exact egress class' });
+    }
+    if (
       command.useKind === 'CONVERSATION_HISTORY_READ' &&
       (command.scope.agent.mode !== 'EXACT' || Object.entries(command.scope).some(([key, value]) => key !== 'agent' && value.mode !== 'ANY'))
     ) {
@@ -254,12 +313,14 @@ export const GrantDataUseCommandSchema = z
     }
     if (
       command.useKind !== 'MODEL_PROCESSING' &&
-      (command.scope.modelRole.mode === 'EXACT' || command.scope.modelPurpose.mode === 'EXACT' || command.scope.destinationFingerprint.mode === 'EXACT')
+      (command.scope.modelRole.mode === 'EXACT' ||
+        command.scope.modelPurpose.mode === 'EXACT' ||
+        (command.useKind !== 'EXTERNAL_SEARCH_QUERY' && command.scope.destinationFingerprint.mode === 'EXACT'))
     ) {
       context.addIssue({
         code: 'custom',
         path: ['scope'],
-        message: 'only model processing carries model role, purpose and destination scope',
+        message: 'only model processing carries model role or purpose; external search alone may carry a non-model destination',
       });
     }
   });

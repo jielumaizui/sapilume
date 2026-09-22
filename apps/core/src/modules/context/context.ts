@@ -27,6 +27,8 @@ import { renderContextContent, renderContextLine, renderContextSelection } from 
 import { ContextEvaluationRunner } from './context-evaluation-preview.js';
 import { interpretDecisionSituation } from './decision-situation.js';
 import { selectDecisionSupport, type DecisionRelationEvidence, type DecisionSupportSelection } from './decision-support-selection.js';
+import { recordDecisionRender } from './context-decision-render.js';
+import { decisionStillCurrent } from './context-decision-current.js';
 
 export type ContextSamePoolResult =
   | Extract<ContextSamePoolComparison, { state: 'INPUT_UNAVAILABLE' | 'HARD_FAILURE' }>
@@ -41,6 +43,16 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
   readonly participantName = 'CONTEXT_PACKS';
   readonly participantId = 'context-pack-expiry';
   readonly lane = 'MAINTENANCE' as const;
+  private judgmentDeliveryObserver: ((packId: string) => void) | null = null;
+  private judgmentDeliveryReconciler: (() => void) | null = null;
+
+  attachJudgmentDeliveryObserver(observer: (packId: string) => void): void {
+    this.judgmentDeliveryObserver = observer;
+  }
+
+  attachJudgmentDeliveryReconciler(reconcile: () => void): void {
+    this.judgmentDeliveryReconciler = reconcile;
+  }
 
   recoverExpiredClaims(nowMs: number): number {
     return this.dependencies.repository.recoverPackExpiryClaims(nowMs);
@@ -586,75 +598,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
   }
 
   private decisionStillCurrent(prepared: PreparedContextPack): 'OK' | 'POLICY_CHANGED' | 'STANDARD_STALE' {
-    const decision = prepared.decisionSupport;
-    const block = decision?.block;
-    if (decision === undefined || block === null || block === undefined) return 'OK';
-    try {
-      const settings = this.dependencies.p5Settings.read();
-      if (
-        !settings.p5Enabled ||
-        !settings.decisionSupportEnabled ||
-        settings.p5Revision !== decision.p5Revision ||
-        settings.decisionSupportRevision !== decision.decisionSupportRevision
-      )
-        return 'POLICY_CHANGED';
-      const currentViews = block.standards.map(({ cognitionId, revisionId }) => {
-        const view = this.dependencies.judgmentStandards.read(cognitionId);
-        return view?.revisionId === revisionId && view.projection.eligibility === 'ELIGIBLE' && !this.dependencies.judgmentSignals.presentationHold(revisionId)
-          ? view
-          : null;
-      });
-      if (currentViews.some((view) => view === null)) return 'STANDARD_STALE';
-      const gaps = block.missingConditions;
-      if (
-        gaps.some(
-          ({ targetRevisionId, evidenceGapId, generation }) =>
-            !currentViews.some(
-              (view) =>
-                view?.revisionId === targetRevisionId &&
-                view.gaps.some(
-                  (gap) => gap.gapId === evidenceGapId && gap.generation === generation && (gap.state === 'OPEN' || gap.state === 'PARTIALLY_ADDRESSED'),
-                ),
-            ),
-        )
-      )
-        return 'STANDARD_STALE';
-      const links = [...block.challengeItems, ...block.supportItems];
-      if (
-        links.some(
-          (link) =>
-            !this.dependencies.judgmentStandards
-              .currentEvidenceRelations(link.targetRevisionId)
-              .some(
-                (relation) =>
-                  relation.relationId === link.relationId &&
-                  relation.kind === link.kind &&
-                  relation.otherCognitionId === link.evidenceCognitionId &&
-                  relation.otherRevisionId === link.evidenceRevisionId,
-              ),
-        )
-      )
-        return 'STANDARD_STALE';
-      const refs = new Map<string, { cognitionId: string; revisionId: string }>();
-      for (const standard of block.standards) refs.set(standard.revisionId, { cognitionId: standard.cognitionId, revisionId: standard.revisionId });
-      for (const link of links) refs.set(link.evidenceRevisionId, { cognitionId: link.evidenceCognitionId, revisionId: link.evidenceRevisionId });
-      const packaged = this.dependencies.evidencePackager.package([...refs.values()]);
-      if (
-        packaged.length !== refs.size ||
-        links.some(
-          (link) =>
-            !packaged.some(
-              ({ revision, evidenceSpans }) =>
-                revision.revisionId === link.evidenceRevisionId &&
-                evidenceSpans.some((span) => span.evidenceSpanId === link.evidenceSpanId && span.sourceRevisionId === link.sourceRevisionId),
-            ),
-        )
-      )
-        return 'STANDARD_STALE';
-      return 'OK';
-    } catch {
-      return 'STANDARD_STALE';
-    }
+    return decisionStillCurrent(this.dependencies, prepared);
   }
 
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null {
@@ -666,7 +610,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
     readonly blockId: string;
     readonly rendererGeneration: number;
   }): 'RECORDED' | 'ALREADY_RECORDED' | 'NOT_CURRENT' {
-    return this.dependencies.repository.recordDecisionRender({ ...input, renderedAtMs: this.dependencies.nowMs() });
+    return recordDecisionRender(this.dependencies.repository, { ...input, renderedAtMs: this.dependencies.nowMs() }, this.judgmentDeliveryObserver);
   }
 
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null {
@@ -699,7 +643,9 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
   }
 
   applyAgentRunDeletion(operation: AgentRunDeletionOperation): boolean {
-    return this.dependencies.repository.deletePacksForRunBatch(operation.runId, 3).complete;
+    const result = this.dependencies.repository.deletePacksForRunBatch(operation.runId, 3);
+    this.judgmentDeliveryReconciler?.();
+    return result.complete;
   }
 
   async qualifyEvidenceAnswer(input: {

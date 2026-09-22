@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
-import type { CognitionLexicalReceiptSink, CognitionLexicalCandidateRef, CognitionLexicalCandidateQuery } from '../../modules/cognition/cognition-contract.js';
+import type {
+  CognitionLexicalCandidateQuery,
+  CognitionLexicalCandidateRef,
+  CognitionLexicalProjectionWork,
+  CognitionLexicalReceiptSink,
+} from '../../modules/cognition/cognition-contract.js';
 
 /** Rebuildable global FTS projection. It never decides cognition eligibility. */
 export class CognitionLexicalStoreCorrupt extends Error {
@@ -16,7 +21,8 @@ export class CognitionLexicalStoreCorrupt extends Error {
 export interface LexicalReceiptClaim {
   readonly receiptId: string;
   readonly ownerWatermark: number;
-  readonly revisionId: string;
+  readonly ownerKind: 'COGNITION_REVISION' | 'COGNITION_OPERATION';
+  readonly ownerObjectId: string;
   readonly supersedesRevisionId: string | null;
   readonly claimToken: string;
   readonly leaseUntilMs: number;
@@ -46,12 +52,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     return this.db.transaction(operation);
   }
 
-  recordProjectionWork(input: {
-    readonly revisionId: string;
-    readonly cognitionId: string;
-    readonly supersedesRevisionId: string | null;
-    readonly createdAtMs: number;
-  }): void {
+  recordProjectionWork(input: CognitionLexicalProjectionWork): void {
     this.db.transaction(() => {
       const inserted = this.db.run(
         `INSERT OR IGNORE INTO app_cognition_fts_work_receipts (
@@ -73,16 +74,49 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     });
   }
 
+  recordRetractionBatch(input: { readonly operationId: string; readonly previousRevisionIds: readonly string[]; readonly createdAtMs: number }): void {
+    const operation = () => {
+      this.db.run(
+        `DELETE FROM app_cognition_fts
+         WHERE rowid IN (
+           SELECT owner_watermark FROM app_cognition_fts_work_receipts
+           WHERE receipt_id IN (
+             SELECT 'cognition-revision:' || CAST(value AS TEXT) FROM json_each(?)
+           )
+         )`,
+        JSON.stringify(input.previousRevisionIds),
+      );
+      const inserted = this.db.run(
+        `INSERT OR IGNORE INTO app_cognition_fts_work_receipts (
+           receipt_id, owner_kind, owner_object_id, owner_watermark,
+           supersedes_revision_id, status, due_at_ms, created_at_ms
+         )
+         SELECT ?, 'COGNITION_OPERATION', ?, latest_written_owner_watermark + 1,
+                NULL, 'pending', ?, ?
+         FROM app_cognition_fts_watermark WHERE metadata_id = 1`,
+        `cognition-operation:${input.operationId}`,
+        input.operationId,
+        input.createdAtMs,
+        input.createdAtMs,
+      ).changes;
+      if (inserted !== 1) throw new CognitionLexicalStoreCorrupt();
+      this.updateWatermark(input.createdAtMs, { pending: 1, latestWritten: 1 });
+    };
+    if (this.db.inTransaction) operation();
+    else this.db.transaction(operation);
+  }
+
   claimDue(nowMs: number, limit: number, leaseMs: number): LexicalReceiptClaim[] {
     return this.db.transaction(() => {
       const due = this.db.all<{
         receipt_id: string;
+        owner_kind: string;
         owner_object_id: string;
         owner_watermark: number;
         supersedes_revision_id: string | null;
         attempt_count: number;
       }>(
-        `SELECT receipt_id, owner_object_id, owner_watermark,
+        `SELECT receipt_id, owner_kind, owner_object_id, owner_watermark,
                 supersedes_revision_id, attempt_count
          FROM app_cognition_fts_work_receipts
          WHERE status = 'pending' AND due_at_ms <= ?
@@ -91,15 +125,20 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
         limit,
       );
       const leaseUntilMs = nowMs + leaseMs;
-      const claims = due.map((row) => ({
-        receiptId: row.receipt_id,
-        ownerWatermark: row.owner_watermark,
-        revisionId: row.owner_object_id,
-        supersedesRevisionId: row.supersedes_revision_id,
-        claimToken: randomUUID(),
-        leaseUntilMs,
-        attemptCount: row.attempt_count,
-      }));
+      const claims = due.map<LexicalReceiptClaim>((row) => {
+        const ownerKind = row.owner_kind;
+        if (ownerKind !== 'COGNITION_REVISION' && ownerKind !== 'COGNITION_OPERATION') throw new CognitionLexicalStoreCorrupt();
+        return {
+          receiptId: row.receipt_id,
+          ownerWatermark: row.owner_watermark,
+          ownerKind,
+          ownerObjectId: row.owner_object_id,
+          supersedesRevisionId: row.supersedes_revision_id,
+          claimToken: randomUUID(),
+          leaseUntilMs,
+          attemptCount: row.attempt_count,
+        };
+      });
       const changed = this.db.runMany(
         `UPDATE app_cognition_fts_work_receipts
          SET status = 'processing', claim_token = ?, lease_until_ms = ?
@@ -115,6 +154,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
   claimedReceipt(receiptId: string): LexicalReceiptClaim | null {
     const row = this.db.get<{
       receipt_id: string;
+      owner_kind: string;
       owner_object_id: string;
       owner_watermark: number;
       supersedes_revision_id: string | null;
@@ -123,7 +163,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
       attempt_count: number;
       status: string;
     }>(
-      `SELECT receipt_id, owner_object_id, owner_watermark, supersedes_revision_id,
+      `SELECT receipt_id, owner_kind, owner_object_id, owner_watermark, supersedes_revision_id,
               claim_token, lease_until_ms, attempt_count, status
        FROM app_cognition_fts_work_receipts WHERE receipt_id = ?`,
       receiptId,
@@ -132,10 +172,12 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     if (row.claim_token === null || row.lease_until_ms === null) {
       throw new CognitionLexicalStoreCorrupt();
     }
+    if (row.owner_kind !== 'COGNITION_REVISION' && row.owner_kind !== 'COGNITION_OPERATION') throw new CognitionLexicalStoreCorrupt();
     return {
       receiptId: row.receipt_id,
       ownerWatermark: row.owner_watermark,
-      revisionId: row.owner_object_id,
+      ownerKind: row.owner_kind,
+      ownerObjectId: row.owner_object_id,
       supersedesRevisionId: row.supersedes_revision_id,
       claimToken: row.claim_token,
       leaseUntilMs: row.lease_until_ms,
@@ -173,8 +215,12 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
     if (completions.length === 0) return;
     this.db.transaction(() => {
       for (const { claim, entry } of completions) {
+        if (claim.ownerKind === 'COGNITION_OPERATION') {
+          if (claim.supersedesRevisionId !== null || entry !== null) throw new CognitionLexicalStoreCorrupt();
+          continue;
+        }
         if (claim.supersedesRevisionId !== null) this.deleteEntry(claim.supersedesRevisionId);
-        this.deleteEntry(claim.revisionId);
+        this.deleteEntry(claim.ownerObjectId);
         if (entry !== null) {
           this.db.run(
             `INSERT INTO app_cognition_fts
@@ -182,7 +228,7 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
              VALUES (?, ?, ?, ?, ?)`,
             claim.ownerWatermark,
             entry.statement,
-            claim.revisionId,
+            claim.ownerObjectId,
             entry.cognitionId,
             entry.type,
           );

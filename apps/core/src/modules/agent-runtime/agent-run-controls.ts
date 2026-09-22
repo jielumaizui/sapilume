@@ -1,4 +1,5 @@
-import type { ContextExposureRecord, RunCoordinationRecord, RunSuggestion, RunSuggestionReason } from './agent-runtime-contract.js';
+import type { ContextExposureRecord, RunCoordinationRecord, RunStopResult, RunSuggestion, RunSuggestionReason } from './agent-runtime-contract.js';
+import { AgentRuntimeRunUnknown } from './agent-runtime-errors.js';
 
 export type EndRunCoordinationResult =
   | { readonly outcome: 'ENDED' | 'ALREADY_ENDED'; readonly record: RunCoordinationRecord; readonly changed: boolean }
@@ -61,6 +62,15 @@ export class AgentRunControls {
 
   recordStopResult(runId: string, result: string): boolean {
     return this.repository.recordStopResult(runId, result);
+  }
+
+  requestRunStop(runId: string): RunStopResult {
+    const result: RunStopResult = {
+      outcome: 'UNSUPPORTED_BY_CONNECTOR',
+      detail: "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
+    };
+    if (!this.repository.recordStopResult(runId, result.outcome)) throw new AgentRuntimeRunUnknown(runId);
+    return result;
   }
 
   suggestion(input: Parameters<typeof deriveRunSuggestion>[0]): RunSuggestion | null {

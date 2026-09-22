@@ -68,6 +68,7 @@ export function judgmentStandardFixture(overrides: Partial<JudgmentStandardViewR
         state: 'OPEN',
         sourceCutDigest: 'b'.repeat(64),
         causalRootRef: 'judgment-standard:cognitive-revision-1:requirement:0',
+        autoSearchDepth: 0,
         generation: 1,
         createdAtMs: 1,
         updatedAtMs: 1,

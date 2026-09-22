@@ -174,6 +174,14 @@ export class SourceRunFeedback {
     return this.findVersionedCommand(userId, 'JUDGMENT_REVIEW_ANSWER', commandId);
   }
 
+  findExternalSearchApproval(userId: string, commandId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, 'EXTERNAL_SEARCH_APPROVAL', commandId);
+  }
+
+  findExternalSearchRequest(userId: string, commandId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, 'EXTERNAL_SEARCH_REQUEST', commandId);
+  }
+
   readEvolutionCorrection(commandId: string): string | null {
     const payload = this.repository.readEvolutionCorrectionBody(commandId);
     if (payload === null) return null;
@@ -269,6 +277,8 @@ export class SourceRunFeedback {
     readonly correctionId?: string;
     readonly judgmentStandardCommandId?: string;
     readonly judgmentReviewAnswerId?: string;
+    readonly externalSearchApprovalId?: string;
+    readonly externalSearchRequestId?: string;
     readonly expectedFeedbackRevision?: number;
     readonly fingerprint?: string;
   }): { readonly record: RunFeedbackSourceRecord; readonly created: boolean } {
@@ -283,6 +293,8 @@ export class SourceRunFeedback {
         input.correctionId,
         input.judgmentStandardCommandId,
         input.judgmentReviewAnswerId,
+        input.externalSearchApprovalId,
+        input.externalSearchRequestId,
       ].filter((id) => id !== undefined).length > 1
     ) {
       throw new RunFeedbackInvalid('Ambiguous typed command');
@@ -330,10 +342,27 @@ export class SourceRunFeedback {
       typedIdentity = input.judgmentReviewAnswerId;
       typedOrigin = 'JUDGMENT_REVIEW_ANSWER';
       previous = this.findJudgmentReviewAnswer(input.userId, input.judgmentReviewAnswerId);
+    } else if (input.externalSearchApprovalId !== undefined) {
+      typedKind = 'EXTERNAL_SEARCH_APPROVAL_V1';
+      typedIdentity = input.externalSearchApprovalId;
+      typedOrigin = 'EXTERNAL_SEARCH_APPROVAL';
+      previous = this.findExternalSearchApproval(input.userId, input.externalSearchApprovalId);
+    } else if (input.externalSearchRequestId !== undefined) {
+      typedKind = 'EXTERNAL_SEARCH_REQUEST_V1';
+      typedIdentity = input.externalSearchRequestId;
+      typedOrigin = 'EXTERNAL_SEARCH_REQUEST';
+      previous = this.findExternalSearchRequest(input.userId, input.externalSearchRequestId);
     }
     const typed = typedKind !== 'PLAIN';
+    const exactTextCommand = [
+      'COGNITION_CORRECTION_V1',
+      'JUDGMENT_STANDARD_COMMAND_V1',
+      'JUDGMENT_REVIEW_ANSWER_V1',
+      'EXTERNAL_SEARCH_APPROVAL_V1',
+      'EXTERNAL_SEARCH_REQUEST_V1',
+    ].includes(typedKind);
     let textSha256: string;
-    if (typedKind === 'COGNITION_CORRECTION_V1' || typedKind === 'JUDGMENT_STANDARD_COMMAND_V1' || typedKind === 'JUDGMENT_REVIEW_ANSWER_V1') {
+    if (exactTextCommand) {
       if (typedIdentity !== input.commandId) throw new RunFeedbackInvalid('Cognition source must name its exact command');
       textSha256 = this.textSha256(input.text);
     } else if (typed) {
@@ -368,6 +397,8 @@ export class SourceRunFeedback {
           canonical = this.controlledContextInputText(payload as ControlledContextInputV1);
           identity = (payload as ControlledContextInputV1).inputId;
           break;
+        default:
+          throw new RunFeedbackInvalid('Typed command must use its exact text capture path');
       }
       if (canonical !== input.text || identity !== typedIdentity) {
         throw new RunFeedbackInvalid('Typed user command does not match its command identity');
@@ -376,19 +407,9 @@ export class SourceRunFeedback {
     } else {
       textSha256 = this.textSha256(input.text);
     }
-    if (
-      typed &&
-      typedKind !== 'COGNITION_CORRECTION_V1' &&
-      typedKind !== 'JUDGMENT_STANDARD_COMMAND_V1' &&
-      typedKind !== 'JUDGMENT_REVIEW_ANSWER_V1' &&
-      (previous?.revisionSeq ?? 0) !== input.expectedFeedbackRevision
-    )
-      throw new RunFeedbackConflict();
+    if (typed && !exactTextCommand && (previous?.revisionSeq ?? 0) !== input.expectedFeedbackRevision) throw new RunFeedbackConflict();
     const existing = typed ? (previous?.record ?? null) : this.find(input.userId, input.commandId);
-    if (
-      (typedKind === 'COGNITION_CORRECTION_V1' || typedKind === 'JUDGMENT_STANDARD_COMMAND_V1' || typedKind === 'JUDGMENT_REVIEW_ANSWER_V1') &&
-      existing !== null
-    ) {
+    if (exactTextCommand && existing !== null) {
       if (existing.sourceId !== input.sourceId || existing.textSha256 !== textSha256 || existing.lifecycleState !== 'ACTIVE') throw new RunFeedbackConflict();
       return { record: existing, created: false };
     }
@@ -414,13 +435,17 @@ export class SourceRunFeedback {
                   ? 'Judgment standard command'
                   : input.judgmentReviewAnswerId !== undefined
                     ? 'Judgment review answer'
-                    : input.correctionId !== undefined
-                      ? 'Cognition correction'
-                      : input.controlledInputId !== undefined
-                        ? 'Controlled Context input'
-                        : input.nudgeFeedbackId === undefined
-                          ? 'Run feedback'
-                          : 'Improvement feedback',
+                    : input.externalSearchApprovalId !== undefined
+                      ? 'External search authorization'
+                      : input.externalSearchRequestId !== undefined
+                        ? 'External evidence request'
+                        : input.correctionId !== undefined
+                          ? 'Cognition correction'
+                          : input.controlledInputId !== undefined
+                            ? 'Controlled Context input'
+                            : input.nudgeFeedbackId === undefined
+                              ? 'Run feedback'
+                              : 'Improvement feedback',
               observedPathHint: null,
             },
           })

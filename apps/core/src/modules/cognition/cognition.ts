@@ -34,7 +34,7 @@ import { CognitionConsolidationWorker, scheduleConsolidationCuts } from './cogni
 import { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
-import { exclusiveSourceDeletionSnapshot } from './cognition-source-deletion.js';
+import { exclusiveSourceDeletionSnapshot, recordExclusiveSourceRetractions, type CognitionSourceRetractionInput } from './cognition-source-deletion.js';
 import { CognitionOrganization } from './cognition-organization.js';
 import { CognitionWorkshop } from './cognition-workshop.js';
 import type { CognitionWorkshopDetail } from './cognition-workshop-contract.js';
@@ -53,7 +53,6 @@ import type {
   CognitionExportRevisionPage,
   CognitionHeadIdentity,
   DistillationStateRecord,
-  ExclusiveSourceCognition,
   ExclusiveSourceCognitionSnapshot,
 } from './cognition-persistence-contract.js';
 export type {
@@ -219,48 +218,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
     return this.dependencies.repository.cognitionHeadIdentity();
   }
 
-  retractExclusiveSourceCognitions(input: {
-    readonly operationId: string;
-    readonly sourceId: string;
-    readonly items: readonly ExclusiveSourceCognition[];
-    readonly sourceRevisionId: string | null;
-    readonly observedDeletionGeneration: number;
-    readonly inputDigest: string;
-    readonly createdAtMs: number;
-  }): void {
-    const triggerId = randomUUID();
-    this.dependencies.repository.insertTrigger({
-      triggerId,
-      kind: 'USER_REVISION',
-      sourceRevisionId: input.sourceRevisionId,
-      observedDeletionGeneration: input.observedDeletionGeneration,
-      processorVersion: 'global-source-cascade-v1',
-      priority: COGNITION_EXPLICIT_COMMAND_PRIORITY,
-      createdAtMs: input.createdAtMs,
-      requestIdFingerprint: createHash('sha256').update(input.operationId, 'utf8').digest('hex'),
-    });
-    this.dependencies.repository.insertOperation({
-      operationId: input.operationId,
-      operationKind: 'INTERPRETATION',
-      triggerId,
-      state: 'completed',
-      inputDigest: `sha256:${input.inputDigest}`,
-      permissionSnapshot: null,
-      interpretationRounds: 0,
-      retryCount: 0,
-      nextRunAtMs: null,
-      waitingDeadlineMs: null,
-      lastErrorCode: null,
-      claimToken: null,
-      claimedAtMs: null,
-      leaseUntilMs: null,
-      resultRevisionId: null,
-      failureCode: null,
-      createdAtMs: input.createdAtMs,
-      updatedAtMs: input.createdAtMs,
-      terminalAtMs: input.createdAtMs,
-    });
-    this.dependencies.repository.retractExclusiveSourceCognitions(input);
+  retractExclusiveSourceCognitions(input: CognitionSourceRetractionInput): void {
+    recordExclusiveSourceRetractions(this.dependencies, input);
   }
 
   private get repository() {

@@ -81,7 +81,7 @@ describe('global Cognition owner', () => {
       relationCandidates: {
         relationCandidates: () => (currentRevisionId === null || cognitionId === null ? [] : [{ revisionId: currentRevisionId, cognitionId }]),
       },
-      lexicalReceipts: { recordProjectionWork: () => undefined },
+      lexicalReceipts: { recordProjectionWork: () => undefined, recordRetractionBatch: () => undefined },
     } as unknown as CognitionDependencies;
     const provenance = new CognitionSourceProvenancePolicy(dependencies);
     const relations = new CognitionRelationPolicy(dependencies, owner, provenance);

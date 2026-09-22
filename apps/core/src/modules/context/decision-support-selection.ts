@@ -21,6 +21,7 @@ export interface DecisionSupportBlock {
   readonly standards: readonly {
     readonly cognitionId: string;
     readonly revisionId: string;
+    readonly situationEvidenceKey: string;
     readonly eligibility: 'ELIGIBLE';
     readonly baseMaturity: 'ESTABLISHED' | 'TENTATIVE';
     readonly contested: boolean;
@@ -60,6 +61,24 @@ function scopeCues(view: JudgmentStandardView): readonly string[] {
     ...applicability.environments,
     ...applicability.audiences,
   ];
+}
+
+/** Content-free key for a material decision situation, independent of request lineage. */
+export function decisionSituationEvidenceKey(view: JudgmentStandardView, situation: DecisionSituation): string {
+  if (situation.subject === null || situation.gateResult !== 'ELIGIBLE_EXPLICIT') throw new Error('DECISION_SITUATION_INELIGIBLE');
+  const subject = situation.subject.normalize('NFKC').toLowerCase().replace(/还是/gu, ' or ').replace(/\s+/gu, ' ').trim();
+  return createHash('sha256')
+    .update(
+      JSON.stringify({
+        revisionId: view.revisionId,
+        kind: situation.kind,
+        subject,
+        decisionDomain: view.payload.trigger.decisionDomain,
+        requiredCues: view.payload.trigger.requiredCues,
+        applicability: view.payload.applicability,
+      }),
+    )
+    .digest('hex');
 }
 
 function scopeMatch(view: JudgmentStandardView, taskText: string): string | undefined {
@@ -179,6 +198,7 @@ export function selectDecisionSupport(input: {
         standards: views.map((view) => ({
           cognitionId: view.cognitionId,
           revisionId: view.revisionId,
+          situationEvidenceKey: decisionSituationEvidenceKey(view, input.situation),
           eligibility: 'ELIGIBLE',
           baseMaturity: view.projection.baseMaturity,
           contested: view.projection.contested,

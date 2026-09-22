@@ -1,6 +1,7 @@
 import type { JudgmentStandardViewResponse } from '@sapilume/core/control-center/judgment-contract';
 import inspector from '../../components/inspector-content.module.css';
 import type { Locale } from '../../i18n';
+import { ExternalEvidenceRequestPanel } from './ExternalEvidenceRequestPanel';
 import {
   JUDGMENT_EVIDENCE_ROLE_LABEL_KEYS,
   JUDGMENT_MOVE_LABEL_KEYS,
@@ -159,6 +160,7 @@ export function JudgmentStandardDetails({ standard, locale }: { readonly standar
           </dd>
         </div>
       </dl>
+      {standard.projection.eligibility === 'ELIGIBLE' ? <ExternalEvidenceRequestPanel key={standard.revisionId} standard={standard} locale={locale} /> : null}
     </section>
   );
 }

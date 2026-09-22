@@ -274,7 +274,7 @@ async function setup(input: {
     relationCandidates: {
       relationCandidates: () => (input.withRelation ? [{ revisionId: 'target-revision-1', cognitionId: 'target-cognition-1' }] : []),
     },
-    lexicalReceipts: { recordProjectionWork: () => undefined, writtenWatermark: () => 0 },
+    lexicalReceipts: { recordProjectionWork: () => undefined, recordRetractionBatch: () => undefined, writtenWatermark: () => 0 },
     userId: () => 'user-1',
     judgmentStandardFormation: () => ({
       p5Enabled: formationEnabled,

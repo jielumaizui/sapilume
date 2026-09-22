@@ -341,7 +341,14 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
       {detail.judgmentStandard === null ? null : (
         <>
           <JudgmentStandardDetails standard={detail.judgmentStandard} locale={locale} />
-          <JudgmentStandardEditor locale={locale} initial={detail.judgmentStandard} onSaved={() => setRefresh((value) => value + 1)} />
+          <JudgmentStandardEditor
+            locale={locale}
+            initial={detail.judgmentStandard}
+            onSaved={() => {
+              setDetail(null);
+              setRefresh((value) => value + 1);
+            }}
+          />
         </>
       )}
       <div className={inspector.actionRow} aria-label={actionText.cognitionActionsLabel[locale]}>

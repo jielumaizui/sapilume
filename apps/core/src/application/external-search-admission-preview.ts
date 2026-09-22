@@ -1,0 +1,110 @@
+import { createHash } from 'node:crypto';
+import type { ExternalSearchAuthorizationCommand } from './external-search-authorization-command.js';
+import type { ExternalSearchProfileCommand } from './external-search-profile-command.js';
+import type { P5Settings } from '../modules/user-control/p5-settings.js';
+import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { dataUseGrantCovers, exactDataUseScope, type DataUseKind, type DataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import type { EvidenceGapRecord } from '../modules/cognition/evidence-gap-contract.js';
+import type { ExternalEvidenceQueryPlan } from '../modules/cognition/external-evidence-query-plan.js';
+import { ExternalEvidenceAdmissionEstimateSchema, type ExternalEvidenceAdmissionEstimate } from '../modules/cognition/external-evidence-admission.js';
+import { TAVILY_SEARCH_DESTINATION_FINGERPRINT } from '../modules/user-control/external-search-profile-contract.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+
+type Denial = ExternalEvidenceAdmissionEstimate['denialReasons'][number];
+
+/** Read-only 06A preview; unknown provider/reset/budget facts cannot become a send admission. */
+export class ExternalSearchAdmissionPreview {
+  constructor(
+    private readonly settings: P5Settings,
+    private readonly profile: ExternalSearchProfileCommand,
+    private readonly authorization: ExternalSearchAuthorizationCommand,
+    private readonly dataLifecycle: DataLifecycle,
+  ) {}
+
+  forPlan(gap: EvidenceGapRecord, plan: ExternalEvidenceQueryPlan, nowMs: number): ExternalEvidenceAdmissionEstimate {
+    const settings = this.settings.read();
+    const profile = this.profile.read();
+    const authorization = this.authorization.read();
+    const reasons: Denial[] = [];
+    if (!settings.p5Enabled) reasons.push('P5_DISABLED');
+    if (!settings.automaticSearchEnabled) reasons.push('AUTOMATIC_SEARCH_DISABLED');
+    if (profile === null) reasons.push('PROFILE_MISSING');
+    else {
+      if (!profile.enabled) reasons.push('PROFILE_DISABLED');
+      if (!profile.credentialSlots.some((slot) => slot.status === 'READY')) reasons.push('CREDENTIAL_MISSING');
+    }
+    if (gap.state !== 'OPEN' || gap.generation !== plan.gapGeneration || gap.gapId !== plan.gapId) reasons.push('GAP_NOT_OPEN');
+    if (gap.autoSearchDepth !== 0 || plan.autoSearchDepth !== 0) reasons.push('CAUSAL_DEPTH_LIMIT');
+    if (authorization === null || authorization.state !== 'ACTIVE') reasons.push('AUTHORIZATION_MISSING');
+    else if (
+      profile === null ||
+      authorization.profileId !== profile.profileId ||
+      authorization.profileGeneration !== profile.generation ||
+      authorization.scope.providerApiDestinationFingerprint !== profile.destinationFingerprint ||
+      (authorization.scope.validUntilMs !== null && authorization.scope.validUntilMs <= nowMs)
+    )
+      reasons.push('AUTHORIZATION_STALE');
+    if (authorization?.state === 'ACTIVE') {
+      if (!authorization.scope.allowedGapTargetKinds.includes(gap.target.kind)) reasons.push('GAP_SCOPE_DENIED');
+      const searchScope = exactDataUseScope({
+        operation: 'EXTERNAL_EVIDENCE_SEARCH',
+        provider: 'TAVILY_SEARCH_V1',
+        profileGeneration: authorization.profileGeneration,
+        binding: 'PUBLIC_ABSTRACTED_GAP_V1',
+        destinationFingerprint: authorization.scope.providerApiDestinationFingerprint,
+      });
+      const fetchScope = exactDataUseScope({ operation: 'EXTERNAL_EVIDENCE_FETCH', binding: authorization.scope.resultFetchEgressClass });
+      if (!this.grantCovers(authorization.searchPermissionId, authorization.userId, 'EXTERNAL_SEARCH_QUERY', searchScope)) reasons.push('SEARCH_GRANT_DENIED');
+      if (!this.grantCovers(authorization.fetchPermissionId, authorization.userId, 'EXTERNAL_PUBLIC_FETCH', fetchScope)) reasons.push('FETCH_GRANT_DENIED');
+    }
+    reasons.push('PROVIDER_ALLOWANCE_UNVERIFIED', 'PRODUCT_BUDGET_UNAVAILABLE');
+    const quotePayload = {
+      worstCaseBasicRequests: 2 as const,
+      worstCaseCredits: 2 as const,
+      maxFetches: 5 as const,
+      maxFetchBytes: authorization?.state === 'ACTIVE' ? authorization.scope.maxRepresentationBytes * 5 : null,
+      automaticDailyRequestLimit: 20 as const,
+      automaticMonthlyCreditLimit: 600 as const,
+      totalDailyRequestLimit: 25 as const,
+      totalMonthlyCreditLimit: 800 as const,
+      monthlyUntouchableReserve: 200 as const,
+      providerCreditsRemaining: null,
+      productRequestsRemaining: null,
+      productCreditsRemaining: null,
+      nextTrustedResetAtMs: null,
+      maximumKnownCostUsd: null,
+      validUntilMs: nowMs + 60_000,
+    };
+    const digest = createHash('sha256')
+      .update(
+        canonicalJsonScj1({
+          gapId: gap.gapId,
+          gapGeneration: gap.generation,
+          planDigest: plan.canonicalDigest,
+          profileGeneration: profile?.generation ?? null,
+          authorizationGeneration: authorization?.generation ?? null,
+          reasons,
+          quotePayload,
+        }),
+        'utf8',
+      )
+      .digest('hex');
+    return ExternalEvidenceAdmissionEstimateSchema.parse({
+      gapId: gap.gapId,
+      gapGeneration: gap.generation,
+      planId: plan.planId,
+      planDigest: plan.canonicalDigest,
+      profileGeneration: profile?.generation ?? null,
+      authorizationGeneration: authorization?.generation ?? null,
+      destinationFingerprint: TAVILY_SEARCH_DESTINATION_FINGERPRINT,
+      status: 'DENIED',
+      denialReasons: reasons,
+      quote: { ...quotePayload, digest },
+    });
+  }
+
+  private grantCovers(permissionId: string, userId: string, useKind: DataUseKind, scope: DataUseScope): boolean {
+    const grant = this.dataLifecycle.dataUseGrant(permissionId);
+    return grant?.state === 'granted' && grant.userId === userId && grant.useKind === useKind && dataUseGrantCovers(useKind, grant.scope, scope);
+  }
+}

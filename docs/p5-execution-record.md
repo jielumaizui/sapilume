@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_05_IMPLEMENTED / P5_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0047 / CONNECTOR_V15`
+> 当前执行投影：`P5_06_IN_PROGRESS / P5_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0048 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_05_IMPLEMENTED","nextSlice":"P5_06_NOT_STARTED","migrationRange":"0001-0047","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"NOT_STARTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_06_IN_PROGRESS","nextSlice":"P5_07_NOT_STARTED","migrationRange":"0001-0048","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IN_PROGRESS","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -33,7 +33,7 @@ P5-00 只完成非规范事实冻结，没有改产品 standing、schema 或 run
 | 03 | DecisionSituation、统一 Context selector 与诚实 presentation | IMPLEMENTED | 0045 记录有界判断支持、独立handoff/render事实与共享干预预算；整链验收见§10 |
 | 04 | exact 自然语言反馈、UserReferenceFact 与 outcome 分离 | IMPLEMENTED | 0046沿现役 Run反馈事务写入 exact Cognition signal/reference；V05、V15、V16 的本地整链见§11 |
 | 05 | 主动复盘、answer-first 与 finding→gap | IMPLEMENTED | 0047 在原 owner 内交付真实触发、Workshop 安全呈现、exact 回答先存与 finding→gap；本地整链见§12 |
-| 06 | EvidenceGap 驱动的安全外部证据闭环 | NOT_STARTED | 无 Tavily credential、quota、request、result、Web Source 或 remote data-use consumer |
+| 06 | EvidenceGap 驱动的安全外部证据闭环 | IN_PROGRESS | 06A本地query/profile/授权/预算预览与逐次公开query确认已实现；06B的Tavily search/fetch、Web Source及gap结算仍未开始 |
 | 07 | DecisionSupportDelivery、一次性包络与 V1/V2 policy 演进 | NOT_STARTED | 未建 P5 policy target、automation envelope 或 V2 bundle consumer |
 | 08 | 完整本地机制、全局回归和可交接交付 | NOT_STARTED | P5-01 仅扩展首个 canonical object 的 portable/restore；P5 全量收口尚未开始 |
 | 09 | 平台与真实边界 | NOT_STARTED | 未运行 remote CI、物理 Windows、真实 provider、当前用户内容或发行操作 |
@@ -193,3 +193,19 @@ P5-04仅闭合本地产品能力与V05/V15/V16，不代表真实远程模型/Tav
 复核直接修复了五个原责任问题：TEMPORAL 关闭期间跨过到期边界后重新开启不会复活旧 trigger；关闭单类复盘后已回答对象不再启动新模型请求；不安全 Workshop 进入明确 `DEFERRED` 而非悬在 `PENDING`；`SENT_UNKNOWN` 的时间字段不冒充 accepted cut；稍后再呈现按新 generation 重新占共享预算。另补 tentative 显式到期的真实触发、模型 profile 解析失败的 answer-first 终局，以及 UI 失败时保留卡片/草稿和 command identity 的测试。旧输入预算 mutation 的搜索锚点因新增 review 调用而不再唯一，已在原 mutation 目标处收紧为同一个生产调用，不减少 mutation 分母。
 
 本片当前只触及具有现役 canonical producer 的触发；没有 Action owner 的 TargetObservation、独立用户日历安排、P5-06 外部证据和 P5-07 cadence 自动调节均未伪造为已实现。最终本地验收在锁定 Node 24.19.0 / pnpm 10.30.3 下完成：根测试、全仓覆盖率与关键覆盖审查、103 条通过的全量浏览器 E2E（9 条既有平台条件 skip）、根性能、portable、restore、strict typecheck、源码质量和 restore schema 分类全部通过；全局不变量的 542/542 变异被杀死。E2E 首轮发现新设置 checkbox 点击区不足，已在该组件原样式修至 44px；复盘 E2E 对后台 worker 的合法完成竞态改为核验 exact Source 回答与终态 finding/gap，而非假定短暂 ANSWERED 状态。两项均经修复后全量 E2E 重跑通过。P5-05 只构成本地产品能力，不代表真实远程模型/Tavily、当前用户内容、平台、push、cutover 或 release 已完成；跨仓 standing 仍由蓝图 manifest 在产品提交后精确绑定并独立检查。下一片为 P5-06。
+
+## 13. P5-06A 本地外部证据准入施工事实
+
+本批从产品 `f21e06de525c7498190caac858aea7d4a06826c2` / tree `229eea44a1a7f80eb35ef1760f338752282e4404` 与蓝图设计修订 `bcf1fd6cb7e580c7130ba6ee171372a66cc0d3b9` 开始。`0048_p5_external_search_admission.sql` SHA-256 为 `cb9cfcea84627b50072f373e540ac10aa0b52311e7489c021fee3e4584a40471`；restore 分类 SHA-256 为 `a6d85ce356d9c7549c6ea83bc9a515cca7ee16764f663ba94c71077bed183708`。P5-M6=`0048/APPLIED`，父切片仍为`P5_06_IN_PROGRESS`；06A结果产品提交/tree及本记录digest由蓝图manifest的`local_slice_receipts["06A"]`单向登记，本文件不预写自身commit。
+
+| 用户结果 | canonical owner 与真实消费 | 旧路径与未建路径 |
+| --- | --- | --- |
+| exact USER请求先形成gap和受保护Round1计划 | SourceEvidence保存exact USER请求span；Cognition原gap、checkpoint与query plan owner事务内准入，普通进度只读安全摘要 | 无gapless搜索、第二query正文owner、请求侧补写、从URL/log/read model泄露公开问题 |
+| 第2/3/6/9次真实交付各守边界 | Context/AgentRuntime沿现役handoff/render事实提供稳定DecisionSituation key；Cognition只在distinct已交付计数后保存precheck或自动checkpoint，并从canonical refs重建summary | 不把Pack纳入、同key重试/双surface/lineage变化计成多次，不将旧revision或已删来源摘要迁移到新检查点 |
+| 自动检查点不擅自公布用户原话 | S3/S6/S9只保存目标gap/generation和summary，结果`PUBLIC_QUERY_APPROVAL_REQUIRED`；用户在exact checkpoint输入并单独确认公开query后，Cognition才持久化受保护Round1 plan；编辑问题即撤销勾选 | 不把私有gap字段自动拼成query；无未确认plan、隐式全局同意或模型规划旁路；认证/CSRF与exact checkpoint read实测 |
+| 用户可见的配置、授权及最坏预算预览 | UserControl唯一search profile与设置CAS；DataLifecycle exact USER approval Source、search/fetch两类独立grant及授权包络同事务提交/撤销；现役credential store保管key，预算仅不扣减估算 | 不复制credential/额度、不预建operation、持久reservation或第二预算owner；profile、授权、grant、删除/restore漂移均默认拒绝 |
+| 删除、备份与恢复仍一致 | Cognition query随exact Source/gap/standard失效，DataLifecycle删除水位、backup/portable/restore分类沿原owner扩展 | 删除USER请求Source后无孤儿query；不从导入恢复启用profile或授权；无第二级联owner/AgentRuntime import环 |
+
+本批只实现本地 admission 和受保护计划，未创建或调用 Tavily search/fetch adapter、socket发送意图、Web Source ingestion、gap搜索终局、Round2 successor或真实operation队列。Round2终局/reopen与bounded aging随06B真实operation验证；仅通过06A局部门不等于P5-06闭合。用户确认后自动公开query必须逐次确认，不能用私有gap的deterministic/model改写代替。真实Tavily、当前用户profile/内容、远程模型费用、Keychain/launchd、Windows平台、push、actual reset、production signing、cutover与release均未在本批执行。
+
+最终候选在锁定 Node 24.19.0 / pnpm 10.30.3 下完成同版本全链验收：根 `pnpm test` 中 Core 381 个文件/2517 项通过、Control Center 86 个文件/528 项通过，六 connector 与 shared bridge 同门通过；`pnpm test:coverage` 完整退出0，critical coverage 5/5、30个有效 alternate owner；strict typecheck 与 source quality 通过（1710个格式文件、1049个lint文件、9个门自测）；restore schema 8/8，活动0048为176 objects/220 indexes和triggers；portable 为 Core 272 PASS/40平台条件skip、Control Center 20/20、Chrome E2E 5/5、8/8变异；restore 为 Core 151 PASS/8平台条件skip、Control Center 23/23、Chrome E2E 1/1、13/13变异。全局不变量门完整退出0：28/28规则测试、146个可执行对抗行为文件、544/544变异被杀死、48个活动migration、882个依赖文件/4083条边/355条workspace边，且0 SCC、0 GET写入、0 legacy、0继承和0大文件违规。完整浏览器E2E为104 PASS、9项既有Windows-only条件skip、0 fail；根性能门完整退出0，其中1万Cognition级联确认p50/p95/p99=839/968/971ms、RSS 159MiB、投影lag 566ms，均低于1300/1600/1800ms、192MiB与800ms门槛，并保留30万Source、20万Hive及真实Chrome等既有分母。该级联以一次owner操作只推进一次水位并投递一个content-free operation receipt，未保留逐revision收据或诊断旁路。

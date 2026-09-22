@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
 import { runMigrations } from '../../adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
@@ -106,6 +106,38 @@ describe('global Cognition lexical projection', () => {
       }),
     ).toEqual([{ revisionId: 'revision-1', cognitionId: 'cognition-revision-1' }]);
     expect(index.projectionStatus()).toMatchObject({ readiness: 'CURRENT', isCurrent: true });
+  });
+
+  it('removes a large retraction cut with one bounded operation receipt', async () => {
+    const index = worker();
+    const retired = projection('revision-retired', 'retired indexed statement');
+    projections.set(retired.revisionId, retired);
+    store.recordProjectionWork({
+      revisionId: retired.revisionId,
+      cognitionId: retired.cognitionId,
+      supersedesRevisionId: null,
+      createdAtMs: 1,
+    });
+    await drain(index);
+    projections.delete(retired.revisionId);
+    const previousRevisionIds = [retired.revisionId, ...Array.from({ length: 2_047 }, (_, ordinal) => `revision-unindexed-${ordinal}`)];
+    const run = vi.spyOn(database, 'run');
+
+    store.recordRetractionBatch({ operationId: 'operation-retract-many', previousRevisionIds, createdAtMs: 2 });
+
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(database.get<{ count: number }>('SELECT count(*) AS count FROM app_cognition_fts')?.count).toBe(0);
+    expect(database.get('SELECT owner_kind, owner_object_id FROM app_cognition_fts_work_receipts WHERE status = ?', 'pending')).toEqual({
+      owner_kind: 'COGNITION_OPERATION',
+      owner_object_id: 'operation-retract-many',
+    });
+    expect(store.projectionStatus()).toMatchObject({
+      pendingReceipts: 1,
+      latestWrittenOwnerWatermark: 2,
+      readiness: 'UPDATING',
+    });
+    await drain(index);
+    expect(store.projectionStatus()).toMatchObject({ readiness: 'CURRENT', isCurrent: true });
   });
 
   it('applies a concrete type filter without owning Context selection', async () => {

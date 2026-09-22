@@ -6,6 +6,7 @@ const P5_ENABLED_CONFIGURATION_KEY = 'p5.enabled';
 const P5_JUDGMENT_STANDARD_FORMATION_CONFIGURATION_KEY = 'p5.judgment_standard_formation_enabled';
 const P5_DECISION_SUPPORT_CONFIGURATION_KEY = 'p5.decision_support_enabled';
 const P5_PROACTIVE_REVIEW_CONFIGURATION_KEY = 'p5.proactive_review_enabled';
+const P5_AUTOMATIC_SEARCH_CONFIGURATION_KEY = 'p5.automatic_search_enabled';
 const P5_DISABLED_REVIEW_KINDS_CONFIGURATION_KEY = 'p5.disabled_review_kinds';
 export const P5ReviewKindSchema = z.enum(['OUTCOME', 'CONTESTED', 'TEMPORAL']);
 export type P5ReviewKind = z.infer<typeof P5ReviewKindSchema>;
@@ -19,6 +20,8 @@ interface P5SettingsView {
   readonly decisionSupportRevision: number;
   readonly proactiveReviewEnabled: boolean;
   readonly proactiveReviewRevision: number;
+  readonly automaticSearchEnabled: boolean;
+  readonly automaticSearchRevision: number;
   readonly disabledReviewKinds: readonly P5ReviewKind[];
   readonly disabledReviewKindsRevision: number;
 }
@@ -32,6 +35,8 @@ interface ConfigureP5SettingsCommand {
   readonly expectedDecisionSupportRevision?: number | undefined;
   readonly proactiveReviewEnabled?: boolean | undefined;
   readonly expectedProactiveReviewRevision?: number | undefined;
+  readonly automaticSearchEnabled?: boolean | undefined;
+  readonly expectedAutomaticSearchRevision?: number | undefined;
   readonly disabledReviewKinds?: readonly P5ReviewKind[] | undefined;
   readonly expectedDisabledReviewKindsRevision?: number | undefined;
 }
@@ -99,6 +104,7 @@ export class P5Settings {
     const formation = readBoolean(this.store, P5_JUDGMENT_STANDARD_FORMATION_CONFIGURATION_KEY);
     const support = readBoolean(this.store, P5_DECISION_SUPPORT_CONFIGURATION_KEY);
     const review = readBoolean(this.store, P5_PROACTIVE_REVIEW_CONFIGURATION_KEY);
+    const automaticSearch = readBoolean(this.store, P5_AUTOMATIC_SEARCH_CONFIGURATION_KEY);
     const disabledKinds = readReviewKinds(this.store);
     return {
       p5Enabled: p5.value,
@@ -109,6 +115,8 @@ export class P5Settings {
       decisionSupportRevision: support.revision,
       proactiveReviewEnabled: review.value,
       proactiveReviewRevision: review.revision,
+      automaticSearchEnabled: automaticSearch.value,
+      automaticSearchRevision: automaticSearch.revision,
       disabledReviewKinds: disabledKinds.value,
       disabledReviewKindsRevision: disabledKinds.revision,
     };
@@ -125,6 +133,8 @@ export class P5Settings {
         expectedDecisionSupportRevision: z.number().int().nonnegative().optional(),
         proactiveReviewEnabled: z.boolean().optional(),
         expectedProactiveReviewRevision: z.number().int().nonnegative().optional(),
+        automaticSearchEnabled: z.boolean().optional(),
+        expectedAutomaticSearchRevision: z.number().int().nonnegative().optional(),
         disabledReviewKinds: z
           .array(P5ReviewKindSchema)
           .max(3)
@@ -135,6 +145,7 @@ export class P5Settings {
       .strict()
       .refine((value) => (value.decisionSupportEnabled === undefined) === (value.expectedDecisionSupportRevision === undefined))
       .refine((value) => (value.proactiveReviewEnabled === undefined) === (value.expectedProactiveReviewRevision === undefined))
+      .refine((value) => (value.automaticSearchEnabled === undefined) === (value.expectedAutomaticSearchRevision === undefined))
       .refine((value) => (value.disabledReviewKinds === undefined) === (value.expectedDisabledReviewKindsRevision === undefined))
       .parse(command);
     return this.store.transact(() => {
@@ -147,6 +158,9 @@ export class P5Settings {
       }
       if (parsed.expectedProactiveReviewRevision !== undefined && current.proactiveReviewRevision !== parsed.expectedProactiveReviewRevision) {
         throw new ConfigurationRevisionConflict(P5_PROACTIVE_REVIEW_CONFIGURATION_KEY);
+      }
+      if (parsed.expectedAutomaticSearchRevision !== undefined && current.automaticSearchRevision !== parsed.expectedAutomaticSearchRevision) {
+        throw new ConfigurationRevisionConflict(P5_AUTOMATIC_SEARCH_CONFIGURATION_KEY);
       }
       if (parsed.expectedDisabledReviewKindsRevision !== undefined && current.disabledReviewKindsRevision !== parsed.expectedDisabledReviewKindsRevision) {
         throw new ConfigurationRevisionConflict(P5_DISABLED_REVIEW_KINDS_CONFIGURATION_KEY);
@@ -180,6 +194,15 @@ export class P5Settings {
             key: P5_PROACTIVE_REVIEW_CONFIGURATION_KEY,
             valueJson: JSON.stringify(parsed.proactiveReviewEnabled),
             expectedRevision: parsed.expectedProactiveReviewRevision,
+            applyMode: 'HOT',
+          });
+      }
+      if (parsed.automaticSearchEnabled !== undefined && parsed.expectedAutomaticSearchRevision !== undefined) {
+        if (current.automaticSearchEnabled !== parsed.automaticSearchEnabled)
+          this.store.saveValue({
+            key: P5_AUTOMATIC_SEARCH_CONFIGURATION_KEY,
+            valueJson: JSON.stringify(parsed.automaticSearchEnabled),
+            expectedRevision: parsed.expectedAutomaticSearchRevision,
             applyMode: 'HOT',
           });
       }

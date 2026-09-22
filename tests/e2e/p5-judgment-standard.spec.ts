@@ -44,7 +44,7 @@ test('exact local evidence reaches a structured review-only proposal through the
 });
 
 test('a judgment standard stays structured from Workshop creation through Hive correction', async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(120_000);
   await openReadyControlCenter(page, 'en');
   await navigateTo(page, '/workshop');
 
@@ -74,6 +74,51 @@ test('a judgment standard stays structured from Workshop creation through Hive c
   await expect(inspector.getByText('Established', { exact: true })).toBeVisible();
   await expect(inspector.getByRole('button', { name: 'Correct', exact: true })).toHaveCount(0);
 
+  const publicQuery = inspector.getByRole('region', { name: 'Prepare a public evidence query' });
+  await expect(publicQuery).toContainText('Distinct delivered decision situations for this revision: 0');
+  await expect(publicQuery).toContainText('Next local checkpoint: 2');
+  await publicQuery
+    .getByRole('textbox', { name: 'Your explicit request (saved exactly)' })
+    .fill('Please search external evidence for this architecture requirement.');
+  await publicQuery
+    .getByRole('textbox', { name: 'Minimal public question (stored only in Cognition)' })
+    .fill('architecture changes independent rollback evidence');
+  await publicQuery.getByRole('checkbox', { name: 'I confirm this question can be sent publicly and contains no private content' }).check();
+  await publicQuery.getByRole('button', { name: 'Prepare locally only' }).click();
+  await expect(publicQuery.getByRole('status')).toContainText('no request was sent and no charge occurred');
+  await expect(publicQuery.getByRole('status')).toContainText('Cause: explicit user request');
+  await expect(publicQuery.getByRole('button', { name: /Search now|Fetch now/u })).toHaveCount(0);
+  await publicQuery
+    .getByRole('textbox', { name: 'Minimal public question (stored only in Cognition)' })
+    .fill('architecture changes current independent rollback evidence');
+  await expect(publicQuery.getByRole('status')).toHaveCount(0);
+  await expect(publicQuery.getByRole('checkbox', { name: 'I confirm this question can be sent publicly and contains no private content' })).not.toBeChecked();
+  await page.reload();
+  await expect(inspector).toBeVisible();
+  await expect(publicQuery).not.toContainText('architecture changes independent rollback evidence');
+  await publicQuery.getByRole('button', { name: 'View saved query' }).click();
+  await expect(publicQuery).toContainText('Saved current-gap query (not a preview of this draft)');
+  await expect(publicQuery).toContainText('architecture changes independent rollback evidence');
+  await expect(publicQuery).toContainText('Tavily profile is missing');
+
+  await page.getByRole('button', { name: 'Close details', exact: true }).click();
+  await navigateTo(page, '/settings');
+  const setup = page.getByRole('region', { name: 'Tavily external evidence setup' });
+  await page.getByRole('button', { name: 'Enable automatic search' }).click();
+  await setup.getByRole('checkbox', { name: 'Enable profile (not disclosure authorization)' }).check();
+  await setup.getByLabel('API key 1 (same quota pool)').fill('tvly-synthetic-browser-key-00000001');
+  await setup.getByRole('button', { name: 'Save profile' }).click();
+  await setup.getByRole('textbox', { name: /In your own words, approve/u }).fill('I approve public evidence queries to Tavily for my exact requests.');
+  await setup.getByRole('button', { name: 'Save separate authorization' }).click();
+  await expect(setup.getByText('Local authorization recorded; network execution remains unreachable.')).toBeVisible();
+  await navigateTo(page, '/hive');
+  await current.click();
+  await publicQuery.getByRole('button', { name: 'View saved query' }).click();
+  await expect(publicQuery).not.toContainText('Tavily profile is missing');
+  await expect(publicQuery).toContainText('Provider allowance is unverified');
+  await expect(publicQuery).toContainText('Product budget is not active');
+  await expect(publicQuery.getByRole('button', { name: /Search now|Fetch now/u })).toHaveCount(0);
+
   await inspector
     .getByRole('textbox', { name: 'Your exact normative wording', exact: true })
     .fill('Choose reversible changes only when their rollback path has been verified.');
@@ -81,6 +126,9 @@ test('a judgment standard stays structured from Workshop creation through Hive c
   await inspector.getByRole('button', { name: 'Save new revision', exact: true }).click();
   await expect(inspector.getByText('Choose reversible changes only when their rollback path has been verified.', { exact: true }).first()).toBeVisible();
   await expect(inspector.getByRole('button', { name: 'Correct', exact: true })).toHaveCount(0);
+  await publicQuery.getByRole('button', { name: 'View saved query' }).click();
+  await expect(publicQuery).toContainText('No current query plan is readable for this requirement.');
+  await expect(publicQuery).not.toContainText('architecture changes independent rollback evidence');
   await expectNoSeriousAccessibilityViolations(page, 'P5 judgment standard Hive Inspector');
 
   await page.getByRole('button', { name: 'Close details', exact: true }).click();

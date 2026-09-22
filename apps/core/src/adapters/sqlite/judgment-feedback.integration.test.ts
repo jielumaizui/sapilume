@@ -3,14 +3,17 @@ import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ExternalEvidenceRequestResponseSchema } from '../loopback-http/contracts/judgment.js';
+import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { JudgmentSignals } from '../../modules/cognition/judgment-signals.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
-import { freePort } from '../../test-support/core-start-fixture.js';
+import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { SqliteCognitionJudgmentSignalStore } from './cognition-judgment-signal-store.js';
+import { SqliteCognitionExternalEvidencePlanStore } from './cognition-external-evidence-plan-store.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -28,10 +31,11 @@ async function fixture() {
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
   const start = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+  const platform = new FakePlatformAdapter(dataDir);
   const core = await start({
     dataDir,
     uiDir,
-    platform: new FakePlatformAdapter(dataDir),
+    platform,
     port: await freePort(),
     autoOpen: false,
     ...ISOLATED_AGENT_PROBES,
@@ -47,7 +51,7 @@ async function fixture() {
     nativeSessionId: 'feedback-session',
     nativeTurnId: 'feedback-native-turn',
   }).record;
-  return { core, run, connection };
+  return { core, run, connection, platform, dataDir };
 }
 
 async function drainMaintenance(core: RunningCore): Promise<void> {
@@ -60,7 +64,7 @@ async function drainMaintenance(core: RunningCore): Promise<void> {
 describe('P5 exact judgment feedback through the Run transaction', () => {
   const normativeText = 'I check maintenance history and exit cost when choosing a production dependency.';
 
-  async function enabledStandard() {
+  async function enabledStandard(publicGap = false) {
     const fixtureResult = await fixture();
     const { core } = fixtureResult;
     core.stack.userControl.acknowledgeBookmark();
@@ -88,9 +92,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
           {
             role: 'CHALLENGE',
             description: 'Look for an independent counterexample',
-            acceptableSourceKindIds: ['FILE'],
+            acceptableSourceKindIds: publicGap ? ['WEB'] : ['FILE'],
             minIndependentGroups: 1,
-            requiresObjectiveObservation: false,
+            requiresObjectiveObservation: publicGap,
           },
         ],
         applicability: {
@@ -246,11 +250,12 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(core.stack.runFeedback.record(command).judgmentAttribution).toBeUndefined();
     expect(core.stack.runFeedback.record(command).judgmentReference).toBeUndefined();
     await drainMaintenance(core);
+    expect(core.stack.cognitionLexicalIndex.projectionStatus().isCurrent).toBe(true);
     expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 
   it('requires an exact rendered Pack for deictic feedback and never promotes handoff alone', async () => {
-    const { core, connection, run, standard } = await enabledStandard();
+    const { core, connection, run, standard, platform, dataDir } = await enabledStandard(true);
     const settings = core.stack.p5Settings.read();
     core.stack.p5Settings.configure({
       p5Enabled: true,
@@ -270,7 +275,11 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     const nativeTurnId = randomUUID();
     const nativeSessionId = randomUUID();
     const connectorInstallationId = 'p5-04-feedback';
-    const requestContext = (turnId: string, sessionId: string) =>
+    const requestContext = (
+      turnId: string,
+      sessionId: string,
+      taskText = 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+    ) =>
       core.stack.agentRuntime.requestContextForRun(
         {
           turnId,
@@ -281,8 +290,8 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
           nativeSessionId: sessionId,
           userId,
           contextPermissionGeneration: grant.generation,
-          deletionGenerationObserved: 0,
-          taskText: 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+          deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+          taskText,
           currentCwd: null,
           signal: new AbortController().signal,
         },
@@ -316,6 +325,8 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     if (pack === undefined) throw new Error('real Context Pack missing');
     const support = core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport;
     expect(support?.frame.standards.map((item) => item.revisionId)).toEqual([standard.revisionId]);
+    const deliveries = new SqliteCognitionExternalEvidencePlanStore(core.stack.db);
+    expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toEqual([]);
     expect(
       core.stack.agentRuntime.reportContextHandoff({
         agentRegistrationId: connection.agentRegistrationId,
@@ -329,6 +340,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
         observedAtMs: Date.now(),
       }),
     ).toMatchObject({ handoff: 'REPORTED' });
+    expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toMatchObject([
+      { fidelity: 'HANDOFF_REPORTED', ownerFactRefs: [expect.stringMatching(/^AGENT_HANDOFF:/u)] },
+    ]);
     expect(core.stack.db.get('SELECT review_kind FROM cg_judgment_review_opportunities')).toEqual({ review_kind: 'MATERIAL_CHALLENGE' });
     expect(core.stack.judgmentReviews.list()).toEqual(
       expect.arrayContaining([expect.objectContaining({ state: 'PENDING', reviewKind: 'MATERIAL_CHALLENGE' })]),
@@ -350,6 +364,13 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_user_reference_facts')).toEqual({ count: 3 });
     expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_judgment_signals')).toEqual({ count: 2 });
     expect(core.stack.context.recordDecisionRender({ packId: pack.pack_id, blockId: support!.block!.blockId, rendererGeneration: 1 })).toBe('RECORDED');
+    expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toMatchObject([
+      { fidelity: 'RENDER_CONFIRMED', ownerFactRefs: [expect.stringMatching(/^AGENT_HANDOFF:/u), `CONTEXT_RENDER:${pack.pack_id}`] },
+    ]);
+    expect(deliveries.readDeliveredSituations('new-revision', Date.now())).toEqual([]);
+    const expiry = core.stack.db.get<{ expires_at_ms: number }>('SELECT expires_at_ms FROM ct_context_packs WHERE pack_id = ?', pack.pack_id);
+    expect(expiry).toBeDefined();
+    expect(deliveries.readDeliveredSituations(standard.revisionId, expiry!.expires_at_ms)).toHaveLength(1);
     const attributed = feedback('刚才展示的这条规则有用');
     expect(attributed.judgmentAttribution).toMatchObject({
       targetRevisionId: standard.revisionId,
@@ -370,6 +391,297 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       });
     expect(proposalSignalCount([handoffOnly.evidenceSpanId, exactReference.evidenceSpanId])).toBe(0);
     expect(proposalSignalCount([attributed.evidenceSpanId, attributed.evidenceSpanId])).toBe(1);
+    // Model an eight-day elapsed interval without changing the Run/Context deadlines.
+    core.stack.db.run('UPDATE uc_p5_intervention_reservations SET reserved_at_ms = reserved_at_ms - 8 * 86400000');
+    const secondTurn = randomUUID();
+    const secondSession = randomUUID();
+    const second = await requestContext(
+      secondTurn,
+      secondSession,
+      'Should I choose production dependency Alpha or Beta for a staging service? Check maintenance history and exit cost.',
+    );
+    if ('transient' in second || second.delivery.outcome !== 'PREPARED') throw new Error(`second situation was not prepared: ${JSON.stringify(second)}`);
+    expect(
+      core.stack.agentRuntime.reportContextHandoff({
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId,
+        nativeSessionId: secondSession,
+        nativeTurnId: secondTurn,
+        runId: second.record.runId,
+        exposureId: second.delivery.exposureId,
+        reportId: randomUUID(),
+        handoff: 'REPORTED',
+        observedAtMs: Date.now(),
+      }),
+    ).toMatchObject({ outcome: 'RECORDED', handoff: 'REPORTED' });
+    expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toHaveLength(2);
+    expect(core.stack.db.all('SELECT checkpoint_ordinal, result FROM cg_judgment_evidence_checkpoints')).toEqual([
+      { checkpoint_ordinal: 2, result: 'PRECHECK_RECORDED' },
+    ]);
+    core.stack.db.run('UPDATE uc_p5_intervention_reservations SET reserved_at_ms = reserved_at_ms - 8 * 86400000');
+    const thirdTurn = randomUUID();
+    const thirdSession = randomUUID();
+    const third = await requestContext(
+      thirdTurn,
+      thirdSession,
+      'Should I choose production dependency Alpha or Beta for an offline device? Check maintenance history and exit cost.',
+    );
+    if ('transient' in third || third.delivery.outcome !== 'PREPARED') throw new Error(`third situation was not prepared: ${JSON.stringify(third)}`);
+    expect(
+      core.stack.agentRuntime.reportContextHandoff({
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId,
+        nativeSessionId: thirdSession,
+        nativeTurnId: thirdTurn,
+        runId: third.record.runId,
+        exposureId: third.delivery.exposureId,
+        reportId: randomUUID(),
+        handoff: 'REPORTED',
+        observedAtMs: Date.now(),
+      }),
+    ).toMatchObject({ outcome: 'RECORDED', handoff: 'REPORTED' });
+    expect(core.stack.db.all('SELECT checkpoint_ordinal, result FROM cg_judgment_evidence_checkpoints ORDER BY checkpoint_ordinal')).toEqual([
+      { checkpoint_ordinal: 2, result: 'PRECHECK_RECORDED' },
+      { checkpoint_ordinal: 3, result: 'PUBLIC_QUERY_APPROVAL_REQUIRED' },
+    ]);
+    expect(deliveries.readProgress(standard.revisionId, Date.now())).toMatchObject({
+      distinctSituationCount: 3,
+      handoffOnlyCount: 2,
+      renderedCount: 1,
+      nextCheckpointOrdinal: 6,
+      checkpoints: [
+        { ordinal: 2, result: 'PRECHECK_RECORDED', summary: null },
+        { ordinal: 3, result: 'PUBLIC_QUERY_APPROVAL_REQUIRED', summary: { positiveCount: expect.any(Number), negativeCount: expect.any(Number) } },
+      ],
+    });
+    const initialPlan = core.stack.db.get<{ snapshot_json: string }>('SELECT snapshot_json FROM cg_external_evidence_query_plans');
+    expect(initialPlan).toBeUndefined();
+    const pendingQuery = deliveries.readProgress(standard.revisionId, Date.now()).checkpoints.find((checkpoint) => checkpoint.ordinal === 3)?.publicQuery;
+    if (pendingQuery === null || pendingQuery === undefined) throw new Error('automatic checkpoint did not expose a public-query approval target');
+    expect(pendingQuery).toMatchObject({ state: 'AWAITING_CONFIRMATION', requirementOrdinal: 0 });
+    const generations = core.stack.dataLifecycle.ownerGenerations();
+    const approval = {
+      commandId: randomUUID(),
+      cognitionId: standard.cognitionId,
+      expectedRevisionId: standard.revisionId,
+      checkpointId: pendingQuery.checkpointId,
+      gapId: pendingQuery.gapId,
+      gapGeneration: pendingQuery.gapGeneration,
+      publicQuestion: 'What public maintenance evidence compares dependency Alpha and Beta?',
+      publicQuestionPubliclyApproved: true as const,
+      expectedP5Revision: core.stack.p5Settings.read().p5Revision,
+      expectedDataPermissionGeneration: generations.permissionGeneration,
+      expectedDeletionGeneration: generations.deletionGeneration,
+      expectedRestoreEpoch: 0,
+    };
+    expect(() =>
+      core.stack.externalEvidenceRequest.confirmAutomatic({
+        ...approval,
+        publicQuestion: 'Read /Users/private/maintenance records',
+      }),
+    ).toThrow('QUERY_REDACTION_REQUIRED');
+    expect(() => core.stack.externalEvidenceRequest.confirmAutomatic({ ...approval, expectedRevisionId: 'old-revision' })).toThrow(
+      'EXTERNAL_EVIDENCE_REQUEST_STALE',
+    );
+    core.stack.db.exec('SAVEPOINT stale_public_query_checkpoint');
+    try {
+      core.stack.db.run(
+        `UPDATE cg_evidence_gaps SET generation = generation + 1, state = 'PARTIALLY_ADDRESSED',
+         source_cut_digest = ?, updated_at_ms = ? WHERE gap_id = ?`,
+        'f'.repeat(64),
+        Date.now(),
+        pendingQuery.gapId,
+      );
+      expect(deliveries.readProgress(standard.revisionId, Date.now()).checkpoints.find((checkpoint) => checkpoint.ordinal === 3)?.publicQuery).toBeNull();
+      expect(() => core.stack.externalEvidenceRequest.confirmAutomatic({ ...approval, gapGeneration: pendingQuery.gapGeneration + 1 })).toThrow(
+        'EXTERNAL_EVIDENCE_REQUEST_STALE',
+      );
+      expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_external_evidence_query_plans')).toEqual({ count: 0 });
+    } finally {
+      core.stack.db.exec('ROLLBACK TO stale_public_query_checkpoint; RELEASE stale_public_query_checkpoint');
+    }
+    const canonical = new URL(core.url);
+    const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
+    const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
+    if (ticket === null) throw new Error('missing browser ticket');
+    const bootstrap = await http({
+      port: core.port,
+      path: '/api/v1/session/bootstrap',
+      method: 'POST',
+      headers: { host: canonical.host, origin: canonical.origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ ticket }),
+    });
+    const session = JSON.parse(bootstrap.body) as { sessionToken: string; csrfToken: string };
+    const readHeaders = { host: canonical.host, origin: canonical.origin, 'x-sapilume-web-session': session.sessionToken };
+    const confirmation = await http({
+      port: core.port,
+      path: '/api/v1/p5/external-search/automatic-query-confirmations',
+      method: 'POST',
+      headers: { ...readHeaders, 'content-type': 'application/json', 'x-sapilume-csrf': session.csrfToken },
+      body: JSON.stringify(approval),
+    });
+    expect(confirmation.status).toBe(200);
+    const confirmed = ExternalEvidenceRequestResponseSchema.parse(JSON.parse(confirmation.body));
+    expect(confirmed.plan).toMatchObject({ checkpointId: pendingQuery.checkpointId, checkpointOrdinal: 3, publicQueryApprovalCommandId: approval.commandId });
+    expect(confirmed.plan.rounds[0]?.publicQuestion).toBe(approval.publicQuestion);
+    const checkpointPlanPath = `/api/v1/cognition/judgment-standards/${standard.cognitionId}/external-evidence-checkpoints/${pendingQuery.checkpointId}/plan`;
+    expect((await http({ port: core.port, path: checkpointPlanPath, headers: { host: canonical.host, origin: canonical.origin } })).status).toBe(401);
+    const checkpointPlan = await http({
+      port: core.port,
+      path: checkpointPlanPath,
+      headers: readHeaders,
+    });
+    expect(checkpointPlan.status).toBe(200);
+    expect(checkpointPlan.headers['cache-control']).toBe('no-store');
+    expect(ExternalEvidenceRequestResponseSchema.parse(JSON.parse(checkpointPlan.body)).plan.planId).toBe(confirmed.plan.planId);
+    const publicProgress = await http({
+      port: core.port,
+      path: `/api/v1/cognition/judgment-standards/${standard.cognitionId}/external-evidence-progress`,
+      headers: readHeaders,
+    });
+    expect(publicProgress.status).toBe(200);
+    expect(publicProgress.body).not.toContain(approval.publicQuestion);
+    expect(core.stack.externalEvidenceRequest.confirmAutomatic(approval).plan.planId).toBe(confirmed.plan.planId);
+    expect(() => core.stack.externalEvidenceRequest.confirmAutomatic({ ...approval, commandId: randomUUID() })).toThrow('EXTERNAL_EVIDENCE_PLAN_CONFLICT');
+    expect(deliveries.readProgress(standard.revisionId, Date.now()).checkpoints.find((checkpoint) => checkpoint.ordinal === 3)?.publicQuery?.state).toBe(
+      'PREPARED',
+    );
+    const summary = core.stack.db.get<{ summary_json: string }>('SELECT summary_json FROM cg_judgment_evidence_summaries');
+    expect(JSON.parse(summary!.summary_json)).toMatchObject({ ordinal: 3, situationFactRefs: expect.any(Array) });
+    expect(JSON.parse(summary!.summary_json).situationFactRefs).toHaveLength(4);
+    const beforeSourceDelete = JSON.parse(summary!.summary_json) as { canonicalDigest: string; positiveCount: number; challengeRefs: string[] };
+    const thirdPack = core.stack.db.get<{ pack_id: string }>('SELECT pack_id FROM ct_context_packs WHERE run_id = ?', third.record.runId);
+    const thirdBlockId = thirdPack === undefined ? null : core.stack.context.explain({ packId: thirdPack.pack_id })?.decisionSupport?.block?.blockId;
+    if (thirdPack === undefined || thirdBlockId === undefined || thirdBlockId === null) throw new Error('third decision support Pack missing');
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    expect(core.stack.context.recordDecisionRender({ packId: thirdPack.pack_id, blockId: thirdBlockId, rendererGeneration: 1 })).toBe('RECORDED');
+    const afterLateRender = core.stack.db.get<{ summary_json: string }>(
+      'SELECT summary_json FROM cg_judgment_evidence_summaries WHERE judgment_revision_id = ?',
+      standard.revisionId,
+    );
+    expect(JSON.parse(afterLateRender!.summary_json).canonicalDigest).toBe(beforeSourceDelete.canonicalDigest);
+    expect(core.stack.db.get<{ snapshot_json: string }>('SELECT snapshot_json FROM cg_external_evidence_query_plans')).toBeDefined();
+    const removedSignal = core.stack.db.get<{ signal_id: string }>(
+      'SELECT signal_id FROM cg_judgment_signals WHERE user_evidence_span_id = ?',
+      attributed.evidenceSpanId,
+    );
+    const feedbackTarget = core.stack.sourceEvidence.findSourceDeletionTarget(attributed.sourceId);
+    if (feedbackTarget === null || removedSignal === undefined) throw new Error('feedback deletion basis missing');
+    const feedbackPreview = await core.stack.sourceDeletionCommands.previewCascade({
+      requestId: randomUUID(),
+      userId,
+      sourceId: attributed.sourceId,
+      expectedSourceGeneration: feedbackTarget.sourceGeneration,
+    });
+    await core.stack.sourceDeletionCommands.confirmCascade({ previewId: feedbackPreview.previewId, userId, sourceId: attributed.sourceId });
+    const afterSourceDelete = core.stack.db.get<{ summary_json: string }>(
+      'SELECT summary_json FROM cg_judgment_evidence_summaries WHERE judgment_revision_id = ?',
+      standard.revisionId,
+    );
+    const correctedSummary = JSON.parse(afterSourceDelete!.summary_json) as { canonicalDigest: string; positiveCount: number; challengeRefs: string[] };
+    expect(correctedSummary.canonicalDigest).not.toBe(beforeSourceDelete.canonicalDigest);
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_external_evidence_query_plans')).toEqual({ count: 0 });
+    expect(JSON.parse((await http({ port: core.port, path: checkpointPlanPath, headers: readHeaders })).body)).toBeNull();
+    expect(correctedSummary.positiveCount).toBe(beforeSourceDelete.positiveCount - 1);
+    expect(correctedSummary.challengeRefs).not.toContain(removedSignal.signal_id);
+    await drainMaintenance(core);
+    const ownerWatermark = core.stack.db.get<{ watermark: number }>('SELECT watermark FROM cg_owner_state WHERE owner_id = 1');
+    const indexWatermark = core.stack.db.get<{ owner_watermark: number; readiness: string; backlog_count: number; latest_written: number }>(
+      `SELECT owner_watermark, readiness, backlog_count,
+              latest_written_owner_watermark AS latest_written
+       FROM app_cognition_fts_watermark WHERE metadata_id = 1`,
+    );
+    if (
+      ownerWatermark === undefined ||
+      indexWatermark === undefined ||
+      indexWatermark.owner_watermark !== ownerWatermark.watermark ||
+      indexWatermark.readiness !== 'CURRENT' ||
+      indexWatermark.backlog_count !== 0
+    )
+      throw new Error(`lexical index did not catch up after deletion: ${JSON.stringify({ ownerWatermark, indexWatermark })}`);
+    const additionalRuns = [third.record.runId];
+    for (const subject of ['mobile payment app', 'data pipeline', 'robot controller', 'health dashboard', 'warehouse scanner', 'finance report']) {
+      core.stack.db.run('UPDATE uc_p5_intervention_reservations SET reserved_at_ms = reserved_at_ms - 8 * 86400000');
+      const turnId = randomUUID();
+      const sessionId = randomUUID();
+      const next = await requestContext(
+        turnId,
+        sessionId,
+        `Should I choose production dependency Alpha or Beta for a ${subject}? Check maintenance history and exit cost.`,
+      );
+      if ('transient' in next || next.delivery.outcome !== 'PREPARED') throw new Error(`situation was not prepared: ${JSON.stringify(next)}`);
+      additionalRuns.push(next.record.runId);
+      expect(
+        core.stack.agentRuntime.reportContextHandoff({
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId,
+          nativeSessionId: sessionId,
+          nativeTurnId: turnId,
+          runId: next.record.runId,
+          exposureId: next.delivery.exposureId,
+          reportId: randomUUID(),
+          handoff: 'REPORTED',
+          observedAtMs: Date.now(),
+        }),
+      ).toMatchObject({ handoff: 'REPORTED' });
+    }
+    expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toHaveLength(9);
+    expect(deliveries.readProgress(standard.revisionId, Date.now())).toMatchObject({
+      distinctSituationCount: 9,
+      renderedCount: 2,
+      nextCheckpointOrdinal: null,
+    });
+    expect(core.stack.db.all('SELECT checkpoint_ordinal FROM cg_judgment_evidence_checkpoints ORDER BY checkpoint_ordinal')).toEqual([
+      { checkpoint_ordinal: 2 },
+      { checkpoint_ordinal: 3 },
+      { checkpoint_ordinal: 6 },
+      { checkpoint_ordinal: 9 },
+    ]);
+    expect(core.stack.db.all("SELECT json_extract(summary_json, '$.ordinal') AS ordinal FROM cg_judgment_evidence_summaries ORDER BY ordinal")).toEqual([
+      { ordinal: 3 },
+      { ordinal: 6 },
+      { ordinal: 9 },
+    ]);
+    const sixth = core.stack.db.get<{ summary_json: string }>(
+      `SELECT summary_json FROM cg_judgment_evidence_summaries AS summary
+       JOIN cg_judgment_evidence_checkpoints AS checkpoint USING (checkpoint_id)
+       WHERE checkpoint.checkpoint_ordinal = 6`,
+    );
+    expect((JSON.parse(sixth!.summary_json) as { situationFactRefs: string[] }).situationFactRefs).toContain(`CONTEXT_RENDER:${thirdPack.pack_id}`);
+    for (const runId of additionalRuns) {
+      expect(
+        core.stack.context.applyAgentRunDeletion({
+          operationId: randomUUID(),
+          runId,
+          runKey: randomUUID(),
+          requestFingerprint: randomUUID(),
+          deletionGeneration: 1,
+          status: 'PARTIAL',
+        }),
+      ).toBe(true);
+    }
+    expect(core.stack.db.all('SELECT checkpoint_ordinal FROM cg_judgment_evidence_checkpoints')).toEqual([{ checkpoint_ordinal: 2 }]);
+    core.stack.db.run('DELETE FROM ct_context_packs WHERE pack_id = ?', pack.pack_id);
+    expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toHaveLength(2);
+    core.stack.db.run('DELETE FROM cg_judgment_evidence_checkpoints WHERE judgment_revision_id = ?', standard.revisionId);
+    deliveries.reconcileDelivered(Date.now());
+    expect(core.stack.db.all('SELECT checkpoint_ordinal, result FROM cg_judgment_evidence_checkpoints')).toEqual([
+      { checkpoint_ordinal: 2, result: 'PRECHECK_RECORDED' },
+    ]);
+    const deleteRun = (runId: string) =>
+      core.stack.context.applyAgentRunDeletion({
+        operationId: randomUUID(),
+        runId,
+        runKey: randomUUID(),
+        requestFingerprint: randomUUID(),
+        deletionGeneration: 1,
+        status: 'PARTIAL',
+      });
+    expect(deleteRun(delivery.record.runId)).toBe(true);
+    expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toHaveLength(1);
+    expect(core.stack.db.all('SELECT checkpoint_ordinal FROM cg_judgment_evidence_checkpoints')).toEqual([]);
+    expect(deleteRun(second.record.runId)).toBe(true);
+    expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toEqual([]);
     expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

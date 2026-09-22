@@ -1,0 +1,22 @@
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  padding: clamp(24px, 3vw, 38px);
+  background: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.card h2, .card h3, .card p { margin: 0; }
+.card p { color: var(--muted); }
+.fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.fields label { display: grid; min-width: 0; gap: 7px; overflow-wrap: anywhere; }
+.fields label:has(input[type='checkbox']) { display: flex; align-items: center; min-height: 44px; }
+.fields input:not([type='checkbox']), .fields select, .fields textarea { width: min(100%, 680px); }
+.fields textarea { min-height: 88px; }
+.links, .actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.links a, .actions button { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.links a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }

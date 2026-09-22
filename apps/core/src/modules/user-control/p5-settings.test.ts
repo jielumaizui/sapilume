@@ -25,6 +25,8 @@ describe('P5Settings', () => {
       decisionSupportRevision: 0,
       proactiveReviewEnabled: false,
       proactiveReviewRevision: 0,
+      automaticSearchEnabled: false,
+      automaticSearchRevision: 0,
       disabledReviewKinds: [],
       disabledReviewKindsRevision: 0,
     });
@@ -48,6 +50,8 @@ describe('P5Settings', () => {
       decisionSupportRevision: 0,
       proactiveReviewEnabled: false,
       proactiveReviewRevision: 0,
+      automaticSearchEnabled: false,
+      automaticSearchRevision: 0,
       disabledReviewKinds: [],
       disabledReviewKindsRevision: 0,
     });
@@ -139,5 +143,31 @@ describe('P5Settings', () => {
         expectedDisabledReviewKindsRevision: 1,
       }),
     ).toThrow();
+  });
+
+  it('keeps automatic search disabled until explicitly enabled through its own CAS revision', () => {
+    const fixture = settings();
+    expect(fixture.settings.read()).toMatchObject({ automaticSearchEnabled: false, automaticSearchRevision: 0 });
+    expect(
+      fixture.settings.configure({
+        p5Enabled: true,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 0,
+        expectedJudgmentStandardFormationRevision: 0,
+        automaticSearchEnabled: true,
+        expectedAutomaticSearchRevision: 0,
+      }),
+    ).toMatchObject({ automaticSearchEnabled: true, automaticSearchRevision: 1 });
+    expect(() =>
+      fixture.settings.configure({
+        p5Enabled: true,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 1,
+        expectedJudgmentStandardFormationRevision: 0,
+        automaticSearchEnabled: false,
+        expectedAutomaticSearchRevision: 0,
+      }),
+    ).toThrow(ConfigurationRevisionConflict);
+    expect(fixture.settings.read().automaticSearchEnabled).toBe(true);
   });
 });

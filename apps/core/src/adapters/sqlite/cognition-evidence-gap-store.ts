@@ -14,16 +14,20 @@ import type { SqliteDatabase } from './database.js';
 
 interface EvidenceGapRow {
   gap_id: string;
+  gap_identity: string;
   judgment_revision_id: string;
   requirement_ordinal: number;
-  target_kind: 'STANDARD_REQUIREMENT' | 'REVIEW_FINDING_ITEM';
+  target_kind: 'STANDARD_REQUIREMENT' | 'REVIEW_FINDING_ITEM' | 'USER_REQUEST';
   review_finding_id: string | null;
   finding_item_ordinal: number | null;
+  user_evidence_span_id: string | null;
+  situation_digest: string | null;
   requirement_json: string;
   applicability_json: string;
   state: string;
   source_cut_digest: string;
   causal_root_ref: string;
+  auto_search_depth: number;
   generation: number;
   created_at_ms: number;
   updated_at_ms: number;
@@ -136,6 +140,64 @@ export class SqliteCognitionEvidenceGapStore {
     return this.require(gapId);
   }
 
+  ensureUserRequest(input: {
+    readonly judgmentRevisionId: string;
+    readonly requirementOrdinal: number;
+    readonly userEvidenceSpanId: string;
+    readonly situationDigest: string | null;
+    readonly requirement: EvidenceGapRecord['requirement'];
+    readonly applicability: EvidenceGapRecord['applicability'];
+    readonly sourceCutDigest: string;
+    readonly createdAtMs: number;
+  }): EvidenceGapRecord {
+    const target = {
+      kind: 'USER_REQUEST' as const,
+      judgmentRevisionId: z.string().min(1).parse(input.judgmentRevisionId),
+      requirementOrdinal: z.number().int().nonnegative().parse(input.requirementOrdinal),
+      userEvidenceSpanId: z.string().min(1).parse(input.userEvidenceSpanId),
+      situationDigest:
+        input.situationDigest === null
+          ? null
+          : z
+              .string()
+              .regex(/^[a-f0-9]{64}$/u)
+              .parse(input.situationDigest),
+    };
+    const requirement = JudgmentStandardPayloadV1Schema.shape.evidenceRequirements.element.parse(input.requirement);
+    const applicability = ApplicabilityProfileSchema.parse(input.applicability);
+    const causalRootRef = `user-request:${target.userEvidenceSpanId}`;
+    const identity = evidenceGapIdentity({ target, requirement, applicability, causalRootRef });
+    const existing = this.db.get<EvidenceGapRow>(
+      "SELECT * FROM cg_evidence_gaps WHERE user_evidence_span_id = ? AND target_kind = 'USER_REQUEST'",
+      target.userEvidenceSpanId,
+    );
+    if (existing !== undefined) {
+      if (existing.gap_identity !== identity || existing.source_cut_digest !== input.sourceCutDigest) throw new CognitionEvidenceGapConflict();
+      return this.decode(existing);
+    }
+    const gapId = randomUUID();
+    this.db.run(
+      `INSERT INTO cg_evidence_gaps (
+         gap_id, gap_identity, target_kind, judgment_revision_id, requirement_ordinal,
+         user_evidence_span_id, situation_digest, requirement_json, applicability_json,
+         state, source_cut_digest, causal_root_ref, auto_search_depth, generation, created_at_ms, updated_at_ms
+       ) VALUES (?, ?, 'USER_REQUEST', ?, ?, ?, ?, ?, ?, 'OPEN', ?, ?, 0, 1, ?, ?)`,
+      gapId,
+      identity,
+      target.judgmentRevisionId,
+      target.requirementOrdinal,
+      target.userEvidenceSpanId,
+      target.situationDigest,
+      JSON.stringify(requirement),
+      JSON.stringify(applicability),
+      input.sourceCutDigest,
+      causalRootRef,
+      input.createdAtMs,
+      input.createdAtMs,
+    );
+    return this.require(gapId);
+  }
+
   listForJudgmentRevision(judgmentRevisionId: string): readonly EvidenceGapRecord[] {
     return this.db
       .all<EvidenceGapRow>(
@@ -143,6 +205,29 @@ export class SqliteCognitionEvidenceGapStore {
         judgmentRevisionId,
       )
       .map((row) => this.decode(row));
+  }
+
+  listOpenForJudgmentRevision(judgmentRevisionId: string): readonly EvidenceGapRecord[] {
+    return this.db
+      .all<EvidenceGapRow>(
+        `SELECT * FROM cg_evidence_gaps
+         WHERE judgment_revision_id = ? AND state = 'OPEN' AND target_kind <> 'USER_REQUEST'
+         ORDER BY created_at_ms, requirement_ordinal, gap_id`,
+        judgmentRevisionId,
+      )
+      .map((row) => this.decode(row));
+  }
+
+  findUserRequestBySpan(userEvidenceSpanId: string): EvidenceGapRecord | null {
+    const row = this.db.get<EvidenceGapRow>(
+      "SELECT * FROM cg_evidence_gaps WHERE user_evidence_span_id = ? AND target_kind = 'USER_REQUEST'",
+      userEvidenceSpanId,
+    );
+    return row === undefined ? null : this.decode(row);
+  }
+
+  read(gapId: string): EvidenceGapRecord | null {
+    return this.find(gapId);
   }
 
   transition(input: {
@@ -232,24 +317,33 @@ export class SqliteCognitionEvidenceGapStore {
     const parsed = EvidenceGapRecordSchema.safeParse({
       gapId: row.gap_id,
       target:
-        row.target_kind === 'REVIEW_FINDING_ITEM'
+        row.target_kind === 'USER_REQUEST'
           ? {
-              kind: 'REVIEW_FINDING_ITEM',
+              kind: 'USER_REQUEST',
               judgmentRevisionId: row.judgment_revision_id,
-              reviewFindingId: row.review_finding_id,
-              findingItemOrdinal: row.finding_item_ordinal,
               requirementOrdinal: row.requirement_ordinal,
+              userEvidenceSpanId: row.user_evidence_span_id,
+              situationDigest: row.situation_digest,
             }
-          : {
-              kind: 'STANDARD_REQUIREMENT',
-              judgmentRevisionId: row.judgment_revision_id,
-              requirementOrdinal: row.requirement_ordinal,
-            },
+          : row.target_kind === 'REVIEW_FINDING_ITEM'
+            ? {
+                kind: 'REVIEW_FINDING_ITEM',
+                judgmentRevisionId: row.judgment_revision_id,
+                reviewFindingId: row.review_finding_id,
+                findingItemOrdinal: row.finding_item_ordinal,
+                requirementOrdinal: row.requirement_ordinal,
+              }
+            : {
+                kind: 'STANDARD_REQUIREMENT',
+                judgmentRevisionId: row.judgment_revision_id,
+                requirementOrdinal: row.requirement_ordinal,
+              },
       requirement: JSON.parse(row.requirement_json),
       applicability: JSON.parse(row.applicability_json),
       state: row.state,
       sourceCutDigest: row.source_cut_digest,
       causalRootRef: row.causal_root_ref,
+      autoSearchDepth: row.auto_search_depth,
       generation: row.generation,
       createdAtMs: row.created_at_ms,
       updatedAtMs: row.updated_at_ms,

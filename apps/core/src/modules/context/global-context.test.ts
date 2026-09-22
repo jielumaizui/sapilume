@@ -532,6 +532,10 @@ describe('global Context owner', () => {
     expect(receipt?.block_id).toBe(pack.decisionSupport?.block?.blockId);
     expect(receipt?.receipt_json).not.toContain(taskText);
     expect(receipt?.receipt_json).not.toContain('选择生产依赖时检查维护历史和退出成本');
+    expect(JSON.parse(receipt!.receipt_json)).toMatchObject({
+      requestLineageRef: pack.requestIdentity,
+      standards: [{ revisionId: 'structured-standard', situationEvidenceKey: expect.stringMatching(/^[a-f0-9]{64}$/u) }],
+    });
     const explanation = fixture.context.explain({ packId: pack.packId });
     expect(explanation?.evidenceAnswer).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
     expect(explanation?.decisionSupport?.block?.content).toContain('Sapilume decision support:');

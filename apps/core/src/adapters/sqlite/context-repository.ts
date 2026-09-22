@@ -14,6 +14,7 @@ import type {
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
 import { persistDecisionSupportFrame } from './context-repository-decision-support.js';
+import { countPacksForRun, deletePacksForRunBatch } from './context-repository-deletion.js';
 import { canonicalRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
 import { canonicalRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
 import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -635,19 +636,11 @@ export class SqliteContextRepository implements ContextRepository {
   }
 
   countPacksForRun(runId: string): number {
-    return this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_context_packs WHERE run_id = ?', runId)?.count ?? 0;
+    return countPacksForRun(this.db, runId);
   }
 
   deletePacksForRunBatch(runId: string, limit: number): { readonly deleted: number; readonly complete: boolean } {
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 3) throw new ContextStateCorrupt();
-    const deleted = this.db.run(
-      `DELETE FROM ct_context_packs WHERE pack_id IN (
-         SELECT pack_id FROM ct_context_packs WHERE run_id = ? ORDER BY pack_id LIMIT ?
-       )`,
-      runId,
-      limit,
-    ).changes;
-    return { deleted, complete: this.countPacksForRun(runId) === 0 };
+    return deletePacksForRunBatch(this.db, runId, limit);
   }
 
   invalidateSource(sourceId: string, nowMs: number): number {

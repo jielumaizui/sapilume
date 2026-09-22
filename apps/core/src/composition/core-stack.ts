@@ -3,7 +3,6 @@ import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner
 import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
-import { SqliteAgentRuntimeRepository } from '../adapters/sqlite/agent-runtime-repository.js';
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
@@ -17,12 +16,10 @@ import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-r
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
-import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { RunFeedbackCommand } from '../application/run-feedback-command.js';
 import { JudgmentFeedbackObserver } from '../application/judgment-feedback-observer.js';
-import { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
 import { config } from '../config.js';
 import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
@@ -66,6 +63,9 @@ import { buildCognitionQuality } from './cognition-quality-composition.js';
 import { buildCognitionVectorGeneration } from './cognition-vector-composition.js';
 import { buildEvolutionStack } from './core-evolution-composition.js';
 import { buildP5Stack } from './core-p5-composition.js';
+import { buildAgentRuntime } from './core-agent-runtime-composition.js';
+import { bindP5DeliveryObservers } from './core-p5-delivery-observers.js';
+import { createSourceDeletionCommands } from './source-deletion-command-composition.js';
 import { buildContext } from './core-context-composition.js';
 import { buildConfigurationStack } from './core-stack-configuration.js';
 import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
@@ -194,55 +194,6 @@ function startRetrievalWorker(stack: CoreStack, worker: ReturnType<typeof buildR
   } catch (error) {
     throw new CoreStackStartupFailure(stack, error);
   }
-}
-
-function buildAgentRuntime(
-  database: SqliteDatabase,
-  context: Context,
-  configuration: ConfigurationCatalog,
-  dataLifecycle: DataLifecycle,
-  sourceEvidence: SourceEvidence,
-  userControl: UserControl,
-  evolution: () => Evolution | null,
-): AgentRuntime {
-  const runtime = new AgentRuntime(
-    new SqliteAgentRuntimeRepository(database),
-    context,
-    () => configuration.effectiveContextRunBudget(),
-    (input) => {
-      const userId = userControl.getState().userId;
-      const sourceId = sourceEvidence.connectorCapture.findConversationSourceId({
-        userId,
-        agentRegistrationId: input.agentRegistrationId,
-        connectorInstallationId: input.connectorInstallationId,
-        nativeSessionId: input.nativeSessionId,
-      });
-      const contextEligibility = dataLifecycle.checkEligibility({
-        useKind: 'CONTEXT_DELIVERY',
-        userId,
-        scope: exactDataUseScope({ agent: input.agentRegistrationId, ...(sourceId === null ? {} : { source: sourceId }) }),
-      });
-      return {
-        eligible: contextEligibility.eligible,
-        contextPermissionGeneration: contextEligibility.generation,
-        deletionGenerationObserved: sourceId === null ? 0 : (dataLifecycle.deletionBarrierFor('source', sourceId)?.generation ?? 0),
-      };
-    },
-    (runKey) => dataLifecycle.agentRunDeletionBarrier(runKey) !== null,
-    {
-      snapshot: (nowMs) => evolution()?.snapshotContextPolicyForRun(nowMs) ?? null,
-      resolve: (record, nowMs) =>
-        evolution()?.frozenContextPolicy(
-          record.policyCandidateId!,
-          record.policyEvaluationId!,
-          record.policyValidityGeneration!,
-          record.policyPayloadDigest!,
-          nowMs,
-        ) ?? null,
-    },
-    () => userControl.llmRoleActivation().switchRevision,
-  );
-  return runtime;
 }
 
 /**
@@ -413,7 +364,16 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   };
   const cognitionRepository = new SqliteCognitionRepository(database, readModelStore);
   const modelResolver = createCognitionModelResolver(cognitionModelResolverDependencies);
-  const { judgmentStandards, judgmentSignals, judgmentReviews, judgmentReviewCommands } = buildP5Stack({
+  const {
+    judgmentStandards,
+    judgmentSignals,
+    judgmentReviews,
+    judgmentReviewCommands,
+    externalSearchProfile,
+    externalSearchAuthorization,
+    externalEvidenceRequest,
+    externalEvidencePlans,
+  } = buildP5Stack({
     database,
     cognitionRepository,
     sourceEvidence,
@@ -421,6 +381,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     lexicalReceipts: lexicalStore,
     p5Settings,
+    configurationStore,
+    credentials: deps.credentials,
     modelResolver: () => modelResolver(null),
     allowActiveLlm: (profileId, generation) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
   });
@@ -467,14 +429,12 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     supportProjection,
   });
-  const sourceDeletionCommands = new SourceDeletionCommandCoordinator({
-    transact: <T>(operation: () => T): T => database.transaction(operation),
-    dataLifecycle,
-    cognition,
-    judgmentReviews,
-    sourceEvidence,
-    activitySupport: supportProjection,
-  });
+  const sourceDeletionCommands = createSourceDeletionCommands(
+    database,
+    { dataLifecycle, cognition, judgmentReviews, sourceEvidence, activitySupport: supportProjection },
+    externalSearchAuthorization,
+    externalEvidencePlans,
+  );
   // Export freezes a DataLifecycle-owned cut before atomic publication.
   const humanReadableExport = new HumanReadableExportCoordinator({
     dataDir: deps.requestedDataDir,
@@ -559,6 +519,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
   });
   const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, () => evolution);
+  bindP5DeliveryObservers(database, externalEvidencePlans, context, agentRuntime);
   const evolutionStack = buildEvolutionStack({
     database,
     repository: evolutionRepository,
@@ -757,6 +718,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     judgmentStandards,
     judgmentReviews,
     judgmentReviewCommands,
+    externalSearchProfile,
+    externalSearchAuthorization,
+    externalEvidenceRequest,
     cognitionQuality,
     context,
     contextConfiguration,

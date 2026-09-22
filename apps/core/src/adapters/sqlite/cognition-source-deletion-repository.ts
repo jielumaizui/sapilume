@@ -307,14 +307,20 @@ export class CognitionSourceDeletionRepository {
     readonly items: readonly ExclusiveSourceCognition[];
     readonly createdAtMs: number;
   }): void {
-    this.db.transaction(() => {
+    const operation = () => {
       if (input.sourceId.length === 0) throw new CognitionStateCorrupt();
-      const rows = input.items.map((item) => ({
-        cognitionId: item.cognitionId,
-        expectedRevisionId: item.currentRevisionId,
-        nextRevisionId: randomUUID(),
-      }));
-      const payload = JSON.stringify(rows);
+      const rows = input.items
+        .map((item) => ({
+          cognitionId: item.cognitionId,
+          expectedRevisionId: item.currentRevisionId,
+          nextRevisionId: randomUUID(),
+        }))
+        .sort((left, right) => (left.nextRevisionId < right.nextRevisionId ? -1 : left.nextRevisionId > right.nextRevisionId ? 1 : 0));
+      const payload = this.db.get<{ payload: Buffer }>(
+        'SELECT jsonb(?) AS payload',
+        JSON.stringify(rows.map(({ cognitionId, expectedRevisionId, nextRevisionId }) => [cognitionId, expectedRevisionId, nextRevisionId])),
+      )?.payload;
+      if (!Buffer.isBuffer(payload)) throw new CognitionStateCorrupt();
       const inserted = this.db.run(
         `INSERT INTO cg_revisions (
            cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
@@ -322,15 +328,15 @@ export class CognitionSourceDeletionRepository {
            expires_at_ms, uncertainty, assertion_status, created_by_operation_id,
            lifecycle_state, created_at_ms
          )
-         SELECT json_extract(item.value, '$.nextRevisionId'), revision.cognition_id,
+         SELECT json_extract(item.value, '$[2]'), revision.cognition_id,
                 revision.revision_no + 1, revision.statement, revision.cognition_type,
                 revision.applicability_json, revision.allowed_influence_json,
                 revision.temporal_validity, revision.effective_from_ms, revision.expires_at_ms,
                 revision.uncertainty, revision.assertion_status, ?, 'RETRACTED', ?
          FROM json_each(?) AS item
          JOIN cg_cognitions AS cognition
-           ON cognition.cognition_id = json_extract(item.value, '$.cognitionId')
-          AND cognition.current_revision_id = json_extract(item.value, '$.expectedRevisionId')
+           ON cognition.cognition_id = json_extract(item.value, '$[0]')
+          AND cognition.current_revision_id = json_extract(item.value, '$[1]')
           AND cognition.lifecycle_state = 'ACTIVE'
          JOIN cg_revisions AS revision
            ON revision.cognitive_revision_id = cognition.current_revision_id
@@ -344,8 +350,8 @@ export class CognitionSourceDeletionRepository {
         `INSERT INTO cg_revision_parents (
            cognitive_revision_id, parent_revision_id, relation, created_at_ms
          )
-         SELECT json_extract(value, '$.nextRevisionId'),
-                json_extract(value, '$.expectedRevisionId'), 'RETRACTS', ?
+         SELECT json_extract(value, '$[2]'),
+                json_extract(value, '$[1]'), 'RETRACTS', ?
          FROM json_each(?)`,
         input.createdAtMs,
         payload,
@@ -355,11 +361,11 @@ export class CognitionSourceDeletionRepository {
         `INSERT INTO cg_revision_evidence (
            cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal
          )
-         SELECT json_extract(item.value, '$.nextRevisionId'), evidence.evidence_span_id,
+         SELECT json_extract(item.value, '$[2]'), evidence.evidence_span_id,
                 evidence.source_revision_id, evidence.link_role, evidence.ordinal
          FROM json_each(?) AS item
          JOIN cg_revision_evidence AS evidence
-           ON evidence.cognitive_revision_id = json_extract(item.value, '$.expectedRevisionId')`,
+           ON evidence.cognitive_revision_id = json_extract(item.value, '$[1]')`,
         payload,
       ).changes;
       // Every retracted head must copy at least its BASIS row. The INSERT is
@@ -370,7 +376,7 @@ export class CognitionSourceDeletionRepository {
         `SELECT COUNT(*) AS count
          FROM json_each(?) AS item
          JOIN cg_judgment_standard_payloads AS standard
-           ON standard.cognitive_revision_id = json_extract(item.value, '$.expectedRevisionId')`,
+           ON standard.cognitive_revision_id = json_extract(item.value, '$[1]')`,
         payload,
       )?.count;
       if (!Number.isSafeInteger(expectedStandardPayloads) || expectedStandardPayloads === undefined || expectedStandardPayloads < 0) {
@@ -381,7 +387,7 @@ export class CognitionSourceDeletionRepository {
          FROM json_each(?) AS item
          WHERE EXISTS (
            SELECT 1 FROM cg_admission_decisions AS decision
-           WHERE decision.result_revision_id = json_extract(item.value, '$.expectedRevisionId')
+           WHERE decision.result_revision_id = json_extract(item.value, '$[1]')
              AND decision.reason_code = 'DIRECT_USER_NORM'
          )`,
         payload,
@@ -393,24 +399,24 @@ export class CognitionSourceDeletionRepository {
            payload_json, canonical_digest, norm_source_revision_id,
            norm_evidence_span_id, material_applicability_covered, created_at_ms
          )
-         SELECT json_extract(item.value, '$.nextRevisionId'), standard.semantic_form,
+         SELECT json_extract(item.value, '$[2]'), standard.semantic_form,
                 NULL, standard.payload_version, standard.payload_json,
                 standard.canonical_digest, standard.norm_source_revision_id,
                 standard.norm_evidence_span_id, standard.material_applicability_covered, ?
          FROM json_each(?) AS item
          JOIN cg_judgment_standard_payloads AS standard
-           ON standard.cognitive_revision_id = json_extract(item.value, '$.expectedRevisionId')`,
+           ON standard.cognitive_revision_id = json_extract(item.value, '$[1]')`,
         input.createdAtMs,
         payload,
       ).changes;
       if (copiedStandardPayloads !== expectedStandardPayloads) throw new CognitionStateCorrupt();
       const changed = this.db.run(
         `UPDATE cg_cognitions AS cognition
-         SET current_revision_id = json_extract(item.value, '$.nextRevisionId'),
+         SET current_revision_id = json_extract(item.value, '$[2]'),
              lifecycle_state = 'WITHDRAWN'
          FROM json_each(?) AS item
-         WHERE cognition.cognition_id = json_extract(item.value, '$.cognitionId')
-           AND cognition.current_revision_id = json_extract(item.value, '$.expectedRevisionId')`,
+         WHERE cognition.cognition_id = json_extract(item.value, '$[0]')
+           AND cognition.current_revision_id = json_extract(item.value, '$[1]')`,
         payload,
       ).changes;
       if (changed !== rows.length) throw new CognitionStateCorrupt();
@@ -461,7 +467,11 @@ export class CognitionSourceDeletionRepository {
         input.createdAtMs,
         input.sourceId,
       );
-      const previousRevisionIds = JSON.stringify(rows.map((row) => row.expectedRevisionId));
+      const previousRevisionIds = this.db.get<{ payload: Buffer }>(
+        'SELECT jsonb(?) AS payload',
+        JSON.stringify(rows.map((row) => row.expectedRevisionId)),
+      )?.payload;
+      if (!Buffer.isBuffer(previousRevisionIds)) throw new CognitionStateCorrupt();
       const historicalRelations = this.db.run(
         `UPDATE cg_relations SET lifecycle_state = 'HISTORICAL'
          WHERE lifecycle_state = 'ACTIVE'
@@ -501,7 +511,9 @@ export class CognitionSourceDeletionRepository {
         createdAtMs: input.createdAtMs,
         summaryDelta: 0,
       });
-    });
+    };
+    if (this.db.inTransaction) operation();
+    else this.db.transaction(operation);
   }
 
   private advanceOwnerWatermark(): void {

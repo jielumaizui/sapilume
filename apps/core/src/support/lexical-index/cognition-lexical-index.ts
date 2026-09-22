@@ -116,7 +116,7 @@ export class CognitionLexicalIndex implements OwnerWorkParticipant, CognitionLex
     const projectionSource = this.dependencies.projectionSource();
     const completions = claims.map((claim) => {
       const receipt = this.heldReceipt(claim);
-      const projection = projectionSource.readLexicalProjection(receipt.revisionId);
+      const projection = receipt.ownerKind === 'COGNITION_REVISION' ? projectionSource.readLexicalProjection(receipt.ownerObjectId) : null;
       return {
         claim: receipt,
         entry:

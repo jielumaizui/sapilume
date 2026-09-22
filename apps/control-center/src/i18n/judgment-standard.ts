@@ -18,6 +18,7 @@ export const JUDGMENT_SOURCE_KIND_LABEL_KEYS = {
   FILE: 'judgmentSourceFile',
   AGENT_CONVERSATION: 'judgmentSourceAgentConversation',
   VERIFIED_OBSERVATION: 'judgmentSourceVerifiedObservation',
+  WEB: 'judgmentSourceWeb',
 } as const;
 
 export const JUDGMENT_SOURCE_ROLE_LABEL_KEYS = {
@@ -95,6 +96,7 @@ export const JUDGMENT_STANDARD_STRINGS = {
   judgmentSourceFile: { zh: '文件', en: 'File' },
   judgmentSourceAgentConversation: { zh: 'Agent 对话', en: 'Agent conversation' },
   judgmentSourceVerifiedObservation: { zh: '已验证观察', en: 'Verified observation' },
+  judgmentSourceWeb: { zh: '公开网页', en: 'Public web document' },
   judgmentSourceRoleUser: { zh: '用户原话', en: 'User wording' },
   judgmentSourceRoleAgentGenerated: { zh: 'Agent 生成内容', en: 'Agent-generated content' },
   judgmentSourceRoleDocument: { zh: '文档内容', en: 'Document content' },

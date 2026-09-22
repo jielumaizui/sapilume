@@ -175,10 +175,18 @@ describe('global AgentRuntime repository', () => {
       outcome: 'RECORDED',
       handoff: 'FAILED',
     });
+    runtime.attachJudgmentDeliveryObserver(() => {
+      throw new Error('checkpoint unavailable');
+    });
+    expect(() => runtime.reportContextHandoff({ ...handoff, reportId: 'success-1', handoff: 'REPORTED' })).toThrow('checkpoint unavailable');
+    expect(repository.findDeliveryByExposureId(delivery.exposureId)?.handoff).toBe('REPORTED');
+    const reconciled: string[] = [];
+    runtime.attachJudgmentDeliveryObserver((exposureId) => reconciled.push(exposureId));
     expect(runtime.reportContextHandoff({ ...handoff, reportId: 'success-1', handoff: 'REPORTED' })).toEqual({
-      outcome: 'RECORDED',
+      outcome: 'ALREADY_RECORDED',
       handoff: 'REPORTED',
     });
+    expect(reconciled).toEqual([delivery.exposureId]);
     expect(runtime.reportContextHandoff({ ...handoff, reportId: 'success-2', handoff: 'REPORTED' })).toEqual({
       outcome: 'ALREADY_RECORDED',
       handoff: 'REPORTED',

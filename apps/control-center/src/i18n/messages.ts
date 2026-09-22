@@ -366,6 +366,14 @@ export const STRINGS = {
     en: 'Allows Core to scan a bound directory and sync its files; every scan rechecks that binding’s authorization epoch.',
   },
   dataUseUserCommandCapture: { zh: '用户反馈保存', en: 'User feedback capture' },
+  dataUseExternalSearchQuery: { zh: '外部证据检索请求', en: 'External evidence search requests' },
+  dataUseExternalSearchQueryDescription: { zh: '向指定检索服务发送经确认的公开查询。', en: 'Send approved public queries to the named search provider.' },
+  dataUseExternalPublicFetch: { zh: '公开网页抓取', en: 'Public web fetching' },
+  dataUseExternalPublicFetchDescription: { zh: '读取通过安全校验的公开结果页面。', en: 'Read public result pages after safety checks.' },
+  dataUseExternalSearchHint: {
+    zh: '仅能通过 P5 外部检索授权包络授予；当前阶段不会联网。',
+    en: 'Granted only through the P5 external search authorization; no network access in this phase.',
+  },
   dataUseUserCommandCaptureDescription: {
     zh: '每次在任务中提交反馈，只授权该命令把正文保存到一个精确来源。',
     en: 'Each run-feedback submission authorizes only that command to save its text to one exact Source.',

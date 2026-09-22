@@ -30,10 +30,12 @@ export function persistDecisionSupportFrame(db: SqliteDatabase, prepared: Prepar
     maxItems: prepared.request.maxItems,
     p5Revision: decision.p5Revision,
     decisionSupportRevision: decision.decisionSupportRevision,
+    requestLineageRef: prepared.requestIdentity,
     standards:
-      block?.standards.map(({ cognitionId, revisionId, eligibility, baseMaturity, contested, reviewDue }) => ({
+      block?.standards.map(({ cognitionId, revisionId, situationEvidenceKey, eligibility, baseMaturity, contested, reviewDue }) => ({
         cognitionId,
         revisionId,
+        situationEvidenceKey,
         eligibility,
         baseMaturity,
         contested,
@@ -52,4 +54,16 @@ export function persistDecisionSupportFrame(db: SqliteDatabase, prepared: Prepar
     decision.blockStart,
     decision.blockLength,
   );
+  if (block !== null) {
+    db.run(
+      `INSERT INTO ct_p5_decision_pack_bindings
+       (pack_id, run_id, exposure_id, situations_json, invalidated_at_ms, created_at_ms)
+       VALUES (?, ?, ?, ?, NULL, ?)`,
+      prepared.packId,
+      prepared.runId,
+      prepared.request.exposureId,
+      JSON.stringify(block.standards.map(({ revisionId, situationEvidenceKey }) => ({ revisionId, situationEvidenceKey }))),
+      prepared.evaluatedAtMs,
+    );
+  }
 }

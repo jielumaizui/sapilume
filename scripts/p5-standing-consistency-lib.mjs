@@ -62,7 +62,12 @@ export function p5Summary(execution) {
   const lastLocalSlice = P5_LOCAL_SLICES[lastActiveIndex];
   if (lastLocalSlice !== '08' && slices['09'] !== NOT_STARTED) return null;
   if (lastLocalSlice === '08' && slices['08'] !== IMPLEMENTED && slices['09'] !== NOT_STARTED) return null;
-  const schemaSlice = slices[lastLocalSlice] === IMPLEMENTED ? lastLocalSlice : lastActiveIndex === 0 ? '00' : P5_LOCAL_SLICES[lastActiveIndex - 1];
+  const schemaSlice =
+    slices[lastLocalSlice] === IMPLEMENTED || (lastLocalSlice === '06' && migrationAfterSlice['06'] !== null)
+      ? lastLocalSlice
+      : lastActiveIndex === 0
+        ? '00'
+        : P5_LOCAL_SLICES[lastActiveIndex - 1];
   const restoreSchemaVersion = migrationAfterSlice[schemaSlice];
   if (!Number.isInteger(restoreSchemaVersion) || restoreSchemaVersion < 43) return null;
 
@@ -128,8 +133,8 @@ function validateP5Migrations(execution, summary, migrationMax) {
       .filter((entry) => entry.status === 'APPLIED' && entry.slice === slice)
       .map((entry) => entry.version);
     if (versions.length > 0) expected = Math.max(expected, ...versions);
-    if (status === IMPLEMENTED) {
-      addError(errors, after[slice] === expected, `P5 migration_after_slice ${slice} does not match its implemented schema`);
+    if (status === IMPLEMENTED || (slice === '06' && status === IN_PROGRESS && execution.local_slice_receipts?.['06A'] !== undefined)) {
+      addError(errors, after[slice] === expected, `P5 migration_after_slice ${slice} does not match its recorded schema`);
     } else {
       addError(errors, after[slice] === null, `P5 future migration_after_slice ${slice} must remain null`);
       for (const logicalId of P5_MIGRATIONS) {
@@ -264,10 +269,13 @@ export function validateP5Execution(snapshot, manifest, summary, migrationMax, c
 
   const receipts = execution?.local_slice_receipts;
   const implemented = P5_LOCAL_SLICES.filter((slice) => execution?.local_slice_status?.[slice] === IMPLEMENTED);
-  addError(errors, exactKeys(receipts, implemented), 'P5 local slice receipts do not match the implemented prefix');
+  const has06A = receipts?.['06A'] !== undefined;
+  const recorded = implemented.flatMap((slice) => (slice === '06' ? ['06A', '06'] : [slice]));
+  if (execution?.local_slice_status?.['06'] === IN_PROGRESS && has06A) recorded.push('06A');
+  addError(errors, exactKeys(receipts, recorded), 'P5 local slice receipts do not match the implemented prefix');
   let parent = baseline?.product_parent_commit;
-  if (exactKeys(receipts, implemented)) {
-    for (const slice of implemented) {
+  if (exactKeys(receipts, recorded)) {
+    for (const slice of recorded) {
       const receipt = receipts[slice];
       const receiptFields = [
         'parent_product_commit',
@@ -305,7 +313,7 @@ export function validateP5Execution(snapshot, manifest, summary, migrationMax, c
       parent = receipt.resulting_product_commit;
     }
   }
-  if (implemented.length > 0)
+  if (recorded.length > 0)
     addError(errors, manifest.current_product_head === parent, 'manifest current_product_head does not match the latest P5 local result');
 
   errors.push(...validateP5Migrations(execution, summary, migrationMax));

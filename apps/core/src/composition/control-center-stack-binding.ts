@@ -27,6 +27,9 @@ type StackBoundServerOptions = Pick<
   | 'judgmentStandards'
   | 'judgmentReviews'
   | 'judgmentReviewCommands'
+  | 'externalSearchProfile'
+  | 'externalSearchAuthorization'
+  | 'externalEvidenceRequest'
   | 'cognitionQuality'
   | 'cognitionLexicalIndex'
   | 'cognitionVectorGeneration'
@@ -71,6 +74,9 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     judgmentStandards: stack.judgmentStandards,
     judgmentReviews: stack.judgmentReviews,
     judgmentReviewCommands: stack.judgmentReviewCommands,
+    externalSearchProfile: stack.externalSearchProfile,
+    externalSearchAuthorization: stack.externalSearchAuthorization,
+    externalEvidenceRequest: stack.externalEvidenceRequest,
     cognitionQuality: stack.cognitionQuality,
     cognitionLexicalIndex: stack.cognitionLexicalIndex,
     cognitionVectorGeneration: stack.cognitionVectorGeneration,

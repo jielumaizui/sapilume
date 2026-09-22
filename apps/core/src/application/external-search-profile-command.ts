@@ -1,0 +1,147 @@
+import { randomUUID } from 'node:crypto';
+import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import type { UserControl } from '../modules/user-control/user-control.js';
+import { ExternalSearchProfileOwner } from '../modules/user-control/external-search-profile.js';
+import {
+  ExternalSearchProfileSchema,
+  SaveExternalSearchProfileSchema,
+  TAVILY_SEARCH_DESTINATION_FINGERPRINT,
+  type ExternalSearchProfile,
+  type SaveExternalSearchProfile,
+} from '../modules/user-control/external-search-profile-contract.js';
+
+export const TAVILY_CREDENTIAL_SERVICE = 'sapilume.tavily-search-v1';
+
+/** UserControl profile command; Keychain effects are outside the SQLite transaction. */
+export class ExternalSearchProfileCommand {
+  constructor(
+    private readonly dependencies: {
+      readonly owner: ExternalSearchProfileOwner;
+      readonly credentials: SecureCredentialStore;
+      readonly userControl: UserControl;
+      readonly transact: <T>(work: () => T) => T;
+      readonly restoreEpoch: () => number;
+    },
+  ) {}
+
+  read(): ExternalSearchProfile | null {
+    const profile = this.dependencies.owner.read();
+    if (profile === null) return null;
+    const currentEpoch = profile.restoreEpoch === this.dependencies.restoreEpoch();
+    return {
+      ...profile,
+      enabled: profile.enabled && currentEpoch,
+      credentialSlots: profile.credentialSlots.map((slot) => ({
+        ...slot,
+        status:
+          currentEpoch && this.dependencies.credentials.isPresent?.(TAVILY_CREDENTIAL_SERVICE, slot.credentialRef) === true
+            ? ('READY' as const)
+            : ('NEEDS_REBIND' as const),
+      })),
+    };
+  }
+
+  async save(input: SaveExternalSearchProfile): Promise<ExternalSearchProfile> {
+    const command = SaveExternalSearchProfileSchema.parse(input);
+    const previous = this.dependencies.owner.read();
+    const restoreEpoch = this.dependencies.restoreEpoch();
+    if ((previous?.generation ?? 0) !== command.expectedGeneration) throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
+    if (command.credentialSlots.some((slot, index) => slot.ordinal !== index + 1)) throw new Error('EXTERNAL_SEARCH_SLOTS_INVALID');
+    const profileId = previous?.profileId ?? randomUUID();
+    const createdRefs: string[] = [];
+    const oldRefs = new Set(previous?.credentialSlots.map((slot) => slot.credentialRef) ?? []);
+    try {
+      const slots: ExternalSearchProfile['credentialSlots'] = [];
+      for (const slot of command.credentialSlots) {
+        if (slot.credential.action === 'keep') {
+          if (previous?.restoreEpoch !== restoreEpoch) throw new Error('EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED');
+          const old = previous?.credentialSlots[slot.ordinal - 1];
+          if (old === undefined) throw new Error('EXTERNAL_SEARCH_CREDENTIAL_UNKNOWN');
+          slots.push({
+            ordinal: slot.ordinal,
+            credentialRef: old.credentialRef,
+            quotaPoolRef: slot.quotaPoolRef,
+            status: this.dependencies.credentials.isPresent?.(TAVILY_CREDENTIAL_SERVICE, old.credentialRef) === true ? 'READY' : 'NEEDS_REBIND',
+          });
+        } else {
+          const credentialRef = `tavily-${profileId}-${randomUUID()}`;
+          await this.dependencies.credentials.create(TAVILY_CREDENTIAL_SERVICE, credentialRef, slot.credential.secret);
+          createdRefs.push(credentialRef);
+          slots.push({ ordinal: slot.ordinal, credentialRef, quotaPoolRef: slot.quotaPoolRef, status: 'READY' });
+        }
+      }
+      const nowMs = Date.now();
+      const profile = ExternalSearchProfileSchema.parse({
+        profileId,
+        generation: command.expectedGeneration + 1,
+        restoreEpoch,
+        enabled: command.enabled,
+        providerAdapterId: 'TAVILY_SEARCH_V1',
+        destinationFingerprint: TAVILY_SEARCH_DESTINATION_FINGERPRINT,
+        searchDepth: 'BASIC',
+        topic: 'GENERAL',
+        fetchEgressClass: command.fetchEgressClass,
+        resultHostAllowlist: command.resultHostAllowlist,
+        redirectPolicy: 'SAME_ORIGIN_ONLY',
+        credentialSlots: slots,
+        confirmedCreditAllowance: null,
+        automaticSearchDailyLimit: 20,
+        automaticSearchMonthlyCreditLimit: 600,
+        totalSearchDailyLimit: 25,
+        totalSearchMonthlyCreditLimit: 800,
+        monthlyReserveCreditFloor: 200,
+        maxProviderSendIntents: 2,
+        maxSemanticRounds: 2,
+        maxResultsPerRound: 5,
+        maxFetches: 5,
+        fetchRequestDailyLimit: 25,
+        byteDailyLimit: 50 * 1024 * 1024,
+        knownCostDailyLimitUsd: 0,
+        allowUnknownCost: false,
+        updatedAtMs: nowMs,
+      });
+      const retainedRefs = new Set(slots.map((slot) => slot.credentialRef));
+      const cleanup = [...oldRefs]
+        .filter((ref) => !retainedRefs.has(ref))
+        .map((account) => ({
+          cleanupId: randomUUID(),
+          service: TAVILY_CREDENTIAL_SERVICE,
+          account,
+          ownerId: profileId,
+          createdAtMs: nowMs,
+        }));
+      const saved = this.dependencies.transact(() => {
+        const current = this.dependencies.owner.read();
+        if ((current?.generation ?? 0) !== command.expectedGeneration) throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
+        this.dependencies.owner.save(profile, command.expectedGeneration);
+        for (const item of cleanup) this.dependencies.userControl.enqueueCredentialCleanup(item);
+        return profile;
+      });
+      for (const item of cleanup) {
+        try {
+          await this.dependencies.credentials.delete(item.service, item.account);
+          this.dependencies.userControl.completeCredentialCleanup(item.cleanupId);
+        } catch {
+          // Durable UserControl cleanup owns the retry; the committed profile remains authoritative.
+        }
+      }
+      return saved;
+    } catch (error) {
+      for (const account of createdRefs) {
+        try {
+          await this.dependencies.credentials.delete(TAVILY_CREDENTIAL_SERVICE, account);
+        } catch (cleanupError) {
+          this.dependencies.userControl.enqueueCredentialCleanup({
+            cleanupId: randomUUID(),
+            service: TAVILY_CREDENTIAL_SERVICE,
+            account,
+            ownerId: profileId,
+            createdAtMs: Date.now(),
+          });
+          throw new AggregateError([error, cleanupError], 'EXTERNAL_SEARCH_PROFILE_SAVE_AND_CLEANUP_FAILED');
+        }
+      }
+      throw error;
+    }
+  }
+}

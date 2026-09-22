@@ -185,6 +185,8 @@ describe('global DataLifecycle owner', () => {
       { useKind: 'DIRECTORY_SYNC', generation: 0, grants: 0 },
       { useKind: 'USER_COMMAND_CAPTURE', generation: 0, grants: 0 },
       { useKind: 'EVOLUTION_ANALYSIS', generation: 0, grants: 0 },
+      { useKind: 'EXTERNAL_SEARCH_QUERY', generation: 0, grants: 0 },
+      { useKind: 'EXTERNAL_PUBLIC_FETCH', generation: 0, grants: 0 },
     ]);
     const granted = dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
@@ -360,6 +362,56 @@ describe('global DataLifecycle owner', () => {
     ).toMatchObject({ eligible: false, matchedGrants: [] });
   });
 
+  it('keeps external search and public fetch as non-interchangeable exact grants', () => {
+    const { dataLifecycle } = harness();
+    const search = exactDataUseScope({
+      operation: 'EXTERNAL_EVIDENCE_SEARCH',
+      provider: 'TAVILY_SEARCH_V1',
+      profileGeneration: 1,
+      binding: 'PUBLIC_ABSTRACTED_GAP_V1',
+      destinationFingerprint: `sha256:${'a'.repeat(64)}`,
+    });
+    const fetch = exactDataUseScope({ operation: 'EXTERNAL_EVIDENCE_FETCH', binding: 'PUBLIC_HTTPS_SSRF_GUARDED' });
+    expect(() => dataLifecycle.grantUse({ useKind: 'EXTERNAL_SEARCH_QUERY', userId: 'user-1', scope: dataUseScopeAllAny() })).toThrow();
+    expect(() =>
+      dataLifecycle.grantUse({
+        useKind: 'EXTERNAL_SEARCH_QUERY',
+        userId: 'user-1',
+        scope: exactDataUseScope({
+          operation: 'EXTERNAL_EVIDENCE_SEARCH',
+          provider: 'TAVILY_SEARCH_V1',
+          profileGeneration: 1,
+          destinationFingerprint: `sha256:${'a'.repeat(64)}`,
+        }),
+      }),
+    ).toThrow();
+    expect(() => dataLifecycle.grantUse({ useKind: 'EXTERNAL_PUBLIC_FETCH', userId: 'user-1', scope: dataUseScopeAllAny() })).toThrow();
+    const queryGrant = dataLifecycle.grantUse({ useKind: 'EXTERNAL_SEARCH_QUERY', userId: 'user-1', scope: search });
+    expect(dataLifecycle.checkEligibility({ useKind: 'EXTERNAL_SEARCH_QUERY', userId: 'user-1', scope: search })).toMatchObject({
+      eligible: true,
+      matchedGrants: [{ permissionId: queryGrant.permissionId }],
+    });
+    expect(dataLifecycle.checkEligibility({ useKind: 'EXTERNAL_PUBLIC_FETCH', userId: 'user-1', scope: fetch }).eligible).toBe(false);
+    const fetchGrant = dataLifecycle.grantUse({ useKind: 'EXTERNAL_PUBLIC_FETCH', userId: 'user-1', scope: fetch });
+    expect(dataLifecycle.checkEligibility({ useKind: 'EXTERNAL_PUBLIC_FETCH', userId: 'user-1', scope: fetch })).toMatchObject({
+      eligible: true,
+      matchedGrants: [{ permissionId: fetchGrant.permissionId }],
+    });
+    expect(
+      dataLifecycle.checkEligibility({
+        useKind: 'EXTERNAL_SEARCH_QUERY',
+        userId: 'user-1',
+        scope: exactDataUseScope({
+          operation: 'EXTERNAL_EVIDENCE_SEARCH',
+          provider: 'TAVILY_SEARCH_V1',
+          profileGeneration: 2,
+          binding: 'PUBLIC_ABSTRACTED_GAP_V1',
+          destinationFingerprint: `sha256:${'a'.repeat(64)}`,
+        }),
+      }).eligible,
+    ).toBe(false);
+  });
+
   it('makes the null-wildcard scope inexpressible and keeps ANY a named choice', () => {
     const allAny = dataUseScopeAllAny();
     expect(DataUseScopeSchema.safeParse(allAny).success).toBe(true);
@@ -435,7 +487,7 @@ describe('global DataLifecycle owner', () => {
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
       8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
-      47,
+      47, 48,
     ]);
     expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(database.all<{ name: string }>(`SELECT name FROM pragma_table_info('dl_data_use_grants')`).map((column) => column.name)).toEqual([

@@ -2,13 +2,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { ApplicabilityProfileSchema } from './cognition-domain-contract.js';
-import {
-  EvidenceGapTargetSchema,
-  type EvidenceGapRecord,
-  type EvidenceGapSourceCutRef,
-  type StandardRequirementGapTarget,
-  type ReviewFindingItemGapTarget,
-} from './evidence-gap-contract.js';
+import { EvidenceGapTargetSchema, type EvidenceGapRecord, type EvidenceGapSourceCutRef } from './evidence-gap-contract.js';
 import { JudgmentStandardPayloadV1Schema } from './judgment-standard-contract.js';
 
 /** Content-free digest of one ordered eligible SourceRevision/EvidenceSpan cut. */
@@ -29,7 +23,7 @@ export function evidenceGapSourceCutDigest(refs: readonly EvidenceGapSourceCutRe
 }
 
 export function evidenceGapIdentity(input: {
-  readonly target: StandardRequirementGapTarget | ReviewFindingItemGapTarget;
+  readonly target: EvidenceGapRecord['target'];
   readonly requirement: EvidenceGapRecord['requirement'];
   readonly applicability: EvidenceGapRecord['applicability'];
   readonly causalRootRef: string;

@@ -5,7 +5,16 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { P5InterventionSettings } from './P5InterventionSettings';
 
-const mocks = vi.hoisted(() => ({ settings: vi.fn(), configure: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  settings: vi.fn(),
+  configure: vi.fn(),
+  externalSearchProfile: vi.fn(),
+  externalSearchAuthorization: vi.fn(),
+  externalSearchPreconditions: vi.fn(),
+  saveExternalSearchProfile: vi.fn(),
+  approveExternalSearch: vi.fn(),
+  revokeExternalSearch: vi.fn(),
+}));
 vi.mock('../../api/judgment-client', () => ({ judgmentClient: mocks }));
 
 const initial: P5SettingsResponse = {
@@ -17,6 +26,8 @@ const initial: P5SettingsResponse = {
   decisionSupportRevision: 0,
   proactiveReviewEnabled: false,
   proactiveReviewRevision: 0,
+  automaticSearchEnabled: false,
+  automaticSearchRevision: 0,
   disabledReviewKinds: [],
   disabledReviewKindsRevision: 0,
   restoreEpoch: 0,
@@ -29,6 +40,18 @@ describe('P5InterventionSettings', () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     vi.clearAllMocks();
     mocks.settings.mockResolvedValue(initial);
+    mocks.externalSearchProfile.mockResolvedValue(null);
+    mocks.externalSearchAuthorization.mockResolvedValue(null);
+    mocks.externalSearchPreconditions.mockResolvedValue({
+      authorizationGeneration: 0,
+      p5Revision: 0,
+      automaticSearchRevision: 0,
+      profileGeneration: null,
+      profileReady: false,
+      dataPermissionGeneration: 0,
+      deletionGeneration: 0,
+      restoreEpoch: 0,
+    });
     mocks.configure.mockResolvedValue({ ...initial, p5Enabled: true, p5Revision: 1, decisionSupportEnabled: true, decisionSupportRevision: 1 });
     container = document.createElement('div');
     document.body.append(container);
@@ -118,5 +141,23 @@ describe('P5InterventionSettings', () => {
       expectedDisabledReviewKindsRevision: 0,
     });
     expect(checkbox.checked).toBe(false);
+  });
+
+  it('enables the automatic-search preference without presenting it as permission to send', async () => {
+    mocks.configure.mockResolvedValueOnce({ ...initial, p5Enabled: true, p5Revision: 1, automaticSearchEnabled: true, automaticSearchRevision: 1 });
+    await act(async () => root.render(<P5InterventionSettings locale="en" />));
+    expect(container.textContent).toContain('does not authorize disclosure');
+    const enable = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Enable automatic search');
+    if (enable === undefined) throw new Error('automatic-search setting control missing');
+    await act(async () => enable.click());
+    expect(mocks.configure).toHaveBeenCalledWith({
+      p5Enabled: true,
+      judgmentStandardFormationEnabled: false,
+      automaticSearchEnabled: true,
+      expectedP5Revision: 0,
+      expectedJudgmentStandardFormationRevision: 0,
+      expectedAutomaticSearchRevision: 0,
+    });
+    expect(container.textContent).toContain('Disable automatic search');
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { JudgmentStandardView } from '../cognition/judgment-standard-view.js';
 import { interpretDecisionSituation } from './decision-situation.js';
-import { selectDecisionSupport, type DecisionRelationEvidence } from './decision-support-selection.js';
+import { decisionSituationEvidenceKey, selectDecisionSupport, type DecisionRelationEvidence } from './decision-support-selection.js';
 
 const task = '我应该选择生产依赖A还是生产依赖B？请检查维护历史和退出成本。';
 const situation = interpretDecisionSituation(task);
@@ -54,6 +54,7 @@ function standard(id: string, maturity: 'ESTABLISHED' | 'TENTATIVE' = 'ESTABLISH
         state: 'OPEN',
         sourceCutDigest: 'b'.repeat(64),
         causalRootRef: `standard:${id}`,
+        autoSearchDepth: 0,
         generation: 1,
         createdAtMs: 1,
         updatedAtMs: 1,
@@ -76,6 +77,13 @@ const challenge: DecisionRelationEvidence = {
 };
 
 describe('bounded judgment lane in the Context selector', () => {
+  it('keys material subject and revision independently of request lineage or cue language', () => {
+    const view = standard('a');
+    const first = decisionSituationEvidenceKey(view, interpretDecisionSituation('选择生产依赖A还是生产依赖B？'));
+    expect(first).toBe(decisionSituationEvidenceKey(view, interpretDecisionSituation('choose 生产依赖A or 生产依赖B? 请检查维护历史。')));
+    expect(first).not.toBe(decisionSituationEvidenceKey(view, interpretDecisionSituation('选择生产依赖A还是生产依赖C？')));
+    expect(first).not.toBe(decisionSituationEvidenceKey(standard('b'), interpretDecisionSituation('选择生产依赖A还是生产依赖B？')));
+  });
   it('selects at most one established and one tentative from a five-item shortlist, with challenge and missing first', () => {
     const selected = selectDecisionSupport({
       taskText: task,

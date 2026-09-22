@@ -14,7 +14,12 @@ process.stdout.write(`${JSON.stringify(blueprintIdentity)}\n`);
 if (options.runTests) {
   const result = spawnSync(
     process.execPath,
-    ['--test', resolve(repoRoot, 'scripts/check-p2-standing-consistency.test.mjs'), resolve(repoRoot, 'scripts/p2-standing-blueprint-root.test.mjs')],
+    [
+      '--test',
+      resolve(repoRoot, 'scripts/check-p2-standing-consistency.test.mjs'),
+      resolve(repoRoot, 'scripts/p2-standing-blueprint-root.test.mjs'),
+      resolve(repoRoot, 'scripts/p5-standing-consistency.test.mjs'),
+    ],
     {
       cwd: repoRoot,
       stdio: 'inherit',

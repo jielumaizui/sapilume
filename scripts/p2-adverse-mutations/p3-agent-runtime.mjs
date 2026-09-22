@@ -9,7 +9,7 @@ export const mutations = [
   },
   {
     name: 'P3 Run tombstone blocks late native recreation',
-    target: 'apps/core/src/composition/core-stack.ts',
+    target: 'apps/core/src/composition/core-agent-runtime-composition.ts',
     search: '    (runKey) => dataLifecycle.agentRunDeletionBarrier(runKey) !== null,',
     replacement: '    () => false,',
     suite: 'src/adapters/loopback-http/agent-runtime-routes.test.ts',

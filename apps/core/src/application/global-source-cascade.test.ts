@@ -20,6 +20,7 @@ import { DataLifecycle, SourceDeletionTargetUnknown } from '../modules/data-life
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { NeedsAttention } from '../support/needs-attention.js';
+import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
 import { SourceDeletionCommandCoordinator, SourceDeletionPreviewInvalid } from './source-deletion-command.js';
@@ -131,6 +132,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
       createdAtMs: 2,
     });
   insertCognition('one');
+  const lexicalStore = new SqliteCognitionLexicalStore(database);
   const cognition = new Cognition({
     repository,
     organizationRepository: new CognitionOrganizationStore(database, readModels),
@@ -143,7 +145,7 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     configuration: new CognitionConfiguration(new SqliteConfigurationRepository(database)),
     distillation: new DistillationConfiguration({ configurationStore: null, activeModelBudgets: () => null }),
     relationCandidates: { relationCandidates: () => [] },
-    lexicalReceipts: { recordProjectionWork: () => undefined, writtenWatermark: () => 0 },
+    lexicalReceipts: lexicalStore,
     userId: () => 'user-1',
     judgmentStandardFormation: () => ({ p5Enabled: false, judgmentStandardFormationEnabled: false }),
     evidenceWaitMaxMs: () => 30_000,
@@ -412,12 +414,14 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     lifecycle_operation_id: null,
   });
   expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_revisions WHERE lifecycle_state = 'RETRACTED'`)?.count).toBe(0);
+  expect(database.get<{ count: number }>('SELECT COUNT(*) AS count FROM app_cognition_fts_work_receipts')?.count).toBe(0);
   expect(sourceEvidence.findSourceDeletionTarget(imported.sourceId)?.sourceGeneration).toBe(1);
   database.exec('DROP TRIGGER reject_cascade_tombstone');
   const gardenReceiptsBefore = database.get<{ count: number }>(
     `SELECT count(*) AS count FROM app_projection_work_receipts
      WHERE projection_kind = 'GARDEN' AND owner_kind = 'COGNITION_OPERATION'`,
   )!.count;
+  const ownerWatermarkBefore = repository.cognitionHeadIdentity().watermark;
   const result = await coordinator.confirmCascade({
     previewId: preview.previewId,
     userId: 'user-1',
@@ -429,6 +433,10 @@ it('maps short quotes, rejects preview drift, then atomically retracts the exact
     status: 'COMPLETED',
   });
   expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_cognitions WHERE lifecycle_state = 'WITHDRAWN'`)?.count).toBe(2);
+  expect(repository.cognitionHeadIdentity().watermark).toBe(ownerWatermarkBefore + 1);
+  expect(database.all('SELECT owner_kind, owner_object_id, supersedes_revision_id FROM app_cognition_fts_work_receipts')).toEqual([
+    { owner_kind: 'COGNITION_OPERATION', owner_object_id: result.operationId, supersedes_revision_id: null },
+  ]);
   expect(
     database.get<{ count: number }>(
       `SELECT count(*) AS count FROM app_projection_work_receipts

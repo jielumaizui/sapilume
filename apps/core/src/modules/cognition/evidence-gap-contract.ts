@@ -25,7 +25,25 @@ export const ReviewFindingItemGapTargetSchema = z
   .strict();
 export type ReviewFindingItemGapTarget = z.infer<typeof ReviewFindingItemGapTargetSchema>;
 
-export const EvidenceGapTargetSchema = z.discriminatedUnion('kind', [StandardRequirementGapTargetSchema, ReviewFindingItemGapTargetSchema]);
+export const UserRequestGapTargetSchema = z
+  .object({
+    kind: z.literal('USER_REQUEST'),
+    judgmentRevisionId: z.string().min(1),
+    requirementOrdinal: z.number().int().nonnegative(),
+    userEvidenceSpanId: z.string().min(1),
+    situationDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .nullable(),
+  })
+  .strict();
+export type UserRequestGapTarget = z.infer<typeof UserRequestGapTargetSchema>;
+
+export const EvidenceGapTargetSchema = z.discriminatedUnion('kind', [
+  StandardRequirementGapTargetSchema,
+  ReviewFindingItemGapTargetSchema,
+  UserRequestGapTargetSchema,
+]);
 
 export const EvidenceGapRecordSchema = z
   .object({
@@ -36,6 +54,7 @@ export const EvidenceGapRecordSchema = z
     state: EvidenceGapStateSchema,
     sourceCutDigest: z.string().regex(/^[a-f0-9]{64}$/u),
     causalRootRef: z.string().min(1).max(512),
+    autoSearchDepth: z.number().int().min(0).max(1),
     generation: z.number().int().min(1),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),

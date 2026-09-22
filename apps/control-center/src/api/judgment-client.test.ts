@@ -12,6 +12,8 @@ const settingsResponse = {
   decisionSupportRevision: 1,
   proactiveReviewEnabled: false,
   proactiveReviewRevision: 0,
+  automaticSearchEnabled: false,
+  automaticSearchRevision: 0,
   disabledReviewKinds: [],
   disabledReviewKindsRevision: 0,
   restoreEpoch: 0,
@@ -24,7 +26,7 @@ class JudgmentTransport extends BrowserSessionTransport {
 
   override read<T>(schema: { parse(input: unknown): T }, path: ApiPath): Promise<T> {
     this.reads.push(path);
-    const body = path === '/api/v1/p5/settings' ? settingsResponse : judgmentStandardFixture();
+    const body = path === '/api/v1/p5/settings' ? settingsResponse : path.includes('/external-evidence-checkpoints/') ? null : judgmentStandardFixture();
     return Promise.resolve(schema.parse(body));
   }
 
@@ -73,8 +75,13 @@ describe('JudgmentClient', () => {
       relation: 'SUPERSEDES',
     });
     await client.read('cognition standard/1');
+    expect(await client.checkpointExternalEvidencePlan('cognition standard/1', 'checkpoint-1')).toBeNull();
 
-    expect(transport.reads).toEqual(['/api/v1/p5/settings', '/api/v1/cognition/judgment-standards/cognition%20standard%2F1']);
+    expect(transport.reads).toEqual([
+      '/api/v1/p5/settings',
+      '/api/v1/cognition/judgment-standards/cognition%20standard%2F1',
+      '/api/v1/cognition/judgment-standards/cognition%20standard%2F1/external-evidence-checkpoints/checkpoint-1/plan',
+    ]);
     expect(transport.commands).toEqual([
       { path: '/api/v1/p5/settings', body: settingsCommand },
       { path: '/api/v1/cognition/judgment-standards', body: standardCommand },

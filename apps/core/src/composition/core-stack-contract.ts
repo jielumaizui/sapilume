@@ -109,6 +109,9 @@ export interface CoreStack extends CoreStackLifecycle {
   judgmentStandards: JudgmentStandards;
   judgmentReviews: import('../modules/cognition/judgment-reviews.js').JudgmentReviews;
   judgmentReviewCommands: import('../application/judgment-review-commands.js').JudgmentReviewCommands;
+  externalSearchProfile: import('../application/external-search-profile-command.js').ExternalSearchProfileCommand;
+  externalSearchAuthorization: import('../application/external-search-authorization-command.js').ExternalSearchAuthorizationCommand;
+  externalEvidenceRequest: import('../application/external-evidence-request-command.js').ExternalEvidenceRequestCommand;
   cognitionQuality: CognitionQuality;
   context: Context;
   contextConfiguration: ContextConfiguration;

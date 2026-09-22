@@ -109,6 +109,7 @@ export class SourceDeletionCommandCoordinator {
       readonly judgmentReviews?: { invalidateForSource(sourceId: string, nowMs: number): number };
       readonly sourceEvidence: SourceEvidence;
       readonly activitySupport: ActivitySupportProjection;
+      readonly afterSourceCutChanged?: (sourceId: string) => void;
     },
   ) {}
 
@@ -275,6 +276,7 @@ export class SourceDeletionCommandCoordinator {
         operationId,
       );
       this.dependencies.dataLifecycle.confirmSourceDeletionPreview(preview.previewId, operationId, nowMs);
+      this.dependencies.afterSourceCutChanged?.(input.sourceId);
       return deletion;
     });
     return this.finish(operation.operationId, input.sourceId);
@@ -289,7 +291,9 @@ export class SourceDeletionCommandCoordinator {
       }
       this.dependencies.judgmentReviews?.invalidateForSource(input.sourceId, Date.now());
       const pending = this.dependencies.sourceEvidence.markSourceDeletePending(input.sourceId, input.expectedSourceGeneration);
-      return this.dependencies.dataLifecycle.beginSourceDeletion(input.sourceId, pending.sourceGeneration);
+      const deletion = this.dependencies.dataLifecycle.beginSourceDeletion(input.sourceId, pending.sourceGeneration);
+      this.dependencies.afterSourceCutChanged?.(input.sourceId);
+      return deletion;
     });
 
     return this.finish(operation.operationId, input.sourceId);

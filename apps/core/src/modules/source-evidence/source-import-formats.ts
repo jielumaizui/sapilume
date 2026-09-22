@@ -34,7 +34,7 @@ export const SOURCE_IMPORT_FORMATS: readonly SourceImportFormat[] = [
     parserId: 'markdown',
     parserVersion: 1,
     fileExtension: 'md',
-    mediaTypes: ['text/markdown', 'text/plain'],
+    mediaTypes: ['text/markdown', 'text/x-markdown', 'text/plain'],
     execution: 'IN_PROCESS',
     parsedTransform: false,
   },

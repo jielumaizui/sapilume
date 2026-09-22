@@ -279,6 +279,7 @@ export function freezePortableExportOrigins(input: {
     sourceGenerations.set(fact.sourceId, fact.sourceGeneration);
     const portable = fact.portableOrigin ?? null;
     if (portable !== null) {
+      if (portable.sourceKind === 'WEB' || fact.sourceKind === 'WEB') fail('ORIGIN_INPUT_MISMATCH');
       const descriptor: Omit<PortableOriginDescriptor, 'originAlias'> = {
         originClass: portable.originClass,
         sourceKind: portable.sourceKind,
@@ -395,7 +396,7 @@ export function freezePortableExportOrigins(input: {
           : fact.sourceKind === 'USER_COMMAND'
             ? ('USER_COMMAND' as const)
             : null;
-    if (originClass === null) fail('ORIGIN_INPUT_MISMATCH');
+    if (originClass === null || fact.sourceKind === 'WEB') fail('ORIGIN_INPUT_MISMATCH');
     const descriptor = {
       originClass,
       sourceKind: fact.sourceKind,

@@ -1,0 +1,333 @@
+import type { Locale } from '@sapilume/core/user-control-contract';
+import type {
+  ExternalSearchProfileResponse,
+  ExternalSearchAuthorizationResponse,
+  ExternalSearchAuthorizationPreconditionsResponse,
+  P5SettingsResponse,
+} from '@sapilume/core/control-center/judgment-contract';
+import { useEffect, useRef, useState } from 'react';
+import { commandErrorText } from '../../api/command-error';
+import { judgmentClient } from '../../api/judgment-client';
+import styles from './external-search-settings.module.css';
+
+type Slot = { readonly credentialRef: string | null; readonly secret: string };
+type GapKind = 'USER_REQUEST' | 'STANDARD_REQUIREMENT' | 'REVIEW_FINDING_ITEM';
+
+export function ExternalSearchSettings({ locale, settings }: { readonly locale: Locale; readonly settings: P5SettingsResponse | null }) {
+  const [profile, setProfile] = useState<ExternalSearchProfileResponse>(null);
+  const [authorization, setAuthorization] = useState<ExternalSearchAuthorizationResponse>(null);
+  const [preconditions, setPreconditions] = useState<ExternalSearchAuthorizationPreconditionsResponse | null>(null);
+  const [slots, setSlots] = useState<Slot[]>([{ credentialRef: null, secret: '' }]);
+  const [enabled, setEnabled] = useState(false);
+  const [hostPolicy, setHostPolicy] = useState<'PUBLIC_HTTPS_SSRF_GUARDED' | 'HOST_ALLOWLIST'>('PUBLIC_HTTPS_SSRF_GUARDED');
+  const [hosts, setHosts] = useState('');
+  const [gapKinds, setGapKinds] = useState<readonly GapKind[]>(['USER_REQUEST']);
+  const [retention, setRetention] = useState<'METADATA_ONLY' | 'EXCERPT'>('METADATA_ONLY');
+  const [approvalText, setApprovalText] = useState('');
+  const [error, setError] = useState<unknown | null>(null);
+  const [busy, setBusy] = useState(false);
+  const commandId = useRef(crypto.randomUUID());
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void Promise.all([
+      judgmentClient.externalSearchProfile(controller.signal),
+      judgmentClient.externalSearchAuthorization(controller.signal),
+      judgmentClient.externalSearchPreconditions(controller.signal),
+    ]).then(
+      ([nextProfile, nextAuthorization, nextPreconditions]) => {
+        if (controller.signal.aborted) return;
+        setProfile(nextProfile);
+        setAuthorization(nextAuthorization);
+        setPreconditions(nextPreconditions);
+        if (nextProfile !== null) {
+          setEnabled(nextProfile.enabled);
+          setHostPolicy(nextProfile.fetchEgressClass);
+          setHosts(nextProfile.resultHostAllowlist.join(', '));
+          setSlots(nextProfile.credentialSlots.map((slot) => ({ credentialRef: slot.status === 'READY' ? slot.credentialRef : null, secret: '' })));
+        }
+      },
+      (failure) => {
+        if (!controller.signal.aborted) setError(failure);
+      },
+    );
+    return () => controller.abort();
+  }, []);
+
+  const updateSlot = (index: number, secret: string) => setSlots((current) => current.map((slot, ordinal) => (ordinal === index ? { ...slot, secret } : slot)));
+  const allowlist = () =>
+    hostPolicy === 'HOST_ALLOWLIST'
+      ? hosts
+          .split(',')
+          .map((host) => host.trim())
+          .filter(Boolean)
+      : [];
+  const saveProfile = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await judgmentClient.saveExternalSearchProfile({
+        expectedGeneration: profile?.generation ?? 0,
+        enabled,
+        fetchEgressClass: hostPolicy,
+        resultHostAllowlist: allowlist(),
+        credentialSlots: slots.map((slot, index) => ({
+          ordinal: index + 1,
+          quotaPoolRef: 'default',
+          credential: slot.secret === '' && slot.credentialRef !== null ? { action: 'keep' as const } : { action: 'set' as const, secret: slot.secret },
+        })),
+      });
+      setProfile(next);
+      if (next !== null) setSlots(next.credentialSlots.map((slot) => ({ credentialRef: slot.status === 'READY' ? slot.credentialRef : null, secret: '' })));
+      setPreconditions(await judgmentClient.externalSearchPreconditions());
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const approve = async () => {
+    if (busy || profile === null || preconditions?.profileGeneration === null || preconditions?.profileGeneration === undefined) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await judgmentClient.approveExternalSearch({
+        commandId: commandId.current,
+        approvalText,
+        scope: {
+          allowedGapTargetKinds: [...gapKinds],
+          queryPayloadClass: 'PUBLIC_ABSTRACTED_GAP_V1',
+          allowRawUserTerms: false,
+          providerApiDestinationFingerprint: profile.destinationFingerprint,
+          resultFetchEgressClass: hostPolicy,
+          hostAllowlist: allowlist(),
+          allowedMediaTypes: ['text/html', 'text/plain', 'application/pdf'],
+          maxRepresentationBytes: 2 * 1024 * 1024,
+          retentionPolicy: retention === 'EXCERPT' ? { kind: 'EXCERPT', maxDurationDays: 30 } : { kind: 'METADATA_ONLY' },
+          validUntilMs: null,
+        },
+        expectedAuthorizationGeneration: preconditions.authorizationGeneration,
+        expectedP5Revision: preconditions.p5Revision,
+        expectedAutomaticSearchRevision: preconditions.automaticSearchRevision,
+        expectedProfileGeneration: preconditions.profileGeneration,
+        expectedDataPermissionGeneration: preconditions.dataPermissionGeneration,
+        expectedDeletionGeneration: preconditions.deletionGeneration,
+        expectedRestoreEpoch: preconditions.restoreEpoch,
+      });
+      setAuthorization(result);
+      setPreconditions(await judgmentClient.externalSearchPreconditions());
+      commandId.current = crypto.randomUUID();
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const revoke = async () => {
+    if (busy || authorization === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setAuthorization(await judgmentClient.revokeExternalSearch(authorization.generation));
+      setPreconditions(await judgmentClient.externalSearchPreconditions());
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const toggleGap = (kind: GapKind) => {
+    commandId.current = crypto.randomUUID();
+    setGapKinds((current) => (current.includes(kind) ? current.filter((item) => item !== kind) : [...current, kind]));
+  };
+  return (
+    <section className={styles.card} aria-labelledby="external-search-setup-heading">
+      <h2 id="external-search-setup-heading">{locale === 'zh' ? 'Tavily 外部证据配置与授权' : 'Tavily external evidence setup'}</h2>
+      <p>
+        {locale === 'zh'
+          ? 'P5-06 当前仅准备本地配置和授权；搜索与抓取仍不可达，不会产生真实调用或费用。'
+          : 'P5-06 currently prepares local setup and authorization only. Search and fetch are unreachable; no real request or charge occurs.'}
+      </p>
+      <p>
+        {locale === 'zh'
+          ? '公开查询会发送给 Tavily；多个 API key 通常共享同一账户额度。不得发送姓名、内部路径、会话内容或原始复盘。'
+          : 'Public queries go to Tavily. Multiple API keys usually share one account quota. Never send names, internal paths, session content or raw reviews.'}
+      </p>
+      <p className={styles.links}>
+        <a href="https://app.tavily.com/" target="_blank" rel="noopener noreferrer">
+          {locale === 'zh' ? '注册 / 登录' : 'Sign up / sign in'}
+        </a>
+        <a href="https://help.tavily.com/articles/9170796666-how-can-i-create-an-api-key" target="_blank" rel="noopener noreferrer">
+          API key
+        </a>
+        <a href="https://www.tavily.com/terms" target="_blank" rel="noopener noreferrer">
+          Terms
+        </a>
+        <a href="https://www.tavily.com/acceptable-use-policy" target="_blank" rel="noopener noreferrer">
+          AUP
+        </a>
+        <a href="https://www.tavily.com/privacy" target="_blank" rel="noopener noreferrer">
+          Privacy
+        </a>
+      </p>
+      <div className={styles.fields}>
+        <label>
+          <input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} />
+          {locale === 'zh' ? '配置启用（不是外发授权）' : 'Enable profile (not disclosure authorization)'}
+        </label>
+        <label>
+          {locale === 'zh' ? '结果抓取范围' : 'Result fetch policy'}
+          <select
+            value={hostPolicy}
+            onChange={(event) => {
+              setHostPolicy(event.target.value as typeof hostPolicy);
+              commandId.current = crypto.randomUUID();
+            }}
+          >
+            <option value="PUBLIC_HTTPS_SSRF_GUARDED">{locale === 'zh' ? '受保护的公开 HTTPS' : 'Guarded public HTTPS'}</option>
+            <option value="HOST_ALLOWLIST">{locale === 'zh' ? '仅指定主机' : 'Host allowlist only'}</option>
+          </select>
+        </label>
+        {hostPolicy === 'HOST_ALLOWLIST' ? (
+          <label>
+            {locale === 'zh' ? '主机名（逗号分隔）' : 'Hostnames (comma-separated)'}
+            <input
+              value={hosts}
+              onChange={(event) => {
+                setHosts(event.target.value);
+                commandId.current = crypto.randomUUID();
+              }}
+            />
+          </label>
+        ) : null}
+        {slots.map((slot, index) => (
+          <label key={index}>
+            {locale === 'zh' ? `API key ${index + 1}（同一额度池）` : `API key ${index + 1} (same quota pool)`}
+            <input
+              type="password"
+              autoComplete="off"
+              value={slot.secret}
+              placeholder={slot.credentialRef === null ? '' : locale === 'zh' ? '留空则保留现有 key' : 'Leave empty to keep existing key'}
+              onChange={(event) => updateSlot(index, event.target.value)}
+            />
+          </label>
+        ))}
+        <div className={styles.actions}>
+          <button type="button" disabled={busy || slots.length >= 3} onClick={() => setSlots((current) => [...current, { credentialRef: null, secret: '' }])}>
+            {locale === 'zh' ? '添加 key' : 'Add key'}
+          </button>
+          <button type="button" disabled={busy || slots.length <= 1} onClick={() => setSlots((current) => current.slice(0, -1))}>
+            {locale === 'zh' ? '移除末位 key' : 'Remove last key'}
+          </button>
+          <button
+            type="button"
+            disabled={busy || slots.some((slot) => slot.credentialRef === null && slot.secret.length < 16)}
+            onClick={() => void saveProfile()}
+          >
+            {locale === 'zh' ? '保存配置' : 'Save profile'}
+          </button>
+        </div>
+      </div>
+      {profile !== null ? (
+        <ul aria-label={locale === 'zh' ? '已保存的凭据槽' : 'Saved credential slots'}>
+          {profile.credentialSlots.map((slot) => (
+            <li key={slot.ordinal}>
+              {locale === 'zh'
+                ? `槽位 ${slot.ordinal}：${slot.status === 'READY' ? '就绪' : '需重新绑定'} · 额度池 ${slot.quotaPoolRef}`
+                : `Slot ${slot.ordinal}: ${slot.status === 'READY' ? 'ready' : 'needs rebind'} · quota pool ${slot.quotaPoolRef}`}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p>
+        {locale === 'zh'
+          ? '全局上限：自动 20 次/日、600 credits/月；总量 25 次/日、800 credits/月；每月至少 200 credits 不可消费。单次最多 2 次 Basic 请求、5 次抓取；当前没有可扣减的预算预留。'
+          : 'Caps: auto 20/day, 600 credits/month; total 25/day, 800/month; 200/month untouchable. Per search: 2 Basic requests, 5 fetches. No reservation.'}
+      </p>
+      <p>
+        {locale === 'zh'
+          ? '抓取上限：25 次/日、50 MiB/日；已知费用默认上限 $0/日，未知费用不允许；重定向仅同源。'
+          : 'Fetch caps: 25/day and 50 MiB/day. Known-cost cap defaults to $0/day, unknown cost is disallowed, and redirects stay on the same origin.'}
+      </p>
+      <p>
+        {locale === 'zh'
+          ? '服务额度、实际余额、费用与下次重置时间尚未经提供方验证，不能据此启动搜索。'
+          : 'Provider allowance, actual balance, cost and next reset are unverified; search cannot start from this setup.'}
+      </p>
+      <p>
+        {locale === 'zh'
+          ? 'Tavily API 与费用合同仅有 2026-09-20 历史快照；真实发送前必须重核。真实调用尚未授权。'
+          : 'Tavily API and pricing contract: 2026-09-20 historical snapshot; recheck before real sending. Real calls are not authorized.'}
+      </p>
+      {authorization?.state === 'ACTIVE' ? (
+        <div>
+          <p>{locale === 'zh' ? '本地授权已记录；网络执行仍不可达。' : 'Local authorization recorded; network execution remains unreachable.'}</p>
+          {profile?.generation !== authorization.profileGeneration || !preconditions?.profileReady ? (
+            <p role="status">
+              {locale === 'zh'
+                ? '当前配置或凭据已变化；旧授权不能用于新请求。请撤销后重新批准。'
+                : 'The profile or credential changed. This approval cannot cover new requests; revoke and approve again.'}
+            </p>
+          ) : null}
+          <button type="button" disabled={busy} onClick={() => void revoke()}>
+            {locale === 'zh' ? '撤销外部搜索授权' : 'Revoke external search authorization'}
+          </button>
+        </div>
+      ) : (
+        <div className={styles.fields}>
+          <h3>{locale === 'zh' ? '批准的证据缺口范围' : 'Approved evidence-gap scope'}</h3>
+          {(['USER_REQUEST', 'STANDARD_REQUIREMENT', 'REVIEW_FINDING_ITEM'] as const).map((kind) => (
+            <label key={kind}>
+              <input type="checkbox" checked={gapKinds.includes(kind)} onChange={() => toggleGap(kind)} />
+              {kind}
+            </label>
+          ))}
+          <label>
+            {locale === 'zh' ? '保留方式' : 'Retention'}
+            <select
+              value={retention}
+              onChange={(event) => {
+                setRetention(event.target.value as typeof retention);
+                commandId.current = crypto.randomUUID();
+              }}
+            >
+              <option value="METADATA_ONLY">{locale === 'zh' ? '仅元数据' : 'Metadata only'}</option>
+              <option value="EXCERPT">{locale === 'zh' ? '可读摘录，最多 30 天' : 'Readable excerpt, up to 30 days'}</option>
+            </select>
+          </label>
+          <label>
+            {locale === 'zh'
+              ? '请用自己的话明确批准上述公开查询、Tavily 目的地和抓取范围'
+              : 'In your own words, approve the public queries, Tavily destination and fetch scope'}
+            <textarea
+              value={approvalText}
+              onChange={(event) => {
+                setApprovalText(event.target.value);
+                commandId.current = crypto.randomUUID();
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            disabled={
+              busy ||
+              !settings?.p5Enabled ||
+              !settings.automaticSearchEnabled ||
+              !preconditions?.profileReady ||
+              gapKinds.length === 0 ||
+              approvalText.trim().length === 0
+            }
+            onClick={() => void approve()}
+          >
+            {locale === 'zh' ? '保存独立授权' : 'Save separate authorization'}
+          </button>
+        </div>
+      )}
+      {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
+    </section>
+  );
+}

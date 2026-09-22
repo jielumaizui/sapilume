@@ -414,13 +414,17 @@ export interface CognitionLexicalProjectionPort {
  * transaction (the transactional handoff of design §16.4): content-free ids
  * only, implemented by the Support lexical store.
  */
+export interface CognitionLexicalProjectionWork {
+  readonly revisionId: string;
+  readonly cognitionId: string;
+  readonly supersedesRevisionId: string | null;
+  readonly createdAtMs: number;
+}
+
 export interface CognitionLexicalReceiptSink {
-  recordProjectionWork(input: {
-    readonly revisionId: string;
-    readonly cognitionId: string;
-    readonly supersedesRevisionId: string | null;
-    readonly createdAtMs: number;
-  }): void;
+  recordProjectionWork(input: CognitionLexicalProjectionWork): void;
+  /** One cascade commit removes many old rows but advances the Cognition owner exactly once. */
+  recordRetractionBatch(input: { readonly operationId: string; readonly previousRevisionIds: readonly string[]; readonly createdAtMs: number }): void;
   /**
    * The highest receipt sequence the canonical commits have written (0 when
    * none). The owner read port exposes it as the owner watermark; a Context

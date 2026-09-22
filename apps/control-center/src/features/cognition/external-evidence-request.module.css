@@ -1,0 +1,8 @@
+.panel { display: grid; gap: 12px; min-width: 0; }
+.panel h3, .panel p { margin: 0; }
+.panel form, .panel form label { display: grid; gap: 8px; min-width: 0; }
+.panel form { gap: 12px; }
+.panel input:not([type='checkbox']), .panel select, .panel textarea { width: 100%; min-width: 0; }
+.panel textarea { min-height: 96px; }
+.panel .confirmation { display: flex; align-items: center; overflow-wrap: anywhere; }
+.panel code { overflow-wrap: anywhere; }

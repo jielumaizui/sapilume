@@ -14,6 +14,20 @@ import {
   type JudgmentReviewFindingView,
   type JudgmentReviewOpportunityResponse,
   JudgmentReviewOpportunitySchema,
+  type ExternalSearchProfileResponse,
+  type SaveExternalSearchProfileRequest,
+  ExternalSearchProfileResponseSchema,
+  type ExternalSearchAuthorizationResponse,
+  ExternalSearchAuthorizationResponseSchema,
+  type ExternalSearchAuthorizationPreconditionsResponse,
+  ExternalSearchAuthorizationPreconditionsResponseSchema,
+  type ApproveExternalSearchAuthorizationRequest,
+  type CreateExternalEvidenceRequestRequest,
+  type ConfirmAutomaticExternalEvidenceQueryRequest,
+  type ExternalEvidenceRequestResponse,
+  ExternalEvidenceRequestResponseSchema,
+  type JudgmentEvidenceProgress,
+  JudgmentEvidenceProgressResponseSchema,
 } from '@sapilume/core/control-center/judgment-contract';
 import { type BrowserSessionTransport, browserSessionTransport } from './transport';
 
@@ -26,6 +40,80 @@ export class JudgmentClient {
 
   configure(input: ConfigureP5SettingsRequest): Promise<P5SettingsResponse> {
     return this.transport.enqueueCommand('p5-settings', async () => P5SettingsResponseSchema.parse(await this.transport.command('/api/v1/p5/settings', input)));
+  }
+
+  externalSearchProfile(signal?: AbortSignal): Promise<ExternalSearchProfileResponse> {
+    return this.transport.read(ExternalSearchProfileResponseSchema, '/api/v1/p5/external-search/profile', undefined, signal);
+  }
+
+  saveExternalSearchProfile(input: SaveExternalSearchProfileRequest): Promise<ExternalSearchProfileResponse> {
+    return this.transport.enqueueCommand('external-search-profile', async () =>
+      ExternalSearchProfileResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/profile', input)),
+    );
+  }
+
+  externalSearchAuthorization(signal?: AbortSignal): Promise<ExternalSearchAuthorizationResponse> {
+    return this.transport.read(ExternalSearchAuthorizationResponseSchema, '/api/v1/p5/external-search/authorization', undefined, signal);
+  }
+
+  externalSearchPreconditions(signal?: AbortSignal): Promise<ExternalSearchAuthorizationPreconditionsResponse> {
+    return this.transport.read(
+      ExternalSearchAuthorizationPreconditionsResponseSchema,
+      '/api/v1/p5/external-search/authorization/preconditions',
+      undefined,
+      signal,
+    );
+  }
+
+  approveExternalSearch(input: ApproveExternalSearchAuthorizationRequest): Promise<ExternalSearchAuthorizationResponse> {
+    return this.transport.enqueueCommand('external-search-authorization', async () =>
+      ExternalSearchAuthorizationResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/authorization', input)),
+    );
+  }
+
+  revokeExternalSearch(expectedGeneration: number): Promise<ExternalSearchAuthorizationResponse> {
+    return this.transport.enqueueCommand('external-search-authorization', async () =>
+      ExternalSearchAuthorizationResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/authorization/revoke', { expectedGeneration })),
+    );
+  }
+
+  createExternalEvidenceRequest(input: CreateExternalEvidenceRequestRequest): Promise<ExternalEvidenceRequestResponse> {
+    return this.transport.enqueueCommand(`external-evidence-request:${input.commandId}`, async () =>
+      ExternalEvidenceRequestResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/requests', input)),
+    );
+  }
+
+  confirmAutomaticExternalEvidenceQuery(input: ConfirmAutomaticExternalEvidenceQueryRequest): Promise<ExternalEvidenceRequestResponse> {
+    return this.transport.enqueueCommand(`automatic-public-query:${input.commandId}`, async () =>
+      ExternalEvidenceRequestResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/automatic-query-confirmations', input)),
+    );
+  }
+
+  currentExternalEvidencePlan(cognitionId: string, requirementOrdinal: number, signal?: AbortSignal): Promise<ExternalEvidenceRequestResponse | null> {
+    return this.transport.read(
+      ExternalEvidenceRequestResponseSchema.nullable(),
+      `/api/v1/cognition/judgment-standards/${encodeURIComponent(cognitionId)}/external-evidence-plan?requirementOrdinal=${requirementOrdinal}`,
+      undefined,
+      signal,
+    );
+  }
+
+  checkpointExternalEvidencePlan(cognitionId: string, checkpointId: string, signal?: AbortSignal): Promise<ExternalEvidenceRequestResponse | null> {
+    return this.transport.read(
+      ExternalEvidenceRequestResponseSchema.nullable(),
+      `/api/v1/cognition/judgment-standards/${encodeURIComponent(cognitionId)}/external-evidence-checkpoints/${encodeURIComponent(checkpointId)}/plan`,
+      undefined,
+      signal,
+    );
+  }
+
+  externalEvidenceProgress(cognitionId: string, signal?: AbortSignal): Promise<JudgmentEvidenceProgress | null> {
+    return this.transport.read(
+      JudgmentEvidenceProgressResponseSchema,
+      `/api/v1/cognition/judgment-standards/${encodeURIComponent(cognitionId)}/external-evidence-progress`,
+      undefined,
+      signal,
+    );
   }
 
   create(input: CreateJudgmentStandardRequest): Promise<JudgmentStandardCommandResponse> {

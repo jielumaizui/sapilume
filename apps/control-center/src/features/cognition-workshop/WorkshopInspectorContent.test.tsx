@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { judgmentStandardFixture } from '../../test-support/judgment-standard-fixture';
 import { WorkshopInspectorContent } from './WorkshopInspectorContent';
 
-const mocks = vi.hoisted(() => ({ cognitionOperationDetail: vi.fn() }));
+const mocks = vi.hoisted(() => ({ cognitionOperationDetail: vi.fn(), externalEvidenceProgress: vi.fn().mockResolvedValue(null) }));
 
 vi.mock('../../api/workshop-client', () => ({ workshopClient: { cognitionOperationDetail: mocks.cognitionOperationDetail } }));
+vi.mock('../../api/judgment-client', () => ({ judgmentClient: { externalEvidenceProgress: mocks.externalEvidenceProgress } }));
 vi.mock('../../api/hive-client', () => ({ hiveClient: {} }));
 vi.mock('../../inspector/InspectorProvider', () => ({ useInspector: () => ({ openInspector: vi.fn() }) }));
 vi.mock('../../session/SessionProvider', () => ({
@@ -79,6 +80,7 @@ describe('WorkshopInspectorContent judgment history', () => {
     expect(container.textContent).toContain(historical.normativeText);
     expect(container.textContent).toContain('This is a historical revision, not the current version');
     expect(container.textContent).toContain(historical.sourceRevisionId);
+    expect(mocks.externalEvidenceProgress).not.toHaveBeenCalled();
   });
 
   it('shows why a structured standard proposal remains Workshop-only', async () => {

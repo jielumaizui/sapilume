@@ -224,6 +224,15 @@ describe('global SourceIngestion composition', () => {
     }
   });
 
+  it('accepts the Chromium markdown media type without weakening extension pairing', async () => {
+    const { ingestion } = harness();
+
+    await expect(ingestion.importManualFile(command({ importRequestId: 'chromium-markdown', declaredContentType: 'text/x-markdown' }))).resolves.toMatchObject({
+      outcome: 'COMMITTED',
+      transformCode: 'IDENTITY',
+    });
+  });
+
   it('rejects a replay whose durable request facts changed without creating side effects', async () => {
     const { database, ingestion, enqueueCount } = harness();
     const first = await ingestion.importManualFile(command());

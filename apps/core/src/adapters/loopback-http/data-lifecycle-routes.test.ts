@@ -63,7 +63,7 @@ describe('data lifecycle routes', () => {
     expect(invalid.json()).toEqual({ error: { code: 'DATA_USE_HISTORY_CURSOR_INVALID' } });
   });
 
-  it('refuses USER_COMMAND_CAPTURE through the generic grant route', async () => {
+  it('refuses capture, external search and public fetch through the generic grant route', async () => {
     const app = Fastify({ logger: false });
     servers.push(app);
     const grantUse = vi.fn();
@@ -74,9 +74,11 @@ describe('data lifecycle routes', () => {
       sendError: (reply: FastifyReply, statusCode: number, code: string) => reply.code(statusCode).send({ error: { code } }),
     } as unknown as Parameters<typeof registerDataLifecycleRoutes>[0]);
 
-    const response = await app.inject({ method: 'POST', url: '/api/v1/data-use-grants', payload: { useKind: 'USER_COMMAND_CAPTURE' } });
-    expect(response.statusCode).toBe(400);
-    expect(response.json()).toEqual({ error: { code: 'DATA_USE_COMMAND_REQUIRES_OWNER_COMMAND' } });
+    for (const useKind of ['USER_COMMAND_CAPTURE', 'EXTERNAL_SEARCH_QUERY', 'EXTERNAL_PUBLIC_FETCH']) {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/data-use-grants', payload: { useKind } });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({ error: { code: 'DATA_USE_COMMAND_REQUIRES_OWNER_COMMAND' } });
+    }
     expect(grantUse).not.toHaveBeenCalled();
   });
 

@@ -178,7 +178,7 @@ function setup(
       activeModelBudgets: () => ({ inputBudgetTokens: 8_192, outputBudgetTokens: 4_096 }),
     }),
     relationCandidates: { relationCandidates: () => [] },
-    lexicalReceipts: { recordProjectionWork: () => undefined, writtenWatermark: () => 0 },
+    lexicalReceipts: { recordProjectionWork: () => undefined, recordRetractionBatch: () => undefined, writtenWatermark: () => 0 },
     userId: () => 'user-1',
     judgmentStandardFormation: () => ({ p5Enabled: false, judgmentStandardFormationEnabled: false }),
     evidenceWaitMaxMs: () => 30_000,

@@ -228,6 +228,7 @@ export class AgentRuntime {
         readonly policyEvaluationId: string | null;
       }) => void)
     | null = null;
+  private judgmentDeliveryObserver: ((exposureId: string) => void) | null = null;
 
   constructor(
     private readonly repository: AgentRuntimeRepository,
@@ -251,6 +252,10 @@ export class AgentRuntime {
 
   attachContextShadowObserver(observer: NonNullable<AgentRuntime['contextShadowObserver']>): void {
     this.contextShadowObserver = observer;
+  }
+
+  attachJudgmentDeliveryObserver(observer: (exposureId: string) => void): void {
+    this.judgmentDeliveryObserver = observer;
   }
 
   nativeTurnCoordinationId(input: Omit<Parameters<typeof nativeTurnCoordinationId>[0], 'restoreEpoch'>): string {
@@ -300,7 +305,10 @@ export class AgentRuntime {
   }
 
   reportContextHandoff(input: Parameters<AgentRuntimeRepository['reportContextHandoff']>[0]) {
-    return this.withActiveRun(input.runId, { outcome: 'RUN_NOT_FOUND' as const, handoff: null }, () => this.repository.reportContextHandoff(input));
+    const result = this.withActiveRun(input.runId, { outcome: 'RUN_NOT_FOUND' as const, handoff: null }, () => this.repository.reportContextHandoff(input));
+    if ((result.outcome === 'RECORDED' || result.outcome === 'ALREADY_RECORDED') && result.handoff === 'REPORTED')
+      this.judgmentDeliveryObserver?.(input.exposureId);
+    return result;
   }
 
   /** Retiring a binding only removes observation; Run history stays owned by AR. */
@@ -785,13 +793,7 @@ export class AgentRuntime {
     };
   }
 
-  /** Records the honest RUN_BOUNDARY limitation for a non-interruptible connector. */
   requestRunStop(runId: string): RunStopResult {
-    const result: RunStopResult = {
-      outcome: 'UNSUPPORTED_BY_CONNECTOR',
-      detail: "This Agent connector observes run boundaries but cannot interrupt active work. Stop it in the Agent's native surface.",
-    };
-    if (!this.controls.recordStopResult(runId, result.outcome)) throw new AgentRuntimeRunUnknown(runId);
-    return result;
+    return this.controls.requestRunStop(runId);
   }
 }

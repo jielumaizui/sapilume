@@ -50,12 +50,14 @@ export const DecisionSupportFrameSchema = z
     maxItems: z.number().int().positive(),
     p5Revision: z.number().int().nonnegative(),
     decisionSupportRevision: z.number().int().nonnegative(),
+    requestLineageRef: z.string().min(1).optional(),
     standards: z
       .array(
         z
           .object({
             cognitionId: z.string().min(1),
             revisionId: z.string().min(1),
+            situationEvidenceKey: HexDigest.optional(),
             eligibility: z.literal('ELIGIBLE'),
             baseMaturity: z.enum(['ESTABLISHED', 'TENTATIVE']),
             contested: z.boolean(),

@@ -102,6 +102,9 @@ export interface ControlCenterServerOptions {
   judgmentStandards: JudgmentStandards;
   judgmentReviews: JudgmentReviews;
   judgmentReviewCommands: JudgmentReviewCommands;
+  externalSearchProfile: import('../../application/external-search-profile-command.js').ExternalSearchProfileCommand;
+  externalSearchAuthorization: import('../../application/external-search-authorization-command.js').ExternalSearchAuthorizationCommand;
+  externalEvidenceRequest: import('../../application/external-evidence-request-command.js').ExternalEvidenceRequestCommand;
   cognitionQuality: CognitionQuality;
   cognitionLexicalIndex: CognitionLexicalIndex;
   cognitionVectorGeneration: CognitionVectorGeneration;

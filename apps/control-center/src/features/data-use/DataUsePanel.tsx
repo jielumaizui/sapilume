@@ -46,6 +46,14 @@ const DATA_USE_PRESENTATION = {
     label: 'dataUseUserCommandCapture',
     description: 'dataUseUserCommandCaptureDescription',
   },
+  EXTERNAL_SEARCH_QUERY: {
+    label: 'dataUseExternalSearchQuery',
+    description: 'dataUseExternalSearchQueryDescription',
+  },
+  EXTERNAL_PUBLIC_FETCH: {
+    label: 'dataUseExternalPublicFetch',
+    description: 'dataUseExternalPublicFetchDescription',
+  },
 } as const;
 
 const BOUNDARIES = [
@@ -390,9 +398,11 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
                         ? t('dataUseDirectorySyncHint', locale)
                         : overview.useKind === 'USER_COMMAND_CAPTURE'
                           ? t('dataUseUserCommandCaptureHint', locale)
-                          : overview.useKind === 'EVOLUTION_ANALYSIS'
-                            ? evolutionText('dataUseHint', locale)
-                            : t('dataUseModelProcessingHint', locale)}
+                          : overview.useKind === 'EXTERNAL_SEARCH_QUERY' || overview.useKind === 'EXTERNAL_PUBLIC_FETCH'
+                            ? t('dataUseExternalSearchHint', locale)
+                            : overview.useKind === 'EVOLUTION_ANALYSIS'
+                              ? evolutionText('dataUseHint', locale)
+                              : t('dataUseModelProcessingHint', locale)}
                   </p>
                 )}
                 <details className={styles.technicalDetails}>

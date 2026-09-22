@@ -452,7 +452,9 @@ test('global routing and Agent state remain coherent across pages and a Core res
       await expect(agentCard(page, 'codex').getByText('Disabled', { exact: true })).toBeVisible();
 
       await navigateTo(page, '/data-privacy');
-      await expect(page.getByText('Off', { exact: true })).toHaveCount(8);
+      await expect(page.getByRole('heading', { name: 'External evidence search requests' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Public web fetching' })).toBeVisible();
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(10);
       await navigateTo(page, '/system');
       const activityDetails = page.getByRole('button', { name: 'View activity details' }).first();
       await activityDetails.click();

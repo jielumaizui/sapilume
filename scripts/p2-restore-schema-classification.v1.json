@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 47,
+  "schemaVersion": 48,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -534,6 +534,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "cg_external_evidence_query_plans",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "cg_explicit_commands",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
@@ -544,6 +553,24 @@
     },
     {
       "objectName": "cg_interpretations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_judgment_evidence_checkpoints",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_judgment_evidence_summaries",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
       "owner": "Cognition",
@@ -921,6 +948,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "ct_p5_decision_pack_bindings",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Context",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "ct_p5_render_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -985,6 +1021,15 @@
     },
     {
       "objectName": "dl_export_previews",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "DataLifecycle",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "dl_external_search_authorizations",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
       "owner": "DataLifecycle",

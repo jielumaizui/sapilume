@@ -130,7 +130,7 @@ export const mutations = [
   },
   {
     name: 'AgentRuntime RunStop result stays provider-neutral',
-    target: 'apps/core/src/modules/agent-runtime/agent-runtime.ts',
+    target: 'apps/core/src/modules/agent-runtime/agent-run-controls.ts',
     search: 'This Agent connector observes run boundaries but cannot interrupt active work.',
     replacement: 'The Codex connector observes run boundaries but cannot interrupt active work.',
     suite: 'src/adapters/sqlite/global-agent-runtime.test.ts',

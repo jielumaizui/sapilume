@@ -2,22 +2,13 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { DATA_USE_KINDS } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { defaultRestoreSchemaClassificationPath } from './paths.js';
 
 const QUERY_VERSION = 'P2_RESTORE_EMPTY_TARGET_QUERY_V1';
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const IDENTIFIER = /^[a-z][a-z0-9_]*$/u;
-const DATA_USE_KINDS = [
-  'CONTEXT_DELIVERY',
-  'CONVERSATION_HISTORY_READ',
-  'DIRECTORY_SYNC',
-  'EVOLUTION_ANALYSIS',
-  'MODEL_PROCESSING',
-  'NEW_CONVERSATION_CAPTURE',
-  'NEW_FILE_IMPORT',
-  'USER_COMMAND_CAPTURE',
-] as const;
 
 type Category =
   | 'SEED_FROM_CURRENT_BUILD'
@@ -67,7 +58,7 @@ function registry(path: string): readonly ClassificationEntry[] {
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) reject();
   const root = parsed as Record<string, unknown>;
-  if (root.schema !== 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' || root.schemaVersion !== 47 || !Array.isArray(root.objects)) reject();
+  if (root.schema !== 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' || root.schemaVersion !== 48 || !Array.isArray(root.objects)) reject();
   const seen = new Set<string>();
   return Object.freeze(
     root.objects.map((value) => {
@@ -107,7 +98,7 @@ function count(database: SqliteDatabase, objectName: string): number {
 
 function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCount: number): void {
   if (entry.objectName === 'sl_schema_migrations') {
-    if (rowCount !== 47 || database.get<{ version: number }>('SELECT MAX(version) AS version FROM sl_schema_migrations')?.version !== 47) reject();
+    if (rowCount !== 48 || database.get<{ version: number }>('SELECT MAX(version) AS version FROM sl_schema_migrations')?.version !== 48) reject();
     return;
   }
   if (entry.objectName === 'sl_schema_metadata') {
@@ -115,7 +106,7 @@ function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCou
       SELECT schema_family AS family, payload_kind AS kind, schema_version AS version
       FROM sl_schema_metadata WHERE metadata_id = 1
     `);
-    if (rowCount !== 1 || JSON.stringify(value) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 47 })) reject();
+    if (rowCount !== 1 || JSON.stringify(value) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 48 })) reject();
     return;
   }
   if (entry.objectName === 'dl_data_use_generations') {
@@ -123,7 +114,7 @@ function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCou
       SELECT use_kind AS useKind, current_generation AS generation, updated_at_ms AS updatedAtMs
       FROM dl_data_use_generations ORDER BY use_kind
     `);
-    if (JSON.stringify(rows) !== JSON.stringify(DATA_USE_KINDS.map((useKind) => ({ useKind, generation: 0, updatedAtMs: 0 })))) reject();
+    if (JSON.stringify(rows) !== JSON.stringify([...DATA_USE_KINDS].sort().map((useKind) => ({ useKind, generation: 0, updatedAtMs: 0 })))) reject();
     return;
   }
   if (entry.objectName === 'uc_model_role_activation') {
