@@ -41,6 +41,7 @@ import {
   UpdateSourceFolderCommandSchema,
 } from './contracts/sources.js';
 import type { VerticalRouteContext } from './route-context.js';
+import { SourceKindSchema } from '../../modules/source-evidence/source-kind-contract.js';
 
 const encodeCursor = (value: object): string => Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
 const sourceCursorSchema = z
@@ -49,7 +50,7 @@ const sourceCursorSchema = z
     sourceId: z.string().min(1),
     filters: z
       .object({
-        sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']).nullable(),
+        sourceKind: SourceKindSchema.nullable(),
         coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']).nullable(),
         folderId: z.string().min(1).nullable(),
         originAgentId: z.string().min(1).nullable(),
@@ -222,7 +223,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
       .object({
         cursor: z.string().min(1).max(4_096).optional(),
         limit: z.coerce.number().int().min(1).max(120).default(80),
-        sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']).optional(),
+        sourceKind: SourceKindSchema.optional(),
         coverageState: z.enum(['WAITING', 'PROCESSED', 'FAILED']).optional(),
         folderId: z.string().min(1).optional(),
         originAgentId: z.string().min(1).optional(),
@@ -385,6 +386,7 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
     if (detail === null) return sendError(reply, 404, 'SOURCE_NOT_FOUND');
     const latest = detail.latestRevision;
     const representation = latest === null ? null : options.sourceEvidence.sourceRepresentation(latest.sourceRevisionId);
+    const web = detail.source.sourceKind === 'WEB' ? options.sourceEvidence.web.sourceForSource(detail.source.sourceId) : null;
     return SourceDetailResponseSchema.parse({
       sourceId: detail.source.sourceId,
       sourceKind: detail.source.sourceKind,
@@ -416,6 +418,19 @@ export function registerSourcesRoutes(context: SourcesRouteContext): void {
               parserId: representation.parserId,
               parserVersion: representation.parserVersion,
               warnings: [...representation.warnings],
+            },
+      web:
+        web === null
+          ? null
+          : {
+              canonicalUrl: web.canonicalUrl,
+              retrievedAtMs: web.retrievedAtMs,
+              publishedAtMs: web.publishedAtMs,
+              author: web.author,
+              publisher: web.publisher,
+              licensingClass: web.licensingClass,
+              retentionClass: web.retentionClass,
+              expiresAtMs: web.expiresAtMs,
             },
       conversation:
         detail.source.sourceKind === 'AGENT_CONVERSATION' &&

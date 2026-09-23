@@ -6,11 +6,12 @@ import type {
   PortableSourceOrganizationRecord,
   PortableSourceOriginFact,
   PortableSourceRecord,
+  PortableWebSourceProvenanceRecord,
   PortableSourceRepresentationRecord,
   PortableSourceRevisionRecord,
   SourceEvidencePortableExportReadPort,
 } from '../../modules/source-evidence/portable-export-contract.js';
-import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
+import { SourceEvidenceReadInvalid, SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import {
   evidenceFromRow,
   requireRevisionRow,
@@ -58,7 +59,7 @@ interface OriginFactRow extends SourceRow {
   matching_history_stream_count: number;
   matching_history_surface: string | null;
   matching_history_reader_version: number | null;
-  portable_origin_class: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'COGNITION_DERIVATION' | null;
+  portable_origin_class: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'COGNITION_DERIVATION' | null;
   portable_source_kind: PortableSourceOriginFact['sourceKind'] | null;
   portable_agent_type: string | null;
   portable_surface: string | null;
@@ -71,7 +72,28 @@ interface OriginFactRow extends SourceRow {
 export class SqliteSourceEvidencePortableExportRepository implements SourceEvidencePortableExportReadPort {
   constructor(private readonly db: SqliteDatabase) {}
 
+  assertWebRetentionCurrent(nowMs: number): void {
+    if (
+      this.db.get(
+        `SELECT 1 FROM se_web_source_receipts AS receipt
+         JOIN se_source_revisions AS revision ON revision.source_revision_id = receipt.source_revision_id
+         JOIN se_content_objects AS content ON content.content_id = revision.content_id
+         WHERE receipt.expires_at_ms <= ? AND content.payload IS NOT NULL
+         UNION ALL
+         SELECT 1 FROM se_portable_web_sources AS portable
+         JOIN se_source_revisions AS revision ON revision.source_id = portable.source_id
+         JOIN se_content_objects AS content ON content.content_id = revision.content_id
+         WHERE portable.expires_at_ms <= ? AND content.payload IS NOT NULL
+         LIMIT 1`,
+        nowMs,
+        nowMs,
+      ) !== undefined
+    )
+      throw new SourceEvidenceReadInvalid('Expired Web content must be removed before portable export');
+  }
+
   *originFacts(): Iterable<PortableSourceOriginFact> {
+    this.assertWebRetentionCurrent(Date.now());
     for (const row of this.db.iterate<OriginFactRow>(`
       WITH revision_counts AS (
         SELECT source_id,
@@ -185,6 +207,11 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
   }
 
   *sources(): Iterable<PortableSourceRecord> {
+    const webSources = new Map<string, PortableWebSourceProvenanceRecord>();
+    for (const web of this.webSourceProvenance()) {
+      if (webSources.has(web.sourceId)) throw new SourceEvidenceStateCorrupt();
+      webSources.set(web.sourceId, web);
+    }
     for (const row of this.db.iterate<SourceRow>(`
       SELECT source_id, user_id, source_kind, stable_origin_key, origin_agent_id,
              connector_installation_id, native_session_id, source_generation, lifecycle_state, created_at_ms
@@ -192,6 +219,8 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
     `)) {
       const source = sourceFromRow(row);
       if (source === null) throw new SourceEvidenceStateCorrupt();
+      const web = source.sourceKind === 'WEB' ? webSources.get(source.sourceId) : undefined;
+      if (source.sourceKind === 'WEB' && web === undefined) throw new SourceEvidenceStateCorrupt();
       yield {
         sourceId: source.sourceId,
         userId: source.userId,
@@ -199,6 +228,76 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         sourceGeneration: source.sourceGeneration,
         lifecycleState: source.lifecycleState,
         createdAtMs: source.createdAtMs,
+        ...(web === undefined
+          ? {}
+          : {
+              webProvenance: {
+                canonicalUrl: web.canonicalUrl,
+                retrievedAtMs: web.retrievedAtMs,
+                publishedAtMs: web.publishedAtMs,
+                author: web.author,
+                publisher: web.publisher,
+                contentSha256: web.contentSha256,
+                expiresAtMs: web.expiresAtMs,
+                provenanceGroupKey: web.provenanceGroupKey,
+              },
+            }),
+      };
+    }
+  }
+
+  private *webSourceProvenance(): Iterable<PortableWebSourceProvenanceRecord> {
+    for (const row of this.db.iterate<{
+      source_id: string;
+      receipt_source_id: string | null;
+      portable_source_id: string | null;
+      canonical_url: string | null;
+      retrieved_at_ms: number | null;
+      published_at_ms: number | null;
+      author: string | null;
+      publisher: string | null;
+      content_sha256: string | null;
+      expires_at_ms: number | null;
+      provenance_group_key: string | null;
+    }>(`
+      SELECT source.source_id, receipt.source_id AS receipt_source_id, portable.source_id AS portable_source_id,
+             COALESCE(receipt.canonical_url, portable.canonical_url) AS canonical_url,
+             COALESCE(receipt.retrieved_at_ms, portable.retrieved_at_ms) AS retrieved_at_ms,
+             COALESCE(receipt.published_at_ms, portable.published_at_ms) AS published_at_ms,
+             COALESCE(receipt.author, portable.author) AS author,
+             COALESCE(receipt.publisher, portable.publisher) AS publisher,
+             COALESCE(receipt.content_sha256, portable.content_sha256) AS content_sha256,
+             COALESCE(receipt.expires_at_ms, portable.expires_at_ms) AS expires_at_ms,
+             COALESCE(receipt.provenance_group_key, portable.provenance_group_key) AS provenance_group_key
+      FROM se_sources AS source
+      LEFT JOIN se_web_source_receipts AS receipt ON receipt.source_id = source.source_id
+      LEFT JOIN se_portable_web_sources AS portable ON portable.source_id = source.source_id
+      WHERE source.source_kind = 'WEB' ORDER BY source.source_id COLLATE BINARY
+    `)) {
+      if (
+        (row.receipt_source_id === null) === (row.portable_source_id === null) ||
+        row.canonical_url === null ||
+        row.retrieved_at_ms === null ||
+        row.content_sha256 === null ||
+        row.expires_at_ms === null ||
+        row.provenance_group_key === null ||
+        !validSha256(row.content_sha256) ||
+        !validSha256(row.provenance_group_key) ||
+        !validNonnegative(row.retrieved_at_ms) ||
+        row.expires_at_ms <= row.retrieved_at_ms ||
+        (row.published_at_ms !== null && !validNonnegative(row.published_at_ms))
+      )
+        throw new SourceEvidenceStateCorrupt();
+      yield {
+        sourceId: row.source_id,
+        canonicalUrl: row.canonical_url,
+        retrievedAtMs: row.retrieved_at_ms,
+        publishedAtMs: row.published_at_ms,
+        author: row.author,
+        publisher: row.publisher,
+        contentSha256: row.content_sha256,
+        expiresAtMs: row.expires_at_ms,
+        provenanceGroupKey: row.provenance_group_key,
       };
     }
   }

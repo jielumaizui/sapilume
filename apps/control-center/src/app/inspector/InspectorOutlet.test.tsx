@@ -49,6 +49,7 @@ describe('InspectorOutlet Source revision lifetime', () => {
       organization: null,
       latestRevision: null,
       representation: null,
+      web: null,
       conversation: null,
       spans: [
         {

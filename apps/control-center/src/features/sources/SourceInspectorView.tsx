@@ -253,6 +253,30 @@ export function SourceInspectorView(input: {
           <dd>{detail.representation.warnings.length === 0 ? '—' : detail.representation.warnings.map(warningText).join('; ')}</dd>
         </dl>
       )}
+      {detail.web === null ? null : (
+        <dl className={inspector.factList} aria-label={locale === 'zh' ? '网页来源信息' : 'Web Source details'}>
+          <dt>{locale === 'zh' ? '来源网址' : 'Source URL'}</dt>
+          <dd>
+            <a href={detail.web.canonicalUrl} target="_blank" rel="noreferrer">
+              {detail.web.canonicalUrl}
+            </a>
+          </dd>
+          <dt>{locale === 'zh' ? '抓取时间' : 'Retrieved'}</dt>
+          <dd>{new Date(detail.web.retrievedAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}</dd>
+          <dt>{locale === 'zh' ? '发布时间' : 'Published'}</dt>
+          <dd>{detail.web.publishedAtMs === null ? '—' : new Date(detail.web.publishedAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}</dd>
+          <dt>{locale === 'zh' ? '作者' : 'Author'}</dt>
+          <dd>{detail.web.author ?? '—'}</dd>
+          <dt>{locale === 'zh' ? '发布方' : 'Publisher'}</dt>
+          <dd>{detail.web.publisher ?? '—'}</dd>
+          <dt>{locale === 'zh' ? '授权类别' : 'License'}</dt>
+          <dd>{detail.web.licensingClass === 'DECLARED_CC0' ? (locale === 'zh' ? '来源声明 CC0' : 'Source declares CC0') : detail.web.licensingClass}</dd>
+          <dt>{locale === 'zh' ? '保留方式' : 'Retention'}</dt>
+          <dd>{locale === 'zh' ? '公开可读摘录' : 'Public-readable excerpt'}</dd>
+          <dt>{locale === 'zh' ? '到期时间' : 'Expires'}</dt>
+          <dd>{new Date(detail.web.expiresAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}</dd>
+        </dl>
+      )}
       {detail.organization === null ? null : (
         <section>
           <h3>{locale === 'zh' ? '整理来源' : 'Organize Source'}</h3>

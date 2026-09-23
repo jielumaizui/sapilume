@@ -95,6 +95,7 @@ export const STRINGS = {
   cognitionBackToWorkshop: { zh: '回到认知工坊', en: 'Back to Workshop' },
   sourceConversation: { zh: 'Agent 对话', en: 'Agent conversation' },
   sourceFile: { zh: '手动文件', en: 'Manual file' },
+  sourceWeb: { zh: '公开网页', en: 'Public web document' },
   sourceWaiting: { zh: '等待处理', en: 'Awaiting processing' },
   sourceProcessed: { zh: '已处理', en: 'Processed' },
   sourceFailed: { zh: '处理失败', en: 'Processing failed' },

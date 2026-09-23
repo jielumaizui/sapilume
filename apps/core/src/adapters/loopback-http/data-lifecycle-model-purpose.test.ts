@@ -7,6 +7,8 @@ describe('model processing role-purpose binding', () => {
       'COGNITION_INTERPRETATION',
       'COGNITION_CONSOLIDATION',
       'JUDGMENT_STANDARD_EXTRACTION',
+      'JUDGMENT_REVIEW',
+      'EXTERNAL_EVIDENCE_RELEVANCE',
       'EVIDENCE_ANSWER',
       'EVOLUTION_PROPOSAL',
       'EVOLUTION_EVALUATION',

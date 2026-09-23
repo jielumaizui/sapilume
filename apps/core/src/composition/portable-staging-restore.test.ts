@@ -3,8 +3,10 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cognition-portable-export-repository.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
+import { SqliteSourceEvidencePortableExportRepository } from '../adapters/sqlite/source-evidence-portable-export-repository.js';
 import { portableSourceStableOriginKey } from '../adapters/sqlite/source-evidence-portable-restore-repository.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { SourceWebCommitService } from '../modules/source-evidence/source-web-commit-service.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
@@ -13,7 +15,7 @@ import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigration
 import { MemoryPortableInventoryJournal, MemoryPortableRelationshipIndex, portableTestArchive } from '../test-support/portable-archive-test-support.js';
 import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
 import { PortableArchiveExportCoordinator } from './portable-archive-export.js';
-import { restorePortableArchiveToStaging } from './portable-staging-restore.js';
+import { restorePortableArchiveToStaging, verifyPortableOwnerReferences } from './portable-staging-restore.js';
 import { baselineReadModelPublication } from './read-model-publication.js';
 import { createSourceEvidencePersistenceComposition } from './source-evidence-persistence-composition.js';
 
@@ -35,6 +37,183 @@ function exportRunner(admissionGate: ApplicationAdmissionGate): DurableWorkRunne
 }
 
 describe('portable staging restore', () => {
+  it('archives a readable Web Source but restores it without a live search or cognition trust receipt', async () => {
+    const sourceDataDir = temporaryDirectory();
+    const sourceDatabase = databaseAt(join(sourceDataDir, 'sapilume.db'));
+    runMigrations(sourceDatabase, defaultMigrationsDir);
+    sourceDatabase.run("INSERT INTO uc_users VALUES ('archive-user', 'en', 'done', 1, 1)");
+    const nowMs = Date.UTC(2026, 8, 23, 4, 0, 0);
+    const digest = 'a'.repeat(64);
+    sourceDatabase.run(
+      `INSERT INTO se_external_search_operations (
+         operation_id, user_id, trigger_kind, priority_rank, status,
+         gap_id, gap_generation, judgment_revision_id, checkpoint_id,
+         initial_plan_id, initial_plan_digest, current_plan_id, current_plan_digest,
+         current_plan_generation, round_cursor, causal_root_ref, auto_search_depth,
+         profile_id, profile_generation, destination_fingerprint, credential_ref,
+         credential_slot_ordinal, quota_pool_ref, authorization_id, authorization_generation,
+         search_permission_id, fetch_permission_id, data_permission_generation,
+         deletion_generation, restore_epoch, reserved_search_requests,
+         reserved_search_credits, reserved_fetch_requests, reserved_fetch_bytes,
+         reserved_cost_microusd, maximum_fetch_bytes, budget_day_key, budget_month_key,
+         not_before_ms, generation, created_at_ms, updated_at_ms
+       ) VALUES (
+         'operation-1', 'archive-user', 'USER_REQUEST', 0, 'FETCHING',
+         'gap-1', 1, 'revision-1', 'checkpoint-1',
+         'plan-1', ?, 'plan-1', ?, 1, 1, 'user-request:span-1', 0,
+         'profile-1', 1, 'destination-1', 'credential-1', 1, 'default',
+         'authorization-1', 1, 'search-grant', 'fetch-grant', 2, 0, 0,
+         0, 0, 0, 0, 0, 20480, '2026-09-23', '2026-09', ?, 1, ?, ?
+       )`,
+      digest,
+      digest,
+      nowMs,
+      nowMs,
+      nowMs,
+    );
+    sourceDatabase.run(
+      `INSERT INTO se_external_search_results (
+         result_id, operation_id, round_ordinal, result_ordinal, title,
+         canonical_url, published_at_ms, provider_score, metadata_digest,
+         provenance_group_key, fetch_state, rejection_reason, created_at_ms
+       ) VALUES ('result-1', 'operation-1', 1, 1, 'Public report',
+                 'https://example.org/report', ?, 0.9, ?, ?, 'NOT_ATTEMPTED', NULL, ?)`,
+      nowMs - 1_000,
+      digest,
+      digest,
+      nowMs,
+    );
+    const sourceService = new SourceWebCommitService(createSourceEvidencePersistenceComposition(sourceDatabase, new ReadModelStore(sourceDatabase)).repository);
+    const web = sourceService.commit({
+      operationId: 'operation-1',
+      resultId: 'result-1',
+      userId: 'archive-user',
+      displayName: 'Public report',
+      resultUrl: 'https://example.org/report',
+      canonicalUrl: 'https://example.org/report',
+      originalBytes: Buffer.from('Public report paragraph.'),
+      canonicalBytes: Buffer.from('Public report paragraph.'),
+      parserId: 'text',
+      parserVersion: 1,
+      licensingClass: 'DECLARED_CC0',
+      warnings: [],
+      permissionGeneration: 2,
+      deletionGeneration: 0,
+      retrievedAtMs: nowMs,
+      publishedAtMs: nowMs - 1_000,
+      author: 'Researcher',
+      publisher: 'Example Institute',
+      expiresAtMs: nowMs + 30 * 86_400_000,
+      provenanceGroupKey: digest,
+    });
+    const exportGate = new ApplicationAdmissionGate();
+    const exportCoordinator = new PortableArchiveExportCoordinator({
+      liveDatabase: sourceDatabase,
+      operationStore: new SqlitePortableArchiveOperationRepository(sourceDatabase),
+      admissionGate: exportGate,
+      durableWorkRunner: exportRunner(exportGate),
+      dataDir: sourceDataDir,
+      sqliteBusyTimeoutMs: 1_000,
+      nowMs: () => nowMs + 1,
+    });
+    const preview = await exportCoordinator.createPreview({
+      operationId: '3e720f31-0933-412d-94d2-f17b16cb8fa4',
+      userId: 'archive-user',
+      nowMs: nowMs + 1,
+      expiresAtMs: nowMs + 100,
+    });
+    const archivePath = join(temporaryDirectory(), 'web.sappa');
+    await exportCoordinator.export({ operationId: preview.operationId, passphrase: 'web portable passphrase', destinationPath: archivePath, nowMs: nowMs + 2 });
+    sourceDatabase.run('UPDATE se_web_source_receipts SET expires_at_ms = ? WHERE source_id = ?', Date.now() - 1, web.sourceId);
+    expect(() => [...new SqliteSourceEvidencePortableExportRepository(sourceDatabase).originFacts()]).toThrow(
+      'Expired Web content must be removed before portable export',
+    );
+    await expect(
+      exportCoordinator.createPreview({
+        operationId: '8ed994de-d1f6-4949-96ee-19a80bbd7ef4',
+        userId: 'archive-user',
+        nowMs: nowMs + 3,
+        expiresAtMs: nowMs + 100,
+      }),
+    ).rejects.toThrow('portable archive cut could not be prepared');
+
+    const restoredDataDir = temporaryDirectory();
+    const restored = databaseAt(join(restoredDataDir, 'sapilume.db'));
+    runMigrations(restored, defaultMigrationsDir);
+    await restorePortableArchiveToStaging({
+      database: restored,
+      readModelPublication: baselineReadModelPublication,
+      chunks: [readFileSync(archivePath)],
+      passphrase: 'web portable passphrase',
+      inventory: new MemoryPortableInventoryJournal(),
+      relationships: new MemoryPortableRelationshipIndex(),
+      restoredAtMs: nowMs + 3,
+      targetRestoreEpoch: 0,
+      installation: {
+        installationId: 'installation-web-1',
+        controlCenterPort: 43119,
+        dataGenerationId: 'data-generation-web-1',
+        activePairBindingId: 'binding-web-1',
+      },
+    });
+    expect(restored.get('SELECT source_kind, portable_origin_id FROM se_sources WHERE source_id = ?', web.sourceId)).toEqual({
+      source_kind: 'WEB',
+      portable_origin_id: expect.any(String),
+    });
+    expect(restored.get('SELECT COUNT(*) AS count FROM se_web_source_receipts')).toEqual({ count: 0 });
+    expect(restored.get('SELECT canonical_url, publisher, expires_at_ms FROM se_portable_web_sources WHERE source_id = ?', web.sourceId)).toEqual({
+      canonical_url: 'https://example.org/report',
+      publisher: 'Example Institute',
+      expires_at_ms: nowMs + 30 * 86_400_000,
+    });
+    expect(
+      restored
+        .get<{ payload: Buffer }>(
+          `SELECT content.payload FROM se_content_objects AS content
+       JOIN se_source_revisions AS revision ON revision.content_id = content.content_id
+       WHERE revision.source_id = ?`,
+          web.sourceId,
+        )
+        ?.payload.toString('utf8'),
+    ).toBe('Public report paragraph.');
+    restored.run('UPDATE se_portable_web_sources SET content_sha256 = ? WHERE source_id = ?', 'b'.repeat(64), web.sourceId);
+    expect(() => verifyPortableOwnerReferences(restored)).toThrow('PORTABLE_STAGING_OWNER_REFERENTIAL_INVALID');
+    restored.run('UPDATE se_portable_web_sources SET content_sha256 = ? WHERE source_id = ?', web.contentSha256, web.sourceId);
+    const restoredSource = new SourceEvidence(createSourceEvidencePersistenceComposition(restored, new ReadModelStore(restored)).repository, {
+      deletionBarrierFor: () => null,
+    });
+    expect(restoredSource.read({ mode: 'EXACT_SPANS', purpose: 'AUTOMATIC_COVERAGE', evidenceSpanIds: [web.evidenceSpanIds[0]!] }).spans[0]).toMatchObject({
+      quote: '',
+      eligibleForCognition: false,
+    });
+    const reexportGate = new ApplicationAdmissionGate();
+    const reexport = new PortableArchiveExportCoordinator({
+      liveDatabase: restored,
+      operationStore: new SqlitePortableArchiveOperationRepository(restored),
+      admissionGate: reexportGate,
+      durableWorkRunner: exportRunner(reexportGate),
+      dataDir: restoredDataDir,
+      sqliteBusyTimeoutMs: 1_000,
+      nowMs: () => nowMs + 4,
+    });
+    const secondPreview = await reexport.createPreview({
+      operationId: '82787889-a999-43ac-a649-20f5abc47cbc',
+      userId: 'archive-user',
+      nowMs: nowMs + 4,
+      expiresAtMs: nowMs + 100,
+    });
+    await reexport.export({
+      operationId: secondPreview.operationId,
+      passphrase: 'second web portable passphrase',
+      destinationPath: join(temporaryDirectory(), 'web-reexport.sappa'),
+      nowMs: nowMs + 5,
+    });
+    restored.run('UPDATE se_portable_web_sources SET expires_at_ms = ? WHERE source_id = ?', Date.now() - 1, web.sourceId);
+    expect(() => [...new SqliteSourceEvidencePortableExportRepository(restored).originFacts()]).toThrow(
+      'Expired Web content must be removed before portable export',
+    );
+  });
+
   it('continues a restored FILE from canonical Source provenance and re-exports the updated revision chain', async () => {
     const originalDataDir = temporaryDirectory();
     const original = databaseAt(join(originalDataDir, 'sapilume.db'));

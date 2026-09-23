@@ -11,6 +11,7 @@ import { checkClassification } from './check-p2-restore-schema-classification.mj
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const REGISTRY = join(ROOT, 'scripts/p2-restore-schema-classification.v1.json');
 const MIGRATIONS = join(ROOT, 'db/global-migrations');
+const EXPECTED_SCHEMA_COUNTS = { objectCount: 187, ownedSchemaObjectCount: 231 };
 const directories = [];
 
 function temporaryDirectory() {
@@ -44,7 +45,7 @@ test.afterEach(() => {
 });
 
 test('classifies every schema object and binds every index and trigger to a classified owner', () => {
-  assert.deepEqual(checkClassification(), { objectCount: 176, ownedSchemaObjectCount: 220 });
+  assert.deepEqual(checkClassification(), EXPECTED_SCHEMA_COUNTS);
 });
 
 test('rejects missing, duplicate and incorrectly bound FTS entries', async (context) => {
@@ -55,7 +56,10 @@ test('rejects missing, duplicate and incorrectly bound FTS entries', async (cont
         1,
       ),
     );
-    assert.throws(() => checkClassification({ registryPath: path }), /registry has 175 objects but schema has 176/u);
+    assert.throws(
+      () => checkClassification({ registryPath: path }),
+      new RegExp(`registry has ${EXPECTED_SCHEMA_COUNTS.objectCount - 1} objects but schema has ${EXPECTED_SCHEMA_COUNTS.objectCount}`),
+    );
   });
   await context.test('duplicate object', () => {
     const path = mutatedRegistry((objects) => objects.push({ ...objects[0] }));
@@ -75,7 +79,10 @@ test('rejects an unclassified migration object and current-build authority seed 
     cpSync(MIGRATIONS, migrations, { recursive: true });
     const path = join(migrations, '0031_portable_restore.sql');
     writeFileSync(path, `${readFileSync(path, 'utf8')}\nCREATE TABLE invented_second_owner (id TEXT);\n`);
-    assert.throws(() => checkClassification({ migrationsDir: migrations }), /registry has 176 objects but schema has 177/u);
+    assert.throws(
+      () => checkClassification({ migrationsDir: migrations }),
+      new RegExp(`registry has ${EXPECTED_SCHEMA_COUNTS.objectCount} objects but schema has ${EXPECTED_SCHEMA_COUNTS.objectCount + 1}`),
+    );
   });
   await context.test('authority seed drift', () => {
     const migrations = join(temporaryDirectory(), 'migrations');

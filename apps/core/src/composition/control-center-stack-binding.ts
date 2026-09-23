@@ -30,6 +30,7 @@ type StackBoundServerOptions = Pick<
   | 'externalSearchProfile'
   | 'externalSearchAuthorization'
   | 'externalEvidenceRequest'
+  | 'externalEvidenceSearch'
   | 'cognitionQuality'
   | 'cognitionLexicalIndex'
   | 'cognitionVectorGeneration'
@@ -77,6 +78,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     externalSearchProfile: stack.externalSearchProfile,
     externalSearchAuthorization: stack.externalSearchAuthorization,
     externalEvidenceRequest: stack.externalEvidenceRequest,
+    externalEvidenceSearch: stack.externalEvidenceSearch,
     cognitionQuality: stack.cognitionQuality,
     cognitionLexicalIndex: stack.cognitionLexicalIndex,
     cognitionVectorGeneration: stack.cognitionVectorGeneration,

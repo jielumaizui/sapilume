@@ -54,6 +54,7 @@ const detail = SourceDetailResponseSchema.parse({
   latestRevision: { sourceRevisionId: 'revision', revisionSeq: 1, revisionKind: 'USER_PROMPT_SUBMITTED', receivedAtMs: 1 },
   representation: null,
   conversation: { agentRegistrationId: 'agent', connectorInstallationId: 'installation', nativeSessionId: 'session' },
+  web: null,
   spans: [
     {
       evidenceSpanId: 'user-span',

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,6 +7,7 @@ import { defaultMigrationsDir } from '../../composition/paths.js';
 import { evidenceGapSourceCutDigest } from '../../modules/cognition/evidence-gap-digest.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { CognitionEvidenceGapConflict, SqliteCognitionEvidenceGapStore } from './cognition-evidence-gap-store.js';
+import { CognitionExternalEvidencePlanConflict, SqliteCognitionExternalEvidencePlanStore } from './cognition-external-evidence-plan-store.js';
 import { runMigrations } from './migrations.js';
 
 const roots: string[] = [];
@@ -85,7 +87,7 @@ function fixture() {
        '{}', ?, 'source-revision-1', 'span-1', 1, 1)`,
     'c'.repeat(64),
   );
-  return new SqliteCognitionEvidenceGapStore(database);
+  return { database, store: new SqliteCognitionEvidenceGapStore(database) };
 }
 
 const requirement = {
@@ -106,7 +108,7 @@ const applicability = {
 
 describe('Cognition EvidenceGap store', () => {
   it('materializes one idempotent STANDARD_REQUIREMENT gap and supports only legal local transitions', () => {
-    const store = fixture();
+    const { store } = fixture();
     const sourceCutDigest = evidenceGapSourceCutDigest([{ sourceRevisionId: 'source-revision-1', evidenceSpanId: 'span-1', sourceGeneration: 1 }]);
     const created = store.ensureStandardRequirement({
       judgmentRevisionId: 'revision-1',
@@ -151,7 +153,7 @@ describe('Cognition EvidenceGap store', () => {
   });
 
   it('reopens an addressed gap only for a changed eligible source cut and rejects stale CAS', () => {
-    const store = fixture();
+    const { store } = fixture();
     const firstCut = evidenceGapSourceCutDigest([{ sourceRevisionId: 'r1', evidenceSpanId: 's1', sourceGeneration: 1 }]);
     const nextCut = evidenceGapSourceCutDigest([{ sourceRevisionId: 'r2', evidenceSpanId: 's2', sourceGeneration: 2 }]);
     const gap = store.ensureStandardRequirement({
@@ -174,5 +176,95 @@ describe('Cognition EvidenceGap store', () => {
       generation: 3,
       sourceCutDigest: nextCut,
     });
+  });
+
+  it('creates one deterministic Round 2 successor and closes an exhausted gap independently', () => {
+    const { database, store } = fixture();
+    const webRequirement = { ...requirement, acceptableSourceKindIds: ['WEB' as const], requiresObjectiveObservation: true };
+    const firstCut = evidenceGapSourceCutDigest([{ sourceRevisionId: 'r1', evidenceSpanId: 's1', sourceGeneration: 1 }]);
+    const gap = store.ensureStandardRequirement({
+      judgmentRevisionId: 'revision-1',
+      requirementOrdinal: 0,
+      requirement: webRequirement,
+      applicability,
+      sourceCutDigest: firstCut,
+      causalRootRef: 'judgment:revision-1',
+      createdAtMs: 30,
+    });
+    const checkpointId = randomUUID();
+    const summaryDigest = 'd'.repeat(64);
+    database.run(
+      `INSERT INTO cg_judgment_evidence_checkpoints (
+         checkpoint_id, kind, judgment_revision_id, target_gap_id, target_gap_generation,
+         checkpoint_ordinal, distinct_situation_count, owner_fact_refs_json, result, created_at_ms
+       ) VALUES (?, 'AUTOMATIC_SEARCH_CHECKPOINT', 'revision-1', ?, 1, 3, 3, '[]', 'PUBLIC_QUERY_APPROVAL_REQUIRED', 30)`,
+      checkpointId,
+      gap.gapId,
+    );
+    database.run(
+      `INSERT INTO cg_judgment_evidence_summaries
+       (checkpoint_id, judgment_revision_id, summary_json, canonical_digest, created_at_ms)
+       VALUES (?, 'revision-1', '{}', ?, 30)`,
+      checkpointId,
+      summaryDigest,
+    );
+    const plans = new SqliteCognitionExternalEvidencePlanStore(database);
+    const initial = plans.ensureInitialPlan({
+      gap,
+      checkpointId,
+      checkpointOrdinal: 3,
+      rollingSummaryDigest: summaryDigest,
+      publicQueryApprovalCommandId: randomUUID(),
+      publicQuestion: 'What public maintenance evidence supports this requirement?',
+      deleteGeneration: 0,
+      nowMs: 31,
+    });
+    const successor = plans.ensureSuccessor({
+      gap,
+      expectedCurrentPlanId: initial.planId,
+      expectedCurrentPlanGeneration: 1,
+      roundOneResultSetDigest: 'e'.repeat(64),
+      reformulationReason: 'SINGLE_PROVENANCE_GROUP',
+      nowMs: 32,
+    });
+    expect(successor).toMatchObject({ planGeneration: 2, parentPlanRef: initial.planId });
+    expect(successor.rounds[0]).toEqual(initial.rounds[0]);
+    expect(successor.rounds[1]).toMatchObject({
+      ordinal: 2,
+      publicQuestion: 'Which independent public sources directly answer: What public maintenance evidence supports this requirement?',
+      prerequisiteRoundRef: 'e'.repeat(64),
+      reformulationReason: 'SINGLE_PROVENANCE_GROUP',
+    });
+    expect(successor.rounds[1]!.queryDigest).not.toBe(initial.rounds[0]!.queryDigest);
+    expect(
+      plans.ensureSuccessor({
+        gap,
+        expectedCurrentPlanId: initial.planId,
+        expectedCurrentPlanGeneration: 1,
+        roundOneResultSetDigest: 'e'.repeat(64),
+        reformulationReason: 'SINGLE_PROVENANCE_GROUP',
+        nowMs: 33,
+      }).planId,
+    ).toBe(successor.planId);
+    expect(() =>
+      plans.ensureSuccessor({
+        gap,
+        expectedCurrentPlanId: successor.planId,
+        expectedCurrentPlanGeneration: 2,
+        roundOneResultSetDigest: 'f'.repeat(64),
+        reformulationReason: 'REQUIREMENT_NOT_COVERED',
+        nowMs: 34,
+      }),
+    ).toThrow(CognitionExternalEvidencePlanConflict);
+
+    expect(
+      store.transition({
+        gapId: gap.gapId,
+        expectedGeneration: gap.generation,
+        state: 'CLOSED_UNRESOLVED',
+        sourceCutDigest: gap.sourceCutDigest,
+        updatedAtMs: 35,
+      }),
+    ).toMatchObject({ state: 'CLOSED_UNRESOLVED', generation: 2, sourceCutDigest: gap.sourceCutDigest });
   });
 });

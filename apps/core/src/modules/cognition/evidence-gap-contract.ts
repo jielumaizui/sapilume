@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ApplicabilityProfileSchema } from './cognition-domain-contract.js';
 import { JudgmentStandardPayloadV1Schema } from './judgment-standard-contract.js';
 
-export const EvidenceGapStateSchema = z.enum(['OPEN', 'PARTIALLY_ADDRESSED', 'ADDRESSED', 'INVALIDATED']);
+export const EvidenceGapStateSchema = z.enum(['OPEN', 'PARTIALLY_ADDRESSED', 'ADDRESSED', 'CLOSED_UNRESOLVED', 'INVALIDATED']);
 export type EvidenceGapState = z.infer<typeof EvidenceGapStateSchema>;
 
 export const StandardRequirementGapTargetSchema = z

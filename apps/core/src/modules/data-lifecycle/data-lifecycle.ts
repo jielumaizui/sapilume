@@ -323,6 +323,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   private claimLeaseMs = 0;
   private onTerminalFailure: ((failure: DeletionTerminalFailure) => void) | null = null;
   private onFailureStateChange: (() => void) | null = null;
+  private expireWebSources: ((nowMs: number) => void) | null = null;
   private portableArchiveOperationStore: PortableArchiveOperationStore | null = null;
   private evolutionInvalidation: {
     readonly source: (sourceId: string) => void;
@@ -332,6 +333,11 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
   } | null = null;
 
   constructor(private readonly repository: DataLifecycleRepository) {}
+
+  attachWebSourceExpiry(expire: (nowMs: number) => void): void {
+    if (this.expireWebSources !== null) throw new DataLifecycleStateCorrupt();
+    this.expireWebSources = expire;
+  }
 
   attachPortableArchiveOperationStore(store: PortableArchiveOperationStore): void {
     if (this.portableArchiveOperationStore !== null) throw new Error('portable archive operation store is already attached');
@@ -668,6 +674,7 @@ export class DataLifecycle implements DataEligibilityPort, OwnerWorkParticipant 
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
     this.requireAttached();
+    this.expireWebSources?.(nowMs);
     this.repository.maintainSourceDeletionPreviews(nowMs, nowMs - COMPLETED_OPERATION_RETENTION_MS, 100);
     this.repository.maintainExportPreviews(nowMs, nowMs - COMPLETED_OPERATION_RETENTION_MS, 100);
     this.repository.purgeCompletedOperations(100, nowMs - COMPLETED_OPERATION_RETENTION_MS);

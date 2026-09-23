@@ -46,6 +46,8 @@ type GrantPurpose =
   | 'COGNITION_INTERPRETATION'
   | 'COGNITION_CONSOLIDATION'
   | 'JUDGMENT_STANDARD_EXTRACTION'
+  | 'JUDGMENT_REVIEW'
+  | 'EXTERNAL_EVIDENCE_RELEVANCE'
   | 'EVIDENCE_ANSWER'
   | 'EMBEDDING_INDEX'
   | 'EMBEDDING_QUERY'
@@ -72,6 +74,18 @@ const REMOTE_GRANTS = {
       required: 'settingsJudgmentExtractionGrantRequired',
       action: 'settingsJudgmentExtractionGrantAction',
       testId: 'judgment-extraction-grant-required',
+    },
+    {
+      purpose: 'JUDGMENT_REVIEW',
+      required: 'settingsJudgmentReviewGrantRequired',
+      action: 'settingsJudgmentReviewGrantAction',
+      testId: 'judgment-review-grant-required',
+    },
+    {
+      purpose: 'EXTERNAL_EVIDENCE_RELEVANCE',
+      required: 'settingsExternalEvidenceRelevanceGrantRequired',
+      action: 'settingsExternalEvidenceRelevanceGrantAction',
+      testId: 'external-evidence-relevance-grant-required',
     },
     {
       purpose: 'EVIDENCE_ANSWER',

@@ -510,7 +510,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
     if (verified === null) throw new Error('verified profile missing');
     expect(verified.remoteProcessingGrants).toEqual([]);
     const userId = userControl.getState().userId;
-    for (const purpose of ['EVOLUTION_EVALUATION', 'COGNITION_INTERPRETATION']) {
+    for (const purpose of ['EVOLUTION_EVALUATION', 'COGNITION_INTERPRETATION', 'JUDGMENT_REVIEW']) {
       dataLifecycle.grantUse({
         useKind: 'MODEL_PROCESSING',
         userId,
@@ -524,7 +524,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         }),
       });
     }
-    expect(currentModelProfile('LLM')?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION', 'EVOLUTION_EVALUATION']);
+    expect(currentModelProfile('LLM')?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION', 'JUDGMENT_REVIEW', 'EVOLUTION_EVALUATION']);
   });
 
   it('reports the REMOTE grant hint from the real scoped eligibility truth', async () => {

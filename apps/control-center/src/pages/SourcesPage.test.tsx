@@ -288,6 +288,14 @@ describe('SourcesPage read revision', () => {
     expect(container.textContent).toContain('Parent / Child');
   });
 
+  it('includes Web Sources in the type filter', async () => {
+    mocks.sources.mockResolvedValue({ ...sourcePage(0, null), rows: [], totalCount: 0 });
+    mocks.sourceFolders.mockResolvedValue({ folders: [] });
+    await act(async () => renderPage());
+    await act(async () => changeField('Sources', 'WEB'));
+    expect(mocks.sources.mock.calls.at(-1)?.[0]).toMatchObject({ sourceKind: 'WEB' });
+  });
+
   it('installs a delete response before the next child CAS command without refetching folders', async () => {
     const parent = { ...folder, folderId: 'parent', displayName: 'Parent' };
     const child = { ...folder, folderId: 'child', parentFolderId: parent.folderId, displayName: 'Child' };

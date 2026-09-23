@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 48,
+  "schemaVersion": 49,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -535,6 +535,33 @@
     },
     {
       "objectName": "cg_external_evidence_query_plans",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_external_evidence_relation_attempts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_external_evidence_relation_candidates",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_external_evidence_settlements",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
       "owner": "Cognition",
@@ -1317,6 +1344,60 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "se_external_search_attempts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_budget_buckets",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_circuits",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_pool_usage",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_results",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "se_exact_quote_documents",
       "type": "table",
       "category": "REBUILD",
@@ -1416,6 +1497,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "se_portable_web_sources",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "se_source_folders",
       "type": "table",
       "category": "RESTORE",
@@ -1476,6 +1566,15 @@
       "owner": "SourceEvidence",
       "predicate": "DEVICE_LOCAL",
       "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_web_source_receipts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
       "parentVirtualTable": null
     },
     {

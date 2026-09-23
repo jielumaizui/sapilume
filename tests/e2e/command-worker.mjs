@@ -97,6 +97,28 @@ const p5Applicability = {
 const p5ModelTransport = async (url, init) => {
   if (url !== P5_MODEL_ENDPOINT) return passthroughModelTransport(url, init);
   const body = JSON.parse(init.body);
+  if (body.response_format?.json_schema?.name === 'sapilume_external_evidence_relevance') {
+    const request = JSON.parse(body.messages[1].content);
+    return new Response(
+      JSON.stringify({
+        model: body.model,
+        choices: [
+          {
+            message: {
+              content: JSON.stringify({
+                candidates: request.spans.map((span) => ({
+                  evidenceSpanId: span.evidenceSpanId,
+                  relation: 'SUPPORTS',
+                  coverage: 'COMPLETE',
+                })),
+              }),
+            },
+          },
+        ],
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } },
+    );
+  }
   const request = JSON.parse(body.messages[1].content);
   const extraction = request.modelPurpose === 'JUDGMENT_STANDARD_EXTRACTION';
   const targetSpanIds = extraction ? request.spans.map((span) => span.spanId) : [request.spans[0].spanId];
@@ -164,6 +186,40 @@ const p5ModelTransport = async (url, init) => {
     }),
     { status: 200, headers: { 'content-type': 'application/json' } },
   );
+};
+
+const p5PublicWebTransport = {
+  async request(input) {
+    if (input.method === 'GET' && input.url === 'https://api.tavily.com/usage')
+      return {
+        statusCode: 200,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ key: { usage: 0, limit: 1_000 }, account: { current_plan: 'Researcher', plan_usage: 0, plan_limit: 1_000 } })),
+        url: input.url,
+        peerAddress: '8.8.8.8',
+      };
+    if (input.method === 'POST' && input.url === 'https://api.tavily.com/search')
+      return {
+        statusCode: 200,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(
+          JSON.stringify({ results: [{ title: 'Public maintenance report', url: 'https://evidence.example/report', content: 'Provider metadata only' }] }),
+        ),
+        url: input.url,
+        peerAddress: '8.8.8.8',
+      };
+    if (input.method === 'GET' && input.url === 'https://evidence.example/robots.txt')
+      return { statusCode: 404, headers: {}, body: Buffer.alloc(0), url: input.url, peerAddress: '8.8.8.8' };
+    if (input.method === 'GET' && input.url === 'https://evidence.example/report')
+      return {
+        statusCode: 200,
+        headers: { 'content-type': 'text/plain', link: '<https://creativecommons.org/publicdomain/zero/1.0/>; rel="license"' },
+        body: Buffer.from('Readable public maintenance evidence.\n\nSecond exact paragraph.'),
+        url: input.url,
+        peerAddress: '8.8.8.8',
+      };
+    throw new Error(`P5_E2E_UNEXPECTED_PUBLIC_WEB_REQUEST:${input.method}:${input.url}`);
+  },
 };
 
 // P2-01D: the optional synthetic conversation history reader. The fixture JSON
@@ -372,6 +428,32 @@ async function seedJudgmentProposalFixture(core) {
   return { sourceIds };
 }
 
+async function seedExternalEvidenceModelFixture(core) {
+  const stack = core.stack;
+  const saved = await stack.modelProfiles.saveModelProfile({
+    role: 'LLM',
+    endpointUrl: P5_MODEL_ENDPOINT,
+    modelId: 'p5-e2e-model',
+    credential: { action: 'set', secret: 'p5-e2e-model-secret' },
+    limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 2_048, timeoutMs: 5_000 },
+  });
+  const verified = await stack.modelProfiles.smokeModelProfile({ role: 'LLM', profileId: saved.profileId, expectedGeneration: saved.generation });
+  await stack.modelProfiles.activateModelProfile({ role: 'LLM', profileId: verified.profileId, expectedGeneration: verified.generation });
+  stack.dataLifecycle.grantUse({
+    useKind: 'MODEL_PROCESSING',
+    userId: stack.userControl.getState().userId,
+    scope: exactDataUseScope({
+      processingLocation: 'REMOTE',
+      provider: verified.profileId,
+      profileGeneration: verified.generation,
+      modelRole: 'LLM',
+      modelPurpose: 'EXTERNAL_EVIDENCE_RELEVANCE',
+      destinationFingerprint: verified.destinationFingerprint,
+    }),
+  });
+  return { profileId: verified.profileId };
+}
+
 async function runCore(platform) {
   const rawPort = process.argv[5];
   const installed = await acquireE2EInstalledCore({
@@ -400,6 +482,7 @@ async function runCore(platform) {
       runtimePlatformPolicy: E2E_RUNTIME_PLATFORM_POLICY,
       ...agentProbes,
       modelTransport: p5ModelTransport,
+      publicWebTransport: p5PublicWebTransport,
       ...(historyReader === null ? {} : { conversationHistoryReaders: [historyReader] }),
     });
   } catch (error) {
@@ -500,6 +583,15 @@ async function runCore(platform) {
               code: error?.code,
               message: error instanceof Error ? error.message : String(error),
             },
+          }),
+        );
+    } else if (message?.type === 'seed-external-evidence-model') {
+      seedExternalEvidenceModelFixture(core)
+        .then((seeded) => send({ type: 'external-evidence-model-seeded', ...seeded }))
+        .catch((error) =>
+          send({
+            type: 'fatal',
+            error: { code: error?.code, message: error instanceof Error ? error.message : String(error) },
           }),
         );
     }

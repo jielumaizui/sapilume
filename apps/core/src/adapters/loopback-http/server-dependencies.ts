@@ -105,6 +105,7 @@ export interface ControlCenterServerOptions {
   externalSearchProfile: import('../../application/external-search-profile-command.js').ExternalSearchProfileCommand;
   externalSearchAuthorization: import('../../application/external-search-authorization-command.js').ExternalSearchAuthorizationCommand;
   externalEvidenceRequest: import('../../application/external-evidence-request-command.js').ExternalEvidenceRequestCommand;
+  externalEvidenceSearch: import('../../application/external-evidence-search-command.js').ExternalEvidenceSearchCommand;
   cognitionQuality: CognitionQuality;
   cognitionLexicalIndex: CognitionLexicalIndex;
   cognitionVectorGeneration: CognitionVectorGeneration;

@@ -2,7 +2,11 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ExternalEvidenceRequestResponse, JudgmentEvidenceProgress } from '@sapilume/core/control-center/judgment-contract';
+import type {
+  ExternalEvidenceRequestResponse,
+  ExternalEvidenceSearchOperationResponse,
+  JudgmentEvidenceProgress,
+} from '@sapilume/core/control-center/judgment-contract';
 import { judgmentStandardFixture } from '../../test-support/judgment-standard-fixture';
 import { ExternalEvidenceRequestPanel } from './ExternalEvidenceRequestPanel';
 
@@ -13,6 +17,10 @@ const mocks = vi.hoisted(() => ({
   externalSearchPreconditions: vi.fn(),
   createExternalEvidenceRequest: vi.fn(),
   confirmAutomaticExternalEvidenceQuery: vi.fn(),
+  startExternalEvidenceSearch: vi.fn(),
+  externalEvidenceSearchOperationForPlan: vi.fn(),
+  externalEvidenceSearchOperation: vi.fn(),
+  externalEvidenceSearchResults: vi.fn(),
 }));
 vi.mock('../../api/judgment-client', () => ({ judgmentClient: mocks }));
 
@@ -91,6 +99,45 @@ const result: ExternalEvidenceRequestResponse = {
     },
   },
 };
+const operation: ExternalEvidenceSearchOperationResponse = {
+  operationId: '61527f85-151c-4f54-9951-1c4f283254dd',
+  triggerKind: 'USER_REQUEST',
+  status: 'QUEUED',
+  gapId: result.gap.gapId,
+  gapGeneration: result.gap.generation,
+  judgmentRevisionId: standard.revisionId,
+  checkpointId: result.plan.checkpointId,
+  initialPlanId: result.plan.planId,
+  initialPlanDigest: result.plan.canonicalDigest,
+  currentPlanId: result.plan.planId,
+  currentPlanDigest: result.plan.canonicalDigest,
+  currentPlanGeneration: 1,
+  roundCursor: 1,
+  causalRootRef: result.plan.causalRootRef,
+  autoSearchDepth: 0,
+  profileId: '63a81c8d-294f-4592-bb6b-f1bb4fd603ce',
+  profileGeneration: 1,
+  destinationFingerprint: `sha256:${'c'.repeat(64)}`,
+  credentialSlotOrdinal: 1,
+  quotaPoolRef: 'pool-primary',
+  authorizationId: '26032bf6-cabe-40ba-82d6-4886ee27526c',
+  authorizationGeneration: 1,
+  searchPermissionId: 'search-permission',
+  fetchPermissionId: 'fetch-permission',
+  dataPermissionGeneration: 2,
+  deletionGeneration: 3,
+  restoreEpoch: 4,
+  sendIntentCount: 0,
+  metadataResultCount: 0,
+  fetchCount: 0,
+  readableSourceCount: 0,
+  resultSetDigest: null,
+  terminalReason: null,
+  waitReason: null,
+  generation: 1,
+  createdAtMs: 1,
+  updatedAtMs: 1,
+};
 
 function setValue(element: HTMLInputElement | HTMLTextAreaElement, value: string) {
   Object.getOwnPropertyDescriptor(element.constructor.prototype, 'value')?.set?.call(element, value);
@@ -112,6 +159,27 @@ describe('ExternalEvidenceRequestPanel', () => {
       ...result,
       plan: { ...result.plan, checkpointOrdinal: 3, rollingSummaryRef: result.plan.checkpointId, rollingSummaryDigest: 'c'.repeat(64) },
     });
+    mocks.startExternalEvidenceSearch.mockResolvedValue(operation);
+    mocks.externalEvidenceSearchOperationForPlan.mockResolvedValue(null);
+    mocks.externalEvidenceSearchOperation.mockResolvedValue({ ...operation, status: 'COMPLETED', generation: 2, updatedAtMs: 2 });
+    mocks.externalEvidenceSearchResults.mockResolvedValue([
+      {
+        resultId: '11111111-1111-4111-8111-111111111111',
+        title: 'Public report',
+        canonicalUrl: 'https://evidence.example/report',
+        provenanceGroupKey: 'e'.repeat(64),
+        fetchState: 'FETCHED',
+        rejectionReason: null,
+      },
+      {
+        resultId: '22222222-2222-4222-8222-222222222222',
+        title: 'Mirrored report',
+        canonicalUrl: 'https://mirror.example/report',
+        provenanceGroupKey: 'e'.repeat(64),
+        fetchState: 'FETCHED',
+        rejectionReason: null,
+      },
+    ]);
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -139,6 +207,47 @@ describe('ExternalEvidenceRequestPanel', () => {
     expect(container.textContent).toContain(result.plan.rounds[0]!.publicQuestion);
     expect(container.textContent).toContain('Provider and product balances');
     expect(container.textContent).toContain('Tavily profile is missing');
+    expect(mocks.externalEvidenceSearchOperationForPlan).toHaveBeenCalledWith(result.plan.planId);
+  });
+
+  it('recovers a settled search and its result receipts after reopening the saved query', async () => {
+    const successorPlanId = '2a7e9668-5a1f-4d8a-952b-caf39a64816d';
+    const secondQuestion = 'Which independent report covers the remaining requirement?';
+    mocks.currentExternalEvidencePlan.mockResolvedValue({
+      ...result,
+      gap: { ...result.gap, state: 'ADDRESSED', generation: 2 },
+      plan: {
+        ...result.plan,
+        planId: successorPlanId,
+        planGeneration: 2,
+        parentPlanRef: result.plan.planId,
+        rounds: [
+          result.plan.rounds[0],
+          {
+            ordinal: 2,
+            publicQuestion: secondQuestion,
+            maxResults: 5,
+            queryDigest: 'f'.repeat(64),
+            prerequisiteRoundRef: 'c'.repeat(64),
+            reformulationReason: 'SINGLE_PROVENANCE_GROUP',
+          },
+        ],
+      },
+    });
+    mocks.externalEvidenceSearchOperationForPlan.mockResolvedValue({ ...operation, currentPlanId: successorPlanId, status: 'COMPLETED' });
+    await act(async () => root.render(<ExternalEvidenceRequestPanel standard={standard} locale="en" />));
+    const view = [...container.querySelectorAll('button')].find((button) => button.textContent === 'View saved query');
+    if (view === undefined) throw new Error('missing protected query action');
+    await act(async () => view.click());
+    expect(container.textContent).toContain('Qualifying material found');
+    expect(container.textContent).toContain('Execution completed');
+    expect(container.textContent).toContain('Round 1 public question');
+    expect(container.textContent).toContain(`Round 2 public question: ${secondQuestion}`);
+    expect(container.textContent).toContain('Public report');
+    expect(container.textContent).toContain('Independent fetched source groups: 1');
+    expect(container.textContent).toContain('Fee estimate: unknown');
+    expect(container.textContent).toContain('At fetch: public readable excerpt');
+    expect(mocks.startExternalEvidenceSearch).not.toHaveBeenCalled();
   });
 
   it('requires a separate confirmation for an automatic checkpoint public question', async () => {
@@ -247,5 +356,98 @@ describe('ExternalEvidenceRequestPanel', () => {
     await act(async () => submit.click());
     expect(container.querySelector('[role="alert"]')).not.toBeNull();
     expect(container.textContent).not.toContain('Local query prepared; no request was sent');
+  });
+
+  it('starts an admitted plan separately and renders refreshed operation state without exposing internal enums', async () => {
+    const admitted = {
+      ...result,
+      admission: {
+        ...result.admission,
+        profileGeneration: 1,
+        authorizationGeneration: 1,
+        status: 'ADMITTED' as const,
+        denialReasons: [],
+        quote: {
+          ...result.admission.quote,
+          providerCreditsRemaining: 1_000,
+          productRequestsRemaining: 25,
+          productCreditsRemaining: 800,
+        },
+      },
+    };
+    mocks.currentExternalEvidencePlan.mockResolvedValue(admitted);
+    await act(async () => root.render(<ExternalEvidenceRequestPanel standard={standard} locale="en" />));
+    const view = [...container.querySelectorAll('button')].find((button) => button.textContent === 'View saved query');
+    if (view === undefined) throw new Error('missing protected query action');
+    await act(async () => view.click());
+
+    const start = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Start public evidence search');
+    if (start === undefined) throw new Error('missing start action');
+    expect(start.disabled).toBe(false);
+    await act(async () => start.click());
+    expect(mocks.startExternalEvidenceSearch).toHaveBeenCalledWith({
+      gapId: admitted.gap.gapId,
+      gapGeneration: admitted.gap.generation,
+      planId: admitted.plan.planId,
+      planDigest: admitted.plan.canonicalDigest,
+    });
+    expect(container.textContent).toContain('Search status: Queued');
+    expect(container.textContent).not.toContain('Search status: QUEUED');
+
+    const refresh = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh search status');
+    if (refresh === undefined) throw new Error('missing refresh action');
+    await act(async () => refresh.click());
+    expect(mocks.externalEvidenceSearchOperation).toHaveBeenCalledWith(operation.operationId);
+    expect(mocks.externalEvidenceSearchResults).toHaveBeenCalledWith(operation.operationId);
+    expect(container.textContent).toContain('Search status: Execution completed');
+    expect(container.textContent).toContain('Evidence gap: Open');
+    const recheck = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh search status');
+    if (recheck === undefined) throw new Error('terminal operation must still allow independent gap refresh');
+    mocks.currentExternalEvidencePlan.mockResolvedValueOnce({
+      ...admitted,
+      gap: { ...admitted.gap, state: 'ADDRESSED', generation: admitted.gap.generation + 1 },
+    });
+    await act(async () => recheck.click());
+    expect(container.textContent).toContain('Evidence gap: Qualifying material found');
+    expect(container.textContent).toContain('Public report');
+    expect(container.textContent).toContain('Search sends 0/2');
+    expect(container.textContent).toContain('Execution status does not mean the evidence gap is resolved.');
+  });
+
+  it('refreshes an automatic checkpoint against its own current gap instead of the explicit-request query', async () => {
+    const automatic = { ...result, plan: { ...result.plan, checkpointOrdinal: 3 } };
+    mocks.externalEvidenceProgress.mockResolvedValue({
+      ...progress,
+      checkpoints: [
+        {
+          ordinal: 3,
+          result: 'PUBLIC_QUERY_PREPARED',
+          summary: null,
+          publicQuery: {
+            state: 'PREPARED',
+            checkpointId: result.plan.checkpointId,
+            gapId: result.gap.gapId,
+            gapGeneration: result.gap.generation,
+            requirementOrdinal: 0,
+          },
+        },
+      ],
+    });
+    mocks.checkpointExternalEvidencePlan.mockResolvedValue(automatic);
+    mocks.externalEvidenceSearchOperationForPlan.mockResolvedValue(operation);
+    await act(async () => root.render(<ExternalEvidenceRequestPanel standard={standard} locale="en" />));
+    const view = [...container.querySelectorAll('button')].find((button) => button.textContent === 'View this checkpoint query 3');
+    if (view === undefined) throw new Error('checkpoint query action missing');
+    await act(async () => view.click());
+    const refresh = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh search status');
+    if (refresh === undefined) throw new Error('checkpoint status action missing');
+    mocks.checkpointExternalEvidencePlan.mockResolvedValueOnce({
+      ...automatic,
+      gap: { ...automatic.gap, state: 'CLOSED_UNRESOLVED', generation: automatic.gap.generation + 1 },
+    });
+    await act(async () => refresh.click());
+    expect(mocks.checkpointExternalEvidencePlan).toHaveBeenLastCalledWith(standard.cognitionId, automatic.plan.checkpointId);
+    expect(mocks.currentExternalEvidencePlan).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('Evidence gap: Search ended without qualifying material');
   });
 });

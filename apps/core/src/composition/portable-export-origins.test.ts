@@ -95,6 +95,28 @@ const cognition: CognitionPortableExportReadPort = {
 };
 
 describe('portable export origin coordinator', () => {
+  it('keeps a Web source in the portable source inventory without exporting its search operation identity', () => {
+    const origins = freezePortableExportOrigins({
+      originAliasKey: Buffer.alloc(32, 0x5a),
+      facts: collectPortableOriginFacts(createPortableOwnerCodecs(), {
+        userControl,
+        dataLifecycle,
+        sourceEvidence: sourceEvidence({
+          sourceKind: 'WEB',
+          stableOriginKey: Buffer.from('private-search-operation-and-result-identity'),
+          originAgentRegistrationId: null,
+          connectorInstallationId: null,
+          nativeSessionId: null,
+          matchingOriginAgentEvidenceCount: 0,
+          nonNullEvidenceAgentCount: 0,
+        }),
+        cognition,
+      }),
+    });
+    expect([...origins.descriptors()]).toContainEqual(expect.objectContaining({ originClass: 'WEB', sourceKind: 'WEB', fidelity: 'CANONICAL' }));
+    expect(JSON.stringify([...origins.descriptors()])).not.toContain('private-search-operation-and-result-identity');
+  });
+
   it('freezes unlinkable aliases and public descriptors before record emission', () => {
     const origins = freezePortableExportOrigins({
       originAliasKey: Buffer.alloc(32, 0x5a),

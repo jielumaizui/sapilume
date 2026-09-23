@@ -587,6 +587,12 @@ export class PortableArchiveExportCoordinator {
         target.parentIdentityScj1.fill(0);
         stagingIdentity.fill(0);
       }
+      const retentionDatabase = openReadonlyDatabase(snapshot.path, this.dependencies.sqliteBusyTimeoutMs);
+      try {
+        new SqliteSourceEvidencePortableExportRepository(retentionDatabase).assertWebRetentionCurrent(Date.now());
+      } finally {
+        retentionDatabase.close();
+      }
       if (!this.dependencies.operationStore.beginPublishing(input.operationId, this.nowMs())) throw invalid('conflict');
       publishingStarted = true;
       const publishedFile = publishRegularFileNoFollow({

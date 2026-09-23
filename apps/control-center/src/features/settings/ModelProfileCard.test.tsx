@@ -54,7 +54,14 @@ const VERIFIED_PROFILE: ModelProfileView = {
 };
 const GRANTED_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
-  remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'JUDGMENT_STANDARD_EXTRACTION', 'EVIDENCE_ANSWER'],
+  remoteProcessingGrants: [
+    'COGNITION_INTERPRETATION',
+    'COGNITION_CONSOLIDATION',
+    'JUDGMENT_STANDARD_EXTRACTION',
+    'JUDGMENT_REVIEW',
+    'EXTERNAL_EVIDENCE_RELEVANCE',
+    'EVIDENCE_ANSWER',
+  ],
 };
 const EMBEDDING_PROFILE: ModelProfileView = {
   ...ACTIVE_PROFILE,
@@ -332,6 +339,20 @@ describe('ModelProfileCard', () => {
         ...ACTIVE_PROFILE,
         remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'JUDGMENT_STANDARD_EXTRACTION'],
       })
+      .mockResolvedValueOnce({
+        ...ACTIVE_PROFILE,
+        remoteProcessingGrants: ['COGNITION_INTERPRETATION', 'COGNITION_CONSOLIDATION', 'JUDGMENT_STANDARD_EXTRACTION', 'JUDGMENT_REVIEW'],
+      })
+      .mockResolvedValueOnce({
+        ...ACTIVE_PROFILE,
+        remoteProcessingGrants: [
+          'COGNITION_INTERPRETATION',
+          'COGNITION_CONSOLIDATION',
+          'JUDGMENT_STANDARD_EXTRACTION',
+          'JUDGMENT_REVIEW',
+          'EXTERNAL_EVIDENCE_RELEVANCE',
+        ],
+      })
       .mockResolvedValueOnce(GRANTED_PROFILE);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
@@ -370,16 +391,34 @@ describe('ModelProfileCard', () => {
         modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
       }),
     );
-    await click(button(container, 'Grant evidence answers'));
+    await click(button(container, 'Grant judgment review'));
     expect(grant).toHaveBeenNthCalledWith(
       4,
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'LLM',
+        modelPurpose: 'JUDGMENT_REVIEW',
+      }),
+    );
+    await click(button(container, 'Grant Web evidence relevance assessment'));
+    expect(grant).toHaveBeenNthCalledWith(
+      5,
+      'MODEL_PROCESSING',
+      expect.objectContaining({
+        modelRole: 'LLM',
+        modelPurpose: 'EXTERNAL_EVIDENCE_RELEVANCE',
+      }),
+    );
+    await click(button(container, 'Grant evidence answers'));
+    expect(grant).toHaveBeenNthCalledWith(
+      6,
       'MODEL_PROCESSING',
       expect.objectContaining({
         modelRole: 'LLM',
         modelPurpose: 'EVIDENCE_ANSWER',
       }),
     );
-    expect(reload).toHaveBeenCalledTimes(4);
+    expect(reload).toHaveBeenCalledTimes(6);
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 

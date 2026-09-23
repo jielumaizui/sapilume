@@ -3,12 +3,14 @@ import type { ExternalSearchAuthorizationCommand } from './external-search-autho
 import type { ExternalSearchProfileCommand } from './external-search-profile-command.js';
 import type { P5Settings } from '../modules/user-control/p5-settings.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { exactEligibleDataUseGrant } from '../modules/data-lifecycle/data-lifecycle.js';
 import { dataUseGrantCovers, exactDataUseScope, type DataUseKind, type DataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { EvidenceGapRecord } from '../modules/cognition/evidence-gap-contract.js';
 import type { ExternalEvidenceQueryPlan } from '../modules/cognition/external-evidence-query-plan.js';
 import { ExternalEvidenceAdmissionEstimateSchema, type ExternalEvidenceAdmissionEstimate } from '../modules/cognition/external-evidence-admission.js';
 import { TAVILY_SEARCH_DESTINATION_FINGERPRINT } from '../modules/user-control/external-search-profile-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import type { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
 
 type Denial = ExternalEvidenceAdmissionEstimate['denialReasons'][number];
 
@@ -19,12 +21,20 @@ export class ExternalSearchAdmissionPreview {
     private readonly profile: ExternalSearchProfileCommand,
     private readonly authorization: ExternalSearchAuthorizationCommand,
     private readonly dataLifecycle: DataLifecycle,
+    private readonly repository: SqliteSourceExternalSearchRepository,
+    private readonly userId: () => string,
+    private readonly modelIdentity: () => {
+      profileId: string;
+      profileGeneration: number;
+      destinationFingerprint: string;
+    } | null,
   ) {}
 
   forPlan(gap: EvidenceGapRecord, plan: ExternalEvidenceQueryPlan, nowMs: number): ExternalEvidenceAdmissionEstimate {
     const settings = this.settings.read();
     const profile = this.profile.read();
     const authorization = this.authorization.read();
+    const generations = this.dataLifecycle.ownerGenerations();
     const reasons: Denial[] = [];
     if (!settings.p5Enabled) reasons.push('P5_DISABLED');
     if (!settings.automaticSearchEnabled) reasons.push('AUTOMATIC_SEARCH_DISABLED');
@@ -34,12 +44,16 @@ export class ExternalSearchAdmissionPreview {
       if (!profile.credentialSlots.some((slot) => slot.status === 'READY')) reasons.push('CREDENTIAL_MISSING');
     }
     if (gap.state !== 'OPEN' || gap.generation !== plan.gapGeneration || gap.gapId !== plan.gapId) reasons.push('GAP_NOT_OPEN');
+    if (!gap.requirement.acceptableSourceKindIds.includes('WEB') || gap.requirement.requiresObjectiveObservation)
+      reasons.push('REQUIREMENT_NOT_PUBLIC_SEARCHABLE');
     if (gap.autoSearchDepth !== 0 || plan.autoSearchDepth !== 0) reasons.push('CAUSAL_DEPTH_LIMIT');
     if (authorization === null || authorization.state !== 'ACTIVE') reasons.push('AUTHORIZATION_MISSING');
     else if (
       profile === null ||
       authorization.profileId !== profile.profileId ||
       authorization.profileGeneration !== profile.generation ||
+      authorization.restoreEpoch !== profile.restoreEpoch ||
+      authorization.deletionGeneration !== generations.deletionGeneration ||
       authorization.scope.providerApiDestinationFingerprint !== profile.destinationFingerprint ||
       (authorization.scope.validUntilMs !== null && authorization.scope.validUntilMs <= nowMs)
     )
@@ -57,7 +71,39 @@ export class ExternalSearchAdmissionPreview {
       if (!this.grantCovers(authorization.searchPermissionId, authorization.userId, 'EXTERNAL_SEARCH_QUERY', searchScope)) reasons.push('SEARCH_GRANT_DENIED');
       if (!this.grantCovers(authorization.fetchPermissionId, authorization.userId, 'EXTERNAL_PUBLIC_FETCH', fetchScope)) reasons.push('FETCH_GRANT_DENIED');
     }
-    reasons.push('PROVIDER_ALLOWANCE_UNVERIFIED', 'PRODUCT_BUDGET_UNAVAILABLE');
+    if (authorization?.state === 'ACTIVE' && authorization.scope.retentionPolicy.kind === 'EXCERPT') {
+      const model = this.modelIdentity();
+      if (model === null) reasons.push('MODEL_PROFILE_MISSING');
+      else if (
+        exactEligibleDataUseGrant(
+          this.dataLifecycle.checkEligibility({
+            useKind: 'MODEL_PROCESSING',
+            userId: this.userId(),
+            scope: exactDataUseScope({
+              processingLocation: 'REMOTE',
+              provider: model.profileId,
+              profileGeneration: model.profileGeneration,
+              modelRole: 'LLM',
+              modelPurpose: 'EXTERNAL_EVIDENCE_RELEVANCE',
+              destinationFingerprint: model.destinationFingerprint,
+            }),
+          }),
+        ) === null
+      )
+        reasons.push('MODEL_RELEVANCE_GRANT_DENIED');
+    }
+    const providerAllowanceVerified =
+      profile?.confirmedCreditAllowance !== null &&
+      profile?.confirmedCreditAllowance !== undefined &&
+      profile.confirmedCreditAllowance.observedAtMs <= nowMs &&
+      nowMs - profile.confirmedCreditAllowance.observedAtMs <= 86_400_000 &&
+      profile.confirmedCreditAllowance.pools.some((pool) => pool.resetAtMs === null || pool.resetAtMs > nowMs);
+    const budget =
+      profile === null ? null : this.repository.previewBudget({ userId: this.userId(), profile, automatic: plan.checkpointOrdinal !== null, nowMs });
+    if (!providerAllowanceVerified) reasons.push('PROVIDER_ALLOWANCE_UNVERIFIED');
+    if (budget?.circuitOpen) reasons.push('SEARCH_CIRCUIT_OPEN');
+    else if (budget?.credentialSlotOrdinal === null) reasons.push('PROVIDER_ALLOWANCE_EXHAUSTED');
+    if (budget === null || budget.productRequestsRemaining < 2 || budget.productCreditsRemaining < 2) reasons.push('PRODUCT_BUDGET_UNAVAILABLE');
     const quotePayload = {
       worstCaseBasicRequests: 2 as const,
       worstCaseCredits: 2 as const,
@@ -68,11 +114,11 @@ export class ExternalSearchAdmissionPreview {
       totalDailyRequestLimit: 25 as const,
       totalMonthlyCreditLimit: 800 as const,
       monthlyUntouchableReserve: 200 as const,
-      providerCreditsRemaining: null,
-      productRequestsRemaining: null,
-      productCreditsRemaining: null,
-      nextTrustedResetAtMs: null,
-      maximumKnownCostUsd: null,
+      providerCreditsRemaining: budget?.providerCreditsRemaining ?? null,
+      productRequestsRemaining: budget?.productRequestsRemaining ?? null,
+      productCreditsRemaining: budget?.productCreditsRemaining ?? null,
+      nextTrustedResetAtMs: budget?.nextTrustedResetAtMs ?? null,
+      maximumKnownCostUsd: profile === null ? null : profile.knownCostDailyLimitUsd,
       validUntilMs: nowMs + 60_000,
     };
     const digest = createHash('sha256')
@@ -97,7 +143,7 @@ export class ExternalSearchAdmissionPreview {
       profileGeneration: profile?.generation ?? null,
       authorizationGeneration: authorization?.generation ?? null,
       destinationFingerprint: TAVILY_SEARCH_DESTINATION_FINGERPRINT,
-      status: 'DENIED',
+      status: reasons.length === 0 ? 'ADMITTED' : 'DENIED',
       denialReasons: reasons,
       quote: { ...quotePayload, digest },
     });

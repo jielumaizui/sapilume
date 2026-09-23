@@ -103,6 +103,19 @@ test('distinguishes retired Project authority from projection implementation ter
   nativePath['apps/core/src/a.ts'] += "\nimport { join } from 'node:path';\nexport const transcriptRoot = join(root, 'projects');\n";
   assert.equal(analyzeRepository(nativePath).projects.occurrenceCount, 0);
 
+  const tavilyPath = 'apps/core/src/adapters/external-search/tavily-search-adapter.ts';
+  const tavilyPlan = "const INCLUDED_PLANS = new Set(['researcher', 'project']);\n";
+  const providerPlan = fixture();
+  providerPlan[tavilyPath] = tavilyPlan;
+  assert.equal(analyzeRepository(providerPlan).projects.occurrenceCount, 0);
+
+  providerPlan[tavilyPath] += "const authority = 'project';\n";
+  assert.equal(analyzeRepository(providerPlan).projects.occurrenceCount, 1);
+
+  const wrongOwner = fixture();
+  wrongOwner['apps/core/src/a.ts'] += tavilyPlan;
+  assert.equal(analyzeRepository(wrongOwner).projects.occurrenceCount, 1);
+
   const legacyProjection = fixture();
   legacyProjection['apps/core/src/a.ts'] += '\nexport const message = "legacy projection verified";\n';
   assert.deepEqual(analyzeRepository(legacyProjection).liveLegacy, []);

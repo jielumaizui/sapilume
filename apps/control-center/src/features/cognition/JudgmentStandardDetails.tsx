@@ -20,6 +20,7 @@ const GAP_STATE_LABELS = {
   OPEN: 'judgmentGapOpen',
   PARTIALLY_ADDRESSED: 'judgmentGapPartiallyAddressed',
   ADDRESSED: 'judgmentGapAddressed',
+  CLOSED_UNRESOLVED: 'judgmentGapClosedUnresolved',
   INVALIDATED: 'judgmentGapInvalidated',
 } as const;
 export function JudgmentStandardDetails({ standard, locale }: { readonly standard: JudgmentStandardViewResponse; readonly locale: Locale }) {

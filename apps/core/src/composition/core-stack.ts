@@ -42,6 +42,7 @@ import { Evolution } from '../modules/evolution/evolution.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
+import type { ExternalEvidenceSearchWork } from '../modules/source-evidence/external-evidence-work.js';
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
 import { P5Settings } from '../modules/user-control/p5-settings.js';
 import { UserControl } from '../modules/user-control/user-control.js';
@@ -75,6 +76,7 @@ import { buildEvidenceAnswer } from './evidence-answer-composition.js';
 import { HumanReadableExportCoordinator } from './export-composer.js';
 import { buildFailureProjection } from './failure-projection.js';
 import { createOfficeParseWorkerPool } from './office-parse-worker-pool-composition.js';
+import { NodePublicWebTransport } from '../adapters/external-search/public-web-transport.js';
 import { createPortableArchive } from './portable-archive-stack.js';
 import { buildReadModelStack } from './read-model-stack.js';
 import { buildRetrievalStack } from './retrieval-stack.js';
@@ -143,6 +145,7 @@ function prepareOwnerWork(input: {
   readonly readModelMaintenance: ReadModelMaintenance;
   readonly modelCredentialCleanup: ModelCredentialCleanup;
   readonly cognitionVectorGeneration: CognitionVectorGeneration;
+  readonly externalEvidenceSearchWork: ExternalEvidenceSearchWork;
 }): void {
   input.dataLifecycle.attachSourceDeletion({
     participants: [input.evolution, input.context, input.sourceEvidence],
@@ -172,6 +175,7 @@ function prepareOwnerWork(input: {
   input.readModelMaintenance.recoverExpiredClaims(nowMs);
   input.modelCredentialCleanup.recoverExpiredClaims(nowMs);
   input.cognitionVectorGeneration.recoverExpiredClaims(nowMs);
+  input.externalEvidenceSearchWork.recoverExpiredClaims(nowMs);
   input.context.recoverExpiredClaims(nowMs);
   input.lexicalIndex.rebuildIfFailed(nowMs);
   input.sourceExactQuoteIndex.rebuildIfFailed(nowMs);
@@ -248,6 +252,27 @@ function createSupportProjection(database: SqliteDatabase) {
     needsAttention,
   };
   return { activityLog, needsAttention, supportProjection };
+}
+
+function createModelCredentialCleanup(
+  repository: SqliteModelProfileRepository,
+  credentials: CoreStackDeps['credentials'],
+  retryPolicy: BoundedRetryPolicy,
+  needsAttention: NeedsAttention,
+): ModelCredentialCleanup {
+  return new ModelCredentialCleanup({
+    repository,
+    credentials,
+    retryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    onTerminalFailure: (failure) => {
+      needsAttention.open(
+        'BACKGROUND_WORK_FAILED',
+        `model-credential-cleanup:${failure.cleanupId}`,
+        `credential cleanup exhausted ${failure.attempts} attempts (${failure.errorCode})`,
+      );
+    },
+  });
 }
 
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
@@ -333,19 +358,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
       ...input,
       ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
     });
-  const modelCredentialCleanup = new ModelCredentialCleanup({
-    repository: modelProfileRepository,
-    credentials: deps.credentials,
-    retryPolicy: durableRetryPolicy,
-    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    onTerminalFailure: (failure) => {
-      needsAttention.open(
-        'BACKGROUND_WORK_FAILED',
-        `model-credential-cleanup:${failure.cleanupId}`,
-        `credential cleanup exhausted ${failure.attempts} attempts (${failure.errorCode})`,
-      );
-    },
-  });
+  const modelCredentialCleanup = createModelCredentialCleanup(modelProfileRepository, deps.credentials, durableRetryPolicy, needsAttention);
   // Rebuildable Support FTS; its late-bound projection source is Cognition.
   const lexicalStore = new SqliteCognitionLexicalStore(database);
   const lexicalIndex: CognitionLexicalIndex = new CognitionLexicalIndex({
@@ -372,6 +385,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     externalSearchProfile,
     externalSearchAuthorization,
     externalEvidenceRequest,
+    externalEvidenceSearch,
+    externalEvidenceSearchWork,
     externalEvidencePlans,
   } = buildP5Stack({
     database,
@@ -383,6 +398,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     p5Settings,
     configurationStore,
     credentials: deps.credentials,
+    publicWebTransport: deps.publicWebTransport ?? new NodePublicWebTransport(),
+    officeParser: officeParsePool,
     modelResolver: () => modelResolver(null),
     allowActiveLlm: (profileId, generation) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
   });
@@ -434,7 +451,15 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     { dataLifecycle, cognition, judgmentReviews, sourceEvidence, activitySupport: supportProjection },
     externalSearchAuthorization,
     externalEvidencePlans,
+    externalEvidenceSearch,
   );
+  dataLifecycle.attachWebSourceExpiry((nowMs) => {
+    for (const target of sourceEvidence.web.expiredTargets(nowMs, 25))
+      sourceDeletionCommands.request({
+        sourceId: target.sourceId,
+        expectedSourceGeneration: target.sourceGeneration,
+      });
+  });
   // Export freezes a DataLifecycle-owned cut before atomic publication.
   const humanReadableExport = new HumanReadableExportCoordinator({
     dataDir: deps.requestedDataDir,
@@ -617,6 +642,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     lexicalIndex,
     readModelMaintenance: readModels.maintenance,
     modelCredentialCleanup,
+    externalEvidenceSearchWork,
     cognitionVectorGeneration,
   });
   const captureWork = new SourceConnectorCaptureWork({
@@ -651,6 +677,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     lexicalIndex,
     readModelMaintenance: readModels.maintenance,
     modelCredentialCleanup,
+    externalEvidenceSearchWork,
     admissionGate: deps.admissionGate,
     configurationCatalog,
     needsAttention,
@@ -721,6 +748,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     externalSearchProfile,
     externalSearchAuthorization,
     externalEvidenceRequest,
+    externalEvidenceSearch,
     cognitionQuality,
     context,
     contextConfiguration,

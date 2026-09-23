@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { SOURCE_IMPORT_FORMATS } from '../../../modules/source-evidence/source-import-formats.js';
+import { SourceKindSchema } from '../../../modules/source-evidence/source-kind-contract.js';
 import { DataUseOverviewSchema } from './data-lifecycle.js';
 import { ReadModelMetaSchema } from './read-model.js';
 
@@ -40,7 +41,7 @@ export type SourceFileImportResponse = z.infer<typeof SourceFileImportResponseSc
 export const SourceLibraryRowSchema = z
   .object({
     sourceId: z.string().min(1),
-    sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']),
+    sourceKind: SourceKindSchema,
     originAgentId: z.string().min(1).nullable(),
     latestRevisionId: z.string().min(1),
     latestRevisionSeq: z.number().int().min(1),
@@ -84,7 +85,7 @@ export const EvidenceCoordinatesSchema = z
 export const SourceDetailResponseSchema = z
   .object({
     sourceId: z.string().min(1),
-    sourceKind: z.enum(['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']),
+    sourceKind: SourceKindSchema,
     sourceGeneration: z.number().int().min(1),
     lifecycleState: z.enum(['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']),
     organization: z
@@ -110,6 +111,19 @@ export const SourceDetailResponseSchema = z
         parserId: z.string().min(1),
         parserVersion: z.number().int().min(1),
         warnings: z.array(z.string().min(1)),
+      })
+      .strict()
+      .nullable(),
+    web: z
+      .object({
+        canonicalUrl: z.string().url(),
+        retrievedAtMs: z.number().int().nonnegative(),
+        publishedAtMs: z.number().int().nonnegative().nullable(),
+        author: z.string().nullable(),
+        publisher: z.string().nullable(),
+        licensingClass: z.literal('DECLARED_CC0'),
+        retentionClass: z.literal('EXCERPT'),
+        expiresAtMs: z.number().int().nonnegative(),
       })
       .strict()
       .nullable(),

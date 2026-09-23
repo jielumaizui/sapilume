@@ -141,6 +141,7 @@ export const JUDGMENT_STANDARD_STRINGS = {
   judgmentGapOpen: { zh: '待补充', en: 'Open' },
   judgmentGapPartiallyAddressed: { zh: '部分补充', en: 'Partially addressed' },
   judgmentGapAddressed: { zh: '已补充', en: 'Addressed' },
+  judgmentGapClosedUnresolved: { zh: '当前资料无解', en: 'Closed without qualifying evidence' },
   judgmentGapInvalidated: { zh: '已失效', en: 'Invalidated' },
   judgmentTrigger: { zh: '触发条件', en: 'Trigger' },
   judgmentNoExcludedCues: { zh: '无排除线索', en: 'No excluded cues' },

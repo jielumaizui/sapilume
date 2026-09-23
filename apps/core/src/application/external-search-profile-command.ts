@@ -1,4 +1,7 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import type { TavilySearchAdapter } from '../adapters/external-search/tavily-search-adapter.js';
+import type { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import { ExternalSearchProfileOwner } from '../modules/user-control/external-search-profile.js';
@@ -18,6 +21,8 @@ export class ExternalSearchProfileCommand {
     private readonly dependencies: {
       readonly owner: ExternalSearchProfileOwner;
       readonly credentials: SecureCredentialStore;
+      readonly usage: Pick<TavilySearchAdapter, 'remainingPlanCredits'>;
+      readonly operations: Pick<SqliteSourceExternalSearchRepository, 'cancelQueuedAndReserved' | 'readAllowance' | 'recordAllowance' | 'resumeQuotaWait'>;
       readonly userControl: UserControl;
       readonly transact: <T>(work: () => T) => T;
       readonly restoreEpoch: () => number;
@@ -30,6 +35,7 @@ export class ExternalSearchProfileCommand {
     const currentEpoch = profile.restoreEpoch === this.dependencies.restoreEpoch();
     return {
       ...profile,
+      confirmedCreditAllowance: currentEpoch ? this.dependencies.operations.readAllowance(this.dependencies.userControl.getState().userId, profile) : null,
       enabled: profile.enabled && currentEpoch,
       credentialSlots: profile.credentialSlots.map((slot) => ({
         ...slot,
@@ -114,6 +120,7 @@ export class ExternalSearchProfileCommand {
         const current = this.dependencies.owner.read();
         if ((current?.generation ?? 0) !== command.expectedGeneration) throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
         this.dependencies.owner.save(profile, command.expectedGeneration);
+        this.dependencies.operations.cancelQueuedAndReserved('PROFILE_CHANGED', nowMs);
         for (const item of cleanup) this.dependencies.userControl.enqueueCredentialCleanup(item);
         return profile;
       });
@@ -143,5 +150,45 @@ export class ExternalSearchProfileCommand {
       }
       throw error;
     }
+  }
+
+  async refreshAllowance(expectedGeneration: number, signal: AbortSignal): Promise<ExternalSearchProfile> {
+    const profile = this.read();
+    if (profile === null || profile.generation !== expectedGeneration) throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
+    const usageByPool = new Map<'default', { remainingCredits: number; currentPlan: string }>();
+    for (const slot of profile.credentialSlots) {
+      if (slot.status !== 'READY') throw new Error('EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED');
+      const credential = await this.dependencies.credentials.read(TAVILY_CREDENTIAL_SERVICE, slot.credentialRef);
+      if (credential === null) throw new Error('EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED');
+      const usage = await this.dependencies.usage.remainingPlanCredits(credential, signal);
+      const previous = usageByPool.get(slot.quotaPoolRef);
+      if (previous !== undefined && previous.currentPlan !== usage.currentPlan) throw new Error('EXTERNAL_SEARCH_POOL_UNVERIFIED');
+      usageByPool.set(slot.quotaPoolRef, {
+        remainingCredits: Math.min(previous?.remainingCredits ?? usage.remainingCredits, usage.remainingCredits),
+        currentPlan: usage.currentPlan,
+      });
+    }
+    const observedAtMs = Date.now();
+    const pools = [...usageByPool].map(([quotaPoolRef, usage]) => ({
+      quotaPoolRef,
+      remainingCredits: usage.remainingCredits,
+      resetAtMs: null,
+    }));
+    const contractDigest = createHash('sha256')
+      .update(canonicalJsonScj1({ provider: 'TAVILY_USAGE_V1', usageByPool: [...usageByPool] }))
+      .digest('hex');
+    return this.dependencies.transact(() => {
+      const current = this.dependencies.owner.read();
+      if (current?.generation !== expectedGeneration || current.restoreEpoch !== this.dependencies.restoreEpoch())
+        throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
+      this.dependencies.operations.recordAllowance(this.dependencies.userControl.getState().userId, current, {
+        observedAtMs,
+        contractDigest,
+        pools,
+      });
+      const refreshed = this.read()!;
+      this.dependencies.operations.resumeQuotaWait(this.dependencies.userControl.getState().userId, refreshed, observedAtMs);
+      return refreshed;
+    });
   }
 }

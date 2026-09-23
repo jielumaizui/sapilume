@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { externalEvidencePlanDigest, externalEvidenceQueryDigest } from '../../modules/cognition/external-evidence-query-plan-digest.js';
 import {
+  ExternalEvidenceReformulationReasonSchema,
   ExternalEvidenceQueryPlanSchema,
   validatePublicEvidenceQuestion,
+  type ExternalEvidenceReformulationReason,
   type ExternalEvidenceQueryPlan,
 } from '../../modules/cognition/external-evidence-query-plan.js';
 import type { EvidenceGapRecord } from '../../modules/cognition/evidence-gap-contract.js';
@@ -18,6 +21,10 @@ import {
 import type { SqliteDatabase } from './database.js';
 import { SqliteCognitionEvidenceGapStore } from './cognition-evidence-gap-store.js';
 import { SqliteJudgmentEvidenceSummaryStore } from './cognition-judgment-evidence-summary-store.js';
+import { CognitionExternalEvidencePlanConflict } from './cognition-external-evidence-plan-conflict.js';
+import { SqliteCognitionExternalEvidenceRelationStore } from './cognition-external-evidence-relation-store.js';
+
+export { CognitionExternalEvidencePlanConflict } from './cognition-external-evidence-plan-conflict.js';
 
 interface CheckpointRow {
   checkpoint_id: string;
@@ -53,26 +60,98 @@ interface CheckpointProgressRow {
   canonical_digest: string | null;
 }
 
-export class CognitionExternalEvidencePlanConflict extends Error {
-  readonly code = 'EXTERNAL_EVIDENCE_PLAN_CONFLICT';
-
-  constructor() {
-    super('EXTERNAL_EVIDENCE_PLAN_CONFLICT');
-  }
-}
-
 /** Cognition's immutable, protected local query snapshot; no execution state lives here. */
 export class SqliteCognitionExternalEvidencePlanStore {
   private readonly gaps: SqliteCognitionEvidenceGapStore;
   private readonly summaries: SqliteJudgmentEvidenceSummaryStore;
+  readonly relations: SqliteCognitionExternalEvidenceRelationStore;
 
   constructor(private readonly db: SqliteDatabase) {
     this.gaps = new SqliteCognitionEvidenceGapStore(db);
     this.summaries = new SqliteJudgmentEvidenceSummaryStore(db);
+    this.relations = new SqliteCognitionExternalEvidenceRelationStore(db);
+  }
+
+  settleAssessedEvidence(input: {
+    operationId: string;
+    state: 'PARTIALLY_ADDRESSED' | 'ADDRESSED' | 'CLOSED_UNRESOLVED';
+    sourceCutDigest: string;
+    nowMs: number;
+  }): void {
+    this.db.transaction(() => {
+      const operation = this.db.get<{
+        gap_id: string;
+        gap_generation: number;
+        checkpoint_id: string;
+        status: string;
+      }>(
+        `SELECT gap_id, gap_generation, checkpoint_id, status
+         FROM se_external_search_operations WHERE operation_id = ?`,
+        input.operationId,
+      );
+      if (operation === undefined || !['COMPLETED', 'PARTIAL', 'FAILED'].includes(operation.status)) throw new CognitionExternalEvidencePlanConflict();
+      if (
+        this.db.get(
+          `SELECT 1 FROM se_external_search_attempts
+           WHERE operation_id = ? AND attempt_kind = 'SEARCH' AND state = 'SUCCEEDED' LIMIT 1`,
+          input.operationId,
+        ) === undefined
+      )
+        return;
+      const gap = this.gaps.read(operation.gap_id);
+      if (
+        gap === null ||
+        gap.state !== 'OPEN' ||
+        gap.generation !== operation.gap_generation ||
+        evidenceGapSourceCutDigest(this.relations.currentGapSourceCut(gap, input.nowMs)) !== input.sourceCutDigest
+      )
+        return;
+      const settled = this.gaps.transition({
+        gapId: gap.gapId,
+        expectedGeneration: gap.generation,
+        state: input.state,
+        sourceCutDigest: input.sourceCutDigest,
+        updatedAtMs: input.nowMs,
+      });
+      this.db.run(
+        `INSERT INTO cg_external_evidence_settlements (
+           operation_id, gap_id, checkpoint_id, settled_gap_generation,
+           state, reason_code, source_cut_digest, created_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        input.operationId,
+        gap.gapId,
+        operation.checkpoint_id,
+        settled.generation,
+        input.state,
+        input.state === 'ADDRESSED' ? 'FULL_COVERAGE' : input.state === 'PARTIALLY_ADDRESSED' ? 'PARTIAL_COVERAGE' : 'NO_QUALIFYING_EVIDENCE',
+        settled.sourceCutDigest,
+        input.nowMs,
+      );
+    });
   }
 
   /** Remove protected queries when their exact USER request Source is cut. */
   invalidateForDeletedSource(sourceId: string, nowMs: number): void {
+    this.relations.invalidateForDeletedSource(sourceId);
+    const affectedGaps = this.db.all<{ gap_id: string }>(
+      `SELECT DISTINCT operation.gap_id
+       FROM se_web_source_receipts AS receipt
+       JOIN se_external_search_operations AS operation ON operation.operation_id = receipt.operation_id
+       WHERE receipt.source_id = ?`,
+      sourceId,
+    );
+    for (const { gap_id: gapId } of affectedGaps) {
+      const gap = this.gaps.read(gapId);
+      if (gap?.state !== 'ADDRESSED' && gap?.state !== 'PARTIALLY_ADDRESSED') continue;
+      const sourceCutDigest = evidenceGapSourceCutDigest(this.relations.currentGapSourceCut(gap, nowMs));
+      if (sourceCutDigest !== gap.sourceCutDigest)
+        this.gaps.reopen({
+          gapId,
+          expectedGeneration: gap.generation,
+          sourceCutDigest,
+          updatedAtMs: nowMs,
+        });
+    }
     const requestSpans = `SELECT span.evidence_span_id
       FROM se_evidence_spans AS span
       JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id
@@ -269,11 +348,15 @@ export class SqliteCognitionExternalEvidencePlanStore {
   readProgress(judgmentRevisionId: string, nowMs: number): JudgmentEvidenceProgress {
     const delivered = this.readDeliveredSituations(judgmentRevisionId, nowMs);
     const checkpoints = this.db.all<CheckpointProgressRow>(
-      `SELECT checkpoint.checkpoint_id, checkpoint.checkpoint_ordinal, checkpoint.result, checkpoint.target_gap_id,
+      `SELECT checkpoint.checkpoint_id, checkpoint.checkpoint_ordinal,
+              CASE WHEN settlement.state = 'CLOSED_UNRESOLVED' THEN 'SEARCH_EXHAUSTED_UNRESOLVED'
+                   ELSE checkpoint.result END AS result,
+              checkpoint.target_gap_id,
               checkpoint.target_gap_generation,
               summary.summary_json, summary.canonical_digest
        FROM cg_judgment_evidence_checkpoints AS checkpoint
        LEFT JOIN cg_judgment_evidence_summaries AS summary ON summary.checkpoint_id = checkpoint.checkpoint_id
+       LEFT JOIN cg_external_evidence_settlements AS settlement ON settlement.checkpoint_id = checkpoint.checkpoint_id
        WHERE checkpoint.judgment_revision_id = ? AND checkpoint.checkpoint_ordinal IS NOT NULL
        ORDER BY checkpoint.checkpoint_ordinal`,
       judgmentRevisionId,
@@ -497,6 +580,95 @@ export class SqliteCognitionExternalEvidencePlanStore {
     return plan;
   }
 
+  ensureSuccessor(input: {
+    readonly gap: EvidenceGapRecord;
+    readonly expectedCurrentPlanId: string;
+    readonly expectedCurrentPlanGeneration: 1 | 2;
+    readonly roundOneResultSetDigest: string;
+    readonly reformulationReason: ExternalEvidenceReformulationReason;
+    readonly nowMs: number;
+  }): ExternalEvidenceQueryPlan {
+    const resultSetDigest = z
+      .string()
+      .regex(/^[a-f0-9]{64}$/u)
+      .parse(input.roundOneResultSetDigest);
+    const reason = ExternalEvidenceReformulationReasonSchema.parse(input.reformulationReason);
+    return this.db.transaction(() => {
+      const parent = this.read(input.expectedCurrentPlanId);
+      if (parent?.planGeneration !== 1) throw new CognitionExternalEvidencePlanConflict();
+      const prefix =
+        reason === 'SINGLE_PROVENANCE_GROUP' ? 'Which independent public sources directly answer: ' : 'Which readable primary public sources directly answer: ';
+      const publicQuestion = validatePublicEvidenceQuestion(`${prefix}${parent.rounds[0].publicQuestion}`.slice(0, 240));
+      const existing = this.db.get<PlanRow>(
+        'SELECT snapshot_json, canonical_digest FROM cg_external_evidence_query_plans WHERE gap_id = ? AND gap_generation = ? AND plan_generation = 2',
+        input.gap.gapId,
+        input.gap.generation,
+      );
+      if (existing !== undefined) {
+        const successor = this.decode(existing);
+        if (
+          successor.planGeneration !== 2 ||
+          successor.parentPlanRef !== input.expectedCurrentPlanId ||
+          successor.rounds[1].publicQuestion !== publicQuestion ||
+          successor.rounds[1].prerequisiteRoundRef !== resultSetDigest ||
+          successor.rounds[1].reformulationReason !== reason
+        )
+          throw new CognitionExternalEvidencePlanConflict();
+        return successor;
+      }
+      if (input.expectedCurrentPlanGeneration !== 1 || input.gap.state !== 'OPEN') throw new CognitionExternalEvidencePlanConflict();
+      const latest = this.db.get<{ plan_id: string; plan_generation: number }>(
+        `SELECT plan_id, plan_generation FROM cg_external_evidence_query_plans
+         WHERE gap_id = ? AND gap_generation = ? ORDER BY plan_generation DESC LIMIT 1`,
+        input.gap.gapId,
+        input.gap.generation,
+      );
+      if (
+        parent?.planGeneration !== 1 ||
+        parent.gapId !== input.gap.gapId ||
+        parent.gapGeneration !== input.gap.generation ||
+        latest?.plan_id !== parent.planId ||
+        latest.plan_generation !== 1
+      )
+        throw new CognitionExternalEvidencePlanConflict();
+      const { canonicalDigest: _parentDigest, ...parentPayload } = parent;
+      const payload = {
+        ...parentPayload,
+        planId: randomUUID(),
+        planGeneration: 2,
+        parentPlanRef: parent.planId,
+        rounds: [
+          parent.rounds[0],
+          {
+            ordinal: 2,
+            publicQuestion,
+            maxResults: 5,
+            queryDigest: externalEvidenceQueryDigest(publicQuestion),
+            prerequisiteRoundRef: resultSetDigest,
+            reformulationReason: reason,
+          },
+        ],
+        createdAtMs: input.nowMs,
+      } as const;
+      const successor = ExternalEvidenceQueryPlanSchema.parse({ ...payload, canonicalDigest: externalEvidencePlanDigest(payload) });
+      this.db.run(
+        `INSERT INTO cg_external_evidence_query_plans (
+           plan_id, plan_generation, parent_plan_id, gap_id, gap_generation,
+           checkpoint_id, snapshot_json, canonical_digest, created_at_ms
+         ) VALUES (?, 2, ?, ?, ?, ?, ?, ?, ?)`,
+        successor.planId,
+        successor.parentPlanRef,
+        successor.gapId,
+        successor.gapGeneration,
+        successor.checkpointId,
+        canonicalJsonScj1(successor),
+        successor.canonicalDigest,
+        successor.createdAtMs,
+      );
+      return successor;
+    });
+  }
+
   read(planId: string): ExternalEvidenceQueryPlan | null {
     const row = this.db.get<PlanRow>('SELECT snapshot_json, canonical_digest FROM cg_external_evidence_query_plans WHERE plan_id = ?', planId);
     return row === undefined ? null : this.decode(row);
@@ -519,14 +691,22 @@ export class SqliteCognitionExternalEvidencePlanStore {
        JOIN cg_evidence_gaps AS gap ON gap.gap_id = plan.gap_id
        WHERE checkpoint.checkpoint_id = ? AND checkpoint.kind = 'AUTOMATIC_SEARCH_CHECKPOINT'
          AND checkpoint.target_gap_id = gap.gap_id AND checkpoint.target_gap_generation = plan.gap_generation
-         AND gap.state = 'OPEN' AND gap.generation = plan.gap_generation
+         AND ((gap.state = 'OPEN' AND gap.generation = plan.gap_generation)
+           OR (gap.state IN ('ADDRESSED', 'PARTIALLY_ADDRESSED', 'CLOSED_UNRESOLVED')
+             AND gap.generation = plan.gap_generation + 1))
        ORDER BY plan.plan_generation DESC LIMIT 1`,
       checkpointId,
     );
     if (row === undefined) return null;
     const plan = this.decode(row);
     const gap = this.gaps.read(row.gap_id);
-    if (gap?.state !== 'OPEN' || gap.generation !== plan.gapGeneration || plan.checkpointId !== checkpointId) throw new CognitionExternalEvidencePlanConflict();
+    if (
+      gap === null ||
+      (!(gap.state === 'OPEN' && gap.generation === plan.gapGeneration) &&
+        !(gap.generation === plan.gapGeneration + 1 && ['ADDRESSED', 'PARTIALLY_ADDRESSED', 'CLOSED_UNRESOLVED'].includes(gap.state))) ||
+      plan.checkpointId !== checkpointId
+    )
+      throw new CognitionExternalEvidencePlanConflict();
     return { gap, plan };
   }
 
@@ -536,7 +716,9 @@ export class SqliteCognitionExternalEvidencePlanStore {
        FROM cg_external_evidence_query_plans AS plan
        JOIN cg_evidence_gaps AS gap ON gap.gap_id = plan.gap_id
        WHERE gap.judgment_revision_id = ? AND gap.requirement_ordinal = ?
-         AND gap.state = 'OPEN' AND gap.generation = plan.gap_generation
+         AND ((gap.state = 'OPEN' AND gap.generation = plan.gap_generation)
+           OR (gap.state IN ('ADDRESSED', 'PARTIALLY_ADDRESSED', 'CLOSED_UNRESOLVED')
+             AND gap.generation = plan.gap_generation + 1))
        ORDER BY plan.created_at_ms DESC, plan.plan_generation DESC, plan.plan_id DESC LIMIT 1`,
       judgmentRevisionId,
       requirementOrdinal,
@@ -544,7 +726,13 @@ export class SqliteCognitionExternalEvidencePlanStore {
     if (row === undefined) return null;
     const plan = this.decode(row);
     const gap = this.gaps.read(row.gap_id);
-    if (gap?.state !== 'OPEN' || gap.generation !== plan.gapGeneration || gap.gapId !== plan.gapId) throw new CognitionExternalEvidencePlanConflict();
+    if (
+      gap === null ||
+      (!(gap.state === 'OPEN' && gap.generation === plan.gapGeneration) &&
+        !(gap.generation === plan.gapGeneration + 1 && ['ADDRESSED', 'PARTIALLY_ADDRESSED', 'CLOSED_UNRESOLVED'].includes(gap.state))) ||
+      gap.gapId !== plan.gapId
+    )
+      throw new CognitionExternalEvidencePlanConflict();
     return { gap, plan };
   }
 

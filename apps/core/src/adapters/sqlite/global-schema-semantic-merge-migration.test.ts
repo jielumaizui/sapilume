@@ -57,9 +57,9 @@ describe('migration 0020 semantic relation and multi-head merge contract', () =>
               'SUPPORTS',0.75,'PROPOSED',1,1)`);
 
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+      20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
     ]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 48 });
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 49 });
     expect(
       database.get(
         `SELECT historical_relation_kind, historical_relation_revision_id,
@@ -121,7 +121,7 @@ describe('migration 0020 semantic relation and multi-head merge contract', () =>
 
   it('rejects malformed and duplicate active judgment references at the database boundary', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(48);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(49);
     database.run(`INSERT INTO cg_triggers
       (trigger_id,kind,observed_deletion_generation,processor_version,priority,created_at_ms)
       VALUES ('trigger-1','EXPLICIT_COMMAND',0,'v20',1,1)`);

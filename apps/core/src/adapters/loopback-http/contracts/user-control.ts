@@ -108,6 +108,8 @@ export const ModelProfileViewSchema = z
           'COGNITION_INTERPRETATION',
           'COGNITION_CONSOLIDATION',
           'JUDGMENT_STANDARD_EXTRACTION',
+          'JUDGMENT_REVIEW',
+          'EXTERNAL_EVIDENCE_RELEVANCE',
           'EMBEDDING_INDEX',
           'EMBEDDING_QUERY',
           'RERANK',
@@ -116,7 +118,7 @@ export const ModelProfileViewSchema = z
           'EVOLUTION_EVALUATION',
         ]),
       )
-      .max(6)
+      .max(8)
       .nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),

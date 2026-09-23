@@ -9,15 +9,18 @@ import type {
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import type {
   SourceContentObjectMetadata,
+  ExternalSearchResultForWebCommit,
   SourceEvidenceRepository,
   SourceRepresentationRecord,
   SourceSpanCursor,
   UserCommandTypedKind,
+  WebSourceReceipt,
 } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SqliteDatabase, SqliteValue } from './database.js';
 import { SqliteSourceConnectorRepository } from './source-connector-repository.js';
+import { SqliteSourceDocumentStore } from './source-evidence-document-store.js';
 import {
   type EvidenceRow,
   evidenceFromRow,
@@ -49,6 +52,7 @@ import { SqliteSourceExactQuoteIndexRepository } from './source-exact-quote-inde
 /** SQLite SourceEvidence adapter, including Source projection watermark reads. */
 export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorRepository implements SourceEvidenceRepository {
   readonly exactQuoteIndex: SqliteSourceExactQuoteIndexRepository;
+  private readonly documents: SqliteSourceDocumentStore;
 
   constructor(
     db: SqliteDatabase,
@@ -58,6 +62,7 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
   ) {
     super(db, readModels);
     this.exactQuoteIndex = exactQuoteIndex;
+    this.documents = new SqliteSourceDocumentStore(db);
   }
 
   transact<T>(operation: () => T): T {
@@ -651,65 +656,40 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
     return bindImportTerminalResult(this.db, importRequestId, operationId, terminalResult, completedAtMs);
   }
 
-  insertSourceRepresentation(input: {
-    sourceRevisionId: string;
-    parserId: string;
-    parserVersion: number;
-    inputByteLength: number;
-    inputSha256: string;
-    outputContentObjectId: string;
-    outputSha256: string;
-    warnings: readonly string[];
-    createdAtMs: number;
-  }): void {
-    this.db.run(
-      `INSERT INTO se_source_representations (
-         representation_id, source_revision_id, parser_id, parser_version,
-         input_byte_length, input_sha256, output_content_object_id, output_sha256,
-         warnings_json, created_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      randomUUID(),
-      input.sourceRevisionId,
-      input.parserId,
-      input.parserVersion,
-      input.inputByteLength,
-      withoutPrefix(input.inputSha256),
-      input.outputContentObjectId,
-      withoutPrefix(input.outputSha256),
-      JSON.stringify(input.warnings),
-      input.createdAtMs,
-    );
+  insertSourceRepresentation(input: Parameters<SqliteSourceDocumentStore['insertSourceRepresentation']>[0]): void {
+    this.documents.insertSourceRepresentation(input);
   }
 
   findSourceRepresentation(sourceRevisionId: string): SourceRepresentationRecord | null {
-    const row = this.db.get<{
-      source_revision_id: string;
-      parser_id: string;
-      parser_version: number;
-      input_byte_length: number;
-      input_sha256: string;
-      output_content_object_id: string;
-      output_sha256: string;
-      warnings_json: string;
-      created_at_ms: number;
-    }>(
-      `SELECT source_revision_id, parser_id, parser_version, input_byte_length,
-              input_sha256, output_content_object_id, output_sha256, warnings_json, created_at_ms
-       FROM se_source_representations WHERE source_revision_id = ?`,
-      sourceRevisionId,
-    );
-    if (row === undefined) return null;
-    return {
-      sourceRevisionId: row.source_revision_id,
-      parserId: row.parser_id,
-      parserVersion: row.parser_version,
-      inputByteLength: row.input_byte_length,
-      inputSha256: row.input_sha256,
-      outputContentObjectId: row.output_content_object_id,
-      outputSha256: row.output_sha256,
-      warnings: JSON.parse(row.warnings_json) as string[],
-      createdAtMs: row.created_at_ms,
-    };
+    return this.documents.findSourceRepresentation(sourceRevisionId);
+  }
+
+  findExternalSearchResultForWebCommit(resultId: string): ExternalSearchResultForWebCommit | null {
+    return this.documents.findExternalSearchResultForWebCommit(resultId);
+  }
+
+  findWebSourceReceiptByResultId(resultId: string): WebSourceReceipt | null {
+    return this.documents.findWebSourceReceiptByResultId(resultId);
+  }
+
+  findWebSourceReceiptBySourceId(sourceId: string, nowMs: number): WebSourceReceipt | null {
+    return this.documents.findWebSourceReceiptBySourceId(sourceId, nowMs);
+  }
+
+  findWebSourceReceiptsByOperation(operationId: string): readonly WebSourceReceipt[] {
+    return this.documents.findWebSourceReceiptsByOperation(operationId);
+  }
+
+  expiredWebSourceTargets(nowMs: number, limit: number): readonly { sourceId: string; sourceGeneration: number }[] {
+    return this.documents.expiredWebSourceTargets(nowMs, limit);
+  }
+
+  webSourceExpired(sourceId: string, nowMs: number): boolean {
+    return this.documents.webSourceExpired(sourceId, nowMs);
+  }
+
+  insertWebSourceReceipt(input: Parameters<SqliteSourceDocumentStore['insertWebSourceReceipt']>[0]): WebSourceReceipt {
+    return this.documents.insertWebSourceReceipt(input);
   }
 
   insertSpanNativeLocators(

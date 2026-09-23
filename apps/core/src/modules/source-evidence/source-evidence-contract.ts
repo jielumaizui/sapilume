@@ -56,6 +56,7 @@ export const RevisionKindSchema = z.enum([
   'FILE_IMPORTED',
   'VERIFIED_OBSERVATION_RECORDED',
   'USER_COMMAND_RECORDED',
+  'WEB_FETCH_V1',
 ]);
 export type RevisionKind = z.infer<typeof RevisionKindSchema>;
 

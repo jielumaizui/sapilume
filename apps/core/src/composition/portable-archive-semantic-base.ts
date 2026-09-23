@@ -22,6 +22,7 @@ const JUDGMENT_STANDARD_PROPOSAL_V2_BODY_FIELDS = [
   'recordVersion',
   'temporalValidity',
 ] as const;
+const SOURCE_BODY_FIELDS = ['createdAtMs', 'lifecycleState', 'originAlias', 'sourceGeneration', 'sourceId', 'sourceKind', 'userId'] as const;
 
 export const RECORD_BODY_FIELDS: Readonly<Record<PortableArchiveOwnerId, Readonly<Record<string, readonly string[]>>>> = Object.freeze({
   'user-control': Object.freeze({
@@ -62,7 +63,7 @@ export const RECORD_BODY_FIELDS: Readonly<Record<PortableArchiveOwnerId, Readonl
       'sourceRevisionId',
       'warningsJsonUtf8',
     ],
-    SOURCE: ['createdAtMs', 'lifecycleState', 'originAlias', 'sourceGeneration', 'sourceId', 'sourceKind', 'userId'],
+    SOURCE: SOURCE_BODY_FIELDS,
     SOURCE_REVISION: [
       'capturedAtMs',
       'committedAtMs',
@@ -387,14 +388,21 @@ export function decodeOwnerRecord(
   )
     invalid();
   const fields =
-    id === 'cognition' &&
-    object.recordType === 'JUDGMENT_STANDARD_PROPOSAL' &&
+    id === 'source-evidence' &&
+    object.recordType === 'SOURCE' &&
     object.body !== null &&
     typeof object.body === 'object' &&
     !Array.isArray(object.body) &&
-    (object.body as Record<string, unknown>).recordVersion === 2
-      ? JUDGMENT_STANDARD_PROPOSAL_V2_BODY_FIELDS
-      : RECORD_BODY_FIELDS[id][object.recordType];
+    (object.body as Record<string, unknown>).sourceKind === 'WEB'
+      ? [...SOURCE_BODY_FIELDS, 'webProvenance']
+      : id === 'cognition' &&
+          object.recordType === 'JUDGMENT_STANDARD_PROPOSAL' &&
+          object.body !== null &&
+          typeof object.body === 'object' &&
+          !Array.isArray(object.body) &&
+          (object.body as Record<string, unknown>).recordVersion === 2
+        ? JUDGMENT_STANDARD_PROPOSAL_V2_BODY_FIELDS
+        : RECORD_BODY_FIELDS[id][object.recordType];
   if (fields === undefined) invalid();
   const body = exactObject(object.body, fields);
   const primaryKeyScj1 = recordPrimaryKeyScj1(id, object.recordType, body);

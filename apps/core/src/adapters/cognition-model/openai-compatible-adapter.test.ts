@@ -314,6 +314,30 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     await server.stop();
   });
 
+  it('keeps external relevance on a bounded exact-span purpose and rejects invented refs', async () => {
+    const request = {
+      requestId: 'synthetic-relevance-1',
+      requirement: { role: 'SUPPORT' as const, description: 'Public report of the specified condition' },
+      spans: [{ evidenceSpanId: 'web-span-1', sourceRevisionId: 'web-revision-1', bodyText: 'Synthetic public report.' }],
+    };
+    server.respondWith([
+      {
+        status: 200,
+        body: chatCompletion(
+          JSON.stringify({
+            candidates: [{ evidenceSpanId: 'other-span', relation: 'SUPPORTS', coverage: 'COMPLETE' }],
+          }),
+        ),
+      },
+    ]);
+    const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
+    await expect(adapter.reviewExternalEvidence(request, callOptions())).rejects.toBeInstanceOf(CognitionModelPermanentFailure);
+    expect(server.recorded).toHaveLength(1);
+    const messages = server.recorded[0]?.body['messages'] as Array<{ role: string; content: string }>;
+    expect(JSON.parse(messages[1]?.content ?? '{}')).toMatchObject({ modelPurpose: 'EXTERNAL_EVIDENCE_RELEVANCE', ...request });
+    expect(JSON.stringify(server.recorded[0])).not.toContain('api_key');
+  });
+
   it('sends the exact non-streaming Chat Completions shape with named budgets and the JSON Schema', async () => {
     server.onRequest = (body) => ({ status: 200, body: echoingValidBatch(body) });
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);

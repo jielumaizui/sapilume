@@ -17,13 +17,15 @@ export class ExternalSearchProfileOwner {
       throw new ConfigurationValueInvalid(EXTERNAL_SEARCH_PROFILE_KEY, 'persisted profile is invalid');
     }
     const parsed = ExternalSearchProfileSchema.safeParse(value);
-    if (!parsed.success || parsed.data.generation !== stored.revision)
+    if (!parsed.success || parsed.data.generation !== stored.revision || parsed.data.confirmedCreditAllowance !== null)
       throw new ConfigurationValueInvalid(EXTERNAL_SEARCH_PROFILE_KEY, 'persisted profile is invalid');
     return parsed.data;
   }
 
   save(profile: ExternalSearchProfile, expectedGeneration: number): ExternalSearchProfile {
     const parsed = ExternalSearchProfileSchema.parse(profile);
+    if (parsed.confirmedCreditAllowance !== null)
+      throw new ConfigurationValueInvalid(EXTERNAL_SEARCH_PROFILE_KEY, 'provider allowance belongs to SourceEvidence');
     if (parsed.generation !== expectedGeneration + 1) throw new ConfigurationValueInvalid(EXTERNAL_SEARCH_PROFILE_KEY, 'generation mismatch');
     this.store.saveValue({
       key: EXTERNAL_SEARCH_PROFILE_KEY,

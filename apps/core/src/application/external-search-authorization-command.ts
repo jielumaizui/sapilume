@@ -14,6 +14,7 @@ import {
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { P5Settings } from '../modules/user-control/p5-settings.js';
 import type { ExternalSearchProfileCommand } from './external-search-profile-command.js';
+import type { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
 
 /** Cross-owner command; no approval body or remote-work state is copied into this coordinator. */
 export class ExternalSearchAuthorizationCommand {
@@ -26,6 +27,7 @@ export class ExternalSearchAuthorizationCommand {
       readonly settings: P5Settings;
       readonly profile: ExternalSearchProfileCommand;
       readonly userId: () => string;
+      readonly operations: SqliteSourceExternalSearchRepository;
     },
   ) {}
 
@@ -164,7 +166,7 @@ export class ExternalSearchAuthorizationCommand {
       this.dependencies.dataLifecycle.revokeGrant(current.searchPermissionId);
       this.dependencies.dataLifecycle.revokeGrant(current.fetchPermissionId);
       const nowMs = Date.now();
-      return this.dependencies.store.save(
+      const revoked = this.dependencies.store.save(
         {
           ...current,
           generation: current.generation + 1,
@@ -175,6 +177,8 @@ export class ExternalSearchAuthorizationCommand {
         },
         expectedGeneration,
       );
+      this.dependencies.operations.invalidateUnsentAuthorization(current.authorizationId, nowMs);
+      return revoked;
     });
   }
 

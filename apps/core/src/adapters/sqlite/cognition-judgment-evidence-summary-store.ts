@@ -56,10 +56,14 @@ export class SqliteJudgmentEvidenceSummaryStore {
       cutAtMs,
     );
     const failures = this.db.all<{ checkpoint_id: string }>(
-      `SELECT checkpoint_id FROM cg_judgment_evidence_checkpoints
-       WHERE judgment_revision_id = ? AND result = 'SEARCH_EXHAUSTED_UNRESOLVED' AND created_at_ms <= ?
-       ORDER BY checkpoint_id`,
+      `SELECT DISTINCT checkpoint.checkpoint_id FROM cg_judgment_evidence_checkpoints AS checkpoint
+       LEFT JOIN cg_external_evidence_settlements AS settlement ON settlement.checkpoint_id = checkpoint.checkpoint_id
+       WHERE checkpoint.judgment_revision_id = ?
+         AND ((checkpoint.result = 'SEARCH_EXHAUSTED_UNRESOLVED' AND checkpoint.created_at_ms <= ?)
+           OR (settlement.state = 'CLOSED_UNRESOLVED' AND settlement.created_at_ms <= ?))
+       ORDER BY checkpoint.checkpoint_id`,
       revisionId,
+      cutAtMs,
       cutAtMs,
     );
     return foldJudgmentEvidenceSummary({

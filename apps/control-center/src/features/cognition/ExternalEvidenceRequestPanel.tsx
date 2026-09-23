@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import type { JudgmentStandardViewResponse, ExternalEvidenceRequestResponse, JudgmentEvidenceProgress } from '@sapilume/core/control-center/judgment-contract';
+import type {
+  JudgmentStandardViewResponse,
+  ExternalEvidenceRequestResponse,
+  JudgmentEvidenceProgress,
+  ExternalEvidenceSearchOperationResponse,
+  ExternalEvidenceSearchResultsResponse,
+} from '@sapilume/core/control-center/judgment-contract';
 import { judgmentClient } from '../../api/judgment-client';
 import { commandErrorText } from '../../api/command-error';
 import type { Locale } from '../../i18n';
@@ -8,7 +14,8 @@ import styles from './external-evidence-request.module.css';
 const copy = {
   zh: {
     title: '准备公开证据查询',
-    intro: '这里只保存本地缺口与查询计划，不会联网。公开问题将来可能发给 Tavily；请勿包含姓名、私有路径、会话内容或内部代号。',
+    intro:
+      '先保存本地缺口与查询计划；只有预算、授权和配置全部通过后，再由你单独开始搜索。公开问题可能发给 Tavily；请勿包含姓名、私有路径、会话内容或内部代号。',
     requirement: '要补的条件',
     request: '你的明确请求（原文保存）',
     requestHint: '例如：请查找这个条件的外部证据或反证。',
@@ -32,8 +39,24 @@ const copy = {
     automaticSubmit: '确认检查点查询',
     viewCheckpoint: '查看此检查点的查询',
     budget: '最坏预算：2 次 Basic 查询 / 2 credits，最多 5 次抓取',
+    feeEstimate: '费用预估',
+    feeUnknown: '未知',
+    fetchedGroups: '当时已抓取的独立来源组',
+    fetchedPolicy: '抓取时：公开可读摘录',
     bytesUnknown: '抓取字节上限待授权',
     unknown: '提供方余额、产品剩余额度、费用及可信重置时间未知；当前不具备外发资格。',
+    admitted: '当前授权、提供方额度与产品预算允许开始；实际发送前仍会原子复核全部安全条件。',
+    start: '开始公开证据搜索',
+    refresh: '刷新搜索状态',
+    operation: '搜索状态',
+    gap: '证据缺口',
+    gapStates: {
+      OPEN: '待核实',
+      PARTIALLY_ADDRESSED: '部分补充',
+      ADDRESSED: '已取得符合要求的资料',
+      CLOSED_UNRESOLVED: '搜索结束，仍无合格资料',
+      INVALIDATED: '已失效',
+    },
     denials: '准入原因',
     reasons: {
       P5_DISABLED: 'P5 未启用',
@@ -44,19 +67,35 @@ const copy = {
       AUTHORIZATION_MISSING: '缺少有效外部搜索授权',
       AUTHORIZATION_STALE: '授权与当前配置不匹配或已过期',
       GAP_SCOPE_DENIED: '授权不覆盖此缺口类型',
+      REQUIREMENT_NOT_PUBLIC_SEARCHABLE: '此证据要求不接受公开网页作为来源',
       SEARCH_GRANT_DENIED: '查询用途未授权',
+      MODEL_PROFILE_MISSING: '需先启用认知模型以判断网页证据相关性',
+      MODEL_RELEVANCE_GRANT_DENIED: '网页证据关联判断的模型用途未授权',
       FETCH_GRANT_DENIED: '公开网页抓取用途未授权',
       GAP_NOT_OPEN: '缺口或计划已失效',
       CAUSAL_DEPTH_LIMIT: '超过自动搜索因果深度',
       PROVIDER_ALLOWANCE_UNVERIFIED: '提供方余额未核实',
+      PROVIDER_ALLOWANCE_EXHAUSTED: '已核实的提供方额度不足',
       PRODUCT_BUDGET_UNAVAILABLE: '产品预算尚未启用',
+      SEARCH_CIRCUIT_OPEN: '搜索通道暂不可用，等待可信重置或修复配置',
+    },
+    states: {
+      QUEUED: '等待执行',
+      SEARCHING: '正在搜索',
+      FETCHING: '正在安全抓取',
+      RECONCILING: '正在核对未确定发送',
+      COMPLETED: '执行完成',
+      PARTIAL: '部分完成',
+      FAILED: '执行失败',
+      CANCELLED: '已取消',
+      INVALIDATED: '已失效',
     },
   },
   en: {
     title: 'Prepare a public evidence query',
     intro:
-      'This saves a local gap and query plan only; it does not connect to the web. ' +
-      'The public question may later go to Tavily. Exclude names, private paths, session content and internal codes.',
+      'First save a local gap and query plan. You start the search separately only after budget, authorization and profile checks pass. ' +
+      'The public question may go to Tavily. Exclude names, private paths, session content and internal codes.',
     requirement: 'Evidence requirement',
     request: 'Your explicit request (saved exactly)',
     requestHint: 'For example: Please search external evidence or counterevidence for this requirement.',
@@ -80,8 +119,24 @@ const copy = {
     automaticSubmit: 'Confirm checkpoint query',
     viewCheckpoint: 'View this checkpoint query',
     budget: 'Worst case: 2 Basic requests / 2 credits, up to 5 fetches',
+    feeEstimate: 'Fee estimate',
+    feeUnknown: 'unknown',
+    fetchedGroups: 'Independent fetched source groups',
+    fetchedPolicy: 'At fetch: public readable excerpt',
     bytesUnknown: 'fetch byte limit awaits authorization',
     unknown: 'Provider and product balances, cost and trusted reset are unknown; sending is not admitted.',
+    admitted: 'Current authorization, provider allowance and product budget admit starting; every safety condition is checked atomically again before send.',
+    start: 'Start public evidence search',
+    refresh: 'Refresh search status',
+    operation: 'Search status',
+    gap: 'Evidence gap',
+    gapStates: {
+      OPEN: 'Open',
+      PARTIALLY_ADDRESSED: 'Partially addressed',
+      ADDRESSED: 'Qualifying material found',
+      CLOSED_UNRESOLVED: 'Search ended without qualifying material',
+      INVALIDATED: 'Invalidated',
+    },
     denials: 'Admission reasons',
     reasons: {
       P5_DISABLED: 'P5 is off',
@@ -92,12 +147,28 @@ const copy = {
       AUTHORIZATION_MISSING: 'No active search authorization',
       AUTHORIZATION_STALE: 'Authorization is stale or expired',
       GAP_SCOPE_DENIED: 'This gap kind is outside the approved scope',
+      REQUIREMENT_NOT_PUBLIC_SEARCHABLE: 'This evidence requirement cannot be addressed by public web sources',
       SEARCH_GRANT_DENIED: 'Search use is not authorized',
+      MODEL_PROFILE_MISSING: 'An active cognition model is required to assess Web evidence',
+      MODEL_RELEVANCE_GRANT_DENIED: 'Model use for Web evidence relevance is not authorized',
       FETCH_GRANT_DENIED: 'Public fetch use is not authorized',
       GAP_NOT_OPEN: 'The gap or plan is stale',
       CAUSAL_DEPTH_LIMIT: 'Automatic search depth exceeded',
       PROVIDER_ALLOWANCE_UNVERIFIED: 'Provider allowance is unverified',
+      PROVIDER_ALLOWANCE_EXHAUSTED: 'Verified provider allowance is insufficient',
       PRODUCT_BUDGET_UNAVAILABLE: 'Product budget is not active',
+      SEARCH_CIRCUIT_OPEN: 'Search is paused until a trusted reset or profile repair',
+    },
+    states: {
+      QUEUED: 'Queued',
+      SEARCHING: 'Searching',
+      FETCHING: 'Fetching safely',
+      RECONCILING: 'Reconciling an uncertain send',
+      COMPLETED: 'Execution completed',
+      PARTIAL: 'Partially completed',
+      FAILED: 'Execution failed',
+      CANCELLED: 'Cancelled',
+      INVALIDATED: 'Invalidated',
     },
   },
 } as const;
@@ -132,13 +203,39 @@ function ProgressDetails({ progress, locale }: { readonly progress: JudgmentEvid
   );
 }
 
-function PlanDetails({ result, locale, prepared }: { readonly result: ExternalEvidenceRequestResponse; readonly locale: Locale; readonly prepared: boolean }) {
+function PlanDetails({
+  result,
+  locale,
+  prepared,
+  operation,
+  results,
+  pending,
+  onStart,
+  onRefresh,
+}: {
+  readonly result: ExternalEvidenceRequestResponse;
+  readonly locale: Locale;
+  readonly prepared: boolean;
+  readonly operation: ExternalEvidenceSearchOperationResponse | null;
+  readonly results: ExternalEvidenceSearchResultsResponse;
+  readonly pending: boolean;
+  readonly onStart: () => void;
+  readonly onRefresh: () => void;
+}) {
   const labels = copy[locale];
+  const fetchedGroups = new Set(results.filter((item) => item.fetchState === 'FETCHED').map((item) => item.provenanceGroupKey)).size;
   return (
     <div role={prepared ? 'status' : undefined}>
-      <p>{prepared ? labels.prepared : labels.existing}</p>
+      <p>{prepared && operation === null ? labels.prepared : labels.existing}</p>
       <p>{result.plan.checkpointOrdinal === null ? labels.causeUser : `${labels.causeAutomatic} ${result.plan.checkpointOrdinal}`}</p>
-      <p>{result.plan.rounds[0]?.publicQuestion}</p>
+      {result.plan.rounds.map((round) => (
+        <p key={round.ordinal}>
+          {locale === 'zh' ? `第${round.ordinal}轮公开问题` : `Round ${round.ordinal} public question`}: {round.publicQuestion}
+        </p>
+      ))}
+      <p>
+        {labels.gap}: {labels.gapStates[result.gap.state]}
+      </p>
       <p>POST https://api.tavily.com/search</p>
       <p>
         {labels.budget};{' '}
@@ -147,10 +244,65 @@ function PlanDetails({ result, locale, prepared }: { readonly result: ExternalEv
           : `${result.admission.quote.maxFetchBytes.toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')} bytes`}
         .
       </p>
-      <p>{labels.unknown}</p>
+      <p>{result.admission.status === 'ADMITTED' ? labels.admitted : labels.unknown}</p>
       <p>
-        {labels.denials}: {result.admission.denialReasons.map((reason) => labels.reasons[reason]).join(locale === 'zh' ? '、' : '; ')}
+        {labels.feeEstimate}:{' '}
+        {result.admission.quote.maximumKnownCostUsd === null
+          ? labels.feeUnknown
+          : `${result.admission.quote.maximumKnownCostUsd.toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')} USD`}
       </p>
+      {result.admission.denialReasons.length === 0 ? null : (
+        <p>
+          {labels.denials}: {result.admission.denialReasons.map((reason) => labels.reasons[reason]).join(locale === 'zh' ? '、' : '; ')}
+        </p>
+      )}
+      {operation === null ? (
+        <button type="button" disabled={pending || result.admission.status !== 'ADMITTED'} onClick={onStart}>
+          {labels.start}
+        </button>
+      ) : (
+        <div role="status">
+          <p>
+            {labels.operation}: {labels.states[operation.status]}
+          </p>
+          <p>
+            {locale === 'zh' ? '查询发送' : 'Search sends'} {operation.sendIntentCount}/2 · {locale === 'zh' ? '结果元数据' : 'Result metadata'}{' '}
+            {operation.metadataResultCount} · {locale === 'zh' ? '抓取' : 'Fetches'} {operation.fetchCount}/5 ·{' '}
+            {locale === 'zh' ? '可读来源' : 'Readable Sources'} {operation.readableSourceCount}
+          </p>
+          {operation.waitReason === null ? null : (
+            <p>
+              {locale === 'zh' ? '等待原因' : 'Waiting reason'}: {operation.waitReason}
+            </p>
+          )}
+          {operation.terminalReason === null ? null : (
+            <p>
+              {locale === 'zh' ? '执行原因' : 'Execution reason'}: {operation.terminalReason}
+            </p>
+          )}
+          <p>{locale === 'zh' ? '执行状态不等于证据缺口已解决。' : 'Execution status does not mean the evidence gap is resolved.'}</p>
+          <p>
+            {labels.fetchedGroups}: {fetchedGroups}
+          </p>
+          {results.length === 0 ? null : (
+            <ul aria-label={locale === 'zh' ? '搜索结果与当时抓取状态' : 'Search results and fetch receipts'}>
+              {results.map((item) => (
+                <li key={item.resultId}>
+                  {item.title || item.canonicalUrl} · {item.canonicalUrl} ·{' '}
+                  {locale === 'zh'
+                    ? { NOT_ATTEMPTED: '未抓取', FETCHED: '当时抓取成功', REJECTED: '已拒绝', FAILED: '抓取失败' }[item.fetchState]
+                    : { NOT_ATTEMPTED: 'not fetched', FETCHED: 'fetched at execution', REJECTED: 'rejected', FAILED: 'fetch failed' }[item.fetchState]}
+                  {item.rejectionReason === null ? null : ` (${item.rejectionReason})`}
+                  {item.fetchState === 'FETCHED' ? ` · ${labels.fetchedPolicy}` : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" disabled={pending} onClick={onRefresh}>
+            {labels.refresh}
+          </button>
+        </div>
+      )}
       <code>{result.gap.gapId}</code>
     </div>
   );
@@ -253,6 +405,9 @@ export function ExternalEvidenceRequestPanel({ standard, locale }: { readonly st
   } | null>(null);
   const [currentPlan, setCurrentPlan] = useState<{ revisionId: string; ordinal: number; result: ExternalEvidenceRequestResponse | null } | undefined>();
   const [lookingUp, setLookingUp] = useState(false);
+  const [searchPending, setSearchPending] = useState(false);
+  const [searchOperation, setSearchOperation] = useState<{ planId: string; value: ExternalEvidenceSearchOperationResponse } | null>(null);
+  const [searchResults, setSearchResults] = useState<{ operationId: string; value: ExternalEvidenceSearchResultsResponse } | null>(null);
   const command = useRef<{ id: string; fingerprint: string } | null>(null);
   const lookupVersion = useRef(0);
   const checkpointLookupVersion = useRef(0);
@@ -279,6 +434,7 @@ export function ExternalEvidenceRequestPanel({ standard, locale }: { readonly st
     try {
       const result = await judgmentClient.currentExternalEvidencePlan(standard.cognitionId, ordinal);
       if (version === lookupVersion.current) setCurrentPlan({ revisionId: standard.revisionId, ordinal, result });
+      if (result !== null) await loadSavedExecution(result.plan.planId, () => version === lookupVersion.current);
     } catch (failure) {
       if (version === lookupVersion.current) setError(commandErrorText(failure, locale));
     } finally {
@@ -292,9 +448,18 @@ export function ExternalEvidenceRequestPanel({ standard, locale }: { readonly st
     try {
       const result = await judgmentClient.checkpointExternalEvidencePlan(standard.cognitionId, checkpointId);
       if (version === checkpointLookupVersion.current) setCheckpointPlan({ revisionId: standard.revisionId, result, prepared: false });
+      if (result !== null) await loadSavedExecution(result.plan.planId, () => version === checkpointLookupVersion.current);
     } catch (failure) {
       if (version === checkpointLookupVersion.current) setError(commandErrorText(failure, locale));
     }
+  }
+
+  async function loadSavedExecution(planId: string, isCurrent: () => boolean) {
+    const operation = await judgmentClient.externalEvidenceSearchOperationForPlan(planId);
+    if (operation === null || !isCurrent()) return;
+    setSearchOperation({ planId, value: operation });
+    const results = await judgmentClient.externalEvidenceSearchResults(operation.operationId);
+    if (isCurrent()) setSearchResults({ operationId: operation.operationId, value: results });
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -327,6 +492,75 @@ export function ExternalEvidenceRequestPanel({ standard, locale }: { readonly st
     } finally {
       setPending(false);
     }
+  }
+
+  async function startSearch(result: ExternalEvidenceRequestResponse) {
+    if (searchPending || result.admission.status !== 'ADMITTED') return;
+    setSearchPending(true);
+    setError('');
+    try {
+      const operation = await judgmentClient.startExternalEvidenceSearch({
+        gapId: result.gap.gapId,
+        gapGeneration: result.gap.generation,
+        planId: result.plan.planId,
+        planDigest: result.plan.canonicalDigest,
+      });
+      setSearchOperation({ planId: result.plan.planId, value: operation });
+      setSearchResults({ operationId: operation.operationId, value: [] });
+    } catch (failure) {
+      setError(commandErrorText(failure, locale, { recovery: 'IDEMPOTENT_RECEIPT' }));
+    } finally {
+      setSearchPending(false);
+    }
+  }
+
+  async function refreshSearch(result: ExternalEvidenceRequestResponse, operationId: string) {
+    if (searchPending) return;
+    const checkpoint = result.plan.checkpointOrdinal !== null;
+    const version = checkpoint ? ++checkpointLookupVersion.current : ++lookupVersion.current;
+    setSearchPending(true);
+    setError('');
+    try {
+      const [operation, results, current] = await Promise.all([
+        judgmentClient.externalEvidenceSearchOperation(operationId),
+        judgmentClient.externalEvidenceSearchResults(operationId),
+        checkpoint
+          ? judgmentClient.checkpointExternalEvidencePlan(standard.cognitionId, result.plan.checkpointId)
+          : judgmentClient.currentExternalEvidencePlan(standard.cognitionId, ordinal),
+      ]);
+      if (version !== (checkpoint ? checkpointLookupVersion.current : lookupVersion.current)) return;
+      if (checkpoint) setCheckpointPlan({ revisionId: standard.revisionId, result: current, prepared: false });
+      else {
+        setCurrentPlan({ revisionId: standard.revisionId, ordinal, result: current });
+        setPrepared((previous) => {
+          if (previous?.result.gap.gapId !== result.gap.gapId) return previous;
+          return current?.gap.gapId === result.gap.gapId ? { ...previous, result: current } : null;
+        });
+      }
+      if (current !== null) setProgress({ revisionId: standard.revisionId, value: current.progress });
+      setSearchOperation(current === null ? null : { planId: current.plan.planId, value: operation });
+      setSearchResults(current === null ? null : { operationId, value: results });
+    } catch (failure) {
+      if (version === (checkpoint ? checkpointLookupVersion.current : lookupVersion.current)) setError(commandErrorText(failure, locale));
+    } finally {
+      setSearchPending(false);
+    }
+  }
+
+  function planDetails(result: ExternalEvidenceRequestResponse, preparedPlan: boolean) {
+    const operation = searchOperation?.planId === result.plan.planId ? searchOperation.value : null;
+    return (
+      <PlanDetails
+        result={result}
+        locale={locale}
+        prepared={preparedPlan}
+        operation={operation}
+        results={operation === null || searchResults?.operationId !== operation.operationId ? [] : searchResults.value}
+        pending={searchPending}
+        onStart={() => void startSearch(result)}
+        onRefresh={() => operation === null || void refreshSearch(result, operation.operationId)}
+      />
+    );
   }
 
   const visiblePlan = prepared?.fingerprint === fingerprint ? prepared.result : null;
@@ -407,14 +641,14 @@ export function ExternalEvidenceRequestPanel({ standard, locale }: { readonly st
         {labels.viewSaved}
       </button>
       {error !== '' ? <p role="alert">{error}</p> : null}
-      {visiblePlan !== null ? <PlanDetails result={visiblePlan} locale={locale} prepared /> : null}
-      {checkpointPlan?.revisionId === standard.revisionId && checkpointPlan.result !== null ? (
-        <PlanDetails result={checkpointPlan.result} locale={locale} prepared={checkpointPlan.prepared} />
-      ) : null}
+      {visiblePlan !== null ? planDetails(visiblePlan, true) : null}
+      {checkpointPlan?.revisionId === standard.revisionId && checkpointPlan.result !== null
+        ? planDetails(checkpointPlan.result, checkpointPlan.prepared)
+        : null}
       {checkpointPlan?.revisionId === standard.revisionId && checkpointPlan.result === null ? <p>{labels.noSaved}</p> : null}
-      {visiblePlan === null && currentPlan?.revisionId === standard.revisionId && currentPlan.ordinal === ordinal && currentPlan.result !== null ? (
-        <PlanDetails result={currentPlan.result} locale={locale} prepared={false} />
-      ) : null}
+      {visiblePlan === null && currentPlan?.revisionId === standard.revisionId && currentPlan.ordinal === ordinal && currentPlan.result !== null
+        ? planDetails(currentPlan.result, false)
+        : null}
       {currentPlan?.revisionId === standard.revisionId && currentPlan.ordinal === ordinal && currentPlan.result === null ? <p>{labels.noSaved}</p> : null}
     </section>
   );

@@ -31,6 +31,22 @@ export const EVIDENCE_ANSWER_STRINGS = {
     zh: '授权判断标准提取',
     en: 'Grant judgment-standard extraction',
   },
+  settingsJudgmentReviewGrantRequired: {
+    zh: '远程判断复盘尚未授权：',
+    en: 'Remote judgment review is not authorized:',
+  },
+  settingsJudgmentReviewGrantAction: {
+    zh: '授权判断复盘',
+    en: 'Grant judgment review',
+  },
+  settingsExternalEvidenceRelevanceGrantRequired: {
+    zh: '远程网页证据关联判断尚未授权：',
+    en: 'Remote Web evidence relevance assessment is not authorized:',
+  },
+  settingsExternalEvidenceRelevanceGrantAction: {
+    zh: '授权网页证据关联判断',
+    en: 'Grant Web evidence relevance assessment',
+  },
   settingsEvidenceAnswerQualificationTitle: {
     zh: '证据回答资格',
     en: 'Evidence answer qualification',

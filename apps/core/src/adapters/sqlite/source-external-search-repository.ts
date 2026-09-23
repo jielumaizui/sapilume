@@ -1,0 +1,766 @@
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { ExternalEvidenceQueryPlan } from '../../modules/cognition/external-evidence-query-plan.js';
+import type { EvidenceGapRecord } from '../../modules/cognition/evidence-gap-contract.js';
+import type { ExternalSearchAuthorization } from '../../modules/data-lifecycle/external-search-authorization.js';
+import {
+  ExternalEvidenceSearchResultSchema,
+  type ExternalEvidenceAttemptState,
+  type ExternalEvidenceBudgetLimits,
+  type ExternalEvidenceSearchAttempt,
+  type ExternalEvidenceSearchClaim,
+  type ExternalEvidenceSearchOperation,
+  type ExternalEvidenceSearchOperationState,
+  type ExternalEvidenceSearchResult,
+} from '../../modules/source-evidence/external-evidence-search.js';
+import type { ExternalSearchProfile } from '../../modules/user-control/external-search-profile-contract.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import type { SqliteDatabase } from './database.js';
+import { ExternalEvidenceSearchConflict, utcDay, utcMonth } from './source-external-search-budget-store.js';
+import { SqliteExternalSearchClaimStore } from './source-external-search-claim-store.js';
+import { decodeAttempt, decodeOperation, type AttemptRow, type OperationRow, type ResultRow } from './source-external-search-row-codec.js';
+
+export { ExternalEvidenceSearchConflict, type ExternalSearchBudgetAvailability } from './source-external-search-budget-store.js';
+
+const SearchSendSnapshot = z
+  .object({
+    planId: z.string().min(1),
+    roundOrdinal: z.number().int().min(1).max(2),
+    queryDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    maxResults: z.literal(5),
+  })
+  .strict();
+const FetchSendSnapshot = z
+  .object({
+    resultId: z.string().uuid(),
+    url: z.string().url(),
+    maximumBytes: z.number().int().positive(),
+  })
+  .strict();
+
+function budgetLimits(profile: ExternalSearchProfile): ExternalEvidenceBudgetLimits {
+  return {
+    automaticDailyRequests: profile.automaticSearchDailyLimit,
+    automaticMonthlyCredits: profile.automaticSearchMonthlyCreditLimit,
+    totalDailyRequests: profile.totalSearchDailyLimit,
+    totalMonthlyCredits: profile.totalSearchMonthlyCreditLimit,
+    monthlyReserveCredits: profile.monthlyReserveCreditFloor,
+    fetchDailyRequests: profile.fetchRequestDailyLimit,
+    fetchDailyBytes: profile.byteDailyLimit,
+    knownCostDailyMicrousd: Math.round(profile.knownCostDailyLimitUsd * 1_000_000),
+  };
+}
+
+export interface ExternalSearchExecutionSnapshot {
+  readonly operation: ExternalEvidenceSearchOperation;
+  readonly userId: string;
+  readonly credentialRef: string;
+  readonly claimToken: string | null;
+  readonly leaseUntilMs: number | null;
+  readonly reservedSearchRequests: number;
+  readonly reservedSearchCredits: number;
+  readonly reservedFetchRequests: number;
+  readonly reservedFetchBytes: number;
+}
+
+/** SourceEvidence's single SQLite owner for operation, attempt, usage and circuit facts. */
+export class SqliteSourceExternalSearchRepository extends SqliteExternalSearchClaimStore {
+  constructor(db: SqliteDatabase) {
+    super(db);
+  }
+
+  transact<T>(operation: () => T): T {
+    return this.db.transaction(operation);
+  }
+
+  createOperation(input: {
+    readonly userId: string;
+    readonly gap: EvidenceGapRecord;
+    readonly plan: ExternalEvidenceQueryPlan;
+    readonly profile: ExternalSearchProfile;
+    readonly authorization: ExternalSearchAuthorization;
+    readonly credentialSlotOrdinal: number;
+    readonly maximumFetchBytes: number;
+    readonly automatic: boolean;
+    readonly nowMs: number;
+  }): ExternalEvidenceSearchOperation {
+    return this.db.transaction(() => {
+      const existing = this.db.get<OperationRow>(
+        'SELECT * FROM se_external_search_operations WHERE gap_id = ? AND gap_generation = ?',
+        input.gap.gapId,
+        input.gap.generation,
+      );
+      if (existing !== undefined) {
+        const operation = decodeOperation(existing);
+        if (operation.initialPlanId !== input.plan.planId || operation.initialPlanDigest !== input.plan.canonicalDigest)
+          throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_OPERATION_CONFLICT');
+        return operation;
+      }
+      const slot = input.profile.credentialSlots.find((candidate) => candidate.ordinal === input.credentialSlotOrdinal && candidate.status === 'READY');
+      const allowance = input.profile.confirmedCreditAllowance;
+      const pool = allowance?.pools.find((candidate) => candidate.quotaPoolRef === slot?.quotaPoolRef);
+      if (
+        slot === undefined ||
+        allowance === null ||
+        pool === undefined ||
+        allowance.observedAtMs > input.nowMs ||
+        input.nowMs - allowance.observedAtMs > 86_400_000 ||
+        (pool.resetAtMs !== null && pool.resetAtMs <= input.nowMs)
+      )
+        throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
+      if (this.circuitBlocked(slot.credentialRef, slot.quotaPoolRef, input.profile.destinationFingerprint, input.nowMs))
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_CIRCUIT_OPEN');
+      this.reserveBudget({
+        userId: input.userId,
+        automatic: input.automatic,
+        profile: input.profile,
+        quotaPoolRef: slot.quotaPoolRef,
+        limits: budgetLimits(input.profile),
+        searchRequests: input.plan.maxProviderSendIntents,
+        searchCredits: input.plan.maxProviderSendIntents,
+        fetchRequests: input.plan.maxFetches,
+        fetchBytes: input.maximumFetchBytes,
+        nowMs: input.nowMs,
+      });
+      const operationId = randomUUID();
+      this.db.run(
+        `INSERT INTO se_external_search_operations (
+           operation_id, user_id, trigger_kind, priority_rank, status,
+           gap_id, gap_generation, judgment_revision_id, checkpoint_id,
+           initial_plan_id, initial_plan_digest, current_plan_id, current_plan_digest,
+           current_plan_generation, round_cursor, causal_root_ref, auto_search_depth,
+           profile_id, profile_generation, destination_fingerprint, credential_ref,
+           credential_slot_ordinal, quota_pool_ref, authorization_id, authorization_generation,
+           search_permission_id, fetch_permission_id, data_permission_generation,
+           deletion_generation, restore_epoch, reserved_search_requests,
+           reserved_search_credits, reserved_fetch_requests, reserved_fetch_bytes,
+           reserved_cost_microusd, maximum_fetch_bytes, budget_day_key, budget_month_key,
+           not_before_ms, generation, created_at_ms, updated_at_ms
+         ) VALUES (?, ?, ?, ?, 'QUEUED', ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, 1, ?, ?)`,
+        operationId,
+        input.userId,
+        input.automatic ? 'AUTOMATIC_CHECKPOINT' : 'USER_REQUEST',
+        input.automatic ? (input.gap.requirement.role === 'CHALLENGE' ? 1 : 2) : 0,
+        input.gap.gapId,
+        input.gap.generation,
+        input.gap.target.judgmentRevisionId,
+        input.plan.checkpointId,
+        input.plan.planId,
+        input.plan.canonicalDigest,
+        input.plan.planId,
+        input.plan.canonicalDigest,
+        input.plan.planGeneration,
+        input.gap.causalRootRef,
+        input.gap.autoSearchDepth,
+        input.profile.profileId,
+        input.profile.generation,
+        input.profile.destinationFingerprint,
+        slot.credentialRef,
+        slot.ordinal,
+        slot.quotaPoolRef,
+        input.authorization.authorizationId,
+        input.authorization.generation,
+        input.authorization.searchPermissionId,
+        input.authorization.fetchPermissionId,
+        input.authorization.dataPermissionGeneration,
+        input.authorization.deletionGeneration,
+        input.authorization.restoreEpoch,
+        input.plan.maxProviderSendIntents,
+        input.plan.maxProviderSendIntents,
+        input.plan.maxFetches,
+        input.maximumFetchBytes,
+        input.maximumFetchBytes,
+        utcDay(input.nowMs),
+        utcMonth(input.nowMs),
+        input.nowMs,
+        input.nowMs,
+        input.nowMs,
+      );
+      return this.require(operationId);
+    });
+  }
+
+  readForGap(gapId: string, gapGeneration: number): ExternalEvidenceSearchOperation | null {
+    const row = this.db.get<OperationRow>('SELECT * FROM se_external_search_operations WHERE gap_id = ? AND gap_generation = ?', gapId, gapGeneration);
+    return row === undefined ? null : decodeOperation(row);
+  }
+
+  read(operationId: string): ExternalEvidenceSearchOperation | null {
+    const row = this.db.get<OperationRow>('SELECT * FROM se_external_search_operations WHERE operation_id = ?', operationId);
+    return row === undefined ? null : decodeOperation(row);
+  }
+
+  executionSnapshot(operationId: string): ExternalSearchExecutionSnapshot | null {
+    const row = this.db.get<OperationRow>('SELECT * FROM se_external_search_operations WHERE operation_id = ?', operationId);
+    return row === undefined
+      ? null
+      : {
+          operation: decodeOperation(row),
+          userId: row.user_id,
+          credentialRef: row.credential_ref,
+          claimToken: row.claim_token,
+          leaseUntilMs: row.lease_until_ms,
+          reservedSearchRequests: row.reserved_search_requests,
+          reservedSearchCredits: row.reserved_search_credits,
+          reservedFetchRequests: row.reserved_fetch_requests,
+          reservedFetchBytes: row.reserved_fetch_bytes,
+        };
+  }
+
+  reserveAttempt(input: {
+    readonly claim: ExternalEvidenceSearchClaim;
+    readonly kind: 'SEARCH' | 'FETCH';
+    readonly roundOrdinal: 1 | 2;
+    readonly resultId: string | null;
+    readonly requestDigest: string;
+    readonly destination: Readonly<Record<string, unknown>>;
+    readonly reservedBytes: number;
+    readonly nowMs: number;
+  }): ExternalEvidenceSearchAttempt {
+    return this.db.transaction(() => {
+      const operation = this.claimed(input.claim);
+      if (input.kind === 'SEARCH' && operation.operation.sendIntentCount >= 2) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_SEND_LIMIT');
+      if (input.kind === 'FETCH' && (input.resultId === null || operation.operation.fetchCount >= 5))
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_FETCH_LIMIT');
+      const attemptId = randomUUID();
+      const requestIdentity = randomUUID();
+      this.db.run(
+        `INSERT INTO se_external_search_attempts (
+           attempt_id, operation_id, attempt_kind, round_ordinal, result_id,
+           request_identity, state, request_digest, destination_json,
+           credential_ref, credential_slot_ordinal, quota_pool_ref,
+           reserved_credits, reserved_requests, reserved_bytes, created_at_ms
+         ) VALUES (?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+        attemptId,
+        input.claim.operationId,
+        input.kind,
+        input.roundOrdinal,
+        input.resultId,
+        requestIdentity,
+        input.requestDigest,
+        canonicalJsonScj1(input.destination),
+        input.kind === 'SEARCH' ? operation.credentialRef : null,
+        input.kind === 'SEARCH' ? operation.operation.credentialSlotOrdinal : null,
+        input.kind === 'SEARCH' ? operation.operation.quotaPoolRef : null,
+        input.kind === 'SEARCH' ? 1 : 0,
+        input.reservedBytes,
+        input.nowMs,
+      );
+      return this.requireAttempt(attemptId);
+    });
+  }
+
+  markSendIntentDurable(input: {
+    readonly claim: ExternalEvidenceSearchClaim;
+    readonly attemptId: string;
+    readonly inputSnapshot: z.infer<typeof SearchSendSnapshot> | z.infer<typeof FetchSendSnapshot>;
+    readonly nowMs: number;
+    readonly validate?: ((operation: ExternalSearchExecutionSnapshot, attempt: ExternalEvidenceSearchAttempt) => void) | undefined;
+  }): ExternalEvidenceSearchAttempt {
+    return this.db.transaction(() => {
+      const operation = this.claimed(input.claim);
+      const attempt = this.requireAttempt(input.attemptId);
+      if (attempt.operationId !== input.claim.operationId || attempt.state !== 'RESERVED')
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
+      let snapshotJson: string;
+      if (attempt.attemptKind === 'SEARCH') {
+        const snapshot = SearchSendSnapshot.parse(input.inputSnapshot);
+        if (snapshot.roundOrdinal !== attempt.roundOrdinal || snapshot.queryDigest !== attempt.requestDigest)
+          throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
+        snapshotJson = canonicalJsonScj1(snapshot);
+      } else {
+        const snapshot = FetchSendSnapshot.parse(input.inputSnapshot);
+        if (snapshot.resultId !== attempt.resultId || snapshot.maximumBytes !== attempt.reservedBytes)
+          throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
+        snapshotJson = canonicalJsonScj1(snapshot);
+      }
+      input.validate?.(operation, attempt);
+      const reservation = this.db.get<{ budget_day_key: string; budget_month_key: string }>(
+        'SELECT budget_day_key, budget_month_key FROM se_external_search_operations WHERE operation_id = ?',
+        input.claim.operationId,
+      );
+      const budget = this.db.get<{
+        day_key: string;
+        month_key: string;
+        last_observed_at_ms: number;
+        total_day_reserved: number;
+        total_month_reserved: number;
+        fetch_day_reserved: number;
+        fetch_bytes_reserved: number;
+      }>(
+        `SELECT day_key, month_key, last_observed_at_ms, total_day_reserved,
+                total_month_reserved, fetch_day_reserved, fetch_bytes_reserved
+         FROM se_external_search_budget_buckets WHERE user_id = ?`,
+        operation.userId,
+      );
+      if (
+        reservation?.budget_day_key !== utcDay(input.nowMs) ||
+        reservation.budget_month_key !== utcMonth(input.nowMs) ||
+        budget?.day_key !== utcDay(input.nowMs) ||
+        budget.month_key !== utcMonth(input.nowMs) ||
+        budget.last_observed_at_ms > input.nowMs ||
+        budget.total_day_reserved < operation.reservedSearchRequests ||
+        budget.total_month_reserved < operation.reservedSearchCredits ||
+        budget.fetch_day_reserved < operation.reservedFetchRequests ||
+        budget.fetch_bytes_reserved < operation.reservedFetchBytes
+      )
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_BUDGET_STALE');
+      if (attempt.attemptKind === 'SEARCH') {
+        const pool = this.db.get<{
+          profile_generation: number;
+          allowance_observed_at_ms: number;
+          reset_at_ms: number | null;
+          reserved_credits: number;
+        }>(
+          `SELECT profile_generation, allowance_observed_at_ms, reset_at_ms, reserved_credits
+           FROM se_external_search_pool_usage WHERE user_id = ? AND quota_pool_ref = ?`,
+          operation.userId,
+          operation.operation.quotaPoolRef,
+        );
+        if (
+          pool?.profile_generation !== operation.operation.profileGeneration ||
+          pool.allowance_observed_at_ms > input.nowMs ||
+          input.nowMs - pool.allowance_observed_at_ms > 86_400_000 ||
+          (pool.reset_at_ms !== null && pool.reset_at_ms <= input.nowMs) ||
+          pool.reserved_credits < operation.reservedSearchCredits ||
+          this.circuitBlocked(operation.credentialRef, operation.operation.quotaPoolRef, operation.operation.destinationFingerprint, input.nowMs)
+        )
+          throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_STALE');
+      }
+      const changed = this.db.run(
+        `UPDATE se_external_search_attempts
+         SET state = 'SEND_INTENT_DURABLE', input_snapshot_json = ?, intent_at_ms = ?
+         WHERE attempt_id = ? AND state = 'RESERVED'`,
+        snapshotJson,
+        input.nowMs,
+        input.attemptId,
+      ).changes;
+      if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
+      this.db.run(
+        `UPDATE se_external_search_operations
+         SET send_intent_count = send_intent_count + ?, fetch_count = fetch_count + ?,
+             status = ?, generation = generation + 1, updated_at_ms = ?
+         WHERE operation_id = ? AND claim_token = ?`,
+        attempt.attemptKind === 'SEARCH' ? 1 : 0,
+        attempt.attemptKind === 'FETCH' ? 1 : 0,
+        attempt.attemptKind === 'FETCH' ? 'FETCHING' : operation.operation.status,
+        input.nowMs,
+        input.claim.operationId,
+        input.claim.claimToken,
+      );
+      return this.requireAttempt(input.attemptId);
+    });
+  }
+
+  adoptSuccessor(input: {
+    readonly claim: ExternalEvidenceSearchClaim;
+    readonly expectedCurrentPlanGeneration: 1;
+    readonly plan: ExternalEvidenceQueryPlan;
+    readonly roundOneResultSetDigest: string;
+    readonly nowMs: number;
+  }): ExternalEvidenceSearchOperation {
+    return this.db.transaction(() => {
+      const current = this.claimed(input.claim).operation;
+      if (
+        current.currentPlanGeneration !== input.expectedCurrentPlanGeneration ||
+        input.plan.planGeneration !== 2 ||
+        input.plan.parentPlanRef !== current.currentPlanId ||
+        input.plan.gapId !== current.gapId ||
+        input.plan.gapGeneration !== current.gapGeneration ||
+        input.plan.rounds[1].prerequisiteRoundRef !== input.roundOneResultSetDigest
+      )
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_PLAN_STALE');
+      const changed = this.db.run(
+        `UPDATE se_external_search_operations
+         SET current_plan_id = ?, current_plan_digest = ?, current_plan_generation = 2,
+             round_cursor = 2, result_set_digest = ?, status = 'SEARCHING', wait_reason = NULL,
+             generation = generation + 1, updated_at_ms = ?
+         WHERE operation_id = ? AND claim_token = ? AND current_plan_generation = 1`,
+        input.plan.planId,
+        input.plan.canonicalDigest,
+        input.roundOneResultSetDigest,
+        input.nowMs,
+        input.claim.operationId,
+        input.claim.claimToken,
+      ).changes;
+      if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_PLAN_STALE');
+      return this.require(input.claim.operationId);
+    });
+  }
+
+  markSent(input: {
+    readonly attemptId: string;
+    readonly acceptedInputCut: Readonly<Record<string, unknown>>;
+    readonly sentAtMs: number;
+  }): ExternalEvidenceSearchAttempt {
+    const changed = this.db.run(
+      `UPDATE se_external_search_attempts
+       SET state = 'SENT', accepted_input_cut_json = ?, sent_at_ms = ?
+       WHERE attempt_id = ? AND state = 'SEND_INTENT_DURABLE'`,
+      canonicalJsonScj1(input.acceptedInputCut),
+      input.sentAtMs,
+      input.attemptId,
+    ).changes;
+    if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
+    return this.requireAttempt(input.attemptId);
+  }
+
+  settleAttempt(input: {
+    readonly attemptId: string;
+    readonly state: Extract<ExternalEvidenceAttemptState, 'SUCCEEDED' | 'FAILED_RETRYABLE' | 'FAILED_TERMINAL' | 'SENT_UNKNOWN'>;
+    readonly actualCredits: number | null;
+    readonly actualBytes: number | null;
+    readonly knownCostMicrousd: number | null;
+    readonly responseStatus: number | null;
+    readonly responseDigest: string | null;
+    readonly errorCode: string | null;
+    readonly settledAtMs: number;
+  }): ExternalEvidenceSearchAttempt {
+    const attempt = this.requireAttempt(input.attemptId);
+    if (!['SEND_INTENT_DURABLE', 'SENT'].includes(attempt.state)) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
+    const cut = attempt.acceptedInputCut ?? {};
+    const changed = this.db.run(
+      `UPDATE se_external_search_attempts
+       SET state = ?, accepted_input_cut_json = ?, actual_credits = ?, actual_bytes = ?,
+           known_cost_microusd = ?, response_status = ?, response_digest = ?,
+           error_code = ?, settled_at_ms = ?
+       WHERE attempt_id = ? AND state IN ('SEND_INTENT_DURABLE', 'SENT')`,
+      input.state,
+      canonicalJsonScj1(cut),
+      input.actualCredits,
+      input.actualBytes,
+      input.knownCostMicrousd,
+      input.responseStatus,
+      input.responseDigest,
+      input.errorCode,
+      input.settledAtMs,
+      input.attemptId,
+    ).changes;
+    if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
+    return this.requireAttempt(input.attemptId);
+  }
+
+  cancelReservedAttempt(attemptId: string, nowMs: number): ExternalEvidenceSearchAttempt {
+    const changed = this.db.run(
+      `UPDATE se_external_search_attempts SET state = 'CANCELLED_BEFORE_SEND', settled_at_ms = ?
+       WHERE attempt_id = ? AND state = 'RESERVED'`,
+      nowMs,
+      attemptId,
+    ).changes;
+    if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
+    return this.requireAttempt(attemptId);
+  }
+
+  saveResults(operationId: string, roundOrdinal: 1 | 2, results: readonly ExternalEvidenceSearchResult[]): void {
+    this.db.transaction(() => {
+      for (const result of results) {
+        ExternalEvidenceSearchResultSchema.parse(result);
+        if (result.operationId !== operationId || result.roundOrdinal !== roundOrdinal)
+          throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_RESULT_CONFLICT');
+        this.db.run(
+          `INSERT INTO se_external_search_results (
+             result_id, operation_id, round_ordinal, result_ordinal, title, canonical_url,
+             published_at_ms, provider_score, metadata_digest,
+             provenance_group_key, fetch_state, rejection_reason, created_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          result.resultId,
+          result.operationId,
+          result.roundOrdinal,
+          result.resultOrdinal,
+          result.title,
+          result.canonicalUrl,
+          result.publishedAtMs,
+          result.providerScore,
+          result.metadataDigest,
+          result.provenanceGroupKey,
+          result.fetchState,
+          result.rejectionReason,
+          result.createdAtMs,
+        );
+      }
+      this.db.run(
+        `UPDATE se_external_search_operations
+         SET metadata_result_count = metadata_result_count + ?, generation = generation + 1, updated_at_ms = ?
+         WHERE operation_id = ?`,
+        results.length,
+        Date.now(),
+        operationId,
+      );
+    });
+  }
+
+  listResults(operationId: string): readonly ExternalEvidenceSearchResult[] {
+    return this.db
+      .all<ResultRow>('SELECT * FROM se_external_search_results WHERE operation_id = ? ORDER BY round_ordinal, result_ordinal', operationId)
+      .map((row) =>
+        ExternalEvidenceSearchResultSchema.parse({
+          resultId: row.result_id,
+          operationId: row.operation_id,
+          roundOrdinal: row.round_ordinal,
+          resultOrdinal: row.result_ordinal,
+          title: row.title,
+          canonicalUrl: row.canonical_url,
+          publishedAtMs: row.published_at_ms,
+          providerScore: row.provider_score,
+          metadataDigest: row.metadata_digest,
+          provenanceGroupKey: row.provenance_group_key,
+          fetchState: row.fetch_state,
+          rejectionReason: row.rejection_reason,
+          createdAtMs: row.created_at_ms,
+        }),
+      );
+  }
+
+  settleResult(resultId: string, fetchState: 'FETCHED' | 'REJECTED' | 'FAILED', reason: string | null): void {
+    const changed = this.db.run(
+      `UPDATE se_external_search_results SET fetch_state = ?, rejection_reason = ?
+       WHERE result_id = ? AND fetch_state = 'NOT_ATTEMPTED'`,
+      fetchState,
+      reason,
+      resultId,
+    ).changes;
+    if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_RESULT_STALE');
+  }
+
+  markQualifyingSource(operationId: string, nowMs: number): void {
+    this.db.run(
+      `UPDATE se_external_search_operations
+       SET readable_source_count = min(5, (SELECT count(*) FROM se_web_source_receipts WHERE operation_id = ?)),
+           generation = generation + 1, updated_at_ms = ?
+       WHERE operation_id = ?`,
+      operationId,
+      nowMs,
+      operationId,
+    );
+  }
+
+  finishOperation(input: {
+    readonly claim: ExternalEvidenceSearchClaim;
+    readonly status: Extract<ExternalEvidenceSearchOperationState, 'COMPLETED' | 'PARTIAL' | 'FAILED' | 'RECONCILING'>;
+    readonly reason: string;
+    readonly resultSetDigest: string | null;
+    readonly nowMs: number;
+  }): ExternalEvidenceSearchOperation {
+    return this.db.transaction(() => {
+      this.claimed(input.claim);
+      const changed = this.db.run(
+        `UPDATE se_external_search_operations
+         SET status = ?, wait_reason = NULL, terminal_reason = ?, result_set_digest = ?, claim_token = NULL,
+             claimed_at_ms = NULL, lease_until_ms = NULL, generation = generation + 1,
+             updated_at_ms = ? WHERE operation_id = ? AND claim_token = ?`,
+        input.status,
+        input.reason,
+        input.resultSetDigest,
+        input.nowMs,
+        input.claim.operationId,
+        input.claim.claimToken,
+      ).changes;
+      if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_CLAIM_STALE');
+      this.reconcileBudget(input.claim.operationId, input.nowMs);
+      return this.require(input.claim.operationId);
+    });
+  }
+
+  deferClaim(input: {
+    readonly claim: ExternalEvidenceSearchClaim;
+    readonly notBeforeMs: number | null;
+    readonly waitReason: 'PROVIDER_RATE_LIMITED' | 'ALL_QUOTA_POOLS_EXHAUSTED';
+    readonly nowMs: number;
+  }): void {
+    this.db.transaction(() => {
+      this.claimed(input.claim);
+      if (input.notBeforeMs !== null && input.notBeforeMs <= input.nowMs) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_RETRY_TIME_INVALID');
+      if (input.notBeforeMs === null && input.waitReason !== 'ALL_QUOTA_POOLS_EXHAUSTED')
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_RETRY_TIME_INVALID');
+      const changed = this.db.run(
+        `UPDATE se_external_search_operations
+         SET status = 'QUEUED', terminal_reason = NULL, wait_reason = ?, not_before_ms = ?, claim_token = NULL,
+             claimed_at_ms = NULL, lease_until_ms = NULL, generation = generation + 1, updated_at_ms = ?
+         WHERE operation_id = ? AND claim_token = ?`,
+        input.waitReason,
+        input.notBeforeMs,
+        input.nowMs,
+        input.claim.operationId,
+        input.claim.claimToken,
+      ).changes;
+      if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_CLAIM_STALE');
+      if (input.waitReason === 'ALL_QUOTA_POOLS_EXHAUSTED') this.reconcileBudget(input.claim.operationId, input.nowMs);
+    });
+  }
+
+  resumeQuotaWait(userId: string, profile: ExternalSearchProfile, nowMs: number): number {
+    const waiting = this.db.all<OperationRow>(
+      `SELECT * FROM se_external_search_operations
+       WHERE user_id = ? AND profile_id = ? AND profile_generation = ? AND restore_epoch = ?
+         AND status = 'QUEUED' AND wait_reason IN ('ALL_QUOTA_POOLS_EXHAUSTED', 'PRODUCT_BUDGET_EXHAUSTED')
+       ORDER BY priority_rank, operation_seq`,
+      userId,
+      profile.profileId,
+      profile.generation,
+      profile.restoreEpoch,
+    );
+    let resumed = 0;
+    for (const row of waiting) {
+      if (row.send_intent_count >= 2 || row.reserved_search_requests !== 0 || row.maximum_fetch_bytes % 5 !== 0)
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_WAIT_CORRUPT');
+      const searchRemaining = 2 - row.send_intent_count;
+      const fetchRemaining = 5 - row.fetch_count;
+      const fetchBytes = (row.maximum_fetch_bytes / 5) * fetchRemaining;
+      try {
+        this.db.transaction(() => {
+          this.reserveBudget({
+            userId,
+            automatic: row.trigger_kind === 'AUTOMATIC_CHECKPOINT',
+            profile,
+            quotaPoolRef: row.quota_pool_ref,
+            limits: budgetLimits(profile),
+            searchRequests: searchRemaining,
+            searchCredits: searchRemaining,
+            fetchRequests: fetchRemaining,
+            fetchBytes,
+            nowMs,
+          });
+          const changed = this.db.run(
+            `UPDATE se_external_search_operations
+             SET reserved_search_requests = ?, reserved_search_credits = ?, reserved_fetch_requests = ?, reserved_fetch_bytes = ?,
+                 budget_day_key = ?, budget_month_key = ?, not_before_ms = ?, wait_reason = NULL,
+                 generation = generation + 1, updated_at_ms = ?
+             WHERE operation_id = ? AND status = 'QUEUED' AND generation = ?`,
+            searchRemaining,
+            searchRemaining,
+            fetchRemaining,
+            fetchBytes,
+            utcDay(nowMs),
+            utcMonth(nowMs),
+            nowMs,
+            nowMs,
+            row.operation_id,
+            row.generation,
+          ).changes;
+          if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_WAIT_STALE');
+        });
+        resumed++;
+      } catch (error) {
+        if (!(error instanceof ExternalEvidenceSearchConflict)) throw error;
+        if (error.code === 'PROVIDER_POOL_ALLOWANCE_EXHAUSTED') continue;
+        if (error.code !== 'PRODUCT_BUDGET_EXHAUSTED') throw error;
+        this.db.run(
+          `UPDATE se_external_search_operations SET wait_reason = 'PRODUCT_BUDGET_EXHAUSTED', updated_at_ms = ?
+           WHERE operation_id = ? AND status = 'QUEUED'`,
+          nowMs,
+          row.operation_id,
+        );
+      }
+    }
+    return resumed;
+  }
+
+  failClaim(claim: ExternalEvidenceSearchClaim, errorCode: string, nowMs: number): void {
+    this.db.transaction(() => {
+      const current = this.executionSnapshot(claim.operationId);
+      if (current?.claimToken !== claim.claimToken) return;
+      this.cancelReservedAttempts(claim.operationId, nowMs);
+      const uncertain = this.db.get(
+        `SELECT 1 FROM se_external_search_attempts
+         WHERE operation_id = ? AND state IN ('SEND_INTENT_DURABLE', 'SENT') LIMIT 1`,
+        claim.operationId,
+      );
+      const status = uncertain === undefined ? 'FAILED' : 'RECONCILING';
+      this.db.run(
+        `UPDATE se_external_search_attempts
+         SET state = 'SENT_UNKNOWN', accepted_input_cut_json = coalesce(accepted_input_cut_json, '{}'),
+             error_code = ?, settled_at_ms = ?
+         WHERE operation_id = ? AND state IN ('SEND_INTENT_DURABLE', 'SENT')`,
+        errorCode,
+        nowMs,
+        claim.operationId,
+      );
+      this.db.run(
+        `UPDATE se_external_search_operations
+         SET status = ?, wait_reason = NULL, terminal_reason = ?, claim_token = NULL, claimed_at_ms = NULL,
+             lease_until_ms = NULL, generation = generation + 1, updated_at_ms = ?
+         WHERE operation_id = ? AND claim_token = ?`,
+        status,
+        errorCode,
+        nowMs,
+        claim.operationId,
+        claim.claimToken,
+      );
+      this.reconcileBudget(claim.operationId, nowMs);
+    });
+  }
+
+  cancelQueuedAndReserved(reason: string, nowMs: number): number {
+    return this.db.transaction(() => {
+      const rows = this.db.all<{ operation_id: string }>(
+        `SELECT operation_id FROM se_external_search_operations
+         WHERE status = 'QUEUED' OR (status IN ('SEARCHING', 'FETCHING') AND send_intent_count = 0)`,
+      );
+      for (const { operation_id: operationId } of rows) {
+        this.cancelReservedAttempts(operationId, nowMs);
+        this.db.run(
+          `UPDATE se_external_search_operations
+           SET status = 'CANCELLED', wait_reason = NULL, terminal_reason = ?, claim_token = NULL,
+               claimed_at_ms = NULL, lease_until_ms = NULL, generation = generation + 1,
+               updated_at_ms = ? WHERE operation_id = ?`,
+          reason,
+          nowMs,
+          operationId,
+        );
+        this.reconcileBudget(operationId, nowMs);
+      }
+      return rows.length;
+    });
+  }
+
+  invalidateUnsentAuthorization(authorizationId: string, nowMs: number): number {
+    return this.db.transaction(() => {
+      const rows = this.db.all<{ operation_id: string }>(
+        `SELECT operation_id FROM se_external_search_operations
+         WHERE authorization_id = ? AND send_intent_count = 0
+           AND status IN ('QUEUED', 'SEARCHING', 'FETCHING')`,
+        authorizationId,
+      );
+      for (const { operation_id: operationId } of rows) {
+        this.db.run(
+          `UPDATE se_external_search_operations
+           SET status = 'INVALIDATED', wait_reason = NULL, terminal_reason = 'AUTHORIZATION_REVOKED',
+               claim_token = NULL, claimed_at_ms = NULL, lease_until_ms = NULL,
+               generation = generation + 1, updated_at_ms = ? WHERE operation_id = ?`,
+          nowMs,
+          operationId,
+        );
+        this.reconcileBudget(operationId, nowMs);
+      }
+      return rows.length;
+    });
+  }
+
+  listAttempts(operationId: string): readonly ExternalEvidenceSearchAttempt[] {
+    return this.db.all<AttemptRow>('SELECT * FROM se_external_search_attempts WHERE operation_id = ? ORDER BY attempt_seq', operationId).map(decodeAttempt);
+  }
+
+  private claimed(claim: ExternalEvidenceSearchClaim): ExternalSearchExecutionSnapshot {
+    const operation = this.executionSnapshot(claim.operationId);
+    if (
+      operation === null ||
+      operation.claimToken !== claim.claimToken ||
+      operation.leaseUntilMs !== claim.leaseUntilMs ||
+      !['SEARCHING', 'FETCHING'].includes(operation.operation.status)
+    )
+      throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_CLAIM_STALE');
+    return operation;
+  }
+
+  private require(operationId: string): ExternalEvidenceSearchOperation {
+    const operation = this.read(operationId);
+    if (operation === null) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_OPERATION_MISSING');
+    return operation;
+  }
+
+  private requireAttempt(attemptId: string): ExternalEvidenceSearchAttempt {
+    const row = this.db.get<AttemptRow>('SELECT * FROM se_external_search_attempts WHERE attempt_id = ?', attemptId);
+    if (row === undefined) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_MISSING');
+    return decodeAttempt(row);
+  }
+}

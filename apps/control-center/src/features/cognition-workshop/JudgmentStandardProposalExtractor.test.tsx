@@ -68,6 +68,7 @@ const sourceDetail = SourceDetailResponseSchema.parse({
   latestRevision: { sourceRevisionId: 'revision-1', revisionSeq: 1, revisionKind: 'USER_COMMAND_RECORDED', receivedAtMs: 1 },
   representation: null,
   conversation: null,
+  web: null,
   spans: [
     {
       evidenceSpanId: 'span-1',

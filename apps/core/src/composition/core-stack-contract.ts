@@ -11,6 +11,7 @@ import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline
 import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
 import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
 import type { ModelTransport } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import type { PublicWebTransport } from '../adapters/external-search/public-web-transport.js';
 import type { HermesHistorySource } from '../adapters/hermes/hermes-conversation-history-reader.js';
 import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
 import type { OpenClawHistorySource } from '../adapters/openclaw/openclaw-conversation-history-reader.js';
@@ -112,6 +113,7 @@ export interface CoreStack extends CoreStackLifecycle {
   externalSearchProfile: import('../application/external-search-profile-command.js').ExternalSearchProfileCommand;
   externalSearchAuthorization: import('../application/external-search-authorization-command.js').ExternalSearchAuthorizationCommand;
   externalEvidenceRequest: import('../application/external-evidence-request-command.js').ExternalEvidenceRequestCommand;
+  externalEvidenceSearch: import('../application/external-evidence-search-command.js').ExternalEvidenceSearchCommand;
   cognitionQuality: CognitionQuality;
   context: Context;
   contextConfiguration: ContextConfiguration;
@@ -184,6 +186,8 @@ export interface CoreStackDeps {
   readonly openClawHistorySource?: OpenClawHistorySource | undefined;
   /** Production uses global fetch; the loopback HTTPS harness injects this seam. */
   readonly modelTransport?: ModelTransport | undefined;
+  /** Production uses the guarded Node HTTPS transport; tests may inject a local synthetic transport. */
+  readonly publicWebTransport?: PublicWebTransport | undefined;
   /** Platform composition owns lifecycle capabilities; the shared stack never downcasts its database. */
   readonly createLifecycle?: CoreStackLifecycleFactory | undefined;
   readonly readerCancellationSettlementMs?: number | undefined;

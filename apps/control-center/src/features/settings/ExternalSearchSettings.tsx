@@ -88,6 +88,20 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
     }
   };
 
+  const refreshAllowance = async () => {
+    if (busy || profile === null) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setProfile(await judgmentClient.refreshExternalSearchAllowance(profile.generation));
+      setPreconditions(await judgmentClient.externalSearchPreconditions());
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const approve = async () => {
     if (busy || profile === null || preconditions?.profileGeneration === null || preconditions?.profileGeneration === undefined) return;
     setBusy(true);
@@ -144,13 +158,16 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
     commandId.current = crypto.randomUUID();
     setGapKinds((current) => (current.includes(kind) ? current.filter((item) => item !== kind) : [...current, kind]));
   };
+  const verifiedBalance =
+    profile?.confirmedCreditAllowance?.pools.map((pool) => `${pool.quotaPoolRef} ${pool.remainingCredits} credits`).join(locale === 'zh' ? '；' : '; ') ?? '';
+
   return (
     <section className={styles.card} aria-labelledby="external-search-setup-heading">
       <h2 id="external-search-setup-heading">{locale === 'zh' ? 'Tavily 外部证据配置与授权' : 'Tavily external evidence setup'}</h2>
       <p>
         {locale === 'zh'
-          ? 'P5-06 当前仅准备本地配置和授权；搜索与抓取仍不可达，不会产生真实调用或费用。'
-          : 'P5-06 currently prepares local setup and authorization only. Search and fetch are unreachable; no real request or charge occurs.'}
+          ? '保存配置和授权本身不会发送请求。只有合资格缺口、逐次确认的公开问题和已核实额度同时满足，才能启动搜索与抓取。'
+          : 'Saving this setup does not send a request. Search and fetch require an eligible gap, approved public question, and verified allowance.'}
       </p>
       <p>
         {locale === 'zh'
@@ -233,15 +250,25 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
         </div>
       </div>
       {profile !== null ? (
-        <ul aria-label={locale === 'zh' ? '已保存的凭据槽' : 'Saved credential slots'}>
-          {profile.credentialSlots.map((slot) => (
-            <li key={slot.ordinal}>
-              {locale === 'zh'
-                ? `槽位 ${slot.ordinal}：${slot.status === 'READY' ? '就绪' : '需重新绑定'} · 额度池 ${slot.quotaPoolRef}`
-                : `Slot ${slot.ordinal}: ${slot.status === 'READY' ? 'ready' : 'needs rebind'} · quota pool ${slot.quotaPoolRef}`}
-            </li>
-          ))}
-        </ul>
+        <div>
+          <ul aria-label={locale === 'zh' ? '已保存的凭据槽' : 'Saved credential slots'}>
+            {profile.credentialSlots.map((slot) => (
+              <li key={slot.ordinal}>
+                {locale === 'zh'
+                  ? `槽位 ${slot.ordinal}：${slot.status === 'READY' ? '就绪' : '需重新绑定'} · 额度池 ${slot.quotaPoolRef}`
+                  : `Slot ${slot.ordinal}: ${slot.status === 'READY' ? 'ready' : 'needs rebind'} · quota pool ${slot.quotaPoolRef}`}
+              </li>
+            ))}
+          </ul>
+          <button type="button" disabled={busy || profile.credentialSlots.some((slot) => slot.status !== 'READY')} onClick={() => void refreshAllowance()}>
+            {locale === 'zh' ? '向 Tavily 查询额度' : 'Check allowance with Tavily'}
+          </button>
+          {profile.confirmedCreditAllowance === null ? null : (
+            <p role="status">
+              {locale === 'zh' ? `已核验余额：${verifiedBalance}。精确重置时间未知。` : `Verified balance: ${verifiedBalance}. Exact reset time is unknown.`}
+            </p>
+          )}
+        </div>
       ) : null}
       <p>
         {locale === 'zh'
@@ -255,17 +282,25 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
       </p>
       <p>
         {locale === 'zh'
-          ? '服务额度、实际余额、费用与下次重置时间尚未经提供方验证，不能据此启动搜索。'
-          : 'Provider allowance, actual balance, cost and next reset are unverified; search cannot start from this setup.'}
+          ? '保存配置不会查询额度；上方按钮会向 Tavily 发送 API key 作只读查询。查询会更新配置版本，已有外发授权需重新批准。费用与精确重置时间仍未知。'
+          : [
+              'Saving does not check allowance. The button sends the API key to Tavily for a read-only check.',
+              'Refreshing changes the profile generation, so existing disclosure approval must be renewed.',
+              'Cost and exact reset time remain unknown.',
+            ].join(' ')}
       </p>
       <p>
         {locale === 'zh'
-          ? 'Tavily API 与费用合同仅有 2026-09-20 历史快照；真实发送前必须重核。真实调用尚未授权。'
-          : 'Tavily API and pricing contract: 2026-09-20 historical snapshot; recheck before real sending. Real calls are not authorized.'}
+          ? 'Tavily API 与费用合同仅有 2026-09-20 历史快照；真实发送前必须重核。保存本页不会联系 Tavily。'
+          : 'The Tavily API and pricing contract has a 2026-09-20 snapshot; recheck it before live use. Saving this page does not contact Tavily.'}
       </p>
       {authorization?.state === 'ACTIVE' ? (
         <div>
-          <p>{locale === 'zh' ? '本地授权已记录；网络执行仍不可达。' : 'Local authorization recorded; network execution remains unreachable.'}</p>
+          <p>
+            {locale === 'zh'
+              ? '本地授权已记录；只有合资格计划被明确启动后才会发送请求。'
+              : 'Local authorization recorded; no request is sent until an eligible plan is explicitly started.'}
+          </p>
           {profile?.generation !== authorization.profileGeneration || !preconditions?.profileReady ? (
             <p role="status">
               {locale === 'zh'

@@ -4,6 +4,7 @@ import type { ConfigurationStore } from '../application/configuration-store.js';
 import { ExternalSearchProfileCommand } from '../application/external-search-profile-command.js';
 import { ExternalSearchAuthorizationCommand } from '../application/external-search-authorization-command.js';
 import { ExternalEvidenceRequestCommand } from '../application/external-evidence-request-command.js';
+import { ExternalEvidenceSearchCommand } from '../application/external-evidence-search-command.js';
 import { ExternalSearchAdmissionPreview } from '../application/external-search-admission-preview.js';
 import { SqliteCognitionExternalEvidencePlanStore } from '../adapters/sqlite/cognition-external-evidence-plan-store.js';
 import { SqliteExternalSearchAuthorizationStore } from '../adapters/sqlite/data-lifecycle-external-search-authorization-store.js';
@@ -11,6 +12,7 @@ import { SqliteJudgmentStandardStore } from '../adapters/sqlite/judgment-standar
 import { SqliteCognitionEvidenceGapStore } from '../adapters/sqlite/cognition-evidence-gap-store.js';
 import { SqliteCognitionJudgmentSignalStore } from '../adapters/sqlite/cognition-judgment-signal-store.js';
 import { SqliteCognitionJudgmentReviewStore } from '../adapters/sqlite/cognition-judgment-review-store.js';
+import { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
 import { SqliteContextReviewRenderStore } from '../adapters/sqlite/context-review-render-store.js';
 import { SqliteP5InterventionBudget } from '../adapters/sqlite/p5-intervention-budget.js';
 import { JudgmentReviewCommands } from '../application/judgment-review-commands.js';
@@ -25,6 +27,13 @@ import type { P5Settings } from '../modules/user-control/p5-settings.js';
 import { ExternalSearchProfileOwner } from '../modules/user-control/external-search-profile.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { GuardedPublicWebFetchAdapter } from '../adapters/external-search/guarded-public-web-fetch-adapter.js';
+import { TavilySearchAdapter } from '../adapters/external-search/tavily-search-adapter.js';
+import type { PublicWebTransport } from '../adapters/external-search/public-web-transport.js';
+import type { OfficeParsePort } from '../modules/source-evidence/source-parsers.js';
+import { ExternalEvidenceSearchWork } from '../modules/source-evidence/external-evidence-work.js';
+import { ExternalEvidenceRelevanceAssessor } from '../modules/cognition/external-evidence-relevance-assessor.js';
+import { currentCognitionModelIdentity } from './cognition-model-resolver.js';
 
 export function buildP5Stack(input: {
   readonly database: SqliteDatabase;
@@ -36,6 +45,8 @@ export function buildP5Stack(input: {
   readonly p5Settings: P5Settings;
   readonly configurationStore: ConfigurationStore;
   readonly credentials: SecureCredentialStore;
+  readonly publicWebTransport: PublicWebTransport;
+  readonly officeParser: OfficeParsePort | null;
   readonly modelResolver: () => Promise<CognitionModelResolution | null>;
   readonly allowActiveLlm: (profileId: string, generation: number) => boolean;
 }): {
@@ -46,6 +57,8 @@ export function buildP5Stack(input: {
   readonly externalSearchProfile: ExternalSearchProfileCommand;
   readonly externalSearchAuthorization: ExternalSearchAuthorizationCommand;
   readonly externalEvidenceRequest: ExternalEvidenceRequestCommand;
+  readonly externalEvidenceSearch: ExternalEvidenceSearchCommand;
+  readonly externalEvidenceSearchWork: ExternalEvidenceSearchWork;
   readonly externalEvidencePlans: SqliteCognitionExternalEvidencePlanStore;
 } {
   const gaps = new SqliteCognitionEvidenceGapStore(input.database);
@@ -78,9 +91,13 @@ export function buildP5Stack(input: {
     dataLifecycle: input.dataLifecycle,
     userId: () => input.userControl.getState().userId,
   });
+  const tavily = new TavilySearchAdapter(input.publicWebTransport);
+  const externalSearchRepository = new SqliteSourceExternalSearchRepository(input.database);
   const externalSearchProfile = new ExternalSearchProfileCommand({
     owner: new ExternalSearchProfileOwner(input.configurationStore),
     credentials: input.credentials,
+    usage: tavily,
+    operations: externalSearchRepository,
     userControl: input.userControl,
     transact: (work) => input.database.transaction(work),
     restoreEpoch: () => {
@@ -97,8 +114,60 @@ export function buildP5Stack(input: {
     settings: input.p5Settings,
     profile: externalSearchProfile,
     userId: () => input.userControl.getState().userId,
+    operations: externalSearchRepository,
   });
-  const admission = new ExternalSearchAdmissionPreview(input.p5Settings, externalSearchProfile, externalSearchAuthorization, input.dataLifecycle);
+  const admission = new ExternalSearchAdmissionPreview(
+    input.p5Settings,
+    externalSearchProfile,
+    externalSearchAuthorization,
+    input.dataLifecycle,
+    externalSearchRepository,
+    () => input.userControl.getState().userId,
+    () => {
+      const identity = currentCognitionModelIdentity(input.userControl.listCognitionModelProfiles());
+      return identity !== null && input.allowActiveLlm(identity.profileId, identity.profileGeneration) ? identity : null;
+    },
+  );
+  const externalEvidenceRelevance = new ExternalEvidenceRelevanceAssessor({
+    plans: externalEvidencePlans,
+    searches: externalSearchRepository,
+    sourceEvidence: input.sourceEvidence,
+    dataLifecycle: input.dataLifecycle,
+    modelResolver: input.modelResolver,
+    modelProfileCurrent: (profileId, generation) =>
+      input.userControl
+        .listCognitionModelProfiles()
+        .some(
+          (profile) =>
+            profile.role === 'LLM' &&
+            profile.state === 'active' &&
+            profile.profileId === profileId &&
+            profile.generation === generation &&
+            input.allowActiveLlm(profileId, generation),
+        ),
+    userId: () => input.userControl.getState().userId,
+  });
+  const externalEvidenceSearch = new ExternalEvidenceSearchCommand({
+    db: input.database,
+    gaps,
+    plans: externalEvidencePlans,
+    relevance: externalEvidenceRelevance,
+    repository: externalSearchRepository,
+    settings: input.p5Settings,
+    profile: externalSearchProfile,
+    authorization: externalSearchAuthorization,
+    dataLifecycle: input.dataLifecycle,
+    admission,
+    userId: () => input.userControl.getState().userId,
+  });
+  const externalEvidenceSearchWork = new ExternalEvidenceSearchWork({
+    repository: externalSearchRepository,
+    access: externalEvidenceSearch,
+    sourceEvidence: input.sourceEvidence,
+    credentials: input.credentials,
+    search: tavily,
+    fetch: new GuardedPublicWebFetchAdapter(input.publicWebTransport, input.officeParser),
+  });
   return {
     judgmentStandards,
     judgmentSignals: new JudgmentSignals(input.sourceEvidence, judgmentStandards, new SqliteCognitionJudgmentSignalStore(input.database)),
@@ -115,6 +184,8 @@ export function buildP5Stack(input: {
     }),
     externalSearchProfile,
     externalSearchAuthorization,
+    externalEvidenceSearch,
+    externalEvidenceSearchWork,
     externalEvidenceRequest: new ExternalEvidenceRequestCommand({
       db: input.database,
       gaps,

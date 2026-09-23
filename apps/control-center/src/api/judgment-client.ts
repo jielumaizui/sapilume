@@ -28,6 +28,11 @@ import {
   ExternalEvidenceRequestResponseSchema,
   type JudgmentEvidenceProgress,
   JudgmentEvidenceProgressResponseSchema,
+  type StartExternalEvidenceSearchRequest,
+  type ExternalEvidenceSearchOperationResponse,
+  ExternalEvidenceSearchOperationResponseSchema,
+  type ExternalEvidenceSearchResultsResponse,
+  ExternalEvidenceSearchResultsResponseSchema,
 } from '@sapilume/core/control-center/judgment-contract';
 import { type BrowserSessionTransport, browserSessionTransport } from './transport';
 
@@ -49,6 +54,12 @@ export class JudgmentClient {
   saveExternalSearchProfile(input: SaveExternalSearchProfileRequest): Promise<ExternalSearchProfileResponse> {
     return this.transport.enqueueCommand('external-search-profile', async () =>
       ExternalSearchProfileResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/profile', input)),
+    );
+  }
+
+  refreshExternalSearchAllowance(expectedGeneration: number): Promise<ExternalSearchProfileResponse> {
+    return this.transport.enqueueCommand('external-search-profile', async () =>
+      ExternalSearchProfileResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/profile/allowance/refresh', { expectedGeneration })),
     );
   }
 
@@ -86,6 +97,39 @@ export class JudgmentClient {
   confirmAutomaticExternalEvidenceQuery(input: ConfirmAutomaticExternalEvidenceQueryRequest): Promise<ExternalEvidenceRequestResponse> {
     return this.transport.enqueueCommand(`automatic-public-query:${input.commandId}`, async () =>
       ExternalEvidenceRequestResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/automatic-query-confirmations', input)),
+    );
+  }
+
+  startExternalEvidenceSearch(input: StartExternalEvidenceSearchRequest): Promise<ExternalEvidenceSearchOperationResponse> {
+    return this.transport.enqueueCommand(`external-evidence-search:${input.gapId}:${input.gapGeneration}`, async () =>
+      ExternalEvidenceSearchOperationResponseSchema.parse(await this.transport.command('/api/v1/p5/external-search/operations', input)),
+    );
+  }
+
+  externalEvidenceSearchOperation(operationId: string, signal?: AbortSignal): Promise<ExternalEvidenceSearchOperationResponse> {
+    return this.transport.read(
+      ExternalEvidenceSearchOperationResponseSchema,
+      `/api/v1/p5/external-search/operations/${encodeURIComponent(operationId)}`,
+      undefined,
+      signal,
+    );
+  }
+
+  externalEvidenceSearchOperationForPlan(planId: string, signal?: AbortSignal): Promise<ExternalEvidenceSearchOperationResponse | null> {
+    return this.transport.read(
+      ExternalEvidenceSearchOperationResponseSchema.nullable(),
+      `/api/v1/p5/external-search/plans/${encodeURIComponent(planId)}/operation`,
+      undefined,
+      signal,
+    );
+  }
+
+  externalEvidenceSearchResults(operationId: string, signal?: AbortSignal): Promise<ExternalEvidenceSearchResultsResponse> {
+    return this.transport.read(
+      ExternalEvidenceSearchResultsResponseSchema,
+      `/api/v1/p5/external-search/operations/${encodeURIComponent(operationId)}/results`,
+      undefined,
+      signal,
     );
   }
 

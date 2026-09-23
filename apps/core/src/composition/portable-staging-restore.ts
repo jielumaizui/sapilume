@@ -36,7 +36,7 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
     SELECT schema_family AS family, payload_kind AS kind, schema_version AS version, restore_epoch AS epoch
     FROM sl_schema_metadata WHERE metadata_id = 1
   `);
-  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 48, epoch: 0 })) {
+  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 49, epoch: 0 })) {
     throw new Error('PORTABLE_STAGING_SCHEMA_INVALID');
   }
   if (
@@ -138,6 +138,13 @@ export function verifyPortableOwnerReferences(database: SqliteDatabase): void {
       + (SELECT COUNT(*) FROM se_sources AS source
          WHERE source.portable_origin_id IS NULL OR source.origin_agent_id IS NOT NULL
             OR source.connector_installation_id IS NOT NULL OR source.native_session_id IS NOT NULL)
+      + (SELECT COUNT(*) FROM se_sources AS source
+         LEFT JOIN se_portable_web_sources AS web ON web.source_id = source.source_id
+         WHERE (source.source_kind = 'WEB') <> (web.source_id IS NOT NULL))
+      + (SELECT COUNT(*) FROM se_portable_web_sources AS web
+         JOIN se_source_revisions AS revision ON revision.source_id = web.source_id
+         LEFT JOIN se_content_objects AS content ON content.content_id = revision.content_id
+         WHERE revision.revision_kind <> 'WEB_FETCH_V1' OR content.content_id IS NULL OR content.sha256 <> web.content_sha256)
       + (SELECT COUNT(*) FROM cg_cognitions AS cognition
          WHERE cognition.current_revision_id IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM cg_revisions AS revision
@@ -221,7 +228,7 @@ export async function restorePortableArchiveToStaging(input: {
       },
       signal: input.signal,
     });
-    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 48) {
+    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 49) {
       throw new Error('PORTABLE_ARCHIVE_SCHEMA_UNSUPPORTED');
     }
     sourceEvidence.finalize(archive.cutCreatedAtMs);

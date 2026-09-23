@@ -24,7 +24,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const { refresh, session } = useSession();
   const { openInspector } = useInspector();
   const locale = session?.userControl.locale ?? 'en';
-  const [kind, setKind] = useState<'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | ''>('');
+  const [kind, setKind] = useState<'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | ''>('');
   const [coverage, setCoverage] = useState<'WAITING' | 'PROCESSED' | 'FAILED' | ''>('');
   const [folderId, setFolderId] = useState('');
   const [originAgentId, setOriginAgentId] = useState('');
@@ -332,6 +332,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                 <option value="FILE">{t('sourceFile', locale)}</option>
                 <option value="VERIFIED_OBSERVATION">Verified observation</option>
                 <option value="USER_COMMAND">User command</option>
+                <option value="WEB">{t('sourceWeb', locale)}</option>
               </select>
             </label>
             <label>

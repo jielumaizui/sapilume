@@ -20,7 +20,7 @@ export interface PortableSourceOriginFact {
   readonly matchingHistoryReaderVersion: number | null;
   readonly portableOrigin?: {
     readonly previousOriginAlias: string;
-    readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND';
+    readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB';
     readonly sourceKind: SourceKind;
     readonly agentType: string | null;
     readonly surface: string | null;
@@ -37,6 +37,19 @@ export interface PortableSourceRecord {
   readonly sourceGeneration: number;
   readonly lifecycleState: SourceLifecycleState;
   readonly createdAtMs: number;
+  readonly webProvenance?: Omit<PortableWebSourceProvenanceRecord, 'sourceId'>;
+}
+
+export interface PortableWebSourceProvenanceRecord {
+  readonly sourceId: string;
+  readonly canonicalUrl: string;
+  readonly retrievedAtMs: number;
+  readonly publishedAtMs: number | null;
+  readonly author: string | null;
+  readonly publisher: string | null;
+  readonly contentSha256: string;
+  readonly expiresAtMs: number;
+  readonly provenanceGroupKey: string;
 }
 
 export interface PortableSourceRevisionRecord {

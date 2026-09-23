@@ -21,8 +21,8 @@ export class PortableExportOriginError extends Error {
 
 export interface PortableOriginDescriptor {
   readonly originAlias: string;
-  readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'COGNITION_DERIVATION';
-  readonly sourceKind: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | null;
+  readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'COGNITION_DERIVATION';
+  readonly sourceKind: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | null;
   readonly agentType: string | null;
   readonly surface: string | null;
   readonly readerVersion: number | null;
@@ -279,7 +279,6 @@ export function freezePortableExportOrigins(input: {
     sourceGenerations.set(fact.sourceId, fact.sourceGeneration);
     const portable = fact.portableOrigin ?? null;
     if (portable !== null) {
-      if (portable.sourceKind === 'WEB' || fact.sourceKind === 'WEB') fail('ORIGIN_INPUT_MISMATCH');
       const descriptor: Omit<PortableOriginDescriptor, 'originAlias'> = {
         originClass: portable.originClass,
         sourceKind: portable.sourceKind,
@@ -395,8 +394,10 @@ export function freezePortableExportOrigins(input: {
           ? ('VERIFIED_OBSERVATION' as const)
           : fact.sourceKind === 'USER_COMMAND'
             ? ('USER_COMMAND' as const)
-            : null;
-    if (originClass === null || fact.sourceKind === 'WEB') fail('ORIGIN_INPUT_MISMATCH');
+            : fact.sourceKind === 'WEB'
+              ? ('WEB' as const)
+              : null;
+    if (originClass === null) fail('ORIGIN_INPUT_MISMATCH');
     const descriptor = {
       originClass,
       sourceKind: fact.sourceKind,

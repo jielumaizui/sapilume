@@ -55,6 +55,7 @@ import {
   unicodeScalarLength,
 } from './source-evidence-values.js';
 import { SourceFileCommitService } from './source-file-commit-service.js';
+import { SourceWebCommitService } from './source-web-commit-service.js';
 import { deriveEvidenceProvenance } from './source-evidence-provenance.js';
 import { evidenceSpanView } from './source-evidence-span-view.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
@@ -77,6 +78,7 @@ export class SourceEvidence {
   readonly conversationHistory: SourceConversationHistory;
   readonly runFeedback: SourceRunFeedback;
   private readonly fileCommits: SourceFileCommitService;
+  readonly web: SourceWebCommitService;
   private exactQuoteReadTail: Promise<void> = Promise.resolve();
   private exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
 
@@ -89,6 +91,7 @@ export class SourceEvidence {
     this.connectorCapture = new SourceConnectorCapture(repository);
     this.runFeedback = new SourceRunFeedback(repository);
     this.fileCommits = new SourceFileCommitService(repository, officeParser);
+    this.web = new SourceWebCommitService(repository);
     this.conversationHistory = new SourceConversationHistory(repository, this.connectorCapture);
     this.directorySync = new SourceDirectorySync(repository, {
       prepareFile: (command) => this.prepareFileIngestion(command),
@@ -305,6 +308,7 @@ export class SourceEvidence {
   } | null {
     const source = this.repository.findSourceById(sourceId);
     if (source === null) return null;
+    if (source.sourceKind === 'WEB' && this.repository.findWebSourceReceiptBySourceId(sourceId, Date.now()) === null) return null;
     const latestRevision = this.repository.findLatestRevision(sourceId);
     const limit = input.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
@@ -388,6 +392,7 @@ export class SourceEvidence {
       readSpans: (ids) => this.read({ mode: 'EXACT_SPANS', purpose: 'AUTOMATIC_COVERAGE', evidenceSpanIds: [...ids] }).spans,
       findSource: (sourceId) => this.repository.findSourceById(sourceId),
       originRunIdForRevision: (sourceId, sourceRevisionId) => this.repository.userCommandOriginRunId(sourceId, sourceRevisionId),
+      webProvenanceForSource: (sourceId) => this.repository.findWebSourceReceiptBySourceId(sourceId, Date.now()),
     });
   }
 
@@ -770,7 +775,7 @@ export class SourceEvidence {
     content = this.repository.readContentObject(join.contentId),
     barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId),
   ): EvidenceSpanView {
-    return evidenceSpanView(join, content, barrier);
+    return evidenceSpanView(join, this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, barrier);
   }
 
   private folderName(value: string): string {

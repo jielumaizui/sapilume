@@ -12,6 +12,24 @@ const CredentialSlotSchema = z
   })
   .strict();
 
+export const ConfirmedCreditAllowanceSchema = z
+  .object({
+    observedAtMs: z.number().int().nonnegative(),
+    contractDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    pools: z
+      .array(
+        z
+          .object({
+            quotaPoolRef: z.literal('default'),
+            remainingCredits: z.number().int().nonnegative(),
+            resetAtMs: z.number().int().nonnegative().nullable(),
+          })
+          .strict(),
+      )
+      .length(1),
+  })
+  .strict();
+
 export const ExternalSearchProfileSchema = z
   .object({
     profileId: z.string().uuid(),
@@ -26,7 +44,7 @@ export const ExternalSearchProfileSchema = z
     resultHostAllowlist: z.array(z.string().min(1).max(253)).max(10),
     redirectPolicy: z.literal('SAME_ORIGIN_ONLY'),
     credentialSlots: z.array(CredentialSlotSchema).min(1).max(3),
-    confirmedCreditAllowance: z.null(),
+    confirmedCreditAllowance: ConfirmedCreditAllowanceSchema.nullable(),
     automaticSearchDailyLimit: z.literal(20),
     automaticSearchMonthlyCreditLimit: z.literal(600),
     totalSearchDailyLimit: z.literal(25),
@@ -50,6 +68,9 @@ export const ExternalSearchProfileSchema = z
       context.addIssue({ code: 'custom', path: ['resultHostAllowlist'], message: 'host allowlist cannot be empty' });
     if (profile.fetchEgressClass !== 'HOST_ALLOWLIST' && profile.resultHostAllowlist.length !== 0)
       context.addIssue({ code: 'custom', path: ['resultHostAllowlist'], message: 'public HTTPS policy has no host allowlist' });
+    const allowancePools = new Set(profile.confirmedCreditAllowance?.pools.map((pool) => pool.quotaPoolRef) ?? []);
+    if (profile.confirmedCreditAllowance !== null && profile.credentialSlots.some((slot) => !allowancePools.has(slot.quotaPoolRef)))
+      context.addIssue({ code: 'custom', path: ['credentialSlots'], message: 'every credential slot must belong to a confirmed quota pool' });
   });
 export type ExternalSearchProfile = z.infer<typeof ExternalSearchProfileSchema>;
 

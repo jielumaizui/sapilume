@@ -33,6 +33,7 @@ const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.mts', '.ts', '.tsx']
 const LARGE_FILE_EXTENSIONS = new Set([...SOURCE_EXTENSIONS, '.c', '.cc', '.cpp', '.h', '.hpp']);
 const TEXT_EXTENSIONS = new Set([...LARGE_FILE_EXTENSIONS, '.css', '.json']);
 const RETIRED_PROJECT_RESET_PATH = 'apps/core/src/composition/installation-reset.ts';
+const TAVILY_ADAPTER_PATH = 'apps/core/src/adapters/external-search/tavily-search-adapter.ts';
 
 function sorted(values) {
   return [...values].sort((left, right) => left.localeCompare(right));
@@ -91,8 +92,26 @@ function projectOccurrences(path, source) {
       (ts.isPropertyAccessExpression(expression) && (expression.name.text === 'join' || expression.name.text === 'resolve'))
     );
   };
+  const isTavilyPlan = (node) => {
+    if (path !== TAVILY_ADAPTER_PATH || !ts.isStringLiteral(node) || node.text !== 'project') return false;
+    const plans = node.parent;
+    const set = plans.parent;
+    const declaration = set.parent;
+    return (
+      ts.isArrayLiteralExpression(plans) &&
+      ts.isNewExpression(set) &&
+      ts.isIdentifier(set.expression) &&
+      set.expression.text === 'Set' &&
+      set.arguments?.[0] === plans &&
+      ts.isVariableDeclaration(declaration) &&
+      ts.isIdentifier(declaration.name) &&
+      declaration.name.text === 'INCLUDED_PLANS'
+    );
+  };
   const visit = (node) => {
-    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isJsxText(node)) && !isFilesystemPathSegment(node)) count(node.text);
+    if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isJsxText(node)) && !isFilesystemPathSegment(node) && !isTavilyPlan(node)) {
+      count(node.text);
+    }
     // Comments and regular-expression literals are deliberately excluded: they
     // cannot carry runtime authority. Identifiers, object keys, routes, SQL and
     // user-visible strings remain in the denominator.

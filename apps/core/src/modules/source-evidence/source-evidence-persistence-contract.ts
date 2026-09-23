@@ -149,6 +149,36 @@ export interface SourceRepresentationRecord {
   readonly createdAtMs: number;
 }
 
+export interface ExternalSearchResultForWebCommit {
+  readonly operationId: string;
+  readonly userId: string;
+  readonly resultId: string;
+  readonly canonicalUrl: string;
+  readonly publishedAtMs: number | null;
+  readonly provenanceGroupKey: string;
+  readonly fetchState: 'NOT_ATTEMPTED' | 'FETCHED' | 'REJECTED' | 'FAILED';
+}
+
+export interface WebSourceReceipt {
+  readonly operationId: string;
+  readonly resultId: string;
+  readonly sourceId: string;
+  readonly sourceRevisionId: string;
+  readonly sourceGeneration: number;
+  readonly evidenceId: string;
+  readonly evidenceSpanId: string;
+  readonly canonicalUrl: string;
+  readonly contentSha256: string;
+  readonly provenanceGroupKey: string;
+  readonly retrievedAtMs: number;
+  readonly publishedAtMs: number | null;
+  readonly author: string | null;
+  readonly publisher: string | null;
+  readonly licensingClass: 'DECLARED_CC0';
+  readonly retentionClass: 'EXCERPT';
+  readonly expiresAtMs: number;
+}
+
 export interface ExactQuoteIndexClaim {
   readonly receiptId: string;
   readonly evidenceId: string;
@@ -478,6 +508,28 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
     createdAtMs: number;
   }): void;
   findSourceRepresentation(sourceRevisionId: string): SourceRepresentationRecord | null;
+  findExternalSearchResultForWebCommit(resultId: string): ExternalSearchResultForWebCommit | null;
+  findWebSourceReceiptByResultId(resultId: string): WebSourceReceipt | null;
+  findWebSourceReceiptBySourceId(sourceId: string, nowMs: number): WebSourceReceipt | null;
+  findWebSourceReceiptsByOperation(operationId: string): readonly WebSourceReceipt[];
+  expiredWebSourceTargets(nowMs: number, limit: number): readonly { sourceId: string; sourceGeneration: number }[];
+  webSourceExpired(sourceId: string, nowMs: number): boolean;
+  insertWebSourceReceipt(input: {
+    operationId: string;
+    resultId: string;
+    sourceId: string;
+    sourceRevisionId: string;
+    evidenceSpanId: string;
+    canonicalUrl: string;
+    retrievedAtMs: number;
+    publishedAtMs: number | null;
+    author: string | null;
+    publisher: string | null;
+    contentSha256: string;
+    licensingClass: 'DECLARED_CC0';
+    expiresAtMs: number;
+    provenanceGroupKey: string;
+  }): WebSourceReceipt;
   insertSpanNativeLocators(
     inputs: readonly {
       evidenceSpanId: string;

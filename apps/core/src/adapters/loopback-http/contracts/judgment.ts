@@ -10,6 +10,11 @@ import { EvidenceGapRecordSchema } from '../../../modules/cognition/evidence-gap
 import { CreateExternalEvidenceRequestSchema, ConfirmAutomaticExternalEvidenceQuerySchema } from '../../../modules/cognition/external-evidence-request.js';
 import { ExternalEvidenceQueryPlanSchema } from '../../../modules/cognition/external-evidence-query-plan.js';
 import { ExternalEvidenceAdmissionEstimateSchema } from '../../../modules/cognition/external-evidence-admission.js';
+import {
+  ExternalEvidenceSearchOperationSchema,
+  ExternalEvidenceSearchResultSchema,
+  StartExternalEvidenceSearchSchema,
+} from '../../../modules/source-evidence/external-evidence-search.js';
 import { JudgmentEvidenceProgressSchema } from '../../../modules/cognition/judgment-evidence-progress.js';
 import { P5ReviewKindSchema } from '../../../modules/user-control/p5-settings.js';
 import { ExternalSearchProfileSchema, SaveExternalSearchProfileSchema } from '../../../modules/user-control/external-search-profile-contract.js';
@@ -113,6 +118,7 @@ export const ConfigureP5SettingsRequestSchema = z
 
 export const ExternalSearchProfileResponseSchema = ExternalSearchProfileSchema.nullable();
 export const SaveExternalSearchProfileRequestSchema = SaveExternalSearchProfileSchema;
+export const RefreshExternalSearchAllowanceRequestSchema = z.object({ expectedGeneration: z.number().int().positive() }).strict();
 export const ExternalSearchAuthorizationResponseSchema = ExternalSearchAuthorizationSchema.nullable();
 export const ApproveExternalSearchAuthorizationRequestSchema = ApproveExternalSearchAuthorizationSchema;
 export const RevokeExternalSearchAuthorizationRequestSchema = RevokeExternalSearchAuthorizationSchema;
@@ -130,6 +136,9 @@ export const ExternalEvidenceRequestResponseSchema = z
     admission: ExternalEvidenceAdmissionEstimateSchema,
   })
   .strict();
+export const StartExternalEvidenceSearchRequestSchema = StartExternalEvidenceSearchSchema;
+export const ExternalEvidenceSearchOperationResponseSchema = ExternalEvidenceSearchOperationSchema;
+export const ExternalEvidenceSearchResultsResponseSchema = z.array(ExternalEvidenceSearchResultSchema).max(10);
 
 export const JudgmentReviewOpportunitySchema = z
   .object({
@@ -205,6 +214,9 @@ export type ExternalSearchAuthorizationResponse = z.infer<typeof ExternalSearchA
 export type ExternalSearchAuthorizationPreconditionsResponse = z.infer<typeof ExternalSearchAuthorizationPreconditionsResponseSchema>;
 export type CreateExternalEvidenceRequestRequest = z.infer<typeof CreateExternalEvidenceRequestRequestSchema>;
 export type ExternalEvidenceRequestResponse = z.infer<typeof ExternalEvidenceRequestResponseSchema>;
+export type StartExternalEvidenceSearchRequest = z.infer<typeof StartExternalEvidenceSearchRequestSchema>;
+export type ExternalEvidenceSearchOperationResponse = z.infer<typeof ExternalEvidenceSearchOperationResponseSchema>;
+export type ExternalEvidenceSearchResultsResponse = z.infer<typeof ExternalEvidenceSearchResultsResponseSchema>;
 export type ApproveExternalSearchAuthorizationRequest = z.infer<typeof ApproveExternalSearchAuthorizationRequestSchema>;
 export type ConfigureP5SettingsRequest = z.infer<typeof ConfigureP5SettingsRequestSchema>;
 export type JudgmentReviewCard = z.infer<typeof JudgmentReviewCardSchema>;

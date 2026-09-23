@@ -72,6 +72,14 @@ export class SourceFileRevisionConflict extends Error {
   }
 }
 
+export class SourceWebCommitConflict extends Error {
+  readonly code = 'WEB_SOURCE_COMMIT_CONFLICT';
+  constructor() {
+    super('The external search result cannot be committed as this Web Source');
+    this.name = 'SourceWebCommitConflict';
+  }
+}
+
 export class SourceFileImportInvalid extends Error {
   readonly code = 'SOURCE_FILE_IMPORT_INVALID';
 

@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   externalSearchAuthorization: vi.fn(),
   externalSearchPreconditions: vi.fn(),
   saveExternalSearchProfile: vi.fn(),
+  refreshExternalSearchAllowance: vi.fn(),
   approveExternalSearch: vi.fn(),
   revokeExternalSearch: vi.fn(),
 }));
@@ -100,9 +101,9 @@ describe('ExternalSearchSettings', () => {
       .mockResolvedValueOnce({ ...preconditions, profileGeneration: 1, profileReady: true });
     mocks.approveExternalSearch.mockResolvedValue({ state: 'ACTIVE', generation: 1 });
     await act(async () => root.render(<ExternalSearchSettings locale="en" settings={settings} />));
-    expect(container.textContent).toContain('Search and fetch are unreachable');
+    expect(container.textContent).toContain('Saving this setup does not send a request');
     expect(container.textContent).toContain('200/month untouchable');
-    expect(container.textContent).toContain('2026-09-20 historical snapshot; recheck before real sending');
+    expect(container.textContent).toContain('2026-09-20 snapshot; recheck it before live use');
     expect(container.textContent).not.toContain('2026-09-22');
     const key = container.querySelector<HTMLInputElement>('input[type="password"]');
     if (key === null) throw new Error('missing key field');
@@ -131,5 +132,106 @@ describe('ExternalSearchSettings', () => {
         scope: expect.objectContaining({ allowedGapTargetKinds: ['USER_REQUEST'], allowRawUserTerms: false, retentionPolicy: { kind: 'METADATA_ONLY' } }),
       }),
     );
+  });
+
+  it('checks provider allowance only on explicit click and keeps an unknown reset visible', async () => {
+    mocks.externalSearchProfile.mockResolvedValue(profile);
+    mocks.externalSearchAuthorization.mockResolvedValue({ state: 'ACTIVE', generation: 1, profileGeneration: 1 });
+    mocks.externalSearchPreconditions.mockResolvedValue({ ...preconditions, profileGeneration: 1, profileReady: true });
+    mocks.refreshExternalSearchAllowance.mockResolvedValue({
+      ...profile,
+      generation: 2,
+      confirmedCreditAllowance: {
+        observedAtMs: 1,
+        contractDigest: 'a'.repeat(64),
+        pools: [{ quotaPoolRef: 'default', remainingCredits: 500, resetAtMs: null }],
+      },
+    });
+    await act(async () => root.render(<ExternalSearchSettings locale="en" settings={settings} />));
+    expect(mocks.refreshExternalSearchAllowance).not.toHaveBeenCalled();
+    const check = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Check allowance with Tavily');
+    if (check === undefined) throw new Error('missing allowance action');
+    await act(async () => check.click());
+    expect(mocks.refreshExternalSearchAllowance).toHaveBeenCalledWith(1);
+    expect(container.textContent).toContain('Verified balance: default 500 credits. Exact reset time is unknown.');
+    expect(container.textContent).toContain('This approval cannot cover new requests');
+  });
+
+  it('saves a bounded allowlist, retains an existing key, and revokes an excerpt approval', async () => {
+    const updatedProfile = {
+      ...profile,
+      generation: 2,
+      fetchEgressClass: 'HOST_ALLOWLIST' as const,
+      resultHostAllowlist: ['example.org', 'docs.example.org'],
+      credentialSlots: [profile.credentialSlots[0], { ordinal: 2, credentialRef: 'tavily-ref-2', quotaPoolRef: 'default', status: 'READY' as const }],
+    };
+    mocks.externalSearchProfile.mockResolvedValue(profile);
+    mocks.externalSearchPreconditions.mockResolvedValue({ ...preconditions, profileGeneration: 2, profileReady: true });
+    mocks.saveExternalSearchProfile.mockResolvedValue(updatedProfile);
+    mocks.approveExternalSearch.mockResolvedValue({ state: 'ACTIVE', generation: 1, profileGeneration: 2 });
+    mocks.revokeExternalSearch.mockResolvedValue({ state: 'REVOKED', generation: 2, profileGeneration: 2 });
+    await act(async () => root.render(<ExternalSearchSettings locale="en" settings={settings} />));
+
+    const fetchPolicy = container.querySelector<HTMLSelectElement>('select');
+    if (fetchPolicy === null) throw new Error('missing fetch policy');
+    await act(async () => {
+      fetchPolicy.value = 'HOST_ALLOWLIST';
+      fetchPolicy.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const hostnames = [...container.querySelectorAll<HTMLInputElement>('input')].find((input) => input.parentElement?.textContent?.includes('Hostnames'));
+    if (hostnames === undefined) throw new Error('missing hostnames');
+    await act(async () => setValue(hostnames, ' example.org, ,docs.example.org '));
+    const add = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Add key');
+    if (add === undefined) throw new Error('missing add key');
+    await act(async () => add.click());
+    const keys = container.querySelectorAll<HTMLInputElement>('input[type="password"]');
+    expect(keys).toHaveLength(2);
+    await act(async () => setValue(keys[1]!, 'tvly-synthetic-isolated-credential-0002'));
+    const save = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save profile');
+    if (save === undefined) throw new Error('missing save action');
+    await act(async () => save.click());
+    expect(mocks.saveExternalSearchProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fetchEgressClass: 'HOST_ALLOWLIST',
+        resultHostAllowlist: ['example.org', 'docs.example.org'],
+        credentialSlots: [
+          { ordinal: 1, quotaPoolRef: 'default', credential: { action: 'keep' } },
+          { ordinal: 2, quotaPoolRef: 'default', credential: { action: 'set', secret: 'tvly-synthetic-isolated-credential-0002' } },
+        ],
+      }),
+    );
+    expect(container.textContent).not.toContain('tvly-synthetic-isolated-credential-0002');
+
+    const scope = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
+      input.parentElement?.textContent?.includes('STANDARD_REQUIREMENT'),
+    );
+    if (scope === undefined) throw new Error('missing scope');
+    await act(async () => scope.click());
+    const retention = [...container.querySelectorAll<HTMLSelectElement>('select')].find((select) => select.querySelector('option[value="EXCERPT"]') !== null);
+    if (retention === undefined) throw new Error('missing retention');
+    await act(async () => {
+      retention.value = 'EXCERPT';
+      retention.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const approval = container.querySelector<HTMLTextAreaElement>('textarea');
+    if (approval === null) throw new Error('missing approval');
+    await act(async () => setValue(approval, 'I approve public queries and readable excerpts.'));
+    const approve = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save separate authorization');
+    if (approve === undefined) throw new Error('missing approval action');
+    await act(async () => approve.click());
+    expect(mocks.approveExternalSearch).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: expect.objectContaining({
+          allowedGapTargetKinds: ['USER_REQUEST', 'STANDARD_REQUIREMENT'],
+          hostAllowlist: ['example.org', 'docs.example.org'],
+          retentionPolicy: { kind: 'EXCERPT', maxDurationDays: 30 },
+        }),
+      }),
+    );
+    const revoke = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Revoke external search authorization');
+    if (revoke === undefined) throw new Error('missing revoke action');
+    await act(async () => revoke.click());
+    expect(mocks.revokeExternalSearch).toHaveBeenCalledWith(1);
+    expect(container.textContent).toContain('Approved evidence-gap scope');
   });
 });

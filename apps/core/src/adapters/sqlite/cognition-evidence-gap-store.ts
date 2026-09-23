@@ -246,13 +246,17 @@ export class SqliteCognitionEvidenceGapStore {
       const current = this.find(input.gapId);
       const allowed =
         current?.state === 'OPEN'
-          ? ['PARTIALLY_ADDRESSED', 'ADDRESSED', 'INVALIDATED']
+          ? ['PARTIALLY_ADDRESSED', 'ADDRESSED', 'CLOSED_UNRESOLVED', 'INVALIDATED']
           : current?.state === 'PARTIALLY_ADDRESSED'
-            ? ['PARTIALLY_ADDRESSED', 'ADDRESSED', 'INVALIDATED']
-            : current?.state === 'ADDRESSED'
+            ? ['PARTIALLY_ADDRESSED', 'ADDRESSED', 'CLOSED_UNRESOLVED', 'INVALIDATED']
+            : current?.state === 'ADDRESSED' || current?.state === 'CLOSED_UNRESOLVED'
               ? ['INVALIDATED']
               : [];
-      if (current?.generation !== input.expectedGeneration || !allowed.includes(state) || (state !== 'INVALIDATED' && current.sourceCutDigest === digest))
+      if (
+        current?.generation !== input.expectedGeneration ||
+        !allowed.includes(state) ||
+        (state !== 'INVALIDATED' && state !== 'CLOSED_UNRESOLVED' && current.sourceCutDigest === digest)
+      )
         throw new CognitionEvidenceGapConflict();
       const changed = this.db.run(
         `UPDATE cg_evidence_gaps

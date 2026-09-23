@@ -363,9 +363,36 @@ export const CognitionReviewItemSchema = z
 export const CognitionReviewResultSchema = z.object({ items: z.array(CognitionReviewItemSchema).min(1).max(8) }).strict();
 export type CognitionReviewResult = z.infer<typeof CognitionReviewResultSchema>;
 
+/** One exact gap requirement and bounded, current WEB spans; no provider snippet or search credential. */
+export interface ExternalEvidenceRelevanceRequest {
+  readonly requestId: string;
+  readonly requirement: { readonly role: 'SUPPORT' | 'CHALLENGE' | 'MISSING_CONDITION'; readonly description: string };
+  readonly spans: readonly { readonly evidenceSpanId: string; readonly sourceRevisionId: string; readonly bodyText: string }[];
+}
+
+export const ExternalEvidenceRelevanceResultSchema = z
+  .object({
+    candidates: z
+      .array(
+        z
+          .object({
+            evidenceSpanId: z.string().min(1),
+            relation: z.enum(['SUPPORTS', 'CHALLENGES', 'UNRELATED']),
+            coverage: z.enum(['COMPLETE', 'PARTIAL', 'NONE']),
+          })
+          .strict()
+          .refine((candidate) => candidate.relation !== 'UNRELATED' || candidate.coverage === 'NONE'),
+      )
+      .min(1)
+      .max(25),
+  })
+  .strict();
+export type ExternalEvidenceRelevanceResult = z.infer<typeof ExternalEvidenceRelevanceResultSchema>;
+
 export interface CognitionModelPort {
   interpret(request: CognitionModelRequest, options: CognitionModelCallOptions): Promise<CognitionModelResult>;
   review?(request: CognitionReviewRequest, options: CognitionModelCallOptions): Promise<CognitionReviewResult>;
+  reviewExternalEvidence?(request: ExternalEvidenceRelevanceRequest, options: CognitionModelCallOptions): Promise<ExternalEvidenceRelevanceResult>;
 }
 
 /**

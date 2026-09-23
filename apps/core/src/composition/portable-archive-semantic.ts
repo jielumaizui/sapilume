@@ -18,6 +18,7 @@ import {
   validText,
 } from './portable-archive-semantic-base.js';
 import { parsePortableJudgmentStandardProposal, type PortableJudgmentStandardBasisRef } from './portable-judgment-standard-semantic.js';
+import { parsePortableWebSourceProvenance } from './portable-web-source-semantic.js';
 
 export * from './portable-archive-semantic-base.js';
 
@@ -50,8 +51,8 @@ function jsonText(value: unknown): string {
   return text;
 }
 
-type OriginClass = 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'COGNITION_DERIVATION';
-type SourceKind = 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND';
+type OriginClass = 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'COGNITION_DERIVATION';
+type SourceKind = 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB';
 type GraphVisitState = 'UNSEEN' | 'VISITING' | 'VISITED';
 
 interface PortableOriginRelation {
@@ -96,6 +97,7 @@ export class PortableArchiveRelationships {
     readonly count: number;
     readonly maximum: number;
   }>;
+  private readonly webSources: PortableArchiveRelationshipMap<string>;
   private readonly representations: PortableArchiveRelationshipMap<{
     readonly sourceRevisionId: string;
     readonly outputContentId: string;
@@ -172,6 +174,7 @@ export class PortableArchiveRelationships {
     this.sourceRevisions = new PortableArchiveRelationshipMap(index, 'source-revisions');
     this.sourceRevisionSequences = new PortableArchiveRelationshipMap(index, 'source-revision-sequences');
     this.sourceRevisionSummaries = new PortableArchiveRelationshipMap(index, 'source-revision-summaries');
+    this.webSources = new PortableArchiveRelationshipMap(index, 'web-sources');
     this.representations = new PortableArchiveRelationshipMap(index, 'representations');
     this.evidence = new PortableArchiveRelationshipMap(index, 'evidence');
     this.evidenceSpans = new PortableArchiveRelationshipMap(index, 'evidence-spans');
@@ -256,9 +259,11 @@ export class PortableArchiveRelationships {
     if (owner === 'source-evidence') {
       if (recordType === 'PORTABLE_ORIGIN') {
         const alias = aliasValue(body.originAlias);
-        const originClass = oneOf(body.originClass, ['AGENT', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'COGNITION_DERIVATION']) as OriginClass;
+        const originClass = oneOf(body.originClass, ['AGENT', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'WEB', 'COGNITION_DERIVATION']) as OriginClass;
         const sourceKind =
-          body.sourceKind === null ? null : (oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']) as SourceKind);
+          body.sourceKind === null
+            ? null
+            : (oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'WEB']) as SourceKind);
         const agentType = nullableText(body.agentType, 128);
         const surface = nullableText(body.surface, 200);
         const readerVersion = nullableNumber(body.readerVersion);
@@ -308,10 +313,14 @@ export class PortableArchiveRelationships {
           userId: stringValue(body.userId, 512),
           sourceGeneration: numberValue(body.sourceGeneration),
           originAlias: aliasValue(body.originAlias),
-          sourceKind: oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND']) as SourceKind,
+          sourceKind: oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'WEB']) as SourceKind,
           lifecycleState: oneOf(body.lifecycleState, ['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']) as PortableSourceRelation['lifecycleState'],
         };
         if (relation.sourceGeneration < 1 || !validNonnegative(numberValue(body.createdAtMs)) || this.sources.has(sourceId)) invalid();
+        if (relation.sourceKind === 'WEB') {
+          const { contentSha256 } = parsePortableWebSourceProvenance(body.webProvenance);
+          this.webSources.set(sourceId, contentSha256);
+        }
         this.sources.set(sourceId, relation);
         return;
       }
@@ -324,9 +333,14 @@ export class PortableArchiveRelationships {
           this.sourceRevisions.has(id) ||
           this.sourceRevisionSequences.has(sequenceKey) ||
           revisionSeq < 1 ||
-          !['USER_PROMPT_SUBMITTED', 'ASSISTANT_STOP_OBSERVED', 'FILE_IMPORTED', 'VERIFIED_OBSERVATION_RECORDED', 'USER_COMMAND_RECORDED'].includes(
-            String(body.revisionKind),
-          ) ||
+          ![
+            'USER_PROMPT_SUBMITTED',
+            'ASSISTANT_STOP_OBSERVED',
+            'FILE_IMPORTED',
+            'VERIFIED_OBSERVATION_RECORDED',
+            'USER_COMMAND_RECORDED',
+            'WEB_FETCH_V1',
+          ].includes(String(body.revisionKind)) ||
           !['COMPLETE', 'PARTIAL'].includes(String(body.completeness)) ||
           !validNonnegative(numberValue(body.deletionGenerationObserved)) ||
           nullableNumber(body.occurredAtMs) === undefined ||
@@ -697,6 +711,7 @@ export class PortableArchiveRelationships {
         origin === undefined ||
         origin.sourceKind !== source.sourceKind ||
         (source.sourceKind === 'AGENT_CONVERSATION' ? origin.originClass !== 'AGENT' : origin.originClass !== source.sourceKind) ||
+        (source.sourceKind === 'WEB') !== this.webSources.has(sourceId) ||
         (revisionSummary !== undefined && revisionSummary.count !== revisionSummary.maximum)
       )
         invalid();
@@ -709,7 +724,9 @@ export class PortableArchiveRelationships {
         (parent !== null && (parent === undefined || parent.sourceId !== revision.sourceId || parent.revisionSeq >= revision.revisionSeq)) ||
         (revision.revisionSeq === 1) !== (revision.parentSourceRevisionId === null) ||
         revision.originAlias !== source?.originAlias ||
-        (revision.contentId !== null && !this.contentMetadata.has(revision.contentId))
+        (revision.contentId !== null && !this.contentMetadata.has(revision.contentId)) ||
+        (source.sourceKind === 'WEB' &&
+          (revision.contentId === null || this.contentMetadata.get(revision.contentId)?.sha256 !== this.webSources.get(revision.sourceId)))
       )
         invalid();
     }

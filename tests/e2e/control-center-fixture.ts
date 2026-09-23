@@ -232,6 +232,15 @@ export async function seedJudgmentProposalEvidence(): Promise<readonly string[]>
   return result.sourceIds;
 }
 
+/** Enables the isolated model route for Web-evidence relevance in the browser chain. */
+export async function seedExternalEvidenceModel(): Promise<void> {
+  const child = coreProcess;
+  if (child === null) throw new Error('Core is not running');
+  const seeded = waitForProcessMessage(child, 'external-evidence-model-seeded');
+  child.send?.({ type: 'seed-external-evidence-model' });
+  await seeded;
+}
+
 export async function expectGardenHealthy(page: Page): Promise<void> {
   await expect(page.getByRole('region', { name: 'System health: Healthy', exact: true })).toBeVisible();
 }

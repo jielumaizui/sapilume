@@ -10,6 +10,7 @@ import { Evolution } from '../modules/evolution/evolution.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
+import type { ExternalEvidenceSearchWork } from '../modules/source-evidence/external-evidence-work.js';
 import { type ActivitySupportProjection, recordActivityWithAttention } from '../support/activity-log-support.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
@@ -33,6 +34,7 @@ export function buildOwnerWorkRunner(input: {
   readonly lexicalIndex: CognitionLexicalIndex;
   readonly readModelMaintenance: ReadModelMaintenance;
   readonly modelCredentialCleanup: ModelCredentialCleanup;
+  readonly externalEvidenceSearchWork: ExternalEvidenceSearchWork;
   readonly admissionGate: CoreStackDeps['admissionGate'];
   readonly configurationCatalog: ConfigurationCatalog;
   readonly needsAttention: NeedsAttention;
@@ -55,6 +57,7 @@ export function buildOwnerWorkRunner(input: {
   ownerWorkRegistry.register(input.lexicalIndex);
   ownerWorkRegistry.register(input.readModelMaintenance);
   ownerWorkRegistry.register(input.modelCredentialCleanup);
+  ownerWorkRegistry.register(input.externalEvidenceSearchWork);
   const durableWorkRunner = new DurableWorkRunner({
     registry: ownerWorkRegistry,
     admissionGate: input.admissionGate,

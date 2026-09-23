@@ -21,6 +21,7 @@ import {
   CaptureJudgmentReviewAnswerRequestSchema,
   ExternalSearchProfileResponseSchema,
   SaveExternalSearchProfileRequestSchema,
+  RefreshExternalSearchAllowanceRequestSchema,
   ExternalSearchAuthorizationResponseSchema,
   ApproveExternalSearchAuthorizationRequestSchema,
   RevokeExternalSearchAuthorizationRequestSchema,
@@ -29,6 +30,9 @@ import {
   ConfirmAutomaticExternalEvidenceQueryRequestSchema,
   ExternalEvidenceRequestResponseSchema,
   JudgmentEvidenceProgressResponseSchema,
+  StartExternalEvidenceSearchRequestSchema,
+  ExternalEvidenceSearchOperationResponseSchema,
+  ExternalEvidenceSearchResultsResponseSchema,
 } from './contracts/judgment.js';
 import type { VerticalRouteContext } from './route-context.js';
 
@@ -40,6 +44,7 @@ type JudgmentRouteContext = VerticalRouteContext<
   | 'externalSearchProfile'
   | 'externalSearchAuthorization'
   | 'externalEvidenceRequest'
+  | 'externalEvidenceSearch'
   | 'transaction'
   | 'sessions',
   'requireWebSession' | 'webSessionToken'
@@ -83,6 +88,8 @@ export function registerJudgmentRoutes(context: JudgmentRouteContext): void {
           if (!before.disabledReviewKinds.includes('TEMPORAL') && after.disabledReviewKinds.includes('TEMPORAL'))
             options.judgmentReviews.dismissKind('TEMPORAL', Date.now());
         }
+        if ((before.p5Enabled && !after.p5Enabled) || (before.automaticSearchEnabled && !after.automaticSearchEnabled))
+          options.externalEvidenceSearch.cancelQueued(after.p5Enabled ? 'AUTOMATIC_SEARCH_DISABLED' : 'P5_DISABLED');
         return P5SettingsResponseSchema.parse({ ...after, restoreEpoch: options.judgmentStandards.restoreEpoch() });
       });
     } catch (error) {
@@ -104,6 +111,19 @@ export function registerJudgmentRoutes(context: JudgmentRouteContext): void {
       if (error instanceof Error && ['EXTERNAL_SEARCH_PROFILE_STALE', 'EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED'].includes(error.message))
         return sendError(reply, 409, error.message);
       return sendError(reply, 400, 'EXTERNAL_SEARCH_PROFILE_SAVE_FAILED');
+    }
+  });
+
+  app.post('/api/v1/p5/external-search/profile/allowance/refresh', async (request, reply) => {
+    const parsed = RefreshExternalSearchAllowanceRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'EXTERNAL_SEARCH_ALLOWANCE_REFRESH_INVALID');
+    try {
+      return ExternalSearchProfileResponseSchema.parse(
+        await options.externalSearchProfile.refreshAllowance(parsed.data.expectedGeneration, AbortSignal.timeout(45_000)),
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === 'EXTERNAL_SEARCH_PROFILE_STALE') return sendError(reply, 409, error.message);
+      return sendError(reply, 400, 'EXTERNAL_SEARCH_ALLOWANCE_UNVERIFIED');
     }
   });
 
@@ -162,6 +182,43 @@ export function registerJudgmentRoutes(context: JudgmentRouteContext): void {
       if (error instanceof Error && /^EXTERNAL_EVIDENCE_/u.test(error.message)) return sendError(reply, 409, error.message);
       throw error;
     }
+  });
+
+  app.post('/api/v1/p5/external-search/operations', async (request, reply) => {
+    const parsed = StartExternalEvidenceSearchRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'EXTERNAL_SEARCH_START_INVALID');
+    try {
+      return ExternalEvidenceSearchOperationResponseSchema.parse(options.externalEvidenceSearch.start(parsed.data));
+    } catch (error) {
+      if (error instanceof Error && /^EXTERNAL_SEARCH_/u.test(error.message)) return sendError(reply, 409, error.message);
+      throw error;
+    }
+  });
+
+  app.get('/api/v1/p5/external-search/plans/:planId/operation', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    reply.header('cache-control', 'no-store');
+    const params = z.object({ planId: z.string().uuid() }).strict().safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'EXTERNAL_SEARCH_PLAN_INVALID');
+    return ExternalEvidenceSearchOperationResponseSchema.nullable().parse(options.externalEvidenceSearch.readForPlan(params.data.planId));
+  });
+
+  app.get('/api/v1/p5/external-search/operations/:operationId', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    reply.header('cache-control', 'no-store');
+    const params = z.object({ operationId: z.string().uuid() }).strict().safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'EXTERNAL_SEARCH_OPERATION_INVALID');
+    const operation = options.externalEvidenceSearch.read(params.data.operationId);
+    return operation === null ? sendError(reply, 404, 'EXTERNAL_SEARCH_OPERATION_NOT_FOUND') : ExternalEvidenceSearchOperationResponseSchema.parse(operation);
+  });
+
+  app.get('/api/v1/p5/external-search/operations/:operationId/results', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    reply.header('cache-control', 'no-store');
+    const params = z.object({ operationId: z.string().uuid() }).strict().safeParse(request.params);
+    if (!params.success) return sendError(reply, 400, 'EXTERNAL_SEARCH_OPERATION_INVALID');
+    const results = options.externalEvidenceSearch.results(params.data.operationId);
+    return results === null ? sendError(reply, 404, 'EXTERNAL_SEARCH_OPERATION_NOT_FOUND') : ExternalEvidenceSearchResultsResponseSchema.parse(results);
   });
 
   app.get('/api/v1/cognition/judgment-standards/:cognitionId/external-evidence-plan', async (request, reply) => {

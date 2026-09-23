@@ -110,7 +110,7 @@ test('a judgment standard stays structured from Workshop creation through Hive c
   await setup.getByRole('button', { name: 'Save profile' }).click();
   await setup.getByRole('textbox', { name: /In your own words, approve/u }).fill('I approve public evidence queries to Tavily for my exact requests.');
   await setup.getByRole('button', { name: 'Save separate authorization' }).click();
-  await expect(setup.getByText('Local authorization recorded; network execution remains unreachable.')).toBeVisible();
+  await expect(setup.getByText('Local authorization recorded; no request is sent until an eligible plan is explicitly started.')).toBeVisible();
   await navigateTo(page, '/hive');
   await current.click();
   await publicQuery.getByRole('button', { name: 'View saved query' }).click();

@@ -1,4 +1,5 @@
 import type { CognitionOperationState, ExplicitCommandResult } from '../../modules/cognition/cognition-contract.js';
+import type { SourceKind } from '../../modules/source-evidence/source-kind-contract.js';
 import type { CognitionRelationType, CognitionType } from '../../modules/cognition/cognition-domain-contract.js';
 import type { CognitionWorkshopOperationReasonCode } from '../../modules/cognition/cognition-workshop-contract.js';
 
@@ -43,7 +44,7 @@ export interface ReadModelStatus extends ReadModelProjectionStatus {
 
 export interface SourceLibraryRow {
   readonly sourceId: string;
-  readonly sourceKind: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND';
+  readonly sourceKind: SourceKind;
   readonly originAgentId: string | null;
   readonly latestRevisionId: string;
   readonly latestRevisionSeq: number;

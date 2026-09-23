@@ -1,23 +1,37 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, request as httpsRequest, type Server } from 'node:https';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import type { PublicWebTransport } from '../external-search/public-web-transport.js';
+import type { ModelTransport } from '../cognition-model/openai-compatible-adapter.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { type RunningCore, startCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
+import { loopbackHttpsCertificate } from '../../test-support/loopback-https.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
+const safetyServers: Server[] = [];
 
 afterEach(async () => {
   const failures: unknown[] = [];
   for (const core of cores.splice(0).reverse()) {
     try {
       await core.close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  for (const server of safetyServers.splice(0).reverse()) {
+    try {
+      await new Promise<void>((resolve, reject) => server.close((error) => (error === undefined ? resolve() : reject(error))));
     } catch (error) {
       failures.push(error);
     }
@@ -32,7 +46,7 @@ afterEach(async () => {
   if (failures.length > 0) throw new AggregateError(failures, 'judgment HTTP fixture cleanup failed');
 });
 
-async function fixture() {
+async function fixture(publicWebTransport?: PublicWebTransport, modelTransport?: ModelTransport) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-judgment-http-'));
   roots.push(root);
   const dataDir = join(root, 'data');
@@ -46,6 +60,8 @@ async function fixture() {
     platform,
     port: await freePort(),
     autoOpen: false,
+    publicWebTransport,
+    modelTransport,
     ...ISOLATED_AGENT_PROBES,
   });
   cores.push(core);
@@ -349,7 +365,10 @@ describe('external evidence request routes', () => {
     const created = await post(core, commandHeaders, '/api/v1/cognition/judgment-standards', {
       commandId: 'external-request-standard',
       normativeText: 'I check maintenance evidence before choosing a production dependency.',
-      payload,
+      payload: {
+        ...payload,
+        evidenceRequirements: payload.evidenceRequirements.map((requirement) => ({ ...requirement, requiresObjectiveObservation: true })),
+      },
       temporalValidity: { kind: 'STANDING' },
       materialApplicabilityCovered: true,
       expectedP5Revision: 1,
@@ -430,7 +449,12 @@ describe('external evidence request routes', () => {
         progress: { distinctSituationCount: 0, handoffOnlyCount: 0, renderedCount: 0, nextCheckpointOrdinal: 2, checkpoints: [] },
         admission: {
           status: 'DENIED',
-          denialReasons: expect.arrayContaining(['PROFILE_MISSING', 'PROVIDER_ALLOWANCE_UNVERIFIED', 'PRODUCT_BUDGET_UNAVAILABLE']),
+          denialReasons: expect.arrayContaining([
+            'REQUIREMENT_NOT_PUBLIC_SEARCHABLE',
+            'PROFILE_MISSING',
+            'PROVIDER_ALLOWANCE_UNVERIFIED',
+            'PRODUCT_BUDGET_UNAVAILABLE',
+          ]),
           quote: {
             worstCaseBasicRequests: 2,
             worstCaseCredits: 2,
@@ -653,6 +677,471 @@ describe('external search authorization routes', () => {
     expect(core.stack.externalSearchAuthorization.read()).toMatchObject({ state: 'REVOKED', generation: 4 });
     expect(core.stack.dataLifecycle.dataUseGrant(active.searchPermissionId)?.state).toBe('revoked');
     expect(core.stack.dataLifecycle.dataUseGrant(active.fetchPermissionId)?.state).toBe('revoked');
+  });
+});
+
+async function localEvidenceSafetyServer() {
+  const certificate = loopbackHttpsCertificate();
+  const received: Array<{ method: string; path: string; authorization: string | undefined; body: string }> = [];
+  const searchResults = [{ title: 'Public maintenance report', url: 'https://evidence.example/report', content: 'Provider snippet only', score: 0.91 }];
+  const server = createServer(certificate, (request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      received.push({
+        method: request.method ?? '',
+        path: request.url ?? '',
+        authorization: request.headers.authorization,
+        body: Buffer.concat(chunks).toString('utf8'),
+      });
+      if (request.url === '/usage') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ key: { usage: 0, limit: 1_000 }, account: { current_plan: 'Researcher', plan_usage: 0, plan_limit: 1_000 } }));
+      } else if (request.url === '/search') {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end(
+          JSON.stringify({
+            results: searchResults,
+          }),
+        );
+      } else if (request.url === '/report') {
+        response.writeHead(200, { 'content-type': 'text/plain', link: '<https://creativecommons.org/publicdomain/zero/1.0/>; rel="license"' });
+        response.end('Readable public maintenance evidence.\n\nSecond exact paragraph.');
+      } else {
+        response.writeHead(404);
+        response.end();
+      }
+    });
+  });
+  safetyServers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  const calls: Array<{ method: 'GET' | 'POST'; url: string }> = [];
+  const transport: PublicWebTransport = {
+    async request(input) {
+      calls.push({ method: input.method, url: input.url });
+      const path =
+        input.method === 'GET' && input.url === 'https://api.tavily.com/usage'
+          ? '/usage'
+          : input.method === 'POST' && input.url === 'https://api.tavily.com/search'
+            ? '/search'
+            : input.method === 'GET' && input.url === 'https://evidence.example/robots.txt'
+              ? '/robots.txt'
+              : input.method === 'GET' && input.url === 'https://evidence.example/report'
+                ? '/report'
+                : null;
+      if (path === null || input.policy.allowedPorts.join(',') !== '443') throw new Error('SAFETY_SERVER_DESTINATION_INVALID');
+      return await new Promise<Awaited<ReturnType<PublicWebTransport['request']>>>((resolve, reject) => {
+        const outgoing = httpsRequest(
+          {
+            hostname: 'localhost',
+            family: 4,
+            port,
+            path,
+            method: input.method,
+            headers: input.headers,
+            ca: certificate.cert,
+            servername: 'localhost',
+            signal: input.signal,
+          },
+          (incoming) => {
+            const chunks: Buffer[] = [];
+            let byteCount = 0;
+            const peerAddress = incoming.socket.remoteAddress ?? '';
+            incoming.on('data', (chunk: Buffer) => {
+              byteCount += chunk.byteLength;
+              if (byteCount > input.maximumResponseBytes) {
+                outgoing.destroy(new Error('SAFETY_SERVER_RESPONSE_TOO_LARGE'));
+                return;
+              }
+              chunks.push(Buffer.from(chunk));
+            });
+            incoming.once('end', () =>
+              resolve({
+                statusCode: incoming.statusCode ?? 0,
+                headers: Object.fromEntries(Object.entries(incoming.headers).flatMap(([name, value]) => (typeof value === 'string' ? [[name, value]] : []))),
+                body: Buffer.concat(chunks),
+                url: input.url,
+                peerAddress,
+              }),
+            );
+            incoming.once('error', reject);
+          },
+        );
+        outgoing.setTimeout(input.timeoutMs, () => outgoing.destroy(new Error('SAFETY_SERVER_TIMEOUT')));
+        outgoing.once('error', reject);
+        if (input.body !== null) outgoing.write(input.body);
+        outgoing.end();
+      });
+    },
+  };
+  return { transport, calls, received };
+}
+
+describe('external evidence search execution routes', () => {
+  it('runs approved search and exact-model relevance through independent WEB Source and gap settlement', async () => {
+    const secret = 'tvly-synthetic-isolated-credential-0001';
+    const { transport, calls, received } = await localEvidenceSafetyServer();
+    const modelCalls: string[] = [];
+    const modelSpanBodies: string[][] = [];
+    let relevanceMode: 'COMPLETE' | 'PARTIAL' | 'UNRELATED' = 'COMPLETE';
+    const modelTransport: ModelTransport = async (_url, init) => {
+      const body = JSON.parse(init.body) as {
+        model: string;
+        response_format: { json_schema: { name: string } };
+        messages: Array<{ role: string; content: string }>;
+      };
+      modelCalls.push(body.response_format.json_schema.name);
+      if (body.response_format.json_schema.name !== 'sapilume_external_evidence_relevance') throw new Error('MODEL_PURPOSE_UNEXPECTED');
+      const request = JSON.parse(body.messages[1]!.content) as { spans: Array<{ evidenceSpanId: string; bodyText: string }> };
+      modelSpanBodies.push(request.spans.map((span) => span.bodyText));
+      return new Response(
+        JSON.stringify({
+          model: body.model,
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  candidates: request.spans.map((span) => ({
+                    evidenceSpanId: span.evidenceSpanId,
+                    relation: relevanceMode === 'UNRELATED' ? 'UNRELATED' : 'SUPPORTS',
+                    coverage: relevanceMode === 'UNRELATED' ? 'NONE' : relevanceMode,
+                  })),
+                }),
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+    const { core, readHeaders, commandHeaders } = await fixture(transport, modelTransport);
+    const modelProfile = await core.stack.modelProfiles.saveModelProfile({
+      role: 'LLM',
+      endpointUrl: 'https://models.example.test/v1/chat/completions',
+      modelId: 'synthetic-relevance-model',
+      credential: { action: 'clear' },
+      limits: { kind: 'LLM', inputBudgetTokens: 8_192, outputBudgetTokens: 1_024, timeoutMs: 5_000 },
+    });
+    core.stack.userControl.markCognitionModelProfileVerified({
+      profileId: modelProfile.profileId,
+      expectedGeneration: modelProfile.generation,
+      smokedAtMs: Date.now(),
+      capabilityFingerprint: `sha256:${'0'.repeat(64)}`,
+    });
+    await core.stack.modelProfiles.activateModelProfile({ role: 'LLM', profileId: modelProfile.profileId, expectedGeneration: modelProfile.generation });
+    expect(
+      await post(core, commandHeaders, '/api/v1/p5/settings', {
+        p5Enabled: true,
+        judgmentStandardFormationEnabled: true,
+        automaticSearchEnabled: true,
+        expectedP5Revision: 0,
+        expectedJudgmentStandardFormationRevision: 0,
+        expectedAutomaticSearchRevision: 0,
+      }),
+    ).toMatchObject({ status: 200 });
+    const created = await post(core, commandHeaders, '/api/v1/cognition/judgment-standards', {
+      commandId: 'external-execution-standard',
+      normativeText: 'I check maintenance evidence before choosing a production dependency.',
+      payload: {
+        ...payload,
+        evidenceRequirements: payload.evidenceRequirements.map((requirement) => ({
+          ...requirement,
+          acceptableSourceKindIds: ['WEB'],
+          requiresObjectiveObservation: false,
+        })),
+      },
+      temporalValidity: { kind: 'STANDING' },
+      materialApplicabilityCovered: true,
+      expectedP5Revision: 1,
+      expectedJudgmentStandardFormationRevision: 1,
+      expectedRestoreEpoch: 0,
+    });
+    expect(created.status).toBe(200);
+    const standard = created.body.standard as { cognitionId: string; revisionId: string };
+    const profile = await post(core, commandHeaders, '/api/v1/p5/external-search/profile', {
+      expectedGeneration: 0,
+      enabled: true,
+      fetchEgressClass: 'PUBLIC_HTTPS_SSRF_GUARDED',
+      resultHostAllowlist: [],
+      credentialSlots: [{ ordinal: 1, quotaPoolRef: 'default', credential: { action: 'set', secret } }],
+    });
+    expect(profile.status).toBe(200);
+    const allowance = await post(core, commandHeaders, '/api/v1/p5/external-search/profile/allowance/refresh', {
+      expectedGeneration: profile.body.generation,
+    });
+    expect(allowance).toMatchObject({
+      status: 200,
+      body: { generation: 1, confirmedCreditAllowance: { pools: [{ remainingCredits: 1_000, resetAtMs: null }] } },
+    });
+    const preconditions = JSON.parse(
+      (await http({ port: core.port, path: '/api/v1/p5/external-search/authorization/preconditions', headers: readHeaders })).body,
+    ) as {
+      authorizationGeneration: number;
+      p5Revision: number;
+      automaticSearchRevision: number;
+      profileGeneration: number;
+      dataPermissionGeneration: number;
+      deletionGeneration: number;
+      restoreEpoch: number;
+    };
+    const approved = await post(core, commandHeaders, '/api/v1/p5/external-search/authorization', {
+      commandId: 'external-execution-approval',
+      approvalText: 'Allow this public evidence search and readable excerpt for seven days.',
+      scope: {
+        allowedGapTargetKinds: ['USER_REQUEST'],
+        queryPayloadClass: 'PUBLIC_ABSTRACTED_GAP_V1',
+        allowRawUserTerms: false,
+        providerApiDestinationFingerprint: profile.body.destinationFingerprint,
+        resultFetchEgressClass: 'PUBLIC_HTTPS_SSRF_GUARDED',
+        hostAllowlist: [],
+        allowedMediaTypes: ['text/plain'],
+        maxRepresentationBytes: 100_000,
+        retentionPolicy: { kind: 'EXCERPT', maxDurationDays: 7 },
+        validUntilMs: null,
+      },
+      expectedAuthorizationGeneration: preconditions.authorizationGeneration,
+      expectedP5Revision: preconditions.p5Revision,
+      expectedAutomaticSearchRevision: preconditions.automaticSearchRevision,
+      expectedProfileGeneration: preconditions.profileGeneration,
+      expectedDataPermissionGeneration: preconditions.dataPermissionGeneration,
+      expectedDeletionGeneration: preconditions.deletionGeneration,
+      expectedRestoreEpoch: preconditions.restoreEpoch,
+    });
+    expect(approved).toMatchObject({ status: 200, body: { state: 'ACTIVE' } });
+    const generations = core.stack.dataLifecycle.ownerGenerations();
+    const requested = await post(core, commandHeaders, '/api/v1/p5/external-search/requests', {
+      commandId: randomUUID(),
+      cognitionId: standard.cognitionId,
+      expectedRevisionId: standard.revisionId,
+      requirementOrdinal: 0,
+      requestText: 'Please search external evidence for this maintenance requirement.',
+      publicQuestion: 'dependency choices primary maintenance records',
+      publicQuestionPubliclyApproved: true,
+      expectedP5Revision: 1,
+      expectedDataPermissionGeneration: generations.permissionGeneration,
+      expectedDeletionGeneration: generations.deletionGeneration,
+      expectedRestoreEpoch: 0,
+    });
+    expect(requested).toMatchObject({
+      status: 200,
+      body: { admission: { status: 'DENIED', denialReasons: ['MODEL_RELEVANCE_GRANT_DENIED'] } },
+    });
+    expect(calls).toHaveLength(1);
+    core.stack.dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: modelProfile.profileId,
+        profileGeneration: modelProfile.generation,
+        modelRole: 'LLM',
+        modelPurpose: 'EXTERNAL_EVIDENCE_RELEVANCE',
+        destinationFingerprint: modelProfile.destinationFingerprint,
+      }),
+    });
+    expect(core.stack.dataLifecycle.ownerGenerations().permissionGeneration).toBeGreaterThan(generations.permissionGeneration);
+    const gap = requested.body.gap as { gapId: string; generation: number; sourceCutDigest: string };
+    const plan = requested.body.plan as { planId: string; canonicalDigest: string };
+    const started = await post(core, commandHeaders, '/api/v1/p5/external-search/operations', {
+      gapId: gap.gapId,
+      gapGeneration: gap.generation,
+      planId: plan.planId,
+      planDigest: plan.canonicalDigest,
+    });
+    expect(started).toMatchObject({ status: 200, body: { status: 'QUEUED', sendIntentCount: 0 } });
+    const operationId = started.body.operationId as string;
+    expect(await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })).toBeGreaterThan(0);
+    expect(modelCalls).toEqual(['sapilume_external_evidence_relevance']);
+    expect(modelSpanBodies).toEqual([['Readable public maintenance evidence.', 'Second exact paragraph.']]);
+    const read = await http({ port: core.port, path: `/api/v1/p5/external-search/operations/${operationId}`, headers: readHeaders });
+    expect(read.status).toBe(200);
+    expect(JSON.parse(read.body)).toMatchObject({
+      status: 'COMPLETED',
+      terminalReason: 'READABLE_WEB_SOURCE',
+      sendIntentCount: 1,
+      fetchCount: 1,
+      readableSourceCount: 1,
+    });
+    const resultView = await http({ port: core.port, path: `/api/v1/p5/external-search/operations/${operationId}/results`, headers: readHeaders });
+    expect(resultView.status).toBe(200);
+    expect(JSON.parse(resultView.body)).toMatchObject([{ title: 'Public maintenance report', fetchState: 'FETCHED', rejectionReason: null }]);
+    expect(calls).toEqual([
+      { method: 'GET', url: 'https://api.tavily.com/usage' },
+      { method: 'POST', url: 'https://api.tavily.com/search' },
+      { method: 'GET', url: 'https://evidence.example/robots.txt' },
+      { method: 'GET', url: 'https://evidence.example/report' },
+    ]);
+    expect(received).toMatchObject([
+      { method: 'GET', path: '/usage', authorization: `Bearer ${secret}`, body: '' },
+      { method: 'POST', path: '/search', authorization: `Bearer ${secret}` },
+      { method: 'GET', path: '/robots.txt', authorization: undefined, body: '' },
+      { method: 'GET', path: '/report', authorization: undefined, body: '' },
+    ]);
+    expect(JSON.parse(received[1]!.body)).toMatchObject({ search_depth: 'basic', include_answer: false, include_raw_content: false });
+    expect(modelCalls).toEqual(['sapilume_external_evidence_relevance']);
+    expect(core.stack.db.all('SELECT state FROM cg_external_evidence_relation_attempts WHERE operation_id = ?', operationId)).toEqual([{ state: 'SUCCEEDED' }]);
+    expect(core.stack.db.get('SELECT state FROM cg_evidence_gaps WHERE gap_id = ?', gap.gapId)).toEqual({ state: 'ADDRESSED' });
+    expect(core.stack.db.get('SELECT state, reason_code FROM cg_external_evidence_settlements WHERE operation_id = ?', operationId)).toEqual({
+      state: 'ADDRESSED',
+      reason_code: 'FULL_COVERAGE',
+    });
+    const savedPlan = await http({
+      port: core.port,
+      path: `/api/v1/cognition/judgment-standards/${standard.cognitionId}/external-evidence-plan?requirementOrdinal=0`,
+      headers: readHeaders,
+    });
+    expect(savedPlan.status).toBe(200);
+    expect(JSON.parse(savedPlan.body)).toMatchObject({ gap: { gapId: gap.gapId, state: 'ADDRESSED' }, plan: { planId: plan.planId } });
+    const savedOperation = await http({
+      port: core.port,
+      path: `/api/v1/p5/external-search/plans/${plan.planId}/operation`,
+      headers: readHeaders,
+    });
+    expect(savedOperation.status).toBe(200);
+    expect(JSON.parse(savedOperation.body)).toMatchObject({ operationId, status: 'COMPLETED' });
+    const receipt = core.stack.sourceEvidence.web.sourcesForOperation(operationId)[0]!;
+    const exact = core.stack.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [receipt.evidenceSpanId] });
+    expect(exact.spans[0]?.quote).toBe('Readable public maintenance evidence.');
+    expect(JSON.stringify(exact)).not.toContain('Provider snippet only');
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+    const library = await http({ port: core.port, path: '/api/v1/sources?sourceKind=WEB', headers: readHeaders });
+    expect(library.status).toBe(200);
+    expect(JSON.parse(library.body)).toMatchObject({ rows: [{ sourceId: receipt.sourceId, sourceKind: 'WEB' }] });
+    const sourceDetail = await http({
+      port: core.port,
+      path: `/api/v1/sources/${receipt.sourceId}?evidenceSpanId=${receipt.evidenceSpanId}`,
+      headers: readHeaders,
+    });
+    expect(sourceDetail.status).toBe(200);
+    expect(JSON.parse(sourceDetail.body)).toMatchObject({
+      sourceKind: 'WEB',
+      web: { canonicalUrl: 'https://evidence.example/report', retentionClass: 'EXCERPT', licensingClass: 'DECLARED_CC0' },
+      spans: expect.arrayContaining([expect.objectContaining({ evidenceSpanId: receipt.evidenceSpanId, quote: 'Readable public maintenance evidence.' })]),
+    });
+    const retention = core.stack.db.get<{ retention_class: string; retrieved_at_ms: number; expires_at_ms: number }>(
+      'SELECT retention_class, retrieved_at_ms, expires_at_ms FROM se_web_source_receipts WHERE operation_id = ?',
+      operationId,
+    );
+    expect(retention?.retention_class).toBe('EXCERPT');
+    expect(retention!.expires_at_ms - retention!.retrieved_at_ms).toBe(7 * 86_400_000);
+    expect(JSON.stringify(core.stack.db.all('SELECT * FROM se_external_search_attempts'))).not.toContain(secret);
+    const nextGenerations = core.stack.dataLifecycle.ownerGenerations();
+    const nextRequest = await post(core, commandHeaders, '/api/v1/p5/external-search/requests', {
+      commandId: randomUUID(),
+      cognitionId: standard.cognitionId,
+      expectedRevisionId: standard.revisionId,
+      requirementOrdinal: 0,
+      requestText: 'Please search external evidence in another public maintenance record.',
+      publicQuestion: 'dependency maintenance archival report',
+      publicQuestionPubliclyApproved: true,
+      expectedP5Revision: 1,
+      expectedDataPermissionGeneration: nextGenerations.permissionGeneration,
+      expectedDeletionGeneration: nextGenerations.deletionGeneration,
+      expectedRestoreEpoch: 0,
+    });
+    expect(nextRequest).toMatchObject({ status: 200, body: { admission: { status: 'ADMITTED' } } });
+    const nextGap = nextRequest.body.gap as { gapId: string; generation: number };
+    const nextPlan = nextRequest.body.plan as { planId: string; canonicalDigest: string };
+    const queued = await post(core, commandHeaders, '/api/v1/p5/external-search/operations', {
+      gapId: nextGap.gapId,
+      gapGeneration: nextGap.generation,
+      planId: nextPlan.planId,
+      planDigest: nextPlan.canonicalDigest,
+    });
+    expect(queued).toMatchObject({ status: 200, body: { status: 'QUEUED' } });
+    const queuedOperationId = queued.body.operationId as string;
+    const refreshed = await post(core, commandHeaders, '/api/v1/p5/external-search/profile/allowance/refresh', {
+      expectedGeneration: 1,
+    });
+    expect(refreshed).toMatchObject({ status: 200, body: { generation: 1 } });
+    expect(
+      JSON.parse((await http({ port: core.port, path: `/api/v1/p5/external-search/operations/${queuedOperationId}`, headers: readHeaders })).body),
+    ).toMatchObject({ status: 'QUEUED', terminalReason: null });
+    expect(calls).toHaveLength(5);
+    relevanceMode = 'UNRELATED';
+    expect(await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })).toBeGreaterThan(0);
+    expect(
+      JSON.parse((await http({ port: core.port, path: `/api/v1/p5/external-search/operations/${queuedOperationId}`, headers: readHeaders })).body),
+    ).toMatchObject({ status: 'COMPLETED', sendIntentCount: 2, readableSourceCount: 1 });
+    expect(core.stack.db.get('SELECT state, generation FROM cg_evidence_gaps WHERE gap_id = ?', nextGap.gapId)).toEqual({
+      state: 'CLOSED_UNRESOLVED',
+      generation: 2,
+    });
+    expect(core.stack.db.get('SELECT state, reason_code FROM cg_external_evidence_settlements WHERE operation_id = ?', queuedOperationId)).toEqual({
+      state: 'CLOSED_UNRESOLVED',
+      reason_code: 'NO_QUALIFYING_EVIDENCE',
+    });
+    expect(calls).toHaveLength(9);
+    expect(modelCalls).toEqual(Array(2).fill('sapilume_external_evidence_relevance'));
+    expect(core.stack.db.all('SELECT relation FROM cg_external_evidence_relation_candidates WHERE operation_id = ?', queuedOperationId)).toEqual(
+      Array(2).fill({ relation: 'UNRELATED' }),
+    );
+    relevanceMode = 'PARTIAL';
+    const partialGenerations = core.stack.dataLifecycle.ownerGenerations();
+    const partialRequest = await post(core, commandHeaders, '/api/v1/p5/external-search/requests', {
+      commandId: randomUUID(),
+      cognitionId: standard.cognitionId,
+      expectedRevisionId: standard.revisionId,
+      requirementOrdinal: 0,
+      requestText: 'Please search external evidence for a narrower maintenance record.',
+      publicQuestion: 'public dependency maintenance evidence for partial coverage',
+      publicQuestionPubliclyApproved: true,
+      expectedP5Revision: 1,
+      expectedDataPermissionGeneration: partialGenerations.permissionGeneration,
+      expectedDeletionGeneration: partialGenerations.deletionGeneration,
+      expectedRestoreEpoch: 0,
+    });
+    expect(partialRequest).toMatchObject({ status: 200, body: { admission: { status: 'ADMITTED' } } });
+    const partialGap = partialRequest.body.gap as { gapId: string; generation: number };
+    const partialPlan = partialRequest.body.plan as { planId: string; canonicalDigest: string };
+    const partialStarted = await post(core, commandHeaders, '/api/v1/p5/external-search/operations', {
+      gapId: partialGap.gapId,
+      gapGeneration: partialGap.generation,
+      planId: partialPlan.planId,
+      planDigest: partialPlan.canonicalDigest,
+    });
+    expect(partialStarted).toMatchObject({ status: 200, body: { status: 'QUEUED' } });
+    expect(await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })).toBeGreaterThan(0);
+    expect(core.stack.db.get('SELECT state FROM cg_evidence_gaps WHERE gap_id = ?', partialGap.gapId)).toEqual({ state: 'PARTIALLY_ADDRESSED' });
+    expect(
+      core.stack.db.get('SELECT state, reason_code FROM cg_external_evidence_settlements WHERE operation_id = ?', partialStarted.body.operationId as string),
+    ).toEqual({
+      state: 'PARTIALLY_ADDRESSED',
+      reason_code: 'PARTIAL_COVERAGE',
+    });
+    expect(modelCalls).toEqual(Array(3).fill('sapilume_external_evidence_relevance'));
+    expect(
+      core.stack.db.get<{ count: number }>('SELECT count(*) AS count FROM cg_external_evidence_relation_candidates WHERE source_id = ?', receipt.sourceId)
+        ?.count,
+    ).toBeGreaterThan(0);
+    core.stack.db.run('UPDATE se_web_source_receipts SET expires_at_ms = ? WHERE source_id = ?', Date.now() - 1, receipt.sourceId);
+    const expired = core.stack.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [receipt.evidenceSpanId] });
+    expect(expired.spans[0]?.quote).toBe('');
+    expect((await http({ port: core.port, path: `/api/v1/sources/${receipt.sourceId}`, headers: readHeaders })).status).toBe(404);
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+    expect(core.stack.db.get('SELECT lifecycle_state FROM se_sources WHERE source_id = ?', receipt.sourceId)).toEqual({ lifecycle_state: 'CONTENT_REMOVED' });
+    expect(core.stack.db.get('SELECT count(*) AS count FROM cg_external_evidence_relation_candidates WHERE source_id = ?', receipt.sourceId)).toEqual({
+      count: 0,
+    });
+    expect(core.stack.db.get('SELECT state FROM cg_evidence_gaps WHERE gap_id = ?', gap.gapId)).toEqual({ state: 'OPEN' });
+    expect(core.stack.db.get('SELECT source_cut_digest FROM cg_evidence_gaps WHERE gap_id = ?', gap.gapId)).toEqual({ source_cut_digest: gap.sourceCutDigest });
+    const afterDeletion = core.stack.dataLifecycle.ownerGenerations();
+    const staleAuthorization = await post(core, commandHeaders, '/api/v1/p5/external-search/requests', {
+      commandId: randomUUID(),
+      cognitionId: standard.cognitionId,
+      expectedRevisionId: standard.revisionId,
+      requirementOrdinal: 0,
+      requestText: 'Please search external evidence in one more public maintenance record.',
+      publicQuestion: 'public maintenance record for dependency choice',
+      publicQuestionPubliclyApproved: true,
+      expectedP5Revision: 1,
+      expectedDataPermissionGeneration: afterDeletion.permissionGeneration,
+      expectedDeletionGeneration: afterDeletion.deletionGeneration,
+      expectedRestoreEpoch: 0,
+    });
+    expect(staleAuthorization).toMatchObject({ status: 200, body: { admission: { status: 'DENIED', denialReasons: ['AUTHORIZATION_STALE'] } } });
+    expect(calls).toHaveLength(13);
   });
 });
 

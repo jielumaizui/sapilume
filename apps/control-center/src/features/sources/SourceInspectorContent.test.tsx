@@ -71,6 +71,7 @@ describe('SourceInspectorContent delete preview ownership', () => {
       sourceGeneration: 7,
       latestRevision: null,
       representation: null,
+      web: null,
       organization: null,
       spans: [],
       evidenceSpanCount: 0,
@@ -90,6 +91,42 @@ describe('SourceInspectorContent delete preview ownership', () => {
     else Object.defineProperty(HTMLDialogElement.prototype, 'showModal', showModalDescriptor);
     if (closeDescriptor === undefined) delete (HTMLDialogElement.prototype as Partial<HTMLDialogElement>).close;
     else Object.defineProperty(HTMLDialogElement.prototype, 'close', closeDescriptor);
+  });
+
+  it('shows WEB provenance and the exact retention deadline', async () => {
+    mocks.sourceDetail.mockResolvedValueOnce({
+      sourceId: 'web-1',
+      sourceKind: 'WEB',
+      lifecycleState: 'ACTIVE',
+      sourceGeneration: 1,
+      latestRevision: null,
+      representation: null,
+      web: {
+        canonicalUrl: 'https://evidence.example/report',
+        retrievedAtMs: 1000,
+        publishedAtMs: null,
+        author: 'Researcher',
+        publisher: 'Publisher',
+        licensingClass: 'DECLARED_CC0',
+        retentionClass: 'EXCERPT',
+        expiresAtMs: 86_401_000,
+      },
+      organization: null,
+      spans: [],
+      evidenceSpanCount: 0,
+      nextSpanCursor: null,
+      focusedSpanId: null,
+    });
+    await act(async () => root.render(<SourceInspectorContent sourceId="web-1" />));
+    await act(async () => {
+      await vi.waitFor(() => expect(container.textContent).toContain('Public-readable excerpt'));
+    });
+    expect(container.querySelector<HTMLAnchorElement>('a[href="https://evidence.example/report"]')?.rel).toContain('noreferrer');
+    expect(container.textContent).toContain('Researcher');
+    expect(container.textContent).toContain('Publisher');
+    const license = [...container.querySelectorAll('dt')].find((item) => item.textContent === 'License');
+    expect(license?.nextElementSibling?.textContent).toBe('Source declares CC0');
+    expect(container.textContent).toContain('Expires');
   });
 
   it('closes a pending preview and never lets its late response reopen the dialog', async () => {

@@ -64,7 +64,7 @@ export class SourcesClient {
     input: {
       cursor?: string | undefined;
       limit?: number | undefined;
-      sourceKind?: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | undefined;
+      sourceKind?: SourceLibraryResponse['rows'][number]['sourceKind'] | undefined;
       coverageState?: 'WAITING' | 'PROCESSED' | 'FAILED' | undefined;
       folderId?: string | undefined;
       originAgentId?: string | undefined;
