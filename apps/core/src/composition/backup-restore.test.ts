@@ -204,6 +204,11 @@ function windowsPhysicalFilesWithJournal(cleaned: string[]): DatabasePhysicalFil
       windowsDatabasePhysicalFiles.cleanupDatabaseFileSet(basePath);
       cleaned.push(basePath);
     },
+    cleanupDatabaseFileSetAsync: async (basePath) => {
+      writeFileSync(`${basePath}-journal`, 'rollback-journal-residue');
+      await windowsDatabasePhysicalFiles.cleanupDatabaseFileSetAsync(basePath);
+      cleaned.push(basePath);
+    },
   };
 }
 
@@ -842,6 +847,35 @@ describe('global backup restore reconciliation', () => {
 
     expect(cleaned).toHaveLength(1);
     for (const path of windowsDatabasePhysicalFiles.fileSetPaths(cleaned[0]!)) expect(existsSync(path)).toBe(false);
+  });
+
+  it('awaits the physical owner async cleanup after a successful backup', async () => {
+    const credentials = new InMemorySecureCredentialStore();
+    const dataDir = temporaryDirectory();
+    const destinationRoot = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const cleaned: string[] = [];
+    await createBackup(
+      {
+        ...deps(dataDir, credentials),
+        installationId: 'source-installation',
+        physicalFiles: {
+          ...baselineDatabasePhysicalFiles,
+          cleanupDatabaseFileSet: () => {
+            throw new Error('synchronous snapshot cleanup blocked the caller');
+          },
+          cleanupDatabaseFileSetAsync: async (path) => {
+            await new Promise<void>((resolve) => setTimeout(resolve, 0));
+            await baselineDatabasePhysicalFiles.cleanupDatabaseFileSetAsync(path);
+            cleaned.push(path);
+          },
+        },
+      },
+      source.db,
+      join(destinationRoot, 'snapshot.sapbk'),
+    );
+    expect(cleaned).toHaveLength(1);
+    expect(existsSync(cleaned[0]!)).toBe(false);
   });
 
   it('finalizes the closed rollback snapshot through the injected security owner before authentication', async () => {

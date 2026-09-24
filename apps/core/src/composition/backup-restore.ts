@@ -63,6 +63,7 @@ export interface BackupSnapshotSecurity {
 export interface DatabasePhysicalFiles {
   readonly fileSetPaths: (basePath: string) => readonly string[];
   readonly cleanupDatabaseFileSet: (basePath: string) => void;
+  readonly cleanupDatabaseFileSetAsync: (basePath: string) => Promise<void>;
   readonly sweepBackupScratchFiles: (dataDir: string) => void;
 }
 
@@ -238,6 +239,7 @@ export function sweepBackupScratchFiles(dataDir: string): void {
 export const baselineDatabasePhysicalFiles: DatabasePhysicalFiles = Object.freeze({
   fileSetPaths: databaseFileSetPaths,
   cleanupDatabaseFileSet: removeDatabaseFileSet,
+  cleanupDatabaseFileSetAsync: removeDatabaseFileSetAsync,
   sweepBackupScratchFiles,
 });
 
@@ -447,10 +449,14 @@ export async function createBackup(
     throw error;
   } finally {
     if (!validationFailureCleanupClaimed) {
-      const cleanups: Array<() => void> = [];
-      if (!cleanupRetainedByDatabase) cleanups.push(cleanupSnapshot);
-      if (!published) cleanups.push(cleanupUnpublishedArchive);
-      databasePolicy.settleOperation({ failed, primary: primaryFailure, cleanups });
+      if (!failed) {
+        await deps.physicalFiles.cleanupDatabaseFileSetAsync(snapshotPath);
+      } else {
+        const cleanups: Array<() => void> = [];
+        if (!cleanupRetainedByDatabase) cleanups.push(cleanupSnapshot);
+        if (!published) cleanups.push(cleanupUnpublishedArchive);
+        databasePolicy.settleOperation({ failed, primary: primaryFailure, cleanups });
+      }
     }
   }
 }

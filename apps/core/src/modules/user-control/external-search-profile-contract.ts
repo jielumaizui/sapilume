@@ -2,12 +2,13 @@ import { z } from 'zod';
 
 export const TAVILY_SEARCH_ENDPOINT = 'https://api.tavily.com/search';
 export const TAVILY_SEARCH_DESTINATION_FINGERPRINT = 'sha256:cd7e765e5d792cc49ea23bd65054a5060d32a93ccbb5593260f30399bfc833ce';
+const QuotaPoolRefSchema = z.string().regex(/^(?:default|pool-[23])$/u);
 
 const CredentialSlotSchema = z
   .object({
     ordinal: z.number().int().min(1).max(3),
     credentialRef: z.string().min(1),
-    quotaPoolRef: z.literal('default'),
+    quotaPoolRef: QuotaPoolRefSchema,
     status: z.enum(['READY', 'NEEDS_REBIND']),
   })
   .strict();
@@ -20,13 +21,17 @@ export const ConfirmedCreditAllowanceSchema = z
       .array(
         z
           .object({
-            quotaPoolRef: z.literal('default'),
+            quotaPoolRef: QuotaPoolRefSchema,
             remainingCredits: z.number().int().nonnegative(),
             resetAtMs: z.number().int().nonnegative().nullable(),
           })
           .strict(),
       )
-      .length(1),
+      .min(1)
+      .max(3)
+      .superRefine((pools, context) => {
+        if (new Set(pools.map((pool) => pool.quotaPoolRef)).size !== pools.length) context.addIssue({ code: 'custom', message: 'quota pools must be unique' });
+      }),
   })
   .strict();
 
@@ -69,8 +74,9 @@ export const ExternalSearchProfileSchema = z
     if (profile.fetchEgressClass !== 'HOST_ALLOWLIST' && profile.resultHostAllowlist.length !== 0)
       context.addIssue({ code: 'custom', path: ['resultHostAllowlist'], message: 'public HTTPS policy has no host allowlist' });
     const allowancePools = new Set(profile.confirmedCreditAllowance?.pools.map((pool) => pool.quotaPoolRef) ?? []);
-    if (profile.confirmedCreditAllowance !== null && profile.credentialSlots.some((slot) => !allowancePools.has(slot.quotaPoolRef)))
-      context.addIssue({ code: 'custom', path: ['credentialSlots'], message: 'every credential slot must belong to a confirmed quota pool' });
+    const slotPools = new Set(profile.credentialSlots.map((slot) => slot.quotaPoolRef));
+    if (profile.confirmedCreditAllowance !== null && (allowancePools.size !== slotPools.size || [...slotPools].some((pool) => !allowancePools.has(pool))))
+      context.addIssue({ code: 'custom', path: ['confirmedCreditAllowance'], message: 'confirmed quota pools must match credential slots' });
   });
 export type ExternalSearchProfile = z.infer<typeof ExternalSearchProfileSchema>;
 
@@ -85,7 +91,7 @@ export const SaveExternalSearchProfileSchema = z
         z
           .object({
             ordinal: z.number().int().min(1).max(3),
-            quotaPoolRef: z.literal('default').default('default'),
+            quotaPoolRef: QuotaPoolRefSchema.default('default'),
             credential: z.discriminatedUnion('action', [
               z.object({ action: z.literal('keep') }).strict(),
               z.object({ action: z.literal('set'), secret: z.string().min(16).max(512) }).strict(),

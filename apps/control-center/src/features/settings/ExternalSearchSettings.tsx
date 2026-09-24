@@ -10,14 +10,19 @@ import { commandErrorText } from '../../api/command-error';
 import { judgmentClient } from '../../api/judgment-client';
 import styles from './external-search-settings.module.css';
 
-type Slot = { readonly credentialRef: string | null; readonly secret: string };
+type Slot = { readonly credentialRef: string | null; readonly secret: string; readonly quotaPoolRef: string };
 type GapKind = 'USER_REQUEST' | 'STANDARD_REQUIREMENT' | 'REVIEW_FINDING_ITEM';
+const gapKindLabels: Record<GapKind, { readonly zh: string; readonly en: string }> = {
+  USER_REQUEST: { zh: '用户主动请求', en: 'User request' },
+  STANDARD_REQUIREMENT: { zh: '标准证据要求', en: 'Standard requirement' },
+  REVIEW_FINDING_ITEM: { zh: '复盘结论缺口', en: 'Review finding item' },
+};
 
 export function ExternalSearchSettings({ locale, settings }: { readonly locale: Locale; readonly settings: P5SettingsResponse | null }) {
   const [profile, setProfile] = useState<ExternalSearchProfileResponse>(null);
   const [authorization, setAuthorization] = useState<ExternalSearchAuthorizationResponse>(null);
   const [preconditions, setPreconditions] = useState<ExternalSearchAuthorizationPreconditionsResponse | null>(null);
-  const [slots, setSlots] = useState<Slot[]>([{ credentialRef: null, secret: '' }]);
+  const [slots, setSlots] = useState<Slot[]>([{ credentialRef: null, secret: '', quotaPoolRef: 'default' }]);
   const [enabled, setEnabled] = useState(false);
   const [hostPolicy, setHostPolicy] = useState<'PUBLIC_HTTPS_SSRF_GUARDED' | 'HOST_ALLOWLIST'>('PUBLIC_HTTPS_SSRF_GUARDED');
   const [hosts, setHosts] = useState('');
@@ -44,7 +49,13 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
           setEnabled(nextProfile.enabled);
           setHostPolicy(nextProfile.fetchEgressClass);
           setHosts(nextProfile.resultHostAllowlist.join(', '));
-          setSlots(nextProfile.credentialSlots.map((slot) => ({ credentialRef: slot.status === 'READY' ? slot.credentialRef : null, secret: '' })));
+          setSlots(
+            nextProfile.credentialSlots.map((slot) => ({
+              credentialRef: slot.status === 'READY' ? slot.credentialRef : null,
+              secret: '',
+              quotaPoolRef: slot.quotaPoolRef,
+            })),
+          );
         }
       },
       (failure) => {
@@ -55,6 +66,14 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
   }, []);
 
   const updateSlot = (index: number, secret: string) => setSlots((current) => current.map((slot, ordinal) => (ordinal === index ? { ...slot, secret } : slot)));
+  const updatePool = (index: number, quotaPoolRef: string) =>
+    setSlots((current) => {
+      const previous = current[index]!.quotaPoolRef;
+      const previousStillUsed = current.slice(0, index).some((slot) => slot.quotaPoolRef === previous);
+      return current.map((slot, ordinal) =>
+        ordinal === index || (ordinal > index && !previousStillUsed && slot.quotaPoolRef === previous) ? { ...slot, quotaPoolRef } : slot,
+      );
+    });
   const allowlist = () =>
     hostPolicy === 'HOST_ALLOWLIST'
       ? hosts
@@ -74,12 +93,19 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
         resultHostAllowlist: allowlist(),
         credentialSlots: slots.map((slot, index) => ({
           ordinal: index + 1,
-          quotaPoolRef: 'default',
+          quotaPoolRef: slot.quotaPoolRef,
           credential: slot.secret === '' && slot.credentialRef !== null ? { action: 'keep' as const } : { action: 'set' as const, secret: slot.secret },
         })),
       });
       setProfile(next);
-      if (next !== null) setSlots(next.credentialSlots.map((slot) => ({ credentialRef: slot.status === 'READY' ? slot.credentialRef : null, secret: '' })));
+      if (next !== null)
+        setSlots(
+          next.credentialSlots.map((slot) => ({
+            credentialRef: slot.status === 'READY' ? slot.credentialRef : null,
+            secret: '',
+            quotaPoolRef: slot.quotaPoolRef,
+          })),
+        );
       setPreconditions(await judgmentClient.externalSearchPreconditions());
     } catch (failure) {
       setError(failure);
@@ -222,19 +248,43 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
           </label>
         ) : null}
         {slots.map((slot, index) => (
-          <label key={index}>
-            {locale === 'zh' ? `API key ${index + 1}（同一额度池）` : `API key ${index + 1} (same quota pool)`}
-            <input
-              type="password"
-              autoComplete="off"
-              value={slot.secret}
-              placeholder={slot.credentialRef === null ? '' : locale === 'zh' ? '留空则保留现有 key' : 'Leave empty to keep existing key'}
-              onChange={(event) => updateSlot(index, event.target.value)}
-            />
-          </label>
+          <div key={index}>
+            <label>
+              API key {index + 1}
+              <input
+                type="password"
+                autoComplete="off"
+                value={slot.secret}
+                placeholder={slot.credentialRef === null ? '' : locale === 'zh' ? '留空则保留现有 key' : 'Leave empty to keep existing key'}
+                onChange={(event) => updateSlot(index, event.target.value)}
+              />
+            </label>
+            {index > 0 ? (
+              <label>
+                {locale === 'zh' ? '额度池关系' : 'Quota pool relationship'}
+                <select value={slot.quotaPoolRef} onChange={(event) => updatePool(index, event.target.value)}>
+                  {[...new Set(slots.slice(0, index).map((item) => item.quotaPoolRef)), `pool-${index + 1}`].map((poolRef) => (
+                    <option key={poolRef} value={poolRef}>
+                      {poolRef === `pool-${index + 1}`
+                        ? locale === 'zh'
+                          ? '独立额度池（仅限已确认的合法账户或项目）'
+                          : 'Separate quota pool (provider-confirmed independent allowance only)'
+                        : locale === 'zh'
+                          ? `与 ${poolRef} 共用额度`
+                          : `Share quota with ${poolRef}`}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+          </div>
         ))}
         <div className={styles.actions}>
-          <button type="button" disabled={busy || slots.length >= 3} onClick={() => setSlots((current) => [...current, { credentialRef: null, secret: '' }])}>
+          <button
+            type="button"
+            disabled={busy || slots.length >= 3}
+            onClick={() => setSlots((current) => [...current, { credentialRef: null, secret: '', quotaPoolRef: 'default' }])}
+          >
             {locale === 'zh' ? '添加 key' : 'Add key'}
           </button>
           <button type="button" disabled={busy || slots.length <= 1} onClick={() => setSlots((current) => current.slice(0, -1))}>
@@ -318,7 +368,7 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
           {(['USER_REQUEST', 'STANDARD_REQUIREMENT', 'REVIEW_FINDING_ITEM'] as const).map((kind) => (
             <label key={kind}>
               <input type="checkbox" checked={gapKinds.includes(kind)} onChange={() => toggleGap(kind)} />
-              {kind}
+              {gapKindLabels[kind][locale]}
             </label>
           ))}
           <label>

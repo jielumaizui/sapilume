@@ -24,7 +24,7 @@ test('Core regular tests mirror the formal worker bound without widening deadlin
   assert.doesNotMatch(coreVitestConfig, /testTimeout|retry|passWithNoTests/u);
 });
 
-test('P4 performance uses the existing root and browser gates without dropping earlier leaves', () => {
+test('P4 and P5 performance use the existing root and browser gates without dropping earlier leaves', () => {
   assert.equal(
     scripts['test:performance:p4-evolution'],
     'pnpm build && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p4-evolution.test.ts',
@@ -38,6 +38,7 @@ test('P4 performance uses the existing root and browser gates without dropping e
     'pnpm test:performance:p2-agents',
     'pnpm test:performance:p3-run',
     'pnpm test:performance:p4-evolution',
+    'pnpm test:performance:p5-judgment-evidence',
     'pnpm test:performance:p2-platform-reliability',
   ]);
   assert.match(webPerformanceConfig, /testDir: '\.\/tests\/performance'/u);

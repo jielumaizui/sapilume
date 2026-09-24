@@ -300,7 +300,8 @@ export function p1r07Fixture() {
   const definition = JSON.parse(files['package.json']);
   definition.scripts['test:performance:p1-global:projection'] =
     'pnpm build && pnpm --filter @sapilume/core exec vitest run performance/p1-global-projection.test.ts';
-  definition.scripts['test:performance:p1-global:hive'] = 'pnpm build && pnpm --filter @sapilume/core exec vitest run performance/p1-global-hive.test.ts';
+  definition.scripts['test:performance:p1-global:hive'] =
+    'pnpm build && pnpm --filter @sapilume/core exec vitest run performance/p1-global-hive.test.ts && pnpm --filter @sapilume/core exec vitest run performance/p1-global-hive-incremental.test.ts';
   files['package.json'] = JSON.stringify(definition);
   files['apps/core/performance/p1-global-projection.test.ts'] = [
     'let claimExecuted = false;',
@@ -347,8 +348,7 @@ export function p1r07Fixture() {
     `} catch (error) { if (process.platform === 'win32' && failures.length > 0) { throw new AggregateError([...failures, error], 'source convergence and RSS sampler both failed'); } throw error;`,
   ].join('\n');
   files['apps/core/performance/p1-global-hive.test.ts'] = [
-    "let executed = false; const HIVE_COLD_SAMPLES = process.platform === 'win32' ? 20 : 5; const INCREMENTAL_SAMPLES = 30;",
-    "const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);",
+    "let executed = false; const HIVE_COLD_SAMPLES = process.platform === 'win32' ? 20 : 5;",
     "const HIVE_COLD_BUDGETS = { p95Ms: process.platform === 'win32' ? 6_000 : 5_000, lagP99Ms: process.platform === 'win32' ? 200 : 50, bindMaxMs: process.platform === 'win32' ? 2_000 : 1_000 };",
     "const HIVE_TILE_BUDGETS = { lag: process.platform === 'win32' ? 100 : 30, response: 2 * 1024 * 1024 };",
     "afterAll(() => { if (!executed) throw new Error('missing'); });",
@@ -358,18 +358,25 @@ export function p1r07Fixture() {
     'expect.soft(cold.p95).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.p95Ms);',
     'expect.soft(cold.maxBindMs).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.bindMaxMs);',
     'expect.soft(starConvergence.bindMs).toBeLessThanOrEqual(HIVE_COLD_BUDGETS.bindMaxMs);',
-    'expect.soft(incremental.p95).toBeLessThanOrEqual(100);',
     'expectLatency(measurement.label, measurement.metrics, HIVE_TILE_BUDGETS);',
     "expectLatency('Hive 1-to-100k star tile', starMetrics, HIVE_TILE_BUDGETS);",
-    'const publication = runtimePlatformPolicy.readModelPublication;',
+    'database.exec("DROP INDEX app_cognition_hive_edges_from");',
+    'elapsedMs = performance.now() - core.startedAtMs; } finally { sampling = false;',
+  ].join('\n');
+  files['apps/core/performance/p1-global-hive-incremental.test.ts'] = [
+    'let executed = false; const SAMPLES = 30;',
+    "afterAll(() => { if (!executed) throw new Error('missing'); });",
+    "await buildCanonicalHiveCorpus(dataDir, 200_000, 'none', 'CURRENT');",
+    'await core.close(); core = null;',
+    "const publication = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform).readModelPublication;",
     'const hive = new CognitionHiveReadModel(database, publication.hiveCellWrite);',
     'const maintenance = new ReadModelMaintenance({ receiptBatchLimits: publication.receiptBatchLimits });',
-    "const referencePath = join(root, 'incremental-owner-reference.db');",
-    'const incremental = { rssBytes: process.memoryUsage.rss() };',
+    "const referencePath = join(root, 'owner-reference.db');",
+    'const metrics = { p95: 15, rssBytes: process.memoryUsage.rss() };',
+    'expect.soft(metrics.p95).toBeLessThanOrEqual(100);',
+    'expect.soft(metrics.rssBytes).toBeLessThanOrEqual(512 * 1024 * 1024);',
     'const reference = openDatabase(referencePath, 5_000);',
-    'database.exec("DROP INDEX app_cognition_hive_edges_from");',
-    "expect(canonicalHiveOwnerDigest(database), 'owner').toBe(expectedIncrementalOwnerDigest);",
-    'elapsedMs = performance.now() - core.startedAtMs; } finally { sampling = false;',
+    "expect(canonicalHiveOwnerDigest(database), 'owner').toBe(expectedDigest);",
   ].join('\n');
   files['apps/core/src/support/read-models/read-model-store.ts'] = [
     'export class ReadModelStore {',

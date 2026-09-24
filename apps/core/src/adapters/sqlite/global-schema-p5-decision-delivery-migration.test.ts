@@ -131,6 +131,16 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
   database.run("UPDATE uc_behavior_activation_authorizations SET approval_id = 'approval-1' WHERE authorization_id = 'authorization-2'");
   expect(() => repository.activeBehaviorPolicy('user-1', 102)).toThrow('EVOLUTION_ACTIVE_AUTHORIZATION_CORRUPT');
   database.run("UPDATE uc_behavior_activation_authorizations SET approval_id = 'approval-2' WHERE authorization_id = 'authorization-2'");
+  database.run(
+    'UPDATE uc_behavior_activation_authorizations SET payload_digest = ? WHERE authorization_id = ?',
+    behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE),
+    'authorization-2',
+  );
+  expect(() => repository.activeBehaviorPolicy('user-1', 102)).toThrow('EVOLUTION_ACTIVE_AUTHORIZATION_CORRUPT');
+  database.run('UPDATE uc_behavior_activation_authorizations SET payload_digest = ? WHERE authorization_id = ?', v2Digest, 'authorization-2');
+  database.run("UPDATE uc_behavior_approvals SET payload_digest = 'wrong' WHERE approval_id = 'approval-2'");
+  expect(() => repository.activeBehaviorPolicy('user-1', 102)).toThrow('EVOLUTION_ACTIVE_AUTHORIZATION_CORRUPT');
+  database.run('UPDATE uc_behavior_approvals SET payload_digest = ? WHERE approval_id = ?', v2Digest, 'approval-2');
   database.run("UPDATE ev_candidates SET bundle_json = ? WHERE candidate_id = 'candidate-2'", JSON.stringify({ ...v2, schemaVersion: 3 }));
   expect(() => repository.activeBehaviorPolicy('user-1', 102)).toThrow();
   database.run("UPDATE ev_candidates SET bundle_json = ? WHERE candidate_id = 'candidate-2'", v2Bytes);
@@ -144,6 +154,9 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
     }),
   ).toBe('PREVIOUS');
   expect(decisionSupportDelivery(repository.activeBehaviorPolicy('user-1', 104)!.bundle)).toEqual({ state: 'DISABLED_NO_USER_ENABLEMENT' });
+  database.run("UPDATE uc_behavior_approvals SET payload_digest = 'wrong' WHERE approval_id = 'approval-1'");
+  expect(() => repository.activeBehaviorPolicy('user-1', 104)).toThrow('EVOLUTION_ACTIVE_AUTHORIZATION_CORRUPT');
+  database.run('UPDATE uc_behavior_approvals SET payload_digest = ? WHERE approval_id = ?', behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE), 'approval-1');
   expect(database.get('SELECT * FROM ev_observations WHERE observation_id = ?', 'observation-1')).toEqual(before.observation);
   expect(database.get('SELECT COUNT(*) AS count FROM ev_observations')).toEqual({ count: 2 });
   expect(database.all('PRAGMA foreign_key_check')).toEqual([]);

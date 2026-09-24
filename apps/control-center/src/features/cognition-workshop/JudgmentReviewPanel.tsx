@@ -5,6 +5,15 @@ import { judgmentClient } from '../../api/judgment-client';
 import type { Locale } from '../../i18n';
 import styles from './judgment-review-panel.module.css';
 
+const findingKindLabels: Record<JudgmentReviewFindingView['items'][number]['kind'], { readonly zh: string; readonly en: string }> = {
+  SUPPORT: { zh: '支持证据', en: 'Supporting evidence' },
+  CHALLENGE: { zh: '反例证据', en: 'Challenging evidence' },
+  MISSING: { zh: '缺少证据', en: 'Missing evidence' },
+  OUTCOME_ONLY: { zh: '任务结果已记录', en: 'Task outcome noted' },
+  NO_CHANGE: { zh: '标准暂不改变', en: 'No change to the standard' },
+  INSUFFICIENT: { zh: '目前信息不足，无法形成判断', en: 'Not enough information to reach a finding' },
+};
+
 function safeWorkshopBoundary(): boolean {
   if (document.visibilityState !== 'visible' || !document.hasFocus() || document.querySelector('[role="dialog"]') !== null) return false;
   return (
@@ -206,19 +215,7 @@ export function JudgmentReviewPanel({ locale, interactionBusy = false }: { reado
               <li key={finding.findingId}>
                 {finding.items.map((item, index) => (
                   <p key={index}>
-                    {item.kind === 'MISSING'
-                      ? locale === 'zh'
-                        ? '缺少证据'
-                        : 'Missing evidence'
-                      : item.kind === 'OUTCOME_ONLY'
-                        ? locale === 'zh'
-                          ? '任务结果已记录'
-                          : 'Task outcome noted'
-                        : item.kind === 'INSUFFICIENT'
-                          ? locale === 'zh'
-                            ? '目前信息不足，无法形成判断'
-                            : 'Not enough information to reach a finding'
-                          : item.kind}
+                    {findingKindLabels[item.kind][locale]}
                     {item.requirementDescription === null ? null : `: ${item.requirementDescription}`}
                   </p>
                 ))}

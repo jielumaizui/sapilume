@@ -312,7 +312,8 @@ describe('RunInspectorContent', () => {
     expect(mocks.inspectRun).toHaveBeenCalledWith('run-1', expect.any(AbortSignal));
     expect(container.textContent).toContain('Context prepared');
     expect(container.textContent).toContain('Handoff reported; Agent use was not observed');
-    expect(container.textContent).toContain('CONTEXT_COGNITIONrevision-1');
+    expect(container.textContent).toContain('Context referencerevision-1');
+    expect(container.textContent).not.toContain('CONTEXT_COGNITION');
     expect(container.textContent).toContain('Sources and cognition remain by default.');
   });
 
@@ -343,6 +344,27 @@ describe('RunInspectorContent', () => {
       animation.mockRestore();
       cancellation.mockRestore();
     }
+  });
+
+  it('shows contested maturity and the number of challenges omitted from the bounded block', async () => {
+    mocks.contextPackExplanation.mockResolvedValue({
+      ...supportedExplanation,
+      decisionSupport: {
+        ...supportedExplanation.decisionSupport!,
+        frame: {
+          ...supportedExplanation.decisionSupport!.frame,
+          standards: [{ ...supportedExplanation.decisionSupport!.frame.standards[0]!, baseMaturity: 'TENTATIVE', contested: true, reviewDue: true }],
+          challengeTruncation: { reason: 'CHALLENGE_TRUNCATED', remainingCount: 5 },
+        },
+        presentation: { ...supportedExplanation.decisionSupport!.presentation, renderConfirmed: true },
+      },
+    });
+    await renderInspector();
+    await act(async () => button(container, 'View exact Context basis').click());
+    expect(container.textContent).toContain('Tentative · revision-standard · Contested · Review due');
+    expect(container.textContent).toContain('5 more challenges are not shown here; open the standard for details.');
+    expect(container.textContent).not.toContain('CHALLENGE_TRUNCATED');
+    expect(mocks.recordDecisionRender).not.toHaveBeenCalled();
   });
 
   it('does not ack a decision block when the Inspector unmounts before its render frame', async () => {
@@ -844,7 +866,8 @@ describe('RunInspectorContent', () => {
 
     expect(mocks.contextPackExplanation).toHaveBeenCalledWith('pack-id-1', undefined, expect.any(AbortSignal));
     expect(container.textContent).toContain('Frozen Context · pack-1');
-    expect(container.textContent).toContain('EXCLUDED_APPLICABILITY_MISMATCH');
+    expect(container.textContent).toContain('Scope did not match');
+    expect(container.textContent).not.toContain('EXCLUDED_APPLICABILITY_MISMATCH');
     expect(container.textContent).toContain('Billing workflow only');
     expect(button(container, 'Open exact evidence 1 · BASIS')).toBeTruthy();
   });

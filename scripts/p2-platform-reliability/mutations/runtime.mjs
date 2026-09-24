@@ -88,8 +88,8 @@ export const RUNTIME_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'macOS-real child bypasses reviewed executable',
       'scripts/run-macos-real-tests.mjs',
-      'child = spawn(plan.childProcess.executable, plan.childProcess.arguments',
-      "child = spawn('pnpm', plan.childProcess.arguments",
+      'child = spawn(command.executable, command.arguments',
+      "child = spawn('pnpm', command.arguments",
     ],
   },
   {

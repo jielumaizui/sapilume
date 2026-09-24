@@ -8,12 +8,43 @@ const CORE_AGENT_BOUNDARIES = Object.freeze([
   'src/adapters/agent-connector/agent-connector-binding.integration.test.ts',
   'src/adapters/agent-connector/agent-connector-gap-projection.test.ts',
   'src/adapters/loopback-http/agent-connector-routes.test.ts',
+  'src/adapters/sqlite/judgment-feedback.integration.test.ts',
   'src/architecture/p2-agent-adapter-boundaries.test.ts',
   'src/architecture/import-cycles.test.ts',
+  'src/modules/context/global-context.test.ts',
+]);
+const P5_CONTROL_CENTER_COMMANDS = freezeCommands([
+  [
+    '--filter',
+    '@sapilume/control-center',
+    'exec',
+    'vitest',
+    'run',
+    'src/pages/CognitionHivePage.test.tsx',
+    'src/pages/CognitionWorkshopPage.test.tsx',
+    'src/pages/SourcesPage.test.tsx',
+    'src/features/agents/RunInspectorContent.test.tsx',
+    'src/i18n.test.ts',
+  ],
+  [
+    'exec',
+    'playwright',
+    'test',
+    '--config',
+    'playwright.config.ts',
+    'tests/e2e/p5-judgment-standard.spec.ts',
+    'tests/e2e/p5-judgment-review.spec.ts',
+    'tests/e2e/p5-decision-support.spec.ts',
+    'tests/e2e/p5-decision-envelope.spec.ts',
+    'tests/e2e/p5-external-search-setup.spec.ts',
+    'tests/e2e/p5-external-evidence-chain.spec.ts',
+    'tests/e2e/control-center-reading.spec.ts',
+  ],
 ]);
 const VITEST_TEST_FILTER = /(?:^|[\\/])[^\\/]+\.(?:test|spec)\.[cm]?[jt]sx?$/u;
 const WINDOWS_CI_FILTER_PACKAGE_ROOTS = Object.freeze({
   '@sapilume/agent-connector-bridge': 'packages/agent-connector-bridge',
+  '@sapilume/control-center': 'apps/control-center',
   '@sapilume/core': 'apps/core',
 });
 
@@ -107,8 +138,12 @@ export const WINDOWS_CI_SUITE_COMMANDS = Object.freeze({
       'src/composition/lifecycle-external-effects.test.ts',
       'src/composition/lifecycle-core-start.integration.test.ts',
       'src/architecture/p2-platform-owner-boundaries.test.ts',
+      'src/adapters/loopback-http/judgment-routes.test.ts',
+      'src/modules/source-evidence/external-evidence-search.test.ts',
+      'src/adapters/external-search/public-web-transport.test.ts',
       'src/main.test.ts',
     ],
+    ...P5_CONTROL_CENTER_COMMANDS,
     ['test:p2-portable'],
     ['test:p2-lifecycle'],
     ['test:p2-restore'],
@@ -123,6 +158,13 @@ export const WINDOWS_CI_SUITE_COMMANDS = Object.freeze({
 export const WINDOWS_CI_SUITES = Object.freeze(Object.keys(WINDOWS_CI_SUITE_COMMANDS));
 export const WINDOWS_AGENT_SUITES = Object.freeze(WINDOWS_CI_SUITES.filter((suite) => suite !== 'core-lifecycle'));
 export const WINDOWS_CI_CELLS = Object.freeze([WINDOWS_SHARED_PREFLIGHT_SUITE, ...WINDOWS_CI_SUITES]);
+/** P5's nine logical cells reuse the existing Windows workflow and its eight P2 jobs. */
+export const P5_WINDOWS_PLATFORM_CELLS = Object.freeze([
+  { cell: 'shared-preflight', suite: WINDOWS_SHARED_PREFLIGHT_SUITE, commands: freezeCommands([['check:p2-windows-shared-preflight']]) },
+  { cell: 'core-lifecycle-search-safety', suite: 'core-lifecycle', commands: freezeCommands([WINDOWS_CI_SUITE_COMMANDS['core-lifecycle'][1]]) },
+  { cell: 'control-center-render-a11y', suite: 'core-lifecycle', commands: P5_CONTROL_CENTER_COMMANDS },
+  ...WINDOWS_AGENT_SUITES.map((suite) => ({ cell: suite, suite, commands: WINDOWS_CI_SUITE_COMMANDS[suite] })),
+]);
 export const WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS = Object.freeze({
   install: 600_000,
   preflight: 2_700_000,

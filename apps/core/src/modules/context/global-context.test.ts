@@ -204,6 +204,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
   let reranker: Pick<RerankerStage, 'rerank'> | null = null;
   let standardView: JudgmentStandardView | null = null;
   let decisionSupportEnabled = false;
+  let decisionPolicyReads = 0;
   let heldStandard = false;
   let judgmentLaneUnavailable = false;
   let budgetAvailable = true;
@@ -304,15 +305,18 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
         decisionSupportRevision: Number(decisionSupportEnabled),
       }),
     },
-    decisionSupportDeliveryPolicy: () => ({
-      cadence: 'NORMAL',
-      expressionDepth: 'EXPANDED',
-      candidateId: null,
-      evaluationId: null,
-      policyRevision: 0,
-      bundleDigest: null,
-      targetDigest: 'a'.repeat(64),
-    }),
+    decisionSupportDeliveryPolicy: () => {
+      decisionPolicyReads += 1;
+      return {
+        cadence: 'NORMAL',
+        expressionDepth: 'EXPANDED',
+        candidateId: null,
+        evaluationId: null,
+        policyRevision: 0,
+        bundleDigest: null,
+        targetDigest: 'a'.repeat(64),
+      };
+    },
     judgmentStandards: {
       isStructuredRevision: (revisionId) => {
         if (judgmentLaneUnavailable) throw new Error('synthetic P5 index failure');
@@ -320,6 +324,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
       },
       read: (cognitionId) => (standardView?.cognitionId === cognitionId ? standardView : null),
       currentEvidenceRelations: () => [],
+      currentCounterexamples: () => [],
     },
     judgmentSignals: { presentationHold: () => heldStandard },
     evidenceAnswer: evidenceAnswer ?? {
@@ -424,6 +429,7 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
     setDecisionSupportEnabled: (value: boolean) => {
       decisionSupportEnabled = value;
     },
+    decisionPolicyReads: () => decisionPolicyReads,
     setHeldStandard: (value: boolean) => {
       heldStandard = value;
     },
@@ -448,6 +454,21 @@ afterEach(() => {
 });
 
 describe('global Context owner', () => {
+  it('does not read the delivery policy for an ineligible ordinary Context request', async () => {
+    const fixture = harness();
+    fixture.setRevisions([revision('ordinary', { statement: 'ordinary fallback' })]);
+    fixture.setDecisionSupportEnabled(true);
+
+    const ordinary = await fixture.context.prepare(request({ taskText: 'Summarize the current workspace status.' }));
+    expect(ordinary.decisionSupport?.reason).toBe('INELIGIBLE_SITUATION');
+    expect(ordinary.decisionSupport?.deliveryPolicy).toBeNull();
+    expect(ordinary.renderedContent).toContain('ordinary fallback');
+    expect(fixture.decisionPolicyReads()).toBe(0);
+
+    await fixture.context.prepare(request({ taskText: 'Should I choose option Alpha or option Beta?', deadlineMs: 1_000 }));
+    expect(fixture.decisionPolicyReads()).toBe(1);
+  });
+
   it('uses the same bounded Pack for an explicit choice and excludes the standard from ordinary lines', async () => {
     const fixture = harness();
     fixture.setRevisions([

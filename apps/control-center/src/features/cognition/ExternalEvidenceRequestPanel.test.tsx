@@ -193,7 +193,8 @@ describe('ExternalEvidenceRequestPanel', () => {
     await act(async () => root.render(<ExternalEvidenceRequestPanel standard={standard} locale="en" />));
     expect(container.textContent).toContain('Distinct delivered decision situations for this revision: 3');
     expect(container.textContent).toContain('Delivery receipts: handoff / render: 1 / 2');
-    expect(container.textContent).toContain('Checkpoint 3: PRECHECK_RECORDED');
+    expect(container.textContent).toContain('Checkpoint 3: Local precheck recorded');
+    expect(container.textContent).not.toContain('PRECHECK_RECORDED');
     expect(mocks.currentExternalEvidencePlan).not.toHaveBeenCalled();
 
     const view = [...container.querySelectorAll('button')].find((button) => button.textContent === 'View saved query');
@@ -280,6 +281,10 @@ describe('ExternalEvidenceRequestPanel', () => {
       },
     });
     await act(async () => root.render(<ExternalEvidenceRequestPanel standard={standard} locale="en" />));
+    expect(container.textContent).toContain('Public query approval required');
+    expect(container.textContent).toContain('Requirement coverage: unknown');
+    expect(container.textContent).not.toContain('PUBLIC_QUERY_APPROVAL_REQUIRED');
+    expect(container.textContent).not.toContain('UNKNOWN');
     const question = container.querySelector<HTMLInputElement>('input[name="automaticPublicQuestion"]');
     const approval = container.querySelector<HTMLInputElement>('input[name="automaticPublicApproval"]');
     const submit = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Confirm checkpoint query');

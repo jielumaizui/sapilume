@@ -66,6 +66,14 @@ const CORE_SMOKE_TESTS = [
 // original per-test timeout, but do not contend with the other Core files.
 const CORE_SERIAL_TESTS = ['src/composition/stable-launcher-bundle.integration.test.ts'];
 
+const P5_CONTROL_CENTER_TESTS = [
+  'src/pages/CognitionHivePage.test.tsx',
+  'src/pages/CognitionWorkshopPage.test.tsx',
+  'src/pages/SourcesPage.test.tsx',
+  'src/features/agents/RunInspectorContent.test.tsx',
+  'src/i18n.test.ts',
+];
+
 const PLATFORM_CLI_TESTS = [
   'scripts/process-platform-contract.test.mjs',
   'scripts/run-locked-pnpm.test.mjs',
@@ -106,6 +114,7 @@ const commands = [
   ['--filter', '@sapilume/agent-connector-bridge', 'exec', 'vitest', 'run', ...BRIDGE_TESTS],
   ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...CORE_SMOKE_TESTS],
   ['--filter', '@sapilume/core', 'exec', 'vitest', 'run', ...CORE_SERIAL_TESTS],
+  ['--filter', '@sapilume/control-center', 'exec', 'vitest', 'run', ...P5_CONTROL_CENTER_TESTS],
 ];
 
 for (const args of commands) {

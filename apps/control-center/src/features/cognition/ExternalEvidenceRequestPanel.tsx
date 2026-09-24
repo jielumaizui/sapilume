@@ -32,7 +32,15 @@ const copy = {
     noMoreCheckpoints: '当前版本没有更多自动检查点',
     checkpoint: '检查点',
     summary: '摘要：支持 / 挑战 / 未知',
-    coverage: '条件覆盖：已覆盖 / 部分 / 未知',
+    coverage: '条件覆盖',
+    coverageStates: { COVERED: '已覆盖', PARTIAL: '部分覆盖', UNKNOWN: '未知' },
+    checkpointResults: {
+      PRECHECK_RECORDED: '本地预检查已记录',
+      NO_MATERIAL_EVIDENCE_CHANGE: '证据没有实质变化',
+      PUBLIC_QUERY_APPROVAL_REQUIRED: '需要确认公开查询',
+      SEARCH_PLANNED: '已规划搜索',
+      SEARCH_EXHAUSTED_UNRESOLVED: '搜索已用尽，缺口仍未解决',
+    },
     causeUser: '原因：用户明确请求',
     causeAutomatic: '原因：自动检查点',
     automaticQuestion: '检查点的公开问题（请自行填写，不要粘贴私人内容）',
@@ -112,7 +120,15 @@ const copy = {
     noMoreCheckpoints: 'No more automatic checkpoints for this revision',
     checkpoint: 'Checkpoint',
     summary: 'Summary: positive / negative / unknown',
-    coverage: 'Requirement coverage: covered / partial / unknown',
+    coverage: 'Requirement coverage',
+    coverageStates: { COVERED: 'covered', PARTIAL: 'partial', UNKNOWN: 'unknown' },
+    checkpointResults: {
+      PRECHECK_RECORDED: 'Local precheck recorded',
+      NO_MATERIAL_EVIDENCE_CHANGE: 'No material evidence change',
+      PUBLIC_QUERY_APPROVAL_REQUIRED: 'Public query approval required',
+      SEARCH_PLANNED: 'Search planned',
+      SEARCH_EXHAUSTED_UNRESOLVED: 'Search exhausted; gap unresolved',
+    },
     causeUser: 'Cause: explicit user request',
     causeAutomatic: 'Cause: automatic checkpoint',
     automaticQuestion: 'Public question for this checkpoint (write it yourself; exclude private content)',
@@ -188,13 +204,14 @@ function ProgressDetails({ progress, locale }: { readonly progress: JudgmentEvid
       </p>
       {progress.checkpoints.map((checkpoint) => (
         <p key={checkpoint.ordinal}>
-          {labels.checkpoint} {checkpoint.ordinal}: {checkpoint.publicQuery?.state === 'PREPARED' ? labels.prepared : checkpoint.result}
+          {labels.checkpoint} {checkpoint.ordinal}:{' '}
+          {checkpoint.publicQuery?.state === 'PREPARED' ? labels.prepared : labels.checkpointResults[checkpoint.result]}
           {checkpoint.summary === null ? null : (
             <>
               {' · '}
               {labels.summary}: {checkpoint.summary.positiveCount} / {checkpoint.summary.negativeCount} / {checkpoint.summary.unknownCount}
               {' · '}
-              {labels.coverage}: {checkpoint.summary.coverageBitmap.join(' / ')}
+              {labels.coverage}: {checkpoint.summary.coverageBitmap.map((state) => labels.coverageStates[state]).join(' / ')}
             </>
           )}
         </p>

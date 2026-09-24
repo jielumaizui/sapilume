@@ -8,6 +8,7 @@ import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runti
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { openControlCenter } from '../src/composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../src/composition/root.js';
+import { decisionSupportEnvelopeApprovalText } from '../src/application/decision-support-envelope-command.js';
 import { AgentRuntime, type TransientContextTimeout, type TurnDelivery } from '../src/modules/agent-runtime/agent-runtime.js';
 import { CognitionContextReadFacade } from '../src/modules/cognition/cognition-context-read-facade.js';
 import { ContextDeadlineExceeded, type ContextPackItem, type ContextPort } from '../src/modules/context/context-contract.js';
@@ -18,6 +19,8 @@ import { FakePlatformAdapter } from '../src/platform/platform-adapter.js';
 import { freePort, loopbackHttp } from '../src/test-support/core-start-fixture.js';
 import { DeterministicContextPort } from '../src/test-support/deterministic-context.js';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
+import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
+import { createJudgmentStandardCorpus } from './p5-judgment-corpus.js';
 
 const RUN_COUNT = 1_000;
 const EXPOSURES_PER_RUN = 3;
@@ -66,7 +69,7 @@ function requireCommitted(result: TurnDelivery | TransientContextTimeout): TurnD
   return result;
 }
 
-async function fixture() {
+async function fixture(compiled: boolean) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-p3-run-performance-'));
   roots.push(root);
   const dataDir = join(root, 'data');
@@ -74,7 +77,8 @@ async function fixture() {
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
   const platform = new FakePlatformAdapter(dataDir);
-  const core = await startCore({ dataDir, uiDir, platform, port: await freePort(), autoOpen: false, ...ISOLATED_AGENT_PROBES });
+  const start = compiled ? ((await import('../dist/composition/root.js')).startCore as unknown as typeof startCore) : startCore;
+  const core = await start({ dataDir, uiDir, platform, port: await freePort(), autoOpen: false, ...ISOLATED_AGENT_PROBES });
   cores.push(core);
   const canonical = new URL(core.url);
   const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
@@ -96,7 +100,7 @@ async function fixture() {
 
 it('keeps Agent Run deletion quantum bounded at 500 rows across the boundary and large corpora', async () => {
   executed = true;
-  const { core } = await fixture();
+  const { core } = await fixture(false);
   const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
   if (connection === null) throw new Error('Codex test registration missing');
   const repository = new SqliteAgentRuntimeRepository(core.stack.db);
@@ -148,7 +152,7 @@ it('keeps Agent Run deletion quantum bounded at 500 rows across the boundary and
 
 it('meets the bounded Run history, metadata and Context timeout budgets', async () => {
   executed = true;
-  const { core, readHeaders } = await fixture();
+  const { core, readHeaders } = await fixture(true);
   const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
   if (connection === null) throw new Error('Codex test registration missing');
   core.stack.userControl.setAgentConnectionPreference(connection.agentRegistrationId, 'enabled');
@@ -470,4 +474,120 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
   expect(metrics.detailP95Ms).toBeLessThanOrEqual(HTTP_P95_BUDGET_MS);
   expect(metrics.startP95Ms).toBeLessThanOrEqual(METADATA_P95_BUDGET_MS);
   expect(metrics.endP95Ms).toBeLessThanOrEqual(METADATA_P95_BUDGET_MS);
+
+  const withdrawal = core.stack.cognition.submit({
+    kind: 'FORGET',
+    channel: 'BROWSER',
+    commandText: 'Retire the first synthetic performance directive.',
+    callerIdempotencyKey: randomUUID(),
+    agentRegistrationId: null,
+    targetHint: { kind: 'COGNITION_ID', cognitionId: 'p3-performance-cognition-0' },
+    useForEvolution: false,
+  });
+  expect(await core.stack.cognition.driveInteractive(withdrawal.operationId, Date.now() + 2_000)).toMatchObject({
+    finalResult: 'SAVED',
+    finalDetailCode: 'COGNITION_WITHDRAWN',
+  });
+  expect(core.stack.db.get<{ count: number }>("SELECT count(*) AS count FROM ar_run_fact_links WHERE kind = 'CONTEXT_COGNITION'")?.count).toBe(
+    RUN_COUNT * EXPOSURES_PER_RUN * INCLUDED_REVISIONS_PER_EXPOSURE,
+  );
+  core.stack.userControl.acknowledgeBookmark();
+  core.stack.userControl.completeOnboarding('en');
+  core.stack.p5Settings.configure({
+    p5Enabled: true,
+    judgmentStandardFormationEnabled: true,
+    decisionSupportEnabled: true,
+    expectedP5Revision: 0,
+    expectedJudgmentStandardFormationRevision: 0,
+    expectedDecisionSupportRevision: 0,
+  });
+  const deliveryScope = {
+    maxCadence: 'NORMAL' as const,
+    maxExpressionDepth: 'COMPACT' as const,
+    allowAutoActivationWithinEnvelope: false,
+    interventionBudgetRevisionRef: 1 as const,
+  };
+  core.stack.decisionSupportEnvelope.approve({
+    commandId: randomUUID(),
+    scope: deliveryScope,
+    approvalText: decisionSupportEnvelopeApprovalText(deliveryScope),
+    expectedGeneration: 0,
+    expectedP5Revision: 1,
+    expectedDecisionSupportRevision: 1,
+  });
+  createJudgmentStandardCorpus(core, 5, 3, false);
+  const mixedTaskText = 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.';
+  const currentHeads = core.stack.db.all<{ cognition_id: string; current_revision_id: string }>(
+    "SELECT cognition_id, current_revision_id FROM cg_cognitions WHERE lifecycle_state = 'ACTIVE'",
+  );
+  expect(
+    new SqliteCognitionLexicalStore(core.stack.db).rebuild(
+      currentHeads.map(({ cognition_id: cognitionId, current_revision_id: revisionId }) => ({ cognitionId, revisionId })),
+      Date.now(),
+    ),
+  ).toBe(currentHeads.length);
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+    const pending = core.stack.db.get<{ count: number }>("SELECT count(*) AS count FROM app_cognition_fts_work_receipts WHERE status <> 'done'")?.count;
+    if (pending === 0) break;
+    if (attempt === 199) throw new Error(`P5 mixed Run index did not converge: ${pending}`);
+  }
+  await core.stack.cognitionLexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
+  expect(core.stack.cognitionLexicalIndex.projectionStatus().readiness).toBe('CURRENT');
+  let p5Blocks = 0;
+  let budgetOmitted = 0;
+  const mixedRunIds: string[] = [];
+  for (let runIndex = 0; runIndex < 3; runIndex += 1) {
+    const turnId = `p5-mixed-run-${runIndex}`;
+    const common = {
+      userId,
+      agentRegistrationId: connection.agentRegistrationId,
+      connectorInstallationId: 'p5-mixed-run-installation',
+      agentSessionGeneration: 1,
+      nativeSessionId: turnId,
+      nativeTurnId: turnId,
+      contextPermissionGeneration: contextGrant.generation,
+      deletionGenerationObserved: deletionGeneration,
+      currentCwd: '/synthetic/p5-mixed-run',
+      signal: new AbortController().signal,
+    } as const;
+    const result = requireCommitted(await core.stack.agentRuntime.requestContextForRun({ ...common, turnId, taskText: mixedTaskText }, () => 'ALLOWED'));
+    expect(result.delivery.outcome, JSON.stringify(result.delivery)).toBe('PREPARED');
+    mixedRunIds.push(result.record.runId);
+    const pack = core.stack.db.get<{ pack_id: string }>('SELECT pack_id FROM ct_context_packs WHERE exposure_id = ?', result.delivery.exposureId);
+    if (pack === undefined) throw new Error('P5 mixed Run Pack missing');
+    const support = core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport;
+    if (support?.frame.reason === 'INCLUDED' && support.block !== null) p5Blocks += 1;
+    if (support?.frame.reason === 'BUDGET_EXHAUSTED' && support.block === null) budgetOmitted += 1;
+    let exposureId = result.delivery.exposureId;
+    for (let refresh = 1; refresh < EXPOSURES_PER_RUN; refresh += 1) {
+      const next = requireCommitted(
+        await core.stack.agentRuntime.requestExplicitContext(
+          { ...common, runId: result.record.runId, baseExposureId: exposureId, requestId: randomUUID(), queryText: `Refresh mixed Run ${refresh}.` },
+          () => 'ALLOWED',
+        ),
+      );
+      expect(next.delivery.outcome).toBe('PREPARED');
+      exposureId = next.delivery.exposureId;
+    }
+  }
+  expect(p5Blocks).toBe(1);
+  expect(budgetOmitted).toBe(2);
+  expect(core.stack.db.get<{ count: number }>('SELECT count(*) AS count FROM ar_run_coordination_records')?.count).toBeGreaterThanOrEqual(
+    RUN_COUNT + mixedRunIds.length,
+  );
+  expect(
+    core.stack.db.get<{ count: number }>(
+      `SELECT count(*) AS count FROM ar_context_delivery_results WHERE run_id IN (${mixedRunIds.map(() => '?').join(', ')})`,
+      ...mixedRunIds,
+    )?.count,
+  ).toBe(mixedRunIds.length * EXPOSURES_PER_RUN);
+  const mixedMetrics = {
+    baselineRuns: RUN_COUNT,
+    baselineExposures: RUN_COUNT * EXPOSURES_PER_RUN,
+    mixedRuns: mixedRunIds.length,
+    p5Blocks,
+    budgetOmitted,
+  };
+  console.info(`P5 mixed Run corpus: ${JSON.stringify(mixedMetrics)}`);
 }, 60_000);

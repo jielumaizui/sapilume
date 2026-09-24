@@ -44,6 +44,7 @@ export function persistDecisionSupportFrame(db: SqliteDatabase, prepared: Prepar
       })) ?? [],
     supportItems: block?.supportItems ?? [],
     challengeItems: block?.challengeItems ?? [],
+    challengeTruncation: block?.challengeTruncation ?? null,
     missingConditions: block?.missingConditions ?? [],
   };
   db.run(

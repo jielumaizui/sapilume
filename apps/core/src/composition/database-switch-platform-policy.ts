@@ -1,6 +1,7 @@
 import { baselineDatabasePhysicalFiles, adoptStagedDatabase, recoverInterruptedSwitch, type DatabasePhysicalFiles } from './backup-restore.js';
 import {
   removeWindowsSqliteFileSet,
+  removeWindowsSqliteFileSetAsync,
   sweepWindowsSqliteBackupScratchFiles,
   windowsSqliteFileSetPaths,
 } from '../adapters/sqlite/windows-sqlite-physical-files.js';
@@ -21,6 +22,7 @@ export const baselineDatabaseSwitchPlatformPolicy: DatabaseSwitchPlatformPolicy 
 export const windowsDatabasePhysicalFiles: DatabasePhysicalFiles = Object.freeze({
   fileSetPaths: windowsSqliteFileSetPaths,
   cleanupDatabaseFileSet: removeWindowsSqliteFileSet,
+  cleanupDatabaseFileSetAsync: removeWindowsSqliteFileSetAsync,
   sweepBackupScratchFiles: sweepWindowsSqliteBackupScratchFiles,
 });
 

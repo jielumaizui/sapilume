@@ -324,6 +324,7 @@ export class ExternalEvidenceSearchWork implements OwnerWorkParticipant {
       if (outcome.code === 'QUOTA_POOL_EXHAUSTED') {
         if (this.requireSnapshot(claim.operationId).operation.sendIntentCount >= 2) return outcome.code;
         const nowMs = Date.now();
+        if (this.dependencies.repository.switchAfterQuotaExhaustion({ claim, profile: current.profile, nowMs })) continue;
         this.dependencies.repository.deferClaim({
           claim,
           notBeforeMs: null,

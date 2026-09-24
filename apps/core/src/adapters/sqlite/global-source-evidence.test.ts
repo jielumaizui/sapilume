@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
+import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceEvidenceEventConflict, SourceFileImportDeleted, unicodeScalarLength } from '../../modules/source-evidence/source-evidence-values.js';
 import { BASELINE_EXACT_QUOTE_SMALL_BATCH_RECEIPTS, SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
@@ -83,6 +84,30 @@ afterEach(() => {
 });
 
 describe('global SourceEvidence owner', () => {
+  it('hides a still-present exact quote at the deletion barrier and after index work resumes', async () => {
+    const { database, repository, exactQuoteIndex } = harness();
+    const lifecycle = new SqliteDataLifecycleRepository(database, new ReadModelStore(database));
+    const sourceEvidence = new SourceEvidence(repository, {
+      deletionBarrierFor: (_target, sourceId) => lifecycle.latestSourceTombstone(sourceId),
+    });
+    const imported = await commitFileFixture(sourceEvidence, fileCommand('Private quote before deletion.'));
+    const spanId = repository.findSpanJoinsByRevisionIds([imported.sourceRevisionId])[0]!.evidenceSpanId;
+    const read = () => sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [spanId] }).spans[0]!;
+    expect(read()).toMatchObject({ quote: 'Private quote before deletion.', eligibleForCognition: true });
+
+    database.run(
+      `INSERT INTO dl_deletion_tombstones (tombstone_id, target_type, target_key, generation, source_generation, source_id, created_at_ms)
+       VALUES (?, 'source', ?, 1, 2, ?, ?)`,
+      'tombstone-p5-m10',
+      imported.sourceId,
+      imported.sourceId,
+      Date.now(),
+    );
+    expect(read()).toMatchObject({ quote: '', eligibleForCognition: false, eligibleForContext: false });
+    await convergeExactQuoteIndex(exactQuoteIndex);
+    expect(read()).toMatchObject({ quote: '', eligibleForCognition: false, eligibleForContext: false });
+  });
+
   it('reads 101 exact spans in one frozen transaction using fixed bounded batches and stable request order', async () => {
     const { database, repository, sourceEvidence } = harness();
     const paragraphs = Array.from({ length: 101 }, (_, index) => `paragraph ${index}`);

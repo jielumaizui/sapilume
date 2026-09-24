@@ -13,6 +13,7 @@ export async function observeResponsiveOperation(tracker, operation, run, enviro
   let workerRssPeak = 0;
   const started = now();
   const maxProgressIntervalByPhase = {};
+  const maxLagByPhase = {};
   const lagSamples = [];
   const progressTimes = [];
   let expectedTick = started + 10;
@@ -22,10 +23,12 @@ export async function observeResponsiveOperation(tracker, operation, run, enviro
   const sample = () => {
     sampleMainRss();
     const sampledAt = now();
-    lagSamples.push(Math.max(0, sampledAt - expectedTick));
+    const lag = Math.max(0, sampledAt - expectedTick);
+    lagSamples.push(lag);
     expectedTick = sampledAt + 10;
     const state = tracker.status();
     const phase = state.state === 'RUNNING' ? state.phase : state.state;
+    maxLagByPhase[phase] = Math.max(maxLagByPhase[phase] ?? 0, lag);
     const interval = sampledAt - progressTimes.at(-1);
     maxProgressIntervalByPhase[phase] = Math.max(maxProgressIntervalByPhase[phase] ?? 0, interval);
     progressTimes.push(sampledAt);
@@ -59,6 +62,7 @@ export async function observeResponsiveOperation(tracker, operation, run, enviro
     workerRssPeakBytes: workerRssPeak,
     rssAggregation: 'MAIN_PEAK_DELTA_PLUS_WORKER_PEAK',
     maxProgressIntervalByPhase,
+    maxLagByPhase,
     lagSamples,
     progressFirstMs: progressTimes[0] - started,
     progressIntervalsMs: progressTimes.slice(1).map((time, index) => time - progressTimes[index]),

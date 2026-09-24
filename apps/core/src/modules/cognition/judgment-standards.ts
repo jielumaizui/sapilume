@@ -209,6 +209,15 @@ export class JudgmentStandards {
     return this.dependencies.store.currentEvidenceRelations(revisionId);
   }
 
+  currentCounterexamples(revisionId: string) {
+    return this.dependencies.store.counterexampleSignals(revisionId).flatMap(({ signalId, evidenceSpanId, totalCount }) => {
+      const span = this.dependencies.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [evidenceSpanId] }).spans[0];
+      return span?.role === 'USER' && span.eligibleForCognition && span.eligibleForContext
+        ? [{ signalId, evidenceSpanId, sourceId: span.sourceId, sourceRevisionId: span.sourceRevisionId, totalCount }]
+        : [];
+    });
+  }
+
   readOperationResult(operationId: string): JudgmentStandardView | null {
     const stored = this.dependencies.store.findByOperationId(operationId);
     return stored === null ? null : this.view(stored);
@@ -361,12 +370,17 @@ export class JudgmentStandards {
         materialApplicabilityCovered: stored.materialApplicabilityCovered,
         normativeText: stored.normativeText,
         payload: stored.payload,
-        materialChallengePresent: this.dependencies.store.hasActiveChallenge(stored.revisionId),
+        materialChallengePresent: this.materialChallengePresent(stored.revisionId),
         temporalReviewDue: this.temporalReviewDue(stored.temporalValidity, Date.now()),
       }),
       gaps: this.dependencies.gaps.listForJudgmentRevision(stored.revisionId),
       createdAtMs: stored.createdAtMs,
     };
+  }
+
+  private materialChallengePresent(revisionId: string): boolean {
+    if (this.dependencies.store.hasActiveChallenge(revisionId)) return true;
+    return this.currentCounterexamples(revisionId).length > 0;
   }
 
   private basisReadable(stored: StoredJudgmentStandard): boolean {

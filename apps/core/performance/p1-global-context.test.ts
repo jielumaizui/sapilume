@@ -329,6 +329,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
         isStructuredRevision: (revisionId) => new SqliteJudgmentStandardStore(contextDatabase).isStructuredRevision(revisionId),
         read: () => null,
         currentEvidenceRelations: () => [],
+        currentCounterexamples: () => [],
       },
       judgmentSignals: { presentationHold: () => false },
       selector,

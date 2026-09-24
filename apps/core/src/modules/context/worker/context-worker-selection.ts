@@ -432,7 +432,7 @@ function protectedCandidates(
 ): readonly { revisionId: string; cognitionId: string }[] {
   return db
     .all<{ revision_id: string; cognition_id: string }>(
-      `WITH eligible AS (${eligibleRelation.sql}), lexical_rank AS (
+      `WITH eligible AS (${eligibleRelation.sql}), lexical_rank AS MATERIALIZED (
          SELECT json_extract(value, '$.revisionId') AS revision_id,
                 CAST(key AS INTEGER) AS ordinal FROM json_each(?)
        )
@@ -444,7 +444,12 @@ function protectedCandidates(
           OR EXISTS (
             SELECT 1 FROM cg_relations AS relation
             WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
-              AND (relation.from_revision_id = eligible.revision_id OR relation.to_revision_id = eligible.revision_id)
+              AND relation.from_revision_id = eligible.revision_id
+          )
+          OR EXISTS (
+            SELECT 1 FROM cg_relations AS relation
+            WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
+              AND relation.to_revision_id = eligible.revision_id
           )
        ORDER BY CASE revision.cognition_type
                   WHEN 'UserDirective' THEN 0 WHEN 'UserDecision' THEN 1
@@ -490,15 +495,15 @@ function relationCandidates(
               CAST(json_extract(value, '$[1]') AS INTEGER) AS ordinal
        FROM json_each(?)
      ), neighbours AS (
-       SELECT CASE WHEN relation.from_revision_id = seeds.revision_id
-                     THEN relation.to_revision_id ELSE relation.from_revision_id END AS revision_id,
-              seeds.ordinal,
-              relation.relation_id
+       SELECT relation.to_revision_id AS revision_id, seeds.ordinal, relation.relation_id
        FROM seeds
        JOIN cg_relations AS relation
-         ON relation.lifecycle_state = 'ACTIVE'
-        AND (relation.from_revision_id = seeds.revision_id
-          OR relation.to_revision_id = seeds.revision_id)
+         ON relation.from_revision_id = seeds.revision_id AND relation.lifecycle_state = 'ACTIVE'
+       UNION ALL
+       SELECT relation.from_revision_id AS revision_id, seeds.ordinal, relation.relation_id
+       FROM seeds
+       JOIN cg_relations AS relation
+         ON relation.to_revision_id = seeds.revision_id AND relation.lifecycle_state = 'ACTIVE'
      ), bounded AS (
        SELECT neighbours.revision_id, MIN(neighbours.ordinal) AS seed_ordinal,
               MIN(neighbours.relation_id) AS relation_id
@@ -690,15 +695,21 @@ function rankCandidates(
                         WHERE topic.cognition_id = cognition.cognition_id), 0)
               + COALESCE((SELECT COUNT(*) FROM cg_collection_items AS item
                           WHERE item.cognition_id = cognition.cognition_id), 0) AS organization_score,
-              COALESCE((SELECT COUNT(*) FROM cg_relations AS relation
-                        WHERE relation.lifecycle_state = 'ACTIVE'
-                          AND (relation.from_revision_id = revision.cognitive_revision_id
-                            OR relation.to_revision_id = revision.cognitive_revision_id)), 0) AS relation_score,
+              (SELECT COUNT(*) FROM cg_relations AS relation
+               WHERE relation.lifecycle_state = 'ACTIVE'
+                 AND relation.from_revision_id = revision.cognitive_revision_id)
+              + (SELECT COUNT(*) FROM cg_relations AS relation
+                 WHERE relation.lifecycle_state = 'ACTIVE'
+                   AND relation.to_revision_id = revision.cognitive_revision_id
+                   AND relation.from_revision_id <> revision.cognitive_revision_id) AS relation_score,
               CASE WHEN EXISTS (
                 SELECT 1 FROM cg_relations AS relation
                 WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
-                  AND (relation.from_revision_id = revision.cognitive_revision_id
-                    OR relation.to_revision_id = revision.cognitive_revision_id)
+                  AND relation.from_revision_id = revision.cognitive_revision_id
+              ) OR EXISTS (
+                SELECT 1 FROM cg_relations AS relation
+                WHERE relation.lifecycle_state = 'ACTIVE' AND relation.relation_type = 'CONTRADICTS'
+                  AND relation.to_revision_id = revision.cognitive_revision_id
               ) THEN 1 ELSE 0 END AS has_conflict,
               (SELECT COUNT(*) FROM cg_revision_evidence AS basis
                WHERE basis.cognitive_revision_id = revision.cognitive_revision_id

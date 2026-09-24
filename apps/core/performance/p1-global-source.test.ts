@@ -36,6 +36,7 @@ import { buildCanonicalSourceCorpus, canonicalSourceOwnerDigest, convergeCanonic
 
 const roots: string[] = [];
 const SOURCE_CONVERGENCE_SAMPLES = process.platform === 'win32' ? 20 : 5;
+const IMPORT_ISOLATED_SAMPLES = 120;
 let database: SqliteDatabase | null = null;
 const expectedPerformanceCase = (() => {
   const value = process.env['SAPILUME_SOURCE_PERFORMANCE_CASE'];
@@ -572,7 +573,7 @@ async function measureIsolatedImports(
   warmups: number,
 ): Promise<Metrics & { readonly maxHealthLatencyMs: number; readonly maxHealthResponseBytes: number }> {
   const measured = [];
-  for (let index = 0; index < 30; index += 1) {
+  for (let index = 0; index < IMPORT_ISOLATED_SAMPLES; index += 1) {
     measured.push(await measureIsolatedImportSample(payload, index, warmups));
   }
   return {

@@ -193,6 +193,7 @@ describe('global Cognition lexical projection', () => {
     const index = worker(1);
     const current = projection('revision-current', 'recover projection');
     projections.set(current.revisionId, current);
+    database.run('UPDATE cg_owner_state SET watermark = 1, active_head_count = 1 WHERE owner_id = 1');
     store.recordProjectionWork({
       revisionId: current.revisionId,
       cognitionId: current.cognitionId,
@@ -207,6 +208,24 @@ describe('global Cognition lexical projection', () => {
     expect(index.rebuildIfFailed(Date.now() + 20)).toBe(1);
     await drain(index, Date.now() + 30);
     expect(index.relationCandidates({ statement: 'recover projection', type: null, limit: 8 })).toHaveLength(1);
+  });
+
+  it('rebuilds to the canonical watermark even when historical revisions outnumber current heads', async () => {
+    const index = worker();
+    const current = projection('revision-current', 'current judgment after correction');
+    projections.set(current.revisionId, current);
+    database.run('UPDATE cg_owner_state SET watermark = 4, active_head_count = 1 WHERE owner_id = 1');
+
+    expect(store.rebuild(source.listCurrentRevisionRefs(), 1)).toBe(1);
+    await drain(index);
+    expect(index.projectionStatus()).toMatchObject({ appliedOwnerWatermark: 4, latestWrittenOwnerWatermark: 4, isCurrent: true });
+    expect(index.relationCandidates({ statement: 'current judgment after correction', type: null, limit: 8 })).toHaveLength(1);
+
+    projections.clear();
+    database.run('UPDATE cg_owner_state SET watermark = 5, active_head_count = 0 WHERE owner_id = 1');
+    expect(store.rebuild(source.listCurrentRevisionRefs(), 2)).toBe(0);
+    expect(index.projectionStatus()).toMatchObject({ appliedOwnerWatermark: 5, latestWrittenOwnerWatermark: 5, isCurrent: true });
+    expect(index.relationCandidates({ statement: 'current judgment after correction', type: null, limit: 8 })).toEqual([]);
   });
 
   it('recovers an expired owner claim without duplicating the projection', async () => {

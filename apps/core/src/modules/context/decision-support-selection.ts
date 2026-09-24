@@ -3,16 +3,23 @@ import type { JudgmentStandardView } from '../cognition/judgment-standard-view.j
 import type { DecisionSituation } from './decision-situation.js';
 import { DECISION_SUPPORT_SELECTOR_VERSION } from './decision-support-versions.js';
 
-export interface DecisionRelationEvidence {
+interface DecisionEvidenceBase {
   readonly kind: 'SUPPORT' | 'CHALLENGE';
   readonly targetRevisionId: string;
-  readonly relationId: string;
-  readonly evidenceCognitionId: string;
-  readonly evidenceRevisionId: string;
   readonly evidenceSpanId: string;
   readonly sourceId: string;
   readonly sourceRevisionId: string;
   readonly requirementOrdinal: number | null;
+}
+
+export type DecisionEvidenceRef = DecisionEvidenceBase &
+  (
+    | { readonly relationId: string; readonly evidenceCognitionId: string; readonly evidenceRevisionId: string; readonly signalId?: never }
+    | { readonly signalId: string; readonly relationId?: never; readonly evidenceCognitionId?: never; readonly evidenceRevisionId?: never }
+  );
+
+function evidenceRefId(item: DecisionEvidenceRef): string {
+  return item.signalId ?? item.relationId;
 }
 
 export interface DecisionSupportBlock {
@@ -31,8 +38,9 @@ export interface DecisionSupportBlock {
     readonly whyMatched: string;
     readonly normativeText: string;
   }[];
-  readonly supportItems: readonly DecisionRelationEvidence[];
-  readonly challengeItems: readonly DecisionRelationEvidence[];
+  readonly supportItems: readonly DecisionEvidenceRef[];
+  readonly challengeItems: readonly DecisionEvidenceRef[];
+  readonly challengeTruncation?: { readonly reason: 'CHALLENGE_TRUNCATED'; readonly remainingCount: number } | null;
   readonly missingConditions: readonly {
     readonly targetRevisionId: string;
     readonly evidenceGapId: string;
@@ -113,9 +121,10 @@ function render(block: DecisionSupportBlock, expressionDepth: 'COMPACT' | 'EXPAN
       for (const move of standard.judgmentMoves) lines.push(`  判断动作：${move}\n`);
     }
   }
-  for (const item of block.challengeItems) lines.push(`- 反例 [${item.relationId}; evidence:${item.evidenceSpanId}]\n`);
+  for (const item of block.challengeItems) lines.push(`- 反例 [${evidenceRefId(item)}; evidence:${item.evidenceSpanId}]\n`);
+  if (block.challengeTruncation) lines.push(`- 还有 ${block.challengeTruncation.remainingCount} 条反例未在此展示，请查看标准详情。\n`);
   for (const item of block.missingConditions) lines.push(`- 待补条件 [gap:${item.evidenceGapId}; generation:${item.generation}]\n`);
-  if (expressionDepth === 'EXPANDED') for (const item of block.supportItems) lines.push(`- 支持 [${item.relationId}; evidence:${item.evidenceSpanId}]\n`);
+  if (expressionDepth === 'EXPANDED') for (const item of block.supportItems) lines.push(`- 支持 [${evidenceRefId(item)}; evidence:${item.evidenceSpanId}]\n`);
   lines.push(`${block.caveat}\n`);
   return lines.join('');
 }
@@ -126,7 +135,8 @@ export function selectDecisionSupport(input: {
   readonly taskText: string;
   readonly situation: DecisionSituation;
   readonly standards: readonly JudgmentStandardView[];
-  readonly relations: readonly DecisionRelationEvidence[];
+  readonly relations: readonly DecisionEvidenceRef[];
+  readonly additionalChallengeCounts?: ReadonlyMap<string, number>;
   readonly maxChars: number;
   readonly maxStandards?: number;
   readonly generatedAtMs: number;
@@ -172,8 +182,8 @@ export function selectDecisionSupport(input: {
   const compose = (views: readonly JudgmentStandardView[]): { block: DecisionSupportBlock; text: string } | null => {
     const revisionIds = new Set(views.map(({ revisionId }) => revisionId));
     const chosen = input.relations.filter((item) => revisionIds.has(item.targetRevisionId));
-    const challenges: DecisionRelationEvidence[] = [];
-    const supports: DecisionRelationEvidence[] = [];
+    const challenges: DecisionEvidenceRef[] = [];
+    const supports: DecisionEvidenceRef[] = [];
     const seenSpans = new Set<string>();
     const challengeCandidates = chosen.filter(({ kind }) => kind === 'CHALLENGE');
     const requiredChallenges = views.flatMap(({ revisionId }) => challengeCandidates.find((item) => item.targetRevisionId === revisionId) ?? []);
@@ -195,6 +205,10 @@ export function selectDecisionSupport(input: {
     );
     const allMissingConditions = [...gaps.flatMap((group) => group.slice(0, 1)), ...gaps.flatMap((group) => group.slice(1))].slice(0, 3);
     const materialChallenges = input.expressionDepth === 'COMPACT' ? challenges.slice(0, 1) : challenges;
+    const hiddenChallengeCount =
+      new Set(challengeCandidates.map(({ evidenceSpanId }) => evidenceSpanId)).size -
+      new Set(materialChallenges.map(({ evidenceSpanId }) => evidenceSpanId)).size +
+      views.reduce((count, { revisionId }) => count + (input.additionalChallengeCounts?.get(revisionId) ?? 0), 0);
     const missingConditions = allMissingConditions.slice(0, input.expressionDepth === 'COMPACT' ? 1 : 3);
     if (input.cadence === 'QUIET' && materialChallenges.length === 0 && missingConditions.length === 0) return null;
     for (let supportCount = input.expressionDepth === 'COMPACT' ? 0 : supports.length; supportCount >= 0; supportCount -= 1) {
@@ -205,7 +219,8 @@ export function selectDecisionSupport(input: {
             JSON.stringify({
               inputDigest: input.situation.inputDigest,
               revisionIds: views.map(({ revisionId }) => revisionId),
-              relationIds: [...materialChallenges, ...supportItems].map(({ relationId }) => relationId),
+              relationIds: [...materialChallenges, ...supportItems].map(evidenceRefId),
+              hiddenChallengeCount,
               gapIds: missingConditions.map(({ evidenceGapId, generation }) => [evidenceGapId, generation]),
               selectorVersion: DECISION_SUPPORT_SELECTOR_VERSION,
               expressionDepth: input.expressionDepth,
@@ -231,6 +246,7 @@ export function selectDecisionSupport(input: {
         })),
         supportItems,
         challengeItems: materialChallenges,
+        challengeTruncation: hiddenChallengeCount > 0 ? { reason: 'CHALLENGE_TRUNCATED', remainingCount: hiddenChallengeCount } : null,
         missingConditions,
         caveat: materialChallenges.length === 0 ? '当前合资格资料中未找到独立反证。' : '反例不自动推翻或确认标准。',
         generatedAtMs: input.generatedAtMs,

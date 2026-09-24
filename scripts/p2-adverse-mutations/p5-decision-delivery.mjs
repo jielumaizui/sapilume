@@ -1,6 +1,7 @@
 export const mutations = [
   {
     name: 'P5 M05 silence cannot train a higher delivery cadence',
+    compiled: true,
     target: 'apps/core/src/modules/evolution/decision-support-delivery.ts',
     search:
       "if ((fact.kind !== 'REPORTS_USEFUL' && fact.kind !== 'REQUESTS_EARLIER') || sessions.has(fact.sessionKey) || signals.has(fact.signalId)) continue;",
@@ -10,6 +11,7 @@ export const mutations = [
   },
   {
     name: 'P5 M11 delivery evaluation cannot change a second policy field',
+    compiled: true,
     target: 'apps/core/src/modules/evolution/behavior-policy-contract.ts',
     search: 'if (changed.length !== 1 || changed[0]![1] !== target) return false;',
     replacement: 'if (changed.length === 0 || !changed.some(([, changedTarget]) => changedTarget === target)) return false;',
@@ -27,6 +29,7 @@ export const mutations = [
   },
   {
     name: 'P5 M16 a historical V1 policy never enables P5 delivery',
+    compiled: true,
     target: 'apps/core/src/modules/evolution/behavior-policy-contract.ts',
     search: "return 'schemaVersion' in bundle ? bundle.decisionSupportDelivery : { state: 'DISABLED_NO_USER_ENABLEMENT' };",
     replacement: "return 'schemaVersion' in bundle ? bundle.decisionSupportDelivery : { state: 'ENABLED', cadence: 'NORMAL', expressionDepth: 'EXPANDED' };",
@@ -35,6 +38,7 @@ export const mutations = [
   },
   {
     name: 'P5 M17 rollback may restore an eligible historical V1 previous policy',
+    compiled: true,
     target: 'apps/core/src/adapters/sqlite/evolution-repository-lifecycle.ts',
     search: "      input.previous === null ? 'BASELINE' : 'ACTIVE',",
     replacement: "      'BASELINE',",
@@ -43,10 +47,42 @@ export const mutations = [
   },
   {
     name: 'P5 M18 independent holdout cannot reuse a training session',
+    compiled: true,
     target: 'apps/core/src/modules/evolution/decision-support-delivery.ts',
     search: '!trainingSessions.has(fact.sessionKey) &&',
-    replacement: 'true &&',
+    replacement: '(trainingSessions.has(fact.sessionKey) || !trainingSessions.has(fact.sessionKey)) &&',
     suite: 'src/modules/evolution/decision-support-delivery.test.ts',
     testNamePattern: 'uses only later explicit feedback from a new session',
+  },
+  {
+    name: 'P5 M18 repeated request lineage cannot multiply a delivered situation',
+    compiled: true,
+    target: 'apps/core/src/modules/cognition/judgment-evidence-delivery.ts',
+    search: 'const previous = situations.get(fact.situationEvidenceKey);',
+    replacement: 'const previous = situations.get(`${fact.situationEvidenceKey}:${fact.deliveredAtMs}`);',
+    suite: 'src/modules/cognition/judgment-evidence-delivery.test.ts',
+    testNamePattern: 'does not count inclusion and does not multiply a situation across retry',
+  },
+  {
+    name: 'P5 M18 V2 activation cannot rebind a historical observation',
+    compiled: true,
+    target: 'apps/core/src/adapters/sqlite/evolution-repository-policy-state.ts',
+    search: `input.approvalId,
+      input.authorizationId,
+      prior.state === 'ACTIVE' ? prior.activeCandidateId : null,
+      prior.state === 'ACTIVE' ? prior.activeEvaluationId : null,
+      prior.state === 'ACTIVE' ? prior.activeApprovalId : null,
+      prior.state === 'ACTIVE' ? prior.activeAuthorizationId : null,`,
+    replacement: `input.approvalId,
+      input.authorizationId,
+      prior.state === 'ACTIVE' ? prior.activeCandidateId : null,
+      prior.state === 'ACTIVE' ? prior.activeEvaluationId : null,
+      prior.state === 'ACTIVE' ? prior.activeApprovalId : null,
+      prior.state === 'ACTIVE'
+        ? (this.db.run('UPDATE ev_observations SET candidate_id = ? WHERE evaluation_id = ?', input.candidateId, prior.activeEvaluationId),
+          prior.activeAuthorizationId)
+        : null,`,
+    suite: 'src/adapters/sqlite/global-schema-p5-decision-delivery-migration.test.ts',
+    testNamePattern: 'adds the real P5 target without rewriting a live V1',
   },
 ];

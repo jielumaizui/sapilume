@@ -139,27 +139,18 @@ export function appendCanonicalHiveComponent(input: {
   readonly count: number;
   readonly relationKind: 'none' | 'chain' | 'star';
 }): void {
-  const nodes = Array.from({ length: input.count }, (_, index) => ({
-    cognitionId: `${input.prefix}-cognition-${index.toString().padStart(6, '0')}`,
-    revisionId: `${input.prefix}-revision-${index.toString().padStart(6, '0')}`,
-    ordinal: input.startOrdinal + index,
-  }));
-  const relations = (input.relationKind === 'none' ? [] : nodes.slice(1)).map((node, index) => {
-    const from = input.relationKind === 'star' ? nodes[0]! : nodes[index]!;
-    return {
-      relationId: `${input.prefix}-relation-${index.toString().padStart(6, '0')}`,
-      decisionId: `${input.prefix}-decision-${index.toString().padStart(6, '0')}`,
-      fromRevisionId: from.revisionId,
-      toRevisionId: node.revisionId,
-      ordinal: input.startOrdinal + index,
-    };
-  });
+  const nodeId = (index: number) => `${input.prefix}-cognition-${index.toString().padStart(6, '0')}`;
+  const revisionId = (index: number) => `${input.prefix}-revision-${index.toString().padStart(6, '0')}`;
+  const relationCount = input.relationKind === 'none' ? 0 : Math.max(0, input.count - 1);
   input.database.transaction(() => {
-    insertNodes(input.database, nodes);
-    insertRelations(input.database, relations);
-    for (let offset = 0; offset < nodes.length; offset += 10_000) {
+    for (let offset = 0; offset < input.count; offset += 10_000) {
+      const nodes = Array.from({ length: Math.min(10_000, input.count - offset) }, (_, index) => {
+        const ordinal = offset + index;
+        return { cognitionId: nodeId(ordinal), revisionId: revisionId(ordinal), ordinal: input.startOrdinal + ordinal };
+      });
+      insertNodes(input.database, nodes);
       input.store.recordOwnerChanges(
-        nodes.slice(offset, offset + 10_000).map((node) => ({
+        nodes.map((node) => ({
           space: 'hive',
           ownerKind: 'COGNITION',
           ownerObjectId: node.cognitionId,
@@ -169,9 +160,20 @@ export function appendCanonicalHiveComponent(input: {
         })),
       );
     }
-    for (let offset = 0; offset < relations.length; offset += 10_000) {
+    for (let offset = 0; offset < relationCount; offset += 10_000) {
+      const relations = Array.from({ length: Math.min(10_000, relationCount - offset) }, (_, index) => {
+        const ordinal = offset + index + 1;
+        return {
+          relationId: `${input.prefix}-relation-${(ordinal - 1).toString().padStart(6, '0')}`,
+          decisionId: `${input.prefix}-decision-${(ordinal - 1).toString().padStart(6, '0')}`,
+          fromRevisionId: revisionId(input.relationKind === 'star' ? 0 : ordinal - 1),
+          toRevisionId: revisionId(ordinal),
+          ordinal: input.startOrdinal + ordinal - 1,
+        };
+      });
+      insertRelations(input.database, relations);
       input.store.recordOwnerChanges(
-        relations.slice(offset, offset + 10_000).map((relation) => ({
+        relations.map((relation) => ({
           space: 'hive',
           ownerKind: 'RELATION',
           ownerObjectId: relation.relationId,
@@ -185,8 +187,8 @@ export function appendCanonicalHiveComponent(input: {
       `UPDATE cg_owner_state
        SET watermark = watermark + ?, context_watermark = context_watermark + ?
        WHERE owner_id = 1`,
-      nodes.length,
-      relations.length,
+      input.count,
+      relationCount,
     );
   });
 }

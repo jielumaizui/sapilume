@@ -51,6 +51,7 @@ export const P2_WINDOWS_PERFORMANCE_LEAF_PLAN = Object.freeze([
   Object.freeze({ script: 'test:performance:p2-agents', deadlineMilliseconds: rawCommandDeadline(15 * MINUTE, 15 * MINUTE) }),
   Object.freeze({ script: 'test:performance:p3-run', deadlineMilliseconds: rawCommandDeadline(15 * MINUTE, 15 * MINUTE) }),
   Object.freeze({ script: 'test:performance:p4-evolution', deadlineMilliseconds: rawCommandDeadline(15 * MINUTE, 15 * MINUTE) }),
+  Object.freeze({ script: 'test:performance:p5-judgment-evidence', deadlineMilliseconds: rawCommandDeadline(...Array(5).fill(15 * MINUTE)) }),
   Object.freeze({ script: 'test:performance:p2-platform-reliability', deadlineMilliseconds: platformPerformanceDeadline }),
 ]);
 
@@ -108,6 +109,7 @@ export function assertP2WindowsPerformancePlan(
     ['test:performance:p1-global:source', 65 * MINUTE],
     ['test:performance:p1-global:hive', 25 * MINUTE],
     ['test:performance:p1-global:web', 45 * MINUTE],
+    ['test:performance:p5-judgment-evidence', 80 * MINUTE],
     ['test:performance:p2-platform-reliability', platformPerformanceDeadline],
   ]);
   for (const leaf of leafPlan) {

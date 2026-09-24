@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { JudgmentStandardView } from '../cognition/judgment-standard-view.js';
 import { interpretDecisionSituation } from './decision-situation.js';
-import { decisionSituationEvidenceKey, selectDecisionSupport, type DecisionRelationEvidence } from './decision-support-selection.js';
+import { decisionSituationEvidenceKey, selectDecisionSupport, type DecisionEvidenceRef } from './decision-support-selection.js';
 
 const task = '我应该选择生产依赖A还是生产依赖B？请检查维护历史和退出成本。';
 const situation = interpretDecisionSituation(task);
@@ -65,7 +65,7 @@ function standard(id: string, maturity: 'ESTABLISHED' | 'TENTATIVE' = 'ESTABLISH
   };
 }
 
-const challenge: DecisionRelationEvidence = {
+const challenge: DecisionEvidenceRef = {
   kind: 'CHALLENGE',
   targetRevisionId: 'a',
   relationId: 'relation-1',
@@ -94,7 +94,7 @@ describe('bounded judgment lane in the Context selector', () => {
         challenge,
         ...Array.from(
           { length: 8 },
-          (_, index): DecisionRelationEvidence => ({
+          (_, index): DecisionEvidenceRef => ({
             kind: 'SUPPORT',
             targetRevisionId: 'a',
             relationId: `support-${index}`,
@@ -145,6 +145,23 @@ describe('bounded judgment lane in the Context selector', () => {
     expect(tooSmall.reason).toBe('DECISION_SUPPORT_OUTPUT_BUDGET');
   });
 
+  it('keeps a challenge visible and reports every bounded-out challenge in the same block', () => {
+    const selected = selectDecisionSupport({
+      taskText: task,
+      situation,
+      standards: [standard('a', 'ESTABLISHED', true)],
+      relations: [challenge, { ...challenge, relationId: 'relation-2', evidenceSpanId: 'challenge-span-2' }],
+      additionalChallengeCounts: new Map([['a', 4]]),
+      maxChars: 1_000,
+      generatedAtMs: 1,
+      cadence: 'QUIET',
+      expressionDepth: 'COMPACT',
+    });
+    expect(selected.block?.challengeItems).toHaveLength(1);
+    expect(selected.block?.challengeTruncation).toEqual({ reason: 'CHALLENGE_TRUNCATED', remainingCount: 5 });
+    expect(selected.text).toContain('还有 5 条反例未在此展示');
+  });
+
   it('does not let an unchallenged contested second rule ride beside an eligible first rule', () => {
     const selected = selectDecisionSupport({
       taskText: task,
@@ -159,7 +176,7 @@ describe('bounded judgment lane in the Context selector', () => {
   });
 
   it('drops optional support before a material challenge or missing condition when space tightens', () => {
-    const support: DecisionRelationEvidence = {
+    const support: DecisionEvidenceRef = {
       ...challenge,
       kind: 'SUPPORT',
       relationId: 'support-1',

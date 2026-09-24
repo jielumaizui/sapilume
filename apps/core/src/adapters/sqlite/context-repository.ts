@@ -275,8 +275,10 @@ export class SqliteContextRepository implements ContextRepository {
         ...(prepared.decisionSupport?.block?.standards ?? []).map(
           (item) => [item.revisionId, { cognitionId: item.cognitionId, revisionId: item.revisionId }] as const,
         ),
-        ...[...(prepared.decisionSupport?.block?.challengeItems ?? []), ...(prepared.decisionSupport?.block?.supportItems ?? [])].map(
-          (item) => [item.evidenceRevisionId, { cognitionId: item.evidenceCognitionId, revisionId: item.evidenceRevisionId }] as const,
+        ...[...(prepared.decisionSupport?.block?.challengeItems ?? []), ...(prepared.decisionSupport?.block?.supportItems ?? [])].flatMap((item) =>
+          item.evidenceRevisionId === undefined || item.evidenceCognitionId === undefined
+            ? []
+            : [[item.evidenceRevisionId, { cognitionId: item.evidenceCognitionId, revisionId: item.evidenceRevisionId }] as const],
         ),
       ]).values(),
     ];

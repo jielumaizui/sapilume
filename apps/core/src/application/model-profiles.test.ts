@@ -5,7 +5,7 @@ import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../adapters/sqlite/database.js';
 import { runMigrations } from '../adapters/sqlite/migrations.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
@@ -524,7 +524,10 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
         }),
       });
     }
+    const grantsRead = vi.spyOn(dataLifecycle, 'listCurrentGrantedGrants');
     expect(currentModelProfile('LLM')?.remoteProcessingGrants).toEqual(['COGNITION_INTERPRETATION', 'JUDGMENT_REVIEW', 'EVOLUTION_EVALUATION']);
+    expect(grantsRead).toHaveBeenCalledExactlyOnceWith('MODEL_PROCESSING', userId);
+    grantsRead.mockRestore();
   });
 
   it('reports the REMOTE grant hint from the real scoped eligibility truth', async () => {

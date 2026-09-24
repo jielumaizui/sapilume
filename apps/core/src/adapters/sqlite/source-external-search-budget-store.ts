@@ -33,68 +33,125 @@ export class SqliteExternalSearchBudgetStore {
   constructor(protected readonly db: SqliteDatabase) {}
 
   readAllowance(userId: string, profile: ExternalSearchProfile): ExternalSearchProfile['confirmedCreditAllowance'] {
-    const row = this.db.get<{
+    const rows = this.db.all<{
+      quota_pool_ref: string;
       allowance_digest: string;
       allowance_observed_at_ms: number;
       confirmed_remaining_credits: number;
       reset_at_ms: number | null;
     }>(
-      `SELECT allowance_digest, allowance_observed_at_ms, confirmed_remaining_credits, reset_at_ms
+      `SELECT quota_pool_ref, allowance_digest, allowance_observed_at_ms, confirmed_remaining_credits, reset_at_ms
        FROM se_external_search_pool_usage WHERE user_id = ? AND profile_id = ?
-         AND profile_generation = ? AND quota_pool_ref = 'default'`,
+         AND profile_generation = ? ORDER BY quota_pool_ref`,
       userId,
       profile.profileId,
       profile.generation,
     );
-    return row === undefined
-      ? null
-      : {
-          observedAtMs: row.allowance_observed_at_ms,
-          contractDigest: row.allowance_digest,
-          pools: [{ quotaPoolRef: 'default', remainingCredits: row.confirmed_remaining_credits, resetAtMs: row.reset_at_ms }],
-        };
+    if (
+      rows.length === 0 ||
+      rows.some((row) => row.allowance_digest !== rows[0]!.allowance_digest || row.allowance_observed_at_ms !== rows[0]!.allowance_observed_at_ms)
+    )
+      return null;
+    const pools = rows.map((row) => ({
+      quotaPoolRef: row.quota_pool_ref,
+      remainingCredits: row.confirmed_remaining_credits,
+      resetAtMs: row.reset_at_ms,
+    }));
+    const slotPools = new Set(profile.credentialSlots.map((slot) => slot.quotaPoolRef));
+    if (pools.length !== slotPools.size || pools.some((pool) => !slotPools.has(pool.quotaPoolRef))) return null;
+    return { observedAtMs: rows[0]!.allowance_observed_at_ms, contractDigest: rows[0]!.allowance_digest, pools };
   }
 
   recordAllowance(userId: string, profile: ExternalSearchProfile, allowance: NonNullable<ExternalSearchProfile['confirmedCreditAllowance']>): void {
-    const pool = allowance.pools[0];
-    if (pool === undefined || pool.quotaPoolRef !== 'default') throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
-    const current = this.db.get<{ allowance_observed_at_ms: number }>(
-      `SELECT allowance_observed_at_ms FROM se_external_search_pool_usage WHERE user_id = ? AND quota_pool_ref = 'default'`,
+    this.db.transaction(() => {
+      const slotPools = new Set(profile.credentialSlots.map((slot) => slot.quotaPoolRef));
+      if (allowance.pools.length !== slotPools.size || allowance.pools.some((pool) => !slotPools.has(pool.quotaPoolRef)))
+        throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
+      for (const pool of allowance.pools) {
+        const current = this.db.get<{ allowance_observed_at_ms: number }>(
+          'SELECT allowance_observed_at_ms FROM se_external_search_pool_usage WHERE user_id = ? AND quota_pool_ref = ?',
+          userId,
+          pool.quotaPoolRef,
+        );
+        if (current !== undefined && current.allowance_observed_at_ms >= allowance.observedAtMs)
+          throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_STALE');
+        this.db.run(
+          `INSERT INTO se_external_search_pool_usage (
+             user_id, profile_id, profile_generation, quota_pool_ref, allowance_digest,
+             allowance_observed_at_ms, confirmed_remaining_credits, reset_at_ms,
+             consumed_credits, reserved_credits, generation, updated_at_ms
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 1, ?)
+           ON CONFLICT (user_id, quota_pool_ref) DO UPDATE SET
+             profile_id = excluded.profile_id, profile_generation = excluded.profile_generation,
+             allowance_digest = excluded.allowance_digest, allowance_observed_at_ms = excluded.allowance_observed_at_ms,
+             confirmed_remaining_credits = excluded.confirmed_remaining_credits, reset_at_ms = excluded.reset_at_ms,
+             consumed_credits = 0, generation = generation + 1, updated_at_ms = excluded.updated_at_ms`,
+          userId,
+          profile.profileId,
+          profile.generation,
+          pool.quotaPoolRef,
+          allowance.contractDigest,
+          allowance.observedAtMs,
+          pool.remainingCredits,
+          pool.resetAtMs,
+          allowance.observedAtMs,
+        );
+        if (pool.remainingCredits > 0) {
+          this.db.run(
+            `UPDATE se_external_search_circuits
+             SET state = 'CLOSED', reason_code = NULL, opened_at_ms = NULL, retry_after_ms = NULL,
+                 reset_generation = reset_generation + 1, updated_at_ms = ?
+             WHERE quota_pool_ref = ? AND destination_fingerprint = ? AND reason_code = 'QUOTA_POOL_EXHAUSTED'`,
+            allowance.observedAtMs,
+            pool.quotaPoolRef,
+            profile.destinationFingerprint,
+          );
+        }
+      }
+      this.rolloverVerifiedMonth(userId, allowance.observedAtMs);
+    });
+  }
+
+  protected rolloverVerifiedMonth(userId: string, nowMs: number): void {
+    const bucket = this.db.get<{
+      month_key: string;
+      automatic_day_reserved: number;
+      total_day_reserved: number;
+      fetch_day_reserved: number;
+      fetch_bytes_reserved: number;
+    }>(
+      `SELECT month_key, automatic_day_reserved, total_day_reserved,
+              fetch_day_reserved, fetch_bytes_reserved
+       FROM se_external_search_budget_buckets WHERE user_id = ?`,
       userId,
     );
-    if (current !== undefined && current.allowance_observed_at_ms >= allowance.observedAtMs)
-      throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_STALE');
+    if (bucket === undefined || bucket.month_key >= utcMonth(nowMs)) return;
+    const allowance = this.db.get<{ allowance_observed_at_ms: number }>(
+      `SELECT allowance_observed_at_ms FROM se_external_search_pool_usage
+       WHERE user_id = ? AND allowance_observed_at_ms <= ?
+       ORDER BY allowance_observed_at_ms DESC LIMIT 1`,
+      userId,
+      nowMs,
+    );
+    if (
+      allowance === undefined ||
+      allowance.allowance_observed_at_ms > nowMs ||
+      utcMonth(allowance.allowance_observed_at_ms) !== utcMonth(nowMs) ||
+      bucket.automatic_day_reserved > 0 ||
+      bucket.total_day_reserved > 0 ||
+      bucket.fetch_day_reserved > 0 ||
+      bucket.fetch_bytes_reserved > 0
+    )
+      return;
     this.db.run(
-      `INSERT INTO se_external_search_pool_usage (
-         user_id, profile_id, profile_generation, quota_pool_ref, allowance_digest,
-         allowance_observed_at_ms, confirmed_remaining_credits, reset_at_ms,
-         consumed_credits, reserved_credits, generation, updated_at_ms
-       ) VALUES (?, ?, ?, 'default', ?, ?, ?, ?, 0, 0, 1, ?)
-       ON CONFLICT (user_id, quota_pool_ref) DO UPDATE SET
-         profile_id = excluded.profile_id, profile_generation = excluded.profile_generation,
-         allowance_digest = excluded.allowance_digest, allowance_observed_at_ms = excluded.allowance_observed_at_ms,
-         confirmed_remaining_credits = excluded.confirmed_remaining_credits, reset_at_ms = excluded.reset_at_ms,
-         consumed_credits = 0, generation = generation + 1, updated_at_ms = excluded.updated_at_ms`,
+      `UPDATE se_external_search_budget_buckets SET
+         month_key = ?, automatic_month_consumed = 0, automatic_month_reserved = 0,
+         total_month_consumed = 0, total_month_reserved = 0,
+         generation = generation + 1, updated_at_ms = ? WHERE user_id = ?`,
+      utcMonth(nowMs),
+      nowMs,
       userId,
-      profile.profileId,
-      profile.generation,
-      allowance.contractDigest,
-      allowance.observedAtMs,
-      pool.remainingCredits,
-      pool.resetAtMs,
-      allowance.observedAtMs,
     );
-    if (pool.remainingCredits > profile.monthlyReserveCreditFloor) {
-      this.db.run(
-        `UPDATE se_external_search_circuits
-         SET state = 'CLOSED', reason_code = NULL, opened_at_ms = NULL, retry_after_ms = NULL,
-             reset_generation = reset_generation + 1, updated_at_ms = ?
-         WHERE quota_pool_ref = 'default' AND destination_fingerprint = ?
-           AND reason_code = 'QUOTA_POOL_EXHAUSTED'`,
-        allowance.observedAtMs,
-        profile.destinationFingerprint,
-      );
-    }
   }
 
   previewBudget(input: {
@@ -126,6 +183,7 @@ export class SqliteExternalSearchBudgetStore {
         circuitOpen: false,
       };
     const sameDay = bucket?.day_key === utcDay(input.nowMs);
+    const verifiedProductMonth = bucket === undefined || bucket.month_key === utcMonth(input.nowMs);
     const used = (name: string, currentWindow: boolean): number => (bucket === undefined || !currentWindow ? 0 : Number(bucket[name]));
     const automaticRequestsRemaining =
       input.profile.automaticSearchDailyLimit - used('automatic_day_consumed', sameDay) - used('automatic_day_reserved', sameDay);
@@ -134,10 +192,9 @@ export class SqliteExternalSearchBudgetStore {
       input.profile.automaticSearchMonthlyCreditLimit - Number(bucket?.automatic_month_consumed ?? 0) - Number(bucket?.automatic_month_reserved ?? 0);
     const totalCreditsRemaining =
       input.profile.totalSearchMonthlyCreditLimit - Number(bucket?.total_month_consumed ?? 0) - Number(bucket?.total_month_reserved ?? 0);
-    const pool = allowance.pools[0];
-    if (pool === undefined) throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
-    const providerRemaining = this.providerPoolRemaining(input.userId, allowance, input.nowMs);
-    const providerTotalRemaining = providerRemaining - input.profile.monthlyReserveCreditFloor;
+    const providerTotalRemaining =
+      allowance.pools.reduce((sum, pool) => sum + this.providerPoolRemaining(input.userId, allowance, pool.quotaPoolRef, input.nowMs), 0) -
+      input.profile.monthlyReserveCreditFloor;
     const staleDailyReservation =
       bucket !== undefined &&
       !sameDay &&
@@ -145,15 +202,17 @@ export class SqliteExternalSearchBudgetStore {
     const productRequestsRemaining = staleDailyReservation
       ? 0
       : Math.max(0, Math.min(totalRequestsRemaining, input.automatic ? automaticRequestsRemaining : totalRequestsRemaining));
-    const productCreditsRemaining = Math.max(
-      0,
-      Math.min(totalCreditsRemaining, providerTotalRemaining, input.automatic ? automaticCreditsRemaining : totalCreditsRemaining),
-    );
+    const productCreditsRemaining = verifiedProductMonth
+      ? Math.max(0, Math.min(totalCreditsRemaining, providerTotalRemaining, input.automatic ? automaticCreditsRemaining : totalCreditsRemaining))
+      : 0;
     let selected: { ordinal: number; remaining: number; resetAtMs: number | null } | null = null;
     let circuitOpen = false;
     for (const slot of input.profile.credentialSlots) {
       if (slot.status !== 'READY') continue;
+      const pool = allowance.pools.find((candidate) => candidate.quotaPoolRef === slot.quotaPoolRef);
+      if (pool === undefined) continue;
       if (pool.resetAtMs !== null && pool.resetAtMs <= input.nowMs) continue;
+      const providerRemaining = this.providerPoolRemaining(input.userId, allowance, slot.quotaPoolRef, input.nowMs);
       if (providerRemaining >= input.profile.maxProviderSendIntents) {
         if (this.circuitBlocked(slot.credentialRef, slot.quotaPoolRef, input.profile.destinationFingerprint, input.nowMs)) {
           circuitOpen = true;
@@ -274,9 +333,22 @@ export class SqliteExternalSearchBudgetStore {
     );
   }
 
-  protected providerPoolRemaining(userId: string, allowance: NonNullable<ExternalSearchProfile['confirmedCreditAllowance']>, nowMs: number): number {
-    const pool = allowance.pools[0];
+  protected providerPoolRemaining(
+    userId: string,
+    allowance: NonNullable<ExternalSearchProfile['confirmedCreditAllowance']>,
+    quotaPoolRef: string,
+    nowMs: number,
+  ): number {
+    const pool = allowance.pools.find((candidate) => candidate.quotaPoolRef === quotaPoolRef);
     if (pool === undefined || (pool.resetAtMs !== null && pool.resetAtMs <= nowMs)) return 0;
+    const exhausted = this.db.get(
+      `SELECT 1 FROM se_external_search_circuits
+       WHERE quota_pool_ref = ? AND reason_code = 'QUOTA_POOL_EXHAUSTED'
+         AND (state = 'OPEN_USER_ACTION_REQUIRED' OR (state = 'OPEN_UNTIL' AND (retry_after_ms IS NULL OR retry_after_ms > ?))) LIMIT 1`,
+      quotaPoolRef,
+      nowMs,
+    );
+    if (exhausted !== undefined) return 0;
     const local = this.db.get<{
       allowance_digest: string;
       allowance_observed_at_ms: number;
@@ -297,9 +369,8 @@ export class SqliteExternalSearchBudgetStore {
 
   protected ensurePoolUsage(userId: string, profile: ExternalSearchProfile, quotaPoolRef: string, nowMs: number): void {
     const allowance = profile.confirmedCreditAllowance;
-    const pool = allowance?.pools[0];
-    if (allowance === null || pool === undefined || pool.quotaPoolRef !== quotaPoolRef)
-      throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
+    const pool = allowance?.pools.find((candidate) => candidate.quotaPoolRef === quotaPoolRef);
+    if (allowance === null || pool === undefined) throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
     const existing = this.db.get<{ allowance_digest: string; allowance_observed_at_ms: number; reset_at_ms: number | null }>(
       'SELECT allowance_digest, allowance_observed_at_ms, reset_at_ms FROM se_external_search_pool_usage WHERE user_id = ? AND quota_pool_ref = ?',
       userId,
@@ -358,13 +429,19 @@ export class SqliteExternalSearchBudgetStore {
   }): void {
     const allowance = input.profile.confirmedCreditAllowance;
     if (allowance === null) throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
-    if (allowance.pools[0]?.quotaPoolRef !== input.quotaPoolRef) throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
-    const providerRemaining = this.providerPoolRemaining(input.userId, allowance, input.nowMs);
+    if (!allowance.pools.some((pool) => pool.quotaPoolRef === input.quotaPoolRef)) throw new ExternalEvidenceSearchConflict('PROVIDER_ALLOWANCE_UNVERIFIED');
+    const providerRemaining = this.providerPoolRemaining(input.userId, allowance, input.quotaPoolRef, input.nowMs);
     if (providerRemaining < input.searchCredits) throw new ExternalEvidenceSearchConflict('PROVIDER_POOL_ALLOWANCE_EXHAUSTED');
-    if (providerRemaining - input.searchCredits < input.limits.monthlyReserveCredits) throw new ExternalEvidenceSearchConflict('PRODUCT_BUDGET_EXHAUSTED');
+    const allPoolsRemaining = allowance.pools.reduce(
+      (sum, pool) => sum + this.providerPoolRemaining(input.userId, allowance, pool.quotaPoolRef, input.nowMs),
+      0,
+    );
+    if (allPoolsRemaining - input.searchCredits < input.limits.monthlyReserveCredits) throw new ExternalEvidenceSearchConflict('PRODUCT_BUDGET_EXHAUSTED');
     const day = utcDay(input.nowMs);
     const month = utcMonth(input.nowMs);
+    this.rolloverVerifiedMonth(input.userId, input.nowMs);
     let bucket = this.db.get<Record<string, number | string>>('SELECT * FROM se_external_search_budget_buckets WHERE user_id = ?', input.userId);
+    if (bucket !== undefined && String(bucket.month_key) !== month) throw new ExternalEvidenceSearchConflict('PRODUCT_BUDGET_EXHAUSTED');
     if (bucket !== undefined && input.nowMs < Number(bucket.last_observed_at_ms)) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_CLOCK_ROLLBACK');
     if (bucket === undefined) {
       this.db.run(
@@ -563,5 +640,6 @@ export class SqliteExternalSearchBudgetStore {
       operationId,
       operationId,
     );
+    this.rolloverVerifiedMonth(operation.user_id, nowMs);
   }
 }

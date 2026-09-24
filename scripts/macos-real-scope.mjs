@@ -8,6 +8,14 @@ const digestPattern = /^sha256:[0-9a-f]{64}$/u;
 const productCommitPattern = /^[0-9a-f]{40}$/u;
 const labelPattern = /^com\.sapilume\.core\.test\.[a-z0-9][a-z0-9-]{7,63}$/u;
 const leafPattern = /^sapilume-macos-real-[a-z0-9][a-z0-9-]{7,63}$/u;
+const p5AgentTests = Object.freeze([
+  ['claude-code', 'src/adapters/claude-code/claude-code-native-history-source.test.ts', 'src/adapters/claude-code/claude-code-hook-installer.test.ts'],
+  ['codex', 'src/adapters/codex/codex-native-history-source.test.ts', 'src/adapters/codex/codex-plugin-installer.test.ts'],
+  ['openclaw', 'src/adapters/openclaw/openclaw-native-history-source.test.ts', 'src/adapters/openclaw/openclaw-public-config-plugin-installer.test.ts'],
+  ['hermes', 'src/adapters/hermes/hermes-native-history-source.test.ts', 'src/adapters/hermes/hermes-plugin-installer.test.ts'],
+  ['opencode', 'src/adapters/opencode/opencode-native-history-source.test.ts', 'src/adapters/opencode/opencode-plugin-installer.test.ts'],
+  ['cline', 'src/adapters/cline/cline-native-history-source.test.ts', 'src/adapters/cline/cline-plugin-installer.test.ts'],
+]);
 
 function invalid(detail) {
   throw new Error(`MACOS_REAL_SCOPE_INVALID: ${detail}`);
@@ -64,10 +72,50 @@ export function buildMacosRealPlan(input) {
       stdoutPath: join(tempRoot, 'logs', 'core.stdout.log'),
       stderrPath: join(tempRoot, 'logs', 'core.stderr.log'),
     },
-    childProcess: {
-      executable: nodeExecutable,
-      arguments: [pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'],
-    },
+    childProcesses: [
+      {
+        cell: 'shared-preflight',
+        executable: nodeExecutable,
+        arguments: [pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'],
+      },
+      {
+        cell: 'core-lifecycle-search-safety',
+        executable: nodeExecutable,
+        arguments: [
+          pnpmEntrypoint,
+          '--filter',
+          '@sapilume/core',
+          'exec',
+          'vitest',
+          'run',
+          'src/adapters/loopback-http/judgment-routes.test.ts',
+          'src/adapters/sqlite/judgment-feedback.integration.test.ts',
+          'src/modules/source-evidence/external-evidence-search.test.ts',
+          'src/adapters/external-search/public-web-transport.test.ts',
+        ],
+      },
+      {
+        cell: 'control-center-render-a11y',
+        executable: nodeExecutable,
+        arguments: [pnpmEntrypoint, 'test:e2e'],
+      },
+      ...p5AgentTests.map(([cell, nativeTest, installerTest]) => ({
+        cell,
+        executable: nodeExecutable,
+        arguments: [
+          pnpmEntrypoint,
+          '--filter',
+          '@sapilume/core',
+          'exec',
+          'vitest',
+          'run',
+          nativeTest,
+          installerTest,
+          'src/adapters/agent-connector/agent-connector-binding.integration.test.ts',
+          'src/adapters/sqlite/judgment-feedback.integration.test.ts',
+        ],
+      })),
+    ],
   };
   const planDigest = `sha256:${createHash('sha256')
     .update(Buffer.from(JSON.stringify(withoutDigest), 'utf8'))

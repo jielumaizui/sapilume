@@ -16,7 +16,9 @@ function settings() {
 
 describe('P5Settings', () => {
   it('defaults P5 formation and decision support to disabled', () => {
-    expect(settings().settings.read()).toEqual({
+    const fixture = settings();
+    expect(fixture.settings.decisionSupportAllowed()).toBe(false);
+    expect(fixture.settings.read()).toEqual({
       p5Enabled: false,
       p5Revision: 0,
       judgmentStandardFormationEnabled: false,
@@ -95,6 +97,14 @@ describe('P5Settings', () => {
       }),
     ).toThrow(ConfigurationRevisionConflict);
     expect(fixture.settings.read().decisionSupportEnabled).toBe(true);
+    expect(fixture.settings.decisionSupportAllowed()).toBe(true);
+    fixture.settings.configure({
+      p5Enabled: false,
+      judgmentStandardFormationEnabled: false,
+      expectedP5Revision: 1,
+      expectedJudgmentStandardFormationRevision: 0,
+    });
+    expect(fixture.settings.decisionSupportAllowed()).toBe(false);
   });
 
   it('does not create redundant revisions when the submitted state is unchanged', () => {

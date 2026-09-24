@@ -127,6 +127,7 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
   const hiveRunner = definition.scripts?.['test:performance:p1-global:hive'] ?? '';
   const projectionPerformance = files['apps/core/performance/p1-global-projection.test.ts'] ?? '';
   const hivePerformance = files['apps/core/performance/p1-global-hive.test.ts'] ?? '';
+  const hiveIncremental = files['apps/core/performance/p1-global-hive-incremental.test.ts'] ?? '';
   const sourceCoreProcess = files['apps/core/performance/source-core-process.mjs'] ?? '';
   const performanceRuntime = files['apps/core/performance/read-model-performance-runtime.ts'] ?? '';
   const hiveFixture = files['apps/core/performance/hive-performance-fixture.ts'] ?? '';
@@ -186,8 +187,8 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
     ].join(String.raw`[\s\S]{0,500}`),
     'u',
   );
-  const incrementalRssMeasurementIndex = hivePerformance.indexOf('rssBytes: process.memoryUsage.rss()');
-  const incrementalOwnerReferenceIndex = hivePerformance.indexOf('const reference = openDatabase(referencePath, 5_000);');
+  const incrementalRssMeasurementIndex = hiveIncremental.indexOf('rssBytes: process.memoryUsage.rss()');
+  const incrementalOwnerReferenceIndex = hiveIncremental.indexOf('const reference = openDatabase(referencePath, 5_000);');
   return {
     runners:
       /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(projectionRunner) &&
@@ -196,6 +197,9 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /(?:^|&&\s*)pnpm build(?:\s*&&|$)/.test(hiveRunner) &&
       /performance\/p1-global-hive\.test\.ts/.test(hiveRunner) &&
       (hiveRunner.match(/performance\/p1-global-hive\.test\.ts/g)?.length ?? 0) === 1 &&
+      /performance\/p1-global-hive-incremental\.test\.ts/.test(hiveRunner) &&
+      (hiveRunner.match(/performance\/p1-global-hive-incremental\.test\.ts/g)?.length ?? 0) === 1 &&
+      (hiveRunner.match(/pnpm --filter @sapilume\/core exec vitest run/g)?.length ?? 0) === 2 &&
       !/(?:^|\s)(?:-t|--testNamePattern)(?:\s|=)/.test(`${projectionRunner}\n${hiveRunner}`),
     denominator:
       /sourceProjectionRuns/.test(sourcePerformance) &&
@@ -224,11 +228,12 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /const HIVE_COLD_SAMPLES = process\.platform === 'win32' \? 20 : 5;/.test(hivePerformance) &&
       /run <= HIVE_COLD_SAMPLES/.test(hivePerformance) &&
       /run === HIVE_COLD_SAMPLES/.test(hivePerformance) &&
-      /const INCREMENTAL_SAMPLES = 30;/.test(hivePerformance) &&
-      /const runtimePlatformPolicy = coreRuntimePlatformPolicyFor\(/.test(hivePerformance) &&
-      /const publication = runtimePlatformPolicy\.readModelPublication;/.test(hivePerformance) &&
-      /new CognitionHiveReadModel\(database, publication\.hiveCellWrite\)/.test(hivePerformance) &&
-      /receiptBatchLimits: publication\.receiptBatchLimits/.test(hivePerformance) &&
+      /const SAMPLES = 30;/.test(hiveIncremental) &&
+      /buildCanonicalHiveCorpus\(dataDir, 200_000, 'none', 'CURRENT'\)/.test(hiveIncremental) &&
+      /await core\.close\(\);\s*core = null;/.test(hiveIncremental) &&
+      /coreRuntimePlatformPolicyFor\(process\.platform === 'win32' \? 'windows' : process\.platform\)\.readModelPublication/.test(hiveIncremental) &&
+      /new CognitionHiveReadModel\(database, publication\.hiveCellWrite\)/.test(hiveIncremental) &&
+      /receiptBatchLimits: publication\.receiptBatchLimits/.test(hiveIncremental) &&
       incrementalRssMeasurementIndex >= 0 &&
       incrementalOwnerReferenceIndex > incrementalRssMeasurementIndex &&
       /elapsedMs = performance\.now\(\) - core\.startedAtMs;\s*} finally \{\s*sampling = false;/.test(hivePerformance) &&
@@ -274,14 +279,15 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /expect\.soft\(cold\.p95[^\n]*HIVE_COLD_BUDGETS\.p95Ms\)/.test(hivePerformance) &&
       /expect\.soft\(cold\.maxBindMs[^\n]*HIVE_COLD_BUDGETS\.bindMaxMs\)/.test(hivePerformance) &&
       /expect\.soft\(starConvergence\.bindMs[^\n]*HIVE_COLD_BUDGETS\.bindMaxMs\)/.test(hivePerformance) &&
-      /expect\.soft\(incremental\.p95[^\n]*100\)/.test(hivePerformance) &&
+      /expect\.soft\(metrics\.p95[^\n]*100\)/.test(hiveIncremental) &&
+      /expect\.soft\(metrics\.rssBytes[^\n]*512 \* 1024 \* 1024\)/.test(hiveIncremental) &&
       !/expect(?:\.soft)?\(core\.bindMs/.test(hivePerformance) &&
       /response: 2 \* 1024 \* 1024/.test(hivePerformance),
     mutationProof:
       /DROP INDEX app_projection_work_space_due/.test(projectionPerformance) &&
       /canonicalSourceOwnerDigest/.test(sourcePerformance) &&
       /DROP INDEX app_cognition_hive_edges_from/.test(hivePerformance) &&
-      /canonicalHiveOwnerDigest\(database\)[\s\S]{0,240}expectedIncrementalOwnerDigest/.test(hivePerformance),
+      /canonicalHiveOwnerDigest\(database\)[\s\S]{0,240}expectedDigest/.test(hiveIncremental),
     production:
       exactProjectionOwner(files) &&
       /forward AS \([\s\S]*ORDER BY edge\.relation_id[\s\S]*reverse AS \([\s\S]*ORDER BY edge\.relation_id/.test(hiveProjection) &&

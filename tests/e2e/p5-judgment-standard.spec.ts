@@ -106,7 +106,7 @@ test('a judgment standard stays structured from Workshop creation through Hive c
   const setup = page.getByRole('region', { name: 'Tavily external evidence setup' });
   await page.getByRole('button', { name: 'Enable automatic search' }).click();
   await setup.getByRole('checkbox', { name: 'Enable profile (not disclosure authorization)' }).check();
-  await setup.getByLabel('API key 1 (same quota pool)').fill('tvly-synthetic-browser-key-00000001');
+  await setup.getByLabel('API key 1').fill('tvly-synthetic-browser-key-00000001');
   await setup.getByRole('button', { name: 'Save profile' }).click();
   await setup.getByRole('textbox', { name: /In your own words, approve/u }).fill('I approve public evidence queries to Tavily for my exact requests.');
   await setup.getByRole('button', { name: 'Save separate authorization' }).click();

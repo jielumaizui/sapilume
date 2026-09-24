@@ -26,10 +26,53 @@ test('binds the exact product SHA, every macOS-real object and child executable 
   assert.equal(first.keychainPath, macosPath.join(input.tempRoot, 'isolated-test.keychain-db'));
   assert.equal(first.plistPath, macosPath.join(input.tempRoot, 'Library', 'LaunchAgents', `${input.launchdLabel}.plist`));
   assert.equal(first.launchdTarget, `gui/${input.uid}/${input.launchdLabel}`);
-  assert.deepEqual(first.childProcess, {
-    executable: input.nodeExecutable,
-    arguments: [input.pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'],
-  });
+  assert.deepEqual(first.childProcesses.slice(0, 3), [
+    {
+      cell: 'shared-preflight',
+      executable: input.nodeExecutable,
+      arguments: [input.pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'],
+    },
+    {
+      cell: 'core-lifecycle-search-safety',
+      executable: input.nodeExecutable,
+      arguments: [
+        input.pnpmEntrypoint,
+        '--filter',
+        '@sapilume/core',
+        'exec',
+        'vitest',
+        'run',
+        'src/adapters/loopback-http/judgment-routes.test.ts',
+        'src/adapters/sqlite/judgment-feedback.integration.test.ts',
+        'src/modules/source-evidence/external-evidence-search.test.ts',
+        'src/adapters/external-search/public-web-transport.test.ts',
+      ],
+    },
+    {
+      cell: 'control-center-render-a11y',
+      executable: input.nodeExecutable,
+      arguments: [input.pnpmEntrypoint, 'test:e2e'],
+    },
+  ]);
+  assert.deepEqual(
+    first.childProcesses.map(({ cell }) => cell),
+    ['shared-preflight', 'core-lifecycle-search-safety', 'control-center-render-a11y', 'claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'cline'],
+  );
+  const installerByAgent = {
+    'claude-code': 'claude-code-hook-installer.test.ts',
+    codex: 'codex-plugin-installer.test.ts',
+    openclaw: 'openclaw-public-config-plugin-installer.test.ts',
+    hermes: 'hermes-plugin-installer.test.ts',
+    opencode: 'opencode-plugin-installer.test.ts',
+    cline: 'cline-plugin-installer.test.ts',
+  };
+  for (const command of first.childProcesses.slice(3)) {
+    assert.ok(command.arguments.some((argument) => argument.endsWith(`${command.cell}-native-history-source.test.ts`)));
+    assert.ok(command.arguments.some((argument) => argument.endsWith(installerByAgent[command.cell])));
+    assert.ok(command.arguments.includes('src/adapters/agent-connector/agent-connector-binding.integration.test.ts'));
+    assert.ok(command.arguments.includes('src/adapters/sqlite/judgment-feedback.integration.test.ts'));
+  }
+  assert.equal(new Set(first.childProcesses.map(({ arguments: args }) => JSON.stringify(args))).size, first.childProcesses.length);
 });
 
 test('requires the exact reviewed plan digest and opt-in at execution time', () => {

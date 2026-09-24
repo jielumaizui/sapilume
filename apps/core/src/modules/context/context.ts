@@ -26,7 +26,7 @@ import { contextModelCallObserver } from './context-model-call-observer.js';
 import { renderContextContent, renderContextLine, renderContextSelection } from './context-selection-renderer.js';
 import { ContextEvaluationRunner } from './context-evaluation-preview.js';
 import { interpretDecisionSituation } from './decision-situation.js';
-import { selectDecisionSupport, type DecisionRelationEvidence, type DecisionSupportSelection } from './decision-support-selection.js';
+import { selectDecisionSupport, type DecisionEvidenceRef, type DecisionSupportSelection } from './decision-support-selection.js';
 import { recordDecisionRender } from './context-decision-render.js';
 import { decisionStillCurrent } from './context-decision-current.js';
 
@@ -296,8 +296,8 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       if (judgmentLaneUnavailable) {
         decisionReason = 'P5_UNAVAILABLE';
       } else if (p5Settings.p5Enabled && p5Settings.decisionSupportEnabled) {
-        deliveryPolicy = this.dependencies.decisionSupportDeliveryPolicy(asOfMs);
         if (this.dependencies.deadlineNowMs() + 100 < request.deadlineMs && situation.gateResult === 'ELIGIBLE_EXPLICIT') {
+          deliveryPolicy = this.dependencies.decisionSupportDeliveryPolicy(asOfMs);
           const standards = structured.slice(0, 40).flatMap(({ revision }) => {
             const view = this.dependencies.judgmentStandards.read(revision.cognitionId);
             return view?.revisionId === revision.revisionId && !this.dependencies.judgmentSignals.presentationHold(revision.revisionId) ? [view] : [];
@@ -315,7 +315,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
           });
           const shortlisted = new Set(initial.shortlistRevisionIds);
           const available = new Map(packaged.map((item) => [item.revision.revisionId, item]));
-          const relations: DecisionRelationEvidence[] = standards
+          const relations: DecisionEvidenceRef[] = standards
             .filter(({ revisionId }) => shortlisted.has(revisionId))
             .flatMap(({ revisionId }) =>
               this.dependencies.judgmentStandards.currentEvidenceRelations(revisionId).flatMap((relation) => {
@@ -338,11 +338,29 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
                     ];
               }),
             );
+          const additionalChallengeCounts = new Map<string, number>();
+          for (const { revisionId } of standards.filter(({ revisionId }) => shortlisted.has(revisionId))) {
+            const counterexamples = this.dependencies.judgmentStandards.currentCounterexamples(revisionId);
+            const additional = (counterexamples[0]?.totalCount ?? 0) - counterexamples.length;
+            if (additional > 0) additionalChallengeCounts.set(revisionId, additional);
+            for (const counterexample of counterexamples) {
+              relations.push({
+                kind: 'CHALLENGE',
+                targetRevisionId: revisionId,
+                signalId: counterexample.signalId,
+                evidenceSpanId: counterexample.evidenceSpanId,
+                sourceId: counterexample.sourceId,
+                sourceRevisionId: counterexample.sourceRevisionId,
+                requirementOrdinal: null,
+              });
+            }
+          }
           decisionSelection = selectDecisionSupport({
             taskText: request.taskText,
             situation,
             standards,
             relations,
+            additionalChallengeCounts,
             maxChars: decisionBudgetChars,
             maxStandards: request.maxItems,
             generatedAtMs: asOfMs,

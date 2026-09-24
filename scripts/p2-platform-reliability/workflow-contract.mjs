@@ -23,34 +23,7 @@ export function checkPlatformWorkflowContract(context) {
     "const stage = (value) => process.stderr.write('SAPILUME_DEVELOPMENT_SMOKE_STAGE:' + value + '\\\\n');",
     'Windows development smoke stage diagnostics are absent',
   );
-  requireText(orchestrator, 'workflow_dispatch:', 'Windows orchestrator has no manual trigger');
-  requireText(orchestrator, 'push:', 'Windows orchestrator has no publication trigger');
-  const orchestratorPaths = [...orchestrator.matchAll(/^\s*- '([^']+)'\s*$/gmu)].map((match) => match[1]);
-  for (const pathPattern of [
-    '.github/workflows/p2-*-windows.yml',
-    '.github/workflows/p2-windows-*.yml',
-    'apps/**',
-    'db/global-migrations/**',
-    'integrations/**',
-    'packages/**',
-    'scripts/**',
-    'tests/**',
-    '.clang-format',
-    '.gitattributes',
-    '.node-version',
-    'biome.json',
-    'package.json',
-    'playwright.config.ts',
-    'playwright.performance.config.ts',
-    'pnpm-lock.yaml',
-    'pnpm-workspace.yaml',
-    'tsconfig.base.json',
-    'tsconfig.e2e.json',
-    'vitest.workspace-source-aliases.ts',
-  ]) {
-    if (!orchestratorPaths.includes(pathPattern)) fail(`Windows orchestrator omits a consumed push input: ${pathPattern}`);
-    if (!workflowTriggerPathExists(root, pathPattern)) fail(`Windows orchestrator trigger references a missing path: ${pathPattern}`);
-  }
+  requireText(orchestrator, 'on:\n  workflow_dispatch:\n\npermissions:', 'Windows orchestrator must be manual-only');
   requireReadOnlyWorkflowPermissions(orchestrator, 9, 'Windows orchestrator permissions drifted', fail);
   requireText(orchestrator, 'uses: ./.github/workflows/p2-windows-shared-preflight.yml', 'Windows orchestrator bypasses the shared preflight owner');
   for (const suite of suites) {

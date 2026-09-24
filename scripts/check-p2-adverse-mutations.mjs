@@ -170,8 +170,8 @@ const inlineMutations = [
   {
     name: 'retrieval accepted relation lifecycle',
     target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
-    search: "         ON relation.lifecycle_state = 'ACTIVE'\n",
-    replacement: '         ON 1 = 1\n',
+    search: "         ON relation.from_revision_id = seeds.revision_id AND relation.lifecycle_state = 'ACTIVE'\n",
+    replacement: '         ON relation.from_revision_id = seeds.revision_id\n',
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
   },
   {

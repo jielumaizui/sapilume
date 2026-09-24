@@ -13,7 +13,7 @@ import primitives from '../../components/primitives.module.css';
 import { translateAgent as t } from '../../i18n/agents';
 import { RunContextExplanation } from './RunContextExplanation';
 import styles from './agents.module.css';
-import { runContextStateText, runHandoffText, runRequestKindText } from './run-presentation';
+import { runContextStateText, runFactKindText, runHandoffText, runRequestKindText } from './run-presentation';
 
 type RunFact = AgentRunDetailResponse['facts'][number];
 type RunExposure = AgentRunDetailResponse['exposures'][number];
@@ -115,7 +115,7 @@ export function RunFactsSection({
             const canOpen = (fact.sourceId !== null && fact.evidenceSpanId !== null) || fact.cognitionId !== null;
             return (
               <div key={fact.linkId}>
-                <dt>{fact.kind}</dt>
+                <dt>{runFactKindText(fact.kind, locale)}</dt>
                 <dd>
                   {fact.cognitiveRevisionId ?? fact.sourceRevisionId ?? fact.nativeTurnId ?? fact.linkId}
                   {canOpen ? (

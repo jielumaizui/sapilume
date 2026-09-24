@@ -10,7 +10,7 @@ test('configures a synthetic Tavily key and separate approval without exposing a
   await expect(page.getByRole('button', { name: 'Disable automatic search' })).toBeVisible();
 
   await setup.getByRole('checkbox', { name: 'Enable profile (not disclosure authorization)' }).check();
-  const key = setup.getByLabel('API key 1 (same quota pool)');
+  const key = setup.getByLabel('API key 1');
   await key.fill('tvly-synthetic-browser-key-00000001');
   await setup.getByRole('button', { name: 'Save profile' }).click();
   await expect(key).toHaveValue('');

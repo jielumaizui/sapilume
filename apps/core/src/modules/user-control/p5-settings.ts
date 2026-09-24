@@ -70,6 +70,10 @@ function readReviewKinds(store: ConfigurationStore): { readonly value: readonly 
 export class P5Settings {
   constructor(private readonly store: ConfigurationStore) {}
 
+  decisionSupportAllowed(): boolean {
+    return readBoolean(this.store, P5_ENABLED_CONFIGURATION_KEY).value && readBoolean(this.store, P5_DECISION_SUPPORT_CONFIGURATION_KEY).value;
+  }
+
   reviewAllowed(kind: P5ReviewKind): boolean {
     const current = this.read();
     return current.p5Enabled && current.proactiveReviewEnabled && !current.disabledReviewKinds.includes(kind);

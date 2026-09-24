@@ -47,6 +47,7 @@ interface Observation {
   workerRssPeakBytes: number;
   rssAggregation: 'MAIN_PEAK_DELTA_PLUS_WORKER_PEAK';
   maxProgressIntervalByPhase: Record<string, number>;
+  maxLagByPhase: Record<string, number>;
   lagSamples: number[];
   progressFirstMs: number;
   progressIntervalsMs: number[];
@@ -117,7 +118,9 @@ function assertObservationHardLimits(label: string, observation: Observation, el
     .toBe(observation.mainRssPeakDeltaBytes + observation.workerRssPeakBytes);
   expect.soft(observation.mainRssPeakBytes, `${label} main RSS peak`).toBeGreaterThanOrEqual(observation.mainRssBaselineBytes);
   expect.soft(observation.rssDeltaBytes, `${label} operation RSS peak delta`).toBeLessThanOrEqual(PERFORMANCE_BUDGETS.rssDeltaBytes);
-  expect.soft(percentile(observation.lagSamples, 0.99), `${label} event-loop lag p99`).toBeLessThanOrEqual(PERFORMANCE_BUDGETS.lagP99Ms);
+  expect
+    .soft(percentile(observation.lagSamples, 0.99), `${label} event-loop lag p99; max by phase=${JSON.stringify(observation.maxLagByPhase)}`)
+    .toBeLessThanOrEqual(PERFORMANCE_BUDGETS.lagP99Ms);
   expect.soft(observation.progressFirstMs, `${label} progress first frame`).toBeLessThanOrEqual(PERFORMANCE_BUDGETS.progressFirstMs);
   expect
     .soft(Math.max(0, ...observation.progressIntervalsMs), `${label} progress frame interval; phases=${JSON.stringify(observation.maxProgressIntervalByPhase)}`)
@@ -217,6 +220,10 @@ it('meets the SAPBK02 2 GiB regression gate and then the 8 GiB max-only cap smok
         backupMs: backup.elapsedMs,
         restoreMs: restore.elapsedMs,
         rssDeltaBytes: Math.max(backup.rssDeltaBytes, restore.rssDeltaBytes),
+        backupLagP99Ms: percentile(backup.lagSamples, 0.99),
+        restoreLagP99Ms: percentile(restore.lagSamples, 0.99),
+        backupMaxLagByPhase: backup.maxLagByPhase,
+        restoreMaxLagByPhase: restore.maxLagByPhase,
       })),
       backupP95Ms: percentile(backupTimes, 0.95),
       backupP99Ms: percentile(backupTimes, 0.99),

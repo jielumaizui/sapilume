@@ -69,6 +69,22 @@ function profile(input: { remainingCredits?: number; slotCount?: 1 | 2 | 3 } = {
   };
 }
 
+function independentPoolProfile(secondPoolCredits = 202): ExternalSearchProfile {
+  const initial = profile({ slotCount: 2 });
+  return {
+    ...initial,
+    credentialSlots: [initial.credentialSlots[0]!, { ...initial.credentialSlots[1]!, quotaPoolRef: 'pool-2' }],
+    confirmedCreditAllowance: {
+      observedAtMs: nowMs - 1_000,
+      contractDigest: digest('8'),
+      pools: [
+        { quotaPoolRef: 'default', remainingCredits: 202, resetAtMs: null },
+        { quotaPoolRef: 'pool-2', remainingCredits: secondPoolCredits, resetAtMs: null },
+      ],
+    },
+  };
+}
+
 function authorization(searchProfile: ExternalSearchProfile): ExternalSearchAuthorization {
   return {
     authorizationId: randomUUID(),
@@ -308,6 +324,35 @@ describe('SqliteSourceExternalSearchRepository', () => {
     );
   });
 
+  it('rejects an allowance for a pool with no credential slot before it can inflate the safety floor', () => {
+    const { database, repository } = fixture();
+    const searchProfile = profile({ remainingCredits: 201 });
+    const allowance = {
+      ...searchProfile.confirmedCreditAllowance!,
+      pools: [...searchProfile.confirmedCreditAllowance!.pools, { quotaPoolRef: 'pool-2', remainingCredits: 1_000, resetAtMs: null }],
+    };
+    expect(() => repository.recordAllowance('user-1', searchProfile, allowance)).toThrowError(
+      expect.objectContaining<Partial<ExternalEvidenceSearchConflict>>({ code: 'PROVIDER_ALLOWANCE_UNVERIFIED' }),
+    );
+    expect(database.get('SELECT count(*) AS count FROM se_external_search_pool_usage')).toEqual({ count: 0 });
+  });
+
+  it('does not clone the global daily credit limit when a request changes to an independent pool', () => {
+    const { database, repository } = fixture();
+    const searchProfile = independentPoolProfile(1_000);
+    repository.recordAllowance('user-1', searchProfile, searchProfile.confirmedCreditAllowance!);
+    for (let index = 0; index < 10; index += 1) consumeSearchBudget(repository, searchProfile, index);
+    create(repository, searchProfile, 1_001, { slot: 1, atMs: nowMs + 100 });
+    create(repository, searchProfile, 1_002, { slot: 2, atMs: nowMs + 101 });
+    expect(() => create(repository, searchProfile, 1_003, { slot: 2, atMs: nowMs + 102 })).toThrowError(
+      expect.objectContaining<Partial<ExternalEvidenceSearchConflict>>({ code: 'PRODUCT_BUDGET_EXHAUSTED' }),
+    );
+    expect(database.get('SELECT total_day_consumed, total_day_reserved FROM se_external_search_budget_buckets')).toEqual({
+      total_day_consumed: 20,
+      total_day_reserved: 4,
+    });
+  });
+
   it('does not reset product monthly consumption at an unverified calendar boundary', () => {
     const { database, repository } = fixture();
     const base = profile();
@@ -350,13 +395,20 @@ describe('SqliteSourceExternalSearchRepository', () => {
         pools: [{ quotaPoolRef: 'default', remainingCredits: 999, resetAtMs: null }],
       },
     };
-    expect(repository.previewBudget({ userId: 'user-1', profile: refreshed, automatic: false, nowMs: nextMonth }).productCreditsRemaining).toBe(1);
+    expect(repository.previewBudget({ userId: 'user-1', profile: refreshed, automatic: false, nowMs: nextMonth }).productCreditsRemaining).toBe(0);
     expect(() => create(repository, refreshed, 102, { atMs: nextMonth })).toThrowError(
       expect.objectContaining<Partial<ExternalEvidenceSearchConflict>>({ code: 'PRODUCT_BUDGET_EXHAUSTED' }),
     );
     expect(database.get('SELECT total_month_consumed, total_month_reserved FROM se_external_search_budget_buckets')).toEqual({
       total_month_consumed: 799,
       total_month_reserved: 0,
+    });
+    repository.recordAllowance('user-1', refreshed, refreshed.confirmedCreditAllowance!);
+    expect(create(repository, refreshed, 102, { atMs: nextMonth }).status).toBe('QUEUED');
+    expect(database.get('SELECT month_key, total_month_consumed, total_month_reserved FROM se_external_search_budget_buckets')).toEqual({
+      month_key: '2026-10',
+      total_month_consumed: 0,
+      total_month_reserved: 2,
     });
   });
 
@@ -384,6 +436,280 @@ describe('SqliteSourceExternalSearchRepository', () => {
       total_day_reserved: 2,
       total_month_reserved: 2,
     });
+  });
+
+  it('defers a verified monthly rollover until yesterday’s outstanding reservation is reconciled', () => {
+    const { database, repository } = fixture();
+    const initial = profile();
+    create(repository, initial, 201);
+    const nextMonth = Date.UTC(2026, 9, 1, 3);
+    const refreshed: ExternalSearchProfile = {
+      ...initial,
+      generation: 2,
+      confirmedCreditAllowance: {
+        observedAtMs: nextMonth,
+        contractDigest: digest('c'),
+        pools: [{ quotaPoolRef: 'default', remainingCredits: 1_000, resetAtMs: null }],
+      },
+    };
+    repository.recordAllowance('user-1', refreshed, refreshed.confirmedCreditAllowance!);
+    expect(database.get('SELECT month_key, total_month_reserved FROM se_external_search_budget_buckets')).toEqual({
+      month_key: '2026-09',
+      total_month_reserved: 2,
+    });
+    expect(repository.recoverExpiredClaims(nextMonth)).toBe(1);
+    expect(database.get('SELECT month_key, total_month_consumed, total_month_reserved FROM se_external_search_budget_buckets')).toEqual({
+      month_key: '2026-10',
+      total_month_consumed: 0,
+      total_month_reserved: 0,
+    });
+    expect(create(repository, refreshed, 202, { atMs: nextMonth }).status).toBe('QUEUED');
+  });
+
+  it('does not spend even an unused new-month product budget before the provider allowance is confirmed', () => {
+    const { repository } = fixture();
+    const initial = profile();
+    create(repository, initial, 203);
+    repository.cancelQueuedAndReserved('TEST_CANCELLED', nowMs);
+    const nextMonth = Date.UTC(2026, 9, 1, 3);
+    const refreshed: ExternalSearchProfile = {
+      ...initial,
+      generation: 2,
+      confirmedCreditAllowance: {
+        observedAtMs: nextMonth,
+        contractDigest: digest('d'),
+        pools: [{ quotaPoolRef: 'default', remainingCredits: 1_000, resetAtMs: null }],
+      },
+    };
+    expect(repository.previewBudget({ userId: 'user-1', profile: refreshed, automatic: false, nowMs: nextMonth }).available).toBe(false);
+    expect(() => create(repository, refreshed, 204, { atMs: nextMonth })).toThrowError(
+      expect.objectContaining<Partial<ExternalEvidenceSearchConflict>>({ code: 'PRODUCT_BUDGET_EXHAUSTED' }),
+    );
+    repository.recordAllowance('user-1', refreshed, refreshed.confirmedCreditAllowance!);
+    expect(repository.previewBudget({ userId: 'user-1', profile: refreshed, automatic: false, nowMs: nextMonth }).available).toBe(true);
+    expect(create(repository, refreshed, 204, { atMs: nextMonth }).status).toBe('QUEUED');
+  });
+
+  it('shares one product budget across three slots in two confirmed quota pools', () => {
+    const { database, repository } = fixture();
+    const initial = profile({ slotCount: 3 });
+    const searchProfile: ExternalSearchProfile = {
+      ...initial,
+      credentialSlots: [initial.credentialSlots[0]!, initial.credentialSlots[1]!, { ...initial.credentialSlots[2]!, quotaPoolRef: 'pool-3' }],
+      confirmedCreditAllowance: {
+        observedAtMs: nowMs - 1_000,
+        contractDigest: digest('9'),
+        pools: [
+          { quotaPoolRef: 'default', remainingCredits: 202, resetAtMs: null },
+          { quotaPoolRef: 'pool-3', remainingCredits: 202, resetAtMs: null },
+        ],
+      },
+    };
+    repository.recordAllowance('user-1', searchProfile, searchProfile.confirmedCreditAllowance!);
+    expect(repository.readAllowance('user-1', searchProfile)?.pools).toHaveLength(2);
+    expect(repository.previewBudget({ userId: 'user-1', profile: searchProfile, automatic: false, nowMs }).credentialSlotOrdinal).toBe(1);
+    consumeSearchBudget(repository, searchProfile, 300);
+    expect(create(repository, searchProfile, 301, { slot: 3, atMs: nowMs + 301 }).quotaPoolRef).toBe('pool-3');
+    expect(database.get('SELECT count(*) AS count FROM se_external_search_budget_buckets WHERE user_id = ?', 'user-1')).toEqual({ count: 1 });
+    expect(database.get('SELECT total_day_consumed, total_day_reserved FROM se_external_search_budget_buckets')).toEqual({
+      total_day_consumed: 2,
+      total_day_reserved: 2,
+    });
+    expect(database.all('SELECT quota_pool_ref, consumed_credits, reserved_credits FROM se_external_search_pool_usage ORDER BY quota_pool_ref')).toEqual([
+      { quota_pool_ref: 'default', consumed_credits: 2, reserved_credits: 0 },
+      { quota_pool_ref: 'pool-3', consumed_credits: 0, reserved_credits: 2 },
+    ]);
+  });
+
+  it('moves only the unused search reservation after verified pool exhaustion and settles both pools once', () => {
+    const { database, repository } = fixture();
+    const searchProfile = independentPoolProfile();
+    repository.recordAllowance('user-1', searchProfile, searchProfile.confirmedCreditAllowance!);
+    const operation = create(repository, searchProfile, 302);
+    const ownerClaim = repository.claimDue(nowMs, 1, 10_000)[0]!;
+    const claim = { operationId: ownerClaim.workId, claimToken: ownerClaim.claimToken, leaseUntilMs: ownerClaim.leaseUntilMs };
+    const first = repository.reserveAttempt({
+      claim,
+      kind: 'SEARCH',
+      roundOrdinal: 1,
+      resultId: null,
+      requestDigest: digest('f'),
+      destination: { provider: 'TAVILY_SEARCH_V1' },
+      reservedBytes: 0,
+      nowMs,
+    });
+    repository.markSendIntentDurable({ claim, attemptId: first.attemptId, inputSnapshot: searchSnapshot(first), nowMs });
+    repository.settleAttempt({
+      attemptId: first.attemptId,
+      state: 'FAILED_TERMINAL',
+      actualCredits: null,
+      actualBytes: 0,
+      knownCostMicrousd: null,
+      responseStatus: 432,
+      responseDigest: digest('a'),
+      errorCode: 'QUOTA_POOL_EXHAUSTED',
+      settledAtMs: nowMs,
+    });
+    repository.recordSearchOutcome({ operationId: operation.operationId, attemptId: first.attemptId, code: 'QUOTA_POOL_EXHAUSTED', retryAfterMs: null, nowMs });
+    expect(repository.switchAfterQuotaExhaustion({ claim, profile: searchProfile, nowMs: nowMs + 1 })).toBe(true);
+    expect(repository.read(operation.operationId)).toMatchObject({ credentialSlotOrdinal: 2, quotaPoolRef: 'pool-2', sendIntentCount: 1 });
+    const second = repository.reserveAttempt({
+      claim,
+      kind: 'SEARCH',
+      roundOrdinal: 1,
+      resultId: null,
+      requestDigest: digest('f'),
+      destination: { provider: 'TAVILY_SEARCH_V1' },
+      reservedBytes: 0,
+      nowMs: nowMs + 1,
+    });
+    repository.markSendIntentDurable({ claim, attemptId: second.attemptId, inputSnapshot: searchSnapshot(second), nowMs: nowMs + 1 });
+    repository.settleAttempt({
+      attemptId: second.attemptId,
+      state: 'SUCCEEDED',
+      actualCredits: 1,
+      actualBytes: 0,
+      knownCostMicrousd: 0,
+      responseStatus: 200,
+      responseDigest: digest('b'),
+      errorCode: null,
+      settledAtMs: nowMs + 1,
+    });
+    repository.finishOperation({ claim, status: 'COMPLETED', reason: 'RESULTS_COMMITTED', resultSetDigest: null, nowMs: nowMs + 1 });
+    expect(database.all('SELECT quota_pool_ref, consumed_credits, reserved_credits FROM se_external_search_pool_usage ORDER BY quota_pool_ref')).toEqual([
+      { quota_pool_ref: 'default', consumed_credits: 1, reserved_credits: 0 },
+      { quota_pool_ref: 'pool-2', consumed_credits: 1, reserved_credits: 0 },
+    ]);
+    expect(database.get('SELECT total_day_consumed, total_month_consumed, total_month_reserved FROM se_external_search_budget_buckets')).toEqual({
+      total_day_consumed: 2,
+      total_month_consumed: 2,
+      total_month_reserved: 0,
+    });
+  });
+
+  it('resumes a quota-wait operation on the next verified independent pool without replaying the first send', () => {
+    const { database, repository } = fixture();
+    const initial = independentPoolProfile(0);
+    repository.recordAllowance('user-1', initial, initial.confirmedCreditAllowance!);
+    const operation = create(repository, initial, 303);
+    const ownerClaim = repository.claimDue(nowMs, 1, 10_000)[0]!;
+    const claim = { operationId: ownerClaim.workId, claimToken: ownerClaim.claimToken, leaseUntilMs: ownerClaim.leaseUntilMs };
+    const attempt = repository.reserveAttempt({
+      claim,
+      kind: 'SEARCH',
+      roundOrdinal: 1,
+      resultId: null,
+      requestDigest: digest('f'),
+      destination: { provider: 'TAVILY_SEARCH_V1' },
+      reservedBytes: 0,
+      nowMs,
+    });
+    repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs });
+    repository.settleAttempt({
+      attemptId: attempt.attemptId,
+      state: 'FAILED_TERMINAL',
+      actualCredits: null,
+      actualBytes: 0,
+      knownCostMicrousd: null,
+      responseStatus: 432,
+      responseDigest: digest('a'),
+      errorCode: 'QUOTA_POOL_EXHAUSTED',
+      settledAtMs: nowMs,
+    });
+    repository.recordSearchOutcome({
+      operationId: operation.operationId,
+      attemptId: attempt.attemptId,
+      code: 'QUOTA_POOL_EXHAUSTED',
+      retryAfterMs: null,
+      nowMs,
+    });
+    expect(repository.switchAfterQuotaExhaustion({ claim, profile: initial, nowMs })).toBe(false);
+    repository.deferClaim({ claim, notBeforeMs: null, waitReason: 'ALL_QUOTA_POOLS_EXHAUSTED', nowMs });
+    expect(repository.read(operation.operationId)).toMatchObject({ status: 'QUEUED', waitReason: 'ALL_QUOTA_POOLS_EXHAUSTED', sendIntentCount: 1 });
+    const observedAtMs = nowMs + 1_000;
+    const refreshed: ExternalSearchProfile = {
+      ...initial,
+      confirmedCreditAllowance: {
+        observedAtMs,
+        contractDigest: digest('7'),
+        pools: [
+          { quotaPoolRef: 'default', remainingCredits: 0, resetAtMs: null },
+          { quotaPoolRef: 'pool-2', remainingCredits: 202, resetAtMs: null },
+        ],
+      },
+    };
+    repository.recordAllowance('user-1', refreshed, refreshed.confirmedCreditAllowance!);
+    expect(repository.resumeQuotaWait('user-1', refreshed, observedAtMs)).toBe(1);
+    expect(repository.read(operation.operationId)).toMatchObject({ status: 'QUEUED', waitReason: null, sendIntentCount: 1, quotaPoolRef: 'pool-2' });
+    expect(database.all('SELECT quota_pool_ref, consumed_credits, reserved_credits FROM se_external_search_pool_usage ORDER BY quota_pool_ref')).toEqual([
+      { quota_pool_ref: 'default', consumed_credits: 0, reserved_credits: 0 },
+      { quota_pool_ref: 'pool-2', consumed_credits: 0, reserved_credits: 1 },
+    ]);
+    expect(database.get('SELECT total_day_consumed, total_day_reserved FROM se_external_search_budget_buckets')).toEqual({
+      total_day_consumed: 1,
+      total_day_reserved: 1,
+    });
+  });
+
+  it('holds one global product ledger over thirty consecutive days of three-slot mixed-pool usage', () => {
+    const { database, repository } = fixture();
+    const initial = profile({ slotCount: 3 });
+    const slots = [initial.credentialSlots[0]!, initial.credentialSlots[1]!, { ...initial.credentialSlots[2]!, quotaPoolRef: 'pool-3' }];
+    let searchProfile: ExternalSearchProfile = { ...initial, credentialSlots: slots };
+    for (let day = 0; day < 30; day += 1) {
+      const atMs = nowMs + day * 86_400_000;
+      const month = new Date(atMs).toISOString().slice(0, 7);
+      const bucket = database.get<{ month_key: string; total_month_consumed: number }>(
+        'SELECT month_key, total_month_consumed FROM se_external_search_budget_buckets WHERE user_id = ?',
+        'user-1',
+      );
+      const used = bucket?.month_key === month ? bucket.total_month_consumed : 0;
+      const allowance = {
+        observedAtMs: atMs,
+        contractDigest: digest(String(day % 10)),
+        pools: ['default', 'pool-3'].map((quotaPoolRef) => ({ quotaPoolRef, remainingCredits: 1_000 - used, resetAtMs: null })),
+      };
+      repository.recordAllowance('user-1', searchProfile, allowance);
+      searchProfile = { ...searchProfile, confirmedCreditAllowance: allowance };
+      const operation = create(repository, searchProfile, 500 + day, { slot: (day % 3) + 1, atMs });
+      const ownerClaim = repository.claimDue(atMs, 1, 10_000)[0]!;
+      const claim = { operationId: ownerClaim.workId, claimToken: ownerClaim.claimToken, leaseUntilMs: ownerClaim.leaseUntilMs };
+      const attempt = repository.reserveAttempt({
+        claim,
+        kind: 'SEARCH',
+        roundOrdinal: 1,
+        resultId: null,
+        requestDigest: digest('f'),
+        destination: { provider: 'TAVILY_SEARCH_V1' },
+        reservedBytes: 0,
+        nowMs: atMs,
+      });
+      repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs: atMs });
+      repository.settleAttempt({
+        attemptId: attempt.attemptId,
+        state: day % 7 === 0 ? 'FAILED_TERMINAL' : 'SUCCEEDED',
+        actualCredits: day % 7 === 0 ? null : 1,
+        actualBytes: 0,
+        knownCostMicrousd: day % 7 === 0 ? null : 0,
+        responseStatus: day % 7 === 0 ? 503 : 200,
+        responseDigest: digest('a'),
+        errorCode: day % 7 === 0 ? 'PROVIDER_RESPONSE_INVALID' : null,
+        settledAtMs: atMs,
+      });
+      repository.finishOperation({ claim, status: day % 7 === 0 ? 'FAILED' : 'COMPLETED', reason: 'SYNTHETIC_USAGE', resultSetDigest: null, nowMs: atMs });
+      expect(repository.read(operation.operationId)?.sendIntentCount).toBe(1);
+    }
+    expect(database.get('SELECT count(*) AS count FROM se_external_search_budget_buckets')).toEqual({ count: 1 });
+    expect(database.get('SELECT day_key, month_key, total_day_consumed, total_month_consumed FROM se_external_search_budget_buckets')).toEqual({
+      day_key: '2026-10-22',
+      month_key: '2026-10',
+      total_day_consumed: 1,
+      total_month_consumed: 22,
+    });
+    expect(database.all('SELECT quota_pool_ref, count(*) AS count FROM se_external_search_attempts GROUP BY quota_pool_ref ORDER BY quota_pool_ref')).toEqual([
+      { quota_pool_ref: 'default', count: 20 },
+      { quota_pool_ref: 'pool-3', count: 10 },
+    ]);
   });
 
   it('keeps quota-exhausted work across a day boundary and rebooks only its unused send after confirmed recovery', () => {

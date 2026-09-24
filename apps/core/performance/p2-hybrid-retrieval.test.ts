@@ -122,7 +122,7 @@ async function createCorpus(size: number): Promise<{ db: SqliteDatabase; path: s
        cognition_id, agent_registration_id, decision, authorized_by_user_id, created_at_ms, updated_at_ms
      ) VALUES ('cognition-000000', 'agent-1', 'DENY', 'user-1', 1, 1)`,
   );
-  db.run(`UPDATE cg_owner_state SET watermark = ?, context_watermark = 1 WHERE owner_id = 1`, size);
+  db.run(`UPDATE cg_owner_state SET watermark = ?, context_watermark = 1, active_head_count = ? WHERE owner_id = 1`, size, size);
   const repository = new SqliteCognitionRepository(db, new ReadModelStore(db));
   const lexicalStore = new SqliteCognitionLexicalStore(db);
   const lexicalIndex = new CognitionLexicalIndex({

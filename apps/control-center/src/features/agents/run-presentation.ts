@@ -2,6 +2,7 @@ import type { AgentRunDetailResponse } from '@sapilume/core/control-center/agent
 import type { Locale } from '@sapilume/core/user-control-contract';
 
 type Exposure = AgentRunDetailResponse['exposures'][number];
+type RunFactKind = AgentRunDetailResponse['facts'][number]['kind'];
 type ContextState = Pick<Exposure, 'status' | 'outcome'>;
 
 function text(locale: Locale, zh: string, en: string): string {
@@ -49,4 +50,17 @@ export function runHandoffText(handoff: Exposure['handoff'], locale: Locale): st
 export function runFeedbackCountText(count: number, locale: Locale): string {
   if (locale === 'zh') return `${count} 条反馈`;
   return `${count} feedback ${count === 1 ? 'note' : 'notes'}`;
+}
+
+export function runFactKindText(kind: RunFactKind, locale: Locale): string {
+  switch (kind) {
+    case 'SOURCE_TURN':
+      return text(locale, '来源轮次', 'Source turn');
+    case 'SOURCE_RESULT':
+      return text(locale, '来源结果', 'Source result');
+    case 'CONTEXT_COGNITION':
+      return text(locale, 'Context 引用', 'Context reference');
+    case 'USER_FEEDBACK':
+      return text(locale, '用户反馈', 'User feedback');
+  }
 }

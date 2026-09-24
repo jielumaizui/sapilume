@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   cpSync,
@@ -229,7 +230,9 @@ function runMutationGate(mutations, buildPackages) {
     for (const mutation of mutations) {
       const target = resolve(scratch, mutation.target);
       const original = readFileSync(target, 'utf8');
-      writeFileSync(target, replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name));
+      const patched = replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name);
+      const patchDigest = createHash('sha256').update(patched).digest('hex');
+      writeFileSync(target, patched);
       if (mutation.compiled === true) buildPackage(scratch, '@sapilume/core');
       const mutated = runSuite(scratch, mutation);
       writeFileSync(target, original);
@@ -246,10 +249,34 @@ function runMutationGate(mutations, buildPackages) {
       if (mutated.status === 0) {
         throw new Error(`${mutation.name}: mutation survived without an executable test failure\n${output}`);
       }
+      if (!Number.isInteger(mutated.status) || mutated.status < 0) {
+        throw new Error(`${mutation.name}: mutation test did not exit normally\n${output}`);
+      }
       if (!failurePattern.test(output)) {
         throw new Error(`${mutation.name}: mutation test exited ${mutated.status ?? 'without status'} without expected failure evidence\n${output}`);
       }
-      console.log(`P2 mutation killed: ${mutation.name}`);
+      if (readFileSync(target, 'utf8') !== original) throw new Error(`${mutation.name}: mutation target cleanup failed`);
+      console.log(
+        JSON.stringify({
+          mutation: mutation.name,
+          target: mutation.target,
+          patchSha256: patchDigest,
+          buildCommand: mutation.compiled === true ? 'pnpm --filter @sapilume/core build' : 'source-only',
+          testCommand: [
+            'pnpm',
+            '--filter',
+            mutation.package ?? '@sapilume/core',
+            'exec',
+            'vitest',
+            'run',
+            mutation.suite,
+            ...(mutation.testNamePattern === undefined ? [] : ['--testNamePattern', mutation.testNamePattern]),
+          ].filter(Boolean),
+          expectedFailure: String(failurePattern),
+          actualExitCode: mutated.status,
+          targetRestored: true,
+        }),
+      );
     }
   } catch (error) {
     primaryFailure = error;

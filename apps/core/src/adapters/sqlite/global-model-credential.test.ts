@@ -71,7 +71,7 @@ function setupHarness(): {
   const credentials = new FaultCredentialStore();
   const service = new ModelProfileService({
     userControl,
-    dataLifecycle: { checkEligibility: () => ({ eligible: false, generation: 0, matchedGrants: [] }) },
+    dataLifecycle: { checkEligibility: () => ({ eligible: false, generation: 0, matchedGrants: [] }), listCurrentGrantedGrants: () => [] },
     credentials,
     credentialServiceFor: () => 'test.model',
     credentialAccountFor: (_role, profileId, versionId) => `llm-${profileId}-${versionId}`,

@@ -14,6 +14,7 @@ import { freePort, loopbackHttp as http } from '../../test-support/core-start-fi
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { SqliteCognitionJudgmentSignalStore } from './cognition-judgment-signal-store.js';
 import { SqliteCognitionExternalEvidencePlanStore } from './cognition-external-evidence-plan-store.js';
+import { SqliteJudgmentEvidenceSummaryStore } from './cognition-judgment-evidence-summary-store.js';
 import { decisionSupportEnvelopeApprovalText } from '../../application/decision-support-envelope-command.js';
 
 const roots: string[] = [];
@@ -262,6 +263,9 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(later.feedback('刚才展示的这条规则有用，希望下次更早提醒').judgmentAttribution?.kind).toBe('REQUESTS_EARLIER');
     expect(core.stack.evolution.scanFeedback(nowMs).state).toBe('SCANNED');
     expect(core.stack.evolution.activeDecisionSupportDelivery(nowMs)).toMatchObject({ cadence: 'NORMAL', evaluationId: upward!.evaluation_id });
+    nowMs += 8 * 86_400_000;
+    const applied = await deliver(standard, 'Should I choose production dependency Iota or Kappa? Check maintenance history and exit cost.');
+    expect(applied.support.frame.deliveryPolicy).toMatchObject({ cadence: 'NORMAL', evaluationId: upward!.evaluation_id });
     const lowerScope = { ...scope, maxCadence: 'QUIET' as const };
     core.stack.decisionSupportEnvelope.approve({
       commandId: randomUUID(),
@@ -272,7 +276,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       expectedDecisionSupportRevision: 1,
     });
     expect(core.stack.evolution.activeDecisionSupportDelivery(nowMs)).toMatchObject({ cadence: 'QUIET', evaluationId: upward!.evaluation_id });
-    expect(later.feedback('刚才展示的这条规则太频繁').judgmentAttribution?.kind).toBe('REPORTS_TOO_FREQUENT');
+    expect(applied.feedback('刚才展示的这条规则太频繁').judgmentAttribution?.kind).toBe('REPORTS_TOO_FREQUENT');
     expect(core.stack.db.get('SELECT state, active_evaluation_id FROM ev_policy_state WHERE programme_id = ?', programmeId)).toEqual({
       state: 'BASELINE',
       active_evaluation_id: null,
@@ -315,6 +319,23 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(countFor([first.evidenceSpanId, second.evidenceSpanId])).toBe(1);
     expect(countFor([first.evidenceSpanId, second.evidenceSpanId], 'An unrelated rule.')).toBe(0);
     expect(countFor([first.evidenceSpanId])).toBe(1);
+    const counterexample = core.stack.runFeedback.record({
+      ...command,
+      commandId: randomUUID(),
+      text: `“${normativeText}”这里有反例`,
+    });
+    expect(counterexample.judgmentAttribution?.kind).toBe('PROVIDES_COUNTEREXAMPLE');
+    expect(core.stack.judgmentStandards.read(standard.cognitionId)?.projection.contested).toBe(true);
+    const counterexampleDeletion = core.stack.sourceEvidence.findSourceDeletionTarget(counterexample.sourceId);
+    if (counterexampleDeletion === null) throw new Error('counterexample Source deletion target missing');
+    const counterexamplePreview = await core.stack.sourceDeletionCommands.previewCascade({
+      requestId: randomUUID(),
+      userId,
+      sourceId: counterexample.sourceId,
+      expectedSourceGeneration: counterexampleDeletion.sourceGeneration,
+    });
+    await core.stack.sourceDeletionCommands.confirmCascade({ previewId: counterexamplePreview.previewId, userId, sourceId: counterexample.sourceId });
+    expect(core.stack.judgmentStandards.read(standard.cognitionId)?.projection.contested).toBe(false);
     const challenge = core.stack.runFeedback.record({ ...command, commandId: randomUUID(), text: `“${normativeText}”这条规则不适用` });
     expect(challenge.judgmentAttribution?.kind).toBe('REJECTS_STANDARD');
     expect(signals.presentationHold(standard.revisionId)).toBe(true);
@@ -352,6 +373,158 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(deletedReplay).toMatchObject({ created: false, state: 'DELETED' });
     expect(deletedReplay.judgmentAttribution).toBeUndefined();
     expect(deletedReplay.judgmentReference).toBeUndefined();
+  });
+
+  it('presents a readable exact USER counterexample with its contested standard and drops it at deletion', async () => {
+    const { core, run, connection, standard } = await enabledStandard();
+    const userId = core.stack.userControl.getState().userId;
+    const grant = core.stack.dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId,
+      scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
+    });
+    const scope = {
+      maxCadence: 'NORMAL' as const,
+      maxExpressionDepth: 'COMPACT' as const,
+      allowAutoActivationWithinEnvelope: false,
+      interventionBudgetRevisionRef: 1 as const,
+    };
+    core.stack.decisionSupportEnvelope.approve({
+      commandId: randomUUID(),
+      scope,
+      approvalText: decisionSupportEnvelopeApprovalText(scope),
+      expectedGeneration: 0,
+      expectedP5Revision: 1,
+      expectedDecisionSupportRevision: 1,
+    });
+    const feedback = core.stack.runFeedback.record({
+      userId,
+      runId: run.runId,
+      exposureId: null,
+      commandId: randomUUID(),
+      text: `“${normativeText}”这里有反例`,
+    });
+    expect(feedback.judgmentAttribution?.kind).toBe('PROVIDES_COUNTEREXAMPLE');
+    await drainMaintenance(core);
+    const deliver = async (nativeTurnId: string) => {
+      const result = await core.stack.agentRuntime.requestContextForRun(
+        {
+          turnId: nativeTurnId,
+          nativeTurnId,
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId: 'p5-counterexample',
+          agentSessionGeneration: 1,
+          nativeSessionId: nativeTurnId,
+          userId,
+          contextPermissionGeneration: grant.generation,
+          deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+          taskText: 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+          currentCwd: null,
+          signal: new AbortController().signal,
+        },
+        () => 'ALLOWED',
+      );
+      if ('transient' in result) throw new Error(`counterexample Context failed: ${JSON.stringify(result)}`);
+      const pack = core.stack.db.get<{ pack_id: string }>('SELECT pack_id FROM ct_context_packs WHERE run_id = ?', result.record.runId);
+      if (pack === undefined) throw new Error(`counterexample Pack missing: ${JSON.stringify(result)}`);
+      return core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport;
+    };
+    const presented = await deliver(randomUUID());
+    expect(presented?.frame.reason).toBe('INCLUDED');
+    expect(presented?.frame.standards[0]).toMatchObject({ revisionId: standard.revisionId, contested: true });
+    expect(presented?.frame.challengeItems).toMatchObject([{ signalId: feedback.judgmentAttribution?.signalId, evidenceSpanId: feedback.evidenceSpanId }]);
+    const deletion = core.stack.sourceEvidence.findSourceDeletionTarget(feedback.sourceId);
+    if (deletion === null) throw new Error('counterexample deletion target missing');
+    const preview = await core.stack.sourceDeletionCommands.previewCascade({
+      requestId: randomUUID(),
+      userId,
+      sourceId: feedback.sourceId,
+      expectedSourceGeneration: deletion.sourceGeneration,
+    });
+    await core.stack.sourceDeletionCommands.confirmCascade({ previewId: preview.previewId, userId, sourceId: feedback.sourceId });
+    expect(core.stack.judgmentStandards.read(standard.cognitionId)?.projection.contested).toBe(false);
+    await drainMaintenance(core);
+    const later = await deliver(randomUUID());
+    expect(later?.frame.challengeItems).toEqual([]);
+  });
+
+  it('keeps the challenge shortlist at five readable sources and fills it after one is deleted', async () => {
+    const { core, run, connection, standard } = await enabledStandard();
+    const userId = core.stack.userControl.getState().userId;
+    const feedback = Array.from({ length: 6 }, (_, index) =>
+      core.stack.runFeedback.record({
+        userId,
+        runId: run.runId,
+        exposureId: null,
+        commandId: randomUUID(),
+        text: `“${normativeText}”这里有反例 ${index + 1}`,
+      }),
+    );
+    expect(feedback.every((item) => item.judgmentAttribution?.kind === 'PROVIDES_COUNTEREXAMPLE')).toBe(true);
+    const first = core.stack.judgmentStandards.currentCounterexamples(standard.revisionId);
+    expect(first).toHaveLength(5);
+    expect(first[0]?.totalCount).toBe(6);
+    const grant = core.stack.dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId,
+      scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
+    });
+    const scope = {
+      maxCadence: 'NORMAL' as const,
+      maxExpressionDepth: 'COMPACT' as const,
+      allowAutoActivationWithinEnvelope: false,
+      interventionBudgetRevisionRef: 1 as const,
+    };
+    core.stack.decisionSupportEnvelope.approve({
+      commandId: randomUUID(),
+      scope,
+      approvalText: decisionSupportEnvelopeApprovalText(scope),
+      expectedGeneration: 0,
+      expectedP5Revision: 1,
+      expectedDecisionSupportRevision: 1,
+    });
+    await drainMaintenance(core);
+    const turnId = randomUUID();
+    const delivered = await core.stack.agentRuntime.requestContextForRun(
+      {
+        turnId,
+        nativeTurnId: turnId,
+        agentRegistrationId: connection.agentRegistrationId,
+        connectorInstallationId: 'p5-challenge-bound',
+        agentSessionGeneration: 1,
+        nativeSessionId: turnId,
+        userId,
+        contextPermissionGeneration: grant.generation,
+        deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+        taskText: 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+        currentCwd: null,
+        signal: new AbortController().signal,
+      },
+      () => 'ALLOWED',
+    );
+    if ('transient' in delivered) throw new Error(`bounded challenge Context failed: ${JSON.stringify(delivered)}`);
+    const pack = core.stack.db.get<{ pack_id: string }>('SELECT pack_id FROM ct_context_packs WHERE run_id = ?', delivered.record.runId);
+    if (pack === undefined) throw new Error('bounded challenge Context Pack missing');
+    const explanation = core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport;
+    expect(explanation?.frame.challengeTruncation).toEqual({ reason: 'CHALLENGE_TRUNCATED', remainingCount: 5 });
+    expect(explanation?.block?.content).toContain('还有 5 条反例未在此展示');
+    const selected = feedback.find((item) => item.judgmentAttribution?.signalId === first[0]?.signalId);
+    if (selected === undefined) throw new Error('selected counterexample missing');
+    const deletion = core.stack.sourceEvidence.findSourceDeletionTarget(selected.sourceId);
+    if (deletion === null) throw new Error('selected counterexample deletion target missing');
+    const preview = await core.stack.sourceDeletionCommands.previewCascade({
+      requestId: randomUUID(),
+      userId,
+      sourceId: selected.sourceId,
+      expectedSourceGeneration: deletion.sourceGeneration,
+    });
+    await core.stack.sourceDeletionCommands.confirmCascade({ previewId: preview.previewId, userId, sourceId: selected.sourceId });
+    const after = core.stack.judgmentStandards.currentCounterexamples(standard.revisionId);
+    expect(after).toHaveLength(5);
+    expect(after.map(({ signalId }) => signalId)).not.toContain(selected.judgmentAttribution?.signalId);
+    expect(after.map(({ signalId }) => signalId)).toContain(
+      feedback.find((item) => !first.some(({ signalId }) => signalId === item.judgmentAttribution?.signalId))?.judgmentAttribution?.signalId,
+    );
   });
 
   it('keeps ambiguous and outcome-only feedback as Source/Run facts with no Cognition signal', async () => {
@@ -417,6 +590,34 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     await drainMaintenance(core);
     expect(core.stack.cognitionLexicalIndex.projectionStatus().isCurrent).toBe(true);
     expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('rebuilds a checkpoint summary without a deleted canonical basis span', async () => {
+    const { core, standard } = await enabledStandard();
+    const userId = core.stack.userControl.getState().userId;
+    const delivered = Array.from({ length: 3 }, (_, index) => ({
+      situationEvidenceKey: String(index + 1).padStart(64, '0'),
+      deliveredAtMs: Date.now() + 1_000,
+      fidelity: 'HANDOFF_REPORTED' as const,
+      ownerFactRefs: [`AGENT_HANDOFF:${index + 1}`],
+    }));
+    const summary = new SqliteJudgmentEvidenceSummaryStore(core.stack.db);
+    expect(summary.derive(standard.revisionId, 3, delivered).evidenceSpanIds).toContain(standard.evidenceSpanId);
+    const source = core.stack.db.get<{ source_id: string }>(
+      'SELECT source_id FROM se_source_revisions WHERE source_revision_id = ?',
+      standard.sourceRevisionId,
+    );
+    if (source === undefined) throw new Error('standard basis Source missing');
+    const target = core.stack.sourceEvidence.findSourceDeletionTarget(source.source_id);
+    if (target === null) throw new Error('standard basis deletion target missing');
+    const preview = await core.stack.sourceDeletionCommands.previewCascade({
+      requestId: randomUUID(),
+      userId,
+      sourceId: source.source_id,
+      expectedSourceGeneration: target.sourceGeneration,
+    });
+    await core.stack.sourceDeletionCommands.confirmCascade({ previewId: preview.previewId, userId, sourceId: source.source_id });
+    expect(summary.derive(standard.revisionId, 3, delivered).evidenceSpanIds).toEqual([]);
   });
 
   it('requires an exact rendered Pack for deictic feedback and never promotes handoff alone', async () => {

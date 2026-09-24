@@ -32,7 +32,7 @@ function digest(character: string): string {
   return character.repeat(64);
 }
 
-function fixture(minIndependentGroups = 1, metadataOnly = false, twoSlots = false) {
+function fixture(minIndependentGroups = 1, metadataOnly = false, twoSlots = false, independentPools = false) {
   const nowMs = Date.now();
   const database = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
   runMigrations(database, defaultMigrationsDir);
@@ -118,13 +118,16 @@ function fixture(minIndependentGroups = 1, metadataOnly = false, twoSlots = fals
     credentialSlots: twoSlots
       ? [
           { ordinal: 1, credentialRef: 'credential-1', quotaPoolRef: 'default', status: 'READY' },
-          { ordinal: 2, credentialRef: 'credential-2', quotaPoolRef: 'default', status: 'READY' },
+          { ordinal: 2, credentialRef: 'credential-2', quotaPoolRef: independentPools ? 'pool-2' : 'default', status: 'READY' },
         ]
       : [{ ordinal: 1, credentialRef: 'credential-1', quotaPoolRef: 'default', status: 'READY' }],
     confirmedCreditAllowance: {
       observedAtMs: nowMs - 1,
       contractDigest: digest('c'),
-      pools: [{ quotaPoolRef: 'default', remainingCredits: 1_000, resetAtMs: nowMs + 86_400_000 }],
+      pools: [
+        { quotaPoolRef: 'default', remainingCredits: 1_000, resetAtMs: nowMs + 86_400_000 },
+        ...(independentPools ? [{ quotaPoolRef: 'pool-2', remainingCredits: 1_000, resetAtMs: nowMs + 86_400_000 }] : []),
+      ],
     },
     automaticSearchDailyLimit: 20,
     automaticSearchMonthlyCreditLimit: 600,
@@ -450,9 +453,15 @@ describe('ExternalEvidenceSearchWork', () => {
       ExternalSearchProfileSchema.safeParse({
         ...current,
         credentialSlots: [...current.credentialSlots, { ordinal: 2, credentialRef: 'other-key', quotaPoolRef: 'unverified', status: 'READY' }],
+        confirmedCreditAllowance: current.confirmedCreditAllowance,
+      }).success,
+    ).toBe(false);
+    expect(
+      ExternalSearchProfileSchema.safeParse({
+        ...current,
         confirmedCreditAllowance: {
-          ...current.confirmedCreditAllowance,
-          pools: [...current.confirmedCreditAllowance!.pools, { quotaPoolRef: 'unverified', remainingCredits: 600, resetAtMs: null }],
+          ...current.confirmedCreditAllowance!,
+          pools: [...current.confirmedCreditAllowance!.pools, { quotaPoolRef: 'pool-2', remainingCredits: 1_000, resetAtMs: null }],
         },
       }).success,
     ).toBe(false);
@@ -524,6 +533,52 @@ describe('ExternalEvidenceSearchWork', () => {
     expect(JSON.stringify(setup.database.all('SELECT * FROM se_external_search_results'))).not.toContain('Provider snippet must remain metadata only.');
     expect(JSON.stringify(setup.database.all('SELECT * FROM se_external_search_attempts'))).not.toContain('synthetic-secret');
     expect(JSON.stringify(setup.database.all('SELECT * FROM se_external_search_attempts'))).not.toContain(setup.initialPlan.rounds[0]!.publicQuestion);
+  });
+
+  it('rejects a readable fetch after its accepted cut is invalidated without committing content', async () => {
+    const setup = fixture();
+    const credentials = new InMemorySecureCredentialStore();
+    await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-1', 'synthetic-secret');
+    const work = new ExternalEvidenceSearchWork({
+      repository: setup.repository,
+      access: {
+        ...setup.access,
+        assertAcceptedCutCurrent: () => {
+          throw new Error('EXTERNAL_SEARCH_ACCEPTED_CUT_INVALIDATED');
+        },
+      },
+      sourceEvidence: setup.sourceEvidence,
+      credentials,
+      search: {
+        search: () =>
+          Promise.resolve({
+            outcome: 'SUCCEEDED' as const,
+            providerRequestId: null,
+            actualCredits: 1 as const,
+            results: [{ title: 'Late result', url: 'https://evidence.example/late', snippet: 'Metadata only', score: 1, publishedAtMs: null }],
+          }),
+      },
+      fetch: {
+        fetch: () =>
+          Promise.resolve({
+            outcome: 'READABLE' as const,
+            finalUrl: 'https://evidence.example/late',
+            mediaType: 'text/plain' as const,
+            parserId: 'text' as const,
+            parserVersion: 1,
+            licensingClass: 'DECLARED_CC0' as const,
+            originalBytes: Buffer.from('Late private content'),
+            canonicalBytes: Buffer.from('Late private content'),
+            warnings: [],
+            redirectCount: 0,
+          }),
+      },
+    });
+    const claim = work.claimDue(Date.now(), 1)[0]!;
+    await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('EXTERNAL_SEARCH_ACCEPTED_CUT_INVALIDATED');
+    expect(setup.sourceEvidence.web.sourcesForOperation(setup.operation.operationId)).toEqual([]);
+    expect(setup.database.get('SELECT count(*) AS count FROM se_evidence_spans')).toEqual({ count: 0 });
+    expect(setup.settlements).toEqual([]);
   });
 
   it('uses one deterministic successor, caps search sends at two, and closes a no-result gap independently of a completed operation', async () => {
@@ -810,6 +865,44 @@ describe('ExternalEvidenceSearchWork', () => {
     await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
     expect(search.mock.calls.map(([input]) => input.credential)).toEqual(['synthetic-first-secret', 'synthetic-first-secret']);
     expect(setup.repository.read(setup.operation.operationId)).toMatchObject({ status: 'PARTIAL', sendIntentCount: 2 });
+    expect(setup.database.get('SELECT total_day_consumed, total_day_reserved FROM se_external_search_budget_buckets')).toEqual({
+      total_day_consumed: 2,
+      total_day_reserved: 0,
+    });
+  });
+
+  it('switches only after confirmed quota exhaustion to a declared independent pool in the same operation', async () => {
+    const setup = fixture(1, false, true, true);
+    const credentials = new InMemorySecureCredentialStore();
+    await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-1', 'synthetic-first-secret');
+    await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-2', 'synthetic-second-secret');
+    const search = vi.fn((input: { credential: string }) =>
+      Promise.resolve(
+        input.credential === 'synthetic-first-secret'
+          ? { outcome: 'FAILED' as const, code: 'QUOTA_POOL_EXHAUSTED' as const, retryAfterMs: null }
+          : { outcome: 'SUCCEEDED' as const, providerRequestId: null, actualCredits: 1 as const, results: [] },
+      ),
+    );
+    const work = new ExternalEvidenceSearchWork({
+      repository: setup.repository,
+      access: setup.access,
+      sourceEvidence: setup.sourceEvidence,
+      credentials,
+      search: { search },
+      fetch: { fetch: vi.fn(() => Promise.reject(new Error('no result to fetch'))) },
+    });
+    await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
+    expect(search.mock.calls.map(([input]) => input.credential)).toEqual(['synthetic-first-secret', 'synthetic-second-secret']);
+    expect(setup.repository.read(setup.operation.operationId)).toMatchObject({
+      status: 'PARTIAL',
+      credentialSlotOrdinal: 2,
+      quotaPoolRef: 'pool-2',
+      sendIntentCount: 2,
+    });
+    expect(setup.database.all('SELECT quota_pool_ref, reserved_credits, consumed_credits FROM se_external_search_pool_usage ORDER BY quota_pool_ref')).toEqual([
+      { quota_pool_ref: 'default', reserved_credits: 0, consumed_credits: 1 },
+      { quota_pool_ref: 'pool-2', reserved_credits: 0, consumed_credits: 1 },
+    ]);
     expect(setup.database.get('SELECT total_day_consumed, total_day_reserved FROM se_external_search_budget_buckets')).toEqual({
       total_day_consumed: 2,
       total_day_reserved: 0,

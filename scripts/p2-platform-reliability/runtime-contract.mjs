@@ -48,11 +48,8 @@ export function checkPlatformRuntimeContract(context) {
     'macOS-real execution does not re-attest the reviewed clean product SHA before creating any object',
   );
   requireText(macosRealRunner, 'mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 })', 'macOS-real temporary root is not exclusively created');
-  requireText(
-    macosRealRunner,
-    'child = spawn(plan.childProcess.executable, plan.childProcess.arguments',
-    'macOS-real child process differs from the reviewed plan',
-  );
+  requireText(macosRealRunner, 'for (const command of plan.childProcesses)', 'macOS-real execution omits reviewed platform cells');
+  requireText(macosRealRunner, 'child = spawn(command.executable, command.arguments', 'macOS-real child process differs from the reviewed plan');
   if (/randomUUID|mkdtempSync/u.test(macosRealRunner)) fail('macOS-real runner still chooses post-authorization random objects');
   requireText(macosPlatform, "from '@sapilume/agent-connector-bridge/macos-keychain'", 'Core bypasses the shared macOS Keychain owner');
   requireText(coreClient, "from './macos-keychain.js'", 'Agent bridges bypass the shared macOS Keychain owner');

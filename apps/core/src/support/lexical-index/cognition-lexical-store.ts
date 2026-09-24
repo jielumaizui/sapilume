@@ -367,21 +367,27 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
 
   rebuildPages(pages: () => Iterable<Iterable<{ readonly revisionId: string; readonly cognitionId: string }>>, startedAtMs: number): number {
     return this.db.transaction(() => {
+      const owner = this.db.get<{ watermark: number; active_head_count: number }>('SELECT watermark, active_head_count FROM cg_owner_state WHERE owner_id = 1');
+      if (owner === undefined || owner.watermark < owner.active_head_count) throw new CognitionLexicalStoreCorrupt();
+      const baseWatermark = owner.watermark - owner.active_head_count;
       this.db.run('DELETE FROM app_cognition_fts');
       this.db.run('DELETE FROM app_cognition_fts_work_receipts');
       this.db.run(
         `UPDATE app_cognition_fts_watermark
-         SET owner_watermark = 0, readiness = 'CURRENT', backlog_count = 0,
+         SET owner_watermark = ?, readiness = 'CURRENT', backlog_count = 0,
              pending_count = 0, processing_count = 0, failed_count = 0,
-             latest_written_owner_watermark = 0, updated_at_ms = ?
+             latest_written_owner_watermark = ?, updated_at_ms = ?
          WHERE metadata_id = 1`,
+        baseWatermark,
+        baseWatermark,
         startedAtMs,
       );
       let count = 0;
       for (const page of pages()) {
         const rows = Array.from(
           page,
-          (revision, index) => [`cognition-revision:${revision.revisionId}`, revision.revisionId, count + index + 1, startedAtMs, startedAtMs] as const,
+          (revision, index) =>
+            [`cognition-revision:${revision.revisionId}`, revision.revisionId, baseWatermark + count + index + 1, startedAtMs, startedAtMs] as const,
         );
         this.db.runMany(
           `INSERT INTO app_cognition_fts_work_receipts (
@@ -392,15 +398,17 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
         );
         count += rows.length;
       }
+      if (count !== owner.active_head_count) throw new CognitionLexicalStoreCorrupt();
       this.db.run(
         `UPDATE app_cognition_fts_watermark
-         SET readiness = ?, backlog_count = ?, pending_count = ?,
+         SET owner_watermark = ?, readiness = ?, backlog_count = ?, pending_count = ?,
              latest_written_owner_watermark = ?, updated_at_ms = ?
          WHERE metadata_id = 1`,
+        count === 0 ? owner.watermark : baseWatermark,
         count === 0 ? 'CURRENT' : 'UPDATING',
         count,
         count,
-        count,
+        owner.watermark,
         startedAtMs,
       );
       return count;

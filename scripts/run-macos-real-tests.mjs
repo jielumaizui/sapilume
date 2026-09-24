@@ -98,22 +98,30 @@ if (command.command === 'plan') {
   }
 
   try {
-    child = spawn(plan.childProcess.executable, plan.childProcess.arguments, {
-      cwd: plan.repositoryRoot,
-      env: {
-        ...process.env,
-        SAPILUME_MACOS_REAL_TESTS: '1',
-        SAPILUME_MACOS_REAL_TEMP_ROOT: plan.tempRoot,
-        SAPILUME_MACOS_REAL_KEYCHAIN: plan.keychainPath,
-        SAPILUME_MACOS_REAL_LAUNCHD_LABEL: plan.launchdLabel,
-      },
-      stdio: 'inherit',
-    });
-    const exitCode = await new Promise((resolveExit, rejectExit) => {
-      child.once('error', rejectExit);
-      child.once('exit', (code, signal) => resolveExit(code ?? (signal === null ? 1 : 128)));
-    });
-    if (exitCode !== 0) process.exitCode = exitCode;
+    for (const command of plan.childProcesses) {
+      process.stdout.write(`macOS platform cell ${command.cell}: START\n`);
+      child = spawn(command.executable, command.arguments, {
+        cwd: plan.repositoryRoot,
+        env: {
+          ...process.env,
+          SAPILUME_MACOS_REAL_TESTS: '1',
+          SAPILUME_MACOS_REAL_TEMP_ROOT: plan.tempRoot,
+          SAPILUME_MACOS_REAL_KEYCHAIN: plan.keychainPath,
+          SAPILUME_MACOS_REAL_LAUNCHD_LABEL: plan.launchdLabel,
+        },
+        stdio: 'inherit',
+      });
+      const exitCode = await new Promise((resolveExit, rejectExit) => {
+        child.once('error', rejectExit);
+        child.once('exit', (code, signal) => resolveExit(code ?? (signal === null ? 1 : 128)));
+      });
+      child = undefined;
+      process.stdout.write(`macOS platform cell ${command.cell}: ${exitCode === 0 ? 'PASS' : `FAIL (${exitCode})`}\n`);
+      if (exitCode !== 0) {
+        process.exitCode = exitCode;
+        break;
+      }
+    }
   } finally {
     cleanup();
   }

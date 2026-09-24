@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { GuardedPublicWebFetchAdapter } from './guarded-public-web-fetch-adapter.js';
 import { NodePublicWebTransport } from './public-web-transport.js';
 
 vi.mock('node:https', () => ({ request: vi.fn() }));
@@ -10,6 +11,7 @@ beforeEach(() => vi.clearAllMocks());
 class FakeRequest extends EventEmitter {
   readonly writes: Buffer[] = [];
   ends = 0;
+  onEnd: (() => void) | null = null;
 
   setTimeout(): this {
     return this;
@@ -20,6 +22,7 @@ class FakeRequest extends EventEmitter {
   }
   end(): this {
     this.ends += 1;
+    this.onEnd?.();
     return this;
   }
   destroy(error?: Error): this {
@@ -61,6 +64,54 @@ function fixture() {
 }
 
 describe('public HTTPS transport pinned peer', () => {
+  it('re-resolves a same-origin redirect and refuses its second-hop private address before opening a socket', async () => {
+    const resolve = vi
+      .fn()
+      .mockResolvedValueOnce([{ address: '93.184.216.34', family: 4 }])
+      .mockResolvedValueOnce([{ address: '93.184.216.34', family: 4 }])
+      .mockResolvedValueOnce([{ address: '169.254.169.254', family: 4 }]);
+    const mock = httpsRequest as unknown as Mock;
+    mock.mockImplementation((url: URL, _options: unknown, respond: (response: IncomingMessage) => void) => {
+      const request = new FakeRequest();
+      request.onEnd = () => {
+        const redirect = url.pathname === '/start';
+        const incoming = Object.assign(new EventEmitter(), {
+          statusCode: url.pathname === '/robots.txt' ? 404 : redirect ? 302 : 200,
+          headers: redirect
+            ? { location: '/final' }
+            : { 'content-type': 'text/plain', link: '<https://creativecommons.org/publicdomain/zero/1.0/>; rel="license"' },
+          socket: { remoteAddress: '93.184.216.34' },
+          destroy: () => undefined,
+        }) as unknown as IncomingMessage;
+        queueMicrotask(() => {
+          respond(incoming);
+          incoming.emit('end');
+        });
+      };
+      queueMicrotask(() => {
+        const socket = Object.assign(new EventEmitter(), { connecting: true, remoteAddress: '93.184.216.34', authorized: false });
+        request.emit('socket', socket);
+        socket.emit('connect');
+        socket.authorized = true;
+        socket.emit('secureConnect');
+      });
+      return request as unknown as ClientRequest;
+    });
+    const adapter = new GuardedPublicWebFetchAdapter(new NodePublicWebTransport(resolve), null);
+    await expect(
+      adapter.fetch({
+        url: 'https://example.com/start',
+        policy: { allowedPorts: [443], hostAllowlist: ['example.com'] },
+        allowedMediaTypes: ['text/plain'],
+        maximumBytes: 1024,
+        maximumRedirects: 2,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ outcome: 'FAILED', code: 'PUBLIC_WEB_DNS_REJECTED' });
+    expect(resolve).toHaveBeenCalledTimes(3);
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
   it('expires a DNS lookup that never resolves before any socket or request is created', async () => {
     const transport = new NodePublicWebTransport(async () => await new Promise<never>(() => undefined));
     await expect(

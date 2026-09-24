@@ -163,7 +163,7 @@ describe('ExternalSearchSettings', () => {
       generation: 2,
       fetchEgressClass: 'HOST_ALLOWLIST' as const,
       resultHostAllowlist: ['example.org', 'docs.example.org'],
-      credentialSlots: [profile.credentialSlots[0], { ordinal: 2, credentialRef: 'tavily-ref-2', quotaPoolRef: 'default', status: 'READY' as const }],
+      credentialSlots: [profile.credentialSlots[0], { ordinal: 2, credentialRef: 'tavily-ref-2', quotaPoolRef: 'pool-2', status: 'READY' as const }],
     };
     mocks.externalSearchProfile.mockResolvedValue(profile);
     mocks.externalSearchPreconditions.mockResolvedValue({ ...preconditions, profileGeneration: 2, profileReady: true });
@@ -187,6 +187,12 @@ describe('ExternalSearchSettings', () => {
     const keys = container.querySelectorAll<HTMLInputElement>('input[type="password"]');
     expect(keys).toHaveLength(2);
     await act(async () => setValue(keys[1]!, 'tvly-synthetic-isolated-credential-0002'));
+    const pool = [...container.querySelectorAll<HTMLSelectElement>('select')].find((select) => select.querySelector('option[value="pool-2"]') !== null);
+    if (pool === undefined) throw new Error('missing independent quota-pool declaration');
+    await act(async () => {
+      pool.value = 'pool-2';
+      pool.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     const save = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save profile');
     if (save === undefined) throw new Error('missing save action');
     await act(async () => save.click());
@@ -196,14 +202,14 @@ describe('ExternalSearchSettings', () => {
         resultHostAllowlist: ['example.org', 'docs.example.org'],
         credentialSlots: [
           { ordinal: 1, quotaPoolRef: 'default', credential: { action: 'keep' } },
-          { ordinal: 2, quotaPoolRef: 'default', credential: { action: 'set', secret: 'tvly-synthetic-isolated-credential-0002' } },
+          { ordinal: 2, quotaPoolRef: 'pool-2', credential: { action: 'set', secret: 'tvly-synthetic-isolated-credential-0002' } },
         ],
       }),
     );
     expect(container.textContent).not.toContain('tvly-synthetic-isolated-credential-0002');
 
     const scope = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
-      input.parentElement?.textContent?.includes('STANDARD_REQUIREMENT'),
+      input.parentElement?.textContent?.includes('Standard requirement'),
     );
     if (scope === undefined) throw new Error('missing scope');
     await act(async () => scope.click());
@@ -233,5 +239,49 @@ describe('ExternalSearchSettings', () => {
     await act(async () => revoke.click());
     expect(mocks.revokeExternalSearch).toHaveBeenCalledWith(1);
     expect(container.textContent).toContain('Approved evidence-gap scope');
+  });
+
+  it('moves a later slot with its sole quota-pool representative without moving another shared pool', async () => {
+    const threeSlots = {
+      ...profile,
+      credentialSlots: [
+        profile.credentialSlots[0],
+        { ordinal: 2, credentialRef: 'tavily-ref-2', quotaPoolRef: 'pool-2', status: 'READY' as const },
+        { ordinal: 3, credentialRef: 'tavily-ref-3', quotaPoolRef: 'pool-2', status: 'READY' as const },
+      ],
+    };
+    mocks.externalSearchProfile.mockResolvedValue(threeSlots);
+    mocks.saveExternalSearchProfile.mockResolvedValue({
+      ...threeSlots,
+      generation: 2,
+      credentialSlots: [threeSlots.credentialSlots[0], threeSlots.credentialSlots[1], { ...threeSlots.credentialSlots[2], quotaPoolRef: 'default' }],
+    });
+    await act(async () => root.render(<ExternalSearchSettings locale="en" settings={settings} />));
+    const poolSelects = [...container.querySelectorAll<HTMLSelectElement>('select')].filter(
+      (select) => select.querySelector('option[value="pool-2"]') !== null,
+    );
+    expect(poolSelects).toHaveLength(2);
+    await act(async () => {
+      poolSelects[0]!.value = 'default';
+      poolSelects[0]!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(poolSelects[1]!.value).toBe('default');
+    await act(async () => {
+      poolSelects[0]!.value = 'pool-2';
+      poolSelects[0]!.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(poolSelects[1]!.value).toBe('default');
+    const save = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save profile');
+    if (save === undefined) throw new Error('missing save action');
+    await act(async () => save.click());
+    expect(mocks.saveExternalSearchProfile).toHaveBeenCalledWith(
+      expect.objectContaining({
+        credentialSlots: [
+          { ordinal: 1, quotaPoolRef: 'default', credential: { action: 'keep' } },
+          { ordinal: 2, quotaPoolRef: 'pool-2', credential: { action: 'keep' } },
+          { ordinal: 3, quotaPoolRef: 'default', credential: { action: 'keep' } },
+        ],
+      }),
+    );
   });
 });

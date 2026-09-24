@@ -9,6 +9,34 @@ import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from './core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
 
+export const judgmentHttpPayload = {
+  trigger: {
+    decisionDomain: 'dependency choices',
+    situationSummary: 'Choose a production dependency',
+    requiredCues: ['maintenance history', 'exit cost'],
+    excludedCues: ['popularity alone'],
+  },
+  judgmentMoves: [{ kind: 'CHECK', prompt: 'Check maintenance history', materiality: 'REQUIRED' }],
+  evidenceRequirements: [
+    {
+      role: 'SUPPORT',
+      description: 'Use primary maintenance records',
+      acceptableSourceKindIds: ['FILE', 'USER_COMMAND'],
+      minIndependentGroups: 1,
+      requiresObjectiveObservation: false,
+    },
+  ],
+  applicability: {
+    summary: 'Production dependency choices',
+    activities: ['software design'],
+    objects: ['dependencies'],
+    toolsTechnologies: [],
+    environments: ['production'],
+    audiences: [],
+  },
+  recommendedObservation: 'Review the latest two release cycles',
+} as const;
+
 export async function startJudgmentHttpFixture(
   roots: string[],
   cores: RunningCore[],
@@ -22,7 +50,8 @@ export async function startJudgmentHttpFixture(
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<!doctype html><title>Sapilume</title>');
   const platform = new FakePlatformAdapter(dataDir);
-  const core = await startCore({
+  const productionStart = (await import('../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+  const core = await productionStart({
     dataDir,
     uiDir,
     platform,

@@ -146,7 +146,7 @@ test('reads, controls, annotates and deletes one real native Codex Run through p
   await page.getByRole('button', { name: 'Save to Sources and link to run', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved as a local Source' })).toBeVisible();
 
-  const feedbackFact = page.getByText('USER_FEEDBACK', { exact: true }).locator('..');
+  const feedbackFact = page.getByText('User feedback', { exact: true }).locator('..');
   const exactSource = feedbackFact.getByRole('button', { name: 'Open exact Source evidence', exact: true });
   await expect(exactSource).toBeVisible();
   await exactSource.click();
@@ -181,7 +181,7 @@ test('records a specific outcome through the real Run Inspector and Source owner
   await page.getByRole('textbox', { name: 'Feedback text', exact: true }).fill('The task needed one more source.');
   await page.getByRole('button', { name: 'Save to Sources and link to run', exact: true }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Saved as a local Source' })).toBeVisible();
-  const feedbackFact = page.getByText('USER_FEEDBACK', { exact: true }).locator('..');
+  const feedbackFact = page.getByText('User feedback', { exact: true }).locator('..');
   await feedbackFact.getByRole('button', { name: 'Open exact Source evidence', exact: true }).click();
   await expect(page).toHaveURL(/\/sources\?.*inspect=source.*evidenceSpanId=/u);
   await expect(page.getByText('The task needed one more source.', { exact: false })).toBeVisible();

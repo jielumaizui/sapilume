@@ -5,6 +5,8 @@ import { pathForRoute } from '../../app/route-paths';
 import { commandErrorText } from '../../api/command-error';
 import { contextClient } from '../../api/context-client';
 import inspector from '../../components/inspector-content.module.css';
+import { translate as t } from '../../i18n';
+import { CONTEXT_REASON_LABELS } from '../../i18n/context-evidence';
 import { useInspector } from '../../inspector/InspectorProvider';
 import { ContextEvidenceLinks } from '../cognition-hive/ContextEvidenceLinks';
 
@@ -31,6 +33,24 @@ const decisionReasons: Record<NonNullable<ContextPackExplanationResponse['decisi
   POLICY_CHANGED: ['设置在交付前改变，本次未附加判断支持。', 'Settings changed before delivery, so the block was omitted.'],
   STANDARD_STALE: ['标准或其依据在交付前变化，本次未附加。', 'The standard or its evidence changed before delivery.'],
   BUDGET_EXHAUSTED: ['本会话或近期的干预额度已用完。', 'The session or recent intervention budget is exhausted.'],
+};
+
+type DecisionFrame = NonNullable<ContextPackExplanationResponse['decisionSupport']>['frame'];
+
+const situationKinds: Record<DecisionFrame['situation']['kind'], readonly [string, string]> = {
+  NONE: ['非决策情境', 'Not a decision'],
+  DECISION: ['选择与权衡', 'Choice or trade-off'],
+  REVIEW: ['复核', 'Review'],
+};
+
+const situationGates: Record<DecisionFrame['situation']['gateResult'], readonly [string, string]> = {
+  INELIGIBLE: ['未满足判断支持条件', 'Not eligible for decision support'],
+  ELIGIBLE_EXPLICIT: ['明确决策情境', 'Explicit decision situation'],
+};
+
+const maturityLabels: Record<DecisionFrame['standards'][number]['baseMaturity'], readonly [string, string]> = {
+  ESTABLISHED: ['已建立', 'Established'],
+  TENTATIVE: ['暂定', 'Tentative'],
 };
 
 function DecisionSupportPanel({
@@ -82,7 +102,8 @@ function DecisionSupportPanel({
     <section ref={mounted} className={inspector.stack} aria-label={text(locale, '判断支持', 'Decision support')}>
       <h3>{text(locale, '判断支持', 'Decision support')}</h3>
       <p>
-        {text(locale, '情境', 'Situation')} · {support.frame.situation.kind} · {support.frame.situation.gateResult}
+        {text(locale, '情境', 'Situation')} · {text(locale, ...situationKinds[support.frame.situation.kind])} ·{' '}
+        {text(locale, ...situationGates[support.frame.situation.gateResult])}
       </p>
       <p>
         {text(locale, '结果', 'Result')} · {text(locale, ...decisionReasons[support.frame.reason])}
@@ -97,11 +118,21 @@ function DecisionSupportPanel({
       ) : (
         <>
           <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{block.content}</pre>
+          {support.frame.challengeTruncation ? (
+            <p role="status">
+              {text(
+                locale,
+                `另有 ${support.frame.challengeTruncation.remainingCount} 条反例未在此展示；可打开标准查看详情。`,
+                `${support.frame.challengeTruncation.remainingCount} more challenges are not shown here; open the standard for details.`,
+              )}
+            </p>
+          ) : null}
           {support.frame.standards.map((standard) => (
             <div key={standard.revisionId}>
               <p>
-                {standard.baseMaturity} · {standard.revisionId}
-                {standard.contested ? ' · contested' : ''}
+                {text(locale, ...maturityLabels[standard.baseMaturity])} · {standard.revisionId}
+                {standard.contested ? ` · ${text(locale, '有争议', 'Contested')}` : ''}
+                {standard.reviewDue ? ` · ${text(locale, '待复核', 'Review due')}` : ''}
               </p>
               <button
                 type="button"
@@ -113,7 +144,7 @@ function DecisionSupportPanel({
           ))}
           {[...support.frame.challengeItems, ...support.frame.supportItems].map((item) => (
             <button
-              key={item.relationId}
+              key={'signalId' in item ? item.signalId : item.relationId}
               type="button"
               onClick={(event) =>
                 openInspector({ kind: 'source', id: item.sourceId, evidenceSpanId: item.evidenceSpanId }, event.currentTarget, pathForRoute('sources'))
@@ -219,7 +250,7 @@ export function RunContextExplanation({
                   ? text(locale, '已加入 Context', 'Included in Context')
                   : text(locale, '未加入 Context', 'Excluded from Context')}
               </strong>
-              <p>{decision.reasonCodes.join(' · ')}</p>
+              <p>{decision.reasonCodes.map((code) => t(CONTEXT_REASON_LABELS[code], locale)).join(' · ')}</p>
               {decision.delivery === null || decision.delivery === undefined ? null : (
                 <p>
                   {decision.delivery.renderedLine

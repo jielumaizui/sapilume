@@ -2,26 +2,32 @@ import type { EvolutionDependency } from '../../modules/evolution/evolution-pers
 import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
 import { SqliteEvolutionRepositoryPolicy } from './evolution-repository-policy.js';
 
+type BehaviorAuthorizationProof = {
+  kind: 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | null;
+  approval_id: string | null;
+  target: string | null;
+  candidate_target: string;
+  matched_approval: number;
+  matched_envelope: number;
+};
+
 export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionRepositoryPolicy {
-  behaviorAuthorization(input: {
-    readonly authorizationId: string | null;
-    readonly approvalId: string | null;
-    readonly candidateId: string;
-    readonly evaluationId: string;
-    readonly payloadDigest: string;
-  }): 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | null {
+  behaviorAuthorization(
+    input: {
+      readonly authorizationId: string | null;
+      readonly approvalId: string | null;
+      readonly candidateId: string;
+      readonly evaluationId: string;
+      readonly payloadDigest: string;
+    },
+    proof?: BehaviorAuthorizationProof,
+  ): 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | null {
     if (input.authorizationId !== null) {
-      const row = this.db.get<{
-        kind: 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION';
-        approval_id: string | null;
-        target: string | null;
-        candidate_target: string;
-        evaluation_target: string;
-        matched_approval: number;
-        matched_envelope: number;
-      }>(
-        `SELECT authorization.kind, authorization.approval_id, authorization.target,
-                candidate.target AS candidate_target, evaluation.target AS evaluation_target,
+      const row =
+        proof ??
+        this.db.get<BehaviorAuthorizationProof>(
+          `SELECT authorization.kind, authorization.approval_id, authorization.target,
+                candidate.target AS candidate_target,
                 EXISTS (SELECT 1 FROM uc_behavior_approvals AS approval
                   WHERE approval.approval_id = authorization.approval_id
                     AND approval.candidate_id = authorization.candidate_id
@@ -35,18 +41,22 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
          JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = authorization.evaluation_id
          WHERE authorization.authorization_id = ? AND authorization.candidate_id = ?
            AND authorization.evaluation_id = ? AND authorization.payload_digest = ?`,
-        input.authorizationId,
-        input.candidateId,
-        input.evaluationId,
-        input.payloadDigest,
-      );
+          input.authorizationId,
+          input.candidateId,
+          input.evaluationId,
+          input.payloadDigest,
+        );
       if (row === undefined || row.approval_id !== input.approvalId) return null;
       if (row.kind === 'USER_APPROVAL') return row.target === null && row.matched_approval === 1 ? 'USER_APPROVAL' : null;
-      return row.target === 'DECISION_SUPPORT_DELIVERY_V1' && row.candidate_target === row.target && row.matched_envelope === 1
+      return row.kind === 'AUTOMATION_ENVELOPE_DERIVATION' &&
+        row.target === 'DECISION_SUPPORT_DELIVERY_V1' &&
+        row.candidate_target === row.target &&
+        row.matched_envelope === 1
         ? 'AUTOMATION_ENVELOPE_DERIVATION'
         : null;
     }
     if (input.approvalId === null) return null;
+    if (proof !== undefined) return proof.matched_approval === 1 ? 'USER_APPROVAL' : null;
     return this.db.get(
       `SELECT 1 FROM uc_behavior_approvals
        WHERE approval_id = ? AND candidate_id = ? AND evaluation_id = ? AND payload_digest = ?`,
@@ -420,18 +430,39 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       bundleJson: string;
       authorizationId: string | null;
       approvalId: string | null;
+      authorizationKind: BehaviorAuthorizationProof['kind'];
+      authorizationApprovalId: string | null;
+      authorizationTarget: string | null;
+      candidateTarget: string;
+      matchedApproval: number;
+      matchedEnvelope: number;
     }>(
       `SELECT candidate.candidate_id AS candidateId, evaluation.evaluation_id AS evaluationId,
               evaluation.validity_generation AS validityGeneration,
               candidate.payload_digest AS payloadDigest, evaluation.valid_until_ms AS validUntilMs,
               candidate.bundle_json AS bundleJson,
-              policy.active_authorization_id AS authorizationId, policy.active_approval_id AS approvalId
+              policy.active_authorization_id AS authorizationId, policy.active_approval_id AS approvalId,
+              authorization.kind AS authorizationKind, authorization.approval_id AS authorizationApprovalId,
+              authorization.target AS authorizationTarget, candidate.target AS candidateTarget,
+              EXISTS (SELECT 1 FROM uc_behavior_approvals AS approval
+                WHERE approval.approval_id = policy.active_approval_id
+                  AND approval.candidate_id = candidate.candidate_id
+                  AND approval.evaluation_id = evaluation.evaluation_id
+                  AND approval.payload_digest = candidate.payload_digest) AS matchedApproval,
+              EXISTS (SELECT 1 FROM uc_decision_support_envelopes AS envelope
+                WHERE envelope.envelope_id = authorization.envelope_id
+                  AND envelope.generation = authorization.envelope_generation) AS matchedEnvelope
        FROM ev_policy_state AS policy
        JOIN ev_programme AS programme ON programme.programme_id = policy.programme_id
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = policy.active_evaluation_id
          AND evaluation.programme_id = policy.programme_id
        JOIN ev_candidates AS candidate ON candidate.candidate_id = policy.active_candidate_id
          AND candidate.candidate_id = evaluation.candidate_id AND candidate.programme_id = policy.programme_id
+       LEFT JOIN uc_behavior_activation_authorizations AS authorization
+         ON authorization.authorization_id = policy.active_authorization_id
+           AND authorization.candidate_id = candidate.candidate_id
+           AND authorization.evaluation_id = evaluation.evaluation_id
+           AND authorization.payload_digest = candidate.payload_digest
        JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
        WHERE programme.user_id = ? AND policy.state = 'ACTIVE'
          AND evaluation.state = 'PASS' AND evaluation.restore_epoch = schema.restore_epoch
@@ -445,13 +476,23 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       throw new Error('EVOLUTION_ACTIVE_POLICY_CORRUPT');
     }
     if (
-      this.behaviorAuthorization({
-        authorizationId: row.authorizationId,
-        approvalId: row.approvalId,
-        candidateId: row.candidateId,
-        evaluationId: row.evaluationId,
-        payloadDigest: row.payloadDigest,
-      }) === null
+      this.behaviorAuthorization(
+        {
+          authorizationId: row.authorizationId,
+          approvalId: row.approvalId,
+          candidateId: row.candidateId,
+          evaluationId: row.evaluationId,
+          payloadDigest: row.payloadDigest,
+        },
+        {
+          kind: row.authorizationKind,
+          approval_id: row.authorizationApprovalId,
+          target: row.authorizationTarget,
+          candidate_target: row.candidateTarget,
+          matched_approval: row.matchedApproval,
+          matched_envelope: row.matchedEnvelope,
+        },
+      ) === null
     )
       throw new Error('EVOLUTION_ACTIVE_AUTHORIZATION_CORRUPT');
     return {

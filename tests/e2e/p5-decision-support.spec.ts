@@ -143,10 +143,16 @@ test('a real Context Pack reaches Agent handoff, then only the mounted Run Inspe
     url.search = `?tab=runs&inspect=agent-run&runId=${encodeURIComponent(delivery.record.runId)}`;
     await page.goto(url.href);
     await expect(page.getByRole('dialog')).toBeVisible();
+    await expect(page.getByText('Context reference', { exact: true })).toBeVisible();
+    await expect(page.getByRole('dialog')).not.toContainText('CONTEXT_COGNITION');
     await page.getByRole('button', { name: 'View exact Context basis', exact: true }).click();
     const panel = page.getByRole('region', { name: 'Decision support', exact: true });
     await expect(panel).toContainText(created.normativeText);
     await expect(panel).toContainText('Missing condition');
+    await expect(panel).toContainText('Choice or trade-off');
+    await expect(panel).toContainText('Explicit decision situation');
+    await expect(panel).toContainText('Established');
+    await expect(panel).not.toContainText(/\b(?:DECISION|ELIGIBLE_EXPLICIT|ESTABLISHED)\b/u);
     await expect.poll(() => core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport?.presentation.renderConfirmed).toBe(true);
     expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ct_p5_render_receipts WHERE pack_id = ?', pack.pack_id)).toEqual({ count: 1 });
 

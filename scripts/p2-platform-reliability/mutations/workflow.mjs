@@ -188,12 +188,7 @@ export const WORKFLOW_PLATFORM_MUTATIONS = Object.freeze([
   },
   {
     order: 36,
-    mutation: [
-      'deleted workflow trigger',
-      '.github/workflows/p2-windows-validation.yml',
-      "      - 'apps/**'",
-      "      - 'apps/core/src/composition/installer.ts'",
-    ],
+    mutation: ['manual-only workflow trigger replaced by push', '.github/workflows/p2-windows-validation.yml', '  workflow_dispatch:', '  push:'],
   },
   {
     order: 57,

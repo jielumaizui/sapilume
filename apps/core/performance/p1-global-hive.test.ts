@@ -1,20 +1,11 @@
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { afterAll, expect, it } from 'vitest';
 import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
-import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
-import { NeedsAttention } from '../src/support/needs-attention.js';
-import { CognitionHiveReadModel, HIVE_VIEWPORT_EDGES_SQL } from '../src/support/read-models/cognition-hive-read-model.js';
-import { CognitionMocReadModel } from '../src/support/read-models/cognition-moc-read-model.js';
-import { CognitionWorkshopReadModel } from '../src/support/read-models/cognition-workshop-read-model.js';
-import { GardenSummaryReadModel } from '../src/support/read-models/garden-summary-read-model.js';
+import { HIVE_VIEWPORT_EDGES_SQL } from '../src/support/read-models/cognition-hive-read-model.js';
 import { hiveCoordinateForPosition } from '../src/support/read-models/hive-layout.js';
-import { ReadModelMaintenance } from '../src/support/read-models/read-model-maintenance.js';
-import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
-import { SourceLibraryReadModel } from '../src/support/read-models/source-library-read-model.js';
-import { appendCanonicalHiveComponent, buildCanonicalHiveCorpus, canonicalHiveOwnerDigest } from './hive-performance-fixture.js';
+import { buildCanonicalHiveCorpus, canonicalHiveOwnerDigest } from './hive-performance-fixture.js';
 import {
   expectLatency,
   type IsolatedCore,
@@ -29,8 +20,6 @@ import {
 const roots: string[] = [];
 const databases: SqliteDatabase[] = [];
 const HIVE_COLD_SAMPLES = process.platform === 'win32' ? 20 : 5;
-const INCREMENTAL_SAMPLES = 30;
-const INCREMENTAL_COMPONENT_SIZE = 64;
 const HIVE_COLD_BUDGETS = Object.freeze({
   p95Ms: process.platform === 'win32' ? 6_000 : 5_000,
   p99Ms: 8_000,
@@ -63,21 +52,9 @@ const HIVE_TILE_BUDGET_RATIONALE =
         'request-stage diagnostics observed no matching SQLite, status, encoding, or GC long task at the 43.051391 ms wall-clock tail.',
       ].join(' ')
     : 'The baseline 30 ms tile-lag ratchet remains unchanged.';
-const runtimePlatformPolicy = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform);
 let hotCore: IsolatedCore | null = null;
 let starCore: IsolatedCore | null = null;
 let executed = false;
-
-function appendIncrementalComponent(database: SqliteDatabase, store: ReadModelStore, sample: number): void {
-  appendCanonicalHiveComponent({
-    database,
-    store,
-    prefix: `incremental-${sample.toString().padStart(2, '0')}`,
-    startOrdinal: 300_000 + sample * INCREMENTAL_COMPONENT_SIZE,
-    count: INCREMENTAL_COMPONENT_SIZE,
-    relationKind: 'chain',
-  });
-}
 
 afterAll(async () => {
   if (process.platform === 'win32') {
@@ -382,64 +359,6 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   database.exec('RELEASE hive_index_mutation');
   expect(() => database.all(`EXPLAIN QUERY PLAN ${HIVE_VIEWPORT_EDGES_SQL}`, ...planParameters)).not.toThrow();
 
-  const store = new ReadModelStore(database);
-  const publication = runtimePlatformPolicy.readModelPublication;
-  const hive = new CognitionHiveReadModel(database, publication.hiveCellWrite);
-  const maintenance = new ReadModelMaintenance({
-    store,
-    sources: new SourceLibraryReadModel(database, publication.sourceSelection),
-    workshop: new CognitionWorkshopReadModel(database),
-    hive,
-    moc: new CognitionMocReadModel(database),
-    garden: new GardenSummaryReadModel(database),
-    needsAttention: new NeedsAttention(database),
-    retryPolicy: { maxAttempts: 3, delayMs: () => 1 },
-    claimLeaseMs: 60_000,
-    receiptBatchLimits: publication.receiptBatchLimits,
-  });
-  const stableHub = hive.cell('cold-cognition-000000')!;
-  const referencePath = join(root, 'incremental-owner-reference.db');
-  copyFileSync(join(hotDataDir, 'sapilume.db'), referencePath);
-  const incrementalSamples: number[] = [];
-  const lag = monitorEventLoopDelay({ resolution: 1 });
-  lag.enable();
-  try {
-    for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
-      const started = performance.now();
-      appendIncrementalComponent(database, store, sample);
-      const claim = maintenance.claimDue(Number.MAX_SAFE_INTEGER - 60_000, 1)[0];
-      if (claim === undefined) throw new Error('incremental Hive receipt was not claimable');
-      await maintenance.executeClaim(claim, new AbortController().signal);
-      incrementalSamples.push(performance.now() - started);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-  } catch (error) {
-    if (process.platform === 'win32') lag.disable();
-    throw error;
-  }
-  lag.disable();
-  const incremental = {
-    p95: percentile(incrementalSamples, 0.95),
-    p99: percentile(incrementalSamples, 0.99),
-    max: Math.max(...incrementalSamples),
-    rssBytes: process.memoryUsage.rss(),
-    lagP99Ms: lag.percentile(99) / 1_000_000,
-  };
-  console.info(`Hive incremental component: ${JSON.stringify(incremental)}`);
-  const reference = openDatabase(referencePath, 5_000);
-  let expectedIncrementalOwnerDigest: string;
-  try {
-    const referenceStore = new ReadModelStore(reference);
-    for (let sample = 0; sample < INCREMENTAL_SAMPLES; sample += 1) {
-      appendIncrementalComponent(reference, referenceStore, sample);
-    }
-    expectedIncrementalOwnerDigest = await canonicalHiveOwnerDigest(reference);
-  } finally {
-    reference.close();
-  }
-  expect(await canonicalHiveOwnerDigest(database), 'incremental Hive projection must not mutate canonical Cognition owners').toBe(
-    expectedIncrementalOwnerDigest,
-  );
   expect.soft(cold.p95, '200k Hive cold p95').toBeLessThanOrEqual(HIVE_COLD_BUDGETS.p95Ms);
   expect.soft(cold.p99, '200k Hive cold p99').toBeLessThanOrEqual(HIVE_COLD_BUDGETS.p99Ms);
   expect.soft(cold.max, '200k Hive cold max').toBeLessThanOrEqual(HIVE_COLD_BUDGETS.maxMs);
@@ -449,17 +368,6 @@ it('meets 200k Hive convergence, incremental and bounded viewport budgets', { ti
   for (const measurement of tileMeasurements) {
     expectLatency(measurement.label, measurement.metrics, HIVE_TILE_BUDGETS);
   }
-  expect.soft(incremental.p95, 'incremental Hive p95').toBeLessThanOrEqual(100);
-  expect.soft(incremental.p99, 'incremental Hive p99').toBeLessThanOrEqual(200);
-  expect.soft(incremental.max, 'incremental Hive max').toBeLessThanOrEqual(350);
-  expect.soft(incremental.rssBytes, 'incremental Hive RSS').toBeLessThanOrEqual(512 * 1024 * 1024);
-  expect.soft(incremental.lagP99Ms, 'incremental Hive event-loop lag p99').toBeLessThanOrEqual(50);
-  expect(hive.cell('cold-cognition-000000')).toMatchObject({
-    axialQ: stableHub.axialQ,
-    axialR: stableHub.axialR,
-    freshnessStatus: 'NEEDS_ATTENTION',
-    qualityFindingCount: 1,
-  });
 
   const starCorpusDataDir = join(root, 'star-corpus');
   mkdirSync(starCorpusDataDir);

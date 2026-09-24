@@ -11,6 +11,30 @@ import {
   replaceMutationTargetExactly,
 } from './p2-adverse-mutation-runner.mjs';
 import { isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
+import { mutations as p5DecisionSupport } from './p2-adverse-mutations/p5-decision-support.mjs';
+import { mutations as p5DecisionDelivery } from './p2-adverse-mutations/p5-decision-delivery.mjs';
+import { mutations as p5JudgmentEvidence } from './p2-adverse-mutations/p5-judgment-evidence.mjs';
+
+test('covers all 18 P5 production mutation identities without duplicate single-case identities', () => {
+  const counts = new Map();
+  for (const mutation of [...p5DecisionSupport, ...p5DecisionDelivery, ...p5JudgmentEvidence]) {
+    const identity = /^P5 (M\d{2})\b/u.exec(mutation.name)?.[1];
+    assert.ok(identity, `missing P5 mutation identity: ${mutation.name}`);
+    counts.set(identity, (counts.get(identity) ?? 0) + 1);
+    assert.match(mutation.target, /^(apps\/core\/src\/|db\/global-migrations\/)/u);
+    assert.ok(mutation.testNamePattern, `${mutation.name}: exact behavioral test is required`);
+    assert.equal(mutation.compiled, true, `${mutation.name}: rebuild production dist in isolation`);
+  }
+  assert.deepEqual(
+    [...counts.keys()].sort(),
+    Array.from({ length: 18 }, (_, index) => `M${String(index + 1).padStart(2, '0')}`),
+  );
+  assert.deepEqual(
+    [...counts].filter(([identity, count]) => identity !== 'M18' && count !== 1),
+    [],
+  );
+  assert.equal(counts.get('M18'), 8);
+});
 
 test('links every materialized workspace dependency root without a package-specific allowlist', () => {
   const repositoryRoot = mkdtempSync(join(tmpdir(), 'sapilume-mutation-dependencies-'));

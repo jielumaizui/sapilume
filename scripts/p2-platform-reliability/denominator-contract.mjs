@@ -1,4 +1,5 @@
 import { assertP2WindowsPerformancePlan } from '../p2-performance-command-plan.mjs';
+import { WINDOWS_CI_SUITE_COMMANDS } from '../p2-windows-ci-contract.mjs';
 import { checkWindowsPlatformTestDenominator } from '../p2-windows-platform-test-denominator.mjs';
 
 export function checkPlatformDenominatorContract(context) {
@@ -122,8 +123,9 @@ export function checkPlatformDenominatorContract(context) {
   );
   requireText(windowsSuiteScript, 'runtime.pnpmResult(args, { timeoutMs })', 'x64 suites bypass the Core coverage command deadline owner');
   if (
-    `${windowsSuiteScript}\n${windowsSuiteContract}`.includes("['typecheck']") ||
-    `${windowsSuiteScript}\n${windowsSuiteContract}`.includes('check:p2-windows-shared-preflight')
+    Object.values(WINDOWS_CI_SUITE_COMMANDS)
+      .flat()
+      .some((command) => command.includes('typecheck') || command.includes('check:p2-windows-shared-preflight'))
   ) {
     fail('x64 suites repeat shared typecheck or bounded preflight tests');
   }

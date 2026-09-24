@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { DECISION_SITUATION_INTERPRETER_VERSION, DECISION_SUPPORT_RENDERER_VERSION, DECISION_SUPPORT_SELECTOR_VERSION } from './decision-support-versions.js';
 
 const HexDigest = z.string().regex(/^[a-f0-9]{64}$/u);
-const EvidenceRef = z
+const RelationEvidenceRef = z
   .object({
     kind: z.enum(['SUPPORT', 'CHALLENGE']),
     targetRevisionId: z.string().min(1),
@@ -15,6 +15,18 @@ const EvidenceRef = z
     requirementOrdinal: z.number().int().nonnegative().nullable(),
   })
   .strict();
+const UserCounterexampleRef = z
+  .object({
+    kind: z.literal('CHALLENGE'),
+    targetRevisionId: z.string().min(1),
+    signalId: z.string().min(1),
+    evidenceSpanId: z.string().min(1),
+    sourceId: z.string().min(1),
+    sourceRevisionId: z.string().min(1),
+    requirementOrdinal: z.null(),
+  })
+  .strict();
+const EvidenceRef = z.union([RelationEvidenceRef, UserCounterexampleRef]);
 
 export const DecisionSupportFrameSchema = z
   .object({
@@ -82,6 +94,11 @@ export const DecisionSupportFrameSchema = z
       .max(2),
     supportItems: z.array(EvidenceRef).max(3),
     challengeItems: z.array(EvidenceRef).max(3),
+    challengeTruncation: z
+      .object({ reason: z.literal('CHALLENGE_TRUNCATED'), remainingCount: z.number().int().positive() })
+      .strict()
+      .nullable()
+      .optional(),
     missingConditions: z
       .array(
         z

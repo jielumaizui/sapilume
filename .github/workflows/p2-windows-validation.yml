@@ -2,28 +2,6 @@ name: P2 Windows validation
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/p2-*-windows.yml'
-      - '.github/workflows/p2-windows-*.yml'
-      - 'apps/**'
-      - 'db/global-migrations/**'
-      - 'integrations/**'
-      - 'packages/**'
-      - 'scripts/**'
-      - 'tests/**'
-      - '.clang-format'
-      - '.gitattributes'
-      - '.node-version'
-      - 'biome.json'
-      - 'package.json'
-      - 'playwright.config.ts'
-      - 'playwright.performance.config.ts'
-      - 'pnpm-lock.yaml'
-      - 'pnpm-workspace.yaml'
-      - 'tsconfig.base.json'
-      - 'tsconfig.e2e.json'
-      - 'vitest.workspace-source-aliases.ts'
 
 permissions:
   contents: read

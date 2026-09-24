@@ -296,7 +296,7 @@ async function sampleRoute(
           maxResponseBytes: Math.max(current.maxResponseBytes, body.byteLength),
         };
       });
-      if (process.platform === 'win32') void reading.catch(() => undefined);
+      void reading.catch(() => undefined);
       responseReads.push(reading);
     });
     await installBrowserState(page, core.sessionToken);
@@ -305,6 +305,7 @@ async function sampleRoute(
     const coldLongTask = await longTaskMax(page);
     const coldScriptWork = await scriptWork(cdp);
     const moduleTrace = finishModuleTrace === null ? null : await finishModuleTrace();
+    await Promise.all(responseReads);
     const hotMs = await measureReload(page, kind);
     const hotLongTask = await longTaskMax(page);
     await Promise.all(responseReads);
@@ -322,31 +323,25 @@ async function sampleRoute(
     failures.push(error);
     throw error;
   } finally {
-    if (process.platform === 'win32') {
-      for (const cleanup of [
-        () => context?.close(),
-        async () => {
-          const results = await Promise.allSettled(responseReads);
-          for (const result of results) {
-            if (result.status === 'rejected' && !failures.includes(result.reason)) failures.push(result.reason);
-          }
-        },
-        () => core?.close(),
-        () => rmSync(sampleDir, { recursive: true, force: true }),
-      ]) {
-        try {
-          await cleanup();
-        } catch (error) {
-          failures.push(error);
+    for (const cleanup of [
+      () => context?.close(),
+      async () => {
+        const results = await Promise.allSettled(responseReads);
+        for (const result of results) {
+          if (result.status === 'rejected' && !failures.includes(result.reason)) failures.push(result.reason);
         }
+      },
+      () => core?.close(),
+      () => rmSync(sampleDir, { recursive: true, force: true }),
+    ]) {
+      try {
+        await cleanup();
+      } catch (error) {
+        failures.push(error);
       }
-      if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
-      if (failures.length === 1) throw failures[0];
-    } else {
-      await context?.close();
-      await core?.close();
-      rmSync(sampleDir, { recursive: true, force: true });
     }
+    if (failures.length > 1) throw new AggregateError(failures, 'web performance sample and cleanup failed');
+    if (failures.length === 1) throw failures[0];
   }
 }
 

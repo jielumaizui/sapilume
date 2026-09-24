@@ -198,7 +198,7 @@ describe('Context live query binding', () => {
         bundleDigest: null,
         targetDigest: 'a'.repeat(64),
       }),
-      judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [] },
+      judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [], currentCounterexamples: () => [] },
       judgmentSignals: { presentationHold: () => false },
       selector: {
         select: async () => selection,
@@ -314,7 +314,7 @@ describe('Context live query binding', () => {
         bundleDigest: null,
         targetDigest: 'a'.repeat(64),
       }),
-      judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [] },
+      judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [], currentCounterexamples: () => [] },
       judgmentSignals: { presentationHold: () => false },
       selector: {
         select: async () => {

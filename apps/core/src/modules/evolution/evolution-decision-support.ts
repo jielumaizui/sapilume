@@ -116,13 +116,13 @@ export class EvolutionDecisionSupport extends EvolutionRouteLifecycle {
 
   override scanFeedback(nowMs: number, freezeEvaluation = true) {
     const result = super.scanFeedback(nowMs, freezeEvaluation);
-    if (freezeEvaluation && result.state === 'SCANNED') this.advanceDecisionSupport(nowMs);
+    if (freezeEvaluation && result.state === 'SCANNED' && this.decisionSupportEnvelope.isEnabled()) this.advanceDecisionSupport(nowMs);
     return result;
   }
 
   private advanceDecisionSupport(nowMs: number): void {
     const programme = this.repository.findProgramme(this.userId);
-    if (programme === null || !programme.enabled || !this.decisionSupportEnvelope.isEnabled()) return;
+    if (programme === null || !programme.enabled) return;
     const pending = this.repository.pendingDecisionSupportEvaluation(programme.programmeId, nowMs);
     if (pending?.state === 'INSUFFICIENT') {
       if (this.deliveryHoldout(programme.programmeId, pending.evaluationId, nowMs) === null) return;

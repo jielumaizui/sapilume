@@ -626,6 +626,13 @@ export interface ContextDependencies {
       readonly otherCognitionId: string;
       readonly otherRevisionId: string;
     }[];
+    currentCounterexamples(revisionId: string): readonly {
+      readonly signalId: string;
+      readonly evidenceSpanId: string;
+      readonly sourceId: string;
+      readonly sourceRevisionId: string;
+      readonly totalCount: number;
+    }[];
   };
   readonly judgmentSignals: { presentationHold(revisionId: string): boolean };
   readonly activeLlmProfile?: (() => { readonly profileId: string; readonly generation: number } | null) | undefined;

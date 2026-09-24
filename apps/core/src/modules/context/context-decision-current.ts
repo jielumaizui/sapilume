@@ -49,28 +49,41 @@ export function decisionStillCurrent(dependencies: ContextDependencies, prepared
       return 'STANDARD_STALE';
     const links = [...block.challengeItems, ...block.supportItems];
     if (
-      links.some(
-        (link) =>
-          !dependencies.judgmentStandards
-            .currentEvidenceRelations(link.targetRevisionId)
-            .some(
-              (relation) =>
-                relation.relationId === link.relationId &&
-                relation.kind === link.kind &&
-                relation.otherCognitionId === link.evidenceCognitionId &&
-                relation.otherRevisionId === link.evidenceRevisionId,
-            ),
+      links.some((link) =>
+        link.signalId !== undefined
+          ? !dependencies.judgmentStandards
+              .currentCounterexamples(link.targetRevisionId)
+              .some(
+                (signal) =>
+                  signal.signalId === link.signalId &&
+                  signal.evidenceSpanId === link.evidenceSpanId &&
+                  signal.sourceId === link.sourceId &&
+                  signal.sourceRevisionId === link.sourceRevisionId,
+              )
+          : !dependencies.judgmentStandards
+              .currentEvidenceRelations(link.targetRevisionId)
+              .some(
+                (relation) =>
+                  relation.relationId === link.relationId &&
+                  relation.kind === link.kind &&
+                  relation.otherCognitionId === link.evidenceCognitionId &&
+                  relation.otherRevisionId === link.evidenceRevisionId,
+              ),
       )
     )
       return 'STANDARD_STALE';
     const refs = new Map<string, { cognitionId: string; revisionId: string }>();
     for (const standard of block.standards) refs.set(standard.revisionId, { cognitionId: standard.cognitionId, revisionId: standard.revisionId });
-    for (const link of links) refs.set(link.evidenceRevisionId, { cognitionId: link.evidenceCognitionId, revisionId: link.evidenceRevisionId });
+    for (const link of links) {
+      if (link.evidenceRevisionId !== undefined && link.evidenceCognitionId !== undefined)
+        refs.set(link.evidenceRevisionId, { cognitionId: link.evidenceCognitionId, revisionId: link.evidenceRevisionId });
+    }
     const packaged = dependencies.evidencePackager.package([...refs.values()]);
     if (
       packaged.length !== refs.size ||
       links.some(
         (link) =>
+          link.evidenceRevisionId !== undefined &&
           !packaged.some(
             ({ revision, evidenceSpans }) =>
               revision.revisionId === link.evidenceRevisionId &&

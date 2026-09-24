@@ -155,7 +155,7 @@ export class ExternalSearchProfileCommand {
   async refreshAllowance(expectedGeneration: number, signal: AbortSignal): Promise<ExternalSearchProfile> {
     const profile = this.read();
     if (profile === null || profile.generation !== expectedGeneration) throw new Error('EXTERNAL_SEARCH_PROFILE_STALE');
-    const usageByPool = new Map<'default', { remainingCredits: number; currentPlan: string }>();
+    const usageByPool = new Map<string, { remainingCredits: number; currentPlan: string }>();
     for (const slot of profile.credentialSlots) {
       if (slot.status !== 'READY') throw new Error('EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED');
       const credential = await this.dependencies.credentials.read(TAVILY_CREDENTIAL_SERVICE, slot.credentialRef);

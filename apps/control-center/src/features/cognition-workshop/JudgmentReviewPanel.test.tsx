@@ -87,10 +87,24 @@ it('leaves ordinary Workshop untouched when the optional background review read 
 it('shows a canonical completed finding without interpreting the answer in the browser', async () => {
   client.reviews.mockResolvedValue([]);
   client.reviewFindings.mockResolvedValue([
-    { findingId: 'finding-1', opportunityId: 'review-1', items: [{ kind: 'MISSING', requirementDescription: 'Independent counterexample' }], reason: null },
+    {
+      findingId: 'finding-1',
+      opportunityId: 'review-1',
+      items: [
+        { kind: 'MISSING', requirementDescription: 'Independent counterexample' },
+        { kind: 'SUPPORT', requirementDescription: null },
+        { kind: 'CHALLENGE', requirementDescription: null },
+        { kind: 'NO_CHANGE', requirementDescription: null },
+      ],
+      reason: null,
+    },
   ]);
   await act(async () => root.render(<JudgmentReviewPanel locale="en" />));
   expect(container.textContent).toContain('Missing evidence: Independent counterexample');
+  expect(container.textContent).toContain('Supporting evidence');
+  expect(container.textContent).toContain('Challenging evidence');
+  expect(container.textContent).toContain('No change to the standard');
+  expect(container.textContent).not.toContain('NO_CHANGE');
   expect(client.prepareReview).not.toHaveBeenCalled();
 });
 

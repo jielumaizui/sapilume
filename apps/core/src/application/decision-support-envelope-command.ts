@@ -61,8 +61,7 @@ export class DecisionSupportEnvelopeCommand {
   }
 
   isEnabled(): boolean {
-    const settings = this.dependencies.settings.read();
-    return settings.p5Enabled && settings.decisionSupportEnabled;
+    return this.dependencies.settings.decisionSupportAllowed();
   }
 
   withinScope(bundle: BehaviorPolicyBundle): boolean {

@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_07_IMPLEMENTED / P5_08_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0050 / CONNECTOR_V15`
+> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0050 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_07_IMPLEMENTED","nextSlice":"P5_08_NOT_STARTED","migrationRange":"0001-0050","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_NOT_STARTED","migrationRange":"0001-0050","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -34,8 +34,8 @@ P5-00 只完成非规范事实冻结，没有改产品 standing、schema 或 run
 | 04 | exact 自然语言反馈、UserReferenceFact 与 outcome 分离 | IMPLEMENTED | 0046沿现役 Run反馈事务写入 exact Cognition signal/reference；V05、V15、V16 的本地整链见§11 |
 | 05 | 主动复盘、answer-first 与 finding→gap | IMPLEMENTED | 0047 在原 owner 内交付真实触发、Workshop 安全呈现、exact 回答先存与 finding→gap；本地整链见§12 |
 | 06 | EvidenceGap 驱动的安全外部证据闭环 | IMPLEMENTED | 06A本地准入与逐次公开query确认；06B合成search/fetch、声明CC0的Web Source入库及独立gap结算已通过本地整链，见§13—14 |
-| 07 | DecisionSupportDelivery、一次性包络与 V1/V2 policy 演进 | NOT_STARTED | 未建 P5 policy target、automation envelope 或 V2 bundle consumer |
-| 08 | 完整本地机制、全局回归和可交接交付 | NOT_STARTED | P5-01 仅扩展首个 canonical object 的 portable/restore；P5 全量收口尚未开始 |
+| 07 | DecisionSupportDelivery、一次性包络与 V1/V2 policy 演进 | IMPLEMENTED | 0050 沿现役 owner 完成真实交付归因、独立留出、受限 V2 激活及伤害回退；V1 历史不改写，见§15 |
+| 08 | 完整本地机制、全局回归和可交接交付 | IMPLEMENTED | 同一候选上闭合两条合成整链、V01—V51/T01—T12本地分母、D01—D30、18类/25项P5变异、root性能/测试/覆盖率/浏览器及现役平台入口静态映射；见§16 |
 | 09 | 平台与真实边界 | NOT_STARTED | 未运行 remote CI、物理 Windows、真实 provider、当前用户内容或发行操作 |
 
 ## 3. P5-01 change ledger
@@ -247,3 +247,276 @@ P5-04仅闭合本地产品能力与V05/V15/V16，不代表真实远程模型/Tav
 最终候选在锁定Node 24.19.0 / pnpm 10.30.3下完成非P5-08整仓性能的本片验收：完整`pnpm test`为Core 393个文件/2628项通过、Control Center 86个文件/537项通过，六connector与shared bridge同门通过；完整`pnpm test:coverage`退出0，critical coverage 5/5、30个有效alternate owner；strict `typecheck`及`check:source-quality`通过（1757个格式文件、1080个lint文件、9个门自测）。完整Chrome/Chromium浏览器E2E为106 PASS、9项既有Windows-only条件skip、0 fail，包含包络批准、收窄、撤销、判断支持受控展示、外部证据、备份恢复及320px/200%布局。`check:p1-global-invariants`完整退出0：146个可执行对抗行为文件、550/550个变异被杀死（含本片6个）、50个活动migration；`check:p2-restore-schema`为8/8、190个对象/233个index与trigger。最终源码候选的`test:p2-portable`完整退出0，浏览器5/5、8/8变异；`test:p2-restore`完整退出0，13/13变异；P4 Evolution目标性能2/2通过。上述回执不替代整仓根性能门，也不代签真实平台或用户结果。
 
 本片仅为隔离合成数据上的本地产品能力；未取得真实Tavily/模型费用、当前用户内容、平台、push、cutover、release或用户收益证据。P5-08仍是独立下一片，不以P5-07局部测试冒充其全机制验收。
+
+## 16. P5-08 完整本地机制施工与候选边界
+
+本片输入为产品 `6ece9825dd66317fb38a7cb61814e34d508b3b6d` / tree `db33beb1c95460a1fddcdf78dabc674f72243b01`，蓝图 `30c0430f674ca9b7af5c5c30db82529fa3494e96`。P5 的固定性能对照 B 仍为 P5-00 冻结的产品 `c5482d91d5bddb04161b3d904a3b34fe4f388005` / tree `0098930651128ae7f9f17eb83f7037607d32b104`，不是 P4 历史平台候选。P5-08 不分配 migration，不改变 Connector v15，不触碰当前用户数据或真实 provider，也不运行 P5-09 平台验收。
+
+| 闭环与复核对象 | 现役 owner 的修复或验证 | 必须归零的旁路 |
+| --- | --- | --- |
+| 两条合成端到端链 | 真实 Core/SQLite/HTTP/Source/Cognition/Context/AgentRuntime/Evolution：规范→提案/修订→判断支持→交付/反馈→review finding/gap→合成 search/fetch→Web Source→独立 gap 结算→后续 Context；另从一次性 USER 包络、独立留出、V2 激活到下一次 Context 与伤害回退 | 不用测试私有状态代替入库或外部发送，不把 handoff 当 render，不把 signal 当客观 outcome |
+| 反例与删除后当前证据 | Cognition 从真实 exact USER feedback span 派生 current challenge；Source 删除即时使 challenge 失效。现役查询按有效 Source 过滤、有界取前五并保留未展示数量；Context 及受控界面明确说明截断 | 不用无界加载再截取，也不静默丢弃仍有效的第六条反例 |
+| 外部证据费用和资格 | UserControl 显式配置 quota pool，SourceEvidence 只在已确认额度内预留；旧月份额度不跨月，明确 quota 耗尽时只切到不同 pool 的可用 slot，未知发送/429/鉴权失败不切 | 不用同 pool 多 key 虚增预算，不因重试重复发送或消耗安全 reserve |
+| P1—P4 根门真实问题 | P1 Hive 20万 owner 数据以有界批次建夹具、增量观察独立进程；Cognition FTS 重建按 canonical current-head watermark 校验；P2 hybrid 夹具使用实际 active head；mutation 锚点按当前 Context SQL 修正 | 不降旧门阈值，不把旧结构的变异无法注入算首杀，不通过失效 read model 假绿 |
+| T12 当前负载 | 1000 current standards 各有三次历史纠正，即每 identity 四条独立 exact USER revision basis、三条 revision relation；20% tentative、20% contested/review due；1000 current gaps、500 signals、500 review opportunities、30日使用、10k Web metadata/3k可读 excerpt，和现役 1000 Run×3 Exposure 混合负载 | direct norm 的**单个 current revision**仍只有一个 exact USER basis；不得把跨 revision 的四条 basis 写成 current revision 的三条，也不直接 seed 最终 read model |
+| 平台入口映射 | 复用现役 macOS runner 与 Windows x64 唯一手工 orchestrator，将 shared preflight、Core lifecycle/search、Control Center render/a11y、六原生 Agent 映射为各九个逻辑 cell；Windows Core/CC 共享现役 lifecycle job | 不建 P5 第二 orchestrator、proof schema 或自动触发；静态映射不代签 P5-09 平台 PASS |
+
+P5-08 的本地固定候选只在全量门通过并形成本地产品提交后产生；本记录不预写包含自身的结果 SHA/tree，也不预写蓝图提交。P5-09 的平台、合成远程、真实远程、真实用户四条轨道保持独立未验证，P4-09 历史 Windows x64 0/4 billing-blocked 回执不改写。
+
+### 16.1 T12 原始负载与性能观察
+
+以下均使用锁定 Node 24.19.0 / pnpm 10.30.3、macOS arm64、隔离临时数据目录和合成内容；分位数按排序后 `ceil(n × p)` 的样本值计算。Core 与 Web stage 各有 3 次 warmup、30 次正式采样；B→C 共享路径另用同一 P4 真实 fixture 临时扩大到每路径 5000 次采样，测后将两仓测试文件的正式 30 次配置恢复，B worktree 保持干净。首次根 `test:performance` 在上述授权读取修复前完整退出 0；它只证明修复前候选，不能充当最终候选的性能回执。
+
+| 责任 stage | 同源 corpus / 原始结果 | 冻结门 |
+| --- | --- | --- |
+| P5 canonical Core | 1000 current standards × 4 个 exact USER revisions、3000 revision relations，200 tentative、200 contested、200 review due、1000 gaps、500 signals、500 opportunities；fixture SHA-256 `9838cc1d77418fc228e4d2ccfbebd8e66f5161953eebd3276c1dd027228ac2bd` | 不过滤 contested/unknown，也不直接 seed 最终 read model |
+| SQLite top-40 / shortlist | p95/p99 `16.74/16.78ms`；shortlist+block `5.76/7.09ms`；claim-to-start `5.20/10.04ms` | `40/100ms`、`100/250ms`、`250/1000ms` |
+| 真实 Context / 30日交付 | Pack→handoff→受控 render，完整 request p95/p99 `32.20/34.36ms`；30次 usage、3次 handoff、1次 render；P5启用/禁用普通 Context 配对 p95 `11.68/12.14ms`、p99 `16.91/17.77ms` | 完整 request ≤1500ms；禁用→启用回归 ≤10% |
+| 同快照隔离 Core | P5 disabled/ enabled 稳定RSS p95 `360775680/363003904` bytes，增量 `2228224` bytes；DB `65163264/65265664` bytes | RSS 增量 ≤96MiB、同负载DB增长 ≤10% |
+| 现役 Web Source | 1000 operation、10000 metadata、3000可读excerpt，100条到期，最长URL 213 bytes；fixture SHA-256 `b1522b1061376e20f07fd1dc526fb248bda41e37d5eb4d92112687a58c026ec3`；rebuild `133.77ms`，stable canonical read p95 `0.104ms`，Sources list p95 `1.05ms` | rebuild ≤30s、ready后读取 ≤2s、Sources ≤750ms |
+| 容量 | 合法payload `16420435` bytes、checkpoint后P5 data+derived index增量 `102682624` bytes、固定容量上限 `108159951.5` bytes；WAL单列采样峰值 `13208752` bytes，不混入分子 | ≤2.5倍payload +64MiB |
+| 真实浏览器 | 1000标准/3次历史修订，Chrome 30样本；启动/列表/Hive tile/详情/交互 p95 `933.62/350.30/446.90/840.25/11.10ms`，long task 最大 `0ms` | `1500/750/2000/1000/100ms`，long task <50ms |
+
+B 是 P5-00 固定 `c5482d91d5bddb04161b3d904a3b34fe4f388005`，不是临时“上一次运行”。同机空profile、同样 30 次 100ms 间隔的 Core 稳态RSS交替三组：B→C p95 bytes 分别为 `262619136→270270464`、`263225344→273252352`、`260112384→272482304`，回归约 `2.9%/3.8%/4.8%`；空库 bytes 为 `2273280→2768896`，其新增P5 schema不是同负载DB容量门的分子。
+
+P4 共享路径原始 30 样本微秒级 p95 噪声较大，扩大到同 fixture 每路径5000次后，修复前 B/C 的策略读取 `0.121792/0.137500ms`（约+12.9%）。根因是 P5 授权证明在 `activeBehaviorPolicy` 中多做一次 SQLite 查询；现将证明与策略行在 Evolution 原 repository 一次读取，再调用原授权判定，不建缓存或第二状态。修复后两组交替 B/C 的策略 p95 为 `0.124625→0.135291ms`、`0.122416→0.132250ms`（+8.56%/+8.03%）；同组 Context compare +4.50%/+6.66%，scan -1.85%/-0.44%，model route -48.45%/-53.19%。旧失败样本与修复过程不作为闭合回执；授权 digest/批准行篡改、V1 previous、V2 activation/rollback 反例继续由原 SQLite 集成测试执行。
+
+随后完整根性能复跑在 P5 普通 Context 配对项明确失败：同一330次 `EMPTY` 请求，关闭/开启 P5 的 p95 为 `10.943416/13.929209ms`，超过冻结10%上限。根因是无明确判断情境时仍读取 Evolution 交付策略；先在原 `global-context.test.ts` 补红灯，随后只把原 `Context.prepare()` 中的策略读取移入明确情境且未逼近 soft deadline 的分支。单独 P5 Core 复测关闭/开启 p95 `11.751709/12.389167ms`（约+5.42%），p99 `17.554625/16.619958ms`；明确情境仍读取策略，普通 Pack 不变。该局部复测不代签随后整仓性能复跑。
+
+再跑根门时，原测试“同一 SQLite 按30请求 block 切换开关、合并两类 p95”的判定仍出现 `11.512875/13.890083ms` 的假归因。按真实整链分段计时，`Context.prepare()` 的两类 p95 约 `8.09/8.16ms`，尖峰落在共同的 `Context.commit()`；更关键的负对照是**两类实际上均关闭P5**时，旧判定仍报 `13.383500 > 11.832563ms` 的红灯。故只从原性能测试删去该同库交替判定，直接复用其后半段既有的 Core RSS probe：两个独立进程从同一个 canonical 备份快照启动，各以真实 AgentRuntime→Context→SQLite 路径执行3次warmup与300次普通请求，核验开关实际状态、各303次普通 `EMPTY` 和完整 p95/p99，仍严格应用原10%上限。诊断时只给开启组每次请求临时加入2ms，门正确报 `13.868709 > 11.553850ms`；该注入与全部 `DEBUG-P5-PAIR` 日志已删除。清洁候选两次定向复测的关闭/开启 p95 分别为 `10.645166/10.923584ms`、`10.746542/10.425083ms`，p99 分别为 `12.870583/13.616833ms`、`12.822917/12.538291ms`。这两次局部门仍不代签待完成的整仓根性能门。
+
+后续完整根门在旧 P1 SAPBK02 8GiB cap smoke 报 `PUBLISH` 最长进度帧 `536.391501ms > 500ms`，输出 SHA-256 `f23f77bca974c90326579b43085c1d05a4236f302388b29ddc358abf1fdfd748`。同门原样复跑与原 owner 临时分段计时证实：原子发布约0.7ms、staging unlink/目录fsync <1ms，而成功后的同步快照清理在2GiB为约50—66ms、8GiB约195ms，偶发占满最终事件循环帧。原 baseline/Windows 文件 owner 已有异步物理文件清理函数，但成功备份未使用；现在仅在成功路径 `await` 同一 owner 的异步清理，失败/验证回滚仍经原同步 settlement 与错误优先级。回归测试先因误走同步清理而红、修后通过；完整 `backup-restore.test.ts` 12 PASS/6既有Windows条件skip，严格类型与源码质量通过。原2GiB×5+8GiB目标门重跑退出0，输出 SHA-256 `f1f7f5153c9d0e0ba4ea1b3cb7e811b1b50212f3ddeb5b28697135efa9de20d4`；2GiB `PUBLISH` lag 最慢约6.94ms，8GiB仍由原500ms硬门覆盖。临时 `DEBUG-P1-*` 探针已删除；该目标门不代签随后完整根性能门。
+
+最终同一产品工作树的完整根 `pnpm test:performance` 退出0，覆盖原 P1 8GiB/30万 Source/20万 Hive/真实 Chrome、P2、P3、P4、P5 Core/Web/Chrome 与现役平台可靠性性能子门；完整 stdout/stderr 流 SHA-256 为 `5715739b1f6b3df86c118c4e8f32d41bff8eecc15caf96435783e6cff8575265`。P5 普通 AgentRuntime→Context→SQLite 请求从同一 canonical 快照分别在关闭、开启 P5 的独立 Core 进程各执行3次 warmup 与300次正式样本，303/303 次普通请求在两组均为 `EMPTY` 且 Core 已核验开关状态；p95 为 `10.950750/10.802750ms`、p99 为 `13.180000/13.454167ms`，通过原10%回归门。两组稳定 RSS p95 为 `361725952/365264896` bytes，增量 `3538944` bytes，低于96MiB；DB 为 `65060864/65069056` bytes。P5 Web 的1000次operation、10000条metadata、3000段可读excerpt与最长213-byte URL 的规范化 fixture SHA-256 连续两次一致，均为 `03b7a139ff2eb61ca932532b5e75dd500991b3f0dcb4c64d245d6b8171e1fde4`；最终 rebuild `131.36225ms`、canonical read p95 `0.098375ms`、Sources list p95 `0.922125ms`，合法payload `16420435` bytes、增量 `102854656` bytes低于原上限 `108159951.5` bytes，WAL峰值另列 `13204632` bytes。前表较早样本仅用于展示各 stage 的原始量级；最终通过身份取本段完整根门。
+
+同机隔离进程按 B→C 交替三组各30次100ms间隔复测启动稳态RSS，B/C p95 bytes 分别为 `261898240→271695872`、`259817472→272023552`、`262914048→274038784`，回归约 `3.74%/4.70%/4.23%`，低于冻结10%上限；B/C 空库 bytes 保持 `2273280/2768896`。B的commit/tree与源码均未改动；这一进程级对照不把旧迁移产生的空库增长冒充同负载容量门。
+
+### 16.2 D01—D30 归零核对
+
+下表的静态门 `S` 是根 `check:p1-global-invariants`（schema、import graph、read-model/旧路径与真实变异），`Q` 是 `check:p2-restore-schema`，`Z` 是针对 `apps packages` 排除测试文件的 `rg -n 'app_durable_jobs|p5-platform-validation|P5_PROOF|[Tt]ransformers\.js'`（零生产命中）；运行反例均在同一候选的根 `test`、`test:e2e`、`test:p2-portable`、`test:p2-restore` 或 `S` 的真实 mutant 副本中执行，不以字符串搜索代替。表中路径为仓库相对路径；每项结果身份统一由后继蓝图 manifest `p5_execution.local_slice_receipts.08.product_commit` 绑定到本记录所在产品提交，不在本文件预写自身 SHA。
+
+| 项 | 唯一 owner / 允许路径；禁止路径 | 静态门及运行反例 |
+| --- | --- | --- |
+| D01 | Cognition revision 的 1:1 typed payload；无第二 current 标志 | S/Q；`judgment-standards.integration.test.ts` 的修订 CAS 与 companion 缺失拒绝 |
+| D02 | 既有 CognitionType + UserDecision semantic form；无第九 final type | S/Q；`judgment-standard-contract.test.ts` 非法类型拒绝 |
+| D03 | direct standard、自动 proposal 分路；ProcedureHypothesis 不直升 current | S；`judgment-standard-proposal.integration.test.ts` 与 M15 |
+| D04 | Context 同一只读 selector，search/fetch 属 SourceEvidence；不在 request 内直连 provider | S；`global-context.test.ts` 超时省略与 `external-evidence-search.test.ts` owner work |
+| D05 | Source operation 与 Cognition gap 独立结算；no-result 不作反证 | S/Q；`external-evidence-search.test.ts` operation/gap 组合 |
+| D06 | exact USER 表达才准 final norm；外部内容只能 proposal/support | S；`judgment-standards.integration.test.ts` 外部 basis 拒绝与 M03 |
+| D07 | Web metadata/snippet 不作 EvidenceSpan；只收可读 exact span | S；`source-web-commit-service.test.ts`、M07 |
+| D08 | Cognition provenance group 折叠转载；不按 URL 计票 | S；`judgment-standard-maturity.test.ts`、M04 |
+| D09 | 只有明确反馈生成 signal；沉默/点击不作正向结果 | S；`judgment-feedback.integration.test.ts`、`decision-support-delivery.test.ts`、M05 |
+| D10 | AgentRuntime handoff 与 Context render 两个事实；handoff 不冒充展示 | S；`decision-support-selection.test.ts`、`RunInspectorContent.test.tsx`、M01 |
+| D11 | Cognition 只归因 exact target/span；无时间窗口扫邻近文本 | S；`judgment-feedback.integration.test.ts` 多目标/邻近负例 |
+| D12 | Source、Cognition、UserControl、DataLifecycle 各守原 owner；无 P5 第二反馈/权限/删除 service | S/Q；`global-cognition-owner.test.ts`、`global-source-evidence.test.ts` |
+| D13 | SourceEvidence claimable work 进现役 runner；无通用 durable job 或 finding lease | S/Z；`source-external-search-repository.test.ts` 双 worker/过期 claim |
+| D14 | 确认额度后 Tavily exact endpoint、不同 pool 的明确耗尽切换；无定时全域扫描或错误换 key | S；`external-evidence-search.test.ts`、`source-external-search-repository.test.ts`、M09 |
+| D15 | 有界 public fetch 无浏览器 cookie/Agent/model credential | S；`guarded-public-web-fetch-adapter.test.ts` 请求捕获 |
+| D16 | Web 内容只作数据，永不调 tool/policy dispatcher | S；`public-web-transport.test.ts` 恶意正文/SSRF 反例 |
+| D17 | Evolution 只改 delivery policy 单字段；不写标准、query、permission | S；`decision-support-delivery.test.ts`、M11 |
+| D18 | UserControl 一次性包络与 CAS 限制候选/激活；收窄即时回退 | S；`judgment-feedback.integration.test.ts`、M12 |
+| D19 | 专属 `DECISION_SUPPORT_DELIVERY_V1` target；不挪用 nudge mode | S/Q；`behavior-policy.test.ts`、`evolution-nudge.integration.test.ts` |
+| D20 | Evolution 单一 V1/V2 decoder；不双写历史 candidate/evaluation/observation | S/Q；`global-schema-p5-decision-delivery-migration.test.ts`、M16/M17 |
+| D21 | 八 Module、十 package 与现役页面；无空 package/第九 Module | S、`rg --files apps packages -g package.json`（十项）；`p2-platform-owner-boundaries.test.ts` |
+| D22 | 唯一 Core SQLite，派生 cache 受 tombstone；无第二业务 DB | S/Q；`global-source-evidence.test.ts` 删除/重建负例、M10 |
+| D23 | 0046—0050 顺序 migration、Connector v15 不变；无先建未来表/codec | Q、standing checker；`global-schema-current.test.ts`、六 connector contract |
+| D24 | 蓝图持设计/计划，产品只持 execution record；无双份设计 owner | 两仓 `rg --files`、蓝图 manifest/完整性检查；standing checker 拒绝漂移 |
+| D25 | local/platform/synthetic-remote/real-remote/user 各自证据；无第二认证平台 | S、standing checker；`p2-windows-ci-contract.test.mjs` 空 cell/漂移拒绝 |
+| D26 | Agent 只经六原生 adapter；不调用 Action、skill 或私有模型/聊天库 | S、六 connector 与 Core adapter contract；`p2-agent-adapter-boundaries.test.ts` |
+| D27 | TaskOutcome 属 Source/Run link；不造 Action TargetObservation | S/Q；`run-feedback.integration.test.ts` outcome-only 不生 signal |
+| D28 | 成熟度为 Cognition 派生复合状态；无 setter/模型总分 | S；`judgment-standard-maturity.test.ts` 冲突与边界值 |
+| D29 | Source delete 清 query、prompt、representation、excerpt、embedding；只留不可逆收据 | S/Q；`judgment-routes.test.ts` support bundle/DB/log/URL 敏感扫描、portable/restore、M10 |
+| D30 | P5 失败只省略 P5 block，普通 Core/Context 继续；无 provider 依赖总闸 | S；`global-context.test.ts` disabled/corrupt/timeout、M14 |
+
+### 16.3 V01—V51 与 T01—T12 同候选执行映射
+
+每行的 V 项按 P5 计划 §18 的原定义验收；横跨 owner 的 V37—V41 同时由各组反例覆盖，不以某一片的局部通过代签全局结果。以下是本次最终测试落点，而非设计中建议新建但并未出现的文件名。
+
+| 测试组 / V 分母 | 真实 owner 与代表性反例落点 | 根命令 |
+| --- | --- | --- |
+| T01 / V01、V03、V04、V06、V39—V41 | `judgment-standard-contract.test.ts`、`judgment-standards.integration.test.ts`、`global-schema-current.test.ts`、`judgment-routes.test.ts`：direct USER norm、原子 revision/payload、旧类型/来源拒绝和恢复水位 | `test`、`test:p2-restore`、`test:p2-portable` |
+| T02 / V02、V05、V07、V21、V28、V29 | `judgment-standard-proposal.integration.test.ts`、`judgment-standard-maturity.test.ts`、`global-cognition-owner.test.ts`：合资格 proposal、episode/provenance、basis 失效和结构化 gap | `test`、`check:p1-global-invariants` |
+| T03 / V08—V14、V22 | `decision-support-selection.test.ts`、`global-context.test.ts`、`context-query-binding.test.ts`、`agent-connector-binding.integration.test.ts`：request-local situation、top40/shortlist、挑战下限、超时省略和 handoff/render 分离 | `test`、`test:e2e` |
+| T04 / V05、V13、V15、V16、V35 | `judgment-feedback.integration.test.ts`、`judgment-signal.test.ts`、`run-feedback.integration.test.ts`：exact USER signal、邻近/沉默拒绝、outcome 不冒充 Action 与伤害回退 | `test`、`test:e2e` |
+| T05 / V17—V21 | `judgment-review.integration.test.ts`、`judgment-review-model.test.ts`、`p5-judgment-review.spec.ts`：安全断点、频率、OFFERED 受控展示、回答先入 Source、finding/gap 独立状态 | `test`、`test:e2e` |
+| T06 / V22—V25、V32、V38 | `external-evidence-request.test.ts`、`p5-settings.test.ts`、`judgment-routes.test.ts`、`p5-external-search-setup.spec.ts`：exact query、独立用途、默认拒绝及预算预览 | `test`、`test:e2e` |
+| T07 / V22—V31、V37—V41 | `external-evidence-search.test.ts`、`source-external-search-repository.test.ts`、`public-web-transport.test.ts`、`p5-external-evidence-chain.spec.ts`：durable send、同源/跨 pool、逐跳安全、可读 Web Source、gap 独立结算及迟到屏障 | `test`、`test:e2e`、`test:p2-restore` |
+| T08 / V32—V36、V49—V51 | `decision-support-delivery.test.ts`、`global-schema-p5-decision-delivery-migration.test.ts`、`p4-evolution.spec.ts`、`p5-decision-envelope.spec.ts`：包络、独立 holdout、单字段激活、V1/V2 原字节/观察及回退 | `test`、`test:e2e`、`test:performance` |
+| T09 / V07、V17、V30、V37—V41、V49、V50 | 现役 backup/restore、portable、Source delete/late result 与策略恢复测试；保留真实加密 archive→staging restore，不导入授权或 active policy | `test:p2-restore`、`test:p2-portable`、`test` |
+| T10 / V14、V42、V44—V47 | P1—P4 与 P5 全部 UI/HTTP/E2E，含六原生 Agent、Hive/Workshop/Sources/Inspector/Improvements、双语、键盘、320px/200%/reduced-motion | `test`、`test:e2e` |
+| T11 / V41、V48 | 现役 `check-p2-adverse-mutations.mjs` 的 M01—M18 共18类、25个可执行P5 mutant（M18八个独立反例）与全部旧变异；每项先有可执行绿基线，再在隔离副本修改生产 owner、重建受影响 dist 并取得预期测试红 | `check:p1-global-invariants` |
+| T12 / V12、V43、V44、V51 | `p5-judgment-evidence.test.ts`、`p5-web-corpus.test.ts`、浏览器 `p5-judgment-evidence.spec.ts`，并同根测 P1—P4；macOS/Windows 只核验现役入口命令映射与静态合同 | `test:performance`、`node --test scripts/macos-real-scope.test.mjs scripts/p2-windows-ci-contract.test.mjs` |
+
+### 16.4 M01—M18 隔离变异原始身份
+
+以下25个P5变异在既有runner中执行；每项先验证可执行绿基线，再将生产owner补丁仅应用于隔离副本。构建命令统一为 `pnpm --filter @sapilume/core build`；测试命令统一前缀为 `pnpm --filter @sapilume/core exec vitest run`，表中记录其测试文件和 `--testNamePattern`。预期失败均为 `Tests\s+\d+ failed`，`actualExitCode=1` 且 `targetRestored=true`，并非编译错误假首杀。最终候选完整根 `check:p1-global-invariants` 退出0，566/566个原有与本片变异被杀死，完整stdout/stderr流 SHA-256 `b2f9f626fecd19d0127f8259c4ad30f6b1878e3577413670848fc6ab228006e9`；其中本表25个P5身份互不重复，实际patch digest、测试命令、exit与隔离清理逐项核对。完成后没有修改生产或测试代码。
+
+| 变异 | patch SHA-256 | 测试文件 / testNamePattern | exit / restored |
+| --- | --- | --- | --- |
+| P5 M01 handoff cannot masquerade as renderer confirmation | `7e54718739265c6688b0be54d22487df9adecc0a61cde9db74b9bd12e56dd384` | `src/modules/context/global-context.test.ts` / uses the same bounded Pack for an explicit choice | 1 / true |
+| P5 M02 contested second standard cannot bypass the challenge floor | `3def8ad78a0acef74bd866dc0001a1fe89025e1d1e79abc39a9c0cc2478ce294` | `src/modules/context/decision-support-selection.test.ts` / does not let an unchallenged contested second rule | 1 / true |
+| P5 M03 an external-role basis cannot become a direct user standard | `ff431f547993e4a738d60dd10058982881e2e7078490a71038b042eb38300a24` | `src/adapters/sqlite/judgment-standards.integration.test.ts` / refuses an external-role basis before direct standard admission and rolls the whole command back | 1 / true |
+| P5 M04 mirrored URLs count as one upstream provenance group | `6437313f1ce71b260de485c2c25b37a8eefba0ac5dc04bc3d8a6265a843c54ac` | `src/modules/source-evidence/external-evidence-search.test.ts` / folds identical readable documents on different URLs into one provenance group before deciding whether to search again | 1 / true |
+| P5 M05 silence cannot train a higher delivery cadence | `b6ae7b9909959596d95933d8931c5984ff96334c1186907420a2447d7751596e` | `src/modules/evolution/decision-support-delivery.test.ts` / requires three independent sessions and two standards | 1 / true |
+| P5 M06 an invalidated accepted cut cannot commit late fetched content | `69169d819f67e1f6a299911f218811c5c759393dc4fb72cc0d0156d4dc619692` | `src/modules/source-evidence/external-evidence-search.test.ts` / rejects a readable fetch after its accepted cut is invalidated without committing content | 1 / true |
+| P5 M07 provider metadata cannot replace fetched representation in EvidenceSpan | `5a8dadf3df0c6d3149b78fb81ebb9d557c3c6c50558eda7c9df963845aee8930` | `src/modules/source-evidence/external-evidence-search.test.ts` / runs the durable search-to-readable-WEB-source chain without treating provider snippets as Evidence | 1 / true |
+| P5 M08 redirect must not reuse the first DNS resolution | `6cff090a25068dbd472a5be867a98d6b4ff0baef9e1600d941b1ef4995cff8ac` | `src/adapters/external-search/public-web-transport.test.ts` / re-resolves a same-origin redirect and refuses its second-hop private address before opening a socket | 1 / true |
+| P5 M09 an expired durable send intent cannot be replayed | `b068238d7dc00b88f8af7697824235a9033975a4c80ecd95ac5f418dd14e7d56` | `src/adapters/sqlite/source-external-search-repository.test.ts` / makes send intent durable before transport and reconciles an expired uncertain claim without replay | 1 / true |
+| P5 M10 an exact Source read cannot use retained content past a deletion barrier | `51d513db022b6705e728fbf20f2ddb0e21b5aaa10afb6f7c09233a7d1ca3fb2c` | `src/adapters/sqlite/global-source-evidence.test.ts` / hides a still-present exact quote at the deletion barrier and after index work resumes | 1 / true |
+| P5 M11 delivery evaluation cannot change a second policy field | `a0b8a4c21d6ae03ddc91ecc85ef6667e314f15c0317b39d927805530c3cd7220` | `src/modules/evolution/behavior-policy.test.ts` / writes an explicit V2 candidate with only one decision-support delivery field changed | 1 / true |
+| P5 M12 a lowered envelope clamps the active delivery cadence | `3468d7ba462302ca58c8dadf17f05d01d423d9184230a61df7e7e3218d26fd2b` | `src/adapters/sqlite/judgment-feedback.integration.test.ts` / advances only after independent delivered feedback | 1 / true |
+| P5 M13 restore cannot requeue a previously sent operation | `69313a2b659b8f0be8546bd4fab478ee3330daef3eeb098dd7658705b650663e` | `src/adapters/sqlite/source-external-search-repository.test.ts` / invalidates queued work and reconciles an in-flight durable intent before a restored profile can serve | 1 / true |
+| P5 M14 soft deadline cannot fail the ordinary Context Pack | `fc2f7cfb007fb55dc446b6cd92be616eecb94c47b01f2bb4114ce9dc0ef1a939` | `src/modules/context/global-context.test.ts` / keeps ordinary Context when the P5 work reaches its soft deadline | 1 / true |
+| P5 M15 ProcedureHypothesis cannot become current Cognition | `a39c357858c2636ecc0ab1d4c326dbe7db12d873c8bd579f0a9d2504253744f5` | `src/adapters/sqlite/global-cognition-owner.test.ts` / persists ProcedureHypothesis as one DEFERRED Workshop proposal and decision only | 1 / true |
+| P5 M16 a historical V1 policy never enables P5 delivery | `07c9b3199a9951b808db70b78a54f1e2e0bcfc74ae2bb37cac3b68d5ec8c0538` | `src/modules/evolution/behavior-policy.test.ts` / reads historical V1 without changing its bytes or digest | 1 / true |
+| P5 M17 rollback may restore an eligible historical V1 previous policy | `059c089d84a9df8089f69cbfce0a02683762b6fb87eb7270839d6971b3e5d93c` | `src/adapters/sqlite/global-schema-p5-decision-delivery-migration.test.ts` / adds the real P5 target without rewriting a live V1 | 1 / true |
+| P5 M18 independent holdout cannot reuse a training session | `9a3c3336e58ea89be51de01c5128bc3cea829023e5c9daeb6e4d817a5f5f1b1f` | `src/modules/evolution/decision-support-delivery.test.ts` / uses only later explicit feedback from a new session | 1 / true |
+| P5 M18 repeated request lineage cannot multiply a delivered situation | `619e700f20923ef48c5d74bbeb8d752aed6b31253afebd5a2f860132f1fb7195` | `src/modules/cognition/judgment-evidence-delivery.test.ts` / does not count inclusion and does not multiply a situation across retry | 1 / true |
+| P5 M18 V2 activation cannot rebind a historical observation | `fa142c65a3fbc81e9133ecf393215cfa6f3447fa685baee1805119e4c6935945` | `src/adapters/sqlite/global-schema-p5-decision-delivery-migration.test.ts` / adds the real P5 target without rewriting a live V1 | 1 / true |
+| P5 M18 a descendant gap cannot start a new search root | `1589088cab36e2ec600d7911f0b604422f64c08247c987893d30ecce95df9b00` | `src/adapters/loopback-http/judgment-routes.test.ts` / captures an exact USER request, one gap, checkpoint and protected query without external execution | 1 / true |
+| P5 M18 low-priority search work cannot starve behind repeated higher-priority claims | `3dff0ae7d9c63b218d19e82c033b7a75fb66fbad79dbceb16834a252105db231` | `src/adapters/sqlite/source-external-search-repository.test.ts` / ages the oldest eligible lower-priority operation after five higher-priority claims | 1 / true |
+| P5 M18 search cannot open a socket before its send intent is durable | `f6e9724b879b45e3e5ab47267c1c05c4a7086f56217a4338a09e95ba867ebe24` | `src/modules/source-evidence/external-evidence-search.test.ts` / runs the durable search-to-readable-WEB-source chain without treating provider snippets as Evidence | 1 / true |
+| P5 M18 a deleted Source basis cannot survive a summary rebuild | `7e37b8a18e5cbd4a29cfb611f8a5a0fd7a9c3a5ff062f6979c2073d714150304` | `src/adapters/sqlite/judgment-feedback.integration.test.ts` / rebuilds a checkpoint summary without a deleted canonical basis span | 1 / true |
+| P5 M18 independent quota pools cannot clone the global product budget | `1ca7dec51b1a245878c020d3c4d3137965e5f849652b0aaa77231293aaed6f32` | `src/adapters/sqlite/source-external-search-repository.test.ts` / does not clone the global daily credit limit when a request changes to an independent pool | 1 / true |
+
+### 16.5 P5-09 平台入口冻结（仅静态映射，未运行真实平台）
+
+候选平台分母为 macOS ARM64 9 个逻辑 cell、Windows x64 9 个逻辑 cell；macOS x64、Windows ARM64及其他平台均不在本次正式分母。macOS 继续使用 `test:macos-real` 的现役授权计划：`shared-preflight` 运行 Core 的 `vitest.macos-real.config.ts`；`core-lifecycle-search-safety` 运行 judgment HTTP、反馈 SQLite、SourceEvidence search 与 public-web transport；`control-center-render-a11y` 运行根 `test:e2e`；Claude Code、Codex、OpenClaw、Hermes、OpenCode、Cline 各以本机 native history、installer、共享 connector binding 和反馈测试占一个 cell。计划绑定精确产品 SHA、专用临时 keychain/launchd 对象、九个 child command 和单次 digest；未提供当次授权 digest 时拒绝执行。
+
+Windows 仍只有 `workflow_dispatch` 的 `p2-windows-validation.yml`：现役 1 个 shared preflight + 7 个 suite 不变，P5 的 Core lifecycle/search 与 Control Center render/a11y 两个逻辑 cell 共同映射到 `core-lifecycle` suite，另外六个 native Agent 各映射现役 suite。shared preflight 运行 `check:p2-windows-shared-preflight`；Core suite 运行 loopback judgment routes、Source search、public fetch、lifecycle 与 portable/restore 等原有命令；Control Center 在同一 suite 中运行 Hive/Workshop/Sources/Inspector/i18n Vitest 及七个 P5/阅读 Playwright spec。没有 P5 第二 workflow、proof schema 或自动触发。实际命令 owner 是 `scripts/macos-real-scope.mjs` 与 `scripts/p2-windows-ci-contract.mjs`，不是本记录。
+
+静态命令合同 `node --test scripts/macos-real-scope.test.mjs scripts/p2-windows-ci-contract.test.mjs` 为 11/11 PASS，最终输出 SHA-256 `13d86f0c2e8855e51084239939673fcff824984db3c8080892e4df9de2cbe315`；命令定义文件 SHA-256 分别为 macOS plan `c398710634ded13f9e165410930bf89812bb450b804845ad95e18ea1b1943c21`、macOS runner `e16bc561dd245b1dfe835aaaa5a2d6f4a7b1402041914226f40c589f20d21733`、Windows suite contract `a42b15f72788715216a2e30895cd1ac7baecc1f729c7a1a3c7c05aa0fd555d74`、Windows shared preflight `3443df2f93b6e9c64dcea960b921128909dc093c3a0423d550f097dafaea88db`、唯一 orchestrator `0d4126112a1ae94c1738cd247a996fe7281848dcd84d6feae25cdcc9f745ad4c`。P5-09 `platform`、`synthetic_remote`、`real_remote`、`real_user` 四轨均未取得 PASS；本片没有真实平台、真实 Tavily/模型、当前用户内容或收益回执。
+
+### 16.6 同一候选的最终本地验收与输入摘要
+
+锁定工具链为 Node 24.19.0 / pnpm 10.30.3，测试主机为 macOS arm64；除明确写出的 P5-09 轨道外，以下均为隔离临时目录与合成数据。P5-08 输入产品 P0=`6ece9825dd66317fb38a7cb61814e34d508b3b6d` / tree=`db33beb1c95460a1fddcdf78dabc674f72243b01`，蓝图 B0=`30c0430f674ca9b7af5c5c30db82529fa3494e96` / tree=`9f05a646e2d8f170976d6efaa14a61838beb8f53`，固定性能 B=`c5482d91d5bddb04161b3d904a3b34fe4f388005` / tree=`0098930651128ae7f9f17eb83f7037607d32b104`。前序产品切片提交依次为 01=`71648ce166f4dbec15dfde9af7eac21ea270f5cd`、02=`726e8c3f4dc7be11f1321feb570345717ddd0d18`、03=`04dafa036dd4f4c61f2393336589fd4ad6c4771c`、04=`5074f5a104cdab2cd5a6040084c85591c6ebada4`、05=`f21e06de525c7498190caac858aea7d4a06826c2`、06A=`86768f5cf8de0cd03a93c7ebde68f6379989bb51`、06=`c5d97a01258307cf8015d8c27bad7c7cff29ea83`、07=P0。活动 migration 始终为 `0001`—`0050`、Connector v15；P5-08未增加 migration 或 wire 版本。
+
+| 最终根命令或专门门 | 实际结论 | stdout/stderr SHA-256 |
+| --- | --- | --- |
+| `pnpm build` | 十 package 构建及 bundle ratchet PASS | `79655507f25eb6ec8054ee428962b5cbe4539df6fa3d2a3f1b31f5ecc487d63a` |
+| `pnpm typecheck` | strict 全 workspace PASS | `5354814c5d2d9d4b7ebd3ddee7023835cddefe8559fe97b31f5237c457b2fc49` |
+| `pnpm check:source-quality` | format、lint、源码质量自测/实门 PASS；standing记录更新后复跑 | `2e94fba13dc460a56fba38ddccf1ad3cc2b46c392d1d92849751cf8f6e2cf657` |
+| `pnpm test` | Core、Control Center 86文件/539项、六 connector 与 bridge 全根 PASS | `7ce87416381416ab123d7f8ac9c3610ca9a70ae2545e6dc14dda5efb7c0c5614` |
+| `pnpm test:coverage` | 全根 PASS；critical alternate owner 30个可执行 | `d540579c2b96d4d0dd0a12567c54d37ae53cb18abbbdb9a3be210a0023bb2e27` |
+| `pnpm test:performance` | P1—P5/平台可靠性全部子门 PASS，原阈值不变 | `5715739b1f6b3df86c118c4e8f32d41bff8eecc15caf96435783e6cff8575265` |
+| `pnpm test:e2e` | 106 PASS、9个既有Windows-only条件skip、0 fail；真实Chromium/Chrome | `3568dce81a057022538d455657ec07288b11d94feea82aa65770f90267caa323` |
+| `pnpm test:p2-portable` | archive/浏览器/变异完整门 PASS | `176cc98ca3862417c20eb32bd543d60539e5ee882d59f61587ef24ff2ae6675c` |
+| `pnpm test:p2-restore` | archive→staging/owner恢复及13/13变异 PASS | `9f2c71d2f98778984b1a3cda339f87f3b8d1b54cff7a3776587b5b1a5d3c37d4` |
+| `pnpm check:p2-restore-schema` | 8/8，190对象/233索引及触发器 PASS | `7879bff0edc67e8f0b34f0077fbad3aff2e1d089286b8cf1fc1e5ad7d85417be` |
+| `pnpm check:p1-global-invariants` | 旧分母与P5共566/566实际变异首杀，静态owner门 PASS | `b2f9f626fecd19d0127f8259c4ad30f6b1878e3577413670848fc6ab228006e9` |
+| `pnpm check:p2-platform-reliability` | 现役平台入口静态/行为变异3/3 PASS；不运行真实平台 | `1660fd9ee220f7541665261be0e115a4d056c91d0cdc8d381ae7fc0b39fa1995` |
+| `node --test scripts/macos-real-scope.test.mjs scripts/p2-windows-ci-contract.test.mjs` | 11/11 PASS，仅命令映射 | `13d86f0c2e8855e51084239939673fcff824984db3c8080892e4df9de2cbe315` |
+
+P5 corpus 生成源码 SHA-256 为 `19d4448c08552e0db72f430464d11ae89ea6b85a6cecb3f891179698734501ae`，Core/Web/Browser性能用例源码分别为 `9f4bcb83f5c9c3f246c889a163e5fc7cddc8b78180596d210eb24eef80308bd8`、`8d4869a7a7b5fcc2c69e126b842d121cfed556466cec1b1b86bea4015ae21535`、`af2ab10158d3979fc4a82c5a0363a9e46b3025c40f77c5a9cfd9dc998839ab10`，同快照进程探针源码为 `58ae0b9ee49489512b9dff6398e70f5286c962825b05d5de9da6195b7980b364`。Core canonical fixture digest见§16.1，Web规范化fixture digest在同节最终回执，原始分位/样本与容量、WAL峰值均由上述真实性能门输出；没有标题过滤、成功搜索筛选或缩短挑战/unknown。命令定义文件digest见§16.5，所有门槛继续取计划§16.2固定值。
+
+按§16.3 owner映射，T01—T12及V01—V51全部**本地适用项**在本候选根/专门门中通过；§16.2 D01—D30的owner、schema/import graph、静态与运行反例均归零。生产目录 `apps packages` 排除测试、dist与node_modules的 `rg -n 'app_durable_jobs|p5-platform-validation|P5_PROOF|[Tt]ransformers\.js'` 为零命中；实际 workspace package.json 恰为十项，`git diff --check` 为零。敏感扫描由 `judgment-routes.test.ts` 真实 Core/HTTP链检查 support bundle、活动日志、网络URL不含Tavily key或检索/网页正文，并由 backup/portable/delete与Keychain隔离测试补齐DB及恢复边界。最后一次红门是旧SAPBK02成功后同步清理导致PUBLISH进度帧超限，已在原physical-file owner改为已有异步清理并通过后继整仓根性能门；此后同一源码候选无红门。下一动作仅为P5-09四轨各自按精确授权收集真实平台、合成远程、真实远程与真实用户证据；它们当前均非PASS，P4-09历史Windows x64 0/4回执保持原样。产品记录不反向填写包含自身的提交SHA/tree或未来蓝图SHA。
+
+### 16.7 提交前dirty与预期path清单
+
+P0产品工作树及B0蓝图工作树在开工时均干净；最终产品提交前预期dirty恰为下列103个路径（95个tracked修改、8个新增），原样`git status --short -uall`输出 SHA-256 `54161078ae115de649e3b0db49d7c6963b6bed15feaccacf035cf1bf8002c3f5`。它们均属于本片全机制、旧根门修复、现役平台命令映射或事实记录；没有用户预存未提交改动。提交仅显式暂存这些路径；蓝图在产品C提交后才投影C/tree/本记录digest并单独提交。
+
+```text
+ M .github/workflows/p2-windows-validation.yml
+ M AGENTS.md
+ M README.md
+ M apps/control-center/src/features/agents/RunContextExplanation.tsx
+ M apps/control-center/src/features/agents/RunInspectorContent.test.tsx
+ M apps/control-center/src/features/agents/RunInspectorSections.tsx
+ M apps/control-center/src/features/agents/run-presentation.ts
+ M apps/control-center/src/features/cognition-hive/CognitionInspectorContent.tsx
+ M apps/control-center/src/features/cognition-workshop/JudgmentReviewPanel.test.tsx
+ M apps/control-center/src/features/cognition-workshop/JudgmentReviewPanel.tsx
+ M apps/control-center/src/features/cognition/ExternalEvidenceRequestPanel.test.tsx
+ M apps/control-center/src/features/cognition/ExternalEvidenceRequestPanel.tsx
+ M apps/control-center/src/features/settings/ExternalSearchSettings.test.tsx
+ M apps/control-center/src/features/settings/ExternalSearchSettings.tsx
+ M apps/control-center/src/i18n/context-evidence.ts
+ M apps/core/performance/backup-responsive-observation.mjs
+ M apps/core/performance/hive-performance-fixture.ts
+ M apps/core/performance/p1-global-backup-large.test.ts
+ M apps/core/performance/p1-global-context.test.ts
+ M apps/core/performance/p1-global-hive.test.ts
+ M apps/core/performance/p1-global-source.test.ts
+ M apps/core/performance/p2-hybrid-retrieval.test.ts
+ M apps/core/performance/p3-agent-runs.test.ts
+ M apps/core/src/adapters/external-search/public-web-transport.test.ts
+ M apps/core/src/adapters/loopback-http/judgment-routes.test.ts
+ M apps/core/src/adapters/sqlite/context-repository-decision-support.ts
+ M apps/core/src/adapters/sqlite/context-repository.ts
+ M apps/core/src/adapters/sqlite/evolution-repository-policy-state.ts
+ M apps/core/src/adapters/sqlite/global-cognition-owner.test.ts
+ M apps/core/src/adapters/sqlite/global-model-credential.test.ts
+ M apps/core/src/adapters/sqlite/global-schema-p5-decision-delivery-migration.test.ts
+ M apps/core/src/adapters/sqlite/global-source-evidence.test.ts
+ M apps/core/src/adapters/sqlite/judgment-feedback.integration.test.ts
+ M apps/core/src/adapters/sqlite/judgment-standard-store.ts
+ M apps/core/src/adapters/sqlite/judgment-standards.integration.test.ts
+ M apps/core/src/adapters/sqlite/source-external-search-budget-store.ts
+ M apps/core/src/adapters/sqlite/source-external-search-claim-store.ts
+ M apps/core/src/adapters/sqlite/source-external-search-repository.test.ts
+ M apps/core/src/adapters/sqlite/source-external-search-repository.ts
+ M apps/core/src/application/decision-support-envelope-command.ts
+ M apps/core/src/application/external-search-profile-command.ts
+ M apps/core/src/application/model-profiles.test.ts
+ M apps/core/src/application/model-profiles.ts
+ M apps/core/src/composition/backup-restore.test.ts
+ M apps/core/src/composition/backup-restore.ts
+ M apps/core/src/composition/database-switch-platform-policy.ts
+ M apps/core/src/modules/cognition/judgment-standards.ts
+ M apps/core/src/modules/context/context-contract.ts
+ M apps/core/src/modules/context/context-decision-current.ts
+ M apps/core/src/modules/context/context-query-binding.test.ts
+ M apps/core/src/modules/context/context.ts
+ M apps/core/src/modules/context/decision-support-receipt.ts
+ M apps/core/src/modules/context/decision-support-selection.test.ts
+ M apps/core/src/modules/context/decision-support-selection.ts
+ M apps/core/src/modules/context/global-context.test.ts
+ M apps/core/src/modules/context/worker/context-worker-selection.ts
+ M apps/core/src/modules/evolution/evolution-decision-support.ts
+ M apps/core/src/modules/source-evidence/external-evidence-search.test.ts
+ M apps/core/src/modules/source-evidence/external-evidence-work.ts
+ M apps/core/src/modules/user-control/external-search-profile-contract.ts
+ M apps/core/src/modules/user-control/p5-settings.test.ts
+ M apps/core/src/modules/user-control/p5-settings.ts
+ M apps/core/src/support/lexical-index/cognition-lexical-index.test.ts
+ M apps/core/src/support/lexical-index/cognition-lexical-store.ts
+ M apps/core/src/test-support/judgment-http-fixture.ts
+ M docs/p5-execution-record.md
+ M package.json
+ M scripts/build-script-contract.test.mjs
+ M scripts/check-p2-adverse-mutations.mjs
+ M scripts/macos-real-scope.mjs
+ M scripts/macos-real-scope.test.mjs
+ M scripts/p1-global-invariants-test-support.mjs
+ M scripts/p1-global-read-model-invariant-cases.mjs
+ M scripts/p1-global-read-model-invariants.mjs
+ M scripts/p2-adverse-mutation-runner.mjs
+ M scripts/p2-adverse-mutation-runner.test.mjs
+ M scripts/p2-adverse-mutations/p5-decision-delivery.mjs
+ M scripts/p2-adverse-mutations/p5-decision-support.mjs
+ M scripts/p2-performance-command-plan.mjs
+ M scripts/p2-performance-command-plan.test.mjs
+ M scripts/p2-platform-reliability/denominator-contract.mjs
+ M scripts/p2-platform-reliability/mutations/runtime.mjs
+ M scripts/p2-platform-reliability/mutations/workflow.mjs
+ M scripts/p2-platform-reliability/runtime-contract.mjs
+ M scripts/p2-platform-reliability/workflow-contract.mjs
+ M scripts/p2-windows-ci-contract.mjs
+ M scripts/p2-windows-ci-contract.test.mjs
+ M scripts/p2-windows-shared-preflight.mjs
+ M scripts/run-macos-real-tests.mjs
+ M tests/e2e/p3-agent-runs.spec.ts
+ M tests/e2e/p5-decision-support.spec.ts
+ M tests/e2e/p5-external-evidence-chain.spec.ts
+ M tests/e2e/p5-external-search-setup.spec.ts
+ M tests/e2e/p5-judgment-standard.spec.ts
+ M tests/performance/p1-global-web.spec.ts
+?? apps/core/performance/p1-global-hive-incremental.test.ts
+?? apps/core/performance/p5-judgment-corpus.ts
+?? apps/core/performance/p5-judgment-evidence.test.ts
+?? apps/core/performance/p5-web-corpus.test.ts
+?? apps/core/src/test-support/judgment-context-fixture.ts
+?? scripts/p2-adverse-mutations/p5-judgment-evidence.mjs
+?? scripts/p5-core-rss-probe.mjs
+?? tests/performance/p5-judgment-evidence.spec.ts
+```

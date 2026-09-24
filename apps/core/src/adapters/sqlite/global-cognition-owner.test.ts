@@ -668,6 +668,13 @@ describe('global Cognition owner', () => {
       citedRevisionIds: ['source-revision-1'],
       influence: ['EVOLUTION_INPUT'],
     };
+    expect(
+      policy.admitAutomaticInterpretations(
+        [candidate.interpretation],
+        new Map([['span-1', { evidenceSpanId: 'span-1', sourceRevisionId: 'source-revision-1', sourceId: 'source-1' }]]),
+        new Map([['span-1', 'USER']]),
+      ),
+    ).toEqual({ admitted: [], workshop: [candidate], skipped: 0 });
     repository.insertModelCall({
       modelCallId: 'model-call-1',
       operationId: 'operation-1',

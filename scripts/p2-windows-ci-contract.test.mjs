@@ -8,6 +8,7 @@ import test from 'node:test';
 import {
   assertWindowsCiContract,
   assertWindowsCiSuiteCommands,
+  P5_WINDOWS_PLATFORM_CELLS,
   resolveWindowsCiSuiteTestFiles,
   verifyWindowsCiSuiteTestFilterReceipt,
   WINDOWS_AGENT_SUITES,
@@ -48,6 +49,15 @@ test('owns the exact Windows 1+7 denominator and every suite has real commands',
   assert.equal(new Set(codexTestFiles).size, codexTestFiles.length);
   assert.ok(codexTestFiles.includes('apps/core/src/adapters/agent-connector/agent-connector-binding.integration.test.ts'));
   assert.ok(codexTestFiles.includes('apps/core/src/adapters/loopback-http/agent-connector-routes.test.ts'));
+  assert.ok(codexTestFiles.includes('apps/core/src/modules/context/global-context.test.ts'));
+  assert.ok(codexTestFiles.includes('apps/core/src/adapters/sqlite/judgment-feedback.integration.test.ts'));
+  for (const path of [
+    'src/adapters/loopback-http/judgment-routes.test.ts',
+    'src/modules/source-evidence/external-evidence-search.test.ts',
+    'src/adapters/external-search/public-web-transport.test.ts',
+  ]) {
+    assert.ok(WINDOWS_CI_SUITE_COMMANDS['core-lifecycle'].flat().includes(path));
+  }
   assert.ok(!codexTestFiles.some((path) => /codex-agent-adapter(?:-handshake)?\.test\.ts$/u.test(path)));
   assert.deepEqual(WINDOWS_CORE_COVERAGE_COMMAND, [
     '--filter',
@@ -78,6 +88,27 @@ test('owns the exact Windows 1+7 denominator and every suite has real commands',
     agent: 900_000,
     suite: 2_700_000,
   });
+});
+
+test('maps nine P5 logical cells onto the unchanged P2 Windows job denominator', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/p2-windows-validation.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /^on:\n  workflow_dispatch:\n\npermissions:/mu);
+  assert.deepEqual(
+    P5_WINDOWS_PLATFORM_CELLS.map(({ cell }) => cell),
+    ['shared-preflight', 'core-lifecycle-search-safety', 'control-center-render-a11y', 'claude-code', 'cline', 'codex', 'hermes', 'openclaw', 'opencode'],
+  );
+  assert.equal(WINDOWS_CI_CELLS.length, 8);
+  const controlCenter = P5_WINDOWS_PLATFORM_CELLS[2];
+  assert.equal(controlCenter.suite, 'core-lifecycle');
+  assert.ok(controlCenter.commands[0].includes('src/features/agents/RunInspectorContent.test.tsx'));
+  assert.ok(controlCenter.commands[1].includes('tests/e2e/control-center-reading.spec.ts'));
+  assert.ok(controlCenter.commands[1].includes('tests/e2e/p5-decision-support.spec.ts'));
+  const filtered = resolveWindowsCiSuiteTestFiles('core-lifecycle', WINDOWS_CI_SUITE_COMMANDS['core-lifecycle'], assert.fail);
+  assert.ok(filtered.includes('apps/control-center/src/pages/CognitionWorkshopPage.test.tsx'));
+  for (const cell of P5_WINDOWS_PLATFORM_CELLS.slice(3)) {
+    assert.deepEqual(cell.commands, WINDOWS_CI_SUITE_COMMANDS[cell.suite]);
+    assert.ok(cell.commands.some((command) => command.includes('src/adapters/sqlite/judgment-feedback.integration.test.ts') || command.includes('--coverage')));
+  }
 });
 
 test('hard-fails an empty suite or an empty command instead of reporting a build-only green', () => {
@@ -170,6 +201,20 @@ test('binds the formal Codex app-server test to the exact cell command without r
   assert.match(source, /processLifecycle: createCodexPlatformPolicy\(\)\.processLifecycle/u);
   assert.match(source, /SAPILUME_ALLOW_CODEX_APP_SERVER_REAL/u);
   assert.doesNotMatch(source, /describe\.skipIf\(!enabled\)/u);
+});
+
+test('runs P5 interface and language contracts in the existing Windows shared preflight', () => {
+  const preflight = readFileSync(new URL('p2-windows-shared-preflight.mjs', import.meta.url), 'utf8');
+  assert.match(preflight, /'@sapilume\/control-center', 'exec', 'vitest', 'run', \.\.\.P5_CONTROL_CENTER_TESTS/u);
+  for (const path of [
+    'src/pages/CognitionHivePage.test.tsx',
+    'src/pages/CognitionWorkshopPage.test.tsx',
+    'src/pages/SourcesPage.test.tsx',
+    'src/features/agents/RunInspectorContent.test.tsx',
+    'src/i18n.test.ts',
+  ]) {
+    assert.ok(preflight.includes(`'${path}'`), `missing P5 interface contract ${path}`);
+  }
 });
 
 test('uses one atomic Job Object owner and gates the formal receipt behind always cleanup', () => {

@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, request as httpsRequest, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PublicWebTransport } from '../external-search/public-web-transport.js';
 import type { ModelTransport } from '../cognition-model/openai-compatible-adapter.js';
@@ -9,8 +11,12 @@ import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-c
 import type { RunningCore } from '../../composition/root.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { loopbackHttp as http } from '../../test-support/core-start-fixture.js';
-import { startJudgmentHttpFixture } from '../../test-support/judgment-http-fixture.js';
+import { judgmentHttpPayload as payload, startJudgmentHttpFixture } from '../../test-support/judgment-http-fixture.js';
+import { requestContextAfterExternalEvidence } from '../../test-support/judgment-context-fixture.js';
 import { loopbackHttpsCertificate } from '../../test-support/loopback-https.js';
+import { ExternalSearchAdmissionPreview } from '../../application/external-search-admission-preview.js';
+import { SqliteSourceExternalSearchRepository } from '../sqlite/source-external-search-repository.js';
+import { scanSupportBundle } from '../../composition/support-redaction.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -44,34 +50,6 @@ afterEach(async () => {
 
 const fixture = (publicWebTransport?: PublicWebTransport, modelTransport?: ModelTransport) =>
   startJudgmentHttpFixture(roots, cores, publicWebTransport, modelTransport);
-
-const payload = {
-  trigger: {
-    decisionDomain: 'dependency choices',
-    situationSummary: 'Choose a production dependency',
-    requiredCues: ['maintenance history', 'exit cost'],
-    excludedCues: ['popularity alone'],
-  },
-  judgmentMoves: [{ kind: 'CHECK', prompt: 'Check maintenance history', materiality: 'REQUIRED' }],
-  evidenceRequirements: [
-    {
-      role: 'SUPPORT',
-      description: 'Use primary maintenance records',
-      acceptableSourceKindIds: ['FILE', 'USER_COMMAND'],
-      minIndependentGroups: 1,
-      requiresObjectiveObservation: false,
-    },
-  ],
-  applicability: {
-    summary: 'Production dependency choices',
-    activities: ['software design'],
-    objects: ['dependencies'],
-    toolsTechnologies: [],
-    environments: ['production'],
-    audiences: [],
-  },
-  recommendedObservation: 'Review the latest two release cycles',
-} as const;
 
 async function post(core: RunningCore, headers: Record<string, string>, path: string, body: unknown) {
   const response = await http({ port: core.port, path, method: 'POST', headers, body: JSON.stringify(body) });
@@ -297,7 +275,7 @@ describe('external search profile routes', () => {
       ...body,
       credentialSlots: [
         body.credentialSlots[0],
-        { ordinal: 2, quotaPoolRef: 'second-account', credential: { action: 'set', secret: 'tvly-synthetic-isolated-credential-0002' } },
+        { ordinal: 2, quotaPoolRef: 'user@example.com', credential: { action: 'set', secret: 'tvly-synthetic-isolated-credential-0002' } },
       ],
     });
     expect(splitPool.status).toBe(400);
@@ -329,8 +307,7 @@ describe('external search profile routes', () => {
     });
     expect(keepAfterRestore).toMatchObject({ status: 409, body: { error: { code: 'EXTERNAL_SEARCH_CREDENTIAL_REBIND_REQUIRED' } } });
   });
-
-  it('keeps three ordered credential slots in one quota pool without copying their secrets', async () => {
+  it('keeps three ordered credential slots in declared pools without copying their secrets', async () => {
     const { core, platform, commandHeaders } = await fixture();
     const secrets = [1, 2, 3].map((ordinal) => `tvly-synthetic-slot-${ordinal}-isolated-secret`);
     const saved = await post(core, commandHeaders, '/api/v1/p5/external-search/profile', {
@@ -338,13 +315,15 @@ describe('external search profile routes', () => {
       enabled: true,
       fetchEgressClass: 'PUBLIC_HTTPS_SSRF_GUARDED',
       resultHostAllowlist: [],
-      credentialSlots: secrets.map((secret, index) => ({ ordinal: index + 1, quotaPoolRef: 'default', credential: { action: 'set', secret } })),
+      credentialSlots: secrets.map((secret, index) => ({
+        ordinal: index + 1,
+        quotaPoolRef: index === 2 ? 'pool-3' : 'default',
+        credential: { action: 'set', secret },
+      })),
     });
     expect(saved.status).toBe(200);
     const slots = saved.body.credentialSlots as Array<{ ordinal: number; credentialRef: string; quotaPoolRef: string; status: string }>;
-    expect(slots.map(({ ordinal, quotaPoolRef, status }) => ({ ordinal, quotaPoolRef, status }))).toEqual(
-      [1, 2, 3].map((ordinal) => ({ ordinal, quotaPoolRef: 'default', status: 'READY' })),
-    );
+    expect(slots.map(({ quotaPoolRef }) => quotaPoolRef)).toEqual(['default', 'default', 'pool-3']);
     const stored = core.stack.db.get<{ value_json: string }>("SELECT value_json FROM app_configuration_values WHERE key = 'p5.external_search_profile'");
     for (const [index, slot] of slots.entries()) {
       expect(await platform.credentials.read('sapilume.tavily-search-v1', slot.credentialRef)).toBe(secrets[index]);
@@ -480,6 +459,18 @@ describe('external evidence request routes', () => {
       progress: { distinctSituationCount: 0 },
       admission: { status: 'DENIED' },
     });
+    const current = core.stack.externalEvidenceRequest.readCurrent(standard.cognitionId, 0);
+    if (current === null) throw new Error('canonical external evidence plan missing');
+    const admission = new ExternalSearchAdmissionPreview(
+      core.stack.p5Settings,
+      core.stack.externalSearchProfile,
+      core.stack.externalSearchAuthorization,
+      core.stack.dataLifecycle,
+      new SqliteSourceExternalSearchRepository(core.stack.db),
+      () => core.stack.userControl.getState().userId,
+      () => null,
+    );
+    expect(admission.forPlan({ ...current.gap, autoSearchDepth: 1 }, current.plan, Date.now()).denialReasons).toContain('CAUSAL_DEPTH_LIMIT');
     const replay = await post(core, commandHeaders, '/api/v1/p5/external-search/requests', request);
     expect(replay.body.gap).toEqual(accepted.body.gap);
     expect(replay.body.plan).toEqual(accepted.body.plan);
@@ -1002,6 +993,20 @@ describe('external evidence search execution routes', () => {
     });
     expect(savedOperation.status).toBe(200);
     expect(JSON.parse(savedOperation.body)).toMatchObject({ operationId, status: 'COMPLETED' });
+    const supportRoot = mkdtempSync(join(tmpdir(), 'sapilume-p5-support-scan-'));
+    roots.push(supportRoot);
+    const supportPreview = await core.stack.supportBundle.preview();
+    const supportFile = join(supportRoot, 'support.json');
+    await core.stack.supportBundle.create({ previewId: supportPreview.previewId, destinationPath: supportFile });
+    const supportBytes = readFileSync(supportFile);
+    expect(() => scanSupportBundle(supportBytes)).not.toThrow();
+    const activity = JSON.stringify(core.stack.db.all('SELECT * FROM app_activity_log'));
+    const networkUrls = JSON.stringify(calls);
+    for (const sensitive of [secret, 'dependency choices primary maintenance records', 'Readable public maintenance evidence.']) {
+      expect(supportBytes.toString('utf8')).not.toContain(sensitive);
+      expect(activity).not.toContain(sensitive);
+      expect(networkUrls).not.toContain(sensitive);
+    }
     const receipt = core.stack.sourceEvidence.web.sourcesForOperation(operationId)[0]!;
     const exact = core.stack.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [receipt.evidenceSpanId] });
     expect(exact.spans[0]?.quote).toBe('Readable public maintenance evidence.');
@@ -1028,6 +1033,9 @@ describe('external evidence search execution routes', () => {
     expect(retention?.retention_class).toBe('EXCERPT');
     expect(retention!.expires_at_ms - retention!.retrieved_at_ms).toBe(7 * 86_400_000);
     expect(JSON.stringify(core.stack.db.all('SELECT * FROM se_external_search_attempts'))).not.toContain(secret);
+    const laterContext = await requestContextAfterExternalEvidence(core);
+    expect(laterContext?.decisionSupport?.frame.standards).toContainEqual(expect.objectContaining({ revisionId: standard.revisionId }));
+    expect(core.stack.db.get('SELECT state FROM cg_evidence_gaps WHERE gap_id = ?', gap.gapId)).toEqual({ state: 'ADDRESSED' });
     const nextGenerations = core.stack.dataLifecycle.ownerGenerations();
     const nextRequest = await post(core, commandHeaders, '/api/v1/p5/external-search/requests', {
       commandId: randomUUID(),

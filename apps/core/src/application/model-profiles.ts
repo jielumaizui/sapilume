@@ -8,11 +8,11 @@ import {
   JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE,
 } from '../modules/cognition/cognition-contract.js';
 import { MIN_EFFECTIVE_INPUT_TOKENS, distillationAutoTargetTokens } from '../modules/cognition/distillation-configuration.js';
-import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
+import type { DataLifecycle, DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
 import { EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, type EmbeddingModelPort } from '../modules/context/embedding-model-port.js';
 import { createOpaqueModelRequestAliases } from '../modules/context/opaque-model-request-alias.js';
 import { RERANK_MODEL_PURPOSE, type RerankerModelPort } from '../modules/context/reranker-model-port.js';
-import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   canonicalModelDestinationJson,
   type ModelDestinationPolicy,
@@ -194,7 +194,7 @@ export class ModelProfileService {
   constructor(
     private readonly dependencies: {
       userControl: UserControl;
-      dataLifecycle: DataEligibilityPort;
+      dataLifecycle: DataEligibilityPort & Pick<DataLifecycle, 'listCurrentGrantedGrants'>;
       credentials: SecureCredentialStore;
       credentialServiceFor: (role: ModelRole) => string;
       credentialAccountFor: (role: ModelRole, profileId: string, credentialVersionId: string) => string;
@@ -553,23 +553,19 @@ export class ModelProfileService {
     if (profile.state !== 'active' && profile.state !== 'verified') {
       return null;
     }
-    return modelPurposesForProfileRole(profile.role).filter(
-      (modelPurpose) =>
-        exactEligibleDataUseGrant(
-          this.dependencies.dataLifecycle.checkEligibility({
-            useKind: 'MODEL_PROCESSING',
-            userId: this.dependencies.userControl.getState().userId,
-            scope: exactDataUseScope({
-              processingLocation: 'REMOTE',
-              provider: profile.profileId,
-              profileGeneration: profile.generation,
-              modelRole: profile.role,
-              modelPurpose,
-              destinationFingerprint: modelDestinationFingerprint(profile.destination),
-            }),
-          }),
-        ) !== null,
-    );
+    const grants = this.dependencies.dataLifecycle.listCurrentGrantedGrants('MODEL_PROCESSING', this.dependencies.userControl.getState().userId);
+    const destinationFingerprint = modelDestinationFingerprint(profile.destination);
+    return modelPurposesForProfileRole(profile.role).filter((modelPurpose) => {
+      const scope = exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: profile.profileId,
+        profileGeneration: profile.generation,
+        modelRole: profile.role,
+        modelPurpose,
+        destinationFingerprint,
+      });
+      return grants.filter((grant) => dataUseGrantCovers('MODEL_PROCESSING', grant.scope, scope)).length === 1;
+    });
   }
 
   private toView(profile: CognitionModelProfile): ModelProfileView {

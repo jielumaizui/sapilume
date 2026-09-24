@@ -1,12 +1,108 @@
 import { randomUUID } from 'node:crypto';
-import type { ExternalEvidenceSearchClaim } from '../../modules/source-evidence/external-evidence-search.js';
+import type { ExternalEvidenceBudgetLimits, ExternalEvidenceSearchClaim } from '../../modules/source-evidence/external-evidence-search.js';
+import type { ExternalSearchProfile } from '../../modules/user-control/external-search-profile-contract.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import { ExternalEvidenceSearchConflict, SqliteExternalSearchBudgetStore } from './source-external-search-budget-store.js';
+import { ExternalEvidenceSearchConflict, SqliteExternalSearchBudgetStore, utcDay, utcMonth } from './source-external-search-budget-store.js';
+import type { OperationRow } from './source-external-search-row-codec.js';
 
 const SEARCH_CLAIM_DEADLINE_MS = 120_000;
 
+export function externalSearchBudgetLimits(profile: ExternalSearchProfile): ExternalEvidenceBudgetLimits {
+  return {
+    automaticDailyRequests: profile.automaticSearchDailyLimit,
+    automaticMonthlyCredits: profile.automaticSearchMonthlyCreditLimit,
+    totalDailyRequests: profile.totalSearchDailyLimit,
+    totalMonthlyCredits: profile.totalSearchMonthlyCreditLimit,
+    monthlyReserveCredits: profile.monthlyReserveCreditFloor,
+    fetchDailyRequests: profile.fetchRequestDailyLimit,
+    fetchDailyBytes: profile.byteDailyLimit,
+    knownCostDailyMicrousd: Math.round(profile.knownCostDailyLimitUsd * 1_000_000),
+  };
+}
+
 /** SourceEvidence claim, rollover and crash recovery on the shared budget ledger. */
 export class SqliteExternalSearchClaimStore extends SqliteExternalSearchBudgetStore {
+  resumeQuotaWait(userId: string, profile: ExternalSearchProfile, nowMs: number): number {
+    const waiting = this.db.all<OperationRow>(
+      `SELECT * FROM se_external_search_operations
+       WHERE user_id = ? AND profile_id = ? AND profile_generation = ? AND restore_epoch = ?
+         AND status = 'QUEUED' AND wait_reason IN ('ALL_QUOTA_POOLS_EXHAUSTED', 'PRODUCT_BUDGET_EXHAUSTED')
+       ORDER BY priority_rank, operation_seq`,
+      userId,
+      profile.profileId,
+      profile.generation,
+      profile.restoreEpoch,
+    );
+    let resumed = 0;
+    for (const row of waiting) {
+      if (row.send_intent_count >= 2 || row.reserved_search_requests !== 0 || row.maximum_fetch_bytes % 5 !== 0)
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_WAIT_CORRUPT');
+      const searchRemaining = 2 - row.send_intent_count;
+      const fetchRemaining = 5 - row.fetch_count;
+      const fetchBytes = (row.maximum_fetch_bytes / 5) * fetchRemaining;
+      const slots = profile.credentialSlots.filter(
+        (slot) =>
+          slot.status === 'READY' &&
+          (slot.ordinal === row.credential_slot_ordinal || (slot.ordinal > row.credential_slot_ordinal && slot.quotaPoolRef !== row.quota_pool_ref)),
+      );
+      for (const slot of slots) {
+        if (this.circuitBlocked(slot.credentialRef, slot.quotaPoolRef, row.destination_fingerprint, nowMs)) continue;
+        try {
+          this.db.transaction(() => {
+            this.reserveBudget({
+              userId,
+              automatic: row.trigger_kind === 'AUTOMATIC_CHECKPOINT',
+              profile,
+              quotaPoolRef: slot.quotaPoolRef,
+              limits: externalSearchBudgetLimits(profile),
+              searchRequests: searchRemaining,
+              searchCredits: searchRemaining,
+              fetchRequests: fetchRemaining,
+              fetchBytes,
+              nowMs,
+            });
+            const changed = this.db.run(
+              `UPDATE se_external_search_operations
+             SET reserved_search_requests = ?, reserved_search_credits = ?, reserved_fetch_requests = ?, reserved_fetch_bytes = ?,
+                 budget_day_key = ?, budget_month_key = ?, not_before_ms = ?, wait_reason = NULL,
+                 credential_ref = ?, credential_slot_ordinal = ?, quota_pool_ref = ?,
+                 generation = generation + 1, updated_at_ms = ?
+             WHERE operation_id = ? AND status = 'QUEUED' AND generation = ?`,
+              searchRemaining,
+              searchRemaining,
+              fetchRemaining,
+              fetchBytes,
+              utcDay(nowMs),
+              utcMonth(nowMs),
+              nowMs,
+              slot.credentialRef,
+              slot.ordinal,
+              slot.quotaPoolRef,
+              nowMs,
+              row.operation_id,
+              row.generation,
+            ).changes;
+            if (changed !== 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_WAIT_STALE');
+          });
+          resumed++;
+          break;
+        } catch (error) {
+          if (!(error instanceof ExternalEvidenceSearchConflict)) throw error;
+          if (error.code === 'PROVIDER_POOL_ALLOWANCE_EXHAUSTED') continue;
+          if (error.code !== 'PRODUCT_BUDGET_EXHAUSTED') throw error;
+          this.db.run(
+            `UPDATE se_external_search_operations SET wait_reason = 'PRODUCT_BUDGET_EXHAUSTED', updated_at_ms = ?
+           WHERE operation_id = ? AND status = 'QUEUED'`,
+            nowMs,
+            row.operation_id,
+          );
+          break;
+        }
+      }
+    }
+    return resumed;
+  }
+
   claimDue(nowMs: number, limit: number, leaseMs: number): readonly OwnerWorkClaim[] {
     const claims: OwnerWorkClaim[] = [];
     this.db.transaction(() => {

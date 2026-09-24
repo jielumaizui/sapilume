@@ -320,6 +320,30 @@ describe('JudgmentStandard direct vertical slice', () => {
     expect(core.stack.db.get(`SELECT COUNT(*) AS count FROM dl_data_use_grants WHERE use_kind = 'USER_COMMAND_CAPTURE'`)).toEqual({ count: 0 });
   });
 
+  it('refuses an external-role basis before direct standard admission and rolls the whole command back', async () => {
+    const core = await fixture();
+    core.stack.p5Settings.configure({
+      p5Enabled: true,
+      judgmentStandardFormationEnabled: true,
+      expectedP5Revision: 0,
+      expectedJudgmentStandardFormationRevision: 0,
+    });
+    const capture = core.stack.sourceEvidence.runFeedback.record.bind(core.stack.sourceEvidence.runFeedback);
+    vi.spyOn(core.stack.sourceEvidence.runFeedback, 'record').mockImplementation((command) => {
+      const saved = capture(command);
+      core.stack.db.run(
+        `UPDATE se_evidence SET role = 'DOCUMENT'
+         WHERE evidence_id = (SELECT evidence_id FROM se_evidence_spans WHERE evidence_span_id = ?)`,
+        saved.record.evidenceSpanId,
+      );
+      return saved;
+    });
+
+    expect(() => core.stack.judgmentStandards.create(createCommand())).toThrow(JudgmentStandardAdmissionStale);
+    expect(core.stack.db.get('SELECT count(*) AS count FROM cg_cognitions')).toEqual({ count: 0 });
+    expect(core.stack.db.get("SELECT count(*) AS count FROM se_user_command_receipts WHERE typed_kind = 'JUDGMENT_STANDARD_COMMAND_V1'")).toEqual({ count: 0 });
+  });
+
   it('rejects stale settings, restore, permission, and deletion generations before Source capture', async () => {
     const core = await fixture();
     core.stack.p5Settings.configure({

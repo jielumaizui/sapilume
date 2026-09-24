@@ -29,7 +29,7 @@ test('public query reaches a readable Web Source and independently settles its e
   await page.getByRole('button', { name: 'Enable automatic search' }).click();
   const setup = page.getByRole('region', { name: 'Tavily external evidence setup' });
   await setup.getByRole('checkbox', { name: 'Enable profile (not disclosure authorization)' }).check();
-  await setup.getByLabel('API key 1 (same quota pool)').fill('tvly-synthetic-browser-key-00000001');
+  await setup.getByLabel('API key 1').fill('tvly-synthetic-browser-key-00000001');
   await setup.getByRole('button', { name: 'Save profile' }).click();
   await setup.getByRole('button', { name: 'Check allowance with Tavily' }).click();
   await expect(setup.getByRole('status')).toContainText('Verified balance: default 1000 credits');

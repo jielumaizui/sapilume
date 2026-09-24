@@ -153,18 +153,17 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   assert.match(failures(duplicateSourceCorpus).join('\n'), /runner denominator/);
 
   const ownerFalseGreen = p1r07Fixture();
-  ownerFalseGreen['apps/core/performance/p1-global-hive.test.ts'] = ownerFalseGreen['apps/core/performance/p1-global-hive.test.ts'].replace(
-    'canonicalHiveOwnerDigest(database)',
-    'canonicalHiveProjectionDigest(database)',
-  );
+  ownerFalseGreen['apps/core/performance/p1-global-hive-incremental.test.ts'] = ownerFalseGreen[
+    'apps/core/performance/p1-global-hive-incremental.test.ts'
+  ].replace('canonicalHiveOwnerDigest(database)', 'canonicalHiveProjectionDigest(database)');
   assert.match(failures(ownerFalseGreen).join('\n'), /owner-integrity proof/);
 
   const oraclePollutesIncrementalRss = p1r07Fixture();
-  oraclePollutesIncrementalRss['apps/core/performance/p1-global-hive.test.ts'] = oraclePollutesIncrementalRss[
-    'apps/core/performance/p1-global-hive.test.ts'
+  oraclePollutesIncrementalRss['apps/core/performance/p1-global-hive-incremental.test.ts'] = oraclePollutesIncrementalRss[
+    'apps/core/performance/p1-global-hive-incremental.test.ts'
   ].replace(
-    'const incremental = { rssBytes: process.memoryUsage.rss() };\nconst reference = openDatabase(referencePath, 5_000);',
-    'const reference = openDatabase(referencePath, 5_000);\nconst incremental = { rssBytes: process.memoryUsage.rss() };',
+    'const metrics = { p95: 15, rssBytes: process.memoryUsage.rss() };\nexpect.soft(metrics.p95).toBeLessThanOrEqual(100);\nexpect.soft(metrics.rssBytes).toBeLessThanOrEqual(512 * 1024 * 1024);\nconst reference = openDatabase(referencePath, 5_000);',
+    'const reference = openDatabase(referencePath, 5_000);\nconst metrics = { p95: 15, rssBytes: process.memoryUsage.rss() };\nexpect.soft(metrics.p95).toBeLessThanOrEqual(100);\nexpect.soft(metrics.rssBytes).toBeLessThanOrEqual(512 * 1024 * 1024);',
   );
   assert.match(failures(oraclePollutesIncrementalRss).join('\n'), /runner denominator/);
 
@@ -252,9 +251,12 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   assert.match(failures(bindPublishesBeforeSocketClose).join('\n'), /denominator/);
 
   const baselineIncrementalHivePublication = p1r07Fixture();
-  baselineIncrementalHivePublication['apps/core/performance/p1-global-hive.test.ts'] = baselineIncrementalHivePublication[
-    'apps/core/performance/p1-global-hive.test.ts'
-  ].replace('const publication = runtimePlatformPolicy.readModelPublication;', 'const publication = baselineReadModelPublication;');
+  baselineIncrementalHivePublication['apps/core/performance/p1-global-hive-incremental.test.ts'] = baselineIncrementalHivePublication[
+    'apps/core/performance/p1-global-hive-incremental.test.ts'
+  ].replace(
+    "const publication = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform).readModelPublication;",
+    'const publication = baselineReadModelPublication;',
+  );
   assert.match(failures(baselineIncrementalHivePublication).join('\n'), /denominator/);
 
   const baselineIsolatedCorePublication = p1r07Fixture();
