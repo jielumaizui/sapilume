@@ -7,6 +7,9 @@ import type { EvolutionModelRouteRepository } from './evolution-model-route-pers
 import type { EvolutionNudgeRepository } from './evolution-nudge-persistence-contract.js';
 import type { ContextRenewalInput, ContextRequalificationInput } from './evolution-renewal-contract.js';
 import type { EvolutionDependency, FrozenContextEvaluationUnit } from './evolution-evidence-contract.js';
+import type { EvolutionDecisionSupportRepository } from './evolution-decision-support-persistence-contract.js';
+import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-persistence-contract.js';
+export type { EvolutionAttemptIdentity } from './evolution-model-attempt-persistence-contract.js';
 export type { EvolutionDependency, FrozenContextEvaluationUnit } from './evolution-evidence-contract.js';
 
 export interface EvolutionProgramme {
@@ -23,46 +26,13 @@ export interface EvolutionProgramme {
   readonly lastAnalysisUnitCount: number;
 }
 
-export interface EvolutionAttemptIdentity {
-  readonly attemptId: string;
-  readonly workId: string;
-  readonly claimToken: string;
-  readonly unitKey: string;
-  readonly arm: 'BASELINE' | 'CANDIDATE' | 'SHARED' | 'QUALIFICATION' | 'PROPOSAL';
-  readonly callKind: 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION' | 'GUIDANCE_PROPOSAL' | 'CG_INTERPRETATION' | 'CG_CONSOLIDATION';
-  readonly roundNo: number;
-  readonly ordinal: number;
-  readonly profileId: string;
-  readonly profileGeneration: number;
-  readonly permissionId: string;
-  readonly permissionGeneration: number;
-  readonly destinationFingerprint: string;
-  readonly budgetRevision: number;
-}
-
 export interface EvolutionRepository
   extends EvolutionRetryRepository,
     EvolutionGuidanceShadowRepository,
     EvolutionModelRouteRepository,
-    EvolutionNudgeRepository {
-  currentModelBudgetRevision(): number;
-  modelCallBudget(
-    workId: string,
-    claimToken: string,
-    maxAttempts: number,
-    nowMs: number,
-  ): 'READY' | 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | 'CLAIM_STALE';
-  reserveModelAttempt(input: EvolutionAttemptIdentity, nowMs: number, authorized: () => boolean): void;
-  sendModelAttempt(attemptId: string, claimToken: string, nowMs: number, authorized: () => boolean): void;
-  settleModelAttempt(input: {
-    readonly attemptId: string;
-    readonly state: 'COMPLETED' | 'FAILED';
-    readonly inputTokens: number | null;
-    readonly outputTokens: number | null;
-    readonly latencyMs: number;
-    readonly errorCode: string | null;
-    readonly nowMs: number;
-  }): void;
+    EvolutionNudgeRepository,
+    EvolutionDecisionSupportRepository,
+    EvolutionModelAttemptRepository {
   reclaimEvaluationHistoryQuantum(limit: number, userRequested?: boolean): 'SPACE' | 'PROGRESS' | 'BLOCKED';
   setScanError(programmeId: string, errorCode: string | null): void;
   transact<T>(operation: () => T): T;
@@ -129,7 +99,13 @@ export interface EvolutionRepository
     readonly baselineCandidateId: string | null;
     readonly baselineEvaluationId: string | null;
     readonly suspendedEvaluationId: string | null;
-    readonly target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1' | 'IMPROVEMENT_NUDGE_V1';
+    readonly target:
+      | 'CONTEXT_SELECTION_V1'
+      | 'COGNITION_GUIDANCE_V1'
+      | 'COGNITION_RETRY_BUDGET_V1'
+      | 'SAPILUME_LLM_ROUTE_V1'
+      | 'IMPROVEMENT_NUDGE_V1'
+      | 'DECISION_SUPPORT_DELIVERY_V1';
     readonly profileBindingDigest: string | null;
     readonly cognitionUserMaxRounds: number | null;
     readonly baselinePolicyRevision: number;
@@ -209,9 +185,11 @@ export interface EvolutionRepository
     readonly activeCandidateId: string | null;
     readonly activeEvaluationId: string | null;
     readonly activeApprovalId: string | null;
+    readonly activeAuthorizationId: string | null;
     readonly previousCandidateId: string | null;
     readonly previousEvaluationId: string | null;
     readonly previousApprovalId: string | null;
+    readonly previousAuthorizationId: string | null;
     readonly observationState: string | null;
     readonly reasonCode: string | null;
     readonly updatedAtMs: number;
@@ -224,6 +202,7 @@ export interface EvolutionRepository
     readonly contextQaEvaluationId: string | null;
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly approvalId: string;
+    readonly authorizationId: string;
     readonly nowMs: number;
   }): number;
   renewContextPolicy(input: {
@@ -235,6 +214,7 @@ export interface EvolutionRepository
     readonly contextQaEvaluationId: string | null;
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly approvalId: string;
+    readonly authorizationId: string;
     readonly nowMs: number;
   }): number;
   suspendBehaviorPolicyForBinding(input: {
@@ -250,6 +230,7 @@ export interface EvolutionRepository
     readonly candidateId: string;
     readonly expectedPolicyRevision: number;
     readonly approvalId: string;
+    readonly authorizationId: string;
     readonly nowMs: number;
   }): boolean;
   activeBehaviorPolicy(
@@ -329,7 +310,12 @@ export interface EvolutionRepository
   rollbackContextPolicy(input: {
     readonly programmeId: string;
     readonly expectedEvaluationId: string;
-    readonly previous: { readonly candidateId: string; readonly evaluationId: string; readonly approvalId: string } | null;
+    readonly previous: {
+      readonly candidateId: string;
+      readonly evaluationId: string;
+      readonly approvalId: string | null;
+      readonly authorizationId: string | null;
+    } | null;
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly reasonCode: string;
     readonly nowMs: number;
@@ -736,7 +722,16 @@ export interface EvolutionRepository
   recordCommand(input: {
     commandId: string;
     programmeId: string;
-    kind: 'CONFIGURE' | 'ACTIVATE' | 'SHADOW_START' | 'SHADOW_CANCEL' | 'REQUALIFY' | 'EVALUATION_CREATE' | 'EVALUATION_CANCEL' | 'POLICY_RESUME';
+    kind:
+      | 'CONFIGURE'
+      | 'ACTIVATE'
+      | 'SHADOW_START'
+      | 'SHADOW_CANCEL'
+      | 'REQUALIFY'
+      | 'EVALUATION_CREATE'
+      | 'DELIVERY_HOLDOUT'
+      | 'EVALUATION_CANCEL'
+      | 'POLICY_RESUME';
     fingerprint: string;
     resultRef: string;
     nowMs: number;

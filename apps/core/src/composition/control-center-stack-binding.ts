@@ -6,6 +6,7 @@ type StackBoundServerOptions = Pick<
   | 'sessions'
   | 'userControl'
   | 'p5Settings'
+  | 'decisionSupportEnvelope'
   | 'dataLifecycle'
   | 'evolution'
   | 'agentRuntime'
@@ -54,6 +55,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     sessions: stack.sessions,
     userControl: stack.userControl,
     p5Settings: stack.p5Settings,
+    decisionSupportEnvelope: stack.decisionSupportEnvelope,
     dataLifecycle: stack.dataLifecycle,
     evolution: stack.evolution,
     agentRuntime: stack.agentRuntime,

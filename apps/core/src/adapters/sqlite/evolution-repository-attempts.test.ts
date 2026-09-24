@@ -598,6 +598,8 @@ it('preserves QA benchmark execution time across claims without charging time sp
     'user',
     {} as never,
     {} as never,
+    { effectiveScope: () => ({ maxCadence: 'QUIET', maxExpressionDepth: 'COMPACT', allowAutoApply: false, interventionBudgetRevision: 1 }) } as never,
+    { read: () => null } as never,
   );
   try {
     await modelWork.executeClaim(
@@ -668,6 +670,8 @@ it('does not save a ready preview that finishes after the remaining Context dead
     'user',
     {} as never,
     {} as never,
+    { effectiveScope: () => ({ maxCadence: 'QUIET', maxExpressionDepth: 'COMPACT', allowAutoApply: false, interventionBudgetRevision: 1 }) } as never,
+    { read: () => null } as never,
   );
   try {
     await modelWork.executeClaim(

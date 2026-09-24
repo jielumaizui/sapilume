@@ -50,4 +50,20 @@ export class SqliteBehaviorApprovalRepository implements BehaviorApprovalReposit
       record.approvedAtMs,
     );
   }
+
+  authorizeManual(record: BehaviorApprovalRecord, authorizationId: string): void {
+    this.db.run(
+      `INSERT INTO uc_behavior_activation_authorizations (
+         authorization_id, kind, approval_id, envelope_id, envelope_generation, target,
+         candidate_id, evaluation_id, payload_digest, old_bundle_digest,
+         one_field_delta_digest, owner_watermarks_json, created_at_ms
+       ) VALUES (?, 'USER_APPROVAL', ?, NULL, NULL, NULL, ?, ?, ?, NULL, NULL, '{}', ?)`,
+      authorizationId,
+      record.approvalId,
+      record.candidateId,
+      record.evaluationId,
+      record.payloadDigest,
+      record.approvedAtMs,
+    );
+  }
 }

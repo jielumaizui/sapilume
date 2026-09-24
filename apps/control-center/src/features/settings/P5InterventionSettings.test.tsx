@@ -14,6 +14,10 @@ const mocks = vi.hoisted(() => ({
   saveExternalSearchProfile: vi.fn(),
   approveExternalSearch: vi.fn(),
   revokeExternalSearch: vi.fn(),
+  decisionSupportEnvelope: vi.fn(),
+  decisionSupportApprovalText: vi.fn(),
+  approveDecisionSupportEnvelope: vi.fn(),
+  revokeDecisionSupportEnvelope: vi.fn(),
 }));
 vi.mock('../../api/judgment-client', () => ({ judgmentClient: mocks }));
 
@@ -41,6 +45,8 @@ describe('P5InterventionSettings', () => {
     vi.clearAllMocks();
     mocks.settings.mockResolvedValue(initial);
     mocks.externalSearchProfile.mockResolvedValue(null);
+    mocks.decisionSupportEnvelope.mockResolvedValue(null);
+    mocks.decisionSupportApprovalText.mockResolvedValue('Exact user approval');
     mocks.externalSearchAuthorization.mockResolvedValue(null);
     mocks.externalSearchPreconditions.mockResolvedValue({
       authorizationGeneration: 0,
@@ -76,6 +82,40 @@ describe('P5InterventionSettings', () => {
       expectedDecisionSupportRevision: 0,
     });
     expect(container.textContent).toContain('Disable decision support');
+  });
+
+  it('requires an exact user retype before approving the conservative automation envelope', async () => {
+    mocks.settings.mockResolvedValueOnce({ ...initial, p5Enabled: true, p5Revision: 1, decisionSupportEnabled: true, decisionSupportRevision: 1 });
+    mocks.approveDecisionSupportEnvelope.mockResolvedValue({ generation: 1, revokedAtMs: null });
+    await act(async () => root.render(<P5InterventionSettings locale="en" />));
+    const preview = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Preview exact approval text');
+    if (preview === undefined) throw new Error('envelope preview control missing');
+    await act(async () => preview.click());
+    expect(mocks.decisionSupportApprovalText).toHaveBeenCalledWith(
+      {
+        maxCadence: 'QUIET',
+        maxExpressionDepth: 'COMPACT',
+        allowAutoActivationWithinEnvelope: false,
+        interventionBudgetRevisionRef: 1,
+      },
+      'en',
+    );
+    const textarea = container.querySelector('textarea');
+    const approve = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Approve this envelope');
+    if (textarea === null || approve === undefined) throw new Error('exact approval controls missing');
+    expect(approve.disabled).toBe(true);
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Exact user approval');
+    await act(async () => textarea.dispatchEvent(new Event('input', { bubbles: true })));
+    expect(approve.disabled).toBe(false);
+    await act(async () => approve.click());
+    expect(mocks.approveDecisionSupportEnvelope).toHaveBeenCalledWith(
+      expect.objectContaining({
+        approvalText: 'Exact user approval',
+        expectedGeneration: 0,
+        expectedP5Revision: 1,
+        expectedDecisionSupportRevision: 1,
+      }),
+    );
   });
 
   it('disables decision support without turning off the existing P5 master or formation setting', async () => {

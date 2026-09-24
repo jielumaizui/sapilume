@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import type { EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
 import type { CognitionGuidanceUnit } from '../../modules/evolution/cognition-guidance-cut.js';
-import { BehaviorPolicyBundleSchema, behaviorPolicyDigest, type BehaviorPolicyBundle } from '../../modules/evolution/behavior-policy.js';
+import {
+  BehaviorPolicyBundleSchema,
+  behaviorPolicyDigest,
+  nextBehaviorPolicyBundle,
+  type BehaviorPolicyBundle,
+} from '../../modules/evolution/behavior-policy.js';
 import { SqliteEvolutionRepositoryLifecycle } from './evolution-repository-lifecycle.js';
 import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
 
@@ -263,7 +268,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
         return false;
       if ((this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_candidates')?.count ?? 0) >= 200)
         throw new EvolutionCapacityExceeded('EVOLUTION_CANDIDATE_CAPACITY');
-      const bundle = BehaviorPolicyBundleSchema.parse(input.bundle);
+      const bundle = nextBehaviorPolicyBundle(BehaviorPolicyBundleSchema.parse(input.bundle));
       this.db.run(
         `INSERT INTO ev_candidates (
            candidate_id, programme_id, parent_candidate_id, target, bundle_json, payload_digest,

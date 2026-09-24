@@ -4,9 +4,9 @@ import { CognitionModelPermanentFailure, CognitionModelTransientFailure } from '
 import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import { EvolutionComparison } from './evolution-comparison.js';
+import { EvolutionPolicyRollback } from './evolution-policy-rollback.js';
 
-export class EvolutionGuidanceProposalWork extends EvolutionComparison {
+export class EvolutionGuidanceProposalWork extends EvolutionPolicyRollback {
   protected async executeGuidanceProposal(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     const step = this.repository.guidanceProposalStep(claim.workId, claim.claimToken, Date.now());
     if (step === null) throw new Error('EVOLUTION_PROPOSAL_CLAIM_STALE');

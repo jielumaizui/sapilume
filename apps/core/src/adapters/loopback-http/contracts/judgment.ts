@@ -17,6 +17,11 @@ import {
 } from '../../../modules/source-evidence/external-evidence-search.js';
 import { JudgmentEvidenceProgressSchema } from '../../../modules/cognition/judgment-evidence-progress.js';
 import { P5ReviewKindSchema } from '../../../modules/user-control/p5-settings.js';
+import {
+  ApproveDecisionSupportEnvelopeSchema,
+  DecisionSupportAutomationEnvelopeSchema,
+  DecisionSupportEnvelopeScopeSchema,
+} from '../../../modules/user-control/decision-support-envelope-contract.js';
 import { ExternalSearchProfileSchema, SaveExternalSearchProfileSchema } from '../../../modules/user-control/external-search-profile-contract.js';
 import {
   ApproveExternalSearchAuthorizationSchema,
@@ -116,6 +121,12 @@ export const ConfigureP5SettingsRequestSchema = z
   .refine((value) => (value.automaticSearchEnabled === undefined) === (value.expectedAutomaticSearchRevision === undefined))
   .refine((value) => (value.disabledReviewKinds === undefined) === (value.expectedDisabledReviewKindsRevision === undefined));
 
+export const DecisionSupportEnvelopeResponseSchema = DecisionSupportAutomationEnvelopeSchema.nullable();
+export const DecisionSupportEnvelopeApprovalTextRequestSchema = z.object({ scope: DecisionSupportEnvelopeScopeSchema, locale: z.enum(['en', 'zh']) }).strict();
+export const DecisionSupportEnvelopeApprovalTextResponseSchema = z.object({ approvalText: z.string().min(1).max(4_000) }).strict();
+export const ApproveDecisionSupportEnvelopeRequestSchema = ApproveDecisionSupportEnvelopeSchema;
+export const RevokeDecisionSupportEnvelopeRequestSchema = z.object({ expectedGeneration: z.number().int().positive() }).strict();
+
 export const ExternalSearchProfileResponseSchema = ExternalSearchProfileSchema.nullable();
 export const SaveExternalSearchProfileRequestSchema = SaveExternalSearchProfileSchema;
 export const RefreshExternalSearchAllowanceRequestSchema = z.object({ expectedGeneration: z.number().int().positive() }).strict();
@@ -208,6 +219,9 @@ export type CorrectJudgmentStandardRequest = z.infer<typeof CorrectJudgmentStand
 export type JudgmentStandardCommandResponse = z.infer<typeof JudgmentStandardCommandResponseSchema>;
 export type JudgmentStandardViewResponse = z.infer<typeof JudgmentStandardViewSchema>;
 export type P5SettingsResponse = z.infer<typeof P5SettingsResponseSchema>;
+export type DecisionSupportEnvelopeResponse = z.infer<typeof DecisionSupportEnvelopeResponseSchema>;
+export type DecisionSupportEnvelopeScopeRequest = z.infer<typeof DecisionSupportEnvelopeScopeSchema>;
+export type ApproveDecisionSupportEnvelopeRequest = z.infer<typeof ApproveDecisionSupportEnvelopeRequestSchema>;
 export type ExternalSearchProfileResponse = z.infer<typeof ExternalSearchProfileResponseSchema>;
 export type SaveExternalSearchProfileRequest = z.infer<typeof SaveExternalSearchProfileRequestSchema>;
 export type ExternalSearchAuthorizationResponse = z.infer<typeof ExternalSearchAuthorizationResponseSchema>;

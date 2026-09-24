@@ -1,7 +1,15 @@
 import { createHash } from 'node:crypto';
 import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, type BehaviorPolicyBundle } from './behavior-policy-contract.js';
 
-export { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, changesOnlyTarget, type BehaviorPolicyBundle } from './behavior-policy-contract.js';
+export {
+  BASELINE_BEHAVIOR_BUNDLE,
+  BehaviorPolicyBundleSchema,
+  changesOnlyTarget,
+  decisionSupportDelivery,
+  nextBehaviorPolicyBundle,
+  type BehaviorPolicyBundle,
+  type DecisionSupportDelivery,
+} from './behavior-policy-contract.js';
 
 export function behaviorPolicyDigest(bundle: BehaviorPolicyBundle): string {
   return createHash('sha256')

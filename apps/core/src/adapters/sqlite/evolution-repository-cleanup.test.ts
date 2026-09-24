@@ -252,13 +252,15 @@ it('reclaims a settled observation and its exact approval before deleting the hi
   const database = harness.databaseAt(`${harness.temporaryDirectory()}/sapilume.db`);
   runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms) VALUES ('user','en','done',1,1)`);
+  const digest = 'a'.repeat(64);
   const repository = new SqliteEvolutionRepository(database, new EvolutionConfiguration(new SqliteConfigurationRepository(database)));
   repository.createProgramme('user', 'programme', 1);
   database.run(
     `INSERT INTO ev_candidates
        (candidate_id,programme_id,target,bundle_json,payload_digest,training_evaluation_id,
         prediction_json,rationale_code,binding_json,producer_version,created_at_ms,proposal_expires_at_ms)
-     VALUES ('candidate','programme','CONTEXT_SELECTION_V1','{}','digest','evaluation','{}','TEST','{}','v1',1,1000000)`,
+     VALUES ('candidate','programme','CONTEXT_SELECTION_V1','{}',?,'evaluation','{}','TEST','{}','v1',1,1000000)`,
+    digest,
   );
   database.run(
     `INSERT INTO ev_evaluations
@@ -285,17 +287,20 @@ it('reclaims a settled observation and its exact approval before deleting the hi
     `INSERT INTO ev_observation_units (observation_id,unit_id,result,observed_at_ms)
      VALUES ('observation','unit','POSITIVE',1)`,
   );
-  new SqliteBehaviorApprovalRepository(database).insert({
+  const approval = {
     approvalId: 'approval',
     commandId: 'command',
     userId: 'user',
     candidateId: 'candidate',
     evaluationId: 'evaluation',
-    payloadDigest: 'digest',
+    payloadDigest: digest,
     expectedRevisionsJson: '{}',
     previousRefJson: '{}',
     approvedAtMs: 1,
-  });
+  };
+  const approvals = new SqliteBehaviorApprovalRepository(database);
+  approvals.insert(approval);
+  approvals.authorizeManual(approval, 'authorization');
   database.run(
     `INSERT INTO ev_command_receipts (command_id,programme_id,kind,fingerprint,result_ref,command_generation,created_at_ms)
      VALUES ('command','programme','ACTIVATE','digest','candidate',0,1)`,
@@ -310,6 +315,7 @@ it('reclaims a settled observation and its exact approval before deleting the hi
   expect(database.get('SELECT COUNT(*) AS count FROM ev_observations')).toEqual({ count: 0 });
   expect(database.get('SELECT COUNT(*) AS count FROM ev_observation_units')).toEqual({ count: 0 });
   expect(database.get('SELECT COUNT(*) AS count FROM uc_behavior_approvals')).toEqual({ count: 0 });
+  expect(database.get('SELECT COUNT(*) AS count FROM uc_behavior_activation_authorizations')).toEqual({ count: 0 });
   expect(database.get('SELECT COUNT(*) AS count FROM ev_command_receipts')).toEqual({ count: 0 });
   expect(repository.findProgramme('user')!.commandGeneration).toBe(generation + 1);
   expect(database.get('SELECT COUNT(*) AS count FROM ev_evaluations')).toEqual({ count: 99 });

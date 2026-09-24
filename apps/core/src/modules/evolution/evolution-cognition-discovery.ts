@@ -9,9 +9,10 @@ import { cognitionRetryProfileDigest, compareCognitionRetryTrace, cognitionRetry
 import { assessCognitionRetryBudget, assessCognitionRetryContinuation } from './cognition-retry-gate.js';
 import type { EvolutionProgramme, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
 import type { CognitionRenewalEvidence, CognitionRequalificationEvidence } from './evolution-renewal-contract.js';
-import { SIGNAL_RETENTION_MS, EvolutionComparison } from './evolution-comparison.js';
+import { SIGNAL_RETENTION_MS } from './evolution-comparison.js';
+import { EvolutionPolicyRollback } from './evolution-policy-rollback.js';
 
-export class EvolutionCognitionDiscovery extends EvolutionComparison {
+export class EvolutionCognitionDiscovery extends EvolutionPolicyRollback {
   protected cognitionRequalificationEvidence(
     programme: EvolutionProgramme,
     candidateId: string,

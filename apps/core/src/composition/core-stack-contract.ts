@@ -42,6 +42,7 @@ import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js'
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { P5Settings } from '../modules/user-control/p5-settings.js';
+import type { DecisionSupportEnvelopeCommand } from '../application/decision-support-envelope-command.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { ActivityLog } from '../support/activity-log.js';
@@ -97,6 +98,7 @@ export interface CoreStack extends CoreStackLifecycle {
   sessions: SqliteWebSessionRepository;
   userControl: UserControl;
   p5Settings: P5Settings;
+  decisionSupportEnvelope: DecisionSupportEnvelopeCommand;
   dataLifecycle: DataLifecycle;
   sourceEvidence: SourceEvidence;
   sourceIngestion: SourceIngestion;

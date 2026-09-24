@@ -5,6 +5,7 @@ import type { SourceDeletionCommandCoordinator } from '../../application/source-
 import type { SourceDirectorySyncService } from '../../application/source-directory-sync.js';
 import type { SourceIngestion } from '../../application/source-ingestion.js';
 import type { RunFeedbackCommand } from '../../application/run-feedback-command.js';
+import type { DecisionSupportEnvelopeCommand } from '../../application/decision-support-envelope-command.js';
 import type { BackupRestorePreview } from '../../composition/backup-restore.js';
 import type { HumanReadableExportCoordinator } from '../../composition/export-composer.js';
 import type { PortableArchiveExportCoordinator } from '../../composition/portable-archive-export.js';
@@ -73,6 +74,7 @@ export interface ControlCenterServerOptions {
   sessions: WebSessions;
   userControl: UserControl;
   p5Settings: P5Settings;
+  decisionSupportEnvelope: DecisionSupportEnvelopeCommand;
   /** Runs the one Agent catalog owner after a lifecycle fresh install leaves onboarding. */
   synchronizeAgentCatalog(): Promise<void>;
   dataLifecycle: DataLifecycle;

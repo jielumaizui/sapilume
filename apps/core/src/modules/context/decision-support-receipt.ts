@@ -34,6 +34,7 @@ export const DecisionSupportFrameSchema = z
       'INELIGIBLE_SITUATION',
       'NO_STRUCTURED_MATCH',
       'MATERIAL_CHALLENGE_UNAVAILABLE',
+      'QUIET_NO_MATERIAL_NEED',
       'DECISION_SUPPORT_OUTPUT_BUDGET',
       'INCLUDED',
       'DISABLED_BY_USER',
@@ -50,6 +51,19 @@ export const DecisionSupportFrameSchema = z
     maxItems: z.number().int().positive(),
     p5Revision: z.number().int().nonnegative(),
     decisionSupportRevision: z.number().int().nonnegative(),
+    deliveryPolicy: z
+      .object({
+        cadence: z.enum(['QUIET', 'NORMAL']),
+        expressionDepth: z.enum(['COMPACT', 'EXPANDED']),
+        candidateId: z.string().min(1).nullable(),
+        evaluationId: z.string().min(1).nullable(),
+        policyRevision: z.number().int().nonnegative(),
+        bundleDigest: HexDigest.nullable(),
+        targetDigest: HexDigest,
+      })
+      .strict()
+      .nullable()
+      .optional(),
     requestLineageRef: z.string().min(1).optional(),
     standards: z
       .array(

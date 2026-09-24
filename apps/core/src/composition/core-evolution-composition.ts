@@ -12,6 +12,7 @@ import {
 import type { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import type { Cognition } from '../modules/cognition/cognition.js';
+import type { JudgmentStandards } from '../modules/cognition/judgment-standards.js';
 import type { ContextConfiguration } from '../modules/context/context-configuration.js';
 import type { Context } from '../modules/context/context.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
@@ -20,6 +21,7 @@ import { BehaviorApproval } from '../modules/user-control/behavior-approval.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import { currentCognitionModelIdentity } from './cognition-model-resolver.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
+import type { DecisionSupportEnvelopeCommand } from '../application/decision-support-envelope-command.js';
 import { createEvolutionGuidanceResolver } from './evolution-guidance-resolver.js';
 
 export function buildEvolutionStack(input: {
@@ -30,8 +32,10 @@ export function buildEvolutionStack(input: {
   readonly context: Context;
   readonly dataLifecycle: DataLifecycle;
   readonly userControl: UserControl;
+  readonly decisionSupportEnvelope: DecisionSupportEnvelopeCommand;
   readonly configurationCatalog: ConfigurationCatalog;
   readonly cognition: Cognition;
+  readonly judgmentStandards: JudgmentStandards;
   readonly contextConfiguration: ContextConfiguration;
   readonly cognitionRepository: SqliteCognitionRepository;
   readonly credentials: CoreStackDeps['credentials'];
@@ -49,6 +53,8 @@ export function buildEvolutionStack(input: {
     input.userControl.getState().userId,
     new BehaviorApproval(new SqliteBehaviorApprovalRepository(input.database)),
     input.configurationCatalog,
+    input.decisionSupportEnvelope,
+    input.judgmentStandards,
     input.cognition,
     createEvolutionGuidanceResolver(input.userControl, input.dataLifecycle, input.credentials, input.modelTransport),
     () => currentCognitionModelIdentity(input.userControl.listCognitionModelProfiles()),

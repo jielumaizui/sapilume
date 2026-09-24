@@ -3,6 +3,62 @@ import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/
 import { SqliteEvolutionRepositoryPolicy } from './evolution-repository-policy.js';
 
 export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionRepositoryPolicy {
+  behaviorAuthorization(input: {
+    readonly authorizationId: string | null;
+    readonly approvalId: string | null;
+    readonly candidateId: string;
+    readonly evaluationId: string;
+    readonly payloadDigest: string;
+  }): 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | null {
+    if (input.authorizationId !== null) {
+      const row = this.db.get<{
+        kind: 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION';
+        approval_id: string | null;
+        target: string | null;
+        candidate_target: string;
+        evaluation_target: string;
+        matched_approval: number;
+        matched_envelope: number;
+      }>(
+        `SELECT authorization.kind, authorization.approval_id, authorization.target,
+                candidate.target AS candidate_target, evaluation.target AS evaluation_target,
+                EXISTS (SELECT 1 FROM uc_behavior_approvals AS approval
+                  WHERE approval.approval_id = authorization.approval_id
+                    AND approval.candidate_id = authorization.candidate_id
+                    AND approval.evaluation_id = authorization.evaluation_id
+                    AND approval.payload_digest = authorization.payload_digest) AS matched_approval,
+                EXISTS (SELECT 1 FROM uc_decision_support_envelopes AS envelope
+                  WHERE envelope.envelope_id = authorization.envelope_id
+                    AND envelope.generation = authorization.envelope_generation) AS matched_envelope
+         FROM uc_behavior_activation_authorizations AS authorization
+         JOIN ev_candidates AS candidate ON candidate.candidate_id = authorization.candidate_id
+         JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = authorization.evaluation_id
+         WHERE authorization.authorization_id = ? AND authorization.candidate_id = ?
+           AND authorization.evaluation_id = ? AND authorization.payload_digest = ?`,
+        input.authorizationId,
+        input.candidateId,
+        input.evaluationId,
+        input.payloadDigest,
+      );
+      if (row === undefined || row.approval_id !== input.approvalId) return null;
+      if (row.kind === 'USER_APPROVAL') return row.target === null && row.matched_approval === 1 ? 'USER_APPROVAL' : null;
+      return row.target === 'DECISION_SUPPORT_DELIVERY_V1' && row.candidate_target === row.target && row.matched_envelope === 1
+        ? 'AUTOMATION_ENVELOPE_DERIVATION'
+        : null;
+    }
+    if (input.approvalId === null) return null;
+    return this.db.get(
+      `SELECT 1 FROM uc_behavior_approvals
+       WHERE approval_id = ? AND candidate_id = ? AND evaluation_id = ? AND payload_digest = ?`,
+      input.approvalId,
+      input.candidateId,
+      input.evaluationId,
+      input.payloadDigest,
+    ) === undefined
+      ? null
+      : 'USER_APPROVAL';
+  }
+
   hasNudgeLineage(candidateId: string): boolean {
     return (
       this.db.get<{ count: number }>(
@@ -103,9 +159,11 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       active_candidate_id: string | null;
       active_evaluation_id: string | null;
       active_approval_id: string | null;
+      active_authorization_id: string | null;
       previous_candidate_id: string | null;
       previous_evaluation_id: string | null;
       previous_approval_id: string | null;
+      previous_authorization_id: string | null;
       observation_state: string | null;
       reason_code: string | null;
       updated_at_ms: number;
@@ -124,9 +182,11 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       activeCandidateId: row.active_candidate_id,
       activeEvaluationId: row.active_evaluation_id,
       activeApprovalId: row.active_approval_id,
+      activeAuthorizationId: row.active_authorization_id,
       previousCandidateId: row.previous_candidate_id,
       previousEvaluationId: row.previous_evaluation_id,
       previousApprovalId: row.previous_approval_id,
+      previousAuthorizationId: row.previous_authorization_id,
       observationState: row.observation_state,
       reasonCode: row.reason_code,
       updatedAtMs: row.updated_at_ms,
@@ -141,6 +201,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly contextQaEvaluationId: string | null;
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly approvalId: string;
+    readonly authorizationId: string;
     readonly nowMs: number;
   }): number {
     const prior = this.policyState(input.programmeId);
@@ -148,16 +209,18 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     const nudge = this.hasNudgeLineage(input.candidateId);
     const changed = this.db.run(
       `UPDATE ev_policy_state SET revision = revision + 1, state = 'ACTIVE',
-         active_candidate_id = ?, active_evaluation_id = ?, active_approval_id = ?,
-         previous_candidate_id = ?, previous_evaluation_id = ?, previous_approval_id = ?,
+         active_candidate_id = ?, active_evaluation_id = ?, active_approval_id = ?, active_authorization_id = ?,
+         previous_candidate_id = ?, previous_evaluation_id = ?, previous_approval_id = ?, previous_authorization_id = ?,
          owner_commit_refs_json = ?, reason_code = NULL, updated_at_ms = ?
        WHERE programme_id = ? AND revision = ?`,
       input.candidateId,
       input.evaluationId,
       input.approvalId,
+      input.authorizationId,
       prior.state === 'ACTIVE' ? prior.activeCandidateId : null,
       prior.state === 'ACTIVE' ? prior.activeEvaluationId : null,
       prior.state === 'ACTIVE' ? prior.activeApprovalId : null,
+      prior.state === 'ACTIVE' ? prior.activeAuthorizationId : null,
       JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) }),
       input.nowMs,
       input.programmeId,
@@ -180,6 +243,63 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     return prior.revision + 1;
   }
 
+  activateDecisionSupportPolicy(input: {
+    readonly programmeId: string;
+    readonly expectedPolicyRevision: number;
+    readonly candidateId: string;
+    readonly evaluationId: string;
+    readonly contextQaEvaluationId: string | null;
+    readonly authorizationId: string;
+    readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
+    readonly nowMs: number;
+  }): number {
+    const prior = this.policyState(input.programmeId);
+    if (prior.state === 'SUSPENDED' || prior.revision !== input.expectedPolicyRevision) throw new Error('EVOLUTION_POLICY_CONFLICT');
+    const changed = this.db.run(
+      `UPDATE ev_policy_state SET revision = revision + 1, state = 'ACTIVE',
+         active_candidate_id = ?, active_evaluation_id = ?, active_approval_id = NULL, active_authorization_id = ?,
+         previous_candidate_id = ?, previous_evaluation_id = ?, previous_approval_id = ?, previous_authorization_id = ?,
+         owner_commit_refs_json = ?, reason_code = NULL, updated_at_ms = ?
+       WHERE programme_id = ? AND revision = ? AND state IN ('BASELINE', 'ACTIVE')`,
+      input.candidateId,
+      input.evaluationId,
+      input.authorizationId,
+      prior.state === 'ACTIVE' ? prior.activeCandidateId : null,
+      prior.state === 'ACTIVE' ? prior.activeEvaluationId : null,
+      prior.state === 'ACTIVE' ? prior.activeApprovalId : null,
+      prior.state === 'ACTIVE' ? prior.activeAuthorizationId : null,
+      JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) }),
+      input.nowMs,
+      input.programmeId,
+      input.expectedPolicyRevision,
+    );
+    if (changed.changes !== 1) throw new Error('EVOLUTION_POLICY_CONFLICT');
+    this.db.run(
+      `INSERT INTO ev_observations (
+         observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor
+       ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1))`,
+      input.authorizationId,
+      input.evaluationId,
+      input.candidateId,
+      input.nowMs,
+      input.nowMs + 14 * 86_400_000,
+    );
+    return prior.revision + 1;
+  }
+
+  consumeDecisionSupportEvidence(evaluationId: string, authorizationId: string): boolean {
+    const total = this.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ?`, evaluationId)?.count ?? 0;
+    if (total < 4) return false;
+    const changed = this.db.run(
+      `UPDATE ev_decision_support_attributions SET consumed_for_upward_authorization_id = ?
+       WHERE consumed_for_upward_authorization_id IS NULL
+         AND attribution_id IN (SELECT unit_id FROM ev_evaluation_units WHERE evaluation_id = ?)`,
+      authorizationId,
+      evaluationId,
+    );
+    return changed.changes === total;
+  }
+
   renewContextPolicy(input: {
     readonly programmeId: string;
     readonly expectedPolicyRevision: number;
@@ -189,17 +309,19 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly contextQaEvaluationId: string | null;
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly approvalId: string;
+    readonly authorizationId: string;
     readonly nowMs: number;
   }): number {
     const nudge = this.hasNudgeLineage(input.candidateId);
     const changed = this.db.run(
       `UPDATE ev_policy_state SET revision = revision + 1,
-         active_evaluation_id = ?, active_approval_id = ?, owner_commit_refs_json = ?,
+         active_evaluation_id = ?, active_approval_id = ?, active_authorization_id = ?, owner_commit_refs_json = ?,
          reason_code = NULL, updated_at_ms = ?
        WHERE programme_id = ? AND revision = ? AND state = 'ACTIVE'
          AND active_candidate_id = ? AND active_evaluation_id = ?`,
       input.evaluationId,
       input.approvalId,
+      input.authorizationId,
       JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) }),
       input.nowMs,
       input.programmeId,
@@ -257,14 +379,16 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly candidateId: string;
     readonly expectedPolicyRevision: number;
     readonly approvalId: string;
+    readonly authorizationId: string;
     readonly nowMs: number;
   }): boolean {
     const changed = this.db.run(
       `UPDATE ev_policy_state SET state = 'ACTIVE', revision = revision + 1,
-         active_approval_id = ?, reason_code = NULL, updated_at_ms = ?
+         active_approval_id = ?, active_authorization_id = ?, reason_code = NULL, updated_at_ms = ?
        WHERE programme_id = ? AND active_evaluation_id = ? AND active_candidate_id = ?
          AND revision = ? AND state = 'SUSPENDED' AND reason_code = 'QA_QUALIFICATION_EXPIRED'`,
       input.approvalId,
+      input.authorizationId,
       input.nowMs,
       input.programmeId,
       input.evaluationId,
@@ -294,15 +418,20 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       payloadDigest: string;
       validUntilMs: number;
       bundleJson: string;
+      authorizationId: string | null;
+      approvalId: string | null;
     }>(
       `SELECT candidate.candidate_id AS candidateId, evaluation.evaluation_id AS evaluationId,
               evaluation.validity_generation AS validityGeneration,
               candidate.payload_digest AS payloadDigest, evaluation.valid_until_ms AS validUntilMs,
-              candidate.bundle_json AS bundleJson
+              candidate.bundle_json AS bundleJson,
+              policy.active_authorization_id AS authorizationId, policy.active_approval_id AS approvalId
        FROM ev_policy_state AS policy
        JOIN ev_programme AS programme ON programme.programme_id = policy.programme_id
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = policy.active_evaluation_id
+         AND evaluation.programme_id = policy.programme_id
        JOIN ev_candidates AS candidate ON candidate.candidate_id = policy.active_candidate_id
+         AND candidate.candidate_id = evaluation.candidate_id AND candidate.programme_id = policy.programme_id
        JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
        WHERE programme.user_id = ? AND policy.state = 'ACTIVE'
          AND evaluation.state = 'PASS' AND evaluation.restore_epoch = schema.restore_epoch
@@ -315,6 +444,16 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     if (behaviorPolicyDigest(bundle) !== row.payloadDigest) {
       throw new Error('EVOLUTION_ACTIVE_POLICY_CORRUPT');
     }
+    if (
+      this.behaviorAuthorization({
+        authorizationId: row.authorizationId,
+        approvalId: row.approvalId,
+        candidateId: row.candidateId,
+        evaluationId: row.evaluationId,
+        payloadDigest: row.payloadDigest,
+      }) === null
+    )
+      throw new Error('EVOLUTION_ACTIVE_AUTHORIZATION_CORRUPT');
     return {
       candidateId: row.candidateId,
       evaluationId: row.evaluationId,

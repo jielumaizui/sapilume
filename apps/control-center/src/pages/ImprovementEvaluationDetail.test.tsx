@@ -17,6 +17,62 @@ const baselineBundle = {
 const usage = { attempts: 0, knownInputTokens: 0, knownOutputTokens: 0, unknownUsage: 0 };
 const unitCounts = { training: 0, verification: 0, unavailableOutput: 0 };
 
+it('shows a frozen P5 delivery candidate as holdout-blocked rather than a blind comparison', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const detail = EvolutionEvaluationDetailResponseSchema.parse({
+    evaluation: {
+      evaluationId: 'delivery-evaluation',
+      target: 'DECISION_SUPPORT_DELIVERY_V1',
+      state: 'INSUFFICIENT',
+      mode: 'OFFLINE',
+      intent: 'NEW_CANDIDATE',
+      candidateId: 'delivery-candidate',
+      baselineCandidateId: null,
+      revision: 1,
+      validityGeneration: 1,
+      validUntilMs: Date.now() + 86_400_000,
+      createdAtMs: 1,
+      result: { reasonCode: 'INSUFFICIENT_HOLDOUT' },
+      bundle: { ...baselineBundle, schemaVersion: 2, decisionSupportDelivery: { state: 'ENABLED', cadence: 'QUIET', expressionDepth: 'COMPACT' } },
+      baselineBundle,
+      baselineBudgetPercent: null,
+      usage,
+      unitCounts: { training: 3, verification: 0, unavailableOutput: 0 },
+    },
+    units: [],
+    nextOrdinal: null,
+    reliability: { state: 'INSUFFICIENT', sampleCount: 0, bins: null },
+  });
+  try {
+    await act(async () =>
+      root.render(
+        <EvaluationDetail
+          detail={detail}
+          drafts={{}}
+          setDrafts={() => undefined}
+          busy={false}
+          detailPaging={false}
+          loadMoreUnits={async () => undefined}
+          overview={null}
+          mutate={async () => true}
+          label={(key) => evolutionText(key, 'en')}
+          stateLabel={(state) => state}
+          locale="en"
+        />,
+      ),
+    );
+    expect(container.textContent).toContain('Decision-support delivery evaluation');
+    expect(container.textContent).toContain('a later independent session');
+    expect(container.textContent).not.toContain('Approve');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
 it('shows settled shadow counts and an interrupted shadow reason without offering activation', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement('div');
@@ -214,9 +270,11 @@ it('offers separate shadow observation and explicit approval for a passing candi
       activeCandidateId: 'old-candidate',
       activeEvaluationId: 'old-evaluation',
       activeApprovalId: 'old-approval',
+      activeAuthorizationId: null,
       previousCandidateId: null,
       previousEvaluationId: null,
       previousApprovalId: null,
+      previousAuthorizationId: null,
       observationState: null,
       reasonCode: null,
       updatedAtMs: 1,
@@ -329,9 +387,11 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
       activeCandidateId: null,
       activeEvaluationId: null,
       activeApprovalId: null,
+      activeAuthorizationId: null,
       previousCandidateId: null,
       previousEvaluationId: null,
       previousApprovalId: null,
+      previousAuthorizationId: null,
       observationState: null,
       reasonCode: null,
       updatedAtMs: 1,
@@ -478,9 +538,11 @@ it('shows route consumers and the exact candidate profile in a mixed Context app
       activeCandidateId: 'old-candidate',
       activeEvaluationId: 'old-evaluation',
       activeApprovalId: 'old-approval',
+      activeAuthorizationId: null,
       previousCandidateId: null,
       previousEvaluationId: null,
       previousApprovalId: null,
+      previousAuthorizationId: null,
       observationState: null,
       reasonCode: null,
       updatedAtMs: 1,

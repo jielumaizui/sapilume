@@ -289,12 +289,14 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
     let p5Settings = { p5Enabled: false, p5Revision: 0, decisionSupportEnabled: false, decisionSupportRevision: 0 };
     let decisionReason: NonNullable<PreparedContextPack['decisionSupport']>['reason'] = 'DISABLED_BY_USER';
     let decisionSelection: DecisionSupportSelection | null = null;
+    let deliveryPolicy: NonNullable<PreparedContextPack['decisionSupport']>['deliveryPolicy'] = null;
     const decisionBudgetChars = Math.floor(request.outputBudgetChars / 4);
     try {
       p5Settings = this.dependencies.p5Settings.read();
       if (judgmentLaneUnavailable) {
         decisionReason = 'P5_UNAVAILABLE';
       } else if (p5Settings.p5Enabled && p5Settings.decisionSupportEnabled) {
+        deliveryPolicy = this.dependencies.decisionSupportDeliveryPolicy(asOfMs);
         if (this.dependencies.deadlineNowMs() + 100 < request.deadlineMs && situation.gateResult === 'ELIGIBLE_EXPLICIT') {
           const standards = structured.slice(0, 40).flatMap(({ revision }) => {
             const view = this.dependencies.judgmentStandards.read(revision.cognitionId);
@@ -308,6 +310,8 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
             maxChars: decisionBudgetChars,
             maxStandards: request.maxItems,
             generatedAtMs: asOfMs,
+            cadence: deliveryPolicy.cadence,
+            expressionDepth: deliveryPolicy.expressionDepth,
           });
           const shortlisted = new Set(initial.shortlistRevisionIds);
           const available = new Map(packaged.map((item) => [item.revision.revisionId, item]));
@@ -342,6 +346,8 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
             maxChars: decisionBudgetChars,
             maxStandards: request.maxItems,
             generatedAtMs: asOfMs,
+            cadence: deliveryPolicy.cadence,
+            expressionDepth: deliveryPolicy.expressionDepth,
           });
           decisionReason = decisionSelection.reason;
           if (this.dependencies.deadlineNowMs() + 100 >= request.deadlineMs) {
@@ -438,6 +444,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
         budgetChars: decisionBudgetChars,
         p5Revision: p5Settings.p5Revision,
         decisionSupportRevision: p5Settings.decisionSupportRevision,
+        deliveryPolicy,
         blockStart: null,
         blockLength: null,
       },

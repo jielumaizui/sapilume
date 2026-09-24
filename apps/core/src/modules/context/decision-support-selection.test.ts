@@ -5,6 +5,7 @@ import { decisionSituationEvidenceKey, selectDecisionSupport, type DecisionRelat
 
 const task = '我应该选择生产依赖A还是生产依赖B？请检查维护历史和退出成本。';
 const situation = interpretDecisionSituation(task);
+const expanded = { cadence: 'NORMAL', expressionDepth: 'EXPANDED' } as const;
 
 function standard(id: string, maturity: 'ESTABLISHED' | 'TENTATIVE' = 'ESTABLISHED', contested = false): JudgmentStandardView {
   return {
@@ -108,6 +109,7 @@ describe('bounded judgment lane in the Context selector', () => {
       ],
       maxChars: 550,
       generatedAtMs: 1,
+      ...expanded,
     });
     expect(selected.shortlistRevisionIds).toHaveLength(5);
     expect(selected.block?.standards.map((item) => item.revisionId)).toEqual(['a', 'e']);
@@ -126,6 +128,7 @@ describe('bounded judgment lane in the Context selector', () => {
       relations: [],
       maxChars: 550,
       generatedAtMs: 1,
+      ...expanded,
     });
     expect(withoutEvidence.block).toBeNull();
     expect(withoutEvidence.reason).toBe('MATERIAL_CHALLENGE_UNAVAILABLE');
@@ -136,6 +139,7 @@ describe('bounded judgment lane in the Context selector', () => {
       relations: [challenge],
       maxChars: 24,
       generatedAtMs: 1,
+      ...expanded,
     });
     expect(tooSmall.block).toBeNull();
     expect(tooSmall.reason).toBe('DECISION_SUPPORT_OUTPUT_BUDGET');
@@ -149,6 +153,7 @@ describe('bounded judgment lane in the Context selector', () => {
       relations: [],
       maxChars: 1_000,
       generatedAtMs: 1,
+      ...expanded,
     });
     expect(selected.block?.standards.map(({ revisionId }) => revisionId)).toEqual(['a']);
   });
@@ -160,7 +165,14 @@ describe('bounded judgment lane in the Context selector', () => {
       relationId: 'support-1',
       evidenceSpanId: 'support-span',
     };
-    const input = { taskText: task, situation, standards: [standard('a', 'ESTABLISHED', true)], relations: [challenge, support], generatedAtMs: 1 };
+    const input = {
+      taskText: task,
+      situation,
+      standards: [standard('a', 'ESTABLISHED', true)],
+      relations: [challenge, support],
+      generatedAtMs: 1,
+      ...expanded,
+    };
     const full = selectDecisionSupport({ ...input, maxChars: 1_000 });
     expect(full.block?.supportItems).toHaveLength(1);
     const tight = selectDecisionSupport({ ...input, maxChars: full.text.length - 1 });
@@ -178,6 +190,7 @@ describe('bounded judgment lane in the Context selector', () => {
       maxChars: 550,
       maxStandards: 1,
       generatedAtMs: 1,
+      ...expanded,
     });
     expect(selected.block?.standards.map(({ revisionId }) => revisionId)).toEqual(['a']);
   });
@@ -192,8 +205,81 @@ describe('bounded judgment lane in the Context selector', () => {
       relations: [],
       maxChars: 550,
       generatedAtMs: 1,
+      ...expanded,
     });
     expect(selected.block).toBeNull();
     expect(selected.reason).toBe('NO_STRUCTURED_MATCH');
+  });
+
+  it('uses a single standard and material challenge or gap in COMPACT mode, and stays quiet without either', () => {
+    const compact = selectDecisionSupport({
+      taskText: task,
+      situation,
+      standards: [standard('a'), standard('b', 'TENTATIVE')],
+      relations: [challenge],
+      maxChars: 550,
+      generatedAtMs: 1,
+      cadence: 'QUIET',
+      expressionDepth: 'COMPACT',
+    });
+    expect(compact.block?.standards).toHaveLength(1);
+    expect(compact.block?.challengeItems).toHaveLength(1);
+    expect(compact.block?.supportItems).toEqual([]);
+    expect(compact.block?.missingConditions).toMatchObject([{ targetRevisionId: 'a', evidenceGapId: 'gap-a' }]);
+    expect(compact.text).not.toContain('判断动作：');
+    expect(
+      selectDecisionSupport({
+        taskText: task,
+        situation,
+        standards: [standard('a')],
+        relations: [challenge],
+        maxChars: compact.text.length - 1,
+        generatedAtMs: 1,
+        cadence: 'QUIET',
+        expressionDepth: 'COMPACT',
+      }).reason,
+    ).toBe('DECISION_SUPPORT_OUTPUT_BUDGET');
+    const noMaterial = selectDecisionSupport({
+      taskText: task,
+      situation,
+      standards: [{ ...standard('a'), gaps: [] }],
+      relations: [],
+      maxChars: 550,
+      generatedAtMs: 1,
+      cadence: 'QUIET',
+      expressionDepth: 'COMPACT',
+    });
+    expect(noMaterial).toMatchObject({ block: null, reason: 'QUIET_NO_MATERIAL_NEED' });
+  });
+
+  it('selects the material standard in QUIET mode when the top-ranked standard has no material need', () => {
+    const selected = selectDecisionSupport({
+      taskText: task,
+      situation,
+      standards: [{ ...standard('a'), gaps: [] }, standard('b', 'TENTATIVE')],
+      relations: [],
+      maxChars: 550,
+      generatedAtMs: 1,
+      cadence: 'QUIET',
+      expressionDepth: 'COMPACT',
+    });
+    expect(selected.reason).toBe('INCLUDED');
+    expect(selected.block?.standards.map(({ revisionId }) => revisionId)).toEqual(['b']);
+    expect(selected.block?.missingConditions).toMatchObject([{ targetRevisionId: 'b', evidenceGapId: 'gap-b' }]);
+    const challenged = selectDecisionSupport({
+      taskText: task,
+      situation,
+      standards: [
+        { ...standard('a'), gaps: [] },
+        { ...standard('b', 'TENTATIVE'), gaps: [] },
+      ],
+      relations: [{ ...challenge, targetRevisionId: 'b' }],
+      maxChars: 550,
+      generatedAtMs: 1,
+      cadence: 'QUIET',
+      expressionDepth: 'COMPACT',
+    });
+    expect(challenged.block?.standards.map(({ revisionId }) => revisionId)).toEqual(['b']);
+    expect(challenged.block?.challengeItems).toMatchObject([{ targetRevisionId: 'b', evidenceSpanId: 'challenge-span' }]);
   });
 });

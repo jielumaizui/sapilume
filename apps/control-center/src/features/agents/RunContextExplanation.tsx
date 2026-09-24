@@ -21,6 +21,7 @@ const decisionReasons: Record<NonNullable<ContextPackExplanationResponse['decisi
   INELIGIBLE_SITUATION: ['本次不是明确且唯一的选择、权衡或复核。', 'This was not a clear, single choice, trade-off, or review.'],
   NO_STRUCTURED_MATCH: ['当前没有适用的合资格结构化标准。', 'No eligible structured standard matches this situation.'],
   MATERIAL_CHALLENGE_UNAVAILABLE: ['重要反例缺少可用的精确证据，未展示标准。', 'Material challenge evidence is unavailable, so the standard was omitted.'],
+  QUIET_NO_MATERIAL_NEED: ['安静节奏下，本次没有必须主动展示的判断支持。', 'Quiet cadence found no material need to present decision support.'],
   DECISION_SUPPORT_OUTPUT_BUDGET: [
     '输出预算不足以同时保留标准与必要反例或待补条件。',
     'The output budget cannot retain the standard with its required caveats.',

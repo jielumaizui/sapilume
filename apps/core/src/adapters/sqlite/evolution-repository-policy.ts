@@ -104,6 +104,7 @@ export class SqliteEvolutionRepositoryPolicy {
       )
     )
       return 'PROGRESS';
+    if (!deleteBatch('uc_behavior_activation_authorizations', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
     if (!deleteBatch('uc_behavior_approvals', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
     if (!deleteBatch('ev_work', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
     if (!deleteBatch('ev_dependencies', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
@@ -253,7 +254,13 @@ export class SqliteEvolutionRepositoryPolicy {
         baselinePolicyRevision: number;
         baselineEvaluationId: string | null;
         suspendedEvaluationId: string | null;
-        target: 'CONTEXT_SELECTION_V1' | 'COGNITION_GUIDANCE_V1' | 'COGNITION_RETRY_BUDGET_V1' | 'SAPILUME_LLM_ROUTE_V1' | 'IMPROVEMENT_NUDGE_V1';
+        target:
+          | 'CONTEXT_SELECTION_V1'
+          | 'COGNITION_GUIDANCE_V1'
+          | 'COGNITION_RETRY_BUDGET_V1'
+          | 'SAPILUME_LLM_ROUTE_V1'
+          | 'IMPROVEMENT_NUDGE_V1'
+          | 'DECISION_SUPPORT_DELIVERY_V1';
         profileBindingDigest: string | null;
         cognitionUserMaxRounds: number | null;
         intent: 'NEW_CANDIDATE' | 'RENEW_ACTIVE' | 'REQUALIFY_SUSPENDED';

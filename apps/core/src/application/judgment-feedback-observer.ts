@@ -4,6 +4,7 @@ import type { JudgmentSignals } from '../modules/cognition/judgment-signals.js';
 import type { P5Settings } from '../modules/user-control/p5-settings.js';
 import type { JudgmentFeedbackFacts } from '../modules/cognition/judgment-signals.js';
 import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
+import type { Evolution } from '../modules/evolution/evolution.js';
 
 /** Joins canonical Run and Pack facts inside the existing feedback transaction. */
 export class JudgmentFeedbackObserver {
@@ -13,6 +14,7 @@ export class JudgmentFeedbackObserver {
     private readonly judgmentSignals: JudgmentSignals,
     private readonly settings: P5Settings,
     private readonly reviews?: JudgmentReviews,
+    private readonly evolution?: Pick<Evolution, 'recordDecisionSupportAttribution'>,
   ) {}
 
   record(input: {
@@ -40,6 +42,38 @@ export class JudgmentFeedbackObserver {
           : [],
     });
     for (const signal of facts?.signals ?? []) {
+      const standard = support?.frame.standards.find((item) => item.revisionId === signal.targetRevisionId);
+      if (
+        this.evolution !== undefined &&
+        input.exposureId !== null &&
+        support?.block !== null &&
+        support?.block !== undefined &&
+        summary !== null &&
+        support.frame.deliveryPolicy != null &&
+        standard !== undefined &&
+        facts?.reference.presentationPackId === summary?.packId
+      ) {
+        this.evolution.recordDecisionSupportAttribution({
+          packId: summary.packId,
+          blockId: support.block.blockId,
+          runId: input.runId,
+          exposureId: input.exposureId,
+          standardRevisionId: signal.targetRevisionId,
+          referenceId: signal.referenceId,
+          signalId: signal.signalId,
+          signalKind: signal.kind,
+          policyCandidateId: support.frame.deliveryPolicy.candidateId,
+          policyEvaluationId: support.frame.deliveryPolicy.evaluationId,
+          policyRevision: support.frame.deliveryPolicy.policyRevision,
+          bundleDigest: support.frame.deliveryPolicy.bundleDigest,
+          targetDigest: support.frame.deliveryPolicy.targetDigest,
+          eligibilitySnapshot: {
+            baseMaturity: standard.baseMaturity,
+            contested: standard.contested,
+            reviewDue: standard.reviewDue,
+          },
+        });
+      }
       if (signal.kind === 'REJECTS_STANDARD') {
         this.reviews?.observeMaterialChallenge({ judgmentRevisionId: signal.targetRevisionId, evidenceSpanId: signal.userEvidenceSpanId });
       }

@@ -30,6 +30,7 @@ export function persistDecisionSupportFrame(db: SqliteDatabase, prepared: Prepar
     maxItems: prepared.request.maxItems,
     p5Revision: decision.p5Revision,
     decisionSupportRevision: decision.decisionSupportRevision,
+    deliveryPolicy: decision.deliveryPolicy,
     requestLineageRef: prepared.requestIdentity,
     standards:
       block?.standards.map(({ cognitionId, revisionId, situationEvidenceKey, eligibility, baseMaturity, contested, reviewDue }) => ({

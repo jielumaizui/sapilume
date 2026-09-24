@@ -40,7 +40,7 @@ describe('data generation materializer', () => {
       migrationsDir: defaultMigrationsDir,
       platform: 'darwin',
     });
-    expect(result.schemaVersion).toBe(49);
+    expect(result.schemaVersion).toBe(50);
     expect(readdirSync(result.dataDir)).toEqual(['data-generation-owner.scj1', 'sapilume.db']);
     // POSIX attests the exact 0o600; Windows synthesizes 0o666 for an owner-writable file.
     expect(Number(lstatSync(join(result.dataDir, 'sapilume.db'), { bigint: true }).mode & 0o777n)).toBe(process.platform === 'win32' ? 0o666 : 0o600);

@@ -13,6 +13,7 @@ export interface BehaviorApprovalRecord {
 export interface BehaviorApprovalRepository {
   findByCommand(commandId: string): BehaviorApprovalRecord | null;
   insert(record: BehaviorApprovalRecord): void;
+  authorizeManual(record: BehaviorApprovalRecord, authorizationId: string): void;
 }
 
 export class BehaviorApproval {
@@ -24,5 +25,9 @@ export class BehaviorApproval {
 
   record(record: BehaviorApprovalRecord): void {
     this.repository.insert(record);
+  }
+
+  authorizeManual(record: BehaviorApprovalRecord, authorizationId: string): void {
+    this.repository.authorizeManual(record, authorizationId);
   }
 }

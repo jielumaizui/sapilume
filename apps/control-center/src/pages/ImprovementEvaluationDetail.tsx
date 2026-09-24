@@ -96,6 +96,9 @@ export function EvaluationDetail({
   const candidateRouteProfile = candidate?.llm.profileRef ?? null;
   const candidateNudgeMode = candidate?.nudge.mode ?? null;
   const nudge = detail.evaluation.target === 'IMPROVEMENT_NUDGE_V1';
+  const delivery = detail.evaluation.target === 'DECISION_SUPPORT_DELIVERY_V1';
+  const candidateDelivery = candidate !== null && 'decisionSupportDelivery' in candidate ? candidate.decisionSupportDelivery : null;
+  const baselineDelivery = baseline !== null && 'decisionSupportDelivery' in baseline ? baseline.decisionSupportDelivery : null;
   const renewalEvaluation = detail.evaluation.intent === 'RENEW_ACTIVE';
   const retry = detail.evaluation.target === 'COGNITION_RETRY_BUDGET_V1' && !renewalEvaluation;
   const shadow = detail.evaluation.mode === 'SHADOW' ? shadowResult(detail.evaluation.result) : null;
@@ -104,10 +107,23 @@ export function EvaluationDetail({
   return (
     <section className={primitives.surfaceCard} aria-labelledby="improvement-detail">
       <h2 id="improvement-detail">
-        {label(renewalEvaluation ? 'renewalTitle' : nudge ? 'nudgeEvaluation' : retry ? 'retryTitle' : 'blindTitle')} · {stateLabel(selectedState)}
+        {delivery
+          ? locale === 'zh'
+            ? '判断支持交付评价'
+            : 'Decision-support delivery evaluation'
+          : label(renewalEvaluation ? 'renewalTitle' : nudge ? 'nudgeEvaluation' : retry ? 'retryTitle' : 'blindTitle')}{' '}
+        · {stateLabel(selectedState)}
       </h2>
       <p className={primitives.hint}>
-        {label(nudge ? 'nudgeSmallSample' : renewalEvaluation ? 'renewalExplanation' : retry ? 'retryExplanation' : 'blindExplanation')}
+        {delivery
+          ? selectedState === 'INSUFFICIENT'
+            ? locale === 'zh'
+              ? '候选已冻结，等待后续独立会话的明确反馈；尚不能激活。'
+              : 'Candidate frozen; a later independent session with explicit feedback is still required before activation.'
+            : locale === 'zh'
+              ? '一次只改变展示节奏或深度；用户设置和包络始终优先。'
+              : 'Only cadence or depth changes at once; user settings and the envelope always take precedence.'
+          : label(nudge ? 'nudgeSmallSample' : renewalEvaluation ? 'renewalExplanation' : retry ? 'retryExplanation' : 'blindExplanation')}
       </p>
       <p>
         {label('sampleDenominator')
@@ -400,9 +416,10 @@ export function EvaluationDetail({
       {selectedState !== 'PASS' ||
       detail.evaluation.validUntilMs <= Date.now() ||
       (detail.evaluation.target === 'CONTEXT_SELECTION_V1' && (candidateBudget === null || detail.evaluation.baselineBudgetPercent === null)) ||
+      (delivery && candidateDelivery?.state !== 'ENABLED') ||
       (detail.evaluation.target === 'SAPILUME_LLM_ROUTE_V1'
         ? candidateRouteProfile === null
-        : detail.evaluation.target !== 'CONTEXT_SELECTION_V1' && !nudge && candidateCognition === null) ||
+        : detail.evaluation.target !== 'CONTEXT_SELECTION_V1' && !nudge && !delivery && candidateCognition === null) ||
       (nudge && candidateNudgeMode === null) ||
       overview?.policy === null ||
       overview === null ? null : (
@@ -413,6 +430,17 @@ export function EvaluationDetail({
           ) : nudge ? (
             <p>
               {label('nudgeLimit')}: {label(candidateNudgeMode === 'QUIET' ? 'nudgeQuiet' : 'nudgeNormal')}
+            </p>
+          ) : delivery && candidateDelivery?.state === 'ENABLED' ? (
+            <p>
+              {locale === 'zh' ? '交付策略' : 'Delivery policy'}:{' '}
+              {baselineDelivery?.state === 'ENABLED'
+                ? `${baselineDelivery.cadence} / ${baselineDelivery.expressionDepth}`
+                : locale === 'zh'
+                  ? '未由用户启用'
+                  : 'Not enabled by the user'}
+              {' → '}
+              {candidateDelivery.cadence} / {candidateDelivery.expressionDepth}
             </p>
           ) : detail.evaluation.target === 'COGNITION_GUIDANCE_V1' ? (
             <div>

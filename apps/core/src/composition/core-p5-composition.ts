@@ -15,7 +15,9 @@ import { SqliteCognitionJudgmentReviewStore } from '../adapters/sqlite/cognition
 import { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
 import { SqliteContextReviewRenderStore } from '../adapters/sqlite/context-review-render-store.js';
 import { SqliteP5InterventionBudget } from '../adapters/sqlite/p5-intervention-budget.js';
+import { SqliteDecisionSupportEnvelopeRepository } from '../adapters/sqlite/decision-support-envelope-repository.js';
 import { JudgmentReviewCommands } from '../application/judgment-review-commands.js';
+import { DecisionSupportEnvelopeCommand } from '../application/decision-support-envelope-command.js';
 import type { CognitionLexicalReceiptSink } from '../modules/cognition/cognition-contract.js';
 import type { CognitionModelResolution } from '../modules/cognition/cognition-persistence-contract.js';
 import { JudgmentStandards } from '../modules/cognition/judgment-standards.js';
@@ -24,6 +26,7 @@ import { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { P5Settings } from '../modules/user-control/p5-settings.js';
+import { DecisionSupportEnvelope } from '../modules/user-control/decision-support-envelope.js';
 import { ExternalSearchProfileOwner } from '../modules/user-control/external-search-profile.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
@@ -60,6 +63,7 @@ export function buildP5Stack(input: {
   readonly externalEvidenceSearch: ExternalEvidenceSearchCommand;
   readonly externalEvidenceSearchWork: ExternalEvidenceSearchWork;
   readonly externalEvidencePlans: SqliteCognitionExternalEvidencePlanStore;
+  readonly decisionSupportEnvelope: DecisionSupportEnvelopeCommand;
 } {
   const gaps = new SqliteCognitionEvidenceGapStore(input.database);
   const externalEvidencePlans = new SqliteCognitionExternalEvidencePlanStore(input.database);
@@ -169,6 +173,14 @@ export function buildP5Stack(input: {
     fetch: new GuardedPublicWebFetchAdapter(input.publicWebTransport, input.officeParser),
   });
   return {
+    decisionSupportEnvelope: new DecisionSupportEnvelopeCommand({
+      db: input.database,
+      owner: new DecisionSupportEnvelope(new SqliteDecisionSupportEnvelopeRepository(input.database), input.userControl.getState().userId),
+      sourceEvidence: input.sourceEvidence,
+      dataLifecycle: input.dataLifecycle,
+      settings: input.p5Settings,
+      userId: () => input.userControl.getState().userId,
+    }),
     judgmentStandards,
     judgmentSignals: new JudgmentSignals(input.sourceEvidence, judgmentStandards, new SqliteCognitionJudgmentSignalStore(input.database)),
     judgmentReviews,

@@ -10,12 +10,13 @@ import { assessGuidanceJudgments } from './cognition-guidance-gate.js';
 import { assessContextAcceptability } from './context-acceptability-gate.js';
 import { pairedCalibration } from './evolution-calibration.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
-import { EvolutionRouteLifecycle } from './evolution-route-lifecycle.js';
+import { EvolutionDecisionSupport } from './evolution-decision-support.js';
 import type { CognitionPolicySnapshot } from '../cognition/cognition-policy-port.js';
+import type { EvolutionRepository } from './evolution-persistence-contract.js';
 
 export { EvolutionCommandConflict, ModelRouteBusy } from './evolution-comparison.js';
 
-export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParticipant {
+export class Evolution extends EvolutionDecisionSupport implements OwnerWorkParticipant {
   attentionFacts() {
     const programme = this.repository.findProgramme(this.userId);
     if (programme === null) return { policy: null, input: null };
@@ -46,7 +47,9 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
     const overview = super.overview();
     const nowMs = Date.now();
     const suspended =
-      overview.policy?.state === 'SUSPENDED' && overview.policy.activeCandidateId !== null && overview.policy.activeApprovalId !== null
+      overview.policy?.state === 'SUSPENDED' &&
+      overview.policy.activeCandidateId !== null &&
+      (overview.policy.activeAuthorizationId ?? overview.policy.activeApprovalId) !== null
         ? this.repository.modelRouteAsset(overview.policy.activeCandidateId)
         : null;
     const retiredRoute =
@@ -95,13 +98,22 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
   }
 
   activeContextPolicy(nowMs: number) {
-    return this.eligibleContextPolicy(nowMs, false);
+    try {
+      return this.eligibleContextPolicy(nowMs, false);
+    } catch {
+      return null;
+    }
   }
 
   snapshotCognitionPolicyForOperation(nowMs: number): CognitionPolicySnapshot | null {
     const programme = this.repository.findProgramme(this.userId);
     if (programme !== null) this.suspendChangedCognitionPolicy(programme.programmeId, nowMs);
-    const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
+    let active: ReturnType<EvolutionRepository['activeBehaviorPolicy']>;
+    try {
+      active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
+    } catch {
+      return null;
+    }
     if (active === null) return null;
     const cognition = active.bundle.cognition;
     if (cognition.guidanceText === '' && cognition.maxRetryRounds === null) return null;
@@ -137,15 +149,23 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
   }
 
   snapshotContextPolicyForRun(nowMs: number) {
-    return this.repository.transact(() => this.eligibleContextPolicy(nowMs, true));
+    try {
+      return this.repository.transact(() => this.eligibleContextPolicy(nowMs, true));
+    } catch {
+      return null;
+    }
   }
 
   frozenContextPolicy(candidateId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number) {
-    const policy = this.repository.frozenContextPolicy(this.userId, candidateId, evaluationId, validityGeneration, payloadDigest, nowMs);
-    const bundle = this.repository.frozenBehaviorPolicy(this.userId, candidateId, evaluationId, validityGeneration, payloadDigest, nowMs);
-    return policy !== null && bundle !== null && this.contextPolicyQaStatus(evaluationId, bundle) === 'QUALIFIED'
-      ? { ...policy, qaPayloadDigest: contextQaDigest(bundle) }
-      : null;
+    try {
+      const policy = this.repository.frozenContextPolicy(this.userId, candidateId, evaluationId, validityGeneration, payloadDigest, nowMs);
+      const bundle = this.repository.frozenBehaviorPolicy(this.userId, candidateId, evaluationId, validityGeneration, payloadDigest, nowMs);
+      return policy !== null && bundle !== null && this.contextPolicyQaStatus(evaluationId, bundle) === 'QUALIFIED'
+        ? { ...policy, qaPayloadDigest: contextQaDigest(bundle) }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   async qualifySuspendedContextQa(input: {
@@ -219,6 +239,7 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
       const candidate = this.repository.activationCandidate(this.userId, input.evaluationId);
       if (
         candidate === null ||
+        candidate.target === 'DECISION_SUPPORT_DELIVERY_V1' ||
         candidate.candidateId !== policy.activeCandidateId ||
         candidate.programmeId !== programme.programmeId ||
         candidate.restoreEpoch !== this.repository.currentRestoreEpoch() ||
@@ -229,7 +250,7 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
       )
         throw new EvolutionCommandConflict();
       const approvalId = randomUUID();
-      this.approvals.record({
+      const approval = {
         approvalId,
         commandId: input.commandId,
         userId: this.userId,
@@ -239,7 +260,9 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
         expectedRevisionsJson: JSON.stringify({ policy: policy.revision, evaluation: candidate.evaluationRevision, restoreEpoch: candidate.restoreEpoch }),
         previousRefJson: JSON.stringify({ candidateId: policy.previousCandidateId, evaluationId: policy.previousEvaluationId }),
         approvedAtMs: nowMs,
-      });
+      };
+      this.approvals.record(approval);
+      this.approvals.authorizeManual(approval, approvalId);
       if (
         !this.repository.resumeContextPolicy({
           programmeId: programme.programmeId,
@@ -247,6 +270,7 @@ export class Evolution extends EvolutionRouteLifecycle implements OwnerWorkParti
           candidateId: candidate.candidateId,
           expectedPolicyRevision: policy.revision,
           approvalId,
+          authorizationId: approvalId,
           nowMs,
         })
       )

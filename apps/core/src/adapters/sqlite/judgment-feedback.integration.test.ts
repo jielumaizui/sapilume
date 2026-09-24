@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ExternalEvidenceRequestResponseSchema } from '../loopback-http/contracts/judgment.js';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
@@ -14,6 +14,7 @@ import { freePort, loopbackHttp as http } from '../../test-support/core-start-fi
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { SqliteCognitionJudgmentSignalStore } from './cognition-judgment-signal-store.js';
 import { SqliteCognitionExternalEvidencePlanStore } from './cognition-external-evidence-plan-store.js';
+import { decisionSupportEnvelopeApprovalText } from '../../application/decision-support-envelope-command.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -21,6 +22,7 @@ const cores: RunningCore[] = [];
 afterEach(async () => {
   while (cores.length > 0) await cores.pop()!.close();
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
+  vi.restoreAllMocks();
 });
 
 async function fixture() {
@@ -115,6 +117,169 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     }).standard;
     return { ...fixtureResult, standard };
   }
+
+  it('advances only after independent delivered feedback and rolls back on explicit harm', async () => {
+    let nowMs = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => nowMs);
+    const { core, connection, standard } = await enabledStandard(true);
+    const userId = core.stack.userControl.getState().userId;
+    const secondText = 'I check license obligations and security patch cadence when choosing a cloud provider.';
+    const second = core.stack.judgmentStandards.create({
+      commandId: randomUUID(),
+      normativeText: secondText,
+      payload: {
+        ...standard.payload,
+        trigger: {
+          decisionDomain: 'cloud provider',
+          situationSummary: 'Choose a cloud provider',
+          requiredCues: ['license obligations', 'security patch cadence'],
+          excludedCues: [],
+        },
+        applicability: { ...standard.payload.applicability, summary: 'cloud provider', objects: ['provider'] },
+      },
+      temporalValidity: { kind: 'STANDING' },
+      materialApplicabilityCovered: true,
+      expectedP5Revision: 1,
+      expectedJudgmentStandardFormationRevision: 1,
+      expectedRestoreEpoch: 0,
+    }).standard;
+    const contextGrant = core.stack.dataLifecycle.grantUse({
+      useKind: 'CONTEXT_DELIVERY',
+      userId,
+      scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
+    });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    const programmeId = core.stack.evolution.summary().programmeId!;
+    core.stack.dataLifecycle.grantUse({
+      useKind: 'EVOLUTION_ANALYSIS',
+      userId,
+      scope: exactDataUseScope({ operation: programmeId, agent: connection.agentRegistrationId }),
+    });
+    const scope = {
+      maxCadence: 'NORMAL' as const,
+      maxExpressionDepth: 'COMPACT' as const,
+      allowAutoActivationWithinEnvelope: true,
+      interventionBudgetRevisionRef: 1 as const,
+    };
+    core.stack.decisionSupportEnvelope.approve({
+      commandId: randomUUID(),
+      scope,
+      approvalText: decisionSupportEnvelopeApprovalText(scope),
+      expectedGeneration: 0,
+      expectedP5Revision: 1,
+      expectedDecisionSupportRevision: 1,
+    });
+    await drainMaintenance(core);
+    const deliver = async (target: typeof standard, taskText: string) => {
+      const turnId = randomUUID();
+      const sessionId = randomUUID();
+      const connectorInstallationId = 'p5-07-delivery';
+      const result = await core.stack.agentRuntime.requestContextForRun(
+        {
+          turnId,
+          nativeTurnId: turnId,
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId,
+          agentSessionGeneration: 1,
+          nativeSessionId: sessionId,
+          userId,
+          contextPermissionGeneration: contextGrant.generation,
+          deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
+          taskText,
+          currentCwd: null,
+          signal: new AbortController().signal,
+        },
+        () => 'ALLOWED',
+      );
+      if ('transient' in result || result.delivery.outcome !== 'PREPARED') throw new Error(`P5-07 delivery failed: ${JSON.stringify(result)}`);
+      const pack = core.stack.db.get<{ pack_id: string }>('SELECT pack_id FROM ct_context_packs WHERE run_id = ?', result.record.runId);
+      if (pack === undefined) throw new Error('P5-07 Pack missing');
+      const support = core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport;
+      expect(support?.frame.standards.map((item) => item.revisionId)).toContain(target.revisionId);
+      if (support?.block === null || support?.block === undefined) throw new Error('P5-07 block missing');
+      expect(
+        core.stack.agentRuntime.reportContextHandoff({
+          agentRegistrationId: connection.agentRegistrationId,
+          connectorInstallationId,
+          nativeSessionId: sessionId,
+          nativeTurnId: turnId,
+          runId: result.record.runId,
+          exposureId: result.delivery.exposureId,
+          reportId: randomUUID(),
+          handoff: 'REPORTED',
+          observedAtMs: nowMs,
+        }),
+      ).toMatchObject({ handoff: 'REPORTED' });
+      expect(core.stack.context.recordDecisionRender({ packId: pack.pack_id, blockId: support.block.blockId, rendererGeneration: 1 })).toBe('RECORDED');
+      const feedback = (text: string) =>
+        core.stack.runFeedback.record({ userId, runId: result.record.runId, exposureId: result.delivery.exposureId, commandId: randomUUID(), text });
+      return { feedback, support };
+    };
+    const first = await deliver(standard, 'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.');
+    expect(first.feedback('刚才展示的这条规则有用').judgmentAttribution?.kind).toBe('REPORTS_USEFUL');
+    nowMs += 8 * 86_400_000;
+    const secondDelivery = await deliver(second, 'Should I choose cloud provider Alpha or Beta? Check license obligations and security patch cadence.');
+    expect(secondDelivery.feedback('刚才展示的这条规则有用').judgmentAttribution?.kind).toBe('REPORTS_USEFUL');
+    nowMs += 8 * 86_400_000;
+    const third = await deliver(standard, 'Should I choose production dependency Gamma or Delta? Check maintenance history and exit cost.');
+    expect(third.feedback('刚才展示的这条规则有用').judgmentAttribution?.kind).toBe('REPORTS_USEFUL');
+    expect(core.stack.evolution.scanFeedback(nowMs).state).toBe('SCANNED');
+    const frozen = core.stack.db.get<{ evaluation_id: string; state: string }>(
+      "SELECT evaluation_id, state FROM ev_evaluations WHERE target = 'DECISION_SUPPORT_DELIVERY_V1'",
+    );
+    expect(frozen?.state).toBe('INSUFFICIENT');
+    expect(core.stack.db.get('SELECT active_candidate_id FROM ev_policy_state WHERE programme_id = ?', programmeId)).toEqual({ active_candidate_id: null });
+    nowMs += 8 * 86_400_000;
+    const holdout = await deliver(second, 'Should I choose cloud provider Gamma or Delta? Check license obligations and security patch cadence.');
+    expect(holdout.feedback('刚才展示的这条规则有用').judgmentAttribution?.kind).toBe('REPORTS_USEFUL');
+    expect(core.stack.evolution.scanFeedback(nowMs).state).toBe('SCANNED');
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', frozen!.evaluation_id)).toEqual({ state: 'PASS' });
+    expect(core.stack.db.all('SELECT split, unit_id FROM ev_evaluation_units WHERE evaluation_id = ?', frozen!.evaluation_id)).toHaveLength(4);
+    expect(core.stack.db.get('SELECT kind FROM uc_behavior_activation_authorizations WHERE evaluation_id = ?', frozen!.evaluation_id)).toEqual({
+      kind: 'AUTOMATION_ENVELOPE_DERIVATION',
+    });
+    expect(core.stack.evolution.activeDecisionSupportDelivery(nowMs)).toMatchObject({
+      cadence: 'QUIET',
+      expressionDepth: 'COMPACT',
+      evaluationId: frozen!.evaluation_id,
+    });
+    for (const [target, task] of [
+      [standard, 'Should I choose production dependency Epsilon or Zeta? Check maintenance history and exit cost.'],
+      [second, 'Should I choose cloud provider Epsilon or Zeta? Check license obligations and security patch cadence.'],
+      [standard, 'Should I choose production dependency Eta or Theta? Check maintenance history and exit cost.'],
+    ] as const) {
+      nowMs += 8 * 86_400_000;
+      const presentation = await deliver(target, task);
+      expect(presentation.feedback('刚才展示的这条规则有用，希望下次更早提醒').judgmentAttribution?.kind).toBe('REQUESTS_EARLIER');
+    }
+    expect(core.stack.evolution.scanFeedback(nowMs).state).toBe('SCANNED');
+    const upward = core.stack.db.get<{ evaluation_id: string; state: string }>(
+      "SELECT evaluation_id, state FROM ev_evaluations WHERE target = 'DECISION_SUPPORT_DELIVERY_V1' ORDER BY created_at_ms DESC LIMIT 1",
+    );
+    expect(upward?.state).toBe('INSUFFICIENT');
+    nowMs += 8 * 86_400_000;
+    const later = await deliver(second, 'Should I choose cloud provider Eta or Theta? Check license obligations and security patch cadence.');
+    expect(later.feedback('刚才展示的这条规则有用，希望下次更早提醒').judgmentAttribution?.kind).toBe('REQUESTS_EARLIER');
+    expect(core.stack.evolution.scanFeedback(nowMs).state).toBe('SCANNED');
+    expect(core.stack.evolution.activeDecisionSupportDelivery(nowMs)).toMatchObject({ cadence: 'NORMAL', evaluationId: upward!.evaluation_id });
+    const lowerScope = { ...scope, maxCadence: 'QUIET' as const };
+    core.stack.decisionSupportEnvelope.approve({
+      commandId: randomUUID(),
+      scope: lowerScope,
+      approvalText: decisionSupportEnvelopeApprovalText(lowerScope),
+      expectedGeneration: 1,
+      expectedP5Revision: 1,
+      expectedDecisionSupportRevision: 1,
+    });
+    expect(core.stack.evolution.activeDecisionSupportDelivery(nowMs)).toMatchObject({ cadence: 'QUIET', evaluationId: upward!.evaluation_id });
+    expect(later.feedback('刚才展示的这条规则太频繁').judgmentAttribution?.kind).toBe('REPORTS_TOO_FREQUENT');
+    expect(core.stack.db.get('SELECT state, active_evaluation_id FROM ev_policy_state WHERE programme_id = ?', programmeId)).toEqual({
+      state: 'BASELINE',
+      active_evaluation_id: null,
+    });
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', upward!.evaluation_id)).toEqual({ state: 'INVALIDATED' });
+    expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
 
   it('records a direct USER quote once without copying its body or inventing a presentation', async () => {
     const { core, run, standard } = await enabledStandard();
@@ -325,6 +490,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     if (pack === undefined) throw new Error('real Context Pack missing');
     const support = core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport;
     expect(support?.frame.standards.map((item) => item.revisionId)).toEqual([standard.revisionId]);
+    expect(support?.frame.deliveryPolicy).toMatchObject({ cadence: 'QUIET', expressionDepth: 'COMPACT' });
     const deliveries = new SqliteCognitionExternalEvidencePlanStore(core.stack.db);
     expect(deliveries.readDeliveredSituations(standard.revisionId, Date.now())).toEqual([]);
     expect(
@@ -381,6 +547,12 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(attributed.judgmentReference).toMatchObject({ targetRevisionId: standard.revisionId, presentationPackId: pack.pack_id });
     expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_judgment_signals')).toEqual({ count: 3 });
     expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_user_reference_facts')).toEqual({ count: 4 });
+    expect(core.stack.db.get('SELECT pack_id, standard_revision_id, signal_id, render_receipt_pack_id FROM ev_decision_support_attributions')).toMatchObject({
+      pack_id: pack.pack_id,
+      standard_revision_id: standard.revisionId,
+      signal_id: attributed.judgmentAttribution?.signalId,
+      render_receipt_pack_id: pack.pack_id,
+    });
     const signals = new JudgmentSignals(core.stack.sourceEvidence, core.stack.judgmentStandards, new SqliteCognitionJudgmentSignalStore(core.stack.db));
     const proposalSignalCount = (evidenceSpanIds: readonly string[]) =>
       signals.canonicalDirectSignalCount({

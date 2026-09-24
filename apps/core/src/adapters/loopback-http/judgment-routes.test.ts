@@ -1,20 +1,16 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { createServer, request as httpsRequest, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PublicWebTransport } from '../external-search/public-web-transport.js';
 import type { ModelTransport } from '../cognition-model/openai-compatible-adapter.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { openControlCenter } from '../../composition/control-center-launcher.js';
-import { type RunningCore, startCore } from '../../composition/root.js';
-import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
+import type { RunningCore } from '../../composition/root.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
-import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
+import { loopbackHttp as http } from '../../test-support/core-start-fixture.js';
+import { startJudgmentHttpFixture } from '../../test-support/judgment-http-fixture.js';
 import { loopbackHttpsCertificate } from '../../test-support/loopback-https.js';
-import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -46,53 +42,8 @@ afterEach(async () => {
   if (failures.length > 0) throw new AggregateError(failures, 'judgment HTTP fixture cleanup failed');
 });
 
-async function fixture(publicWebTransport?: PublicWebTransport, modelTransport?: ModelTransport) {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-judgment-http-'));
-  roots.push(root);
-  const dataDir = join(root, 'data');
-  const uiDir = join(root, 'ui');
-  mkdirSync(uiDir, { recursive: true });
-  writeFileSync(join(uiDir, 'index.html'), '<!doctype html><title>Sapilume</title>');
-  const platform = new FakePlatformAdapter(dataDir);
-  const core = await startCore({
-    dataDir,
-    uiDir,
-    platform,
-    port: await freePort(),
-    autoOpen: false,
-    publicWebTransport,
-    modelTransport,
-    ...ISOLATED_AGENT_PROBES,
-  });
-  cores.push(core);
-  const canonical = new URL(core.url);
-  const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
-  const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
-  if (ticket === null) throw new Error('missing browser ticket');
-  const bootstrap = await http({
-    port: core.port,
-    path: '/api/v1/session/bootstrap',
-    method: 'POST',
-    headers: { host: canonical.host, origin: canonical.origin, 'content-type': 'application/json' },
-    body: JSON.stringify({ ticket }),
-  });
-  const session = JSON.parse(bootstrap.body) as { sessionToken: string; csrfToken: string };
-  const readHeaders = {
-    host: canonical.host,
-    origin: canonical.origin,
-    'x-sapilume-web-session': session.sessionToken,
-  };
-  return {
-    core,
-    platform,
-    readHeaders,
-    commandHeaders: {
-      ...readHeaders,
-      'content-type': 'application/json',
-      'x-sapilume-csrf': session.csrfToken,
-    },
-  };
-}
+const fixture = (publicWebTransport?: PublicWebTransport, modelTransport?: ModelTransport) =>
+  startJudgmentHttpFixture(roots, cores, publicWebTransport, modelTransport);
 
 const payload = {
   trigger: {
@@ -128,6 +79,57 @@ async function post(core: RunningCore, headers: Record<string, string>, path: st
 }
 
 describe('judgment standard routes', () => {
+  it('captures one exact USER approval for a bounded decision-support envelope and revokes without changing switches', async () => {
+    const { core, readHeaders, commandHeaders } = await fixture();
+    const initial = await http({ port: core.port, path: '/api/v1/p5/decision-support/envelope', headers: readHeaders });
+    expect(JSON.parse(initial.body)).toBeNull();
+    expect(
+      await post(core, commandHeaders, '/api/v1/p5/settings', {
+        p5Enabled: true,
+        judgmentStandardFormationEnabled: false,
+        expectedP5Revision: 0,
+        expectedJudgmentStandardFormationRevision: 0,
+        decisionSupportEnabled: true,
+        expectedDecisionSupportRevision: 0,
+      }),
+    ).toMatchObject({ status: 200, body: { p5Revision: 1, decisionSupportRevision: 1 } });
+    const scope = {
+      maxCadence: 'NORMAL',
+      maxExpressionDepth: 'COMPACT',
+      allowAutoActivationWithinEnvelope: true,
+      interventionBudgetRevisionRef: 1,
+    };
+    const preview = await post(core, commandHeaders, '/api/v1/p5/decision-support/envelope/approval-text', { scope, locale: 'en' });
+    expect(preview).toMatchObject({ status: 200, body: { approvalText: expect.stringMatching(/^I authorize Sapilume.*NORMAL/u) } });
+    const command = {
+      commandId: randomUUID(),
+      approvalText: preview.body.approvalText,
+      scope,
+      expectedGeneration: 0,
+      expectedP5Revision: 1,
+      expectedDecisionSupportRevision: 1,
+    };
+    expect(await post(core, { ...readHeaders, 'content-type': 'application/json' }, '/api/v1/p5/decision-support/envelope', command)).toMatchObject({
+      status: 403,
+    });
+    expect(await post(core, commandHeaders, '/api/v1/p5/decision-support/envelope', { ...command, approvalText: 'I approve anything' })).toMatchObject({
+      status: 409,
+      body: { error: { code: 'DECISION_SUPPORT_ENVELOPE_CONFLICT' } },
+    });
+    const approved = await post(core, commandHeaders, '/api/v1/p5/decision-support/envelope', command);
+    expect(approved).toMatchObject({ status: 200, body: { generation: 1, maxCadence: 'NORMAL', allowAutoActivationWithinEnvelope: true } });
+    expect(await post(core, commandHeaders, '/api/v1/p5/decision-support/envelope', command)).toEqual(approved);
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM uc_decision_support_envelopes')).toEqual({ count: 1 });
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM se_user_command_receipts WHERE command_id = ?', command.commandId)).toEqual({ count: 1 });
+    const revoked = await post(core, commandHeaders, '/api/v1/p5/decision-support/envelope/revoke', { expectedGeneration: 1 });
+    expect(revoked).toMatchObject({ status: 200, body: { generation: 1, revokedAtMs: expect.any(Number) } });
+    expect(await post(core, commandHeaders, '/api/v1/p5/decision-support/envelope/revoke', { expectedGeneration: 1 })).toMatchObject({ status: 409 });
+    expect(JSON.parse((await http({ port: core.port, path: '/api/v1/p5/settings', headers: readHeaders })).body)).toMatchObject({
+      p5Enabled: true,
+      decisionSupportEnabled: true,
+    });
+  });
+
   it('keeps session, CSRF, settings, direct creation, Hive inspection and correction on one public chain', async () => {
     const { core, readHeaders, commandHeaders } = await fixture();
     const anonymous = await http({
@@ -1102,8 +1104,19 @@ describe('external evidence search execution routes', () => {
       planDigest: partialPlan.canonicalDigest,
     });
     expect(partialStarted).toMatchObject({ status: 200, body: { status: 'QUEUED' } });
-    expect(await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })).toBeGreaterThan(0);
-    expect(core.stack.db.get('SELECT state FROM cg_evidence_gaps WHERE gap_id = ?', partialGap.gapId)).toEqual({ state: 'PARTIALLY_ADDRESSED' });
+    await vi.waitFor(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        const operation = await http({
+          port: core.port,
+          path: `/api/v1/p5/external-search/operations/${partialStarted.body.operationId}`,
+          headers: readHeaders,
+        });
+        expect(JSON.parse(operation.body)).toMatchObject({ status: 'COMPLETED' });
+        expect(core.stack.db.get('SELECT state FROM cg_evidence_gaps WHERE gap_id = ?', partialGap.gapId)).toEqual({ state: 'PARTIALLY_ADDRESSED' });
+      },
+      { timeout: 5_000 },
+    );
     expect(
       core.stack.db.get('SELECT state, reason_code FROM cg_external_evidence_settlements WHERE operation_id = ?', partialStarted.body.operationId as string),
     ).toEqual({

@@ -316,6 +316,15 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
       repository: new SqliteContextRepository(contextDatabase),
       interventionBudget: { reserve: () => true },
       p5Settings: { read: () => ({ p5Enabled: false, p5Revision: 0, decisionSupportEnabled: false, decisionSupportRevision: 0 }) },
+      decisionSupportDeliveryPolicy: () => ({
+        cadence: 'QUIET',
+        expressionDepth: 'COMPACT',
+        candidateId: null,
+        evaluationId: null,
+        policyRevision: 0,
+        bundleDigest: null,
+        targetDigest: 'a'.repeat(64),
+      }),
       judgmentStandards: {
         isStructuredRevision: (revisionId) => new SqliteJudgmentStandardStore(contextDatabase).isStructuredRevision(revisionId),
         read: () => null,

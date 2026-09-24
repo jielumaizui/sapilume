@@ -11,6 +11,10 @@ import {
   EvolutionEvaluationCancelResponseSchema,
   type EvolutionEvaluationCreateCommand,
   EvolutionEvaluationCreateResponseSchema,
+  type EvolutionDecisionHoldoutCommand,
+  EvolutionDecisionHoldoutResponseSchema,
+  type EvolutionDecisionAutoActivateCommand,
+  EvolutionDecisionAutoActivateResponseSchema,
   type EvolutionGrantCommand,
   EvolutionGrantResponseSchema,
   type EvolutionJudgmentCommand,
@@ -74,6 +78,20 @@ export class EvolutionClient {
   createEvaluation(input: EvolutionEvaluationCreateCommand) {
     return this.transport.enqueueCommand('evolution', async () =>
       EvolutionEvaluationCreateResponseSchema.parse(await this.transport.command('/api/v1/evolution/evaluations', input)),
+    );
+  }
+
+  evaluateDecisionHoldout(evaluationId: string, input: EvolutionDecisionHoldoutCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionDecisionHoldoutResponseSchema.parse(
+        await this.transport.command(`/api/v1/evolution/evaluations/${encodeURIComponent(evaluationId)}/decision-holdout`, input),
+      ),
+    );
+  }
+
+  activateDecisionAutomatically(input: EvolutionDecisionAutoActivateCommand) {
+    return this.transport.enqueueCommand('evolution', async () =>
+      EvolutionDecisionAutoActivateResponseSchema.parse(await this.transport.command('/api/v1/evolution/decision-auto-activate', input)),
     );
   }
 

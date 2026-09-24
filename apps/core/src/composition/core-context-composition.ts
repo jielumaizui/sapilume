@@ -12,6 +12,7 @@ export function buildContext(input: {
   readonly database: SqliteDatabase;
   readonly repository: SqliteContextRepository;
   readonly p5Settings: P5Settings;
+  readonly decisionSupportDeliveryPolicy: ContextDependencies['decisionSupportDeliveryPolicy'];
   readonly judgmentStandards: JudgmentStandards;
   readonly judgmentSignals: JudgmentSignals;
   readonly userControl: UserControl;
@@ -24,6 +25,7 @@ export function buildContext(input: {
     repository: input.repository,
     interventionBudget: new SqliteP5InterventionBudget(input.database),
     p5Settings: input.p5Settings,
+    decisionSupportDeliveryPolicy: input.decisionSupportDeliveryPolicy,
     judgmentStandards: input.judgmentStandards,
     judgmentSignals: input.judgmentSignals,
     activeLlmProfile: () => {

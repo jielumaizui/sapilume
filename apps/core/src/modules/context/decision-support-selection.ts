@@ -47,7 +47,13 @@ export interface DecisionSupportSelection {
   readonly block: DecisionSupportBlock | null;
   readonly text: string;
   readonly shortlistRevisionIds: readonly string[];
-  readonly reason: 'INELIGIBLE_SITUATION' | 'NO_STRUCTURED_MATCH' | 'MATERIAL_CHALLENGE_UNAVAILABLE' | 'DECISION_SUPPORT_OUTPUT_BUDGET' | 'INCLUDED';
+  readonly reason:
+    | 'INELIGIBLE_SITUATION'
+    | 'NO_STRUCTURED_MATCH'
+    | 'MATERIAL_CHALLENGE_UNAVAILABLE'
+    | 'QUIET_NO_MATERIAL_NEED'
+    | 'DECISION_SUPPORT_OUTPUT_BUDGET'
+    | 'INCLUDED';
 }
 
 function scopeCues(view: JudgmentStandardView): readonly string[] {
@@ -98,16 +104,18 @@ function matches(view: JudgmentStandardView, taskText: string, nowMs: number): b
   return scopeMatch(view, taskText) !== undefined;
 }
 
-function render(block: DecisionSupportBlock): string {
+function render(block: DecisionSupportBlock, expressionDepth: 'COMPACT' | 'EXPANDED'): string {
   const lines = ['Sapilume decision support:\n'];
   for (const standard of block.standards) {
     lines.push(`- [${standard.baseMaturity === 'TENTATIVE' ? '暂定' : '已建立'}; ${standard.revisionId}] ${standard.normativeText}\n`);
-    lines.push(`  匹配依据：${standard.whyMatched}\n`);
-    for (const move of standard.judgmentMoves) lines.push(`  判断动作：${move}\n`);
+    if (expressionDepth === 'EXPANDED') {
+      lines.push(`  匹配依据：${standard.whyMatched}\n`);
+      for (const move of standard.judgmentMoves) lines.push(`  判断动作：${move}\n`);
+    }
   }
   for (const item of block.challengeItems) lines.push(`- 反例 [${item.relationId}; evidence:${item.evidenceSpanId}]\n`);
   for (const item of block.missingConditions) lines.push(`- 待补条件 [gap:${item.evidenceGapId}; generation:${item.generation}]\n`);
-  for (const item of block.supportItems) lines.push(`- 支持 [${item.relationId}; evidence:${item.evidenceSpanId}]\n`);
+  if (expressionDepth === 'EXPANDED') for (const item of block.supportItems) lines.push(`- 支持 [${item.relationId}; evidence:${item.evidenceSpanId}]\n`);
   lines.push(`${block.caveat}\n`);
   return lines.join('');
 }
@@ -122,6 +130,8 @@ export function selectDecisionSupport(input: {
   readonly maxChars: number;
   readonly maxStandards?: number;
   readonly generatedAtMs: number;
+  readonly cadence: 'QUIET' | 'NORMAL';
+  readonly expressionDepth: 'COMPACT' | 'EXPANDED';
 }): DecisionSupportSelection {
   const omitted = (
     reason: Exclude<DecisionSupportSelection['reason'], 'INCLUDED'>,
@@ -151,8 +161,12 @@ export function selectDecisionSupport(input: {
   if (shortlist.length === 0) return omitted('NO_STRUCTURED_MATCH');
   const firstEstablished = shortlist.find(({ projection }) => projection.baseMaturity === 'ESTABLISHED');
   const firstTentative = shortlist.find(({ projection }) => projection.baseMaturity === 'TENTATIVE');
-  const first = firstEstablished ?? firstTentative!;
-  const candidates = firstEstablished !== undefined && firstTentative !== undefined ? [first, firstTentative] : [first];
+  const hasMaterialNeed = (view: JudgmentStandardView) =>
+    input.relations.some((item) => item.kind === 'CHALLENGE' && item.targetRevisionId === view.revisionId) ||
+    view.gaps.some(({ state }) => state === 'OPEN' || state === 'PARTIALLY_ADDRESSED');
+  const first = (input.cadence === 'QUIET' ? shortlist.find(hasMaterialNeed) : undefined) ?? firstEstablished ?? firstTentative!;
+  const companion = first.projection.baseMaturity === 'ESTABLISHED' ? firstTentative : firstEstablished;
+  const candidates = input.expressionDepth === 'EXPANDED' && companion !== undefined && companion !== first ? [first, companion] : [first];
   if (input.maxStandards === 1) candidates.length = 1;
 
   const compose = (views: readonly JudgmentStandardView[]): { block: DecisionSupportBlock; text: string } | null => {
@@ -179,18 +193,22 @@ export function selectDecisionSupport(input: {
           generation: gap.generation,
         })),
     );
-    const missingConditions = [...gaps.flatMap((group) => group.slice(0, 1)), ...gaps.flatMap((group) => group.slice(1))].slice(0, 3);
-    for (let supportCount = supports.length; supportCount >= 0; supportCount -= 1) {
-      const supportItems = supports.slice(0, supportCount);
+    const allMissingConditions = [...gaps.flatMap((group) => group.slice(0, 1)), ...gaps.flatMap((group) => group.slice(1))].slice(0, 3);
+    const materialChallenges = input.expressionDepth === 'COMPACT' ? challenges.slice(0, 1) : challenges;
+    const missingConditions = allMissingConditions.slice(0, input.expressionDepth === 'COMPACT' ? 1 : 3);
+    if (input.cadence === 'QUIET' && materialChallenges.length === 0 && missingConditions.length === 0) return null;
+    for (let supportCount = input.expressionDepth === 'COMPACT' ? 0 : supports.length; supportCount >= 0; supportCount -= 1) {
+      const supportItems = input.expressionDepth === 'COMPACT' ? [] : supports.slice(0, supportCount);
       const block: DecisionSupportBlock = {
         blockId: createHash('sha256')
           .update(
             JSON.stringify({
               inputDigest: input.situation.inputDigest,
               revisionIds: views.map(({ revisionId }) => revisionId),
-              relationIds: [...challenges, ...supportItems].map(({ relationId }) => relationId),
+              relationIds: [...materialChallenges, ...supportItems].map(({ relationId }) => relationId),
               gapIds: missingConditions.map(({ evidenceGapId, generation }) => [evidenceGapId, generation]),
               selectorVersion: DECISION_SUPPORT_SELECTOR_VERSION,
+              expressionDepth: input.expressionDepth,
             }),
           )
           .digest('hex'),
@@ -212,12 +230,12 @@ export function selectDecisionSupport(input: {
           normativeText: view.normativeText,
         })),
         supportItems,
-        challengeItems: challenges,
+        challengeItems: materialChallenges,
         missingConditions,
-        caveat: challenges.length === 0 ? '当前合资格资料中未找到独立反证。' : '反例不自动推翻或确认标准。',
+        caveat: materialChallenges.length === 0 ? '当前合资格资料中未找到独立反证。' : '反例不自动推翻或确认标准。',
         generatedAtMs: input.generatedAtMs,
       };
-      const text = render(block);
+      const text = render(block, input.expressionDepth);
       if (text.length <= input.maxChars) return { block, text };
     }
     return null;
@@ -225,11 +243,15 @@ export function selectDecisionSupport(input: {
   if (first.projection.contested && !input.relations.some((item) => item.kind === 'CHALLENGE' && item.targetRevisionId === first.revisionId)) {
     return omitted('MATERIAL_CHALLENGE_UNAVAILABLE', shortlistRevisionIds);
   }
-  for (const count of [candidates.length, 1]) {
+  if (input.cadence === 'QUIET' && !hasMaterialNeed(first)) return omitted('QUIET_NO_MATERIAL_NEED', shortlistRevisionIds);
+  for (const count of candidates.length === 1 ? [1] : [2, 1]) {
     const composed = compose(candidates.slice(0, count));
     if (composed !== null) {
       return { ...composed, shortlistRevisionIds, reason: 'INCLUDED' };
     }
   }
-  return omitted('DECISION_SUPPORT_OUTPUT_BUDGET', shortlistRevisionIds);
+  return omitted(
+    input.cadence === 'QUIET' && candidates.every((view) => view.gaps.length === 0) ? 'QUIET_NO_MATERIAL_NEED' : 'DECISION_SUPPORT_OUTPUT_BUDGET',
+    shortlistRevisionIds,
+  );
 }

@@ -72,6 +72,16 @@ export const EvolutionEvaluationCreateCommandSchema = z.union([
       expectedCommandGeneration: EvaluationCreateBase.expectedCommandGeneration,
       expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
       intent: z.literal('NEW_CANDIDATE'),
+      component: z.literal('DECISION_SUPPORT_DELIVERY_V1'),
+      inputScope: z.object({ kind: z.literal('DISCOVERED') }).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      commandId: EvaluationCreateBase.commandId,
+      expectedCommandGeneration: EvaluationCreateBase.expectedCommandGeneration,
+      expectedBaselineRevision: EvaluationCreateBase.expectedBaselineRevision,
+      intent: z.literal('NEW_CANDIDATE'),
       component: z.literal('SAPILUME_LLM_ROUTE_V1'),
       profileId: z.string().min(1),
     })
@@ -107,6 +117,15 @@ export const EvolutionEvaluationCreateCommandSchema = z.union([
 ]);
 export type EvolutionEvaluationCreateCommand = z.infer<typeof EvolutionEvaluationCreateCommandSchema>;
 export const EvolutionEvaluationCreateResponseSchema = z.object({ evaluationId: z.string().uuid(), state: z.string(), workId: z.string().nullable() }).strict();
+
+export const EvolutionDecisionHoldoutCommandSchema = z.object({ commandId: z.string().uuid() }).strict();
+export type EvolutionDecisionHoldoutCommand = z.infer<typeof EvolutionDecisionHoldoutCommandSchema>;
+export const EvolutionDecisionHoldoutResponseSchema = z
+  .object({
+    evaluationId: z.string().uuid(),
+    state: z.enum(['PASS', 'INSUFFICIENT_HOLDOUT']),
+  })
+  .strict();
 
 export const EvolutionEvaluationCancelCommandSchema = z.object({ commandId: z.string().uuid(), expectedRevision: z.number().int().positive() }).strict();
 export type EvolutionEvaluationCancelCommand = z.infer<typeof EvolutionEvaluationCancelCommandSchema>;
@@ -183,6 +202,19 @@ export const EvolutionActivateCommandSchema = z
   })
   .strict();
 export type EvolutionActivateCommand = z.infer<typeof EvolutionActivateCommandSchema>;
+export const EvolutionDecisionAutoActivateCommandSchema = EvolutionActivateCommandSchema.extend({
+  expectedEnvelopeGeneration: z.number().int().positive(),
+  expectedEnvelopeDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+  expectedBudgetRevision: z.number().int().nonnegative(),
+}).strict();
+export type EvolutionDecisionAutoActivateCommand = z.infer<typeof EvolutionDecisionAutoActivateCommandSchema>;
+export const EvolutionDecisionAutoActivateResponseSchema = z
+  .object({
+    candidateId: z.string().uuid(),
+    authorizationId: z.string().uuid(),
+    policyRevision: z.number().int().positive(),
+  })
+  .strict();
 
 export const EvolutionRollbackCommandSchema = z
   .object({
@@ -255,7 +287,14 @@ export const EvolutionOverviewResponseSchema = z
       })
       .strict(),
     activeTarget: z
-      .enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1', 'IMPROVEMENT_NUDGE_V1'])
+      .enum([
+        'CONTEXT_SELECTION_V1',
+        'COGNITION_GUIDANCE_V1',
+        'COGNITION_RETRY_BUDGET_V1',
+        'SAPILUME_LLM_ROUTE_V1',
+        'IMPROVEMENT_NUDGE_V1',
+        'DECISION_SUPPORT_DELIVERY_V1',
+      ])
       .nullable(),
     routeRequalification: z
       .object({ profileId: z.string().min(1), generation: z.number().int().positive(), modelId: z.string().min(1), needsReverify: z.boolean() })
@@ -276,9 +315,11 @@ export const EvolutionOverviewResponseSchema = z
         activeCandidateId: z.string().nullable(),
         activeEvaluationId: z.string().nullable(),
         activeApprovalId: z.string().nullable(),
+        activeAuthorizationId: z.string().nullable(),
         previousCandidateId: z.string().nullable(),
         previousEvaluationId: z.string().nullable(),
         previousApprovalId: z.string().nullable(),
+        previousAuthorizationId: z.string().nullable(),
         observationState: z.string().nullable(),
         reasonCode: z.string().nullable(),
         updatedAtMs: z.number().int().nonnegative(),
@@ -344,7 +385,14 @@ export const EvolutionEvaluationDetailResponseSchema = z
     evaluation: z
       .object({
         evaluationId: z.string(),
-        target: z.enum(['CONTEXT_SELECTION_V1', 'COGNITION_GUIDANCE_V1', 'COGNITION_RETRY_BUDGET_V1', 'SAPILUME_LLM_ROUTE_V1', 'IMPROVEMENT_NUDGE_V1']),
+        target: z.enum([
+          'CONTEXT_SELECTION_V1',
+          'COGNITION_GUIDANCE_V1',
+          'COGNITION_RETRY_BUDGET_V1',
+          'SAPILUME_LLM_ROUTE_V1',
+          'IMPROVEMENT_NUDGE_V1',
+          'DECISION_SUPPORT_DELIVERY_V1',
+        ]),
         state: z.string(),
         mode: z.enum(['OFFLINE', 'SHADOW']),
         intent: z.string(),

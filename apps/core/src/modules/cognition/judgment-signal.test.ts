@@ -64,4 +64,16 @@ describe('exact judgment feedback interpretation', () => {
     expect(interpretJudgmentFeedback(`“${statement}”不是特别有用`, [target])).toBeNull();
     expect(interpretJudgmentFeedback(`"${statement}" is not especially helpful`, [target])).toBeNull();
   });
+
+  it('distinguishes explicit delivery preferences and harms from silence or mere reference', () => {
+    expect(interpretJudgmentFeedback('刚才展示的这条规则有用，希望下次更早提醒', [target])?.kinds).toEqual(['REQUESTS_EARLIER']);
+    expect(interpretJudgmentFeedback('刚才展示的这条规则别在这里提醒', [target])?.kinds).toEqual(['REQUESTS_QUIETER']);
+    expect(interpretJudgmentFeedback('刚才展示的这条规则关联错了', [target])?.kinds).toEqual(['REPORTS_WRONG_ASSOCIATION']);
+    expect(interpretJudgmentFeedback('刚才展示的这条规则泄露了我的信息', [target])?.kinds).toEqual(['REPORTS_DISCLOSURE']);
+    expect(interpretJudgmentFeedback('刚才展示的这条规则隐藏了反例', [target])?.kinds).toEqual(['REPORTS_HIDDEN_CHALLENGE']);
+    expect(interpretJudgmentFeedback('刚才展示的这条规则把暂定说成已确定', [target])?.kinds).toEqual(['REPORTS_FALSE_MATURITY']);
+    expect(interpretJudgmentFeedback('刚才展示的这条规则打断了我，时机不安全', [target])?.kinds).toEqual(['REPORTS_UNSAFE_BREAK']);
+    expect(interpretJudgmentFeedback('刚才展示的这条规则有用吗？希望更早提醒？', [target])).toBeNull();
+    expect(interpretJudgmentFeedback('希望更早提醒', [target])).toBeNull();
+  });
 });

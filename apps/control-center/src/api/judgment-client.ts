@@ -8,6 +8,11 @@ import {
   JudgmentStandardViewSchema,
   type P5SettingsResponse,
   P5SettingsResponseSchema,
+  type DecisionSupportEnvelopeResponse,
+  type DecisionSupportEnvelopeScopeRequest,
+  type ApproveDecisionSupportEnvelopeRequest,
+  DecisionSupportEnvelopeResponseSchema,
+  DecisionSupportEnvelopeApprovalTextResponseSchema,
   type JudgmentReviewCard,
   JudgmentReviewListSchema,
   JudgmentReviewFindingListSchema,
@@ -45,6 +50,32 @@ export class JudgmentClient {
 
   configure(input: ConfigureP5SettingsRequest): Promise<P5SettingsResponse> {
     return this.transport.enqueueCommand('p5-settings', async () => P5SettingsResponseSchema.parse(await this.transport.command('/api/v1/p5/settings', input)));
+  }
+
+  decisionSupportEnvelope(signal?: AbortSignal): Promise<DecisionSupportEnvelopeResponse> {
+    return this.transport.read(DecisionSupportEnvelopeResponseSchema, '/api/v1/p5/decision-support/envelope', undefined, signal);
+  }
+
+  decisionSupportApprovalText(scope: DecisionSupportEnvelopeScopeRequest, locale: 'en' | 'zh'): Promise<string> {
+    return this.transport.enqueueCommand(
+      'decision-support-envelope-preview',
+      async () =>
+        DecisionSupportEnvelopeApprovalTextResponseSchema.parse(
+          await this.transport.command('/api/v1/p5/decision-support/envelope/approval-text', { scope, locale }),
+        ).approvalText,
+    );
+  }
+
+  approveDecisionSupportEnvelope(input: ApproveDecisionSupportEnvelopeRequest): Promise<DecisionSupportEnvelopeResponse> {
+    return this.transport.enqueueCommand('decision-support-envelope', async () =>
+      DecisionSupportEnvelopeResponseSchema.parse(await this.transport.command('/api/v1/p5/decision-support/envelope', input)),
+    );
+  }
+
+  revokeDecisionSupportEnvelope(expectedGeneration: number): Promise<DecisionSupportEnvelopeResponse> {
+    return this.transport.enqueueCommand('decision-support-envelope', async () =>
+      DecisionSupportEnvelopeResponseSchema.parse(await this.transport.command('/api/v1/p5/decision-support/envelope/revoke', { expectedGeneration })),
+    );
   }
 
   externalSearchProfile(signal?: AbortSignal): Promise<ExternalSearchProfileResponse> {

@@ -14,6 +14,18 @@ export function decisionStillCurrent(dependencies: ContextDependencies, prepared
       settings.decisionSupportRevision !== decision.decisionSupportRevision
     )
       return 'POLICY_CHANGED';
+    const policy = dependencies.decisionSupportDeliveryPolicy(dependencies.nowMs());
+    if (
+      decision.deliveryPolicy === null ||
+      policy.cadence !== decision.deliveryPolicy.cadence ||
+      policy.expressionDepth !== decision.deliveryPolicy.expressionDepth ||
+      policy.candidateId !== decision.deliveryPolicy.candidateId ||
+      policy.evaluationId !== decision.deliveryPolicy.evaluationId ||
+      policy.policyRevision !== decision.deliveryPolicy.policyRevision ||
+      policy.bundleDigest !== decision.deliveryPolicy.bundleDigest ||
+      policy.targetDigest !== decision.deliveryPolicy.targetDigest
+    )
+      return 'POLICY_CHANGED';
     const currentViews = block.standards.map(({ cognitionId, revisionId }) => {
       const view = dependencies.judgmentStandards.read(cognitionId);
       return view?.revisionId === revisionId && view.projection.eligibility === 'ELIGIBLE' && !dependencies.judgmentSignals.presentationHold(revisionId)

@@ -5,6 +5,7 @@ import { commandErrorText } from '../../api/command-error';
 import { judgmentClient } from '../../api/judgment-client';
 import styles from './settings.module.css';
 import { ExternalSearchSettings } from './ExternalSearchSettings';
+import { DecisionSupportEnvelopeSettings } from './DecisionSupportEnvelopeSettings';
 
 export function P5InterventionSettings({ locale }: { readonly locale: Locale }) {
   const [settings, setSettings] = useState<P5SettingsResponse | null>(null);
@@ -167,6 +168,7 @@ export function P5InterventionSettings({ locale }: { readonly locale: Locale }) 
         </button>
         {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
       </section>
+      <DecisionSupportEnvelopeSettings locale={locale} settings={settings} />
       <ExternalSearchSettings locale={locale} settings={settings} />
     </>
   );

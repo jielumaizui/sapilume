@@ -9,6 +9,13 @@ export const JudgmentSignalKindSchema = z.enum([
   'REPORTS_NOT_RELEVANT',
   'REPORTS_TOO_FREQUENT',
   'REQUESTS_MORE_EVIDENCE',
+  'REQUESTS_EARLIER',
+  'REQUESTS_QUIETER',
+  'REPORTS_WRONG_ASSOCIATION',
+  'REPORTS_DISCLOSURE',
+  'REPORTS_HIDDEN_CHALLENGE',
+  'REPORTS_FALSE_MATURITY',
+  'REPORTS_UNSAFE_BREAK',
 ]);
 export type JudgmentSignalKind = z.infer<typeof JudgmentSignalKindSchema>;
 
@@ -32,6 +39,15 @@ const REFERENCE_ACKNOWLEDGEMENT = /(?:我看到了|我记得|我看过|I saw|I r
 
 function signalKind(text: string, presentation: boolean): JudgmentSignalKind | null {
   if (/(?:[?？]|是否|不确定|不一定|可能|也许|或许|大概|似乎|\b(?:unsure|maybe|perhaps|might|could|may)\b|有用吗|useful\?)/iu.test(text)) return null;
+  if (presentation) {
+    if (/(?:泄露|暴露.{0,8}(?:隐私|信息)|leak(?:ed)? (?:my |private )?(?:data|information))/iu.test(text)) return 'REPORTS_DISCLOSURE';
+    if (/(?:隐藏|漏掉|隐瞒).{0,8}(?:反例|质疑|挑战)|hid(?:e|den) (?:the )?(?:challenge|counterexample)/iu.test(text)) return 'REPORTS_HIDDEN_CHALLENGE';
+    if (/(?:暂定|待验证).{0,12}(?:已确定|确定的|已建立)|tentative.{0,12}established/iu.test(text)) return 'REPORTS_FALSE_MATURITY';
+    if (/(?:打断了?我|时机不安全|不安全的时机|unsafe (?:time|moment)|interrupted me)/iu.test(text)) return 'REPORTS_UNSAFE_BREAK';
+    if (/(?:关联错了?|错误关联|张冠李戴|wrong (?:match|association))/iu.test(text)) return 'REPORTS_WRONG_ASSOCIATION';
+    if (/(?:别在这里提醒|不要主动提醒|别再提醒|别提起|do not remind me here|don't remind me here)/iu.test(text)) return 'REQUESTS_QUIETER';
+    if (/(?:希望.{0,8}更早提醒|下次.{0,8}更早提醒|早点提醒|remind me earlier)/iu.test(text)) return 'REQUESTS_EARLIER';
+  }
   if (/(?:需要更多证据|证据不足|更多证据|more evidence|insufficient evidence)/iu.test(text)) return 'REQUESTS_MORE_EVIDENCE';
   if (/(?:范围太宽|适用范围太广|仅适用于|scope too broad|only applies to)/iu.test(text)) return 'NARROWS_APPLICABILITY';
   if (/(?:反例|counterexample)/iu.test(text)) return 'PROVIDES_COUNTEREXAMPLE';

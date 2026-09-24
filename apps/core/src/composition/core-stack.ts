@@ -1,8 +1,5 @@
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
-import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
-import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
-import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
@@ -46,7 +43,6 @@ import type { ExternalEvidenceSearchWork } from '../modules/source-evidence/exte
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
 import { P5Settings } from '../modules/user-control/p5-settings.js';
 import { UserControl } from '../modules/user-control/user-control.js';
-import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { ActivityLog } from '../support/activity-log.js';
 import { type ActivitySupportProjection, recordActivityWithAttention } from '../support/activity-log-support.js';
 import { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
@@ -80,6 +76,7 @@ import { NodePublicWebTransport } from '../adapters/external-search/public-web-t
 import { createPortableArchive } from './portable-archive-stack.js';
 import { buildReadModelStack } from './read-model-stack.js';
 import { buildRetrievalStack } from './retrieval-stack.js';
+import { buildRemoteModelAdapterFactories } from './remote-model-adapter-factories.js';
 import { buildConversationHistoryStack } from './source-conversation-history-stack.js';
 import { buildSourceDirectorySync } from './source-directory-sync-composition.js';
 import { createSourceEvidencePersistenceComposition } from './source-evidence-persistence-composition.js';
@@ -323,41 +320,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     contextRepository,
   );
-  const cognitionAdapterFactory = (input: {
-    endpointUrl: string;
-    modelId: string;
-    credentialSecret: string | null;
-    destination: ModelDestinationPolicy;
-    inputBudgetTokens: number;
-    outputBudgetTokens: number;
-  }): OpenAiCompatibleCognitionModelAdapter =>
-    new OpenAiCompatibleCognitionModelAdapter({
-      ...input,
-      ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
-      totalAttempts: configurationCatalog.effectiveModelTotalAttempts(),
-      maxStructuredRepairs: configurationCatalog.effectiveModelStructuredRepairs(),
-    });
-  const embeddingAdapterFactory = (input: {
-    endpointUrl: string;
-    modelId: string;
-    credentialSecret: string | null;
-    destination: ModelDestinationPolicy;
-    dimension: number;
-  }): OpenAiCompatibleEmbeddingAdapter =>
-    new OpenAiCompatibleEmbeddingAdapter({
-      ...input,
-      ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
-    });
-  const rerankerAdapterFactory = (input: {
-    endpointUrl: string;
-    modelId: string;
-    credentialSecret: string | null;
-    destination: ModelDestinationPolicy;
-  }): OpenAiCompatibleRerankerAdapter =>
-    new OpenAiCompatibleRerankerAdapter({
-      ...input,
-      ...(deps.modelTransport === undefined ? {} : { transport: deps.modelTransport }),
-    });
+  const { cognitionAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory } = buildRemoteModelAdapterFactories(
+    deps.modelTransport,
+    configurationCatalog,
+  );
   const modelCredentialCleanup = createModelCredentialCleanup(modelProfileRepository, deps.credentials, durableRetryPolicy, needsAttention);
   // Rebuildable Support FTS; its late-bound projection source is Cognition.
   const lexicalStore = new SqliteCognitionLexicalStore(database);
@@ -388,6 +354,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     externalEvidenceSearch,
     externalEvidenceSearchWork,
     externalEvidencePlans,
+    decisionSupportEnvelope,
   } = buildP5Stack({
     database,
     cognitionRepository,
@@ -535,6 +502,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     database,
     repository: contextRepository,
     p5Settings,
+    decisionSupportDeliveryPolicy: (nowMs) => {
+      if (evolution === null) throw new Error('EVOLUTION_NOT_READY');
+      return evolution.activeDecisionSupportDelivery(nowMs);
+    },
     judgmentStandards,
     judgmentSignals,
     userControl,
@@ -553,8 +524,10 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     context,
     dataLifecycle,
     userControl,
+    decisionSupportEnvelope,
     configurationCatalog,
     cognition,
+    judgmentStandards,
     contextConfiguration,
     cognitionRepository,
     credentials: deps.credentials,
@@ -573,7 +546,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     context,
     invalidateEvolutionCut: (sourceId, runIds) => evolution.invalidateForFeedbackChange(sourceId, runIds),
     observeEvolutionFeedback: (input) => evolution.observeFeedback(input),
-    judgmentFeedback: new JudgmentFeedbackObserver(agentRuntime, context, judgmentSignals, p5Settings, judgmentReviews),
+    judgmentFeedback: new JudgmentFeedbackObserver(agentRuntime, context, judgmentSignals, p5Settings, judgmentReviews, evolution),
     judgmentReviews,
   });
   const agentSessions = new InMemoryAgentSessionStore();
@@ -721,6 +694,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sessions,
     userControl,
     p5Settings,
+    decisionSupportEnvelope,
     dataLifecycle,
     sourceEvidence,
     sourceIngestion,

@@ -328,6 +328,16 @@ export interface ContextEvidencePackagerPort {
   package(candidateRefs: readonly { readonly revisionId: string; readonly cognitionId: string }[]): readonly PackagedContextCandidate[];
 }
 
+export interface DecisionSupportDeliveryPolicySnapshot {
+  readonly cadence: 'QUIET' | 'NORMAL';
+  readonly expressionDepth: 'COMPACT' | 'EXPANDED';
+  readonly candidateId: string | null;
+  readonly evaluationId: string | null;
+  readonly policyRevision: number;
+  readonly bundleDigest: string | null;
+  readonly targetDigest: string;
+}
+
 export interface PreparedContextPack {
   readonly packId: string;
   readonly packIdentity: string;
@@ -386,6 +396,7 @@ export interface PreparedContextPack {
     readonly budgetChars: number;
     readonly p5Revision: number;
     readonly decisionSupportRevision: number;
+    readonly deliveryPolicy: DecisionSupportDeliveryPolicySnapshot | null;
     readonly blockStart: number | null;
     readonly blockLength: number | null;
   };
@@ -604,6 +615,7 @@ export interface ContextDependencies {
       readonly decisionSupportRevision: number;
     };
   };
+  readonly decisionSupportDeliveryPolicy: (nowMs: number) => DecisionSupportDeliveryPolicySnapshot;
   readonly judgmentStandards: {
     isStructuredRevision(revisionId: string): boolean;
     read(cognitionId: string): JudgmentStandardView | null;

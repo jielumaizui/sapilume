@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { ConfigurationRevisionConflict } from '../../application/configuration-store.js';
+import { decisionSupportEnvelopeApprovalText } from '../../application/decision-support-envelope-command.js';
+import { DecisionSupportEnvelopeConflict } from '../../modules/user-control/decision-support-envelope.js';
 import {
   JudgmentStandardAdmissionStale,
   JudgmentStandardConflict,
@@ -33,12 +35,18 @@ import {
   StartExternalEvidenceSearchRequestSchema,
   ExternalEvidenceSearchOperationResponseSchema,
   ExternalEvidenceSearchResultsResponseSchema,
+  DecisionSupportEnvelopeResponseSchema,
+  DecisionSupportEnvelopeApprovalTextRequestSchema,
+  DecisionSupportEnvelopeApprovalTextResponseSchema,
+  ApproveDecisionSupportEnvelopeRequestSchema,
+  RevokeDecisionSupportEnvelopeRequestSchema,
 } from './contracts/judgment.js';
 import type { VerticalRouteContext } from './route-context.js';
 
 type JudgmentRouteContext = VerticalRouteContext<
   | 'judgmentStandards'
   | 'p5Settings'
+  | 'decisionSupportEnvelope'
   | 'judgmentReviews'
   | 'judgmentReviewCommands'
   | 'externalSearchProfile'
@@ -94,6 +102,44 @@ export function registerJudgmentRoutes(context: JudgmentRouteContext): void {
       });
     } catch (error) {
       return commandFailure(reply, error);
+    }
+  });
+
+  app.get('/api/v1/p5/decision-support/envelope', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return DecisionSupportEnvelopeResponseSchema.parse(options.decisionSupportEnvelope.current());
+  });
+
+  app.post('/api/v1/p5/decision-support/envelope/approval-text', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = DecisionSupportEnvelopeApprovalTextRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'DECISION_SUPPORT_ENVELOPE_INVALID');
+    return DecisionSupportEnvelopeApprovalTextResponseSchema.parse({
+      approvalText: decisionSupportEnvelopeApprovalText(parsed.data.scope, parsed.data.locale),
+    });
+  });
+
+  app.post('/api/v1/p5/decision-support/envelope', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = ApproveDecisionSupportEnvelopeRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'DECISION_SUPPORT_ENVELOPE_INVALID');
+    try {
+      return DecisionSupportEnvelopeResponseSchema.parse(options.decisionSupportEnvelope.approve(parsed.data));
+    } catch (error) {
+      if (error instanceof DecisionSupportEnvelopeConflict) return sendError(reply, 409, error.code);
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/p5/decision-support/envelope/revoke', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const parsed = RevokeDecisionSupportEnvelopeRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'DECISION_SUPPORT_ENVELOPE_INVALID');
+    try {
+      return DecisionSupportEnvelopeResponseSchema.parse(options.decisionSupportEnvelope.revoke(parsed.data.expectedGeneration));
+    } catch (error) {
+      if (error instanceof DecisionSupportEnvelopeConflict) return sendError(reply, 409, error.code);
+      throw error;
     }
   });
 

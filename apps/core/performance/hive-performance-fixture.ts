@@ -138,7 +138,7 @@ export function appendCanonicalHiveComponent(input: {
   readonly startOrdinal: number;
   readonly count: number;
   readonly relationKind: 'none' | 'chain' | 'star';
-}): readonly string[] {
+}): void {
   const nodes = Array.from({ length: input.count }, (_, index) => ({
     cognitionId: `${input.prefix}-cognition-${index.toString().padStart(6, '0')}`,
     revisionId: `${input.prefix}-revision-${index.toString().padStart(6, '0')}`,
@@ -189,7 +189,6 @@ export function appendCanonicalHiveComponent(input: {
       relations.length,
     );
   });
-  return nodes.map((node) => node.cognitionId);
 }
 
 export async function buildCanonicalHiveCorpus(

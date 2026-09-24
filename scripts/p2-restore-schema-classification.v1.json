@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 49,
+  "schemaVersion": 50,
   "objects": [
     {
       "objectName": "app_activity_log",
@@ -1146,6 +1146,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "ev_decision_support_attributions",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "ev_command_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -1632,6 +1641,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "uc_behavior_activation_authorizations",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "UserControl",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "uc_cognition_model_profiles",
       "type": "table",
       "category": "RESTORE",
@@ -1647,6 +1665,15 @@
       "owner": "UserControl",
       "predicate": "TARGET_EMPTY",
       "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "uc_decision_support_envelopes",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "UserControl",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
       "parentVirtualTable": null
     },
     {

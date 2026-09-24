@@ -401,7 +401,12 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
   rollbackContextPolicy(input: {
     readonly programmeId: string;
     readonly expectedEvaluationId: string;
-    readonly previous: { readonly candidateId: string; readonly evaluationId: string; readonly approvalId: string } | null;
+    readonly previous: {
+      readonly candidateId: string;
+      readonly evaluationId: string;
+      readonly approvalId: string | null;
+      readonly authorizationId: string | null;
+    } | null;
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly reasonCode: string;
     readonly nowMs: number;
@@ -410,14 +415,15 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     if (!['ACTIVE', 'SUSPENDED'].includes(prior.state) || prior.activeEvaluationId !== input.expectedEvaluationId) return 'STALE';
     const changed = this.db.run(
       `UPDATE ev_policy_state SET state = ?, active_candidate_id = ?, active_evaluation_id = ?,
-         active_approval_id = ?, previous_candidate_id = NULL, previous_evaluation_id = NULL,
-         previous_approval_id = NULL, owner_commit_refs_json = ?, reason_code = ?,
+         active_approval_id = ?, active_authorization_id = ?, previous_candidate_id = NULL, previous_evaluation_id = NULL,
+         previous_approval_id = NULL, previous_authorization_id = NULL, owner_commit_refs_json = ?, reason_code = ?,
          revision = revision + 1, updated_at_ms = ?
        WHERE programme_id = ? AND revision = ? AND active_evaluation_id = ? AND state IN ('ACTIVE', 'SUSPENDED')`,
       input.previous === null ? 'BASELINE' : 'ACTIVE',
       input.previous?.candidateId ?? null,
       input.previous?.evaluationId ?? null,
       input.previous?.approvalId ?? null,
+      input.previous?.authorizationId ?? null,
       JSON.stringify(
         input.previous === null
           ? {}

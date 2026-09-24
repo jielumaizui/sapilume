@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { ContextSelectionPolicy } from '../context/context-contract.js';
-import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, contextQaDigest, nextBehaviorPolicyBundle, type BehaviorPolicyBundle } from './behavior-policy.js';
 import type { EvolutionProgramme, FrozenContextEvaluationUnit, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
 import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
 import { EvolutionNudgeDiscovery } from './evolution-nudge-discovery.js';
@@ -665,7 +665,7 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
     const training = this.repository.trainingContextUnits(evaluationId);
     const localBudget = this.context.listOnlyByUserChoice() ? this.budgetCandidate(training, programmeId, baseline.contextPolicy) : null;
     const proposal = localBudget ?? this.remoteCandidate(training, programmeId, baseline.contextPolicy);
-    const bundle: BehaviorPolicyBundle | null = proposal === null ? null : { ...baseline.bundle, context: proposal.context };
+    const bundle: BehaviorPolicyBundle | null = proposal === null ? null : { ...nextBehaviorPolicyBundle(baseline.bundle), context: proposal.context };
     this.repository.settleContextProposal({
       evaluationId,
       programmeId,

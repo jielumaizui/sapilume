@@ -14,6 +14,10 @@ import {
   EvolutionEvaluationCancelResponseSchema,
   EvolutionEvaluationCreateCommandSchema,
   EvolutionEvaluationCreateResponseSchema,
+  EvolutionDecisionHoldoutCommandSchema,
+  EvolutionDecisionHoldoutResponseSchema,
+  EvolutionDecisionAutoActivateCommandSchema,
+  EvolutionDecisionAutoActivateResponseSchema,
   EvolutionGrantCommandSchema,
   EvolutionJudgmentCommandSchema,
   EvolutionNudgeAckCommandSchema,
@@ -34,6 +38,7 @@ import {
   EvolutionRequalifyCommandSchema,
   EvolutionRequalifyResponseSchema,
 } from './contracts/evolution.js';
+import { DecisionSupportEnvelopeConflict } from '../../modules/user-control/decision-support-envelope.js';
 import type { VerticalRouteContext } from './route-context.js';
 
 type EvolutionRouteContext = VerticalRouteContext<'evolution' | 'dataLifecycle' | 'userControl' | 'sourceEvidence', 'requireWebSession' | 'requestSignal'>;
@@ -129,7 +134,9 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
               ? options.evolution.createCognitionRetryEvaluation(parsed.data)
               : parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'IMPROVEMENT_NUDGE_V1'
                 ? options.evolution.createNudgeEvaluation(parsed.data)
-                : options.evolution.createContextEvaluation(parsed.data),
+                : parsed.data.intent === 'NEW_CANDIDATE' && parsed.data.component === 'DECISION_SUPPORT_DELIVERY_V1'
+                  ? options.evolution.createDecisionSupportEvaluation(parsed.data)
+                  : options.evolution.createContextEvaluation(parsed.data),
       );
       if (result.workId !== null) reply.code(202);
       return result;
@@ -137,6 +144,39 @@ export function registerEvolutionRoutes({ app, options, requireWebSession, reque
       if (error instanceof EvolutionInputUnavailable) return sendError(reply, 422, error.code);
       if (error instanceof EvolutionCommandConflict || (error instanceof Error && error.message === 'EVOLUTION_COMMAND_CAPACITY'))
         return sendError(reply, 409, 'EVOLUTION_EVALUATION_CREATE_CONFLICT');
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/evolution/evaluations/:evaluationId/decision-holdout', async (request, reply) => {
+    const params = z.object({ evaluationId: z.string().uuid() }).safeParse(request.params);
+    const parsed = EvolutionDecisionHoldoutCommandSchema.safeParse(request.body);
+    if (!params.success || !parsed.success) return sendError(reply, 400, 'EVOLUTION_DECISION_HOLDOUT_INVALID');
+    try {
+      return EvolutionDecisionHoldoutResponseSchema.parse(
+        options.evolution.evaluateDecisionSupportHoldout({
+          commandId: parsed.data.commandId,
+          evaluationId: params.data.evaluationId,
+        }),
+      );
+    } catch (error) {
+      if (error instanceof EvolutionCommandConflict) return sendError(reply, 409, 'EVOLUTION_DECISION_HOLDOUT_CONFLICT');
+      throw error;
+    }
+  });
+
+  app.post('/api/v1/evolution/decision-auto-activate', async (request, reply) => {
+    const parsed = EvolutionDecisionAutoActivateCommandSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'EVOLUTION_DECISION_ACTIVATION_INVALID');
+    try {
+      return EvolutionDecisionAutoActivateResponseSchema.parse(options.evolution.activateDecisionSupportAutomatically(parsed.data));
+    } catch (error) {
+      if (
+        error instanceof EvolutionCommandConflict ||
+        error instanceof DecisionSupportEnvelopeConflict ||
+        (error instanceof Error && error.message === 'EVOLUTION_POLICY_CONFLICT')
+      )
+        return sendError(reply, 409, 'EVOLUTION_DECISION_ACTIVATION_CONFLICT');
       throw error;
     }
   });

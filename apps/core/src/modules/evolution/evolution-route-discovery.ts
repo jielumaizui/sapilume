@@ -4,7 +4,7 @@ import { modelDestinationFingerprint } from '../../support/model-destination-fin
 import { cognitionRetryProfileDigest } from './cognition-retry-comparison.js';
 import { freezeCognitionGroupedCut } from './cognition-grouped-cut.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, changesOnlyTarget } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, changesOnlyTarget, nextBehaviorPolicyBundle } from './behavior-policy.js';
 import type { EvolutionProgramme, FrozenContextEvaluationUnit, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
 import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
 import { EvolutionCognitionDiscovery } from './evolution-cognition-discovery.js';
@@ -113,7 +113,9 @@ export abstract class EvolutionRouteDiscovery extends EvolutionCognitionDiscover
       )
         throw new EvolutionCommandConflict();
       const candidateBundle =
-        input.intent === 'REQUALIFY_SUSPENDED' ? requalifiedBundle! : BehaviorPolicyBundleSchema.parse({ ...baselineBundle, llm: { profileRef: profileId } });
+        input.intent === 'REQUALIFY_SUSPENDED'
+          ? nextBehaviorPolicyBundle(requalifiedBundle!)
+          : BehaviorPolicyBundleSchema.parse({ ...nextBehaviorPolicyBundle(baselineBundle), llm: { profileRef: profileId } });
       if (input.intent === 'NEW_CANDIDATE' && !changesOnlyTarget(baselineBundle, candidateBundle, 'SAPILUME_LLM_ROUTE_V1'))
         throw new EvolutionCommandConflict();
       const profiles = this.modelRouteUserControl.listCognitionModelProfiles();

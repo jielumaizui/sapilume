@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_06_IMPLEMENTED / P5_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0049 / CONNECTOR_V15`
+> 当前执行投影：`P5_07_IMPLEMENTED / P5_08_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0050 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_06_IMPLEMENTED","nextSlice":"P5_07_NOT_STARTED","migrationRange":"0001-0049","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_07_IMPLEMENTED","nextSlice":"P5_08_NOT_STARTED","migrationRange":"0001-0050","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -228,3 +228,22 @@ P5-04仅闭合本地产品能力与V05/V15/V16，不代表真实远程模型/Tav
 最终同一产品源码候选在锁定 Node 24.19.0 / pnpm 10.30.3 下完成：`pnpm build`、strict `typecheck`、`check:source-quality`（1737格式文件、1066 lint文件、9个门自测）、根 `pnpm test`（Core与六connector/bridge、Control Center 86/86文件和535/535测试）、完整`test:coverage`（critical 5/5、30个有效 alternate owner）、`test:e2e`（105 PASS、9项既有Windows-only skip、0 fail）、`test:p2-portable`和`test:p2-restore`（含真实加密archive→staging restore与Web Source不复活operation/授权/信任）、根`test:performance`、`check:p2-restore-schema`（8/8、187个对象/231个index和trigger）与`check:p1-global-invariants`（146个对抗行为文件、544/544变异）均完整退出0；`git diff --check`为零。浏览器整链实际从UI经HTTP、Core/SQLite、合成Tavily与安全网页抓取到Web Source及gap `ADDRESSED`，不是孤立mock绿。性能原分母包括30万Source exact index p95约6.89秒、Sources投影p95约20.82秒、联合约27.97秒、1万级联确认p95约957毫秒、20万Hive冷收敛p95约4.63秒、Chrome网页5/5，均未放宽阈值。
 
 本片只在隔离合成数据与测试HTTPS server上验证本地全链，父P5-06因此仅记`IMPLEMENTED`。未调用真实Tavily、未读取当前用户profile/内容，也未代签远程模型、Windows/macOS平台、真实用户收益、push、cutover或release；P5-07尚未开始。06B产品结果提交/tree及本记录digest由蓝图manifest单向绑定，不在本文件自引提交。
+
+## 15. P5-07：受限决策支持交付与V1/V2策略兼容
+
+本片从产品`c5d97a01258307cf8015d8c27bad7c7cff29ea83`和蓝图`690dc5a609014b0d7521da45ddf51dc56b904b40`开始。P5-M8落实为`0050_p5_decision_delivery_policy.sql`；Connector继续为v15。结果提交、tree和本文件SHA-256只在蓝图manifest的`local_slice_receipts["07"]`登记，避免本文件自引用。
+
+| 用户结果 | 现役owner及完整链路 | 必须删除的旧路径或归零证据 |
+| --- | --- | --- |
+| 一次性低风险自动调节包络 | UserControl原子保存exact USER批准Source和不可变包络revision，冻结cadence/depth上限、auto允许位、共享干预预算revision和digest；默认QUIET/COMPACT且无auto。新批准用generation及P5/feature revision CAS；撤销和收窄即时压住有效交付。设置开关、formation、review、search仍独立 | 无第二permission、通用工作流或暗含费用授权；旧P4 target继续逐次USER批准；包络不改标准、query、provider、Action或Agent开关 |
+| 只从真实交付与明确反馈学习 | AgentRuntime的Run/Exposure/handoff、Context Pack/block及renderer receipt与Cognition canonical UserReferenceFact/signal由Evolution仅存ref归因；Source正文不复制。三条不同session、两项标准、至少两条正向或希望更早反馈构成训练集；冻结之后的新session和不重叠refs才可充当独立holdout。沉默、handoff、render和重放都不扩正向分母 | 无第二feedback owner、nudge表复用或仅凭UI曝光升频；已用于一次upward授权的归因不会再用 |
+| 有界V2激活及即时回退 | Evolution独立target`DECISION_SUPPORT_DELIVERY_V1`一次只改一个字段，真实evaluation PASS后在同事务重核包络、授权、budget、policy CAS、Source/Run/standard/grant及QA绑定，写唯一active pointer和新observation。共享每周一次干预预算下，策略有效期与Pack收据保留期分离：已通过的active/previous可在Pack自然到期后继续依靠仍有效的Source/Run/standard/grant；新候选的训练和holdout必须使用未过期Pack，不继承旧候选的过期Pack依赖。明确伤害立即回退；合法V1/V2 previous可恢复，否则BASELINE | 无候选伪造holdout、第二策略状态机、过期Pack作为新训练事实、超包络升级或绕过失效依据的回退 |
+| 不改写P4历史并保持用户可见 | 单一versioned decoder读V1/V2；迁移不重写V1 candidate/evaluation/approval/active/previous/observation字节和指针，首个真实P5 candidate自然写V2。Control Center展示包络批准/撤销、候选与评价细节，Context仅渲染已有受控判断支持block；未知version、残缺授权或损坏tuple fail closed而不阻断普通Context | 无历史C2/E2/A2迁移、V1业务fallback、旧bundle双写或观察窗口重计；旧P4 renewal的exact USER授权仍保留原语义 |
+
+复核与修复直接落在原owner：一是30天Pack收据与共享7天干预节奏使后续升频几乎不可达，现区分“历史已通过策略的自然收据到期”与“新候选需要现存Pack”；合成时间推进到第二轮训练/留出、NORMAL激活、降权及伤害回退均实跑。二是新授权视图最初错误要求P4续期candidate与evaluation target相等，已恢复P4 exact USER批准的原合同，同时继续严格限制P5自动授权target。三是旧清理测试的假digest不满足0050真实schema约束，已修测试数据而未放松约束。四是留出集单测中“重复session”样本同时早于冻结时点，使session门假绿；已把时间、session、signal、同evaluation回声及非明确反馈样本拆成独立反例，并在隔离副本完成6/6个P5-07生产变异首杀。五是旧外部证据HTTP整链测试把`runDueNow()>0`错当指定operation已结算，coverage并发暴露gap仍`OPEN`；现有界等待同一operation的`COMPLETED`及exact gap的`PARTIALLY_ADDRESSED`，保留settlement和模型次数断言，不修改生产结算逻辑。六是P1 Hive性能夹具在构造20万节点后额外映射20万个ID作为返回值，但所有调用者均忽略该值；已删除死输出，保持20万节点、30次增量及512MiB原阈值，目标用例修复后通过。七是QUIET模式原先只检查最高排序标准的material need，可能遗漏同一shortlist中另一条有真实反例或开放缺口的标准；先补失败反例，再由同一Context selector优先选择有material need的标准，维持最多2条标准和原输出预算。历史V1迁移测试在同一数据库核验零改写、真实V2激活、未知版本/授权损坏fail closed及可回退。
+
+整仓性能总门属于P5-08完整机制验收，本片提前试跑但未取得PASS，不冒充P5-07完成证据：旧portable全程RSS门在30次cut后两次约539—541MiB超过512MiB；曾试验把归档峰值与cut峰值分开测量，但这会改变原全程分母，故已撤销该试验并保留原门。旧P1 Source 10MiB HTTP导入30次隔离样本的事件循环lag上限75ms，在不同试跑分别出现冷导入81.03ms和热导入75.98ms；冷导入另一次为43.84ms。没有调高阈值，也没有把间歇绿灯当作稳定通过。P4 Evolution目标性能门2/2通过；上述整仓性能红灯及相关旧门波动须在P5-08按根因继续处理。
+
+最终候选在锁定Node 24.19.0 / pnpm 10.30.3下完成非P5-08整仓性能的本片验收：完整`pnpm test`为Core 393个文件/2628项通过、Control Center 86个文件/537项通过，六connector与shared bridge同门通过；完整`pnpm test:coverage`退出0，critical coverage 5/5、30个有效alternate owner；strict `typecheck`及`check:source-quality`通过（1757个格式文件、1080个lint文件、9个门自测）。完整Chrome/Chromium浏览器E2E为106 PASS、9项既有Windows-only条件skip、0 fail，包含包络批准、收窄、撤销、判断支持受控展示、外部证据、备份恢复及320px/200%布局。`check:p1-global-invariants`完整退出0：146个可执行对抗行为文件、550/550个变异被杀死（含本片6个）、50个活动migration；`check:p2-restore-schema`为8/8、190个对象/233个index与trigger。最终源码候选的`test:p2-portable`完整退出0，浏览器5/5、8/8变异；`test:p2-restore`完整退出0，13/13变异；P4 Evolution目标性能2/2通过。上述回执不替代整仓根性能门，也不代签真实平台或用户结果。
+
+本片仅为隔离合成数据上的本地产品能力；未取得真实Tavily/模型费用、当前用户内容、平台、push、cutover、release或用户收益证据。P5-08仍是独立下一片，不以P5-07局部测试冒充其全机制验收。

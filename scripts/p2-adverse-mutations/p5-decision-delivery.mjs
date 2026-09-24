@@ -1,0 +1,52 @@
+export const mutations = [
+  {
+    name: 'P5 M05 silence cannot train a higher delivery cadence',
+    target: 'apps/core/src/modules/evolution/decision-support-delivery.ts',
+    search:
+      "if ((fact.kind !== 'REPORTS_USEFUL' && fact.kind !== 'REQUESTS_EARLIER') || sessions.has(fact.sessionKey) || signals.has(fact.signalId)) continue;",
+    replacement: 'if (sessions.has(fact.sessionKey) || signals.has(fact.signalId)) continue;',
+    suite: 'src/modules/evolution/decision-support-delivery.test.ts',
+    testNamePattern: 'requires three independent sessions and two standards',
+  },
+  {
+    name: 'P5 M11 delivery evaluation cannot change a second policy field',
+    target: 'apps/core/src/modules/evolution/behavior-policy-contract.ts',
+    search: 'if (changed.length !== 1 || changed[0]![1] !== target) return false;',
+    replacement: 'if (changed.length === 0 || !changed.some(([, changedTarget]) => changedTarget === target)) return false;',
+    suite: 'src/modules/evolution/behavior-policy.test.ts',
+    testNamePattern: 'writes an explicit V2 candidate with only one decision-support delivery field changed',
+  },
+  {
+    name: 'P5 M12 a lowered envelope clamps the active delivery cadence',
+    target: 'apps/core/src/modules/evolution/evolution-decision-support.ts',
+    search: "const cadence = envelope.maxCadence === 'QUIET' ? 'QUIET' : component.cadence;",
+    replacement: 'const cadence = component.cadence;',
+    suite: 'src/adapters/sqlite/judgment-feedback.integration.test.ts',
+    testNamePattern: 'advances only after independent delivered feedback',
+    compiled: true,
+  },
+  {
+    name: 'P5 M16 a historical V1 policy never enables P5 delivery',
+    target: 'apps/core/src/modules/evolution/behavior-policy-contract.ts',
+    search: "return 'schemaVersion' in bundle ? bundle.decisionSupportDelivery : { state: 'DISABLED_NO_USER_ENABLEMENT' };",
+    replacement: "return 'schemaVersion' in bundle ? bundle.decisionSupportDelivery : { state: 'ENABLED', cadence: 'NORMAL', expressionDepth: 'EXPANDED' };",
+    suite: 'src/modules/evolution/behavior-policy.test.ts',
+    testNamePattern: 'reads historical V1 without changing its bytes or digest',
+  },
+  {
+    name: 'P5 M17 rollback may restore an eligible historical V1 previous policy',
+    target: 'apps/core/src/adapters/sqlite/evolution-repository-lifecycle.ts',
+    search: "      input.previous === null ? 'BASELINE' : 'ACTIVE',",
+    replacement: "      'BASELINE',",
+    suite: 'src/adapters/sqlite/global-schema-p5-decision-delivery-migration.test.ts',
+    testNamePattern: 'adds the real P5 target without rewriting a live V1',
+  },
+  {
+    name: 'P5 M18 independent holdout cannot reuse a training session',
+    target: 'apps/core/src/modules/evolution/decision-support-delivery.ts',
+    search: '!trainingSessions.has(fact.sessionKey) &&',
+    replacement: 'true &&',
+    suite: 'src/modules/evolution/decision-support-delivery.test.ts',
+    testNamePattern: 'uses only later explicit feedback from a new session',
+  },
+];

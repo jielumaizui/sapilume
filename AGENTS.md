@@ -1,12 +1,12 @@
 # Sapilume 代码仓库工作指引
 
-> 当前执行投影：`P5_06_IMPLEMENTED / P5_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0049 / CONNECTOR_V15`
-> P5-01—06已在现役owner内完成本地实现；P5-06B交付有界search/fetch、声明CC0的Web Source入库与独立gap结算，合成整链及完整本地门通过。真实Tavily/用户内容、平台、push、cutover和release仍是独立边界。本地事实见`docs/p5-execution-record.md`。P4-09由用户以`SUPERSEDED_BY_USER`释放P5入口，历史Windows x64 0/4 billing-blocked回执保持原样；蓝图manifest为跨仓投影owner。
+> 当前执行投影：`P5_07_IMPLEMENTED / P5_08_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0050 / CONNECTOR_V15`
+> P5-01—07已在现役owner内完成本地实现；P5-07交付一次性用户包络、独立留出评价、单字段V2策略激活及伤害回退，历史V1字节与观察不改写。真实Tavily/用户内容、平台、push、cutover和release仍是独立边界。本地事实见`docs/p5-execution-record.md`。P4-09由用户以`SUPERSEDED_BY_USER`释放P5入口，历史Windows x64 0/4 billing-blocked回执保持原样；蓝图manifest为跨仓投影owner。
 
 > P3历史状态：P3-00—P3-06 已完成本地实现和完整验收。P3历史 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；P3-07 Windows x64 独立平台验证在产品 `97930b2b0dec1896b819aac5784182a73d60de79` 与蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` 的完整 R3 中 17/17 cell PASS。该状态只覆盖记录的 Windows 10.0.19045 x64、原生版本、隔离 profile、合成内容与测试授权，不能代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。蓝图 manifest 是跨仓状态 owner，P3 事实由 `docs/p3-execution-record.md` 保存；production trust/signing、actual reset、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_06_IMPLEMENTED","nextSlice":"P5_07_NOT_STARTED","migrationRange":"0001-0049","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"NOT_STARTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_07_IMPLEMENTED","nextSlice":"P5_08_NOT_STARTED","migrationRange":"0001-0050","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"NOT_STARTED","09":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 ## 权威输入
@@ -30,7 +30,7 @@
 
 ## 当前实施边界
 
-- P5按当前详细设计与实施计划从00到09顺序推进；P5-00只冻结非规范基线，P5-01—06已本地实现，下一片P5-07尚未开始。自动S3/S6/S9只保存本地gap/summary，用户针对exact checkpoint输入并确认公开query后才保存受保护Round1 plan；06B才沿SourceEvidence现役owner发送有界search/fetch、保存合资格Web Source，并由Cognition独立结算gap。P5-01直接用户创建/纠正原子保存exact USER SourceEvidence、UserDecision revision及1:1 payload；P5-02只让合资格本地Source经现役模型用途形成Workshop-only结构化提案，基础EvidenceGap与成熟度沿原owner投影；P5-03以同一Context selector提供有界判断支持，handoff不冒充受控render；P5-04仅从exact USER span与唯一标准/受控展示归因canonical signal，同Run反馈不扩独立episode；P5-05由真实挑战、明确task outcome及标准有效期触发Cognition机会，在Workshop安全断点受控呈现，回答先存Source，再生成finding及必要gap。模型提案仍只在Workshop，便携导入也只能成为proposal；不得改写P4-09历史平台分母。
+- P5按当前详细设计与实施计划从00到09顺序推进；P5-00只冻结非规范基线，P5-01—07已本地实现，下一片P5-08尚未开始。自动S3/S6/S9只保存本地gap/summary，用户针对exact checkpoint输入并确认公开query后才保存受保护Round1 plan；06B沿SourceEvidence现役owner发送有界search/fetch、保存合资格Web Source，并由Cognition独立结算gap。P5-01直接用户创建/纠正原子保存exact USER SourceEvidence、UserDecision revision及1:1 payload；P5-02只让合资格本地Source经现役模型用途形成Workshop-only结构化提案，基础EvidenceGap与成熟度沿原owner投影；P5-03以同一Context selector提供有界判断支持，handoff不冒充受控render；P5-04仅从exact USER span与唯一标准/受控展示归因canonical signal，同Run反馈不扩独立episode；P5-05由真实挑战、明确task outcome及标准有效期触发Cognition机会，在Workshop安全断点受控呈现，回答先存Source，再生成finding及必要gap；P5-07仅在USER包络、独立留出与现役干预预算内升级决策支持节奏/深度，撤权与伤害即时收紧。模型提案仍只在Workshop，便携导入也只能成为proposal；不得改写P4-09历史平台分母。
 - P2 产品实施按固定 C → E → D → F → G → H → I 推进：C、E、D、F、G、H 已本地验证。I 的 remote 分母固定为 1 个 same-commit x64 shared preflight 先通过，再展开 7 个 x64 suites；完整 8 cells 与至少一个 x64 实机证据都不得由本地门、workflow 存在或 mock 代替。Windows ARM64 不受支持，不进入工具链、workflow、receipt、standing 或实机分母。普通 Core 测试的所有 Agent probe 只从单一显式 absent test owner 取得，不得回落读取开发者 profile。P2-05 native adapter 都保持单一路径。每个问题先冻结完整分母，再按共同根因修复；远程发布和实机动作必须在 I 的明确用户授权断点后执行。
 - v2.2 的八 Module、一个有状态 Core、一个 SQLite、两个无业务状态 bridge 角色与 Lumen Garden 不变；Agent 差异由独立 adapter 实现，不复制 Source/Cognition/permission/delete owner。
 - 不得恢复旧 0040—0045、Connector v12、legacy importer、运行时双轨、default/global/nullable Project 或 trust/self-verifier；Connector vNext 切换时 v13 producer/consumer 与首个新 adapter 同提交原子迁移并删除旧路径。

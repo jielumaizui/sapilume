@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import { BASELINE_BEHAVIOR_BUNDLE } from './behavior-policy.js';
+import { BASELINE_BEHAVIOR_BUNDLE, nextBehaviorPolicyBundle } from './behavior-policy.js';
 import type { EvolutionDependency, EvolutionProgramme } from './evolution-persistence-contract.js';
 import { EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
 import { EvolutionRouteDiscovery } from './evolution-route-discovery.js';
@@ -128,7 +128,7 @@ export abstract class EvolutionNudgeDiscovery extends EvolutionRouteDiscovery {
       baselineEvaluationId: active?.evaluationId ?? null,
       contextQaEvaluationId: active === null ? null : this.repository.contextQaEvaluationId(active.evaluationId),
       baselinePolicyRevision: policy.revision,
-      bundle: { ...(active?.bundle ?? BASELINE_BEHAVIOR_BUNDLE), nudge: { mode: proposed } },
+      bundle: { ...nextBehaviorPolicyBundle(active?.bundle ?? BASELINE_BEHAVIOR_BUNDLE), nudge: { mode: proposed } },
       nowMs,
       validUntilMs,
       restoreEpoch: this.repository.currentRestoreEpoch(),
