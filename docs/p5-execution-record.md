@@ -607,3 +607,21 @@ C2 的 §17.3 Mac 9/9 只对 C2 有效，不能迁移到 C3；C3 的 Mac 九格�
 - 现役 `test:macos-real plan` 在干净双仓生成摘要 `sha256:9669968697c22b34797c25c2574805337e4023dbe50b6a6c60d36c913d252a01`。专用临时根为 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p509c3a1`，计划前不存在；Keychain 只在该根下为 `isolated-test.keychain-db`，不加入用户 search list；launchd label 为 `com.sapilume.core.test.p509c3a1`，target `gui/501/com.sapilume.core.test.p509c3a1`，计划前不存在。六原生安装根为 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-agents-1n3w7lto`，每个可执行文件 realpath 均在此根内。
 - 固定九格依次为 `shared-preflight`、`core-lifecycle-search-safety`、`control-center-render-a11y`、`claude-code`、`codex`、`openclaw`、`hermes`、`opencode`、`cline`，全部 `NOT_RUN`。六原生 CLI 的隔离 `--version` 依次为 `2.1.231`、`0.147.0`、`2026.9.4`、`0.20.0`、`1.18.18`、`3.0.61`。Agent 格必须各自完成真实 native invocation→隔离 Core→ContextPack/Exposure/P5 handoff，不以版本检查或合成 Core 测试代签。
 - 本 header 提交后，以已校验 published Node 调用现役 `scripts/run-locked-pnpm.mjs`，设置上述 `SAPILUME_MACOS_REAL_*`、`SAPILUME_VERIFIED_*` 与 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1`，执行 `test:macos-real execute --plan-digest sha256:9669968697c22b34797c25c2574805337e4023dbe50b6a6c60d36c913d252a01`。runner 在每格前重验 exact 双仓与原生版本，失败则整轮不通过；结果只能以后继段引用现役输出。当前用户 Agent profile/正文、真实 Tavily/模型、Windows、push、cutover和release不进入本轨。
+
+### 17.6 P5-09 C3 Mac ARM64 同次九格结果（2026-09-26）
+
+在干净产品 run-header 提交 `48207e0bff916b30bbe70bbe7b02acf80f4ed330` 与干净蓝图 B3 `e64bcbbaadb0df45a19864f6ec4e587a51a5da8c` 下，现役 `test:macos-real execute` 使用 §17.5 exact digest 从头运行，最终退出 `0`；固定九格按顺序全部输出 `PASS`。受测行为只属于 C3 `b9009d614e9bcbe7f155038bd06f5c9c038cd85e` / tree `090505c9e6ea0e2362537b59cd2a7d9861a76edd`，不借用 C2 的九格。
+
+| Mac ARM64 cell | 同次终态 | 实际覆盖 |
+| --- | --- | --- |
+| `shared-preflight` | PASS | 专用真实 Keychain/launchd 前置门 |
+| `core-lifecycle-search-safety` | PASS | 判断 HTTP、反馈 SQLite、SourceEvidence search 与 public-web transport |
+| `control-center-render-a11y` | PASS | Playwright 106 passed、9 项 Windows 条件跳过；真实浏览器 render/a11y 与 P5 query→Web Source→独立 gap、challenge→Workshop→answer→finding 整链 |
+| `claude-code` | PASS | 隔离原生 CLI `2.1.231` 的 ContextPack/Exposure/P5 handoff |
+| `codex` | PASS | 隔离原生 CLI `0.147.0` 的 ContextPack/Exposure/P5 handoff |
+| `openclaw` | PASS | 隔离原生 CLI `2026.9.4` 的 ContextPack/Exposure/P5 handoff |
+| `hermes` | PASS | 隔离原生 CLI `0.20.0` 的 ContextPack/Exposure/P5 handoff |
+| `opencode` | PASS | 隔离原生 CLI `1.18.18` 的 ContextPack/Exposure/P5 handoff |
+| `cline` | PASS | 隔离原生 CLI `3.0.61` 的 ContextPack/Exposure/P5 handoff |
+
+runner 退出后的只读核对确认专用临时根及其中 `isolated-test.keychain-db` 均不存在，`launchctl print gui/501/com.sapilume.core.test.p509c3a1` 返回服务不存在（status `113`）。未加入当前用户 Keychain search list，也未读取当前用户 Agent profile/正文。因此只把 **P5-09 平台轨的 C3 Mac ARM64 固定子分母记为同候选 9/9 PASS**；Windows x64 未运行，platform track 与 P5-09 聚合仍 `IN_PROGRESS`。合成远程没有 PASS；真实 Tavily/模型完整 route、真实用户收益、push、cutover 与 release 均不由此回执代签。
