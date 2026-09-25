@@ -588,3 +588,13 @@ P5-09 Mac 平台仍为 `0/9 PASS`：本轮没有运行真实 Keychain/launchd、
 上述跳过项属于在 macOS 不适用的 Windows/其他平台条件分支；六个 `macos-native-*` 真实 handoff 测试均实际运行并通过，没有用缺席原生 CLI 的合成测试代签。runner 退出后的只读核对确认专用临时根及其 Keychain 文件均不存在，`launchctl print gui/501/com.sapilume.core.test.p509macarm64b` 返回不存在（status `113`）；未加入当前用户 Keychain search list，也未读取当前用户 Agent profile/正文。
 
 因此只将 **P5-09 平台轨的 macOS ARM64 固定分母记为同候选 9/9 PASS**。平台轨仍含未执行的 Windows x64 分母，P5-09 四轨聚合继续 `IN_PROGRESS`；合成远程、真实 Tavily/模型、真实用户收益、push、cutover与release均未由 Mac 回执代签。旧 `e397c68` 失败与性能波动历史继续保留，不重写为成功。
+
+### 17.4 真实远程诊断引发的新产品候选（2026-09-26，未取得远程或新平台 PASS）
+
+本轮从 C2 的干净产品树出发，在临时 Core 数据目录、专用不入 search list 的 Keychain 与合成公开内容上核对现有环境中的硅基流动配置；找到 `api.siliconflow.cn` endpoint 与密钥环境变量，未读取 cc-switch 或当前用户 Agent profile/正文，密钥未写入仓库和回执。隔离 profile 的 smoke、激活及 `JUDGMENT_REVIEW` exact DataUse grant 可用。修复前一次真实复盘请求完成并形成 finding，但 Cognition 原 owner 丢弃了 transport 已返回的 token 用量；这只能证明旧候选的诊断，不可代签修复后的候选。修复后同一路由的有界请求落到 `SENT_UNKNOWN` 且用量未知，仍生成安全的 insufficient finding；停止重试，合成远程轨不记 PASS。
+
+Tavily 只作只读 `/usage` 诊断：实际响应的 key-specific `limit` 为 `null`，account `plan_limit=1000`、`plan_usage=20`。原 adapter 将 null 视为协议错误，现按同一 account allowance 计算剩余 980 credits，并保留有 key-specific limit 时的更严上限。没有发起 search/fetch，也没有消费 search credit：本机 DNS 将 `api.tavily.com` 解析到代理 fake-IP `198.18.0.4`，产品 SSRF 守卫按设计拒绝；用户明确暂不调整 DNS，不能削弱防护或以其他客户端调用代签。
+
+两处修复仅落在 Tavily adapter 与 Cognition 复盘现役 owner：模型 settlement 在原 `model_attempt_json` 中原子保存状态、已知用量、延迟和错误／模型标识，不建第二状态表。产品新候选 C3 为 `b9009d614e9bcbe7f155038bd06f5c9c038cd85e` / tree `090505c9e6ea0e2362537b59cd2a7d9861a76edd`。锁定 Node `24.19.0` / pnpm `10.30.3` 下，C3 源码完整通过整仓 `test`、`typecheck`、`check:source-quality`、`test:e2e`（106 通过、9 条 Windows 条件跳过）、`check:p1-global-invariants`、完整根 `test:performance`（含 300k Source、200k Hive、Chromium、P2—P5 与平台可靠性性能）、`check:p2-platform-reliability`（含 303 项平台变异与 3 项 adverse 变异）及 `git diff --check`。这些本地门不代签远程或平台。
+
+C2 的 §17.3 Mac 9/9 只对 C2 有效，不能迁移到 C3；C3 的 Mac 九格均未运行。蓝图仓库此时有另一任务的未提交 P6 设计／计划及 manifest 改动，本轮不覆盖、不混入 P5 提交；新候选尚未投影到蓝图 manifest，`check:p2-standing` 与 Mac runner 需在干净、同步的蓝图输入上重跑。Windows x64、真实远程完整 route list、真实用户收益、push、cutover 和 release 仍分别未验证。
