@@ -616,13 +616,26 @@ export class SqliteCognitionJudgmentReviewStore {
     });
   }
 
-  settleModelAttempt(claim: OwnerWorkClaim, outcome: 'SENT' | 'SENT_UNKNOWN', nowMs: number): void {
+  settleModelAttempt(
+    claim: OwnerWorkClaim,
+    settlement: {
+      readonly state: 'SENT' | 'SENT_UNKNOWN';
+      readonly inputTokens: number | null;
+      readonly outputTokens: number | null;
+      readonly latencyMs: number | null;
+      readonly errorCode: string | null;
+      readonly responseModelId: string | null;
+    },
+    nowMs: number,
+  ): void {
     if (
       this.db.run(
         `UPDATE cg_judgment_review_opportunities
-       SET model_attempt_state = ?, model_settled_at_ms = ?, updated_at_ms = ?
+       SET model_attempt_state = ?, model_attempt_json = json_set(model_attempt_json, '$.settlement', json(?)),
+           model_settled_at_ms = ?, updated_at_ms = ?
        WHERE opportunity_id = ? AND claim_token = ? AND model_attempt_state = 'SEND_INTENT_DURABLE'`,
-        outcome,
+        settlement.state,
+        canonicalJsonScj1(settlement),
         nowMs,
         nowMs,
         claim.workId,

@@ -24,6 +24,22 @@ describe('TavilySearchAdapter', () => {
     });
   });
 
+  it('uses the account allowance when Tavily reports no key-specific limit', async () => {
+    const adapter = new TavilySearchAdapter({
+      request: vi.fn().mockResolvedValue({
+        statusCode: 200,
+        headers: { 'content-type': 'application/json' },
+        body: Buffer.from(JSON.stringify({ key: { usage: 20, limit: null }, account: { current_plan: 'Researcher', plan_usage: 20, plan_limit: 1_000 } })),
+        url: 'https://api.tavily.com/usage',
+        peerAddress: '1.1.1.1',
+      }),
+    });
+    await expect(adapter.remainingPlanCredits('secret', new AbortController().signal)).resolves.toEqual({
+      remainingCredits: 980,
+      currentPlan: 'researcher',
+    });
+  });
+
   it('rejects a plan with unverified billing semantics before allowance approval', async () => {
     const adapter = new TavilySearchAdapter({
       request: vi.fn().mockResolvedValue({

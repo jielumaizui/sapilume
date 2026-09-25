@@ -220,7 +220,19 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
             });
             sent = true;
           },
-          settle: (outcome) => this.store.settleModelAttempt(claim, outcome.state === 'COMPLETED' ? 'SENT' : 'SENT_UNKNOWN', Date.now()),
+          settle: (outcome) =>
+            this.store.settleModelAttempt(
+              claim,
+              {
+                state: outcome.state === 'COMPLETED' ? 'SENT' : 'SENT_UNKNOWN',
+                inputTokens: outcome.inputTokens,
+                outputTokens: outcome.outputTokens,
+                latencyMs: outcome.latencyMs,
+                errorCode: outcome.errorCode,
+                responseModelId: outcome.responseModelId ?? null,
+              },
+              Date.now(),
+            ),
         },
       });
       if (!sent || this.store.require(claim.workId).modelAttemptState !== 'SENT') return null;
@@ -231,7 +243,11 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
       );
     } catch {
       if (sent && this.store.require(claim.workId).modelAttemptState === 'SEND_INTENT_DURABLE')
-        this.store.settleModelAttempt(claim, 'SENT_UNKNOWN', Date.now());
+        this.store.settleModelAttempt(
+          claim,
+          { state: 'SENT_UNKNOWN', inputTokens: null, outputTokens: null, latencyMs: null, errorCode: null, responseModelId: null },
+          Date.now(),
+        );
       return null;
     }
   }

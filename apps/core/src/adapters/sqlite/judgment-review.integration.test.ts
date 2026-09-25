@@ -314,6 +314,13 @@ it('analyzes an ambiguous saved answer once through the exact review grant and a
   expect(core.stack.db.get('SELECT model_attempt_state FROM cg_judgment_review_opportunities WHERE opportunity_id = ?', pending.opportunityId)).toEqual({
     model_attempt_state: 'SENT',
   });
+  const attempt = core.stack.db.get<{ model_attempt_json: string }>(
+    'SELECT model_attempt_json FROM cg_judgment_review_opportunities WHERE opportunity_id = ?',
+    pending.opportunityId,
+  );
+  expect(JSON.parse(attempt!.model_attempt_json)).toMatchObject({
+    settlement: { state: 'SENT', inputTokens: 10, outputTokens: 10, latencyMs: 1, errorCode: null },
+  });
 });
 
 it('finishes with an insufficient finding when model profile resolution fails before any send', async () => {

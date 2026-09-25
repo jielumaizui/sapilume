@@ -48,7 +48,7 @@ export type TavilySearchOutcome =
 
 const TavilyUsageSchema = z
   .object({
-    key: z.object({ usage: z.number().int().nonnegative(), limit: z.number().int().nonnegative() }).passthrough(),
+    key: z.object({ usage: z.number().int().nonnegative(), limit: z.number().int().nonnegative().nullable() }).passthrough(),
     account: z
       .object({
         current_plan: z.string().trim().min(1).max(128),
@@ -95,8 +95,10 @@ export class TavilySearchAdapter {
       const usage = TavilyUsageSchema.parse(JSON.parse(response.body.toString('utf8')));
       const currentPlan = usage.account.current_plan.toLowerCase();
       if (!INCLUDED_PLANS.has(currentPlan)) throw new Error('TAVILY_PLAN_COST_UNVERIFIED');
+      const accountRemaining = usage.account.plan_limit - usage.account.plan_usage;
+      const keyRemaining = usage.key.limit === null ? accountRemaining : usage.key.limit - usage.key.usage;
       return {
-        remainingCredits: Math.max(0, Math.min(usage.key.limit - usage.key.usage, usage.account.plan_limit - usage.account.plan_usage)),
+        remainingCredits: Math.max(0, Math.min(keyRemaining, accountRemaining)),
         currentPlan,
       };
     } catch (error) {
