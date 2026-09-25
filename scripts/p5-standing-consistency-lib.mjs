@@ -203,11 +203,10 @@ function validateP5Migrations(execution, summary, migrationMax) {
   return errors;
 }
 
-function validateP5Tracks(execution, snapshot) {
+function validateP5Tracks(execution, snapshot, currentProductHead) {
   const errors = [];
   const seenEvidence = new Map();
   let passedIdentity = null;
-  const candidate = execution.local_slice_receipts?.['08'];
   for (const trackName of P5_TRACKS) {
     const track = execution.p5_09_tracks?.[trackName];
     addError(
@@ -233,11 +232,7 @@ function validateP5Tracks(execution, snapshot) {
     addError(errors, fullCommit(track.tested_product_commit), `P5-09 ${trackName} product commit is invalid`);
     addError(errors, fullCommit(track.tested_product_tree), `P5-09 ${trackName} product tree is invalid`);
     addError(errors, fullCommit(track.blueprint_input_commit), `P5-09 ${trackName} blueprint input is invalid`);
-    addError(
-      errors,
-      track.tested_product_commit === candidate?.resulting_product_commit && track.tested_product_tree === candidate?.tested_product_tree,
-      `P5-09 ${trackName} must use the P5-08 candidate`,
-    );
+    addError(errors, track.tested_product_commit === currentProductHead, `P5-09 ${trackName} must use the current P5-09 candidate`);
     addError(
       errors,
       fullCommit(track.blueprint_input_commit) && snapshot.isBlueprintAncestor?.(track.blueprint_input_commit) === true,
@@ -386,10 +381,15 @@ export function validateP5Execution(snapshot, manifest, summary, migrationMax, c
     }
   }
   if (recorded.length > 0)
-    addError(errors, manifest.current_product_head === parent, 'manifest current_product_head does not match the latest P5 local result');
+    addError(
+      errors,
+      manifest.current_product_head === parent ||
+        (execution?.local_slice_status?.['09'] !== NOT_STARTED && firstParentDescendant(snapshot, parent, manifest.current_product_head)),
+      'manifest current_product_head does not continue the latest P5 local result',
+    );
 
   errors.push(...validateP5Migrations(execution, summary, migrationMax));
-  errors.push(...validateP5Tracks(execution, snapshot));
+  errors.push(...validateP5Tracks(execution, snapshot, manifest.current_product_head));
   if (summary !== null) {
     addError(errors, manifest.current_slice === summary.currentSlice, 'manifest current_slice does not project the P5 execution matrix');
     addError(errors, manifest.next_slice === summary.nextSlice, 'manifest next_slice does not project the P5 execution matrix');

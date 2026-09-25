@@ -124,6 +124,9 @@ test('binds the exact product SHA, every macOS-real object and child executable 
 test('native Agent cell fails closed when its real CLI is absent, wrong, or unparseable', () => {
   const agent = buildMacosRealPlan(input).childProcesses[3];
   assert.equal(verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.231\n', stderr: '' }), '2.1.231');
+  const hermes = buildMacosRealPlan(input).childProcesses.find(({ cell }) => cell === 'hermes');
+  assert.equal(verifyMacosAgentVersion(hermes, { status: 0, stdout: 'Hermes Agent v0.20.0 (2026.8.3)\n', stderr: '' }), '0.20.0');
+  assert.throws(() => verifyMacosAgentVersion(hermes, { status: 0, stdout: 'Hermes Agent v0.20.6 (2026.8.3)\n', stderr: '' }), /native CLI version differs/u);
   assert.throws(() => verifyMacosAgentVersion(agent, { status: null, stdout: '', stderr: 'ENOENT' }), /native CLI did not run/u);
   assert.throws(() => verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.274\n', stderr: '' }), /native CLI version differs/u);
   assert.throws(() => verifyMacosAgentVersion(agent, { status: 0, stdout: 'unknown\n', stderr: '' }), /native CLI version differs/u);

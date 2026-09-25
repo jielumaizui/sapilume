@@ -144,7 +144,24 @@ test('P5-08 repair candidate keeps actual first-parent provenance and rejects a 
   };
   execution.local_slice_status['09'] = 'IN_PROGRESS';
   manifest.next_slice = 'P5_09_IN_PROGRESS';
-  assert.match(validateP5Execution(snapshot, manifest, p5Summary(execution), 50, 15, () => []).join('\n'), /P5-09 platform must use the P5-08 candidate/u);
+  assert.match(
+    validateP5Execution(snapshot, manifest, p5Summary(execution), 50, 15, () => []).join('\n'),
+    /P5-09 platform must use the current P5-09 candidate/u,
+  );
+  execution.p5_09_tracks.platform.tested_product_commit = repaired;
+  execution.p5_09_tracks.platform.tested_product_tree = repaired;
+  assert.doesNotMatch(errors().join('\n'), /P5-09 platform|current_product_head/u);
+
+  const platformRepair = 'd'.repeat(40);
+  parents.set(platformRepair, repaired);
+  trees.set(platformRepair, platformRepair);
+  snapshot.productCommitsSinceTested = () => [{ commit: platformRepair, parentCount: 1 }];
+  manifest.current_product_head = platformRepair;
+  execution.p5_09_tracks.platform.tested_product_commit = platformRepair;
+  execution.p5_09_tracks.platform.tested_product_tree = platformRepair;
+  assert.doesNotMatch(errors().join('\n'), /P5-09 platform|current_product_head/u);
+  parents.set(platformRepair, parent);
+  assert.match(errors().join('\n'), /current_product_head does not continue the latest P5 local result/u);
 });
 
 test('docs-only P5 run and result commits cannot rewrite the candidate or hide source changes', () => {

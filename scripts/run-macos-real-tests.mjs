@@ -71,13 +71,13 @@ function assertExactRepositories(plan, blueprintRoot) {
     throw new Error('MACOS_REAL_SCOPE_INVALID: blueprint input is not an exact clean checkout');
   }
   const manifest = JSON.parse(readFileSync(resolve(blueprintRoot, 'manifest.json'), 'utf8'));
-  const receipt = manifest.status?.p5_execution?.local_slice_receipts?.['08'];
+  const candidate = manifest.status?.p5_execution?.p5_09_tracks?.platform;
   if (
     manifest.status?.current_product_head !== plan.productCommit ||
-    receipt?.resulting_product_commit !== plan.productCommit ||
-    receipt?.tested_product_tree !== gitOutput(plan.repositoryRoot, ['rev-parse', `${plan.productCommit}^{tree}`])
+    candidate?.tested_product_commit !== plan.productCommit ||
+    candidate?.tested_product_tree !== gitOutput(plan.repositoryRoot, ['rev-parse', `${plan.productCommit}^{tree}`])
   ) {
-    throw new Error('MACOS_REAL_SCOPE_INVALID: product SHA is not the P5-08 candidate in the blueprint');
+    throw new Error('MACOS_REAL_SCOPE_INVALID: product SHA is not the P5-09 platform candidate in the blueprint');
   }
 }
 

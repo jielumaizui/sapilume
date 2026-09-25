@@ -174,7 +174,7 @@ export function buildMacosRealPlan(input) {
 
 export function verifyMacosAgentVersion(command, result) {
   if (result.status !== 0 || result.error !== undefined) invalid(`${command.cell} native CLI did not run`);
-  const actual = /\b\d+\.\d+\.\d+\b/u.exec(result.stdout)?.[0] ?? null;
+  const actual = /\bv?(\d+\.\d+\.\d+)\b/u.exec(result.stdout)?.[1] ?? null;
   if (actual !== command.nativeVersion) invalid(`${command.cell} native CLI version differs: expected ${command.nativeVersion}, observed ${actual}`);
   return actual;
 }
