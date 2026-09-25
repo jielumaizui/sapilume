@@ -568,3 +568,23 @@ P5-09 Mac 平台仍为 `0/9 PASS`：本轮没有运行真实 Keychain/launchd、
 - 新授权摘要：`sha256:c4ff7ac1d53faa29e0076d314c2785da169e4817bbf00241cba3395ba8c9ff71`。专用临时根 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p509macarm64b` 在计划前不存在；Keychain 在该根下 `isolated-test.keychain-db`，不加入用户 search list。launchd label 为 `com.sapilume.core.test.p509macarm64b`，target `gui/501/com.sapilume.core.test.p509macarm64b`，计划前不存在；plist 与日志只在同一临时根。六原生安装根为 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-agents-lc7icyoj`；Playwright 浏览器缓存为 `/Users/zhuwei/Library/Caches/ms-playwright`。
 - 固定九格（全部 `NOT_RUN`）：`shared-preflight`、`core-lifecycle-search-safety`、`control-center-render-a11y`、`claude-code`、`codex`、`openclaw`、`hermes`、`opencode`、`cline`。六隔离原生版本依次为 `2.1.231`、`0.147.0`、`2026.9.4`、`0.20.0`、`1.18.18`、`3.0.61`。各 Agent 格必须由对应原生 CLI 经隔离 Core 完成 ContextPack、Exposure、P5 判断支持 handoff 和现役 native history/installer/binding/feedback 测试；Control Center 格独立证明真实浏览器 render/a11y。只用合成内容与隔离 HOME/XDG/Agent 配置，不调用真实 Tavily/模型或当前用户内容。
 - 执行命令：以已校验的 published Node 调用现役 `scripts/run-locked-pnpm.mjs`，同时指定上述 runtime 与 headers archive，在本段 `SAPILUME_MACOS_REAL_*`、`SAPILUME_VERIFIED_*`、`SAPILUME_ALLOW_MACOS_REAL_TESTS=1` 环境下运行 `test:macos-real execute --plan-digest sha256:c4ff7ac1d53faa29e0076d314c2785da169e4817bbf00241cba3395ba8c9ff71`。runner 先重验干净双仓、C2 的 docs-only 后继、B2、九格及六版本；任何失败整轮失效。本 header 提交后才执行，结果另追加，不反向改写本段。
+
+### 17.3 同次 Mac ARM64 九格正式结果（2026-09-26）
+
+在干净产品 run-header 提交 `5cbae00e309e4855a8a11d8d57e2a504043d38fd` 与干净蓝图 `591f9c39db86d703d515aeca2e9b1dbcdb313015` 下，现役 `test:macos-real execute` 使用 §17.2 的 exact digest 从头运行，runner 最终退出 `0`，九个固定 cell 依序全部输出 `PASS`。受测行为仍是 C2 `2f7e7a881ebdf9161ad2485f5a6bb6e92f450c21` / tree `7ecb8e65a2a1758772b20e361a74b0daeb1b2c22`；本结果段不修改该行为树，也不借用 §17 失败轮次的任何格。
+
+| Mac ARM64 cell | 同次终态 | 实际断言 |
+| --- | --- | --- |
+| `shared-preflight` | PASS | 5/5；专用真实 Keychain/launchd 入口 |
+| `core-lifecycle-search-safety` | PASS | 39/39；判断 HTTP、反馈 SQLite、SourceEvidence search 与 public-web transport |
+| `control-center-render-a11y` | PASS | Playwright 106 passed，9 项 Windows 条件跳过；真实浏览器 render/a11y、P5 query→Web Source→独立 gap 与 challenge→Workshop→answer→finding 整链 |
+| `claude-code` | PASS | 原生 `2.1.231`；40 passed、12 个平台条件跳过；官方 Hook→Core→P5 handoff 通过 |
+| `codex` | PASS | 原生 `0.147.0`；64 passed、87 个平台条件跳过；官方 Hook→Core→P5 handoff 通过 |
+| `openclaw` | PASS | 原生 `2026.9.4`；163 passed、1 个平台条件跳过；官方 plugin→Core→P5 handoff 通过 |
+| `hermes` | PASS | 原生 `0.20.0`；28 passed、32 个平台条件跳过；官方 plugin→Core→P5 handoff 通过 |
+| `opencode` | PASS | 原生 `1.18.18`；34/34；官方 plugin→Core→P5 handoff 通过 |
+| `cline` | PASS | 原生 `3.0.61`；41/41；官方 CLI plugin→Core→P5 handoff 通过 |
+
+上述跳过项属于在 macOS 不适用的 Windows/其他平台条件分支；六个 `macos-native-*` 真实 handoff 测试均实际运行并通过，没有用缺席原生 CLI 的合成测试代签。runner 退出后的只读核对确认专用临时根及其 Keychain 文件均不存在，`launchctl print gui/501/com.sapilume.core.test.p509macarm64b` 返回不存在（status `113`）；未加入当前用户 Keychain search list，也未读取当前用户 Agent profile/正文。
+
+因此只将 **P5-09 平台轨的 macOS ARM64 固定分母记为同候选 9/9 PASS**。平台轨仍含未执行的 Windows x64 分母，P5-09 四轨聚合继续 `IN_PROGRESS`；合成远程、真实 Tavily/模型、真实用户收益、push、cutover与release均未由 Mac 回执代签。旧 `e397c68` 失败与性能波动历史继续保留，不重写为成功。
