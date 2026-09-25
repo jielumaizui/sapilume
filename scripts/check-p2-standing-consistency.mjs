@@ -182,6 +182,8 @@ const snapshot = {
     createHash('sha256')
       .update(execFileSync('git', ['show', `${commit}:${path}`], { cwd: repoRoot }))
       .digest('hex'),
+  productFileText: (commit, path) => execFileSync('git', ['show', `${commit}:${path}`], { cwd: repoRoot, encoding: 'utf8' }),
+  productCommitsSinceTested,
   isBlueprintAncestor: (commit) => isFirstParentAncestor(blueprintRoot, commit, gitText(blueprintRoot, ['rev-parse', 'HEAD']), false),
   p5EvidenceExists: (path) => {
     try {

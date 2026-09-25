@@ -44,9 +44,10 @@ export function checkPlatformRuntimeContract(context) {
   requireText(macosRealRunner, 'authorizeMacosRealExecution(plan, command.digest, process.env)', 'macOS-real execution bypasses reviewed plan authorization');
   requireText(
     macosRealRunner,
-    '  assertExactRepository(plan);\n  mkdirSync(plan.tempRoot',
-    'macOS-real execution does not re-attest the reviewed clean product SHA before creating any object',
+    '  assertExactRepositories(plan, blueprintRoot);\n  assertNativeInstallations(plan);\n  mkdirSync(plan.tempRoot',
+    'macOS-real execution does not re-attest the reviewed clean product and blueprint before creating any object',
   );
+  requireText(macosRealRunner, 'verifyMacosAgentVersion(command, version)', 'macOS-real Agent cell bypasses the isolated native version check');
   requireText(macosRealRunner, 'mkdirSync(plan.tempRoot, { recursive: false, mode: 0o700 })', 'macOS-real temporary root is not exclusively created');
   requireText(macosRealRunner, 'for (const command of plan.childProcesses)', 'macOS-real execution omits reviewed platform cells');
   requireText(macosRealRunner, 'child = spawn(command.executable, command.arguments', 'macOS-real child process differs from the reviewed plan');

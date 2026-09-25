@@ -9,12 +9,30 @@ const productCommitPattern = /^[0-9a-f]{40}$/u;
 const labelPattern = /^com\.sapilume\.core\.test\.[a-z0-9][a-z0-9-]{7,63}$/u;
 const leafPattern = /^sapilume-macos-real-[a-z0-9][a-z0-9-]{7,63}$/u;
 const p5AgentTests = Object.freeze([
-  ['claude-code', 'src/adapters/claude-code/claude-code-native-history-source.test.ts', 'src/adapters/claude-code/claude-code-hook-installer.test.ts'],
-  ['codex', 'src/adapters/codex/codex-native-history-source.test.ts', 'src/adapters/codex/codex-plugin-installer.test.ts'],
-  ['openclaw', 'src/adapters/openclaw/openclaw-native-history-source.test.ts', 'src/adapters/openclaw/openclaw-public-config-plugin-installer.test.ts'],
-  ['hermes', 'src/adapters/hermes/hermes-native-history-source.test.ts', 'src/adapters/hermes/hermes-plugin-installer.test.ts'],
-  ['opencode', 'src/adapters/opencode/opencode-native-history-source.test.ts', 'src/adapters/opencode/opencode-plugin-installer.test.ts'],
-  ['cline', 'src/adapters/cline/cline-native-history-source.test.ts', 'src/adapters/cline/cline-plugin-installer.test.ts'],
+  [
+    'claude-code',
+    'src/adapters/claude-code/claude-code-native-history-source.test.ts',
+    'src/adapters/claude-code/claude-code-hook-installer.test.ts',
+    'claude',
+    '2.1.231',
+  ],
+  ['codex', 'src/adapters/codex/codex-native-history-source.test.ts', 'src/adapters/codex/codex-plugin-installer.test.ts', 'codex', '0.147.0'],
+  [
+    'openclaw',
+    'src/adapters/openclaw/openclaw-native-history-source.test.ts',
+    'src/adapters/openclaw/openclaw-public-config-plugin-installer.test.ts',
+    'openclaw',
+    '2026.9.4',
+  ],
+  ['hermes', 'src/adapters/hermes/hermes-native-history-source.test.ts', 'src/adapters/hermes/hermes-plugin-installer.test.ts', 'hermes', '0.20.0'],
+  [
+    'opencode',
+    'src/adapters/opencode/opencode-native-history-source.test.ts',
+    'src/adapters/opencode/opencode-plugin-installer.test.ts',
+    'opencode',
+    '1.18.18',
+  ],
+  ['cline', 'src/adapters/cline/cline-native-history-source.test.ts', 'src/adapters/cline/cline-plugin-installer.test.ts', 'cline', '3.0.61'],
 ]);
 
 function invalid(detail) {
@@ -38,10 +56,16 @@ export function buildMacosRealPlan(input) {
   const repositoryRoot = absoluteMacosPath(input.repositoryRoot, 'repositoryRoot');
   const productCommit = exactString(input.productCommit, 'productCommit');
   if (!productCommitPattern.test(productCommit)) invalid('productCommit must be one exact 40-character Git SHA');
+  const blueprintCommit = exactString(input.blueprintCommit, 'blueprintCommit');
+  if (!productCommitPattern.test(blueprintCommit)) invalid('blueprintCommit must be one exact 40-character Git SHA');
+  if (!['arm64', 'x64'].includes(input.architecture)) invalid('macOS architecture must be arm64 or x64');
+  const osVersion = exactString(input.osVersion, 'osVersion');
+  const osBuild = exactString(input.osBuild, 'osBuild');
   const nodeExecutable = absoluteMacosPath(input.nodeExecutable, 'nodeExecutable');
   const pnpmEntrypoint = absoluteMacosPath(input.pnpmEntrypoint, 'pnpmEntrypoint');
   const temporaryParent = absoluteMacosPath(input.temporaryParent, 'temporaryParent');
   const tempRoot = absoluteMacosPath(input.tempRoot, 'tempRoot');
+  const nativeAgentRoot = absoluteMacosPath(input.nativeAgentRoot, 'nativeAgentRoot');
   const relativeRoot = relative(temporaryParent, tempRoot);
   if (
     relativeRoot.length < 1 ||
@@ -52,6 +76,11 @@ export function buildMacosRealPlan(input) {
   ) {
     invalid('temporary root must be one dedicated leaf in the system temporary directory');
   }
+  const relativeNativeRoot = relative(temporaryParent, nativeAgentRoot);
+  if (relativeNativeRoot.length < 1 || relativeNativeRoot.includes(sep) || !leafPattern.test(relativeNativeRoot)) {
+    invalid('native Agent root must be one dedicated leaf in the system temporary directory');
+  }
+  if (nativeAgentRoot === tempRoot) invalid('native Agent root must be different from the temporary root');
   const launchdLabel = exactString(input.launchdLabel, 'launchdLabel');
   if (!labelPattern.test(launchdLabel)) invalid('launchd label is outside the dedicated test namespace');
   const keychainPath = join(tempRoot, 'isolated-test.keychain-db');
@@ -62,8 +91,13 @@ export function buildMacosRealPlan(input) {
     uid: input.uid,
     repositoryRoot,
     productCommit,
+    blueprintCommit,
+    architecture: input.architecture,
+    osVersion,
+    osBuild,
     temporaryParent,
     tempRoot,
+    nativeAgentRoot,
     keychainPath,
     launchdLabel,
     launchdTarget: `gui/${input.uid}/${launchdLabel}`,
@@ -99,8 +133,10 @@ export function buildMacosRealPlan(input) {
         executable: nodeExecutable,
         arguments: [pnpmEntrypoint, 'test:e2e'],
       },
-      ...p5AgentTests.map(([cell, nativeTest, installerTest]) => ({
+      ...p5AgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativeVersion]) => ({
         cell,
+        nativeExecutable: join(nativeAgentRoot, cell, 'bin', nativeExecutable),
+        nativeVersion,
         executable: nodeExecutable,
         arguments: [
           pnpmEntrypoint,
@@ -121,6 +157,13 @@ export function buildMacosRealPlan(input) {
     .update(Buffer.from(JSON.stringify(withoutDigest), 'utf8'))
     .digest('hex')}`;
   return Object.freeze({ ...withoutDigest, planDigest });
+}
+
+export function verifyMacosAgentVersion(command, result) {
+  if (result.status !== 0 || result.error !== undefined) invalid(`${command.cell} native CLI did not run`);
+  const actual = /\b\d+\.\d+\.\d+\b/u.exec(result.stdout)?.[0] ?? null;
+  if (actual !== command.nativeVersion) invalid(`${command.cell} native CLI version differs: expected ${command.nativeVersion}, observed ${actual}`);
+  return actual;
 }
 
 export function authorizeMacosRealExecution(plan, suppliedDigest, environment) {

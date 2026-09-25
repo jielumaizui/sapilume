@@ -72,7 +72,12 @@ export const RUNTIME_PLATFORM_MUTATIONS = Object.freeze([
   },
   {
     order: 41,
-    mutation: ['macOS-real exact SHA attestation omitted', 'scripts/run-macos-real-tests.mjs', '  assertExactRepository(plan);\n', ''],
+    mutation: [
+      'macOS-real exact SHA attestation omitted',
+      'scripts/run-macos-real-tests.mjs',
+      '  assertExactRepositories(plan, blueprintRoot);\n  assertNativeInstallations(plan);\n  mkdirSync(plan.tempRoot',
+      '  assertNativeInstallations(plan);\n  mkdirSync(plan.tempRoot',
+    ],
   },
   {
     order: 42,
@@ -248,6 +253,15 @@ export const RUNTIME_PLATFORM_MUTATIONS = Object.freeze([
       'scripts/install-p2-windows-agent.mjs',
       'const DOWNLOAD_MINIMUM_BYTES_PER_SECOND = 512 * 1024;',
       'const DOWNLOAD_MINIMUM_BYTES_PER_SECOND = 5 * 1024 * 1024;',
+    ],
+  },
+  {
+    order: 216,
+    mutation: [
+      'macOS-real native installation attestation omitted',
+      'scripts/run-macos-real-tests.mjs',
+      '  assertNativeInstallations(plan);\n  mkdirSync(plan.tempRoot',
+      '  mkdirSync(plan.tempRoot',
     ],
   },
 ]);

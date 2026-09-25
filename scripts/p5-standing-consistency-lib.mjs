@@ -6,6 +6,63 @@ const P5_MIGRATIONS = ['P5-M1', 'P5-M2', 'P5-M3', 'P5-M4', 'P5-M5', 'P5-M6', 'P5
 const P5_REQUIRED_MIGRATIONS = new Set(['P5-M1', 'P5-M2', 'P5-M8']);
 const P5_TRACKS = ['platform', 'synthetic_remote', 'real_remote', 'real_user'];
 const P5_TRACK_STATUSES = ['NOT_AUTHORIZED', NOT_STARTED, IN_PROGRESS, 'PASSED', 'FAILED', 'BLOCKED'];
+const P5_DOCUMENTATION_PATHS = new Set(['docs/p5-execution-record.md', 'README.md', 'AGENTS.md']);
+
+function withoutCurrentStanding(text) {
+  if (typeof text !== 'string') return null;
+  const heading = /^> 当前执行投影：[^\r\n]*(?:\r?\n|$)/gmu;
+  const block = /<!-- SAPILUME_CURRENT_STANDING_BEGIN -->[\s\S]*?<!-- SAPILUME_CURRENT_STANDING_END -->/gu;
+  if ([...text.matchAll(heading)].length !== 1 || [...text.matchAll(block)].length !== 1) return null;
+  return text.replace(heading, '').replace(block, '');
+}
+
+function firstParentCommits(snapshot, ancestor, descendant) {
+  if (typeof snapshot.productCommitsSinceTested !== 'function') return null;
+  try {
+    const commits = snapshot.productCommitsSinceTested(ancestor, descendant);
+    if (!Array.isArray(commits) || commits.length === 0) return null;
+    let previous = ancestor;
+    for (const { commit, parentCount } of commits) {
+      if (parentCount !== 1 || snapshot.productFirstParent?.(commit) !== previous) return null;
+      previous = commit;
+    }
+    return previous === descendant ? commits : null;
+  } catch {
+    return null;
+  }
+}
+
+export function p5DocumentationDescendant(snapshot, candidate) {
+  if (snapshot.productHead === candidate) return true;
+  if (typeof snapshot.productFileText !== 'function') return false;
+  const commits = firstParentCommits(snapshot, candidate, snapshot.productHead);
+  if (commits === null) return false;
+  let previous = candidate;
+  try {
+    for (const { commit, paths } of commits) {
+      if (!Array.isArray(paths) || paths.length === 0) return false;
+      for (const path of paths) {
+        if (!P5_DOCUMENTATION_PATHS.has(path)) return false;
+        const before = snapshot.productFileText(previous, path);
+        const after = snapshot.productFileText(commit, path);
+        if (path === 'docs/p5-execution-record.md') {
+          if (typeof before !== 'string' || typeof after !== 'string' || !after.startsWith(before) || after.length === before.length) return false;
+        } else {
+          const original = withoutCurrentStanding(before);
+          if (original === null || original !== withoutCurrentStanding(after)) return false;
+        }
+      }
+      previous = commit;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function firstParentDescendant(snapshot, ancestor, descendant) {
+  return firstParentCommits(snapshot, ancestor, descendant) !== null;
+}
 
 function addError(errors, condition, message) {
   if (!condition) errors.push(message);
@@ -150,6 +207,7 @@ function validateP5Tracks(execution, snapshot) {
   const errors = [];
   const seenEvidence = new Map();
   let passedIdentity = null;
+  const candidate = execution.local_slice_receipts?.['08'];
   for (const trackName of P5_TRACKS) {
     const track = execution.p5_09_tracks?.[trackName];
     addError(
@@ -175,6 +233,16 @@ function validateP5Tracks(execution, snapshot) {
     addError(errors, fullCommit(track.tested_product_commit), `P5-09 ${trackName} product commit is invalid`);
     addError(errors, fullCommit(track.tested_product_tree), `P5-09 ${trackName} product tree is invalid`);
     addError(errors, fullCommit(track.blueprint_input_commit), `P5-09 ${trackName} blueprint input is invalid`);
+    addError(
+      errors,
+      track.tested_product_commit === candidate?.resulting_product_commit && track.tested_product_tree === candidate?.tested_product_tree,
+      `P5-09 ${trackName} must use the P5-08 candidate`,
+    );
+    addError(
+      errors,
+      fullCommit(track.blueprint_input_commit) && snapshot.isBlueprintAncestor?.(track.blueprint_input_commit) === true,
+      `P5-09 ${trackName} blueprint input is not in the current history`,
+    );
     addError(errors, Array.isArray(track.evidence_refs) && track.evidence_refs.length > 0, `P5-09 ${trackName} lacks evidence refs`);
     if (fullCommit(track.tested_product_commit) && fullCommit(track.tested_product_tree)) {
       addError(
@@ -286,7 +354,11 @@ export function validateP5Execution(snapshot, manifest, summary, migrationMax, c
       ];
       addError(errors, exactKeys(receipt, receiptFields), `P5-${slice} local slice receipt is malformed`);
       if (!exactKeys(receipt, receiptFields)) continue;
-      addError(errors, receipt.parent_product_commit === parent, `P5-${slice} parent does not continue the prior slice`);
+      addError(
+        errors,
+        receipt.parent_product_commit === parent || (slice === '08' && firstParentDescendant(snapshot, parent, receipt.parent_product_commit)),
+        `P5-${slice} parent does not continue the prior slice`,
+      );
       addError(
         errors,
         snapshot.productFirstParent?.(receipt.resulting_product_commit) === receipt.parent_product_commit,

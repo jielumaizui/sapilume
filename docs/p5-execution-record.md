@@ -520,3 +520,13 @@ P0产品工作树及B0蓝图工作树在开工时均干净；最终产品提交�
 ?? scripts/p5-core-rss-probe.mjs
 ?? tests/performance/p5-judgment-evidence.spec.ts
 ```
+
+### 16.8 P5-09 Mac 入口复核引发的 P5-08 候选修正（2026-09-25）
+
+本次从产品 `c640e272bf19ed28f7f11b3762f8802d5af89e69` 与蓝图 `eb939dad52dc5a62a862d13dfbe1ca59a8abda81` 的干净输入出发。开工复核发现现役 Mac runner 的六 Agent cell 只组合了原生历史/installer fixture 与合成 Core 测试；缺失对应 CLI 时仍可能通过，不能据此签署 P5-09 原生 ContextPack/Exposure/handoff。原入口也没有把蓝图 SHA、系统版本/架构、隔离原生安装与版本放进授权摘要，而 P5-09 文档头提交会使产品 HEAD 晚于受测候选，旧 standing 检查会误拒绝合法 docs-only 后继。
+
+修正只落在现役 `scripts/run-macos-real-tests.mjs`、`macos-real-scope.mjs` 与原 standing/platform reliability owner：只读计划绑定两仓 SHA、OS build、固定九 cell、隔离目录和六个 catalog 精确版本；执行前重验干净仓库、蓝图 P5-08 候选/tree、隔离安装路径与原生 `--version`，每 cell 使用隔离 HOME/XDG/Agent 配置和限定 PATH。Agent 命令成功只输出 `CONTRACT_CHECKS_PASS; native handoff unverified`，不再把它写成平台 PASS。standing 仅允许 P5-08 修正候选的 first-parent 续接，以及候选之后只追加本记录/只改当前投影块的 docs-only 提交；源码、merge、记录改写或借用其他候选的 P5-09 evidence 必须失败。被替代的 ambient PATH、无原生版本校验的 Agent 绿色解释与“产品 HEAD 必须等于候选”的 P5-09 文档阻断路径已在同一修正中删除；没有新验证平台、第二 owner 或生产功能代码。
+
+锁定 Node 24.19.0 / pnpm 10.30.3 下，同一修正源码完整通过：`pnpm test`（整仓退出 0）、`pnpm typecheck`、`pnpm test:e2e`（106 通过、9 条 Windows 条件跳过）、`pnpm test:performance`（含 P5 Core/Web/Chromium 与原 P1/P2/P3/P4 分母）、`pnpm check:p2-platform-reliability`（303 个平台变异及 3 个 adverse 变异均杀死）、`pnpm check:source-quality`、相关 standing/Mac plan 的 40 个单测与 `git diff --check`。一次平台变异门与整仓构建并行时复制 `dist` 遭遇 ENOENT；在整仓稳定后串行重跑完整通过，该并行红门不计为产品失败也不冒充已验收结果。正式产品候选 SHA/tree 只在本提交产生后由蓝图 manifest 单向记录；本段不自引用未来提交。
+
+P5-09 Mac 平台仍为 `0/9 PASS`：本轮没有运行真实 Keychain/launchd、没有读取当前用户 Agent profile/内容、没有真实 Tavily/模型外发，也没有 push/cutover/release。当前本机六 Agent 中仅 Codex `0.147.0` 与 catalog 相符；Claude Code `2.1.274`、OpenClaw `2026.8.1`、Hermes `0.20.6`、OpenCode `1.18.25`、Cline `3.0.15` 与固定版本不符。隔离原生安装、真实 handoff 及完整九 cell 仍须按 P5-09 exact run header 和授权后执行；当前合成绿门不能代签。

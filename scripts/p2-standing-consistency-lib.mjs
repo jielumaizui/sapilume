@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { validateP206IClosurePredicateV3, validateP206IReleaseBoundary } from './p2-standing-closure-predicate-v3.mjs';
-import { p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
+import { p5DocumentationDescendant, p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
 
 export { p5Summary } from './p5-standing-consistency-lib.mjs';
 
@@ -489,7 +489,14 @@ export function validateP2Standing(snapshot) {
   addError(errors, manifest.product_source?.includes(projectedCurrentSlice), 'manifest product_source does not project current_slice');
   addError(errors, migrationMax !== undefined, 'manifest migration range is invalid');
   addError(errors, connectorVersion !== undefined, 'manifest connector contract is invalid');
-  addError(errors, snapshot.productHead.startsWith(manifest.current_product_head), 'manifest current_product_head does not match the product repository');
+  addError(
+    errors,
+    snapshot.productHead.startsWith(manifest.current_product_head) ||
+      (p5 !== null &&
+        manifest.p5_execution?.local_slice_status?.['08'] === 'IMPLEMENTED' &&
+        p5DocumentationDescendant(snapshot, manifest.current_product_head)),
+    'manifest current_product_head does not match the product repository',
+  );
   if (migrationMax !== undefined) {
     addError(
       errors,

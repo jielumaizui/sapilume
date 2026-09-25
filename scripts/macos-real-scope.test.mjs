@@ -2,17 +2,22 @@ import assert from 'node:assert/strict';
 import { posix as macosPath } from 'node:path';
 import test from 'node:test';
 
-import { authorizeMacosRealExecution, buildMacosRealPlan } from './macos-real-scope.mjs';
+import { authorizeMacosRealExecution, buildMacosRealPlan, verifyMacosAgentVersion } from './macos-real-scope.mjs';
 
 const input = {
   platform: 'darwin',
   uid: 501,
   repositoryRoot: '/opt/sapilume',
   productCommit: 'e559a9549c8fa5956edc6daadf085887680abdb5',
+  blueprintCommit: 'a'.repeat(40),
+  architecture: 'arm64',
+  osVersion: '15.7.4',
+  osBuild: '24G517',
   nodeExecutable: '/opt/node/bin/node',
   pnpmEntrypoint: '/opt/pnpm/bin/pnpm.cjs',
   temporaryParent: '/private/tmp',
   tempRoot: '/private/tmp/sapilume-macos-real-e559a954',
+  nativeAgentRoot: '/private/tmp/sapilume-macos-real-agents-e559a954',
   launchdLabel: 'com.sapilume.core.test.e559a954',
 };
 
@@ -22,7 +27,14 @@ test('binds the exact product SHA, every macOS-real object and child executable 
   assert.deepEqual(second, first);
   assert.match(first.planDigest, /^sha256:[0-9a-f]{64}$/u);
   assert.equal(first.productCommit, input.productCommit);
+  assert.equal(first.blueprintCommit, input.blueprintCommit);
+  assert.equal(first.architecture, input.architecture);
+  assert.equal(first.osVersion, input.osVersion);
+  assert.equal(first.osBuild, input.osBuild);
+  assert.equal(first.nativeAgentRoot, input.nativeAgentRoot);
   assert.notEqual(buildMacosRealPlan({ ...input, productCommit: '0'.repeat(40) }).planDigest, first.planDigest);
+  for (const changed of [{ blueprintCommit: 'b'.repeat(40) }, { architecture: 'x64' }, { osVersion: '15.7.5' }, { osBuild: '24G518' }])
+    assert.notEqual(buildMacosRealPlan({ ...input, ...changed }).planDigest, first.planDigest);
   assert.equal(first.keychainPath, macosPath.join(input.tempRoot, 'isolated-test.keychain-db'));
   assert.equal(first.plistPath, macosPath.join(input.tempRoot, 'Library', 'LaunchAgents', `${input.launchdLabel}.plist`));
   assert.equal(first.launchdTarget, `gui/${input.uid}/${input.launchdLabel}`);
@@ -66,13 +78,33 @@ test('binds the exact product SHA, every macOS-real object and child executable 
     opencode: 'opencode-plugin-installer.test.ts',
     cline: 'cline-plugin-installer.test.ts',
   };
+  const versionByAgent = {
+    'claude-code': ['claude', '2.1.231'],
+    codex: ['codex', '0.147.0'],
+    openclaw: ['openclaw', '2026.9.4'],
+    hermes: ['hermes', '0.20.0'],
+    opencode: ['opencode', '1.18.18'],
+    cline: ['cline', '3.0.61'],
+  };
   for (const command of first.childProcesses.slice(3)) {
+    assert.deepEqual(
+      [command.nativeExecutable, command.nativeVersion],
+      [macosPath.join(input.nativeAgentRoot, command.cell, 'bin', versionByAgent[command.cell][0]), versionByAgent[command.cell][1]],
+    );
     assert.ok(command.arguments.some((argument) => argument.endsWith(`${command.cell}-native-history-source.test.ts`)));
     assert.ok(command.arguments.some((argument) => argument.endsWith(installerByAgent[command.cell])));
     assert.ok(command.arguments.includes('src/adapters/agent-connector/agent-connector-binding.integration.test.ts'));
     assert.ok(command.arguments.includes('src/adapters/sqlite/judgment-feedback.integration.test.ts'));
   }
   assert.equal(new Set(first.childProcesses.map(({ arguments: args }) => JSON.stringify(args))).size, first.childProcesses.length);
+});
+
+test('native Agent cell fails closed when its real CLI is absent, wrong, or unparseable', () => {
+  const agent = buildMacosRealPlan(input).childProcesses[3];
+  assert.equal(verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.231\n', stderr: '' }), '2.1.231');
+  assert.throws(() => verifyMacosAgentVersion(agent, { status: null, stdout: '', stderr: 'ENOENT' }), /native CLI did not run/u);
+  assert.throws(() => verifyMacosAgentVersion(agent, { status: 0, stdout: 'Claude Code 2.1.274\n', stderr: '' }), /native CLI version differs/u);
+  assert.throws(() => verifyMacosAgentVersion(agent, { status: 0, stdout: 'unknown\n', stderr: '' }), /native CLI version differs/u);
 });
 
 test('requires the exact reviewed plan digest and opt-in at execution time', () => {
@@ -88,7 +120,11 @@ test('requires the exact reviewed plan digest and opt-in at execution time', () 
 
 test('rejects a broad temporary root or a production launchd label', () => {
   assert.throws(() => buildMacosRealPlan({ ...input, productCommit: 'e559a954' }), /exact 40-character Git SHA/u);
+  assert.throws(() => buildMacosRealPlan({ ...input, blueprintCommit: 'e559a954' }), /exact 40-character Git SHA/u);
+  assert.throws(() => buildMacosRealPlan({ ...input, architecture: 'riscv64' }), /macOS architecture/u);
   assert.throws(() => buildMacosRealPlan({ ...input, repositoryRoot: 'relative/repository' }), /absolute macOS path/u);
   assert.throws(() => buildMacosRealPlan({ ...input, tempRoot: input.temporaryParent }), /dedicated leaf/u);
+  assert.throws(() => buildMacosRealPlan({ ...input, nativeAgentRoot: '/Users/owner/.local/bin' }), /dedicated leaf/u);
+  assert.throws(() => buildMacosRealPlan({ ...input, nativeAgentRoot: input.tempRoot }), /different from the temporary root/u);
   assert.throws(() => buildMacosRealPlan({ ...input, launchdLabel: 'com.sapilume.core' }), /test namespace/u);
 });

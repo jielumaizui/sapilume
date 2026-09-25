@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
+import { p5DocumentationDescendant, p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
 
 function p506aFixture() {
   const blueprint = 'b'.repeat(40);
@@ -78,8 +78,114 @@ function p506aFixture() {
     restoreSchemaClassification: {},
   };
   const errors = () => validateP5Execution(snapshot, manifest, p5Summary(execution), 48, 15, () => []);
-  return { execution, manifest, parents, trees, errors };
+  return { execution, manifest, parents, trees, snapshot, errors };
 }
+
+test('P5-08 repair candidate keeps actual first-parent provenance and rejects a borrowed platform candidate', () => {
+  const { execution, manifest, parents, trees, snapshot, errors } = p506aFixture();
+  let parent = execution.local_slice_receipts['06A'].resulting_product_commit;
+  for (const [slice, commit, version] of [
+    ['06', '8'.repeat(40), 48],
+    ['07', '9'.repeat(40), 49],
+    ['08', 'a'.repeat(40), 50],
+  ]) {
+    execution.local_slice_receipts[slice] = {
+      parent_product_commit: parent,
+      resulting_product_commit: commit,
+      tested_product_tree: commit,
+      blueprint_input_commit: execution.baseline.blueprint_input_commit,
+      product_execution_record_sha256: 'f'.repeat(64),
+    };
+    parents.set(commit, parent);
+    trees.set(commit, commit);
+    execution.local_slice_status[slice] = 'IMPLEMENTED';
+    execution.migration_after_slice[slice] = version;
+    parent = commit;
+  }
+  for (const [id, version, slice] of [
+    ['P5-M7', 49, '07'],
+    ['P5-M8', 50, '08'],
+  ]) {
+    execution.migration_version_by_logical_id[id] = { status: 'APPLIED', version, slice, covered_by: null };
+  }
+  manifest.current_product_head = parent;
+  manifest.current_slice = 'P5_LOCAL_IMPLEMENTED';
+  manifest.next_slice = 'P5_09_NOT_STARTED';
+  assert.deepEqual(
+    validateP5Execution(snapshot, manifest, p5Summary(execution), 50, 15, () => []),
+    [],
+  );
+
+  const repaired = 'c'.repeat(40);
+  execution.local_slice_receipts['08'] = {
+    ...execution.local_slice_receipts['08'],
+    parent_product_commit: parent,
+    resulting_product_commit: repaired,
+    tested_product_tree: repaired,
+  };
+  parents.set(repaired, parent);
+  trees.set(repaired, repaired);
+  manifest.current_product_head = repaired;
+  snapshot.productCommitsSinceTested = () => [{ commit: parent, parentCount: 1 }];
+  assert.deepEqual(
+    validateP5Execution(snapshot, manifest, p5Summary(execution), 50, 15, () => []),
+    [],
+  );
+  snapshot.productCommitsSinceTested = () => [{ commit: parent, parentCount: 2 }];
+  assert.match(errors().join('\n'), /P5-08 parent does not continue the prior slice/u);
+  snapshot.productCommitsSinceTested = () => [{ commit: parent, parentCount: 1 }];
+  snapshot.p5EvidenceExists = () => true;
+  execution.p5_09_tracks.platform = {
+    status: 'IN_PROGRESS',
+    tested_product_commit: parent,
+    tested_product_tree: parent,
+    blueprint_input_commit: execution.baseline.blueprint_input_commit,
+    evidence_refs: ['04-P5执行证据/P5-09/mac-run.txt'],
+  };
+  execution.local_slice_status['09'] = 'IN_PROGRESS';
+  manifest.next_slice = 'P5_09_IN_PROGRESS';
+  assert.match(validateP5Execution(snapshot, manifest, p5Summary(execution), 50, 15, () => []).join('\n'), /P5-09 platform must use the P5-08 candidate/u);
+});
+
+test('docs-only P5 run and result commits cannot rewrite the candidate or hide source changes', () => {
+  const candidate = 'a'.repeat(40);
+  const header = 'b'.repeat(40);
+  const result = 'c'.repeat(40);
+  const path = 'docs/p5-execution-record.md';
+  const commits = [
+    { commit: header, parentCount: 1, paths: [path] },
+    { commit: result, parentCount: 1, paths: [path] },
+  ];
+  const records = new Map([
+    [candidate, 'candidate\n'],
+    [header, 'candidate\nrun header\n'],
+    [result, 'candidate\nrun header\nresult\n'],
+  ]);
+  const snapshot = {
+    productHead: result,
+    productCommitsSinceTested: () => commits,
+    productFirstParent: (commit) => (commit === header ? candidate : commit === result ? header : null),
+    productFileText: (commit) => records.get(commit),
+  };
+  assert.equal(p5DocumentationDescendant(snapshot, candidate), true);
+  commits[1].paths = ['apps/core/src/main.ts'];
+  assert.equal(p5DocumentationDescendant(snapshot, candidate), false);
+  commits[1].paths = [path];
+  records.set(result, 'rewritten\n');
+  assert.equal(p5DocumentationDescendant(snapshot, candidate), false);
+  records.set(result, 'candidate\nrun header\nresult\n');
+  commits[1].parentCount = 2;
+  assert.equal(p5DocumentationDescendant(snapshot, candidate), false);
+
+  snapshot.productHead = header;
+  commits.pop();
+  commits[0].paths = ['README.md'];
+  const standing = '> 当前执行投影：`A`\n<!-- SAPILUME_CURRENT_STANDING_BEGIN -->\n{}\n<!-- SAPILUME_CURRENT_STANDING_END -->\nunchanged guidance\n';
+  snapshot.productFileText = (commit) => (commit === candidate ? standing : standing.replace('`A`', '`B`'));
+  assert.equal(p5DocumentationDescendant(snapshot, candidate), true);
+  snapshot.productFileText = (commit) => (commit === candidate ? standing : `${standing}extra guidance\n`);
+  assert.equal(p5DocumentationDescendant(snapshot, candidate), false);
+});
 
 test('P5-06A records migration 0048 and its direct product commit without closing parent P5-06', () => {
   const { execution, manifest, parents, errors } = p506aFixture();
