@@ -625,3 +625,9 @@ C2 的 §17.3 Mac 9/9 只对 C2 有效，不能迁移到 C3；C3 的 Mac 九格�
 | `cline` | PASS | 隔离原生 CLI `3.0.61` 的 ContextPack/Exposure/P5 handoff |
 
 runner 退出后的只读核对确认专用临时根及其中 `isolated-test.keychain-db` 均不存在，`launchctl print gui/501/com.sapilume.core.test.p509c3a1` 返回服务不存在（status `113`）。未加入当前用户 Keychain search list，也未读取当前用户 Agent profile/正文。因此只把 **P5-09 平台轨的 C3 Mac ARM64 固定子分母记为同候选 9/9 PASS**；Windows x64 未运行，platform track 与 P5-09 聚合仍 `IN_PROGRESS`。合成远程没有 PASS；真实 Tavily/模型完整 route、真实用户收益、push、cutover 与 release 均不由此回执代签。
+
+### 17.7 P5-09 C3 合成远程 JUDGMENT_REVIEW 单 route 根因诊断 run header（结果待执行）
+
+- 冻结时间：`2026-09-26T06:31:27+0800`。受测行为候选仍为 C3 `b9009d614e9bcbe7f155038bd06f5c9c038cd85e` / tree `090505c9e6ea0e2362537b59cd2a7d9861a76edd`；当前产品 `c4e5d7d8c7fc25504449ee8465db2b7e649638c1` 和蓝图 `f0ae3b59e15de49a0dd49efb5594c17c42d344ca` 均只是该行为的文档后继。此轮只诊断已配置硅基流动 LLM 的 `JUDGMENT_REVIEW`，不缩减 P5 计划 §13.2 的最终 route 分母，不借用直接 provider 探测代签。
+- 授权范围沿用户提供的现有硅基流动 endpoint/环境密钥及本任务合成远程验证授权：唯一目的地 `https://api.siliconflow.cn/v1/chat/completions`、模型 `deepseek-ai/DeepSeek-V4-Flash`、合成公开标准／回答，单次 review 发送；profile synthetic smoke 另计，单请求输出预算 1024 tokens，现役 work 实际截止不超过 25 秒。仅限临时 Core 数据目录、专用不入 search list 的临时 Keychain、隔离 Agent 探测；不读取当前用户内容或 profile，不调用 Tavily，不改变代理 DNS。
+- 诊断分母为隔离 profile 保存→smoke→激活→exact `JUDGMENT_REVIEW` grant→真实 loopback HTTP 标准/prepare/render/answer→现役 MODEL lane→Cognition 原 owner `model_attempt_json` 状态、错误码/延迟/用量与 finding。诊断脚本 `/tmp/sapilume-p509-sf-review.mjs` SHA-256 为 `ed4abc72ef45eff9ff94d2ec6184b21de62c31c8f63eaca53c2fd28254a6fe1a`，由已发布 Node 24.19.0 运行，退出后清理隔离 Keychain 与临时根。无论此单 route 结果如何，Tavily search/fetch、其他已启用 model purposes、redirect 和真实用户内容仍分别未验证，`synthetic_remote` 不会因此写 PASS。
