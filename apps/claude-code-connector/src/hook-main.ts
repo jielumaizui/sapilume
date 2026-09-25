@@ -30,12 +30,6 @@ import {
   deferClaudeCodeUserPrompt,
   parseClaudeCodeHookMetadata,
 } from './claude-code-codec.js';
-import {
-  ClaudeCodeTranscriptTurnUnavailable,
-  resolveClaudeCodeStopAssistantText,
-  resolveClaudeCodeStopIdentity,
-  resolveClaudeCodeUserPromptTurn,
-} from './claude-code-transcript-turn.js';
 
 export const CLAUDE_CODE_HOOK_PAYLOAD_MAX_BYTES = AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES;
 
@@ -217,24 +211,13 @@ export async function reportClaudeCodeStop(event: DeferredClaudeCodeStop, enviro
     });
     if (handshake.outcome !== 'CONNECTED') return;
     const secret = await bindingSecret(handshake, environment);
-    let native: ReturnType<typeof resolveClaudeCodeStopIdentity>;
-    try {
-      native = resolveClaudeCodeStopIdentity({
-        claudeDir: environment.claudeDir,
-        transcriptPath: event.transcriptPath,
-        nativeSessionId: event.sessionId,
-      });
-    } catch (error) {
-      recordGapMarker(environment, event.kind, error instanceof ClaudeCodeTranscriptTurnUnavailable ? error.code : 'CLAUDE_TRANSCRIPT_TURN_UNAVAILABLE');
-      return;
-    }
     const decision = await client.preflight(
       {
         ...CLAUDE_CODE_CONNECTOR_IDENTITY,
         connectorInstallationId,
         nativeSessionId: event.sessionId,
         eventKind: event.kind,
-        nativeTurnId: native.nativeTurnId,
+        nativeTurnId: event.promptId,
         cwdHint: event.cwd,
       },
       secret,
@@ -245,8 +228,8 @@ export async function reportClaudeCodeStop(event: DeferredClaudeCodeStop, enviro
         ...CLAUDE_CODE_CONNECTOR_IDENTITY,
         connectorInstallationId,
         nativeSessionId: event.sessionId,
-        nativeTurnId: native.nativeTurnId,
-        eventId: runBoundaryEventId(boundary, event.sessionId, native.nativeTurnId),
+        nativeTurnId: event.promptId,
+        eventId: runBoundaryEventId(boundary, event.sessionId, event.promptId),
         boundary,
         observedAtMs: Date.now(),
       },
@@ -254,44 +237,33 @@ export async function reportClaudeCodeStop(event: DeferredClaudeCodeStop, enviro
     );
     if (decision.captureEligible) {
       const assistantMessage = event.readAssistantMessage();
-      const transcriptAssistantMessage = resolveClaudeCodeStopAssistantText({
-        claudeDir: environment.claudeDir,
-        transcriptPath: event.transcriptPath,
-        nativeSessionId: event.sessionId,
-        assistantUuid: native.assistantUuid,
-      });
-      if (assistantMessage !== transcriptAssistantMessage) {
-        recordGapMarker(environment, event.kind, 'CLAUDE_ASSISTANT_TRANSCRIPT_MISMATCH');
-      } else {
-        const acceptance = await client.event(
-          {
-            schemaVersion: 2,
-            ...CLAUDE_CODE_CONNECTOR_IDENTITY,
-            connectorInstallationId,
-            nativeSessionId: event.sessionId,
-            nativeTurnId: native.nativeTurnId,
-            eventKind: event.kind,
-            role: 'ASSISTANT',
-            finality: event.stopHookActive ? 'CONTINUATION_REQUESTED' : 'TERMINAL',
-            bridgeRequestId: environment.bridgeRequestId,
-            cursor: null,
-            gap: null,
-            cwdHint: event.cwd,
-            payload: assistantMessage,
-            occurredAtMs: null,
-            capturedAtMs: Date.now(),
-          },
-          secret,
-        );
-        if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) recordGapMarker(environment, event.kind, acceptance.outcome);
-      }
+      const acceptance = await client.event(
+        {
+          schemaVersion: 2,
+          ...CLAUDE_CODE_CONNECTOR_IDENTITY,
+          connectorInstallationId,
+          nativeSessionId: event.sessionId,
+          nativeTurnId: event.promptId,
+          eventKind: event.kind,
+          role: 'ASSISTANT',
+          finality: event.stopHookActive ? 'CONTINUATION_REQUESTED' : 'TERMINAL',
+          bridgeRequestId: environment.bridgeRequestId,
+          cursor: null,
+          gap: null,
+          cwdHint: event.cwd,
+          payload: assistantMessage,
+          occurredAtMs: null,
+          capturedAtMs: Date.now(),
+        },
+        secret,
+      );
+      if (!agentConnectorAcceptanceIsSuccessful(acceptance.outcome)) recordGapMarker(environment, event.kind, acceptance.outcome);
     }
   });
 }
 
 /**
- * Content-free authorization happens before the Hook prompt or transcript are
- * parsed. A missing transcript turn is a visible gap, never a synthetic ID.
+ * Content-free authorization happens before the Hook prompt is decoded.
  */
 export async function evaluateClaudeCodeUserPrompt(
   event: DeferredClaudeCodeUserPrompt,
@@ -327,18 +299,7 @@ export async function evaluateClaudeCodeUserPrompt(
     if (!needsContent) return { decision, contextText: null, contextHandoff: null };
 
     const prompt = event.readPrompt();
-    let nativeTurnId: string;
-    try {
-      nativeTurnId = resolveClaudeCodeUserPromptTurn({
-        claudeDir: environment.claudeDir,
-        transcriptPath: event.transcriptPath,
-        nativeSessionId: event.sessionId,
-        prompt,
-      });
-    } catch (error) {
-      recordGapMarker(environment, event.kind, error instanceof ClaudeCodeTranscriptTurnUnavailable ? error.code : 'CLAUDE_TRANSCRIPT_TURN_UNAVAILABLE');
-      return { decision, contextText: null, contextHandoff: null };
-    }
+    const nativeTurnId = event.promptId;
 
     await client.observeRunBoundary(
       {

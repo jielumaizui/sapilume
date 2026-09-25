@@ -8,6 +8,8 @@ import { OPENCLAW_HOOKS_PATH, OPENCLAW_PLUGIN_ID } from './openclaw-plugin-defin
 
 export const OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH = OPENCLAW_HOOKS_PATH;
 
+export class OpenClawRegistryStorageSchemaUnsupported extends Error {}
+
 const OPENCLAW_EMPTY_ACCEPTED_SURFACE = Object.freeze({
   channels: Object.freeze([]),
   providers: Object.freeze([]),
@@ -245,7 +247,7 @@ function registryInstallRecord(result: OpenClawCommandResult, root: string, envi
       const reader = openDiagnosticReadonlyDatabase(toNamespacedPath(database), 1_000);
       try {
         const version = reader.get<{ user_version: number }>('PRAGMA user_version');
-        if (version?.user_version !== 1) throw new Error('OpenClaw registry storage schema version is unsupported');
+        if (version?.user_version !== 1) throw new OpenClawRegistryStorageSchemaUnsupported('OpenClaw registry storage schema version is unsupported');
         if (reader.get("SELECT 1 AS present FROM installed_plugin_index WHERE index_key = 'installed-plugin-index' LIMIT 1") !== undefined)
           throw new Error('OpenClaw missing registry cannot prove absence while its index row exists');
       } catch (error) {

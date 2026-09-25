@@ -5,6 +5,9 @@ import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'no
 
 import { authorizeMacosRealExecution, buildMacosRealPlan, verifyMacosAgentVersion } from './macos-real-scope.mjs';
 import { inspectBlueprintRoot } from './p2-standing-blueprint-root.mjs';
+import { p5DocumentationDescendant } from './p5-standing-consistency-lib.mjs';
+import { approvedRegularArtifact } from './node-toolchain-archive.mjs';
+import { NODE_HEADERS_ARTIFACT, nodeArtifactFor } from './node-toolchain-contract.mjs';
 
 function requiredEnvironment(name) {
   const value = process.env[name];
@@ -33,9 +36,30 @@ function gitOutput(repositoryRoot, argumentsList) {
   return result.stdout.trim();
 }
 
+function productCheckout(root) {
+  return {
+    productHead: gitOutput(root, ['rev-parse', '--verify', 'HEAD']),
+    productCommitsSinceTested: (ancestor, descendant) =>
+      gitOutput(root, ['rev-list', '--first-parent', '--reverse', `${ancestor}..${descendant}`])
+        .split('\n')
+        .filter(Boolean)
+        .map((commit) => ({
+          commit,
+          parentCount: gitOutput(root, ['rev-list', '--parents', '-n', '1', commit]).split(' ').length - 1,
+          paths: gitOutput(root, ['diff-tree', '--no-commit-id', '--name-only', '-r', commit]).split('\n').filter(Boolean),
+        })),
+    productFirstParent: (commit) => gitOutput(root, ['rev-parse', `${commit}^`]),
+    productFileText: (commit, path) => {
+      const result = spawnSync('/usr/bin/git', ['show', `${commit}:${path}`], { cwd: root, encoding: 'utf8', maxBuffer: 1024 * 1024 });
+      if (result.error !== undefined || result.status !== 0) throw new Error('MACOS_REAL_SCOPE_INVALID: product document cannot be read');
+      return result.stdout;
+    },
+  };
+}
+
 function assertExactRepositories(plan, blueprintRoot) {
-  if (gitOutput(plan.repositoryRoot, ['rev-parse', '--verify', 'HEAD']) !== plan.productCommit) {
-    throw new Error('MACOS_REAL_SCOPE_INVALID: repository HEAD differs from the reviewed product SHA');
+  if (!p5DocumentationDescendant(productCheckout(plan.repositoryRoot), plan.productCommit)) {
+    throw new Error('MACOS_REAL_SCOPE_INVALID: repository HEAD is not the reviewed candidate or its append-only documentation successor');
   }
   if (gitOutput(plan.repositoryRoot, ['status', '--porcelain=v1', '--untracked-files=all']) !== '') {
     throw new Error('MACOS_REAL_SCOPE_INVALID: repository is not a clean checkout');
@@ -58,6 +82,10 @@ function assertExactRepositories(plan, blueprintRoot) {
 }
 
 function assertNativeInstallations(plan) {
+  const browserRoot = lstatSync(plan.playwrightBrowsersPath);
+  if (!browserRoot.isDirectory() || browserRoot.isSymbolicLink()) {
+    throw new Error('MACOS_REAL_SCOPE_INVALID: Playwright browser installation is not one directory');
+  }
   const nativeRootMetadata = lstatSync(plan.nativeAgentRoot);
   if (!nativeRootMetadata.isDirectory() || nativeRootMetadata.isSymbolicLink()) {
     throw new Error('MACOS_REAL_SCOPE_INVALID: native Agent root is not one isolated directory');
@@ -83,6 +111,16 @@ const command = parseCommand(process.argv.slice(2));
 const uid = process.getuid?.() ?? 501;
 const repositoryRoot = resolve(import.meta.dirname, '..');
 const blueprintRoot = inspectBlueprintRoot(requiredEnvironment('SAPILUME_MACOS_REAL_BLUEPRINT_ROOT')).canonicalPath;
+const verifiedNodeArchive = approvedRegularArtifact(
+  requiredEnvironment('SAPILUME_VERIFIED_NODE_ARCHIVE'),
+  nodeArtifactFor(process.platform, process.arch),
+  (detail) => {
+    throw new Error(`MACOS_REAL_SCOPE_INVALID: verified Node archive ${detail}`);
+  },
+);
+const verifiedHeadersArchive = approvedRegularArtifact(requiredEnvironment('SAPILUME_VERIFIED_HEADERS_ARCHIVE'), NODE_HEADERS_ARTIFACT, (detail) => {
+  throw new Error(`MACOS_REAL_SCOPE_INVALID: verified Node headers archive ${detail}`);
+});
 const plan = buildMacosRealPlan({
   platform: process.platform,
   uid,
@@ -93,7 +131,9 @@ const plan = buildMacosRealPlan({
   osVersion: macosVersion('-productVersion'),
   osBuild: macosVersion('-buildVersion'),
   nodeExecutable: process.execPath,
-  pnpmEntrypoint: requiredEnvironment('npm_execpath'),
+  verifiedNodeArchive,
+  verifiedHeadersArchive,
+  playwrightBrowsersPath: requiredEnvironment('SAPILUME_MACOS_REAL_PLAYWRIGHT_BROWSERS_PATH'),
   temporaryParent: tmpdir(),
   tempRoot: requiredEnvironment('SAPILUME_MACOS_REAL_TEMP_ROOT'),
   nativeAgentRoot: requiredEnvironment('SAPILUME_MACOS_REAL_AGENT_ROOT'),
@@ -158,7 +198,8 @@ if (command.command === 'plan') {
           : dirname(command.nativeExecutable);
       const isolatedEnvironment = {
         PATH: [dirname(command.executable), ...(nativeBin === null ? [] : [nativeBin]), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].join(delimiter),
-        TMPDIR: plan.tempRoot,
+        // Browser fixtures own short, random temp roots; nesting them here would exceed macOS Unix-socket path limits.
+        TMPDIR: command.cell === 'control-center-render-a11y' ? plan.temporaryParent : plan.tempRoot,
         HOME: profile,
         XDG_CONFIG_HOME: join(profile, 'config'),
         XDG_CACHE_HOME: join(profile, 'cache'),
@@ -174,6 +215,10 @@ if (command.command === 'plan') {
         SAPILUME_MACOS_REAL_TEMP_ROOT: plan.tempRoot,
         SAPILUME_MACOS_REAL_KEYCHAIN: plan.keychainPath,
         SAPILUME_MACOS_REAL_LAUNCHD_LABEL: plan.launchdLabel,
+        PLAYWRIGHT_BROWSERS_PATH: plan.playwrightBrowsersPath,
+        ...(command.nativeExecutable === undefined
+          ? {}
+          : { SAPILUME_MACOS_REAL_AGENT: command.cell, SAPILUME_MACOS_REAL_AGENT_EXECUTABLE: command.nativeExecutable }),
       };
       if (command.nativeExecutable !== undefined) {
         const version = spawnSync(command.nativeExecutable, ['--version'], {
@@ -195,8 +240,7 @@ if (command.command === 'plan') {
         child.once('exit', (code, signal) => resolveExit(code ?? (signal === null ? 1 : 128)));
       });
       child = undefined;
-      const result =
-        exitCode === 0 ? (command.nativeExecutable === undefined ? 'PASS' : 'CONTRACT_CHECKS_PASS; native handoff unverified') : `FAIL (${exitCode})`;
+      const result = exitCode === 0 ? 'PASS' : `FAIL (${exitCode})`;
       process.stdout.write(`macOS platform cell ${command.cell}: ${result}\n`);
       if (exitCode !== 0) {
         process.exitCode = exitCode;

@@ -13,13 +13,13 @@ export type ClaudeCodeHookMetadata =
   | {
       readonly kind: 'USER_PROMPT_SUBMITTED';
       readonly sessionId: string;
-      readonly transcriptPath: string;
+      readonly promptId: string;
       readonly cwd: string | null;
     }
   | {
       readonly kind: 'ASSISTANT_STOP_OBSERVED';
       readonly sessionId: string;
-      readonly transcriptPath: string;
+      readonly promptId: string;
       readonly cwd: string | null;
       readonly stopHookActive: boolean;
     }
@@ -170,6 +170,12 @@ function requiredBoolean(raw: string, fields: ReadonlyMap<string, JsonField>, na
   return invalid(`${name} must be a boolean`);
 }
 
+function promptId(raw: string, fields: ReadonlyMap<string, JsonField>): string {
+  const id = requiredString(raw, fields, 'prompt_id');
+  if (!/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(id)) return invalid('prompt_id must be a UUID');
+  return id;
+}
+
 /** Parses only routing fields; the prompt token is skipped, never decoded. */
 export function parseClaudeCodeHookMetadata(raw: string): ClaudeCodeHookMetadata {
   const fields = objectFields(raw);
@@ -189,7 +195,7 @@ export function parseClaudeCodeHookMetadata(raw: string): ClaudeCodeHookMetadata
     return {
       kind: 'USER_PROMPT_SUBMITTED',
       sessionId,
-      transcriptPath: requiredString(raw, fields, 'transcript_path'),
+      promptId: promptId(raw, fields),
       cwd: optionalString(raw, fields, 'cwd'),
     };
   }
@@ -197,7 +203,7 @@ export function parseClaudeCodeHookMetadata(raw: string): ClaudeCodeHookMetadata
     return {
       kind: 'ASSISTANT_STOP_OBSERVED',
       sessionId,
-      transcriptPath: requiredString(raw, fields, 'transcript_path'),
+      promptId: promptId(raw, fields),
       cwd: optionalString(raw, fields, 'cwd'),
       stopHookActive: requiredBoolean(raw, fields, 'stop_hook_active'),
     };

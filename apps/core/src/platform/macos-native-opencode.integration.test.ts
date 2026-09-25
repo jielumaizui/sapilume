@@ -1,0 +1,173 @@
+import { execFileSync, spawn } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { dirname, join } from 'node:path';
+import { OPENCODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/opencode-connector-extension-contract';
+import { afterEach, describe, expect, it } from 'vitest';
+import { OpenCodePluginInstaller } from '../adapters/opencode/opencode-plugin-installer.js';
+import { FileOpenCodePluginProbe } from '../adapters/opencode/opencode-plugin-probe.js';
+import { openCodeInstallationIdForDataDir } from '../adapters/opencode/opencode-plugin-definition.js';
+import { OpenCodeInstallationProbe } from '../adapters/opencode/platform/opencode-probe.js';
+import { defaultOpenCodeBridgePluginPath } from '../composition/paths.js';
+import type { RunningCore } from '../composition/root.js';
+import { assertMacosNativeDecisionHandoff, nativeHandoffReceipt, startMacosNativeDecisionCore } from '../test-support/macos-native-decision-handoff.js';
+import { TestProcessResourceOwner } from '../test-support/test-process-resource-owner.js';
+
+const formal = process.platform === 'darwin' && process.env['SAPILUME_MACOS_REAL_TESTS'] === '1';
+if (formal && process.env['SAPILUME_MACOS_REAL_AGENT'] !== 'opencode') {
+  throw new Error('OpenCode native handoff test was launched outside its exact platform cell');
+}
+
+let core: RunningCore | null = null;
+let root: string | null = null;
+let resources: TestProcessResourceOwner | null = null;
+let modelCatalog: Server | null = null;
+
+afterEach(async () => {
+  await resources?.close();
+  resources = null;
+  await core?.close();
+  core = null;
+  if (modelCatalog !== null) await new Promise<void>((resolveClose) => modelCatalog!.close(() => resolveClose()));
+  modelCatalog = null;
+  if (root !== null) rmSync(root, { recursive: true, force: true });
+  root = null;
+});
+
+describe.skipIf(!formal)('OpenCode native macOS Context handoff', () => {
+  it('carries one P5 decision block through the official plugin into the Core exposure', { timeout: 90_000 }, async () => {
+    const tempRoot = process.env['SAPILUME_MACOS_REAL_TEMP_ROOT'];
+    const keychainPath = process.env['SAPILUME_MACOS_REAL_KEYCHAIN'];
+    const executable = process.env['SAPILUME_MACOS_REAL_AGENT_EXECUTABLE'];
+    if (!tempRoot || !keychainPath || !executable || keychainPath !== join(tempRoot, 'isolated-test.keychain-db')) {
+      throw new Error('OpenCode native test lacks the exact isolated platform scope');
+    }
+    root = mkdtempSync(join(realpathSync(tempRoot), 'opencode-native-'));
+    const dataDir = join(root, 'sapilume-data');
+    const uiDir = join(root, 'ui');
+    const workDir = join(root, 'work');
+    const configDir = join(root, 'opencode-config');
+    const xdgConfigDir = join(root, 'xdg-config');
+    const xdgCacheDir = join(root, 'xdg-cache');
+    const xdgDataDir = join(root, 'xdg-data');
+    mkdirSync(uiDir);
+    mkdirSync(workDir);
+    mkdirSync(configDir);
+    mkdirSync(xdgConfigDir);
+    mkdirSync(xdgCacheDir);
+    mkdirSync(xdgDataDir);
+    writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+    writeFileSync(
+      join(configDir, 'opencode.json'),
+      JSON.stringify({
+        provider: {
+          sapilume_local: {
+            npm: '@ai-sdk/openai-compatible',
+            name: 'Sapilume isolated local test',
+            options: { baseURL: 'http://127.0.0.1:9/v1', apiKey: 'synthetic-only' },
+            models: { synthetic: { name: 'Synthetic', limit: { context: 8192, output: 1024 } } },
+          },
+        },
+      }),
+    );
+    const password = `sapilume-opencode-${process.pid}`;
+    execFileSync('/usr/bin/security', ['create-keychain', '-p', password, keychainPath]);
+    execFileSync('/usr/bin/security', ['unlock-keychain', '-p', password, keychainPath]);
+    try {
+      const installationId = openCodeInstallationIdForDataDir(dataDir);
+      const expectation = {
+        bridgePluginPath: defaultOpenCodeBridgePluginPath,
+        installationIdPath: join(configDir, 'plugins', OPENCODE_INSTALLATION_ID_FILENAME),
+        installationId,
+      };
+      const installer = new OpenCodePluginInstaller(configDir, expectation);
+      await installer.installOrRepair();
+      const probe = new OpenCodeInstallationProbe(10_000, { executable, pluginDir: installer.pluginDir() });
+      const pluginProbe = new FileOpenCodePluginProbe(installer.pluginDir(), expectation);
+      expect((await probe.probeOpenCode()).cli.version).toBe('1.18.18');
+      expect((await pluginProbe.probeOpenCodePlugin()).configured).toBe(true);
+      const fixture = await startMacosNativeDecisionCore({
+        dataDir,
+        uiDir,
+        keychainPath,
+        agentType: 'opencode',
+        nativeExecutable: executable,
+        probes: { openCodeProbe: probe, openCodePluginProbe: pluginProbe },
+      });
+      core = fixture.core;
+      resources = new TestProcessResourceOwner();
+      modelCatalog = createServer((_request, response) => {
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end('{}');
+      });
+      await new Promise<void>((resolveListen) => modelCatalog!.listen(0, '127.0.0.1', resolveListen));
+      const modelCatalogPort = (modelCatalog.address() as AddressInfo).port;
+      const child = resources.trackChild(
+        spawn(
+          executable,
+          [
+            '--print-logs',
+            '--log-level',
+            'DEBUG',
+            'run',
+            '--model',
+            'sapilume_local/synthetic',
+            'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+          ],
+          {
+            cwd: workDir,
+            env: {
+              PATH: `${dirname(executable)}:${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
+              LANG: 'en_US.UTF-8',
+              HOME: root,
+              TMPDIR: root,
+              XDG_CONFIG_HOME: xdgConfigDir,
+              XDG_CACHE_HOME: xdgCacheDir,
+              XDG_DATA_HOME: xdgDataDir,
+              OPENCODE_CONFIG_DIR: configDir,
+              OPENCODE_MODELS_URL: `http://127.0.0.1:${modelCatalogPort}/api.json`,
+              OPENCODE_DISABLE_DEFAULT_PLUGINS: '1',
+              SAPILUME_DATA_DIR: dataDir,
+              SAPILUME_MACOS_REAL_TESTS: '1',
+              SAPILUME_MACOS_REAL_TEMP_ROOT: tempRoot,
+              SAPILUME_MACOS_REAL_KEYCHAIN: keychainPath,
+              HTTP_PROXY: undefined,
+              HTTPS_PROXY: undefined,
+              ALL_PROXY: undefined,
+              NO_PROXY: '127.0.0.1,localhost',
+            },
+            detached: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        ),
+        true,
+      );
+      let output = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
+      });
+      let closed = false;
+      child.once('close', () => {
+        closed = true;
+      });
+      const deadline = Date.now() + 60_000;
+      let receipt: ReturnType<typeof nativeHandoffReceipt>;
+      while (Date.now() < deadline) {
+        receipt = nativeHandoffReceipt(core);
+        if (receipt !== undefined || closed) break;
+        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      }
+      await resources.stopChild(child);
+      const gapsFile = join(dataDir, 'platform-diagnostics.jsonl');
+      const gaps = existsSync(gapsFile) ? readFileSync(gapsFile, 'utf8') : '';
+      expect(receipt, JSON.stringify({ gaps, nativeOutput: output })).toBeDefined();
+      assertMacosNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
+    } finally {
+      execFileSync('/usr/bin/security', ['delete-keychain', keychainPath]);
+    }
+  });
+});

@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
+import { defaultCredentialReader } from '@sapilume/agent-connector-bridge/core-client';
 import { MacosKeychain, macosKeychainNative } from '@sapilume/agent-connector-bridge/macos-keychain';
+import { CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { MacosSecureCredentialStore } from './macos-platform.js';
+import { MacosSecureCredentialStore, macosCredentialStoreForRuntime } from './macos-platform.js';
 import type { CoreLaunchDescriptor } from './platform-adapter.js';
 
 const execFileAsync = promisify(execFile);
@@ -72,6 +74,13 @@ describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (ded
       await store.create(service, 'acceptance', secret);
       await expect(store.inspect(service, 'acceptance')).resolves.toEqual({ presence: 'PRESENT', accessPolicy: 'CURRENT' });
       await expect(store.read(service, 'acceptance')).resolves.toBe(secret);
+      await expect(
+        defaultCredentialReader('darwin', {
+          SAPILUME_MACOS_REAL_TESTS: '1',
+          SAPILUME_MACOS_REAL_TEMP_ROOT: tempRoot,
+          SAPILUME_MACOS_REAL_KEYCHAIN: keychainPath,
+        })(service, 'acceptance'),
+      ).resolves.toBe(secret);
       await expect(store.create(service, 'acceptance', secret)).rejects.toMatchObject({
         code: 'SECURE_CREDENTIAL_ALREADY_EXISTS',
       });
@@ -103,6 +112,37 @@ describe.skipIf(process.platform !== 'darwin')('macOS SecureCredentialStore (ded
     const untrusted = new MacosSecureCredentialStore(new MacosKeychain(keychainPath, macosKeychainNative, 'darwin', ['/usr/bin/false']));
     await untrusted.create(service, account, `denied-${Date.now()}-${'x'.repeat(24)}`);
     await expect(store.read(service, account)).rejects.toMatchObject({ code: 'MACOS_KEYCHAIN_READ_FAILED' });
+  });
+
+  it('trusts the exact OpenCode host only for connector credentials', async () => {
+    const binDir = join(tempRoot, 'opencode-test-bin');
+    mkdirSync(binDir);
+    symlinkSync('/usr/bin/false', join(binDir, 'opencode'));
+    const scoped = macosCredentialStoreForRuntime(keychainPath, process.execPath, { PATH: binDir });
+    const coreOnly = macosCredentialStoreForRuntime(keychainPath, process.execPath, { PATH: '' });
+    const connectorAccount = `connector-${process.pid}`;
+    const modelAccount = `model-${process.pid}`;
+    try {
+      await scoped.create(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, connectorAccount, 'synthetic-connector-credential');
+      await scoped.create('com.sapilume.model.test', modelAccount, 'synthetic-model-credential');
+      await expect(scoped.inspect(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, connectorAccount)).resolves.toEqual({
+        presence: 'PRESENT',
+        accessPolicy: 'CURRENT',
+      });
+      await expect(coreOnly.inspect(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, connectorAccount)).resolves.toEqual({
+        presence: 'PRESENT',
+        accessPolicy: 'DRIFTED',
+      });
+      await expect(coreOnly.inspect('com.sapilume.model.test', modelAccount)).resolves.toEqual({
+        presence: 'PRESENT',
+        accessPolicy: 'CURRENT',
+      });
+    } finally {
+      await scoped.delete(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, connectorAccount);
+      await scoped.delete('com.sapilume.model.test', modelAccount);
+      rmSync(join(binDir, 'opencode'));
+      rmdirSync(binDir);
+    }
   });
 });
 

@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { MacosCoreService, ProcessLaunchctlRunner } from '@sapilume/agent-connector-bridge/macos-core-service';
 import { MacosKeychain, macosKeychainNative } from '@sapilume/agent-connector-bridge/macos-keychain';
+import { AGENT_BINDING_CREDENTIAL_SERVICE, CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import { type InstallLayout, resolveInstallLayout } from '../composition/install-layout.js';
 import { config } from '../config.js';
 import {
@@ -19,33 +21,61 @@ const execFileAsync = promisify(execFile);
 
 export type MacosCredentialOwner = Pick<MacosKeychain, 'has' | 'read' | 'create' | 'accessIsCurrent' | 'repairAccess' | 'delete'>;
 
+function openCodeExecutableOnPath(environment: NodeJS.ProcessEnv = process.env): string | null {
+  for (const directory of (environment['PATH'] ?? '').split(delimiter)) {
+    if (!isAbsolute(directory)) continue;
+    try {
+      const executable = realpathSync(join(directory, 'opencode'));
+      if (statSync(executable).isFile()) {
+        accessSync(executable, constants.X_OK);
+        return executable;
+      }
+    } catch {
+      // A missing or non-executable candidate is not a trusted application.
+    }
+  }
+  return null;
+}
+
+function isConnectorCredential(service: string): boolean {
+  return service === CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE || service === AGENT_BINDING_CREDENTIAL_SERVICE;
+}
+
 function errorCode(error: unknown): string | null {
   return error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : null;
 }
 
 export class MacosSecureCredentialStore implements InstallationCredentialStore {
-  constructor(private readonly owner: MacosCredentialOwner = new MacosKeychain()) {}
+  constructor(
+    private readonly owner: MacosCredentialOwner = new MacosKeychain(),
+    private readonly connectorOwner: MacosCredentialOwner = owner,
+  ) {}
+
+  private credentialOwner(service: string): MacosCredentialOwner {
+    return isConnectorCredential(service) ? this.connectorOwner : this.owner;
+  }
 
   isPresent(service: string, account: string): boolean {
-    return this.owner.has(service, account);
+    return this.credentialOwner(service).has(service, account);
   }
 
   async read(service: string, account: string): Promise<string | null> {
-    return this.owner.read(service, account);
+    return this.credentialOwner(service).read(service, account);
   }
 
   async inspect(service: string, account: string): Promise<CredentialAccessObservation> {
-    if (!this.owner.has(service, account)) return { presence: 'ABSENT', accessPolicy: 'CURRENT' };
-    return { presence: 'PRESENT', accessPolicy: this.owner.accessIsCurrent(service, account) ? 'CURRENT' : 'DRIFTED' };
+    const owner = this.credentialOwner(service);
+    if (!owner.has(service, account)) return { presence: 'ABSENT', accessPolicy: 'CURRENT' };
+    return { presence: 'PRESENT', accessPolicy: owner.accessIsCurrent(service, account) ? 'CURRENT' : 'DRIFTED' };
   }
 
   async repairAccess(service: string, account: string): Promise<void> {
-    this.owner.repairAccess(service, account);
+    this.credentialOwner(service).repairAccess(service, account);
   }
 
   async create(service: string, account: string, secret: string): Promise<void> {
     try {
-      this.owner.create(service, account, secret);
+      this.credentialOwner(service).create(service, account, secret);
     } catch (error) {
       if (errorCode(error) === 'SECURE_CREDENTIAL_ALREADY_EXISTS') {
         throw new SecureCredentialAlreadyExists();
@@ -55,8 +85,21 @@ export class MacosSecureCredentialStore implements InstallationCredentialStore {
   }
 
   async delete(service: string, account: string): Promise<void> {
-    this.owner.delete(service, account);
+    this.credentialOwner(service).delete(service, account);
   }
+}
+
+/** Connector credentials admit the exact native OpenCode host; model and search credentials remain Core-only. */
+export function macosCredentialStoreForRuntime(
+  keychainPath: string | null,
+  coreExecutablePath: string,
+  environment: NodeJS.ProcessEnv = process.env,
+): MacosSecureCredentialStore {
+  const coreOwner = new MacosKeychain(keychainPath, macosKeychainNative, process.platform, [coreExecutablePath]);
+  const openCodeExecutable = openCodeExecutableOnPath(environment);
+  const connectorOwner =
+    openCodeExecutable === null ? coreOwner : new MacosKeychain(keychainPath, macosKeychainNative, process.platform, [coreExecutablePath, openCodeExecutable]);
+  return new MacosSecureCredentialStore(coreOwner, connectorOwner);
 }
 
 /**
@@ -69,8 +112,8 @@ export class MacosPlatformAdapter implements InstallLifecyclePlatformAdapter {
   readonly credentialStoreLabel = 'Keychain';
   readonly credentials: SecureCredentialStore;
 
-  constructor(credentials: SecureCredentialStore = new MacosSecureCredentialStore()) {
-    this.credentials = credentials;
+  constructor(credentials?: SecureCredentialStore) {
+    this.credentials = credentials ?? macosCredentialStoreForRuntime(null, process.execPath);
   }
 
   defaultDataDir(): string {
@@ -86,7 +129,7 @@ export class MacosPlatformAdapter implements InstallLifecyclePlatformAdapter {
   }
 
   installationCredentials(layout: InstallLayout): InstallationCredentialStore {
-    return new MacosSecureCredentialStore(new MacosKeychain(null, macosKeychainNative, process.platform, [layout.stableRuntimeEntrypointPath]));
+    return macosCredentialStoreForRuntime(null, layout.stableRuntimeEntrypointPath);
   }
 
   createCoreLauncher(layout: InstallLayout): CoreLauncher {

@@ -14,7 +14,9 @@ const input = {
   osVersion: '15.7.4',
   osBuild: '24G517',
   nodeExecutable: '/opt/node/bin/node',
-  pnpmEntrypoint: '/opt/pnpm/bin/pnpm.cjs',
+  verifiedNodeArchive: '/opt/node/node-v24.19.0-darwin-arm64.tar.xz',
+  verifiedHeadersArchive: '/opt/node/node-v24.19.0-headers.tar.gz',
+  playwrightBrowsersPath: '/opt/playwright-browsers',
   temporaryParent: '/private/tmp',
   tempRoot: '/private/tmp/sapilume-macos-real-e559a954',
   nativeAgentRoot: '/private/tmp/sapilume-macos-real-agents-e559a954',
@@ -22,6 +24,15 @@ const input = {
 };
 
 test('binds the exact product SHA, every macOS-real object and child executable to one deterministic plan digest', () => {
+  const lockedPnpm = (...args) => [
+    '/opt/sapilume/scripts/run-locked-pnpm.mjs',
+    '--node-archive',
+    input.verifiedNodeArchive,
+    '--node-headers-archive',
+    input.verifiedHeadersArchive,
+    '--',
+    ...args,
+  ];
   const first = buildMacosRealPlan(input);
   const second = buildMacosRealPlan(input);
   assert.deepEqual(second, first);
@@ -32,8 +43,19 @@ test('binds the exact product SHA, every macOS-real object and child executable 
   assert.equal(first.osVersion, input.osVersion);
   assert.equal(first.osBuild, input.osBuild);
   assert.equal(first.nativeAgentRoot, input.nativeAgentRoot);
+  assert.equal(first.verifiedNodeArchive, input.verifiedNodeArchive);
+  assert.equal(first.verifiedHeadersArchive, input.verifiedHeadersArchive);
+  assert.equal(first.playwrightBrowsersPath, input.playwrightBrowsersPath);
   assert.notEqual(buildMacosRealPlan({ ...input, productCommit: '0'.repeat(40) }).planDigest, first.planDigest);
-  for (const changed of [{ blueprintCommit: 'b'.repeat(40) }, { architecture: 'x64' }, { osVersion: '15.7.5' }, { osBuild: '24G518' }])
+  for (const changed of [
+    { blueprintCommit: 'b'.repeat(40) },
+    { architecture: 'x64' },
+    { osVersion: '15.7.5' },
+    { osBuild: '24G518' },
+    { verifiedNodeArchive: '/opt/other/node-v24.19.0-darwin-arm64.tar.xz' },
+    { verifiedHeadersArchive: '/opt/other/node-v24.19.0-headers.tar.gz' },
+    { playwrightBrowsersPath: '/opt/other/playwright-browsers' },
+  ])
     assert.notEqual(buildMacosRealPlan({ ...input, ...changed }).planDigest, first.planDigest);
   assert.equal(first.keychainPath, macosPath.join(input.tempRoot, 'isolated-test.keychain-db'));
   assert.equal(first.plistPath, macosPath.join(input.tempRoot, 'Library', 'LaunchAgents', `${input.launchdLabel}.plist`));
@@ -42,13 +64,12 @@ test('binds the exact product SHA, every macOS-real object and child executable 
     {
       cell: 'shared-preflight',
       executable: input.nodeExecutable,
-      arguments: [input.pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'],
+      arguments: lockedPnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'),
     },
     {
       cell: 'core-lifecycle-search-safety',
       executable: input.nodeExecutable,
-      arguments: [
-        input.pnpmEntrypoint,
+      arguments: lockedPnpm(
         '--filter',
         '@sapilume/core',
         'exec',
@@ -58,12 +79,12 @@ test('binds the exact product SHA, every macOS-real object and child executable 
         'src/adapters/sqlite/judgment-feedback.integration.test.ts',
         'src/modules/source-evidence/external-evidence-search.test.ts',
         'src/adapters/external-search/public-web-transport.test.ts',
-      ],
+      ),
     },
     {
       cell: 'control-center-render-a11y',
       executable: input.nodeExecutable,
-      arguments: [input.pnpmEntrypoint, 'test:e2e'],
+      arguments: lockedPnpm('test:e2e'),
     },
   ]);
   assert.deepEqual(
@@ -92,6 +113,7 @@ test('binds the exact product SHA, every macOS-real object and child executable 
       [macosPath.join(input.nativeAgentRoot, command.cell, 'bin', versionByAgent[command.cell][0]), versionByAgent[command.cell][1]],
     );
     assert.ok(command.arguments.some((argument) => argument.endsWith(`${command.cell}-native-history-source.test.ts`)));
+    assert.ok(command.arguments.includes(`src/platform/macos-native-${command.cell}.integration.test.ts`));
     assert.ok(command.arguments.some((argument) => argument.endsWith(installerByAgent[command.cell])));
     assert.ok(command.arguments.includes('src/adapters/agent-connector/agent-connector-binding.integration.test.ts'));
     assert.ok(command.arguments.includes('src/adapters/sqlite/judgment-feedback.integration.test.ts'));
@@ -123,6 +145,8 @@ test('rejects a broad temporary root or a production launchd label', () => {
   assert.throws(() => buildMacosRealPlan({ ...input, blueprintCommit: 'e559a954' }), /exact 40-character Git SHA/u);
   assert.throws(() => buildMacosRealPlan({ ...input, architecture: 'riscv64' }), /macOS architecture/u);
   assert.throws(() => buildMacosRealPlan({ ...input, repositoryRoot: 'relative/repository' }), /absolute macOS path/u);
+  assert.throws(() => buildMacosRealPlan({ ...input, verifiedHeadersArchive: 'relative/headers.tar.gz' }), /absolute macOS path/u);
+  assert.throws(() => buildMacosRealPlan({ ...input, playwrightBrowsersPath: 'relative/browsers' }), /absolute macOS path/u);
   assert.throws(() => buildMacosRealPlan({ ...input, tempRoot: input.temporaryParent }), /dedicated leaf/u);
   assert.throws(() => buildMacosRealPlan({ ...input, nativeAgentRoot: '/Users/owner/.local/bin' }), /dedicated leaf/u);
   assert.throws(() => buildMacosRealPlan({ ...input, nativeAgentRoot: input.tempRoot }), /different from the temporary root/u);

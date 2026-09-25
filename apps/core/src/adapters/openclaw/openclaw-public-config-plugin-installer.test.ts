@@ -533,6 +533,42 @@ describe('OpenClaw plugin installer', () => {
     },
   );
 
+  it('initializes a missing registry through the native CLI before installing on a newer host schema', async () => {
+    const sample = fixture();
+    const stateRoot = join(sample.root, 'isolated-openclaw');
+    mkdirSync(join(stateRoot, 'state'), { recursive: true });
+    const databasePath = join(stateRoot, 'state', 'openclaw.sqlite');
+    const writer = new Database(databasePath);
+    writer.pragma('user_version = 17');
+    writer.close();
+    const originalBytes = readFileSync(databasePath);
+    let refreshed = false;
+    const calls: string[] = [];
+    const runner: OpenClawCommandRunner = {
+      run: async (input) => {
+        const command = input.args.join(' ');
+        calls.push(command);
+        if (command === 'plugins registry --refresh --json') {
+          refreshed = true;
+          return { exitCode: 0, stdout: '{}', stderr: '' };
+        }
+        if (command === 'plugins registry --json' && !refreshed)
+          return { exitCode: 0, stdout: JSON.stringify({ state: 'missing', persisted: null }), stderr: '' };
+        return sample.options.runner.run(input);
+      },
+    };
+    const owner = new OpenClawPublicConfigPluginInstaller(sample.expectation, {
+      ...sample.options,
+      runner,
+      environment: { OPENCLAW_STATE_DIR: stateRoot },
+    });
+
+    await expect(owner.installOrRepair()).resolves.toBe(sample.expectation.installationId);
+    expect(calls.filter((command) => command === 'plugins registry --refresh --json')).toHaveLength(1);
+    expect(await owner.queryRegistration()).toBe(true);
+    expect(readFileSync(databasePath)).toEqual(originalBytes);
+  });
+
   it.each(Array.from({ length: 8 }, (_, mask) => mask))('preserves an existing install record while repairing file subset %i', async (mask) => {
     const sample = fixture();
     sample.retainEntry(true, false, null);

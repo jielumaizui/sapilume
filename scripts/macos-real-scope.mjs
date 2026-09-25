@@ -62,7 +62,18 @@ export function buildMacosRealPlan(input) {
   const osVersion = exactString(input.osVersion, 'osVersion');
   const osBuild = exactString(input.osBuild, 'osBuild');
   const nodeExecutable = absoluteMacosPath(input.nodeExecutable, 'nodeExecutable');
-  const pnpmEntrypoint = absoluteMacosPath(input.pnpmEntrypoint, 'pnpmEntrypoint');
+  const verifiedNodeArchive = absoluteMacosPath(input.verifiedNodeArchive, 'verifiedNodeArchive');
+  const verifiedHeadersArchive = absoluteMacosPath(input.verifiedHeadersArchive, 'verifiedHeadersArchive');
+  const playwrightBrowsersPath = absoluteMacosPath(input.playwrightBrowsersPath, 'playwrightBrowsersPath');
+  const lockedPnpm = (...argumentsList) => [
+    join(repositoryRoot, 'scripts', 'run-locked-pnpm.mjs'),
+    '--node-archive',
+    verifiedNodeArchive,
+    '--node-headers-archive',
+    verifiedHeadersArchive,
+    '--',
+    ...argumentsList,
+  ];
   const temporaryParent = absoluteMacosPath(input.temporaryParent, 'temporaryParent');
   const tempRoot = absoluteMacosPath(input.tempRoot, 'tempRoot');
   const nativeAgentRoot = absoluteMacosPath(input.nativeAgentRoot, 'nativeAgentRoot');
@@ -95,6 +106,9 @@ export function buildMacosRealPlan(input) {
     architecture: input.architecture,
     osVersion,
     osBuild,
+    verifiedNodeArchive,
+    verifiedHeadersArchive,
+    playwrightBrowsersPath,
     temporaryParent,
     tempRoot,
     nativeAgentRoot,
@@ -110,13 +124,12 @@ export function buildMacosRealPlan(input) {
       {
         cell: 'shared-preflight',
         executable: nodeExecutable,
-        arguments: [pnpmEntrypoint, '--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'],
+        arguments: lockedPnpm('--filter', '@sapilume/core', 'exec', 'vitest', 'run', '--config', 'vitest.macos-real.config.ts'),
       },
       {
         cell: 'core-lifecycle-search-safety',
         executable: nodeExecutable,
-        arguments: [
-          pnpmEntrypoint,
+        arguments: lockedPnpm(
           '--filter',
           '@sapilume/core',
           'exec',
@@ -126,30 +139,30 @@ export function buildMacosRealPlan(input) {
           'src/adapters/sqlite/judgment-feedback.integration.test.ts',
           'src/modules/source-evidence/external-evidence-search.test.ts',
           'src/adapters/external-search/public-web-transport.test.ts',
-        ],
+        ),
       },
       {
         cell: 'control-center-render-a11y',
         executable: nodeExecutable,
-        arguments: [pnpmEntrypoint, 'test:e2e'],
+        arguments: lockedPnpm('test:e2e'),
       },
       ...p5AgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativeVersion]) => ({
         cell,
         nativeExecutable: join(nativeAgentRoot, cell, 'bin', nativeExecutable),
         nativeVersion,
         executable: nodeExecutable,
-        arguments: [
-          pnpmEntrypoint,
+        arguments: lockedPnpm(
           '--filter',
           '@sapilume/core',
           'exec',
           'vitest',
           'run',
+          `src/platform/macos-native-${cell}.integration.test.ts`,
           nativeTest,
           installerTest,
           'src/adapters/agent-connector/agent-connector-binding.integration.test.ts',
           'src/adapters/sqlite/judgment-feedback.integration.test.ts',
-        ],
+        ),
       })),
     ],
   };

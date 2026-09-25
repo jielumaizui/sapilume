@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0050 / CONNECTOR_V15`
+> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0050 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_NOT_STARTED","migrationRange":"0001-0050","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_IN_PROGRESS","migrationRange":"0001-0050","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -530,3 +530,15 @@ P0产品工作树及B0蓝图工作树在开工时均干净；最终产品提交�
 锁定 Node 24.19.0 / pnpm 10.30.3 下，同一修正源码完整通过：`pnpm test`（整仓退出 0）、`pnpm typecheck`、`pnpm test:e2e`（106 通过、9 条 Windows 条件跳过）、`pnpm test:performance`（含 P5 Core/Web/Chromium 与原 P1/P2/P3/P4 分母）、`pnpm check:p2-platform-reliability`（303 个平台变异及 3 个 adverse 变异均杀死）、`pnpm check:source-quality`、相关 standing/Mac plan 的 40 个单测与 `git diff --check`。一次平台变异门与整仓构建并行时复制 `dist` 遭遇 ENOENT；在整仓稳定后串行重跑完整通过，该并行红门不计为产品失败也不冒充已验收结果。正式产品候选 SHA/tree 只在本提交产生后由蓝图 manifest 单向记录；本段不自引用未来提交。
 
 P5-09 Mac 平台仍为 `0/9 PASS`：本轮没有运行真实 Keychain/launchd、没有读取当前用户 Agent profile/内容、没有真实 Tavily/模型外发，也没有 push/cutover/release。当前本机六 Agent 中仅 Codex `0.147.0` 与 catalog 相符；Claude Code `2.1.274`、OpenClaw `2026.8.1`、Hermes `0.20.6`、OpenCode `1.18.25`、Cline `3.0.15` 与固定版本不符。隔离原生安装、真实 handoff 及完整九 cell 仍须按 P5-09 exact run header 和授权后执行；当前合成绿门不能代签。
+
+### 16.9 P5-09 Mac ARM64 候选准备（正式平台结果待独立回执）
+
+本轮输入为干净产品 `3d8028445a5bd3bbe9a725bf5d255649f1e858eb` 与蓝图 `c0c8b32a2851929efa22bdc843385cb331f6a057`，主机为 macOS 15.7.4（24G517）ARM64。用户授权隔离 Mac 平台验收；六个原生 CLI 按 catalog 版本装在独立临时目录，分别为 Claude Code `2.1.231`、Codex `0.147.0`、OpenClaw `2026.9.4`、Hermes `0.20.0`、OpenCode `1.18.18`、Cline `3.0.61`。诊断阶段六个 CLI 各自经原生 Hook/plugin/MCP 路径接入隔离 Core，均在同一真实 native invocation 后读到 ContextPack、Exposure 与 P5 判断支持 handoff；这只是候选前诊断，不是九 cell 正式 PASS。
+
+根因修复落在现役 owner：Claude Code 官方 Hook 的 `prompt_id` 已能在 UserPromptSubmit/Stop 共用同一原生 turn，删除受异步 transcript 落盘影响的旧 turn 解析生产路径与测试；OpenClaw 新鲜宿主 registry schema 由 typed observation 识别后使用其官方 `plugins registry --refresh` 建立可读状态；Mac connector 凭据沿同一 Keychain owner 仅向 Core 与精确 OpenCode 原生可执行文件开放，模型与搜索凭据仍仅向 Core 开放；bridge 的隔离 Keychain 选择只在专用 Mac-real 测试范围启用。现役 Mac runner 的六 Agent cell 已各自纳入真实原生 handoff 测试，九 cell 继续保持同候选、干净双仓、原生版本与授权摘要绑定，未增加第二平台 owner、兼容路径或假绿跳过。
+
+本候选不改 migration（仍 `0001`—`0050`）或 Connector（仍 v15），不触碰当前用户 Agent profile/内容、真实 Tavily/模型、push、cutover或release。完整本地门与正式 Mac 9/9 结果分开记录；正式运行前须先由蓝图 manifest 锁定候选，再按实施计划追加 exact run header 并以 docs-only 提交冻结，随后运行固定九 cell。任何 cell 失败或候选行为代码改变都须回根因修复、重建候选并整体重跑九 cell，不拼接旧结果。
+
+候选前本地分母已在锁定 Node `24.19.0` / pnpm `10.30.3`、校验过的 Node runtime 与 headers archive 下完成：整仓 `test`、`typecheck`、`check:source-quality`、106 条通过且 9 条 Windows 条件跳过的隔离浏览器 `test:e2e`、`check:p2-platform-reliability`（303 项平台变异与 3 项 adverse 变异全杀死）、完整根 `test:performance`（含 Source 300k、Chromium、P2—P5 与平台可靠性性能）及 `git diff --check` 均退出 0。六个原生 CLI 的隔离 handoff 诊断也各自通过，但它们不是正式 Mac cell。临时性能诊断打印已移除，未改变 P1 阈值、样本数或正式测试代码；锁定工具链库存复核仍通过。
+
+性能失败历史不抹除：首次直接调用根性能门时，P2 子门因未传已校验 Node headers 而拒绝构建，已改用现役锁定工具链入口；随后完整根门曾分别在 300k 引用查询 `p95=100.42ms / lag p99=30.11ms` 与 `p99=209.82ms` 越过原 `100/25/200ms` 门。一次同协议定向诊断显示最慢请求连续集中在单组序号 `790`—`799`，引用查询 `p99=194.69ms` 通过，但独立 32MiB 级联 fail-fast 单次为 `570.65ms`，越过 `500ms` 门。诊断未发现本候选触碰 P1 Source/Cognition 生产 owner；这些波动的具体系统原因未被证明，不将定向通过冒充整仓通过。最终在无并行构建/测试负载下，原样完整根命令退出 0：引用查询 `p95=83.60ms / p99=93.12ms / lag p99=4.79ms`，32MiB fail-fast `232.70ms`；此前红项作为历史保留，不能拼接成正式 Mac 回执。

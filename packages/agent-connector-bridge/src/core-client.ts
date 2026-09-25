@@ -353,6 +353,25 @@ export async function readMacosKeychainCredential(
   }
 }
 
+export function macosRealKeychainPath(environment: NodeJS.ProcessEnv = process.env): string | null {
+  const enabled = environment['SAPILUME_MACOS_REAL_TESTS'];
+  const root = environment['SAPILUME_MACOS_REAL_TEMP_ROOT'];
+  const path = environment['SAPILUME_MACOS_REAL_KEYCHAIN'];
+  if (enabled === undefined && root === undefined && path === undefined) return null;
+  if (
+    enabled !== '1' ||
+    root === undefined ||
+    path === undefined ||
+    !posix.isAbsolute(root) ||
+    posix.normalize(root) !== root ||
+    !/^sapilume-macos-real-[a-z0-9][a-z0-9-]{7,63}$/u.test(posix.basename(root)) ||
+    path !== posix.join(root, 'isolated-test.keychain-db')
+  ) {
+    throw new CoreClientError('MACOS_REAL_KEYCHAIN_SCOPE_INVALID', 'isolated macOS-real Keychain scope is invalid');
+  }
+  return path;
+}
+
 /** Reads through the shared native Credential Manager owner, never a shell wrapper. */
 export async function readWindowsCredentialManagerCredential(
   service: string,
@@ -371,8 +390,10 @@ export async function readWindowsCredentialManagerCredential(
 }
 
 /** The concrete bridge read path is native on both supported desktop platforms. */
-export function defaultCredentialReader(platform: NodeJS.Platform = process.platform): CredentialReader {
-  return platform === 'win32' ? readWindowsCredentialManagerCredential : readMacosKeychainCredential;
+export function defaultCredentialReader(platform: NodeJS.Platform = process.platform, environment: NodeJS.ProcessEnv = process.env): CredentialReader {
+  if (platform === 'win32') return readWindowsCredentialManagerCredential;
+  const path = macosRealKeychainPath(environment);
+  return path === null ? readMacosKeychainCredential : (service, account) => readMacosKeychainCredential(service, account, new MacosKeychain(path));
 }
 
 export function defaultConnectorDataDir(

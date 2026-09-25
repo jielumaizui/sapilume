@@ -29,7 +29,6 @@ describe('Claude Code Hook bridge', () => {
   let root: string;
   let dataDir: string;
   let claudeDir: string;
-  let transcriptPath: string;
   let server: Server | null;
   let calls: Call[];
   let preflightEligible: boolean;
@@ -72,19 +71,9 @@ describe('Claude Code Hook bridge', () => {
     try {
       dataDir = join(root, 'data');
       claudeDir = join(root, 'claude');
-      transcriptPath = join(claudeDir, 'projects', 'project', 'session.jsonl');
-      mkdirSync(join(claudeDir, 'projects', 'project'), { recursive: true });
+      mkdirSync(claudeDir, { recursive: true });
       mkdirSync(dataDir, { recursive: true });
       writeFileSync(join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME), 'b65d7bf4-a68f-4a55-bc9b-c733a7b9600d\n');
-      writeFileSync(
-        transcriptPath,
-        `${JSON.stringify({
-          type: 'user',
-          sessionId: 'session-1',
-          uuid: 'native-turn-1',
-          message: { content: 'private prompt' },
-        })}\n`,
-      );
       calls = [];
       preflightEligible = false;
       contextEligible = false;
@@ -262,7 +251,7 @@ describe('Claude Code Hook bridge', () => {
     const raw = JSON.stringify({
       hook_event_name: 'UserPromptSubmit',
       session_id: 'session-1',
-      transcript_path: transcriptPath,
+      prompt_id: '8cc57ffe-1847-450d-93cc-480e2424b40c',
       cwd: '/workspace',
       prompt: 'private prompt',
     });
@@ -272,25 +261,10 @@ describe('Claude Code Hook bridge', () => {
   }
 
   function stopEvent(stopHookActive = false, assistantMessage = 'private assistant response') {
-    writeFileSync(
-      transcriptPath,
-      [
-        { type: 'user', sessionId: 'session-1', uuid: 'native-turn-1', parentUuid: null, message: { content: 'private prompt' } },
-        {
-          type: 'assistant',
-          sessionId: 'session-1',
-          uuid: 'assistant-1',
-          parentUuid: 'native-turn-1',
-          message: { content: assistantMessage },
-        },
-      ]
-        .map((entry) => JSON.stringify(entry))
-        .join('\n') + '\n',
-    );
     const raw = JSON.stringify({
       hook_event_name: 'Stop',
       session_id: 'session-1',
-      transcript_path: transcriptPath,
+      prompt_id: '8cc57ffe-1847-450d-93cc-480e2424b40c',
       cwd: '/workspace',
       stop_hook_active: stopHookActive,
       last_assistant_message: assistantMessage,
@@ -304,7 +278,7 @@ describe('Claude Code Hook bridge', () => {
     const raw = JSON.stringify({
       hook_event_name: 'UserPromptSubmit',
       session_id: 'session-1',
-      transcript_path: transcriptPath,
+      prompt_id: '8cc57ffe-1847-450d-93cc-480e2424b40c',
       cwd: '/workspace',
       prompt: 'private prompt',
     });
@@ -387,7 +361,7 @@ describe('Claude Code Hook bridge', () => {
     expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('AGENT_BINDING_SECRET_MISSING');
   });
 
-  it('resolves the official transcript UUID only after eligibility, then delivers Context and captures the event', async () => {
+  it('uses the native prompt ID after eligibility, then delivers Context and captures the event', async () => {
     preflightEligible = true;
     contextEligible = true;
 
@@ -401,10 +375,10 @@ describe('Claude Code Hook bridge', () => {
       '/internal/v2/connector/context',
       '/internal/v2/connector/events',
     ]);
-    expect(calls[3]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', taskText: 'private prompt' });
+    expect(calls[3]?.body).toMatchObject({ nativeTurnId: '8cc57ffe-1847-450d-93cc-480e2424b40c', taskText: 'private prompt' });
     expect(calls[4]?.body).toMatchObject({
       agentType: 'claude-code',
-      nativeTurnId: 'native-turn-1',
+      nativeTurnId: '8cc57ffe-1847-450d-93cc-480e2424b40c',
       eventKind: 'USER_PROMPT_SUBMITTED',
       payload: 'private prompt',
     });
@@ -450,27 +424,6 @@ describe('Claude Code Hook bridge', () => {
     expect(readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8')).toContain('STALE_AGENT_SESSION');
   });
 
-  it('creates a content-free typed gap rather than sending Context or capture without a native transcript turn', async () => {
-    preflightEligible = true;
-    writeFileSync(
-      transcriptPath,
-      `${JSON.stringify({
-        type: 'user',
-        sessionId: 'session-1',
-        uuid: 'native-turn-1',
-        message: { content: 'different prompt' },
-      })}\n`,
-    );
-
-    await evaluateClaudeCodeUserPrompt(userPrompt(), environment());
-
-    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
-    const markers = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
-    expect(markers).toContain('CLAUDE_TRANSCRIPT_TURN_UNAVAILABLE');
-    expect(markers).not.toContain('private prompt');
-    expect(markers).not.toContain('session-1');
-  });
-
   it('does not connect with an invalid installation identity and records that exact failure', async () => {
     writeFileSync(join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME), 'not-a-uuid\n');
 
@@ -507,12 +460,25 @@ describe('Claude Code Hook bridge', () => {
       '/internal/v2/connector/events',
     ]);
     expect(calls[3]?.body).toMatchObject({
-      nativeTurnId: 'native-turn-1',
+      nativeTurnId: '8cc57ffe-1847-450d-93cc-480e2424b40c',
       eventKind: 'ASSISTANT_STOP_OBSERVED',
       finality: 'TERMINAL',
       payload: 'private assistant response',
     });
-    expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', boundary: 'TERMINAL' });
+    expect(calls[2]?.body).toMatchObject({ nativeTurnId: '8cc57ffe-1847-450d-93cc-480e2424b40c', boundary: 'TERMINAL' });
+  });
+
+  it('keeps submission, Context and terminal Stop on the same native prompt identity', async () => {
+    preflightEligible = true;
+    contextEligible = true;
+
+    await evaluateClaudeCodeUserPrompt(userPrompt(), environment());
+    await reportClaudeCodeStop(stopEvent(), environment());
+
+    const identities = calls
+      .filter((call) => ['/internal/v2/connector/context', '/internal/v2/connector/events', '/internal/v2/connector/run-boundary'].includes(call.path))
+      .map((call) => (call.body as { nativeTurnId: string }).nativeTurnId);
+    expect(identities).toEqual(Array(5).fill('8cc57ffe-1847-450d-93cc-480e2424b40c'));
   });
 
   it('records continuation without decoding or sending assistant content when capture is unavailable', async () => {
@@ -536,6 +502,6 @@ describe('Claude Code Hook bridge', () => {
       '/internal/v2/connector/preflight',
       '/internal/v2/connector/run-boundary',
     ]);
-    expect(calls[2]?.body).toMatchObject({ nativeTurnId: 'native-turn-1', boundary: 'CONTINUATION_REQUESTED' });
+    expect(calls[2]?.body).toMatchObject({ nativeTurnId: '8cc57ffe-1847-450d-93cc-480e2424b40c', boundary: 'CONTINUATION_REQUESTED' });
   });
 });

@@ -7,6 +7,7 @@ import {
   OPENCLAW_PUBLIC_CONFIG_HOOKS_PATH,
   type OpenClawPublicConfigCommandOptions,
   type OpenClawPublicConfigPluginState,
+  OpenClawRegistryStorageSchemaUnsupported,
   openClawPublicConfigPluginStateError,
   openClawPublicConfigOwnedPathReferences,
 } from './openclaw-public-config-plugin-observation.js';
@@ -189,7 +190,30 @@ export class OpenClawPublicConfigPluginInstaller {
     try {
       const identityPresent = this.queryInstallationIdentity();
       const observedRoot = this.files.capturePluginRootState();
-      const before = await this.state();
+      let before: OpenClawPublicConfigPluginState;
+      try {
+        before = await this.state();
+      } catch (error) {
+        if (!(error instanceof OpenClawPluginInstallFailed) || !(error.cause instanceof OpenClawRegistryStorageSchemaUnsupported)) {
+          throw error;
+        }
+        const registry = await this.command(['plugins', 'registry', '--json']);
+        if (registry.exitCode !== 0) throw error;
+        let state: unknown;
+        try {
+          state = JSON.parse(registry.stdout);
+        } catch {
+          throw error;
+        }
+        if (typeof state !== 'object' || state === null || Array.isArray(state)) throw error;
+        const observed = state as Record<string, unknown>;
+        if (observed['state'] === 'missing' && observed['persisted'] === null) {
+          await this.requireSuccess(['plugins', 'registry', '--refresh', '--json']);
+        } else if (!['fresh', 'stale'].includes(String(observed['state'])) || typeof observed['persisted'] !== 'object' || observed['persisted'] === null) {
+          throw error;
+        }
+        before = await this.state();
+      }
       if (before.registered && !before.exactRegistration) throw new OpenClawPluginInstallFailed('existing registration points to another plugin root');
       if (JSON.stringify(this.files.capturePluginRootState()) !== JSON.stringify(observedRoot)) {
         throw new OpenClawPluginInstallFailed('plugin root changed after installation preflight');
