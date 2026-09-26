@@ -681,3 +681,21 @@ Source 性能测试本身原先对每个 10 MiB 导入样本创建新的 `File`�
 - 现役 `test:macos-real plan` 在干净双仓生成摘要 `sha256:d2de748cb36b2b7e7ede0837c24e091dc65049f9eadcd97e8ab40cd72f7be5b4`。专用临时根 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p509c4a1` 计划前不存在；Keychain 只在其下为 `isolated-test.keychain-db`，不加入用户 search list；launchd label `com.sapilume.core.test.p509c4a1`、target `gui/501/com.sapilume.core.test.p509c4a1` 计划前不存在。六原生安装根 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-agents-1n3w7lto` 已存在，执行时逐格校验真实可执行文件的根内 realpath 与版本。
 - 固定九格依次为 `shared-preflight`、`core-lifecycle-search-safety`、`control-center-render-a11y`、`claude-code`、`codex`、`openclaw`、`hermes`、`opencode`、`cline`，全部 `NOT_RUN`。六原生 CLI 的计划固定版本依次为 `2.1.231`、`0.147.0`、`2026.9.4`、`0.20.0`、`1.18.18`、`3.0.61`；版本检查不是 Agent 格的替代品。
 - 本 header 提交后，以已校验 published Node 调用现役 `scripts/run-locked-pnpm.mjs`，同时设置上述 `SAPILUME_MACOS_REAL_*`、`SAPILUME_VERIFIED_*` 与 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1`，执行 `test:macos-real execute --plan-digest sha256:d2de748cb36b2b7e7ede0837c24e091dc65049f9eadcd97e8ab40cd72f7be5b4`。runner 每格前重验 exact 双仓、候选与六原生版本，失败整轮不通过。当前用户 Agent profile/正文、真实 Tavily/模型、Windows、push、cutover 和 release 不进入本平台轨。
+
+### 17.13 P5-09 C4 Mac ARM64 同次九格结果（2026-09-27）
+
+在干净产品 run-header 提交 `e254ef5d7c2bfaa43420d1b9d7476063a7c07b1a` 与干净蓝图 B4 `ea874ff996c0455d08a24d85d8151b6c829a07d9` 下，现役 `test:macos-real execute` 使用 §17.12 的 exact digest 从头顺序运行，最终退出 `0`。被测行为只属于 C4 `ab2d46dadcfad33777e498af56f5c2ac69e84aa1` / tree `ee1e53b9da9650783b3e3103ac2fcb05fec6740b`；没有拼接 C3 九格或本轮局部通过项。
+
+| Mac ARM64 cell | 同次终态 | 实际覆盖 |
+| --- | --- | --- |
+| `shared-preflight` | PASS | macOS Keychain/launchd 隔离与共享原生预检，5/5 测试 |
+| `core-lifecycle-search-safety` | PASS | Core 生命周期、P5 判断/反馈及外部搜索安全，39/39 测试 |
+| `control-center-render-a11y` | PASS | 真正 Chromium/Chrome 的 UI→HTTP→Core/SQLite/浏览器整链，106 PASS、9 条既有 Windows 条件跳过、0 fail |
+| `claude-code` | PASS | 原生 CLI `2.1.231`，隔离 native history/hook 与 P5 Context/反馈 handoff；40 PASS、12 条既有条件跳过 |
+| `codex` | PASS | 原生 CLI `0.147.0`，隔离 native history/plugin 与同链；64 PASS、87 条既有条件跳过 |
+| `openclaw` | PASS | 原生 CLI `2026.9.4`，隔离 native history/public config 与同链；163 PASS、1 条既有条件跳过 |
+| `hermes` | PASS | 原生 CLI `0.20.0`，隔离 native history/plugin 与同链；28 PASS、32 条既有条件跳过 |
+| `opencode` | PASS | 原生 CLI `1.18.18`，隔离 native history/plugin 与同链；34/34 测试 |
+| `cline` | PASS | 原生 CLI `3.0.61`，隔离 native history/plugin 与同链；41/41 测试 |
+
+runner 正常退出后专用临时根（含 Keychain 文件）已不存在，`gui/501/com.sapilume.core.test.p509c4a1` 无服务；两仓工作树在写入本段前均干净。Mac 子分母为 **9/9 PASS**，但 P5-09 `platform` 轨仍缺 Windows x64；C4 `synthetic_remote`、真实远程与真实用户轨分别未闭合。Mac 回执不代签 Tavily search/fetch、真实模型效果、当前用户内容/收益、push、cutover 或 release。
