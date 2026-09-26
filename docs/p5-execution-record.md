@@ -727,3 +727,27 @@ runner 正常退出后专用临时根（含 Keychain 文件）已不存在，`gu
 
 - 冻结时间：`2026-09-27T04:29:11+0800`；行为候选与 §17.16 相同，产品纯文档前驱 `d125092`、蓝图输入仍为 `d9521faf74cbfcaeac5944a1cde17bb4dc24972b`。只修诊断脚本的等待：前台 `runDueNow` 返回 0 时继续按原 owner 的 `inspectOperation` 有界等候至 finished（最多 70 秒），再读 attempt、Workshop 提案并关闭 Core；不修改生产模型请求、prompt、grant、deadline、返回或重试。新的脚本 SHA-256 `218eafe0ef1598dfd322d20c8c37000182fc35ca7da49a8b12eaad1f097f2bf0`，Node 语法检查退出 0。
 - 目的地、合成三 Run 输入、模型、隔离 Keychain 和 §17.16 的 smoke/至多三次 operation 尝试及费用边界不变；失败轮次不拼接。仍要求同一次复测中至少一个 `COMPLETED` 且已知 usage 的模型 attempt、已结束 operation、Workshop `PROPOSAL` artifact 与真实标准提案 payload 同时存在，才可计该单 route 的产品功能链。其他目的与整轨状态保持未验证。
+
+### 17.19 §17.18 extraction 复测结果（失败）
+
+同次复测脚本退出 `1`：smoke HTTP 200（9.304 秒），前台首个 extraction 请求约 7.994 秒 `AbortError` 并记录 `MODEL_CALL_ABORTED`；此后后台取得两次 HTTP 200，Cognition attempt 分别 `COMPLETED`、已知 input/output usage `1257/809` 和 `1303/3778`，response model identity 都匹配。然而 operation 最终为 `failed`／`MODEL_OUTPUT_INVALID`、Workshop 标准提案 payload 数为 0。两个 HTTP 200 与已知用量只证明传输和记账，不能代签结构化提案；该 purpose 仍未通过，C4 `synthetic_remote` 继续 `IN_PROGRESS`。脚本等到 operation finished 后才关闭，临时 Keychain/Core 根已清理。
+
+首个约 8 秒 abort 是现役 HTTP `driveInteractive` 的 8000ms 预算，不是供应商 60 秒 profile timeout，也不是 §17.17 所述脚本关闭。其后的后台尝试已完整结算，故这次失败与首次截断可分开判断。`MODEL_OUTPUT_INVALID` 当前只保存安全错误码，不保留原始模型正文；在未掌握具体 schema/semantic validation issue 前，不更改正式输出 schema、延长交互预算或放宽门槛来刷绿。
+
+### 17.20 P5-09 C4 extraction 输出校验根因诊断 run header（结果待执行）
+
+- 冻结时间：`2026-09-27T04:34:26+0800`。行为候选仍是 C4/tree `ee1e53b9da9650783b3e3103ac2fcb05fec6740b`，蓝图输入 `d9521faf74cbfcaeac5944a1cde17bb4dc24972b`；§17.18 的失败不拼接为通过。本轮仅回答为什么硅基流动返回 HTTP 200 却不能形成合法结构化提案，不把诊断请求代签浏览器 HTTP 入口。
+- 仍为相同硅基流动 endpoint、`deepseek-ai/DeepSeek-V4-Flash`、合成三 Run USER span、隔离 profile/Keychain 和 exact `JUDGMENT_STANDARD_EXTRACTION` grant。脚本 `/tmp/sapilume-p509-sf-extraction.mjs` SHA-256 `f25e312470581f4527e40e2dbdf34324eada8d618dbe87de6499abee90ecb6c8`；Node 语法检查退出 0。为避免已知 8000ms 前台预算消耗一次发送，诊断直接由 Cognition 原 owner `submit` 并由现役 MODEL lane 执行；因此本轮即使模型成功，也只能证明 owner/model 结构化输出，不能代签真实 loopback HTTP command 或 UI。
+- 临时 `fetch` 只从同一供应商响应的 clone 提取 `finish_reason`、reasoning 用量、Schema issue 路径/代码、标准 author-edge issue 与 interpretation 数量，不保存/打印正文、prompt、span ID、凭据或供应商响应；生产 transport、validator、grant、重试上限与超时不改。profile smoke 1 次，owner 每 logical call 至多 3 次发送、至多 1 次结构化修复，operation 至多 3 轮、最坏最多 9 次发送；最终回复预算每次 4096 tokens、推理计费额外且账单未知。结束后清理临时根，结果只用于定位真实问题。
+
+### 17.21 §17.20 extraction 输出校验诊断结果
+
+脚本退出 `0`；smoke HTTP 200，直接由 Cognition 原 owner 提交的 MODEL operation 最终 `completed`／`SAVED_WITH_LIMITS`／`JUDGMENT_STANDARD_PROPOSAL_DEFERRED`，生成 1 个 Workshop 标准提案 payload。此次有四个 extraction 发送事件：两个 HTTP 200 attempt `COMPLETED`，用量分别 `1268/1920`、`1268/841` input/output tokens；两个 attempt `FAILED/MODEL_REQUEST_TIMEOUT`，用量未知。两份可读响应的 `finish_reason` 均为 `stop`；第一份被原 schema 拒绝，具体是 `interpretations.0.judgmentStandard.payload.evidenceRequirements.0.acceptableSourceKindIds:custom`，第二份 schema 与 `judgmentStandard` author-edge 检查均无问题。供应商的 JSON schema 模式没有代替产品的字段与证据归因校验；保留校验而非放宽值域才使无效输出不会落地。
+
+本次不经 `/api/v1/cognition-commands` 的 8000ms 交互驱动，证明相同合成输入与授权下，现役模型 adapter→Cognition→Workshop owner 可以形成提案，却不证明 HTTP/UI 入口可以稳定完成；§17.18 的完整 HTTP operation 仍是失败历史，不拼接。实际供应商账单、两次 timeout 是否收费及所有已尝试请求的费用均未取得，只按已知用量记录，不能签总费用上限。临时 Core/Keychain 根已清理。`JUDGMENT_STANDARD_EXTRACTION` 保持部分诊断，不标完整 route PASS；P5-09 `synthetic_remote` 仍 `IN_PROGRESS`。
+
+### 17.22 对 §17.16—17.18 的追加式事实勘误
+
+§17.17 把首个约 8 秒的 `MODEL_CALL_ABORTED` 归因于诊断脚本关闭 Core，不准确。现役 `cognitionCommandInteractiveBudgetMs=8000`，HTTP command 的 `driveInteractive` 用该截止创建 `AbortSignal.timeout`；首个发送的约 7.994 秒中止是产品前台交互预算行为。脚本在 `runDueNow(MODEL)=0` 后过早关闭 Core 是另一独立问题，它截断了后台继续结算的观察窗口，不是首次 abort 的根因。§17.18 的等待修正只解决后者，未改变前台 8 秒行为。
+
+§17.16、§17.18 把“至多三次尝试”写成整个 operation 的上限，也不准确。`COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET=3` 是每 logical call 的限制，`cognition.interpretation.max_rounds` 默认及硬上限均为 3，因此单 operation 最坏可达 9 次发送，另有一次 profile smoke；每 call 结构化修复至多 1 次。三轮费用可能高于原 header 表述，供应商思维链与 timeout 费用仍未知。本勘误保留旧文本供审查，不回写历史 run header，不以较小错误预算代签费用上限，也不改变 §17.19 的 HTTP 失败和 §17.21 的直接 owner 诊断边界。
