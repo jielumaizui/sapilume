@@ -120,11 +120,9 @@ function definition(
   return { recordType, primaryKey, body, contentRefs };
 }
 
-function materialize(ownerId: PortableOwnerId, ordinal: number, value: PortableRecordDefinition): PortableOwnerRecord {
-  let primaryKeyScj1: Buffer;
+function materialize(ownerId: PortableOwnerId, ordinal: number, value: PortableRecordDefinition, primaryKeyScj1: Buffer): PortableOwnerRecord {
   let bytes: Buffer;
   try {
-    primaryKeyScj1 = Buffer.from(canonicalJsonScj1(value.primaryKey), 'utf8');
     const recordId = digestRecordId(ownerId, value.recordType, primaryKeyScj1);
     bytes = Buffer.from(
       canonicalJsonScj1({
@@ -168,7 +166,7 @@ function* ordered(ownerId: PortableOwnerId, definitions: Iterable<PortableRecord
       (previousType === value.recordType && previousPrimaryKey !== null && Buffer.compare(primaryKeyScj1, previousPrimaryKey) <= 0)
     )
       invalid();
-    const record = materialize(ownerId, ordinal, value);
+    const record = materialize(ownerId, ordinal, value, primaryKeyScj1);
     previousType = value.recordType;
     previousPrimaryKey = primaryKeyScj1;
     ordinal += 1;

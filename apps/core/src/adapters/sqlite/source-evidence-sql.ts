@@ -188,7 +188,7 @@ export const EXACT_QUOTE_CANDIDATES_SQL = `WITH candidates AS MATERIALIZED (
       )
     LIMIT 2
   )
-  SELECT candidates.evidence_id, candidates.source_id, content.payload
+  SELECT candidates.evidence_id, candidates.source_id, content.sha256, content.payload
   FROM candidates
   JOIN se_content_objects AS content USING (content_id)`;
 
@@ -196,7 +196,7 @@ export function spanJoinSql(predicate: string, order: string, limited: boolean):
   return `SELECT
       span.*, evidence.role, evidence.fragment_ordinal,
       evidence.agent_registration_id, evidence.created_at_ms,
-      revision.*, source.lifecycle_state
+      revision.*, source.lifecycle_state, source.source_kind
     FROM se_evidence_spans AS span
     JOIN se_evidence AS evidence USING (evidence_id)
     JOIN se_source_revisions AS revision USING (source_revision_id)

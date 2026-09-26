@@ -147,13 +147,13 @@ function tenMiBParagraphCorpus(): Buffer {
 
 async function importFile(
   core: IsolatedCore,
-  payload: Buffer,
+  payloadFile: File,
   importRequestId: string,
 ): Promise<{ bytes: Buffer; body: { sourceId: string; sourceRevisionId: string } }> {
   const form = new FormData();
   form.append('importRequestId', importRequestId);
   form.append('mode', 'IMPORT_ONLY');
-  form.append('file', new File([payload], `${importRequestId}.txt`, { type: 'text/plain' }));
+  form.append('file', payloadFile, `${importRequestId}.txt`);
   const response = await fetch(`${core.origin}/api/v1/sources/files`, {
     method: 'POST',
     headers: {
@@ -483,6 +483,7 @@ function verifyImportedSpans(dataDir: string, sourceRevisionId: string, payload:
 
 async function measureIsolatedImportSample(
   payload: Buffer,
+  payloadFile: File,
   ordinal: number,
   warmups: number,
 ): Promise<{
@@ -499,7 +500,7 @@ async function measureIsolatedImportSample(
   const core = await startIsolatedCore(dataDir);
   try {
     for (let index = 0; index < warmups; index += 1) {
-      await importFile(core, payload, `sample-${ordinal}-warmup-${index}`);
+      await importFile(core, payloadFile, `sample-${ordinal}-warmup-${index}`);
     }
     // Measure a genuinely hot steady state, not a timed request racing the
     // warmups' exact-quote and Sources owners behind an arbitrary sleep.
@@ -536,7 +537,7 @@ async function measureIsolatedImportSample(
     try {
       await new Promise((resolve) => setTimeout(resolve, 60));
       const started = performance.now();
-      imported = await importFile(core, payload, `sample-${ordinal}-timed`);
+      imported = await importFile(core, payloadFile, `sample-${ordinal}-timed`);
       elapsedMs = performance.now() - started;
     } catch (error) {
       if (process.platform === 'win32') {
@@ -573,8 +574,9 @@ async function measureIsolatedImports(
   warmups: number,
 ): Promise<Metrics & { readonly maxHealthLatencyMs: number; readonly maxHealthResponseBytes: number }> {
   const measured = [];
+  const payloadFile = new File([payload], 'source-performance.txt', { type: 'text/plain' });
   for (let index = 0; index < IMPORT_ISOLATED_SAMPLES; index += 1) {
-    measured.push(await measureIsolatedImportSample(payload, index, warmups));
+    measured.push(await measureIsolatedImportSample(payload, payloadFile, index, warmups));
   }
   return {
     samples: measured.map(({ elapsedMs }) => elapsedMs),

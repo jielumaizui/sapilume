@@ -275,7 +275,7 @@ it('analyzes an ambiguous saved answer once through the exact review grant and a
       ) {
         expect(request.answerText).toContain('competing evidence');
         await options.attempt?.beforeSend();
-        options.attempt?.settle({ state: 'COMPLETED', inputTokens: 10, outputTokens: 10, latencyMs: 1, errorCode: null });
+        options.attempt?.settle({ state: 'COMPLETED', inputTokens: 10, outputTokens: 10, latencyMs: 1.7, errorCode: null });
         return { items: [{ kind: 'CHALLENGE' as const, requirementOrdinal: null }] };
       },
     },

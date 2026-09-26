@@ -41,7 +41,7 @@ describe('P2-04C exact Context evidence ownership boundaries', () => {
     const oracle = read('apps/core/src/adapters/sqlite/global-data-lifecycle.test.ts');
 
     expect(sourceEvidence).toContain("import { evidenceSpanView } from './source-evidence-span-view.js';");
-    expect(sourceEvidence).toContain('return evidenceSpanView(join, this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, barrier);');
+    expect(sourceEvidence).toContain("join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now())");
     expect(spanView).toContain("const readable = join.lifecycleState === 'ACTIVE' && content !== null && barrier === null;");
     expect(spanView).toContain('if (readable) {');
     expect(sourceEvidence.match(/source\?\.lifecycleState !== 'ACTIVE'/gu)).toHaveLength(2);

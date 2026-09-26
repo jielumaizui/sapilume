@@ -640,3 +640,35 @@ runner 退出后的只读核对确认专用临时根及其中 `isolated-test.key
 
 - 冻结时间：`2026-09-26T06:34:31+0800`；产品行为仍为 C3 `b9009d614e9bcbe7f155038bd06f5c9c038cd85e` / tree `090505c9e6ea0e2362537b59cd2a7d9861a76edd`，蓝图输入仍为 `f0ae3b59e15de49a0dd49efb5594c17c42d344ca`。只复测 §17.7 的同一合成 `JUDGMENT_REVIEW` 目的地、模型、权限和有界负载；不放宽产品 deadline、claim、SSRF 或输出校验。
 - 临时脚本只追加围绕原 `fetch` 的 content-free headers/error 耗时，以及原 Cognition `model_attempt_json` 的键名与结算时间存在性；不修改请求、响应或产品源码。脚本 SHA-256 `90e131d59be9b17d321888700264030a04b2148c4f0cddd2f3833c60b3520a4f`，使用已发布 Node 24.19.0、隔离临时 Core/Keychain；退出后清理。即使此单 route 成功，P5-09 合成远程全分母仍未闭合。
+
+### 17.10 §17.9 时序诊断结果与 C4 源码修复（2026-09-26）
+
+§17.9 的隔离整链仍以 `MODEL_REVIEW_NOT_COMPLETED` 退出 `1`：profile smoke 收到 HTTP 200 headers 用时 25,106 ms，review 收到 HTTP 200 headers 用时 2,203 ms；review 的 Cognition attempt 为 `SENT_UNKNOWN`，`settlement` 已存在，但没有取得可用的已知 token 用量或模型 finding。HTTP 200 只能说明传输有响应，不能代签产品完成。临时 Keychain 与 Core 数据根按原边界清理，未调用 Tavily 或读取当前用户内容。
+
+根因在现役 `JudgmentReviewWork` 向 Cognition 原 owner 保存 settlement 的边界：模型 transport 以 `performance.now()` 计算小数毫秒延迟，原样传入 `model_attempt_json` 的 SCJ1 整数 codec，持久化抛错；review 的保守 catch 随后留下 `SENT_UNKNOWN`，丢失已返回的模型结果与 usage。C4 在该边界仅把非空延迟截为整数毫秒，保留其余状态、用量和安全语义；集成测试以 `1.7 ms` 真实输入要求原 owner 保存 `1 ms`、`SENT`、已知 10/10 tokens 与 `CHALLENGE` finding。测试在修复前按正确 testNamePattern 红、修复后绿；一次误用的零匹配测试不计证据，已用真实命中重跑。未新增第二 owner、兼容分支或旁路。
+
+此处是新行为候选施工，不把 C3 的 Mac 9/9、合成远程失败或任何旧本地门转移到 C4。C4 须在完整本地分母、同候选蓝图投影、真实远程复测与 Mac 九格全部完成后分别记录；Tavily fake-IP、Windows x64、真实用户收益、push、cutover、release 保持独立未验证。
+
+C4 第一轮完整根 `test:performance` 在固定 300k Source 的 32 并发 exact-quote HTTP 读上退出 `1`：p95 `114.07 ms` 高于 `100 ms`，p99 `248.27 ms` 高于 `200 ms`；同一 runner 随后执行的 high-fanout cascade 子门通过。该轮不能记性能 PASS；C3 至 C4 的 Source、HTTP 与此性能测试路径没有源码差异。保留原阈值和分母，在没有并行验证负载的条件下从根命令重新运行；若重复失败须先查 Source 原路径和机器负载，不以缩门、调阈值或旁路冒充通过。
+
+第二轮未改源码、阈值或语料，仍从完整根 `test:performance` 重跑；同一 300k Source exact-quote 子门 p95 `90.45 ms`、p99 `106.79 ms`，cascade 子门也通过。首轮波动照录，不把第二轮的 Source 子门单独冒充完整根性能 PASS；其余子门须待同轮命令最终退出。
+
+第二轮随后经过 P1 浏览器、P2—P5 领域性能，到最后的 P2 portable archive 峰值 RSS 红项退出 `1`：`537,051,136 bytes` 高于冻结的 `536,870,912 bytes`。同一未改阈值的隔离 portable 全门紧接着又以 `569,671,680 bytes` 复现。诊断性内存采样（随后已从正式脚本撤除）显示 30 次 preview 后 RSS 与 V8 heap 总量随 GC 时机波动；每五次显式诊断 GC 后的 live heap 稳在约 `56 MB`，未见随样本数增长的持久对象泄漏。heap allocation profile 的主要样本位于现役 Zod schema 构建与编码；这些诊断均不作性能 PASS，正式代码和门限未改。再以未插桩、未改语料的现役 `test:performance:p2-portable` 隔离重跑退出 `0`。当前仍不能把两次失败的完整根命令写成 PASS；须有不缩分母的完整根终态。
+
+第三轮完整根性能在同一 Source 32 并发 HTTP 读的 p95 `105.78 ms` 再次高于 `100 ms`，p99 `134.72 ms` 通过，故根命令仍退出 `1`；其余 Source 索引、投影、联动和 cascade 均通过。诊断中曾把 SourceEvidence 同步 SQLite 读队列的 timer-turn 时间量子由 `8 ms` 试调为 `12 ms`；试调后的完整 Source 子门退出 `0`，整仓 `test`、`typecheck`、`check:source-quality` 也退出 `0`。但完整 `check:p1-global-invariants` 明确要求现役 `8 ms` 预算，虽杀死 566 个 adverse 变异，仍因该预算被改动而退出 `1`。该试调已撤销，Source 生产代码恢复原状；不得把试调的绿色结果记作 C4 验收。当前须在不改冻结预算、分母或门限的前提下查明尾延迟，且仍须取得完整根性能终态。
+
+后续沿 SourceEvidence 原 owner 定位到实际冗余：exact-quote 候选查询已读取唯一候选的完整正文，构造同一 span 视图又从 `se_content_objects` 重读一次。现在让候选携带同次 SQLite 事务中已读取的正文及其 SHA-256，视图直接复用；不改变 8 ms timer-turn、索引 SQL 的候选集合、删除/过期检查、性能分母或门限。针对“唯一 quote 不再二次读取正文”的现役集成测试修复前红、修复后绿。锁定工具链下完整 `test:performance:p1-global:source` 退出 `0`：300k Source 32 并发 HTTP exact-quote p95 `83.17 ms`、p99 `91.88 ms`、max `105.67 ms`、event-loop lag p99 `6.57 ms`，其余索引、投影、联动和 cascade 亦通过。该子门仍不能代签完整根性能或新 C4；后续须对最终候选重跑全分母。
+
+后继完整根 `test:performance` 虽通过 2/8 GiB 备份与同一 300k Source 索引/投影/联动，仍在 32 并发 HTTP exact-quote 上退出 `1`：p95 `113.31 ms` 超过 `100 ms`，lag p99 `26.31 ms` 超过 `25 ms`；p99 `163.76 ms` 与 cascade 通过。故前述单独 Source PASS 不代表根性能稳定。再查原路径发现每请求的索引 readiness 用两次 SQLite 查询表达 FAILED 优先级，以及唯一候选已检查的删除屏障在同步事务中的视图再次查询。原 repository readiness 现用一条带两个索引 `EXISTS` 的查询保持 FAILED→UPDATING→CURRENT 语义，针对单次 SQLite 读取的测试修复前红、修复后绿；唯一候选视图复用同事务内已确认的空删除屏障。原门限、8 ms timer-turn、Source 索引与删除语义均未放宽。该后继改动仍须同候选完整根性能及本地其他门验证。
+
+该改动后的完整根 `test:performance` 已越过 Source 原红点：300k Source 32 并发 HTTP p95 `90.04 ms`、p99 `97.23 ms`、lag p99 `7.19 ms`，同轮 cascade、P1 Chromium/200k Hive、P2—P4 与 P5 Web 指标继续通过；但根命令最终在 P5 Core 的普通 Context enabled/disabled 对比退出 `1`：disabled p95/p99 `10.81/13.68 ms`，enabled `11.75/21.20 ms`，p99 超过该轮 disabled 的 `1.1×` 上限 `15.05 ms`，p95 通过。这条普通 Context 请求不调用本次修复的 exact-quote 路径，仍不可把整轮根门记 PASS。原样隔离重跑完整 `test:performance:p5-judgment-evidence` 退出 `0`，其 Core 300 请求的 enabled p99 为 `13.36 ms`，RSS 差 `180,224 bytes`，10k Web metadata/3k 可读正文及浏览器 1000 标准也通过。局部门通过提示尾部样本波动，但不擦除根门失败；最终候选还须完整根性能终态。
+
+### 17.11 C4 后续性能根因检查与完整根门
+
+固定 2/8 GiB 备份压力发现快照完成后，live SQLite page cache 在验证与加密阶段仍占用峰值内存；现役 `createBackup` 在快照 worker 返回后、验证前执行一次 SQLite `shrink_memory`，针对顺序的集成测试修复前红、修复后绿。portable owner record 原路径重复编码同一个 SCJ1 primary key，现将已排序校验的编码传入物化；SCJ1 对全 ASCII key 用等价字典序快速排序，非 ASCII 仍按原 UTF-8 规则。未改变备份/portable 分母、哈希或资源阈值。未插桩的完整 portable 子门多次退出 `0`，但仍不能代签根门。
+
+Source 性能测试本身原先对每个 10 MiB 导入样本创建新的 `File`，使同一 Vitest 父进程的 ArrayBuffer 暂存随样本增长；现每个 120 样本阶段复用同一不可变 `File`，`FormData` 仍为每次请求显式给出原文件名，请求正文、样本数、隔离 Core、300k 语料和阈值均未缩减。该改动后的完整 Source 子门一次以 p95 `95.84 ms` 通过；后继完整根在同一 quote 点又以 p95 `105.80 ms`、p99 `228.87 ms` 退出 `1`，故不能记稳定通过。
+
+对队列的临时分段测量显示慢样本主要耗在原串行 Cognition 前台 admission 等待；将让出频率试改为每 `4 ms` 最多一个同步 turn 后，完整 Source 门 p95 `91.78 ms`、lag p99 `17.31 ms`，但 p99 `209.78 ms` 超过原 `200 ms`，命令仍退出 `1`；该策略和只服务于它的测试已全部撤销，未进入候选。基线串行路径在既有合成 300k 数据副本上的五轮各 960 次 HTTP 短诊断，p95 为 `87.92`—`91.46 ms`、p99 为 `101.00`—`121.07 ms`；临时诊断测试已删除。短诊断不能解释完整长门的偶发慢尾，也不能代签其分母。恢复原发布语义后的整仓 `pnpm test`、`typecheck`、`check:source-quality` 均退出 `0`；完整隔离浏览器 `test:e2e` 为 106 PASS、9 条 Windows 条件跳过、0 fail。旧 C3 Mac 9/9 不转移到 C4。
+
+随后在锁定 Node `24.19.0` / pnpm `10.30.3`、已校验原生 headers、无并行重负载的同一工作树上，从根 `test:performance` 原样重跑并完整退出 `0`。其中 300k Source 的 32 并发 HTTP exact-quote p95 `86.99 ms`、p99 `102.93 ms`、event-loop lag p99 `7.61 ms`，均低于原 `100/200/25 ms` 阈值；原 2/8 GiB 备份、20 万 Hive、P1 Chromium、P2—P5 Core/Web/浏览器、末端平台可靠性性能均属于这一次根命令，而非拼接不同轮次。此前失败及波动仍保留在本节，不据此声称已根除所有长尾波动。随后同一代码候选的完整 `check:p1-global-invariants` 退出 `0`，`check:p2-platform-reliability` 退出 `0`（303 个平台变异与 3 个 adverse 变异均杀死）；最后一次 `check:source-quality` 退出 `0`（1770 个格式文件、1081 个 lint 文件及门自测）。Mac 新候选九格仍须独立取得终态。

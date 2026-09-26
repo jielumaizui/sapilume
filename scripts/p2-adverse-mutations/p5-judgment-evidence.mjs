@@ -58,8 +58,10 @@ export const mutations = [
     name: 'P5 M10 an exact Source read cannot use retained content past a deletion barrier',
     compiled: true,
     target: 'apps/core/src/modules/source-evidence/source-evidence.ts',
-    search: '    return evidenceSpanView(join, this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, barrier);',
-    replacement: '    return evidenceSpanView(join, this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, (void barrier, null));',
+    search:
+      "    return evidenceSpanView(join, join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, barrier);",
+    replacement:
+      "    return evidenceSpanView(join, join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, (void barrier, null));",
     suite: 'src/adapters/sqlite/global-source-evidence.test.ts',
     testNamePattern: 'hides a still-present exact quote at the deletion barrier and after index work resumes',
   },

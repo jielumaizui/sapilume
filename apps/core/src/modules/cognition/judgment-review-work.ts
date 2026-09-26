@@ -227,7 +227,7 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
                 state: outcome.state === 'COMPLETED' ? 'SENT' : 'SENT_UNKNOWN',
                 inputTokens: outcome.inputTokens,
                 outputTokens: outcome.outputTokens,
-                latencyMs: outcome.latencyMs,
+                latencyMs: outcome.latencyMs === null ? null : Math.trunc(outcome.latencyMs),
                 errorCode: outcome.errorCode,
                 responseModelId: outcome.responseModelId ?? null,
               },

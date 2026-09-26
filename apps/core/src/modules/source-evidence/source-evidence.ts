@@ -35,6 +35,7 @@ import {
   type SourceRevisionRecord,
 } from './source-evidence-contract.js';
 import type {
+  ExactQuoteCandidate,
   ExactQuoteResolution,
   SourceEvidenceRepository,
   SourceRepresentationRecord,
@@ -613,20 +614,20 @@ export class SourceEvidence {
     return this.repository.transact(() => {
       const needle = Buffer.from(quote, 'utf8');
       const quoteSha256 = digest(needle);
-      const occurrences: Array<{ evidenceId: string; offset: number }> = [];
+      const occurrences: Array<{ candidate: ExactQuoteCandidate; offset: number }> = [];
       for (const candidate of this.repository.exactQuoteIndex.findCandidates(quote)) {
         if (this.deletionBarriers.deletionBarrierFor('source', candidate.sourceId) !== null) continue;
-        let offset = candidate.payload.indexOf(needle);
+        let offset = candidate.content.payload.indexOf(needle);
         while (offset >= 0 && occurrences.length < 2) {
-          occurrences.push({ evidenceId: candidate.evidenceId, offset });
-          offset = candidate.payload.indexOf(needle, offset + 1);
+          occurrences.push({ candidate, offset });
+          offset = candidate.content.payload.indexOf(needle, offset + 1);
         }
         if (occurrences.length > 1) return { outcome: 'AMBIGUOUS' };
       }
       const occurrence = occurrences[0];
       if (occurrence === undefined) return { outcome: 'NOT_FOUND' };
       const spanLocation = {
-        evidenceId: occurrence.evidenceId,
+        evidenceId: occurrence.candidate.evidenceId,
         startUtf8Byte: occurrence.offset,
         endUtf8Byte: occurrence.offset + needle.byteLength,
         quoteSha256,
@@ -643,7 +644,7 @@ export class SourceEvidence {
         ])[0]!;
         join = this.repository.findSpanJoinsByIds([span.evidenceSpanId])[0] ?? null;
       }
-      const view = join === null ? undefined : this.view(join);
+      const view = join === null ? undefined : this.view(join, occurrence.candidate.content, null);
       if (view === undefined || !view.eligibleForCognition || view.quote !== quote) {
         throw new SourceEvidenceStateCorrupt();
       }
@@ -775,7 +776,7 @@ export class SourceEvidence {
     content = this.repository.readContentObject(join.contentId),
     barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId),
   ): EvidenceSpanView {
-    return evidenceSpanView(join, this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, barrier);
+    return evidenceSpanView(join, join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, barrier);
   }
 
   private folderName(value: string): string {

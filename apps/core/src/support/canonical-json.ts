@@ -107,14 +107,19 @@ function serializeScj1(value: unknown, invalid: Invalid, ancestors: Set<object>,
     if (ancestors.has(object)) throw invalid('SCJ1 contains a cycle');
     ancestors.add(object);
     try {
-      return `{${Object.keys(object)
-        .map((key) => {
-          assertUnicodeScalars(key, invalid);
-          return { key, ascii: isAscii(key), utf8: null };
-        })
-        .sort(compareScj1Keys)
-        .map(({ key }) => `${JSON.stringify(key)}:${serializeScj1(object[key], invalid, ancestors, depth + 1)}`)
-        .join(',')}}`;
+      const keys = Object.keys(object);
+      let allAscii = true;
+      for (const key of keys) {
+        assertUnicodeScalars(key, invalid);
+        if (!isAscii(key)) allAscii = false;
+      }
+      const sortedKeys = allAscii
+        ? keys.sort()
+        : keys
+            .map((key) => ({ key, ascii: isAscii(key), utf8: null }))
+            .sort(compareScj1Keys)
+            .map(({ key }) => key);
+      return `{${sortedKeys.map((key) => `${JSON.stringify(key)}:${serializeScj1(object[key], invalid, ancestors, depth + 1)}`).join(',')}}`;
     } finally {
       ancestors.delete(object);
     }

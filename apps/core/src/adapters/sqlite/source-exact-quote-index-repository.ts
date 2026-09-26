@@ -91,10 +91,12 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
   }
 
   readiness(): ExactQuoteIndexReadiness {
-    if (this.db.get("SELECT 1 FROM se_exact_quote_index_work WHERE status = 'failed' LIMIT 1")) {
-      return 'FAILED';
-    }
-    return this.db.get("SELECT 1 FROM se_exact_quote_index_work WHERE status IN ('pending', 'processing') LIMIT 1") ? 'UPDATING' : 'CURRENT';
+    const row = this.db.get<{ state: ExactQuoteIndexReadiness }>(`SELECT CASE
+      WHEN EXISTS (SELECT 1 FROM se_exact_quote_index_work WHERE status = 'failed') THEN 'FAILED'
+      WHEN EXISTS (SELECT 1 FROM se_exact_quote_index_work WHERE status IN ('pending', 'processing')) THEN 'UPDATING'
+      ELSE 'CURRENT' END AS state`);
+    if (row === undefined) throw new SourceEvidenceStateCorrupt();
+    return row.state;
   }
 
   claimDue(nowMs: number, limit: number, leaseMs: number): ExactQuoteIndexClaim[] {
@@ -476,6 +478,7 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
       .all<{
         evidence_id: string;
         source_id: string;
+        sha256: string;
         payload: Buffer;
       }>(EXACT_QUOTE_CANDIDATES_SQL, `"${quote.replaceAll('"', '""')}"`)
       .map((row) => {
@@ -484,13 +487,15 @@ export class SqliteSourceExactQuoteIndexRepository implements SourceExactQuoteIn
           row.evidence_id.length === 0 ||
           typeof row.source_id !== 'string' ||
           row.source_id.length === 0 ||
+          typeof row.sha256 !== 'string' ||
+          row.sha256.length === 0 ||
           !Buffer.isBuffer(row.payload)
         )
           throw new SourceEvidenceStateCorrupt();
         return {
           evidenceId: row.evidence_id,
           sourceId: row.source_id,
-          payload: row.payload,
+          content: { sha256: row.sha256, payload: row.payload },
         };
       });
   }

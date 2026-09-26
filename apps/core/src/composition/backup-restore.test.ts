@@ -828,6 +828,27 @@ describe('global backup restore reconciliation', () => {
     expect(existsSync(destination)).toBe(false);
   });
 
+  it('releases the live SQLite page cache after snapshot before validating and encrypting it', async () => {
+    const credentials = new InMemorySecureCredentialStore();
+    const dataDir = temporaryDirectory();
+    const destinationRoot = temporaryDirectory();
+    const source = seededDatabase(dataDir, 'source-installation', 'granted');
+    const pragmas = vi.spyOn(source.db, 'pragmaValue');
+    let releasedBeforeValidation = false;
+
+    await createBackup(
+      { ...deps(dataDir, credentials), installationId: 'source-installation' },
+      source.db,
+      join(destinationRoot, 'snapshot.sapbk'),
+      (progress) => {
+        if (progress.phase === 'VALIDATE') releasedBeforeValidation = pragmas.mock.calls.some(([name]) => name === 'shrink_memory');
+      },
+    );
+
+    expect(releasedBeforeValidation).toBe(true);
+    expect(pragmas.mock.calls.filter(([name]) => name === 'shrink_memory')).toHaveLength(1);
+  });
+
   it('routes ordinary snapshot cleanup through the required physical owner', async () => {
     const credentials = new InMemorySecureCredentialStore();
     const dataDir = temporaryDirectory();

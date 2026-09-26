@@ -388,6 +388,7 @@ export async function createBackup(
       onProgress: observeProgress,
       onResourceUsage: (residentBytes) => onResourceUsage?.({ owner: 'SQLITE_BACKUP_WORKER', residentBytes }),
     });
+    liveDb.pragmaValue<void>('shrink_memory');
     onProgress?.({ phase: 'VALIDATE', processedBytes: 0, totalBytes: statSync(snapshotPath).size });
     const snapshot = databasePolicy.openDatabase(snapshotPath, deps.sqliteBusyTimeoutMs);
     let snapshotCloseAttempted = false;

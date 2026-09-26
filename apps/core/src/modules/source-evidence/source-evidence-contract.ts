@@ -139,6 +139,7 @@ export const EvidenceSpanJoinSchema = z
     evidenceId: z.string().min(1),
     sourceRevisionId: z.string().min(1),
     sourceId: z.string().min(1),
+    sourceKind: SourceKindSchema,
     revisionSeq: z.number().int().min(1),
     fragmentOrdinal: z.number().int().nonnegative(),
     role: EvidenceRoleSchema,

@@ -84,6 +84,13 @@ afterEach(() => {
 });
 
 describe('global SourceEvidence owner', () => {
+  it('reads exact-quote index readiness with one SQLite round trip', () => {
+    const { database, repository } = harness();
+    const get = vi.spyOn(database, 'get');
+    expect(repository.exactQuoteIndex.readiness()).toBe('CURRENT');
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
   it('hides a still-present exact quote at the deletion barrier and after index work resumes', async () => {
     const { database, repository, exactQuoteIndex } = harness();
     const lifecycle = new SqliteDataLifecycleRepository(database, new ReadModelStore(database));
@@ -859,7 +866,7 @@ describe('global SourceEvidence owner', () => {
   });
 
   it('resolves exact quote by bounded byte occurrence and rejects undersized targets', async () => {
-    const { sourceEvidence, exactQuoteIndex } = harness();
+    const { sourceEvidence, exactQuoteIndex, repository } = harness();
     await commitFileFixture(sourceEvidence, fileCommand('prefix target suffix'));
     await commitFileFixture(
       sourceEvidence,
@@ -878,10 +885,14 @@ describe('global SourceEvidence owner', () => {
       code: 'EXACT_QUOTE_INDEX_UNAVAILABLE',
     });
     await convergeExactQuoteIndex(exactQuoteIndex);
+    const readContentObject = vi.spyOn(repository, 'readContentObject');
+    const webSourceExpired = vi.spyOn(repository, 'webSourceExpired');
     await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toMatchObject({
       outcome: 'UNIQUE',
       span: { quote: 'target', startUtf8Byte: 7, endUtf8Byte: 13 },
     });
+    expect(readContentObject).not.toHaveBeenCalled();
+    expect(webSourceExpired).not.toHaveBeenCalled();
     await expect(sourceEvidence.resolveExactQuote({ quote: '🙂🙃🙂' })).resolves.toMatchObject({
       outcome: 'UNIQUE',
       span: { quote: '🙂🙃🙂', startUtf8Byte: 6, endUtf8Byte: 18 },

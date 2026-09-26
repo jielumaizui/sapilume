@@ -203,7 +203,7 @@ export interface SourceSpanCursor {
 export interface ExactQuoteCandidate {
   readonly evidenceId: string;
   readonly sourceId: string;
-  readonly payload: Buffer;
+  readonly content: { readonly sha256: string; readonly payload: Buffer };
 }
 
 export interface SourceExactQuoteIndexRepository {

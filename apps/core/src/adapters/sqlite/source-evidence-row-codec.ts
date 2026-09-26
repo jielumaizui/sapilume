@@ -74,6 +74,7 @@ export interface SpanRow {
 
 export interface SpanJoinRow extends SpanRow, EvidenceRow, RevisionRow {
   lifecycle_state: string;
+  source_kind: string;
 }
 
 export interface ImportRow {
@@ -290,6 +291,7 @@ export function requireSpanJoinRow(row: SpanJoinRow): EvidenceSpanJoin {
     evidenceId: row.evidence_id,
     sourceRevisionId: revision.sourceRevisionId,
     sourceId: revision.sourceId,
+    sourceKind: row.source_kind,
     revisionSeq: revision.revisionSeq,
     fragmentOrdinal: row.fragment_ordinal,
     role: row.role,
