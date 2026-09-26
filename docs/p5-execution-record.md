@@ -699,3 +699,10 @@ Source 性能测试本身原先对每个 10 MiB 导入样本创建新的 `File`�
 | `cline` | PASS | 原生 CLI `3.0.61`，隔离 native history/plugin 与同链；41/41 测试 |
 
 runner 正常退出后专用临时根（含 Keychain 文件）已不存在，`gui/501/com.sapilume.core.test.p509c4a1` 无服务；两仓工作树在写入本段前均干净。Mac 子分母为 **9/9 PASS**，但 P5-09 `platform` 轨仍缺 Windows x64；C4 `synthetic_remote`、真实远程与真实用户轨分别未闭合。Mac 回执不代签 Tavily search/fetch、真实模型效果、当前用户内容/收益、push、cutover 或 release。
+
+### 17.14 P5-09 C4 隔离合成远程 JUDGMENT_REVIEW 复测 run header（结果待执行）
+
+- 冻结时间：`2026-09-27T04:15:50+0800`。受测产品行为仍为 C4 `ab2d46dadcfad33777e498af56f5c2ac69e84aa1` / tree `ee1e53b9da9650783b3e3103ac2fcb05fec6740b`；当前产品文档后继 `d51f7f2b3cd2ca3977f2c1ff8f067351b9b58cbb`，蓝图 C4 Mac 投影 `6c9998b1c323735fb883f2a211f69b14cf8b021f`。本轮只检验 C4 对 §17.10 模型结算根因修复的真实产品整链，不借 C3 失败或 Mac 9/9 代签。
+- 用户已指定本机保留的硅基流动凭据与模型 `deepseek-ai/DeepSeek-V4-Flash`。仅从现有环境读取密钥到隔离 profile 的专用临时 Keychain；唯一远程目的地 `https://api.siliconflow.cn/v1/chat/completions`，仅发送合成公开标准与复盘回答。profile smoke 与一次 `JUDGMENT_REVIEW` work 各至多一次模型请求，单请求 profile 上限输入 8192 / 输出 1024 tokens、timeout 60 秒；现役 work 自有更窄截止保持不变。可能发生供应商 token 费用，费用与 retention 以供应商实际记录为准，不写入当前用户真实内容。不调用 Tavily、不改代理 DNS、不读取现有 Agent profile/正文、浏览器会话或当前用户数据。
+- 脚本 `/tmp/sapilume-p509-sf-review.mjs` SHA-256 `90e131d59be9b17d321888700264030a04b2148c4f0cddd2f3833c60b3520a4f`；运行已发布 Node 24.19.0，临时 Core/Keychain、隔离 Agent 探测，退出后清理。固定分母：profile save→smoke→activate→exact `JUDGMENT_REVIEW` DataUse grant→loopback HTTP 标准/prepare/render/answer→MODEL lane→Cognition 原 owner 的 `SENT`、已知整数 usage 与 finding；脚本失败即不计 PASS。Chrome 远程调试由用户亲自允许后，`check-deps.mjs` 实测 `chrome: ok / proxy: ready`，本诊断不读取 Chrome 标签页。
+- 当前隔离 Core 的 §2.2 九个 route 冻结为：`JUDGMENT_REVIEW=REQUIRED/NOT_RUN`；`JUDGMENT_STANDARD_EXTRACTION`、`DECISION_SITUATION_INTERPRETATION`、`JUDGMENT_SIGNAL_INTERPRETATION`、`EXTERNAL_EVIDENCE_QUERY_PLANNING`、`EXTERNAL_EVIDENCE_RELEVANCE`、`EXTERNAL_EVIDENCE_SEARCH`、`EXTERNAL_EVIDENCE_FETCH`、`EVOLUTION_EVALUATION` 均 `NOT_CONFIGURED` 于本次诊断。此单 route 结果不构成 P5-09 `synthetic_remote` 全轨 PASS，Tavily search/fetch 因本机 fake-IP 安全拦截保持未验证。
