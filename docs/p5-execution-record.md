@@ -718,3 +718,12 @@ runner 正常退出后专用临时根（含 Keychain 文件）已不存在，`gu
 - 冻结时间：`2026-09-27T04:26:15+0800`。只诊断 §2.2 中另一实际可实现的 Cognition purpose，不借 §17.15 的 review 回执。行为候选仍为 C4 `ab2d46dadcfad33777e498af56f5c2ac69e84aa1` / tree `ee1e53b9da9650783b3e3103ac2fcb05fec6740b`；当前产品结果后继 `f02caa3`，蓝图输入 `d9521faf74cbfcaeac5944a1cde17bb4dc24972b`。当前两仓干净，跨仓 standing 在该蓝图上退出 `0`。
 - 用户已授权使用本机保留的硅基流动凭据与指定模型。唯一目的地 `https://api.siliconflow.cn/v1/chat/completions`，只发送三个不同隔离 Run 的合成公开 USER 决策规则 span；exact grant 仅 `JUDGMENT_STANDARD_EXTRACTION`。profile smoke 1 次，现役 Cognition 单 operation 共享尝试预算至多 3 次、结构化修复至多 1 次；profile 每请求输入 8192／最终回复 4096 tokens、60 秒 timeout，供应商思维链计费可能额外增加，实际账单未知。临时 Core 与专用不入 search list 的 Keychain；不碰真实用户 Agent profile/正文、Tavily、浏览器会话或代理 DNS。
 - 脚本 `/tmp/sapilume-p509-sf-extraction.mjs` SHA-256 `323d570a387ab2c8101d2f7f40b55ff90de70081e8ffa78e9c36c5b1e3e0b0d8`、锁定 Node 24.19.0。固定分母：profile save/smoke/activate→exact grant→P5 settings→三个不同 Run 的 USER SourceEvidence→真实 loopback HTTP `DISTILL`/exact refs→现役 MODEL lane→Cognition operation、attempt、Workshop-only 标准提案与结算。只打印 content-free 结果，退出时清理隔离根；失败不记路由 PASS。其余模型 purpose 与 search/fetch 不由本次诊断代签，`synthetic_remote` 无论结果都不写 PASS。
+
+### 17.17 §17.16 首次诊断失败与脚本调度竞态
+
+脚本退出 `1`，不能计 extraction 路由通过。smoke HTTP 200（约 8.601 秒）；正式模型请求约 7.994 秒后 `AbortError`，Cognition attempt 是 `FAILED/MODEL_CALL_ABORTED`、用量未知，Workshop 提案数为 0。诊断脚本调用 `runDueNow(MODEL)` 返回 0 后立即读取尚未终结的 operation 并关闭 Core；现役 Core 在 live surface 发布后已启动 MODEL 后台 lane，后台已先 claim 该 operation，故前台 0 不是没有 work。Core 关闭会中止在途 claim，恰好解释请求被 abort 的时序。根因是诊断脚本与现役调度并发后的过早关闭，不能据此改产品 deadline/重试/安全语义；隔离 Keychain/Core 根已清理。
+
+### 17.18 P5-09 C4 extraction 同路线复测 run header（结果待执行）
+
+- 冻结时间：`2026-09-27T04:29:11+0800`；行为候选与 §17.16 相同，产品纯文档前驱 `d125092`、蓝图输入仍为 `d9521faf74cbfcaeac5944a1cde17bb4dc24972b`。只修诊断脚本的等待：前台 `runDueNow` 返回 0 时继续按原 owner 的 `inspectOperation` 有界等候至 finished（最多 70 秒），再读 attempt、Workshop 提案并关闭 Core；不修改生产模型请求、prompt、grant、deadline、返回或重试。新的脚本 SHA-256 `218eafe0ef1598dfd322d20c8c37000182fc35ca7da49a8b12eaad1f097f2bf0`，Node 语法检查退出 0。
+- 目的地、合成三 Run 输入、模型、隔离 Keychain 和 §17.16 的 smoke/至多三次 operation 尝试及费用边界不变；失败轮次不拼接。仍要求同一次复测中至少一个 `COMPLETED` 且已知 usage 的模型 attempt、已结束 operation、Workshop `PROPOSAL` artifact 与真实标准提案 payload 同时存在，才可计该单 route 的产品功能链。其他目的与整轨状态保持未验证。
