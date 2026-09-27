@@ -1014,3 +1014,33 @@ Change ledger：复用UC profile.adapterKind与limits，新增0052扩展真实�
 C7 `42fdede61603c4dc5a7230580c88484b3f76d361` / tree `edf71a7984dc52e4ec87d5009759855e61185b24`、蓝图输入 `c06f58bbdc628475259776357acbf8c34e4bdb5f`在干净隔离checkout完成三协议Extraction、Review、Relevance真实模型HTTP整链5/5 PASS。官方DeepSeek deepseek-flash / JSON模式；Messages使用其Anthropic兼容入口，不是Claude服务验证。Responses首次作者关系校验失败，原有一次repair后通过，保留两次用量；其余4格一次业务请求。5次smoke、6次业务请求，五个隔离data/Keychain清理确认。Relevance搜索/网页是合成fixture，不能代表Tavily。完整操作ID、用量、日志hash见蓝图`04-P5执行证据/P5-09/p5-09-c7-model-result.md`。
 
 随后跨仓standing实际门发现本文件顶部投影仍为0051，其他入口/代码已0052；C7 Mac尚未执行。修正顶部两处投影，新增C8文档候选，不改变任何源码、测试或工具链。现役docs-only descendant只接受本文件追加，不能用它掩盖顶部修改，因此以C8重新绑定真实模型与Mac证据；不改规则、不借旧结果。Mac首次plan因缺少显式headers环境变量退出，未创建任何系统对象；后续补齐同一已验证headers和浏览器缓存路径，不修改runner。
+
+### 17.41 C8真实模型5/5与Mac执行范围
+
+C8 `5bec988e9cfa63f2778b86f47d0abc1fe4be5e69` / tree `fd95d47729cd3b75feb1996fe39c7a114d6372ac`，设计输入蓝图 `e8f6c89590f3a77a695a4a18622d1216974fa37e`，复用同一未改源码构建；各脚本检查干净checkout与预期SHA。三协议Extraction、Chat Review/Relevance真实HTTP链5/5通过，各1次smoke+1次业务请求，无repair或额外重跑；官方DeepSeek deepseek-flash，JSON模式携带完整Schema，Messages为DeepSeek兼容入口。
+
+| 项 | operation / opportunity | 业务input/output | 终态 |
+| --- | --- | --- | --- |
+| Chat Extraction | 879c692c-a726-49ff-98d6-03483b001116 | 3509/1497 | completed，1 Workshop proposal |
+| Responses Extraction | a81479d4-e89b-4704-bab1-d017dd9278ea | 3468/1885 | completed，1 Workshop proposal |
+| Messages Extraction | f16b7eb6-4dd8-499d-b9c8-e0a3a70f7b23 | 3471/1836 | completed，1 Workshop proposal |
+| Review | 11747050-7f19-46af-be63-65cdee990237 | 462/310 | COMPLETED/SENT，1 finding，2269ms |
+| Relevance | 0717fb52-d978-4b85-9f19-49366fdfedf3 | 552/366 | SUCCEEDED，SUPPORTS/COMPLETE，gap独立ADDRESSED，3169ms |
+
+真实模型系统时间范围1790509104650—1790509181639ms。Extraction最终SAVED_WITH_LIMITS/JUDGMENT_STANDARD_PROPOSAL_DEFERRED是仅提案，不自动接受标准。Review/Relevance时间来自持久settlement，不拿响应头时间冒充生成时间。Relevance网页与搜索是fixture，真实网络只到模型服务，Tavily不签PASS。五次独立data/root/Keychain清理均确认不存在，未读取当前用户内容，密钥不入日志。其他未配置的可选用途不借本结果签远端PASS。
+
+- `/tmp/sapilume-p509-c8-chat.log` SHA-256 `9f07863ecde7f3ccf6d9cf901f85c78d3063e07007b9b3fb14185191be905ac5`
+- `/tmp/sapilume-p509-c8-responses.log` SHA-256 `5b1cea10b73b1abae7879c66da9ac5c1b7a9655499b3c3af3e87f3278b791820`
+- `/tmp/sapilume-p509-c8-messages.log` SHA-256 `31521cca970e7681658dac4072a88fae05cb253b023a13c78e4ae640d965f2c2`
+- `/tmp/sapilume-p509-c8-review.log` SHA-256 `41667b3df7f31687883b19f3a56d0954d89fd3821f8b2f062ae93f3283f717e0`
+- `/tmp/sapilume-p509-c8-relevance.log` SHA-256 `fd20979b86c1e389fd1903beecc6ede449d86826c6212e6d8e5197c2ad2e83a7`
+
+Mac现役九格执行前计划绑定上述C8、蓝图 `fec9860d322344e843dc898e5d2b9a64f9f46e48`，digest `sha256:0d815e7a19a43f07c7c55de5c865d6cf341b36ec1cbd8c211a45e08ba986f6d6`；专用root `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p509c8a1`，其下isolated-test.keychain-db，launchd `gui/501/com.sapilume.core.test.p509c8a1`。六Agent版本同C7预检。跨仓standing实际门已通过；初次将两轨运行头指向同一文件被正确拒绝，改为独立模型运行头，未修改检查器或产品代码。此段是执行范围，不是Mac结果。
+
+### 17.42 C8 Mac 9/9与本次LLM范围完成
+
+上述精确C8 / 蓝图fec9860d / digest 0d815e7a在macOS15.7.4(24G517) ARM64、Node24.19.0/pnpm10.30.3完成现役九格同次9/9，runner退出0：shared preflight 5 PASS；Core lifecycle/search safety 38 PASS；完整浏览器111 PASS/9既有Windows条件SKIP；Claude Code2.1.231为40 PASS/12 SKIP，Codex0.147.0为64 PASS/87 SKIP，OpenClaw2026.9.4为163 PASS/1 SKIP，Hermes0.20.0为28 PASS/32 SKIP，OpenCode1.18.18为34 PASS，Cline3.0.61为41 PASS。每个原生integration均实际执行，条件SKIP不冒充通过，精确版本与独立profile未回退替代。
+
+执行日志`/tmp/sapilume-p509-c8-mac-execute.log` SHA-256=`5da78b1c7eda616c64bc1de7daa0af975ff0adeb367fe44f6ecfd89fed92e46e`；计划日志`/tmp/sapilume-p509-c8-mac-plan.log` SHA-256=`f54907c3c1c7388ecc474dea581fbaa9f9edab52bdb0792082e5e43ac3199613`。受测checkout保持干净，专用root及其Keychain已确认不存在，launchctl print专用gui/501服务返回113/不存在。授权的隔离Agent安装缓存保留。
+
+本次三协议接入及Web格式选项、本地全仓回归、同候选真实模型5格与Mac9格完成。TDD用于请求/返回/安全边界红绿验证，深模块设计用于收敛到一个无状态协议client，原领域校验与授权/预算owner保持不变；不叠加fallback或修剪非法模型输出。最终文档后继只追加本文件，不修改候选源码。Gemini原生接口排除；Tavily、Windows、真实用户按用户要求暂缓，其他未配置用途不借签远端PASS。P5-09整体未闭合，未push/cutover/release。
