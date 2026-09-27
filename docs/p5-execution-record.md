@@ -852,3 +852,7 @@ relevance 原完整HTTP脚本退出0：operation `7658dab4-13ae-4e44-a91d-91c888
 §17.26 第二轮退出1：smoke一次HTTP200/19.998秒，review一次HTTP200/12.104秒；opportunity `09b9c060-9888-4999-8340-26a1cfdeb33b` 已COMPLETED、modelAttemptState SENT、1个finding、已知用量180/1477和latency12111ms。失败在测试末尾：脚本错把relevance settlement的COMPLETED断言用于review。现役 `judgment-review-work.ts` 明确把成功模型outcome映射为SENT，`cognition-judgment-review-store.ts` 的settlement仅允许SENT/SENT_UNKNOWN；业务状态、模型outcome与durable-send状态不可混用。原结果仍是退出1，不能事后改签PASS。
 
 只修正临时验收脚本为原owner合同SENT，并在无正文输出中显式显示modelSettlementState；原COMPLETED opportunity、SENT attempt、finding、exact identity/inputDigest、整数usage/latency/settled timestamp及实际请求次数断言全部保留。新脚本SHA-256 `85c07646ba0951d89b34a216e105f3e5521f58f32ec5b0cf2c51d3777f868773`。不改C5产品或测试源码、不借另一个owner状态强行改产品。修正后从空隔离profile重跑完整review一次，仍使用同B1与原60000ms profile/现役业务deadline；新增最多4次HTTP，本轮累计声明上限28。此为修正确定的验收脚本错误后的重跑，不是对首次timeout无限重试；新的完整终态另记。
+
+### 17.28 C5 review smoke 有界无正文诊断 header
+
+§17.27 完整重跑退出1于SMOKE：首HTTP200约44078ms，第二请求15920ms时signal aborted，累计耗尽原60000ms预算。错误仍为MODEL_REQUEST_TIMEOUT，业务链未进入，不能使用第二轮finding拼接通过。这证明本次不是HTTP8秒窗口提前取消；首响应是否截断/结构错误尚无足够日志，不能猜测供应商或产品根因。只在临时脚本SMOKE响应clone中记录finish_reason、usage数字、最多4个schema路径/错误码或INVALID_JSON，不输出正文、凭据或模型错误文本；实际adapter仍校验原始response。新脚本SHA-256 `6dcc90b060960d705e7f6fd6f3575607fcff2fff7024668eda938f77dba7cb29`。同C5/B1再运行一次完整链以取得可归因结果，保持全部scope、60000ms timeout、1024输出配置及严格断言；本次新增最多4次HTTP，累计声明上限32。若再失败，不以持续原样重跑寻找绿色。
