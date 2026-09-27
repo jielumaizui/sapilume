@@ -856,3 +856,47 @@ relevance 原完整HTTP脚本退出0：operation `7658dab4-13ae-4e44-a91d-91c888
 ### 17.28 C5 review smoke 有界无正文诊断 header
 
 §17.27 完整重跑退出1于SMOKE：首HTTP200约44078ms，第二请求15920ms时signal aborted，累计耗尽原60000ms预算。错误仍为MODEL_REQUEST_TIMEOUT，业务链未进入，不能使用第二轮finding拼接通过。这证明本次不是HTTP8秒窗口提前取消；首响应是否截断/结构错误尚无足够日志，不能猜测供应商或产品根因。只在临时脚本SMOKE响应clone中记录finish_reason、usage数字、最多4个schema路径/错误码或INVALID_JSON，不输出正文、凭据或模型错误文本；实际adapter仍校验原始response。新脚本SHA-256 `6dcc90b060960d705e7f6fd6f3575607fcff2fff7024668eda938f77dba7cb29`。同C5/B1再运行一次完整链以取得可归因结果，保持全部scope、60000ms timeout、1024输出配置及严格断言；本次新增最多4次HTTP，累计声明上限32。若再失败，不以持续原样重跑寻找绿色。
+
+### 17.29 C5 最后结果与 C6 待统一修复工作树
+
+第四轮review退出1：smoke两响应均HTTP200/finish_reason=stop，用时28239/16632ms；usage分别1089/3719（reasoning3172）与1163/2544（reasoning2283）。两响应均在temporalValidity.effectiveFromMs产生custom issue，单次repair仍无效。不是输出截断，也不是8秒中止；原adapter只传custom，丢失了本地跨字段约束原因。C5 review未PASS；不与第二轮业务finding拼接。
+
+C5现役Mac runner完整退出0，九格同次PASS，浏览器106 PASS/9条既有Windows条件跳过。受测仍是C5 ea359780及B1 028a2c00，不属于后续工作树。专用临时根及Keychain已不存在，launchd target查询退出113；全部本轮模型临时根已清理。Mac日志SHA-256=`8e1007c114d13c952378d9bd03fe9b3dfeeb8c52859ff70b9c7100b5b5cbded2`。extraction/relevance日志分别=`7370eec2910262579bb909e3d7974a61f94b6c6815676522fafe4e77359f85c4`/`b071bd2d9519f80968dcc7c6d469ee4341f22a92068c6fc8daf232a8fb450b8e`；review首轮及r2/r3/r4分别=`b6a1dfef3d970b4671387648c39c1266319eadb15549b765b4f237c2fc6b6f08`/`41cf3821703ceb3f5ea73a9ab9092a9c9fb6fbcb3ff8cdb9448afc7073600720`/`3f61558bbe5d70d2aea33dca046ed08bf57337714604c9054c84cb2581bda17b`/`e3e1f680cd654ef2ab3c99f17c9d7609dbdb01719fe6dd742e2954b7d0eed7da`。
+
+主工作树已对时间区间错误码及prompt/schema说明做窄修复，6个模型adapter/test文件尚未提交。等长/倒置区间的真实HTTPS适配器修复测试先红后绿，64项局部测试、quality/typecheck/build通过；安全整数边界同时产生too_big/custom，测试按真实双issue合同纠正，未改宽校验。此结果不是C6闭合，也不是完整关联审计。准备的工作树远程诊断脚本尚未执行，未因它产生费用。
+
+### 17.30 用户纠正后的根因关联审计与门禁准入
+
+用户指出反复“发现一项→修一项→全门→再发现关联项”浪费时间。现停止新增全量门及真实模型重复调用；C5在途Mac只收尾。不再以单项绿色进入昂贵验收，也不把门禁用作主要诊断工具。当前任务仍为处理P5-09允许范围，Tavily/真实用户/Windows暂缓，不进入P6。
+
+已确认的流程根因：未在C5冻结前把整个模型输出合同族和验收脚本与各owner对齐；已有重复值custom修复未覆盖同类约束；review脚本跨owner借用COMPLETED，造成一次假红；失败输出不足导致额外真实调用补采诊断。以下关联分母先完成证据与定向复现，再统一修复，不逐项启动全量验收：
+
+| 关联面 | 当前事实/后续需完成的核验 |
+| --- | --- |
+| 输入/输出合同与repair | 一次枚举所有interpret输出的custom约束：时间、去重、窗口状态组合、UTF-8字节；对照JSON Schema、prompt与安全repair原因，不能只补本次时间点 |
+| review合同 | 本地MISSING iff ordinal非空、ordinal实际窗口、OUTCOME_REF允许类别，当前发送schema/prompt不完整；补发送/接收一致性正反例，不修改owner业务规则 |
+| relevance合同 | UNRELATED要求NONE、exact span集合/唯一性，本地拒绝但发送侧需完整表达；单次发送/无repair仍按原设计 |
+| deadline/预算 | HTTP交互8秒、profile smoke60秒、review/relevance owner25秒是不同边界；结构repair与transport retry共享3次预算，不延长deadline，不把计费推理等同max_tokens |
+| 调度与终态 | C5修复MODEL唯一lane、wake/start/controller、实际状态等待；核对错误输出、停止、重启、late result，不以runDueNow返回0推断完成 |
+| 结算/删除/撤权 | transport COMPLETED、review SENT、relation SUCCEEDED、业务operation/gap各自独立；核对只结算一次、删除后不复活、撤权后不发新请求，不能统一成一个成功字段 |
+| 验收脚本 | 对三条脚本逐一校对原owner合同、正负断言、请求计数、退出码与清理；在付费远程前用本地合同用例发现假红/假绿 |
+| 验证顺序 | 关联问题清单→统一原owner修复→低成本合同与HTTP整链回归→冻结干净候选并先验证实际远程关键链→稳定候选完整本地门及Mac九格；行为变化须重验，不提前反复跑昂贵门 |
+
+目前不能声称已完成所有关联排查或已解决provider的全部波动；新发现须进入上述同一清单并复现，根因/处理/回归证据齐备后才进入最终候选验证。C5的9/9与两个模型PASS只保存历史边界，不代签C6或P5-09整体闭合。
+
+### 17.31 C6 合同族统一修复与定向整链回归
+
+2026-09-27，系统时间口径（Asia/Singapore）；不按代理或网络日期推算。此轮先完成§17.30所列关联面，尚未执行C6全量门或真实模型请求，不将定向回归当作闭合。
+
+| 根因/关联面 | 处理与证据 |
+| --- | --- |
+| interpret的自定义约束被压成custom | 完整枚举11种现役静态消息：区间顺序、安全整数、relation/topic字节、普通值/主题/适用证据/open-claim/revision去重，以及WAIT对应trigger/claims；统一映射为安全原因码。不回传任意模型正文或校验message，不增加repair次数。新增14项矩阵分别验证正确原因才返回修复结果、修复仍无效时仅两次发送后拒绝；原真实HTTPS时间区间/重复值用例保留。 |
+| 发送侧未说明实际限制 | prompt/schema补齐UTF-8限制、trim后的去重、非WAIT必须空claims/null trigger、区间严格先后；review按实际目标/requirement窗口发送互斥分支，relevance按exact IDs/count及UNRELATED→NONE发送分支。本地严格校验不放宽，review/relevance仍单次、零repair。33项用途正反例包含合法类别/coverage、不合法交叉字段、缺项/重复/越窗。 |
+| smoke使用旧固定参考时间 | 同一次buildProfileSmokeRequest只取一次Date.now，reference/captured/received一致；prompt明确系统时间，不推算代理日期。生产请求仍保留operation.createdAtMs快照，历史EvidenceTime和用户明确有效期不改写。测试确认一次取时及精确传递。 |
+| review验收只看COMPLETED/SENT/finding非空会假绿 | 新增完整HTTP成功/内容无效两分支：均真实走profile smoke→激活→exact grant→标准/反馈→prepare/render/answer Source→现役adapter/transport→MODEL→finding；无效内容仍可有SENT和业务COMPLETED，但finding.reason=MODEL_REVIEW_UNAVAILABLE且无gap，不能算模型成功。临时远端脚本新增finding.reason===null断言，保留其余身份/用量/inputDigest/请求次数断言。 |
+| deadline/调度/撤权/删除/结算 | 本轮未发现需要修改的现役owner行为；定向测试涵盖8秒后同HTTP operation完成、MODEL单lane/停止排空、重启claim恢复、撤权前send拒绝、禁用不发送、过期lease不重复发送、删除失效、finding/gap事务回滚、late search与独立结算一次。未把transport完成、durable SENT、relation SUCCEEDED、业务完成合成一个状态。 |
+| 三条验收脚本 | 逐一核对purpose、exact clean SHA、终态、用量、请求上限与finally清理；extraction依合法Workshop proposal及原operation完成，review新增拒绝降级finding，relevance要求SUCCEEDED及独立gap预期。extraction/relevance失败分支补齐已有无正文网络摘要，不改实际transport，不用直接owner诊断代签HTTP。 |
+
+先红证据：`/tmp/sapilume-p509-c6-family-red.log`为11 FAIL/1 PASS（10类修复提示+系统时间），SHA-256=`c0fad585ced71e05e2aa2389a44c3880ffed6763597f6ce8a8d0327d9e89acd7`；`/tmp/sapilume-p509-c6-judgment-contract-red.log`为4 FAIL/16 PASS，SHA-256=`0833d8ba4149f8d39f15ae8fbbf84d63f1b407ce886b7cafcbddaa4c4e927a8c`。统一修复后的14文件180项全通过（含三个review HTTP分支），`/tmp/sapilume-p509-c6-batch-chain.log` SHA-256=`bdcf63b2cab02997128fd33e01e07d755222bd31267b0d76d9ad0a8b16ad80f8`；额外late/search/settlement两个文件43项通过。Core build、strict typecheck、source-quality通过；源码质量初轮拒绝未格式化spy链、二轮拒绝189字符description，均按原阈值纠正。没有运行新的全量performance/Mac门，没有因此产生真实模型费用。
+
+必须删除的旧路径及归零：旧仅duplicate-values的单项conditional由同一adapter静态映射替代；旧宽review/relevance输出schema原地替代；smoke函数中的1700000000000固定时间已归零；topic匿名custom补成固定安全原因。未增加fallback、第二owner、通用校验框架、表或迁移。测试中历史/边界固定时间仍属必要fixture，不误删。已有C5日志只保留历史，不替代C6候选；下一步冻结此次修复，再先验证真实模型三条HTTP关键链，最后在稳定候选完成全量本地与Mac验收。

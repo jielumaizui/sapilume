@@ -194,6 +194,12 @@ describe('cognition model output schema (F1-04)', () => {
     expect(relations).toMatchObject({ type: 'array', maxItems: 8, uniqueItems: true });
     const temporalValidity = (items['properties'] as Record<string, unknown>)['temporalValidity'] as Record<string, unknown>;
     expect(temporalValidity['oneOf']).toHaveLength(4);
+    expect(temporalValidity['oneOf']).toContainEqual(
+      expect.objectContaining({
+        description: 'A half-open UTC-ms interval: effectiveFromMs must be strictly less than expiresAtMs.',
+        required: ['kind', 'effectiveFromMs', 'expiresAtMs'],
+      }),
+    );
   });
 
   it('narrows a request schema to its exact reference windows and permits no relation without candidates', () => {

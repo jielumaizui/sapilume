@@ -52,6 +52,7 @@ const TEMPORAL_VALIDITY_JSON_SCHEMA: Record<string, unknown> = {
       type: 'object',
       additionalProperties: false,
       required: ['kind', 'effectiveFromMs', 'expiresAtMs'],
+      description: 'A half-open UTC-ms interval: effectiveFromMs must be strictly less than expiresAtMs.',
       properties: {
         kind: { enum: ['EFFECTIVE_DURING'] },
         effectiveFromMs: { type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
@@ -151,7 +152,12 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
           type: 'array',
           maxItems: COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS,
           uniqueItems: true,
-          items: { type: 'string', minLength: 1, maxLength: COGNITION_ORGANIZATION_NAME_MAX_BYTES },
+          items: {
+            type: 'string',
+            minLength: 1,
+            maxLength: COGNITION_ORGANIZATION_NAME_MAX_BYTES,
+            description: `Nonempty trimmed name, unique after trimming; at most ${COGNITION_ORGANIZATION_NAME_MAX_BYTES} UTF-8 bytes.`,
+          },
         },
         { type: 'null' },
       ],
@@ -207,6 +213,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
           rationaleSummary: { type: 'string', maxLength: 512 },
           relations: {
             type: 'array',
+            description: 'Each revisionId must be unique, even when the remaining relation fields differ.',
             maxItems: 8,
             uniqueItems: true,
             items: {
@@ -218,7 +225,7 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
                 kind: { enum: [...COGNITION_RELATION_JUDGMENT_KINDS] },
                 confidence: { type: 'number', minimum: 0, maximum: 1 },
                 explanation: {
-                  anyOf: [{ type: 'string', maxLength: 1024 }, { type: 'null' }],
+                  anyOf: [{ type: 'string', maxLength: 1024, description: 'At most 1024 UTF-8 bytes.' }, { type: 'null' }],
                 },
               },
             },
@@ -282,6 +289,10 @@ export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown>
           type: 'object',
           additionalProperties: false,
           required: ['decision', 'reasonCode', 'openClaimSpanIds', 'revisitTrigger'],
+          description: [
+            'WAIT_FOR_CONTEXT requires nonempty unique openClaimSpanIds and a revisitTrigger matching DEFERRED.',
+            'CLOSE and KEEP_OPEN require empty openClaimSpanIds and null revisitTrigger.',
+          ].join(' '),
           properties: {
             decision: { enum: ['CLOSE', 'KEEP_OPEN', 'WAIT_FOR_CONTEXT'] },
             reasonCode: { type: 'string', pattern: COGNITION_WINDOW_REASON_CODE_PATTERN },

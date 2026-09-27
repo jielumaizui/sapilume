@@ -288,7 +288,7 @@ export const CognitionInterpretationBatchSchema = z
           .trim()
           .min(1)
           .max(COGNITION_ORGANIZATION_NAME_MAX_BYTES)
-          .refine((name) => utf8ByteLength(name) <= COGNITION_ORGANIZATION_NAME_MAX_BYTES),
+          .refine((name) => utf8ByteLength(name) <= COGNITION_ORGANIZATION_NAME_MAX_BYTES, 'topic suggestion exceeds the UTF-8 byte limit'),
       )
       .max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS)
       .refine((names) => new Set(names).size === names.length, 'topic suggestions must be unique')
@@ -466,10 +466,11 @@ export const PROFILE_SMOKE_SPAN_IDS = ['smoke-span-1', 'smoke-span-2'] as const;
 export const PROFILE_SMOKE_REVISION_ID = 'smoke-revision-1';
 
 export function buildProfileSmokeRequest(requestId: string): CognitionModelRequest {
+  const referenceTimeMs = Date.now();
   return {
     requestId,
     modelPurpose: 'COGNITION_INTERPRETATION',
-    referenceTimeMs: 1_700_000_000_000,
+    referenceTimeMs,
     triggerKind: 'PROFILE_SMOKE',
     spans: [
       {
@@ -478,8 +479,8 @@ export function buildProfileSmokeRequest(requestId: string): CognitionModelReque
         role: 'USER',
         evidenceTime: {
           occurredAtMs: null,
-          capturedAtMs: 1_700_000_000_000,
-          receivedAtMs: 1_700_000_000_000,
+          capturedAtMs: referenceTimeMs,
+          receivedAtMs: referenceTimeMs,
         },
         bodyText: 'Sapilume synthetic smoke marker alpha: remember that the test orchard has three trees.',
       },
@@ -489,8 +490,8 @@ export function buildProfileSmokeRequest(requestId: string): CognitionModelReque
         role: 'AGENT_GENERATED',
         evidenceTime: {
           occurredAtMs: null,
-          capturedAtMs: 1_700_000_000_000,
-          receivedAtMs: 1_700_000_000_000,
+          capturedAtMs: referenceTimeMs,
+          receivedAtMs: referenceTimeMs,
         },
         bodyText: 'Sapilume synthetic smoke marker beta: noted, the orchard count will be treated as a candidate fact.',
       },

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RunningCore } from '../../composition/root.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { judgmentHttpPayload as payload, startJudgmentHttpFixture } from '../../test-support/judgment-http-fixture.js';
@@ -12,7 +13,6 @@ afterEach(async () => {
   for (const core of cores.splice(0).reverse()) await core.close();
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
-const fixture = () => startJudgmentHttpFixture(roots, cores);
 
 async function post(core: RunningCore, headers: Record<string, string>, path: string, body: unknown) {
   const response = await http({ port: core.port, path, method: 'POST', headers, body: JSON.stringify(body) });
@@ -20,8 +20,47 @@ async function post(core: RunningCore, headers: Record<string, string>, path: st
 }
 
 describe('judgment review routes', () => {
-  it('keeps trigger, render, exact answer and finding on one authenticated chain', async () => {
-    const { core, readHeaders, commandHeaders } = await fixture();
+  it.each(['LOCAL', 'MODEL', 'INVALID_MODEL'] as const)('keeps trigger, render, exact answer and finding on one authenticated chain: %s', async (mode) => {
+    const modelCalls: string[] = [];
+    const { core, readHeaders, commandHeaders } = await startJudgmentHttpFixture(roots, cores, undefined, async (_url, init) => {
+      const body = JSON.parse(init.body) as { model: string; response_format: { json_schema: { name: string } } };
+      const name = body.response_format.json_schema.name;
+      modelCalls.push(name);
+      let output: unknown;
+      if (name === 'sapilume_cognition_interpretation_batch') {
+        output = JSON.parse(readFileSync(new URL('../../../test-fixtures/cognition-model/valid-batch.json', import.meta.url), 'utf8'));
+      } else if (name === 'sapilume_judgment_review') {
+        output = { items: [{ kind: 'MISSING', requirementOrdinal: mode === 'INVALID_MODEL' ? null : 0 }] };
+      } else throw new Error('unexpected model purpose');
+      return Response.json({
+        model: body.model,
+        usage: { prompt_tokens: 180, completion_tokens: 40 },
+        choices: [{ message: { content: JSON.stringify(output) } }],
+      });
+    });
+    if (mode !== 'LOCAL') {
+      const saved = await core.stack.modelProfiles.saveModelProfile({
+        role: 'LLM',
+        endpointUrl: 'https://models.example.test/v1/chat/completions',
+        modelId: 'review-http-model',
+        credential: { action: 'clear' },
+        limits: { kind: 'LLM', inputBudgetTokens: 8192, outputBudgetTokens: 1024, timeoutMs: 5000 },
+      });
+      const verified = await core.stack.modelProfiles.smokeModelProfile({ role: 'LLM', profileId: saved.profileId, expectedGeneration: saved.generation });
+      const active = await core.stack.modelProfiles.activateModelProfile({ role: 'LLM', profileId: saved.profileId, expectedGeneration: verified.generation });
+      core.stack.dataLifecycle.grantUse({
+        useKind: 'MODEL_PROCESSING',
+        userId: core.stack.userControl.getState().userId,
+        scope: exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: active.profileId,
+          profileGeneration: active.generation,
+          modelRole: 'LLM',
+          modelPurpose: 'JUDGMENT_REVIEW',
+          destinationFingerprint: active.destinationFingerprint,
+        }),
+      });
+    }
     expect(
       await post(core, commandHeaders, '/api/v1/p5/settings', {
         p5Enabled: true,
@@ -91,18 +130,39 @@ describe('judgment review routes', () => {
     const answered = await post(core, commandHeaders, `${url}/answers`, {
       expectedGeneration: rendered.body.generation,
       commandId: randomUUID(),
-      text: 'Missing: Use primary maintenance records',
+      text: mode === 'LOCAL' ? 'Missing: Use primary maintenance records' : 'I need primary maintenance records before deciding.',
     });
     expect(answered).toMatchObject({ status: 200, body: { state: 'ANSWERED' } });
     expect(await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] })).toBeGreaterThan(0);
-    expect(core.stack.judgmentReviews.findingFor(opportunity.opportunityId)).toMatchObject({ items: [{ kind: 'MISSING', requirementOrdinal: 0 }] });
-    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_evidence_gaps WHERE target_kind = ?', 'REVIEW_FINDING_ITEM')).toEqual({ count: 1 });
+    await expect.poll(() => core.stack.judgmentReviews.require(opportunity.opportunityId).state).toBe('COMPLETED');
+    const expectedItems = mode === 'INVALID_MODEL' ? [{ kind: 'INSUFFICIENT' }] : [{ kind: 'MISSING', requirementOrdinal: 0 }];
+    expect(core.stack.judgmentReviews.findingFor(opportunity.opportunityId)).toMatchObject({
+      items: expectedItems,
+      reason: mode === 'INVALID_MODEL' ? 'MODEL_REVIEW_UNAVAILABLE' : null,
+    });
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_evidence_gaps WHERE target_kind = ?', 'REVIEW_FINDING_ITEM')).toEqual({
+      count: mode === 'INVALID_MODEL' ? 0 : 1,
+    });
+    expect(modelCalls).toEqual(mode === 'LOCAL' ? [] : ['sapilume_cognition_interpretation_batch', 'sapilume_judgment_review']);
+    if (mode !== 'LOCAL') {
+      const attempt = core.stack.db.get<{ model_attempt_state: string; model_attempt_json: string; model_settled_at_ms: number }>(
+        'SELECT model_attempt_state, model_attempt_json, model_settled_at_ms FROM cg_judgment_review_opportunities WHERE opportunity_id = ?',
+        opportunity.opportunityId,
+      )!;
+      // SENT records transport completion even when the content was rejected; the finding reason distinguishes acceptance.
+      expect(attempt.model_attempt_state).toBe('SENT');
+      expect(Number.isInteger(attempt.model_settled_at_ms)).toBe(true);
+      expect(JSON.parse(attempt.model_attempt_json)).toMatchObject({
+        inputDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+        settlement: { state: 'SENT', inputTokens: 180, outputTokens: 40, responseModelId: 'review-http-model', errorCode: null },
+      });
+    }
     const findings = await http({ port: core.port, path: '/api/v1/cognition/judgment-reviews/findings', headers: readHeaders });
     expect(findings.status).toBe(200);
     expect(JSON.parse(findings.body)).toMatchObject([
       {
         opportunityId: opportunity.opportunityId,
-        items: [{ kind: 'MISSING', requirementDescription: 'Use primary maintenance records' }],
+        items: mode === 'INVALID_MODEL' ? [{ kind: 'INSUFFICIENT' }] : [{ kind: 'MISSING', requirementDescription: 'Use primary maintenance records' }],
       },
     ]);
     const secondFeedback = core.stack.runFeedback.record({

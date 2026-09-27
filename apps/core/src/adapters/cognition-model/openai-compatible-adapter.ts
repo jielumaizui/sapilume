@@ -90,6 +90,20 @@ const ChatCompletionEnvelopeSchema = z.object({
 
 type OutputValidation = { readonly ok: true; readonly batch: CognitionInterpretationBatch } | { readonly ok: false; readonly issues: readonly string[] };
 
+const CUSTOM_VALIDATION_ISSUE_CODES = new Map([
+  ['values must be unique', 'duplicate-values'],
+  ['effectiveFromMs must precede expiresAtMs', 'start-must-precede-end'],
+  ['UTC epoch milliseconds must be a safe integer', 'unsafe-utc-milliseconds'],
+  ['relation explanation exceeds 1024 UTF-8 bytes', 'utf8-byte-limit'],
+  ['topic suggestion exceeds the UTF-8 byte limit', 'utf8-byte-limit'],
+  ['topic suggestions must be unique', 'duplicate-values'],
+  ['applicability evidence refs must be unique', 'duplicate-values'],
+  ['open claim span references must be unique', 'duplicate-values'],
+  ['relation revision references must be unique', 'duplicate-revision-references'],
+  ['WAIT_FOR_CONTEXT must carry exactly one revisit trigger', 'wait-iff-revisit-trigger'],
+  ['WAIT_FOR_CONTEXT must name one or more open claim spans', 'wait-iff-open-claims'],
+]);
+
 export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort {
   private readonly totalAttempts: number;
   private readonly maxStructuredRepairs: number;
@@ -139,6 +153,7 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
               'Judge each listed span against the one requirement.',
               'SUPPORTS or CHALLENGES expresses a relation candidate, not truth.',
               'COMPLETE means this span covers the requirement in its stated scope; otherwise PARTIAL or NONE.',
+              'UNRELATED requires coverage NONE.',
               'Return each listed span ID exactly once. Do not infer from URL, snippet, rank, or source count.',
             ].join(' '),
           },
@@ -159,17 +174,22 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
               properties: {
                 candidates: {
                   type: 'array',
-                  minItems: 1,
-                  maxItems: 25,
+                  minItems: request.spans.length,
+                  maxItems: request.spans.length,
                   items: {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['evidenceSpanId', 'relation', 'coverage'],
-                    properties: {
-                      evidenceSpanId: { type: 'string' },
-                      relation: { type: 'string', enum: ['SUPPORTS', 'CHALLENGES', 'UNRELATED'] },
-                      coverage: { type: 'string', enum: ['COMPLETE', 'PARTIAL', 'NONE'] },
-                    },
+                    anyOf: [
+                      { relations: ['SUPPORTS', 'CHALLENGES'], coverage: ['COMPLETE', 'PARTIAL', 'NONE'] },
+                      { relations: ['UNRELATED'], coverage: ['NONE'] },
+                    ].map(({ relations, coverage }) => ({
+                      type: 'object',
+                      additionalProperties: false,
+                      required: ['evidenceSpanId', 'relation', 'coverage'],
+                      properties: {
+                        evidenceSpanId: { type: 'string', enum: request.spans.map((span) => span.evidenceSpanId) },
+                        relation: { type: 'string', enum: relations },
+                        coverage: { type: 'string', enum: coverage },
+                      },
+                    })),
                   },
                 },
               },
@@ -209,7 +229,11 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
         messages: [
           {
             role: 'system',
-            content: 'JUDGMENT_REVIEW: use only the exact USER answer and listed target. Return bounded JSON; do not change standards or invent evidence.',
+            content: [
+              'JUDGMENT_REVIEW: use only the exact USER answer and listed target. Return bounded JSON; do not change standards or invent evidence.',
+              'Only MISSING carries a requirementOrdinal: use a zero-based index into the listed evidenceRequirements; every other kind requires null.',
+              'For OUTCOME_REF, use only OUTCOME_ONLY, NO_CHANGE or INSUFFICIENT.',
+            ].join(' '),
           },
           { role: 'user', content: JSON.stringify({ modelPurpose: 'JUDGMENT_REVIEW', ...request }) },
         ],
@@ -231,13 +255,36 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
                   minItems: 1,
                   maxItems: 8,
                   items: {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['kind', 'requirementOrdinal'],
-                    properties: {
-                      kind: { type: 'string', enum: ['SUPPORT', 'CHALLENGE', 'MISSING', 'OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT'] },
-                      requirementOrdinal: { type: ['integer', 'null'], minimum: 0, maximum: 7 },
-                    },
+                    anyOf: [
+                      {
+                        type: 'object',
+                        additionalProperties: false,
+                        required: ['kind', 'requirementOrdinal'],
+                        properties: {
+                          kind: {
+                            type: 'string',
+                            enum:
+                              request.target.kind === 'OUTCOME_REF'
+                                ? ['OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT']
+                                : ['SUPPORT', 'CHALLENGE', 'OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT'],
+                          },
+                          requirementOrdinal: { type: 'null' },
+                        },
+                      },
+                      ...(request.target.kind === 'JUDGMENT_REVISION' && request.evidenceRequirements.length > 0
+                        ? [
+                            {
+                              type: 'object',
+                              additionalProperties: false,
+                              required: ['kind', 'requirementOrdinal'],
+                              properties: {
+                                kind: { type: 'string', enum: ['MISSING'] },
+                                requirementOrdinal: { type: 'integer', enum: request.evidenceRequirements.slice(0, 8).map((_, index) => index) },
+                              },
+                            },
+                          ]
+                        : []),
+                    ],
                   },
                 },
               },
@@ -365,7 +412,7 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
       return {
         ok: false,
         issues: parsed.error.issues.slice(0, 4).map((issue) => {
-          const code = issue.code === 'custom' && issue.message === 'values must be unique' ? 'duplicate-values' : issue.code;
+          const code = issue.code === 'custom' ? (CUSTOM_VALIDATION_ISSUE_CODES.get(issue.message) ?? issue.code) : issue.code;
           return `schema:${issue.path.join('.')}:${code}`;
         }),
       };

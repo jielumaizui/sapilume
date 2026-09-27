@@ -341,7 +341,8 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
   it('sends the exact non-streaming Chat Completions shape with named budgets and the JSON Schema', async () => {
     server.onRequest = (body) => ({ status: 200, body: echoingValidBatch(body) });
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
-    const result = await adapter.interpret(smokeRequest(), callOptions());
+    const request = smokeRequest();
+    const result = await adapter.interpret(request, callOptions());
 
     expect(result.batch.interpretations).toHaveLength(1);
     expect(result.httpAttempts).toBe(1);
@@ -385,7 +386,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(messages[0]?.content).toContain('temporalValidity');
     const userPayload = JSON.parse(messages[1]?.content ?? '{}') as Record<string, unknown>;
     expect(userPayload).toMatchObject({
-      referenceTimeMs: 1_700_000_000_000,
+      referenceTimeMs: request.referenceTimeMs,
       allowedInfluenceCaps: expect.any(Object),
       spans: [
         {
@@ -393,8 +394,8 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
           sourceRevisionId: 'smoke-revision-1',
           evidenceTime: {
             occurredAtMs: null,
-            capturedAtMs: 1_700_000_000_000,
-            receivedAtMs: 1_700_000_000_000,
+            capturedAtMs: request.referenceTimeMs,
+            receivedAtMs: request.referenceTimeMs,
           },
         },
         {
@@ -402,8 +403,8 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
           sourceRevisionId: 'smoke-revision-1',
           evidenceTime: {
             occurredAtMs: null,
-            capturedAtMs: 1_700_000_000_000,
-            receivedAtMs: 1_700_000_000_000,
+            capturedAtMs: request.referenceTimeMs,
+            receivedAtMs: request.referenceTimeMs,
           },
         },
       ],
@@ -784,6 +785,30 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     expect(result.batch.interpretations).toHaveLength(1);
     expect(result.repairsUsed).toBe(1);
     expect(server.recorded).toHaveLength(2);
+  });
+
+  it.each([
+    { temporalValidity: { kind: 'EFFECTIVE_DURING', effectiveFromMs: 0, expiresAtMs: 0 }, codes: ['start-must-precede-end'] },
+    { temporalValidity: { kind: 'EFFECTIVE_DURING', effectiveFromMs: 2, expiresAtMs: 1 }, codes: ['start-must-precede-end'] },
+    { temporalValidity: { kind: 'EFFECTIVE_FROM', effectiveFromMs: Number.MAX_SAFE_INTEGER + 1 }, codes: ['too_big', 'unsafe-utc-milliseconds'] },
+  ])('repairs invalid temporal validity with specific safe reasons: $codes $temporalValidity', async ({ temporalValidity, codes }) => {
+    const valid = JSON.parse(fixtureText('valid-batch.json'));
+    const invalid = structuredClone(valid);
+    invalid.interpretations[0].temporalValidity = temporalValidity;
+    const expectedIssues = codes.map((code) => `schema:interpretations.0.temporalValidity.effectiveFromMs:${code}`);
+    server.onRequest = (body) => {
+      const messages = body['messages'] as Array<{ role: string; content: string }>;
+      const repair = JSON.parse(messages.at(-1)!.content) as { validationIssues?: string[] };
+      return { status: 200, body: chatCompletion(JSON.stringify(repair.validationIssues?.join('\n') === expectedIssues.join('\n') ? valid : invalid)) };
+    };
+
+    const result = await adapterFor(`${server.baseUrl}/v1/chat/completions`).interpret(smokeRequest(), callOptions());
+
+    expect(result.batch.interpretations[0]?.temporalValidity).toEqual({ kind: 'STANDING' });
+    expect(result.repairsUsed).toBe(1);
+    expect(server.recorded).toHaveLength(2);
+    const messages = server.recorded[1]!.body['messages'] as Array<{ content: string }>;
+    expect(JSON.parse(messages.at(-1)!.content)).toMatchObject({ validationIssues: expectedIssues });
   });
 
   it('treats 429/408/5xx as bounded transient and succeeds inside the total budget', async () => {
