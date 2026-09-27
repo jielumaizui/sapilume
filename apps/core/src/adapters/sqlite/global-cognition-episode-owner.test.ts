@@ -684,7 +684,7 @@ describe('P2-03A Cognition episode owner', () => {
     },
   );
 
-  it('isolates an invalid Windows group-admission request while durably claiming its valid neighbor', async () => {
+  it('isolates an invalid Windows group-admission request while durably queuing its valid neighbor', async () => {
     const harness = setup(() => closed('UNUSED'));
     const publisher = new WindowsCognitionForegroundPublisher(harness.cognition, harness.database);
     const [invalid, valid] = await Promise.allSettled([
@@ -700,11 +700,11 @@ describe('P2-03A Cognition episode owner', () => {
     ]);
 
     expect(invalid).toMatchObject({ status: 'rejected', reason: expect.any(Error) });
-    expect(valid).toMatchObject({ status: 'fulfilled', value: { receipt: { replayed: false }, claim: { ownerId: 'cognition' } } });
+    expect(valid).toMatchObject({ status: 'fulfilled', value: { replayed: false } });
     if (valid.status !== 'fulfilled') throw new Error('valid group-admission request was rejected');
-    expect(harness.repository.getOperation(valid.value.receipt.operationId)).toMatchObject({
+    expect(harness.repository.getOperation(valid.value.operationId)).toMatchObject({
       state: 'received',
-      claimToken: valid.value.claim?.claimToken,
+      claimToken: null,
     });
   });
 

@@ -147,11 +147,10 @@ it('replays exact and controlled native Source input and accounts for shared rem
   expect(evaluation).toMatchObject({ state: 'QUEUED', candidate_id: expect.any(String) });
   expect(evaluation!.evaluation_id).toBe(created.evaluationId);
   expect(core.stack.db.get('SELECT next_step FROM ev_work WHERE evaluation_id = ?', evaluation!.evaluation_id)).toEqual({ next_step: 'SELECT' });
-  for (let pass = 0; pass < 120; pass += 1) {
-    const worked = await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    if (worked === 0) break;
-  }
-  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluation!.evaluation_id)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluation!.evaluation_id)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE candidate_result_json IS NOT NULL')).toEqual({ count: 13 });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_model_attempts WHERE state = ?', 'COMPLETED')).toEqual({ count: 13 });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ct_model_call_facts WHERE call_kind = ? AND state = ?', 'QUERY_EMBEDDING', 'COMPLETED')).toEqual({
@@ -262,13 +261,12 @@ it('replays exact and controlled native Source input and accounts for shared rem
   );
   expect(embeddingCalls).toHaveLength(beforeShadowCalls + 1);
   expect(core.stack.db.get('SELECT observed_unit_count FROM ev_observations WHERE observation_id = ?', shadow.shadowId)).toEqual({ observed_unit_count: 1 });
-  for (let pass = 0; pass < 12; pass += 1) {
-    const worked = await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    if (worked === 0) break;
-  }
-  expect(
-    core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ? AND candidate_result_json IS NOT NULL', shadow.shadowId),
-  ).toEqual({ count: 1 });
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    expect(
+      core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ? AND candidate_result_json IS NOT NULL', shadow.shadowId),
+    ).toEqual({ count: 1 });
+  });
   expect(embeddingCalls).toHaveLength(beforeShadowCalls + 2);
   const shadowRevision = core.stack.evolution.overview().shadow?.revision;
   if (shadowRevision === undefined) throw new Error('remote shadow revision missing');
@@ -284,10 +282,10 @@ it('replays exact and controlled native Source input and accounts for shared rem
     holdEmbedding,
   });
   core.stack.cognitionVectorGeneration.requestRebuild();
-  for (let pass = 0; pass < 30 && core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING'; pass += 1) {
+  await vi.waitFor(async () => {
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-  }
-  expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
+    expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
+  });
   const evaluationRevision = core.stack.db.get<{ revision: number }>(
     'SELECT revision FROM ev_evaluations WHERE evaluation_id = ?',
     evaluation!.evaluation_id,
@@ -311,11 +309,10 @@ it('replays exact and controlled native Source input and accounts for shared rem
   );
   expect(renewal).toMatchObject({ state: 'QUEUED', intent: 'RENEW_ACTIVE', candidate_id: activated.candidateId });
   expect(core.stack.db.get('SELECT next_step FROM ev_work WHERE evaluation_id = ?', renewal!.evaluation_id)).toEqual({ next_step: 'SELECT' });
-  for (let pass = 0; pass < 120; pass += 1) {
-    const worked = await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    if (worked === 0) break;
-  }
-  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', renewal!.evaluation_id)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', renewal!.evaluation_id)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_model_attempts WHERE state = ?', 'COMPLETED')).toEqual({ count: 27 });
   const renewalUnits = core.stack.db.all<{ unit_id: string }>(
     'SELECT unit_id FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal',
@@ -372,10 +369,10 @@ it('replays exact and controlled native Source input and accounts for shared rem
   }
   expect(deletionView?.status).toBe('completed');
   core.stack.cognitionVectorGeneration.requestRebuild();
-  for (let pass = 0; pass < 30 && core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING'; pass += 1) {
+  await vi.waitFor(async () => {
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-  }
-  expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
+    expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
+  });
   const requalificationTime = renewalTime + 86_400_000;
   vi.mocked(Date.now).mockReturnValue(requalificationTime);
   for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'requalification');
@@ -388,12 +385,11 @@ it('replays exact and controlled native Source input and accounts for shared rem
     expectedPolicyRevision: suspendedPolicy.revision,
   });
   expect(core.stack.db.get('SELECT next_step FROM ev_work WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({ next_step: 'SELECT' });
-  for (let pass = 0; pass < 120; pass += 1) {
-    const worked = await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    if (worked === 0) break;
-  }
-  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({
-    state: 'AWAITING_JUDGMENT',
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({
+      state: 'AWAITING_JUDGMENT',
+    });
   });
   expect(
     core.stack.db.get(
@@ -535,10 +531,13 @@ it('renews an approved Context and retry bundle with new evidence for both consu
     expectedCommandGeneration: overview.commandGeneration,
     expectedBaselineRevision: overview.policy!.revision,
   });
-  for (let pass = 0; pass < 120; pass += 1) {
-    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] })) === 0) break;
-  }
-  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  await vi.waitFor(
+    async () => {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
+    },
+    { timeout: 10_000 },
+  );
   const units = core.stack.db.all<{ unit_id: string }>('SELECT unit_id FROM ev_evaluation_units WHERE evaluation_id = ?', created.evaluationId);
   for (const unit of units) {
     const revision = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId);
@@ -572,7 +571,7 @@ it('renews an approved Context and retry bundle with new evidence for both consu
   const initialTime = Date.now();
   vi.spyOn(Date, 'now').mockReturnValue(initialTime);
   await verifyMixedContextRetryRenewal(core, userId, programmeId, recordNativeUnit);
-});
+}, 20_000);
 
 it.each(['renewal', 'requalification'] as const)(
   'keeps the complete A to B route and Context bundle through %s',
@@ -626,7 +625,13 @@ it.each(['renewal', 'requalification'] as const)(
         });
     }
     const drainMaintenance = async () => {
-      for (let pass = 0; pass < 20; pass += 1) if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
+      await vi.waitUntil(
+        async () => {
+          await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+          return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+        },
+        { timeout: 2_000 },
+      );
     };
     const recordRouteOperation = async (index: number, cohort: string) => {
       const run = core.stack.agentRuntime.ensureNativeRun({
@@ -656,20 +661,22 @@ it.each(['renewal', 'requalification'] as const)(
       expect(result, JSON.stringify(result)).toMatchObject({ finalResult: 'SAVED' });
     };
     const drainEvaluation = async (evaluationId: string) => {
-      for (let pass = 0; pass < 200; pass += 1) {
-        if (core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluationId)?.state !== 'QUEUED') break;
-        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-        const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
-          'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
-          evaluationId,
-        );
-        if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
-      }
-      const state = core.stack.db.get<{ state: string; result_json: string | null }>(
-        'SELECT state, result_json FROM ev_evaluations WHERE evaluation_id = ?',
-        evaluationId,
+      await vi.waitFor(
+        async () => {
+          await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+          const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
+            'SELECT state, next_step, current_unit_ordinal, wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
+            evaluationId,
+          );
+          if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
+          const state = core.stack.db.get<{ state: string; result_json: string | null }>(
+            'SELECT state, result_json FROM ev_evaluations WHERE evaluation_id = ?',
+            evaluationId,
+          );
+          expect(state?.state, JSON.stringify({ evaluation: state, work, nowMs: Date.now() })).toBe('AWAITING_JUDGMENT');
+        },
+        { timeout: 10_000, interval: 1 },
       );
-      expect(state?.state, JSON.stringify(state)).toBe('AWAITING_JUDGMENT');
     };
     const approve = (evaluationId: string) => {
       const evaluation = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_evaluations WHERE evaluation_id = ?', evaluationId);
@@ -686,8 +693,13 @@ it.each(['renewal', 'requalification'] as const)(
       await core.stack.cognitionLexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
       expect(core.stack.cognitionLexicalIndex.projectionStatus().isCurrent).toBe(true);
       core.stack.cognitionVectorGeneration.requestRebuild();
-      for (let pass = 0; pass < 60 && core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING'; pass += 1)
-        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      await vi.waitUntil(
+        async () => {
+          await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+          return core.stack.cognitionVectorGeneration.status().readiness !== 'BUILDING';
+        },
+        { timeout: 2_000 },
+      );
       expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
     };
     for (let index = 0; index < 12; index += 1) await recordRouteOperation(index, 'route-context-training');
@@ -1016,10 +1028,10 @@ it('qualifies a changed Context policy and previews both QA arms across the dail
   });
   expect(created).toMatchObject({ state: 'QUEUED', evaluationId: expect.any(String) });
   expect(core.stack.evolution.summary().signalCount).toBe(12);
-  for (let pass = 0; pass < 250; pass += 1) {
-    const worked = await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    if (worked === 0) break;
-  }
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    expect(core.stack.db.get('SELECT wait_reason FROM ev_work WHERE evaluation_id = ?', created.evaluationId)).toEqual({ wait_reason: 'WAIT_NEXT_DAY' });
+  });
   expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'QUEUED' });
   expect(
     core.stack.db.get(
@@ -1034,11 +1046,10 @@ it('qualifies a changed Context policy and previews both QA arms across the dail
   );
   expect(waiting?.wait_reason).toBe('WAIT_NEXT_DAY');
   clock.mockReturnValue(Math.floor(initialTime / 86_400_000) * 86_400_000 + 86_400_000 + 10_000);
-  for (let pass = 0; pass < 250; pass += 1) {
-    const worked = await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    if (worked === 0) break;
-  }
-  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
+  });
   expect(
     core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ? AND candidate_result_json IS NOT NULL', created.evaluationId),
   ).toEqual({ count: 12 });

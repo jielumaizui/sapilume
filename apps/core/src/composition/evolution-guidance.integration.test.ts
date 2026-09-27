@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as waitForImmediate } from 'node:timers/promises';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,6 +75,7 @@ async function verifyGuidanceShadow(
   });
   await drainMaintenance();
   vi.setSystemTime(Date.now() + 1_000);
+  const beforeProduction = interpretationGuidance.length;
   const shadowCommand = await core.stack.commandRouter.submitBrowserCommand({
     kind: 'REMEMBER',
     commandText: 'Remember the new shadow instruction.',
@@ -81,18 +83,28 @@ async function verifyGuidanceShadow(
     targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [shadowSource.evidenceSpanId] },
   });
   expect(shadowCommand.finalResult).toBe('SAVED');
-  const afterProduction = interpretationGuidance.length;
   core.stack.evolution.scanFeedback(Date.now());
-  for (let pass = 0; pass < 4; pass += 1) await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+  await vi.waitUntil(
+    async () => {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      return (
+        core.stack.db.get<{ complete: number }>(
+          'SELECT baseline_result_json IS NOT NULL AND candidate_result_json IS NOT NULL AS complete FROM ev_evaluation_units WHERE evaluation_id = ?',
+          shadow.shadowId,
+        )?.complete === 1
+      );
+    },
+    { timeout: 2_000, interval: 1 },
+  );
   expect(
-    interpretationGuidance.length - afterProduction,
+    interpretationGuidance.length - beforeProduction,
     JSON.stringify({
       shadow: core.stack.db.get('SELECT state, observed_unit_count, cg_terminal_cursor FROM ev_observations WHERE observation_id = ?', shadow.shadowId),
       units: core.stack.db.all('SELECT ordinal, refs_json, invalidation_reason FROM ev_evaluation_units WHERE evaluation_id = ?', shadow.shadowId),
       work: core.stack.db.all('SELECT state, next_step, wait_reason FROM ev_work WHERE evaluation_id = ?', shadow.shadowId),
       evaluation: core.stack.db.get('SELECT state, result_json FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId),
     }),
-  ).toBe(2);
+  ).toBe(3);
   expect(core.stack.db.get('SELECT observed_unit_count FROM ev_observations WHERE observation_id = ?', shadow.shadowId)).toEqual({ observed_unit_count: 1 });
   expect(
     core.stack.db.get(
@@ -129,7 +141,13 @@ async function verifyGuidanceShadow(
   ).toMatchObject({ evaluationState: 'AWAITING_JUDGMENT' });
   expect(core.stack.evolution.overview().policy).toMatchObject({ state: 'BASELINE' });
   vi.setSystemTime(Date.now() + 7 * 86_400_000 + 1);
-  await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+  await vi.waitUntil(
+    async () => {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+      return core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId)?.state === 'INSUFFICIENT';
+    },
+    { timeout: 2_000, interval: 1 },
+  );
   expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId)).toEqual({ state: 'INSUFFICIENT' });
   expect(
     JSON.parse(core.stack.db.get<{ result_json: string }>('SELECT result_json FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId)!.result_json),
@@ -173,6 +191,7 @@ async function verifyGuidanceRetryBundleRenewal(
       for (let pass = 0; pass < 6 && result.finalResult === null; pass += 1) {
         vi.setSystemTime(Date.now() + 60_000);
         await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+        await waitForImmediate();
         result = core.stack.commandRouter.browserCommandReceipt(key)!;
       }
       expect(result.finalResult).toBe(failure ? 'FAILED' : 'SAVED');
@@ -180,17 +199,14 @@ async function verifyGuidanceRetryBundleRenewal(
     setProductionFailure(false);
   };
   await record('retry-evidence', 13);
-  const programme = core.stack.evolution.summary();
-  const createdRetry = core.stack.evolution.createCognitionRetryEvaluation({
-    commandId: randomUUID(),
-    expectedCommandGeneration: programme.commandGeneration,
-    expectedBaselineRevision: core.stack.evolution.overview().policy!.revision,
-  });
-  const retry = core.stack.db.get<{ evaluation_id: string; revision: number }>(
-    'SELECT evaluation_id, revision FROM ev_evaluations WHERE evaluation_id = ?',
-    createdRetry.evaluationId,
+  expect(core.stack.evolution.scanFeedback(Date.now()).state).toBe('SCANNED');
+  const retries = core.stack.db.all<{ evaluation_id: string; revision: number; state: string }>(
+    "SELECT evaluation_id, revision, state FROM ev_evaluations WHERE programme_id = ? AND target = 'COGNITION_RETRY_BUDGET_V1'",
+    programmeId,
   );
-  if (retry === undefined) throw new Error('retry candidate under guidance missing');
+  expect(retries).toHaveLength(1);
+  const retry = retries[0]!;
+  expect(retry.state).toBe('PASS');
   const mixed = core.stack.evolution.activateContext({
     commandId: randomUUID(),
     evaluationId: retry.evaluation_id,
@@ -220,6 +236,7 @@ async function verifyGuidanceRetryBundleRenewal(
   if (renewal === undefined) throw new Error('combined CG renewal missing');
   for (let pass = 0; pass < 150; pass += 1) {
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    await waitForImmediate();
     const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', renewal.evaluation_id)?.state;
     if (state === 'AWAITING_JUDGMENT') break;
     const wait = core.stack.db.get<{ next_due_at_ms: number }>('SELECT next_due_at_ms FROM ev_work WHERE evaluation_id = ?', renewal.evaluation_id);
@@ -394,9 +411,13 @@ it('runs an authorized guidance proposal and both CG preview arms through real C
   }
   const cognitionIds: string[] = [];
   const drainMaintenance = async () => {
-    for (let pass = 0; pass < 20; pass += 1) {
-      if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    }
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+      },
+      { timeout: 2_000, interval: 1 },
+    );
   };
   const labels = Array.from({ length: 12 }, (_, index) => `family-${Math.floor(index / 4)}-case-${index % 4}`);
   for (const [index, label] of labels.entries()) {
@@ -500,6 +521,7 @@ it('runs an authorized guidance proposal and both CG preview arms through real C
   });
   for (let pass = 0; pass < 150; pass += 1) {
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    await waitForImmediate();
     if (
       core.stack.db.get<{ wait_reason: string | null }>(
         'SELECT wait_reason FROM ev_work WHERE evaluation_id = ? AND kind = ?',
@@ -531,6 +553,7 @@ it('runs an authorized guidance proposal and both CG preview arms through real C
   vi.setSystemTime(nextDay);
   for (let pass = 0; pass < 150; pass += 1) {
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    await waitForImmediate();
     if (
       core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluation.evaluation_id)?.state === 'AWAITING_JUDGMENT'
     )

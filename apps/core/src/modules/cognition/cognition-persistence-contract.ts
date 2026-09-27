@@ -602,6 +602,7 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
   redactEvolutionCorrectionText(commandId: string): void;
   creationOperationForRevision(revisionId: string): string | null;
   getOperation(operationId: string): CognitionOperationRecord | null;
+  getOperationState(operationId: string): CognitionOperationRecord['state'] | null;
   listEvolutionFailureTraces(limit: number): readonly import('./cognition-failure-trace.js').CognitionFailureTrace[];
   listModelRouteTraces(
     operationKind: 'INTERPRETATION' | 'CONSOLIDATION',
@@ -621,7 +622,6 @@ export interface CognitionRepository extends CognitionConsolidationPersistence {
     observedDeletionGeneration: number,
   ): void;
   claimDue(nowMs: number, limit: number, leaseMs: number): CognitionOperationClaim[];
-  claimSpecific(operationId: string, leaseMs: number): CognitionOperationClaim | null;
   renewClaim(operationId: string, claimToken: string, leaseUntilMs: number): boolean;
   /** Startup and periodic recovery; interpreting becomes retry_pending for a redrive. */
   recoverExpiredClaims(nowMs: number, errorCode: string): number;

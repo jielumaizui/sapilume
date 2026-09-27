@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readCognitionFailureTraces } from './cognition-failure-trace-reader.js';
 import type { CognitionFailureTrace } from '../../modules/cognition/cognition-failure-trace.js';
 import { CognitionConsolidationJudgmentSchema } from '../../modules/cognition/cognition-consolidation-contract.js';
-import { CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
+import { CognitionOperationStateSchema, CognitionStateCorrupt, type CognitionTargetSpanRef } from '../../modules/cognition/cognition-contract.js';
 import { CognitionWindowBoundaryReviewSchema, CognitionWindowContentResultSchema } from '../../modules/cognition/cognition-model-port.js';
 import type {
   CognitionAdmissionDecisionInsert,
@@ -170,6 +170,14 @@ export class CognitionOperationStore {
     return row === undefined ? null : operationFromRow(row);
   }
 
+  getOperationState(operationId: string): CognitionOperationRecord['state'] | null {
+    const row = this.db.get<{ state: string }>('SELECT state FROM cg_operations WHERE operation_id = ?', operationId);
+    if (row === undefined) return null;
+    const parsed = CognitionOperationStateSchema.safeParse(row.state);
+    if (!parsed.success) throw new CognitionStateCorrupt();
+    return parsed.data;
+  }
+
   listEvolutionFailureTraces(limit: number): readonly CognitionFailureTrace[] {
     return readCognitionFailureTraces(this.db, limit);
   }
@@ -274,26 +282,6 @@ export class CognitionOperationStore {
       claims.push({ operationId, claimToken, claimedAtMs, leaseUntilMs });
     }
     return claims;
-  }
-
-  claimSpecific(operationId: string, leaseMs: number): CognitionOperationClaim | null {
-    const claimToken = randomUUID();
-    const claimedAtMs = Date.now();
-    const leaseUntilMs = claimedAtMs + leaseMs;
-    const claimed = this.db.run(
-      `UPDATE cg_operations
-       SET claim_token = ?, claimed_at_ms = ?, lease_until_ms = ?, updated_at_ms = ?,
-           started_at_ms = COALESCE(started_at_ms, ?)
-       WHERE operation_id = ? AND claim_token IS NULL
-         AND (state IN ('received', 'waiting_for_evidence', 'retry_pending', 'target_resolved') OR state = 'applying')`,
-      claimToken,
-      claimedAtMs,
-      leaseUntilMs,
-      claimedAtMs,
-      claimedAtMs,
-      operationId,
-    );
-    return claimed.changes === 1 ? { operationId, claimToken, claimedAtMs, leaseUntilMs } : null;
   }
 
   renewClaim(operationId: string, claimToken: string, leaseUntilMs: number): boolean {

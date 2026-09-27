@@ -1,3 +1,5 @@
+import { setTimeout as wait } from 'node:timers/promises';
+import { config } from '../config.js';
 import type { Cognition } from '../modules/cognition/cognition.js';
 import {
   CognitionCommandInvalid,
@@ -7,16 +9,15 @@ import {
   type CognitionTargetHint,
   type ExplicitCommandResult,
 } from '../modules/cognition/cognition-contract.js';
-import type { OwnerWorkClaim } from '../support/durable-work/owner-work-contract.js';
+import type { OwnerWorkLane } from '../support/durable-work/owner-work-contract.js';
 import type { CognitionForegroundPublisher } from './cognition-foreground-publisher.js';
 
 /**
  * Application command router (F1-05): the one seam every explicit-command
  * entry point (browser route and Agent-adapter detected intent)
- * funnels through into `Cognition.submit`. There is no per-channel pipeline
- * and no transport shortcut that answers early: the interactive wait drives
- * the real owner work and reports only the honest final result or
- * PROCESSING.
+ * funnels through into `Cognition.submit`. There is no per-channel pipeline.
+ * The existing MODEL lane executes owner work. The interactive wait reads
+ * that operation and reports its final result or PROCESSING.
  */
 
 export interface CognitionCommandOutcome {
@@ -49,6 +50,7 @@ export interface ConnectorCognitionCommandInput {
 
 export interface ForegroundWorkScheduler {
   withForegroundPriority<T>(operation: () => Promise<T>): Promise<T>;
+  wake(lane: OwnerWorkLane): void;
 }
 
 /** The fixed next-action guidance of the non-success finals (bilingual). */
@@ -103,7 +105,7 @@ export class ApplicationCommandRouter {
         useForEvolution: input.useForEvolution ?? false,
         modelPurpose: input.modelPurpose ?? 'COGNITION_INTERPRETATION',
       });
-      return this.driveAndProject(admitted.receipt.operationId, admitted.claim);
+      return this.waitAndProject(admitted.operationId);
     });
   }
 
@@ -122,7 +124,7 @@ export class ApplicationCommandRouter {
         targetHint: input.targetHint,
         modelPurpose: 'COGNITION_INTERPRETATION',
       });
-      return this.driveAndProject(admitted.receipt.operationId, admitted.claim);
+      return this.waitAndProject(admitted.operationId);
     });
   }
 
@@ -147,8 +149,15 @@ export class ApplicationCommandRouter {
     return this.dependencies.cognition.commandAgentRegistrationId(commandId);
   }
 
-  private async driveAndProject(operationId: string, initialClaim: OwnerWorkClaim | null): Promise<CognitionCommandOutcome> {
-    const view = await this.dependencies.foregroundPublisher.drive(operationId, Date.now() + this.dependencies.interactiveBudgetMs, initialClaim);
+  private async waitAndProject(operationId: string): Promise<CognitionCommandOutcome> {
+    const deadlineMs = performance.now() + this.dependencies.interactiveBudgetMs;
+    let view = this.dependencies.cognition.commandView(operationId);
+    while (view !== null && view.finalResult === null && performance.now() < deadlineMs) {
+      if (view.state === 'retry_pending' || view.state === 'waiting_for_evidence') break;
+      this.dependencies.foregroundWork.wake('MODEL');
+      await wait(Math.max(1, Math.min(config.cognitionCommandStatusPollIntervalMs.value, deadlineMs - performance.now())));
+      view = this.dependencies.cognition.commandView(operationId);
+    }
     if (view === null) {
       throw new CognitionCommandInvalid('the submitted operation has no command record');
     }

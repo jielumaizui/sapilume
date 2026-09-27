@@ -476,6 +476,13 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
       commandId: randomUUID(),
       text: `${taskText} ${name} uses a fixed rollback window.`,
     });
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+      },
+      { timeout: 2_000, interval: 1 },
+    );
     const remembered = await core.stack.commandRouter.submitBrowserCommand({
       kind: 'REMEMBER',
       commandText: `Remember synthetic policy ${name}.`,
@@ -483,9 +490,13 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
       targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
     });
     expect(remembered, JSON.stringify(remembered)).toMatchObject({ finalResult: 'SAVED' });
-    for (let pass = 0; pass < 20; pass += 1) {
-      if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    }
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+      },
+      { timeout: 2_000, interval: 1 },
+    );
   }
   const embeddingProfile = await core.stack.modelProfiles.saveModelProfile({
     role: 'EMBEDDING',

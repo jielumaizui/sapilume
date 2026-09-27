@@ -78,6 +78,42 @@ afterEach(async () => {
 });
 
 describe('DurableWorkRunner scheduling only', () => {
+  it('keeps a user-woken MODEL claim single and abortable after the polling lane starts', async () => {
+    let enter!: (signal: AbortSignal) => void;
+    const entered = new Promise<AbortSignal>((resolve) => {
+      enter = resolve;
+    });
+    const failures: string[] = [];
+    let sends = 0;
+    const work = runner([
+      participant({
+        id: 'cognition',
+        lane: 'MODEL',
+        work: ['first', 'second'],
+        execute: async (_claim, signal) => {
+          sends += 1;
+          enter(signal);
+          await new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+        },
+        fail: (_claim, errorCode) => failures.push(errorCode),
+      }),
+    ]);
+    work.wake('MODEL');
+    const signal = await entered;
+    try {
+      work.start(1_000, { lanes: ['MODEL'] });
+      work.wake('MODEL');
+      expect(await work.runDueNow({ lanes: ['MODEL'] })).toBe(0);
+      expect(sends).toBe(1);
+      expect(signal.aborted).toBe(false);
+    } finally {
+      await work.stop();
+    }
+    expect(signal.aborted).toBe(true);
+    expect(failures).toEqual(['AbortError']);
+    expect(sends).toBe(1);
+  });
+
   it('recovers claims that expire after restart before asking the owner for due work', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_100);

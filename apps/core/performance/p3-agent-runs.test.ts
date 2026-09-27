@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, expect, it, vi } from 'vitest';
 import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runtime-repository.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { openControlCenter } from '../src/composition/control-center-launcher.js';
@@ -475,18 +475,16 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
   expect(metrics.startP95Ms).toBeLessThanOrEqual(METADATA_P95_BUDGET_MS);
   expect(metrics.endP95Ms).toBeLessThanOrEqual(METADATA_P95_BUDGET_MS);
 
-  const withdrawal = core.stack.cognition.submit({
+  const withdrawal = await core.stack.commandRouter.submitBrowserCommand({
     kind: 'FORGET',
-    channel: 'BROWSER',
     commandText: 'Retire the first synthetic performance directive.',
     callerIdempotencyKey: randomUUID(),
-    agentRegistrationId: null,
     targetHint: { kind: 'COGNITION_ID', cognitionId: 'p3-performance-cognition-0' },
     useForEvolution: false,
   });
-  expect(await core.stack.cognition.driveInteractive(withdrawal.operationId, Date.now() + 2_000)).toMatchObject({
+  expect(withdrawal).toMatchObject({
     finalResult: 'SAVED',
-    finalDetailCode: 'COGNITION_WITHDRAWN',
+    detailCode: 'COGNITION_WITHDRAWN',
   });
   expect(core.stack.db.get<{ count: number }>("SELECT count(*) AS count FROM ar_run_fact_links WHERE kind = 'CONTEXT_COGNITION'")?.count).toBe(
     RUN_COUNT * EXPOSURES_PER_RUN * INCLUDED_REVISIONS_PER_EXPOSURE,
@@ -526,12 +524,13 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
       Date.now(),
     ),
   ).toBe(currentHeads.length);
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
-    const pending = core.stack.db.get<{ count: number }>("SELECT count(*) AS count FROM app_cognition_fts_work_receipts WHERE status <> 'done'")?.count;
-    if (pending === 0) break;
-    if (attempt === 199) throw new Error(`P5 mixed Run index did not converge: ${pending}`);
-  }
+  await vi.waitFor(
+    async () => {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+      expect(core.stack.db.get("SELECT count(*) AS count FROM app_cognition_fts_work_receipts WHERE status <> 'done'")).toEqual({ count: 0 });
+    },
+    { timeout: 30_000 },
+  );
   await core.stack.cognitionLexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
   expect(core.stack.cognitionLexicalIndex.projectionStatus().readiness).toBe('CURRENT');
   let p5Blocks = 0;

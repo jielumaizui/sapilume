@@ -1,5 +1,6 @@
 import type { EvidenceGapRecord } from '../../modules/cognition/evidence-gap-contract.js';
-import type { ExternalEvidenceRelevanceResult } from '../../modules/cognition/cognition-model-port.js';
+import type { ModelAttemptObserver, ExternalEvidenceRelevanceResult } from '../../modules/cognition/cognition-model-port.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { ExternalEvidenceRelationCandidate } from '../../modules/cognition/external-evidence-relevance.js';
 import type { SqliteDatabase } from './database.js';
 import { CognitionExternalEvidencePlanConflict } from './cognition-external-evidence-plan-conflict.js';
@@ -110,6 +111,17 @@ export class SqliteCognitionExternalEvidenceRelationStore {
         input.nowMs,
       );
     });
+  }
+
+  settleModelAttempt(operationId: string, roundOrdinal: 1 | 2, settlement: Parameters<ModelAttemptObserver['settle']>[0], nowMs: number): void {
+    this.db.run(
+      `UPDATE cg_external_evidence_relation_attempts SET model_settlement_json = ?, model_settled_at_ms = ?
+       WHERE operation_id = ? AND round_ordinal = ? AND model_settled_at_ms IS NULL`,
+      canonicalJsonScj1({ ...settlement, latencyMs: Math.trunc(settlement.latencyMs), responseModelId: settlement.responseModelId ?? null }),
+      nowMs,
+      operationId,
+      roundOrdinal,
+    );
   }
 
   completeAssessment(input: {

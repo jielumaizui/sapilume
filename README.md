@@ -1,12 +1,12 @@
 # Sapilume 代码仓库
 
-> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0050 / CONNECTOR_V15`
+> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0051 / CONNECTOR_V15`
 > P5-01—08已沿现役owner完成本地机制与全分母验收；P5-09 Mac ARM64平台轨正在按独立九cell分母验收，正式结果以蓝图manifest和执行回执为准。真实Tavily/用户内容、其他平台、push、cutover和release不由本地结果代签。事实见`docs/p5-execution-record.md`。P4-09由用户以`SUPERSEDED_BY_USER`释放P5入口，历史Windows x64 0/4 billing-blocked回执保持不变；蓝图manifest仍是跨仓投影owner。
 
 > P3历史状态：P3-00—P3-06 已完成本地实现和完整验收，P3历史 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`。P3-07 Windows x64 独立平台验证已在产品 `97930b2b0dec1896b819aac5784182a73d60de79` / tree `84eccee0c712a950c82c6bc24d01c19a52a1258f`、蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` / tree `a73eb8633f399cbcaa2014c30bc9fb0e5771602a` 的完整 R3 中 17/17 cell PASS；六 adapter 合同、shared bridge、Codex 真实 MCP stdio、六个隔离 native host、Codex real app-server 与 build/standing 均通过。该证据只覆盖本机 Windows 10.0.19045 OS/process x64 与记录的原生版本，不代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 仍是独立未闭合边界：Windows x64 是唯一正式支持目标，后续 remote 分母仍为同一 commit 的 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍需独立授权与证据。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、cutover 与 release 继续保持独立边界。
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_IN_PROGRESS","migrationRange":"0001-0050","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_IN_PROGRESS","migrationRange":"0001-0051","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
 
@@ -34,6 +34,8 @@ E2E 主浏览器使用 Playwright Chromium，两条真实缩放路径使用已�
 - `db/global-migrations/0037_p4_feedback_context_facts.sql`：为多Run结果反馈保留原Source与命令身份，为Context Pack固定期限并记录有界selection frame；`0038_p4_context_evolution.sql`支持首个本机Context Evolution闭环；`0039_p4_context_remote_evaluation.sql`保存完整Context远程对照的模型事实与attempt；`0040_p4_cognition_evolution.sql`记录CG策略冻结、逐轮attempt及guidance评价事实；`0041_p4_model_route_activation.sql`记录原UC的LLM来源、CG/CT在途切换栅栏及EV路线绑定；`0042_p4_nudge_target.sql`在原EV表扩充真实提示频率target、展示和观察事实；`0043_p5_judgment_standard.sql`为直接用户结构化判断标准加入1:1 revision payload与proposal-only便携 companion；`0044_p5_evidence_proposal_and_gap.sql`只增加标准requirement的EvidenceGap owner并复用原proposal companion；`0045_p5_decision_support.sql`保存Context判断支持与受控渲染回执、UserControl共享干预预算；`0046_p5_judgment_feedback.sql`保存唯一反馈Run来源及Cognition不可变exact signal/reference；`0047_p5_judgment_review.sql`沿原 owner 保存主动复盘机会、exact 回答、受控 render 与 finding/gap；`0048_p5_external_search_admission.sql`保存用户授权的 query 与有界发送准入，`0049_p5_external_evidence_operation.sql`保存 SourceEvidence 搜索/抓取 operation 及独立结算所需身份，`0050_p5_decision_delivery_policy.sql`保存受限 V2 交付策略及一次性用户包络；切片验收分别见`docs/p4-execution-record.md`与`docs/p5-execution-record.md`；
 - `apps/codex-connector`：Hook/MCP 两个无业务状态 v15 bridge，不打开 SQLite；与 Claude Code、OpenClaw、Hermes、OpenCode、Cline 的独立 producer 共用 v15 wire，ConnectorTurn/Inbox 的唯一持久 owner 仍是 SourceEvidence；
 - `tests/e2e` 与 `apps/core/performance`：分别沿临时 Core/SQLite/credential broker/真实 Chromium 验证产品路径，并以 10 MiB、300k Source、exact-index 与 Sources read-model 独立/联动收敛、32 并发 exact quote、50k cascade、5,000 Cognition、250k projection backlog、200k Hive、Garden summary 与可杀只读 Context child 固定真实责任分母；默认门不触碰当前用户数据或真实 Keychain/LaunchAgent。
+
+P5-09 修复 migration `0051_p5_relevance_model_settlement.sql` 在既有 Cognition relevance attempt 上保存模型结算与结算时间；不新增 owner、表或索引，关系判断与 gap 结算仍独立。当前修复与验收状态见 `docs/p5-execution-record.md` §17.23。
 
 ## F0 / F1 历史切片记录
 

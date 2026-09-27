@@ -96,8 +96,10 @@ describe('Cognition correction Evolution boundary', () => {
     await expect(core.stack.commandRouter.submitBrowserCommand(correction)).rejects.toThrow('Enable improvements');
     expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_explicit_commands WHERE use_for_evolution = 1')).toEqual({ count: 0 });
     core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    const bodyRead = vi.spyOn(core.stack.sourceEvidence, 'readEvolutionCorrection');
     const result = await core.stack.commandRouter.submitBrowserCommand(correction);
     expect(result).toMatchObject({ finalResult: 'SAVED', detailCode: 'COGNITION_CORRECTED' });
+    expect(bodyRead).not.toHaveBeenCalled();
     const typed = core.stack.db.get<{ source_id: string; source_revision_id: string }>(
       "SELECT source_id, source_revision_id FROM se_user_command_receipts WHERE command_id = ? AND typed_kind = 'COGNITION_CORRECTION_V1'",
       result.commandId,
@@ -107,14 +109,15 @@ describe('Cognition correction Evolution boundary', () => {
       command_text: '',
     });
     expect(core.stack.sourceEvidence.readEvolutionCorrection(result.commandId)).toBe(correction.commandText);
+    bodyRead.mockClear();
     expect(core.stack.cognition.readEvolutionCorrectionIdentity(result.commandId)).toMatchObject({
       cognitionId: 'test-cognition',
       previousRevisionId: 'test-revision-1',
       successorRevisionId: expect.any(String),
     });
-    const bodyRead = vi.spyOn(core.stack.sourceEvidence, 'readEvolutionCorrection');
-    expect(core.stack.evolution.scanFeedback(Date.now())).toMatchObject({ state: 'SCANNED', inserted: 1 });
+    expect(core.stack.evolution.scanFeedback(Date.now())).toMatchObject({ state: 'SCANNED' });
     expect(bodyRead).not.toHaveBeenCalled();
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_signals')).toEqual({ count: 1 });
     expect(core.stack.db.get<{ kind: string; source_id: string }>('SELECT kind, source_id FROM ev_signals')).toEqual({
       kind: 'COGNITION_CORRECTION',
       source_id: typed!.source_id,

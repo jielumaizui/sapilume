@@ -38,6 +38,20 @@ const BASIS_REFERENCE_ASSERTION_POINTS = new Set([99, 100, BASIS_REFERENCE_BOUND
 const BASIS_REFERENCE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: BASIS_REFERENCE_BOUNDARY * 150 } : {};
 
 describe('global Cognition owner', () => {
+  it('reads the current operation state without decoding its model input and still rejects invalid states', () => {
+    const { database, repository } = setup();
+    const operation = repository.getOperation('operation-1')!;
+    expect(repository.getOperationState('unknown')).toBeNull();
+    expect(repository.getOperationState(operation.operationId)).toBe(operation.state);
+    expect(repository.transitionOperation(operation.operationId, operation.claimToken!, { state: 'target_resolved' })).toBe(true);
+    const read = vi.spyOn(database, 'get');
+    expect(repository.getOperationState(operation.operationId)).toBe('target_resolved');
+    expect(read.mock.calls).toEqual([['SELECT state FROM cg_operations WHERE operation_id = ?', operation.operationId]]);
+    read.mockReturnValueOnce({ state: 'invalid-state' });
+    expect(() => repository.getOperationState(operation.operationId)).toThrow(CognitionStateCorrupt);
+    read.mockRestore();
+  });
+
   it('keeps 99, 100 and 101 unique BASIS refs readable, reinforceable and packageable through the real owners', BASIS_REFERENCE_TEST_OPTIONS, () => {
     const { database, repository } = setup();
     const payload = Buffer.from(`test${'a'.repeat(BASIS_REFERENCE_BOUNDARY - 1)}`);

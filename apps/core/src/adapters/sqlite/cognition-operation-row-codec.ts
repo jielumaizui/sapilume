@@ -22,6 +22,8 @@ const TargetSpanRefSchema = z
   })
   .strict();
 
+const TargetSpanRefsSchema = z.array(TargetSpanRefSchema);
+
 const PermissionSnapshotSchema = z.union([
   z
     .object({
@@ -134,8 +136,8 @@ const OperationRecordSchema = z
       .string()
       .regex(/^[0-9a-f]{64}$/)
       .nullable(),
-    targetSpanRefs: z.array(TargetSpanRefSchema),
-    contextSpanRefs: z.array(TargetSpanRefSchema),
+    targetSpanRefs: TargetSpanRefsSchema,
+    contextSpanRefs: TargetSpanRefsSchema,
     observedDeletionGeneration: z.number().int().nonnegative(),
     processorVersion: z.string().min(1),
     priority: z.number().int().nonnegative(),
@@ -259,7 +261,7 @@ export const OPERATION_SELECT = `SELECT operation.operation_id, operation.trigge
 
 export function parseCognitionTargetSpanRefs(json: string | null): CognitionTargetSpanRef[] {
   if (json === null) return [];
-  const parsed = z.array(TargetSpanRefSchema).safeParse(JSON.parse(json));
+  const parsed = TargetSpanRefsSchema.safeParse(JSON.parse(json));
   if (!parsed.success) throw new CognitionStateCorrupt();
   return parsed.data;
 }

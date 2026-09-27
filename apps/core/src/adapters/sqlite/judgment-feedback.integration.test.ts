@@ -57,11 +57,11 @@ async function fixture() {
   return { core, run, connection, platform, dataDir };
 }
 
-async function drainMaintenance(core: RunningCore): Promise<void> {
-  for (let pass = 0; pass < 20; pass += 1) {
-    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) return;
-  }
-  throw new Error('maintenance work did not drain within the bounded test passes');
+async function waitForCognitionIndex(core: RunningCore): Promise<void> {
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+    expect(core.stack.cognitionLexicalIndex.projectionStatus().readiness).toBe('CURRENT');
+  });
 }
 
 describe('P5 exact judgment feedback through the Run transaction', () => {
@@ -170,7 +170,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       expectedP5Revision: 1,
       expectedDecisionSupportRevision: 1,
     });
-    await drainMaintenance(core);
+    await waitForCognitionIndex(core);
     const deliver = async (target: typeof standard, taskText: string) => {
       const turnId = randomUUID();
       const sessionId = randomUUID();
@@ -367,7 +367,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       expectedSourceGeneration: deletionTarget.sourceGeneration,
     });
     await core.stack.sourceDeletionCommands.confirmCascade({ previewId: preview.previewId, userId, sourceId: first.sourceId });
-    await drainMaintenance(core);
+    await waitForCognitionIndex(core);
     expect(countFor([first.evidenceSpanId, second.evidenceSpanId, renewed.evidenceSpanId])).toBe(1);
     const deletedReplay = core.stack.runFeedback.record(command);
     expect(deletedReplay).toMatchObject({ created: false, state: 'DELETED' });
@@ -405,7 +405,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       text: `“${normativeText}”这里有反例`,
     });
     expect(feedback.judgmentAttribution?.kind).toBe('PROVIDES_COUNTEREXAMPLE');
-    await drainMaintenance(core);
+    await waitForCognitionIndex(core);
     const deliver = async (nativeTurnId: string) => {
       const result = await core.stack.agentRuntime.requestContextForRun(
         {
@@ -443,7 +443,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     });
     await core.stack.sourceDeletionCommands.confirmCascade({ previewId: preview.previewId, userId, sourceId: feedback.sourceId });
     expect(core.stack.judgmentStandards.read(standard.cognitionId)?.projection.contested).toBe(false);
-    await drainMaintenance(core);
+    await waitForCognitionIndex(core);
     const later = await deliver(randomUUID());
     expect(later?.frame.challengeItems).toEqual([]);
   });
@@ -483,7 +483,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       expectedP5Revision: 1,
       expectedDecisionSupportRevision: 1,
     });
-    await drainMaintenance(core);
+    await waitForCognitionIndex(core);
     const turnId = randomUUID();
     const delivered = await core.stack.agentRuntime.requestContextForRun(
       {
@@ -587,7 +587,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     await core.stack.sourceDeletionCommands.confirmCascade({ previewId: preview.previewId, userId, sourceId: source.source_id });
     expect(core.stack.runFeedback.record(command).judgmentAttribution).toBeUndefined();
     expect(core.stack.runFeedback.record(command).judgmentReference).toBeUndefined();
-    await drainMaintenance(core);
+    await waitForCognitionIndex(core);
     expect(core.stack.cognitionLexicalIndex.projectionStatus().isCurrent).toBe(true);
     expect(core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
@@ -631,7 +631,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       expectedJudgmentStandardFormationRevision: settings.judgmentStandardFormationRevision,
       expectedProactiveReviewRevision: settings.proactiveReviewRevision,
     });
-    await drainMaintenance(core);
+    await waitForCognitionIndex(core);
     const userId = core.stack.userControl.getState().userId;
     const grant = core.stack.dataLifecycle.grantUse({
       useKind: 'CONTEXT_DELIVERY',
@@ -957,7 +957,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
     expect(JSON.parse((await http({ port: core.port, path: checkpointPlanPath, headers: readHeaders })).body)).toBeNull();
     expect(correctedSummary.positiveCount).toBe(beforeSourceDelete.positiveCount - 1);
     expect(correctedSummary.challengeRefs).not.toContain(removedSignal.signal_id);
-    await drainMaintenance(core);
+    await waitForCognitionIndex(core);
     const ownerWatermark = core.stack.db.get<{ watermark: number }>('SELECT watermark FROM cg_owner_state WHERE owner_id = 1');
     const indexWatermark = core.stack.db.get<{ owner_watermark: number; readiness: string; backlog_count: number; latest_written: number }>(
       `SELECT owner_watermark, readiness, backlog_count,

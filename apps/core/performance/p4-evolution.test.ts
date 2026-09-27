@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { afterAll, expect, it } from 'vitest';
+import { afterAll, expect, it, vi } from 'vitest';
 import type { ModelTransport } from '../src/adapters/remote-model/openai-compatible-transport.js';
 import { SqliteConfigurationRepository } from '../src/adapters/sqlite/configuration-repository.js';
 import { SqliteEvolutionRepository } from '../src/adapters/sqlite/evolution-repository.js';
@@ -178,10 +178,13 @@ async function fixture(cognitionCount = 4) {
     });
     expect(result.finalResult).toBe('SAVED');
     if (result.cognitionId === null) throw new Error('real Cognition was not created');
-    for (let pass = 0; pass < 20; pass += 1) {
-      if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-      if (pass === 19) throw new Error('Cognition maintenance did not drain');
-    }
+    await vi.waitFor(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        expect(core.stack.db.get("SELECT count(*) AS count FROM app_cognition_fts_work_receipts WHERE status <> 'done'")).toEqual({ count: 0 });
+      },
+      { timeout: 30_000 },
+    );
   }
   const contextGrant = core.stack.dataLifecycle.grantUse({
     useKind: 'CONTEXT_DELIVERY',
@@ -285,7 +288,8 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
     });
   }
   const scan = core.stack.evolution.scanFeedback(Date.now());
-  expect(scan).toMatchObject({ state: 'SCANNED', scanned: 12, inserted: 12 });
+  expect(scan.state).toBe('SCANNED');
+  expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_signals WHERE programme_id = ?', programmeId)).toEqual({ count: 12 });
   const evaluation = core.stack.db.get<{ evaluation_id: string; candidate_id: string }>(
     `SELECT evaluation_id, candidate_id FROM ev_evaluations WHERE programme_id = ? AND mode = 'OFFLINE'`,
     programmeId,
@@ -531,6 +535,7 @@ it('measures the complete Run, signal, evaluation and cleanup corpus through the
     }
   }
   const scanSamples: number[] = [];
+  const existingSignals = core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_signals')!.count;
   let insertedSignals = 0;
   for (let page = 0; page < 60; page += 1) {
     const started = performance.now();
@@ -545,7 +550,7 @@ it('measures the complete Run, signal, evaluation and cleanup corpus through the
     if (result.scanned === 0) break;
   }
   expect(scanSamples).toHaveLength(SAMPLES);
-  expect(insertedSignals).toBe(1_000);
+  expect(existingSignals + insertedSignals).toBe(1_000);
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_signals')).toEqual({ count: 1_000 });
   expect(core.stack.db.get("SELECT COUNT(*) AS count FROM ar_context_delivery_results WHERE outcome = 'PREPARED'")).toEqual({ count: 3_000 });
   expect(core.stack.db.get("SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE kind = 'CONTEXT_COGNITION'")).toEqual({ count: 60_000 });

@@ -52,6 +52,7 @@ export function buildCognitionPrompt(request: CognitionModelRequest, inputBudget
         'The structured payload applicability must exactly match the interpretation applicability.',
         'authorEvidenceSpanId is either null or an exact listed USER span that contains the proposed normative statement.',
         'applicabilityEvidenceSpanIds must be unique listed spans that materially support the applicability.',
+        'Every array with uniqueItems must contain distinct values, including each acceptableSourceKindIds array.',
         'External or agent-authored evidence may support, challenge, or narrow the proposal but can never be the author edge.',
         'Do not infer maturity or admission from confidence.',
       ].join(' '),

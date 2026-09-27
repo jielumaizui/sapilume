@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as waitForImmediate } from 'node:timers/promises';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -135,9 +136,13 @@ async function activatedRetryCandidate(withLateRecovery = false, activate = true
   const sources: string[] = [];
   const failedOperations: string[] = [];
   const drainMaintenance = async () => {
-    for (let pass = 0; pass < 20; pass += 1) {
-      if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    }
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+      },
+      { timeout: 2_000, interval: 1 },
+    );
   };
   const runs = Array.from(
     { length: 3 },
@@ -174,6 +179,7 @@ async function activatedRetryCandidate(withLateRecovery = false, activate = true
     for (let pass = 0; pass < 6 && result.finalResult === null; pass += 1) {
       vi.setSystemTime(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      await waitForImmediate();
       result = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
     expect(result.finalResult, JSON.stringify({ index, result })).toBe(failure ? 'FAILED' : 'SAVED');
@@ -199,12 +205,19 @@ async function activatedRetryCandidate(withLateRecovery = false, activate = true
     sources.push(source.sourceId);
     await drainMaintenance();
     const key = 'retry-late-recovery';
-    const complete = core.stack.commandRouter.submitBrowserCommand({
+    const first = await core.stack.commandRouter.submitBrowserCommand({
       kind: 'REMEMBER',
       commandText: 'Remember the late recovery case.',
       callerIdempotencyKey: key,
       targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
     });
+    expect(first.outcome).toBe('PROCESSING');
+    expect(lateRecoverySends).toBe(3);
+    vi.setSystemTime(Date.now() + 60_000);
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    expect(lateRecoverySends).toBe(6);
+    vi.setSystemTime(Date.now() + 60_000);
+    const complete = core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
     await lateSendReached;
     const receipt = core.stack.commandRouter.browserCommandReceipt(key);
     if (receipt === null || releaseLateSend === undefined) throw new Error('late recovery operation did not reach its third round');
@@ -286,6 +299,7 @@ it('renews the same retry cap from new complete CG sequences without remote eval
     for (let pass = 0; pass < 5 && result.finalResult === null; pass += 1) {
       vi.setSystemTime(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      await waitForImmediate();
       result = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
     expect(result.finalResult, JSON.stringify({ index, result })).toBe(failure ? 'FAILED' : 'SAVED');
@@ -378,9 +392,10 @@ it('renews the same retry cap from new complete CG sequences without remote eval
     for (let pass = 0; pass < 5 && result.finalResult === null; pass += 1) {
       vi.setSystemTime(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      await waitForImmediate();
       result = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
-    expect(result.finalResult).toBe(failure ? 'FAILED' : 'SAVED');
+    expect(result.finalResult, JSON.stringify({ index, result })).toBe(failure ? 'FAILED' : 'SAVED');
   }
   const suspended = core.stack.evolution.overview().policy!;
   const requalification = core.stack.evolution.requalifySuspendedContext({
@@ -461,8 +476,10 @@ it('observes later real CG retry facts in a zero-budget shadow without changing 
   expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluation.evaluationId)).toEqual({ state: 'PASS' });
   expect(core.stack.evolution.overview().policy).toMatchObject({ state: 'BASELINE' });
   vi.setSystemTime(Date.now() + 7 * 86_400_000 + 1);
-  await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
-  expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId)).toEqual({ state: 'INSUFFICIENT' });
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+    expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId)).toEqual({ state: 'INSUFFICIENT' });
+  });
   expect(
     JSON.parse(core.stack.db.get<{ result_json: string }>('SELECT result_json FROM ev_evaluations WHERE evaluation_id = ?', shadow.shadowId)!.result_json),
   ).toMatchObject({
@@ -742,6 +759,7 @@ it('keeps a real retry and QUIET bundle active only until expiry when fresh retr
     for (let pass = 0; pass < 5 && result.finalResult === null; pass += 1) {
       vi.setSystemTime(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      await waitForImmediate();
       result = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
     expect(result.finalResult).toBe(failure ? 'FAILED' : 'SAVED');

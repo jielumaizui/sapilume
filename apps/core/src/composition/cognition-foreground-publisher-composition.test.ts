@@ -36,7 +36,6 @@ describe('Cognition foreground publisher composition', () => {
         ordinal += 1;
         return { commandId: `command-${ordinal}`, operationId: `operation-${ordinal}`, replayed: false };
       },
-      claimSpecific: () => null,
     } as unknown as Cognition;
     let submittedInTransaction = 0;
     const publisher = new WindowsCognitionForegroundPublisher(cognition, {
@@ -53,7 +52,7 @@ describe('Cognition foreground publisher composition', () => {
     const admitted = await Promise.all(Array.from({ length: count }, (_, index) => publisher.admit(request(index))));
 
     expect(batchSizes).toEqual([WINDOWS_COGNITION_FOREGROUND_BATCH_LIMIT, WINDOWS_COGNITION_FOREGROUND_BATCH_LIMIT, 2]);
-    expect(admitted.map(({ receipt }) => receipt.operationId)).toEqual(Array.from({ length: count }, (_, index) => `operation-${index + 1}`));
+    expect(admitted.map((receipt) => receipt.operationId)).toEqual(Array.from({ length: count }, (_, index) => `operation-${index + 1}`));
   });
 
   it('rejects only work beyond the bounded Windows queue', async () => {
@@ -63,7 +62,6 @@ describe('Cognition foreground publisher composition', () => {
         ordinal += 1;
         return { commandId: `command-${ordinal}`, operationId: `operation-${ordinal}`, replayed: false };
       },
-      claimSpecific: () => null,
     } as unknown as Cognition;
     const publisher = new WindowsCognitionForegroundPublisher(cognition, transaction);
     const admitted = Array.from({ length: WINDOWS_COGNITION_FOREGROUND_QUEUE_LIMIT }, (_, index) => publisher.admit(request(index)));
@@ -74,7 +72,7 @@ describe('Cognition foreground publisher composition', () => {
   });
 
   it('rejects a malformed batch result instead of losing or misbinding a caller', async () => {
-    const cognition = { submit: vi.fn(), claimSpecific: vi.fn() } as unknown as Cognition;
+    const cognition = { submit: vi.fn() } as unknown as Cognition;
     const publisher = new WindowsCognitionForegroundPublisher(cognition, {
       transaction: <T>(): T => [] as T,
     });

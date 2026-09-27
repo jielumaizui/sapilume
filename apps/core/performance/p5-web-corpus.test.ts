@@ -433,10 +433,13 @@ it('ingests 10k public result metadata and 3k readable Web excerpts through the 
   }
   const canonicalReadP95 = percentile(canonicalReadSamples, 0.95);
   expect(canonicalReadP95).toBeLessThanOrEqual(2_000);
-  for (let attempt = 0; attempt < 200; attempt += 1) {
-    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    if (attempt === 199) throw new Error('P5 Sources projection did not converge');
-  }
+  await vi.waitFor(
+    async () => {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+      expect(core.stack.readModelStatus.status('sources').readiness).toBe('CURRENT');
+    },
+    { timeout: 30_000 },
+  );
   const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
   const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
   if (ticket === null) throw new Error('P5 Sources browser ticket missing');

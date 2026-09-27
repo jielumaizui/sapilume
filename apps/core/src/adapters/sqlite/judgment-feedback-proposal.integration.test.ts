@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { ModelTransport } from '../remote-model/openai-compatible-transport.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -183,10 +183,11 @@ it('lets only two real exact USER signals satisfy the proposal review gate witho
     new Set(core.stack.sourceEvidence.evidenceProvenance(feedback.map((item) => item.evidenceSpanId)).items.map((item) => item.decisionEpisodeKey)).size,
   ).toBe(3);
   expect(feedback.map((item) => item.judgmentAttribution?.kind)).toEqual(['AFFIRMS_STANDARD', 'AFFIRMS_STANDARD', 'REQUESTS_MORE_EVIDENCE']);
-  for (let pass = 0; pass < 20; pass += 1) {
-    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    if (pass === 19) throw new Error('Source and Cognition projection work did not settle');
-  }
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+    expect(core.stack.readModelStatus.status('sources').readiness).toBe('CURRENT');
+    expect(core.stack.cognitionLexicalIndex.projectionStatus().readiness).toBe('CURRENT');
+  });
 
   const saved = await core.stack.modelProfiles.saveModelProfile({
     role: 'LLM',
@@ -221,8 +222,8 @@ it('lets only two real exact USER signals satisfy the proposal review gate witho
       modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION',
     });
   const repeatedReceipt = submit(repeated.map((item) => item.evidenceSpanId));
-  const repeatedClaim = core.stack.cognition.claimSpecific(repeatedReceipt.operationId);
-  if (repeatedClaim === null) throw new Error('same-Run proposal operation was not claimable');
+  const repeatedClaim = core.stack.cognition.claimDue(Date.now(), 1)[0];
+  if (repeatedClaim?.workId !== repeatedReceipt.operationId) throw new Error('same-Run proposal operation was not claimable');
   await core.stack.cognition.executeClaim(repeatedClaim, new AbortController().signal);
   expect(core.stack.cognition.inspectOperation(repeatedReceipt.operationId)?.artifacts).toEqual(
     expect.arrayContaining([
@@ -233,8 +234,8 @@ it('lets only two real exact USER signals satisfy the proposal review gate witho
     ]),
   );
   const receipt = submit(feedback.map((item) => item.evidenceSpanId));
-  const claim = core.stack.cognition.claimSpecific(receipt.operationId);
-  if (claim === null) throw new Error('the proposal operation was not claimable');
+  const claim = core.stack.cognition.claimDue(Date.now(), 1)[0];
+  if (claim?.workId !== receipt.operationId) throw new Error('the proposal operation was not claimable');
   await core.stack.cognition.executeClaim(claim, new AbortController().signal);
   const detail = core.stack.cognition.inspectOperation(receipt.operationId);
   expect(detail?.artifacts).toEqual(

@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0050 / CONNECTOR_V15`
+> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0051 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_IN_PROGRESS","migrationRange":"0001-0050","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_IN_PROGRESS","migrationRange":"0001-0051","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -751,3 +751,74 @@ runner 正常退出后专用临时根（含 Keychain 文件）已不存在，`gu
 §17.17 把首个约 8 秒的 `MODEL_CALL_ABORTED` 归因于诊断脚本关闭 Core，不准确。现役 `cognitionCommandInteractiveBudgetMs=8000`，HTTP command 的 `driveInteractive` 用该截止创建 `AbortSignal.timeout`；首个发送的约 7.994 秒中止是产品前台交互预算行为。脚本在 `runDueNow(MODEL)=0` 后过早关闭 Core 是另一独立问题，它截断了后台继续结算的观察窗口，不是首次 abort 的根因。§17.18 的等待修正只解决后者，未改变前台 8 秒行为。
 
 §17.16、§17.18 把“至多三次尝试”写成整个 operation 的上限，也不准确。`COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET=3` 是每 logical call 的限制，`cognition.interpretation.max_rounds` 默认及硬上限均为 3，因此单 operation 最坏可达 9 次发送，另有一次 profile smoke；每 call 结构化修复至多 1 次。三轮费用可能高于原 header 表述，供应商思维链与 timeout 费用仍未知。本勘误保留旧文本供审查，不回写历史 run header，不以较小错误预算代签费用上限，也不改变 §17.19 的 HTTP 失败和 §17.21 的直接 owner 诊断边界。
+
+### 17.23 P5-09 C5 根因修复与授权范围（2026-09-27）
+
+用户要求处理其余可执行工作，暂不处理 Tavily、真实用户验收及 Windows。此次产品输入为 `61326db41e9925a428d76205250bb9271523eca7`；蓝图新增 P5-M9 施工输入为 `eb82d60fc781676f4f077b0434e35a89a4ce6107`。只使用隔离 profile、合成 USER/Public 内容和已授权硅基流动模型。历史 C4 结果保留，但不能代签本次行为修复后的 C5；候选冻结后须重新执行 Mac 九 cell 与已启用模型用途。没有 push、cutover 或 release。
+
+| 根因 | 原 owner 内修复 | 必须删除的旧路径及验证 |
+| --- | --- | --- |
+| HTTP 8000ms 交互预算被用作模型 abort，截断仍在合法 60 秒 profile 期限内的请求 | command router 只负责 admission、唤醒既有 MODEL lane、有界读取同一 operation；交互到期返回 PROCESSING，模型受 lane/owner/profile 生命周期约束；使用单调时钟，重试仍遵守原 due time | 删除 `driveInteractive`、所有 `claimSpecific` 声明、实现和调用；不保留前台/后台两个执行路径 |
+| 手动诊断 pass 与后台 lane 可同时执行，违背 MODEL concurrency=1 | `runDueNow` 与 timer/wake 使用同一 lane busy 排他；wake 与 start 复用 controller，stop 等待在途执行 | 不新增 scheduler/job/持久状态；回归核验 wake→start→manual pass→stop 只有一次执行且被正确 abort/drain |
+| extraction 去重校验的自定义 issue 没有可用的安全 repair 原因 | 只把已知 `values must be unique` 映射为静态 `duplicate-values`，prompt 明示 source kind 不重复；原 schema/author-edge 门不变 | 不记录任意 validator message、模型正文或凭据；valid/duplicate-first-response 两个独立测试 |
+| relevance 模型 settle 回调为空，丢失实际 token/耗时/模型身份 | P5-M9=`0051_p5_relevance_model_settlement.sql` 为既有 `cg_external_evidence_relation_attempts` 加 nullable settlement/time；原 attempt 上一次性结算、耗时取整数，gap 语义独立 | 删除 no-op settle；不建第二账本；v50 upgrade 历史值保持 null，重复回调不覆盖、删除后的迟到结算不复活 |
+
+新 HTTP 回归先在旧路径复现红灯：同一次 extraction 请求在 8 秒被 abort。修复后，真实 loopback HTTP 返回 PROCESSING 时该请求仍存活，释放合成模型响应后同一 operation 形成一个已知 usage 的 COMPLETED attempt 和一个 Workshop 提案，发送次数为一。工作树硅基流动诊断也沿 HTTP→MODEL→Workshop 完成，但尚不作为干净 C5 的正式回执。
+
+回归同时纠正旧测试的时序假设：`runDueNow()=0` 不代表 lane 空闲，手动 scan 插入 0 也不代表后台未形成 signal。测试改为等待 exact operation、词法/向量水位、唯一评估与样本分母；混合续期链直接验证自动形成的唯一 13-unit retry 评估，避免重复创建。该长链实测约 5.65 秒且全部业务断言通过，其单测试 timeout 从默认 5 秒设为同文件相邻整链的 20 秒；产品 timeout、性能验收阈值与业务断言不变。首次完整回归的七个失败均保留在诊断记录，不能作为 PASS；最终门结果另行追加。
+
+schema 51 同步 fresh/upgrade、portable archive target/classification 与现役 standing checker。P5-01—08 历史 migration 终点仍为 0050，只在 P5-09 repair 追加 P5-M9。无表/索引新增，restore 分母保持 190 objects、233 indexes/triggers。测试文件按原有 fixture 拆出独立 review route suite，未提高源码质量边界。
+
+全仓覆盖率复核发现两个原有尾项：Claude Code connector 的分支覆盖率为 73.18%，低于既定 75%；补入 Hook JSON 的重复字段、非法转义、缺失字段、嵌套上限及 Stop 布尔字段等 22 个异常/合法边界测试后，40 项通过，分支覆盖率 88.88%，生产 codec 和阈值不变。随后全仓覆盖率测试本体通过（Core 2658、Control Center 539），但 critical-coverage 门拒绝 macOS 实机测试入口的旧摘要；核对 `e397c68` 增加的 connector credential reader/OpenCode host ACL 实测后，将原 alternate-evidence 登记绑定当前源码摘要与两条新增断言，不新增豁免。该静态登记通过不代签 Mac 实测，最终完整覆盖率门与新候选 Mac 九格仍须独立通过。
+
+再次完整覆盖率运行暴露 `evolution-model-route.integration` 的续期等待竞态：固定 70 次手动 pass 可在后台占用 lane 时无 I/O 推进就耗尽，状态仍为 QUEUED。该文件的创建/续期/重新准入等待合并为一个有界 exact-evaluation 状态等待；同类 remote QA 与混合续期 fixture 也不再用空 pass 判空或固定次数快速轮询。三文件 16 项针对性复测通过，样本分母、双臂结果、授权与最终状态断言均保留；失败覆盖率整轮不记 PASS，继续重跑完整入口。
+
+串行完整覆盖率、整仓测试、源码质量与类型门随后通过，但完整性能入口在 300k Source 的 32 并发 exact-quote HTTP 场景失败：p95=114.524ms（上限100ms）、RSS增量=71,696,384bytes（上限64MiB）；同轮 cascade 独立通过，不能抵销该失败。保留32并发、3组预热、30组采样及全部原阈值，将诊断语料缩为1,000条仍复现115.546ms/72,744,960bytes。CPU/分配采样和逐项对照定位：交互等待提前释放前台优先级；状态观察重复解码整个 operation；引用数组解析每次重建 Zod schema。修复保留有界等待期间的前台优先级（到期或retry/waiting立即释放，不绑定模型abort），状态投影只从原repository读取并校验当前state，数组schema复用且校验规则不变；实测完成后返回阶段p95约24ms，因此新观察间隔由初始25ms定为10ms。单独缩短间隔仍有两轮RSS超限，不计通过。最后固定三轮最小复现全部通过：p95=94.351/90.356/91.656ms，RSS增量=51,101,696/51,331,072/50,905,088bytes。事务函数复用实验未能解决问题，已完整撤回；临时诊断测试、CPU/heap探针全部移出正式源码。该结果只证明根因修复的快速反馈，原始300k及完整性能门仍须重新通过。
+
+当前 P5 consumer 核对：`JUDGMENT_STANDARD_EXTRACTION`、`JUDGMENT_REVIEW`、`EXTERNAL_EVIDENCE_RELEVANCE` 是此次必须重验的三条模型用途。`DECISION_SITUATION_INTERPRETATION` 当前由 Context 的 `decision-support-selection.ts` 确定性选择器承担；`JUDGMENT_SIGNAL_INTERPRETATION` 当前由 Cognition exact USER cue 分类承担；`EXTERNAL_EVIDENCE_QUERY_PLANNING` 当前只接受用户明确确认的公开 query，均未启用可选远程模型 consumer。P5 `DECISION_SUPPORT_DELIVERY_V1` 由现役本地反馈/独立留出 evaluator 完成，不能借 P4 guidance/route 的 `EVOLUTION_EVALUATION` 模型调用代签 P5 聚合反馈评估。以上四条可选 P5 route 在本次隔离 profile 为 `NOT_CONFIGURED`，不是失败后的跳过，也不计 PASS。实际 Tavily search 按用户要求暂缓；relevance 的搜索/网页前置只允许显式合成 fixture，只有模型目的地是真实远程，不签 search/fetch PASS。
+
+验收脚本预算复核追加勘误：LLM profile smoke 调用的是同一现役 `interpret` adapter，一次 smoke 逻辑调用最多3次HTTP发送（共享repair/transport预算），不是此前run header所写的单次发送上限。历史实际观测到的一次smoke请求不变；C5 header须按现役代码披露：extraction最多3次smoke加9次operation发送，review/relevance各最多3次smoke加1次用途发送，三条各运行一次的合计上限20次HTTP发送。实际推理用量与timeout费用仍未知，不签总费用封顶。三份验收脚本增加实际请求计数上界断言，extraction同时断言非空冻结输入摘要与每call的attempt/repair预算；不修改产品预算、不用脚本强行放宽响应语义。
+
+独立 public-fetch 环境预检：系统 DNS 将 `creativecommons.org` 返回为 `198.18.0.19`。以实际生产 `authorizePublicHttpsUrl`、默认系统 resolver、host allowlist=`creativecommons.org`、443、`https://creativecommons.org/publicdomain/zero/1.0/` 执行预检，结果为 `PUBLIC_WEB_DNS_REJECTED`，HTTP 未发送。这只是该 origin 的当前网络阻挡证据，不证明网页许可/抓取成功，也不泛化成所有 origin 均被阻挡；遵守用户暂不调整代理/DNS 的决定，不通过公共 DNS、硬编码 IP、代理客户端或放宽 SSRF 绕过。实际 fetch 保持未验证，不计合成远程全轨 PASS。
+
+修复后的完整性能第二轮，原始300k Source的32并发查询通过：p95=96.604ms、RSS增量=53,755,904bytes；导入、索引、投影、cascade、Context与200k Hive也通过。但同一根入口随后在P5浏览器语料准备阶段失败，1000条标准仍有800条FTS待办，固定200次手动pass已经耗尽。该轮整体退出1，不计完整性能PASS。根因是背景lane忙时`runDueNow`返回0，固定次数循环没有给背景I/O推进的等待机会；改为30秒有界等待真实FTS待办归零。同类P3/P4/P5性能准备路径也改为检查实际FTS待办或Sources CURRENT，而不把空pass当完成。原失败浏览器场景单独复测通过：1000条标准、每条3个历史revision、3次预热、30次测量不变，list p95=354.900ms、detail p95=850.150ms、interaction p95=11.100ms、无长任务。生产代码与全部性能阈值未因该准备阶段修复而改动；其余针对性性能及完整根入口继续复验。
+
+进一步搜索清理性能、E2E、集成测试和共享fixture中剩余的空pass完成判断；分别等待实际FTS待办、Cognition索引/Sources CURRENT或exact evaluation状态。Runner合同测试中“lane忙返回0”的断言保留。P4性能原来将本次scan数误作完整分母：种子Source可能尚未扫描，后台也可能已生成部分signal；改为断言原owner内12/1000个精确信号总量、后台既有量加本次新增量及原30个100-row满页采样。针对性P5两项通过，随后P3/P4四项复测通过。中途新增等待代码的两处`vi`遗漏导入分别被执行/类型门拦截并修正，不将失败轮次或旧日志当最终通过。完整根性能、整仓回归和新候选平台/远程证据仍待最终结算。
+
+完整覆盖率继续揭示两处时序尾项：retry shadow推进7天后只做一次maintenance pass便断言，及组合route/Context重新准入用固定200次pass等候；均保留原终态并改为等待exact owner状态。相关5文件31项通过；组合文件三轮普通复测各6/6通过后，覆盖率模式仍在2秒辅助等待超时，安全诊断显示合法work为PENDING/SELECT、游标10、已到due且无wait reason，24个单元尚在推进。只把该辅助等待改为10秒，原20秒整链截止、请求/单元/预算与最终断言不变；同覆盖率模式6/6完成，重新准入实测8.438秒。该单文件诊断仍因全仓coverage阈值不足退出1，未取消阈值、未计作完整coverage PASS。需再次从完整根coverage入口取得终态。
+
+### 17.24 P5-09 C5 最终本地门记录（候选尚未冻结）
+
+§17.23全部修复后，以锁定Node 24.19.0/pnpm 10.30.3串行运行，源码质量与strict类型检查通过。完整根`test:coverage`第八轮退出0：Core 395文件/2660项PASS、23文件/430项既有条件跳过；Control Center 86文件/539项PASS；各connector和contracts子门通过，critical-coverage自测5/5及30个既有alternate owners检查通过。组合route/Context重新准入在coverage下8.393秒完成，retry shadow终态等待1.002秒完成。保留既定全仓覆盖率阈值，没有按文件排除失败用例。
+
+随后完整根`test`退出0：contracts 8、bridge 81、Claude Code 40、Codex 66、Cline 20、Hermes 12、OpenClaw 12、OpenCode 20、Core 2660、Control Center 539项PASS；bridge/Codex/OpenCode/Core分别43/3/4/430项既有条件跳过，不计PASS。此时完整浏览器、restore/portable、完整不变量与根性能门尚未结算，新候选Mac九格与三条真实模型HTTP用途均未开始；本段不构成C5或P5-09闭合声明。
+
+其后的完整E2E为105 PASS、1 FAIL、9条既有Windows条件跳过，整体不通过。失败位于P4 retry语料准备：固定6次MODEL pass耗尽后仍读到`finalResult=null`；单文件1.2秒稳定复现。该文件此前只修正Source索引等待，漏掉命令结束等待；本次将训练/审批后命令统一等待exact终态，且仅在`retry_pending`时推进模拟时间，给后台I/O正常完成的机会。连续三轮原浏览器场景均通过（2.9/3.0/3.0秒），原13条训练、浏览器审批、后续2次logical call和6次HTTP attempt断言保留，产品代码及timeout未改。完整E2E必须重新取得同轮通过，不能将105项与该单文件拼接。
+
+完整E2E下一轮retry通过，但相邻Context候选审批用例失败，仍是105 PASS/1 FAIL/9条既有条件跳过。该用例错误要求本次手动scan新增12条，后台已保存1条时实际新增11条；改为验证现役`ev_signals`内该programme精确12条，并等待原MODEL调度将唯一evaluation推进到`AWAITING_JUDGMENT`，不再与后台争抢claim。首次新增SQL断言写错表名，被测试拒绝后改正，没有更改schema。retry与Context两条原浏览器整链连续三轮共6/6通过，13条retry训练、12条Context反馈、盲评/审批及下一Run实际使用策略的断言不变。最后生产代码未因上述E2E等待修复变更；完整门仍继续重验。
+
+最终完整根`test:e2e`同轮退出0，106 PASS、9条既有Windows条件跳过、0 FAIL，用时11.9分钟；retry和Context审批回归分别2.9/3.8秒通过，其余判断标准、review、外部证据合成链、Sources/Workshop/Hive、真实Chrome缩放、可访问性、归档恢复和进程清理均在同轮完成。源码质量与strict类型门再次通过。该结果只覆盖隔离本地浏览器整链，不代签真实供应商、Mac九格或真实用户验收。
+
+完整`test:p2-restore`退出0：schema分类190 objects/233 indexes与triggers；Core 17文件152 PASS、8条既有条件跳过；Control Center 2文件23 PASS；真实浏览器fresh-installation restore 1 PASS；13/13恢复变异实杀且目标恢复。新0051与既有portable proposal-only、空目标、恢复代次及物理清理边界在原门内验收，未增加restore豁免。
+
+完整`test:p2-portable`退出0：bridge安全文件13 PASS/10条既有条件跳过；Core 34文件276 PASS/40条既有条件跳过；界面20 PASS；五条浏览器归档场景全部通过；8/8变异实杀；锁定工具链/预接线检查25 PASS、6条既有条件跳过、0 FAIL。无真实用户目录或内容进入这些恢复/归档测试。
+
+完整根`test:performance`第三轮退出0，同一根入口从大备份、Source、Context、投影、20万Hive与增量、六项浏览器门，顺序跑完P2聚合/检索/质量/证据回答/Agent历史、P3 Run、P4 Evolution、P5判断与Web corpus，以及portable/lifecycle/restore/package/diagnostics全部子门。原始30万Source的32并发HTTP查询p95=90.171ms、p99=105.851ms、RSS增量=52,363,264bytes；原100ms/64MiB阈值不变。五轮索引最慢6.550秒、Sources投影最慢19.904秒，1万级联确认p95=904.705ms。六项浏览器门同轮全过，P5列表/详情/交互p95=439.5/850.157/11ms、无长任务；P5专属浏览器子门按根入口再次独立通过，没有省略重复分母。P5 1万Web metadata/3000 excerpt语料与1千判断标准top-40 selector通过；后者Context p95=9.773ms。平台可靠性组内1000项lifecycle CAS p95=1.565ms、stable-launch read p95=0.141ms、package closed-barrier downtime=6349.824ms（阈值15000ms），百万已完成operation的诊断摘要仍使用有界索引。以上是当前工作树实际性能，不将日志内父HEAD字段冒充尚未冻结的C5精确提交，也不代签任何真实平台/供应商轨。
+
+最后完整`check:p1-global-invariants`退出0：28项自测、145个可执行对抗行为文件、566/566变异实杀及最终源码/schema/import graph静态不变量均通过；P5变异按原runner逐次重建dist。`driveInteractive`、`claimSpecific`、`CognitionForegroundAdmission`与临时DEBUG探针在生产/测试源码搜索归零。Mnemos preflight/guard/recap工具在当前工具目录均不可用，未读取其生产数据；按本地权威设计、源码和实际门继续。
+
+提交前dirty分母为82个已跟踪修改与3个新文件，共85条预期路径；新文件仅`cognition-command-lifecycle.test.ts`、`judgment-review-routes.test.ts`及`0051_p5_relevance_model_settlement.sql`，其余为上述owner修复、对应回归/性能fixture、schema 51及入口文档同步。路径清单由`git diff --name-only`与`git ls-files --others --exclude-standard`合并、按字节序排序并以LF结尾，SHA-256=`899a724eb316c25141293fbacd45fccebefec80bda0f1b47cf9998af98693881`；本地提交必须精确包含此85路径，提交diff可还原清单。0051 SHA-256=`604e875608d75c6197b1da70415a497e82ce06620b9b298d75db6af958ee0deb`，restore分类SHA-256=`d6690b41549e191eb8a0fe7a71521f5225aee3a61d05f91c0a7f447aa01a30e6`。产品父HEAD仍为§17.23所列输入；C5 commit/tree仅由提交后Git产生并由随后蓝图单向绑定，不回填到含自身的本段。跨仓standing在蓝图同步C5/M9后重验；Mac九格及三条真实模型HTTP用途仍待新候选执行。
+
+最终本地门日志保存在本机`/tmp/`，以下摘要冻结此次实际输出，不作为产品运行时或新的验收owner：
+
+| 日志 basename | SHA-256 |
+| --- | --- |
+| `sapilume-p509-quality-final4.log` | `8d3d730b62b67481224b6cb9247c4cf8446e96c3016c041eaa831fba78d516ad` |
+| `sapilume-p509-typecheck-final4.log` | `1537b8d03931e117b10f7394915f44a535c4abe4d4ebe975fd133d608f4d94a4` |
+| `sapilume-p509-coverage-r8.log` | `641983805f057870a7f9d022c98926f378b5359a15c90e528ab018618fbccfe7` |
+| `sapilume-p509-root-test-final2.log` | `15974c9ba594c8a806c8809276ae7d1cba65d24218685438dfd0a29940e7d6fc` |
+| `sapilume-p509-e2e-final4.log` | `8683282d2df420999a05aaa738e30f0f222f7b5c5dba3ae6e300e080c101fe44` |
+| `sapilume-p509-restore-final4.log` | `f241d376af151914ece274f999673788f6795b22073ca87cdf939f6c404d4590` |
+| `sapilume-p509-portable-final4.log` | `f1e347583fbf1566f7cf45b9bdbab34702f1f77fa43316bd823d2717f0a2b139` |
+| `sapilume-p509-performance-r3.log` | `5f559731360b01a418b21194b52292e6b654d01294096d36a7b1806b8498cae3` |
+| `sapilume-p509-invariants-final4.log` | `53a640663daa651c079c9d3195c00821399e1ab3ca4e486b1572b493b8c75aeb` |

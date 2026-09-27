@@ -143,7 +143,7 @@ export class ExternalEvidenceRelevanceAssessor {
               });
               sent = true;
             },
-            settle: () => undefined,
+            settle: (settlement) => this.dependencies.plans.relations.settleModelAttempt(input.operationId, input.roundOrdinal, settlement, Date.now()),
           },
         });
         if (!sent) throw new Error('EXTERNAL_EVIDENCE_MODEL_NOT_SENT');

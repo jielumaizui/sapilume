@@ -188,12 +188,13 @@ it('keeps the canonical top-40 selector inside the P5 standard corpus budget', a
     return originalExecuteClaim(claim, signal);
   });
   try {
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
-      const pending = core.stack.db.get<{ count: number }>("SELECT count(*) AS count FROM app_cognition_fts_work_receipts WHERE status <> 'done'")?.count;
-      if (pending === 0) break;
-      if (attempt === 199) throw new Error(`P5 standard index did not converge: ${pending}`);
-    }
+    await vi.waitFor(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        expect(core.stack.db.get("SELECT count(*) AS count FROM app_cognition_fts_work_receipts WHERE status <> 'done'")).toEqual({ count: 0 });
+      },
+      { timeout: 30_000 },
+    );
   } finally {
     claimSpy.mockRestore();
     executeSpy.mockRestore();

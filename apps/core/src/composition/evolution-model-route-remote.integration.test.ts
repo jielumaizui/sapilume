@@ -48,7 +48,13 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
       text: `Route QA interpretation rule ${index}.`,
     });
     core.stack.dataLifecycle.grantUse({ useKind: 'EVOLUTION_ANALYSIS', userId, scope: exactDataUseScope({ operation: programmeId, source: source.sourceId }) });
-    for (let pass = 0; pass < 20; pass += 1) if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+      },
+      { timeout: 2_000, interval: 1 },
+    );
     const result = await core.stack.commandRouter.submitBrowserCommand({
       kind: 'REMEMBER',
       commandText: `Remember route QA rule ${index}.`,
@@ -60,9 +66,13 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
   await core.stack.cognitionLexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
   expect(core.stack.cognitionLexicalIndex.projectionStatus().isCurrent).toBe(true);
   core.stack.cognitionVectorGeneration.requestRebuild();
-  for (let pass = 0; pass < 60 && core.stack.cognitionVectorGeneration.status().readiness === 'BUILDING'; pass += 1) {
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-  }
+  await vi.waitUntil(
+    async () => {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      return core.stack.cognitionVectorGeneration.status().readiness !== 'BUILDING';
+    },
+    { timeout: 2_000, interval: 1 },
+  );
   expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
   expect(await core.stack.context.qualifyEvidenceAnswer({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: new AbortController().signal })).toMatchObject({
     state: 'QUALIFIED',
@@ -92,16 +102,19 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
   ).toBeGreaterThanOrEqual(24);
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
-    for (let pass = 0; pass < 300; pass += 1) {
-      const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)?.state;
-      if (state !== 'QUEUED' && state !== 'RUNNING') break;
-      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-      const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
-        'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
-        created.evaluationId,
-      );
-      if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
-    }
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+        const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
+          'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
+          created.evaluationId,
+        );
+        if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
+        const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)?.state;
+        return state !== undefined && state !== 'QUEUED' && state !== 'RUNNING';
+      },
+      { timeout: 2_000, interval: 1 },
+    );
   } finally {
     vi.useRealTimers();
   }

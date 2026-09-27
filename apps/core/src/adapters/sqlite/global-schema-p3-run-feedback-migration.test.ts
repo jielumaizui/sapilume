@@ -57,8 +57,8 @@ describe('P3 Run feedback migration', () => {
     const database = databaseAtVersion34();
     seedVersion34Rows(database);
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 50 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 51 });
     expect(database.get(`SELECT permission_id, use_kind FROM dl_data_use_grants WHERE permission_id='grant-existing'`)).toEqual({
       permission_id: 'grant-existing',
       use_kind: 'NEW_CONVERSATION_CAPTURE',

@@ -1,5 +1,5 @@
 import { setImmediate as waitForImmediate } from 'node:timers/promises';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Cognition } from '../modules/cognition/cognition.js';
 import type { CognitionCommandView } from '../modules/cognition/cognition-contract.js';
 import { WindowsCognitionForegroundPublisher } from '../composition/cognition-foreground-publisher-composition.js';
@@ -14,11 +14,64 @@ const commandInput = (callerIdempotencyKey: string) => ({
 });
 
 describe('application command admission', () => {
+  it.each(['BROWSER', 'MCP'] as const)('keeps %s wait priority bounded even when the wall clock stops advancing', async (channel) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let foregroundActive = false;
+      const wake = vi.fn(() => expect(foregroundActive).toBe(true));
+      const cognition = {
+        submit: () => ({ commandId: 'command', operationId: 'operation', replayed: false }),
+        commandView: () => ({
+          commandId: 'command',
+          operationId: 'operation',
+          channel: 'BROWSER',
+          kind: 'DISTILL',
+          state: 'received',
+          finalResult: null,
+          finalCognitionId: null,
+          finalDetailCode: null,
+          notificationDelivered: false,
+          createdAtMs: Date.now(),
+          finalizedAtMs: null,
+        }),
+      } as unknown as Cognition;
+      const router = new ApplicationCommandRouter({
+        cognition,
+        foregroundPublisher: new SerialCognitionForegroundPublisher(cognition),
+        foregroundWork: {
+          wake,
+          withForegroundPriority: async (operation) => {
+            foregroundActive = true;
+            try {
+              return await operation();
+            } finally {
+              foregroundActive = false;
+            }
+          },
+        },
+        interactiveBudgetMs: 20,
+      });
+      const outcome =
+        channel === 'BROWSER'
+          ? await router.submitBrowserCommand(commandInput('pending'))
+          : await router.submitConnectorCommand({ ...commandInput('pending'), agentRegistrationId: 'agent' });
+      expect(outcome).toMatchObject({
+        outcome: 'PROCESSING',
+        operationId: 'operation',
+        finalResult: null,
+      });
+      expect(wake).toHaveBeenCalledWith('MODEL');
+      expect(foregroundActive).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it.each([
     {
       label: 'baseline serial publication',
       windows: false,
-      expected: ['submit-1', 'drive-operation-1', 'deliver-command-1', 'event-loop-boundary', 'submit-2', 'drive-operation-2', 'deliver-command-2'],
+      expected: ['submit-1', 'read-operation-1', 'deliver-command-1', 'event-loop-boundary', 'submit-2', 'read-operation-2', 'deliver-command-2'],
     },
     {
       label: 'Windows bounded group publication',
@@ -28,8 +81,8 @@ describe('application command admission', () => {
         'submit-1',
         'submit-2',
         'transaction-end',
-        'drive-operation-1',
-        'drive-operation-2',
+        'read-operation-1',
+        'read-operation-2',
         'event-loop-boundary',
         'transaction-start',
         'deliver-command-1',
@@ -37,7 +90,7 @@ describe('application command admission', () => {
         'transaction-end',
       ],
     },
-  ])('keeps $label explicit and drives each command once', async ({ windows, expected }) => {
+  ])('keeps $label explicit and delivers each completed command once', async ({ windows, expected }) => {
     const events: string[] = [];
     const views = new Map<string, CognitionCommandView>();
     let ordinal = 0;
@@ -64,13 +117,9 @@ describe('application command admission', () => {
     };
     const cognition = {
       submit,
-      claimSpecific: () => null,
-      driveInteractive: async (operationId: string) => {
-        events.push(`drive-${operationId}`);
+      commandView: (operationId: string) => {
+        events.push(`read-${operationId}`);
         return views.get(operationId) ?? null;
-      },
-      commandView: () => {
-        throw new Error('router repeated the interactive driver terminal read');
       },
       markNotificationDelivered: (commandId: string) => events.push(`deliver-${commandId}`),
       commandAgentRegistrationId: () => null,
@@ -89,6 +138,9 @@ describe('application command admission', () => {
           })
         : new SerialCognitionForegroundPublisher(cognition),
       foregroundWork: {
+        wake: () => {
+          throw new Error('terminal commands must not schedule more work');
+        },
         withForegroundPriority: async (operation) => {
           foregroundHolders += 1;
           try {

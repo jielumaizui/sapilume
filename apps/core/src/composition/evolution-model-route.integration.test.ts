@@ -22,6 +22,22 @@ afterEach(async () => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
+async function finishModelRouteWork(core: RunningCore, evaluationId: string): Promise<void> {
+  await vi.waitUntil(
+    async () => {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
+        'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
+        evaluationId,
+      );
+      if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
+      const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluationId)?.state;
+      return state !== undefined && state !== 'QUEUED' && state !== 'RUNNING';
+    },
+    { timeout: 2_000, interval: 1 },
+  );
+}
+
 async function finishRouteRenewal(input: {
   readonly core: RunningCore;
   readonly userId: string;
@@ -77,16 +93,7 @@ async function finishRouteRenewal(input: {
     candidate_id: activation.candidateId,
     intent: 'RENEW_ACTIVE',
   });
-  for (let pass = 0; pass < 70; pass += 1) {
-    const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', renewal.evaluationId)?.state;
-    if (state !== 'QUEUED') break;
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
-      'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
-      renewal.evaluationId,
-    );
-    if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
-  }
+  await finishModelRouteWork(core, renewal.evaluationId);
   expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', renewal.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
   const continuation = core.stack.db.all<{ unit_id: string; split: string; baseline_result_json: string | null; candidate_result_json: string | null }>(
     'SELECT unit_id, split, baseline_result_json, candidate_result_json FROM ev_evaluation_units WHERE evaluation_id = ?',
@@ -298,9 +305,13 @@ it.each([
   const programmeId = core.stack.evolution.summary().programmeId;
   if (programmeId === null) throw new Error('programme missing');
   const drainMaintenance = async () => {
-    for (let pass = 0; pass < 20; pass += 1) {
-      if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    }
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+      },
+      { timeout: 2_000 },
+    );
   };
   const trainingSourceIds: string[] = [];
   for (let index = 0; index < 12; index += 1) {
@@ -371,16 +382,7 @@ it.each([
   });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ?', created.evaluationId)).toEqual({ count: 12 });
   vi.useFakeTimers({ toFake: ['Date'] });
-  for (let pass = 0; pass < 70; pass += 1) {
-    const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)?.state;
-    if (state !== 'QUEUED') break;
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-    const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
-      'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
-      created.evaluationId,
-    );
-    if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
-  }
+  await finishModelRouteWork(core, created.evaluationId);
   expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'AWAITING_JUDGMENT' });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_model_attempts WHERE work_id = ? AND profile_id = ?', created.workId, b.profileId)).toEqual({
     count: 12,
@@ -608,16 +610,7 @@ it.each([
         expectedCommandGeneration: core.stack.evolution.summary().commandGeneration,
         expectedBaselineRevision: core.stack.evolution.overview().policy!.revision,
       });
-      for (let pass = 0; pass < 70; pass += 1) {
-        const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', requalification.evaluationId)?.state;
-        if (state !== 'QUEUED') break;
-        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-        const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
-          'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
-          requalification.evaluationId,
-        );
-        if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
-      }
+      await finishModelRouteWork(core, requalification.evaluationId);
       expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({
         state: 'AWAITING_JUDGMENT',
       });

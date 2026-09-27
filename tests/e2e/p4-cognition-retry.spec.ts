@@ -115,6 +115,20 @@ test('approves a retry cap from real CG failures in the browser and uses it on t
         }).record,
     );
     const sources: string[] = [];
+    const waitForCommand = async (key: string, finalResult: 'FAILED' | 'SAVED') => {
+      await expect
+        .poll(
+          async () => {
+            const receipt = running.stack.commandRouter.browserCommandReceipt(key);
+            if (receipt === null || receipt.finalResult !== null) return receipt?.finalResult;
+            if (running.stack.cognition.commandView(receipt.operationId)?.state === 'retry_pending') nowMs += 60_000;
+            await running.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+            return running.stack.commandRouter.browserCommandReceipt(key)?.finalResult;
+          },
+          { intervals: [10] },
+        )
+        .toBe(finalResult);
+    };
     for (let index = 0; index < 13; index += 1) {
       nowMs += 1_000;
       const failure = (index >= 4 && index < 8) || index === 12;
@@ -126,22 +140,20 @@ test('approves a retry cap from real CG failures in the browser and uses it on t
         text: failure ? `Use persistent transport failure ${index}.` : `Use successful input ${index}.`,
       });
       sources.push(source.sourceId);
-      for (let pass = 0; pass < 20; pass += 1) {
-        if ((await running.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-      }
+      await expect
+        .poll(async () => {
+          await running.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+          return running.stack.readModelStatus.status('sources').readiness;
+        })
+        .toBe('CURRENT');
       const key = `browser-retry-input-${index}`;
-      let receipt = await running.stack.commandRouter.submitBrowserCommand({
+      await running.stack.commandRouter.submitBrowserCommand({
         kind: 'REMEMBER',
         commandText: `Remember browser retry input ${index}.`,
         callerIdempotencyKey: key,
         targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
       });
-      for (let pass = 0; pass < 6 && receipt.finalResult === null; pass += 1) {
-        nowMs += 60_000;
-        await running.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-        receipt = running.stack.commandRouter.browserCommandReceipt(key)!;
-      }
-      expect(receipt.finalResult).toBe(failure ? 'FAILED' : 'SAVED');
+      await waitForCommand(key, failure ? 'FAILED' : 'SAVED');
     }
     running.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
     const programmeId = running.stack.evolution.summary().programmeId;
@@ -170,18 +182,13 @@ test('approves a retry cap from real CG failures in the browser and uses it on t
       text: 'Use persistent transport failure after approval.',
     });
     const liveKey = 'browser-retry-live';
-    let live = await running.stack.commandRouter.submitBrowserCommand({
+    const live = await running.stack.commandRouter.submitBrowserCommand({
       kind: 'REMEMBER',
       commandText: 'Remember approved retry policy.',
       callerIdempotencyKey: liveKey,
       targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [liveSource.evidenceSpanId] },
     });
-    for (let pass = 0; pass < 5 && live.finalResult === null; pass += 1) {
-      nowMs += 60_000;
-      await running.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-      live = running.stack.commandRouter.browserCommandReceipt(liveKey)!;
-    }
-    expect(live.finalResult).toBe('FAILED');
+    await waitForCommand(liveKey, 'FAILED');
     expect(running.stack.db.get('SELECT COUNT(*) AS count FROM cg_model_calls WHERE operation_id = ?', live.operationId)).toEqual({ count: 2 });
     expect(running.stack.db.get('SELECT COUNT(*) AS count FROM cg_model_attempt_facts WHERE operation_id = ?', live.operationId)).toEqual({ count: 6 });
   } finally {

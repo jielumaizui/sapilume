@@ -249,19 +249,17 @@ describe('JudgmentStandard direct vertical slice', () => {
     });
     const command = createCommand();
     const created = core.stack.judgmentStandards.create(command);
-    const receipt = core.stack.cognition.submit({
+    const receipt = await core.stack.commandRouter.submitBrowserCommand({
       kind: 'FORGET',
-      channel: 'BROWSER',
       commandText: 'Stop using this judgment standard.',
       callerIdempotencyKey: randomUUID(),
-      agentRegistrationId: null,
       targetHint: { kind: 'COGNITION_ID', cognitionId: created.standard.cognitionId },
       useForEvolution: false,
     });
 
-    expect(await core.stack.cognition.driveInteractive(receipt.operationId, Date.now() + 2_000)).toMatchObject({
+    expect(receipt).toMatchObject({
       finalResult: 'SAVED',
-      finalDetailCode: 'COGNITION_WITHDRAWN',
+      detailCode: 'COGNITION_WITHDRAWN',
     });
     expect(core.stack.judgmentStandards.read(created.standard.cognitionId)).toBeNull();
     expect(core.stack.judgmentStandards.create(command)).toMatchObject({
@@ -626,7 +624,7 @@ describe('JudgmentStandard direct vertical slice', () => {
     roots.push(targetRoot);
     const target = openDatabase(join(targetRoot, 'sapilume.db'), 1_000);
     databases.push(target);
-    expect(runMigrations(target, defaultMigrationsDir)).toHaveLength(50);
+    expect(runMigrations(target, defaultMigrationsDir)).toHaveLength(51);
     const receipt = await restorePortableArchiveToStaging({
       database: target,
       readModelPublication: baselineReadModelPublication,

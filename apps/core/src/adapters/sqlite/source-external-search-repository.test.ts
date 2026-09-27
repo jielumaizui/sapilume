@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { copyFileSync, readdirSync } from 'node:fs';
+import { SqliteCognitionExternalEvidenceRelationStore } from './cognition-external-evidence-relation-store.js';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ExternalEvidenceQueryPlan } from '../../modules/cognition/external-evidence-query-plan.js';
@@ -21,9 +23,9 @@ const searchSnapshot = (attempt: { roundOrdinal: number; requestDigest: string }
   maxResults: 5 as const,
 });
 
-function fixture() {
+function fixture(migrationsDir = defaultMigrationsDir) {
   const database = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
-  runMigrations(database, defaultMigrationsDir);
+  runMigrations(database, migrationsDir);
   database.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");
   return { database, repository: new SqliteSourceExternalSearchRepository(database) };
 }
@@ -211,6 +213,56 @@ function create(
     nowMs: input.atMs ?? nowMs,
   });
 }
+
+it.each(['COMPLETED', 'FAILED'] as const)(
+  'upgrades an existing relevance attempt without inventing usage and retains %s transport settlement once',
+  (state) => {
+    const v50 = harness.temporaryDirectory();
+    for (const file of readdirSync(defaultMigrationsDir).filter((name) => /^\d{4}_.+\.sql$/u.test(name) && Number(name.slice(0, 4)) <= 50)) {
+      copyFileSync(join(defaultMigrationsDir, file), join(v50, file));
+    }
+    const { database, repository } = fixture(v50);
+    const operation = create(repository, profile(), 1);
+    const relations = new SqliteCognitionExternalEvidenceRelationStore(database);
+    relations.beginAssessment({
+      operationId: operation.operationId,
+      roundOrdinal: 1,
+      inputDigest: digest('1'),
+      sourceCutDigest: digest('2'),
+      permissionId: 'permission',
+      permissionGeneration: 1,
+      profileId: 'profile',
+      profileGeneration: 1,
+      destinationFingerprint: digest('3'),
+      nowMs,
+      validate: () => undefined,
+    });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51]);
+    expect(database.get('SELECT state, model_settlement_json, model_settled_at_ms FROM cg_external_evidence_relation_attempts')).toEqual({
+      state: 'SEND_INTENT_DURABLE',
+      model_settlement_json: null,
+      model_settled_at_ms: null,
+    });
+    const settlement = {
+      state,
+      inputTokens: state === 'COMPLETED' ? 180 : null,
+      outputTokens: state === 'COMPLETED' ? 40 : null,
+      latencyMs: 12.75,
+      errorCode: state === 'FAILED' ? 'MODEL_REQUEST_TIMEOUT' : null,
+    };
+    relations.settleModelAttempt(operation.operationId, 1, settlement, nowMs + 20);
+    relations.settleModelAttempt(operation.operationId, 1, { ...settlement, inputTokens: 999 }, nowMs + 21);
+    const saved = database.get<{ model_settlement_json: string; model_settled_at_ms: number }>(
+      'SELECT model_settlement_json, model_settled_at_ms FROM cg_external_evidence_relation_attempts',
+    )!;
+    expect(JSON.parse(saved.model_settlement_json)).toEqual({ ...settlement, latencyMs: 12, responseModelId: null });
+    expect(saved.model_settled_at_ms).toBe(nowMs + 20);
+    database.run('DELETE FROM se_external_search_operations WHERE operation_id = ?', operation.operationId);
+    relations.settleModelAttempt(operation.operationId, 1, settlement, nowMs + 30);
+    expect(database.all('SELECT * FROM cg_external_evidence_relation_attempts')).toEqual([]);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  },
+);
 
 function consumeSearchBudget(repository: SqliteSourceExternalSearchRepository, searchProfile: ExternalSearchProfile, index: number): void {
   const operation = create(repository, searchProfile, index, {

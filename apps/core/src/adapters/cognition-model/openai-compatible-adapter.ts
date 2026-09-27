@@ -364,7 +364,10 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
     if (!parsed.success) {
       return {
         ok: false,
-        issues: parsed.error.issues.slice(0, 4).map((issue) => `schema:${issue.path.join('.')}:${issue.code}`),
+        issues: parsed.error.issues.slice(0, 4).map((issue) => {
+          const code = issue.code === 'custom' && issue.message === 'values must be unique' ? 'duplicate-values' : issue.code;
+          return `schema:${issue.path.join('.')}:${code}`;
+        }),
       };
     }
     const spanWindow = new Set(request.spans.map((span) => span.spanId));

@@ -80,10 +80,12 @@ test('a real Context Pack reaches Agent handoff, then only the mounted Run Inspe
       expectedJudgmentStandardFormationRevision: 1,
       expectedRestoreEpoch: 0,
     }).standard;
-    for (let pass = 0; pass < 20; pass += 1) {
-      if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-      if (pass === 19) throw new Error('Cognition lexical publication did not drain');
-    }
+    await expect
+      .poll(async () => {
+        await core!.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        return core!.stack.cognitionLexicalIndex.projectionStatus().readiness;
+      })
+      .toBe('CURRENT');
     const grant = core.stack.dataLifecycle.grantUse({
       useKind: 'CONTEXT_DELIVERY',
       userId,

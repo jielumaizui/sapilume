@@ -338,8 +338,8 @@ async function extract(input: Awaited<ReturnType<typeof setup>>, callerIdempoten
     'SELECT COUNT(*) AS count FROM cg_model_attempt_facts WHERE operation_id = ?',
     receipt.operationId,
   )?.count;
-  const claim = input.cognition.claimSpecific(receipt.operationId);
-  if (claim === null) throw new Error('extraction operation was not claimable');
+  const claim = input.cognition.claimDue(Date.now(), 1)[0];
+  if (claim?.workId !== receipt.operationId) throw new Error('extraction operation was not claimable');
   await input.cognition.executeClaim(claim, new AbortController().signal);
   return {
     receipt,

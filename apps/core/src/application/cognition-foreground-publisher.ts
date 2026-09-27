@@ -1,17 +1,10 @@
 import { scheduler } from 'node:timers/promises';
 import type { Cognition } from '../modules/cognition/cognition.js';
-import type { CognitionCommandView, CognitionSubmitReceipt, CognitionSubmitRequest } from '../modules/cognition/cognition-contract.js';
-import type { OwnerWorkClaim } from '../support/durable-work/owner-work-contract.js';
-
-export interface CognitionForegroundAdmission {
-  readonly receipt: CognitionSubmitReceipt;
-  readonly claim: OwnerWorkClaim | null;
-}
+import type { CognitionSubmitReceipt, CognitionSubmitRequest } from '../modules/cognition/cognition-contract.js';
 
 /** Platform composition chooses one foreground publication policy. */
 export interface CognitionForegroundPublisher {
-  admit(request: CognitionSubmitRequest): Promise<CognitionForegroundAdmission>;
-  drive(operationId: string, deadlineMs: number, initialClaim: OwnerWorkClaim | null): Promise<CognitionCommandView | null>;
+  admit(request: CognitionSubmitRequest): Promise<CognitionSubmitReceipt>;
   markNotificationDelivered(commandId: string): Promise<void>;
 }
 
@@ -21,17 +14,13 @@ export class SerialCognitionForegroundPublisher implements CognitionForegroundPu
 
   constructor(private readonly cognition: Cognition) {}
 
-  admit(request: CognitionSubmitRequest): Promise<CognitionForegroundAdmission> {
-    const admitted = this.admissionTail.then(() => scheduler.yield()).then(() => ({ receipt: this.cognition.submit(request), claim: null }));
+  admit(request: CognitionSubmitRequest): Promise<CognitionSubmitReceipt> {
+    const admitted = this.admissionTail.then(() => scheduler.yield()).then(() => this.cognition.submit(request));
     this.admissionTail = admitted.then(
       () => undefined,
       () => undefined,
     );
     return admitted;
-  }
-
-  drive(operationId: string, deadlineMs: number): Promise<CognitionCommandView | null> {
-    return this.cognition.driveInteractive(operationId, deadlineMs);
   }
 
   markNotificationDelivered(commandId: string): Promise<void> {

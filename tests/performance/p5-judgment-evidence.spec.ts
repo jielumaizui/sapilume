@@ -43,12 +43,15 @@ test('P5 judgment Hive lists and inspects 1000 canonical current standards withi
     const { revisions, cognitions } = createJudgmentStandardCorpus(core, COUNT, 3);
     expect(new Set(revisions).size).toBe(COUNT);
     expect(new Set(cognitions).size).toBe(COUNT);
-    for (let attempt = 0; attempt < 200; attempt += 1) {
-      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
-      const pending = core.stack.db.get<{ count: number }>("SELECT count(*) AS count FROM app_cognition_fts_work_receipts WHERE status <> 'done'")?.count;
-      if (pending === 0) break;
-      if (attempt === 199) throw new Error(`P5 browser cognition index did not converge: ${pending}`);
-    }
+    await expect
+      .poll(
+        async () => {
+          await core!.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+          return core!.stack.db.get<{ count: number }>("SELECT count(*) AS count FROM app_cognition_fts_work_receipts WHERE status <> 'done'")?.count;
+        },
+        { timeout: 30_000, message: 'P5 browser cognition index must finish before measurement' },
+      )
+      .toBe(0);
     const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
     const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
     if (ticket === null) throw new Error('P5 browser session ticket missing');

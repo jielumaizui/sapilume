@@ -1,12 +1,12 @@
 import { scheduler } from 'node:timers/promises';
-import {
-  SerialCognitionForegroundPublisher,
-  type CognitionForegroundAdmission,
-  type CognitionForegroundPublisher,
-} from '../application/cognition-foreground-publisher.js';
+import { SerialCognitionForegroundPublisher, type CognitionForegroundPublisher } from '../application/cognition-foreground-publisher.js';
 import type { Cognition } from '../modules/cognition/cognition.js';
-import { CognitionCommandInvalid, CognitionTargetBusy, type CognitionSubmitRequest } from '../modules/cognition/cognition-contract.js';
-import type { OwnerWorkClaim } from '../support/durable-work/owner-work-contract.js';
+import {
+  CognitionCommandInvalid,
+  CognitionTargetBusy,
+  type CognitionSubmitReceipt,
+  type CognitionSubmitRequest,
+} from '../modules/cognition/cognition-contract.js';
 
 export const WINDOWS_COGNITION_FOREGROUND_BATCH_LIMIT = 64;
 export const WINDOWS_COGNITION_FOREGROUND_QUEUE_LIMIT = 1_024;
@@ -95,20 +95,16 @@ class BoundedTurnBatch<Input, Output> {
 
 /** Windows same-turn group commit with explicit batch and queue bounds. */
 export class WindowsCognitionForegroundPublisher implements CognitionForegroundPublisher {
-  private readonly admissions: BoundedTurnBatch<CognitionSubmitRequest, CognitionForegroundAdmission>;
+  private readonly admissions: BoundedTurnBatch<CognitionSubmitRequest, CognitionSubmitReceipt>;
   private readonly deliveries: BoundedTurnBatch<string, void>;
 
-  constructor(
-    private readonly cognition: Cognition,
-    transaction: CognitionForegroundTransaction,
-  ) {
+  constructor(cognition: Cognition, transaction: CognitionForegroundTransaction) {
     this.admissions = new BoundedTurnBatch(
       (requests) =>
         transaction.transaction(() =>
           requests.map((request) => {
             try {
-              const receipt = cognition.submit(request);
-              return { value: { receipt, claim: cognition.claimSpecific(receipt.operationId) } };
+              return { value: cognition.submit(request) };
             } catch (error) {
               if (error instanceof CognitionCommandInvalid || error instanceof CognitionTargetBusy) return { error };
               throw error;
@@ -131,12 +127,8 @@ export class WindowsCognitionForegroundPublisher implements CognitionForegroundP
     );
   }
 
-  admit(request: CognitionSubmitRequest): Promise<CognitionForegroundAdmission> {
+  admit(request: CognitionSubmitRequest): Promise<CognitionSubmitReceipt> {
     return this.admissions.enqueue(request);
-  }
-
-  drive(operationId: string, deadlineMs: number, initialClaim: OwnerWorkClaim | null) {
-    return this.cognition.driveInteractive(operationId, deadlineMs, initialClaim);
   }
 
   markNotificationDelivered(commandId: string): Promise<void> {

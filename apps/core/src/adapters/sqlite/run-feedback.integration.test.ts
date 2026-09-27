@@ -113,10 +113,13 @@ const cognitionTransport =
 const cognitionModelTransport = cognitionTransport('UserDirective');
 
 async function drainMaintenance(core: RunningCore): Promise<void> {
-  for (let pass = 0; pass < 20; pass += 1) {
-    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) return;
-  }
-  throw new Error('maintenance work did not drain within the bounded test passes');
+  await vi.waitUntil(
+    async () => {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+      return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+    },
+    { timeout: 2_000, interval: 1 },
+  );
 }
 
 function droppedContextRevision(core: RunningCore, packId: string, baseline: 100 | 75, candidate: 75 | 50): string {
@@ -455,6 +458,7 @@ describe('Run feedback owner transaction', () => {
         commandId: randomUUID(),
         text: `${claimText} ${name} uses a fixed rollback window.`,
       });
+      await drainMaintenance(core);
       const remembered = await core.stack.commandRouter.submitBrowserCommand({
         kind: 'REMEMBER',
         commandText: `Remember synthetic policy ${name}.`,

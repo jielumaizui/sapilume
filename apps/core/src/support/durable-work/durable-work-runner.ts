@@ -47,7 +47,7 @@ export class DurableWorkRunner {
   private readonly controllers = new Map<OwnerWorkLane, AbortController>();
   private readonly laneBusy = new Set<OwnerWorkLane>();
   private readonly laneFailureActive = new Set<OwnerWorkLane>();
-  /** Ticks already admitted by a timer; shutdown waits for this exact set. */
+  /** Admitted lane ticks; shutdown waits for this exact set. */
   private readonly activeTicks = new Set<Promise<void>>();
   /** Foreground passes are also writer admission and must drain before a cut. */
   private readonly activeForegroundPasses = new Set<Promise<number>>();
@@ -89,6 +89,17 @@ export class DurableWorkRunner {
   /** Diagnostics seam: the configured concurrency of one lane (read-only). */
   laneConcurrency(lane: OwnerWorkLane): number {
     return this.dependencies.lanes[lane].concurrency;
+  }
+
+  /** Wake the existing lane after user admission; its controller owns the work lifetime. */
+  wake(lane: OwnerWorkLane): void {
+    if (this.claimAdmissionSuspended || this.laneBusy.has(lane)) return;
+    let controller = this.controllers.get(lane);
+    if (controller === undefined) {
+      controller = new AbortController();
+      this.controllers.set(lane, controller);
+    }
+    this.startTick(lane, controller);
   }
 
   /** Runs one foreground pass. Returns the number of claims attempted. */
@@ -148,7 +159,13 @@ export class DurableWorkRunner {
     const lanes = options.lanes ?? OWNER_WORK_LANES;
     for (const lane of lanes) {
       if (this.claimAdmissionSuspended) break;
-      attempted += await this.runLanePass(lane, new AbortController().signal, options.inheritedExclusive);
+      if (this.laneBusy.has(lane)) continue;
+      this.laneBusy.add(lane);
+      try {
+        attempted += await this.runLanePass(lane, new AbortController().signal, options.inheritedExclusive);
+      } finally {
+        this.laneBusy.delete(lane);
+      }
     }
     return attempted;
   }
@@ -159,7 +176,7 @@ export class DurableWorkRunner {
       if (this.timers.has(lane)) {
         continue;
       }
-      const controller = new AbortController();
+      const controller = this.controllers.get(lane) ?? new AbortController();
       this.controllers.set(lane, controller);
       const timer = setInterval(() => {
         // A callback can already be queued when stop() clears its interval.

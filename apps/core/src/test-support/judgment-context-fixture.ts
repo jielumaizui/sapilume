@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { expect, vi } from 'vitest';
 import type { RunningCore } from '../composition/root.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
@@ -19,10 +20,10 @@ export async function requestContextAfterExternalEvidence(core: RunningCore) {
     userId: core.stack.userControl.getState().userId,
     scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
   });
-  for (let pass = 0; pass < 20; pass += 1) {
-    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    if (pass === 19) throw new Error('post-search Context index did not converge');
-  }
+  await vi.waitFor(async () => {
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+    expect(core.stack.cognitionLexicalIndex.projectionStatus().readiness).toBe('CURRENT');
+  });
   const nativeTurnId = randomUUID();
   const result = await core.stack.agentRuntime.requestContextForRun(
     {

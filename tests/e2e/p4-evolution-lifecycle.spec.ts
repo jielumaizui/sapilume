@@ -118,10 +118,12 @@ test('judges and approves a real Context candidate in the browser, then the next
         targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
       });
       expect(result.finalResult).toBe('SAVED');
-      for (let pass = 0; pass < 20; pass += 1) {
-        if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-        if (pass === 19) throw new Error('Cognition maintenance did not drain');
-      }
+      await expect
+        .poll(async () => {
+          await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+          return core.stack.cognitionLexicalIndex.projectionStatus().readiness;
+        })
+        .toBe('CURRENT');
     }
     const contextGrant = core.stack.dataLifecycle.grantUse({
       useKind: 'CONTEXT_DELIVERY',
@@ -201,15 +203,19 @@ test('judges and approves a real Context candidate in the browser, then the next
         },
       });
     }
-    expect(core.stack.evolution.scanFeedback(Date.now())).toMatchObject({ state: 'SCANNED', inserted: 12 });
+    expect(core.stack.evolution.scanFeedback(Date.now())).toMatchObject({ state: 'SCANNED' });
+    expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_signals WHERE programme_id = ?', programmeId)).toEqual({ count: 12 });
     const evaluation = core.stack.db.get<{ evaluation_id: string; candidate_id: string }>(
       `SELECT evaluation_id, candidate_id FROM ev_evaluations WHERE programme_id = ? AND mode = 'OFFLINE'`,
       programmeId,
     );
     if (evaluation === undefined) throw new Error('frozen evaluation missing');
-    const claim = core.stack.evolution.claimDue(Date.now(), 1)[0];
-    if (claim?.workId !== `evaluation:${evaluation.evaluation_id}`) throw new Error('evaluation work missing');
-    await core.stack.evolution.executeClaim(claim, new AbortController().signal);
+    await expect
+      .poll(async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+        return core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluation.evaluation_id)?.state;
+      })
+      .toBe('AWAITING_JUDGMENT');
     const opened = await openControlCenter({ runtimeRoot: root }, platform);
     const url = new URL(opened.openUrl);
     url.pathname = '/improvements';

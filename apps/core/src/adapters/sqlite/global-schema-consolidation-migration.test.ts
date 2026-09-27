@@ -28,7 +28,7 @@ describe('migration 0019 Cognition consolidation operation', () => {
       (model_call_id,operation_id,round_no,http_attempts,repair_used,latency_ms,status,created_at_ms)
       VALUES ('call-1','operation-1',1,1,0,1,'SUCCEEDED',1)`);
     expect(runMigrations(database, defaultMigrationsDir)).toEqual([
-      19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50,
+      19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
     ]);
     expect(database.get(`SELECT operation_kind AS operationKind FROM cg_operations WHERE operation_id='operation-1'`)).toEqual({
       operationKind: 'INTERPRETATION',

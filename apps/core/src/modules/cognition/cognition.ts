@@ -354,8 +354,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   }
 
   private toCommandView(command: CognitionCommandRecord): CognitionCommandView {
-    const operation = this.dependencies.repository.getOperation(command.operationId);
-    if (operation === null) {
+    const state = this.dependencies.repository.getOperationState(command.operationId);
+    if (state === null) {
       throw new CognitionStateCorrupt();
     }
     return {
@@ -363,7 +363,7 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       operationId: command.operationId,
       channel: command.channel,
       kind: command.kind,
-      state: operation.state,
+      state,
       finalResult: command.finalResult,
       finalCognitionId: command.finalCognitionId,
       finalDetailCode: command.finalDetailCode,
@@ -656,45 +656,6 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       leaseUntilMs: claimed.leaseUntilMs,
       deadlineMs: claimed.leaseUntilMs,
     }));
-  }
-
-  /** The interactive-drive claim seam (same CAS as the lane claim). */
-  claimSpecific(operationId: string): OwnerWorkClaim | null {
-    const claimed = this.dependencies.repository.claimSpecific(operationId, this.dependencies.claimLeaseMs);
-    if (claimed === null) {
-      return null;
-    }
-    return {
-      ownerId: this.participantId,
-      workId: claimed.operationId,
-      claimToken: claimed.claimToken,
-      leaseUntilMs: claimed.leaseUntilMs,
-      deadlineMs: claimed.leaseUntilMs,
-    };
-  }
-
-  /**
-   * The bounded interactive wait behind every submit entry point (detailed
-   * design §10.2): drive the operation through the same claim/execute path
-   * the MODEL lane uses until it reaches its final result or the budget is
-   * spent — never a transport shortcut that answers "saved" early. Whatever
-   * remains is picked up later by the lane.
-   */
-  async driveInteractive(operationId: string, deadlineMs: number, initialClaim: OwnerWorkClaim | null = null): Promise<CognitionCommandView | null> {
-    let admittedClaim = initialClaim;
-    for (;;) {
-      const view = this.commandView(operationId);
-      if (view === null || view.finalResult !== null || Date.now() >= deadlineMs) {
-        return view;
-      }
-      const claim = admittedClaim ?? this.claimSpecific(operationId);
-      admittedClaim = null;
-      if (claim === null) {
-        return this.commandView(operationId);
-      }
-      const signal = AbortSignal.timeout(Math.max(1, deadlineMs - Date.now()));
-      await this.executeClaim(claim, signal);
-    }
   }
 
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean {

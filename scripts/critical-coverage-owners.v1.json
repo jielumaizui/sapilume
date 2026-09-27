@@ -347,12 +347,14 @@
     ]
   },
   "apps/core/src/platform/macos-real.integration.ts": {
-    "sourceSha256": "4a3bee95b84a6a9fa5b4c6a579258abc887682013f5ea0286cb90493053a25e0",
+    "sourceSha256": "6aa29759e4d5da87523372c3c635ba5dd24dd8557d60069eef233e680262adf2",
     "evidence": [
       {
         "path": "apps/core/src/platform/macos-real.integration.ts",
         "assertionMarkers": [
-          "await expect(store.read(service, 'acceptance')).resolves.toBe(secret);"
+          "await expect(store.read(service, 'acceptance')).resolves.toBe(secret);",
+          "await expect(coreOnly.inspect(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, connectorAccount)).resolves.toEqual({",
+          "await expect(coreOnly.inspect('com.sapilume.model.test', modelAccount)).resolves.toEqual({"
         ]
       }
     ]

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as waitForImmediate } from 'node:timers/promises';
 import { expect, vi } from 'vitest';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
@@ -23,9 +24,22 @@ export async function verifyMixedContextRetryRenewal(
       }).record,
   );
   const drain = async () => {
-    for (let pass = 0; pass < 20; pass += 1) {
-      if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] })) === 0) break;
-    }
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+        return core.stack.cognitionLexicalIndex.projectionStatus().isCurrent;
+      },
+      { timeout: 2_000, interval: 1 },
+    );
+  };
+  const awaitJudgment = async (evaluationId: string) => {
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+        return core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', evaluationId)?.state === 'AWAITING_JUDGMENT';
+      },
+      { timeout: 2_000, interval: 1 },
+    );
   };
   const recordCognition = async (index: number, cohort: string) => {
     vi.mocked(Date.now).mockReturnValue(Date.now() + 1_000);
@@ -53,6 +67,7 @@ export async function verifyMixedContextRetryRenewal(
     for (let pass = 0; pass < 6 && receipt.finalResult === null; pass += 1) {
       vi.mocked(Date.now).mockReturnValue(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      await waitForImmediate();
       receipt = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
     expect(receipt.finalResult).toBe(failure ? 'FAILED' : 'SAVED');
@@ -60,13 +75,16 @@ export async function verifyMixedContextRetryRenewal(
     return source.sourceId;
   };
   for (let index = 0; index < 13; index += 1) await recordCognition(index, 'training');
+  expect(core.stack.evolution.scanFeedback(Date.now()).state).toBe('SCANNED');
   const beforeRetry = core.stack.evolution.overview();
-  const retry = core.stack.evolution.createCognitionRetryEvaluation({
-    commandId: randomUUID(),
-    expectedCommandGeneration: beforeRetry.commandGeneration,
-    expectedBaselineRevision: beforeRetry.policy!.revision,
-  });
+  const candidates = core.stack.db.all<{ evaluationId: string; state: string }>(
+    "SELECT evaluation_id AS evaluationId, state FROM ev_evaluations WHERE programme_id = ? AND target = 'COGNITION_RETRY_BUDGET_V1'",
+    programmeId,
+  );
+  expect(candidates).toHaveLength(1);
+  const retry = candidates[0]!;
   expect(retry.state).toBe('PASS');
+  expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ?', retry.evaluationId)).toEqual({ count: 13 });
   const retryEvaluation = core.stack.db.get<{ revision: number }>('SELECT revision FROM ev_evaluations WHERE evaluation_id = ?', retry.evaluationId);
   if (retryEvaluation === undefined) throw new Error('mixed retry candidate missing');
   const mixed = core.stack.evolution.activateContext({
@@ -89,9 +107,7 @@ export async function verifyMixedContextRetryRenewal(
   expect(renewal).toMatchObject({ state: 'QUEUED' });
   if (renewal === undefined) throw new Error('mixed renewal missing');
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM ev_evaluation_units WHERE evaluation_id = ?', renewal.evaluation_id)).toEqual({ count: 25 });
-  for (let pass = 0; pass < 160; pass += 1) {
-    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] })) === 0) break;
-  }
+  await awaitJudgment(renewal.evaluation_id);
   expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', renewal.evaluation_id)).toEqual({
     state: 'AWAITING_JUDGMENT',
   });
@@ -155,14 +171,23 @@ export async function verifyMixedContextRetryRenewal(
   expect(core.stack.evolution.overview().policy?.state).toBe('SUSPENDED');
   expect(core.stack.evolution.snapshotContextPolicyForRun(Date.now())).toBeNull();
   for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'mixed-requalification');
-  let scanned = 0;
+  let expectedCursor = 0;
+  let expectedCount = 0;
+  for (let page = 0; page < 10; page += 1) {
+    const headers = core.stack.sourceEvidence.readEvolutionFeedbackHeaders(expectedCursor, 100);
+    expectedCount += headers.length;
+    expectedCursor = headers.at(-1)?.acceptedSeq ?? expectedCursor;
+    if (headers.length < 100) break;
+  }
+  expect(expectedCount).toBeGreaterThan(12);
+  let scanCursor = 0;
   for (let page = 0; page < 10; page += 1) {
     const result = core.stack.evolution.scanFeedback(Date.now());
     expect(result.state).toBe('SCANNED');
-    scanned += result.scanned;
+    scanCursor = result.cursor;
     if (result.scanned < 100) break;
   }
-  expect(scanned).toBeGreaterThan(12);
+  expect(scanCursor).toBe(expectedCursor);
   const suspended = core.stack.evolution.overview().policy!;
   const contextCut = core.stack.evolution.contextCutPreview(Date.now(), new Set(), null, suspended.updatedAtMs);
   expect(contextCut.state).toBe('READY');
@@ -175,9 +200,7 @@ export async function verifyMixedContextRetryRenewal(
     target: 'CONTEXT_SELECTION_V1',
     state: 'QUEUED',
   });
-  for (let pass = 0; pass < 160; pass += 1) {
-    if ((await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] })) === 0) break;
-  }
+  await awaitJudgment(requalification.evaluationId);
   expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', requalification.evaluationId)).toEqual({
     state: 'AWAITING_JUDGMENT',
   });
