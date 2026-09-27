@@ -916,3 +916,13 @@ C5现役Mac runner完整退出0，九格同次PASS，浏览器106 PASS/9条既�
 三条各从空隔离profile完整执行一次，新增总上限20次HTTP；不签供应商思维链/timeout费用封顶。原deadline、输入输出预算、repair次数不增加，不原样重复失败请求寻找绿色。review同时断言finding.reason为空，拒绝降级分析假绿；其余业务终态/模型身份/用量/inputDigest/次数断言保留。relevance的search/robots/fetch仍为明确合成fixture，绝不代签真实Tavily或公网。Chrome前置检查未连接，产品API验证不需要浏览器，不重启或读取现有标签页。
 
 当前三条结果均NOT_RUN。Tavily、Windows、真实用户仍暂缓；四个可选未配置consumer保持NOT_CONFIGURED，公网CC0源fake-IP DNS阻断不绕过。结果按此次完整脚本退出码记录，不借C5结果代签。
+
+### 17.33 C6 三条实际模型链结果（两通过、一失败）
+
+同一C6/B2，三脚本均已结束、自建临时根与Keychain已清理。本轮共7次实际HTTP：review 2、relevance 2、extraction 3，无新增Tavily/public fetch调用。没有追加原样重跑。
+
+- review退出0：opportunity `563c8ed7-f1b5-4895-99fc-bde94a2eed2f`，smoke一次HTTP200/10306ms且schemaIssues为空；业务一次HTTP200，settlement latency3019ms、usage229/208、exact模型身份；opportunity COMPLETED、attempt/settlement SENT、1 finding且reason=null。inputDigest=`8138c036bf08c0439aa438307b90b02dd92d623186ae725788f74a6267653fa3`。日志`/tmp/sapilume-p509-c6-review.log` SHA-256=`d0462781db26f802251cd56be032a8b4915106976c6508b1c474365c847efffa`。
+- relevance退出0：operation `5c3e0071-8131-4f12-bc02-c5fb7564eb69`，smoke一次29940ms；业务一次HTTP200，latency3032ms、usage249/271、exact模型身份；attempt SUCCEEDED/settlement COMPLETED，1个合成可读Web Source，真实模型SUPPORTS/COMPLETE，Cognition独立结算ADDRESSED/FULL_COVERAGE。日志`/tmp/sapilume-p509-c6-relevance.log` SHA-256=`ca3d1c81b14158fa8cb0d68cbea92de1d16e93c5414ef61ab20e34a7cfcdf389`。四次search/robots/fetch/usage均合成fixture，不是实际Tavily或公网证明。
+- extraction退出1：operation `4a1e481a-5b16-49a9-bb83-191698dde9cd`，smoke一次35482ms；两次业务HTTP200/finish_reason=stop（23786/23664ms，usage1406/756与1472/3444）。两响应都在`acceptableSourceKindIds`违反唯一性，收到路径+duplicate-values的单次repair后仍无效；编译候选映射在场、SourceKind枚举五值无重复，本地去重回归有效。最终operation failed、FAILED/MODEL_OUTPUT_INVALID、0提案，严格拒绝正确。日志`/tmp/sapilume-p509-c6-extraction.log` SHA-256=`4b0b9650cad43684ac62ba85adb8e954f8d3de81bc5bfecfc58243c85803c690`。这是已知约束再次被所选模型违反，不是通过另一处代码绕过；没有自动去重、放宽schema、提高attempt预算或借C5 PASS。未保留模型正文，不能进一步声称重复数组长度或供应商内部原因。
+
+三用途整体未通过，synthetic_remote保持IN_PROGRESS。当前没有由此证据支持的新增产品修补；继续验证这份严格拒绝无效输出的稳定代码及Mac分母，extraction真实服务非合规结果如实保持FAIL。最终本地/Mac门即使通过也不能改签该远端结果。
