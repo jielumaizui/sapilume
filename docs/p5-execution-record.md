@@ -1056,3 +1056,29 @@ Mac现役九格执行前计划绑定上述C8、蓝图 `fec9860d322344e843dc898e5
 固定九项：shared-preflight、core-lifecycle-search-safety、control-center-render-a11y，以及claude-code、codex、openclaw、hermes、opencode、cline。命令分母以C8 `scripts/p2-windows-ci-contract.mjs` 的 `P5_WINDOWS_PLATFORM_CELLS` / `WINDOWS_CI_SUITE_COMMANDS`、`scripts/p2-windows-shared-preflight.mjs` 和现役workflow为准；Core与Web在原core-lifecycle suite中分别结算，保留原portable/lifecycle/restore/package/diagnostics子门。入口为 `check:p2-windows-shared-preflight`、`check:p2-windows-ci <suite>`，原 `p2-windows-cell-process-owner.ps1` 管理安装/预检/浏览器/Agent/suite进程并生成清理证据。跨仓身份和standing先行检查。
 
 R1冻结后不改源码、测试、harness或阈值，不重试挑绿。失败保留原始结果，继续不依赖失败前提的可执行项；有真实失败前提的项记BLOCKED，全部结算后集中分析，再按必要canonical-owner修复形成新候选并重跑完整轮。六Agent必须证明P5 ContextPack/Exposure/handoff，探测到版本或普通contract通过不足以代签；Web单独证明受控render。此段只冻结范围，尚无Windows九项通过结论。P5其他轨、历史Mac结果和P2 standing保持各自证据边界。
+
+### 17.44 C8 Windows x64 R1 本机平台结果（2026-09-27）
+
+本轮按§17.43在同一产品C8 `5bec988e9cfa63f2778b86f47d0abc1fe4be5e69` / tree `fd95d47729cd3b75feb1996fe39c7a114d6372ac`、蓝图输入 `fec9860d322344e843dc898e5d2b9a64f9f46e48` 完成首轮结算。Windows 10 Pro 22H2 x64（19045.6466）、published Node24.19.0/pnpm10.30.3、隔离根与原参数保持冻结。可执行命令于22:56结束；受测两仓在22:56:59复核均干净。完整九项为 **1 PASS / 7 RED / 1 BLOCKED，整轮RED**，不形成Windows平台通过结论。
+
+| 固定cell | R1终态 | 原始事实 |
+|---|---|---|
+| shared-preflight | PASS | build/typecheck/source-quality/stable-runtime通过；bridge74、Core384（2条件SKIP）、serial launcher3、Control Center70、platform CLI80通过 |
+| core-lifecycle-search-safety | RED | 原Core专项154 PASS / 2 FAIL；judgment-routes两用例超过5000ms |
+| control-center-render-a11y | RED | component70 PASS；Playwright2 PASS / 16 FAIL，失败均在启动阶段缺少dist/stable-runtime，未到达对应页面断言 |
+| claude-code | RED | 原生2.1.231安装通过；connector40 PASS；Core138 PASS / 3 FAIL，judgment-feedback三个5000ms超时；原生P5交接覆盖不足 |
+| codex | RED | 原生0.146.0安装通过；connector65 PASS / 4 SKIP；Core374 PASS / 2 FAIL / 19 SKIP，judgment-feedback两个5000ms超时；原生P5交接覆盖不足 |
+| openclaw | RED | 原生2026.9.4安装通过；connector17 PASS；Core3181 PASS / 8 FAIL / 60 SKIP；原生P5交接覆盖不足 |
+| hermes | BLOCKED | 固定源码f8f43c9523、版本输出0.20.2后，安装未在900000ms内完成收尾与agent-cell证据；原生suite被安装前置阻塞 |
+| opencode | RED | 原生1.18.18安装通过；connector25 PASS；Core3180 PASS / 8 FAIL / 61 SKIP；原生P5交接覆盖不足 |
+| cline | RED | 原生3.0.61安装通过；connector23 PASS；Core3180 PASS / 8 FAIL / 61 SKIP；原生P5交接覆盖不足 |
+
+OpenClaw/OpenCode/Cline的八个Core失败相同：evolution-model-route-remote的1个2000ms waitUntil超时，evolution-retry的3个调度/终态断言失败（expected6/actual3及expectedFAILED/actualnull），global-wire-contract的4个Hive temporalValidity断言失败。重复分母不合并成新的覆盖量；后续原有30000ms全量用例时限不回填早先5000ms命令的RED。
+
+原core-lifecycle fail-fast之后未执行的七条原命令已在同候选继续完成，未重试原失败命令：Control Center component PASS、P5 Playwright RED、test:p2-portable RED、test:p2-lifecycle PASS（143 tests）、test:p2-restore PASS（Core164 PASS/1 SKIP、UI23 PASS、18 mutations killed）、test:p2-package PASS（85 tests、24 mutations killed）、test:p2-diagnostics PASS（Core48、UI23、43 mutations killed）。portable普通测试23+315+20 PASS/1 SKIP及浏览器5 PASS，但两条Windows SQL变异匹配目标过期使mutation预检RED，未把未执行变异记为捕获。Hermes独立connector12/12及覆盖率PASS，不能解除原生安装BLOCKED。
+
+跨仓静态standing PASS；其自测40 PASS / 1 FAIL / 0 SKIP。只读复核确认：standing Windows夹具仍创建P4输入；Hive Windows夹具未提供现役schema必需的nullable judgmentStandard字段；portable两个matcher仍匹配加入P5 WHERE条件之前的整段SQL；Windows suite仅先build，清理dist后未在P5浏览器命令前执行build:stable-runtime。六Windows native integration仍以探测/安装/修复或普通Hook证据为主，未覆盖设计要求的P5 ContextPack/Exposure/handoff；Mac专用handoff测试的Darwin守卫不能代签Windows。HTTP/feedback时限失败与Evolution调度断言的更深根因尚未证实，不放宽时限或归咎硬件。
+
+原23份cell阶段进程回执均cleanup PASS / activeAfterCleanup=0，唯一阶段超时为Hermes安装；8个cell finalizer只证明清理，失败组requiredStagesComplete=false不计通过。七条补充命令及Hermes独立命令的原Job Object回执也全部清理通过。无残留Sapilume计划任务，三个变异副本s2m-QohaNu/s2m-hj2N6N/s2m-QaSpHn已不存在；隔离安装与证据保留。两仓已恢复main；本结果只追加文档，没有修复候选源码或重跑挑绿。
+
+原始日志、现役process/filter/installation回执、实际调用脚本及文件SHA256SUMS归档于 `C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-R1-原始证据.zip`，SHA-256=`8ff8d9ab41e2688047cffd3cebcf43ebc3f488edf0efbd935705b7f799145cbd`；可读报告为同目录 `P5-09-Windows验证记录.md`。后续修复需回现役owner形成新候选并完整重验，不能把R1部分PASS拼接为通过；P5-09整体仍未闭合，本机结果不代签hosted CI、Mac、真实用户或发布。
