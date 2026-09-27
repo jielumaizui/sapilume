@@ -926,3 +926,11 @@ C5现役Mac runner完整退出0，九格同次PASS，浏览器106 PASS/9条既�
 - extraction退出1：operation `4a1e481a-5b16-49a9-bb83-191698dde9cd`，smoke一次35482ms；两次业务HTTP200/finish_reason=stop（23786/23664ms，usage1406/756与1472/3444）。两响应都在`acceptableSourceKindIds`违反唯一性，收到路径+duplicate-values的单次repair后仍无效；编译候选映射在场、SourceKind枚举五值无重复，本地去重回归有效。最终operation failed、FAILED/MODEL_OUTPUT_INVALID、0提案，严格拒绝正确。日志`/tmp/sapilume-p509-c6-extraction.log` SHA-256=`4b0b9650cad43684ac62ba85adb8e954f8d3de81bc5bfecfc58243c85803c690`。这是已知约束再次被所选模型违反，不是通过另一处代码绕过；没有自动去重、放宽schema、提高attempt预算或借C5 PASS。未保留模型正文，不能进一步声称重复数组长度或供应商内部原因。
 
 三用途整体未通过，synthetic_remote保持IN_PROGRESS。当前没有由此证据支持的新增产品修补；继续验证这份严格拒绝无效输出的稳定代码及Mac分母，extraction真实服务非合规结果如实保持FAIL。最终本地/Mac门即使通过也不能改签该远端结果。
+
+### 17.34 C6 最终本地与Mac正式run header
+
+受测行为保持C6 `3c9bc9de71e67298f6887f96e77b9427a46bf447` / tree `7bfe5e01a0b54186bddc89280c3616b98b75d6b2`，干净蓝图B3 `991a4daf4e920fcce5d4f150a3823ee0290b1642`，隔离受测worktree不混入主仓docs-only提交。产品全仓typecheck、source-quality、standing已通过；该候选根test/coverage正在顺序执行，最终不变量/restore/portable、根性能及Mac九格尚未取得结果。不把定向223项或C5结果视为这些门的替代。
+
+Mac现役plan退出0，摘要`sha256:1c082fa367565089e390f900a6a1be21b4c635fa56a130a226cfe0c6d7ff4ce5`；ARM64/macOS15.7.4/build24G517/UID501。九格为shared-preflight、core-lifecycle-search-safety、control-center-render-a11y、Claude Code、Codex、OpenClaw、Hermes、OpenCode、Cline，精确原生版本及锁定工具链沿§17.25。专用临时根`/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p509c6a1`、其下`isolated-test.keychain-db`与`gui/501/com.sapilume.core.test.p509c6a1`执行前均不存在（launchctl查询退出113）。原隔离Agent安装根和Playwright缓存沿原计划。按本轮必要隔离对象授权，在本地回归完成后执行同一digest；现役runner负责正常/失败/信号退出清理。不触碰当前用户Keychain/profile，不执行Windows、Tavily、真实用户、push、cutover或release。
+
+串行隔离构建/性能/Mac浏览器阶段，避免并发重建dist或测量竞争造成假红；任何新行为代码变更必须停止当前候选并重新评估受影响分母。真实模型extraction的FAIL独立保留，最终本地/Mac通过也不宣称P5-09整体闭合。
