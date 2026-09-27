@@ -1,9 +1,9 @@
 # Sapilume P5 执行记录
 
-> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0051 / CONNECTOR_V15`
+> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0052 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_IN_PROGRESS","migrationRange":"0001-0051","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
+{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_IN_PROGRESS","migrationRange":"0001-0052","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 > 本文件记录 P5 产品施工的实际进度与本地证据。设计真值为桌面蓝图中的 P5 详细设计，执行顺序为 P5 实施计划；蓝图 manifest 是跨仓 standing owner。本文件不把计划、文件存在、局部测试或用户对 P4-09 的入口裁决写成 P5 功能完成证据。
@@ -1008,3 +1008,9 @@ Change ledger：复用UC profile.adapterKind与limits，新增0052扩展真实�
 真实浏览器模型设置12/12 PASS（含3协议×2模式保存/连接测试/激活/刷新和独立Embedding/Reranker/备用模型）；UI单测42 PASS。新增及受影响变异合计12/12实杀，覆盖认证、持久化关闭、完整Schema、缓存用量、单答案、输入预算、引用、响应模型和发送目标。typecheck、format/lint/source-quality、静态全局不变量、standing/restore分类脚本测试通过；schema分类仍为190对象/233索引与trigger。所有被替代LLM生产路径和临时structured-json-request归零，没有保留双解析或fallback；现役EvidenceAnswer adapter版本升至v2，不借旧资格回执。新协议只扩现役profile，无新通用状态机。未改性能owner/阈值，本次不冒充重跑无变更的完整性能组合门。
 
 至此是本地实现和完整回归通过，尚不是C7远端/平台PASS。下一步在干净C7上新建专用Keychain/data、复验三协议Extraction及review/relevance，再以独立新digest执行Mac九格。旧C6平台/模型结果保持历史，Tavily/真实用户/Windows暂缓；没有push/cutover/release。
+
+### 17.40 C7真实模型结果及C8文档投影修正
+
+C7 `42fdede61603c4dc5a7230580c88484b3f76d361` / tree `edf71a7984dc52e4ec87d5009759855e61185b24`、蓝图输入 `c06f58bbdc628475259776357acbf8c34e4bdb5f`在干净隔离checkout完成三协议Extraction、Review、Relevance真实模型HTTP整链5/5 PASS。官方DeepSeek deepseek-flash / JSON模式；Messages使用其Anthropic兼容入口，不是Claude服务验证。Responses首次作者关系校验失败，原有一次repair后通过，保留两次用量；其余4格一次业务请求。5次smoke、6次业务请求，五个隔离data/Keychain清理确认。Relevance搜索/网页是合成fixture，不能代表Tavily。完整操作ID、用量、日志hash见蓝图`04-P5执行证据/P5-09/p5-09-c7-model-result.md`。
+
+随后跨仓standing实际门发现本文件顶部投影仍为0051，其他入口/代码已0052；C7 Mac尚未执行。修正顶部两处投影，新增C8文档候选，不改变任何源码、测试或工具链。现役docs-only descendant只接受本文件追加，不能用它掩盖顶部修改，因此以C8重新绑定真实模型与Mac证据；不改规则、不借旧结果。Mac首次plan因缺少显式headers环境变量退出，未创建任何系统对象；后续补齐同一已验证headers和浏览器缓存路径，不修改runner。
