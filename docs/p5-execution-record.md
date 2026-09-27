@@ -838,3 +838,11 @@ Mac 固定九格仍为 §17.12 的完整分母，从 0/9 开始。macOS 15.7.4/2
 | `sapilume-p509-sf-relevance.mjs` | `8d42ddcad5d1c5883871be2c335026638e432101f8f245ae14146f53a1e8a7ff` | HTTP gap/query/grant/search→合成Web Source→真实模型relation→独立gap结算；3次smoke+1次用途 |
 
 总计最多20次HTTP，不签供应商推理及超时费用封顶。relevance 的 search/robots/fetch 是明确合成transport，不是实际 Tavily 或公开网站通过；gap 依真实关系类别独立结算，不强行改为 ADDRESSED。四个当前未配置模型consumer保持 NOT_CONFIGURED。web-access 前置检查此次 Chrome 未连通；无需浏览器的产品API验收不读取标签页或重启Chrome。Tavily、Windows、真实用户验收仍按用户要求暂缓，所选公开CC0源的 fake-IP DNS 阻断不绕过。当前三链均 NOT_RUN，不把旧诊断或旧候选结果拼接为 PASS。
+
+### 17.26 C5 首轮模型结果与一次 review 原范围复测 header
+
+§17.25 中 extraction 原完整HTTP脚本退出0：初始 `PROCESSING`、两个用途请求分别约21.521/22.019秒，没有8秒中止。首响应重复 SourceKind 仍被严格schema拒绝，单次repair后同一operation completed、1个合法Workshop提案、`SAVED_WITH_LIMITS/JUDGMENT_STANDARD_PROPOSAL_DEFERRED`；两attempt用量1282/837与1348/787、模型身份已知，smoke另一次13.605秒。operation `77de2f15-70d9-4f8d-9916-5d75f2a2c1f9`，冻结input digest `31e93fb1a94bfa94fd09399e4d1ae024c45b2f91b092b55db37d7206652b6261`。
+
+review 首轮退出1于 SMOKE，`MODEL_REQUEST_TIMEOUT/the model call deadline has passed`；尚未形成复盘业务receipt，不能记PASS。代码检查确认smoke总deadline取profile的60000ms，独立signal未连接HTTP8秒观察窗口。首轮脚本catch未输出networkEvents，无法判断超时之前是否经历HTTP响应/repair，也不能推断供应商根因或精确费用。只为失败分支补充既有无正文networkEvents输出，未改变产品、请求、超时、重试预算或验收断言；脚本新SHA-256 `546e31a1daac09ac281edf6c3b3ddfa8cd8b6a3375fecc3c9ef38ef1a1815f02`。继续同C5/B1完整重跑review一次，新增至多3次smoke+1次用途请求，本轮总声明上限由20扩为24次HTTP；失败历史保留，不无限重试或提高deadline。
+
+relevance 原完整HTTP脚本退出0：operation `7658dab4-13ae-4e44-a91d-91c88840dafb`，smoke一次7.906秒、实际模型一次4.229秒。原attempt SUCCEEDED、结算COMPLETED，input/output243/48、latency4229ms、exact模型身份；1个可读合成Web Source，真实模型返回SUPPORTS/COMPLETE，Cognition独立结算gap ADDRESSED/FULL_COVERAGE。合成search/fetch四次只来自fixture，不发送实际Tavily。三条脚本使用专用临时数据根，extraction/review失败/relevance退出后清理；与Mac浏览器阶段并行但隔离对象不交叉，Mac最终状态另行记录。
