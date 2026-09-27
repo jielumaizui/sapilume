@@ -846,3 +846,9 @@ Mac 固定九格仍为 §17.12 的完整分母，从 0/9 开始。macOS 15.7.4/2
 review 首轮退出1于 SMOKE，`MODEL_REQUEST_TIMEOUT/the model call deadline has passed`；尚未形成复盘业务receipt，不能记PASS。代码检查确认smoke总deadline取profile的60000ms，独立signal未连接HTTP8秒观察窗口。首轮脚本catch未输出networkEvents，无法判断超时之前是否经历HTTP响应/repair，也不能推断供应商根因或精确费用。只为失败分支补充既有无正文networkEvents输出，未改变产品、请求、超时、重试预算或验收断言；脚本新SHA-256 `546e31a1daac09ac281edf6c3b3ddfa8cd8b6a3375fecc3c9ef38ef1a1815f02`。继续同C5/B1完整重跑review一次，新增至多3次smoke+1次用途请求，本轮总声明上限由20扩为24次HTTP；失败历史保留，不无限重试或提高deadline。
 
 relevance 原完整HTTP脚本退出0：operation `7658dab4-13ae-4e44-a91d-91c88840dafb`，smoke一次7.906秒、实际模型一次4.229秒。原attempt SUCCEEDED、结算COMPLETED，input/output243/48、latency4229ms、exact模型身份；1个可读合成Web Source，真实模型返回SUPPORTS/COMPLETE，Cognition独立结算gap ADDRESSED/FULL_COVERAGE。合成search/fetch四次只来自fixture，不发送实际Tavily。三条脚本使用专用临时数据根，extraction/review失败/relevance退出后清理；与Mac浏览器阶段并行但隔离对象不交叉，Mac最终状态另行记录。
+
+### 17.27 C5 review 验收断言纠正与完整重跑 header
+
+§17.26 第二轮退出1：smoke一次HTTP200/19.998秒，review一次HTTP200/12.104秒；opportunity `09b9c060-9888-4999-8340-26a1cfdeb33b` 已COMPLETED、modelAttemptState SENT、1个finding、已知用量180/1477和latency12111ms。失败在测试末尾：脚本错把relevance settlement的COMPLETED断言用于review。现役 `judgment-review-work.ts` 明确把成功模型outcome映射为SENT，`cognition-judgment-review-store.ts` 的settlement仅允许SENT/SENT_UNKNOWN；业务状态、模型outcome与durable-send状态不可混用。原结果仍是退出1，不能事后改签PASS。
+
+只修正临时验收脚本为原owner合同SENT，并在无正文输出中显式显示modelSettlementState；原COMPLETED opportunity、SENT attempt、finding、exact identity/inputDigest、整数usage/latency/settled timestamp及实际请求次数断言全部保留。新脚本SHA-256 `85c07646ba0951d89b34a216e105f3e5521f58f32ec5b0cf2c51d3777f868773`。不改C5产品或测试源码、不借另一个owner状态强行改产品。修正后从空隔离profile重跑完整review一次，仍使用同B1与原60000ms profile/现役业务deadline；新增最多4次HTTP，本轮累计声明上限28。此为修正确定的验收脚本错误后的重跑，不是对首次timeout无限重试；新的完整终态另记。
