@@ -1044,3 +1044,15 @@ Mac现役九格执行前计划绑定上述C8、蓝图 `fec9860d322344e843dc898e5
 执行日志`/tmp/sapilume-p509-c8-mac-execute.log` SHA-256=`5da78b1c7eda616c64bc1de7daa0af975ff0adeb367fe44f6ecfd89fed92e46e`；计划日志`/tmp/sapilume-p509-c8-mac-plan.log` SHA-256=`f54907c3c1c7388ecc474dea581fbaa9f9edab52bdb0792082e5e43ac3199613`。受测checkout保持干净，专用root及其Keychain已确认不存在，launchctl print专用gui/501服务返回113/不存在。授权的隔离Agent安装缓存保留。
 
 本次三协议接入及Web格式选项、本地全仓回归、同候选真实模型5格与Mac9格完成。TDD用于请求/返回/安全边界红绿验证，深模块设计用于收敛到一个无状态协议client，原领域校验与授权/预算owner保持不变；不叠加fallback或修剪非法模型输出。最终文档后继只追加本文件，不修改候选源码。Gemini原生接口排除；Tavily、Windows、真实用户按用户要求暂缓，其他未配置用途不借签远端PASS。P5-09整体未闭合，未push/cutover/release。
+
+### 17.43 C8 Windows x64 R1 本机平台运行范围（2026-09-27）
+
+用户在本轮确认P5-09 Windows完整九项范围并授权所有必要权限，恢复此前暂缓的Windows轨。本轮使用合成内容与独立profile，在Windows 10 Pro 22H2 x64（19045.6466）执行现役Windows平台命令；不把本机结果记为GitHub hosted CI。授权来源为当前会话的“确认，并授权所有必要权限”。
+
+受测产品C8 `5bec988e9cfa63f2778b86f47d0abc1fe4be5e69` / tree `fd95d47729cd3b75feb1996fe39c7a114d6372ac`，平台输入蓝图 `fec9860d322344e843dc898e5d2b9a64f9f46e48`。当前产品main的文档后继不混入受测checkout。运行准备开始于2026-09-27 20:53 +08:00；正式命令时间、exit code和进程清理由原命令日志及Job Object owner回执记录。
+
+隔离根为 `D:\SapilumeValidation\P5-09-C8-Win10-R1`，每个suite独立RUNNER_TEMP、USERPROFILE、APPDATA/LOCALAPPDATA、TEMP/TMP、SAPILUME_DATA_DIR及六Agent profile。只使用现有Chrome/Playwright程序，不接入用户浏览器数据。锁定published Node 24.19.0 / pnpm 10.30.3，显式提供已校验runtime archive、headers archive和node.lib。六Agent按C8现役audited installer锁定版本与安装树；缺失、安装失败或原生路径未执行不得记PASS。
+
+固定九项：shared-preflight、core-lifecycle-search-safety、control-center-render-a11y，以及claude-code、codex、openclaw、hermes、opencode、cline。命令分母以C8 `scripts/p2-windows-ci-contract.mjs` 的 `P5_WINDOWS_PLATFORM_CELLS` / `WINDOWS_CI_SUITE_COMMANDS`、`scripts/p2-windows-shared-preflight.mjs` 和现役workflow为准；Core与Web在原core-lifecycle suite中分别结算，保留原portable/lifecycle/restore/package/diagnostics子门。入口为 `check:p2-windows-shared-preflight`、`check:p2-windows-ci <suite>`，原 `p2-windows-cell-process-owner.ps1` 管理安装/预检/浏览器/Agent/suite进程并生成清理证据。跨仓身份和standing先行检查。
+
+R1冻结后不改源码、测试、harness或阈值，不重试挑绿。失败保留原始结果，继续不依赖失败前提的可执行项；有真实失败前提的项记BLOCKED，全部结算后集中分析，再按必要canonical-owner修复形成新候选并重跑完整轮。六Agent必须证明P5 ContextPack/Exposure/handoff，探测到版本或普通contract通过不足以代签；Web单独证明受控render。此段只冻结范围，尚无Windows九项通过结论。P5其他轨、历史Mac结果和P2 standing保持各自证据边界。
