@@ -952,3 +952,23 @@ Mac现役plan退出0，摘要`sha256:1c082fa367565089e390f900a6a1be21b4c635fa56a
 只读补查：现役authorizePublicHttpsUrl对`creativecommons.org`、`raw.githubusercontent.com`、`www.rfc-editor.org`三主机均返回PUBLIC_WEB_DNS_REJECTED，HTTP未发；未改DNS或绕过SSRF，不泛化成所有公网origin均不可达。日志`/tmp/sapilume-p509-c6-public-dns-preflight.log` SHA-256=`9c700e745dad40abaa26c23a491aeb3a3701589ec90bd5f6f3e7370d58320648`。Tavily仍未调用。
 
 同日核对[硅基流动官方Chat Completions说明](https://docs.siliconflow.cn/docs/api/chat-completions-post)：接口提供json_schema，但对模型支持有条件限定；所查文档未给出DeepSeek-V4-Flash对uniqueItems等关键字的逐项能力矩阵。因此只能确认本次实测违反唯一性，不能断言该模型永久不支持或推断供应商内部解码原因。官方也明确max_tokens不含思维链，故既有“请求次数有界、不签总计费封顶”边界保持。此次文档查询未新增模型请求、未读取账户或用户内容。
+
+### 17.36 C6 Mac ARM64正式九格同次通过
+
+系统2026-09-27 17:21，§17.34的现役runner完整退出0：同一C6 `3c9bc9de71e67298f6887f96e77b9427a46bf447` / tree `7bfe5e01a0b54186bddc89280c3616b98b75d6b2`、干净蓝图B3 `991a4daf4e920fcce5d4f150a3823ee0290b1642`、digest `sha256:1c082fa367565089e390f900a6a1be21b4c635fa56a130a226cfe0c6d7ff4ce5`，Mac ARM64 **9/9 PASS**。不是旧C5结果拼接，也没有为本轮九格追加重跑。
+
+| 固定cell | 本轮结果 |
+| --- | --- |
+| shared-preflight | PASS，5项 |
+| core-lifecycle-search-safety | PASS，38项 |
+| control-center-render-a11y | PASS，完整106 PASS/9条既有Windows条件SKIP，11.6分钟 |
+| Claude Code 2.1.231 | PASS |
+| Codex 0.147.0 | PASS |
+| OpenClaw 2026.9.4 | PASS |
+| Hermes 0.20.0 | PASS |
+| OpenCode 1.18.18 | PASS |
+| Cline 3.0.61 | PASS |
+
+完整日志`/tmp/sapilume-p509-c6-mac-execute.log` SHA-256=`2c735cd8c2c76a4cd496bb6148786a890199b3dc20282b8ab1c4d770d833caee`。退出后专用根`sapilume-macos-real-p509c6a1`及其中Keychain均不存在，`launchctl print gui/501/com.sapilume.core.test.p509c6a1`退出113（无该服务）；三个模型脚本的临时根清单为空。原六Agent隔离安装根保留以供后续独立平台使用，不删除用户数据，不触碰当前用户profile或login Keychain。
+
+本轮允许范围结果：合同族根因统一修复、本地整仓test/coverage及受影响静态门通过、C6 Mac九格通过；实际review/relevance HTTP PASS；实际extraction因两次重复SourceKind被严格拒绝而FAIL，未追加模型调用、未借本地或旧候选结果签远端。三候选公网origin仍DNS防护阻断。Tavily、Windows与真实用户继续按用户要求暂缓，四个可选用途NOT_CONFIGURED；P5-09整体和platform跨平台track仍IN_PROGRESS。没有push、cutover、release。后续若只改变隔离验证的模型配置而无代码变化，不因此重跑无变更的Mac；若发现并修复行为代码，则按实际影响重新冻结候选与平台回执。
