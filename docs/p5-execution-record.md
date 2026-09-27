@@ -936,3 +936,19 @@ Mac现役plan退出0，摘要`sha256:1c082fa367565089e390f900a6a1be21b4c635fa56a
 串行隔离构建/性能/Mac浏览器阶段，避免并发重建dist或测量竞争造成假红；任何新行为代码变更必须停止当前候选并重新评估受影响分母。真实模型extraction的FAIL独立保留，最终本地/Mac通过也不宣称P5-09整体闭合。
 
 执行范围修正：C5→C6生产差异仅为`cognition-prompt-builder`、`model-output-schema`、`openai-compatible-adapter`及`cognition-model-port`内的静态校验消息/smoke取时；没有修改存储、schema、恢复、导出、Source查询或调度实现。依据用户要求避免无信息增益的整套重复，C6最终回归固定为根test、根coverage、全仓typecheck/source-quality/standing、静态全局不变量自测与实检、Mac现役完整九格，并保留本轮223项定向合同/HTTP/结算证据及三条真实模型结果。不再重复30万Source等完整根performance、restore/portable独立组合门、整套566变异；此前“尚未取得结果”不改签PASS，C5这些结果只属历史。全量浏览器由Mac九格的现役入口完整执行，不额外先跑同一E2E一遍。本次只完成受影响回归及Mac分母，不据此关闭P5-09其他独立轨道。
+
+### 17.35 C6 本地回归完成与外部证据边界
+
+系统2026-09-27 17:06，C6根test及根coverage均完整退出0：Core 397文件2713 PASS、23文件430项既有条件SKIP；Control Center 86文件539 PASS，其余workspace包通过。关键覆盖率门30个可执行替代owner通过；全仓typecheck/source-quality/standing通过；静态全局不变量28项自测与实检通过。没有宣称C6运行过完整performance或566全套变异。Mac随后按§17.34同一计划开始，结果尚待runner完整退出。
+
+| `/tmp/`日志 | SHA-256 |
+| --- | --- |
+| `sapilume-p509-c6-root-test.log` | `7b4c279f1d3049f9ba2da3fe4cdb6ae1532f58e31e96cf62b9e1c86f7a380594` |
+| `sapilume-p509-c6-coverage.log` | `d28db352835f67ff21cc15bd68537325956fdb48cfa6e6a5065f44fd73a29367` |
+| `sapilume-p509-c6-typecheck-final.log` | `ae6b20848bc576eae8d32306c865a6addf516dfc1dca98f487638531afc61517` |
+| `sapilume-p509-c6-quality-final.log` | `c1f684ec6599b3f6c17a42c698531b62491a6201bb17c05fd759b546cf13c081` |
+| `sapilume-p509-c6-static-invariants.log` | `079adc8c744cce71a103a99888036a26c81ecd20a6e1c3aabaa54dac85ec7289` |
+
+只读补查：现役authorizePublicHttpsUrl对`creativecommons.org`、`raw.githubusercontent.com`、`www.rfc-editor.org`三主机均返回PUBLIC_WEB_DNS_REJECTED，HTTP未发；未改DNS或绕过SSRF，不泛化成所有公网origin均不可达。日志`/tmp/sapilume-p509-c6-public-dns-preflight.log` SHA-256=`9c700e745dad40abaa26c23a491aeb3a3701589ec90bd5f6f3e7370d58320648`。Tavily仍未调用。
+
+同日核对[硅基流动官方Chat Completions说明](https://docs.siliconflow.cn/docs/api/chat-completions-post)：接口提供json_schema，但对模型支持有条件限定；所查文档未给出DeepSeek-V4-Flash对uniqueItems等关键字的逐项能力矩阵。因此只能确认本次实测违反唯一性，不能断言该模型永久不支持或推断供应商内部解码原因。官方也明确max_tokens不含思维链，故既有“请求次数有界、不签总计费封顶”边界保持。此次文档查询未新增模型请求、未读取账户或用户内容。
