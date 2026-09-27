@@ -822,3 +822,19 @@ schema 51 同步 fresh/upgrade、portable archive target/classification 与现�
 | `sapilume-p509-portable-final4.log` | `f1e347583fbf1566f7cf45b9bdbab34702f1f77fa43316bd823d2717f0a2b139` |
 | `sapilume-p509-performance-r3.log` | `5f559731360b01a418b21194b52292e6b654d01294096d36a7b1806b8498cae3` |
 | `sapilume-p509-invariants-final4.log` | `53a640663daa651c079c9d3195c00821399e1ab3ca4e486b1572b493b8c75aeb` |
+
+### 17.25 C5 Mac 与三条合成模型 HTTP 链重验 run header（结果待执行）
+
+2026-09-27。本轮行为候选固定为 C5 `ea3597804ad17c6c8207bf6b354b59ec7b55f57d` / tree `324b6ed440ff4ff74c3bf6421194d9acd4f3b66e`，干净蓝图 B1 `028a2c000ec8c6926b020906f6720b44c965fc11`。隔离受测 checkout 为 `/Users/zhuwei/.codex/worktrees/p5-09-macos-candidate/sapilume`，已切换到该 SHA 并完成锁定工具链 build；本 header 只在主仓形成 docs-only 后继。跨仓 standing 已通过：预检初稿将同一文档重复登记到 platform/synthetic_remote，检查正确拒绝；现在远程轨保持未运行且无借用证据，历史回执不改写。
+
+Mac 固定九格仍为 §17.12 的完整分母，从 0/9 开始。macOS 15.7.4/24G517、ARM64、UID501；Node24.19.0/pnpm10.30.3、原发布档案和六个独立原生安装版本均沿 §17.12。计划摘要 `sha256:db84c5b73039a6ebad71488964cce3583a3543fc69363d241223bd9e97eed8b9`。专用临时根 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p509c5a1`，Keychain 为其下 `isolated-test.keychain-db`，launchd target `gui/501/com.sapilume.core.test.p509c5a1`；两对象执行前不存在。原生安装根仍为 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-agents-1n3w7lto`，Playwright 缓存 `/Users/zhuwei/Library/Caches/ms-playwright`。第一次 plan 因缺少显式 `SAPILUME_VERIFIED_HEADERS_ARCHIVE` 在执行前失败；补齐同一已校验 headers 路径后的现役 plan 退出0。按用户对本轮必要隔离权限的授权执行现役 runner，不触碰现有 Agent profile 或登录 Keychain。
+
+三条模型链各执行一次，均先断言干净 C5。唯一实际模型 destination 为 `https://api.siliconflow.cn/v1/chat/completions`、模型 `deepseek-ai/DeepSeek-V4-Flash`；凭据只从已授权环境读取并存专用临时 Keychain，不输出。每条脚本以系统临时目录下 `sapilume-p509-sf-extraction-`、`sapilume-p509-sf-review-`、`sapilume-p509-sf-relevance-` 前缀创建唯一 Core 数据根及其内 `isolated.keychain-db`，只含合成内容，finally 关闭 Core、删除该 Keychain 与自建临时根。profile smoke/激活后，exact grant 绑定该 profile generation、destination fingerprint、LLM role 和单个目的。网络观察仅记录状态/耗时及无正文诊断，不替换真实模型响应。
+
+| 脚本 `/tmp/` | SHA-256 | 完整链与最大发送数 |
+| --- | --- | --- |
+| `sapilume-p509-sf-extraction.mjs` | `1f2df4b21d5e13433d864f07c019808c05fc9a60c8448e471960206ce784c9a1` | 三个独立合成 USER episode→HTTP DISTILL→同 operation 完成→合法 Workshop-only 标准提案；3次smoke+9次用途 |
+| `sapilume-p509-sf-review.mjs` | `c90f55f483320edf21334a75e56d0b82b412ef1d186933adafe176d7a1401b3d` | 标准/反馈→HTTP prepare/render/answer→Source→MODEL→finding与已知模型结算；3次smoke+1次用途 |
+| `sapilume-p509-sf-relevance.mjs` | `8d42ddcad5d1c5883871be2c335026638e432101f8f245ae14146f53a1e8a7ff` | HTTP gap/query/grant/search→合成Web Source→真实模型relation→独立gap结算；3次smoke+1次用途 |
+
+总计最多20次HTTP，不签供应商推理及超时费用封顶。relevance 的 search/robots/fetch 是明确合成transport，不是实际 Tavily 或公开网站通过；gap 依真实关系类别独立结算，不强行改为 ADDRESSED。四个当前未配置模型consumer保持 NOT_CONFIGURED。web-access 前置检查此次 Chrome 未连通；无需浏览器的产品API验收不读取标签页或重启Chrome。Tavily、Windows、真实用户验收仍按用户要求暂缓，所选公开CC0源的 fake-IP DNS 阻断不绕过。当前三链均 NOT_RUN，不把旧诊断或旧候选结果拼接为 PASS。
