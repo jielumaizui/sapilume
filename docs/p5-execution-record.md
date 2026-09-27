@@ -900,3 +900,19 @@ C5现役Mac runner完整退出0，九格同次PASS，浏览器106 PASS/9条既�
 先红证据：`/tmp/sapilume-p509-c6-family-red.log`为11 FAIL/1 PASS（10类修复提示+系统时间），SHA-256=`c0fad585ced71e05e2aa2389a44c3880ffed6763597f6ce8a8d0327d9e89acd7`；`/tmp/sapilume-p509-c6-judgment-contract-red.log`为4 FAIL/16 PASS，SHA-256=`0833d8ba4149f8d39f15ae8fbbf84d63f1b407ce886b7cafcbddaa4c4e927a8c`。统一修复后的14文件180项全通过（含三个review HTTP分支），`/tmp/sapilume-p509-c6-batch-chain.log` SHA-256=`bdcf63b2cab02997128fd33e01e07d755222bd31267b0d76d9ad0a8b16ad80f8`；额外late/search/settlement两个文件43项通过。Core build、strict typecheck、source-quality通过；源码质量初轮拒绝未格式化spy链、二轮拒绝189字符description，均按原阈值纠正。没有运行新的全量performance/Mac门，没有因此产生真实模型费用。
 
 必须删除的旧路径及归零：旧仅duplicate-values的单项conditional由同一adapter静态映射替代；旧宽review/relevance输出schema原地替代；smoke函数中的1700000000000固定时间已归零；topic匿名custom补成固定安全原因。未增加fallback、第二owner、通用校验框架、表或迁移。测试中历史/边界固定时间仍属必要fixture，不误删。已有C5日志只保留历史，不替代C6候选；下一步冻结此次修复，再先验证真实模型三条HTTP关键链，最后在稳定候选完成全量本地与Mac验收。
+
+### 17.32 C6 三条真实模型合成HTTP链 run header
+
+2026-09-27（系统时间）。候选C6=`3c9bc9de71e67298f6887f96e77b9427a46bf447` / tree=`7bfe5e01a0b54186bddc89280c3616b98b75d6b2`；蓝图B2=`749bd06c8a0767cf736917ce3f029fab64e333fb`。隔离checkout沿原`/Users/zhuwei/.codex/worktrees/p5-09-macos-candidate/sapilume`，脚本必须断言候选SHA与干净工作树。主仓仅追加此docs-only header。蓝图310项hash核验及跨仓standing通过；完整本地/Mac尚未运行。
+
+目的、授权与临时对象沿§17.25：唯一actual destination为硅基流动`https://api.siliconflow.cn/v1/chat/completions`、模型`deepseek-ai/DeepSeek-V4-Flash`，凭据只从授权环境传入；每条脚本独立创建系统临时目录中`sapilume-p509-sf-extraction-`、`sapilume-p509-sf-review-`或`sapilume-p509-sf-relevance-`根及其下`isolated.keychain-db`，只含合成内容，finally关闭Core并清理自建Keychain/目录。三个exact purpose grant与profile generation/destination绑定，不使用当前用户profile/内容。
+
+| `/tmp/`脚本 | SHA-256 | 本轮新增最大发送 |
+| --- | --- | --- |
+| `sapilume-p509-sf-extraction.mjs` | `3d4f427baa0ffd5fbfda4608d80a11e6faf8fec8512a0b25db86de74e17d5113` | 3 smoke + 9 extraction |
+| `sapilume-p509-sf-review.mjs` | `a8f7fb78cbc8766a9b2bad70c8db1cc6b4e56d457e4d8c35b651b4e6ad6e30dc` | 3 smoke + 1 review |
+| `sapilume-p509-sf-relevance.mjs` | `1a562c2b0f8a04780a428c0667a2be749d5788c138b06caa2f35817ed5e3fb1d` | 3 smoke + 1 relevance |
+
+三条各从空隔离profile完整执行一次，新增总上限20次HTTP；不签供应商思维链/timeout费用封顶。原deadline、输入输出预算、repair次数不增加，不原样重复失败请求寻找绿色。review同时断言finding.reason为空，拒绝降级分析假绿；其余业务终态/模型身份/用量/inputDigest/次数断言保留。relevance的search/robots/fetch仍为明确合成fixture，绝不代签真实Tavily或公网。Chrome前置检查未连接，产品API验证不需要浏览器，不重启或读取现有标签页。
+
+当前三条结果均NOT_RUN。Tavily、Windows、真实用户仍暂缓；四个可选未配置consumer保持NOT_CONFIGURED，公网CC0源fake-IP DNS阻断不绕过。结果按此次完整脚本退出码记录，不借C5结果代签。
