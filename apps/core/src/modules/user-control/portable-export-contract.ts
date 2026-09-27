@@ -1,3 +1,5 @@
+import type { ModelAdapterKind } from './user-control-contract.js';
+
 /** The non-secret UserControl facts allowed in a portable archive. */
 export interface PortableUserControlUser {
   readonly userId: string;
@@ -10,7 +12,7 @@ export interface PortableUserControlUser {
 export interface PortableModelProfileCandidate {
   readonly profileId: string;
   readonly modelRole: 'LLM' | 'EMBEDDING' | 'RERANKER';
-  readonly adapterKind: 'OPENAI_COMPATIBLE';
+  readonly adapterKind: ModelAdapterKind;
   readonly endpointUrl: string;
   readonly modelId: string;
   readonly destinationJsonUtf8: string;

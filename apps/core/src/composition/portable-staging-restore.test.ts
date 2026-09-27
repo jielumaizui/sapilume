@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs';
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cognition-portable-export-repository.js';
+import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
+import { freezeModelDestination } from '../modules/user-control/user-control-contract.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
 import { SqliteSourceEvidencePortableExportRepository } from '../adapters/sqlite/source-evidence-portable-export-repository.js';
 import { portableSourceStableOriginKey } from '../adapters/sqlite/source-evidence-portable-restore-repository.js';
@@ -37,6 +39,75 @@ function exportRunner(admissionGate: ApplicationAdmissionGate): DurableWorkRunne
 }
 
 describe('portable staging restore', () => {
+  it.each(['OPENAI_COMPATIBLE', 'OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES'] as const)(
+    'round trips %s and JSON mode only as an untrusted candidate',
+    async (adapterKind) => {
+      const sourceDataDir = temporaryDirectory();
+      const sourceDatabase = databaseAt(join(sourceDataDir, 'sapilume.db'));
+      runMigrations(sourceDatabase, defaultMigrationsDir);
+      sourceDatabase.run("INSERT INTO uc_users VALUES ('archive-user', 'en', 'done', 1, 1)");
+      const endpointUrl = 'https://models.example/request';
+      const limits = { kind: 'LLM' as const, inputBudgetTokens: 8192, outputBudgetTokens: 2048, timeoutMs: 30000, structuredOutput: 'json_object' as const };
+      new SqliteModelProfileRepository(sourceDatabase).insertProfile({
+        profileId: 'profile-1',
+        role: 'LLM',
+        adapterKind,
+        endpointUrl,
+        modelId: 'exact-model',
+        destination: freezeModelDestination(endpointUrl)!,
+        limits,
+        credentialRef: 'private-ref',
+        credentialFingerprint: 'private-fingerprint',
+        capabilityFingerprint: 'private-capability',
+        state: 'active',
+        generation: 4,
+        createdAtMs: 1,
+        updatedAtMs: 2,
+      });
+      const admissionGate = new ApplicationAdmissionGate();
+      const exporter = new PortableArchiveExportCoordinator({
+        liveDatabase: sourceDatabase,
+        operationStore: new SqlitePortableArchiveOperationRepository(sourceDatabase),
+        admissionGate,
+        durableWorkRunner: exportRunner(admissionGate),
+        dataDir: sourceDataDir,
+        sqliteBusyTimeoutMs: 1000,
+        nowMs: () => 10,
+      });
+      const preview = await exporter.createPreview({
+        operationId: '3e720f31-0933-412d-94d2-f17b16cb8fa4',
+        userId: 'archive-user',
+        nowMs: 10,
+        expiresAtMs: 100,
+      });
+      const archivePath = join(temporaryDirectory(), 'protocol.sappa');
+      await exporter.export({ operationId: preview.operationId, passphrase: 'protocol portable passphrase', destinationPath: archivePath, nowMs: 11 });
+      const restored = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
+      runMigrations(restored, defaultMigrationsDir);
+      await restorePortableArchiveToStaging({
+        database: restored,
+        readModelPublication: baselineReadModelPublication,
+        chunks: [readFileSync(archivePath)],
+        passphrase: 'protocol portable passphrase',
+        inventory: new MemoryPortableInventoryJournal(),
+        relationships: new MemoryPortableRelationshipIndex(),
+        restoredAtMs: 12,
+        targetRestoreEpoch: 0,
+        installation: { installationId: 'installation-1', controlCenterPort: 43119, dataGenerationId: 'generation-1', activePairBindingId: 'binding-1' },
+      });
+      expect(new SqliteModelProfileRepository(restored).findProfileById('profile-1')).toMatchObject({
+        adapterKind,
+        limits,
+        endpointUrl,
+        state: 'candidate',
+        generation: 1,
+        credentialRef: null,
+        credentialFingerprint: null,
+        capabilityFingerprint: null,
+      });
+      expect(restored.all('PRAGMA foreign_key_check')).toEqual([]);
+    },
+  );
   it('archives a readable Web Source but restores it without a live search or cognition trust receipt', async () => {
     const sourceDataDir = temporaryDirectory();
     const sourceDatabase = databaseAt(join(sourceDataDir, 'sapilume.db'));

@@ -2,11 +2,11 @@ export const MODEL_SETTINGS_STRINGS = {
   settingsModelEyebrow: { zh: '模型与处理', en: 'Model & processing' },
   settingsModelTitle: { zh: 'LLM 候选配置', en: 'LLM candidate' },
   settingsModelDescription: {
-    zh: '配置一个 OpenAI-compatible 端点作为认知模型：只接受 HTTPS 远程地址（本机 http 不被接受），目标策略在保存时冻结。保存候选后先用合成输入验证，再激活。',
+    zh: '选择模型接入协议并配置对应端点：只接受 HTTPS 远程地址（本机 http 不被接受），目标策略在保存时冻结。更改协议或输出方式后，须重新验证、激活并授权。',
     en: [
-      'Configure one OpenAI-compatible endpoint as the cognition model.',
+      'Select the API protocol and configure its endpoint.',
       'Only HTTPS remote addresses are accepted (loopback http is refused); the destination policy is frozen at save time.',
-      'Save the candidate, verify it with synthetic input, then activate.',
+      'Protocol or output changes require verification, activation and authorization again.',
     ].join(' '),
   },
   settingsEmbeddingTitle: { zh: 'Embedding 索引', en: 'Embedding index' },
@@ -28,8 +28,18 @@ export const MODEL_SETTINGS_STRINGS = {
   },
   settingsModelEndpointLabel: { zh: '端点 URL', en: 'Endpoint URL' },
   settingsModelEndpointHint: {
-    zh: '完整的 /v1/chat/completions 地址；不带查询、片段或用户信息。',
-    en: 'Full /v1/chat/completions URL; no query, fragment or user info.',
+    zh: '填写所选协议的完整请求地址，不是服务首页。不带查询、片段或用户信息；切换协议不会自动改写地址。',
+    en: 'Enter the complete request URL for the selected protocol, not its base URL. No query, fragment or user info; switching protocol does not rewrite it.',
+  },
+  settingsModelProtocolLabel: { zh: '接入协议', en: 'API protocol' },
+  settingsModelStructuredOutputLabel: { zh: '结构化输出', en: 'Structured output' },
+  settingsModelStructuredSchema: { zh: 'JSON Schema（需服务支持）', en: 'JSON Schema (requires provider support)' },
+  settingsModelStructuredJson: { zh: 'JSON（提示完整结构并本地校验）', en: 'JSON (schema instructions and local validation)' },
+  settingsModelStructuredOutputHint: {
+    zh: '两种方式都严格校验结果。JSON 模式会在提示中携带完整结构；Anthropic 此模式只发送提示，不声明服务端强制 JSON。失败不会自动切换协议或放宽校验。',
+    en:
+      'Both modes strictly validate results. JSON mode includes the full schema in the prompt; ' +
+      'on Anthropic it is prompt-only, not server-enforced JSON. Failures never switch protocols or weaken validation.',
   },
   settingsEmbeddingEndpointHint: {
     zh: '完整的 /v1/embeddings 地址；不带查询、片段或用户信息。',

@@ -39,6 +39,8 @@ describe('model profile editor', () => {
 
     expect(editor.profile?.state).toBe(state);
     expect(editor.draft).toEqual({
+      adapterKind: 'OPENAI_COMPATIBLE',
+      structuredOutput: 'json_schema',
       endpointUrl: 'https://models.example.com/v1/chat/completions',
       modelId: 'qwen3-production',
       inputBudgetTokens: '8192',
@@ -58,6 +60,8 @@ describe('model profile editor', () => {
       profile: null,
       dirty: false,
       draft: {
+        adapterKind: 'OPENAI_COMPATIBLE',
+        structuredOutput: 'json_schema',
         endpointUrl: '',
         modelId: '',
         inputBudgetTokens: '4096',

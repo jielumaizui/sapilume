@@ -19,7 +19,7 @@ import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.j
 import { ModelProfileService } from '../../application/model-profiles.js';
 import { BoundedRetryPolicy } from '../../support/durable-work/bounded-retry-policy.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../../adapters/remote-model/openai-compatible-embedding-adapter.js';
-import type { ModelTransport } from '../../adapters/remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../../adapters/remote-model/remote-model-transport.js';
 import { CognitionModelPermanentFailure } from '../cognition/cognition-model-port.js';
 import type { CognitionLexicalProjection } from '../cognition/cognition-contract.js';
 import { CognitionVectorGeneration, VectorGenerationStale, type CognitionVectorSource, type EmbeddingAdapterFactory } from './cognition-vector-generation.js';

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
-import { OpenAiCompatibleGuidanceProposalAdapter, type GuidanceTrainingUnit } from './openai-compatible-guidance-proposal.js';
+import { GuidanceJsonProposalAdapter, type GuidanceTrainingUnit } from './guidance-json-proposal.js';
 
 const units: GuidanceTrainingUnit[] = [
   { signalId: 'signal-1', groupId: 'group-1', correctionText: 'The stated date was wrong.' },
@@ -8,11 +8,11 @@ const units: GuidanceTrainingUnit[] = [
   { signalId: 'signal-3', groupId: 'group-2', correctionText: 'Use the date stated by the user.' },
 ];
 
-function adapter(transport: NonNullable<ConstructorParameters<typeof OpenAiCompatibleGuidanceProposalAdapter>[0]['transport']>) {
+function adapter(transport: NonNullable<ConstructorParameters<typeof GuidanceJsonProposalAdapter>[0]['transport']>) {
   const endpointUrl = 'https://models.example.test/v1/chat/completions';
   const destination = freezeModelDestination(endpointUrl);
   if (destination === null) throw new Error('fixture destination invalid');
-  return new OpenAiCompatibleGuidanceProposalAdapter({
+  return new GuidanceJsonProposalAdapter({
     endpointUrl,
     destination,
     modelId: 'model-1',
@@ -24,6 +24,18 @@ function adapter(transport: NonNullable<ConstructorParameters<typeof OpenAiCompa
 }
 
 describe('guidance proposal adapter', () => {
+  it.each(['invalid-envelope', 'exhausted-transient'] as const)('retains the exact send count for %s', async (failure) => {
+    let sends = 0;
+    const model = adapter(async () => {
+      sends += 1;
+      return sends === 1 || failure === 'exhausted-transient' ? new Response('', { status: 503 }) : Response.json({ model: 'model-1', choices: [] });
+    });
+    await expect(model.propose(units, { signal: new AbortController().signal, deadlineMs: Date.now() + 5000 })).rejects.toMatchObject({
+      code: failure === 'invalid-envelope' ? 'MODEL_OUTPUT_INVALID' : 'MODEL_HTTP_TRANSIENT',
+      attemptsUsed: failure === 'invalid-envelope' ? 2 : 3,
+    });
+    expect(sends).toBe(failure === 'invalid-envelope' ? 2 : 3);
+  });
   it('uses the shared transport and counts each real send under one bounded proposal', async () => {
     let sends = 0;
     const facts: string[] = [];

@@ -73,8 +73,9 @@ export function analyzeSourceContract(files, isProductionPath) {
   const retrievalSnapshotMigration = files['db/global-migrations/0023_retrieval_eligibility_snapshot.sql'] ?? '';
   const rerankerMigration = files['db/global-migrations/0024_remote_reranker.sql'] ?? '';
   const modelRoleContract = files['apps/core/src/modules/user-control/user-control-contract.ts'] ?? '';
-  const modelAdapter = files['apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts'] ?? '';
-  const modelTransport = files['apps/core/src/adapters/remote-model/openai-compatible-transport.ts'] ?? '';
+  const modelAdapter = files['apps/core/src/adapters/cognition-model/cognition-json-adapter.ts'] ?? '';
+  const llmJsonClient = files['apps/core/src/adapters/remote-model/llm-json-client.ts'] ?? '';
+  const modelTransport = files['apps/core/src/adapters/remote-model/remote-model-transport.ts'] ?? '';
   const embeddingAdapter = files['apps/core/src/adapters/remote-model/openai-compatible-embedding-adapter.ts'] ?? '';
   const vectorGeneration = files['apps/core/src/modules/context/cognition-vector-generation.ts'] ?? '';
   const vectorStore = files['apps/core/src/adapters/sqlite/cognition-vector-store.ts'] ?? '';
@@ -187,6 +188,7 @@ export function analyzeSourceContract(files, isProductionPath) {
     rerankerMigration,
     modelRoleContract,
     modelAdapter,
+    llmJsonClient,
     modelTransport,
     embeddingAdapter,
     vectorGeneration,

@@ -3,7 +3,7 @@ import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } fr
 import { contextModelCallObserver } from '../../modules/context/context-model-call-observer.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import { postOpenAiCompatibleJson } from '../remote-model/openai-compatible-transport.js';
+import { postRemoteModelJson } from '../remote-model/remote-model-transport.js';
 import { SqliteContextRepository } from './context-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
@@ -48,14 +48,9 @@ it('records one Context fact per actual HTTP attempt with only reported usage', 
     },
   };
   await expect(
-    postOpenAiCompatibleJson(config, { input: 'synthetic' }, { signal: new AbortController().signal, deadlineMs: Date.now() + 5000, attempt: observer }, null),
+    postRemoteModelJson(config, { input: 'synthetic' }, { signal: new AbortController().signal, deadlineMs: Date.now() + 5000, attempt: observer }, null),
   ).rejects.toMatchObject({ code: 'MODEL_HTTP_TRANSIENT' });
-  await postOpenAiCompatibleJson(
-    config,
-    { input: 'synthetic' },
-    { signal: new AbortController().signal, deadlineMs: Date.now() + 5000, attempt: observer },
-    null,
-  );
+  await postRemoteModelJson(config, { input: 'synthetic' }, { signal: new AbortController().signal, deadlineMs: Date.now() + 5000, attempt: observer }, null);
   expect(sends).toBe(2);
   expect(
     db.all(

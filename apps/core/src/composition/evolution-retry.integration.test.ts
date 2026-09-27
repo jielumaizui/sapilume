@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { setImmediate as waitForImmediate } from 'node:timers/promises';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ModelTransport } from '../adapters/remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../adapters/remote-model/remote-model-transport.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
@@ -176,10 +175,11 @@ async function activatedRetryCandidate(withLateRecovery = false, activate = true
       callerIdempotencyKey: key,
       targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
     });
+    await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
     for (let pass = 0; pass < 6 && result.finalResult === null; pass += 1) {
       vi.setSystemTime(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-      await waitForImmediate();
+      await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
       result = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
     expect(result.finalResult, JSON.stringify({ index, result })).toBe(failure ? 'FAILED' : 'SAVED');
@@ -296,10 +296,11 @@ it('renews the same retry cap from new complete CG sequences without remote eval
       callerIdempotencyKey: key,
       targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
     });
+    await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
     for (let pass = 0; pass < 5 && result.finalResult === null; pass += 1) {
       vi.setSystemTime(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-      await waitForImmediate();
+      await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
       result = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
     expect(result.finalResult, JSON.stringify({ index, result })).toBe(failure ? 'FAILED' : 'SAVED');
@@ -389,10 +390,11 @@ it('renews the same retry cap from new complete CG sequences without remote eval
       callerIdempotencyKey: key,
       targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
     });
+    await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
     for (let pass = 0; pass < 5 && result.finalResult === null; pass += 1) {
       vi.setSystemTime(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-      await waitForImmediate();
+      await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
       result = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
     expect(result.finalResult, JSON.stringify({ index, result })).toBe(failure ? 'FAILED' : 'SAVED');
@@ -756,10 +758,11 @@ it('keeps a real retry and QUIET bundle active only until expiry when fresh retr
       callerIdempotencyKey: key,
       targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
     });
+    await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
     for (let pass = 0; pass < 5 && result.finalResult === null; pass += 1) {
       vi.setSystemTime(Date.now() + 60_000);
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-      await waitForImmediate();
+      await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
       result = core.stack.commandRouter.browserCommandReceipt(key)!;
     }
     expect(result.finalResult).toBe(failure ? 'FAILED' : 'SAVED');

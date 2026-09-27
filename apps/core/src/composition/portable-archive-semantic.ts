@@ -6,6 +6,7 @@ import {
   TemporalValiditySchema,
 } from '../modules/cognition/cognition-domain-contract.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
+import { ModelAdapterKindSchema } from '../modules/user-control/user-control-contract.js';
 import { PortableArchiveRelationshipList, PortableArchiveRelationshipMap } from './portable-archive-relationship-index.js';
 import {
   invalid,
@@ -214,7 +215,7 @@ export class PortableArchiveRelationships {
       if (recordType === 'MODEL_PROFILE_CANDIDATE') {
         stringValue(body.profileId, 512);
         oneOf(body.modelRole, ['LLM', 'EMBEDDING', 'RERANKER']);
-        if (body.adapterKind !== 'OPENAI_COMPATIBLE') invalid();
+        if (!ModelAdapterKindSchema.safeParse(body.adapterKind).success || (body.modelRole !== 'LLM' && body.adapterKind !== 'OPENAI_COMPATIBLE')) invalid();
         stringValue(body.endpointUrl, 4096);
         stringValue(body.modelId, 4096);
         jsonText(body.destinationJsonUtf8);

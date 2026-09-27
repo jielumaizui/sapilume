@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PublicWebTransport } from '../adapters/external-search/public-web-transport.js';
-import type { ModelTransport } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import { openControlCenter } from '../composition/control-center-launcher.js';
 import { type RunningCore, startCore } from '../composition/root.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';

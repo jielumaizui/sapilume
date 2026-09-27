@@ -1,11 +1,11 @@
 import { expect, it } from 'vitest';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
-import { OpenAiCompatibleCognitionModelAdapter } from './openai-compatible-adapter.js';
+import { CognitionJsonModelAdapter } from './cognition-json-adapter.js';
 
 it('sends only the exact answer and bounded review target under the JUDGMENT_REVIEW purpose', async () => {
   const endpointUrl = 'https://review.example/v1/chat/completions';
   const requests: unknown[] = [];
-  const adapter = new OpenAiCompatibleCognitionModelAdapter({
+  const adapter = new CognitionJsonModelAdapter({
     endpointUrl,
     modelId: 'synthetic-review',
     credentialSecret: null,
@@ -42,7 +42,7 @@ it('sends only the exact answer and bounded review target under the JUDGMENT_REV
 it('refuses an over-budget review request before transport', async () => {
   const endpointUrl = 'https://review.example/v1/chat/completions';
   let transportCalls = 0;
-  const adapter = new OpenAiCompatibleCognitionModelAdapter({
+  const adapter = new CognitionJsonModelAdapter({
     endpointUrl,
     modelId: 'synthetic-review',
     credentialSecret: null,

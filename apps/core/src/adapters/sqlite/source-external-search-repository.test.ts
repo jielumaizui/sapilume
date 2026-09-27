@@ -237,7 +237,7 @@ it.each(['COMPLETED', 'FAILED'] as const)(
       nowMs,
       validate: () => undefined,
     });
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51, 52]);
     expect(database.get('SELECT state, model_settlement_json, model_settled_at_ms FROM cg_external_evidence_relation_attempts')).toEqual({
       state: 'SEND_INTENT_DURABLE',
       model_settlement_json: null,

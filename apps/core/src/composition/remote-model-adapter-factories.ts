@@ -1,19 +1,13 @@
-import { OpenAiCompatibleCognitionModelAdapter, type ModelTransport } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import { CognitionJsonModelAdapter, type ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
 import type { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
+import type { CognitionModelAdapterInput } from './cognition-model-resolver.js';
 
 export function buildRemoteModelAdapterFactories(transport: ModelTransport | undefined, configurationCatalog: ConfigurationCatalog) {
-  const cognitionAdapterFactory = (input: {
-    endpointUrl: string;
-    modelId: string;
-    credentialSecret: string | null;
-    destination: ModelDestinationPolicy;
-    inputBudgetTokens: number;
-    outputBudgetTokens: number;
-  }): OpenAiCompatibleCognitionModelAdapter =>
-    new OpenAiCompatibleCognitionModelAdapter({
+  const cognitionAdapterFactory = (input: CognitionModelAdapterInput): CognitionJsonModelAdapter =>
+    new CognitionJsonModelAdapter({
       ...input,
       ...(transport === undefined ? {} : { transport: transport }),
       totalAttempts: configurationCatalog.effectiveModelTotalAttempts(),

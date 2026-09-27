@@ -12,14 +12,13 @@ import { COGNITION_ORGANIZATION_NAME_MAX_BYTES } from '../../modules/cognition/c
 import { SourceKindSchema } from '../../modules/source-evidence/source-kind-contract.js';
 
 /**
- * The structured-output contract of the OpenAI-compatible adapter (F1-04,
+ * The structured-output contract of the Cognition model adapter (F1-04,
  * The global family exposes typed applicability and AllowedInfluence proposals
  * to admission, plus bounded semantic relation judgments
  * the owner verifies before any relation or lineage write). The Zod schema is the
- * validation truth after `choices[0].message.content` is JSON-parsed; the
- * JSON Schema below is sent as `response_format.json_schema.schema` so
- * OpenAI-compatible providers enforce the same shape server-side. The two
- * are pinned together by tests.
+ * validation truth after normalized response text is JSON-parsed. The JSON
+ * Schema is sent through the selected protocol's format field or full-schema
+ * JSON prompt. Both representations are pinned together by tests.
  */
 
 const TEMPORAL_VALIDITY_JSON_SCHEMA: Record<string, unknown> = {
@@ -140,7 +139,7 @@ const JUDGMENT_STANDARD_PAYLOAD_JSON_SCHEMA: Record<string, unknown> = {
 // every CognitionModelPort result again before any durable write.
 export const CognitionInterpretationBatchSchema = CognitionInterpretationBatchOwnerSchema;
 
-/** The JSON Schema mirror sent in `response_format` (strict, closed, bounded). */
+/** The shared JSON Schema mirror for every protocol (strict, closed, bounded). */
 export const COGNITION_INTERPRETATION_BATCH_JSON_SCHEMA: Record<string, unknown> = {
   type: 'object',
   additionalProperties: false,

@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { buildProfileSmokeRequest, type CognitionModelRequest } from '../../modules/cognition/cognition-model-port.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
-import { OpenAiCompatibleCognitionModelAdapter } from './openai-compatible-adapter.js';
+import { CognitionJsonModelAdapter } from './cognition-json-adapter.js';
 
 describe('OpenAI-compatible consolidation contract', () => {
   it('sends the frozen head identities and accepts only the strict judgment surface', async () => {
     let sent: Record<string, unknown> | null = null;
     const endpointUrl = 'https://models.example.test/v1/chat/completions';
-    const adapter = new OpenAiCompatibleCognitionModelAdapter({
+    const adapter = new CognitionJsonModelAdapter({
       endpointUrl,
       modelId: 'qwen3-synthetic',
       credentialSecret: null,

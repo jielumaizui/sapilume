@@ -139,7 +139,7 @@ describe('portable restore schema migration', () => {
     }
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
 
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(51);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(52);
     expect(runMigrations(database, migrations)).toEqual([]);
     expect(database.pragmaValue<number>('foreign_keys')).toBe(1);
     expect(database.all(`PRAGMA foreign_key_check`)).toEqual([]);

@@ -12,7 +12,7 @@ import {
   type VectorIndexStatusResponse,
   VectorIndexStatusResponseSchema,
 } from '@sapilume/core/control-center/user-control-contract';
-import type { AgentConnectionPreference, ModelRole } from '@sapilume/core/user-control-contract';
+import type { AgentConnectionPreference, ModelRole, ModelAdapterKind, LlmStructuredOutputMode } from '@sapilume/core/user-control-contract';
 import { type Locale, UserControlCommandResponseSchema } from '@sapilume/core/user-control-contract';
 import { ApiCommandError, type ApiPath, type BrowserSessionTransport, browserSessionTransport, queryOf } from './transport';
 
@@ -110,6 +110,8 @@ export class UserControlClient {
     input:
       | {
           role: 'LLM';
+          adapterKind?: ModelAdapterKind | undefined;
+          structuredOutput?: LlmStructuredOutputMode | undefined;
           profileId?: string | undefined;
           expectedGeneration?: number | undefined;
           endpointUrl: string;

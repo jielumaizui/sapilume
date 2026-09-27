@@ -5,11 +5,9 @@ import {
   validCognitionGuidance,
   type CognitionModelCallOptions,
 } from '../../modules/cognition/cognition-model-port.js';
-import {
-  assertOpenAiCompatibleTransportConfig,
-  postOpenAiCompatibleJson,
-  type OpenAiCompatibleTransportConfig,
-} from '../remote-model/openai-compatible-transport.js';
+import { assertRemoteModelTransportConfig, type RemoteModelTransportConfig } from '../remote-model/remote-model-transport.js';
+
+import { postLlmJson, type LlmConnectionOptions, type LlmJsonRequest } from '../remote-model/llm-json-client.js';
 
 const GuidanceProposalSchema = z
   .object({
@@ -30,16 +28,16 @@ export interface GuidanceTrainingUnit {
   readonly correctionText: string;
 }
 
-export interface GuidanceProposalAdapterConfig extends OpenAiCompatibleTransportConfig {
+export interface GuidanceProposalAdapterConfig extends RemoteModelTransportConfig, LlmConnectionOptions {
   readonly modelId: string;
   readonly inputBudgetTokens: number;
   readonly outputBudgetTokens: number;
 }
 
 /** The EV producer uses the shared transport and only explicitly authorized correction text. */
-export class OpenAiCompatibleGuidanceProposalAdapter {
+export class GuidanceJsonProposalAdapter {
   constructor(private readonly config: GuidanceProposalAdapterConfig) {
-    assertOpenAiCompatibleTransportConfig(config);
+    assertRemoteModelTransportConfig(config);
   }
 
   async propose(
@@ -54,10 +52,10 @@ export class OpenAiCompatibleGuidanceProposalAdapter {
       units.some((unit) => !unit.signalId || !unit.groupId || !unit.correctionText || [...unit.correctionText].length > 4000)
     )
       throw new TypeError('the correction training cut is invalid');
-    const body = {
+    const body: LlmJsonRequest = {
       model: this.config.modelId,
-      temperature: 0,
-      max_tokens: this.config.outputBudgetTokens,
+      outputTokens: this.config.outputBudgetTokens,
+      schema: { name: 'sapilume_guidance_proposal', schema: z.toJSONSchema(GuidanceProposalSchema) },
       messages: [
         {
           role: 'system',
@@ -85,28 +83,22 @@ export class OpenAiCompatibleGuidanceProposalAdapter {
       },
     };
     for (let remaining = 3; remaining > 0; remaining -= 1) {
-      let envelope: unknown;
+      let envelope: Awaited<ReturnType<typeof postLlmJson>>;
       try {
-        envelope = await postOpenAiCompatibleJson(this.config, body, observed, this.config.inputBudgetTokens);
+        envelope = await postLlmJson(this.config, body, observed, this.config.inputBudgetTokens);
       } catch (error) {
         if (error instanceof CognitionModelTransientFailure && remaining > 1) continue;
+        if (error instanceof CognitionModelPermanentFailure) {
+          throw new CognitionModelPermanentFailure(error.code, error.message, error.httpStatus, actualAttempts);
+        }
+        if (error instanceof CognitionModelTransientFailure) {
+          throw new CognitionModelTransientFailure(error.code, error.message, error.httpStatus, actualAttempts);
+        }
         throw error;
-      }
-      const parsedEnvelope = z
-        .object({
-          model: z.string().min(1),
-          choices: z
-            .array(z.object({ message: z.object({ content: z.string() }) }))
-            .min(1)
-            .max(8),
-        })
-        .safeParse(envelope);
-      if (!parsedEnvelope.success || parsedEnvelope.data.model !== this.config.modelId) {
-        throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the proposal model identity or envelope is invalid', null, actualAttempts);
       }
       let payload: unknown;
       try {
-        payload = JSON.parse(parsedEnvelope.data.choices[0]!.message.content);
+        payload = JSON.parse(envelope.content);
       } catch {
         throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the guidance proposal was not JSON', null, actualAttempts);
       }

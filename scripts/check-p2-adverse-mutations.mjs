@@ -41,10 +41,10 @@ const inlineMutations = [
   },
   {
     name: 'model send-time destination binding',
-    target: 'apps/core/src/adapters/remote-model/openai-compatible-transport.ts',
-    search: '  assertOpenAiCompatibleTransportConfig(config);',
+    target: 'apps/core/src/adapters/remote-model/remote-model-transport.ts',
+    search: '  assertRemoteModelTransportConfig(config);',
     replacement: '  void config;',
-    suite: 'src/adapters/cognition-model/openai-compatible-adapter.test.ts',
+    suite: 'src/adapters/cognition-model/cognition-json-adapter.test.ts',
   },
   {
     name: 'model purpose grant matching',
@@ -55,10 +55,10 @@ const inlineMutations = [
   },
   {
     name: 'model response identity',
-    target: 'apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts',
-    search: 'if (parsedEnvelope.data.model !== this.adapterConfig.modelId) {',
-    replacement: 'if (false) {',
-    suite: 'src/adapters/cognition-model/openai-compatible-adapter.test.ts',
+    target: 'apps/core/src/adapters/remote-model/llm-json-client.ts',
+    search: 'if (model !== request.model)',
+    replacement: 'if (false)',
+    suite: 'src/adapters/remote-model/llm-json-client.test.ts',
   },
   {
     name: 'embedding response identity',

@@ -1,7 +1,7 @@
-import type { OpenAiCompatibleGuidanceProposalAdapter } from '../../adapters/evolution-guidance/openai-compatible-guidance-proposal.js';
+import type { GuidanceJsonProposalAdapter } from '../../adapters/evolution-guidance/guidance-json-proposal.js';
 
 export interface EvolutionGuidanceModel {
-  readonly adapter: OpenAiCompatibleGuidanceProposalAdapter;
+  readonly adapter: GuidanceJsonProposalAdapter;
   readonly profileId: string;
   readonly profileGeneration: number;
   readonly destinationFingerprint: string;

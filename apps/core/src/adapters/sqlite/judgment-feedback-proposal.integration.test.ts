@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ModelTransport } from '../remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../remote-model/remote-model-transport.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { JudgmentStandardPayloadV1 } from '../../modules/cognition/judgment-standard-contract.js';

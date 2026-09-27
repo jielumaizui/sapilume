@@ -165,52 +165,65 @@ class ModelContractServer {
         }
         const body = JSON.parse(Buffer.concat(chunks).toString('utf8')) as {
           model: string;
-          messages: Array<{ role: string; content: string }>;
+          messages?: Array<{ role: string; content: string }>;
+          input?: Array<{ role: string; content: string }>;
         };
-        const payload = JSON.parse(body.messages.find((message) => message.role === 'user')?.content ?? '{}') as {
+        const payload = JSON.parse((body.messages ?? body.input ?? []).find((message) => message.role === 'user')?.content ?? '{}') as {
           spans: Array<{ spanId: string; sourceRevisionId: string }>;
         };
         const firstSpan = payload.spans[0];
         response.writeHead(200, { 'content-type': 'application/json' });
-        response.end(
-          JSON.stringify({
-            id: 'chatcmpl-e2e-contract',
-            object: 'chat.completion',
-            model: body.model,
-            choices: [
-              {
-                index: 0,
-                message: {
-                  role: 'assistant',
-                  content: JSON.stringify({
-                    interpretations: [
-                      {
-                        statement: 'Synthetic E2E smoke statement.',
-                        type: 'OperationalLearning',
-                        targetSpanIds: [firstSpan?.spanId ?? 'missing'],
-                        sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
-                        applicability: {
-                          summary: 'synthetic model smoke',
-                          activities: ['model verification'],
-                          objects: ['synthetic evidence'],
-                          toolsTechnologies: [],
-                          environments: [],
-                          audiences: [],
-                        },
-                        allowedInfluence: ['RETRIEVAL'],
-                        temporalValidity: { kind: 'STANDING' },
-                        assertionStatus: 'AUTO_DERIVED',
-                        confidence: 0.9,
-                        rationaleSummary: 'Directly supported by the synthetic span.',
-                        relations: [],
+        const chat = {
+          id: 'chatcmpl-e2e-contract',
+          object: 'chat.completion',
+          model: body.model,
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: JSON.stringify({
+                  interpretations: [
+                    {
+                      statement: 'Synthetic E2E smoke statement.',
+                      type: 'OperationalLearning',
+                      targetSpanIds: [firstSpan?.spanId ?? 'missing'],
+                      sourceRevisionIds: [firstSpan?.sourceRevisionId ?? 'missing'],
+                      applicability: {
+                        summary: 'synthetic model smoke',
+                        activities: ['model verification'],
+                        objects: ['synthetic evidence'],
+                        toolsTechnologies: [],
+                        environments: [],
+                        audiences: [],
                       },
-                    ],
-                  }),
-                },
-                finish_reason: 'stop',
+                      allowedInfluence: ['RETRIEVAL'],
+                      temporalValidity: { kind: 'STANDING' },
+                      assertionStatus: 'AUTO_DERIVED',
+                      confidence: 0.9,
+                      rationaleSummary: 'Directly supported by the synthetic span.',
+                      relations: [],
+                    },
+                  ],
+                }),
               },
-            ],
-          }),
+              finish_reason: 'stop',
+            },
+          ],
+        };
+        const content = chat.choices[0]!.message.content;
+        response.end(
+          JSON.stringify(
+            request.url?.endsWith('/responses')
+              ? {
+                  model: body.model,
+                  status: 'completed',
+                  output: [{ type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: content }] }],
+                }
+              : request.url?.endsWith('/messages')
+                ? { model: body.model, type: 'message', role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: content }] }
+                : chat,
+          ),
         );
       });
     });
@@ -266,49 +279,65 @@ async function saveCandidate(
   await expect(card.getByText('Candidate saved.', { exact: true })).toBeVisible();
 }
 
-test('the model card walks candidate → synthetic smoke → activate and keeps it across reload', async ({ browser }: { browser: Browser }) => {
-  const contract = new ModelContractServer();
-  let context: BrowserContext | null = null;
-  await runE2EWithCleanup('LLM model contract', async () => {
-    await contract.start();
-    context = await browser.newContext({ locale: 'en-US' });
-    const page = await context.newPage();
-    await openReadyControlCenter(page);
-    await navigateTo(page, '/settings');
-    const card = page.getByTestId('model-profile-llm');
+for (const [protocol, endpointPath] of [
+  ['OPENAI_COMPATIBLE', 'chat/completions'],
+  ['OPENAI_RESPONSES', 'responses'],
+  ['ANTHROPIC_MESSAGES', 'messages'],
+] as const) {
+  for (const outputMode of ['json_schema', 'json_object'] as const) {
+    test(`the model card ${protocol}/${outputMode} walks candidate → smoke → activate and keeps it across reload`, async ({
+      browser,
+    }: {
+      browser: Browser;
+    }) => {
+      const contract = new ModelContractServer();
+      let context: BrowserContext | null = null;
+      await runE2EWithCleanup('LLM model contract', async () => {
+        await contract.start();
+        context = await browser.newContext({ locale: 'en-US' });
+        const page = await context.newPage();
+        await openReadyControlCenter(page);
+        await navigateTo(page, '/settings');
+        const card = page.getByTestId('model-profile-llm');
 
-    const endpointUrl = `${contract.baseUrl}/v1/chat/completions`;
-    await saveCandidate(card, endpointUrl, { input: '8192', output: '1536', timeout: '45000' });
-    await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
+        const endpointUrl = `${contract.baseUrl}/v1/${endpointPath}`;
+        await card.getByRole('combobox', { name: 'API protocol', exact: true }).selectOption(protocol);
+        await card.getByRole('combobox', { name: 'Structured output', exact: true }).selectOption(outputMode);
+        await saveCandidate(card, endpointUrl, { input: '8192', output: '1536', timeout: '45000' });
+        await expect(card.getByTestId('model-profile-state')).toContainText('Candidate (unverified)');
 
-    await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
-    await expect(card.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
-    await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
-    expect(contract.requestCount).toBe(1);
+        await card.getByRole('button', { name: 'Test with synthetic input', exact: true }).click();
+        await expect(card.getByText('Synthetic smoke passed; ready to activate.', { exact: true })).toBeVisible();
+        await expect(card.getByTestId('model-profile-state')).toContainText('Verified');
+        expect(contract.requestCount).toBe(1);
 
-    await card.getByRole('button', { name: 'Activate', exact: true }).click();
-    await expect(card.getByText('Profile activated.', { exact: true })).toBeVisible();
-    await expect(card.getByTestId('model-profile-state')).toContainText('Active');
+        await card.getByRole('button', { name: 'Activate', exact: true }).click();
+        await expect(card.getByText('Profile activated.', { exact: true })).toBeVisible();
+        await expect(card.getByTestId('model-profile-state')).toContainText('Active');
 
-    await page.reload();
-    const reloadedCard = page.getByTestId('model-profile-llm');
-    await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
-    await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
-    await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
-    await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
-    await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
-    await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('45000');
+        await page.reload();
+        const reloadedCard = page.getByTestId('model-profile-llm');
+        await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
+        await expect(reloadedCard.getByRole('combobox', { name: 'API protocol', exact: true })).toHaveValue(protocol);
+        await expect(reloadedCard.getByRole('combobox', { name: 'Structured output', exact: true })).toHaveValue(outputMode);
+        await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+        await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
+        await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
+        await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
+        await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('45000');
 
-    await reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('46000');
-    await reloadedCard.getByRole('button', { name: 'Save candidate', exact: true }).click();
-    await expect(reloadedCard.getByText('Candidate saved.', { exact: true })).toBeVisible();
-    await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
-    await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
-    await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
-    await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
-    await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('46000');
-  }, [() => context?.close(), () => contract.stop()]);
-});
+        await reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true }).fill('46000');
+        await reloadedCard.getByRole('button', { name: 'Save candidate', exact: true }).click();
+        await expect(reloadedCard.getByText('Candidate saved.', { exact: true })).toBeVisible();
+        await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
+        await expect(reloadedCard.getByRole('textbox', { name: 'Model ID', exact: true })).toHaveValue('qwen3-synthetic');
+        await expect(reloadedCard.getByRole('spinbutton', { name: 'Input budget (tokens)', exact: true })).toHaveValue('8192');
+        await expect(reloadedCard.getByRole('spinbutton', { name: 'Output budget (tokens)', exact: true })).toHaveValue('1536');
+        await expect(reloadedCard.getByRole('spinbutton', { name: 'Timeout per call (ms)', exact: true })).toHaveValue('46000');
+      }, [() => context?.close(), () => contract.stop()]);
+    });
+  }
+}
 
 test('adds a verified LLM backup without changing the active model', async ({ browser }: { browser: Browser }) => {
   const contract = new ModelContractServer();

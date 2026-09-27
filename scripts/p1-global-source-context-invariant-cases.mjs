@@ -648,7 +648,7 @@ test('P2-04B reranker mutations fail for exact grant, eligibility fences, canoni
     ].join('\n'),
     'apps/core/src/modules/context/hybrid-retrieval-selector.ts': 'recheckEligibility: () => worker.recheck();',
     'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts': [
-      'postOpenAiCompatibleJson();',
+      'postRemoteModelJson();',
       'MODEL_IDENTITY_DRIFT;',
       'returnedAliases.some((alias) => !aliases.has(alias));',
       'right.relevance_score - left.relevance_score;',
@@ -730,7 +730,7 @@ function completedModelFixture() {
     ].join('\n'),
     'apps/core/src/modules/context/hybrid-retrieval-selector.ts': 'recheckEligibility: () => worker.recheck();',
     'apps/core/src/adapters/remote-model/openai-compatible-reranker-adapter.ts': [
-      'postOpenAiCompatibleJson();',
+      'postRemoteModelJson();',
       'MODEL_IDENTITY_DRIFT;',
       'returnedAliases.some((alias) => !aliases.has(alias));',
       'right.relevance_score - left.relevance_score;',

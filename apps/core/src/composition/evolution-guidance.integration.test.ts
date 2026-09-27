@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ModelTransport } from '../adapters/remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../adapters/remote-model/remote-model-transport.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';

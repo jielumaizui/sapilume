@@ -3,9 +3,9 @@ import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js'
 import { exactEligibleDataUseGrant } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { EvolutionGuidanceModelResolver } from '../modules/evolution/evolution-guidance-port.js';
-import { OpenAiCompatibleGuidanceProposalAdapter } from '../adapters/evolution-guidance/openai-compatible-guidance-proposal.js';
+import { GuidanceJsonProposalAdapter } from '../adapters/evolution-guidance/guidance-json-proposal.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
-import type { ModelTransport } from '../adapters/remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../adapters/remote-model/remote-model-transport.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 
@@ -46,17 +46,21 @@ export function createEvolutionGuidanceResolver(
         current.credentialRef === profile.credentialRef &&
         current.endpointUrl === profile.endpointUrl &&
         current.modelId === profile.modelId &&
+        current.adapterKind === profile.adapterKind &&
         current.capabilityFingerprint === profile.capabilityFingerprint &&
         modelDestinationFingerprint(current.destination) === destinationFingerprint &&
         current.limits.kind === 'LLM' &&
         current.limits.inputBudgetTokens === limits.inputBudgetTokens &&
         current.limits.outputBudgetTokens === limits.outputBudgetTokens &&
-        current.limits.timeoutMs === limits.timeoutMs
+        current.limits.timeoutMs === limits.timeoutMs &&
+        current.limits.structuredOutput === limits.structuredOutput
       );
     };
     if (!stillCurrent()) return null;
     return {
-      adapter: new OpenAiCompatibleGuidanceProposalAdapter({
+      adapter: new GuidanceJsonProposalAdapter({
+        adapterKind: profile.adapterKind,
+        structuredOutput: limits.structuredOutput,
         endpointUrl: profile.endpointUrl,
         destination: profile.destination,
         credentialSecret: secret,

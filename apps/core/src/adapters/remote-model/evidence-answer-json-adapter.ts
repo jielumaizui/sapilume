@@ -9,22 +9,12 @@ import {
 } from '../../modules/context/evidence-answer-model-port.js';
 import { OPAQUE_MODEL_REQUEST_ALIAS_PATTERN } from '../../modules/context/opaque-model-request-alias.js';
 import type { ModelDestinationPolicy } from '../../modules/user-control/user-control-contract.js';
-import { assertOpenAiCompatibleTransportConfig, type ModelTransport, postOpenAiCompatibleJson } from './openai-compatible-transport.js';
+import { assertRemoteModelTransportConfig, type ModelTransport } from './remote-model-transport.js';
+
+import { postLlmJson, type LlmConnectionOptions } from './llm-json-client.js';
 
 const QUESTION_MAX_UTF8_BYTES = 16 * 1024;
 const QUOTE_MAX_UTF8_BYTES = 64 * 1024;
-
-const EnvelopeSchema = z.object({
-  model: z.string().min(1),
-  system_fingerprint: z.string().min(1).max(512).nullable().optional(),
-  choices: z
-    .array(
-      z.object({
-        message: z.object({ content: z.string() }),
-      }),
-    )
-    .length(1),
-});
 
 // OpenAI Structured Outputs requires an object at the schema root. Keep the
 // domain discriminated union canonical and project it through one strict wire
@@ -36,7 +26,7 @@ const EvidenceAnswerWireOutputSchema = z
   .strict();
 const EVIDENCE_ANSWER_WIRE_JSON_SCHEMA = z.toJSONSchema(EvidenceAnswerWireOutputSchema);
 
-export interface OpenAiCompatibleEvidenceAnswerAdapterConfig {
+export interface EvidenceAnswerJsonAdapterConfig extends LlmConnectionOptions {
   readonly endpointUrl: string;
   readonly modelId: string;
   readonly credentialSecret: string | null;
@@ -51,9 +41,9 @@ function invalid(message: string): CognitionModelPermanentFailure {
 }
 
 /** One bounded Evidence Answer adapter. Canonical IDs never cross this seam. */
-export class OpenAiCompatibleEvidenceAnswerAdapter implements EvidenceAnswerModelPort {
-  constructor(private readonly config: OpenAiCompatibleEvidenceAnswerAdapterConfig) {
-    assertOpenAiCompatibleTransportConfig(config);
+export class EvidenceAnswerJsonAdapter implements EvidenceAnswerModelPort {
+  constructor(private readonly config: EvidenceAnswerJsonAdapterConfig) {
+    assertRemoteModelTransportConfig(config);
     if (
       config.modelId.trim().length === 0 ||
       !Number.isSafeInteger(config.inputBudgetTokens) ||
@@ -66,49 +56,38 @@ export class OpenAiCompatibleEvidenceAnswerAdapter implements EvidenceAnswerMode
 
   async answer(request: EvidenceAnswerModelRequest, options: CognitionModelCallOptions): Promise<EvidenceAnswerModelResult> {
     this.validateRequest(request);
-    const envelope = EnvelopeSchema.safeParse(
-      await postOpenAiCompatibleJson(
-        this.config,
-        {
-          model: this.config.modelId,
-          messages: [
-            {
-              role: 'system',
-              content: [
-                'You are the Sapilume evidence answer model.',
-                'Use only the supplied evidence aliases and quotes.',
-                'Return a JSON answer matching the schema. Every material claim needs one or more supplied aliases.',
-                'If the evidence is insufficient, return the structured abstain result.',
-                'Never invent identifiers, external facts, sources, or chain of thought.',
-              ].join(' '),
-            },
-            { role: 'user', content: JSON.stringify(request) },
-          ],
-          temperature: 0,
-          stream: false,
-          max_tokens: this.config.outputBudgetTokens,
-          response_format: {
-            type: 'json_schema',
-            json_schema: {
-              name: 'sapilume_evidence_answer',
-              strict: true,
-              schema: EVIDENCE_ANSWER_WIRE_JSON_SCHEMA,
-            },
+    const envelope = await postLlmJson(
+      this.config,
+      {
+        model: this.config.modelId,
+        messages: [
+          {
+            role: 'system',
+            content: [
+              'You are the Sapilume evidence answer model.',
+              'Use only the supplied evidence aliases and quotes.',
+              'Return a JSON answer matching the schema. Every material claim needs one or more supplied aliases.',
+              'If the evidence is insufficient, return the structured abstain result.',
+              'Never invent identifiers, external facts, sources, or chain of thought.',
+            ].join(' '),
           },
+          { role: 'user', content: JSON.stringify(request) },
+        ],
+        outputTokens: this.config.outputBudgetTokens,
+        schema: {
+          name: 'sapilume_evidence_answer',
+          schema: EVIDENCE_ANSWER_WIRE_JSON_SCHEMA,
         },
-        options,
-        this.config.inputBudgetTokens,
-      ),
+      },
+      options,
+      this.config.inputBudgetTokens,
     );
-    if (!envelope.success) {
-      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'invalid evidence answer envelope');
-    }
-    if (envelope.data.model !== this.config.modelId) {
-      throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'the endpoint answered for a different evidence answer model identity');
+    if (envelope.responseCount !== 1) {
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'evidence answer requires exactly one response');
     }
     let decoded: unknown;
     try {
-      decoded = JSON.parse(envelope.data.choices[0]!.message.content) as unknown;
+      decoded = JSON.parse(envelope.content) as unknown;
     } catch {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'evidence answer content was not JSON');
     }
@@ -120,8 +99,8 @@ export class OpenAiCompatibleEvidenceAnswerAdapter implements EvidenceAnswerMode
     this.validateCitations(output, request);
     return {
       output,
-      providerModel: envelope.data.model,
-      providerFingerprint: envelope.data.system_fingerprint ?? null,
+      providerModel: envelope.model,
+      providerFingerprint: envelope.fingerprint,
     };
   }
 

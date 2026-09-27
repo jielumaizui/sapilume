@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { buildProfileSmokeRequest } from '../../modules/cognition/cognition-model-port.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
-import { OpenAiCompatibleCognitionModelAdapter } from './openai-compatible-adapter.js';
+import { CognitionJsonModelAdapter } from './cognition-json-adapter.js';
 
 const valid = JSON.parse(readFileSync(new URL('../../../test-fixtures/cognition-model/valid-batch.json', import.meta.url), 'utf8')) as {
   interpretations: Record<string, unknown>[];
@@ -118,7 +118,7 @@ it.each(cases)('gives a safe actionable repair reason for $name and stops after 
   for (const repaired of [true, false]) {
     const sent: Array<{ messages: Array<{ content: string }> }> = [];
     const endpointUrl = 'https://model.example/v1/chat/completions';
-    const adapter = new OpenAiCompatibleCognitionModelAdapter({
+    const adapter = new CognitionJsonModelAdapter({
       endpointUrl,
       destination: freezeModelDestination(endpointUrl)!,
       modelId: 'synthetic-contract',

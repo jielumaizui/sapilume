@@ -2,8 +2,8 @@ const NOT_STARTED = 'NOT_STARTED';
 const IN_PROGRESS = 'IN_PROGRESS';
 const IMPLEMENTED = 'IMPLEMENTED';
 const P5_LOCAL_SLICES = ['01', '02', '03', '04', '05', '06', '07', '08'];
-const P5_MIGRATIONS = ['P5-M1', 'P5-M2', 'P5-M3', 'P5-M4', 'P5-M5', 'P5-M6', 'P5-M7', 'P5-M8', 'P5-M9'];
-const P5_REQUIRED_MIGRATIONS = new Set(['P5-M1', 'P5-M2', 'P5-M8', 'P5-M9']);
+const P5_MIGRATIONS = ['P5-M1', 'P5-M2', 'P5-M3', 'P5-M4', 'P5-M5', 'P5-M6', 'P5-M7', 'P5-M8', 'P5-M9', 'P5-M10'];
+const P5_REQUIRED_MIGRATIONS = new Set(['P5-M1', 'P5-M2', 'P5-M8', 'P5-M9', 'P5-M10']);
 const P5_TRACKS = ['platform', 'synthetic_remote', 'real_remote', 'real_user'];
 const P5_TRACK_STATUSES = ['NOT_AUTHORIZED', NOT_STARTED, IN_PROGRESS, 'PASSED', 'FAILED', 'BLOCKED'];
 const P5_DOCUMENTATION_PATHS = new Set(['docs/p5-execution-record.md', 'README.md', 'AGENTS.md']);
@@ -125,7 +125,7 @@ export function p5Summary(execution) {
       : lastActiveIndex === 0
         ? '00'
         : P5_LOCAL_SLICES[lastActiveIndex - 1];
-  const repairMigration = execution.migration_version_by_logical_id?.['P5-M9'];
+  const repairMigration = ['P5-M10', 'P5-M9'].map((id) => execution.migration_version_by_logical_id?.[id]).find((entry) => entry?.status === 'APPLIED');
   const restoreSchemaVersion = repairMigration?.status === 'APPLIED' ? repairMigration.version : migrationAfterSlice[schemaSlice];
   if (!Number.isInteger(restoreSchemaVersion) || restoreSchemaVersion < 43) return null;
 
@@ -152,7 +152,7 @@ export function p5Summary(execution) {
 function validateP5Migrations(execution, summary, migrationMax) {
   const errors = [];
   const entries = execution?.migration_version_by_logical_id;
-  addError(errors, exactKeys(entries, P5_MIGRATIONS), 'P5 logical migration ledger must contain exactly P5-M1 through P5-M9');
+  addError(errors, exactKeys(entries, P5_MIGRATIONS), 'P5 logical migration ledger must contain exactly P5-M1 through P5-M10');
   if (!exactKeys(entries, P5_MIGRATIONS)) return errors;
 
   const applied = [];
@@ -167,7 +167,9 @@ function validateP5Migrations(execution, summary, migrationMax) {
       addError(errors, Number.isInteger(entry.version) && entry.version >= 43, `${logicalId} applied migration version is invalid`);
       addError(
         errors,
-        logicalId === 'P5-M9' ? entry.slice === '09' && execution.local_slice_status['09'] !== NOT_STARTED : P5_LOCAL_SLICES.includes(entry.slice),
+        ['P5-M9', 'P5-M10'].includes(logicalId)
+          ? entry.slice === '09' && execution.local_slice_status['09'] !== NOT_STARTED
+          : P5_LOCAL_SLICES.includes(entry.slice),
         `${logicalId} applied migration slice is invalid`,
       );
       addError(errors, entry.covered_by === null, `${logicalId} applied migration has covered_by`);

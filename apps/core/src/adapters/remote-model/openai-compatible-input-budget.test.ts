@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { OpenAiCompatibleCognitionModelAdapter } from '../cognition-model/openai-compatible-adapter.js';
+import { CognitionJsonModelAdapter } from '../cognition-model/cognition-json-adapter.js';
 import { buildProfileSmokeRequest } from '../../modules/cognition/cognition-model-port.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
 import { estimateModelInputTokens } from '../../support/model-token-estimate.js';
@@ -15,7 +15,7 @@ describe('OpenAI-compatible serialized input budget', () => {
 
   it('binds the Cognition role budget to the shared pre-transport admission gate', async () => {
     const transport = vi.fn(async () => new Response('{}', { status: 200 }));
-    const adapter = new OpenAiCompatibleCognitionModelAdapter({
+    const adapter = new CognitionJsonModelAdapter({
       endpointUrl,
       destination: freezeModelDestination(endpointUrl)!,
       modelId: 'model-2026-08-01',

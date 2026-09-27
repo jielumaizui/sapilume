@@ -3,7 +3,7 @@ import { CognitionModelPermanentFailure, type CognitionModelCallOptions } from '
 import { RERANKER_CANDIDATE_TEXT_MAX_UTF8_BYTES, RERANKER_QUERY_MAX_UTF8_BYTES, type RerankerModelPort } from '../../modules/context/reranker-model-port.js';
 import { OPAQUE_MODEL_REQUEST_ALIAS_PATTERN } from '../../modules/context/opaque-model-request-alias.js';
 import { RERANKER_CANDIDATE_LIMIT_MAX, type ModelDestinationPolicy } from '../../modules/user-control/user-control-contract.js';
-import { assertOpenAiCompatibleTransportConfig, postOpenAiCompatibleJson, type ModelTransport } from './openai-compatible-transport.js';
+import { assertRemoteModelTransportConfig, postRemoteModelJson, type ModelTransport } from './remote-model-transport.js';
 
 const OpaqueAliasSchema = z.string().regex(OPAQUE_MODEL_REQUEST_ALIAS_PATTERN);
 const RerankerEnvelopeSchema = z
@@ -35,7 +35,7 @@ function invalidInput(message: string): CognitionModelPermanentFailure {
 /** Remote reranker adapter that exposes only request-local opaque aliases. */
 export class OpenAiCompatibleRerankerAdapter implements RerankerModelPort {
   constructor(private readonly config: OpenAiCompatibleRerankerAdapterConfig) {
-    assertOpenAiCompatibleTransportConfig(config);
+    assertRemoteModelTransportConfig(config);
     if (config.modelId.trim().length === 0) throw invalidInput('reranker model id is empty');
   }
 
@@ -63,7 +63,7 @@ export class OpenAiCompatibleRerankerAdapter implements RerankerModelPort {
     }
 
     const envelope = RerankerEnvelopeSchema.safeParse(
-      await postOpenAiCompatibleJson(this.config, { model: this.config.modelId, query: input.query, candidates: input.candidates }, options, null),
+      await postRemoteModelJson(this.config, { model: this.config.modelId, query: input.query, candidates: input.candidates }, options, null),
     );
     if (!envelope.success) {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the endpoint returned an invalid reranker envelope');

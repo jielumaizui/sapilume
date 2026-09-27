@@ -90,8 +90,8 @@ export type LocalAgentBinding = z.infer<typeof LocalAgentBindingSchema>;
 
 export const AgentRebindCommandSchema = z.object({ agentRegistrationId: z.string().min(1) }).strict();
 
-/** The first Sapilume ModelRole specialization: the OpenAI-compatible LLM. */
-export const ModelAdapterKindSchema = z.enum(['OPENAI_COMPATIBLE']);
+/** Wire protocol of the configured endpoint; never inferred from its host or model name. */
+export const ModelAdapterKindSchema = z.enum(['OPENAI_COMPATIBLE', 'OPENAI_RESPONSES', 'ANTHROPIC_MESSAGES']);
 export type ModelAdapterKind = z.infer<typeof ModelAdapterKindSchema>;
 
 /** Sapilume's internal model roles (design §7.1) — never an external Agent's model. */
@@ -186,11 +186,15 @@ export const EMBEDDING_DIMENSION_MIN = 1;
 export const EMBEDDING_DIMENSION_MAX = 16_384;
 export const RERANKER_CANDIDATE_LIMIT_MAX = 100;
 
+export const LlmStructuredOutputModeSchema = z.enum(['json_schema', 'json_object']);
+export type LlmStructuredOutputMode = z.infer<typeof LlmStructuredOutputModeSchema>;
+
 export const LlmModelProfileLimitsSchema = z
   .object({
     kind: z.literal('LLM'),
     inputBudgetTokens: z.number().int().min(1),
     outputBudgetTokens: z.number().int().min(1),
+    structuredOutput: LlmStructuredOutputModeSchema.optional(),
     timeoutMs: z.number().int().min(MODEL_PROFILE_TIMEOUT_MS_MIN).max(MODEL_PROFILE_TIMEOUT_MS_MAX),
   })
   .strict();
@@ -247,6 +251,9 @@ export const CognitionModelProfileSchema = z
   })
   .strict()
   .superRefine((profile, context) => {
+    if (profile.role !== 'LLM' && profile.adapterKind !== 'OPENAI_COMPATIBLE') {
+      context.addIssue({ code: 'custom', path: ['adapterKind'], message: 'this protocol requires the LLM role' });
+    }
     if (profile.role !== profile.limits.kind) {
       context.addIssue({
         code: 'custom',

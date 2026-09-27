@@ -18,7 +18,7 @@ import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { ModelProfileBackupLimitReached, ModelProfileProtected, UserControl } from '../modules/user-control/user-control.js';
 import { canonicalModelDestinationJson } from '../modules/user-control/user-control-contract.js';
 import { InMemorySecureCredentialStore } from '../platform/platform-adapter.js';
-import { OpenAiCompatibleCognitionModelAdapter } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import { CognitionJsonModelAdapter } from '../adapters/cognition-model/cognition-json-adapter.js';
 import { DistillationConfiguration } from '../modules/cognition/distillation-configuration.js';
 import {
   ModelContextCapabilityInsufficient,
@@ -181,7 +181,7 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       credentialAccountFor: (_role, profileId) => `llm-test-${profileId}`,
       distillationReserves: () => distillation.effectiveReserves(),
       cognitionAdapterFactory: (input) =>
-        new OpenAiCompatibleCognitionModelAdapter({
+        new CognitionJsonModelAdapter({
           ...input,
           transport: loopbackHttpsTransport(),
         }),
@@ -248,6 +248,35 @@ describe('ModelProfileService smoke/activation state machine (F1-04)', () => {
       },
     });
   }
+
+  it('persists protocol selection and editing it invalidates the verified generation', async () => {
+    const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`);
+    const verified = await service.smokeModelProfile({ role: 'LLM', profileId: candidate.profileId });
+    const edit = {
+      role: 'LLM' as const,
+      profileId: candidate.profileId,
+      expectedGeneration: candidate.generation,
+      endpointUrl: `${server.baseUrl}/v1/messages`,
+      modelId: candidate.modelId,
+      adapterKind: 'ANTHROPIC_MESSAGES' as const,
+      credential: { action: 'keep' as const },
+      limits: { kind: 'LLM' as const, inputBudgetTokens: 8192, outputBudgetTokens: 2048, timeoutMs: 30000, structuredOutput: 'json_object' as const },
+    };
+    const edited = await service.saveModelProfile(edit);
+    expect(edited).toMatchObject({ adapterKind: 'ANTHROPIC_MESSAGES', generation: 2, state: 'candidate', capabilityFingerprint: null, limits: edit.limits });
+    expect(currentModelProfile('LLM')).toMatchObject({ adapterKind: 'ANTHROPIC_MESSAGES', generation: 2 });
+    await expect(service.activateModelProfile({ role: 'LLM', profileId: verified.profileId, expectedGeneration: verified.generation })).rejects.toThrow();
+    const next = await service.saveModelProfile({
+      role: 'LLM',
+      profileId: edited.profileId,
+      expectedGeneration: edited.generation,
+      endpointUrl: edit.endpointUrl,
+      modelId: edit.modelId,
+      credential: { action: 'keep' },
+      limits: { kind: 'LLM', inputBudgetTokens: 9000, outputBudgetTokens: 2048, timeoutMs: 30000 },
+    });
+    expect(next).toMatchObject({ adapterKind: 'ANTHROPIC_MESSAGES', generation: 3, limits: { structuredOutput: 'json_object', inputBudgetTokens: 9000 } });
+  });
 
   it('walks candidate → verified → active: smoke writes a same-generation receipt, activation CASes exactly one', async () => {
     const candidate = await createCandidate(`${server.baseUrl}/v1/chat/completions`);

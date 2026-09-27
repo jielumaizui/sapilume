@@ -1,5 +1,5 @@
-import { z } from 'zod';
 import type { ModelDestinationPolicy } from '../../modules/user-control/user-control-contract.js';
+import { postLlmJson, type LlmConnectionOptions } from '../remote-model/llm-json-client.js';
 import {
   COGNITION_MODEL_MAX_STRUCTURED_REPAIRS,
   COGNITION_MODEL_TOTAL_ATTEMPT_BUDGET,
@@ -20,15 +20,10 @@ import {
 } from '../../modules/cognition/cognition-model-port.js';
 import { CognitionInterpretationBatchSchema, createCognitionInterpretationBatchJsonSchema } from './model-output-schema.js';
 import { buildCognitionPrompt, type ChatMessage } from './cognition-prompt-builder.js';
-import {
-  assertOpenAiCompatibleTransportConfig,
-  postOpenAiCompatibleJson,
-  REMOTE_MODEL_MAX_RESPONSE_BYTES,
-  type ModelTransport,
-} from '../remote-model/openai-compatible-transport.js';
+import { assertRemoteModelTransportConfig, REMOTE_MODEL_MAX_RESPONSE_BYTES, type ModelTransport } from '../remote-model/remote-model-transport.js';
 
 /**
- * The bounded OpenAI-compatible CognitionModel adapter (implementation plan
+ * The bounded structured-JSON CognitionModel adapter (implementation plan
  * §9.3). One `interpret` is one logical call: every outbound request —
  * initial, bounded transient retry or the single structured repair — shares
  * the fixed total budget of 3. There is no fallback to another provider, no
@@ -38,10 +33,10 @@ import {
  * owner retries) or permanent (definite).
  */
 
-export type { ModelTransport } from '../remote-model/openai-compatible-transport.js';
+export type { ModelTransport } from '../remote-model/remote-model-transport.js';
 
-export interface OpenAiCompatibleAdapterConfig {
-  /** The profile's complete /v1/chat/completions URL. */
+export interface CognitionJsonAdapterConfig extends LlmConnectionOptions {
+  /** The profile's complete request URL for its selected wire protocol. */
   readonly endpointUrl: string;
   readonly modelId: string;
   /** Resolved by the caller from the SecureCredentialStore; never logged. */
@@ -65,28 +60,6 @@ export interface OpenAiCompatibleAdapterConfig {
 }
 
 export const COGNITION_MODEL_MAX_RESPONSE_BYTES = REMOTE_MODEL_MAX_RESPONSE_BYTES;
-export const COGNITION_MODEL_MAX_RESPONSE_CHOICES = 8;
-export const COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES = 1024 * 1024;
-
-/** The wire envelope proves the configured model identity before content is accepted. */
-const ChatCompletionEnvelopeSchema = z.object({
-  model: z.string().min(1),
-  choices: z
-    .array(
-      z.object({
-        message: z.object({
-          content: z
-            .string()
-            .refine(
-              (content) => Buffer.byteLength(content, 'utf8') <= COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES,
-              'choice content exceeds the decoded UTF-8 byte limit',
-            ),
-        }),
-      }),
-    )
-    .min(1)
-    .max(COGNITION_MODEL_MAX_RESPONSE_CHOICES),
-});
 
 type OutputValidation = { readonly ok: true; readonly batch: CognitionInterpretationBatch } | { readonly ok: false; readonly issues: readonly string[] };
 
@@ -104,12 +77,12 @@ const CUSTOM_VALIDATION_ISSUE_CODES = new Map([
   ['WAIT_FOR_CONTEXT must name one or more open claim spans', 'wait-iff-open-claims'],
 ]);
 
-export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort {
+export class CognitionJsonModelAdapter implements CognitionModelPort {
   private readonly totalAttempts: number;
   private readonly maxStructuredRepairs: number;
 
-  constructor(private readonly adapterConfig: OpenAiCompatibleAdapterConfig) {
-    assertOpenAiCompatibleTransportConfig(adapterConfig);
+  constructor(private readonly adapterConfig: CognitionJsonAdapterConfig) {
+    assertRemoteModelTransportConfig(adapterConfig);
     if (
       adapterConfig.modelId.trim().length === 0 ||
       !Number.isInteger(adapterConfig.inputBudgetTokens) ||
@@ -141,7 +114,7 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
       request.spans.some((span) => Buffer.byteLength(span.bodyText, 'utf8') > 4_096)
     )
       throw new CognitionModelPermanentFailure('MODEL_INPUT_TOO_LARGE', 'external evidence assessment exceeds its exact span window');
-    const envelope = await postOpenAiCompatibleJson(
+    const envelope = await postLlmJson(
       this.adapterConfig,
       {
         model: this.adapterConfig.modelId,
@@ -159,38 +132,32 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
           },
           { role: 'user', content: JSON.stringify({ modelPurpose: 'EXTERNAL_EVIDENCE_RELEVANCE', ...request }) },
         ],
-        temperature: 0,
-        stream: false,
-        max_tokens: this.adapterConfig.outputBudgetTokens,
-        response_format: {
-          type: 'json_schema',
-          json_schema: {
-            name: 'sapilume_external_evidence_relevance',
-            strict: true,
-            schema: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['candidates'],
-              properties: {
-                candidates: {
-                  type: 'array',
-                  minItems: request.spans.length,
-                  maxItems: request.spans.length,
-                  items: {
-                    anyOf: [
-                      { relations: ['SUPPORTS', 'CHALLENGES'], coverage: ['COMPLETE', 'PARTIAL', 'NONE'] },
-                      { relations: ['UNRELATED'], coverage: ['NONE'] },
-                    ].map(({ relations, coverage }) => ({
-                      type: 'object',
-                      additionalProperties: false,
-                      required: ['evidenceSpanId', 'relation', 'coverage'],
-                      properties: {
-                        evidenceSpanId: { type: 'string', enum: request.spans.map((span) => span.evidenceSpanId) },
-                        relation: { type: 'string', enum: relations },
-                        coverage: { type: 'string', enum: coverage },
-                      },
-                    })),
-                  },
+        outputTokens: this.adapterConfig.outputBudgetTokens,
+        schema: {
+          name: 'sapilume_external_evidence_relevance',
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['candidates'],
+            properties: {
+              candidates: {
+                type: 'array',
+                minItems: request.spans.length,
+                maxItems: request.spans.length,
+                items: {
+                  anyOf: [
+                    { relations: ['SUPPORTS', 'CHALLENGES'], coverage: ['COMPLETE', 'PARTIAL', 'NONE'] },
+                    { relations: ['UNRELATED'], coverage: ['NONE'] },
+                  ].map(({ relations, coverage }) => ({
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['evidenceSpanId', 'relation', 'coverage'],
+                    properties: {
+                      evidenceSpanId: { type: 'string', enum: request.spans.map((span) => span.evidenceSpanId) },
+                      relation: { type: 'string', enum: relations },
+                      coverage: { type: 'string', enum: coverage },
+                    },
+                  })),
                 },
               },
             },
@@ -200,12 +167,9 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
       options,
       this.adapterConfig.inputBudgetTokens,
     );
-    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
-    if (!parsedEnvelope.success || parsedEnvelope.data.model !== this.adapterConfig.modelId)
-      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the relevance response lacked its configured model identity');
     let content: unknown;
     try {
-      content = JSON.parse(parsedEnvelope.data.choices[0]?.message.content ?? '');
+      content = JSON.parse(envelope.content);
     } catch {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the relevance response was not JSON');
     }
@@ -222,7 +186,7 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
   }
 
   async review(request: CognitionReviewRequest, options: CognitionModelCallOptions): Promise<CognitionReviewResult> {
-    const envelope = await postOpenAiCompatibleJson(
+    const envelope = await postLlmJson(
       this.adapterConfig,
       {
         model: this.adapterConfig.modelId,
@@ -237,55 +201,49 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
           },
           { role: 'user', content: JSON.stringify({ modelPurpose: 'JUDGMENT_REVIEW', ...request }) },
         ],
-        temperature: 0,
-        stream: false,
-        max_tokens: this.adapterConfig.outputBudgetTokens,
-        response_format: {
-          type: 'json_schema',
-          json_schema: {
-            name: 'sapilume_judgment_review',
-            strict: true,
-            schema: {
-              type: 'object',
-              additionalProperties: false,
-              required: ['items'],
-              properties: {
+        outputTokens: this.adapterConfig.outputBudgetTokens,
+        schema: {
+          name: 'sapilume_judgment_review',
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['items'],
+            properties: {
+              items: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 8,
                 items: {
-                  type: 'array',
-                  minItems: 1,
-                  maxItems: 8,
-                  items: {
-                    anyOf: [
-                      {
-                        type: 'object',
-                        additionalProperties: false,
-                        required: ['kind', 'requirementOrdinal'],
-                        properties: {
-                          kind: {
-                            type: 'string',
-                            enum:
-                              request.target.kind === 'OUTCOME_REF'
-                                ? ['OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT']
-                                : ['SUPPORT', 'CHALLENGE', 'OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT'],
-                          },
-                          requirementOrdinal: { type: 'null' },
+                  anyOf: [
+                    {
+                      type: 'object',
+                      additionalProperties: false,
+                      required: ['kind', 'requirementOrdinal'],
+                      properties: {
+                        kind: {
+                          type: 'string',
+                          enum:
+                            request.target.kind === 'OUTCOME_REF'
+                              ? ['OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT']
+                              : ['SUPPORT', 'CHALLENGE', 'OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT'],
                         },
+                        requirementOrdinal: { type: 'null' },
                       },
-                      ...(request.target.kind === 'JUDGMENT_REVISION' && request.evidenceRequirements.length > 0
-                        ? [
-                            {
-                              type: 'object',
-                              additionalProperties: false,
-                              required: ['kind', 'requirementOrdinal'],
-                              properties: {
-                                kind: { type: 'string', enum: ['MISSING'] },
-                                requirementOrdinal: { type: 'integer', enum: request.evidenceRequirements.slice(0, 8).map((_, index) => index) },
-                              },
+                    },
+                    ...(request.target.kind === 'JUDGMENT_REVISION' && request.evidenceRequirements.length > 0
+                      ? [
+                          {
+                            type: 'object',
+                            additionalProperties: false,
+                            required: ['kind', 'requirementOrdinal'],
+                            properties: {
+                              kind: { type: 'string', enum: ['MISSING'] },
+                              requirementOrdinal: { type: 'integer', enum: request.evidenceRequirements.slice(0, 8).map((_, index) => index) },
                             },
-                          ]
-                        : []),
-                    ],
-                  },
+                          },
+                        ]
+                      : []),
+                  ],
                 },
               },
             },
@@ -295,12 +253,9 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
       options,
       this.adapterConfig.inputBudgetTokens,
     );
-    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
-    if (!parsedEnvelope.success || parsedEnvelope.data.model !== this.adapterConfig.modelId)
-      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the review response lacked its configured model identity');
     let content: unknown;
     try {
-      content = JSON.parse(parsedEnvelope.data.choices[0]?.message.content ?? '');
+      content = JSON.parse(envelope.content);
     } catch {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the review response was not JSON');
     }
@@ -480,33 +435,20 @@ export class OpenAiCompatibleCognitionModelAdapter implements CognitionModelPort
 
   /** One outbound POST. Throws classified failures; never follows redirects. */
   private async postOnce(messages: readonly ChatMessage[], request: CognitionModelRequest, options: CognitionModelCallOptions): Promise<string> {
-    const envelope = await postOpenAiCompatibleJson(
+    const envelope = await postLlmJson(
       this.adapterConfig,
       {
         model: this.adapterConfig.modelId,
         messages,
-        temperature: 0,
-        stream: false,
-        max_tokens: this.adapterConfig.outputBudgetTokens,
-        response_format: {
-          type: 'json_schema',
-          json_schema: {
-            name: 'sapilume_cognition_interpretation_batch',
-            strict: true,
-            schema: createCognitionInterpretationBatchJsonSchema(request),
-          },
+        outputTokens: this.adapterConfig.outputBudgetTokens,
+        schema: {
+          name: 'sapilume_cognition_interpretation_batch',
+          schema: createCognitionInterpretationBatchJsonSchema(request),
         },
       },
       options,
       this.adapterConfig.inputBudgetTokens,
     );
-    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
-    if (!parsedEnvelope.success) {
-      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the endpoint response did not carry choices[0].message.content');
-    }
-    if (parsedEnvelope.data.model !== this.adapterConfig.modelId) {
-      throw new CognitionModelPermanentFailure('MODEL_IDENTITY_DRIFT', 'the endpoint answered for a different model identity');
-    }
-    return parsedEnvelope.data.choices[0]?.message.content ?? '';
+    return envelope.content;
   }
 }

@@ -8,7 +8,7 @@ import {
 } from './evidence-answer-contract.js';
 
 export const EVIDENCE_ANSWER_MODEL_PURPOSE = 'EVIDENCE_ANSWER' as const;
-export const EVIDENCE_ANSWER_ADAPTER_VERSION = 'openai-compatible-evidence-answer-v1';
+export const EVIDENCE_ANSWER_ADAPTER_VERSION = 'llm-json-evidence-answer-v2';
 export const EVIDENCE_ANSWER_PROMPT_VERSION = 'evidence-answer-prompt-v1';
 export const EVIDENCE_ANSWER_SCHEMA_VERSION = 'evidence-answer-schema-v1';
 

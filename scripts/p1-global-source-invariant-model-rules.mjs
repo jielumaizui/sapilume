@@ -7,6 +7,7 @@ export function analyzeModelOwnerRules(sources) {
     embeddingVectorMigration,
     modelRoleContract,
     modelAdapter,
+    llmJsonClient,
     modelTransport,
     embeddingAdapter,
     vectorGeneration,
@@ -49,7 +50,8 @@ export function analyzeModelOwnerRules(sources) {
         /role: ModelRole/.test(modelProfileService) &&
         /rerankerAdapterFactory/.test(modelProfileService) &&
         /capabilityFingerprint/.test(modelProfileService) &&
-        /postOpenAiCompatibleJson/.test(modelAdapter) &&
+        /postLlmJson/.test(modelAdapter) &&
+        /postRemoteModelJson/.test(llmJsonClient) &&
         /MODEL_DESTINATION_DRIFT/.test(modelTransport) &&
         /redirect: 'manual'/.test(modelTransport) &&
         /modelTransport/.test(coreStack) &&
@@ -136,7 +138,7 @@ export function analyzeModelOwnerRules(sources) {
         /\| 'JUDGMENT_STANDARD_EXTRACTION'/.test(modelCard) &&
         /modelPurpose: purpose/.test(modelCard) &&
         /destinationFingerprint: submitted\.profile\.destinationFingerprint/.test(modelCard),
-      modelIdentity: /model: z\.string\(\)\.min\(1\)/.test(modelAdapter) && /MODEL_IDENTITY_DRIFT/.test(modelAdapter),
+      modelIdentity: /model: z\.string\(\)\.min\(1\)/.test(llmJsonClient) && /MODEL_IDENTITY_DRIFT/.test(llmJsonClient),
     },
     embeddingVectorContract: {
       migration:
@@ -147,7 +149,7 @@ export function analyzeModelOwnerRules(sources) {
         /com\.sapilume\.cognition-model\.llm/.test(embeddingVectorMigration) &&
         /schema_version = 16/.test(embeddingVectorMigration),
       transportAndAdapter:
-        /postOpenAiCompatibleJson/.test(embeddingAdapter) &&
+        /postRemoteModelJson/.test(embeddingAdapter) &&
         /MODEL_IDENTITY_DRIFT/.test(embeddingAdapter) &&
         /item\.embedding\.length !== this\.config\.dimension/.test(embeddingAdapter) &&
         /input: \[input\]/.test(embeddingAdapter) &&
@@ -289,7 +291,7 @@ export function analyzeRetrievalRules(sources) {
         !/selectedAtMs/.test(retrievalProtocol) &&
         /recheckEligibility: \(\) =>/.test(hybridSelector),
       opaqueRemoteContract:
-        /postOpenAiCompatibleJson/.test(rerankerAdapter) &&
+        /postRemoteModelJson/.test(rerankerAdapter) &&
         /MODEL_IDENTITY_DRIFT/.test(rerankerAdapter) &&
         /returnedAliases\.some\(\(alias\) => !aliases\.has\(alias\)\)/.test(rerankerAdapter) &&
         /right\.relevance_score - left\.relevance_score/.test(rerankerAdapter) &&

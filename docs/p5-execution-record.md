@@ -972,3 +972,39 @@ Mac现役plan退出0，摘要`sha256:1c082fa367565089e390f900a6a1be21b4c635fa56a
 完整日志`/tmp/sapilume-p509-c6-mac-execute.log` SHA-256=`2c735cd8c2c76a4cd496bb6148786a890199b3dc20282b8ab1c4d770d833caee`。退出后专用根`sapilume-macos-real-p509c6a1`及其中Keychain均不存在，`launchctl print gui/501/com.sapilume.core.test.p509c6a1`退出113（无该服务）；三个模型脚本的临时根清单为空。原六Agent隔离安装根保留以供后续独立平台使用，不删除用户数据，不触碰当前用户profile或login Keychain。
 
 本轮允许范围结果：合同族根因统一修复、本地整仓test/coverage及受影响静态门通过、C6 Mac九格通过；实际review/relevance HTTP PASS；实际extraction因两次重复SourceKind被严格拒绝而FAIL，未追加模型调用、未借本地或旧候选结果签远端。三候选公网origin仍DNS防护阻断。Tavily、Windows与真实用户继续按用户要求暂缓，四个可选用途NOT_CONFIGURED；P5-09整体和platform跨平台track仍IN_PROGRESS。没有push、cutover、release。后续若只改变隔离验证的模型配置而无代码变化，不因此重跑无变更的Mac；若发现并修复行为代码，则按实际影响重新冻结候选与平台回执。
+
+### 17.37 LLM 多协议接入施工（未闭合）
+
+2026-09-27用户要求继续直到真实模型HTTP整链通过，并追加Web协议选择：OpenAI Chat Completions、Responses、Anthropic Messages；明确排除Gemini。父产品d1b4c2cc745676e11291f2ae7f6b83dd64094288，原蓝图e1716c49bc777fbdbd1caf8f1a1a4810c3c3df96；设计真值为桌面蓝图的2026-09-27 LLM接入协议增补。C6候选和历史回执不变，本轮行为改变必须新冻结候选。
+
+诊断边界：有界A/B未证明“repair未带上次回答”是根因；官方DeepSeek当前deepseek-flash的Chat端点拒绝json_schema，同一Schema写入提示且显式json_object的单请求通过严格结构和引用校验（7864ms）。硅基流动Pro在既有120秒上限仍超时；不继续加时或原样重试。以上均非产品完整HTTP通过。
+
+Change ledger：复用UC profile.adapterKind与limits，新增0052扩展真实协议约束；配置变更沿现役generation/CAS/verification和exact grant；三协议共用有界transport，Cognition、Context、Evolution各保留原业务校验。必须删除原LLM专用Chat envelope解析、临时structured-json-request、误称仅OpenAI的多协议适配路径；Embedding/Reranker不扩协议。验收分母：三协议×两模式合同、各LLM用途、Web保存/回显、并发绑定、升级外键/trigger/恢复、真实Core HTTP整链、最终全仓及新候选Mac。远端无凭据的格子不得标真实PASS；Tavily/真实用户/Windows仍暂缓。
+
+### 17.38 三协议工作树真实 HTTP 诊断与关联回归
+
+本轮施工输入增补已在蓝图 `ba2445d962f461bb33ddd9da965a7b155df226a8` 本地提交。工作树诊断使用官方 DeepSeek `deepseek-flash`、显式 JSON 模式及完整 canonical Schema；三条均由真实 Core HTTP 保存 profile、smoke、activate，再沿合成 USER Source / exact grant / DISTILL operation 到 Workshop proposal。没有从直接 Cognition 调用拼接通过，没有放宽校验或剥离/修补响应。每条为 1 次 smoke + 1 次业务请求，无 repair；Tavily、当前用户内容、Windows未触及。
+
+| 协议 | operation | 业务用量 input/output | 结果 |
+|---|---|---|---|
+| Chat Completions | 196b4aa5-d6fc-4d14-958a-abbf150a461e | 3499 / 1902 | completed，1 proposal，SAVED_WITH_LIMITS |
+| Responses | 5d11ac50-9a47-46d4-9ff0-2ee9a42ec473 | 3485 / 2177 | completed，1 proposal，SAVED_WITH_LIMITS |
+| Messages | e9d55b37-53a4-46e9-be73-7e6485c5767f | 3437 / 1417 | completed，1 proposal，SAVED_WITH_LIMITS |
+
+原始日志分别为 `/tmp/sapilume-p509-protocol-real-chat.log`、`...-responses.log`、`...-messages.log`。均为 `WORKTREE_DIAGNOSTIC_NOT_FROZEN_ACCEPTANCE`：其中旧字段 inputDigest 只覆盖 tracked diff，不能当作完整工作树身份；network elapsedMs 只到响应头，不能当作模型完整生成耗时。最终候选须另行绑定 Git commit/tree 和构建后复验。三次专用临时根与 Keychain 已确认不存在。以上不是真实用户验收或 P5-09 总闭合。
+
+关联回归：三协议×两模式完整合成 HTTP lifecycle 6/6；review/relevance/EvidenceAnswer/EV guidance 六组合与凭据等待漂移 11 PASS（另14个既有Windows条件SKIP）；配置、解析、升级和三协议加密导出→恢复共65 PASS。修改旧 API 省略协议/模式时保持已有显式配置；EvidenceAnswer保留只接受一个回答的限制，适配版本升级为v2使旧资格绑定失效；EV解析失败与瞬态耗尽保留实际发送次数。旧生产解析器/路径已移除；新协议不扩Embedding/Reranker。
+
+协议防假绿变异6/6实杀（现役隔离 mutation runner）：Responses input、Messages认证、JSON完整Schema、Responses store=false、Anthropic缓存用量、EvidenceAnswer单回答。日志 `/tmp/sapilume-p509-protocol-mutations.log`。源码格式/lint/质量和静态全局不变量通过；首轮整仓中发现遗漏的schema51测试快照，已统一修正并保留该轮红日志，尚不记最终全仓PASS。新候选和Mac重验待最终回归。
+
+### 17.39 C7 冻结前全仓回归
+
+施工输入为蓝图 `c06f58bbdc628475259776357acbf8c34e4bdb5f`（增补提交后修正待应用M10不预占slice，补齐active input）。产品父提交仍为d1b4c2cc745676e11291f2ae7f6b83dd64094288。活动migration为0001—0052，Connector v15不变。
+
+首轮 `pnpm test` 退出1，Core 8 FAIL / 2748 PASS / 430既有条件SKIP，原日志保留：7项为遗漏的schema51期望/迁移名清单，1项为EV重试测试推进模拟时间前没有等待既有在途claim完成。统一修正全部current-schema快照和gate，历史51→52升级输入仍保留51；重试测试使用现役调度器的claims排空边界，不加sleep、不增加重试次数、不改变产品调度，原终态与3×3发送断言保持。定向16项通过。
+
+最终全量使用 `pnpm test:coverage`（包含重新build及十包完整测试）退出0：Core 401文件PASS、23既有条件SKIP，2756测试PASS、430条件SKIP；Control Center 86文件/539测试PASS，其余包全部PASS，关键覆盖率审计30个可执行替代owner通过。没有把首轮红色 `pnpm test` 改写成绿色，也不为重复同一测试集再跑一次无覆盖率版本。根构建合同22/22与开发执行入口1 PASS/1平台条件SKIP另行通过。最终日志 `/tmp/sapilume-p509-protocol-coverage-final.log`、`/tmp/sapilume-p509-protocol-root-script-tests.log`。
+
+真实浏览器模型设置12/12 PASS（含3协议×2模式保存/连接测试/激活/刷新和独立Embedding/Reranker/备用模型）；UI单测42 PASS。新增及受影响变异合计12/12实杀，覆盖认证、持久化关闭、完整Schema、缓存用量、单答案、输入预算、引用、响应模型和发送目标。typecheck、format/lint/source-quality、静态全局不变量、standing/restore分类脚本测试通过；schema分类仍为190对象/233索引与trigger。所有被替代LLM生产路径和临时structured-json-request归零，没有保留双解析或fallback；现役EvidenceAnswer adapter版本升至v2，不借旧资格回执。新协议只扩现役profile，无新通用状态机。未改性能owner/阈值，本次不冒充重跑无变更的完整性能组合门。
+
+至此是本地实现和完整回归通过，尚不是C7远端/平台PASS。下一步在干净C7上新建专用Keychain/data、复验三协议Extraction及review/relevance，再以独立新digest执行Mac九格。旧C6平台/模型结果保持历史，Tavily/真实用户/Windows暂缓；没有push/cutover/release。

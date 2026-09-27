@@ -1,3 +1,4 @@
+import { LLM_MAX_CONTENT_BYTES, LLM_MAX_RESPONSE_CHOICES } from '../remote-model/llm-json-client.js';
 import { readFileSync } from 'node:fs';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:https';
@@ -16,12 +17,7 @@ import {
 } from '../../modules/cognition/cognition-model-port.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
 import { loopbackHttpsCertificate, loopbackHttpsTransport } from '../../test-support/loopback-https.js';
-import {
-  COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES,
-  COGNITION_MODEL_MAX_RESPONSE_BYTES,
-  COGNITION_MODEL_MAX_RESPONSE_CHOICES,
-  OpenAiCompatibleCognitionModelAdapter,
-} from './openai-compatible-adapter.js';
+import { COGNITION_MODEL_MAX_RESPONSE_BYTES, CognitionJsonModelAdapter } from './cognition-json-adapter.js';
 
 /**
  * The bounded OpenAI-compatible adapter against a loopback contract server
@@ -238,14 +234,14 @@ function adapterFor(
     maxStructuredRepairs: number;
     destination: import('../../modules/user-control/user-control-contract.js').ModelDestinationPolicy | null;
   }> = {},
-): OpenAiCompatibleCognitionModelAdapter {
+): CognitionJsonModelAdapter {
   // Out-of-contract fixture URLs get a valid stand-in destination so the
   // constructor itself reports MODEL_ENDPOINT_INVALID.
   const destination =
     overrides.destination !== undefined && overrides.destination !== null
       ? overrides.destination
       : (freezeModelDestination(endpointUrl) ?? freezeModelDestination('https://fixture.invalid/v1/chat/completions'))!;
-  return new OpenAiCompatibleCognitionModelAdapter({
+  return new CognitionJsonModelAdapter({
     endpointUrl,
     modelId: overrides.modelId ?? 'qwen3-synthetic',
     credentialSecret: overrides.credentialSecret ?? null,
@@ -301,7 +297,7 @@ function testTransportInit(signal: AbortSignal): {
   };
 }
 
-describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => {
+describe('CognitionJsonModelAdapter (F1-04 contract server)', () => {
   let server: ContractServer;
 
   beforeEach(async () => {
@@ -592,7 +588,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
       inputBudgetTokens: 4096,
       outputBudgetTokens: 1024,
     };
-    const adapter = new OpenAiCompatibleCognitionModelAdapter(config);
+    const adapter = new CognitionJsonModelAdapter(config);
     config.endpointUrl = 'https://drifted.example.com/v1/chat/completions';
 
     await expect(adapter.interpret(smokeRequest(), callOptions())).rejects.toMatchObject({
@@ -1047,7 +1043,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
         status: 200,
         body: {
           model: 'qwen3-synthetic',
-          choices: Array.from({ length: COGNITION_MODEL_MAX_RESPONSE_CHOICES }, () => ({
+          choices: Array.from({ length: LLM_MAX_RESPONSE_CHOICES }, () => ({
             message: { content: fixtureText('valid-batch.json') },
           })),
         },
@@ -1058,8 +1054,8 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     });
 
     const valid = fixtureText('valid-batch.json').trimEnd();
-    const boundedContent = `${valid}${' '.repeat(COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES - Buffer.byteLength(valid))}`;
-    expect(Buffer.byteLength(boundedContent)).toBe(COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES);
+    const boundedContent = `${valid}${' '.repeat(LLM_MAX_CONTENT_BYTES - Buffer.byteLength(valid))}`;
+    expect(Buffer.byteLength(boundedContent)).toBe(LLM_MAX_CONTENT_BYTES);
     server.respondWith([{ status: 200, body: chatCompletion(boundedContent) }]);
     await expect(adapter.interpret(smokeRequest(), callOptions())).resolves.toMatchObject({
       httpAttempts: 1,
@@ -1073,7 +1069,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
         status: 200,
         body: {
           model: 'qwen3-synthetic',
-          choices: Array.from({ length: COGNITION_MODEL_MAX_RESPONSE_CHOICES + 1 }, () => ({
+          choices: Array.from({ length: LLM_MAX_RESPONSE_CHOICES + 1 }, () => ({
             message: { content: fixtureText('valid-batch.json') },
           })),
         },
@@ -1088,7 +1084,7 @@ describe('OpenAiCompatibleCognitionModelAdapter (F1-04 contract server)', () => 
     server.respondWith([
       {
         status: 200,
-        body: chatCompletion('界'.repeat(Math.floor(COGNITION_MODEL_MAX_CHOICE_CONTENT_BYTES / 3) + 1)),
+        body: chatCompletion('界'.repeat(Math.floor(LLM_MAX_CONTENT_BYTES / 3) + 1)),
       },
     ]);
     const contentFailure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { ModelTransport } from '../adapters/remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../adapters/remote-model/remote-model-transport.js';
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { ModelRouteBusy } from '../modules/evolution/evolution.js';

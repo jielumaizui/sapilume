@@ -1,10 +1,12 @@
 import type { CognitionDependencies } from '../modules/cognition/cognition-dependencies.js';
 import type { CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
 import type { CognitionModelProfile } from '../modules/user-control/user-control-contract.js';
-import type { ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
+import type { LlmStructuredOutputMode, ModelAdapterKind, ModelDestinationPolicy } from '../modules/user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 
 export interface CognitionModelAdapterInput {
+  readonly adapterKind?: ModelAdapterKind | undefined;
+  readonly structuredOutput?: LlmStructuredOutputMode | undefined;
   readonly endpointUrl: string;
   readonly modelId: string;
   readonly credentialSecret: string | null;
@@ -104,12 +106,15 @@ async function resolveProfile(
     current.limits.kind !== 'LLM' ||
     current.limits.inputBudgetTokens !== profile.limits.inputBudgetTokens ||
     current.limits.outputBudgetTokens !== profile.limits.outputBudgetTokens ||
-    current.limits.timeoutMs !== profile.limits.timeoutMs
+    current.limits.timeoutMs !== profile.limits.timeoutMs ||
+    current.limits.structuredOutput !== profile.limits.structuredOutput
   )
     return null;
 
   return {
     adapter: dependencies.adapterFor({
+      adapterKind: profile.adapterKind,
+      structuredOutput: profile.limits.structuredOutput,
       endpointUrl: profile.endpointUrl,
       modelId: profile.modelId,
       credentialSecret,

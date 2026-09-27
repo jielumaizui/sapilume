@@ -8,7 +8,7 @@ import { type RunningCore, startCore } from '../../composition/root.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
-import type { ModelTransport } from '../remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../remote-model/remote-model-transport.js';
 
 const running: RunningCore[] = [];
 const tempDirectories: string[] = [];

@@ -1,4 +1,5 @@
 import { UserControlStateCorrupt } from '../../modules/user-control/user-control.js';
+import { ModelAdapterKindSchema } from '../../modules/user-control/user-control-contract.js';
 import type {
   PortableAgentRegistrationFact,
   PortableModelProfileCandidate,
@@ -65,10 +66,12 @@ export class SqliteUserControlPortableExportRepository implements UserControlPor
       FROM uc_cognition_model_profiles
       ORDER BY json_array(profile_id) COLLATE BINARY
     `)) {
+      const adapterKind = ModelAdapterKindSchema.safeParse(row.adapter_kind);
       if (
         !boundedText(row.profile_id, 512) ||
         (row.model_role !== 'LLM' && row.model_role !== 'EMBEDDING' && row.model_role !== 'RERANKER') ||
-        row.adapter_kind !== 'OPENAI_COMPATIBLE' ||
+        !adapterKind.success ||
+        (row.model_role !== 'LLM' && row.adapter_kind !== 'OPENAI_COMPATIBLE') ||
         !boundedText(row.endpoint_url, 4096) ||
         !boundedText(row.model_id, 4096) ||
         !boundedText(row.destination_json, 16 * 1024 * 1024) ||
@@ -80,7 +83,7 @@ export class SqliteUserControlPortableExportRepository implements UserControlPor
       yield {
         profileId: row.profile_id,
         modelRole: row.model_role,
-        adapterKind: 'OPENAI_COMPATIBLE',
+        adapterKind: adapterKind.data,
         endpointUrl: row.endpoint_url,
         modelId: row.model_id,
         destinationJsonUtf8: row.destination_json,

@@ -3,6 +3,8 @@ import {
   canonicalModelDestinationJson,
   freezeModelDestination,
   ModelProfileLimitsSchema,
+  ModelAdapterKindSchema,
+  type ModelAdapterKind,
   PRIMARY_AGENT_INSTANCE_KEY,
   type AgentInstanceKey,
   type AgentConnection,
@@ -131,6 +133,7 @@ export interface ModelProfileRepository {
   llmActivation(): LlmRoleActivation;
   insertProfile(profile: CognitionModelProfile): void;
   updateCandidateProfile(input: {
+    adapterKind: ModelAdapterKind;
     profileId: string;
     endpointUrl: string;
     modelId: string;
@@ -273,6 +276,7 @@ export class UserControl implements UserControlAccessPort {
    * save time; anything that is not a contract HTTPS endpoint is refused.
    */
   saveCognitionModelProfileCandidate(input: {
+    adapterKind?: ModelAdapterKind | undefined;
     profileId?: string | undefined;
     /** Required for an edit; omitted only when creating a server-assigned profile. */
     expectedGeneration?: number | undefined;
@@ -288,6 +292,10 @@ export class UserControl implements UserControlAccessPort {
   }): CognitionModelProfile {
     const repository = this.requireModelProfiles();
     const destination = freezeModelDestination(input.endpointUrl);
+    const adapterKind = input.adapterKind ?? 'OPENAI_COMPATIBLE';
+    if (!ModelAdapterKindSchema.safeParse(adapterKind).success || (input.role !== 'LLM' && adapterKind !== 'OPENAI_COMPATIBLE')) {
+      throw new ModelProfileEndpointInvalid('model protocol is incompatible with the role');
+    }
     if (destination === null) {
       throw new ModelProfileEndpointInvalid('expected a complete HTTPS endpoint without query, fragment or userinfo');
     }
@@ -309,7 +317,7 @@ export class UserControl implements UserControlAccessPort {
       const profile: CognitionModelProfile = {
         profileId: input.createId ?? randomUUID(),
         role: input.role,
-        adapterKind: 'OPENAI_COMPATIBLE',
+        adapterKind,
         endpointUrl: input.endpointUrl,
         modelId: input.modelId,
         destination,
@@ -334,13 +342,18 @@ export class UserControl implements UserControlAccessPort {
       throw new ModelProfileUpdateConflict(input.profileId);
     }
     const nextGeneration = repository.updateCandidateProfile({
+      adapterKind: input.adapterKind ?? existing.adapterKind,
       profileId: input.profileId,
       endpointUrl: input.endpointUrl,
       modelId: input.modelId,
       destinationJson: canonicalModelDestinationJson(destination),
       credentialRef: input.credentialRef,
       credentialFingerprint: input.credentialFingerprint,
-      limitsJson: JSON.stringify(input.limits),
+      limitsJson: JSON.stringify(
+        input.limits.kind === 'LLM' && existing.limits.kind === 'LLM' && input.limits.structuredOutput === undefined
+          ? { ...input.limits, structuredOutput: existing.limits.structuredOutput }
+          : input.limits,
+      ),
       expectedGeneration: input.expectedGeneration,
       credentialCleanup: input.credentialCleanup ?? null,
     });

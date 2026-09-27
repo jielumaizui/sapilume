@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { CognitionReviewRequest } from '../../modules/cognition/cognition-model-port.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
-import { OpenAiCompatibleCognitionModelAdapter } from './openai-compatible-adapter.js';
+import { CognitionJsonModelAdapter } from './cognition-json-adapter.js';
 
 function fixture(output: unknown) {
   const sent: Array<{
@@ -9,7 +9,7 @@ function fixture(output: unknown) {
     response_format: { json_schema: { schema: { properties: Record<string, { minItems: number; maxItems: number; items: unknown }> } } };
   }> = [];
   const endpointUrl = 'https://model.example/v1/chat/completions';
-  const adapter = new OpenAiCompatibleCognitionModelAdapter({
+  const adapter = new CognitionJsonModelAdapter({
     endpointUrl,
     destination: freezeModelDestination(endpointUrl)!,
     modelId: 'contract-model',

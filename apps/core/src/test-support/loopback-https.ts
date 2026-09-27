@@ -4,7 +4,7 @@ import { request } from 'node:https';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
-import type { ModelTransport } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 
 const FIXTURE_DIR = fileURLToPath(new URL('../../test-fixtures/loopback-https', import.meta.url));
 

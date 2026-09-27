@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { EvidenceAnswerModelOutputSchema } from '../../modules/context/evidence-answer-model-port.js';
 import { createOpaqueModelRequestAliases } from '../../modules/context/opaque-model-request-alias.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
-import { OpenAiCompatibleEvidenceAnswerAdapter } from './openai-compatible-evidence-answer-adapter.js';
+import { EvidenceAnswerJsonAdapter } from './evidence-answer-json-adapter.js';
 
 const endpointUrl = 'https://models.example.test/v1/chat/completions';
 const destination = freezeModelDestination(endpointUrl)!;
@@ -23,11 +23,37 @@ function providerAcceptsRootObject(schema: Record<string, unknown>): boolean {
   return schema['type'] === 'object' && schema['additionalProperties'] === false && !('anyOf' in schema) && !('oneOf' in schema);
 }
 
-describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
+describe('EvidenceAnswerJsonAdapter', () => {
+  it('rejects multiple answer choices instead of silently choosing one', async () => {
+    const [alias] = createOpaqueModelRequestAliases(1);
+    const transport = vi.fn(async () =>
+      response(null, {
+        choices: Array.from({ length: 2 }, () => ({
+          message: { content: JSON.stringify({ result: { kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' } }) },
+        })),
+      }),
+    );
+    const adapter = new EvidenceAnswerJsonAdapter({
+      endpointUrl,
+      destination,
+      modelId: 'answer-model-2026-08-01',
+      credentialSecret: null,
+      inputBudgetTokens: 8000,
+      outputBudgetTokens: 1000,
+      transport,
+    });
+    await expect(
+      adapter.answer(
+        { question: 'Question', retrievalMode: 'L1V0N0R0', evidence: [{ alias: alias!, quote: 'Evidence' }] },
+        { signal: new AbortController().signal, deadlineMs: Date.now() + 5000 },
+      ),
+    ).rejects.toMatchObject({ code: 'MODEL_OUTPUT_INVALID' });
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
   it('rejects an over-budget serialized request before transport', async () => {
     const [alias] = createOpaqueModelRequestAliases(1);
     const transport = vi.fn(async () => response({ kind: 'ABSTAIN', reasonCode: 'INSUFFICIENT_EVIDENCE' }));
-    const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+    const adapter = new EvidenceAnswerJsonAdapter({
       endpointUrl,
       destination,
       modelId: 'answer-model-2026-08-01',
@@ -82,7 +108,7 @@ describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
         },
       );
     });
-    const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+    const adapter = new EvidenceAnswerJsonAdapter({
       endpointUrl,
       destination,
       modelId: 'answer-model-2026-08-01',
@@ -109,7 +135,7 @@ describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
 
   it('accepts standard OpenAI-compatible envelope metadata without weakening the consumed fields', async () => {
     const [alias] = createOpaqueModelRequestAliases(1);
-    const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+    const adapter = new EvidenceAnswerJsonAdapter({
       endpointUrl,
       destination,
       modelId: 'answer-model-2026-08-01',
@@ -152,7 +178,7 @@ describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
   ])('rejects unsupported, duplicate, empty or non-canonical claim structures', async (output) => {
     const [alias] = createOpaqueModelRequestAliases(1, (size) => new Uint8Array(size).fill(1));
     const normalized = JSON.parse(JSON.stringify(output).replaceAll('alias', alias!)) as unknown;
-    const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+    const adapter = new EvidenceAnswerJsonAdapter({
       endpointUrl,
       destination,
       modelId: 'answer-model-2026-08-01',
@@ -175,7 +201,7 @@ describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
 
   it('accepts only the structured insufficient-evidence abstain', async () => {
     const [alias] = createOpaqueModelRequestAliases(1);
-    const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+    const adapter = new EvidenceAnswerJsonAdapter({
       endpointUrl,
       destination,
       modelId: 'answer-model-2026-08-01',
@@ -200,7 +226,7 @@ describe('OpenAiCompatibleEvidenceAnswerAdapter', () => {
     const legacySchema = z.toJSONSchema(EvidenceAnswerModelOutputSchema) as Record<string, unknown>;
     expect(providerAcceptsRootObject(legacySchema)).toBe(false);
     const [alias] = createOpaqueModelRequestAliases(1);
-    const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+    const adapter = new EvidenceAnswerJsonAdapter({
       endpointUrl,
       destination,
       modelId: 'answer-model-2026-08-01',

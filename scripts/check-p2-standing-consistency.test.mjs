@@ -703,6 +703,7 @@ function p5Snapshot() {
       'P5-M7': { ...pendingMigration },
       'P5-M8': { ...pendingMigration },
       'P5-M9': { ...pendingMigration },
+      'P5-M10': { ...pendingMigration },
     },
     migration_after_slice: { '00': 42, '01': 43, '02': null, '03': null, '04': null, '05': null, '06': null, '07': null, '08': null },
     connector_contract: 'CONNECTOR_V15',

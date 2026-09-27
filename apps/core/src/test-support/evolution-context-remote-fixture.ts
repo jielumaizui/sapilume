@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, vi } from 'vitest';
-import type { ModelTransport } from '../adapters/remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../adapters/remote-model/remote-model-transport.js';
 import { startCore, type RunningCore } from '../composition/root.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';

@@ -21,24 +21,22 @@ export const mutations = [
     : []),
   {
     name: 'shared remote model serialized input budget',
-    target: 'apps/core/src/adapters/remote-model/openai-compatible-transport.ts',
+    target: 'apps/core/src/adapters/remote-model/remote-model-transport.ts',
     search: "estimateModelInputTokens(Buffer.byteLength(serializedBody, 'utf8')) > inputBudgetTokens",
     replacement: 'false',
-    suite: 'src/adapters/remote-model/openai-compatible-evidence-answer-adapter.test.ts',
+    suite: 'src/adapters/remote-model/evidence-answer-json-adapter.test.ts',
   },
   {
     name: 'Cognition adapter uses the active profile input budget',
-    target: 'apps/core/src/adapters/cognition-model/openai-compatible-adapter.ts',
+    target: 'apps/core/src/adapters/cognition-model/cognition-json-adapter.ts',
     search: `      options,
       this.adapterConfig.inputBudgetTokens,
     );
-    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
-    if (!parsedEnvelope.success) {`,
+    return envelope.content;`,
     replacement: `      options,
-      null,
+      Number.MAX_SAFE_INTEGER,
     );
-    const parsedEnvelope = ChatCompletionEnvelopeSchema.safeParse(envelope);
-    if (!parsedEnvelope.success) {`,
+    return envelope.content;`,
     suite: 'src/adapters/remote-model/openai-compatible-input-budget.test.ts',
   },
   {
@@ -223,17 +221,17 @@ export const mutations = [
   },
   {
     name: 'Evidence Answer rejects duplicate provider citations',
-    target: 'apps/core/src/adapters/remote-model/openai-compatible-evidence-answer-adapter.ts',
+    target: 'apps/core/src/adapters/remote-model/evidence-answer-json-adapter.ts',
     search: 'new Set(claim.citations).size !== claim.citations.length ||',
     replacement: 'false ||',
-    suite: 'src/adapters/remote-model/openai-compatible-evidence-answer-adapter.test.ts',
+    suite: 'src/adapters/remote-model/evidence-answer-json-adapter.test.ts',
   },
   {
     name: 'Evidence Answer rejects foreign provider citations',
-    target: 'apps/core/src/adapters/remote-model/openai-compatible-evidence-answer-adapter.ts',
+    target: 'apps/core/src/adapters/remote-model/evidence-answer-json-adapter.ts',
     search: 'claim.citations.some((citation) => !aliases.has(citation))',
     replacement: 'false',
-    suite: 'src/adapters/remote-model/openai-compatible-evidence-answer-adapter.test.ts',
+    suite: 'src/adapters/remote-model/evidence-answer-json-adapter.test.ts',
   },
   {
     name: 'global Search wire citations stay inside returned exact evidence',

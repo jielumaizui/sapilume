@@ -45,6 +45,22 @@ function profile(input: {
 }
 
 describe('Cognition exact model resolver', () => {
+  it.each(['protocol', 'output'] as const)('refuses %s drift while resolving the credential', async (change) => {
+    const original = profile({ id: 'a', destination: destinationA, state: 'active' });
+    let current = original;
+    const credential = deferred<string | null>();
+    const adapterFor = vi.fn(() => adapter);
+    const resolver = createCognitionModelResolver({ profiles: () => [current], readCredential: () => credential.promise, adapterFor });
+    const pending = resolver(null);
+    current =
+      change === 'protocol'
+        ? { ...original, adapterKind: 'ANTHROPIC_MESSAGES' }
+        : { ...original, limits: { kind: 'LLM', inputBudgetTokens: 4096, outputBudgetTokens: 1024, timeoutMs: 30000, structuredOutput: 'json_object' } };
+    credential.resolve('fixture-secret');
+    expect(await pending).toBeNull();
+    expect(adapterFor).not.toHaveBeenCalled();
+  });
+
   it('resolves only the exact verified preview B while production stays on active A', async () => {
     const a = profile({ id: 'a', destination: destinationA, state: 'active' });
     const b = profile({ id: 'b', destination: destinationB, state: 'verified' });

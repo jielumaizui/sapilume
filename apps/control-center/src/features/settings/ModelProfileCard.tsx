@@ -12,6 +12,7 @@ import { evolutionText } from '../../i18n/evolution';
 import { platformCopy } from '../../i18n/platform-copy';
 import { adoptModelProfileResult, editModelProfileDraft, type ModelProfileDraft, modelProfileEditor, refreshModelProfileEditor } from './model-profile-editor';
 import styles from './settings.module.css';
+import { LlmFormatFields } from './LlmFormatFields';
 
 const MODEL_ROLE_COPY = {
   LLM: {
@@ -167,8 +168,17 @@ function ModelProfileFields({
   readonly edit: EditModelProfileDraft;
 }) {
   const copy = MODEL_ROLE_COPY[role];
+  const endpointPlaceholder =
+    role !== 'LLM'
+      ? copy.endpointPlaceholder
+      : {
+          OPENAI_COMPATIBLE: 'https://models.example.com/v1/chat/completions',
+          OPENAI_RESPONSES: 'https://models.example.com/v1/responses',
+          ANTHROPIC_MESSAGES: 'https://models.example.com/v1/messages',
+        }[draft.adapterKind];
   return (
     <>
+      {role === 'LLM' ? <LlmFormatFields locale={locale} draft={draft} edit={edit} /> : null}
       <label>
         <span>{t('settingsModelEndpointLabel', locale)}</span>
         <small>{t(copy.endpointHint, locale)}</small>
@@ -176,7 +186,7 @@ function ModelProfileFields({
           aria-label={t('settingsModelEndpointLabel', locale)}
           type="text"
           value={draft.endpointUrl}
-          placeholder={copy.endpointPlaceholder}
+          placeholder={endpointPlaceholder}
           onChange={(event) => edit('endpointUrl', event.target.value)}
         />
       </label>
@@ -529,6 +539,8 @@ export function ModelProfileCard({
           ? await userControlClient.saveModelProfile({
               role,
               ...common,
+              adapterKind: submitted.draft.adapterKind,
+              structuredOutput: submitted.draft.structuredOutput,
               inputBudgetTokens: Number(submitted.draft.inputBudgetTokens),
               outputBudgetTokens: Number(submitted.draft.outputBudgetTokens),
             })

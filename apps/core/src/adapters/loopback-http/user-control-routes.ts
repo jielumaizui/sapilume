@@ -96,8 +96,12 @@ const MODEL_PROFILE_ROUTES: readonly ModelProfileRouteDescriptor[] = [
     parseSave: (body) => {
       const parsed = ModelProfilePutCommandSchema.safeParse(body);
       if (!parsed.success) return null;
-      const { inputBudgetTokens, outputBudgetTokens, timeoutMs, ...profile } = parsed.data;
-      return { ...profile, role: 'LLM', limits: { kind: 'LLM', inputBudgetTokens, outputBudgetTokens, timeoutMs } };
+      const { inputBudgetTokens, outputBudgetTokens, timeoutMs, structuredOutput, ...profile } = parsed.data;
+      return {
+        ...profile,
+        role: 'LLM',
+        limits: { kind: 'LLM', inputBudgetTokens, outputBudgetTokens, timeoutMs, ...(structuredOutput === undefined ? {} : { structuredOutput }) },
+      };
     },
   },
   {

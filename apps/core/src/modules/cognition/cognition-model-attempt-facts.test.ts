@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest';
-import { postOpenAiCompatibleJson } from '../../adapters/remote-model/openai-compatible-transport.js';
+import { postRemoteModelJson } from '../../adapters/remote-model/remote-model-transport.js';
 import { freezeModelDestination } from '../user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { createGlobalCognitionTestHarness } from '../../test-support/global-cognition-test-support.js';
@@ -102,7 +102,7 @@ it('records actual HTTP sends, partial reported usage and a crash orphan without
     },
   };
   await expect(
-    postOpenAiCompatibleJson(
+    postRemoteModelJson(
       config,
       { input: 'synthetic' },
       {
@@ -113,7 +113,7 @@ it('records actual HTTP sends, partial reported usage and a crash orphan without
       null,
     ),
   ).rejects.toMatchObject({ code: 'MODEL_HTTP_TRANSIENT' });
-  await postOpenAiCompatibleJson(
+  await postRemoteModelJson(
     config,
     { input: 'synthetic' },
     {

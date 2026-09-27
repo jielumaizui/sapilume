@@ -1,6 +1,6 @@
 import { monitorEventLoopDelay, performance } from 'node:perf_hooks';
 import { expect, it } from 'vitest';
-import { OpenAiCompatibleEvidenceAnswerAdapter } from '../src/adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
+import { EvidenceAnswerJsonAdapter } from '../src/adapters/remote-model/evidence-answer-json-adapter.js';
 import { createOpaqueModelRequestAliases } from '../src/modules/context/opaque-model-request-alias.js';
 import { freezeModelDestination } from '../src/modules/user-control/user-control-contract.js';
 
@@ -42,7 +42,7 @@ it('serializes and validates a fixed 100-span Evidence Answer workload locally',
     ],
   });
   let maximumOutboundBytes = 0;
-  const adapter = new OpenAiCompatibleEvidenceAnswerAdapter({
+  const adapter = new EvidenceAnswerJsonAdapter({
     endpointUrl: 'https://models.example.test/v1/chat/completions',
     destination: freezeModelDestination('https://models.example.test/v1/chat/completions')!,
     modelId: 'evidence-answer-performance-v1',

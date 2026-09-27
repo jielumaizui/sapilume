@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ModelTransport } from '../remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../remote-model/remote-model-transport.js';
 import { RunFeedbackCommand, type RunFeedbackCheckpoint } from '../../application/run-feedback-command.js';
 import { restorePortableArchiveToStaging } from '../../composition/portable-staging-restore.js';
 import { baselineReadModelPublication } from '../../composition/read-model-publication.js';

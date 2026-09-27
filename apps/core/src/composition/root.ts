@@ -89,7 +89,7 @@ export interface StartCoreOptions {
   clineHistorySource?: ClineHistorySource | undefined;
   openClawHistorySource?: OpenClawHistorySource | undefined;
   /** P2-02A test seam: an injected model transport for the e2e harness. */
-  modelTransport?: import('../adapters/cognition-model/openai-compatible-adapter.js').ModelTransport | undefined;
+  modelTransport?: import('../adapters/cognition-model/cognition-json-adapter.js').ModelTransport | undefined;
   /** P5-06B test seam: production omits this and uses the guarded Node HTTPS transport. */
   publicWebTransport?: import('../adapters/external-search/public-web-transport.js').PublicWebTransport | undefined;
   /** Test seam for observing the canonical request-admission owner. */

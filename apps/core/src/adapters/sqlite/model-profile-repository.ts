@@ -4,6 +4,7 @@ import {
   CognitionModelProfileSchema,
   parseModelDestinationJson,
   type CognitionModelProfile,
+  type ModelAdapterKind,
 } from '../../modules/user-control/user-control-contract.js';
 import { UserControlStateCorrupt } from '../../modules/user-control/user-control.js';
 import type { LlmRoleActivation, ModelProfileRepository } from '../../modules/user-control/user-control.js';
@@ -102,6 +103,7 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
    * must be smoked and activated again.
    */
   updateCandidateProfile(input: {
+    adapterKind: ModelAdapterKind;
     profileId: string;
     endpointUrl: string;
     modelId: string;
@@ -116,12 +118,13 @@ export class SqliteModelProfileRepository implements ModelProfileRepository {
       const previous = this.findProfileById(input.profileId);
       const result = this.db.run(
         `UPDATE uc_cognition_model_profiles
-         SET endpoint_url = ?, model_id = ?, destination_json = ?,
+         SET adapter_kind = ?, endpoint_url = ?, model_id = ?, destination_json = ?,
              credential_ref = ?, credential_fingerprint = ?,
              limits_json = ?,
              state = 'candidate', generation = generation + 1, updated_at_ms = ?,
              capability_fingerprint = NULL
          WHERE profile_id = ? AND state IN ('candidate', 'verified', 'active') AND generation = ?`,
+        input.adapterKind,
         input.endpointUrl,
         input.modelId,
         input.destinationJson,

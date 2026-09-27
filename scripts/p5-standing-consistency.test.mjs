@@ -34,7 +34,7 @@ function p506aFixture() {
     after[key === '06A' ? '06' : key] = 43 + index;
     parent = commit;
   }
-  for (const logicalId of ['P5-M7', 'P5-M8', 'P5-M9']) migrations[logicalId] = { status: 'PENDING', version: null, slice: null, covered_by: null };
+  for (const logicalId of ['P5-M7', 'P5-M8', 'P5-M9', 'P5-M10']) migrations[logicalId] = { status: 'PENDING', version: null, slice: null, covered_by: null };
   const execution = {
     schemaVersion: 'sapilume.p5-execution.v1',
     entry_gate: { disposition: 'SUPERSEDED_BY_USER', p4_candidate_product_commit: p4Product, p4_candidate_product_tree: 'd'.repeat(40) },
@@ -174,6 +174,15 @@ test('P5-08 repair candidate keeps actual first-parent provenance and rejects a 
   );
   execution.migration_version_by_logical_id['P5-M9'].slice = '08';
   assert.match(validateP5Execution(snapshot, manifest, p5Summary(execution), 51, 15, () => []).join('\n'), /P5-M9 applied migration slice is invalid/u);
+  execution.migration_version_by_logical_id['P5-M9'].slice = '09';
+  execution.migration_version_by_logical_id['P5-M10'] = { status: 'APPLIED', version: 52, slice: '09', covered_by: null };
+  assert.equal(p5Summary(execution).restoreSchemaVersion, 52);
+  assert.deepEqual(
+    validateP5Execution(snapshot, manifest, p5Summary(execution), 52, 15, () => []),
+    [],
+  );
+  execution.migration_version_by_logical_id['P5-M10'].slice = '08';
+  assert.match(validateP5Execution(snapshot, manifest, p5Summary(execution), 52, 15, () => []).join('\n'), /P5-M10 applied migration slice is invalid/u);
 });
 
 test('docs-only P5 run and result commits cannot rewrite the candidate or hide source changes', () => {

@@ -1,5 +1,5 @@
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
-import { OpenAiCompatibleEvidenceAnswerAdapter } from '../adapters/remote-model/openai-compatible-evidence-answer-adapter.js';
+import { EvidenceAnswerJsonAdapter } from '../adapters/remote-model/evidence-answer-json-adapter.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import type { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
 import { SqliteEvidenceQaQualificationRepository } from '../adapters/sqlite/evidence-qa-qualification-repository.js';
@@ -30,7 +30,7 @@ export function buildEvidenceAnswer(input: {
     credentials: input.credentials,
     credentialService: modelProfileCredentialService('LLM'),
     adapterFactory: (adapterInput) =>
-      new OpenAiCompatibleEvidenceAnswerAdapter({
+      new EvidenceAnswerJsonAdapter({
         ...adapterInput,
         ...(input.modelTransport === undefined ? {} : { transport: input.modelTransport }),
       }),

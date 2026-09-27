@@ -6,7 +6,7 @@ import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionMod
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
 import { type DataEligibilityPort, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import type { CognitionModelProfile, ModelDestinationPolicy } from '../user-control/user-control-contract.js';
+import type { CognitionModelProfile, ModelDestinationPolicy, ModelAdapterKind, LlmStructuredOutputMode } from '../user-control/user-control-contract.js';
 import { type LiveRetrievalTrace, type PackagedContextCandidate, retrievalExecutionReceiptsAreConsistent } from './context-contract.js';
 import {
   EVIDENCE_ANSWER_MAX_SPANS,
@@ -50,6 +50,8 @@ export const EVIDENCE_ANSWER_RELATION_POLICY_VERSION = 'accepted-relation-expans
 const FINAL_RECHECK_RESERVE_MS = 100;
 
 export type EvidenceAnswerAdapterFactory = (input: {
+  readonly adapterKind?: ModelAdapterKind | undefined;
+  readonly structuredOutput?: LlmStructuredOutputMode | undefined;
   readonly endpointUrl: string;
   readonly modelId: string;
   readonly credentialSecret: string | null;
@@ -63,6 +65,7 @@ interface ActiveLlmProfile extends CognitionModelProfile {
     readonly kind: 'LLM';
     readonly inputBudgetTokens: number;
     readonly outputBudgetTokens: number;
+    readonly structuredOutput?: LlmStructuredOutputMode | undefined;
     readonly timeoutMs: number;
   };
   readonly capabilityFingerprint: string;
@@ -623,6 +626,8 @@ export class EvidenceAnswerStage {
 
   private adapter(profile: ActiveLlmProfile, credentialSecret: string | null): EvidenceAnswerModelPort {
     return this.dependencies.adapterFactory({
+      adapterKind: profile.adapterKind,
+      structuredOutput: profile.limits.structuredOutput,
       endpointUrl: profile.endpointUrl,
       modelId: profile.modelId,
       credentialSecret,

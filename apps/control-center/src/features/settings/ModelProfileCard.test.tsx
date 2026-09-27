@@ -176,6 +176,8 @@ describe('ModelProfileCard', () => {
 
     await change(control(container, 'Endpoint URL'), ACTIVE_PROFILE.endpointUrl);
     await change(control(container, 'Model ID'), ACTIVE_PROFILE.modelId);
+    await change(control(container, 'API protocol'), 'ANTHROPIC_MESSAGES');
+    await change(control(container, 'Structured output'), 'json_object');
     await change(control(container, 'Credential action'), 'set');
     await change(control(container, 'New credential (stored in Credential Manager only)'), 'fixture-secret');
     await change(control(container, 'Input budget (tokens)'), '8192');
@@ -186,6 +188,8 @@ describe('ModelProfileCard', () => {
     expect(save).toHaveBeenCalledWith({
       role: 'LLM',
       endpointUrl: ACTIVE_PROFILE.endpointUrl,
+      adapterKind: 'ANTHROPIC_MESSAGES',
+      structuredOutput: 'json_object',
       modelId: ACTIVE_PROFILE.modelId,
       credential: { action: 'set', secret: 'fixture-secret' },
       inputBudgetTokens: 8_192,

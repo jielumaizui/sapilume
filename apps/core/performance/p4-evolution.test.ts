@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterAll, expect, it, vi } from 'vitest';
-import type { ModelTransport } from '../src/adapters/remote-model/openai-compatible-transport.js';
+import type { ModelTransport } from '../src/adapters/remote-model/remote-model-transport.js';
 import { SqliteConfigurationRepository } from '../src/adapters/sqlite/configuration-repository.js';
 import { SqliteEvolutionRepository } from '../src/adapters/sqlite/evolution-repository.js';
 import { openControlCenter } from '../src/composition/control-center-launcher.js';

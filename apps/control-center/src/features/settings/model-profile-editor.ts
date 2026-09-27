@@ -1,7 +1,9 @@
 import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
-import type { ModelRole } from '@sapilume/core/user-control-contract';
+import type { ModelRole, ModelAdapterKind, LlmStructuredOutputMode } from '@sapilume/core/user-control-contract';
 
 export interface ModelProfileDraft {
+  readonly adapterKind: ModelAdapterKind;
+  readonly structuredOutput: LlmStructuredOutputMode;
   readonly endpointUrl: string;
   readonly modelId: string;
   readonly inputBudgetTokens: string;
@@ -21,6 +23,8 @@ export interface ModelProfileEditor {
 }
 
 const EMPTY_DRAFT: ModelProfileDraft = {
+  adapterKind: 'OPENAI_COMPATIBLE',
+  structuredOutput: 'json_schema',
   endpointUrl: '',
   modelId: '',
   inputBudgetTokens: '4096',
@@ -43,6 +47,8 @@ export function modelProfileEditor(profile: ModelProfileView | null, role: Model
         ? { ...EMPTY_DRAFT }
         : {
             endpointUrl: profile.endpointUrl,
+            adapterKind: profile.adapterKind,
+            structuredOutput: profile.limits.kind === 'LLM' ? (profile.limits.structuredOutput ?? 'json_schema') : 'json_schema',
             modelId: profile.modelId,
             inputBudgetTokens: profile.limits.kind === 'LLM' ? String(profile.limits.inputBudgetTokens) : EMPTY_DRAFT.inputBudgetTokens,
             outputBudgetTokens: profile.limits.kind === 'LLM' ? String(profile.limits.outputBudgetTokens) : EMPTY_DRAFT.outputBudgetTokens,

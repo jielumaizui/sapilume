@@ -15,6 +15,8 @@ import { RERANK_MODEL_PURPOSE, type RerankerModelPort } from '../modules/context
 import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   canonicalModelDestinationJson,
+  type ModelAdapterKind,
+  type LlmStructuredOutputMode,
   type ModelDestinationPolicy,
   type ModelProfileLimits,
   type ModelRole,
@@ -41,7 +43,7 @@ export type ModelProcessingPurpose =
 export interface ModelProfileView {
   readonly profileId: string;
   readonly role: ModelRole;
-  readonly adapterKind: 'OPENAI_COMPATIBLE';
+  readonly adapterKind: ModelAdapterKind;
   readonly endpointUrl: string;
   readonly modelId: string;
   readonly destination: ModelDestinationPolicy;
@@ -123,6 +125,8 @@ export class ModelContextCapabilityInsufficient extends Error {
 
 /** The adapter factory the composition wires; the service stays adapter-agnostic. */
 export type CognitionModelAdapterFactory = (input: {
+  adapterKind?: ModelAdapterKind | undefined;
+  structuredOutput?: LlmStructuredOutputMode | undefined;
   endpointUrl: string;
   modelId: string;
   credentialSecret: string | null;
@@ -236,6 +240,7 @@ export class ModelProfileService {
    * bumps the generation. The secret is never returned or logged.
    */
   async saveModelProfile(input: {
+    adapterKind?: ModelAdapterKind | undefined;
     profileId?: string | undefined;
     expectedGeneration?: number | undefined;
     role: ModelRole;
@@ -297,6 +302,7 @@ export class ModelProfileService {
           expectedGeneration: input.expectedGeneration,
           createId: input.profileId === undefined ? profileId : undefined,
           role: input.role,
+          adapterKind: input.adapterKind,
           endpointUrl: input.endpointUrl,
           modelId: input.modelId,
           credentialRef,
@@ -390,6 +396,8 @@ export class ModelProfileService {
     };
     if (profile.limits.kind === 'LLM') {
       const adapter = this.dependencies.cognitionAdapterFactory({
+        adapterKind: profile.adapterKind,
+        structuredOutput: profile.limits.structuredOutput,
         endpointUrl: profile.endpointUrl,
         modelId: profile.modelId,
         credentialSecret,

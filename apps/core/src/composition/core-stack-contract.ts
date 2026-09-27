@@ -10,7 +10,7 @@ import type { ClineHistorySource } from '../adapters/cline/cline-conversation-hi
 import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
 import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
 import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
-import type { ModelTransport } from '../adapters/cognition-model/openai-compatible-adapter.js';
+import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import type { PublicWebTransport } from '../adapters/external-search/public-web-transport.js';
 import type { HermesHistorySource } from '../adapters/hermes/hermes-conversation-history-reader.js';
 import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';

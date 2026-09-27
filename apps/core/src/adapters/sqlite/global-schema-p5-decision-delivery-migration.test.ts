@@ -55,7 +55,7 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
     approval: database.get('SELECT * FROM uc_behavior_approvals'),
     observation: database.get('SELECT * FROM ev_observations'),
   };
-  expect(runMigrations(database, defaultMigrationsDir)).toEqual([50, 51]);
+  expect(runMigrations(database, defaultMigrationsDir)).toEqual([50, 51, 52]);
   expect(database.get('SELECT * FROM ev_candidates')).toEqual(before.candidate);
   expect(database.get('SELECT * FROM ev_evaluations')).toEqual(before.evaluation);
   expect(database.get('SELECT * FROM uc_behavior_approvals')).toEqual(before.approval);

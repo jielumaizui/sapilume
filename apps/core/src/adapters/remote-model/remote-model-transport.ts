@@ -19,18 +19,19 @@ export type ModelTransport = (
   },
 ) => Promise<Response>;
 
-export interface OpenAiCompatibleTransportConfig {
+export interface RemoteModelTransportConfig {
   readonly endpointUrl: string;
   readonly destination: ModelDestinationPolicy;
   readonly credentialSecret: string | null;
   readonly transport?: ModelTransport | undefined;
+  readonly authentication?: 'bearer' | 'anthropic' | undefined;
 }
 
 export const REMOTE_MODEL_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 const DEADLINE_ABORT_REASON = 'sapilume-model-deadline';
 const RESPONSE_TOO_LARGE_ABORT_REASON = 'sapilume-model-response-too-large';
 
-export function assertOpenAiCompatibleTransportConfig(config: OpenAiCompatibleTransportConfig): void {
+export function assertRemoteModelTransportConfig(config: RemoteModelTransportConfig): void {
   if (freezeModelDestination(config.endpointUrl) === null) {
     throw new CognitionModelPermanentFailure('MODEL_ENDPOINT_INVALID', 'endpoint must be a complete HTTPS URL without query, fragment or userinfo');
   }
@@ -94,18 +95,18 @@ async function readBoundedResponseText(response: Response, controller: AbortCont
 }
 
 /**
- * The one remote transport owner for OpenAI-compatible roles. It enforces
+ * The one remote JSON transport owner for all model roles. It enforces
  * destination equality immediately before send, manual redirects, bounded
  * decoded bytes, deadline/cancel propagation, status classification and a
  * JSON envelope. Role adapters own only their request and response schemas.
  */
-export async function postOpenAiCompatibleJson(
-  config: OpenAiCompatibleTransportConfig,
+export async function postRemoteModelJson(
+  config: RemoteModelTransportConfig,
   body: unknown,
   options: CognitionModelCallOptions,
   inputBudgetTokens: number | null,
 ): Promise<unknown> {
-  assertOpenAiCompatibleTransportConfig(config);
+  assertRemoteModelTransportConfig(config);
   if (options.signal.aborted) throw new CognitionModelCallAborted();
   const remainingMs = options.deadlineMs - Date.now();
   if (remainingMs <= 0) {
@@ -121,9 +122,10 @@ export async function postOpenAiCompatibleJson(
   options.signal.addEventListener('abort', onCallerAbort, { once: true });
   const timer = setTimeout(() => controller.abort(DEADLINE_ABORT_REASON), remainingMs);
   const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (config.credentialSecret !== null) {
-    headers['authorization'] = `Bearer ${config.credentialSecret}`;
-  }
+  if (config.authentication === 'anthropic') {
+    headers['anthropic-version'] = '2023-06-01';
+    if (config.credentialSecret !== null) headers['x-api-key'] = config.credentialSecret;
+  } else if (config.credentialSecret !== null) headers['authorization'] = `Bearer ${config.credentialSecret}`;
   const transport = config.transport ?? ((url, init) => fetch(url, init));
   let state: 'COMPLETED' | 'FAILED' = 'FAILED';
   let inputTokens: number | null = null;
@@ -164,7 +166,7 @@ export async function postOpenAiCompatibleJson(
     if (controller.signal.aborted) throw new Error('model response arrived after cancellation or deadline');
     try {
       const envelope = JSON.parse(bodyText) as unknown;
-      const usage = readModelUsage(envelope);
+      const usage = readModelUsage(envelope, config.authentication === 'anthropic');
       inputTokens = usage.inputTokens;
       outputTokens = usage.outputTokens;
       const modelId = envelope !== null && typeof envelope === 'object' && 'model' in envelope ? envelope.model : null;
@@ -198,10 +200,18 @@ export async function postOpenAiCompatibleJson(
   }
 }
 
-function readModelUsage(envelope: unknown): { readonly inputTokens: number | null; readonly outputTokens: number | null } {
+function readModelUsage(envelope: unknown, anthropic: boolean): { readonly inputTokens: number | null; readonly outputTokens: number | null } {
   const usage = envelope !== null && typeof envelope === 'object' && 'usage' in envelope ? envelope.usage : null;
   if (usage === null || typeof usage !== 'object') return { inputTokens: null, outputTokens: null };
-  const input = 'prompt_tokens' in usage ? usage.prompt_tokens : 'input_tokens' in usage ? usage.input_tokens : null;
+  let input = 'prompt_tokens' in usage ? usage.prompt_tokens : 'input_tokens' in usage ? usage.input_tokens : null;
+  if (anthropic && Number.isSafeInteger(input) && (input as number) >= 0) {
+    const cached = 'cache_read_input_tokens' in usage ? usage.cache_read_input_tokens : 0;
+    const created = 'cache_creation_input_tokens' in usage ? usage.cache_creation_input_tokens : 0;
+    input =
+      Number.isSafeInteger(cached) && (cached as number) >= 0 && Number.isSafeInteger(created) && (created as number) >= 0
+        ? (input as number) + (cached as number) + (created as number)
+        : null;
+  }
   const output = 'completion_tokens' in usage ? usage.completion_tokens : 'output_tokens' in usage ? usage.output_tokens : null;
   return {
     inputTokens: Number.isSafeInteger(input) && (input as number) >= 0 ? (input as number) : null,

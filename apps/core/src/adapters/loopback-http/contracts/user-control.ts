@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   ModelDestinationPolicySchema,
+  ModelAdapterKindSchema,
+  LlmStructuredOutputModeSchema,
   ModelProfileLimitsSchema,
   ModelRoleSchema,
   RERANKER_CANDIDATE_LIMIT_MAX,
@@ -89,7 +91,7 @@ export const ModelProfileViewSchema = z
   .object({
     profileId: z.string().min(1),
     role: ModelRoleSchema,
-    adapterKind: z.literal('OPENAI_COMPATIBLE'),
+    adapterKind: ModelAdapterKindSchema,
     endpointUrl: z.string().min(1),
     modelId: z.string().min(1),
     destination: ModelDestinationPolicySchema,
@@ -183,6 +185,8 @@ function requireProfileCasPair(
 }
 
 export const ModelProfilePutCommandSchema = ModelProfileCommandBaseSchema.extend({
+  adapterKind: ModelAdapterKindSchema.optional(),
+  structuredOutput: LlmStructuredOutputModeSchema.optional(),
   inputBudgetTokens: z.number().int().min(1).max(1_000_000),
   outputBudgetTokens: z.number().int().min(1).max(1_000_000),
   timeoutMs: z.number().int().min(1_000).max(120_000),

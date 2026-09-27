@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
 import { CognitionModelPermanentFailure } from '../../modules/cognition/cognition-model-port.js';
 import { OpenAiCompatibleEmbeddingAdapter } from './openai-compatible-embedding-adapter.js';
-import type { ModelTransport } from './openai-compatible-transport.js';
+import type { ModelTransport } from './remote-model-transport.js';
 
 const endpointUrl = 'https://models.example.com/v1/embeddings';
 const destination = freezeModelDestination(endpointUrl)!;

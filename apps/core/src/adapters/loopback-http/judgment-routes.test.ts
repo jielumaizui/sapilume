@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PublicWebTransport } from '../external-search/public-web-transport.js';
-import type { ModelTransport } from '../cognition-model/openai-compatible-adapter.js';
+import type { ModelTransport } from '../cognition-model/cognition-json-adapter.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { RunningCore } from '../../composition/root.js';
 import { loopbackHttp as http } from '../../test-support/core-start-fixture.js';

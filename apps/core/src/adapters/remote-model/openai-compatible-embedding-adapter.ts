@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { CognitionModelPermanentFailure, type CognitionModelCallOptions } from '../../modules/cognition/cognition-model-port.js';
 import { EMBEDDING_INPUT_MAX_UTF8_BYTES, type EmbeddingModelPort } from '../../modules/context/embedding-model-port.js';
 import type { ModelDestinationPolicy } from '../../modules/user-control/user-control-contract.js';
-import { assertOpenAiCompatibleTransportConfig, postOpenAiCompatibleJson, type ModelTransport } from './openai-compatible-transport.js';
+import { assertRemoteModelTransportConfig, postRemoteModelJson, type ModelTransport } from './remote-model-transport.js';
 
 export interface OpenAiCompatibleEmbeddingAdapterConfig {
   readonly endpointUrl: string;
@@ -41,7 +41,7 @@ function normalizeL2(values: readonly number[]): Float32Array | null {
 /** OpenAI-compatible `/v1/embeddings` adapter with exact model/dimension identity. */
 export class OpenAiCompatibleEmbeddingAdapter implements EmbeddingModelPort {
   constructor(private readonly config: OpenAiCompatibleEmbeddingAdapterConfig) {
-    assertOpenAiCompatibleTransportConfig(config);
+    assertRemoteModelTransportConfig(config);
     if (config.modelId.trim().length === 0 || !Number.isSafeInteger(config.dimension) || config.dimension < 1 || config.dimension > 16_384) {
       throw new CognitionModelPermanentFailure('MODEL_ENDPOINT_INVALID', 'embedding model id or dimension is outside its bound');
     }
@@ -53,7 +53,7 @@ export class OpenAiCompatibleEmbeddingAdapter implements EmbeddingModelPort {
       throw new CognitionModelPermanentFailure('MODEL_ENDPOINT_INVALID', 'embedding input exceeds the UTF-8 byte bound');
     }
     const envelope = EmbeddingEnvelopeSchema.safeParse(
-      await postOpenAiCompatibleJson(this.config, { model: this.config.modelId, input: [input], encoding_format: 'float' }, options, null),
+      await postRemoteModelJson(this.config, { model: this.config.modelId, input: [input], encoding_format: 'float' }, options, null),
     );
     if (!envelope.success) {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the endpoint returned an invalid embedding envelope');
