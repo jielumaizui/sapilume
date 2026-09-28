@@ -1132,3 +1132,29 @@ Source单用例拆分的30分钟聚合限制、共享Schema/SQL/Web改动与专�
 证据归档：C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-batch4-未闭合检查点证据.zip，SHA256 b93448412f4f1c0de44e56cd178bd7ad758c822f2c65a44ee1bc1e0cfecdc9d9，184个内容文件逐项核对ZIP内摘要通过。终态账单SHA256 8a6846711b27d95c607477844fd282eb7e18425467a29ee1d03e47bf100aecdc；第四轮主日志SHA256 c3d06bd437d1c66bdc1a691240da823740b1e6d7cf4099eb0d38d7d5157358c5；冻结输入清单SHA256 1222a19c45f087541013ab333ff48e0bd923a0f165897b799221f726aed72c40。归档和文档仅引用既有测试事实，不替代canonical owner结果。
 
 提交前复核63个受测文件零漂移、蓝图仍为输入B0且干净、本地只有main。文档仅追加本节；尚未生成新的正式R2运行头、未更新蓝图候选身份、未push。后续如继续修复或调整门槛，将从这个检查点形成新的受测输入；旧轮不被改写。
+
+### 17.46 Windows 性能容差调整：专项6 PASS / 1 RED（2026-09-28）
+
+用户在性能根因调查后明确“开始调整吧”，批准Windows Source Core bind最大值由2000ms调整到2500ms，Hive增量事件循环lag P99由50ms调整到75ms。产品父提交为`2e296f2a7dbc098d407c073dc58c69c406e6781c`，蓝图输入仍为`3f655bfda496cebb2580a638b7860f1a3b228174`。这是Windows验收容差调整，不是运行时性能优化，也不是新候选或平台闭合。
+
+受测修改仅四个文件：`apps/core/performance/p1-global-source.test.ts`统一更新exactIndex/sources/joint的同一bind合同；`apps/core/performance/p1-global-hive-incremental.test.ts`仅对win32采用75ms；`scripts/p1-global-source-invariant-source-rules.mjs`与`scripts/p1-global-invariants-test-support.mjs`同步精确静态合同。Mac基线、其他门槛、全部语料/样本、首样本、功能与canonical digest断言不变，未修改业务实现或增加缓存。旧常量在这四处原位替换，没有并行兼容路径。
+
+本轮于21:41:17固定四个文件摘要，22:33:23完成七项专项命令：source-quality、build、typecheck、global-invariant静态检查、检查器28项自测及完整Hive性能入口PASS，完整Source性能入口RED；总计6 PASS / 1 RED / 0 BLOCKED。使用已锁定Node 24.19.0 / pnpm 10.30.3、原Windows Job Object owner、隔离profile和合成数据。四个受测文件在运行前后摘要一致；全部七项进程清理PASS、activeAfterCleanup=0，未超时、未重试。该分母不是16项全本地回归，也不是正式Windows九cell，不继承旧轮777个变异为本轮重测结果。
+
+| 本轮项目 | 实测 | 结算 |
+|---|---|---|
+| Source 120次冷导入 / 120次热导入 | P95分别620.0712 / 614.3671ms，最大641.8454 / 660.5977ms | PASS |
+| 300k exact-index的20次Core启动 | 第1次12038.4686ms，后19次1094.7400—1186.7965ms | RED：首样本超过2500ms；索引收敛、RSS、lag及字节限制通过 |
+| 300k Source投影20次及联合派生 | 投影最大28346.9368ms、bind最大1155.7062ms；联合40090.1419ms、bind1098.1589ms | PASS |
+| 300k exact quote，32并发、3预热+30组 | P95 171.5209ms，P99 255.0672ms，最大285.1505ms | RED：P99超过未改动的250ms；其余限制通过 |
+| Source独立cascade | 预览P99 429.5071ms；10k确认P99 1349.8405ms；溢出保护及全部断言完成 | PASS |
+| Hive完整入口 | 20次冷派生P95 4562.2202ms、最大6413.8926ms；视口检查通过 | PASS |
+| Hive 200k基线、30次64节点增量 | lag P99 15.196159ms；耗时P95 15.1712ms、最大16.1462ms；RSS 320008192 bytes；stableHub与canonical digest通过 | PASS |
+
+Source首启动12秒是本轮新出现的异常，远超此前1962—2084ms的建议依据，不能据此继续提高门槛。22:08:51的事后主机快照为CPU总占用13%、可用内存7831MiB；它发生在异常之后，不能证明异常当时的负载或根因。既有日志只测父进程TCP观测时刻，尚未分离子进程实际listen、模块导入和startCore耗时；下一步应同时记录这些阶段及父进程观测延迟，先定位额外约11秒。并发quote P99超出5.0672ms（约2.03%），保留RED及250ms原值，后续区分排队、读取、yield和HTTP开销，不能先增缓存或逐轮加容差。
+
+最初任务编排准备因传入`args`而非现役plan要求的`command`字段，在任何阶段/测试开始前拒绝执行；只修正任务目录编排后才启动上述冻结轮，其失败准备文件单独保留。产品输入未在两个步骤之间变动。
+
+证据归档：`C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-性能门槛调整证据.zip`，SHA256=`f3bdb02048f92ae386241cffda6994c0c02d6bc1403467d6d7d5baf41675945a`，12个内容文件逐项核对ZIP摘要通过，另含hash清单。冻结输入SHA256=`a60524d23e1db40a28fc51f6c9040a258a70ed5221f81ab11c43ed83b296c035`；完整日志SHA256=`c7fb6e71f8405f0074c4ad618376c186cf8066a4e4769a80f32b41572777bf3b`；终态回执SHA256=`373e395552632df19e70d7cfab1f6385020a72d82d5155f72c9f673a6342a629`。
+
+§17.45的模型路由完成时2秒断言待办仍未修正。当前只保存容差修改和真实专项结果；不更新蓝图候选、不生成R2正式运行头、不push，不宣称P5-09 Windows全部通过。

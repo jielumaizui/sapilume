@@ -89,9 +89,9 @@ const BASELINE_SOURCE_PERFORMANCE_BUDGETS = Object.freeze<SourcePerformanceBudge
 
 const WINDOWS_SOURCE_PERFORMANCE_BUDGETS = Object.freeze<SourcePerformanceBudgets>({
   import: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.import, lag: 150 },
-  exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75, bindMax: 2_000 },
-  sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000, lag: 75, bindMax: 2_000 },
-  joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75, bindMax: 2_000 },
+  exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75, bindMax: 2_500 },
+  sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000, lag: 75, bindMax: 2_500 },
+  joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75, bindMax: 2_500 },
   quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220, p99: 250, rss: 80 * 1024 * 1024, lag: 35 },
   cascadePreview: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadePreview, lag: 150 },
   cascadeConfirm: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeConfirm, p95: 2_500, p99: 2_600, max: 2_800, lag: 1_600 },
@@ -104,6 +104,7 @@ const SOURCE_PERFORMANCE_BUDGET_RATIONALE =
     ? [
         'Locked Node 24 Windows x64 on SSD-backed NTFS: one complete 300k Source denominator and two independent 10k cascade denominators',
         'showed stable platform-specific process-bind, loopback, SQLite write, and event-loop costs.',
+        'The user-approved 2500ms bind ceiling covers observed first starts of 1962-2084ms; first samples remain included.',
         'Original corpus, sample counts, semantic proofs, 60-second convergence ceiling,',
         'and every independently passing resource and response bound remain unchanged.',
       ].join(' ')
