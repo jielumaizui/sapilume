@@ -241,11 +241,17 @@ export class CognitionOperationStore {
   }
 
   claimDue(nowMs: number, limit: number, leaseMs: number): CognitionOperationClaim[] {
+    // Match the existing partial index predicate so SQLite can exclude terminal
+    // history. The narrower due-state predicate below still decides eligibility.
     const due = this.db.all<{ operation_id: string }>(
       `SELECT operation.operation_id
        FROM cg_operations AS operation
        JOIN cg_triggers AS trigger ON trigger.trigger_id = operation.trigger_id
        WHERE operation.claim_token IS NULL
+         AND operation.state IN (
+           'received', 'waiting_for_evidence', 'target_resolved', 'interpreting',
+           'retry_pending', 'applying', 'failed', 'conflict'
+         )
          AND (
            (operation.state IN ('received', 'waiting_for_evidence', 'retry_pending', 'target_resolved')
              AND COALESCE(operation.due_at_ms, operation.created_at_ms) <= ?)
