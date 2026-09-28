@@ -489,7 +489,10 @@ async function installHermes(prefix) {
   const gitEnvironment = withoutAmbientResolvers(process.env, { GIT_CONFIG_GLOBAL: gitConfig });
   const gitConfiguration = ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true'];
   const clone = join(prefix, 'hermes-agent');
-  run('git', [...gitConfiguration, 'clone', '--no-checkout', HERMES_PIN.repository, clone], gitEnvironment);
+  // Fetch only the pinned tree and its commit, not the repository's unrelated history.
+  run('git', [...gitConfiguration, 'init', clone], gitEnvironment);
+  run('git', ['-C', clone, ...gitConfiguration, 'remote', 'add', 'origin', HERMES_PIN.repository], gitEnvironment);
+  run('git', ['-C', clone, ...gitConfiguration, 'fetch', '--depth=1', 'origin', HERMES_PIN.commit], gitEnvironment);
   run('git', ['-C', clone, ...gitConfiguration, 'checkout', '--detach', HERMES_PIN.commit], gitEnvironment);
   if (output('git', ['-C', clone, 'rev-parse', 'HEAD'], gitEnvironment) !== HERMES_PIN.commit) fail('Hermes checkout commit drifted');
   if (output('git', ['-C', clone, 'rev-parse', 'HEAD^{tree}'], gitEnvironment) !== HERMES_PIN.tree) fail('Hermes checkout tree drifted');

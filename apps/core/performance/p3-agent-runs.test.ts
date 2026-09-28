@@ -3,11 +3,13 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { afterAll, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runtime-repository.js';
+import { requireWindowsSqliteCheckpointPort } from '../src/adapters/sqlite/windows-sqlite-database.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { openControlCenter } from '../src/composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../src/composition/root.js';
+import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
 import { decisionSupportEnvelopeApprovalText } from '../src/application/decision-support-envelope-command.js';
 import { AgentRuntime, type TransientContextTimeout, type TurnDelivery } from '../src/modules/agent-runtime/agent-runtime.js';
 import { CognitionContextReadFacade } from '../src/modules/cognition/cognition-context-read-facade.js';
@@ -78,8 +80,20 @@ async function fixture(compiled: boolean) {
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
   const platform = new FakePlatformAdapter(dataDir);
   const start = compiled ? ((await import('../dist/composition/root.js')).startCore as unknown as typeof startCore) : startCore;
-  const core = await start({ dataDir, uiDir, platform, port: await freePort(), autoOpen: false, ...ISOLATED_AGENT_PROBES });
+  const core = await start({
+    dataDir,
+    uiDir,
+    platform,
+    runtimePlatformPolicy: coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform),
+    port: await freePort(),
+    autoOpen: false,
+    ...ISOLATED_AGENT_PROBES,
+  });
   cores.push(core);
+  if (process.platform === 'win32') {
+    expect(core.stack.db.pragmaValue<number>('wal_autocheckpoint')).toBe(0);
+    expect(core.stack.db.pragmaValue<number>('synchronous')).toBe(2);
+  }
   const canonical = new URL(core.url);
   const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
   const ticket = new URLSearchParams(new URL(opened.openUrl).hash.slice(1)).get('sapilume-bootstrap');
@@ -98,15 +112,18 @@ async function fixture(compiled: boolean) {
   };
 }
 
-it('keeps Agent Run deletion quantum bounded at 500 rows across the boundary and large corpora', async () => {
-  executed = true;
-  const { core } = await fixture(false);
-  const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
-  if (connection === null) throw new Error('Codex test registration missing');
-  const repository = new SqliteAgentRuntimeRepository(core.stack.db);
-  const samples: Array<{ rows: number; elapsedMs: number }> = [];
+describe.each([499, 500, 501, 10_000, 100_000, 500_000])('Agent Run deletion quantum with %i facts', (rows) => {
+  let runId: string;
+  let core: RunningCore;
+  let repository: SqliteAgentRuntimeRepository;
 
-  for (const rows of [499, 500, 501, 10_000, 100_000, 500_000]) {
+  beforeAll(async () => {
+    ({ core } = await fixture(false));
+    const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
+    if (connection === null) throw new Error('Codex test registration missing');
+    repository = new SqliteAgentRuntimeRepository(core.stack.db);
+    // Each measurement owns its original corpus; other scale cases must not
+    // add records or index pages to this database.
     const run = core.stack.agentRuntime.ensureNativeRun({
       turnId: `delete-scale-turn-${rows}`,
       agentRegistrationId: connection.agentRegistrationId,
@@ -135,19 +152,31 @@ it('keeps Agent Run deletion quantum bounded at 500 rows across the boundary and
       rows,
     );
 
+    runId = run.runId;
+    // Finish publishing the fixture before the deletion measurement starts;
+    // Windows checkpoints run asynchronously in the production owner.
+    if (process.platform === 'win32') await requireWindowsSqliteCheckpointPort(core.stack.db).waitForWriteAheadLogCheckpoint();
+  });
+
+  afterAll(async () => {
+    if (core !== undefined) {
+      await core.close();
+      cores.splice(cores.indexOf(core), 1);
+    }
+  });
+
+  it('deletes at most 500 facts within the quantum budget', () => {
+    executed = true;
+    if (runId === undefined) throw new Error('deletion corpus was not prepared');
     const startedAt = performance.now();
-    const complete = repository.deleteRunBatch(run.runId, DELETE_FACT_BATCH_SIZE);
+    const complete = repository.deleteRunBatch(runId, DELETE_FACT_BATCH_SIZE);
     const elapsedMs = performance.now() - startedAt;
-    const remaining = core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE run_id = ?', run.runId)?.count;
+    const remaining = core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE run_id = ?', runId)?.count;
     expect(remaining).toBe(Math.max(0, rows - DELETE_FACT_BATCH_SIZE));
     expect(complete).toBe(rows <= DELETE_FACT_BATCH_SIZE);
-    samples.push({ rows, elapsedMs });
-
-    if (!complete) core.stack.db.run('DELETE FROM ar_run_coordination_records WHERE run_id = ?', run.runId);
-  }
-
-  console.info(`P3 Agent Run delete quantum budgets: ${JSON.stringify(samples)}`);
-  expect(samples.filter((sample) => sample.elapsedMs > DELETE_QUANTUM_BUDGET_MS)).toEqual([]);
+    console.info(`P3 Agent Run delete quantum budget: ${JSON.stringify({ rows, elapsedMs })}`);
+    expect(elapsedMs).toBeLessThanOrEqual(DELETE_QUANTUM_BUDGET_MS);
+  });
 });
 
 it('meets the bounded Run history, metadata and Context timeout budgets', async () => {

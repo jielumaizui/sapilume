@@ -146,8 +146,8 @@ if (process.platform === 'win32') {
     {
       name: 'Windows verified exchange creates a replacement connection',
       target: 'packages/agent-connector-bridge/src/core-client.ts',
-      search: 'if (socket !== undefined) {',
-      replacement: 'if (false) {',
+      search: 'return request(prepared);',
+      replacement: 'return windowsLoopbackJson({ ...prepared, port: input.port });',
       package: '@sapilume/agent-connector-bridge',
       suite: 'src/core-client.test.ts',
     },

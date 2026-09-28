@@ -3,6 +3,28 @@ export interface EndpointResponseSample {
   readonly maxResponseBytes: number;
 }
 
+interface ObservedRequest {
+  response(): Promise<{ body(): Promise<Uint8Array> } | null>;
+  failure(): { errorText: string } | null;
+}
+
+/** A superseded browser request has no complete body and cannot count as a sample. */
+export async function completedResponseBytes(request: ObservedRequest): Promise<number | null> {
+  const response = await request.response();
+  if (response === null) {
+    if (request.failure()?.errorText === 'net::ERR_ABORTED') return null;
+    throw new Error('required endpoint did not respond');
+  }
+  try {
+    // body() settles on failed requests too; Playwright's finished() waits
+    // only for requestfinished and can hang after requestfailed.
+    return (await response.body()).byteLength;
+  } catch (failure) {
+    if (request.failure()?.errorText === 'net::ERR_ABORTED') return null;
+    throw failure;
+  }
+}
+
 /** Every required route must be observed before its real response body can satisfy the byte budget. */
 export function requiredEndpointBudgetFailures(
   observations: readonly Readonly<Record<string, EndpointResponseSample>>[],

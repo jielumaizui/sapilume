@@ -17,6 +17,9 @@ import { SqliteCognitionExternalEvidencePlanStore } from './cognition-external-e
 import { SqliteJudgmentEvidenceSummaryStore } from './cognition-judgment-evidence-summary-store.js';
 import { decisionSupportEnvelopeApprovalText } from '../../application/decision-support-envelope-command.js';
 
+// Resolve the compiled module during collection, matching the HTTP fixture.
+const start = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+
 const roots: string[] = [];
 const cores: RunningCore[] = [];
 
@@ -33,7 +36,6 @@ async function fixture() {
   const uiDir = join(root, 'ui');
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
-  const start = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
   const platform = new FakePlatformAdapter(dataDir);
   const core = await start({
     dataDir,

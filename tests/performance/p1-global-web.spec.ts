@@ -2,11 +2,11 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
-import { type Browser, type BrowserContext, type CDPSession, chromium, expect, type Page, test } from '@playwright/test';
+import { type Browser, type BrowserContext, type CDPSession, chromium, expect, type Page, type Request, test } from '@playwright/test';
 import { hiveTilePanDistance } from '../../apps/control-center/src/features/cognition-hive/hive-viewport.js';
 import { startIsolatedCore } from '../../apps/core/performance/read-model-performance-runtime.js';
 import { buildCanonicalWebCorpus } from '../../apps/core/performance/web-performance-fixture.js';
-import { type EndpointResponseSample, requiredEndpointBudgetFailures } from '../../apps/core/performance/web-response-budget.js';
+import { completedResponseBytes, type EndpointResponseSample, requiredEndpointBudgetFailures } from '../../apps/core/performance/web-response-budget.js';
 import { COGNITION_HIVE_TILE_ROUTE, COGNITION_LIST_ROUTE } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
 
 const CORPUS_SIZE = 1_000;
@@ -272,6 +272,7 @@ async function sampleRoute(
   let context: BrowserContext | undefined;
   const failures: unknown[] = [];
   const responseReads: Promise<void>[] = [];
+  let stopResponseAdmissions = () => {};
   try {
     copyFileSync(baseDatabase, join(sampleDir, 'sapilume.db'));
     core = await startIsolatedCore(sampleDir);
@@ -284,31 +285,45 @@ async function sampleRoute(
     const responseSamples: Record<string, EndpointResponseSample> = Object.fromEntries(
       REQUIRED_API_PATHS[kind].map((requiredPath) => [requiredPath, { sampleCount: 0, maxResponseBytes: 0 }]),
     );
-    page.on('response', (response) => {
-      const url = new URL(response.url());
+    const collectResponse = (request: Request) => {
+      const url = new URL(request.url());
       if (!REQUIRED_API_PATHS[kind].includes(url.pathname)) return;
-      const reading = response.body().then((body) => {
-        responseSizes.push(body.byteLength);
+      const reading = (async () => {
+        const byteLength = await completedResponseBytes(request);
+        if (byteLength === null) return;
+        responseSizes.push(byteLength);
         const current = responseSamples[url.pathname];
         if (current === undefined) throw new Error(`unregistered required endpoint ${url.pathname}`);
         responseSamples[url.pathname] = {
           sampleCount: current.sampleCount + 1,
-          maxResponseBytes: Math.max(current.maxResponseBytes, body.byteLength),
+          maxResponseBytes: Math.max(current.maxResponseBytes, byteLength),
         };
-      });
+      })();
       void reading.catch(() => undefined);
       responseReads.push(reading);
-    });
+    };
+    page.on('request', collectResponse);
+    stopResponseAdmissions = () => page.off('request', collectResponse);
     await installBrowserState(page, core.sessionToken);
     const coldMs = await measureNavigation(page, `${core.origin}${path}`, kind);
     if (kind !== 'garden') await waitForDisplayCache(page);
     const coldLongTask = await longTaskMax(page);
     const coldScriptWork = await scriptWork(cdp);
     const moduleTrace = finishModuleTrace === null ? null : await finishModuleTrace();
+    stopResponseAdmissions();
     await Promise.all(responseReads);
+    expect(requiredEndpointBudgetFailures([responseSamples], REQUIRED_API_PATHS[kind], Number.POSITIVE_INFINITY), `${kind} cold response samples`).toEqual([]);
+    const coldCounts = Object.fromEntries(Object.entries(responseSamples).map(([key, sample]) => [key, sample.sampleCount]));
+    // Reload invalidates old-document response bodies. Admit hot requests only
+    // after the new main document commits, before its application scripts run.
+    page.once('framenavigated', () => page.on('request', collectResponse));
     const hotMs = await measureReload(page, kind);
     const hotLongTask = await longTaskMax(page);
+    stopResponseAdmissions();
     await Promise.all(responseReads);
+    for (const requiredPath of REQUIRED_API_PATHS[kind]) {
+      expect(responseSamples[requiredPath]!.sampleCount, `${kind} hot response sample: ${requiredPath}`).toBeGreaterThan(coldCounts[requiredPath]!);
+    }
     return {
       coldMs,
       hotMs,
@@ -323,14 +338,15 @@ async function sampleRoute(
     failures.push(error);
     throw error;
   } finally {
+    stopResponseAdmissions();
     for (const cleanup of [
-      () => context?.close(),
       async () => {
         const results = await Promise.allSettled(responseReads);
         for (const result of results) {
           if (result.status === 'rejected' && !failures.includes(result.reason)) failures.push(result.reason);
         }
       },
+      () => context?.close(),
       () => core?.close(),
       () => rmSync(sampleDir, { recursive: true, force: true }),
     ]) {

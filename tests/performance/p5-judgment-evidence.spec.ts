@@ -142,6 +142,9 @@ test('P5 judgment Hive lists and inspects 1000 canonical current standards withi
       await expect(hive).toHaveAttribute('aria-busy', 'false');
       await expect(hive.locator('canvas')).toHaveAttribute('aria-busy', 'false');
       const tileReady = performance.now();
+      await page.waitForFunction(
+        () => typeof Reflect.get(window, '__p5HiveListReadyAt') === 'number' && typeof Reflect.get(window, '__p5HiveTileReadyAt') === 'number',
+      );
       const visual = await page.evaluate(() => ({
         clickAt: Reflect.get(window, '__p5HiveClickAt') as number | undefined,
         listAt: Reflect.get(window, '__p5HiveListReadyAt') as number | undefined,

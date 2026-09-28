@@ -52,8 +52,12 @@ export function checkP2WindowsPhase2Contract(root, fail) {
     'Windows connector request bypasses the health-verified connection owner',
   );
   requireText(coreClient, 'runtimeId: this.runtimeId,', 'Windows connector drops its descriptor runtime identity');
-  requireText(coreClient, 'if (socket !== undefined) {', 'Windows verified exchange permits a replacement connection');
-  requireText(coreClient, 'expectedSocket: socket,', 'Windows sensitive request loses the verified socket identity');
+  const verifiedExchange = coreClient.match(/export async function windowsVerifiedLoopbackJson\([\s\S]*?\n\}(?=\r?\n|$)/u)?.[0] ?? '';
+  requireText(verifiedExchange, "const socket = createConnection({ host: '127.0.0.1', port: input.port });", 'Windows verified exchange has no owned socket');
+  requireText(verifiedExchange, 'requestOnWindowsLoopbackSocket({\n      ...value,\n      socket,', 'Windows exchange loses the owned socket identity');
+  requireText(verifiedExchange, 'const health = await request({', 'Windows health read bypasses the owned socket');
+  requireText(verifiedExchange, 'return request(prepared);', 'Windows sensitive request bypasses the verified socket');
+  if ((verifiedExchange.match(/createConnection\(/gu) ?? []).length !== 1) fail('Windows verified exchange permits a replacement connection');
   requireText(
     read('apps/core/src/composition/control-center-launcher.ts'),
     'await windowsVerifiedLoopbackJson({',

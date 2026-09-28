@@ -47,7 +47,7 @@ export const mutations = [
         {
           name: 'Windows openclaw catalog default requires a supported version',
           target: 'apps/core/src/adapters/openclaw/openclaw-platform-composition.ts',
-          search: '    requireSupportedVersionForDefaultPreference: windows,',
+          search: '    requireSupportedVersionForDefaultPreference: true,',
           replacement: '    requireSupportedVersionForDefaultPreference: false,',
           suite: 'src/composition/root-agent-adapter-composition.test.ts',
           testNamePattern: 'uses native Agent version policies for Windows catalog defaults',

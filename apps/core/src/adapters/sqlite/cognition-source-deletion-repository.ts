@@ -316,110 +316,115 @@ export class CognitionSourceDeletionRepository {
           nextRevisionId: randomUUID(),
         }))
         .sort((left, right) => (left.nextRevisionId < right.nextRevisionId ? -1 : left.nextRevisionId > right.nextRevisionId ? 1 : 0));
-      const payload = this.db.get<{ payload: Buffer }>(
-        'SELECT jsonb(?) AS payload',
-        JSON.stringify(rows.map(({ cognitionId, expectedRevisionId, nextRevisionId }) => [cognitionId, expectedRevisionId, nextRevisionId])),
-      )?.payload;
-      if (!Buffer.isBuffer(payload)) throw new CognitionStateCorrupt();
-      const inserted = this.db.run(
-        `INSERT INTO cg_revisions (
-           cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
-           applicability_json, allowed_influence_json, temporal_validity, effective_from_ms,
-           expires_at_ms, uncertainty, assertion_status, created_by_operation_id,
-           lifecycle_state, created_at_ms
-         )
-         SELECT json_extract(item.value, '$[2]'), revision.cognition_id,
-                revision.revision_no + 1, revision.statement, revision.cognition_type,
-                revision.applicability_json, revision.allowed_influence_json,
-                revision.temporal_validity, revision.effective_from_ms, revision.expires_at_ms,
-                revision.uncertainty, revision.assertion_status, ?, 'RETRACTED', ?
-         FROM json_each(?) AS item
-         JOIN cg_cognitions AS cognition
-           ON cognition.cognition_id = json_extract(item.value, '$[0]')
-          AND cognition.current_revision_id = json_extract(item.value, '$[1]')
-          AND cognition.lifecycle_state = 'ACTIVE'
-         JOIN cg_revisions AS revision
-           ON revision.cognitive_revision_id = cognition.current_revision_id
-          AND revision.lifecycle_state = 'ACTIVE'`,
-        input.operationId,
-        input.createdAtMs,
-        payload,
-      ).changes;
-      if (inserted !== rows.length) throw new CognitionStateCorrupt();
-      const parents = this.db.run(
-        `INSERT INTO cg_revision_parents (
-           cognitive_revision_id, parent_revision_id, relation, created_at_ms
-         )
-         SELECT json_extract(value, '$[2]'),
-                json_extract(value, '$[1]'), 'RETRACTS', ?
-         FROM json_each(?)`,
-        input.createdAtMs,
-        payload,
-      ).changes;
-      if (parents !== rows.length) throw new CognitionStateCorrupt();
-      const evidence = this.db.run(
-        `INSERT INTO cg_revision_evidence (
-           cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal
-         )
-         SELECT json_extract(item.value, '$[2]'), evidence.evidence_span_id,
-                evidence.source_revision_id, evidence.link_role, evidence.ordinal
-         FROM json_each(?) AS item
-         JOIN cg_revision_evidence AS evidence
-           ON evidence.cognitive_revision_id = json_extract(item.value, '$[1]')`,
-        payload,
-      ).changes;
-      // Every retracted head must copy at least its BASIS row. The INSERT is
-      // the canonical copy itself, so its affected-row count proves both
-      // existence and completion without repeating the same 10k evidence join.
-      if (evidence < rows.length) throw new CognitionStateCorrupt();
-      const expectedStandardPayloads = this.db.get<{ count: number }>(
-        `SELECT COUNT(*) AS count
-         FROM json_each(?) AS item
-         JOIN cg_judgment_standard_payloads AS standard
-           ON standard.cognitive_revision_id = json_extract(item.value, '$[1]')`,
-        payload,
-      )?.count;
-      if (!Number.isSafeInteger(expectedStandardPayloads) || expectedStandardPayloads === undefined || expectedStandardPayloads < 0) {
-        throw new CognitionStateCorrupt();
+      // Bound SQLite JSON/sort working memory while the outer transaction
+      // still commits every successor and the Source barrier atomically.
+      for (let offset = 0; offset < rows.length; offset += 1_000) {
+        const batch = rows.slice(offset, offset + 1_000);
+        const payload = this.db.get<{ payload: Buffer }>(
+          'SELECT jsonb(?) AS payload',
+          JSON.stringify(batch.map(({ cognitionId, expectedRevisionId, nextRevisionId }) => [cognitionId, expectedRevisionId, nextRevisionId])),
+        )?.payload;
+        if (!Buffer.isBuffer(payload)) throw new CognitionStateCorrupt();
+        const inserted = this.db.run(
+          `INSERT INTO cg_revisions (
+             cognitive_revision_id, cognition_id, revision_no, statement, cognition_type,
+             applicability_json, allowed_influence_json, temporal_validity, effective_from_ms,
+             expires_at_ms, uncertainty, assertion_status, created_by_operation_id,
+             lifecycle_state, created_at_ms
+           )
+           SELECT json_extract(item.value, '$[2]'), revision.cognition_id,
+                  revision.revision_no + 1, revision.statement, revision.cognition_type,
+                  revision.applicability_json, revision.allowed_influence_json,
+                  revision.temporal_validity, revision.effective_from_ms, revision.expires_at_ms,
+                  revision.uncertainty, revision.assertion_status, ?, 'RETRACTED', ?
+           FROM json_each(?) AS item
+           JOIN cg_cognitions AS cognition
+             ON cognition.cognition_id = json_extract(item.value, '$[0]')
+            AND cognition.current_revision_id = json_extract(item.value, '$[1]')
+            AND cognition.lifecycle_state = 'ACTIVE'
+           JOIN cg_revisions AS revision
+             ON revision.cognitive_revision_id = cognition.current_revision_id
+            AND revision.lifecycle_state = 'ACTIVE'`,
+          input.operationId,
+          input.createdAtMs,
+          payload,
+        ).changes;
+        if (inserted !== batch.length) throw new CognitionStateCorrupt();
+        const parents = this.db.run(
+          `INSERT INTO cg_revision_parents (
+             cognitive_revision_id, parent_revision_id, relation, created_at_ms
+           )
+           SELECT json_extract(value, '$[2]'),
+                  json_extract(value, '$[1]'), 'RETRACTS', ?
+           FROM json_each(?)`,
+          input.createdAtMs,
+          payload,
+        ).changes;
+        if (parents !== batch.length) throw new CognitionStateCorrupt();
+        const evidence = this.db.run(
+          `INSERT INTO cg_revision_evidence (
+             cognitive_revision_id, evidence_span_id, source_revision_id, link_role, ordinal
+           )
+           SELECT json_extract(item.value, '$[2]'), evidence.evidence_span_id,
+                  evidence.source_revision_id, evidence.link_role, evidence.ordinal
+           FROM json_each(?) AS item
+           JOIN cg_revision_evidence AS evidence
+             ON evidence.cognitive_revision_id = json_extract(item.value, '$[1]')`,
+          payload,
+        ).changes;
+        // Every retracted head must copy at least its BASIS row. The INSERT is
+        // the canonical copy itself, so its affected-row count proves both
+        // existence and completion without repeating the same 10k evidence join.
+        if (evidence < batch.length) throw new CognitionStateCorrupt();
+        const expectedStandardPayloads = this.db.get<{ count: number }>(
+          `SELECT COUNT(*) AS count
+           FROM json_each(?) AS item
+           JOIN cg_judgment_standard_payloads AS standard
+             ON standard.cognitive_revision_id = json_extract(item.value, '$[1]')`,
+          payload,
+        )?.count;
+        if (!Number.isSafeInteger(expectedStandardPayloads) || expectedStandardPayloads === undefined || expectedStandardPayloads < 0) {
+          throw new CognitionStateCorrupt();
+        }
+        const admittedStandardRevisions = this.db.get<{ count: number }>(
+          `SELECT COUNT(*) AS count
+           FROM json_each(?) AS item
+           WHERE EXISTS (
+             SELECT 1 FROM cg_admission_decisions AS decision
+             WHERE decision.result_revision_id = json_extract(item.value, '$[1]')
+               AND decision.reason_code = 'DIRECT_USER_NORM'
+           )`,
+          payload,
+        )?.count;
+        if (admittedStandardRevisions !== expectedStandardPayloads) throw new CognitionStateCorrupt();
+        const copiedStandardPayloads = this.db.run(
+          `INSERT INTO cg_judgment_standard_payloads (
+             cognitive_revision_id, semantic_form, command_id, payload_version,
+             payload_json, canonical_digest, norm_source_revision_id,
+             norm_evidence_span_id, material_applicability_covered, created_at_ms
+           )
+           SELECT json_extract(item.value, '$[2]'), standard.semantic_form,
+                  NULL, standard.payload_version, standard.payload_json,
+                  standard.canonical_digest, standard.norm_source_revision_id,
+                  standard.norm_evidence_span_id, standard.material_applicability_covered, ?
+           FROM json_each(?) AS item
+           JOIN cg_judgment_standard_payloads AS standard
+             ON standard.cognitive_revision_id = json_extract(item.value, '$[1]')`,
+          input.createdAtMs,
+          payload,
+        ).changes;
+        if (copiedStandardPayloads !== expectedStandardPayloads) throw new CognitionStateCorrupt();
+        const changed = this.db.run(
+          `UPDATE cg_cognitions AS cognition
+           SET current_revision_id = json_extract(item.value, '$[2]'),
+               lifecycle_state = 'WITHDRAWN'
+           FROM json_each(?) AS item
+           WHERE cognition.cognition_id = json_extract(item.value, '$[0]')
+             AND cognition.current_revision_id = json_extract(item.value, '$[1]')`,
+          payload,
+        ).changes;
+        if (changed !== batch.length) throw new CognitionStateCorrupt();
       }
-      const admittedStandardRevisions = this.db.get<{ count: number }>(
-        `SELECT COUNT(*) AS count
-         FROM json_each(?) AS item
-         WHERE EXISTS (
-           SELECT 1 FROM cg_admission_decisions AS decision
-           WHERE decision.result_revision_id = json_extract(item.value, '$[1]')
-             AND decision.reason_code = 'DIRECT_USER_NORM'
-         )`,
-        payload,
-      )?.count;
-      if (admittedStandardRevisions !== expectedStandardPayloads) throw new CognitionStateCorrupt();
-      const copiedStandardPayloads = this.db.run(
-        `INSERT INTO cg_judgment_standard_payloads (
-           cognitive_revision_id, semantic_form, command_id, payload_version,
-           payload_json, canonical_digest, norm_source_revision_id,
-           norm_evidence_span_id, material_applicability_covered, created_at_ms
-         )
-         SELECT json_extract(item.value, '$[2]'), standard.semantic_form,
-                NULL, standard.payload_version, standard.payload_json,
-                standard.canonical_digest, standard.norm_source_revision_id,
-                standard.norm_evidence_span_id, standard.material_applicability_covered, ?
-         FROM json_each(?) AS item
-         JOIN cg_judgment_standard_payloads AS standard
-           ON standard.cognitive_revision_id = json_extract(item.value, '$[1]')`,
-        input.createdAtMs,
-        payload,
-      ).changes;
-      if (copiedStandardPayloads !== expectedStandardPayloads) throw new CognitionStateCorrupt();
-      const changed = this.db.run(
-        `UPDATE cg_cognitions AS cognition
-         SET current_revision_id = json_extract(item.value, '$[2]'),
-             lifecycle_state = 'WITHDRAWN'
-         FROM json_each(?) AS item
-         WHERE cognition.cognition_id = json_extract(item.value, '$[0]')
-           AND cognition.current_revision_id = json_extract(item.value, '$[1]')`,
-        payload,
-      ).changes;
-      if (changed !== rows.length) throw new CognitionStateCorrupt();
       if (
         this.db.run(
           `UPDATE cg_owner_state SET active_head_count = active_head_count - ?

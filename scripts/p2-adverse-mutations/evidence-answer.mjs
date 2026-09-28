@@ -4,8 +4,8 @@ export const mutations = [
         {
           name: 'AgentRuntime delivers the final committed Context content',
           target: 'apps/core/src/modules/agent-runtime/agent-runtime.ts',
-          search: '            content: current.renderedContent,',
-          replacement: '            content: build.prepared.renderedContent,',
+          search: 'return { record, delivery, content: current.renderedContent };',
+          replacement: 'return { record, delivery, content: build.prepared.renderedContent };',
           suite: 'src/modules/context/global-context.test.ts',
           testNamePattern: 'persists cited answers and downgrades a stale qualification before freezing the pack',
         },

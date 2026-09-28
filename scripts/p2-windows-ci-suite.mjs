@@ -33,6 +33,8 @@ const runtime = createP2GateRuntime({
   requireNativeHeaders: true,
 });
 for (const args of [['build'], ...commands]) {
+  // Core build clears dist; browser fixtures consume the independently built stable runtime.
+  if (args.includes('playwright') && !runtime.pnpm('build:stable-runtime')) fail(`${suite} stable runtime build failed`);
   const timeoutMs = windowsCiCommandTimeoutMs(args);
   if (timeoutMs === undefined) {
     if (!runtime.pnpm(...args)) fail(`${suite} command failed: pnpm ${args.join(' ')}`);

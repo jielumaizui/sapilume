@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { Agent, request as httpRequest } from 'node:http';
-import { createConnection, type Socket } from 'node:net';
+import { existsSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
+import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import {
@@ -14,13 +14,10 @@ import {
   type AgentConnectorContextDeliveryRequest,
   type AgentConnectorContextDeliveryResponse,
   AgentConnectorContextDeliveryResponseSchema,
-  type AgentConnectorContextReplayRequest,
-  type AgentConnectorRunContextRequest,
-  type AgentConnectorRunContextResponse,
-  AgentConnectorRunContextResponseSchema,
   type AgentConnectorContextHandoffRequest,
   type AgentConnectorContextHandoffResponse,
   AgentConnectorContextHandoffResponseSchema,
+  type AgentConnectorContextReplayRequest,
   type AgentConnectorEventEnvelope,
   type AgentConnectorPreflightRequest,
   type AgentConnectorPreflightResponse,
@@ -28,6 +25,9 @@ import {
   type AgentConnectorRunBoundaryRequest,
   type AgentConnectorRunBoundaryResponse,
   AgentConnectorRunBoundaryResponseSchema,
+  type AgentConnectorRunContextRequest,
+  type AgentConnectorRunContextResponse,
+  AgentConnectorRunContextResponseSchema,
   type AgentConnectorSessionEndedRequest,
   type AgentConnectorSessionEndedResponse,
   AgentConnectorSessionEndedResponseSchema,
@@ -47,6 +47,7 @@ import { MacosKeychain } from './macos-keychain.js';
 import { assertNonSymlinkDirectory, readUtf8RegularFileNoFollow } from './safe-files.js';
 import { defaultWindowsCoreServiceLocation, WindowsCoreService } from './windows-core-service.js';
 import { WindowsCredentialManager } from './windows-desktop.js';
+import { requestOnWindowsLoopbackSocket } from './windows-loopback-connection.js';
 
 export class CoreClientError extends Error {
   constructor(
@@ -169,18 +170,20 @@ export async function windowsVerifiedLoopbackJson(input: {
 }): Promise<WindowsLoopbackResponse> {
   const timeoutMs = input.timeoutMs ?? STATUS_REQUEST_TIMEOUT_MS;
   const controller = new AbortController();
-  const agent = new Agent({ keepAlive: true, maxSockets: 1 });
-  let socket: Socket | undefined;
-  let closed: Promise<void> | undefined;
-  agent.createConnection = (_options, callback) => {
-    if (socket !== undefined) {
-      callback?.(new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The verified loopback connection cannot be replaced'), socket);
-      return undefined;
-    }
-    socket = createConnection({ host: '127.0.0.1', port: input.port });
-    closed = new Promise<void>((resolveClose) => socket!.once('close', () => resolveClose()));
-    return socket;
-  };
+  const socket = createConnection({ host: '127.0.0.1', port: input.port });
+  // Keep errors observed while asynchronous credential preparation owns the gap
+  // between responses; no replacement connection is ever opened.
+  socket.on('error', () => socket.destroy());
+  const closed = new Promise<void>((resolveClose) => socket.once('close', () => resolveClose()));
+  const request = (value: Omit<WindowsLoopbackRequest, 'port'>) =>
+    requestOnWindowsLoopbackSocket({
+      ...value,
+      socket,
+      port: input.port,
+      signal: controller.signal,
+      maxResponseBytes: input.maxResponseBytes ?? MAX_CORE_RESPONSE_BYTES,
+      error: (code, message) => new CoreClientError(code, message),
+    });
   let rejectDeadline!: (error: unknown) => void;
   const expired = new Promise<never>((_resolve, reject) => {
     rejectDeadline = reject;
@@ -195,31 +198,18 @@ export async function windowsVerifiedLoopbackJson(input: {
     result = await Promise.race([
       expired,
       (async () => {
-        const health = await windowsLoopbackJson({
-          port: input.port,
+        const health = await request({
           method: 'GET',
           path: '/health/live',
           headers: {},
-          agent,
-          signal: controller.signal,
-          timeoutMs,
-          maxResponseBytes: input.maxResponseBytes,
         });
         const parsed = CoreLivenessPayloadSchema.safeParse(health.body);
-        if (!health.ok || !parsed.success || parsed.data.runtimeId !== input.runtimeId || socket === undefined || socket.destroyed) {
+        if (!health.ok || !parsed.success || parsed.data.runtimeId !== input.runtimeId || health.closesConnection || socket.destroyed) {
           throw new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The loopback listener does not match the active Sapilume runtime descriptor');
         }
-        const request = await input.prepare();
+        const prepared = await input.prepare();
         if (controller.signal.aborted || socket.destroyed) throw new CoreClientError('CORE_UNREACHABLE', 'The verified loopback connection closed');
-        return windowsLoopbackJson({
-          ...request,
-          port: input.port,
-          agent,
-          expectedSocket: socket,
-          signal: controller.signal,
-          timeoutMs,
-          maxResponseBytes: input.maxResponseBytes,
-        });
+        return request(prepared);
       })(),
     ]);
   } catch (error) {
@@ -227,7 +217,7 @@ export async function windowsVerifiedLoopbackJson(input: {
   } finally {
     clearTimeout(deadline);
     controller.abort();
-    agent.destroy();
+    socket.destroy();
     if (closed !== undefined) {
       let closeDeadline: ReturnType<typeof setTimeout> | undefined;
       try {
@@ -258,13 +248,12 @@ export async function windowsVerifiedLoopbackJson(input: {
  * per native turn — so that stall breaks the bounded Windows turn tests while
  * the production semantics stay correct. This transport issues the exact same
  * HTTP requests through node:http with the same timeout, byte bound and error
- * contract. Sensitive exchanges supply a per-call Agent whose sole connection
- * is verified by health and destroyed after the exchange.
+ * contract. This unauthenticated liveness read carries no sensitive data.
+ * Sensitive exchanges above own the actual socket so native Bun hosts cannot
+ * bypass connection identity by ignoring node:http Agent.createConnection.
  */
 function windowsLoopbackJson(
   input: WindowsLoopbackRequest & {
-    readonly agent?: Agent | undefined;
-    readonly expectedSocket?: Socket | undefined;
     readonly maxResponseBytes?: number | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly timeoutMs?: number | undefined;
@@ -288,7 +277,7 @@ function windowsLoopbackJson(
         path: input.path,
         method: input.method,
         headers: input.headers,
-        agent: input.agent ?? false,
+        agent: false,
         signal: input.signal,
       },
       (response) => {
@@ -326,13 +315,7 @@ function windowsLoopbackJson(
       }
       settle(() => rejectRequest(new CoreClientError('CORE_UNREACHABLE', 'Sapilume core is not reachable')));
     });
-    request.on('socket', (socket) => {
-      if (input.expectedSocket !== undefined && (socket !== input.expectedSocket || socket.destroyed)) {
-        request.destroy(new CoreClientError('CORE_RUNTIME_IDENTITY_MISMATCH', 'The sensitive request lost its verified connection'));
-        return;
-      }
-      request.end(input.body);
-    });
+    request.end(input.body);
   });
 }
 

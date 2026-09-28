@@ -14,6 +14,9 @@ import { freePort } from './core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
 import { loopbackHttpsCertificate, loopbackHttpsTransport } from './loopback-https.js';
 
+// Collect the compiled composition before the individual test deadline starts.
+const start = (await import('../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+
 const roots: string[] = [];
 const cores: RunningCore[] = [];
 const providerServers: Array<() => Promise<void>> = [];
@@ -341,7 +344,6 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
   const uiDir = join(root, 'ui');
   mkdirSync(uiDir);
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
-  const start = (await import('../../dist/composition/root.js')).startCore as unknown as typeof startCore;
   const embeddingCalls: string[] = [];
   let embeddingHold: { readonly entered: () => void; readonly release: Promise<void> } | null = null;
   let qaHold: { readonly entered: () => void; readonly release: Promise<void> } | null = null;

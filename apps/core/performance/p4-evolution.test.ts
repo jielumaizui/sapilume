@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterAll, expect, it, vi } from 'vitest';
+import { startCore as startCompiledCore } from '../dist/composition/root.js';
 import type { ModelTransport } from '../src/adapters/remote-model/remote-model-transport.js';
 import { SqliteConfigurationRepository } from '../src/adapters/sqlite/configuration-repository.js';
 import { SqliteEvolutionRepository } from '../src/adapters/sqlite/evolution-repository.js';
@@ -114,7 +115,7 @@ async function fixture(cognitionCount = 4) {
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
   const platform = new FakePlatformAdapter(dataDir);
-  const compiledStart = (await import('../dist/composition/root.js')).startCore as unknown as typeof startCore;
+  const compiledStart = startCompiledCore as unknown as typeof startCore;
   const core = await compiledStart({
     dataDir,
     uiDir,

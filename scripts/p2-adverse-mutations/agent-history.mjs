@@ -59,7 +59,7 @@ export const mutations = [
           search: '!header.success || header.data.id !== transcriptSessionId',
           replacement: '!header.success',
           suite: 'src/adapters/openclaw/openclaw-conversation-history-reader.test.ts',
-          testNamePattern: 'rejects a header outside the indexed version 3 session',
+          testNamePattern: 'rejects a header outside the indexed version 3/4 session',
         },
         {
           name: 'OpenClaw native root entries accept a null parent',

@@ -1,0 +1,173 @@
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
+import { afterEach, describe, expect, it } from 'vitest';
+import { clineInstallationIdForDataDir } from '../adapters/cline/cline-plugin-definition.js';
+import { ClinePluginInstaller } from '../adapters/cline/cline-plugin-installer.js';
+import { FileClinePluginProbe } from '../adapters/cline/cline-plugin-probe.js';
+import { ClineInstallationProbe } from '../adapters/cline/platform/cline-probe.js';
+import { defaultClineBridgePluginPath } from '../composition/paths.js';
+import type { RunningCore } from '../composition/root.js';
+import { windowsAgentCellCommand } from '../test-support/windows-agent-cell.js';
+import { assertWindowsNativeDecisionHandoff, nativeHandoffReceipt, startWindowsNativeDecisionCore } from '../test-support/windows-native-decision-handoff.js';
+import {
+  execWindowsNative as execFileAsync,
+  spawnWindowsNative as spawn,
+  WindowsNativeProcessOwner as TestProcessResourceOwner,
+} from '../test-support/windows-native-process.js';
+
+const formal = process.platform === 'win32' && process.env['SAPILUME_ALLOW_WINDOWS_CI'] === '1' && process.env['SAPILUME_WINDOWS_CI_SUITE'] === 'cline';
+const cellCommand = formal ? windowsAgentCellCommand('cline') : null;
+if (formal && cellCommand === null) throw new Error('Missing exact Windows native Agent installation');
+
+let core: RunningCore | null = null;
+let root: string | null = null;
+let resources: TestProcessResourceOwner | null = null;
+
+afterEach(async () => {
+  const failures: unknown[] = [];
+  for (const cleanup of [() => resources?.close(), () => core?.close()]) {
+    try {
+      await cleanup();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  resources = null;
+  core = null;
+
+  if (failures.length > 0) throw new AggregateError(failures, 'Native Windows fixture cleanup failed');
+  if (root !== null) rmSync(root, { recursive: true, force: true });
+  root = null;
+});
+
+describe.skipIf(!formal)('Cline native Windows Context handoff', () => {
+  it('carries one P5 decision block through the official CLI plugin into the Core exposure', { timeout: 90_000 }, async () => {
+    const tempRoot = process.env['RUNNER_TEMP'];
+    const executable = cellCommand?.executable;
+    if (!tempRoot || !executable) {
+      throw new Error('Cline native test lacks the exact isolated platform scope');
+    }
+    root = mkdtempSync(join(realpathSync(tempRoot), 'cline-native-'));
+    const clineHome = join(root, 'cline-home');
+    const clineData = join(clineHome, 'data');
+    const dataDir = join(root, 'sapilume-data');
+    const uiDir = join(root, 'ui');
+    const workDir = join(root, 'work');
+    mkdirSync(clineHome);
+    mkdirSync(uiDir);
+    mkdirSync(workDir);
+    writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+    const nativeEnvironment: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${dirname(executable)};${dirname(process.execPath)};${process.env['PATH'] ?? ''}`,
+      HOME: root,
+      TMPDIR: root,
+      LANG: 'en_US.UTF-8',
+      CLINE_HOME: clineHome,
+      CLINE_LOG_LEVEL: 'debug',
+      SAPILUME_DATA_DIR: dataDir,
+
+      HTTP_PROXY: 'http://127.0.0.1:9',
+      HTTPS_PROXY: 'http://127.0.0.1:9',
+      ALL_PROXY: 'http://127.0.0.1:9',
+      NO_PROXY: '127.0.0.1,localhost',
+    };
+    {
+      const pluginDir = defaultClinePluginDir(nativeEnvironment);
+      const expectation = {
+        bridgePluginPath: defaultClineBridgePluginPath,
+        dataDir,
+        installationIdPath: join(pluginDir, '.sapilume-installation-id'),
+        installationId: clineInstallationIdForDataDir(dataDir),
+      };
+      const installer = new ClinePluginInstaller(pluginDir, expectation);
+      await installer.installOrRepair();
+      await execFileAsync(
+        executable,
+        [
+          'auth',
+          '--provider',
+          'openai',
+          '--apikey',
+          'synthetic-only',
+          '--modelid',
+          'synthetic',
+          '--baseurl',
+          'http://127.0.0.1:9/v1',
+          '--config',
+          clineHome,
+          '--data-dir',
+          clineData,
+        ],
+        { cwd: workDir, env: nativeEnvironment, timeout: 15_000 },
+      );
+      const probe = new ClineInstallationProbe(10_000, { executable, pluginDir, environment: nativeEnvironment });
+      const pluginProbe = new FileClinePluginProbe(pluginDir, expectation);
+      expect((await probe.probeCline()).cli.version).toBe('3.0.61');
+      expect((await pluginProbe.probeClinePlugin()).configured).toBe(true);
+      const fixture = await startWindowsNativeDecisionCore({
+        dataDir,
+        uiDir,
+
+        agentType: 'cline',
+        probes: { clineProbe: probe, clinePluginProbe: pluginProbe },
+      });
+      core = fixture.core;
+      resources = new TestProcessResourceOwner();
+      const child = resources.trackChild(
+        spawn(
+          executable,
+          [
+            '--json',
+            '--auto-approve',
+            'false',
+            '--provider',
+            'openai-compatible',
+            '--key',
+            'synthetic-only',
+            '--model',
+            'synthetic',
+            '--timeout',
+            '30',
+            '--config',
+            clineHome,
+            '--data-dir',
+            clineData,
+            'Should I choose production dependency Alpha or Beta? Check maintenance history and exit cost.',
+          ],
+          {
+            cwd: workDir,
+            env: nativeEnvironment,
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        ),
+        true,
+      );
+      let output = '';
+      child.stdout?.on('data', (chunk: Buffer) => {
+        output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
+      });
+      child.stderr?.on('data', (chunk: Buffer) => {
+        output = `${output}${chunk.toString('utf8')}`.slice(-8_192);
+      });
+      let closed = false;
+      child.once('close', () => {
+        closed = true;
+      });
+      const deadline = Date.now() + 45_000;
+      let receipt: ReturnType<typeof nativeHandoffReceipt>;
+      while (Date.now() < deadline) {
+        receipt = nativeHandoffReceipt(core);
+        if (receipt !== undefined || closed) break;
+        await new Promise((resolveWait) => setTimeout(resolveWait, 100));
+      }
+      await resources.stopChild(child);
+      const gapsFile = join(dataDir, 'platform-diagnostics.jsonl');
+      const gaps = existsSync(gapsFile) ? readFileSync(gapsFile, 'utf8') : '';
+      expect(receipt, JSON.stringify({ gaps, nativeOutput: output })).toBeDefined();
+      assertWindowsNativeDecisionHandoff({ core, standardRevisionId: fixture.standardRevisionId, receipt: receipt! });
+    }
+  });
+});

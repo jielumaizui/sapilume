@@ -15,6 +15,47 @@ const { setup } = harness;
 afterEach(harness.cleanup);
 
 describe('global Cognition relations', () => {
+  it('rolls back every retraction when a later bounded revision batch fails', () => {
+    const { database, repository } = setup();
+    database.transaction(() => {
+      for (let index = 0; index < 1_001; index += 1) {
+        insertFinalRevision(repository, `batch-cognition-${index}`, `batch-revision-${index}`, 'WorldClaim');
+      }
+    });
+    const snapshot = sourceDeletionSnapshot(repository, ['source-revision-1']);
+    expect(snapshot.items).toHaveLength(1_001);
+    const before = database.get('SELECT * FROM cg_owner_state');
+    const originalRun = database.run.bind(database);
+    let revisionBatches = 0;
+    database.run = (sql, ...parameters) => {
+      if (sql.trimStart().startsWith('INSERT INTO cg_revisions')) {
+        revisionBatches += 1;
+        if (revisionBatches === 2) throw new Error('injected later batch failure');
+      }
+      return originalRun(sql, ...parameters);
+    };
+    try {
+      expect(() =>
+        repository.retractExclusiveSourceCognitions({
+          sourceId: 'source-1',
+          operationId: 'operation-1',
+          items: snapshot.items,
+          createdAtMs: 4,
+        }),
+      ).toThrow('injected later batch failure');
+    } finally {
+      database.run = originalRun;
+    }
+    expect(revisionBatches).toBe(2);
+    expect(database.get('SELECT COUNT(*) AS count FROM cg_revisions')).toEqual({ count: 1_001 });
+    expect(database.get("SELECT COUNT(*) AS count FROM cg_cognitions WHERE lifecycle_state = 'ACTIVE'")).toEqual({ count: 1_001 });
+    expect(database.get('SELECT COUNT(*) AS count FROM cg_revision_parents')).toEqual({ count: 0 });
+    expect(database.get('SELECT * FROM cg_owner_state')).toEqual(before);
+    repository.retractExclusiveSourceCognitions({ sourceId: 'source-1', operationId: 'operation-1', items: snapshot.items, createdAtMs: 5 });
+    expect(database.get("SELECT COUNT(*) AS count FROM cg_cognitions WHERE lifecycle_state = 'WITHDRAWN'")).toEqual({ count: 1_001 });
+    expect(database.get('SELECT COUNT(*) AS count FROM cg_revision_parents')).toEqual({ count: 1_001 });
+  });
+
   it('links an admitted relation candidate and historicizes both facts when either head moves', () => {
     const { database, repository } = setup();
     insertFinalRevision(repository, 'cognition-a', 'revision-a', 'WorldClaim');

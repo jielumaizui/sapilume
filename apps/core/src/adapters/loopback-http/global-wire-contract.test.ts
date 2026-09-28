@@ -116,6 +116,7 @@ describe('Project-free multi-Agent connector wire', () => {
       createdByOperationId: null,
       evidenceRefs: [],
       contextPackId: null,
+      judgmentStandard: null,
       quality: { freshness: 'FRESH', findings: [], findingCount: 0, findingsTruncated: false, evaluatedAtMs: 0 },
     };
     const result = CognitionDetailResponseSchema.safeParse(detail);

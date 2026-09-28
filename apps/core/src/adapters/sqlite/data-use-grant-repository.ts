@@ -5,7 +5,6 @@ import {
   DataUseGrantSchema,
   type DataUseKind,
   type ParsedGrantDataUseCommand,
-  parseDataUseScopeJson,
 } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SqliteDatabase } from './database.js';
@@ -28,6 +27,8 @@ const GRANT_SELECT = `SELECT permission_id, use_kind, user_id, scope_json,
 
 /** DataLifecycle-owned permission leaf; it never reads Source deletion state. */
 export abstract class SqliteDataUseGrantRepository {
+  private readonly decodedGrantRows = new Map<string, DataUseGrant>();
+
   constructor(
     protected readonly db: SqliteDatabase,
     private readonly readModels: ReadModelStore,
@@ -80,7 +81,7 @@ export abstract class SqliteDataUseGrantRepository {
   }
 
   listCurrentGrants(): DataUseGrant[] {
-    return this.db.all<GrantRow>(`${GRANT_SELECT} WHERE state = 'granted' ORDER BY use_kind, created_at_ms, permission_id`).map(toGrant);
+    return this.db.all<GrantRow>(`${GRANT_SELECT} WHERE state = 'granted' ORDER BY use_kind, created_at_ms, permission_id`).map((row) => this.toGrant(row));
   }
 
   listRevokedGrantsPage(input: { readonly userId: string; readonly after: DataUseGrantHistoryCursor | null; readonly limit: number }): DataUseGrant[] {
@@ -99,12 +100,12 @@ export abstract class SqliteDataUseGrantRepository {
         after?.permissionId ?? null,
         input.limit,
       )
-      .map(toGrant);
+      .map((row) => this.toGrant(row));
   }
 
   findGrantById(permissionId: string): DataUseGrant | null {
     const row = this.db.get<GrantRow>(`${GRANT_SELECT} WHERE permission_id = ?`, permissionId);
-    return row === undefined ? null : toGrant(row);
+    return row === undefined ? null : this.toGrant(row);
   }
 
   findIdenticalGrantedGrant(command: ParsedGrantDataUseCommand): DataUseGrant | null {
@@ -115,7 +116,7 @@ export abstract class SqliteDataUseGrantRepository {
       command.userId,
       canonicalDataUseScopeJson(command.scope),
     );
-    return row === undefined ? null : toGrant(row);
+    return row === undefined ? null : this.toGrant(row);
   }
 
   listGrantedGrants(useKind: DataUseKind, userId: string): DataUseGrant[] {
@@ -127,7 +128,7 @@ export abstract class SqliteDataUseGrantRepository {
         useKind,
         userId,
       )
-      .map(toGrant);
+      .map((row) => this.toGrant(row));
   }
 
   insertGrant(grant: DataUseGrant): void {
@@ -181,6 +182,36 @@ export abstract class SqliteDataUseGrantRepository {
     )
       throw new DataLifecycleStateCorrupt();
   }
+
+  private toGrant(row: GrantRow): DataUseGrant {
+    // Every caller first reads SQLite. Reuse only the decoding of an identical
+    // complete row; permission decisions, generations and availability stay live.
+    const key = JSON.stringify(row);
+    let grant = this.decodedGrantRows.get(key);
+    if (grant === undefined) {
+      grant = toGrant(row);
+      if (key.length <= 16_384) {
+        if (this.decodedGrantRows.size >= 128) this.decodedGrantRows.delete(this.decodedGrantRows.keys().next().value!);
+        this.decodedGrantRows.set(key, grant);
+      }
+    }
+    // Callers own their returned values and cannot poison later reads.
+    return {
+      ...grant,
+      scope: {
+        agent: { ...grant.scope.agent },
+        source: { ...grant.scope.source },
+        operation: { ...grant.scope.operation },
+        processingLocation: { ...grant.scope.processingLocation },
+        provider: { ...grant.scope.provider },
+        profileGeneration: { ...grant.scope.profileGeneration },
+        binding: { ...grant.scope.binding },
+        modelRole: { ...grant.scope.modelRole },
+        modelPurpose: { ...grant.scope.modelPurpose },
+        destinationFingerprint: { ...grant.scope.destinationFingerprint },
+      },
+    };
+  }
 }
 
 function toGrant(row: GrantRow): DataUseGrant {
@@ -188,7 +219,8 @@ function toGrant(row: GrantRow): DataUseGrant {
     permissionId: row.permission_id,
     useKind: row.use_kind,
     userId: row.user_id,
-    scope: parseDataUseScopeJson(row.scope_json),
+    // The enclosing grant schema validates its scope once at this read boundary.
+    scope: JSON.parse(row.scope_json),
     state: row.state,
     generation: row.generation,
     retentionPolicy: row.retention_policy,

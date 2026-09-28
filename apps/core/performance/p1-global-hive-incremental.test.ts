@@ -3,7 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { afterAll, expect, it } from 'vitest';
-import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import type { SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import { requireWindowsSqliteCheckpointPort } from '../src/adapters/sqlite/windows-sqlite-database.js';
+import { openDatabase } from '../src/composition/database-platform-policy.js';
 import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
 import { NeedsAttention } from '../src/support/needs-attention.js';
 import { CognitionHiveReadModel } from '../src/support/read-models/cognition-hive-read-model.js';
@@ -25,7 +27,10 @@ let executed = false;
 
 afterAll(async () => {
   await core?.close();
-  for (const database of databases.reverse()) database.close();
+  for (const database of databases.reverse()) {
+    if (process.platform === 'win32') await requireWindowsSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();
+    database.close();
+  }
   for (const root of roots.reverse()) rmSync(root, { recursive: true, force: true });
   if (!executed) throw new Error('incremental Hive performance denominator did not execute');
 });
@@ -68,6 +73,7 @@ it('measures 30 canonical Hive increments in a fresh stage after 200k projection
   const databasePath = join(dataDir, 'sapilume.db');
   const database = openDatabase(databasePath, 5_000);
   databases.push(database);
+  database.enableWriteAheadLog();
   expect(database.get('SELECT COUNT(*) AS count FROM app_cognition_hive_cells')).toEqual({ count: 200_000 });
   const publication = coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform).readModelPublication;
   const store = new ReadModelStore(database);
@@ -87,6 +93,13 @@ it('measures 30 canonical Hive increments in a fresh stage after 200k projection
   const stableHub = hive.cell('cold-cognition-000000')!;
   const referencePath = join(root, 'owner-reference.db');
   copyFileSync(databasePath, referencePath);
+  // Exercise the host's production checkpoint owner during measured writes.
+  // The baseline adapter would synchronously checkpoint on Windows instead.
+  coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform).startDatabasePublication(database);
+  if (process.platform === 'win32') {
+    expect(database.pragmaValue<number>('wal_autocheckpoint')).toBe(0);
+    expect(database.pragmaValue<number>('synchronous')).toBe(2);
+  }
   const baselineRssBytes = process.memoryUsage.rss();
   const samples: number[] = [];
   const lag = monitorEventLoopDelay({ resolution: 1 });

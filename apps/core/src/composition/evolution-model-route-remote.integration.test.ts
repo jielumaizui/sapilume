@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { cleanupRemoteContextCores, startRemoteContextCore } from '../test-support/evolution-context-remote-fixture.js';
@@ -102,19 +103,29 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
   ).toBeGreaterThanOrEqual(24);
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
-    await vi.waitUntil(
-      async () => {
-        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-        const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
-          'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
-          created.evaluationId,
-        );
-        if (work?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(work.next_due_at_ms);
-        const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)?.state;
-        return state !== undefined && state !== 'QUEUED' && state !== 'RUNNING';
-      },
-      { timeout: 2_000, interval: 1 },
-    );
+    const deadline = performance.now() + 2_000;
+    let settled = false;
+    while (!settled && performance.now() < deadline) {
+      await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+      const work = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
+        'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
+        created.evaluationId,
+      );
+      if (work?.wait_reason === 'WAIT_NEXT_DAY') {
+        // Drain admitted claims, then advance the fake day before resuming them.
+        await core.stack.durableWorkRunner.withClaimsSuspended(async () => {
+          const waiting = core.stack.db.get<{ wait_reason: string | null; next_due_at_ms: number }>(
+            'SELECT wait_reason, next_due_at_ms FROM ev_work WHERE evaluation_id = ?',
+            created.evaluationId,
+          );
+          if (waiting?.wait_reason === 'WAIT_NEXT_DAY') vi.setSystemTime(waiting.next_due_at_ms);
+        });
+      }
+      const state = core.stack.db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)?.state;
+      settled = state !== undefined && state !== 'QUEUED' && state !== 'RUNNING';
+      if (!settled) await yieldTurn();
+    }
+    expect(settled, 'model-route evaluation must settle within 2000ms').toBe(true);
   } finally {
     vi.useRealTimers();
   }

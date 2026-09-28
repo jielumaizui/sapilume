@@ -9,6 +9,9 @@ import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from './core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from './isolated-agent-probes.mjs';
 
+// Resolve the compiled module during test collection, before per-case deadlines.
+const productionStart = (await import('../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+
 export const judgmentHttpPayload = {
   trigger: {
     decisionDomain: 'dependency choices',
@@ -50,7 +53,6 @@ export async function startJudgmentHttpFixture(
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<!doctype html><title>Sapilume</title>');
   const platform = new FakePlatformAdapter(dataDir);
-  const productionStart = (await import('../../dist/composition/root.js')).startCore as unknown as typeof startCore;
   const core = await productionStart({
     dataDir,
     uiDir,

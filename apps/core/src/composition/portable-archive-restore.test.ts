@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../adapters/sqlite/database.js';
 import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { runAllCleanups } from '../support/resource-cleanup.js';
@@ -80,66 +80,71 @@ describe('portable archive restore coordinator', () => {
     await expect(portableTestArchive()).resolves.toEqual(second);
   });
 
-  it('cancels or replaces one preview without leaving a second durable operation', async () => {
-    const value = fixture();
-    const first = await preview(value);
-    value.coordinator.cancel({ userId: value.userId, operationId: first.operationId, nowMs: 11 });
-    expect(value.operations.find(first.operationId)).toBeNull();
+  describe('preview and activation transitions', () => {
+    let value: ReturnType<typeof fixture>;
+    beforeEach(() => {
+      value = fixture();
+    });
 
-    const second = await preview(value);
-    const third = await value.coordinator.preview({
-      userId: value.userId,
-      archivePath: value.archivePath,
-      passphrase: 'portable restore passphrase',
-      nowMs: 12,
-    });
-    expect(value.operations.find(second.operationId)).toBeNull();
-    expect(value.operations.findForUser(value.userId)?.operationId).toBe(third.operationId);
-    value.database.close();
-  });
+    it('cancels or replaces one preview without leaving a second durable operation', async () => {
+      const first = await preview(value);
+      value.coordinator.cancel({ userId: value.userId, operationId: first.operationId, nowMs: 11 });
+      expect(value.operations.find(first.operationId)).toBeNull();
 
-  it('authenticates twice, restores a disjoint generation, and hands one exact baton to lifecycle', async () => {
-    const value = fixture();
-    writeFileSync(value.archivePath, await portableTestArchive(), { mode: 0o600 });
-    const preview = await value.coordinator.preview({
-      userId: value.userId,
-      archivePath: value.archivePath,
-      passphrase: 'portable restore passphrase',
-      nowMs: 10,
+      const second = await preview(value);
+      const third = await value.coordinator.preview({
+        userId: value.userId,
+        archivePath: value.archivePath,
+        passphrase: 'portable restore passphrase',
+        nowMs: 12,
+      });
+      expect(value.operations.find(second.operationId)).toBeNull();
+      expect(value.operations.findForUser(value.userId)?.operationId).toBe(third.operationId);
+      value.database.close();
     });
-    expect(preview.archive.restoreEpoch).toBe(4);
-    const accepted = await value.coordinator.confirm({
-      userId: value.userId,
-      operationId: preview.operationId,
-      previewBindingDigest: preview.previewBindingDigest,
-      archivePath: value.archivePath,
-      passphrase: 'portable restore passphrase',
-      nowMs: 11,
+
+    it('authenticates twice, restores a disjoint generation, and hands one exact baton to lifecycle', async () => {
+      writeFileSync(value.archivePath, await portableTestArchive(), { mode: 0o600 });
+      const preview = await value.coordinator.preview({
+        userId: value.userId,
+        archivePath: value.archivePath,
+        passphrase: 'portable restore passphrase',
+        nowMs: 10,
+      });
+      expect(preview.archive.restoreEpoch).toBe(4);
+      const accepted = await value.coordinator.confirm({
+        userId: value.userId,
+        operationId: preview.operationId,
+        previewBindingDigest: preview.previewBindingDigest,
+        archivePath: value.archivePath,
+        passphrase: 'portable restore passphrase',
+        nowMs: 11,
+      });
+      expect(accepted).toEqual({ operationId: preview.operationId, state: 'ACCEPTED_FOR_RESTART', reconnect: true });
+      expect(value.gracefulExit()).toBe(false);
+      value.coordinator.finishAcceptedResponse();
+      expect(value.operations.find(preview.operationId)?.state).toBe('HANDED_OFF');
+      expect(value.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM app_web_sessions')?.count).toBe(0);
+      const lifecycle = value.lifecycleStore.read()!;
+      expect(lifecycle.coordinatorPayload.currentOperation).toMatchObject({
+        operationId: preview.operationId,
+        kind: 'PORTABLE_RESTORE_ACTIVATION',
+        phasePayload: { phase: 'PREPARED' },
+      });
+      const target = lifecycle.launcherControl.launcherView!.targetPair;
+      expect(target.dataGenerationId).not.toBe(value.pair.dataGenerationId);
+      expect(target.executableGenerationId).toBe(value.pair.executableGenerationId);
+      expect(target.restoreEpoch).toBe(5);
+      const restored = openDatabase(join(target.dataDir, 'sapilume.db'), 5_000);
+      try {
+        expect(restored.get('SELECT user_id FROM uc_users')).toEqual({ user_id: 'archive-user' });
+        expect(restored.get<{ count: number }>('SELECT COUNT(*) AS count FROM dl_portable_restore_operations')?.count).toBe(0);
+      } finally {
+        restored.close();
+      }
+      expect(value.gracefulExit()).toBe(true);
+      value.database.close();
     });
-    expect(accepted).toEqual({ operationId: preview.operationId, state: 'ACCEPTED_FOR_RESTART', reconnect: true });
-    expect(value.gracefulExit()).toBe(false);
-    value.coordinator.finishAcceptedResponse();
-    expect(value.operations.find(preview.operationId)?.state).toBe('HANDED_OFF');
-    expect(value.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM app_web_sessions')?.count).toBe(0);
-    const lifecycle = value.lifecycleStore.read()!;
-    expect(lifecycle.coordinatorPayload.currentOperation).toMatchObject({
-      operationId: preview.operationId,
-      kind: 'PORTABLE_RESTORE_ACTIVATION',
-      phasePayload: { phase: 'PREPARED' },
-    });
-    const target = lifecycle.launcherControl.launcherView!.targetPair;
-    expect(target.dataGenerationId).not.toBe(value.pair.dataGenerationId);
-    expect(target.executableGenerationId).toBe(value.pair.executableGenerationId);
-    expect(target.restoreEpoch).toBe(5);
-    const restored = openDatabase(join(target.dataDir, 'sapilume.db'), 5_000);
-    try {
-      expect(restored.get('SELECT user_id FROM uc_users')).toEqual({ user_id: 'archive-user' });
-      expect(restored.get<{ count: number }>('SELECT COUNT(*) AS count FROM dl_portable_restore_operations')?.count).toBe(0);
-    } finally {
-      restored.close();
-    }
-    expect(value.gracefulExit()).toBe(true);
-    value.database.close();
   });
 
   it('rejects a replaced archive before creating a staging generation', async () => {

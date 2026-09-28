@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { scheduler } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
@@ -863,6 +864,38 @@ describe('global SourceEvidence owner', () => {
         expectedFolderRevision: childAfterDelete!.folderRevision,
       }),
     ).toThrowError(expect.objectContaining({ code: 'SOURCE_FOLDER_CONFLICT' }));
+  });
+
+  it('bounds an uninterrupted quote burst but reuses a timer turn already completed between requests', async () => {
+    const { sourceEvidence, exactQuoteIndex } = harness();
+    await commitFileFixture(sourceEvidence, fileCommand('prefix target suffix'));
+    await convergeExactQuoteIndex(exactQuoteIndex);
+    let now = 0;
+    const pendingTurns: Array<() => void> = [];
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.spyOn(scheduler, 'wait').mockImplementation(() => new Promise<void>((resolve) => pendingTurns.push(resolve)));
+    try {
+      await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toMatchObject({ outcome: 'UNIQUE' });
+      now = 9;
+      let completed = false;
+      const second = sourceEvidence.resolveExactQuote({ quote: 'target' }).then((result) => {
+        completed = true;
+        return result;
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(completed).toBe(false);
+      pendingTurns.shift()!();
+      await expect(second).resolves.toMatchObject({ outcome: 'UNIQUE' });
+      pendingTurns.shift()!();
+      await Promise.resolve();
+      now = 100;
+      await expect(sourceEvidence.resolveExactQuote({ quote: 'target' })).resolves.toMatchObject({ outcome: 'UNIQUE' });
+      expect(pendingTurns).toHaveLength(1);
+    } finally {
+      for (const resolve of pendingTurns) resolve();
+      vi.restoreAllMocks();
+    }
   });
 
   it('resolves exact quote by bounded byte occurrence and rejects undersized targets', async () => {

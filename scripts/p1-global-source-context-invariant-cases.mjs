@@ -116,8 +116,8 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
 
   const perReadYield = p1r05Fixture();
   perReadYield['apps/core/src/modules/source-evidence/source-evidence.ts'] = perReadYield['apps/core/src/modules/source-evidence/source-evidence.ts'].replace(
-    'if (nowMs >= this.exactQuoteTimerTurnDeadlineMs)',
-    'if (nowMs < this.exactQuoteTimerTurnDeadlineMs)',
+    'nowMs >= this.exactQuoteTimerTurnDeadlineMs',
+    'nowMs < this.exactQuoteTimerTurnDeadlineMs',
   );
   assert.match(failures(perReadYield).join('\n'), /exact-quote scan path/);
 
@@ -172,6 +172,12 @@ test('P1R-05 source mutations fail for zero-case runners, corpus drift and repla
     'expect(result.maxBindMs)',
   );
   assert.match(failures(failFastMetric).join('\n'), /performance evidence can fail fast/);
+  for (const omitted of ["['cold', 0], ", ", ['hot', 3]", 'expect.soft(metrics.maxHealthLatencyMs);']) {
+    const missingImportMetric = p1r05Fixture();
+    const sourcePath = 'apps/core/performance/p1-global-source.test.ts';
+    missingImportMetric[sourcePath] = missingImportMetric[sourcePath].replace(omitted, '');
+    assert.match(failures(missingImportMetric).join('\n'), /performance evidence can fail fast/);
+  }
 });
 
 test('Office invariants follow the platform composition owner and preserve bounded staging reads', () => {

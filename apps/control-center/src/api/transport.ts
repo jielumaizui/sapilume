@@ -3,9 +3,9 @@ import {
   type ControlCenterSession,
   type ControlCenterSessionBootstrap,
   ControlCenterSessionBootstrapSchema,
-  ControlCenterSessionSchema,
   WEB_SESSION_HEADER,
 } from '@sapilume/core/control-center/system-contract';
+import { decodeSession } from './session-decoder';
 
 const WEB_SESSION_STORAGE_KEY = 'sapilume.web-session.v1';
 const RESTORE_COMPLETED_STORAGE_KEY = 'sapilume.restore-completed.v2';
@@ -208,12 +208,12 @@ export class BrowserSessionTransport {
           );
     const session =
       ticket === null
-        ? ControlCenterSessionSchema.parse(body)
-        : (() => {
-            const bootstrapped = ControlCenterSessionBootstrapSchema.parse(body);
+        ? await decodeSession(body, false)
+        : await (async () => {
+            const bootstrapped = await decodeSession(body, true);
             this.storeWebSessionToken(bootstrapped.sessionToken);
             const { sessionToken: _sessionToken, ...sessionWithoutToken } = bootstrapped;
-            return ControlCenterSessionSchema.parse(sessionWithoutToken);
+            return sessionWithoutToken;
           })();
     this.csrfToken = session.csrfToken;
     return session;

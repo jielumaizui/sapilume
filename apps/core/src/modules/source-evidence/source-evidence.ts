@@ -81,6 +81,7 @@ export class SourceEvidence {
   private readonly fileCommits: SourceFileCommitService;
   readonly web: SourceWebCommitService;
   private exactQuoteReadTail: Promise<void> = Promise.resolve();
+  private exactQuoteTimerTurn: Promise<void> | null = null;
   private exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
 
   constructor(
@@ -593,11 +594,15 @@ export class SourceEvidence {
     if (scalarLength === null || scalarLength < 3) throw new ExactQuoteTooShort();
     const resolution = this.exactQuoteReadTail.then(async () => {
       const nowMs = performance.now();
-      if (nowMs >= this.exactQuoteTimerTurnDeadlineMs) {
-        // better-sqlite3 is synchronous. Drain ordered reads for one bounded
-        // elapsed-time quantum, then enter a real timer turn before continuing.
-        await scheduler.wait(0);
+      if (this.exactQuoteTimerTurn !== null && nowMs >= this.exactQuoteTimerTurnDeadlineMs) {
+        await this.exactQuoteTimerTurn;
+      }
+      if (this.exactQuoteTimerTurn === null) {
+        // Bound uninterrupted reads to 8ms; a completed timer turn needs no second wait.
         this.exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
+        this.exactQuoteTimerTurn = scheduler.wait(0).then(() => {
+          this.exactQuoteTimerTurn = null;
+        });
       }
       return this.resolveExactQuoteNow(input.quote);
     });

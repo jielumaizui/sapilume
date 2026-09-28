@@ -43,6 +43,14 @@ test('owns the exact Windows 1+7 denominator and every suite has real commands',
   assert.deepEqual(WINDOWS_AGENT_SUITES, ['claude-code', 'cline', 'codex', 'hermes', 'openclaw', 'opencode']);
   assert.doesNotThrow(() => assertWindowsCiContract(assert.fail));
   for (const suite of WINDOWS_CI_SUITES) assert.ok(WINDOWS_CI_SUITE_COMMANDS[suite].length > 0);
+  for (const suite of WINDOWS_AGENT_SUITES) {
+    const files = resolveWindowsCiSuiteTestFiles(suite, WINDOWS_CI_SUITE_COMMANDS[suite], assert.fail);
+    const includesAllCore = WINDOWS_CI_SUITE_COMMANDS[suite].some((command) => JSON.stringify(command) === JSON.stringify(WINDOWS_CORE_COVERAGE_COMMAND));
+    assert.ok(
+      includesAllCore || files.includes(`apps/core/src/platform/windows-native-${suite}.integration.test.ts`),
+      `${suite} must execute its native P5 handoff`,
+    );
+  }
   assert.equal(WINDOWS_CI_SUITE_COMMANDS.codex.flat().filter((argument) => argument === 'src/adapters/codex/codex-platform-policy.test.ts').length, 1);
   assert.equal(WINDOWS_CI_SUITE_COMMANDS.codex.flat().filter((argument) => argument === WINDOWS_CODEX_REAL_APP_SERVER_TEST).length, 1);
   const codexTestFiles = resolveWindowsCiSuiteTestFiles('codex', WINDOWS_CI_SUITE_COMMANDS.codex, assert.fail);

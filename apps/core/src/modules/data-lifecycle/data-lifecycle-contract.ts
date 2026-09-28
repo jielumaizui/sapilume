@@ -31,7 +31,7 @@ export type DataUseRetentionPolicy = z.infer<typeof DataUseRetentionPolicySchema
 export type DataUseScopeDimension<V> = { readonly mode: 'ANY' } | { readonly mode: 'EXACT'; readonly value: V };
 
 function dataUseDimensionSchema<Value extends z.ZodTypeAny>(value: Value) {
-  return z.union([z.object({ mode: z.literal('ANY') }).strict(), z.object({ mode: z.literal('EXACT'), value }).strict()]);
+  return z.discriminatedUnion('mode', [z.object({ mode: z.literal('ANY') }).strict(), z.object({ mode: z.literal('EXACT'), value }).strict()]);
 }
 
 export const DATA_USE_DIMENSION_ANY = { mode: 'ANY' } as const;

@@ -81,6 +81,12 @@ export const ControlCenterSessionBootstrapSchema = ControlCenterSessionSchema.ex
 }).strict();
 export type ControlCenterSessionBootstrap = z.infer<typeof ControlCenterSessionBootstrapSchema>;
 
+/** Envelope validation for the browser's cooperative decoder. Every deferred
+ * grant must subsequently pass DataUseGrantViewSchema before publication. */
+const DeferredSessionDataUsesSchema = z.array(DataUseOverviewSchema.extend({ grants: z.array(z.unknown()) }));
+export const ControlCenterSessionEnvelopeSchema = ControlCenterSessionSchema.extend({ dataUses: DeferredSessionDataUsesSchema });
+export const ControlCenterSessionBootstrapEnvelopeSchema = ControlCenterSessionBootstrapSchema.extend({ dataUses: DeferredSessionDataUsesSchema });
+
 export const AgentsCommandResponseSchema = z
   .object({
     agents: z.array(AgentListEntrySchema),

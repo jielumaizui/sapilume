@@ -89,14 +89,9 @@ function insertNodes(database: SqliteDatabase, nodes: readonly HiveFixtureNode[]
     );
     database.run(
       `UPDATE cg_cognitions
-       SET current_revision_id = (
-         SELECT json_extract(value, '$.revisionId') FROM json_each(?)
-         WHERE json_extract(value, '$.cognitionId') = cg_cognitions.cognition_id
-       )
-       WHERE cognition_id IN (
-         SELECT json_extract(value, '$.cognitionId') FROM json_each(?)
-       )`,
-      payload,
+       SET current_revision_id = json_extract(node.value, '$.revisionId')
+       FROM json_each(?) AS node
+       WHERE cognition_id = json_extract(node.value, '$.cognitionId')`,
       payload,
     );
   }

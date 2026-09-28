@@ -37,6 +37,78 @@ function withBlueprintFixture(run) {
   }
 }
 
+// The path-selection integration needs a complete synthetic P5 history, using
+// real local Git objects so the checker still exercises its provenance checks.
+function currentP5ExecutionFixture(repositoryRoot, blueprintRoot, localSliceStatus, classificationDigest) {
+  const text = (root, ...args) => {
+    const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const blueprint = text(blueprintRoot, 'rev-parse', 'HEAD');
+  const commits = text(repositoryRoot, 'rev-list', '--first-parent', '--max-count=10', 'HEAD').split(/\r?\n/u).reverse();
+  assert.equal(commits.length, 10);
+  const tree = (commit) => text(repositoryRoot, 'rev-parse', `${commit}^{tree}`);
+  const slices = ['01', '02', '03', '04', '05', '06A', '06', '07', '08'];
+  const receipts = Object.fromEntries(
+    slices.map((slice, index) => {
+      const commit = commits[index + 1];
+      const record = spawnSync('git', ['show', `${commit}:docs/p5-execution-record.md`], {
+        cwd: repositoryRoot,
+        windowsHide: true,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+      assert.equal(record.status, 0, record.stderr.toString());
+      return [
+        slice,
+        {
+          parent_product_commit: commits[index],
+          resulting_product_commit: commit,
+          tested_product_tree: tree(commit),
+          blueprint_input_commit: blueprint,
+          product_execution_record_sha256: createHash('sha256').update(record.stdout).digest('hex'),
+        },
+      ];
+    }),
+  );
+  return {
+    schemaVersion: 'sapilume.p5-execution.v1',
+    entry_gate: { disposition: 'SUPERSEDED_BY_USER', p4_candidate_product_commit: commits[0], p4_candidate_product_tree: tree(commits[0]) },
+    baseline: {
+      product_parent_commit: commits[0],
+      product_parent_tree: tree(commits[0]),
+      blueprint_input_commit: blueprint,
+      provider_snapshot_sha256: 'a'.repeat(64),
+    },
+    local_slice_status: localSliceStatus,
+    local_slice_receipts: receipts,
+    migration_version_by_logical_id: Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => [
+        `P5-M${index + 1}`,
+        { status: 'APPLIED', version: 43 + index, slice: index < 8 ? String(index + 1).padStart(2, '0') : '09', covered_by: null },
+      ]),
+    ),
+    migration_after_slice: Object.fromEntries(Array.from({ length: 9 }, (_, index) => [String(index).padStart(2, '0'), 42 + index])),
+    connector_contract: 'CONNECTOR_V15',
+    restoreSchemaClassificationSha256: classificationDigest,
+    productExecutionRecord: 'docs/p5-execution-record.md',
+    p5_09_tracks: Object.fromEntries(
+      ['platform', 'synthetic_remote', 'real_remote', 'real_user'].map((track) => [
+        track,
+        track === 'platform'
+          ? {
+              status: 'IN_PROGRESS',
+              tested_product_commit: commits.at(-1),
+              tested_product_tree: tree(commits.at(-1)),
+              blueprint_input_commit: blueprint,
+              evidence_refs: ['04-P5执行证据/path-selection-fixture.md'],
+            }
+          : { status: 'NOT_STARTED', tested_product_commit: null, tested_product_tree: null, blueprint_input_commit: null, evidence_refs: [] },
+      ]),
+    ),
+  };
+}
+
 test('requires one explicit absolute blueprint root and no implicit environment or checkout fallback', () => {
   assert.throws(() => requireBlueprintRootArgument([]), /P2_STANDING_BLUEPRINT_ROOT_REQUIRED/u);
   assert.throws(() => requireBlueprintRootArgument(['--blueprint-root', 'relative']), /P2_STANDING_BLUEPRINT_ROOT_REQUIRED/u);
@@ -136,6 +208,7 @@ test('Windows standing entry reads the current support decision and cannot subst
         restoreSchemaClassificationSha256: classificationDigest,
         productExecutionRecord: 'docs/p4-execution-record.md',
       },
+      p5_execution: currentP5ExecutionFixture(repositoryRoot, root, structuredStanding.localSliceStatus, classificationDigest),
       p2_06_reliability: {
         local_slice_status: {
           A: 'CLOSED',
@@ -175,6 +248,10 @@ test('Windows standing entry reads the current support decision and cannot subst
         },
       },
     };
+    status.p4_execution.platform_validation = {
+      testedProductCommit: status.p5_execution.entry_gate.p4_candidate_product_commit,
+      testedProductTree: status.p5_execution.entry_gate.p4_candidate_product_tree,
+    };
     writeFileSync(
       join(root, 'manifest.json'),
       JSON.stringify({
@@ -209,6 +286,7 @@ test('Windows standing entry reads the current support decision and cannot subst
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), text);
     };
+    write('04-P5执行证据/path-selection-fixture.md', 'Synthetic evidence for current support-decision path selection.\n');
     for (const path of [
       'README.md',
       'AGENTS.md',
@@ -217,12 +295,17 @@ test('Windows standing entry reads the current support decision and cannot subst
       '00-入口与当前架构/2026-08-03-Sapilume逻辑架构基线-v2.2.md',
       '02-P3详细设计/2026-08-30-Sapilume-P3任务认知闭环与真实Action准入详细设计-v1.md',
       '02-P4详细设计/2026-09-16-Sapilume-P4受控Evolution与产品成熟度详细设计-v1.md',
+      '02-P5详细设计/2026-09-19-Sapilume-P5判断标准主动复盘与外部证据闭环详细设计-v1.md',
       '02-P2详细设计/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性详细设计-v1.md',
       '03-P2实施计划/2026-08-18-Sapilume-P2-06C至P2-06I-完整V1平台可靠性实施计划-v1.md',
       '90-来源与完整性/来源清单.md',
     ])
       write(path, currentText);
     write('03-P4实施计划/2026-09-16-Sapilume-P4受控Evolution与产品成熟度实施计划-v1.md', `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`);
+    write(
+      '03-P5实施计划/2026-09-20-Sapilume-P5判断标准主动复盘与外部证据闭环实施计划-v1.md',
+      `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`,
+    );
     for (const path of [
       '01-完整系统设计/2026-08-04-Sapilume完整系统设计-v1.md',
       '01-完整系统设计/2026-08-04-Sapilume完整能力与阶段路线图-v1.md',

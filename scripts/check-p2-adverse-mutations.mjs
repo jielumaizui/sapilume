@@ -69,7 +69,7 @@ const inlineMutations = [
   },
   {
     name: 'embedding role limits',
-    target: 'db/global-migrations/0024_remote_reranker.sql',
+    target: 'db/global-migrations/0052_llm_protocols.sql',
     search: "      model_role = 'EMBEDDING'\n      AND json_extract(limits_json, '$.kind') = 'EMBEDDING'",
     replacement: "      model_role = 'LLM'\n      AND json_extract(limits_json, '$.kind') = 'EMBEDDING'",
     suite: 'src/application/model-profiles.test.ts',

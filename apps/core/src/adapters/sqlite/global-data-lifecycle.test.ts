@@ -422,6 +422,9 @@ describe('global DataLifecycle owner', () => {
     expect(DataUseScopeSchema.safeParse({ ...allAny, agent: {} }).success).toBe(false);
     expect(DataUseScopeSchema.safeParse({ ...allAny, agent: { mode: 'WILDCARD' } }).success).toBe(false);
     expect(DataUseScopeSchema.safeParse({ ...allAny, agent: { mode: 'EXACT' } }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({ ...allAny, agent: { mode: 'ANY', value: 'agent-1' } }).success).toBe(false);
+    expect(DataUseScopeSchema.safeParse({ ...allAny, agent: { mode: 'EXACT', value: '', extra: true } }).success).toBe(false);
+    expect(DataUseScopeSchema.parse(exactDataUseScope({ agent: 'agent-1' }))).toEqual(exactDataUseScope({ agent: 'agent-1' }));
     expect(DataUseScopeSchema.safeParse({ ...allAny, agentRegistrationId: null }).success).toBe(false);
     expect(DataUseScopeSchema.safeParse({ agent: 'agent-1' }).success).toBe(false);
     // EXACT values keep their per-dimension validation.

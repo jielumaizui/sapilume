@@ -106,8 +106,9 @@ export function analyzePerformanceAndOfficeRules(sources) {
     completeMetricEvidence:
       /maxBindMs/.test(sourcePerformance) &&
       /expect\.soft\(result\.maxBindMs/.test(sourcePerformance) &&
-      /expect\.soft\(coldImportMetrics\.maxHealthLatencyMs/.test(sourcePerformance) &&
-      /expect\.soft\(hotImportMetrics\.maxHealthLatencyMs/.test(sourcePerformance) &&
+      /for \(const \[label, warmups\] of \[\s*\['cold', 0\],\s*\['hot', 3\],?\s*\] as const\)/.test(sourcePerformance) &&
+      /const metrics = await measureIsolatedImports\(tenMiBParagraphCorpus\(\), warmups\)/.test(sourcePerformance) &&
+      /expect\.soft\(metrics\.maxHealthLatencyMs/.test(sourcePerformance) &&
       /expect\.soft\(percentile\(gardenSamples/.test(sourcePerformance) &&
       /Source cascade safety metrics:/.test(sourcePerformance) &&
       /SOURCE_PERFORMANCE_BUDGETS\.cascadeSafety\.candidateOverflowMaxMs/.test(sourcePerformance) &&
@@ -123,9 +124,9 @@ export function analyzePerformanceAndOfficeRules(sources) {
     exactQuoteOwner: (() => {
       const deadlineYield = new RegExp(
         [
-          'if \\(nowMs >= this\\.exactQuoteTimerTurnDeadlineMs\\) \\{[\\s\\S]{0,240}',
-          'await scheduler\\.wait\\(0\\)[\\s\\S]{0,240}performance\\.now\\(\\)',
-          ' \\+ EXACT_QUOTE_TIMER_TURN_BUDGET_MS',
+          'if \\(this\\.exactQuoteTimerTurn !== null && nowMs >= this\\.exactQuoteTimerTurnDeadlineMs\\) \\{[\\s\\S]{0,240}',
+          'await this\\.exactQuoteTimerTurn;[\\s\\S]{0,360}',
+          'this\\.exactQuoteTimerTurnDeadlineMs = performance\\.now\\(\\) \\+ EXACT_QUOTE_TIMER_TURN_BUDGET_MS;',
         ].join(''),
       );
       return (
@@ -134,6 +135,7 @@ export function analyzePerformanceAndOfficeRules(sources) {
         /SMALL_BATCH_PAYLOAD_BYTES = 96 \* 1024/.test(sourceProduction) &&
         /EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8/.test(sourceFacade) &&
         deadlineYield.test(sourceFacade) &&
+        /this\.exactQuoteTimerTurn = scheduler\.wait\(0\)\.then\(\(\) => \{\s*this\.exactQuoteTimerTurn = null;\s*\}\)/.test(sourceFacade) &&
         !/scheduler\.yield\(\)/.test(sourceFacade)
       );
     })(),

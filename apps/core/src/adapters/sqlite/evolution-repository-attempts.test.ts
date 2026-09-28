@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
 import { EvolutionModelWork } from '../../modules/evolution/evolution-model-work.js';
@@ -12,13 +12,18 @@ import { SqliteEvolutionRepository } from './evolution-repository.js';
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
 
+function migratedDatabase() {
+  const db = harness.databaseAt(`${harness.temporaryDirectory()}/sapilume.db`);
+  runMigrations(db, defaultMigrationsDir);
+  return db;
+}
+
 function preparedWork(
   budget: number,
   nextStep: 'LOCAL' | 'SELECT' = 'LOCAL',
   reasonCode = nextStep === 'SELECT' ? 'CONTEXT_IRRELEVANT' : 'CONTEXT_OPTIONAL_BUDGET',
+  db = migratedDatabase(),
 ) {
-  const db = harness.databaseAt(`${harness.temporaryDirectory()}/sapilume.db`);
-  runMigrations(db, defaultMigrationsDir);
   db.run(`INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
           VALUES ('user', 'en', 'done', 1, 1)`);
   const settings = new EvolutionConfiguration(new SqliteConfigurationRepository(db));
@@ -78,11 +83,20 @@ function preparedWork(
   return { db, settings, repository, nowMs, claimToken, workId, fingerprint, evaluationId, candidateId, programmeId };
 }
 
-it('freezes a route repair as a quality objective and a shorter Context as a resource objective', () => {
-  const route = preparedWork(1, 'SELECT', 'CONTEXT_VECTOR_FAILURE');
-  expect(route.repository.contextJudgmentObjective(route.evaluationId)).toBe('QUALITY');
-  const budget = preparedWork(1);
-  expect(budget.repository.contextJudgmentObjective(budget.evaluationId)).toBe('RESOURCE');
+describe('evaluation objectives', () => {
+  let routeDb: ReturnType<typeof migratedDatabase>;
+  let budgetDb: ReturnType<typeof migratedDatabase>;
+  beforeEach(() => {
+    routeDb = migratedDatabase();
+    budgetDb = migratedDatabase();
+  });
+
+  it('freezes a route repair as a quality objective and a shorter Context as a resource objective', () => {
+    const route = preparedWork(1, 'SELECT', 'CONTEXT_VECTOR_FAILURE', routeDb);
+    expect(route.repository.contextJudgmentObjective(route.evaluationId)).toBe('QUALITY');
+    const budget = preparedWork(1, 'LOCAL', 'CONTEXT_OPTIONAL_BUDGET', budgetDb);
+    expect(budget.repository.contextJudgmentObjective(budget.evaluationId)).toBe('RESOURCE');
+  });
 });
 
 it('charges each physical send once and does not refund interrupted or duplicate attempts', () => {

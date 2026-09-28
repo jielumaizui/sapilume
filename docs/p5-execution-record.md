@@ -1082,3 +1082,53 @@ OpenClaw/OpenCode/Cline的八个Core失败相同：evolution-model-route-remote�
 原23份cell阶段进程回执均cleanup PASS / activeAfterCleanup=0，唯一阶段超时为Hermes安装；8个cell finalizer只证明清理，失败组requiredStagesComplete=false不计通过。七条补充命令及Hermes独立命令的原Job Object回执也全部清理通过。无残留Sapilume计划任务，三个变异副本s2m-QohaNu/s2m-hj2N6N/s2m-QaSpHn已不存在；隔离安装与证据保留。两仓已恢复main；本结果只追加文档，没有修复候选源码或重跑挑绿。
 
 原始日志、现役process/filter/installation回执、实际调用脚本及文件SHA256SUMS归档于 `C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-R1-原始证据.zip`，SHA-256=`8ff8d9ab41e2688047cffd3cebcf43ebc3f488edf0efbd935705b7f799145cbd`；可读报告为同目录 `P5-09-Windows验证记录.md`。后续修复需回现役owner形成新候选并完整重验，不能把R1部分PASS拼接为通过；P5-09整体仍未闭合，本机结果不代签hosted CI、Mac、真实用户或发布。
+
+### 17.45 Windows R1 后修复检查点：完整回归仍有两项性能RED（2026-09-28）
+
+2026-09-28，用户要求“继续，直到p5-09的windows部分全部通过为止”。本轮沿用Windows本机、隔离profile与合成内容授权；不包含Git push、远程CI、真实模型/Tavily费用或当前用户内容。产品父提交为`afb7d1b70150b339e3555f411a9c8abe475b3236`，蓝图输入为`3f655bfda496cebb2580a638b7860f1a3b228174`。活动migration仍为0001—0052，Connector v15不变。
+
+先完成每轮冻结输入上的所有可执行项及被fail-fast遗漏的独立余项，再集中修复。原C8 Windows R1的1 PASS / 7 RED / 1 BLOCKED，以及后续修复回归中的RED均保留，不由后来的专项通过改写。第三轮完整回归在2026-09-28 08:57—14:22 +08:00完成：16项主命令为13 PASS / 3 RED / 0 BLOCKED；独立余项全部结算。性能15/15、浏览器120/120通过；Core普通测试和覆盖率各有一项失败；全部777个变异实际执行，773被杀死、4存活。第四轮于14:51冻结63个修改文件，于20:07完成全部16项及独立余项；终态为15 PASS / 1 RED / 0 BLOCKED。唯一RED主项为性能，内部15叶为13 PASS / 2 RED，全部可执行分母均已完成。
+
+| 现役owner | 确认问题与修复 | 保留的合同 |
+|---|---|---|
+| Windows平台入口 | Core build会删除stable-runtime；现役suite在浏览器命令前重新构建stable-runtime。Hermes安装改用固定commit的浅获取与分离HEAD，避免获取整个无关历史 | 原生锁定版本、安装树审计、原阶段deadline |
+| 六个Windows native integration | 补齐每个真实CLI的P5 ContextPack→Exposure→handoff；交互式CLI由专用ConPTY fixture驱动；隔离profile与合成输入 | 普通探测/版本输出不代签handoff；handoff不代签user saw |
+| Windows bridge HTTP | Bun请求路径保持同一个已验证loopback连接发送敏感请求；有界HTTP解析、socket身份及连接替换反例随owner测试 | 原凭据边界，不回退到另一连接或通用request |
+| HTTP集成夹具与时间推进 | 编译Core动态导入移到测试收集阶段；两个portable案例在beforeEach准备Core；Evolution推进模拟日期前等待当前claim结算；2秒evaluation循环使用合作式调度 | 原业务步骤与5秒用例保留；合作循环的2秒完成边界尚有下述待修正项，不宣称严格完成时限已验证 |
+| Evolution评价夹具 | 仓库首例所需两套完整迁移移入该例的beforeEach；模型路由仅在WAIT_NEXT_DAY时暂停claim，并在恢复准入前推进日期 | 两种目标的全部业务准备、断言和原超时；原28个评价单元与两组试验 |
+| DataLifecycle授权行解码 | scope只随完整grant Schema校验一次；mode使用严格discriminated union。最多128个、每键最多16384字符的完整原始行复用解码结果，每次读取仍查SQLite，返回对象和十个scope维度均复制 | 撤权、generation、scope变化、删除和损坏行均即时生效；不缓存权限决策。新增调用方修改、持久行变化、删除和损坏行反例 |
+| SourceEvidence | exact quote串行读取保持8ms连续工作量；复用已发生的真实timer turn，避免闲置间隔之后重复等待Windows timer | 原300k语料、32并发、3预热+30组、延迟/资源门槛 |
+| Source删除传播 | 1000项SQL批次位于同一原子事务，补1001项中途失败回滚验证 | tombstone/generation与整事务回滚 |
+| Control Center会话解码 | 大量DataUse grants按8ms工作量分段严格解析，页面可在分段间绘制 | 每个grant完整Schema校验，错误不得被省略或截断 |
+| Hive/Run性能夹具 | Hive派生夹具消除相关JSON子查询重复扫描；Run六个容量场景分别准备独立数据库，按现役Windows数据库策略排空WAL后测真实删除 | 200k节点、500k删除语料、原测量门槛与断言 |
+| Web性能采样 | 请求发起时开始读取，导航前停止接收并排空；仅明确ERR_ABORTED的不完整请求不计样本，其他读取错误仍失败；每个冷/热样本必须观察到所有必需接口 | 四页面、3预热+30采样、真实完整响应字节、DOM/长任务/延迟门槛 |
+| P5浏览器绘制 | 等待实际双requestAnimationFrame标记完成后读取 | 原30次采样和<50ms长任务限制 |
+| 现役静态/变异合同 | 更新portable、Agent catalog/history、EvidenceAnswer及Windows socket的过期目标；standing夹具使用当前P5提交链；Hive wire夹具补现役nullable字段 | 不跳过变异、不允许零测试、不削弱现役不变量 |
+| 变异目标及generic Office覆盖 | embedding角色限制改指最终重建表的0052迁移；三个generic Office变异改选直接覆盖generic owner的跨平台测试，验证实际cap+1输出文件、损坏digest与故障child退役 | 仍为777个变异；Windows Office测试保持，generic生产实现未改 |
+
+任务环境曾错误设置SAPILUME_NO_AUTO_OPEN=1，导致根普通测试三项启动行为断言失败。确认后移除该任务级变量；各E2E fixture仍自己控制auto-open。该失败属于原轮记录，不归咎产品，不修改产品启动语义。
+
+首个修复回归的Source单测试将120冷/120热、20索引与20投影、并发quote和cleanup共用一个30分钟上限，真实执行在后段超时。现役测试按原有独立阶段拆分，各阶段保留原30分钟测试上限、全部语料和产品阈值；任务外层随完整阶段分母调整。新组合通过也不回填旧单测试30分钟聚合PASS。直接根test/coverage/e2e及global-invariants保留各命令内部时限，不声称本任务通过旧P2全本地聚合的外层deadline。
+
+Web采样修复中曾引入对Playwright Response.finished()的等待，取消请求后该promise不结算，导致Hive专项卡住。已保留失败并按精确父子进程范围终止该测试；改为直接等待body，仅识别明确ERR_ABORTED。单测覆盖永不结算的finished场景，随后Hive原3预热+30采样专项通过；四页面正式结果仍必须来自后续完整轮。
+
+被替代的Windows非同连接请求路径、同步全量会话grant解码调用和过期变异目标随本批修复移除。未增加领域Module、迁移或并行业务owner，未修改Mac/POSIX专用文件。历史C8 Mac与远程模型回执继续绑定C8，不成为新候选平台或远程通过证据。
+
+#### 用户要求先提交的检查点边界
+
+20:07前后，用户先明确“windows平台本身会出现波动”“合理范围内可以调整门槛”，随后要求“如果只是这两项性能问题的话，先提交”。据此先保存本地main检查点，允许保留本轮已知RED；这不是P5-08新候选闭合，也不是P5-09 Windows九项通过。当前阈值仍与第四轮完全相同。后续Windows专用性能门槛可按实测波动小幅调整，须保存原值、新值与依据并重新验证；不改变Mac阈值、功能断言、样本/语料或授权与删除语义。
+
+完整第四轮：普通测试Core 3195 PASS / 69条件SKIP、Control Center 542 PASS；完整coverage及关键owner门通过；E2E 120/120 PASS；portable/lifecycle/restore/package/diagnostics/standing通过；全局不变量777/777变异全部检出；最后平台可靠性完整入口通过。条件SKIP不代签任何原生平台cell。
+
+| 性能失败 | 本轮值 | 原门槛 | 状态 |
+|---|---|---|---|
+| Source 300k exact-index第1次Core bind | 2083.5706ms | Windows最大2000ms | RED；原20次索引、20次投影、联合场景、32并发与独立cascade均完成；不删除首样本 |
+| Hive 200k基线后30次64节点增量 | 事件循环lag p99 63.504383ms | 50ms | RED；p95 85.1272≤100、p99/max 127.9722≤200/350、RSS 329023488≤512MiB；30次及canonical digest断言全部执行 |
+
+**另有审查待办，不能被“仅两项失败”掩盖：** evolution-model-route-remote.integration.test.ts合作循环只在迭代开始检查2秒deadline，最后一次await后仅断言settled，可能接受越界完成。该问题未造成第四轮失败，但严格完成时限尚未证明；下一批须加入完成时elapsed断言。此检查点按用户要求保存当前受测输入，没有先改测试再套用旧PASS。
+
+Source单用例拆分的30分钟聚合限制、共享Schema/SQL/Web改动与专用Mac路径零差异的区别均保留上文说明。累计必要性审查见归档work/batch4-necessity-review.md，完整冻结路径及SHA256见work/full-regression-batch4-input.json。
+
+证据归档：C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-batch4-未闭合检查点证据.zip，SHA256 b93448412f4f1c0de44e56cd178bd7ad758c822f2c65a44ee1bc1e0cfecdc9d9，184个内容文件逐项核对ZIP内摘要通过。终态账单SHA256 8a6846711b27d95c607477844fd282eb7e18425467a29ee1d03e47bf100aecdc；第四轮主日志SHA256 c3d06bd437d1c66bdc1a691240da823740b1e6d7cf4099eb0d38d7d5157358c5；冻结输入清单SHA256 1222a19c45f087541013ab333ff48e0bd923a0f165897b799221f726aed72c40。归档和文档仅引用既有测试事实，不替代canonical owner结果。
+
+提交前复核63个受测文件零漂移、蓝图仍为输入B0且干净、本地只有main。文档仅追加本节；尚未生成新的正式R2运行头、未更新蓝图候选身份、未push。后续如继续修复或调整门槛，将从这个检查点形成新的受测输入；旧轮不被改写。

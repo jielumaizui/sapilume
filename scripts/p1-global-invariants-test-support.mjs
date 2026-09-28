@@ -81,8 +81,10 @@ export function p1r05Fixture() {
     'const overCap = 50_001;',
     "const receiptBytes = '界'.repeat(171);",
     'const result = { maxBindMs }; expect.soft(result.maxBindMs);',
-    'expect.soft(coldImportMetrics.maxHealthLatencyMs);',
-    'expect.soft(hotImportMetrics.maxHealthLatencyMs);',
+    "for (const [label, warmups] of [['cold', 0], ['hot', 3]] as const) {",
+    'const metrics = await measureIsolatedImports(tenMiBParagraphCorpus(), warmups);',
+    'expect.soft(metrics.maxHealthLatencyMs);',
+    '}',
     'expect.soft(percentile(gardenSamples, 0.99));',
     "process.stdout.write('Source cascade safety metrics:');",
     'expect.soft(safetyMetrics.candidateOverflowMaxMs).toBeLessThanOrEqual(SOURCE_PERFORMANCE_BUDGETS.cascadeSafety.candidateOverflowMaxMs);',
@@ -137,9 +139,12 @@ export function p1r05Fixture() {
   ].join('\n');
   files['apps/core/src/modules/source-evidence/source-evidence.ts'] = [
     'const EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8;',
-    'if (nowMs >= this.exactQuoteTimerTurnDeadlineMs) {',
-    '  await scheduler.wait(0);',
+    'if (this.exactQuoteTimerTurn !== null && nowMs >= this.exactQuoteTimerTurnDeadlineMs) {',
+    '  await this.exactQuoteTimerTurn;',
+    '}',
+    'if (this.exactQuoteTimerTurn === null) {',
     '  this.exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;',
+    '  this.exactQuoteTimerTurn = scheduler.wait(0).then(() => { this.exactQuoteTimerTurn = null; });',
     '}',
   ].join('\n');
   files['apps/core/src/support/durable-work/durable-work-runner.ts'] = [

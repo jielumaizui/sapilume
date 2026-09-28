@@ -30,8 +30,22 @@ export const WINDOWS_PHASE2_MUTATIONS = [
     'runtimeId: this.runtimeId,',
     "runtimeId: 'unrelated-runtime',",
   ],
-  ['Windows exchange permits replacement connections', 'packages/agent-connector-bridge/src/core-client.ts', 'if (socket !== undefined) {', 'if (false) {'],
-  ['Windows sensitive request drops socket identity', 'packages/agent-connector-bridge/src/core-client.ts', 'expectedSocket: socket,', ''],
+  [
+    'Windows exchange permits replacement connections',
+    'packages/agent-connector-bridge/src/core-client.ts',
+    'return request(prepared);',
+    [
+      'return requestOnWindowsLoopbackSocket({ ...prepared,',
+      "socket: createConnection({ host: '127.0.0.1', port: input.port }), port: input.port,",
+      'signal: controller.signal, maxResponseBytes: MAX_CORE_RESPONSE_BYTES, error: (code, message) => new CoreClientError(code, message) });',
+    ].join(' '),
+  ],
+  [
+    'Windows sensitive request drops socket identity',
+    'packages/agent-connector-bridge/src/core-client.ts',
+    'return request(prepared);',
+    'return windowsLoopbackJson({ ...prepared, port: input.port });',
+  ],
   [
     'Windows launcher supplies an unrelated runtime identity',
     'apps/core/src/composition/control-center-launcher.ts',

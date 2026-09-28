@@ -591,22 +591,34 @@ async function measureIsolatedImports(
   };
 }
 
+// Cold import, hot import and large-corpus convergence have independent
+// fixture lifetimes. Keep every sample and every owner/resource bound; the
+// canonical Source command still owns the complete set and its outer deadline.
+for (const [label, warmups] of [
+  ['cold', 0],
+  ['hot', 3],
+] as const) {
+  it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'source')(
+    `meets the isolated 10 MiB HTTP import gates (${label})`,
+    { timeout: 30 * 60_000 },
+    async () => {
+      executedPerformanceCases.add('source');
+      reportSourcePerformanceBudgets();
+      const metrics = await measureIsolatedImports(tenMiBParagraphCorpus(), warmups);
+      const name = `10 MiB HTTP import (${label})`;
+      expectLatency(name, metrics, SOURCE_PERFORMANCE_BUDGETS.import);
+      expect.soft(metrics.maxHealthLatencyMs, `${name} health max`).toBeLessThanOrEqual(2_500);
+      expect.soft(metrics.maxHealthResponseBytes, `${name} health response bytes`).toBeLessThanOrEqual(64 * 1024);
+    },
+  );
+}
+
 it.runIf(expectedPerformanceCase === undefined || expectedPerformanceCase === 'source')(
-  'meets the global Source import and 300k exact-quote gates',
+  'meets the 300k Source exact-quote, projection and canonical-read gates',
   { timeout: 30 * 60_000 },
   async () => {
     executedPerformanceCases.add('source');
     reportSourcePerformanceBudgets();
-    const payload = tenMiBParagraphCorpus();
-    const coldImportMetrics = await measureIsolatedImports(payload, 0);
-    expectLatency('10 MiB HTTP import (cold)', coldImportMetrics, SOURCE_PERFORMANCE_BUDGETS.import);
-    expect.soft(coldImportMetrics.maxHealthLatencyMs, '10 MiB HTTP import (cold) health max').toBeLessThanOrEqual(2_500);
-    expect.soft(coldImportMetrics.maxHealthResponseBytes, '10 MiB HTTP import (cold) health response bytes').toBeLessThanOrEqual(64 * 1024);
-    const hotImportMetrics = await measureIsolatedImports(payload, 3);
-    expectLatency('10 MiB HTTP import (hot)', hotImportMetrics, SOURCE_PERFORMANCE_BUDGETS.import);
-    expect.soft(hotImportMetrics.maxHealthLatencyMs, '10 MiB HTTP import (hot) health max').toBeLessThanOrEqual(2_500);
-    expect.soft(hotImportMetrics.maxHealthResponseBytes, '10 MiB HTTP import (hot) health response bytes').toBeLessThanOrEqual(64 * 1024);
-
     const root = mkdtempSync(join(tmpdir(), 'sapilume-source-performance-'));
     roots.push(root);
     const corpusDataDir = join(root, 'corpus');

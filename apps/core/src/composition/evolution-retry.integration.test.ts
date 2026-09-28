@@ -10,7 +10,7 @@ import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
-import { startCore, type RunningCore } from './root.js';
+import { type RunningCore, startCore } from './root.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -212,9 +212,17 @@ async function activatedRetryCandidate(withLateRecovery = false, activate = true
       targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [source.evidenceSpanId] },
     });
     expect(first.outcome).toBe('PROCESSING');
+    await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
     expect(lateRecoverySends).toBe(3);
     vi.setSystemTime(Date.now() + 60_000);
-    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    await vi.waitUntil(
+      async () => {
+        await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+        return lateRecoverySends === 6;
+      },
+      { timeout: 2_000, interval: 1 },
+    );
+    await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
     expect(lateRecoverySends).toBe(6);
     vi.setSystemTime(Date.now() + 60_000);
     const complete = core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
@@ -576,6 +584,7 @@ it('does not fold an operation created before retry shadow start into its later 
   });
   lateOperation.release();
   await lateOperation.complete;
+  await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
   let receipt = core.stack.commandRouter.browserCommandReceipt(lateOperation.key)!;
   for (let pass = 0; pass < 6 && receipt.finalResult === null; pass += 1) {
     vi.setSystemTime(Date.now() + 60_000);
@@ -606,8 +615,10 @@ it('derives and activates a smaller failure retry cap from real terminal CG trac
     targetHint: { kind: 'EVIDENCE_REFS', evidenceSpanIds: [liveSource.evidenceSpanId] },
   });
   for (let pass = 0; pass < 5 && live.finalResult === null; pass += 1) {
+    await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
     vi.setSystemTime(Date.now() + 60_000);
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
+    await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
     live = core.stack.commandRouter.browserCommandReceipt(key)!;
   }
   expect(live.finalResult).toBe('FAILED');
@@ -633,6 +644,7 @@ it('rolls back the approved smaller cap when an older in-flight operation recove
   if (lateOperation === null) throw new Error('late recovery operation missing');
   lateOperation.release();
   await lateOperation.complete;
+  await core.stack.durableWorkRunner.withClaimsSuspended(async () => undefined);
   let receipt = core.stack.commandRouter.browserCommandReceipt(lateOperation.key)!;
   for (let pass = 0; pass < 6 && receipt.finalResult === null; pass += 1) {
     vi.setSystemTime(Date.now() + 60_000);
