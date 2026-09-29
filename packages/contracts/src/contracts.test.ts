@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES,
+  AgentConnectorContextDeliveryRequestSchema,
   AgentConnectorContextDeliveryResponseSchema,
   AgentConnectorEventEnvelopeSchema,
   AgentConnectorRunContextRequestSchema,
@@ -13,7 +14,7 @@ import {
 } from './agent-connector-contract.js';
 import { CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-connector-extension-contract.js';
 import { CLINE_INSTALLATION_ID_PATTERN } from './cline-connector-extension-contract.js';
-import { CodexHostProcessIdentitySchema, canonicalProcessStartMarker } from './codex-connector-extension-contract.js';
+import { CodexCognitionCommandRequestSchema, CodexHostProcessIdentitySchema, canonicalProcessStartMarker } from './codex-connector-extension-contract.js';
 import { refineCognitionCommandIntent } from './cognition-command-contract.js';
 import {
   installationAgentBindingCredentialAccountV2,
@@ -92,6 +93,38 @@ describe('shared connector contracts', () => {
         payload: 'x'.repeat(AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES + 1),
       }).success,
     ).toBe(false);
+  });
+
+  it('bounds an explicit Context delivery task by UTF-8 bytes', () => {
+    const request = {
+      agentType: 'codex',
+      surfaceId: 'hook',
+      connectorInstallationId: uuid,
+      capabilityFingerprint: 'a'.repeat(64),
+      nativeSessionId: 'session',
+      nativeTurnId: 'turn',
+      taskText: '😀'.repeat(AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES / 4),
+      cwdHint: null,
+    };
+    expect(AgentConnectorContextDeliveryRequestSchema.safeParse(request).success).toBe(true);
+    expect(AgentConnectorContextDeliveryRequestSchema.safeParse({ ...request, taskText: `${request.taskText}a` }).success).toBe(false);
+  });
+
+  it('applies the shared cognition intent rules at the Codex wire', () => {
+    const request = {
+      connectorInstallationId: uuid,
+      operation: 'REMEMBER',
+      commandText: 'remember this',
+      evidenceRefs: null,
+      exactQuote: null,
+      cognitionId: null,
+      cwdHint: null,
+      idempotencyKey: 'command-1',
+      bridgeRequestId: uuid,
+    };
+    expect(CodexCognitionCommandRequestSchema.safeParse(request).success).toBe(true);
+    expect(CodexCognitionCommandRequestSchema.safeParse({ ...request, operation: 'CORRECT' }).success).toBe(false);
+    expect(CodexCognitionCommandRequestSchema.safeParse({ ...request, operation: 'CORRECT', cognitionId: 'cognition-1' }).success).toBe(true);
   });
 
   it('keeps runtime and agent-specific identities strict without a fixed agent switch', () => {
@@ -238,6 +271,7 @@ describe('shared connector contracts', () => {
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '' }).success).toBe(false);
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: 'x'.repeat(4_001) }).success).toBe(false);
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '\ud800' }).success).toBe(false);
+    expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '\ud800x' }).success).toBe(false);
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '\udc00' }).success).toBe(false);
     expect(AgentConnectorRunContextRequestSchema.safeParse({ ...request, queryText: '😀'.repeat(4_000) }).success).toBe(true);
 
