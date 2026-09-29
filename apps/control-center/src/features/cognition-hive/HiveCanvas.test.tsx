@@ -2,8 +2,9 @@
 
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { HiveCanvas } from './HiveCanvas';
+import type { HivePan } from './hive-viewport';
 
 function pointer(target: Element, type: string, pointerId: number, clientX: number, clientY: number): void {
   const event = new Event(type, { bubbles: true, cancelable: true });
@@ -18,8 +19,8 @@ function pointer(target: Element, type: string, pointerId: number, clientX: numb
 describe('HiveCanvas pointer ownership', () => {
   let container: HTMLDivElement;
   let root: Root;
-  let onPan: ReturnType<typeof vi.fn>;
-  let onZoom: ReturnType<typeof vi.fn>;
+  let onPan: Mock<(next: HivePan) => void>;
+  let onZoom: Mock<(delta: number) => void>;
   let captures: Set<number>;
   let canvas: HTMLCanvasElement;
   let addEventListener: ReturnType<typeof vi.spyOn>;
@@ -37,8 +38,8 @@ describe('HiveCanvas pointer ownership', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    onPan = vi.fn();
-    onZoom = vi.fn();
+    onPan = vi.fn<(next: HivePan) => void>();
+    onZoom = vi.fn<(delta: number) => void>();
     addEventListener = vi.spyOn(HTMLCanvasElement.prototype, 'addEventListener');
     await act(async () => {
       root.render(
