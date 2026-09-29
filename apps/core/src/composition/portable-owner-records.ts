@@ -8,6 +8,7 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { PortableExportOriginFact, PortableExportOrigins } from './portable-export-origins.js';
 
 export const PORTABLE_OWNER_IDS = ['user-control', 'data-lifecycle', 'source-evidence', 'cognition'] as const;
+const PORTABLE_OWNER_RECORD_MAX_BYTES = 16 * 1024 * 1024;
 
 export type PortableOwnerId = (typeof PORTABLE_OWNER_IDS)[number];
 
@@ -120,23 +121,39 @@ function definition(
   return { recordType, primaryKey, body, contentRefs };
 }
 
-function materialize(ownerId: PortableOwnerId, ordinal: number, value: PortableRecordDefinition, primaryKeyScj1: Buffer): PortableOwnerRecord {
-  let bytes: Buffer;
+function serializeRecord(
+  ownerId: PortableOwnerId,
+  ordinal: number,
+  value: PortableRecordDefinition,
+  primaryKeyScj1: Buffer,
+): {
+  readonly recordId: string;
+  readonly json: string;
+} {
   try {
     const recordId = digestRecordId(ownerId, value.recordType, primaryKeyScj1);
-    bytes = Buffer.from(
-      canonicalJsonScj1({
-        body: value.body,
-        ordinal,
-        ownerId,
-        recordId,
-        recordType: value.recordType,
-        schema: 'OWNER_RECORD_V1',
-        segmentVersion: 1,
-      }),
-      'utf8',
-    );
-    if (bytes.length === 0 || bytes.length > 16 * 1024 * 1024 || recordId.length !== 43) invalid();
+    const json = canonicalJsonScj1({
+      body: value.body,
+      ordinal,
+      ownerId,
+      recordId,
+      recordType: value.recordType,
+      schema: 'OWNER_RECORD_V1',
+      segmentVersion: 1,
+    });
+    if (recordId.length !== 43) invalid();
+    return { recordId, json };
+  } catch (error) {
+    if (error instanceof PortableOwnerRecordError) throw error;
+    return invalid();
+  }
+}
+
+function materialize(ownerId: PortableOwnerId, ordinal: number, value: PortableRecordDefinition, primaryKeyScj1: Buffer): PortableOwnerRecord {
+  const { recordId, json } = serializeRecord(ownerId, ordinal, value, primaryKeyScj1);
+  try {
+    const bytes = Buffer.from(json, 'utf8');
+    if (bytes.length === 0 || bytes.length > PORTABLE_OWNER_RECORD_MAX_BYTES) invalid();
     return Object.freeze({
       ownerId,
       ownerOrdinal: ownerOrdinal(ownerId),
@@ -154,7 +171,14 @@ function materialize(ownerId: PortableOwnerId, ordinal: number, value: PortableR
   }
 }
 
-function* ordered(ownerId: PortableOwnerId, definitions: Iterable<PortableRecordDefinition>): Iterable<PortableOwnerRecord> {
+function* orderedDefinitions(
+  ownerId: PortableOwnerId,
+  definitions: Iterable<PortableRecordDefinition>,
+): Iterable<{
+  readonly value: PortableRecordDefinition;
+  readonly primaryKeyScj1: Buffer;
+  readonly ordinal: number;
+}> {
   let ordinal = 0;
   let previousType: string | null = null;
   let previousPrimaryKey: Buffer | null = null;
@@ -166,12 +190,17 @@ function* ordered(ownerId: PortableOwnerId, definitions: Iterable<PortableRecord
       (previousType === value.recordType && previousPrimaryKey !== null && Buffer.compare(primaryKeyScj1, previousPrimaryKey) <= 0)
     )
       invalid();
-    const record = materialize(ownerId, ordinal, value, primaryKeyScj1);
     previousType = value.recordType;
     previousPrimaryKey = primaryKeyScj1;
+    if (!Number.isSafeInteger(ordinal + 1) || ordinal + 1 > PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS) invalid();
+    yield { value, primaryKeyScj1, ordinal };
     ordinal += 1;
-    if (!Number.isSafeInteger(ordinal) || ordinal > PORTABLE_ARCHIVE_MAX_LOGICAL_ITEMS) invalid();
-    yield record;
+  }
+}
+
+function* ordered(ownerId: PortableOwnerId, definitions: Iterable<PortableRecordDefinition>): Iterable<PortableOwnerRecord> {
+  for (const { value, primaryKeyScj1, ordinal } of orderedDefinitions(ownerId, definitions)) {
+    yield materialize(ownerId, ordinal, value, primaryKeyScj1);
   }
 }
 
@@ -630,6 +659,34 @@ function estimateRecords(ownerId: PortableOwnerId, records: Iterable<PortableOwn
   });
 }
 
+function estimateDefinitions(ownerId: PortableOwnerId, definitions: Iterable<PortableRecordDefinition>): PortableOwnerEstimate {
+  const hash = createHash('sha256');
+  const length = Buffer.allocUnsafe(4);
+  let recordCount = 0;
+  let contentRefCount = 0;
+  let logicalBytes = 0;
+  for (const { value, primaryKeyScj1, ordinal } of orderedDefinitions(ownerId, definitions)) {
+    const { json } = serializeRecord(ownerId, ordinal, value, primaryKeyScj1);
+    const byteLength = Buffer.byteLength(json, 'utf8');
+    if (byteLength === 0 || byteLength > PORTABLE_OWNER_RECORD_MAX_BYTES) invalid();
+    length.writeUInt32BE(byteLength, 0);
+    hash.update(length);
+    hash.update(json, 'utf8');
+    recordCount += 1;
+    contentRefCount += value.contentRefs.length;
+    logicalBytes += byteLength;
+    if (!Number.isSafeInteger(recordCount) || !Number.isSafeInteger(contentRefCount) || !Number.isSafeInteger(logicalBytes)) invalid();
+  }
+  length.fill(0);
+  return Object.freeze({
+    recordCount,
+    contentRefCount,
+    logicalBytes,
+    recordsDigest: hash.digest('hex'),
+    recordTypes: PORTABLE_RECORD_TYPES[ownerId],
+  });
+}
+
 function codec(input: {
   readonly ownerId: PortableOwnerId;
   readonly definitions: (sources: PortableOwnerExportSources, origins: PortableExportOrigins) => Iterable<PortableRecordDefinition>;
@@ -647,7 +704,7 @@ function codec(input: {
       return input.originFacts(sources);
     },
     estimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate {
-      return estimateRecords(ownerId, ordered(ownerId, input.definitions(sources, origins)), false);
+      return estimateDefinitions(ownerId, input.definitions(sources, origins));
     },
     roundTripEstimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate {
       return estimateRecords(ownerId, ordered(ownerId, input.definitions(sources, origins)), true);

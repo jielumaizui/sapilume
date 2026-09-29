@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { CognitionPortableExportReadPort } from '../modules/cognition/portable-export-contract.js';
 import type { DataLifecyclePortableExportReadPort } from '../modules/data-lifecycle/portable-export-contract.js';
@@ -141,7 +142,7 @@ const sourceEvidence: SourceEvidencePortableExportReadPort = {
   },
   folders: function* () {},
   organizations: function* () {
-    yield { sourceId: 'source-1', displayName: 'Document', folderId: null, organizationRevision: 1, updatedAtMs: 12 };
+    yield { sourceId: 'source-1', displayName: '文档 📄', folderId: null, organizationRevision: 1, updatedAtMs: 12 };
   },
 };
 
@@ -252,6 +253,26 @@ describe('portable owner records', () => {
     });
     expect(records.find((record) => record.recordType === 'SOURCE_REVISION')!.contentRefs).toEqual(['content-1']);
     expect(sourceCodec.estimate(sources, origins)).toMatchObject({ recordCount: 10, contentRefCount: 2 });
+    for (const codec of codecs) {
+      const hash = createHash('sha256');
+      let logicalBytes = 0;
+      let contentRefCount = 0;
+      const ownerRecords = [...codec.records(sources, origins)];
+      for (const record of ownerRecords) {
+        const length = Buffer.allocUnsafe(4);
+        length.writeUInt32BE(record.bytes.length);
+        hash.update(length);
+        hash.update(record.bytes);
+        logicalBytes += record.bytes.length;
+        contentRefCount += record.contentRefs.length;
+      }
+      expect(codec.estimate(sources, origins)).toMatchObject({
+        recordCount: ownerRecords.length,
+        contentRefCount,
+        logicalBytes,
+        recordsDigest: hash.digest('hex'),
+      });
+    }
     const cognitionRecords = [...codecs[3]!.records(sources, origins)];
     expect(cognitionRecords.map((record) => record.recordType)).toEqual(['COGNITION', 'COLLECTION', 'RELATION', 'REVISION']);
     const cognitionRecord = cognitionRecords.find((record) => record.recordType === 'REVISION')!;
