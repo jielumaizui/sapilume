@@ -10,8 +10,8 @@
   "scripts": {
     "build": "node scripts/build-with-receipt.mjs",
     "build:stable-runtime": "node scripts/build-stable-runtime-generation.mjs",
-    "test": "pnpm build && pnpm test:build-contract && pnpm test:development-executable && pnpm -r test",
-    "test:build-contract": "node --test scripts/build-script-contract.test.mjs scripts/build-with-receipt.test.mjs scripts/e2e-system-chrome-preflight.test.mjs scripts/macos-real-scope.test.mjs scripts/p2-adverse-mutation-runner.test.mjs",
+    "test": "node scripts/check-root-test-prerequisites.mjs test && pnpm build && pnpm test:build-contract && pnpm test:development-executable && pnpm -r test",
+    "test:build-contract": "node --test scripts/build-script-contract.test.mjs scripts/build-with-receipt.test.mjs scripts/check-root-test-prerequisites.test.mjs scripts/e2e-system-chrome-preflight.test.mjs scripts/macos-real-scope.test.mjs scripts/p2-adverse-mutation-runner.test.mjs",
     "test:development-executable": "node --test scripts/build-development-executable-generation.test.mjs",
     "test:stable-runtime": "node --test scripts/build-stable-runtime-generation.test.mjs",
     "test:coverage": "pnpm build && pnpm -r test:coverage && node --test scripts/check-critical-coverage.test.mjs && node scripts/check-critical-coverage.mjs",
@@ -25,7 +25,7 @@
     "check:p2-windows-shared-preflight": "node scripts/p2-windows-shared-preflight.mjs",
     "check:p2-windows-ci": "node scripts/p2-windows-ci-suite.mjs",
     "check:p2-restore-schema": "node --test scripts/check-p2-restore-schema-classification.test.mjs && node scripts/check-p2-restore-schema-classification.mjs",
-    "test:performance": "pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid && pnpm test:performance:p2-quality && pnpm test:performance:p2-evidence-answer && pnpm test:performance:p2-agents && pnpm test:performance:p3-run && pnpm test:performance:p4-evolution && pnpm test:performance:p5-judgment-evidence && pnpm test:performance:p2-platform-reliability",
+    "test:performance": "node scripts/check-root-test-prerequisites.mjs performance && pnpm test:performance:p1-global && pnpm test:performance:p2-consolidation && pnpm test:performance:p2-hybrid && pnpm test:performance:p2-quality && pnpm test:performance:p2-evidence-answer && pnpm test:performance:p2-agents && pnpm test:performance:p3-run && pnpm test:performance:p4-evolution && pnpm test:performance:p5-judgment-evidence && pnpm test:performance:p2-platform-reliability",
     "test:performance:p2-platform-reliability": "node scripts/p2-platform-reliability-gate.mjs performance",
     "test:performance:p2-portable": "node scripts/p2-portable-gate.mjs performance",
     "test:performance:p2-lifecycle": "node scripts/p2-lifecycle-gate.mjs performance",
@@ -58,13 +58,13 @@
     "check:source-quality": "pnpm format:check && pnpm lint && node --test scripts/check-source-quality.test.mjs && node scripts/check-source-quality.mjs"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.5.9",
-    "@sapilume/agent-connector-bridge": "workspace:*",
     "@axe-core/playwright": "^4.12.1",
+    "@biomejs/biome": "2.5.9",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@playwright/test": "^1.62.1",
+    "@sapilume/agent-connector-bridge": "workspace:*",
     "@types/node": "^24.10.1",
-    "@vitest/coverage-v8": "3.2.7",
+    "@vitest/coverage-v8": "4.1.11",
     "typescript": "^5.9.3"
   }
 }

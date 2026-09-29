@@ -292,6 +292,24 @@ export function validateP5Execution(snapshot, manifest, summary, migrationMax, c
   );
   addError(errors, execution?.productExecutionRecord === 'docs/p5-execution-record.md', 'P5 product execution record is not canonical');
 
+  for (const name of ['productReadme', 'productAgents', 'blueprintReadme', 'blueprintAgents', 'domainLanguage']) {
+    const document = snapshot.currentDocuments?.[name];
+    if (typeof document !== 'string') continue;
+    const currentHeader = document.split(/\r?\n/u).slice(0, 12).join('\n');
+    addError(
+      errors,
+      currentHeader.includes(`当前P5-09平台轨状态：\`${execution.p5_09_tracks?.platform?.status}\``),
+      `${name} current platform summary does not match the manifest`,
+    );
+    if (name.startsWith('blueprint') || name === 'domainLanguage') {
+      addError(
+        errors,
+        currentHeader.includes(`当前产品行为候选为\`${manifest.current_product_head}\``),
+        `${name} current candidate summary does not match the manifest`,
+      );
+    }
+  }
+
   const gate = execution?.entry_gate;
   addError(
     errors,

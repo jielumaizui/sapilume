@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -176,20 +176,6 @@ describe('cli entry detection', () => {
     const main = join(dir, 'main.js');
     writeFileSync(main, '// stub');
     expect(isInvokedAsScript(pathToFileURL(main).href, main)).toBe(true);
-  });
-
-  it('matches when invoked through a bin symlink', () => {
-    const main = join(dir, 'main.js');
-    writeFileSync(main, '// stub');
-    const binDir = join(dir, '.bin');
-    if (process.platform === 'win32') {
-      symlinkSync(dir, binDir, 'junction');
-      expect(isInvokedAsScript(pathToFileURL(main).href, join(binDir, 'main.js'))).toBe(true);
-    } else {
-      mkdirSync(binDir);
-      symlinkSync(main, join(binDir, 'sapilume'), 'file');
-      expect(isInvokedAsScript(pathToFileURL(main).href, join(binDir, 'sapilume'))).toBe(true);
-    }
   });
 
   it('does not match a different module', () => {

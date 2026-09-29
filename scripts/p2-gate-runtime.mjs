@@ -16,7 +16,7 @@ function fail(code, message) {
   throw new Error(`${code}: ${message}`);
 }
 
-function requireLockedNativeHeaders(code) {
+export function requireLockedNativeHeaders(code) {
   const headersRoot = process.env.npm_config_nodedir;
   if (typeof headersRoot !== 'string' || !isAbsolute(headersRoot)) {
     fail(code, 'requires run-locked-pnpm with explicit verified Node runtime and headers archives');

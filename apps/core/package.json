@@ -3,9 +3,6 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "bin": {
-    "sapilume": "dist/main.js"
-  },
   "exports": {
     "./user-control-contract": {
       "types": "./src/modules/user-control/user-control-contract.ts",
@@ -117,6 +114,6 @@
     "@types/node": "^24.10.1",
     "esbuild": "0.28.1",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.11"
   }
 }

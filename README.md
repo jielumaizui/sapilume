@@ -1,7 +1,7 @@
 # Sapilume 代码仓库
 
 > 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0052 / CONNECTOR_V15`
-> P5-01—08已沿现役owner完成本地机制与全分母验收；P5-09 Windows x64平台轨已获本轮用户授权，正在按独立九cell分母修复后重验。C8 Windows首轮为1 PASS / 7 RED / 1 BLOCKED；历史Mac与模型结果保持各自候选绑定，正式结果以蓝图manifest和执行回执为准。真实Tavily/用户内容、其他平台、push、cutover和release不由本地结果代签。事实见`docs/p5-execution-record.md`。P4-09由用户以`SUPERSEDED_BY_USER`释放P5入口，历史Windows x64 0/4 billing-blocked回执保持不变；蓝图manifest仍是跨仓投影owner。
+> 当前P5-09平台轨状态：`IN_PROGRESS`。当前产品行为候选以蓝图`manifest.json`的`current_product_head`为准；P5-01—08已沿现役owner完成本地机制与全分母验收。历史C9产品`2b0ba3ff2264758d7c49151a4b011797d67c3e36`在冻结蓝图输入`e36c892caf20ef72856b756b99abd937fe69ad14`上的Windows 10 x64本机九项R2为9/9 PASS；C8 Mac与模型结果各自绑定历史候选，不能与新候选拼成同候选验收。本次审计整改改变行为树后，新候选的平台九项须独立重验；P5-09整体仍为IN_PROGRESS，真实Tavily/用户内容、push、cutover和release未由此代签。精确事实见蓝图manifest、C9回执及`docs/p5-execution-record.md`。P4-09的`SUPERSEDED_BY_USER`入口裁决与历史Windows x64 0/4 billing-blocked回执保持原样。
 
 > P3历史状态：P3-00—P3-06 已完成本地实现和完整验收，P3历史 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`。P3-07 Windows x64 独立平台验证已在产品 `97930b2b0dec1896b819aac5784182a73d60de79` / tree `84eccee0c712a950c82c6bc24d01c19a52a1258f`、蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` / tree `a73eb8633f399cbcaa2014c30bc9fb0e5771602a` 的完整 R3 中 17/17 cell PASS；六 adapter 合同、shared bridge、Codex 真实 MCP stdio、六个隔离 native host、Codex real app-server 与 build/standing 均通过。该证据只覆盖本机 Windows 10.0.19045 OS/process x64 与记录的原生版本，不代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 仍是独立未闭合边界：Windows x64 是唯一正式支持目标，后续 remote 分母仍为同一 commit 的 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍需独立授权与证据。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、cutover 与 release 继续保持独立边界。
 
@@ -13,6 +13,24 @@
 ## 普通使用说明
 
 E2E 主浏览器使用 Playwright Chromium，两条真实缩放路径使用已安装的 Google Chrome channel。首次运行前执行 `pnpm exec playwright install chromium` 并确保系统已安装 Google Chrome；共享 Playwright 前置检查会在任何 spec 开始前明确失败，不回退、跳过或自动安装。
+
+### 冷克隆本地门禁（macOS ARM64）
+
+先按 `scripts/node-toolchain-contract.mjs` 的 URL、字节数和 SHA-256 下载 Node 24.19.0、pnpm 10.30.3、Node 24.19.0 headers 三个公开归档。下列变量均指向**本次克隆独立保存的绝对路径**；`bootstrap-node-toolchain.mjs` 与 `run-locked-pnpm.mjs` 会重新校验归档，不借用其他 checkout 的 `.sapilume-toolchains`。Windows x64 使用合同中的 Windows Node 归档、headers 和 import library，以及相同 runner 的 `--node-import-library` 参数。
+
+```sh
+NODE_ARCHIVE=/absolute/path/to/node-v24.19.0-darwin-arm64.tar.xz
+PNPM_ARCHIVE=/absolute/path/to/pnpm-10.30.3.tgz
+HEADERS_ARCHIVE=/absolute/path/to/node-v24.19.0-headers.tar.gz
+node scripts/bootstrap-node-toolchain.mjs --archive "$NODE_ARCHIVE" --pnpm-archive "$PNPM_ARCHIVE"
+LOCKED_NODE="$PWD/.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node"
+"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" --allow-frozen-lockfile-fetch -- install --frozen-lockfile
+codex --version # PATH 上须有 Codex CLI >= 0.142.0；Core 原生安装测试只使用隔离 CODEX_HOME
+"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test
+"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test:performance
+```
+
+根 `test` 和 `test:performance` 在构建或子门开始前检查这些前置；缺失时单次报 `ROOT_TEST_PREREQUISITE_BLOCKED`。运行根 `test` 时不要全局设置 `SAPILUME_NO_AUTO_OPEN=1`，它会改变自动打开测试的预期；E2E fixture 会自行设置隔离值。Core 的 workspace 包不声明 `sapilume` pnpm bin；开发命令直接使用下文的 `node apps/core/dist/main.js`，安装后的稳定入口由安装生命周期管理。
 
 - 安装：`node apps/core/dist/main.js install`（macOS 使用 LaunchAgent；Windows x64 本地实现使用 Credential Manager 与每用户 Task Scheduler task，并在首次 Core start 自动打开一次 Control Center）。新的 8-cell Windows x64 remote CI 与 x64 Windows-real 尚未取得绿色证据；Windows ARM64 不在支持面或 CI 分母内。不得把本地门禁当作当前用户 Windows 安装授权。
 - 打开：`node apps/core/dist/main.js open`（浏览器打开稳定本机地址，可收藏）。

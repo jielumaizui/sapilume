@@ -3,6 +3,20 @@ import test from 'node:test';
 
 import { p5DocumentationDescendant, p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
 
+test('current P5 document headers project the platform track and blueprint candidate', () => {
+  const { manifest, snapshot, errors } = p506aFixture();
+  snapshot.currentDocuments = {
+    productReadme: '> 当前P5-09平台轨状态：`NOT_STARTED`',
+    blueprintReadme: `> 当前产品行为候选为\`${manifest.current_product_head}\`；当前P5-09平台轨状态：\`NOT_STARTED\``,
+  };
+  assert.deepEqual(errors(), []);
+  snapshot.currentDocuments.productReadme = '> 当前P5-09平台轨状态：`IN_PROGRESS`';
+  assert.match(errors().join('\n'), /productReadme current platform summary does not match the manifest/u);
+  snapshot.currentDocuments.productReadme = '> 当前P5-09平台轨状态：`NOT_STARTED`';
+  snapshot.currentDocuments.blueprintReadme = '> 当前产品行为候选为`old-candidate`；当前P5-09平台轨状态：`NOT_STARTED`';
+  assert.match(errors().join('\n'), /blueprintReadme current candidate summary does not match the manifest/u);
+});
+
 function p506aFixture() {
   const blueprint = 'b'.repeat(40);
   const parentProduct = '1'.repeat(40);

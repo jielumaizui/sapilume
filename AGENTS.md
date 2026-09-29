@@ -1,7 +1,7 @@
 # Sapilume 代码仓库工作指引
 
 > 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0052 / CONNECTOR_V15`
-> P5-01—08已在现役owner内完成本地实现与全分母验收；P5-09 Windows x64平台轨已获本轮用户授权，正按独立九cell分母修复后重验。C8 Windows首轮为1 PASS / 7 RED / 1 BLOCKED；历史Mac与模型结果保持各自候选绑定，正式结果以蓝图manifest和执行回执为准。真实Tavily/用户内容、其他平台、push、cutover和release仍是独立边界。本地事实见`docs/p5-execution-record.md`。P4-09由用户以`SUPERSEDED_BY_USER`释放P5入口，历史Windows x64 0/4 billing-blocked回执保持原样；蓝图manifest为跨仓投影owner。
+> 当前P5-09平台轨状态：`IN_PROGRESS`。当前产品行为候选以蓝图`manifest.json`的`current_product_head`为准；P5-01—08已在现役owner内完成本地实现与全分母验收。历史C9产品`2b0ba3ff2264758d7c49151a4b011797d67c3e36`在冻结蓝图输入`e36c892caf20ef72856b756b99abd937fe69ad14`上的Windows 10 x64本机九项R2为9/9 PASS；C8 Mac与模型回执各自绑定历史候选。本次审计整改改变行为树后，新候选的平台九项须独立重验；P5-09整体仍为IN_PROGRESS，真实Tavily/用户内容、push、cutover和release仍是独立边界。精确事实见蓝图manifest、C9回执及`docs/p5-execution-record.md`。P4-09的`SUPERSEDED_BY_USER`入口裁决与历史Windows x64 0/4 billing-blocked回执保持原样。
 
 > P3历史状态：P3-00—P3-06 已完成本地实现和完整验收。P3历史 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；P3-07 Windows x64 独立平台验证在产品 `97930b2b0dec1896b819aac5784182a73d60de79` 与蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` 的完整 R3 中 17/17 cell PASS。该状态只覆盖记录的 Windows 10.0.19045 x64、原生版本、隔离 profile、合成内容与测试授权，不能代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。蓝图 manifest 是跨仓状态 owner，P3 事实由 `docs/p3-execution-record.md` 保存；production trust/signing、actual reset、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
@@ -69,7 +69,7 @@
 
 - `pnpm install`：安装锁定依赖；`better-sqlite3`/`esbuild` 的构建脚本经 `pnpm-workspace.yaml` 的 `onlyBuiltDependencies` 批准。
 - `pnpm build` / `pnpm typecheck`：递归构建当前 workspace 的十个 package（contracts、agent-connector-bridge、六个 connector、core、control-center）并执行 strict 类型检查。
-- `pnpm test`：先 `pnpm -r build`（contracts 的 dist 是运行时解析目标），再跑各包 Vitest。core 的部分集成测试（codex-plugin-installer）会调用真实 Codex CLI，但全部使用隔离临时 CODEX_HOME；默认测试不写 login Keychain，也不调用当前 `gui/$UID` launchd domain 的 bootstrap/bootout。
+- 根 `pnpm test` / `pnpm test:performance`：冷克隆先按 README「冷克隆本地门禁」下载并校验锁定 Node/pnpm/headers 归档，在本克隆发布工具链，再由 `run-locked-pnpm` 显式传入 Node 与 headers 归档。根入口在运行子门前检查工具链；performance 的 P2 child 必须继承验证过的 headers。根 `test` 还要求 PATH 上有 Codex CLI ≥0.142.0，且不得全局设置 `SAPILUME_NO_AUTO_OPEN=1`。测试先构建（contracts 的 dist 是运行时解析目标）再跑各包 Vitest；Core 的原生安装测试仅使用隔离 CODEX_HOME，默认不写 login Keychain，也不调用当前 `gui/$UID` launchd domain 的 bootstrap/bootout。
 - `pnpm check:p2-standing --blueprint-root <absolute-path>`：先核验显式蓝图 Git 根并输出 root identity receipt，再直接比较产品 Git HEAD、活动 migration、Connector 常量与蓝图 manifest，并校验产品/蓝图当前入口投影及历史时点失效标记；`0011` 或 `P2_01C_WORKTREE_PAUSED` 回归必须失败。
 - `pnpm check:p1-global-invariants`：活动 P1 小门；直接解析工作树代码/schema/import graph，不读取聊天、回执或信任账本。旧 Project runtime 时为 BASELINE 债务上限，global family 启用后自动切为零容忍。
 - `pnpm test:macos-real`：macOS ARM64 九单元平台门，默认拒绝。先在精确候选的隔离 worktree 中用 `SAPILUME_MACOS_REAL_BLUEPRINT_ROOT`、`SAPILUME_MACOS_REAL_PRODUCT_COMMIT`、`SAPILUME_MACOS_REAL_TEMP_ROOT`、`SAPILUME_MACOS_REAL_AGENT_ROOT`、`SAPILUME_MACOS_REAL_LAUNCHD_LABEL` 运行 `pnpm test:macos-real plan`，报告候选/蓝图 SHA、隔离 Agent 安装、临时 keychain 与 launchd 对象及计划 digest；获得该对象范围授权后才以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real execute --plan-digest <digest>` 执行。只接受干净候选、精确原生版本与隔离 profile；主仓 docs-only run/result 提交不混入受测 checkout。runner 在正常退出、失败、SIGINT/SIGTERM 时清理专用 Keychain/launchd/临时 root。

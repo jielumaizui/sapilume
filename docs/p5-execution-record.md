@@ -1543,3 +1543,16 @@ Source首启动12秒是本轮新出现的异常，远超此前1962—2084ms的�
 完整本机日志、各阶段/进程owner与工具链回执、浏览器回执、九项映射和逐文件哈希保存于`C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-C9-R2-evidence.zip`（SHA-256`f569dc1efa8c6aa562969e0c0e1e0f8f2227e9168d8c44dbd807f94e49263b7b`，107个已复核条目）。其中`windows-r2-audit.json`的单独SHA-256为`ac6baa02eddc8833ce383281268e9f629b98e39c4e7e0f8fc7fd28be741e6e79`。候选前完整本地回归证据仍见§17.48及`P5-09-Windows-batch6-候选前回归证据.zip`，其15/16主门中唯一RED是B1投影前的exact-HEAD standing身份；投影后已单独复验PASS。该轮性能15/15叶PASS，三处Windows容差均未决定该轮PASS；此前12秒首次启动异常没有在该轮重现，其精确原因仍未确认，不能把本次平台PASS描述为该异常的因果修复。
 
 **结论：P5-09在本机Windows 10 x64的九项平台子分母同候选9/9 PASS。** 本段是C9受测事实的后继文档记录，不是新的受测产品候选。P5-09聚合与当前C9的其他平台、远程及真实用户轨仍为`IN_PROGRESS`或各自未授权状态；C8的Mac/模型结果保持历史SHA绑定。未push、未做hosted CI、cutover或release。
+
+### 17.51 2026-09-29 P1—P5审计整改候选（本地门待结算）
+
+依据桌面《Sapilume-P1-P5全链路审计报告-2026-09-29.md》已确认的AUD-DOC-001、AUD-DEP-001/002/003、AUD-TEST-001、AUD-DX-001，按四个共同根因组修复活动摘要、锁定依赖、根测试前置与Core workspace CLI声明。本段记录整改范围，不把尚未运行的完整门或新候选平台九项记为PASS。
+
+- 文档投影：当前摘要从蓝图manifest取得候选身份；C9 Windows R2 9/9与C8 Mac/模型回执保留为带SHA的历史事实。standing checker现检查两仓活动入口的P5-09平台状态，蓝图入口还检查候选SHA。
+- 依赖锁图：fast-uri、ip-address沿现有上游依赖解析至公告修复版本；Vitest与coverage工具同批升级至4.1.11。未增加覆盖既有owner的override。Core loopback Fastify、Codex MCP stdio及外部URL拒绝路径做范围内回归。
+- 测试入口：根`test`与`test:performance`在子门前检查精确Node/pnpm，性能门还检查已验证的Node归档与headers；根`test`明确拒绝污染自动打开断言的全局`SAPILUME_NO_AUTO_OPEN=1`，并要求受支持Codex CLI。README给出独立克隆的归档/bootstrap/受控runner步骤。
+- CLI：Core的workspace`bin`声明没有冷安装可执行承诺，已删除；开发与诊断入口继续直接使用`node apps/core/dist/main.js`，相应的失效symlink测试与注释已删除。
+
+必须删除的旧路径及归零条件：`pnpm-lock.yaml`不再解析`fast-uri@3.1.6`、`fast-uri@4.1.3`、`ip-address@10.4.0`、`vitest@3.2.7`、`@vitest/mocker@3.2.7`；`apps/core/package.json`不再声明`bin.sapilume`，代码与测试不再承诺该workspace链接。其他带有`legacy`或`fallback`字样的路径未获无引用证明，本次未按名字删除。
+
+本候选的完整本地静态、单测、覆盖、浏览器、性能、全局不变量与冷克隆门将在代码收敛后按同一行为SHA结算；任何失败均保留原退出码并修根因。新行为SHA的Mac/Windows正式平台九项与远程/真实用户轨仍按各自授权和证据独立结算，C9/C8回执不代签。

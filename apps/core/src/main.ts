@@ -576,12 +576,7 @@ export function formatInstallLifecycleTargets(
   ].join('\n');
 }
 
-/**
- * Entry-point detection that survives bin symlinks: when invoked as
- * `node_modules/.bin/sapilume`, process.argv[1] is the symlink while
- * import.meta.url resolves to the real file (Node does not preserve
- * symlinks by default).
- */
+/** Detect direct script invocation while keeping module imports side-effect free. */
 export function isInvokedAsScript(metaUrl: string, argv1: string | undefined): boolean {
   if (!argv1) {
     return false;

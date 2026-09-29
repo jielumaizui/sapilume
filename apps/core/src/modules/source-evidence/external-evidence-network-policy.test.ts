@@ -19,10 +19,12 @@ describe('external evidence network policy', () => {
     '::',
     '::1',
     '::ffff:127.0.0.1',
+    '64:ff9b:1:7f00:0:100::',
     '100::1',
     '2001:db8::1',
     'fc00::1',
     'fe80::1',
+    'fe81::1',
     'ff00::1',
   ])('rejects special-use address %s', (address) => {
     expect(isGlobalPublicUnicastAddress(address)).toBe(false);
@@ -43,6 +45,9 @@ describe('external evidence network policy', () => {
     await expect(authorizePublicHttpsUrl('https://example.com:444/', { allowedPorts: [443], hostAllowlist: [] }, resolve)).rejects.toThrow(
       'PUBLIC_WEB_URL_REJECTED',
     );
+    for (const url of ['https://example.com:@127.0.0.1/path', 'https://[@127.0.0.1/path']) {
+      await expect(authorizePublicHttpsUrl(url, { allowedPorts: [443], hostAllowlist: ['example.com'] }, resolve)).rejects.toThrow('PUBLIC_WEB_URL_REJECTED');
+    }
   });
 
   it('rejects the whole destination when any resolved address is non-public', async () => {
