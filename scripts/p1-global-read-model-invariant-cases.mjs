@@ -499,6 +499,33 @@ test('P1R-09 mutations fail for incomplete aggregate performance or a missing Ga
     seedsFinalTables: false,
   });
 
+  const missingPreflight = p1r09Fixture();
+  const missingPreflightDefinition = JSON.parse(missingPreflight['package.json']);
+  missingPreflightDefinition.scripts['test:performance'] = missingPreflightDefinition.scripts['test:performance'].replace(
+    'node scripts/check-root-test-prerequisites.mjs performance && ',
+    '',
+  );
+  missingPreflight['package.json'] = JSON.stringify(missingPreflightDefinition);
+  assert.match(failures(missingPreflight).join('\n'), /aggregate runner/);
+
+  const wrongPreflight = p1r09Fixture();
+  const wrongPreflightDefinition = JSON.parse(wrongPreflight['package.json']);
+  wrongPreflightDefinition.scripts['test:performance'] = wrongPreflightDefinition.scripts['test:performance'].replace(
+    'node scripts/check-root-test-prerequisites.mjs performance',
+    'node scripts/check-root-test-prerequisites.mjs test',
+  );
+  wrongPreflight['package.json'] = JSON.stringify(wrongPreflightDefinition);
+  assert.match(failures(wrongPreflight).join('\n'), /aggregate runner/);
+
+  const latePreflight = p1r09Fixture();
+  const latePreflightDefinition = JSON.parse(latePreflight['package.json']);
+  latePreflightDefinition.scripts['test:performance'] = latePreflightDefinition.scripts['test:performance'].replace(
+    'node scripts/check-root-test-prerequisites.mjs performance && pnpm test:performance:p1-global',
+    'pnpm test:performance:p1-global && node scripts/check-root-test-prerequisites.mjs performance',
+  );
+  latePreflight['package.json'] = JSON.stringify(latePreflightDefinition);
+  assert.match(failures(latePreflight).join('\n'), /aggregate runner/);
+
   const missingChild = p1r09Fixture();
   const missingDefinition = JSON.parse(missingChild['package.json']);
   missingDefinition.scripts['test:performance:p1-global'] = missingDefinition.scripts['test:performance:p1-global'].replace(

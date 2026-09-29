@@ -3,6 +3,7 @@ function completePerformanceChain(runner, scripts, nestedChildren = []) {
     .split(' && ')
     .map((command) => command.trim())
     .filter(Boolean);
+  if (commands.shift() !== 'node scripts/check-root-test-prerequisites.mjs performance') return false;
   const names = commands.map((command) => /^pnpm (test:performance:[a-z0-9:-]+)$/u.exec(command)?.[1]);
   const nested = new Set(nestedChildren);
   const required = [

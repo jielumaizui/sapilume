@@ -585,6 +585,7 @@ export function p1r09Fixture() {
   definition.scripts['test:performance:p2-quality'] = 'quality';
   definition.scripts['test:performance:p2-evidence-answer'] = 'evidence-answer';
   definition.scripts['test:performance'] = [
+    'node scripts/check-root-test-prerequisites.mjs performance',
     'pnpm test:performance:p1-global',
     'pnpm test:performance:p2-consolidation',
     'pnpm test:performance:p2-hybrid',
