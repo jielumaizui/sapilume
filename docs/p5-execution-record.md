@@ -1209,3 +1209,315 @@ Source首启动12秒是本轮新出现的异常，远超此前1962—2084ms的�
 原始证据：`C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-batch6-候选前回归证据.zip`，SHA-256 `e82cd8eb945cdf3fdf9b5392648aa094b3de56722539a994d7d407134d323aa6`，17 个内容文件逐项核对 ZIP 内摘要通过。冻结输入清单 SHA-256 `b48e9fbba3a1909cfd6117820fbe61b1900ef083aa9ac140ed037d68fc0c2583`，完整日志 `10d38534833d0e659cc59846b26f16e6e63eac69cf29332b84483d02ab6b6ca7`，15 叶性能回执 `b542bb873785465b7d13f437af328318abddc7da88821d72cc96c4266df8fe05`，16 项根门回执 `4ec9f6458a318afc1d41e1fc7397abc7bb41cc8a6b4d7d6f947a7951d3ef1804`。候选形成后须在蓝图 working tree 投影并通过 canonical standing/restore/link/integrity closure checker，才能把这唯一身份 RED 结算为跨仓闭合。
 
 本节只记录 Windows 候选准备和本地回归；Windows x64 九项正式平台验证需在候选与蓝图冻结后独立完成，不由此处的性能或普通测试代签。Mac、远程 provider、真实用户、push、cutover 和 release 仍各有独立边界。
+
+### 17.49 C9 Windows x64 R2 本机平台运行范围
+
+用户于本会话要求“继续，直到p5-09的windows部分全部通过为止”，沿用“确认，并授权所有必要权限”的本机Windows、六原生Agent隔离安装与合成验证授权。本轮在Windows `10.0.19045` x64运行现役入口；不把本机结果投影为GitHub hosted CI。
+
+- Windows系统版本：`{"ProductName":"Windows 10 Pro","DisplayVersion":"22H2","CurrentBuild":"19045","UBR":6466}`。
+- tested_product_commit：`2b0ba3ff2264758d7c49151a4b011797d67c3e36`。
+- tested_product_tree：`bced82718c962692364baa1463c1c997778fbf61`。
+- blueprint_input_commit：`e36c892caf20ef72856b756b99abd937fe69ad14`。
+- 运行头准备时间：`2026-09-29T04:39:44.938Z`，实际阶段开始时间由原命令日志保存。
+- 新隔离根：`D:\SapilumeValidation\P5-09-C9-Win10-R2`。每suite分别设置RUNNER_TEMP、USERPROFILE、APPDATA、LOCALAPPDATA、TEMP/TMP、SAPILUME_DATA_DIR及六Agent profile；只复用Chrome和Playwright程序，不使用用户浏览器profile。
+- published Node 24.19.0 / pnpm 10.30.3；显式已校验Node archive、headers archive、node.lib；各suite记录toolchain清单，browser阶段记录程序清单。
+
+固定九项是shared-preflight、core-lifecycle-search-safety、control-center-render-a11y与六个Agent。复用现役八suite，Core与Web分别结算，保留Core suite中的portable/lifecycle/restore/package/diagnostics原命令。实际命令来自C9的`P5_WINDOWS_PLATFORM_CELLS`、`WINDOWS_CI_SUITE_COMMANDS`、shared preflight及锁定Agent installer；下列快照冻结该分母：
+
+```json
+[
+  {
+    "cell": "shared-preflight",
+    "suite": "shared-preflight",
+    "commands": [
+      [
+        "check:p2-windows-shared-preflight"
+      ]
+    ]
+  },
+  {
+    "cell": "core-lifecycle-search-safety",
+    "suite": "core-lifecycle",
+    "commands": [
+      [
+        "--filter",
+        "@sapilume/core",
+        "exec",
+        "vitest",
+        "run",
+        "src/platform/windows-platform.test.ts",
+        "src/composition/install-layout.test.ts",
+        "src/composition/installation-lifecycle-store.test.ts",
+        "src/composition/installation-lifecycle-coordinator.test.ts",
+        "src/composition/installation-lifecycle-repair.test.ts",
+        "src/composition/lifecycle-external-effects.test.ts",
+        "src/composition/lifecycle-core-start.integration.test.ts",
+        "src/architecture/p2-platform-owner-boundaries.test.ts",
+        "src/adapters/loopback-http/judgment-routes.test.ts",
+        "src/modules/source-evidence/external-evidence-search.test.ts",
+        "src/adapters/external-search/public-web-transport.test.ts",
+        "src/main.test.ts"
+      ]
+    ]
+  },
+  {
+    "cell": "control-center-render-a11y",
+    "suite": "core-lifecycle",
+    "commands": [
+      [
+        "--filter",
+        "@sapilume/control-center",
+        "exec",
+        "vitest",
+        "run",
+        "src/pages/CognitionHivePage.test.tsx",
+        "src/pages/CognitionWorkshopPage.test.tsx",
+        "src/pages/SourcesPage.test.tsx",
+        "src/features/agents/RunInspectorContent.test.tsx",
+        "src/i18n.test.ts"
+      ],
+      [
+        "exec",
+        "playwright",
+        "test",
+        "--config",
+        "playwright.config.ts",
+        "tests/e2e/p5-judgment-standard.spec.ts",
+        "tests/e2e/p5-judgment-review.spec.ts",
+        "tests/e2e/p5-decision-support.spec.ts",
+        "tests/e2e/p5-decision-envelope.spec.ts",
+        "tests/e2e/p5-external-search-setup.spec.ts",
+        "tests/e2e/p5-external-evidence-chain.spec.ts",
+        "tests/e2e/control-center-reading.spec.ts"
+      ]
+    ]
+  },
+  {
+    "cell": "claude-code",
+    "suite": "claude-code",
+    "commands": [
+      [
+        "--filter",
+        "@sapilume/claude-code-connector",
+        "test"
+      ],
+      [
+        "--filter",
+        "@sapilume/core",
+        "exec",
+        "vitest",
+        "run",
+        "src/adapters/claude-code/claude-code-hook-installer.test.ts",
+        "src/adapters/claude-code/claude-code-conversation-history-reader.test.ts",
+        "src/adapters/claude-code/claude-code-native-history-source.test.ts",
+        "src/adapters/claude-code/platform/claude-code-windows-ci.integration.test.ts",
+        "src/platform/windows-native-claude-code.integration.test.ts",
+        "src/adapters/agent-connector/agent-connector-binding.integration.test.ts",
+        "src/adapters/agent-connector/agent-connector-gap-projection.test.ts",
+        "src/adapters/loopback-http/agent-connector-routes.test.ts",
+        "src/adapters/sqlite/judgment-feedback.integration.test.ts",
+        "src/architecture/p2-agent-adapter-boundaries.test.ts",
+        "src/architecture/import-cycles.test.ts",
+        "src/modules/context/global-context.test.ts",
+        "src/main.test.ts"
+      ]
+    ]
+  },
+  {
+    "cell": "cline",
+    "suite": "cline",
+    "commands": [
+      [
+        "--filter",
+        "@sapilume/cline-connector",
+        "test:coverage"
+      ],
+      [
+        "--filter",
+        "@sapilume/core",
+        "exec",
+        "vitest",
+        "run",
+        "--coverage",
+        "--maxWorkers=2",
+        "--testTimeout=30000"
+      ]
+    ]
+  },
+  {
+    "cell": "codex",
+    "suite": "codex",
+    "commands": [
+      [
+        "--filter",
+        "@sapilume/codex-connector",
+        "test"
+      ],
+      [
+        "--filter",
+        "@sapilume/core",
+        "exec",
+        "vitest",
+        "run",
+        "src/adapters/codex/codex-cli-process.test.ts",
+        "src/adapters/codex/codex-agent-catalog.integration.test.ts",
+        "src/adapters/codex/codex-conversation-history-reader.test.ts",
+        "src/adapters/codex/codex-native-history-source.test.ts",
+        "src/adapters/codex/codex-rollout-history-source.test.ts",
+        "src/adapters/codex/codex-session-end-watcher.test.ts",
+        "src/adapters/codex/codex-platform-policy.test.ts",
+        "src/adapters/codex/platform/windows-codex-probe.test.ts",
+        "src/adapters/codex/platform/windows-process-identity.test.ts",
+        "src/adapters/codex/codex-app-server-thread-client.test.ts",
+        "src/adapters/codex/codex-app-server-real.integration.test.ts",
+        "src/adapters/codex/codex-plugin-probe.test.ts",
+        "src/adapters/codex/codex-plugin-installer.test.ts",
+        "src/adapters/codex/codex-windows-ci.integration.test.ts",
+        "src/platform/windows-native-codex.integration.test.ts",
+        "src/adapters/agent-connector/agent-connector-binding.integration.test.ts",
+        "src/adapters/agent-connector/agent-connector-gap-projection.test.ts",
+        "src/adapters/loopback-http/agent-connector-routes.test.ts",
+        "src/adapters/sqlite/judgment-feedback.integration.test.ts",
+        "src/architecture/p2-agent-adapter-boundaries.test.ts",
+        "src/architecture/import-cycles.test.ts",
+        "src/modules/context/global-context.test.ts"
+      ]
+    ]
+  },
+  {
+    "cell": "hermes",
+    "suite": "hermes",
+    "commands": [
+      [
+        "--filter",
+        "@sapilume/hermes-connector",
+        "test:coverage"
+      ],
+      [
+        "--filter",
+        "@sapilume/core",
+        "exec",
+        "vitest",
+        "run",
+        "--coverage",
+        "--maxWorkers=2",
+        "--testTimeout=30000"
+      ]
+    ]
+  },
+  {
+    "cell": "openclaw",
+    "suite": "openclaw",
+    "commands": [
+      [
+        "--filter",
+        "@sapilume/openclaw-connector",
+        "test:coverage"
+      ],
+      [
+        "--filter",
+        "@sapilume/core",
+        "exec",
+        "vitest",
+        "run",
+        "--coverage",
+        "--maxWorkers=2",
+        "--testTimeout=30000"
+      ]
+    ]
+  },
+  {
+    "cell": "opencode",
+    "suite": "opencode",
+    "commands": [
+      [
+        "--filter",
+        "@sapilume/opencode-connector",
+        "test:coverage"
+      ],
+      [
+        "--filter",
+        "@sapilume/core",
+        "exec",
+        "vitest",
+        "run",
+        "--coverage",
+        "--maxWorkers=2",
+        "--testTimeout=30000"
+      ]
+    ]
+  }
+]
+```
+
+阶段入口分别为锁定wrapper的install --frozen-lockfile、check:p2-windows-shared-preflight、playwright install chromium、原install-p2-windows-agent.mjs和check:p2-windows-ci <suite>。每阶段由原`p2-windows-cell-process-owner.ps1`管理，末尾由原finalizer验证清理。原阶段deadline（ms）为`{"install":600000,"preflight":2700000,"browser":600000,"agent":900000,"suite":2700000}`；四个Agent的完整Core coverage保留maxWorkers=2、testTimeout=30000及35分钟命令上限，其他原命令参数不改。
+
+原生安装预期身份来自C9 installer，实际版本、安装树与原生handoff由各suite重新验证：
+
+```json
+[
+  {
+    "suite": "claude-code",
+    "identity": {
+      "suite": "claude-code",
+      "executable": "claude.exe",
+      "sourceIdentity": "Anthropic/claude-code@2.1.231",
+      "inventoryDigest": "ee278da49e88fa9ad3085b37371ff070bab615d05eba2578b2ff3783b65e04fb"
+    }
+  },
+  {
+    "suite": "codex",
+    "identity": {
+      "suite": "codex",
+      "executable": "codex.cmd",
+      "sourceIdentity": "@openai/codex@0.146.0",
+      "inventoryDigest": "bcb7ccb97d355e3f31a044451e575596ce0cde0f07ddad0f31216207119053cb"
+    }
+  },
+  {
+    "suite": "openclaw",
+    "identity": {
+      "suite": "openclaw",
+      "executable": "openclaw.cmd",
+      "sourceIdentity": "openclaw@2026.9.4",
+      "inventoryDigest": "6bcc7d04f043fe4db378f82a05ab7c514ec6fa94e6bc0da8cc622e0b48f0b9de"
+    }
+  },
+  {
+    "suite": "hermes",
+    "identity": {
+      "suite": "hermes",
+      "executable": "hermes.exe",
+      "sourceIdentity": "f8f43c95237ca26f935be7b2d7ec41080837457d",
+      "inventoryDigest": "a2fb2a71340082a66db0b3e15d8867520ed94c79d546a5329e3649883f9ad8d5"
+    }
+  },
+  {
+    "suite": "opencode",
+    "identity": {
+      "suite": "opencode",
+      "executable": "opencode.cmd",
+      "sourceIdentity": "opencode-ai@1.18.18",
+      "inventoryDigest": "0f8b4e08c87aa5e1b94a445902fb8158d67051bc83ba66d753bfc4f34145e850"
+    }
+  },
+  {
+    "suite": "cline",
+    "identity": {
+      "suite": "cline",
+      "executable": "cline.cmd",
+      "sourceIdentity": "cline@3.0.61",
+      "inventoryDigest": "774d45df6d059cbc28da5876de4dd51392dc902d8d7b5553a565d7ccd0b19d75"
+    }
+  }
+]
+```
+
+任务调用脚本SHA-256：
+
+- `windows-r2-cell.ps1`：`31f4b8c808ecf8b03e19e458f882352ad93c134c7e8f0cb25fa7665bbbd86070`。
+- `run-windows-r2.ps1`：`10c2c2cb33b537af59715b826b59496dedc942987cea8d45b9ec5855c2c9b65a`。
+
+执行前在main提交本运行头，再把受测checkout分离到干净C9；文档提交不进入受测代码。R2开始后不改源码、测试、参数或阈值，不重试挑绿；先完整结算PASS/RED/具有失败前置的BLOCKED及独立余项，再集中处理必要修复。原生六Agent必须实际完成P5 ContextPack→Exposure→handoff；Web单独验证受控render。通过专项、版本探测或历史C8结果均不能代签。
+
+本段尚无R2终态。R1及各开发回归失败保持原样；其他平台、远程provider、真实用户、push、cutover和release均有各自独立边界。
