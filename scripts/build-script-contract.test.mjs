@@ -30,6 +30,7 @@ test('P4 and P5 performance use the existing root and browser gates without drop
     'pnpm build && pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p4-evolution.test.ts',
   );
   assert.deepEqual(scripts['test:performance'].split(' && '), [
+    'node scripts/check-root-test-prerequisites.mjs performance',
     'pnpm test:performance:p1-global',
     'pnpm test:performance:p2-consolidation',
     'pnpm test:performance:p2-hybrid',
