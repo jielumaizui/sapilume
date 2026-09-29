@@ -1521,3 +1521,25 @@ Source首启动12秒是本轮新出现的异常，远超此前1962—2084ms的�
 执行前在main提交本运行头，再把受测checkout分离到干净C9；文档提交不进入受测代码。R2开始后不改源码、测试、参数或阈值，不重试挑绿；先完整结算PASS/RED/具有失败前置的BLOCKED及独立余项，再集中处理必要修复。原生六Agent必须实际完成P5 ContextPack→Exposure→handoff；Web单独验证受控render。通过专项、版本探测或历史C8结果均不能代签。
 
 本段尚无R2终态。R1及各开发回归失败保持原样；其他平台、远程provider、真实用户、push、cutover和release均有各自独立边界。
+
+### 17.50 C9 Windows x64 R2 本机九项终态（2026-09-29）
+
+在Windows 10 Pro 22H2（build 19045.6466）x64上，以干净产品候选`2b0ba3ff2264758d7c49151a4b011797d67c3e36`（tree`bced82718c962692364baa1463c1c997778fbf61`，C9）和干净蓝图输入`e36c892caf20ef72856b756b99abd937fe69ad14`（B1）执行§17.49冻结的R2。运行头的产品仅文档提交为`823b433db822ffcf4fe357e445607b2a6dd41275`；受测checkout在整个R2期间分离并保持C9，未修改源码、测试、参数或阈值。实际运行从2026-09-29 12:40:36至14:59:21（UTC+08:00），没有重试拼接。
+
+| Windows逻辑项 | 现役suite | R2结果 |
+| --- | --- | --- |
+| shared-preflight | shared-preflight | PASS |
+| core-lifecycle-search-safety | core-lifecycle | PASS |
+| control-center-render-a11y | core-lifecycle | PASS |
+| Claude Code | claude-code | PASS |
+| Codex | codex | PASS |
+| OpenClaw | openclaw | PASS |
+| Hermes | hermes | PASS |
+| OpenCode | opencode | PASS |
+| Cline | cline | PASS |
+
+原八suite的32个安装、预检/浏览器、原生Agent、测试与finalizer阶段全部PASS：`32 PASS / 0 RED / 0 BLOCKED`。共享前置返回`P2_WINDOWS_SHARED_PREFLIGHT_RESULT_V1 / PASS`；七个suite均返回`P2_WINDOWS_CI_SUITE_RESULT_V1 / PASS`。Core suite中的Core与Control Center分别对应上表两项逻辑分母，portable、lifecycle、restore、package、diagnostics尾项也执行完毕。六个Agent均经隔离安装和现役native handoff/Core测试；八份finalizer均为`requiredStagesComplete=true`、`cleanupStatus=PASS`、`activeProcessCount=0`，所有阶段owner收据的哈希与原文件吻合。R2后在C9/B1上重跑canonical standing，41/41检查器测试及最终standing均PASS。
+
+完整本机日志、各阶段/进程owner与工具链回执、浏览器回执、九项映射和逐文件哈希保存于`C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-C9-R2-evidence.zip`（SHA-256`f569dc1efa8c6aa562969e0c0e1e0f8f2227e9168d8c44dbd807f94e49263b7b`，107个已复核条目）。其中`windows-r2-audit.json`的单独SHA-256为`ac6baa02eddc8833ce383281268e9f629b98e39c4e7e0f8fc7fd28be741e6e79`。候选前完整本地回归证据仍见§17.48及`P5-09-Windows-batch6-候选前回归证据.zip`，其15/16主门中唯一RED是B1投影前的exact-HEAD standing身份；投影后已单独复验PASS。该轮性能15/15叶PASS，三处Windows容差均未决定该轮PASS；此前12秒首次启动异常没有在该轮重现，其精确原因仍未确认，不能把本次平台PASS描述为该异常的因果修复。
+
+**结论：P5-09在本机Windows 10 x64的九项平台子分母同候选9/9 PASS。** 本段是C9受测事实的后继文档记录，不是新的受测产品候选。P5-09聚合与当前C9的其他平台、远程及真实用户轨仍为`IN_PROGRESS`或各自未授权状态；C8的Mac/模型结果保持历史SHA绑定。未push、未做hosted CI、cutover或release。
