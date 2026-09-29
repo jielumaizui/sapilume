@@ -1,4 +1,4 @@
-import { vi } from 'vitest';
+import { type Mock, vi } from 'vitest';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import type { CoreStack } from '../composition/core-stack.js';
 import type { WindowsDatabaseRetirementReceipt } from '../composition/windows-core-stack-lifecycle.js';
@@ -24,6 +24,29 @@ export interface StackFixture {
   readonly record: ReturnType<typeof vi.fn>;
   readonly resolve: ReturnType<typeof vi.fn>;
   readonly openAttention: ReturnType<typeof vi.fn>;
+}
+
+type RestoreSwitchMocks = { [Key in keyof WindowsOnlineRestoreSwitchPort]: Mock<WindowsOnlineRestoreSwitchPort[Key]> };
+
+interface WindowsRestoreHarness {
+  readonly routes: ReturnType<typeof createWindowsOnlineBackupRestore>;
+  readonly restoreSwitch: RestoreSwitchMocks;
+  readonly old: StackFixture;
+  readonly candidate: StackFixture;
+  readonly fallback: StackFixture;
+  readonly oldDatabase: DatabaseFixture;
+  readonly candidateDatabase: DatabaseFixture;
+  readonly fallbackDatabase: DatabaseFixture;
+  readonly stagedDatabase: DatabaseFixture;
+  readonly staged: never;
+  readonly cleanupStaged: Mock;
+  readonly buildStack: Mock<(database: SqliteDatabase) => CoreStack>;
+  readonly prepareLiveStackPublication: Mock<(stack: CoreStack) => () => void>;
+  readonly publishLiveStack: Mock;
+  readonly invalidateTickets: Mock;
+  readonly retainRetirementTarget: Mock;
+  readonly retainRetiredDatabaseArtifact: Mock;
+  readonly scheduleFailClosedShutdown: Mock;
 }
 
 function closedWriteAheadLog(checkpointOutcome: 'DRAINED' | 'QUIESCED') {
@@ -131,7 +154,7 @@ export function failedRetirement(phase: 'OWNER_CLEANUP_PENDING' | 'CHECKPOINT_DR
   };
 }
 
-export function createWindowsRestoreHarness() {
+export function createWindowsRestoreHarness(): WindowsRestoreHarness {
   const oldDatabase = databaseFixture();
   const candidateDatabase = databaseFixture();
   const fallbackDatabase = databaseFixture();
