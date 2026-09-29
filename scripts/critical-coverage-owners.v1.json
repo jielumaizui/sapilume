@@ -83,6 +83,17 @@
       }
     ]
   },
+  "apps/control-center/src/features/diagnostics/DiagnosticActivityInspectorContent.tsx": {
+    "sourceSha256": "f62bdc09e26d92549dd1adfde1c140330751b4beeeebe1e518891cf6dfbd8e4a",
+    "evidence": [
+      {
+        "path": "tests/e2e/control-center-operations.spec.ts",
+        "assertionMarkers": [
+          "await expect(activityInspector.getByText('NEEDS_ATTENTION_DISMISSED', { exact: true })).toBeVisible();"
+        ]
+      }
+    ]
+  },
   "apps/control-center/src/features/diagnostics/DiagnosticsPanels.tsx": {
     "sourceSha256": "fa00a7e1b353e50157f3aaa434699a7162d0c46e74d3432051324d030bbb1c9a",
     "evidence": [
@@ -282,6 +293,17 @@
       }
     ]
   },
+  "apps/core/src/adapters/sqlite/evolution-repository-decision-support.ts": {
+    "sourceSha256": "5a42a84d73c260b154da6f509c9a074c28e0da5a06d2d5fbd847468a917878d4",
+    "evidence": [
+      {
+        "path": "apps/core/src/adapters/sqlite/judgment-feedback.integration.test.ts",
+        "assertionMarkers": [
+          "expect(core.stack.evolution.activeDecisionSupportDelivery(nowMs)).toMatchObject({"
+        ]
+      }
+    ]
+  },
   "apps/core/src/candidate-attestation-main.ts": {
     "sourceSha256": "b9ca14b9e26f9b07e31c956ae9555b6c332c8cf82092d8355f51a61559cd7703",
     "evidence": [
@@ -342,6 +364,17 @@
         "assertionMarkers": [
             "expect(committed.outcome).toBe('COMMITTED');",
             "expect(locatorRows(database)).toHaveLength(5);"
+        ]
+      }
+    ]
+  },
+  "apps/core/src/support/external-search-scope-digest.ts": {
+    "sourceSha256": "5e698a33f63a4f00845228704a56f8f55d819c4c1c76bb5b716d8bf03c89b42d",
+    "evidence": [
+      {
+        "path": "apps/core/src/adapters/loopback-http/judgment-routes.test.ts",
+        "assertionMarkers": [
+          "expect(() => core.stack.externalSearchAuthorization.read()).toThrow('EXTERNAL_SEARCH_AUTHORIZATION_CORRUPT');"
         ]
       }
     ]
