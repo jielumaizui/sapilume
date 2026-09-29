@@ -22,12 +22,14 @@ E2E 主浏览器使用 Playwright Chromium，两条真实缩放路径使用已�
 NODE_ARCHIVE=/absolute/path/to/node-v24.19.0-darwin-arm64.tar.xz
 PNPM_ARCHIVE=/absolute/path/to/pnpm-10.30.3.tgz
 HEADERS_ARCHIVE=/absolute/path/to/node-v24.19.0-headers.tar.gz
-node scripts/bootstrap-node-toolchain.mjs --archive "$NODE_ARCHIVE" --pnpm-archive "$PNPM_ARCHIVE"
+COLD_ROOT=/absolute/path/to/isolated-cold-run
+mkdir -p "$COLD_ROOT/home" "$COLD_ROOT/cache" "$COLD_ROOT/store"
+HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" node scripts/bootstrap-node-toolchain.mjs --archive "$NODE_ARCHIVE" --pnpm-archive "$PNPM_ARCHIVE"
 LOCKED_NODE="$PWD/.sapilume-toolchains/node-v24.19.0-pnpm-10.30.3-darwin-arm64/runtime/bin/node"
-"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" --allow-frozen-lockfile-fetch -- install --frozen-lockfile
+HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" --allow-frozen-lockfile-fetch -- install --frozen-lockfile --store-dir "$COLD_ROOT/store"
 codex --version # PATH 上须有 Codex CLI >= 0.142.0；Core 原生安装测试只使用隔离 CODEX_HOME
-"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test
-"$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test:performance
+HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test
+HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" "$LOCKED_NODE" scripts/run-locked-pnpm.mjs --node-archive "$NODE_ARCHIVE" --node-headers-archive "$HEADERS_ARCHIVE" -- run test:performance
 ```
 
 根 `test` 和 `test:performance` 在构建或子门开始前检查这些前置；缺失时单次报 `ROOT_TEST_PREREQUISITE_BLOCKED`。运行根 `test` 时不要全局设置 `SAPILUME_NO_AUTO_OPEN=1`，它会改变自动打开测试的预期；E2E fixture 会自行设置隔离值。Core 的 workspace 包不声明 `sapilume` pnpm bin；开发命令直接使用下文的 `node apps/core/dist/main.js`，安装后的稳定入口由安装生命周期管理。
