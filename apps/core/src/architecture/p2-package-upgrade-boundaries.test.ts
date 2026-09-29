@@ -25,10 +25,9 @@ describe('P2-06F package upgrade owner boundaries', () => {
   it('keeps the isolated signer/policy/path harness outside production composition and package exports', () => {
     const packageJson = JSON.parse(readFileSync(join(repoRoot, 'apps', 'core', 'package.json'), 'utf8')) as {
       exports: Record<string, unknown>;
-      bin: Record<string, string>;
     };
     expect(Object.keys(packageJson.exports).some((key) => /package|upgrade|trust/iu.test(key))).toBe(false);
-    expect(Object.values(packageJson.bin).some((path) => /test-support|isolated-package/iu.test(path))).toBe(false);
+    expect(packageJson).not.toHaveProperty('bin');
     const offenders = productionSources(coreSource).filter((path) => /from ['"][^'"]*test-support\/isolated-package-upgrade/u.test(readFileSync(path, 'utf8')));
     expect(offenders).toEqual([]);
     expect(productionSources(coreSource).filter((path) => readFileSync(path, 'utf8').includes('PUBLIC_TEST_VECTOR_NOT_A_TRUST_KEY'))).toEqual([]);
