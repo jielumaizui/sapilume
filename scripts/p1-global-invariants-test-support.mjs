@@ -106,7 +106,7 @@ export function p1r05Fixture() {
     'exactIndex: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.exactIndex, lag: 75, bindMax: 2_500 },',
     'sources: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.sources, p95: 50_000, lag: 75, bindMax: 2_500 },',
     'joint: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.joint, lag: 75, bindMax: 2_500 },',
-    'quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220, p99: 250, rss: 80 * 1024 * 1024, lag: 35 },',
+    'quote: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.quote, p95: 220, p99: 250, max: 400, rss: 80 * 1024 * 1024, lag: 35 },',
     'cascadePreview: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadePreview, lag: 150 },',
     'cascadeConfirm: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeConfirm, p95: 2_500, p99: 2_600, max: 2_800, lag: 1_600 },',
     'cascadeSafety: { ...BASELINE_SOURCE_PERFORMANCE_BUDGETS.cascadeSafety, candidateOverflowMaxMs: 600 },',

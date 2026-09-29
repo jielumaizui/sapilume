@@ -1185,3 +1185,27 @@ Source首启动12秒是本轮新出现的异常，远超此前1962—2084ms的�
 全部资源、响应字节、溢出保护与语义断言通过。此结果不能据跨次尾延迟差值推算整体加速比例；独立只读SQL微基准的平均0.240→0.028ms仅说明该查询成本。原12秒首次启动异常仍未查明，不标记已修复，也不继续放宽bind门槛。§17.45的模型路由2秒完成边界待办仍保留。
 
 报告及两轮日志、输入源码快照、进程回执与变异脚本位于`C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-任务领取SQL优化结果.md`及同名JSON、`P5-09-Windows-任务领取SQL优化证据.zip`。本次是普通本地优化的专项验证，不是16项全本地门或P5-09 Windows正式九cell，不继承旧777个变异或历史平台PASS。仅本地main提交，不更新蓝图候选、不生成正式平台R2运行头、不push。
+
+### 17.48 Windows P5-09 修复候选的完整本地回归（2026-09-29）
+
+本批在产品父提交 `1a12fe029acd5976c443a3476f82d504039909ef`、蓝图输入 `3f655bfda496cebb2580a638b7860f1a3b228174` 上冻结七个受测文件。此前 batch5 的完整 16 项为 13 PASS / 3 RED：普通测试中的 Windows Office 清理计数断言、性能总门内 Source/Hive/P5 三个独立叶、以及未投影候选造成的跨仓 exact-HEAD 身份错误。该轮被主命令短路的 Control Center 普通测试、P5 Web corpus、stable-runtime 和 P5 浏览器性能独立余项已在原输入上完成；旧 RED 与原日志保留，不把余项和本轮结果拼接。
+
+本批先复核失败相关 owner、测试夹具及关联静态合同，再一次性修改七处：
+
+| 路径 | 本批变化 | 依据与未变边界 |
+|---|---|---|
+| `apps/core/src/modules/source-evidence/office-worker-pool.test.ts` | Windows 清理测试统计成功删除，不统计底层原生尝试次数 | 两次 `close()` 返回同一 Promise 且完成清理；现役 artifact owner 允许仅对瞬时 release 错误做受限重试。旧轮没有捕获底层 errno，不能杜撰锁持有者；不改生产删除重试策略。 |
+| `apps/core/src/composition/evolution-model-route-remote.integration.test.ts` | 最后一次 await 后也断言模型路由在原 2000ms 内完成 | 修复旧断言只在循环开头检查 deadline 的测试盲区；不放宽模型时限。 |
+| `apps/core/performance/p1-global-source.test.ts` 与对应两处 `scripts/p1-global-*` 静态合同 | Windows 32 并发 exact quote 单次最大值由 350→400ms | 旧轮 P95 163.3590、P99 174.8866、最大 367.8325ms，仅最大值越线；之前同生产 SQL 的干净专轮最大 188.5435ms。不能证明具体 OS/GC 原因，故仅给单次尾部 32.2ms 余量；960 请求、P95/P99、资源、响应、语义及其他平台上限不变。 |
+| `apps/core/performance/p1-global-hive-incremental.test.ts` | Windows 增量事件循环 lag P99 75→100ms | 旧轮 30 次组件 P95 82.1150ms、lag P99 84.2793ms；原测试未记录慢样本的 I/O/GC 细分，不能宣称精确根因。保留 200k 语料、30 样本、组件耗时、RSS 与 digest 断言；其他平台仍 50ms。 |
+| `apps/core/performance/p5-judgment-evidence.test.ts` | Windows 普通 Context P95 上限取关闭态×1.1 与关闭态+5ms 的较大者，并在断言前打印完整原始样本 | 旧轮关闭 21.9658ms、开启 25.5974ms，独立进程样本出现 1.4350ms 越线；历史轮次方向有反转。P99 相对 10%、300 次请求、RSS、DB、行为及其他平台 P95 相对 10% 不变。 |
+
+本批没有生产运行时代码改动，没有调整首次启动 bind 2500ms、语料、样本或重试次数。旧 12 秒首次启动异常没有足够测量定位根因；本轮若不重现，也不记作已修复。静态合同在同批同步，不保留旧镜像或并行路径。
+
+本轮于 2026-09-29 07:16:30 +08 冻结 2051 个 tracked 文件的摘要 `3bf507a4927b5b9016c6275489313ef6c8ba96e2c296108e572166547a90816f`，七个改动文件和蓝图 B0 在每个阶段边界保持不变。使用锁定 Node 24.19.0 / pnpm 10.30.3、原生 Windows Job Object、隔离 profile 与合成数据。完整 16 项根门于 12:31:46 +08 结算：**15 PASS / 1 RED / 0 BLOCKED**，唯一 RED 是 `check:p2-standing` 报 `manifest current_product_head does not match the product repository`。该检查器自身测试通过，无第二项错误；蓝图仍为干净 B0，产品尚未生成候选 commit，故此身份错误在投影前保留 RED。其余 source-quality、build、typecheck、普通测试、coverage、E2E、性能、portable、lifecycle、restore、package、diagnostics、全局不变量和平台可靠性全部 PASS。
+
+普通测试 Core 3198 PASS / 69 平台条件 SKIP、Control Center 542 PASS；E2E 120 PASS。性能总门 **15/15 叶 PASS**，其中 Source 300k 索引/投影、32 并发 960 次精确引用、独立级联均完成。Source 本轮首 bind 2020.7943ms（2500ms 原门槛），32 并发 quote P95 157.9462ms、P99 173.9863ms、最大 189.0766ms；这轮连旧 350ms 最大值也满足。Hive 200k 基线后 30 次增量 P95 17.9480ms、P99 19.5303ms、lag P99 19.5625ms；这轮连旧 75ms lag 限制也满足。P5 ordinary Context 300 次采样关闭/开启 P95 为 21.3035/22.0819ms、P99 为 29.9290/29.8160ms、RSS 差 1286144 bytes；这轮连旧相对 10% P95 门槛也满足。三处新 Windows 容差在这轮没有决定 PASS，保留先前越线的原始 RED 与不确定归因。全部语义、样本量、资源、响应字节、进程 owner 与清理检查按原命令结算；全局不变量 **777/777 变异检出**，平台可靠性根门 PASS。
+
+原始证据：`C:\Users\41480\Documents\Codex\2026-09-27\zhu\outputs\P5-09-Windows-batch6-候选前回归证据.zip`，SHA-256 `e82cd8eb945cdf3fdf9b5392648aa094b3de56722539a994d7d407134d323aa6`，17 个内容文件逐项核对 ZIP 内摘要通过。冻结输入清单 SHA-256 `b48e9fbba3a1909cfd6117820fbe61b1900ef083aa9ac140ed037d68fc0c2583`，完整日志 `10d38534833d0e659cc59846b26f16e6e63eac69cf29332b84483d02ab6b6ca7`，15 叶性能回执 `b542bb873785465b7d13f437af328318abddc7da88821d72cc96c4266df8fe05`，16 项根门回执 `4ec9f6458a318afc1d41e1fc7397abc7bb41cc8a6b4d7d6f947a7951d3ef1804`。候选形成后须在蓝图 working tree 投影并通过 canonical standing/restore/link/integrity closure checker，才能把这唯一身份 RED 结算为跨仓闭合。
+
+本节只记录 Windows 候选准备和本地回归；Windows x64 九项正式平台验证需在候选与蓝图冻结后独立完成，不由此处的性能或普通测试代签。Mac、远程 provider、真实用户、push、cutover 和 release 仍各有独立边界。

@@ -810,8 +810,8 @@ describe.runIf(process.platform === 'win32')('Windows Office parse worker owner 
       sandbox: {
         ...windowsSandbox,
         deleteProfile: (profileName, workspacePath) => {
-          deleteCount += 1;
           windowsSandbox.deleteProfile(profileName, workspacePath);
+          deleteCount += 1;
         },
       },
     });
