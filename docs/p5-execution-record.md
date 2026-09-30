@@ -1696,3 +1696,9 @@ Claude Code、Cline、Hermes 在该行为提交中的 reader version 分别前�
 ### 17.64 L-01 Cline 中间可见文字缺口（2026-10-01）
 
 复审 §17.63 的工具循环处理时，发现助手 `tool_use` 消息也可能含 `text` 内容。如果整条跳过，会静默丢失可见中间文字。行为提交 `44a34078` 在同一 Cline reader 中只为**有非空可见文字的工具调用**写入零事件的 `UNAVAILABLE` range，原因 `CLINE_MESSAGES_INTERMEDIATE_TEXT_UNAVAILABLE`；纯工具载荷仍不当作用户消息，终答保持原用户轮次 ID 和可导入状态。界面提供中英文缺口说明。由于范围集合发生变化，Cline reader version 从 `300_056` 前进到 `300_057`，旧非空流继续按 §17.63 的漂移边界拒绝静默混用。Cline reader 7/7、SourceEvidence 工具循环跨层对账 1/1、Web 历史模型 3/3、Core/Web strict 类型、5 个改动文件 Biome 和 diff 检查均通过；完整根门与新候选正式平台实测仍未运行。
+
+### 17.65 旧历史流拒绝路径的终态和界面（2026-10-01）
+
+行为提交 `c36542b6` 在现役 SourceEvidence owner 中将 reader 版本核对移到重启发现的 cursor/generation 变更之前；旧版本缺失或身份不符时抛 `CONVERSATION_HISTORY_READER_DRIFT`，不改流状态或范围。新导入申请、压缩预览创建/确认在生成操作或解除确认门之前做同样核对；已排队的旧操作若在升级后失去 reader，一次失败即进入 `FAILED` 并释放未导入范围，不烧完无意义重试。会话/范围发现 HTTP 边界把该冲突作为 409 返回，Control Center 提示旧范围暂不能安全同步、既有内容保留且实时采集继续。它是防止错误迁移和无终态重试的闭合，**不构成**旧非空流的数据身份迁移。
+
+定向 SourceEvidence 版本/排队操作 2/2、HTTP 旧流重启冲突 1/1、Web 错误文案 7/7、Core/Web strict 类型、改动文件 Biome 和 diff 检查通过。第一次 HTTP 定向测试因测试对错误包体层级的预期写错而失败，改为现役 `{error:{code}}` 合同后复测通过；产品路由本身返回了预期 409。当前用户数据库未获读取授权，旧非空流数量与是否需要真实迁移仍未知；完整根门、Mac 新候选九项、真实公网与远程/用户分母未由本段代签。Windows 实机按用户要求暂缓。
