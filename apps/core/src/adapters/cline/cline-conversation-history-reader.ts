@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { HISTORY_EVENT_PAGE_MAX_BYTES, type ConversationHistoryEvent } from '../../modules/source-evidence/source-conversation-history-contract.js';
+import { type ConversationHistoryEvent, HISTORY_EVENT_PAGE_MAX_BYTES } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
   NormalizedConversationHistoryReader,
   type NormalizedConversationHistorySession,
@@ -68,8 +68,8 @@ export const ClineSessionManifestSchema = z
       .string()
       .min(1)
       .max(16 * 1024),
-    started_at: z.number().finite().nonnegative().optional(),
-    ended_at: z.number().finite().nonnegative().nullable().optional(),
+    started_at: z.iso.datetime().optional(),
+    ended_at: z.iso.datetime().nullable().optional(),
   })
   .passthrough();
 export type ClineMessages = z.infer<typeof ClineMessagesSchema>;

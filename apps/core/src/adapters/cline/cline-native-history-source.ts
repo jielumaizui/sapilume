@@ -78,9 +78,10 @@ export class ClineNativeHistorySource implements ClineHistorySource {
         ids.add(entry.name);
         const manifest = this.manifest(entry.name);
         if (manifest.session_id !== entry.name) throw new Error('CLINE_SESSION_MANIFEST_INVALID');
+        const updatedAt = manifest.ended_at ?? manifest.started_at;
         sessions.push({
           nativeSessionId: entry.name,
-          updatedAtMs: Math.round(manifest.ended_at ?? manifest.started_at ?? 0),
+          updatedAtMs: updatedAt === undefined ? 0 : Date.parse(updatedAt),
         });
       }
     } finally {

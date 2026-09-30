@@ -1,10 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as safeFiles from '@sapilume/agent-connector-bridge/safe-files';
-import { conversationHistoryHarness } from '../../test-support/conversation-history-fixture.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
+import { conversationHistoryHarness } from '../../test-support/conversation-history-fixture.js';
 import { createClineHistoryIntegration } from './cline-history-integration.js';
 import { ClineNativeHistorySource } from './cline-native-history-source.js';
 
@@ -25,7 +25,7 @@ function fixture(): { root: string; sessions: string } {
   const messagesPath = join(sessionDir, 'session-1.messages.json');
   writeFileSync(
     join(sessionDir, 'session-1.json'),
-    JSON.stringify({ session_id: 'session-1', started_at: 1_000, ended_at: 2_000, messages_path: messagesPath }),
+    JSON.stringify({ session_id: 'session-1', started_at: '1970-01-01T00:00:01.000Z', ended_at: '1970-01-01T00:00:02.000Z', messages_path: messagesPath }),
   );
   writeFileSync(
     messagesPath,
@@ -147,6 +147,18 @@ describe('ClineNativeHistorySource', () => {
       ],
     });
   });
+  it('rejects the old numeric timestamp fixture rather than treating it as native Cline 3.0.61 data', async () => {
+    const { sessions } = fixture();
+    writeFileSync(
+      join(sessions, 'session-1', 'session-1.json'),
+      JSON.stringify({
+        session_id: 'session-1',
+        started_at: 1_000,
+        messages_path: join(sessions, 'session-1', 'session-1.messages.json'),
+      }),
+    );
+    await expect(new ClineNativeHistorySource({ sessionsDir: sessions }).listSessions(call())).rejects.toThrow('CLINE_SESSION_MANIFEST_INVALID');
+  });
   it('fails closed for a manifest path escape, unsafe session directory, or cancelled read', async () => {
     const { root, sessions } = fixture();
     writeFileSync(join(sessions, 'session-1', 'session-1.json'), JSON.stringify({ session_id: 'session-1', messages_path: join(root, 'outside.json') }));
@@ -156,7 +168,7 @@ describe('ClineNativeHistorySource', () => {
       join(sessions, 'session-1', 'session-1.json'),
       JSON.stringify({
         session_id: 'session-1',
-        ended_at: 2_000,
+        ended_at: '1970-01-01T00:00:02.000Z',
         messages_path: join(sessions, 'session-1', 'session-1.messages.json'),
       }),
     );

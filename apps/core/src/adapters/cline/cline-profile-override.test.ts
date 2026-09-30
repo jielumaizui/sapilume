@@ -1,4 +1,3 @@
-import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -6,6 +5,7 @@ import { defaultClinePluginDir, defaultClineSessionDir } from '@sapilume/agent-c
 import { CLINE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/cline-connector-extension-contract';
 import { afterEach, describe, expect, it } from 'vitest';
 import { resolveInstallLayout, resolveWindowsInstallLayout } from '../../composition/install-layout.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { ClineNativeHistorySource } from './cline-native-history-source.js';
 import { ClinePluginInstaller } from './cline-plugin-installer.js';
 import { FileClinePluginProbe } from './cline-plugin-probe.js';
@@ -51,7 +51,7 @@ describe('Cline profile override', () => {
     mkdirSync(sessionDir, { recursive: true });
     writeFileSync(
       join(sessionDir, 'session-a.json'),
-      JSON.stringify({ session_id: 'session-a', started_at: 1_000, ended_at: 2_000, messages_path: messagesPath }),
+      JSON.stringify({ session_id: 'session-a', started_at: '1970-01-01T00:00:01.000Z', ended_at: '1970-01-01T00:00:02.000Z', messages_path: messagesPath }),
     );
     writeFileSync(messagesPath, JSON.stringify({ sessionId: 'session-a', messages: [] }));
 
