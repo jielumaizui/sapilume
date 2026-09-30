@@ -1712,3 +1712,9 @@ Claude Code、Cline、Hermes 在该行为提交中的 reader version 分别前�
 沿实时 Agent 接入调用链复核发现：§17.65 的“实时采集继续”此前没有成立。`ensureOpenSession` 在打开/复用实时 session 前先调用历史流观察；旧非空流的 reader 版本冲突会从 `registerHistoryStream` 抛出并挡住该次实时会话。现在仅对实时观察使用 SourceEvidence 的 `observeLiveSession`：新流按现役 reader 注册、旧空流仍按原原子规则升级；同 reader 的旧非空流原样保留、不伪造历史升级，同时允许实时 session 继续。不同 reader 身份或版本倒退仍拒绝。主动历史发现、范围发现和导入继续返回漂移冲突，不读取不可信旧范围。
 
 定向跨层测试先登记有范围的旧版本流，再通过现役 Agent 历史集成观察同一 native session，确认实时 Source revision 提交、旧流和范围字节不变，主动历史发现仍拒绝；不同 reader 身份的观察仍拒绝。Core build、strict typecheck、SourceEvidence/Agent binding/历史路由 74/74、改动文件 Biome 和 diff 检查通过。此修复闭合实时采集被旧历史阻断的回归，旧非空流数据迁移仍待精确分母；Mac 新候选九项与完整根门尚未运行。
+
+### 17.68 L-02 浏览器整链与 L-04 视觉证据采样（2026-10-01）
+
+在隔离工作树用锁定 Node 24 运行 `p5-external-evidence-chain.spec.ts` 定向 Playwright，最终 **1/1 PASS**。首次命令在测试体前因 Core build 清理 `dist/development-executable` 而失败，且缺 `SAPILUME_VERIFIED_NODE_ARCHIVE` 时无法重建稳定运行时；以既有 SHA 校验的 Node 24 归档生成 stable runtime 和开发 executable 后重跑通过。前次失败只归属运行前置，未计业务链 RED 或 PASS；本次不代签完整 E2E。
+
+L-04 的 `control-center-operations.spec.ts` 英文晨光桌面布局矩阵先 **1/1 PASS**，但人工检查其 Garden 截图发现正文发白。页面容器的设计入场动画在 360ms 内由 `opacity: 0` 进入稳定值，测试只等元素可见便截图，采到了动画中间帧；导航栏正常且稳定后的页面对比度正常。测试现等待 `[data-page-stack]` opacity 达到 1 并将鼠标移到中性位置再保存人工证据；同一矩阵重跑 **1/1 PASS**，Garden 1440 截图恢复正常对比度。未改产品视觉或动画，也未把自动截图当作用户视觉签收。长时真实内容与当前用户体验仍需独立证据。

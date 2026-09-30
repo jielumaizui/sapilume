@@ -1,6 +1,5 @@
-import { runE2EWithCleanup } from './process-message';
-import type { CognitionDetailResponse } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
 import type { Page, TestInfo } from '@playwright/test';
+import type { CognitionDetailResponse } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
 import {
   agentCard,
   appendGapMarker,
@@ -24,6 +23,7 @@ import {
   test,
 } from './control-center-fixture';
 import { withOwnedBrowserProfile } from './owned-browser-profile';
+import { runE2EWithCleanup } from './process-message';
 
 test('backup and restore round-trip through the Data & privacy section', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
@@ -527,6 +527,8 @@ async function verifyDesktopLayoutConfiguration(
         // auto-approved visual snapshots.
         const screenshotName = `Garden-${width}-${configuration.locale}-${configuration.theme}.png`;
         const screenshotPath = testInfo.outputPath(screenshotName);
+        await expect(page.locator('[data-page-stack]')).toHaveCSS('opacity', '1');
+        await page.mouse.move(1, 1);
         await page.screenshot({ path: screenshotPath, fullPage: true });
         await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
       }
@@ -555,6 +557,8 @@ async function verifyDesktopLayoutConfiguration(
         await expectLayoutIntegrity(page, `1440/en/dawn${route.path}`);
         const screenshotName = `${route.artifact}-1440-en-dawn.png`;
         const screenshotPath = testInfo.outputPath(screenshotName);
+        await expect(page.locator('[data-page-stack]')).toHaveCSS('opacity', '1');
+        await page.mouse.move(1, 1);
         await page.screenshot({ path: screenshotPath, fullPage: true });
         await testInfo.attach(screenshotName, { path: screenshotPath, contentType: 'image/png' });
       }
