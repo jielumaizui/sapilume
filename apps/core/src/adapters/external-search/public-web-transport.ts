@@ -144,14 +144,7 @@ function canonicalHost(value: string): string {
   return normalized.startsWith('[') && normalized.endsWith(']') ? normalized.slice(1, -1) : normalized;
 }
 
-export async function authorizePublicHttpsUrl(
-  value: string,
-  policy: PublicWebPolicy,
-  resolve: PublicAddressResolver = async (hostname) => {
-    const rows = await nodeLookup(hostname, { all: true, verbatim: true });
-    return rows.flatMap((row) => (row.family === 4 || row.family === 6 ? [{ address: row.address, family: row.family }] : []));
-  },
-): Promise<AuthorizedPublicUrl> {
+function parsePublicHttpsUrl(value: string, policy: PublicWebPolicy): URL {
   let url: URL;
   try {
     url = new URL(value);
@@ -172,6 +165,19 @@ export async function authorizePublicHttpsUrl(
     throw new PublicWebPolicyError('PUBLIC_WEB_URL_REJECTED');
   const allowedHosts = policy.hostAllowlist.map(canonicalHost);
   if (allowedHosts.length > 0 && !allowedHosts.includes(hostname)) throw new PublicWebPolicyError('PUBLIC_WEB_HOST_DENIED');
+  return url;
+}
+
+export async function authorizePublicHttpsUrl(
+  value: string,
+  policy: PublicWebPolicy,
+  resolve: PublicAddressResolver = async (hostname) => {
+    const rows = await nodeLookup(hostname, { all: true, verbatim: true });
+    return rows.flatMap((row) => (row.family === 4 || row.family === 6 ? [{ address: row.address, family: row.family }] : []));
+  },
+): Promise<AuthorizedPublicUrl> {
+  const url = parsePublicHttpsUrl(value, policy);
+  const hostname = canonicalHost(url.hostname);
   const literalFamily = isIP(hostname);
   const addresses: readonly PublicAddress[] =
     literalFamily === 4 || literalFamily === 6 ? [{ address: hostname, family: literalFamily }] : await resolve(hostname);
@@ -184,6 +190,93 @@ export async function authorizePublicHttpsUrl(
     throw new PublicWebPolicyError('PUBLIC_WEB_DNS_REJECTED');
   const selected = addresses[0]!;
   return { url, address: selected.address, family: selected.family };
+}
+
+function isFakeIp(address: PublicAddress): boolean {
+  const value = ipv4Number(address.address);
+  return address.family === 4 && value !== null && ipv4InCidr(value, '198.18.0.0', 15);
+}
+
+async function resolveThroughCloudflare(
+  hostname: string,
+  route: Exclude<PublicWebRoute, { kind: 'DIRECT' }>,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<readonly PublicAddress[]> {
+  const transport = new NodePublicWebTransport(
+    async () => [{ address: '1.1.1.1', family: 4 }],
+    async () => route,
+  );
+  const requests = [
+    { type: 'A', family: 4 },
+    { type: 'AAAA', family: 6 },
+  ] as const;
+  const answerSets = await Promise.all(
+    requests.map(async ({ type, family }) => {
+      const url = new URL('https://cloudflare-dns.com/dns-query');
+      url.searchParams.set('name', hostname);
+      url.searchParams.set('type', type);
+      const response = await transport.request({
+        url: url.href,
+        method: 'GET',
+        headers: { accept: 'application/dns-json' },
+        body: null,
+        maximumResponseBytes: 16 * 1024,
+        timeoutMs,
+        policy: { allowedPorts: [443], hostAllowlist: ['cloudflare-dns.com'] },
+        signal,
+      });
+      if (response.statusCode !== 200 || !response.headers['content-type']?.toLowerCase().startsWith('application/dns-json')) {
+        throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
+      }
+      let result: unknown;
+      try {
+        result = JSON.parse(response.body.toString('utf8'));
+      } catch {
+        throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
+      }
+      if (typeof result !== 'object' || result === null) throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
+      const data = result as { Status?: unknown; Question?: unknown; Answer?: unknown };
+      const recordType = family === 4 ? 1 : 28;
+      const question = Array.isArray(data.Question) ? (data.Question[0] as { name?: unknown; type?: unknown } | undefined) : undefined;
+      if (
+        data.Status !== 0 ||
+        !Array.isArray(data.Question) ||
+        data.Question.length !== 1 ||
+        typeof question?.name !== 'string' ||
+        question.name.replace(/\.$/u, '').toLowerCase() !== hostname ||
+        question.type !== recordType ||
+        (data.Answer !== undefined && !Array.isArray(data.Answer))
+      )
+        throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
+      const addresses: PublicAddress[] = [];
+      for (const answer of (data.Answer ?? []) as unknown[]) {
+        if (typeof answer !== 'object' || answer === null) throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
+        const record = answer as { type?: unknown; data?: unknown };
+        if (record.type !== recordType) continue;
+        if (typeof record.data !== 'string' || isIP(record.data) !== family) throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
+        addresses.push({ address: record.data, family });
+      }
+      return addresses;
+    }),
+  );
+  const addresses = answerSets.flat();
+  if (addresses.length === 0) throw new PublicWebPolicyError('PUBLIC_WEB_DOH_REJECTED');
+  return addresses;
+}
+
+async function withAbort<T>(work: Promise<T>, signal: AbortSignal, abortError: () => Error): Promise<T> {
+  if (signal.aborted) throw abortError();
+  let onAbort: (() => void) | null = null;
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([work, aborted]);
+  } finally {
+    if (onAbort !== null) signal.removeEventListener('abort', onAbort);
+  }
 }
 
 function comparableAddress(address: string): string {
@@ -208,34 +301,23 @@ export class NodePublicWebTransport implements PublicWebTransport {
     const signal = input.signal === undefined ? deadline : AbortSignal.any([input.signal, deadline]);
     const abortError = () => new PublicWebPolicyError(deadline.aborted ? 'PUBLIC_WEB_TIMEOUT' : 'PUBLIC_WEB_ABORTED');
     if (signal.aborted) throw abortError();
-    let onAbort: (() => void) | null = null;
-    const aborted = new Promise<never>((_, reject) => {
-      onAbort = () => reject(abortError());
-      signal.addEventListener('abort', onAbort, { once: true });
-    });
-    let authorized: AuthorizedPublicUrl;
-    try {
-      authorized = await Promise.race([authorizePublicHttpsUrl(input.url, input.policy, this.resolve), aborted]);
-    } finally {
-      if (onAbort !== null) signal.removeEventListener('abort', onAbort);
-    }
-    if (signal.aborted) throw abortError();
-    let routeAbort: (() => void) | null = null;
-    const routeAborted = new Promise<never>((_, reject) => {
-      routeAbort = () => reject(abortError());
-      signal.addEventListener('abort', routeAbort, { once: true });
-    });
-    let route: PublicWebRoute;
-    try {
-      route = await Promise.race([this.route(authorized.url), routeAborted]);
-    } finally {
-      if (routeAbort !== null) signal.removeEventListener('abort', routeAbort);
-    }
-    if (signal.aborted) throw abortError();
+    const url = parsePublicHttpsUrl(input.url, input.policy);
     const forbiddenHeaders = ['cookie', 'proxy-authorization', 'proxy-connection'];
     if (Object.keys(input.headers).some((name) => forbiddenHeaders.includes(name.toLowerCase()))) {
       throw new PublicWebPolicyError('PUBLIC_WEB_HEADER_REJECTED');
     }
+    const route = await withAbort(this.route(url), signal, abortError);
+    const authorized = await withAbort(
+      authorizePublicHttpsUrl(input.url, input.policy, async (hostname) => {
+        const addresses = await this.resolve(hostname);
+        return route.kind !== 'DIRECT' && addresses.length > 0 && addresses.every(isFakeIp)
+          ? await resolveThroughCloudflare(hostname, route, input.timeoutMs, signal)
+          : addresses;
+      }),
+      signal,
+      abortError,
+    );
+    if (signal.aborted) throw abortError();
     return await new Promise<PublicWebTransportResponse>((resolve, reject) => {
       let settled = false;
       const fail = (error: Error): void => {

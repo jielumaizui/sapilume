@@ -17,8 +17,8 @@ function withRobots(request: PublicWebTransport['request']): PublicWebTransport 
 }
 
 describe('GuardedPublicWebFetchAdapter', () => {
-  it('preserves a failed selected proxy diagnostic during robots verification', async () => {
-    const request = vi.fn<PublicWebTransport['request']>().mockRejectedValue(new PublicWebPolicyError('PUBLIC_WEB_PROXY_UNAVAILABLE'));
+  it.each(['PUBLIC_WEB_PROXY_UNAVAILABLE', 'PUBLIC_WEB_DOH_REJECTED'])('preserves %s during robots verification', async (code) => {
+    const request = vi.fn<PublicWebTransport['request']>().mockRejectedValue(new PublicWebPolicyError(code));
     await expect(
       new GuardedPublicWebFetchAdapter({ request }, null).fetch({
         url: 'https://example.com/report.txt',
@@ -28,7 +28,7 @@ describe('GuardedPublicWebFetchAdapter', () => {
         maximumRedirects: 0,
         signal: new AbortController().signal,
       }),
-    ).resolves.toEqual({ outcome: 'FAILED', code: 'PUBLIC_WEB_PROXY_UNAVAILABLE' });
+    ).resolves.toEqual({ outcome: 'FAILED', code });
     expect(request).toHaveBeenCalledOnce();
   });
 

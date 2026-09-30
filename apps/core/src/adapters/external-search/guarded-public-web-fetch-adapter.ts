@@ -164,7 +164,7 @@ export class GuardedPublicWebFetchAdapter {
         signal: input.signal,
       });
     } catch (error) {
-      if (error instanceof PublicWebPolicyError && error.code.startsWith('PUBLIC_WEB_PROXY_')) return { outcome: 'FAILED', code: error.code };
+      if (error instanceof PublicWebPolicyError && /^(?:PUBLIC_WEB_PROXY_|PUBLIC_WEB_DOH_)/u.test(error.code)) return { outcome: 'FAILED', code: error.code };
       return { outcome: 'REJECTED', code: 'ROBOTS_UNVERIFIED' };
     }
     if (robots.statusCode !== 404 && robots.statusCode !== 410 && (robots.statusCode !== 200 || mediaType(robots.headers['content-type']) !== 'text/plain'))

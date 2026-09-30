@@ -67,6 +67,25 @@ function fixture() {
 }
 
 describe('public HTTPS transport pinned peer', () => {
+  it('rejects forbidden headers before selecting a route or resolving DNS', async () => {
+    const resolve = vi.fn(async () => [{ address: '198.18.0.48', family: 4 as const }]);
+    const route = vi.fn(async () => ({ kind: 'DIRECT' as const }));
+    await expect(
+      new NodePublicWebTransport(resolve, route).request({
+        url: 'https://example.com/search',
+        method: 'GET',
+        headers: { Cookie: 'synthetic=1' },
+        body: null,
+        maximumResponseBytes: 1024,
+        timeoutMs: 1000,
+        policy: { allowedPorts: [443], hostAllowlist: ['example.com'] },
+      }),
+    ).rejects.toThrow('PUBLIC_WEB_HEADER_REJECTED');
+    expect(route).not.toHaveBeenCalled();
+    expect(resolve).not.toHaveBeenCalled();
+    expect(httpsRequest).not.toHaveBeenCalled();
+  });
+
   it('re-resolves a same-origin redirect and refuses its second-hop private address before opening a socket', async () => {
     const resolve = vi
       .fn()

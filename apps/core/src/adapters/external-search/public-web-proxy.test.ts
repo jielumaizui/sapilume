@@ -8,6 +8,7 @@ import { macProxyRoute, type PublicWebRoute, systemPublicWebRoute, windowsProxyR
 import { NodePublicWebTransport } from './public-web-transport.js';
 
 const testCertificate = readFileSync(join(import.meta.dirname, '../../../test-fixtures/loopback-https/cert.pem'), 'utf8');
+const cloudflareCertificate = readFileSync(join(import.meta.dirname, '../../../test-fixtures/loopback-https/cloudflare-cert.pem'), 'utf8');
 const testKey = readFileSync(join(import.meta.dirname, '../../../test-fixtures/loopback-https/key.pem'), 'utf8');
 const originalCas = getCACertificates('default');
 const connections = new WeakMap<TcpServer | HttpsServer, Set<Socket>>();
@@ -112,6 +113,93 @@ describe('system public Web proxy selection', () => {
 });
 
 describe('pinned public Web proxy tunnel', () => {
+  it('resolves fake-IP DNS through the selected proxy, pins the public answer, and rejects unsafe answers', async () => {
+    setDefaultCACertificates([...originalCas, testCertificate, cloudflareCertificate]);
+    const queries: string[] = [];
+    let answer = '93.184.216.34';
+    let malformed = false;
+    const dns = await listen(
+      createHttpsServer({ key: testKey, cert: cloudflareCertificate }, (request, response) => {
+        const url = new URL(request.url ?? '/', 'https://cloudflare-dns.com');
+        queries.push(url.searchParams.get('type') ?? '');
+        const type = url.searchParams.get('type') === 'AAAA' ? 28 : 1;
+        response.writeHead(200, { 'content-type': 'application/dns-json' }).end(
+          JSON.stringify({
+            Status: 0,
+            Question: [{ name: malformed ? 'other.example.' : 'localhost.', type }],
+            Answer: type === 1 ? [{ name: 'localhost.', type, data: answer }] : [],
+          }),
+        );
+      }),
+    );
+    let targetRequests = 0;
+    const target = await listen(
+      createHttpsServer({ key: testKey, cert: testCertificate }, async (request, response) => {
+        targetRequests += 1;
+        for await (const _chunk of request) {
+          // Consume the synthetic request body.
+        }
+        response.writeHead(200).end('public result');
+      }),
+    );
+    const connections: string[] = [];
+    const proxy = await listen(
+      createTcpServer((client) => {
+        client.once('data', (header) => {
+          const destination = /^CONNECT (\S+) HTTP\/1\.1/u.exec(header.toString('latin1'))?.[1];
+          if (destination === undefined) return client.destroy();
+          connections.push(destination);
+          const port = destination === '1.1.1.1:443' ? portOf(dns) : destination === '93.184.216.34:443' ? portOf(target) : null;
+          if (port === null) return client.destroy();
+          const upstream = createConnection(port, '127.0.0.1', () => {
+            client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+            client.pipe(upstream).pipe(client);
+          });
+          upstream.on('error', () => client.destroy());
+        });
+      }),
+    );
+    try {
+      const route = { kind: 'HTTP_CONNECT' as const, proxy: new URL(`http://127.0.0.1:${portOf(proxy)}`) };
+      const fakeTransport = new NodePublicWebTransport(
+        async () => [{ address: '198.18.0.48', family: 4 }],
+        async () => route,
+      );
+      await expect(fakeTransport.request(input())).resolves.toMatchObject({ statusCode: 200, body: Buffer.from('public result') });
+      expect(queries).toEqual(['A', 'AAAA']);
+      expect(connections).toEqual(['1.1.1.1:443', '1.1.1.1:443', '93.184.216.34:443']);
+      expect(targetRequests).toBe(1);
+
+      await expect(
+        new NodePublicWebTransport(
+          async () => [{ address: '198.18.0.48', family: 4 }],
+          async () => ({ kind: 'DIRECT' }),
+        ).request(input()),
+      ).rejects.toThrow('PUBLIC_WEB_DNS_REJECTED');
+      await expect(
+        new NodePublicWebTransport(
+          async () => [
+            { address: '198.18.0.48', family: 4 },
+            { address: '127.0.0.1', family: 4 },
+          ],
+          async () => route,
+        ).request(input()),
+      ).rejects.toThrow('PUBLIC_WEB_DNS_REJECTED');
+      expect(queries).toHaveLength(2);
+
+      answer = '127.0.0.1';
+      await expect(fakeTransport.request(input())).rejects.toThrow('PUBLIC_WEB_DNS_REJECTED');
+      expect(targetRequests).toBe(1);
+      malformed = true;
+      await expect(fakeTransport.request(input())).rejects.toThrow('PUBLIC_WEB_DOH_REJECTED');
+      expect(targetRequests).toBe(1);
+    } finally {
+      await close(proxy);
+      await close(target);
+      await close(dns);
+    }
+  });
+
   it('CONNECTs to the authorized IP and verifies the original TLS hostname before sending a body', async () => {
     setDefaultCACertificates([...originalCas, testCertificate]);
     let requestBody = '';

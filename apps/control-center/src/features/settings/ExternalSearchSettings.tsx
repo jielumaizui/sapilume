@@ -1,10 +1,10 @@
-import type { Locale } from '@sapilume/core/user-control-contract';
 import type {
-  ExternalSearchProfileResponse,
-  ExternalSearchAuthorizationResponse,
   ExternalSearchAuthorizationPreconditionsResponse,
+  ExternalSearchAuthorizationResponse,
+  ExternalSearchProfileResponse,
   P5SettingsResponse,
 } from '@sapilume/core/control-center/judgment-contract';
+import type { Locale } from '@sapilume/core/user-control-contract';
 import { useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { judgmentClient } from '../../api/judgment-client';
@@ -199,6 +199,11 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
         {locale === 'zh'
           ? '公开查询会发送给 Tavily；多个 API key 通常共享同一账户额度。不得发送姓名、内部路径、会话内容或原始复盘。'
           : 'Public queries go to Tavily. Multiple API keys usually share one account quota. Never send names, internal paths, session content or raw reviews.'}
+      </p>
+      <p>
+        {locale === 'zh'
+          ? '使用代理或 VPN 时，如果系统 DNS 仅返回 fake-IP，外部搜索和抓取会经已选代理向 Cloudflare 查询目的域名的 DNS 地址；该域名会提供给 Cloudflare。没有代理时使用本机 DNS。'
+          : 'With a proxy or VPN, if system DNS returns only fake IPs, external search and fetching ask Cloudflare for the destination domain’s DNS addresses through the selected proxy. Cloudflare receives that domain. Without a proxy, system DNS is used.'}
       </p>
       <p className={styles.links}>
         <a href="https://app.tavily.com/" target="_blank" rel="noopener noreferrer">

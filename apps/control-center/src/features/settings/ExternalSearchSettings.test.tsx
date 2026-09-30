@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+
+import type { P5SettingsResponse } from '@sapilume/core/control-center/judgment-contract';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { P5SettingsResponse } from '@sapilume/core/control-center/judgment-contract';
 import { ExternalSearchSettings } from './ExternalSearchSettings';
 
 const mocks = vi.hoisted(() => ({
@@ -102,6 +103,8 @@ describe('ExternalSearchSettings', () => {
     mocks.approveExternalSearch.mockResolvedValue({ state: 'ACTIVE', generation: 1 });
     await act(async () => root.render(<ExternalSearchSettings locale="en" settings={settings} />));
     expect(container.textContent).toContain('Saving this setup does not send a request');
+    expect(container.textContent).toContain('external search and fetching ask Cloudflare');
+    expect(container.textContent).toContain('Cloudflare receives that domain');
     expect(container.textContent).toContain('200/month untouchable');
     expect(container.textContent).toContain('2026-09-20 snapshot; recheck it before live use');
     expect(container.textContent).not.toContain('2026-09-22');
