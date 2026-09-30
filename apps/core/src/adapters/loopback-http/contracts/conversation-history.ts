@@ -63,6 +63,7 @@ export const DiscoverConversationHistorySessionsCommandSchema = z
 export const DiscoverConversationHistorySessionsResponseSchema = z
   .object({
     discoveredSessionCount: z.number().int().nonnegative(),
+    readerDriftSessionCount: z.number().int().nonnegative(),
   })
   .strict();
 export type DiscoverConversationHistorySessionsResponse = z.infer<typeof DiscoverConversationHistorySessionsResponseSchema>;

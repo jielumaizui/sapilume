@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { ConversationHistoryRegistrationInvalid } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { CLAUDE_CODE_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
+import { registerDiscoveredHistorySessions } from '../agent-connector/native-history-integration.js';
 import {
   CLAUDE_CODE_HISTORY_READER_ID,
   CLAUDE_CODE_HISTORY_READER_VERSION,
@@ -16,7 +17,7 @@ export interface ClaudeCodeHistoryDiscovery {
     readonly agentRegistrationId: string;
     readonly signal: AbortSignal;
     readonly deadlineAtMs: number;
-  }): Promise<{ readonly discoveredSessionCount: number }>;
+  }): Promise<{ readonly discoveredSessionCount: number; readonly readerDriftSessionCount: number }>;
 }
 
 /** Connects Claude Code's official transcript owner to the SourceEvidence history owner. */
@@ -44,21 +45,22 @@ export function createClaudeCodeHistoryIntegration(input: {
       if (registration?.agentType !== CLAUDE_CODE_AGENT_TYPE || registration.connectorInstallationId === null) {
         throw new ConversationHistoryRegistrationInvalid();
       }
+      const connectorInstallationId = registration.connectorInstallationId;
       const userId = input.userId();
       input.history.assertHistoryReadAuthorized({ userId, agentRegistrationId: discovery.agentRegistrationId });
       const sessions = await reader.listSessions(discovery);
-      for (const session of sessions) {
-        input.history.registerHistoryStream({
+      return registerDiscoveredHistorySessions(
+        input.history,
+        sessions.map((session) => ({
           userId,
           agentRegistrationId: discovery.agentRegistrationId,
-          connectorInstallationId: registration.connectorInstallationId,
+          connectorInstallationId,
           surfaceId: 'tui',
           nativeSessionId: session.nativeSessionId,
           readerId: CLAUDE_CODE_HISTORY_READER_ID,
           readerVersion: CLAUDE_CODE_HISTORY_READER_VERSION,
-        });
-      }
-      return { discoveredSessionCount: sessions.length };
+        })),
+      );
     },
     observeSession(observation) {
       input.history.observeLiveSession({

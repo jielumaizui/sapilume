@@ -66,6 +66,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
   const [selectedStream, setSelectedStream] = useState<StreamState | null>(null);
   const [streamNextCursor, setStreamNextCursor] = useState<string | null>(null);
   const [error, setError] = useState<unknown | null>(null);
+  const [readerDriftSessionCount, setReaderDriftSessionCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<HistoryImportPreviewView | null>(null);
   const [operation, setOperation] = useState<HistoryImportOperationView | null>(null);
@@ -82,6 +83,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
     setBusy(false);
     setPreview(null);
     setOperation(null);
+    setReaderDriftSessionCount(0);
     return () => {
       lifetime.current = null;
       refreshController.current?.abort();
@@ -345,8 +347,10 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
           type="button"
           disabled={busy || agentRegistrationId === ''}
           onClick={() =>
-            void runCommand(async () => {
-              await conversationHistoryClient.discoverSessions(agentRegistrationId);
+            void runCommand(async (owner) => {
+              setReaderDriftSessionCount(0);
+              const result = await conversationHistoryClient.discoverSessions(agentRegistrationId);
+              if (lifetime.current === owner) setReaderDriftSessionCount(result.readerDriftSessionCount);
             })
           }
         >
@@ -354,6 +358,11 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
         </button>
       </div>
       {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
+      {readerDriftSessionCount === 0 ? null : (
+        <p role="status" data-testid="history-reader-drift-sessions">
+          {t('historyReaderDriftDuringDiscovery', locale).replace('{count}', String(readerDriftSessionCount))}
+        </p>
+      )}
       {operation === null ? null : (
         <p role="status" data-testid="history-import-operation">
           {t(historyOperationStateLabelKey(operation.state), locale)}

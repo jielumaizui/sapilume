@@ -231,7 +231,7 @@ describe('conversation history routes', () => {
       body: JSON.stringify({ agentRegistrationId: registration.agentRegistrationId }),
     });
     expect(discovered.status).toBe(200);
-    expect(JSON.parse(discovered.body)).toEqual({ discoveredSessionCount: 1 });
+    expect(JSON.parse(discovered.body)).toEqual({ discoveredSessionCount: 1, readerDriftSessionCount: 0 });
     const listed = await http({
       port: core.port,
       path: `/api/v1/conversation-history/streams?agentRegistrationId=${registration.agentRegistrationId}`,

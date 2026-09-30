@@ -198,7 +198,6 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
     } catch (error) {
       if (error instanceof ConversationHistoryReadUnauthorized) return sendError(reply, 403, error.code);
       if (error instanceof ConversationHistoryRegistrationInvalid) return sendError(reply, 409, error.code);
-      if (error instanceof ConversationHistoryReaderDrift) return sendError(reply, 409, error.code);
       throw error;
     }
   });

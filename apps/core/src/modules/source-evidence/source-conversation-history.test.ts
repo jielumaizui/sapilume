@@ -385,7 +385,7 @@ describe('conversation history discovery', () => {
     expect(populated.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_history_import_operations')?.count).toBe(0);
   });
 
-  it('keeps live capture available when a populated history stream uses an older reader', async () => {
+  it('keeps live capture and new session discovery available when an older history stream cannot migrate', async () => {
     const { database, history, sourceEvidence, drainer } = harness();
     const reader = new SyntheticHistoryReader();
     const stream = registerSyntheticStream(history, reader);
@@ -398,7 +398,7 @@ describe('conversation history discovery', () => {
       surfaceId: 'tui',
       readerId: reader.readerId,
       readerVersion: reader.readerVersion + 1,
-      reader: { listSessions: async () => [{ nativeSessionId: 'session-1' }] },
+      reader: { listSessions: async () => [{ nativeSessionId: 'session-1' }, { nativeSessionId: 'session-2' }] },
       history,
       userId: () => 'user-1',
       registration: () => ({ agentType: 'codex', connectorInstallationId: 'installation-1' }),
@@ -426,7 +426,12 @@ describe('conversation history discovery', () => {
     ).toThrowError(ConversationHistoryReaderDrift);
     await expect(
       integration.discoverSessions({ agentRegistrationId: 'agent-1', signal: new AbortController().signal, deadlineAtMs: Date.now() + 1_000 }),
-    ).rejects.toThrowError(ConversationHistoryReaderDrift);
+    ).resolves.toEqual({ discoveredSessionCount: 2, readerDriftSessionCount: 1 });
+    expect(history.historyStream(stream.historyStreamId)).toEqual(before);
+    expect(history.listHistoryRanges(stream.historyStreamId)).toEqual(ranges);
+    expect(history.listHistoryStreams('user-1')).toEqual(
+      expect.arrayContaining([expect.objectContaining({ nativeSessionId: 'session-2', readerVersion: reader.readerVersion + 1 })]),
+    );
   });
 
   it('settles an already queued import when its reader version is no longer available', async () => {

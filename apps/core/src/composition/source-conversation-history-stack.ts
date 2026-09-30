@@ -1,22 +1,22 @@
-import { createCodexHistoryIntegration } from '../adapters/codex/codex-history-integration.js';
-import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
-import { createClaudeCodeHistoryIntegration } from '../adapters/claude-code/claude-code-history-integration.js';
+import type { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
 import type { ClaudeCodeHistorySource } from '../adapters/claude-code/claude-code-conversation-history-reader.js';
-import { createOpenCodeHistoryIntegration } from '../adapters/opencode/opencode-history-integration.js';
-import type { OpenCodeHistorySource } from '../adapters/opencode/opencode-conversation-history-reader.js';
-import { createHermesHistoryIntegration } from '../adapters/hermes/hermes-history-integration.js';
-import type { HermesHistorySource } from '../adapters/hermes/hermes-conversation-history-reader.js';
-import { createClineHistoryIntegration } from '../adapters/cline/cline-history-integration.js';
+import { createClaudeCodeHistoryIntegration } from '../adapters/claude-code/claude-code-history-integration.js';
 import type { ClineHistorySource } from '../adapters/cline/cline-conversation-history-reader.js';
-import { createOpenClawHistoryIntegration } from '../adapters/openclaw/openclaw-history-integration.js';
+import { createClineHistoryIntegration } from '../adapters/cline/cline-history-integration.js';
+import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
+import { createCodexHistoryIntegration } from '../adapters/codex/codex-history-integration.js';
+import type { HermesHistorySource } from '../adapters/hermes/hermes-conversation-history-reader.js';
+import { createHermesHistoryIntegration } from '../adapters/hermes/hermes-history-integration.js';
 import type { OpenClawHistorySource } from '../adapters/openclaw/openclaw-conversation-history-reader.js';
+import { createOpenClawHistoryIntegration } from '../adapters/openclaw/openclaw-history-integration.js';
+import type { OpenCodeHistorySource } from '../adapters/opencode/opencode-conversation-history-reader.js';
+import { createOpenCodeHistoryIntegration } from '../adapters/opencode/opencode-history-integration.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { ConversationHistoryPorts, ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
 import { ConversationHistoryRegistrationInvalid } from '../modules/source-evidence/source-conversation-history-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
-import type { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
 
 export interface AgentConversationHistoryIntegration {
   readonly agentType: string;
@@ -25,7 +25,7 @@ export interface AgentConversationHistoryIntegration {
     readonly agentRegistrationId: string;
     readonly signal: AbortSignal;
     readonly deadlineAtMs: number;
-  }): Promise<{ readonly discoveredSessionCount: number }>;
+  }): Promise<{ readonly discoveredSessionCount: number; readonly readerDriftSessionCount: number }>;
   observeSession(input: { readonly agentRegistrationId: string; readonly connectorInstallationId: string; readonly nativeSessionId: string }): void;
 }
 
@@ -34,7 +34,7 @@ export interface ConversationHistoryDiscovery {
     readonly agentRegistrationId: string;
     readonly signal: AbortSignal;
     readonly deadlineAtMs: number;
-  }): Promise<{ readonly discoveredSessionCount: number }>;
+  }): Promise<{ readonly discoveredSessionCount: number; readonly readerDriftSessionCount: number }>;
 }
 
 function registrationFor(

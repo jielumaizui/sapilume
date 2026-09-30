@@ -1718,3 +1718,9 @@ Claude Code、Cline、Hermes 在该行为提交中的 reader version 分别前�
 在隔离工作树用锁定 Node 24 运行 `p5-external-evidence-chain.spec.ts` 定向 Playwright，最终 **1/1 PASS**。首次命令在测试体前因 Core build 清理 `dist/development-executable` 而失败，且缺 `SAPILUME_VERIFIED_NODE_ARCHIVE` 时无法重建稳定运行时；以既有 SHA 校验的 Node 24 归档生成 stable runtime 和开发 executable 后重跑通过。前次失败只归属运行前置，未计业务链 RED 或 PASS；本次不代签完整 E2E。
 
 L-04 的 `control-center-operations.spec.ts` 英文晨光桌面布局矩阵先 **1/1 PASS**，但人工检查其 Garden 截图发现正文发白。页面容器的设计入场动画在 360ms 内由 `opacity: 0` 进入稳定值，测试只等元素可见便截图，采到了动画中间帧；导航栏正常且稳定后的页面对比度正常。测试现等待 `[data-page-stack]` opacity 达到 1 并将鼠标移到中性位置再保存人工证据；同一矩阵重跑 **1/1 PASS**，Garden 1440 截图恢复正常对比度。未改产品视觉或动画，也未把自动截图当作用户视觉签收。长时真实内容与当前用户体验仍需独立证据。
+
+### 17.69 L-01 旧流漂移不再阻断其他会话发现（2026-10-01）
+
+复核 §17.67 后发现另一个同根因故障：主动 `discoverSessions` 遍历原生会话时，一个有旧版本范围的 stream 会抛 reader drift，并中断其后尚未登记的新会话。现役 Agent 历史集成共用一个逐会话登记入口；仅对 `ConversationHistoryReaderDrift` 保留旧流并计数，其他错误仍按原入口失败。响应同时返回原生列出的会话数和 reader drift 子集数，Control Center 明示受阻数量并继续列出可用会话。旧范围的发现、预览、导入仍拒绝，不做身份猜测或隐式升级。
+
+定向测试将旧非空流与新 session 放在同一原生发现列表，证实旧流及其范围不变、新 session 登记成功、响应 `2/1`；Web 面板显示受阻数量和新会话，HTTP 正常响应新增零计数字段。Core 首次 build 因新 `map` 回调未保留非空 installation ID 类型而 EXIT 2，捕获局部常量后重跑 EXIT 0；Core 历史/HTTP **61/61 PASS**、Web 面板 **19/19 PASS**、Core/Web strict 类型、11 个改动文件 Biome 与 diff 检查通过。本批仍未迁移旧非空流；当前用户实际旧流数量未获元数据读取授权，完整根门与新候选 Mac 九项待最终稳定候选执行。

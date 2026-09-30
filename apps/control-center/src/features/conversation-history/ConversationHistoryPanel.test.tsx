@@ -214,7 +214,7 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     const oldRefresh = deferred<{ streams: never[]; nextCursor: null }>();
     const newRefresh = deferred<{ streams: [typeof stream]; nextCursor: null }>();
     mocks.conversationHistoryStreams.mockReturnValueOnce(oldRefresh.promise).mockReturnValueOnce(newRefresh.promise);
-    mocks.discoverSessions.mockResolvedValue({ discoveredSessionCount: 1 });
+    mocks.discoverSessions.mockResolvedValue({ discoveredSessionCount: 1, readerDriftSessionCount: 0 });
     mocks.conversationHistoryStream.mockResolvedValue({
       stream,
       ranges: [],
@@ -232,6 +232,22 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     expect(container.textContent).toContain('new-session');
 
     await act(async () => oldRefresh.resolve({ streams: [], nextCursor: null }));
+    expect(container.textContent).toContain('new-session');
+  });
+
+  it('shows reader drift while making newly discovered sessions available', async () => {
+    mocks.conversationHistoryStreams.mockResolvedValueOnce({ streams: [], nextCursor: null }).mockResolvedValueOnce({ streams: [stream], nextCursor: null });
+    mocks.conversationHistoryStream.mockResolvedValue({ stream, ranges: [], nextCursor: null, totalRanges: 0 });
+    mocks.discoverSessions.mockResolvedValue({ discoveredSessionCount: 2, readerDriftSessionCount: 1 });
+
+    await act(async () => {
+      root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Codex' }]} />);
+    });
+    const discover = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Find history sessions');
+    if (discover === undefined) throw new Error('missing history discovery command');
+    await act(async () => discover.click());
+
+    expect(container.querySelector('[data-testid="history-reader-drift-sessions"]')?.textContent).toContain('1 of the listed sessions');
     expect(container.textContent).toContain('new-session');
   });
 
