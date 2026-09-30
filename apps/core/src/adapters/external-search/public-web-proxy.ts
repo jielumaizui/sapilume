@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { isIP, connect as netConnect, type Socket } from 'node:net';
 import { type TLSSocket, connect as tlsConnect } from 'node:tls';
 import { promisify } from 'node:util';
-import { type AuthorizedPublicUrl, ipv6Number, PublicWebPolicyError } from './public-web-transport.js';
+import { type AuthorizedPublicUrl, ipv6Number, PublicWebPolicyError } from './public-web-policy.js';
 
 const run = promisify(execFile);
 

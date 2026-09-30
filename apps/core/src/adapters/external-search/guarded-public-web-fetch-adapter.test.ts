@@ -2,7 +2,8 @@ import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import type { OfficeParsePort } from '../../modules/source-evidence/source-parsers.js';
 import { GuardedPublicWebFetchAdapter } from './guarded-public-web-fetch-adapter.js';
-import { PublicWebPolicyError, type PublicWebTransport } from './public-web-transport.js';
+import { PublicWebPolicyError } from './public-web-policy.js';
+import type { PublicWebTransport } from './public-web-transport.js';
 
 const policy = { allowedPorts: [443], hostAllowlist: [] } as const;
 const cc0 = '<https://creativecommons.org/publicdomain/zero/1.0/>; rel="license"';

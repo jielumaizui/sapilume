@@ -3,7 +3,8 @@ import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import type { SourceParserId } from '../../modules/source-evidence/source-import-formats.js';
 import type { OfficeParsePort, SourceParseWarning } from '../../modules/source-evidence/source-parsers.js';
 import { SourceParserRegistry } from '../../modules/source-evidence/source-parsers.js';
-import { type PublicWebPolicy, PublicWebPolicyError, type PublicWebTransport, type PublicWebTransportResponse } from './public-web-transport.js';
+import { PublicWebPolicyError } from './public-web-policy.js';
+import { type PublicWebPolicy, type PublicWebTransport, type PublicWebTransportResponse } from './public-web-transport.js';
 
 export type GuardedFetchOutcome =
   | {
