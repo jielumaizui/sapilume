@@ -1598,3 +1598,25 @@ portable原脚本在同一候选独立运行15次，11 PASS/4 RED，RSS从462422
 同SHA完整根`test:performance` EXIT 0：P1大备份、30万Source、Context、投影、Hive、六项浏览器，P2质量及其余P2—P5叶、末尾P2平台可靠性性能聚合在一条未中断命令中全部通过；portable峰值RSS为488144896 bytes，低于原536870912 bytes门限。此轮PASS不抹去§17.52—17.53记录的Source p95/p99、Hive lag和portable RSS历史RED，尾延迟仍有轮间波动，不把单轮PASS解释成稳定性证明。
 
 同SHA根`test` EXIT 0，Core 2768 PASS/437平台条件SKIP、Control Center 542 PASS，其余workspace全部通过；根`test:coverage` EXIT 0，Core分支66.66%（25800/38703）、Web分支64.82%（4451/6866）、33个critical alternate owner均通过；根`test:e2e` EXIT 0，111 PASS/9个Windows条件SKIP。`check:source-quality`、`typecheck`及独立`build`均EXIT 0。完整`check:p1-global-invariants`EXIT 0：同SHA P2 adverse行为集通过，572/572变异被杀，末尾P1R-09聚合性能链静态合同为真。Mac/Windows正式九项均为0/9，历史C9/C8回执不代签，真实远程/用户、push、cutover、release仍各有独立授权边界。
+
+### 17.55 审计整改最终候选本地完整复验（2026-09-30）
+
+本轮受测产品为干净提交`3ddb9030facf1fab83ac4a2ae4bcbacc21a768fb`，tree`482395abad5f15dfe3e19c8e25bb463b4642a59d`；蓝图输入为干净提交`b6b22207f9fb5b44a1e60f4fe18f1c46c8b5e352`。`f31d080e`之后的README与执行记录正文变动不满足现役standing只允许当前投影或追加式记录的透明文档后继合同，因此没有借用§17.54的PASS代签本候选。全部命令使用锁定Node 24.19.0/pnpm 10.30.3、已核验的Node runtime及headers归档、系统Chrome与隔离测试对象；没有读取当前用户Agent内容、执行真实Keychain/launchd、调用真实provider或推送。
+
+| 正式门 | 本候选实测终态 |
+| --- | --- |
+| `check:source-quality`、`typecheck`、独立`build` | 各EXIT 0；十个workspace和E2E strict类型检查通过 |
+| 根`test` | EXIT 0；Core 2768 PASS/437条件SKIP，Control Center 542 PASS，其余workspace通过 |
+| 根`test:coverage` | EXIT 0；Core branch 66.66%（25800/38703），Web branch 64.82%（4451/6866），33个critical alternate owner通过；沿§17.52的Vitest 4 AST计数合同，无阈值放宽 |
+| 根`test:e2e` | EXIT 0；111 PASS/9个Windows条件SKIP，包含P5合成链和真实Chrome路径 |
+| 根`test:performance`第一次完整运行 | **EXIT 1**：P5隔离Context禁用p95=9.786292ms，启用p95=10.855ms，超过同轮10%上限10.764921ms；禁用/启用p99分别11.749417/13.896625ms。该轮在P5叶停止，不能记PASS |
+| P5 Context原样定向诊断三轮 | 各EXIT 0，均300个禁用和300个启用样本；三轮禁用→启用p95分别为11.467→9.938、9.529→9.455、9.631→10.124ms；未改fixture、样本数、预算或被测代码 |
+| 根`test:performance`第二次完整运行 | EXIT 0；P1—P5所有叶及末尾P2平台可靠性性能聚合在同一未中断命令中通过；portable峰值RSS 472596480 bytes，低于原536870912 bytes上限 |
+| 完整`check:p1-global-invariants` | 用户要求暂停时首轮主动中断，EXIT 130，**不计PASS**；恢复后从入口完整重跑EXIT 0：145个对抗性行为测试文件通过、572/572项变异被杀、末尾P1R-09静态合同通过 |
+| `test:p2-portable`、`test:p2-lifecycle`、`test:p2-restore`、`test:p2-package`、`test:p2-diagnostics` | 五门均EXIT 0；portable 8/8、restore 13/13、package 18/18、diagnostics 42/42变异被杀；lifecycle 138 PASS/5条件SKIP |
+| `check:p2-platform-reliability` | EXIT 0；303/303平台变异和3/3额外对抗性变异被杀 |
+| `check:p2-standing --blueprint-root` | 在本段追加前、上述两仓干净SHA上EXIT 0；41 PASS/1 Windows条件SKIP，当前投影为`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / 0001—0052 / CONNECTOR_V15`。本段追加后的文档后继需另行重验 |
+
+核心原始日志均在`/private/tmp/sapilume-remediation-3ddb903-*.log`；首次根性能日志SHA-256为`7261d9e8311295d2e9fc449e568825fb23edab23af4ce6f6beb22d58bb8bfb94`，第二次完整根性能日志为`b1e3c69a6cefb1c9b114c2a536f8d29e3540279eaae54a3a6563b725786b4d3b`，最终完整全局不变量日志为`44855808a3372a414c63cc93adcb682340cca2a73d58f5812723e63355089036`。第一次性能RED与§17.52—17.53的历史RED均保留；三轮定向PASS和一次完整PASS没有证明尾延迟长期稳定，也没有确认需要修改的产品代码根因。现役10%门、绝对预算及完整语料均未放宽。
+
+本地代码与测试修复已在同一候选完成上述完整分母；正式Mac ARM64和Windows x64平台九项在本候选仍各为0/9，旧C9 Windows与C8 Mac/模型回执不代签。P5-09合成远程、真实远程、真实用户及push、cutover、release仍按各自授权和实际证据独立结算。本段只追加本地事实，不修改行为候选、测试阈值或历史回执。
