@@ -1,13 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import {
+  CLINE_HISTORY_READER_VERSION,
+  ClineConversationHistoryReader,
+  clineTurnsFromMessages,
+} from '../../adapters/cline/cline-conversation-history-reader.js';
 import { CodexConversationHistoryReader } from '../../adapters/codex/codex-conversation-history-reader.js';
 import { CodexNativeHistorySource } from '../../adapters/codex/codex-native-history-source.js';
 import { createHermesHistoryIntegration } from '../../adapters/hermes/hermes-history-integration.js';
 import { createOpenCodeHistoryIntegration } from '../../adapters/opencode/opencode-history-integration.js';
 import {
+  acceptLiveTurn,
+  driveHistoryImport,
   conversationHistoryHarness as harness,
   historyEvent,
   rangeReport,
   registerSyntheticStream,
+  revisionFacts,
   SyntheticHistoryReader,
 } from '../../test-support/conversation-history-fixture.js';
 import {
@@ -23,6 +31,57 @@ import '../../test-support/source-conversation-history-compressed-cases.js';
 import '../../test-support/source-conversation-history-audit-cases.js';
 
 describe('conversation history discovery', () => {
+  it('reconciles a Cline tool loop with its live user and terminal answer', async () => {
+    const { database, history, sourceEvidence, drainer, readers } = harness();
+    database.run('UPDATE uc_agent_registrations SET agent_type = ? WHERE agent_registration_id = ?', 'cline', 'agent-1');
+    const messages = {
+      sessionId: 'session-1',
+      messages: [
+        { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'prompt' }], ts: 1_000 },
+        { id: 'assistant-tool', role: 'assistant', content: [{ type: 'tool_use' }], ts: 2_000 },
+        { id: 'tool-result', role: 'user', content: [{ type: 'tool_result' }], ts: 3_000 },
+        { id: 'assistant-final', role: 'assistant', content: [{ type: 'text', text: 'answer' }], ts: 4_000 },
+      ],
+    };
+    const reader = new ClineConversationHistoryReader({
+      listSessions: async () => [{ nativeSessionId: 'session-1', updatedAtMs: null }],
+      read: async () => ({ nativeSessionId: 'session-1', source: 'SESSION_MESSAGES', turns: clineTurnsFromMessages('session-1', messages) }),
+    });
+    readers.set(`${reader.readerId}@${reader.readerVersion}`, reader);
+    const stream = history.registerHistoryStream({
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      surfaceId: 'tui',
+      nativeSessionId: 'session-1',
+      readerId: reader.readerId,
+      readerVersion: CLINE_HISTORY_READER_VERSION,
+    });
+    expect(acceptLiveTurn(sourceEvidence, drainer, { nativeTurnId: 'user-1', eventKind: 'USER_PROMPT_SUBMITTED', payload: 'prompt' }).drained).toBe(
+      'committed',
+    );
+    expect(acceptLiveTurn(sourceEvidence, drainer, { nativeTurnId: 'user-1', eventKind: 'ASSISTANT_STOP_OBSERVED', payload: 'answer' }).drained).toBe(
+      'committed',
+    );
+    await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
+    const ranges = history.listHistoryRanges(stream.historyStreamId);
+    expect(ranges).toHaveLength(2);
+    expect(ranges.map((range) => range.fidelity)).toEqual(['ORIGINAL_COMPLETE', 'ORIGINAL_COMPLETE']);
+    const operation = history.requestHistoryImport({
+      userId: 'user-1',
+      historyStreamId: stream.historyStreamId,
+      historyRangeIds: ranges.map((range) => range.historyRangeId),
+    });
+    await driveHistoryImport(history);
+    expect(history.historyImportOperation(operation.operationId)?.state).toBe('COMPLETED');
+    expect(revisionFacts(database)).toEqual([
+      expect.objectContaining({ origin: 'LIVE', native_turn_id: 'user-1' }),
+      expect.objectContaining({ origin: 'LIVE', native_turn_id: 'user-1' }),
+    ]);
+    await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: true });
+    expect(history.listHistoryRanges(stream.historyStreamId)).toHaveLength(2);
+  });
+
   it.each([
     ['hermes', 'late-sessions'],
     ['hermes', 'cleanup-failure'],
