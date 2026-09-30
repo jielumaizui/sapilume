@@ -39,9 +39,9 @@ export const mutations = [
     name: 'P5 M08 redirect must not reuse the first DNS resolution',
     compiled: true,
     target: 'apps/core/src/adapters/external-search/public-web-transport.ts',
-    search: 'authorizePublicHttpsUrl(input.url, input.policy, this.resolve)',
+    search: 'const addresses = await this.resolve(hostname);',
     replacement:
-      'authorizePublicHttpsUrl(input.url, input.policy, async (hostname) => ((this as unknown as { previousAddress?: readonly PublicAddress[] }).previousAddress ??= await this.resolve(hostname)))',
+      'const addresses = ((this as unknown as { previousAddress?: readonly PublicAddress[] }).previousAddress ??= await this.resolve(hostname));',
     suite: 'src/adapters/external-search/public-web-transport.test.ts',
     testNamePattern: 're-resolves a same-origin redirect and refuses its second-hop private address before opening a socket',
   },
