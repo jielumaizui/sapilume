@@ -3,8 +3,8 @@ import {
   CLINE_HISTORY_READER_ID,
   CLINE_HISTORY_READER_VERSION,
   ClineConversationHistoryReader,
-  clineTurnsFromMessages,
   type ClineHistorySource,
+  clineTurnsFromMessages,
 } from './cline-conversation-history-reader.js';
 
 const call = { nativeSessionId: 'session-1', signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
@@ -29,7 +29,7 @@ function source(): ClineHistorySource {
         },
         {
           turnId: 'assistant-1',
-          nativeTurnId: 'assistant-1',
+          nativeTurnId: 'user-1',
           role: 'ASSISTANT',
           text: 'visible answer',
           occurredAtMs: 2_000,
@@ -40,7 +40,7 @@ function source(): ClineHistorySource {
   };
 }
 describe('ClineConversationHistoryReader', () => {
-  it('uses only public exported user/assistant message identity and text', async () => {
+  it('uses the Cline user message id for the assistant event, matching the live afterModel hook', async () => {
     const reader = new ClineConversationHistoryReader(source());
     expect(reader.readerId).toBe(CLINE_HISTORY_READER_ID);
     expect(reader.readerVersion).toBe(CLINE_HISTORY_READER_VERSION);
@@ -54,6 +54,11 @@ describe('ClineConversationHistoryReader', () => {
       }),
     ).resolves.toMatchObject({
       events: [{ nativeTurnId: 'user-1', eventKind: 'USER_PROMPT_SUBMITTED', payload: 'visible prompt', occurredAtMs: 1_000 }],
+    });
+    await expect(
+      reader.readRangeEvents({ ...call, nativeRangeKey: 'message:assistant-1', cursor: null, maxEvents: 2, maxBytes: 4_096 }),
+    ).resolves.toMatchObject({
+      events: [{ nativeTurnId: 'user-1', eventKind: 'ASSISTANT_STOP_OBSERVED', payload: 'visible answer', occurredAtMs: 2_000 }],
     });
     expect(
       clineTurnsFromMessages('session-1', {
@@ -75,7 +80,7 @@ describe('ClineConversationHistoryReader', () => {
       },
       {
         turnId: 'assistant-1',
-        nativeTurnId: 'assistant-1',
+        nativeTurnId: 'user-1',
         role: 'ASSISTANT',
         text: 'visible answer',
         occurredAtMs: 2_000,
@@ -94,5 +99,45 @@ describe('ClineConversationHistoryReader', () => {
         ],
       }),
     ).toThrow('CLINE_MESSAGES_DUPLICATE_MESSAGE_ID');
+  });
+  it('does not treat an assistant without a preceding user as an importable original event', () => {
+    expect(
+      clineTurnsFromMessages('session-1', {
+        sessionId: 'session-1',
+        messages: [{ id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: 'orphaned reply' }] }],
+      }),
+    ).toEqual([
+      {
+        turnId: 'assistant-1',
+        nativeTurnId: 'assistant-1',
+        role: 'ASSISTANT',
+        text: null,
+        occurredAtMs: null,
+        missingReason: 'CLINE_MESSAGES_USER_TURN_UNAVAILABLE',
+      },
+    ]);
+  });
+  it('reports omitted non-text content as partial fidelity', async () => {
+    const turns = clineTurnsFromMessages('session-1', {
+      sessionId: 'session-1',
+      messages: [
+        {
+          id: 'user-1',
+          role: 'user',
+          content: [
+            { type: 'text', text: 'visible prompt' },
+            { type: 'image', image: 'synthetic' },
+          ],
+        },
+      ],
+    });
+    expect(turns[0]).toMatchObject({ text: 'visible prompt', missingReason: 'CLINE_MESSAGES_NON_TEXT_PART_OMITTED' });
+    const reader = new ClineConversationHistoryReader({
+      listSessions: async () => [{ nativeSessionId: 'session-1', updatedAtMs: null }],
+      read: async () => ({ nativeSessionId: 'session-1', source: 'SESSION_MESSAGES', turns }),
+    });
+    await expect(reader.describeRanges({ ...call, cursor: null, maxRanges: 1, maxBytes: 4_096 })).resolves.toMatchObject({
+      ranges: [{ fidelity: 'ORIGINAL_PARTIAL', missingReason: 'CLINE_MESSAGES_NON_TEXT_PART_OMITTED' }],
+    });
   });
 });

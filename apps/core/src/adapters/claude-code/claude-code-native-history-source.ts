@@ -8,6 +8,7 @@ import {
   type RegularFileSnapshot,
   readUtf8RegularFileNoFollow,
 } from '@sapilume/agent-connector-bridge/safe-files';
+import { HISTORY_EVENT_PAGE_MAX_BYTES } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import type {
   ClaudeCodeHistorySession,
   ClaudeCodeHistorySource,
@@ -19,6 +20,7 @@ const MAX_TRANSCRIPT_BYTES = 64 * 1024 * 1024;
 const MAX_DISCOVERY_ENTRIES = 20_000;
 const MAX_PENDING_DIRECTORIES = 2_048;
 const MAX_DISCOVERY_BYTES = 256 * 1024 * 1024;
+const MAX_VISIBLE_TEXT_BYTES = HISTORY_EVENT_PAGE_MAX_BYTES - 8 * 1024;
 
 interface FileIdentity extends RegularFileSnapshot {
   readonly path: string;
@@ -43,7 +45,11 @@ function parseTimestamp(value: unknown): number | null {
 }
 
 function visibleText(value: unknown): { readonly text: string | null; readonly missingReason: string | null } {
-  if (typeof value === 'string') return { text: value, missingReason: null };
+  if (typeof value === 'string') {
+    return Buffer.byteLength(value, 'utf8') <= MAX_VISIBLE_TEXT_BYTES
+      ? { text: value, missingReason: null }
+      : { text: null, missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_TOO_LARGE' };
+  }
   if (!Array.isArray(value)) return { text: null, missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_UNAVAILABLE' };
   const fragments: string[] = [];
   let omittedNonText = false;
@@ -59,13 +65,25 @@ function visibleText(value: unknown): { readonly text: string | null; readonly m
   if (fragments.length === 0) {
     return { text: null, missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_UNAVAILABLE' };
   }
+  const text = fragments.join('\n');
+  if (Buffer.byteLength(text, 'utf8') > MAX_VISIBLE_TEXT_BYTES) {
+    return { text: null, missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_TOO_LARGE' };
+  }
   return {
-    text: fragments.join('\n'),
+    text,
     missingReason: omittedNonText ? 'CLAUDE_TRANSCRIPT_NON_TEXT_BLOCK_OMITTED' : null,
   };
 }
 
-function turnFromLine(line: string): { readonly sessionId: string; readonly turn: ClaudeCodeTranscriptTurn } | null {
+interface TranscriptEntry {
+  readonly sessionId: string;
+  readonly turn: Omit<ClaudeCodeTranscriptTurn, 'nativeTurnId'>;
+  readonly parentUuid: string | null;
+  readonly promptId: string | null;
+  readonly terminal: boolean;
+}
+
+function turnFromLine(line: string): TranscriptEntry | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(line);
@@ -87,8 +105,18 @@ function turnFromLine(line: string): { readonly sessionId: string; readonly turn
     typeof message === 'object' && message !== null && !Array.isArray(message)
       ? visibleText((message as Record<string, unknown>)['content'])
       : { text: null, missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_UNAVAILABLE' };
+  const promptId = entry['promptId'];
+  const parentUuid = entry['parentUuid'];
   return {
     sessionId,
+    parentUuid: typeof parentUuid === 'string' && parentUuid.length > 0 ? parentUuid : null,
+    promptId: typeof promptId === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/iu.test(promptId) ? promptId : null,
+    terminal:
+      typeof message === 'object' &&
+      message !== null &&
+      !Array.isArray(message) &&
+      typeof (message as Record<string, unknown>)['stop_reason'] === 'string' &&
+      (message as Record<string, unknown>)['stop_reason'] !== 'tool_use',
     turn: {
       turnId,
       role: entry['type'] === 'user' ? 'USER' : 'ASSISTANT',
@@ -120,31 +148,61 @@ function readSnapshot(
     throw new Error('CLAUDE_CODE_TRANSCRIPT_CHANGED');
   }
   const { content: body } = snapshot;
-  const sessions = new Map<string, ClaudeCodeTranscriptTurn[]>();
-  const windowsTurnIds = process.platform === 'win32' ? new Map<string, Set<string>>() : undefined;
+  const sessions = new Map<string, TranscriptEntry[]>();
+  const ids = new Set<string>();
   for (const line of body.split('\n')) {
     assertLive(input);
     if (line.trim().length === 0) continue;
     const parsed = turnFromLine(line);
     if (parsed === null) continue;
     const turns = sessions.get(parsed.sessionId) ?? [];
-    let duplicate: boolean;
-    if (windowsTurnIds !== undefined) {
-      const ids = windowsTurnIds.get(parsed.sessionId) ?? new Set<string>();
-      duplicate = ids.has(parsed.turn.turnId);
-      ids.add(parsed.turn.turnId);
-      windowsTurnIds.set(parsed.sessionId, ids);
-    } else {
-      duplicate = turns.some(({ turnId }) => turnId === parsed.turn.turnId);
-    }
-    if (duplicate) {
-      throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
-    }
-    turns.push(parsed.turn);
+    const key = `${parsed.sessionId}\0${parsed.turn.turnId}`;
+    if (ids.has(key)) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
+    ids.add(key);
+    turns.push(parsed);
     sessions.set(parsed.sessionId, turns);
   }
   if (sessions.size !== 1) throw new Error('CLAUDE_CODE_TRANSCRIPT_SESSION_AMBIGUOUS');
-  const [nativeSessionId, turns] = sessions.entries().next().value as [string, ClaudeCodeTranscriptTurn[]];
+  const [nativeSessionId, entries] = sessions.entries().next().value as [string, TranscriptEntry[]];
+  const byUuid = new Map(entries.map((entry) => [entry.turn.turnId, entry] as const));
+  const resolved = new Map<string, string | null>();
+  const promptIdFor = (entry: TranscriptEntry): string | null => {
+    const seen = new Set<string>();
+    const path: string[] = [];
+    let current: TranscriptEntry | undefined = entry;
+    let promptId: string | null = null;
+    while (current !== undefined) {
+      if (seen.has(current.turn.turnId)) throw new Error('CLAUDE_CODE_TRANSCRIPT_PARENT_CYCLE');
+      seen.add(current.turn.turnId);
+      if (resolved.has(current.turn.turnId)) {
+        promptId = resolved.get(current.turn.turnId)!;
+        break;
+      }
+      path.push(current.turn.turnId);
+      if (current.turn.role === 'USER' && current.promptId !== null) {
+        promptId = current.promptId;
+        break;
+      }
+      current = current.parentUuid === null ? undefined : byUuid.get(current.parentUuid);
+    }
+    for (const uuid of path) resolved.set(uuid, promptId);
+    return promptId;
+  };
+  const turns: ClaudeCodeTranscriptTurn[] = entries.map((entry) => {
+    const nativeTurnId = entry.turn.role === 'USER' ? entry.promptId : promptIdFor(entry);
+    const missingReason =
+      nativeTurnId === null
+        ? 'CLAUDE_TRANSCRIPT_PROMPT_ID_UNAVAILABLE'
+        : entry.turn.role === 'ASSISTANT' && !entry.terminal
+          ? 'CLAUDE_TRANSCRIPT_ASSISTANT_NOT_TERMINAL'
+          : entry.turn.missingReason;
+    return {
+      ...entry.turn,
+      nativeTurnId: nativeTurnId ?? entry.turn.turnId,
+      text: missingReason === entry.turn.missingReason ? entry.turn.text : null,
+      missingReason,
+    };
+  });
   return { nativeSessionId, source: 'TRANSCRIPT_JSONL', turns };
 }
 

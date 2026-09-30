@@ -80,10 +80,11 @@ function visibleText(parts: readonly z.infer<typeof contentPart>[]): {
   readonly missingReason: string | null;
 } {
   const text = parts.flatMap((part) => (part.type === 'text' && typeof part.text === 'string' ? [part.text] : []));
+  const omittedNonText = text.length !== parts.length;
   if (text.length === 0) return { text: null, missingReason: 'CLINE_MESSAGES_VISIBLE_TEXT_UNAVAILABLE' };
   const joined = text.join('\n');
   return Buffer.byteLength(joined, 'utf8') <= MAX_VISIBLE_TEXT_BYTES
-    ? { text: joined, missingReason: null }
+    ? { text: joined, missingReason: omittedNonText ? 'CLINE_MESSAGES_NON_TEXT_PART_OMITTED' : null }
     : { text: null, missingReason: 'CLINE_MESSAGES_VISIBLE_TEXT_TOO_LARGE' };
 }
 /** Ignores all non-user/assistant messages; provider-only Context never becomes source history. */
@@ -92,19 +93,21 @@ export function clineTurnsFromMessages(nativeSessionId: string, raw: unknown): r
   if (!parsed.success || parsed.data.sessionId !== nativeSessionId) throw new Error('CLINE_MESSAGES_INVALID');
   const ids = new Set<string>();
   const turns: ClineHistoryTurn[] = [];
+  let userTurnId: string | null = null;
   for (const item of parsed.data.messages) {
     if (ids.has(item.id)) throw new Error('CLINE_MESSAGES_DUPLICATE_MESSAGE_ID');
     ids.add(item.id);
     const role = item.role.toLowerCase();
     if (role !== 'user' && role !== 'assistant') continue;
+    if (role === 'user') userTurnId = item.id;
     const visible = visibleText(item.content);
     turns.push({
       turnId: item.id,
       role: role === 'user' ? 'USER' : 'ASSISTANT',
-      nativeTurnId: item.id,
-      text: visible.text,
+      nativeTurnId: userTurnId ?? item.id,
+      text: userTurnId === null ? null : visible.text,
       occurredAtMs: item.ts === undefined ? null : Math.round(item.ts),
-      missingReason: visible.missingReason,
+      missingReason: userTurnId === null ? 'CLINE_MESSAGES_USER_TURN_UNAVAILABLE' : visible.missingReason,
     });
   }
   return turns;

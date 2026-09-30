@@ -2,8 +2,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { ClaudeCodeNativeHistorySource } from './claude-code-native-history-source.js';
 import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
+import { ClaudeCodeNativeHistorySource } from './claude-code-native-history-source.js';
 
 const directories: string[] = [];
 const call = { signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
@@ -41,6 +41,7 @@ describe('ClaudeCodeNativeHistorySource', () => {
         type: 'user',
         sessionId: 'session-1',
         uuid: 'user-1',
+        promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c',
         timestamp: '2026-08-17T00:00:00.000Z',
         message: { content: 'exact prompt' },
       },
@@ -48,8 +49,9 @@ describe('ClaudeCodeNativeHistorySource', () => {
         type: 'assistant',
         sessionId: 'session-1',
         uuid: 'assistant-1',
+        parentUuid: 'user-1',
         timestamp: '2026-08-17T00:00:01.000Z',
-        message: { content: [{ type: 'text', text: 'visible answer' }, { type: 'tool_use' }] },
+        message: { content: [{ type: 'text', text: 'visible answer' }, { type: 'tool_use' }], stop_reason: 'end_turn' },
       },
     ]);
     const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
@@ -61,6 +63,7 @@ describe('ClaudeCodeNativeHistorySource', () => {
       turns: [
         {
           turnId: 'user-1',
+          nativeTurnId: '8cc57ffe-1847-450d-93cc-480e2424b40c',
           role: 'USER',
           text: 'exact prompt',
           occurredAtMs: Date.parse('2026-08-17T00:00:00.000Z'),
@@ -68,6 +71,7 @@ describe('ClaudeCodeNativeHistorySource', () => {
         },
         {
           turnId: 'assistant-1',
+          nativeTurnId: '8cc57ffe-1847-450d-93cc-480e2424b40c',
           role: 'ASSISTANT',
           text: 'visible answer',
           occurredAtMs: Date.parse('2026-08-17T00:00:01.000Z'),
@@ -77,16 +81,59 @@ describe('ClaudeCodeNativeHistorySource', () => {
     });
   });
 
+  it('uses the hook prompt id through native parent UUIDs and withholds tool and orphan entries', async () => {
+    const files = fixture();
+    files.write('session.jsonl', [
+      { type: 'user', sessionId: 'session-1', uuid: 'user-1', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'prompt' } },
+      { type: 'assistant', sessionId: 'session-1', uuid: 'tool-call', parentUuid: 'user-1', message: { content: 'tool preamble', stop_reason: 'tool_use' } },
+      { type: 'user', sessionId: 'session-1', uuid: 'tool-result', parentUuid: 'tool-call', message: { content: 'tool output' } },
+      { type: 'assistant', sessionId: 'session-1', uuid: 'final', parentUuid: 'tool-result', message: { content: 'final answer', stop_reason: 'end_turn' } },
+      { type: 'assistant', sessionId: 'session-1', uuid: 'orphan', parentUuid: 'missing', message: { content: 'not attributed', stop_reason: 'end_turn' } },
+    ]);
+    const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
+    await source.listSessions(call);
+    const snapshot = await source.read({ ...call, nativeSessionId: 'session-1' });
+    expect(snapshot.turns.map((turn) => [turn.turnId, turn.nativeTurnId, turn.text, turn.missingReason])).toEqual([
+      ['user-1', '8cc57ffe-1847-450d-93cc-480e2424b40c', 'prompt', null],
+      ['tool-call', '8cc57ffe-1847-450d-93cc-480e2424b40c', null, 'CLAUDE_TRANSCRIPT_ASSISTANT_NOT_TERMINAL'],
+      ['tool-result', 'tool-result', null, 'CLAUDE_TRANSCRIPT_PROMPT_ID_UNAVAILABLE'],
+      ['final', '8cc57ffe-1847-450d-93cc-480e2424b40c', 'final answer', null],
+      ['orphan', 'orphan', null, 'CLAUDE_TRANSCRIPT_PROMPT_ID_UNAVAILABLE'],
+    ]);
+  });
+
+  it('marks a native message larger than the event page budget unavailable', async () => {
+    const files = fixture();
+    files.write('large-entry.jsonl', [
+      {
+        type: 'user',
+        sessionId: 'session-1',
+        uuid: 'user-1',
+        promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c',
+        message: { content: 'x'.repeat(1_100_000) },
+      },
+    ]);
+    const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
+    await source.listSessions(call);
+    await expect(source.read({ ...call, nativeSessionId: 'session-1' })).resolves.toMatchObject({
+      turns: [{ text: null, missingReason: 'CLAUDE_TRANSCRIPT_VISIBLE_TEXT_TOO_LARGE' }],
+    });
+  });
+
   it('rejects duplicate session and entry identities instead of choosing another transcript', async () => {
     const files = fixture();
-    files.write('one.jsonl', [{ type: 'user', sessionId: 'session-1', uuid: 'entry-1', message: { content: 'one' } }]);
-    files.write('two.jsonl', [{ type: 'user', sessionId: 'session-1', uuid: 'entry-2', message: { content: 'two' } }]);
+    files.write('one.jsonl', [
+      { type: 'user', sessionId: 'session-1', uuid: 'entry-1', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'one' } },
+    ]);
+    files.write('two.jsonl', [
+      { type: 'user', sessionId: 'session-1', uuid: 'entry-2', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'two' } },
+    ]);
     await expect(new ClaudeCodeNativeHistorySource(files.projectsDir).listSessions(call)).rejects.toThrow('CLAUDE_CODE_HISTORY_DUPLICATE_SESSION');
 
     const duplicated = fixture();
     duplicated.write('session.jsonl', [
-      { type: 'user', sessionId: 'session-1', uuid: 'entry-1', message: { content: 'one' } },
-      { type: 'assistant', sessionId: 'session-1', uuid: 'entry-1', message: { content: 'two' } },
+      { type: 'user', sessionId: 'session-1', uuid: 'entry-1', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'one' } },
+      { type: 'assistant', sessionId: 'session-1', uuid: 'entry-1', parentUuid: 'entry-1', message: { content: 'two', stop_reason: 'end_turn' } },
     ]);
     await expect(new ClaudeCodeNativeHistorySource(duplicated.projectsDir).listSessions(call)).rejects.toThrow('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
   });
@@ -104,17 +151,31 @@ describe('ClaudeCodeNativeHistorySource', () => {
   it('ignores symlinked transcript candidates instead of following another filesystem owner', async () => {
     const files = fixture();
     const outside = join(files.projectsDir, '..', 'outside.jsonl');
-    writeFileSync(outside, JSON.stringify({ type: 'user', sessionId: 'session-1', uuid: 'entry-1', message: { content: 'prompt' } }));
+    writeFileSync(
+      outside,
+      JSON.stringify({
+        type: 'user',
+        sessionId: 'session-1',
+        uuid: 'entry-1',
+        promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c',
+        message: { content: 'prompt' },
+      }),
+    );
     symlinkSync(outside, join(files.projectsDir, 'linked.jsonl'));
     await expect(new ClaudeCodeNativeHistorySource(files.projectsDir).listSessions(call)).resolves.toEqual([]);
   });
 
   it('rejects a symlinked transcript root and a session replaced after discovery', async () => {
     const files = fixture();
-    const path = files.write('session.jsonl', [{ type: 'user', sessionId: 'session-1', uuid: 'entry-1', message: { content: 'prompt' } }]);
+    const path = files.write('session.jsonl', [
+      { type: 'user', sessionId: 'session-1', uuid: 'entry-1', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'prompt' } },
+    ]);
     const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
     await expect(source.listSessions(call)).resolves.toHaveLength(1);
-    writeFileSync(path, `${JSON.stringify({ type: 'user', sessionId: 'session-1', uuid: 'entry-2', message: { content: 'replacement' } })}\n`);
+    writeFileSync(
+      path,
+      `${JSON.stringify({ type: 'user', sessionId: 'session-1', uuid: 'entry-2', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'replacement' } })}\n`,
+    );
     await expect(source.read({ ...call, nativeSessionId: 'session-1' })).rejects.toThrow('CLAUDE_CODE_TRANSCRIPT_CHANGED');
 
     const container = mkdtempSync(join(tmpdir(), 'sapilume-claude-native-history-root-'));
@@ -128,7 +189,9 @@ describe('ClaudeCodeNativeHistorySource', () => {
     const files = fixture();
     for (let index = 0; index < 20_000; index += 1) {
       const sessionId = `session-${index.toString().padStart(5, '0')}`;
-      files.write(`${sessionId}.jsonl`, [{ type: 'user', sessionId, uuid: `entry-${index}`, message: { content: 'prompt' } }]);
+      files.write(`${sessionId}.jsonl`, [
+        { type: 'user', sessionId, uuid: `entry-${index}`, promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'prompt' } },
+      ]);
     }
     const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
     const sessions = await source.listSessions({ signal: new AbortController().signal, deadlineAtMs: Date.now() + 60_000 });
@@ -168,7 +231,8 @@ describe('ClaudeCodeNativeHistorySource', () => {
       type: index % 2 === 0 ? 'user' : 'assistant',
       sessionId: 'large-session',
       uuid: `entry-${index}`,
-      message: { content: `原文-${index}` },
+      ...(index % 2 === 0 ? { promptId: `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}` } : { parentUuid: `entry-${index - 1}` }),
+      message: { content: `原文-${index}`, stop_reason: index % 2 === 0 ? undefined : 'end_turn' },
     }));
     files.write('large.jsonl', entries);
     const source = new ClaudeCodeNativeHistorySource(files.projectsDir);
@@ -176,8 +240,9 @@ describe('ClaudeCodeNativeHistorySource', () => {
     await expect(source.listSessions(input)).resolves.toHaveLength(1);
     const snapshot = await source.read({ ...input, nativeSessionId: 'large-session' });
     expect(snapshot.turns).toEqual(
-      entries.map((entry) => ({
+      entries.map((entry, index) => ({
         turnId: entry.uuid,
+        nativeTurnId: `00000000-0000-4000-8000-${(index % 2 === 0 ? index : index - 1).toString(16).padStart(12, '0')}`,
         role: entry.type === 'user' ? 'USER' : 'ASSISTANT',
         text: entry.message.content,
         occurredAtMs: null,
@@ -194,6 +259,7 @@ describe('ClaudeCodeNativeHistorySource', () => {
         type: 'user',
         sessionId: 'large-session',
         uuid: `entry-${index}`,
+        promptId: `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`,
         message: { content: `prompt-${index}` },
       }));
       files.write('duplicate.jsonl', [...entries, entries[position]!]);
@@ -208,7 +274,7 @@ describe('ClaudeCodeNativeHistorySource', () => {
 
   it.skipIf(process.platform !== 'win32').each([false, true])('keeps turn identity scoped to its session (same-session duplicate: %s)', async (duplicate) => {
     const files = fixture();
-    const entry = { type: 'user', sessionId: 'one', uuid: 'shared-id', message: { content: 'prompt' } };
+    const entry = { type: 'user', sessionId: 'one', uuid: 'shared-id', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'prompt' } };
     files.write('mixed.jsonl', [entry, { ...entry, sessionId: 'two' }, ...(duplicate ? [entry] : [])]);
     await expect(
       new ClaudeCodeNativeHistorySource(files.projectsDir).listSessions({

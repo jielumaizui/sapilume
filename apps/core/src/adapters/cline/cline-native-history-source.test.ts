@@ -138,7 +138,7 @@ describe('ClineNativeHistorySource', () => {
         },
         {
           turnId: 'assistant-1',
-          nativeTurnId: 'assistant-1',
+          nativeTurnId: 'user-1',
           role: 'ASSISTANT',
           text: 'exact public reply',
           occurredAtMs: 2_000,

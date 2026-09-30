@@ -24,9 +24,10 @@ function source(): ClaudeCodeHistorySource {
       nativeSessionId,
       source: 'TRANSCRIPT_JSONL',
       turns: [
-        { turnId: 'entry-user', role: 'USER', text: 'exact prompt', occurredAtMs: 1_000, missingReason: null },
+        { turnId: 'entry-user', nativeTurnId: 'prompt-1', role: 'USER', text: 'exact prompt', occurredAtMs: 1_000, missingReason: null },
         {
           turnId: 'entry-assistant',
+          nativeTurnId: 'prompt-1',
           role: 'ASSISTANT',
           text: 'visible answer',
           occurredAtMs: 2_000,
@@ -34,6 +35,7 @@ function source(): ClaudeCodeHistorySource {
         },
         {
           turnId: 'entry-unavailable',
+          nativeTurnId: 'entry-unavailable',
           role: 'USER',
           text: null,
           occurredAtMs: null,
@@ -61,7 +63,7 @@ describe('ClaudeCodeConversationHistoryReader', () => {
           plannedEventCount: 1,
           ...historyEventContentCut([
             {
-              nativeTurnId: 'entry-user',
+              nativeTurnId: 'prompt-1',
               eventKind: 'USER_PROMPT_SUBMITTED',
               payload: 'exact prompt',
               occurredAtMs: 1_000,
@@ -103,7 +105,7 @@ describe('ClaudeCodeConversationHistoryReader', () => {
     ).resolves.toEqual({
       events: [
         {
-          nativeTurnId: 'entry-assistant',
+          nativeTurnId: 'prompt-1',
           eventKind: 'ASSISTANT_STOP_OBSERVED',
           payload: 'visible answer',
           occurredAtMs: 2_000,

@@ -12,6 +12,7 @@ export const CLAUDE_CODE_HISTORY_READER_VERSION = 2_001_231;
 
 export interface ClaudeCodeTranscriptTurn extends NormalizedConversationHistoryTurn {
   readonly role: 'USER' | 'ASSISTANT';
+  readonly nativeTurnId: string;
   readonly text: string | null;
   readonly occurredAtMs: number | null;
 }
@@ -29,7 +30,7 @@ function events(turn: ClaudeCodeTranscriptTurn): readonly ConversationHistoryEve
   if (turn.text === null) return [];
   return [
     {
-      nativeTurnId: turn.turnId,
+      nativeTurnId: turn.nativeTurnId,
       eventKind: turn.role === 'USER' ? 'USER_PROMPT_SUBMITTED' : 'ASSISTANT_STOP_OBSERVED',
       payload: turn.text,
       occurredAtMs: turn.occurredAtMs,
