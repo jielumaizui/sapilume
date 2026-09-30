@@ -1702,3 +1702,7 @@ Claude Code、Cline、Hermes 在该行为提交中的 reader version 分别前�
 行为提交 `c36542b6` 在现役 SourceEvidence owner 中将 reader 版本核对移到重启发现的 cursor/generation 变更之前；旧版本缺失或身份不符时抛 `CONVERSATION_HISTORY_READER_DRIFT`，不改流状态或范围。新导入申请、压缩预览创建/确认在生成操作或解除确认门之前做同样核对；已排队的旧操作若在升级后失去 reader，一次失败即进入 `FAILED` 并释放未导入范围，不烧完无意义重试。会话/范围发现 HTTP 边界把该冲突作为 409 返回，Control Center 提示旧范围暂不能安全同步、既有内容保留且实时采集继续。它是防止错误迁移和无终态重试的闭合，**不构成**旧非空流的数据身份迁移。
 
 定向 SourceEvidence 版本/排队操作 2/2、HTTP 旧流重启冲突 1/1、Web 错误文案 7/7、Core/Web strict 类型、改动文件 Biome 和 diff 检查通过。第一次 HTTP 定向测试因测试对错误包体层级的预期写错而失败，改为现役 `{error:{code}}` 合同后复测通过；产品路由本身返回了预期 409。当前用户数据库未获读取授权，旧非空流数量与是否需要真实迁移仍未知；完整根门、Mac 新候选九项、真实公网与远程/用户分母未由本段代签。Windows 实机按用户要求暂缓。
+
+### 17.66 历史导入 HTTP 冲突语义补齐（2026-10-01）
+
+复查 §17.65 发现其 HTTP 409 只覆盖会话与范围发现；旧 reader 版本下的新导入申请、压缩预览创建及预览确认虽已由 SourceEvidence owner 拒绝，却会在路由层落入通用 500。现役三条路由现将同一 `CONVERSATION_HISTORY_READER_DRIFT` 映射为 409，不改变 owner 决策或放宽导入。一个带 ORIGINAL 与 COMPRESSED 范围的旧流定向测试逐条验证四个命令均为 409，流、范围、旧预览不变，未创建新预览或导入操作；路由文件 7/7、测试 strict 类型、改动文件 Biome、diff 检查通过。旧非空流迁移、当前用户数据分母、完整根门与新候选平台实测仍依 §17.65 单独结算。

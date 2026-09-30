@@ -272,23 +272,38 @@ describe('conversation history routes', () => {
 
   it('returns a conflict without resetting an old stream when its reader changes', async () => {
     const reader = new RouteTestHistoryReader();
-    reader.pages.push({ ranges: [rangeReport('old-range', 'ORIGINAL_COMPLETE', 1)], nextCursor: null, complete: true });
+    reader.pages.push({
+      ranges: [rangeReport('old-range', 'ORIGINAL_COMPLETE', 1), rangeReport('old-summary', 'COMPRESSED', 1)],
+      nextCursor: null,
+      complete: true,
+    });
     const { core, commandHeaders } = await fixture(reader);
     const { stream } = await seedStream(core, reader);
     const history = core.stack.sourceEvidence.conversationHistory;
     const before = history.historyStream(stream.historyStreamId);
+    const ranges = history.listHistoryRanges(stream.historyStreamId);
+    const preview = history.createHistoryImportPreview({
+      requestId: 'preview-old-reader',
+      userId: core.stack.userControl.getState().userId,
+      historyStreamId: stream.historyStreamId,
+    });
     Object.defineProperty(reader, 'readerVersion', { value: reader.readerVersion + 1 });
 
-    const rejected = await http({
-      port: core.port,
-      path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/discovery`,
-      method: 'POST',
-      headers: commandHeaders,
-      body: JSON.stringify({ restart: true }),
-    });
-    expect(rejected.status).toBe(409);
-    expect(JSON.parse(rejected.body)).toMatchObject({ error: { code: 'CONVERSATION_HISTORY_READER_DRIFT' } });
+    for (const { path, body } of [
+      { path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/discovery`, body: { restart: true } },
+      { path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/imports`, body: { historyRangeIds: [ranges[0]!.historyRangeId] } },
+      { path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/import-previews`, body: { requestId: 'preview-new-reader' } },
+      { path: '/api/v1/conversation-history/import-previews/preview-old-reader/confirm', body: { confirm: true } },
+    ]) {
+      const rejected = await http({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(body) });
+      expect(rejected.status).toBe(409);
+      expect(JSON.parse(rejected.body)).toMatchObject({ error: { code: 'CONVERSATION_HISTORY_READER_DRIFT' } });
+    }
     expect(history.historyStream(stream.historyStreamId)).toEqual(before);
+    expect(history.listHistoryRanges(stream.historyStreamId)).toEqual(ranges);
+    expect(history.historyImportPreview(preview.previewId)).toEqual(preview);
+    expect(history.historyImportPreviewByRequest(core.stack.userControl.getState().userId, 'preview-new-reader')).toBeNull();
+    expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_history_import_operations')?.count).toBe(0);
   });
 
   it('lists streams, pages ranges and rejects unknown or unauthorized reads', async () => {

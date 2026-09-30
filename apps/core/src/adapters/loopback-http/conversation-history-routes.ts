@@ -288,6 +288,7 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
       return HistoryImportPreviewResponseSchema.parse({ preview: previewView(preview) });
     } catch (error) {
       if (error instanceof ConversationHistoryStreamUnknown) return sendError(reply, 404, error.code);
+      if (error instanceof ConversationHistoryReaderDrift) return sendError(reply, 409, error.code);
       if (error instanceof ConversationHistoryPreviewInvalid) {
         return sendError(reply, previewErrorStatus(error), error.code, { reason: error.reason });
       }
@@ -328,6 +329,7 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
         operation: operationView(operation),
       });
     } catch (error) {
+      if (error instanceof ConversationHistoryReaderDrift) return sendError(reply, 409, error.code);
       if (error instanceof ConversationHistoryPreviewInvalid) {
         return sendError(reply, previewErrorStatus(error), error.code, { reason: error.reason });
       }
@@ -361,6 +363,7 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
       return HistoryImportOperationResponseSchema.parse({ operation: operationView(operation) });
     } catch (error) {
       if (error instanceof ConversationHistoryStreamUnknown) return sendError(reply, 404, error.code);
+      if (error instanceof ConversationHistoryReaderDrift) return sendError(reply, 409, error.code);
       if (error instanceof ConversationHistoryRangeNotImportable) {
         return sendError(reply, 409, error.code);
       }
