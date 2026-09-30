@@ -133,6 +133,38 @@ describe('ClineConversationHistoryReader', () => {
       { turnId: 'assistant-final', nativeTurnId: 'user-1', role: 'ASSISTANT', text: 'answer', occurredAtMs: 4_000, missingReason: null },
     ]);
   });
+  it('reports visible intermediate assistant text as an unavailable range without losing the terminal answer', async () => {
+    const turns = clineTurnsFromMessages('session-1', {
+      sessionId: 'session-1',
+      messages: [
+        { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'prompt' }] },
+        { id: 'assistant-tool', role: 'assistant', content: [{ type: 'text', text: 'I will check.' }, { type: 'tool_use' }] },
+        { id: 'tool-result', role: 'user', content: [{ type: 'tool_result' }] },
+        { id: 'assistant-final', role: 'assistant', content: [{ type: 'text', text: 'answer' }] },
+      ],
+    });
+    expect(turns).toEqual([
+      expect.objectContaining({ turnId: 'user-1', nativeTurnId: 'user-1', text: 'prompt', missingReason: null }),
+      expect.objectContaining({
+        turnId: 'assistant-tool',
+        nativeTurnId: 'user-1',
+        text: null,
+        missingReason: 'CLINE_MESSAGES_INTERMEDIATE_TEXT_UNAVAILABLE',
+      }),
+      expect.objectContaining({ turnId: 'assistant-final', nativeTurnId: 'user-1', text: 'answer', missingReason: null }),
+    ]);
+    const reader = new ClineConversationHistoryReader({
+      listSessions: async () => [],
+      read: async () => ({ nativeSessionId: 'session-1', source: 'SESSION_MESSAGES', turns }),
+    });
+    await expect(reader.describeRanges({ ...call, cursor: null, maxRanges: 3, maxBytes: 4_096 })).resolves.toMatchObject({
+      ranges: [
+        { fidelity: 'ORIGINAL_COMPLETE' },
+        { fidelity: 'UNAVAILABLE', missingReason: 'CLINE_MESSAGES_INTERMEDIATE_TEXT_UNAVAILABLE' },
+        { fidelity: 'ORIGINAL_COMPLETE' },
+      ],
+    });
+  });
   it('does not invent a terminal event when one user has multiple plain assistant candidates', () => {
     const turns = clineTurnsFromMessages('session-1', {
       sessionId: 'session-1',

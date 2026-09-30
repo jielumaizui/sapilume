@@ -28,6 +28,8 @@ export function historyMissingReasonLabelKey(reason: string): StringKey | null {
       return 'historyHermesTurnUncorrelated';
     case 'CLINE_MESSAGES_TERMINAL_AMBIGUOUS':
       return 'historyClineTerminalAmbiguous';
+    case 'CLINE_MESSAGES_INTERMEDIATE_TEXT_UNAVAILABLE':
+      return 'historyClineIntermediateTextUnavailable';
     default:
       return null;
   }

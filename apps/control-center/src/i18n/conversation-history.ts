@@ -29,6 +29,10 @@ export const CONVERSATION_HISTORY_STRINGS = {
     zh: '此用户轮次有多个可能的助手终答，原生历史无法确定应导入哪一条。',
     en: 'This user turn has multiple possible final replies; the native history cannot identify which one to import.',
   },
+  historyClineIntermediateTextUnavailable: {
+    zh: '这条工具调用中的助手文字无法映射为终答，已记为缺口。',
+    en: 'Assistant text in this tool call cannot be mapped to a final reply and is recorded as a gap.',
+  },
   historyImportRange: { zh: '导入该范围', en: 'Import this range' },
   historyImporting: { zh: '正在导入…', en: 'Importing…' },
   historyReviewCompressed: { zh: '查看压缩导入', en: 'Review compressed import' },

@@ -9,9 +9,10 @@ import {
 } from '../agent-connector/normalized-conversation-history-reader.js';
 
 export const CLINE_HISTORY_READER_ID = 'cline-session-messages';
-export const CLINE_HISTORY_READER_VERSION = 300_056;
+export const CLINE_HISTORY_READER_VERSION = 300_057;
 const MAX_MESSAGES = 20_000;
 const MAX_VISIBLE_TEXT_BYTES = HISTORY_EVENT_PAGE_MAX_BYTES - 8 * 1024;
+const INTERMEDIATE_TEXT_REASON = 'CLINE_MESSAGES_INTERMEDIATE_TEXT_UNAVAILABLE';
 
 export interface ClineHistoryTurn extends NormalizedConversationHistoryTurn {
   readonly role: 'USER' | 'ASSISTANT';
@@ -87,7 +88,7 @@ function visibleText(parts: readonly z.infer<typeof contentPart>[]): {
     ? { text: joined, missingReason: omittedNonText ? 'CLINE_MESSAGES_NON_TEXT_PART_OMITTED' : null }
     : { text: null, missingReason: 'CLINE_MESSAGES_VISIBLE_TEXT_TOO_LARGE' };
 }
-/** Ignores all non-user/assistant messages; provider-only Context never becomes source history. */
+/** Excludes tool payloads while reporting any omitted user-visible assistant text. */
 export function clineTurnsFromMessages(nativeSessionId: string, raw: unknown): readonly ClineHistoryTurn[] {
   const parsed = ClineMessagesSchema.safeParse(raw);
   if (!parsed.success || parsed.data.sessionId !== nativeSessionId) throw new Error('CLINE_MESSAGES_INVALID');
@@ -99,7 +100,20 @@ export function clineTurnsFromMessages(nativeSessionId: string, raw: unknown): r
     ids.add(item.id);
     const role = item.role.toLowerCase();
     if (role !== 'user' && role !== 'assistant') continue;
-    if (item.content.some((part) => part.type === (role === 'user' ? 'tool_result' : 'tool_use'))) continue;
+    if (role === 'user' && item.content.some((part) => part.type === 'tool_result')) continue;
+    if (role === 'assistant' && item.content.some((part) => part.type === 'tool_use')) {
+      if (item.content.some((part) => part.type === 'text' && typeof part.text === 'string' && part.text.length > 0)) {
+        turns.push({
+          turnId: item.id,
+          role: 'ASSISTANT',
+          nativeTurnId: userTurnId ?? item.id,
+          text: null,
+          occurredAtMs: item.ts === undefined ? null : Math.round(item.ts),
+          missingReason: INTERMEDIATE_TEXT_REASON,
+        });
+      }
+      continue;
+    }
     if (role === 'user') userTurnId = item.id;
     const visible = visibleText(item.content);
     turns.push({
@@ -113,7 +127,8 @@ export function clineTurnsFromMessages(nativeSessionId: string, raw: unknown): r
   }
   const terminalCounts = new Map<string, number>();
   for (const turn of turns) {
-    if (turn.role === 'ASSISTANT') terminalCounts.set(turn.nativeTurnId, (terminalCounts.get(turn.nativeTurnId) ?? 0) + 1);
+    if (turn.role === 'ASSISTANT' && turn.missingReason !== INTERMEDIATE_TEXT_REASON)
+      terminalCounts.set(turn.nativeTurnId, (terminalCounts.get(turn.nativeTurnId) ?? 0) + 1);
   }
   return turns.map((turn) =>
     turn.role === 'ASSISTANT' && (terminalCounts.get(turn.nativeTurnId) ?? 0) > 1

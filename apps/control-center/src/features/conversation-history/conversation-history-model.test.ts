@@ -30,6 +30,7 @@ describe('conversation history model', () => {
     expect(historyMissingReasonLabelKey('HERMES_EXPORT_OMITS_COMPACTED_MESSAGES')).toBe('historyHermesActiveOnly');
     expect(historyMissingReasonLabelKey('HERMES_EXPORT_TURN_ID_UNCORRELATED')).toBe('historyHermesTurnUncorrelated');
     expect(historyMissingReasonLabelKey('CLINE_MESSAGES_TERMINAL_AMBIGUOUS')).toBe('historyClineTerminalAmbiguous');
+    expect(historyMissingReasonLabelKey('CLINE_MESSAGES_INTERMEDIATE_TEXT_UNAVAILABLE')).toBe('historyClineIntermediateTextUnavailable');
     expect(historyMissingReasonLabelKey('OTHER_NATIVE_REASON')).toBeNull();
   });
 
