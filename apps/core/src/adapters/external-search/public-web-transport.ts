@@ -1,7 +1,9 @@
 import { lookup as nodeLookup } from 'node:dns/promises';
-import { isIP } from 'node:net';
 import { request as httpsRequest } from 'node:https';
+import { isIP } from 'node:net';
+import type { Duplex } from 'node:stream';
 import type { TLSSocket } from 'node:tls';
+import { openPublicWebProxyTunnel, type PublicWebRoute, systemPublicWebRoute } from './public-web-proxy.js';
 
 export interface PublicAddress {
   readonly address: string;
@@ -83,7 +85,7 @@ const BLOCKED_IPV4: readonly [string, number][] = [
   ['240.0.0.0', 4],
 ];
 
-function ipv6Number(address: string): bigint | null {
+export function ipv6Number(address: string): bigint | null {
   if (isIP(address) !== 6) return null;
   let normalized = address.toLowerCase();
   const zone = normalized.indexOf('%');
@@ -196,6 +198,7 @@ export class NodePublicWebTransport implements PublicWebTransport {
       const rows = await nodeLookup(hostname, { all: true, verbatim: true });
       return rows.flatMap((row) => (row.family === 4 || row.family === 6 ? [{ address: row.address, family: row.family }] : []));
     },
+    private readonly route: (url: URL) => Promise<PublicWebRoute> = systemPublicWebRoute,
   ) {}
 
   async request(input: PublicWebTransportRequest): Promise<PublicWebTransportResponse> {
@@ -217,6 +220,18 @@ export class NodePublicWebTransport implements PublicWebTransport {
       if (onAbort !== null) signal.removeEventListener('abort', onAbort);
     }
     if (signal.aborted) throw abortError();
+    let routeAbort: (() => void) | null = null;
+    const routeAborted = new Promise<never>((_, reject) => {
+      routeAbort = () => reject(abortError());
+      signal.addEventListener('abort', routeAbort, { once: true });
+    });
+    let route: PublicWebRoute;
+    try {
+      route = await Promise.race([this.route(authorized.url), routeAborted]);
+    } finally {
+      if (routeAbort !== null) signal.removeEventListener('abort', routeAbort);
+    }
+    if (signal.aborted) throw abortError();
     const forbiddenHeaders = ['cookie', 'proxy-authorization', 'proxy-connection'];
     if (Object.keys(input.headers).some((name) => forbiddenHeaders.includes(name.toLowerCase()))) {
       throw new PublicWebPolicyError('PUBLIC_WEB_HEADER_REJECTED');
@@ -228,12 +243,30 @@ export class NodePublicWebTransport implements PublicWebTransport {
         settled = true;
         reject(signal.aborted ? abortError() : error);
       };
+      let proxyPeer: string | null = null;
+      const matchesPeer = (remoteAddress: string | undefined): remoteAddress is string => {
+        const expected = route.kind === 'DIRECT' ? authorized.address : proxyPeer;
+        return remoteAddress !== undefined && expected !== null && comparableAddress(remoteAddress) === comparableAddress(expected);
+      };
       const request = httpsRequest(
         authorized.url,
         {
           method: input.method,
           headers: input.headers,
-          agent: false,
+          agent: route.kind === 'DIRECT' ? false : undefined,
+          createConnection:
+            route.kind === 'DIRECT'
+              ? undefined
+              : (_options, callback) => {
+                  void openPublicWebProxyTunnel(route, authorized, signal).then(
+                    (socket) => {
+                      proxyPeer = socket.remoteAddress ?? null;
+                      callback(null, socket);
+                    },
+                    (error: Error) => callback(error, null as unknown as Duplex),
+                  );
+                  return undefined;
+                },
           family: authorized.family,
           servername: authorized.url.hostname,
           lookup: (_hostname, _options, callback) => callback(null, authorized.address, authorized.family),
@@ -247,7 +280,7 @@ export class NodePublicWebTransport implements PublicWebTransport {
             return;
           }
           const remoteAddress = response.socket.remoteAddress;
-          if (remoteAddress === undefined || comparableAddress(remoteAddress) !== comparableAddress(authorized.address)) {
+          if (!matchesPeer(remoteAddress)) {
             response.destroy();
             fail(new PublicWebPolicyError('PUBLIC_WEB_PEER_MISMATCH'));
             return;
@@ -294,7 +327,7 @@ export class NodePublicWebTransport implements PublicWebTransport {
       request.once('socket', (socket) => {
         const verifyPeer = (): boolean => {
           const remoteAddress = socket.remoteAddress;
-          if (remoteAddress === undefined || comparableAddress(remoteAddress) !== comparableAddress(authorized.address)) {
+          if (!matchesPeer(remoteAddress)) {
             request.destroy(new PublicWebPolicyError('PUBLIC_WEB_PEER_MISMATCH'));
             return false;
           }

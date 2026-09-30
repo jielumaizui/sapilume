@@ -1,8 +1,8 @@
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it, vi } from 'vitest';
 import type { OfficeParsePort } from '../../modules/source-evidence/source-parsers.js';
-import type { PublicWebTransport } from './public-web-transport.js';
 import { GuardedPublicWebFetchAdapter } from './guarded-public-web-fetch-adapter.js';
+import { PublicWebPolicyError, type PublicWebTransport } from './public-web-transport.js';
 
 const policy = { allowedPorts: [443], hostAllowlist: [] } as const;
 const cc0 = '<https://creativecommons.org/publicdomain/zero/1.0/>; rel="license"';
@@ -17,6 +17,21 @@ function withRobots(request: PublicWebTransport['request']): PublicWebTransport 
 }
 
 describe('GuardedPublicWebFetchAdapter', () => {
+  it('preserves a failed selected proxy diagnostic during robots verification', async () => {
+    const request = vi.fn<PublicWebTransport['request']>().mockRejectedValue(new PublicWebPolicyError('PUBLIC_WEB_PROXY_UNAVAILABLE'));
+    await expect(
+      new GuardedPublicWebFetchAdapter({ request }, null).fetch({
+        url: 'https://example.com/report.txt',
+        policy,
+        allowedMediaTypes: ['text/plain'],
+        maximumBytes: 1024,
+        maximumRedirects: 0,
+        signal: new AbortController().signal,
+      }),
+    ).resolves.toEqual({ outcome: 'FAILED', code: 'PUBLIC_WEB_PROXY_UNAVAILABLE' });
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it('never sends provider credentials, browser cookies, or ambient proxy headers', async () => {
     const request = vi.fn<PublicWebTransport['request']>().mockResolvedValue({
       statusCode: 200,

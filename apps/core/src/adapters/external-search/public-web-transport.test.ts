@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
+import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { GuardedPublicWebFetchAdapter } from './guarded-public-web-fetch-adapter.js';
 import { NodePublicWebTransport } from './public-web-transport.js';
 
@@ -39,7 +39,10 @@ function fixture() {
     respond = handler;
     return request as unknown as ClientRequest;
   });
-  const transport = new NodePublicWebTransport(async () => [{ address: '93.184.216.34', family: 4 }]);
+  const transport = new NodePublicWebTransport(
+    async () => [{ address: '93.184.216.34', family: 4 }],
+    async () => ({ kind: 'DIRECT' }),
+  );
   const response = (peerAddress: string) => {
     const incoming = Object.assign(new EventEmitter(), {
       statusCode: 200,
@@ -97,7 +100,7 @@ describe('public HTTPS transport pinned peer', () => {
       });
       return request as unknown as ClientRequest;
     });
-    const adapter = new GuardedPublicWebFetchAdapter(new NodePublicWebTransport(resolve), null);
+    const adapter = new GuardedPublicWebFetchAdapter(new NodePublicWebTransport(resolve, async () => ({ kind: 'DIRECT' })), null);
     await expect(
       adapter.fetch({
         url: 'https://example.com/start',
@@ -113,7 +116,10 @@ describe('public HTTPS transport pinned peer', () => {
   });
 
   it('expires a DNS lookup that never resolves before any socket or request is created', async () => {
-    const transport = new NodePublicWebTransport(async () => await new Promise<never>(() => undefined));
+    const transport = new NodePublicWebTransport(
+      async () => await new Promise<never>(() => undefined),
+      async () => ({ kind: 'DIRECT' }),
+    );
     await expect(
       transport.request({
         url: 'https://example.com/search',

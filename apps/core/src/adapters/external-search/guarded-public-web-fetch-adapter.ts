@@ -1,9 +1,9 @@
 import { isUtf8 } from 'node:buffer';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
+import type { SourceParserId } from '../../modules/source-evidence/source-import-formats.js';
 import type { OfficeParsePort, SourceParseWarning } from '../../modules/source-evidence/source-parsers.js';
 import { SourceParserRegistry } from '../../modules/source-evidence/source-parsers.js';
-import type { SourceParserId } from '../../modules/source-evidence/source-import-formats.js';
-import type { PublicWebPolicy, PublicWebTransport, PublicWebTransportResponse } from './public-web-transport.js';
+import { type PublicWebPolicy, PublicWebPolicyError, type PublicWebTransport, type PublicWebTransportResponse } from './public-web-transport.js';
 
 export type GuardedFetchOutcome =
   | {
@@ -163,7 +163,8 @@ export class GuardedPublicWebFetchAdapter {
         policy: input.policy,
         signal: input.signal,
       });
-    } catch {
+    } catch (error) {
+      if (error instanceof PublicWebPolicyError && error.code.startsWith('PUBLIC_WEB_PROXY_')) return { outcome: 'FAILED', code: error.code };
       return { outcome: 'REJECTED', code: 'ROBOTS_UNVERIFIED' };
     }
     if (robots.statusCode !== 404 && robots.statusCode !== 410 && (robots.statusCode !== 200 || mediaType(robots.headers['content-type']) !== 'text/plain'))
