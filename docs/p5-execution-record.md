@@ -1620,3 +1620,9 @@ portable原脚本在同一候选独立运行15次，11 PASS/4 RED，RSS从462422
 核心原始日志均在`/private/tmp/sapilume-remediation-3ddb903-*.log`；首次根性能日志SHA-256为`7261d9e8311295d2e9fc449e568825fb23edab23af4ce6f6beb22d58bb8bfb94`，第二次完整根性能日志为`b1e3c69a6cefb1c9b114c2a536f8d29e3540279eaae54a3a6563b725786b4d3b`，最终完整全局不变量日志为`44855808a3372a414c63cc93adcb682340cca2a73d58f5812723e63355089036`。第一次性能RED与§17.52—17.53的历史RED均保留；三轮定向PASS和一次完整PASS没有证明尾延迟长期稳定，也没有确认需要修改的产品代码根因。现役10%门、绝对预算及完整语料均未放宽。
 
 本地代码与测试修复已在同一候选完成上述完整分母；正式Mac ARM64和Windows x64平台九项在本候选仍各为0/9，旧C9 Windows与C8 Mac/模型回执不代签。P5-09合成远程、真实远程、真实用户及push、cutover、release仍按各自授权和实际证据独立结算。本段只追加本地事实，不修改行为候选、测试阈值或历史回执。
+
+### 17.56 最终候选独立冷克隆验收（2026-09-30）
+
+针对AUD-TEST-001与AUD-DX-001，在`/private/tmp/sapilume-remediation-3ddb903-cold-final/repo`从产品本地Git源以`--no-hardlinks`新建独立克隆，分离到干净受测产品`3ddb9030facf1fab83ac4a2ae4bcbacc21a768fb`/tree`482395abad5f15dfe3e19c8e25bb463b4642a59d`。Node 24.19.0、pnpm 10.30.3与Node headers三个公开归档复制到该克隆专用`artifacts/`，由现役bootstrap与locked runner重新校验并在克隆内发布工具链；HOME、XDG cache与pnpm store均设在该次克隆的独立临时根，没有借用主仓`dist`、`node_modules`、store或`.sapilume-toolchains`。PATH上的Codex CLI为0.147.0，测试中的原生安装路径使用隔离CODEX_HOME。
+
+`install --frozen-lockfile`、直接从该冷克隆运行的根`test`均EXIT 0；后者Core 2768 PASS/437条件SKIP，Control Center 542 PASS，其余workspace通过。隔离HOME下直接`node apps/core/dist/main.js doctor` EXIT 0，输出`status: pass (OK)`、`installation: absent (not_applicable)`；首次安装和构建后的根与Control Center `node_modules/.bin/sapilume`均不存在，符合已删除的Core workspace `bin`声明。克隆的Git工作树验后仍干净。原始bootstrap/install/test/doctor日志分别为`/private/tmp/sapilume-remediation-3ddb903-cold-{bootstrap,install,test,doctor}.log`；冷克隆根test日志SHA-256为`6ec04f638d7cda9b09a8531045b2b05e34d49f5bc6406f555e3c2b6001b46105`。§17.55已在同一受测候选的主仓完整运行根performance并保留首轮RED；本段冷克隆只证明安装、前置、根test与直接doctor，不代签性能或正式平台。
