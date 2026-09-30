@@ -115,6 +115,34 @@ describe('ConversationHistoryPanel refresh ownership', () => {
     if (failures.length > 0) throw new AggregateError(failures, 'history fixture cleanup failed');
   });
 
+  it('explains an unavailable Hermes history range in the selected language', async () => {
+    const hermesStream = { ...stream, readerId: 'hermes-session-export' };
+    mocks.conversationHistoryStreams.mockResolvedValue({ streams: [hermesStream], nextCursor: null });
+    mocks.conversationHistoryStream.mockResolvedValue({
+      stream: hermesStream,
+      nextCursor: null,
+      totalRanges: 1,
+      ranges: [
+        {
+          historyRangeId: 'range-hermes',
+          nativeRangeKey: 'message:active-export-only',
+          rangeSeq: 0,
+          fidelity: 'UNAVAILABLE',
+          missingReason: 'HERMES_EXPORT_OMITS_COMPACTED_MESSAGES',
+          compressionSource: null,
+          estimatedLossNote: null,
+          plannedEventCount: 0,
+          importedEventCount: 0,
+          importState: 'SKIPPED_UNAVAILABLE',
+          importOperationId: null,
+        },
+      ],
+    });
+    await act(async () => root.render(<ConversationHistoryPanel locale="en" agents={[{ agentRegistrationId: 'agent-codex', displayName: 'Hermes' }]} />));
+    expect(container.textContent).toContain('Hermes currently omits compacted original messages');
+    expect(container.textContent).not.toContain('HERMES_EXPORT_OMITS_COMPACTED_MESSAGES');
+  });
+
   it.each(['success', 'unknown', 'conflict', 'observer', 'terminal', 'agent-change'] as const)(
     'does not refresh or observe a retired panel after import %s',
     async (outcome) => {

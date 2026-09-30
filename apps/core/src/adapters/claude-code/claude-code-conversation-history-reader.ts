@@ -8,7 +8,7 @@ import {
 } from '../agent-connector/normalized-conversation-history-reader.js';
 
 export const CLAUDE_CODE_HISTORY_READER_ID = 'claude-code-transcript-history';
-export const CLAUDE_CODE_HISTORY_READER_VERSION = 2_001_231;
+export const CLAUDE_CODE_HISTORY_READER_VERSION = 2_001_232;
 
 export interface ClaudeCodeTranscriptTurn extends NormalizedConversationHistoryTurn {
   readonly role: 'USER' | 'ASSISTANT';

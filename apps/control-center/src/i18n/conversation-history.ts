@@ -17,6 +17,18 @@ export const CONVERSATION_HISTORY_STRINGS = {
   historyImportSkipped: { zh: '已跳过（不可用）', en: 'Skipped (unavailable)' },
   historyRangeCounts: { zh: '事件 {imported}/{planned}', en: 'events {imported}/{planned}' },
   historyGapLabel: { zh: '缺口', en: 'Gap' },
+  historyHermesActiveOnly: {
+    zh: 'Hermes 当前公开导出会遗漏压缩归档的原文，这段历史无法完整导入。',
+    en: 'Hermes currently omits compacted original messages from its public export, so this history cannot be fully imported.',
+  },
+  historyHermesTurnUncorrelated: {
+    zh: 'Hermes 导出消息无法与实时采集轮次精确对应，已跳过以避免重复或错归。',
+    en: 'Hermes exported messages cannot be matched to live turn identities; they were skipped to avoid duplicates or wrong attribution.',
+  },
+  historyClineTerminalAmbiguous: {
+    zh: '此用户轮次有多个可能的助手终答，原生历史无法确定应导入哪一条。',
+    en: 'This user turn has multiple possible final replies; the native history cannot identify which one to import.',
+  },
   historyImportRange: { zh: '导入该范围', en: 'Import this range' },
   historyImporting: { zh: '正在导入…', en: 'Importing…' },
   historyReviewCompressed: { zh: '查看压缩导入', en: 'Review compressed import' },

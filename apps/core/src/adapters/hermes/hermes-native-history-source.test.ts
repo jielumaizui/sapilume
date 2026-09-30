@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { HermesNativeHistorySource } from './hermes-native-history-source.js';
 import type { HermesCliRunner } from './hermes-cli.js';
+import { HermesNativeHistorySource } from './hermes-native-history-source.js';
 
 const call = { signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 };
 beforeEach(() => {
@@ -81,22 +81,9 @@ describe('HermesNativeHistorySource', () => {
       nativeSessionId: 'newer',
       source: 'SESSION_EXPORT',
       turns: [
-        {
-          turnId: '11',
-          nativeTurnId: '11',
-          role: 'USER',
-          text: 'exact visible prompt',
-          occurredAtMs: 3_000,
-          missingReason: null,
-        },
-        {
-          turnId: '12',
-          nativeTurnId: '12',
-          role: 'ASSISTANT',
-          text: 'exact visible reply',
-          occurredAtMs: 4_000,
-          missingReason: null,
-        },
+        { turnId: 'active-export-only', missingReason: 'HERMES_EXPORT_OMITS_COMPACTED_MESSAGES' },
+        { turnId: '11', missingReason: 'HERMES_EXPORT_TURN_ID_UNCORRELATED' },
+        { turnId: '12', missingReason: 'HERMES_EXPORT_TURN_ID_UNCORRELATED' },
       ],
     });
     expect(fixture.calls).toEqual([

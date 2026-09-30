@@ -299,6 +299,29 @@ export abstract class SqliteSourceHistoryRepository extends SqliteSourceDirector
     );
   }
 
+  replaceEmptyHistoryStreamReader(input: { historyStreamId: string; readerId: string; previousVersion: number; nextVersion: number; nowMs: number }): boolean {
+    if (input.nextVersion <= input.previousVersion) return false;
+    return (
+      this.db.run(
+        `UPDATE se_conversation_history_streams
+         SET reader_version = ?, cursor_json = NULL, state = 'ACTIVE',
+             discovery_generation = discovery_generation + 1, updated_at_ms = ?
+         WHERE history_stream_id = ? AND reader_id = ? AND reader_version = ?
+           AND NOT EXISTS (SELECT 1 FROM se_conversation_history_ranges WHERE history_stream_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM se_history_import_operations WHERE history_stream_id = ?)
+           AND NOT EXISTS (SELECT 1 FROM se_history_import_previews WHERE history_stream_id = ?)`,
+        input.nextVersion,
+        input.nowMs,
+        input.historyStreamId,
+        input.readerId,
+        input.previousVersion,
+        input.historyStreamId,
+        input.historyStreamId,
+        input.historyStreamId,
+      ).changes === 1
+    );
+  }
+
   restartHistoryStreamDiscovery(historyStreamId: string, nowMs: number): void {
     if (
       this.db.run(

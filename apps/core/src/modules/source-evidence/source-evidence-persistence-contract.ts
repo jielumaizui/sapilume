@@ -68,6 +68,7 @@ export interface SourceHistoryRepository {
     limit: number;
   }): ConversationHistoryStreamRecord[];
   insertHistoryStream(record: ConversationHistoryStreamRecord): void;
+  replaceEmptyHistoryStreamReader(input: { historyStreamId: string; readerId: string; previousVersion: number; nextVersion: number; nowMs: number }): boolean;
   updateHistoryStreamDiscovery(input: {
     historyStreamId: string;
     cursorJson: string | null;

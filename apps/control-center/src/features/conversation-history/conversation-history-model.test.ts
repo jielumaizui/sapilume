@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   historyFidelityLabelKey,
   historyImportStateLabelKey,
+  historyMissingReasonLabelKey,
   historyOperationIsTerminal,
   historyOperationStateLabelKey,
   historyStreamStateLabelKey,
@@ -26,6 +27,10 @@ describe('conversation history model', () => {
     expect(historyOperationStateLabelKey('COMPLETED')).toBe('historyOperationCompleted');
     expect(historyOperationStateLabelKey('REVOKED')).toBe('historyOperationRevoked');
     expect(historyOperationStateLabelKey('FAILED')).toBe('historyOperationFailed');
+    expect(historyMissingReasonLabelKey('HERMES_EXPORT_OMITS_COMPACTED_MESSAGES')).toBe('historyHermesActiveOnly');
+    expect(historyMissingReasonLabelKey('HERMES_EXPORT_TURN_ID_UNCORRELATED')).toBe('historyHermesTurnUncorrelated');
+    expect(historyMissingReasonLabelKey('CLINE_MESSAGES_TERMINAL_AMBIGUOUS')).toBe('historyClineTerminalAmbiguous');
+    expect(historyMissingReasonLabelKey('OTHER_NATIVE_REASON')).toBeNull();
   });
 
   it('gates the import actions on fidelity and import state', () => {

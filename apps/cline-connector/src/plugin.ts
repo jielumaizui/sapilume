@@ -135,8 +135,16 @@ function visibleText(parts: readonly ClineMessagePart[]): string | null {
   return text.length === 0 ? null : text.join('\n');
 }
 function currentUser(messages: readonly ClineMessage[]): ClineMessage | null {
-  const user = [...messages].reverse().find((message) => message.role === 'user');
-  return user !== undefined && validIdentifier(user.id) ? user : null;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    if (message.role !== 'user') continue;
+    // Native tool results also have role=user. Inspect only the block types;
+    // an accessor-backed prompt stays unread until Core preflight below.
+    const content = Object.getOwnPropertyDescriptor(message, 'content');
+    if (Array.isArray(content?.value) && content.value.some((part: ClineMessagePart) => part.type === 'tool_result')) continue;
+    return validIdentifier(message.id) ? message : null;
+  }
+  return null;
 }
 export function readClineInstallationId(path: string): string {
   const value = readUtf8RegularFileNoFollow(path, 4 * 1024).content.trim();

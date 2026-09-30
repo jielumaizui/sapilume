@@ -117,6 +117,36 @@ describe('ClineConversationHistoryReader', () => {
       },
     ]);
   });
+  it('ignores Cline tool calls and role=user tool results when assigning the final answer', () => {
+    expect(
+      clineTurnsFromMessages('session-1', {
+        sessionId: 'session-1',
+        messages: [
+          { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'prompt' }], ts: 1_000 },
+          { id: 'assistant-tool', role: 'assistant', content: [{ type: 'tool_use' }], ts: 2_000 },
+          { id: 'tool-result-1', role: 'user', content: [{ type: 'tool_result' }], ts: 3_000 },
+          { id: 'assistant-final', role: 'assistant', content: [{ type: 'text', text: 'answer' }], ts: 4_000 },
+        ],
+      }),
+    ).toEqual([
+      { turnId: 'user-1', nativeTurnId: 'user-1', role: 'USER', text: 'prompt', occurredAtMs: 1_000, missingReason: null },
+      { turnId: 'assistant-final', nativeTurnId: 'user-1', role: 'ASSISTANT', text: 'answer', occurredAtMs: 4_000, missingReason: null },
+    ]);
+  });
+  it('does not invent a terminal event when one user has multiple plain assistant candidates', () => {
+    const turns = clineTurnsFromMessages('session-1', {
+      sessionId: 'session-1',
+      messages: [
+        { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'prompt' }] },
+        { id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: 'first' }] },
+        { id: 'assistant-2', role: 'assistant', content: [{ type: 'text', text: 'second' }] },
+      ],
+    });
+    expect(turns.slice(1)).toEqual([
+      expect.objectContaining({ text: null, missingReason: 'CLINE_MESSAGES_TERMINAL_AMBIGUOUS' }),
+      expect.objectContaining({ text: null, missingReason: 'CLINE_MESSAGES_TERMINAL_AMBIGUOUS' }),
+    ]);
+  });
   it('reports omitted non-text content as partial fidelity', async () => {
     const turns = clineTurnsFromMessages('session-1', {
       sessionId: 'session-1',

@@ -497,6 +497,60 @@ describe('Sapilume Cline native plugin bridge', () => {
     expect(calls.at(-1)?.path).toBe('/internal/v2/connector/session-ended');
   });
 
+  it('keeps the original user turn across a native tool result before the terminal answer', async () => {
+    captureEligible = true;
+    const extension = plugin();
+    extension.setup(undefined, { session: { sessionId: 'session-1' } });
+    const prompt = user();
+    const toolCall = {
+      id: 'assistant-tool',
+      role: 'assistant' as const,
+      content: [{ type: 'tool_use' }],
+      createdAt: 2_000,
+    };
+    const toolResult = {
+      id: 'tool-result-1',
+      role: 'user' as const,
+      content: [{ type: 'tool_result' }],
+      createdAt: 3_000,
+    };
+    await extension.hooks.beforeModel({ snapshot: { messages: [prompt] }, request: { messages: [prompt] } });
+    await extension.hooks.afterModel({
+      snapshot: { messages: [prompt] },
+      assistantMessage: toolCall,
+      finishReason: 'tool_calls',
+    });
+    await extension.hooks.beforeModel({
+      snapshot: { messages: [prompt, toolCall, toolResult] },
+      request: { messages: [prompt, toolCall, toolResult] },
+    });
+    await extension.hooks.afterModel({
+      snapshot: { messages: [prompt, toolCall, toolResult] },
+      assistantMessage: {
+        id: 'assistant-final',
+        role: 'assistant',
+        content: [{ type: 'text', text: 'native terminal answer' }],
+        createdAt: 4_000,
+      },
+      finishReason: 'stop',
+    });
+    expect(calls.filter((call) => call.path === '/internal/v2/connector/events').map((call) => call.body)).toEqual([
+      expect.objectContaining({ nativeTurnId: 'user-1', eventKind: 'USER_PROMPT_SUBMITTED' }),
+      expect.objectContaining({ nativeTurnId: 'user-1', eventKind: 'ASSISTANT_STOP_OBSERVED', payload: 'native terminal answer' }),
+    ]);
+    expect(
+      calls.filter((call) => call.path === '/internal/v2/connector/preflight').map((call) => (call.body as { nativeTurnId: string }).nativeTurnId),
+    ).toEqual(['user-1', 'user-1', 'user-1', 'user-1']);
+  });
+
+  it('does not attribute an invalid latest user message to an earlier turn', async () => {
+    const extension = plugin();
+    extension.setup(undefined, { session: { sessionId: 'session-1' } });
+    const messages = [user(), { ...user(), id: '-invalid-latest' }];
+    await extension.hooks.beforeModel({ snapshot: { messages }, request: { messages } });
+    expect(calls).toEqual([]);
+  });
+
   it.each([
     ['null', null],
     ['array', []],

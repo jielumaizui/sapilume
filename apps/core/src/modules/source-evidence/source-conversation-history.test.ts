@@ -4,11 +4,11 @@ import { CodexNativeHistorySource } from '../../adapters/codex/codex-native-hist
 import { createHermesHistoryIntegration } from '../../adapters/hermes/hermes-history-integration.js';
 import { createOpenCodeHistoryIntegration } from '../../adapters/opencode/opencode-history-integration.js';
 import {
-  SyntheticHistoryReader,
   conversationHistoryHarness as harness,
   historyEvent,
   rangeReport,
   registerSyntheticStream,
+  SyntheticHistoryReader,
 } from '../../test-support/conversation-history-fixture.js';
 import {
   ConversationHistoryDiscoveryGap,
@@ -279,6 +279,36 @@ describe('conversation history discovery', () => {
         readerVersion: 1,
       }),
     ).toThrowError(ConversationHistoryReaderDrift);
+  });
+
+  it('advances a reader version only before any range or import receipt exists', async () => {
+    const { history } = harness();
+    const reader = new SyntheticHistoryReader();
+    const initial = registerSyntheticStream(history, reader);
+    const identity = {
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      connectorInstallationId: 'installation-1',
+      surfaceId: 'tui',
+      nativeSessionId: 'session-1',
+      readerId: reader.readerId,
+    };
+    const upgraded = history.registerHistoryStream({ ...identity, readerVersion: reader.readerVersion + 1 });
+    expect(upgraded).toMatchObject({
+      historyStreamId: initial.historyStreamId,
+      readerVersion: reader.readerVersion + 1,
+      state: 'ACTIVE',
+      cursorJson: null,
+      discoveryGeneration: initial.discoveryGeneration + 1,
+    });
+    expect(() => history.registerHistoryStream({ ...identity, readerVersion: reader.readerVersion })).toThrowError(ConversationHistoryReaderDrift);
+    const populated = harness();
+    const oldStream = registerSyntheticStream(populated.history, reader);
+    reader.pushPage({ ranges: [rangeReport('range-a', 'ORIGINAL_COMPLETE', 1)], nextCursor: null, complete: true });
+    await populated.history.discoverHistoryRanges({ historyStreamId: oldStream.historyStreamId, restart: false });
+    expect(() => populated.history.registerHistoryStream({ ...identity, readerVersion: reader.readerVersion + 1 })).toThrowError(
+      ConversationHistoryReaderDrift,
+    );
   });
 
   it('persists out-of-order pages and resumes on the opaque cursor', async () => {

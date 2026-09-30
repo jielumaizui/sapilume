@@ -1,16 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { SourceConnectorCapture } from './source-connector-capture.js';
-import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import {
+  ConversationHistoryDiscoveryGap,
+  type ConversationHistoryEvent,
   ConversationHistoryImportDeadline,
+  type ConversationHistoryPorts,
   ConversationHistoryPreviewInvalid,
   ConversationHistoryRangeNotImportable,
+  type ConversationHistoryRangeRecord,
   ConversationHistoryReaderCancelled,
   ConversationHistoryReaderDrift,
   ConversationHistoryReaderReportInvalid,
   ConversationHistoryReadUnauthorized,
-  ConversationHistoryDiscoveryGap,
+  type ConversationHistoryStreamRecord,
   ConversationHistoryStreamUnknown,
   HISTORY_EVENT_PAGE_MAX_BYTES,
   HISTORY_EVENT_PAGE_MAX_EVENTS,
@@ -19,19 +22,16 @@ import {
   HISTORY_RANGE_PAGE_MAX_BYTES,
   HISTORY_RANGE_PAGE_MAX_RANGES,
   HISTORY_READER_CALL_TIMEOUT_MS,
+  type HistoryImportOperationRecord,
+  type HistoryImportPreviewRecord,
   historyEventContentCut,
   historyRangeImportStateFor,
   historyRangeSetDigest,
-  type ConversationHistoryEvent,
-  type ConversationHistoryPorts,
-  type ConversationHistoryRangeRecord,
-  type ConversationHistoryStreamRecord,
-  type HistoryImportOperationRecord,
-  type HistoryImportPreviewRecord,
 } from './source-conversation-history-contract.js';
+import { importConversationHistoryEvent } from './source-conversation-history-import-event.js';
 import { callHistoryReader, validateHistoryEventPage, validateHistoryRangePage } from './source-conversation-history-reader.js';
 import { historyRangeCutFacts, historyRangeDisplayFacts, sameHistoryRangeReport } from './source-conversation-history-values.js';
-import { importConversationHistoryEvent } from './source-conversation-history-import-event.js';
+import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from './source-evidence-values.js';
 
 function readerReportInvalid(detail: string): never {
@@ -74,8 +74,8 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
 
   /**
    * Registers one native history stream (idempotent on the four-part
-   * identity). A re-registration with a different reader identity is a drift
-   * rejection: a stream never silently changes its evidence source.
+   * identity). Only an empty stream may advance the same reader's version;
+   * observed ranges and import receipts retain their original reader cut.
    */
   registerHistoryStream(input: {
     userId: string;
@@ -89,8 +89,22 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     return this.repository.transact(() => {
       const existing = this.repository.findHistoryStreamByIdentity(input);
       if (existing !== null) {
-        if (existing.readerId !== input.readerId || existing.readerVersion !== input.readerVersion) {
+        if (existing.userId !== input.userId || existing.readerId !== input.readerId) {
           throw new ConversationHistoryReaderDrift(existing.historyStreamId);
+        }
+        if (existing.readerVersion !== input.readerVersion) {
+          if (input.readerVersion < existing.readerVersion) throw new ConversationHistoryReaderDrift(existing.historyStreamId);
+          if (
+            !this.repository.replaceEmptyHistoryStreamReader({
+              historyStreamId: existing.historyStreamId,
+              readerId: existing.readerId,
+              previousVersion: existing.readerVersion,
+              nextVersion: input.readerVersion,
+              nowMs: Date.now(),
+            })
+          )
+            throw new ConversationHistoryReaderDrift(existing.historyStreamId);
+          return this.requireStream(existing.historyStreamId);
         }
         return existing;
       }

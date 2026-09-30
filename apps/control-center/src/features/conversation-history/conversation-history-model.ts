@@ -20,6 +20,19 @@ export function historyFidelityLabelKey(fidelity: ConversationHistoryRangeView['
   }
 }
 
+export function historyMissingReasonLabelKey(reason: string): StringKey | null {
+  switch (reason) {
+    case 'HERMES_EXPORT_OMITS_COMPACTED_MESSAGES':
+      return 'historyHermesActiveOnly';
+    case 'HERMES_EXPORT_TURN_ID_UNCORRELATED':
+      return 'historyHermesTurnUncorrelated';
+    case 'CLINE_MESSAGES_TERMINAL_AMBIGUOUS':
+      return 'historyClineTerminalAmbiguous';
+    default:
+      return null;
+  }
+}
+
 export function historyImportStateLabelKey(importState: ConversationHistoryRangeView['importState']): StringKey {
   switch (importState) {
     case 'PENDING':

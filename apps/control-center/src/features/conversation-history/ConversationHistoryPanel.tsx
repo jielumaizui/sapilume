@@ -1,21 +1,22 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type {
   ConversationHistoryRangeView,
   ConversationHistoryStreamView,
   HistoryImportOperationView,
   HistoryImportPreviewView,
 } from '@sapilume/core/control-center/conversation-history-contract';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { commandErrorText } from '../../api/command-error';
 import { conversationHistoryClient } from '../../api/conversation-history-client';
 import { ApiCommandError } from '../../api/transport';
-import { commandErrorText } from '../../api/command-error';
 import { Dialog } from '../../components/Dialog';
-import { VirtualWindow, type VirtualLoadToIndexResult } from '../../components/VirtualWindow';
 import inspector from '../../components/inspector-content.module.css';
+import { type VirtualLoadToIndexResult, VirtualWindow } from '../../components/VirtualWindow';
 import { translate as t } from '../../i18n';
 import { observeDurableOperation } from '../durable-operation-observation';
 import {
   historyFidelityLabelKey,
   historyImportStateLabelKey,
+  historyMissingReasonLabelKey,
   historyOperationIsTerminal,
   historyOperationStateLabelKey,
   historyStreamStateLabelKey,
@@ -33,6 +34,11 @@ interface StreamState {
   readonly ranges: readonly ConversationHistoryRangeView[];
   readonly nextCursor: string | null;
   readonly totalRanges: number;
+}
+
+function missingReasonText(reason: string, locale: 'zh' | 'en'): string {
+  const key = historyMissingReasonLabelKey(reason);
+  return key === null ? reason : t(key, locale);
 }
 
 function mergeStreamPages(
@@ -407,7 +413,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
                   {t('historyRangeCounts', locale)
                     .replace('{imported}', String(range.importedEventCount))
                     .replace('{planned}', String(range.plannedEventCount))}
-                  {range.missingReason === null ? null : <p>{range.missingReason}</p>}
+                  {range.missingReason === null ? null : <p>{missingReasonText(range.missingReason, locale)}</p>}
                   {rangeIsDirectlyImportable(range) ? (
                     <button type="button" disabled={busy} onClick={() => void importRange(selectedStream.stream.historyStreamId, range.historyRangeId)}>
                       {t('historyImportRange', locale)}
@@ -454,7 +460,7 @@ export function ConversationHistoryPanel(input: { readonly agents: readonly Hist
                   {t(historyFidelityLabelKey(range.fidelity), locale)} · {range.nativeRangeKey}
                   {' · '}
                   {t('historyPreviewPlanned', locale)} {range.plannedEventCount}
-                  {range.missingReason === null ? null : <p>{range.missingReason}</p>}
+                  {range.missingReason === null ? null : <p>{missingReasonText(range.missingReason, locale)}</p>}
                   {range.compressionSource === null ? null : <p>{range.compressionSource}</p>}
                   {range.estimatedLossNote === null ? null : <p>{range.estimatedLossNote}</p>}
                 </li>
