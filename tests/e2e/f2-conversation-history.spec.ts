@@ -243,7 +243,8 @@ test('conversation history fidelity and the compressed gate are honest in the br
       await compressedRange.getByRole('button', { name: 'Review compressed import', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Confirm compressed history import', exact: true });
       await expect(dialog).toBeVisible();
-      await expect(dialog).toContainText('reads and shows no range content before you confirm');
+      await expect(dialog).toContainText('does not read or show these ranges before confirmation');
+      await expect(dialog).toContainText('never Original');
       await expect(dialog).toContainText('native compaction marker');
       await expect(dialog).toContainText('tool outputs folded into the summary');
       await expect(dialog).toContainText('e2e-session');
