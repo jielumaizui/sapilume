@@ -1730,3 +1730,9 @@ L-04 的 `control-center-operations.spec.ts` 英文晨光桌面布局矩阵先 *
 进一步核对隔离安装的 Cline 3.0.61 公共 README：`--json` 明确为单次非交互输入，选项表没有 `--id` 恢复参数；`cline history` 是历史管理命令，但文档未给出可在同一非交互任务上提交第二轮的合同。隔离 `--id` 尝试未产生第二次模型请求。因此 Cline 的本机单轮工具循环和 owner 判重证据仍成立，**原生同 session 多轮没有通过**，也不将未文档化参数或 TTY 模拟结果作为修复依据。Hermes 公开导出仍缺压缩原文和 Hook 轮次映射，保持不可导入而非虚报完整。
 
 在行为候选 `b18cf08f`、锁定 Node 24.19.0/pnpm 10.30.3 下，定向运行四个 L-02 owner 文件：采集队列、模型发送事实、外部搜索执行、离线备份恢复 **25/25 PASS**；再运行外部搜索 SQLite owner **26/26 PASS**。覆盖一次提交与重试上限、崩溃后模型发送孤儿不重播、`SENT_UNKNOWN` 不重发、429 同 slot 等待、confirmed quota 才换独立 pool、预留未发送取消、已发送保守结算、撤权/删除/restore epoch 的阻断与恢复默认拒绝。浏览器统一成功链见 §17.68 的 1/1；这些定向故障测试不代替正式平台、真实远程费用或当前用户受益证据。此段未改产品行为树，也未运行完整根门。
+
+### 17.71 L-02/L-04 搜索与 Workshop 失败原因可读性及旧空字段清理（2026-10-01）
+
+复核现役 Control Center 时发现外部搜索的 `waitReason`、`terminalReason`、抓取 `rejectionReason` 原样展示内部原因码；Workshop Inspector 也将操作终止码和失败码直接显示，只有一个特例有文案。这违反 P5 V46 的中英文原因可理解要求，也使 L-02 故障终态在界面上难以判断。行为提交 `19f02ea0` 在原展示 owner 中将搜索已知等待、提供方、抓取与代理安全原因映射为中英文说明，未知字符串只显示诊断引导；`RECONCILING` 的未知发送明确提示不会自动重发。Workshop 的闭合原因枚举按类型穷尽映射，保留原始码在内部响应供诊断，不把它直出给用户。
+
+同一调用核对发现 `CognitionWorkshop.inspect` 是 Workshop 失败响应的唯一生产构造点，`safeMessage`/`userAction` 两字段始终填 `null`，界面只显示两个 `—`。本提交从该生产构造、领域合同、HTTP 响应 schema 与界面删除空字段和空白行，保留其他工件真实使用的 `boundedText`；桌面代码残留清单增列 C18 并独立二次核实。锁定 Node 24.19.0 下，Control Center 定向 **11/11 PASS**、Core Workshop 与 wire 定向 **11 PASS/9 原有条件 SKIP**；Core/Control Center strict typecheck、七个改动文件 Biome format/lint、`git diff --check` 通过。此处是可读性和死字段的范围内验收，**不代签** L-02 首次启动至恢复的同一次全链、L-04 当前用户视觉/长用签收、最终完整根门或新候选正式平台九项。
