@@ -7,8 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import { CLAUDE_CODE_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/claude-code-connector-extension-contract';
 import {
+  defaultClaudeCodeHookBridgeEnvironment,
   evaluateClaudeCodeUserPrompt,
-  handleClaudeCodeUserPrompt,
+  evaluateClaudeCodeUserPromptWithGap,
   reportClaudeCodeStop,
   reportClaudeCodeSessionEnd,
   reportClaudeCodeSessionStart,
@@ -247,6 +248,20 @@ describe('Claude Code Hook bridge', () => {
     };
   }
 
+  it('uses explicitly configured data and Claude roots for the native hook', () => {
+    vi.stubEnv('SAPILUME_DATA_DIR', dataDir);
+    vi.stubEnv('CLAUDE_CONFIG_DIR', claudeDir);
+    try {
+      expect(defaultClaudeCodeHookBridgeEnvironment()).toMatchObject({
+        dataDir,
+        claudeDir,
+        bridgeRequestId: expect.any(String),
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   function userPrompt() {
     const raw = JSON.stringify({
       hook_event_name: 'UserPromptSubmit',
@@ -321,7 +336,7 @@ describe('Claude Code Hook bridge', () => {
     let reads = 0;
 
     await expect(
-      handleClaudeCodeUserPrompt(
+      evaluateClaudeCodeUserPromptWithGap(
         {
           ...event,
           readPrompt: () => {
@@ -331,7 +346,7 @@ describe('Claude Code Hook bridge', () => {
         },
         environment(),
       ),
-    ).resolves.toBeNull();
+    ).resolves.toMatchObject({ contextText: null, contextHandoff: null });
 
     expect(reads).toBe(0);
     expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap']);
@@ -342,7 +357,7 @@ describe('Claude Code Hook bridge', () => {
     const credentialReader: ClaudeCodeHookBridgeEnvironment['credentialReader'] = (service) =>
       Promise.resolve(service.includes('agent-binding') ? null : BOOTSTRAP_CREDENTIAL);
 
-    await expect(handleClaudeCodeUserPrompt(userPrompt(), environment(credentialReader))).rejects.toMatchObject({
+    await expect(evaluateClaudeCodeUserPromptWithGap(userPrompt(), environment(credentialReader))).rejects.toMatchObject({
       code: 'AGENT_BINDING_SECRET_MISSING',
     });
 
@@ -353,7 +368,7 @@ describe('Claude Code Hook bridge', () => {
   it('records a typed gap when a connected binding has no secure account reference', async () => {
     bindingKeychainAccount = null;
 
-    await expect(handleClaudeCodeUserPrompt(userPrompt(), environment())).rejects.toMatchObject({
+    await expect(evaluateClaudeCodeUserPromptWithGap(userPrompt(), environment())).rejects.toMatchObject({
       code: 'AGENT_BINDING_SECRET_MISSING',
     });
 
@@ -427,7 +442,7 @@ describe('Claude Code Hook bridge', () => {
   it('does not connect with an invalid installation identity and records that exact failure', async () => {
     writeFileSync(join(claudeDir, CLAUDE_CODE_INSTALLATION_ID_FILENAME), 'not-a-uuid\n');
 
-    await expect(handleClaudeCodeUserPrompt(userPrompt(), environment())).rejects.toMatchObject({
+    await expect(evaluateClaudeCodeUserPromptWithGap(userPrompt(), environment())).rejects.toMatchObject({
       code: 'CLAUDE_CODE_INSTALLATION_IDENTITY_INVALID',
     });
 

@@ -378,7 +378,7 @@ export async function evaluateClaudeCodeUserPrompt(
   });
 }
 
-async function evaluateClaudeCodeUserPromptWithGap(
+export async function evaluateClaudeCodeUserPromptWithGap(
   event: DeferredClaudeCodeUserPrompt,
   environment: ClaudeCodeHookBridgeEnvironment,
 ): Promise<{ readonly contextText: string | null; readonly contextHandoff: PreparedContextHandoff | null }> {
@@ -393,10 +393,6 @@ async function evaluateClaudeCodeUserPromptWithGap(
     );
     throw error;
   }
-}
-
-export async function handleClaudeCodeUserPrompt(event: DeferredClaudeCodeUserPrompt, environment: ClaudeCodeHookBridgeEnvironment): Promise<string | null> {
-  return (await evaluateClaudeCodeUserPromptWithGap(event, environment)).contextText;
 }
 
 /** Official Claude Code Hooks entry point. It always fails open on stdout. */

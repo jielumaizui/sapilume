@@ -23,8 +23,8 @@ import { JudgmentStandardPayloadV1Schema, type JudgmentStandardPayloadV1 } from 
 /**
  * CognitionModelPort (detailed design §9.3, implementation plan §9.3): the
  * narrow seam through which Cognition calls Sapilume's own LLM. The port
- * carries no vendor SDK types. The bounded OpenAI-compatible HTTP adapter
- * serves MODEL operations and the Settings synthetic structured-output smoke.
+ * carries no vendor SDK types. The bounded remote LLM adapters serve MODEL
+ * operations and the Settings synthetic structured-output smoke.
  */
 
 export const CognitionModelSpanRoleSchema = z.enum(['USER', 'AGENT_GENERATED', 'DOCUMENT', 'OBSERVATION', 'COMMAND']);

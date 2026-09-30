@@ -63,11 +63,6 @@ export function visibleHiveTileWindow(viewport: HiveViewport, scale: number, pan
   };
 }
 
-/** Horizontal canvas distance occupied by one axial tile at the current scale. */
-export function hiveTilePanDistance(scale: number): number {
-  return HIVE_TILE_SIZE * HIVE_HEX_RADIUS * Math.sqrt(3) * scale;
-}
-
 export function fitHiveView(cells: readonly HiveCell[], viewport: HiveViewport): { scale: number; pan: HivePan } {
   if (cells.length === 0) return { scale: 1, pan: { x: viewport.width / 2, y: viewport.height / 2 } };
   const world = cells.map((cell) => hivePosition(cell, 1, { x: 0, y: 0 }));

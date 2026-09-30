@@ -629,13 +629,13 @@ export function portableRoundTripRecordBytes(record: Pick<PortableOwnerRecord, '
   }
 }
 
-function estimateRecords(ownerId: PortableOwnerId, records: Iterable<PortableOwnerRecord>, roundTrip: boolean): PortableOwnerEstimate {
+function estimateRoundTripRecords(ownerId: PortableOwnerId, records: Iterable<PortableOwnerRecord>): PortableOwnerEstimate {
   const hash = createHash('sha256');
   let recordCount = 0;
   let contentRefCount = 0;
   let logicalBytes = 0;
   for (const record of records) {
-    const bytes = roundTrip ? portableRoundTripRecordBytes(record) : record.bytes;
+    const bytes = portableRoundTripRecordBytes(record);
     const length = Buffer.allocUnsafe(4);
     try {
       length.writeUInt32BE(bytes.length, 0);
@@ -647,7 +647,7 @@ function estimateRecords(ownerId: PortableOwnerId, records: Iterable<PortableOwn
       if (!Number.isSafeInteger(recordCount) || !Number.isSafeInteger(contentRefCount) || !Number.isSafeInteger(logicalBytes)) invalid();
     } finally {
       length.fill(0);
-      if (roundTrip) bytes.fill(0);
+      bytes.fill(0);
     }
   }
   return Object.freeze({
@@ -707,7 +707,7 @@ function codec(input: {
       return estimateDefinitions(ownerId, input.definitions(sources, origins));
     },
     roundTripEstimate(sources: PortableOwnerExportSources, origins: PortableExportOrigins): PortableOwnerEstimate {
-      return estimateRecords(ownerId, ordered(ownerId, input.definitions(sources, origins)), true);
+      return estimateRoundTripRecords(ownerId, ordered(ownerId, input.definitions(sources, origins)));
     },
     records(sources: PortableOwnerExportSources, origins: PortableExportOrigins): Iterable<PortableOwnerRecord> {
       return ordered(ownerId, input.definitions(sources, origins));

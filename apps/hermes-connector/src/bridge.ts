@@ -410,10 +410,3 @@ export async function executeHermesBridgeRequest(
     return { response: { ok: false, error_code: gapRecorded ? code : HERMES_GAP_MARKER_PERSIST_FAILED }, handoff: null };
   }
 }
-
-export async function handleHermesBridgeRequest(
-  raw: unknown,
-  environment: HermesBridgeEnvironment = { bridgeRequestId: randomUUID },
-): Promise<Record<string, unknown>> {
-  return (await executeHermesBridgeRequest(raw, environment)).response;
-}

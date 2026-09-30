@@ -88,11 +88,6 @@ export function backupInventoryDisagrees(db: SqliteDatabase, expected: BackupInv
   return JSON.stringify(readBackupInventory(db)) !== JSON.stringify(expected);
 }
 
-export function restorableDatabaseIssue(db: SqliteDatabase, expectedInstallationId?: string | null): string | null {
-  if (!databaseIntegrityOk(db)) return 'SQLite integrity or foreign-key check failed';
-  return restorableDatabaseStateIssue(db, expectedInstallationId);
-}
-
 export function restorableDatabaseStateIssue(db: SqliteDatabase, expectedInstallationId?: string | null): string | null {
   const metadata = readSchemaMetadata(db);
   if (

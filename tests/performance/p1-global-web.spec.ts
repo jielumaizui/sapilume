@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { type Browser, type BrowserContext, type CDPSession, chromium, expect, type Page, type Request, test } from '@playwright/test';
-import { hiveTilePanDistance } from '../../apps/control-center/src/features/cognition-hive/hive-viewport.js';
+import { HIVE_TILE_SIZE, hivePosition } from '../../apps/control-center/src/features/cognition-hive/hive-viewport.js';
 import { startIsolatedCore } from '../../apps/core/performance/read-model-performance-runtime.js';
 import { buildCanonicalWebCorpus } from '../../apps/core/performance/web-performance-fixture.js';
 import { completedResponseBytes, type EndpointResponseSample, requiredEndpointBudgetFailures } from '../../apps/core/performance/web-response-budget.js';
@@ -379,13 +379,13 @@ async function sampleHivePan(browser: Browser, baseDatabase: string, root: strin
     const canvas = surface.locator('canvas');
     const samples: number[] = [];
     let maxLongTaskMs = 0;
+    const distance = hivePosition({ axialQ: HIVE_TILE_SIZE, axialR: 0 }, 1, { x: 0, y: 0 }).x * 1.25;
     for (let ordinal = 0; ordinal < WARMUPS + SAMPLES; ordinal += 1) {
       await canvas.scrollIntoViewIfNeeded();
       const box = await canvas.boundingBox();
       if (box === null) throw new Error('Hive canvas has no layout box');
       const before = await surface.getAttribute('data-hive-requested-tile');
       const direction = ordinal % 2 === 0 ? -1 : 1;
-      const distance = hiveTilePanDistance(1) * 1.25;
       if (box.width <= distance + 40) throw new Error(`Hive canvas is too narrow for one-tile pan: ${box.width}`);
       const startX = box.x + box.width * (direction < 0 ? 0.75 : 0.25);
       const startY = box.y + box.height / 2;

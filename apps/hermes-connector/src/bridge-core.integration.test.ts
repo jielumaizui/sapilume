@@ -9,7 +9,11 @@ import { FakePlatformAdapter, InMemorySecureCredentialStore } from '../../core/s
 import { freePort } from '../../core/src/test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../core/src/test-support/isolated-agent-probes.mjs';
 import { startCore, type RunningCore } from '../../core/src/composition/root.js';
-import { handleHermesBridgeRequest } from './bridge.js';
+import { executeHermesBridgeRequest, type HermesBridgeEnvironment } from './bridge.js';
+
+async function bridgeResponse(raw: unknown, environment?: HermesBridgeEnvironment): Promise<Record<string, unknown>> {
+  return (await executeHermesBridgeRequest(raw, environment)).response;
+}
 
 const INSTALLATION_ID = '814e3817-206f-4d58-a971-9c87a5ddc37d';
 const roots: string[] = [];
@@ -97,22 +101,23 @@ describe('Hermes bridge with the real isolated Core', () => {
     const base = { data_dir: dataDir, installation_id_path: installationIdPath, native_session_id: 'native-session-1' };
 
     writeFileSync(installationIdPath, 'not-a-hermes-installation\n');
-    await expect(handleHermesBridgeRequest({ ...base, action: 'session-start' }, environment)).resolves.toEqual({
+    await expect(bridgeResponse({ ...base, action: 'session-start' }, environment)).resolves.toEqual({
       ok: false,
       error_code: 'HERMES_INSTALLATION_IDENTITY_INVALID',
     });
     writeFileSync(installationIdPath, `${INSTALLATION_ID}\n`);
 
-    await expect(handleHermesBridgeRequest({ ...base, action: 'session-start' }, environment)).resolves.toEqual({
+    await expect(bridgeResponse({ ...base, action: 'session-start' }, environment)).resolves.toEqual({
       ok: true,
     });
+    await expect(bridgeResponse({ ...base, action: 'user-turn', native_turn_id: 'turn-1', payload: 'isolated user prompt' }, environment)).resolves.toEqual({
+      ok: true,
+      context_text: null,
+    });
     await expect(
-      handleHermesBridgeRequest({ ...base, action: 'user-turn', native_turn_id: 'turn-1', payload: 'isolated user prompt' }, environment),
-    ).resolves.toEqual({ ok: true, context_text: null });
-    await expect(
-      handleHermesBridgeRequest({ ...base, action: 'assistant-turn', native_turn_id: 'turn-1', payload: 'isolated assistant reply' }, environment),
+      bridgeResponse({ ...base, action: 'assistant-turn', native_turn_id: 'turn-1', payload: 'isolated assistant reply' }, environment),
     ).resolves.toEqual({ ok: true });
-    await expect(handleHermesBridgeRequest({ ...base, action: 'session-end', reason: 'hermes_session_completed' }, environment)).resolves.toEqual({ ok: true });
+    await expect(bridgeResponse({ ...base, action: 'session-end', reason: 'hermes_session_completed' }, environment)).resolves.toEqual({ ok: true });
 
     await core.stack.durableWorkRunner.runDueNow({ lanes: ['CAPTURE'] });
     await vi.waitFor(() =>
@@ -135,9 +140,10 @@ describe('Hermes bridge with the real isolated Core', () => {
     });
     expect(sourceId).toEqual(expect.any(String));
     core.stack.dataLifecycle.revokeGrant(contextGrant.permissionId);
-    await expect(
-      handleHermesBridgeRequest({ ...base, action: 'user-turn', native_turn_id: 'turn-2', payload: 'after Context revoke' }, environment),
-    ).resolves.toEqual({ ok: true, context_text: null });
+    await expect(bridgeResponse({ ...base, action: 'user-turn', native_turn_id: 'turn-2', payload: 'after Context revoke' }, environment)).resolves.toEqual({
+      ok: true,
+      context_text: null,
+    });
     const target = core.stack.sourceEvidence.findSourceDeletionTarget(sourceId!);
     if (target === null) throw new Error('Hermes capture source was not committed');
     core.stack.db.transaction(() => {
@@ -145,7 +151,7 @@ describe('Hermes bridge with the real isolated Core', () => {
       core.stack.dataLifecycle.beginSourceDeletion(sourceId!, pending.sourceGeneration);
     });
     await expect(
-      handleHermesBridgeRequest(
+      bridgeResponse(
         {
           ...base,
           action: 'assistant-turn',
@@ -169,7 +175,7 @@ describe('Hermes bridge with the real isolated Core', () => {
     const directoryInsteadOfIdentity = join(root, 'directory-instead-of-installation-id');
     mkdirSync(directoryInsteadOfIdentity);
     await expect(
-      handleHermesBridgeRequest(
+      bridgeResponse(
         {
           ...base,
           action: 'session-end',

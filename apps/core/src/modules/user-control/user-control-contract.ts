@@ -97,7 +97,6 @@ export type ModelAdapterKind = z.infer<typeof ModelAdapterKindSchema>;
 /** Sapilume's internal model roles (design §7.1) — never an external Agent's model. */
 export const ModelRoleSchema = z.enum(['LLM', 'EMBEDDING', 'RERANKER']);
 export type ModelRole = z.infer<typeof ModelRoleSchema>;
-export const MODEL_ROLES = ModelRoleSchema.options;
 
 /**
  * The frozen remote destination policy of one model profile (design §7.1):

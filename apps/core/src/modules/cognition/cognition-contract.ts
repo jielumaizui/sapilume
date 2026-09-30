@@ -495,15 +495,6 @@ export class CognitionTargetBusy extends Error {
   }
 }
 
-export class CognitionOperationUnknown extends Error {
-  readonly code = 'COGNITION_OPERATION_UNKNOWN';
-
-  constructor(readonly operationId: string) {
-    super(`No cognition operation with id ${operationId}`);
-    this.name = 'CognitionOperationUnknown';
-  }
-}
-
 export class CognitionStateCorrupt extends Error {
   readonly code = 'COGNITION_STATE_CORRUPT';
 

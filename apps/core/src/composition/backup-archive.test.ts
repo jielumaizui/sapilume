@@ -118,7 +118,7 @@ describe('SAPBK02 chunked archive', () => {
       manifest: manifest(),
       onProgress: (processed) => writeProgress.push(processed),
     });
-    expect(written).toMatchObject({ formatVersion: BACKUP_FORMAT_VERSION, chunkCount: 2 });
+    expect(written).toMatchObject({ formatVersion: BACKUP_FORMAT_VERSION, chunkCount: 2, schemaFamily: 'sapilume-global-v1', payloadKind: 'RUNTIME' });
     await expect(inspectBackupArchive({ key, archivePath, maxSchemaVersion: 1 })).resolves.toEqual(written);
     const restored = await restoreBackupArchiveToFile({
       key,

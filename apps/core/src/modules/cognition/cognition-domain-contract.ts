@@ -7,7 +7,6 @@ export const COGNITION_TYPES = CognitionTypeSchema.options;
 
 export const CognitionRelationTypeSchema = z.enum(['SUPPORTS', 'CONTRADICTS', 'REFINES', 'NARROWS', 'SUPERSEDES', 'APPLIES_TO', 'RELATED']);
 export type CognitionRelationType = z.infer<typeof CognitionRelationTypeSchema>;
-export const COGNITION_RELATION_TYPES = CognitionRelationTypeSchema.options;
 
 export const ProposedCognitionTypeSchema = z.enum([...CognitionTypeSchema.options, 'ProcedureHypothesis']);
 export type ProposedCognitionType = z.infer<typeof ProposedCognitionTypeSchema>;

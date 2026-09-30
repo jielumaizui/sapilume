@@ -8,7 +8,7 @@ import { CognitionOrganization, CognitionOrganizationCursorInvalid } from '../mo
 import { CognitionOrganizationConflict, CognitionOrganizationInvalid } from '../modules/cognition/cognition-organization-contract.js';
 import type { CognitionDependencies } from '../modules/cognition/cognition-dependencies.js';
 import { CognitionStateCorrupt } from '../modules/cognition/cognition-contract.js';
-import { COGNITION_RELATION_TYPES, COGNITION_TYPES, type ApplicabilityProfile } from '../modules/cognition/cognition-domain-contract.js';
+import { COGNITION_TYPES, type ApplicabilityProfile } from '../modules/cognition/cognition-domain-contract.js';
 import { isStrictApplicabilityNarrowing } from '../modules/cognition/cognition-relation-policy.js';
 import type { AdmittedInterpretation, CognitionOrchestrationOwnerPort } from '../modules/cognition/cognition-orchestration-internals.js';
 import { digestOfStatement } from '../modules/cognition/cognition-orchestration-internals.js';
@@ -164,7 +164,6 @@ export function insertFinalRevision(
 }
 
 export {
-  COGNITION_RELATION_TYPES,
   COGNITION_TYPES,
   CognitionAdmissionPolicy,
   CognitionOrganization,

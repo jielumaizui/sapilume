@@ -60,11 +60,6 @@ export interface InstallLayout {
   readonly coreServiceDefinitionPath: string;
 }
 
-export interface ActiveInstallLayout extends InstallLayout {
-  readonly activeExecutableRoot: string;
-  readonly activeDataDir: string;
-}
-
 /** Stable Agent paths shared by managed installation and runtime observation. */
 export function managedAgentPaths(layout: InstallLayout) {
   const openCodePluginDir = join(layout.openCodeConfigDir, 'plugins');
@@ -170,22 +165,6 @@ function lifecycleTopology(
     stderrPath: pathJoin(controlRoot, 'logs', 'core.stderr.log'),
     managedBackupRoot: pathJoin(managedOutputRoot, 'backups'),
     managedExportRoot: pathJoin(managedOutputRoot, 'exports'),
-  };
-}
-
-export function resolveActiveInstallLayout(
-  layout: InstallLayout,
-  executableGenerationId: string,
-  dataGenerationId: string,
-  platform: 'darwin' | 'win32' = process.platform === 'win32' ? 'win32' : 'darwin',
-): ActiveInstallLayout {
-  const identifier = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-  if (!identifier.test(executableGenerationId) || !identifier.test(dataGenerationId)) throw new InstallLayoutInvalid('generation identity');
-  const pathJoin = platform === 'win32' ? win32.join : join;
-  return {
-    ...layout,
-    activeExecutableRoot: pathJoin(layout.generationsRoot, 'executable', executableGenerationId),
-    activeDataDir: pathJoin(layout.generationsRoot, 'data', dataGenerationId),
   };
 }
 

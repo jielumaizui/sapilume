@@ -20,7 +20,7 @@ import {
 } from '../../modules/cognition/cognition-model-port.js';
 import { CognitionInterpretationBatchSchema, createCognitionInterpretationBatchJsonSchema } from './model-output-schema.js';
 import { buildCognitionPrompt, type ChatMessage } from './cognition-prompt-builder.js';
-import { assertRemoteModelTransportConfig, REMOTE_MODEL_MAX_RESPONSE_BYTES, type ModelTransport } from '../remote-model/remote-model-transport.js';
+import { assertRemoteModelTransportConfig, type ModelTransport } from '../remote-model/remote-model-transport.js';
 
 /**
  * The bounded structured-JSON CognitionModel adapter (implementation plan
@@ -58,8 +58,6 @@ export interface CognitionJsonAdapterConfig extends LlmConnectionOptions {
    */
   readonly maxStructuredRepairs?: number | undefined;
 }
-
-export const COGNITION_MODEL_MAX_RESPONSE_BYTES = REMOTE_MODEL_MAX_RESPONSE_BYTES;
 
 type OutputValidation = { readonly ok: true; readonly batch: CognitionInterpretationBatch } | { readonly ok: false; readonly issues: readonly string[] };
 

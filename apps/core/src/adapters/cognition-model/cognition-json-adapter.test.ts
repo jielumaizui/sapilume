@@ -17,10 +17,11 @@ import {
 } from '../../modules/cognition/cognition-model-port.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
 import { loopbackHttpsCertificate, loopbackHttpsTransport } from '../../test-support/loopback-https.js';
-import { COGNITION_MODEL_MAX_RESPONSE_BYTES, CognitionJsonModelAdapter } from './cognition-json-adapter.js';
+import { REMOTE_MODEL_MAX_RESPONSE_BYTES } from '../remote-model/remote-model-transport.js';
+import { CognitionJsonModelAdapter } from './cognition-json-adapter.js';
 
 /**
- * The bounded OpenAI-compatible adapter against a loopback contract server
+ * The bounded remote LLM adapter against a loopback contract server
  * over real TLS (P2-02A: the model path is HTTPS-only; the test fixture
  * certificate is trusted only by the injected test transport). The contract
  * server only ever sees synthetic smoke input; it records every request so
@@ -868,9 +869,9 @@ describe('CognitionJsonModelAdapter (F1-04 contract server)', () => {
     const validContent = fixtureText('valid-batch.json');
     const exactEnvelope = { ...chatCompletion(validContent), padding: '' };
     const emptyBytes = Buffer.byteLength(JSON.stringify(exactEnvelope));
-    exactEnvelope.padding = 'x'.repeat(COGNITION_MODEL_MAX_RESPONSE_BYTES - emptyBytes);
+    exactEnvelope.padding = 'x'.repeat(REMOTE_MODEL_MAX_RESPONSE_BYTES - emptyBytes);
     const exactBody = JSON.stringify(exactEnvelope);
-    expect(Buffer.byteLength(exactBody)).toBe(COGNITION_MODEL_MAX_RESPONSE_BYTES);
+    expect(Buffer.byteLength(exactBody)).toBe(REMOTE_MODEL_MAX_RESPONSE_BYTES);
 
     server.respondWith([{ status: 200, body: exactBody }]);
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
@@ -882,7 +883,7 @@ describe('CognitionJsonModelAdapter (F1-04 contract server)', () => {
       {
         status: 200,
         body: chatCompletion(validContent),
-        headers: { 'content-length': String(COGNITION_MODEL_MAX_RESPONSE_BYTES + 1) },
+        headers: { 'content-length': String(REMOTE_MODEL_MAX_RESPONSE_BYTES + 1) },
       },
     ]);
     const failure = await adapter.interpret(smokeRequest(), callOptions()).catch((e: unknown) => e);
@@ -1012,12 +1013,12 @@ describe('CognitionJsonModelAdapter (F1-04 contract server)', () => {
   });
 
   it('applies the decoded-byte cap after every supported content encoding', async () => {
-    const decoded = Buffer.from(`{"choices":[{"message":{"content":"${'a'.repeat(COGNITION_MODEL_MAX_RESPONSE_BYTES + 1)}"}}]}`, 'utf8');
+    const decoded = Buffer.from(`{"choices":[{"message":{"content":"${'a'.repeat(REMOTE_MODEL_MAX_RESPONSE_BYTES + 1)}"}}]}`, 'utf8');
     const adapter = adapterFor(`${server.baseUrl}/v1/chat/completions`);
 
     for (const { encoding, compress } of COMPRESSION_CASES) {
       const compressed = compress(decoded);
-      expect(compressed.byteLength).toBeLessThan(COGNITION_MODEL_MAX_RESPONSE_BYTES);
+      expect(compressed.byteLength).toBeLessThan(REMOTE_MODEL_MAX_RESPONSE_BYTES);
       server.respondWith([
         {
           status: 200,

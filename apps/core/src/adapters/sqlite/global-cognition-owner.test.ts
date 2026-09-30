@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
 import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
-import { TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
+import { CognitionRelationTypeSchema, TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
 import { CognitionRelationPolicy } from '../../modules/cognition/cognition-relation-policy.js';
 import { CognitionSourceProvenancePolicy } from '../../modules/cognition/cognition-source-provenance-policy.js';
 import { CognitionClaimLost } from '../../modules/cognition/cognition-orchestration-internals.js';
@@ -13,7 +13,6 @@ import { createFixtureBoundedDriver } from '../../test-support/fixture-bounded-d
 import {
   type AdmittedInterpretation,
   broadApplicability,
-  COGNITION_RELATION_TYPES,
   COGNITION_TYPES,
   CognitionAdmissionPolicy,
   type CognitionDependencies,
@@ -930,7 +929,7 @@ describe('global Cognition owner', () => {
        VALUES ('decision-1', 'operation-1', 'proposal-1', 'ACCEPT', 'TEST',
          'cognition-a', 'revision-a', 3)`,
     );
-    COGNITION_RELATION_TYPES.forEach((relation, index) =>
+    CognitionRelationTypeSchema.options.forEach((relation, index) =>
       repository.insertSemanticRelation({
         relationId: `relation-${index}`,
         fromRevisionId: 'revision-b',
@@ -947,7 +946,7 @@ describe('global Cognition owner', () => {
         .all('SELECT relation_type FROM cg_relations ORDER BY relation_type')
         .map((row) => (row as { relation_type: string }).relation_type)
         .sort(),
-    ).toEqual([...COGNITION_RELATION_TYPES].sort());
+    ).toEqual([...CognitionRelationTypeSchema.options].sort());
     expect(
       database.all(
         `SELECT relation_type, from_revision_id, to_revision_id FROM cg_relations

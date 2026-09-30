@@ -1,27 +1,15 @@
-import { randomUUID } from 'node:crypto';
 import { join, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import {
-  managedAgentPaths,
-  resolveActiveInstallLayout,
-  resolveInstallLayout,
-  resolveWindowsInstallLayout,
-  stableCoreServiceDescriptor,
-} from './install-layout.js';
+import { managedAgentPaths, resolveInstallLayout, resolveWindowsInstallLayout, stableCoreServiceDescriptor } from './install-layout.js';
 
 describe('installation lifecycle layout', () => {
   if (process.platform === 'win32') {
-    it('keeps managed Agent paths stable across executable and data generation changes', () => {
+    it('keeps managed Agent paths outside executable and data generations', () => {
       const layout = resolveWindowsInstallLayout(
         { USERPROFILE: String.raw`D:\isolated\home`, LOCALAPPDATA: String.raw`D:\isolated\local` },
         String.raw`D:\isolated\sapilume`,
       );
-      const first = resolveActiveInstallLayout(layout, randomUUID(), randomUUID(), 'win32');
-      const second = resolveActiveInstallLayout(layout, randomUUID(), randomUUID(), 'win32');
-      expect(first.activeExecutableRoot).not.toBe(second.activeExecutableRoot);
-      expect(first.activeDataDir).not.toBe(second.activeDataDir);
-      const paths = managedAgentPaths(first);
-      expect(managedAgentPaths(second)).toEqual(paths);
+      const paths = managedAgentPaths(layout);
       expect(paths.nodePath).toBe(layout.stableRuntimeEntrypointPath);
       expect(paths.dataDir).toBe(join(layout.controlRoot, 'runtime'));
       expect(paths.openCodeInstallationIdPath).toBe(join(layout.openCodeConfigDir, 'plugins', '.sapilume-installation-id'));
@@ -29,8 +17,7 @@ describe('installation lifecycle layout', () => {
       expect(paths.clineInstallationIdPath).toBe(join(layout.clineHome, 'plugins', '.sapilume-installation-id'));
       for (const path of Object.values(paths.assets)) {
         expect(path.startsWith(layout.externalAssetsRoot + sep)).toBe(true);
-        expect(path).not.toContain(first.activeExecutableRoot);
-        expect(path).not.toContain(first.activeDataDir);
+        expect(path).not.toContain(`${sep}generations${sep}`);
       }
     });
   }
@@ -55,12 +42,6 @@ describe('installation lifecycle layout', () => {
       managedBackupRoot: join(managedOutputRoot, 'backups'),
       managedExportRoot: join(managedOutputRoot, 'exports'),
     });
-    const executableGenerationId = randomUUID();
-    const dataGenerationId = randomUUID();
-    expect(resolveActiveInstallLayout(layout, executableGenerationId, dataGenerationId, 'darwin')).toMatchObject({
-      activeExecutableRoot: join(generationsRoot, 'executable', executableGenerationId),
-      activeDataDir: join(generationsRoot, 'data', dataGenerationId),
-    });
   });
 
   it('uses native Windows topology without borrowing POSIX separators', () => {
@@ -80,13 +61,10 @@ describe('installation lifecycle layout', () => {
     expect(layout.clineHome).toBe(String.raw`C:\isolated\cline-profile`);
   });
 
-  it('renders one service target whose bytes do not depend on an active pair', () => {
+  it('renders one stable service target outside the generation roots', () => {
     const layout = resolveInstallLayout({ HOME: '/tmp/home' }, '/tmp/sapilume-installation');
-    const before = stableCoreServiceDescriptor(layout);
-    resolveActiveInstallLayout(layout, randomUUID(), randomUUID(), 'darwin');
-    const after = stableCoreServiceDescriptor(layout);
-    expect(after).toEqual(before);
-    expect(before.programArguments).toEqual([layout.stableRuntimeEntrypointPath, layout.stableLauncherPath, '--installation-root', layout.installationRoot]);
-    expect(JSON.stringify(before)).not.toContain('/generations/');
+    const service = stableCoreServiceDescriptor(layout);
+    expect(service.programArguments).toEqual([layout.stableRuntimeEntrypointPath, layout.stableLauncherPath, '--installation-root', layout.installationRoot]);
+    expect(JSON.stringify(service)).not.toContain('/generations/');
   });
 });

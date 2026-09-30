@@ -2,8 +2,9 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const mainPath = join(here, '..', 'dist', 'main.js');
@@ -81,4 +82,26 @@ describe('Hermes bridge process', () => {
     });
     expect(run.stderr).toBe('HERMES_BRIDGE_OPERATION_FAILED\n');
   });
+});
+
+it('writes one bounded CLI response for an invalid native request', async () => {
+  const originalStdin = Object.getOwnPropertyDescriptor(process, 'stdin')!;
+  const output: string[] = [];
+  const write = vi.spyOn(process.stdout, 'write').mockImplementation((chunk, encodingOrCallback, callback) => {
+    output.push(String(chunk));
+    const completed = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback;
+    completed?.();
+    return true;
+  });
+  Object.defineProperty(process, 'stdin', {
+    configurable: true,
+    value: Readable.from([Buffer.from(JSON.stringify({ action: 'gap', data_dir: 'relative' }))]),
+  });
+  try {
+    await import('./main.js');
+    await vi.waitFor(() => expect(output).toEqual(['{"ok":false,"error_code":"HERMES_BRIDGE_REQUEST_INVALID"}\n']));
+  } finally {
+    Object.defineProperty(process, 'stdin', originalStdin);
+    write.mockRestore();
+  }
 });

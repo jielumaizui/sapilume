@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
-import { isAbsolute, join } from 'node:path';
-import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-connector-extension-contract';
+import { isAbsolute } from 'node:path';
 import { AGENT_CONNECTOR_EVENT_PAYLOAD_MAX_BYTES, AGENT_CONNECTOR_NATIVE_IDENTIFIER_MAX_LENGTH } from '@sapilume/contracts/agent-connector-contract';
 import { HERMES_SAPILUME_PLUGIN_NAME } from './hermes-paths.js';
 
@@ -232,8 +231,4 @@ export function hermesInstallationIdForDataDir(dataDir: string): string {
 export function hermesPluginDefinitionDigest(expectation: HermesPluginExpectation): string {
   const source = `${hermesPluginManifestSource()}\0${hermesPluginEntrySource(expectation)}\0${expectation.installationId}\n`;
   return `sha256:${createHash('sha256').update(source, 'utf8').digest('hex')}`;
-}
-
-export function hermesPluginIdentityPath(pluginDir: string): string {
-  return join(pluginDir, HERMES_INSTALLATION_ID_FILENAME);
 }

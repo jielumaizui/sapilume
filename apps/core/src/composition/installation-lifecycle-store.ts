@@ -581,5 +581,4 @@ export class InstallationLifecycleStore {
 }
 
 export const installationLifecycleStoreCodec = Object.freeze({ encode, decode });
-export const installationLifecycleStoreV1Codec = Object.freeze({ decode: decodeV1 });
 export const installationLifecycleStoreV3Codec = Object.freeze({ encode: encodeV3, decode: decodeV3 });

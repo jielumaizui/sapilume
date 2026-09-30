@@ -11,8 +11,6 @@ export const BACKUP_KEY_ACCOUNT = 'local-backup-key/v1';
 export const BACKUP_ARCHIVE_EXTENSION = '.sapbk';
 export const BACKUP_FORMAT_VERSION = 2;
 export const BACKUP_MAGIC = Buffer.from('SAPBK02\0', 'ascii');
-export const BACKUP_SCHEMA_FAMILY = GLOBAL_SCHEMA_FAMILY;
-export const BACKUP_PAYLOAD_KIND = GLOBAL_SCHEMA_PAYLOAD_KIND;
 export const BACKUP_CHUNK_SIZE_BYTES = 1_048_576;
 export const MAX_BACKUP_DATABASE_BYTES = 8 * 1024 * 1024 * 1024;
 

@@ -3,7 +3,7 @@ import { lstatSync, realpathSync } from 'node:fs';
 import type { BigIntStats } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
-import { canonicalJsonScj1, parseCanonicalJsonScj1 } from '../support/canonical-json.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { openRegularFileNoFollow } from '../platform/open-regular-file-no-follow.js';
 
 const SCHEMA = 'PORTABLE_ARCHIVE_FILE_IDENTITY_V1';
@@ -112,15 +112,6 @@ export function portableArchiveFileIdentityScj1(identity: PortableArchiveFileIde
   const bytes = Buffer.from(canonicalJsonScj1(parsed), 'utf8');
   if (bytes.length > 2 * 1024) invalid();
   return bytes;
-}
-
-export function parsePortableArchiveFileIdentityScj1(bytes: Uint8Array): PortableArchiveFileIdentityV1 {
-  if (bytes.byteLength > 2 * 1024) invalid();
-  try {
-    return parsePortableArchiveFileIdentity(parseCanonicalJsonScj1(bytes, () => new PortableArchiveFileIdentityInvalid(), { maximumBytes: 2 * 1024 }));
-  } catch {
-    return invalid();
-  }
 }
 
 function sameIdentity(left: PortableArchiveFileIdentityV1, right: PortableArchiveFileIdentityV1): boolean {

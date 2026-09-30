@@ -334,11 +334,3 @@ export class AgentConnectorBinding {
     return expected === undefined || expected() === connectorInstallationId;
   }
 }
-
-export class AgentConnectorDisabled extends Error {
-  readonly code = 'AGENT_DISABLED';
-  constructor() {
-    super('The AgentConnectionPreference is disabled');
-    this.name = 'AgentConnectorDisabled';
-  }
-}

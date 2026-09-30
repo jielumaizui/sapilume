@@ -13,7 +13,11 @@ import { HERMES_INSTALLATION_ID_FILENAME } from '@sapilume/contracts/hermes-conn
 import { PLATFORM_DIAGNOSTICS_FILENAME } from '@sapilume/contracts/runtime-descriptor';
 import type { AgentConnectorCoreClient } from '@sapilume/agent-connector-bridge/core-client';
 import { afterEach, describe, expect, it } from 'vitest';
-import { executeHermesBridgeRequest, handleHermesBridgeRequest, reportHermesContextHandoff } from './bridge.js';
+import { executeHermesBridgeRequest, reportHermesContextHandoff, type HermesBridgeEnvironment } from './bridge.js';
+
+async function bridgeResponse(raw: unknown, environment?: HermesBridgeEnvironment): Promise<Record<string, unknown>> {
+  return (await executeHermesBridgeRequest(raw, environment)).response;
+}
 
 const roots: string[] = [];
 const servers: Server[] = [];
@@ -95,7 +99,7 @@ describe('Hermes bridge request boundary', () => {
     const idPath = join(dataDir, HERMES_INSTALLATION_ID_FILENAME);
     writeFileSync(idPath, '8a5827d6-d759-43c5-93be-6e833ed0edbd\n');
     await expect(
-      handleHermesBridgeRequest({
+      bridgeResponse({
         action: 'gap',
         data_dir: 'relative',
         installation_id_path: idPath,
@@ -104,7 +108,7 @@ describe('Hermes bridge request boundary', () => {
       }),
     ).resolves.toEqual({ ok: false, error_code: 'HERMES_BRIDGE_REQUEST_INVALID' });
     await expect(
-      handleHermesBridgeRequest({
+      bridgeResponse({
         action: 'user-turn',
         data_dir: dataDir,
         installation_id_path: idPath,
@@ -114,7 +118,7 @@ describe('Hermes bridge request boundary', () => {
       }),
     ).resolves.toEqual({ ok: false, error_code: 'HERMES_BRIDGE_REQUEST_INVALID' });
     await expect(
-      handleHermesBridgeRequest({
+      bridgeResponse({
         action: 'assistant-turn',
         data_dir: dataDir,
         installation_id_path: idPath,
@@ -124,7 +128,7 @@ describe('Hermes bridge request boundary', () => {
       }),
     ).resolves.toEqual({ ok: false, error_code: 'HERMES_BRIDGE_REQUEST_INVALID' });
     await expect(
-      handleHermesBridgeRequest({
+      bridgeResponse({
         action: 'gap',
         data_dir: dataDir,
         installation_id_path: idPath,
@@ -137,7 +141,7 @@ describe('Hermes bridge request boundary', () => {
   it('records only an explicit bounded gap when the host reports callback loss', async () => {
     const dataDir = root();
     mkdirSync(dataDir, { recursive: true });
-    const result = await handleHermesBridgeRequest({
+    const result = await bridgeResponse({
       action: 'gap',
       data_dir: dataDir,
       installation_id_path: join(dataDir, HERMES_INSTALLATION_ID_FILENAME),
@@ -152,7 +156,7 @@ describe('Hermes bridge request boundary', () => {
 
   it('returns a deterministic failure when an explicit gap marker cannot be persisted', async () => {
     const dataDir = root();
-    const result = await handleHermesBridgeRequest(
+    const result = await bridgeResponse(
       {
         action: 'gap',
         data_dir: dataDir,
@@ -248,7 +252,7 @@ describe('Hermes bridge request boundary', () => {
       }),
     );
 
-    const result = await handleHermesBridgeRequest(
+    const result = await bridgeResponse(
       {
         action: 'user-turn',
         data_dir: dataDir,
@@ -438,7 +442,7 @@ describe('Hermes bridge request boundary', () => {
     );
     const markers: unknown[] = [];
 
-    const result = await handleHermesBridgeRequest(
+    const result = await bridgeResponse(
       {
         action: 'user-turn',
         data_dir: dataDir,

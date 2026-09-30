@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   inspectPortableArchiveFile,
   parsePortableArchiveFileIdentity,
-  parsePortableArchiveFileIdentityScj1,
   portableArchiveCanonicalPathSha256,
   portableArchiveFileIdentityScj1,
 } from './portable-archive-file-identity.js';
@@ -42,7 +41,7 @@ describe('portable archive stable file identity', () => {
     const preview = await inspectPortableArchiveFile({ requestedPath: path, consume });
     expect(preview.identity.archiveSha256).toBe(preview.result);
     expect(preview.identity.sizeBytesDecimal).toBe(String(Buffer.byteLength('portable bytes')));
-    expect(parsePortableArchiveFileIdentityScj1(portableArchiveFileIdentityScj1(preview.identity))).toEqual(preview.identity);
+    expect(JSON.parse(portableArchiveFileIdentityScj1(preview.identity).toString('utf8'))).toEqual(preview.identity);
     const confirm = await inspectPortableArchiveFile({
       requestedPath: path,
       expectedIdentity: preview.identity,
