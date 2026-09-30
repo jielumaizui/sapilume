@@ -2,12 +2,12 @@ export const mutations = [
   ...(process.platform === 'win32'
     ? [
         {
-          name: 'Windows OpenClaw index publication retains the admitted deadline',
+          name: 'Windows OpenClaw public session list retains the admitted deadline',
           target: 'apps/core/src/adapters/openclaw/openclaw-native-history-source.ts',
-          search: '      if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(input);\n      return sessions;',
-          replacement: '      return sessions;',
+          search: "    assertOpenClawHistoryLive(input);\n    if (Buffer.byteLength(raw, 'utf8') > MAX_OUTPUT_BYTES)",
+          replacement: "    if (Buffer.byteLength(raw, 'utf8') > MAX_OUTPUT_BYTES)",
           suite: 'src/adapters/openclaw/openclaw-native-history-source.test.ts',
-          testNamePattern: 'rejects an expired present index observation before publication',
+          testNamePattern: 'passes the caller deadline through both native reads',
         },
         {
           name: 'Windows OpenClaw final text work cannot publish expired history',
@@ -67,7 +67,7 @@ export const mutations = [
           search: 'parentId: z.string().min(1).max(4_096).nullable(),',
           replacement: 'parentId: z.string().min(1).max(4_096),',
           suite: 'src/adapters/openclaw/openclaw-native-history-source.test.ts',
-          testNamePattern: 'reads only a public index-selected JSONL',
+          testNamePattern: 'reads the exact public SDK transcript',
         },
         {
           name: 'OpenClaw ISO timestamps retain exact event milliseconds',
@@ -75,7 +75,7 @@ export const mutations = [
           search: 'occurredAtMs: user.timestamp,',
           replacement: 'occurredAtMs: null,',
           suite: 'src/adapters/openclaw/openclaw-native-history-source.test.ts',
-          testNamePattern: 'reads only a public index-selected JSONL',
+          testNamePattern: 'reads the exact public SDK transcript',
         },
       ]
     : []),

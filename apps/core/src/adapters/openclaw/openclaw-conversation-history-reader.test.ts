@@ -9,7 +9,7 @@ function liveControl(): { readonly signal: AbortSignal; readonly deadlineAtMs: n
   return { signal: new AbortController().signal, deadlineAtMs: Number.MAX_SAFE_INTEGER };
 }
 
-describe('OpenClaw public JSONL history reader', () => {
+describe('OpenClaw public SDK transcript history reader', () => {
   it.each([
     {},
     { type: 'session', version: 2, id: 'transcript-a', timestamp: '2026-07-01T00:00:00.000Z', cwd: 'D:/isolated' },
@@ -65,13 +65,6 @@ describe('OpenClaw public JSONL history reader', () => {
         customType: 'openclaw:bootstrap-context:full',
         data: { runId: 'run-a', sessionId: 'transcript-a' },
       }),
-      line({ id: 'user-b', type: 'message', message: { role: 'user', content: 'same text' } }),
-      line({
-        id: 'assistant-b',
-        parentId: 'user-b',
-        type: 'message',
-        message: { role: 'assistant', content: 'unlinked' },
-      }),
       line({
         id: 'marker-duplicate',
         parentId: 'assistant-a',
@@ -81,14 +74,6 @@ describe('OpenClaw public JSONL history reader', () => {
       }),
       line({ id: 'cycle-a', parentId: 'cycle-b', type: 'event' }),
       line({ id: 'cycle-b', parentId: 'cycle-a', type: 'event' }),
-      line({ id: 'cycle-assistant', parentId: 'cycle-a', type: 'message', message: { role: 'assistant', content: 'private cycle' } }),
-      line({
-        id: 'marker-cycle',
-        parentId: 'cycle-assistant',
-        type: 'custom',
-        customType: 'openclaw:bootstrap-context:full',
-        data: { runId: 'run-cycle', sessionId: 'transcript-a' },
-      }),
     ].join('\n');
     expect(openClawTurnsFromJsonl('transcript-a', raw, liveControl())).toEqual([
       expect.objectContaining({ turnId: 'run-a:user', nativeTurnId: 'run-a', role: 'USER', text: 'same text', occurredAtMs: 20 }),
@@ -100,6 +85,23 @@ describe('OpenClaw public JSONL history reader', () => {
         occurredAtMs: 10,
       }),
     ]);
+  });
+
+  it('fails closed when a matched run coexists with an unlinked user message', () => {
+    const raw = [
+      JSON.stringify({ type: 'session', version: 4, id: 'transcript-a', timestamp: '2026-09-04T00:00:00.000Z', cwd: 'D:/isolated' }),
+      line({ id: 'user-a', type: 'message', message: { role: 'user', content: 'prompt' } }),
+      line({ id: 'assistant-a', parentId: 'user-a', type: 'message', message: { role: 'assistant', content: 'answer' } }),
+      line({
+        id: 'marker-a',
+        parentId: 'assistant-a',
+        type: 'custom',
+        customType: 'openclaw:bootstrap-context:full',
+        data: { runId: 'run-a', sessionId: 'transcript-a' },
+      }),
+      line({ id: 'user-b', parentId: 'marker-a', type: 'message', message: { role: 'user', content: 'unlinked' } }),
+    ].join('\n');
+    expect(() => openClawTurnsFromJsonl('transcript-a', raw, liveControl())).toThrow('OPENCLAW_JSONL_TURN_IDENTITY_UNAVAILABLE');
   });
 
   it('fails closed when the marker session, assistant parent, or user lineage is not exact', () => {
@@ -134,7 +136,7 @@ describe('OpenClaw public JSONL history reader', () => {
         data: { runId: 'no-lineage', sessionId: 'transcript-a' },
       }),
     ].join('\n');
-    expect(openClawTurnsFromJsonl('transcript-a', raw, liveControl())).toEqual([]);
+    expect(() => openClawTurnsFromJsonl('transcript-a', raw, liveControl())).toThrow('OPENCLAW_JSONL_TURN_IDENTITY_UNAVAILABLE');
   });
 
   it('memoizes a near-limit shared parent chain and preserves marker order', { timeout: 10_000 }, () => {

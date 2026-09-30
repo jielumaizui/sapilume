@@ -82,10 +82,10 @@ export const mutations = [
   {
     name: 'OpenClaw native history passes its caller deadline into graph parsing',
     target: 'apps/core/src/adapters/openclaw/openclaw-native-history-source.ts',
-    search: '      turns: openClawTurnsFromJsonl(entry.transcriptSessionId, raw, input),',
+    search: '      turns: openClawTurnsFromJsonl(session.sessionId, raw, input),',
     replacement:
-      '      turns: openClawTurnsFromJsonl(entry.transcriptSessionId, raw, { signal: new AbortController().signal, deadlineAtMs: Number.MAX_SAFE_INTEGER }),',
+      '      turns: openClawTurnsFromJsonl(session.sessionId, raw, { signal: new AbortController().signal, deadlineAtMs: Number.MAX_SAFE_INTEGER }),',
     suite: 'src/adapters/openclaw/openclaw-native-history-source.test.ts',
-    testNamePattern: 'propagates the same deadline',
+    testNamePattern: 'passes the caller deadline into transcript graph parsing',
   },
 ];

@@ -311,7 +311,8 @@ describe('shared local Agent gateway boundary', () => {
     expect(existsSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-installer.ts'))).toBe(false);
     expect(existsSync(join(coreRoot, 'adapters/openclaw/openclaw-plugin-probe.ts'))).toBe(false);
     expect(historyReader).toContain('if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(control);');
-    expect(nativeHistory).toContain('if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(input);');
+    expect(nativeHistory).toContain('readSessionTranscriptRawDelta(input)');
+    expect(nativeHistory).not.toContain('sessions.json');
     expect(agentStack).toContain('createOpenClawPlatformComposition({');
     expect(agentStack).toContain('requireSupportedVersionForDefaultPreference: openClawPlatform.requireSupportedVersionForDefaultPreference');
     expect(effects).toContain('createOpenClawPlatformComposition({');

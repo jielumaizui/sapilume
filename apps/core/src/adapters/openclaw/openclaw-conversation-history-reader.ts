@@ -9,6 +9,8 @@ import {
 } from '../agent-connector/normalized-conversation-history-reader.js';
 import { openClawPublicConfigPlatform } from './openclaw-platform-composition.js';
 
+// Persisted stream identity stays stable: SDK events preserve the same JSONL
+// record graph, run marker, range keys, and payload projection.
 export const OPENCLAW_HISTORY_READER_ID = 'openclaw-session-jsonl-v2026.9.4';
 export const OPENCLAW_HISTORY_READER_VERSION = 2026090401;
 const MAX_JSONL_RECORDS = 40_000;
@@ -40,7 +42,7 @@ export interface OpenClawHistorySession extends NormalizedConversationHistorySes
   readonly transcriptSessionId: string;
 }
 export interface OpenClawHistorySnapshot extends NormalizedConversationHistorySnapshot<OpenClawHistoryTurn> {
-  readonly source: 'PUBLIC_SESSION_JSONL';
+  readonly source: 'PUBLIC_TRANSCRIPT_SDK';
 }
 export interface OpenClawHistorySource extends NormalizedConversationHistorySource<OpenClawHistorySession, OpenClawHistoryTurn, OpenClawHistorySnapshot> {}
 
@@ -160,6 +162,7 @@ export function openClawTurnsFromJsonl(transcriptSessionId: string, raw: string,
   }
   const turns: OpenClawHistoryTurn[] = [];
   const seenRuns = new Set<string>();
+  const matchedMessages = new Set<string>();
   const lineageUsers = new Map<string, z.infer<typeof RecordSchema> | undefined>();
   let lineageSteps = 0;
   const nearestUser = (start: z.infer<typeof RecordSchema>): z.infer<typeof RecordSchema> | undefined => {
@@ -199,6 +202,8 @@ export function openClawTurnsFromJsonl(transcriptSessionId: string, raw: string,
     const user = nearestUser(assistant);
     if (user === undefined) continue;
     seenRuns.add(runId);
+    matchedMessages.add(user.id);
+    matchedMessages.add(assistant.id);
     const userText = recordText(user);
     const assistantText = recordText(assistant);
     turns.push({
@@ -221,6 +226,9 @@ export function openClawTurnsFromJsonl(transcriptSessionId: string, raw: string,
   // The parent chain, rather than timestamps, proves the order inside one
   // native turn. Preserve public JSONL order across independent turns because
   // there is no stronger cross-turn ordering identity in this surface.
+  if ([...byId.values()].some((record) => role(record) !== null && !matchedMessages.has(record.id))) {
+    throw new Error('OPENCLAW_JSONL_TURN_IDENTITY_UNAVAILABLE');
+  }
   if (openClawPublicConfigPlatform()) assertOpenClawHistoryLive(control);
   return turns;
 }
