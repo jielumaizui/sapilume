@@ -1644,3 +1644,23 @@ portable原脚本在同一候选独立运行15次，11 PASS/4 RED，RSS从462422
 本段在执行前冻结本次 Mac 平台轨对象与分母，不预记测试结果。受测产品为隔离干净工作树中的行为提交 `51810004a4e43b80822ef4ab9535c716ebab3e76`、tree `3f26ac5830a855959949b5dda73868293831c83e`；蓝图输入为干净提交 `7a13b1e422838c11978da54b0b9c8bc773570a01`。运行头于 2026-09-30 16:15:24 +0800 冻结。计划命令为锁定 Node 24.19.0 执行 `scripts/run-macos-real-tests.mjs plan`，执行命令为同一环境加 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1` 后执行 `scripts/run-macos-real-tests.mjs execute --plan-digest sha256:187463b9c702006ea5d159be6d29d7824b704faa218846b473d7e977fc153872`；计划摘要为 `sha256:187463b9c702006ea5d159be6d29d7824b704faa218846b473d7e977fc153872`。
 
 九项分母固定为 shared-preflight、core-lifecycle-search-safety、control-center-render-a11y、Claude Code 2.1.231、Codex 0.147.0、OpenClaw 2026.9.4、Hermes 0.20.0、OpenCode 1.18.18、Cline 3.0.61。受测机计划回执为 macOS 15.7.4（24G517）arm64、UID 501。隔离工作树为 `/Users/zhuwei/.codex/worktrees/audit-remediation-mac-plan/sapilume`；专用临时根为 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p509l01a`，仅在其下创建并清理 `isolated-test.keychain-db`；launchd 对象为 `gui/501/com.sapilume.core.test.p509l01a`；六 Agent 安装复用隔离根 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-agents-1n3w7lto`。用户在本任务中对上述精确计划、Keychain/launchd/临时根及九项明确答复“批准”。本授权不包含当前用户 Agent 内容、Windows、真实供应商费用、push、cutover 或 release。原生逐 session/range/cursor/compact/delete/restart 保真对账不在这九项分母内，仍单独结算。
+
+### 17.59 审计整改候选 Mac ARM64 九项平台实测结果（2026-09-30）
+
+§17.58 已冻结计划以 `execute --plan-digest sha256:187463b9c702006ea5d159be6d29d7824b704faa218846b473d7e977fc153872` 在干净隔离工作树执行，runner **EXIT 0**。受测产品仍为 `51810004a4e43b80822ef4ab9535c716ebab3e76` / tree `3f26ac5830a855959949b5dda73868293831c83e`，蓝图输入仍为 `7a13b1e422838c11978da54b0b9c8bc773570a01`；没有以本段文档后继 HEAD 代签受测候选。2026-09-30 16:34 +0800 完成结果核对。
+
+| 固定 cell | 终态 | 内部测试 |
+| --- | --- | --- |
+| shared-preflight | PASS | 5 PASS |
+| core-lifecycle-search-safety | PASS | 38 PASS |
+| control-center-render-a11y | PASS | 111 PASS / 9 既有 Windows 条件 SKIP |
+| Claude Code 2.1.231 | PASS | 40 PASS / 12 条件 SKIP |
+| Codex 0.147.0 | PASS | 64 PASS / 87 条件 SKIP |
+| OpenClaw 2026.9.4 | PASS | 163 PASS / 1 条件 SKIP |
+| Hermes 0.20.0 | PASS | 28 PASS / 32 条件 SKIP |
+| OpenCode 1.18.18 | PASS | 34 PASS |
+| Cline 3.0.61 | PASS | 41 PASS |
+
+原始完整日志 `/private/tmp/sapilume-p509-l01-mac-execute.log` 的 SHA-256 为 `f5afc5a0583c364c72ea4e5011d99f04ae1e680916ca8e9f8c4aea45ab9efa03`；九个 START 各有相应 PASS，无 RED/BLOCKED，runner 退出码为 0。测试后隔离工作树 HEAD/tree 仍与受测候选一致且 tracked Git 状态干净。专用临时根和其中 Keychain 文件均不存在，用户 Keychain search list 未出现该专用路径；`launchctl print gui/501/com.sapilume.core.test.p509l01a` 返回 113（服务不存在）。隔离六 Agent 安装缓存按计划保留，不是当前用户 Agent 内容。
+
+因此本行为候选的 **Mac ARM64 九项子分母为 9/9 PASS**。Windows x64 同候选九项仍未运行，platform track 和 P5-09 聚合仍为 `IN_PROGRESS`。本九项中的原生测试证明六 Agent 的单次 P5 handoff/Core 曝光及现役 history-source 合同测试，**不证明** L-01 要求的每 Agent 原始 session/range/cursor/compact/delete/restart 保真对账；Control Center 浏览器整链也不代签 L-02 的同一次首次启动→采集→MODEL→Web→重启→备份恢复统一终态，或 L-04 的当前用户视觉签收及长时间真实内容使用。合成远程、真实 provider/Tavily、真实用户、push、cutover 和 release 均保持各自独立边界。
