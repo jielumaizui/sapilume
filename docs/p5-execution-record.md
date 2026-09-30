@@ -1691,4 +1691,8 @@ Hermes 0.20.0 的隔离两轮合成模型会话由公开 `sessions export -` 读
 
 Hermes 0.20.6 的公开 `sessions export` 仅返回活跃消息；原位压缩的归档行不会出现，导出整数行 ID 也不能与实时 Hook `turn_id` 精确对应。原 reader 的 `ORIGINAL_COMPLETE` 因此是假完整。当前 `HermesConversationHistoryReader` 对导出范围明确报 `UNAVAILABLE`，零可导入事件，并在 Control Center 中说明压缩遗漏和身份不相关；保留实时 Hook 采集，不猜正文、不读取私有状态库。该处理闭合了**虚假历史导入**缺陷，但 Hermes 旧会话完整回填能力仍受公开原生接口限制，不能记为 L-01 全保真 PASS。
 
-Claude Code、Cline、Hermes 的 reader version 分别前进到 `2_001_232`、`300_056`、`20_001`。SourceEvidence 只允许没有范围、导入操作或预览的同 reader 旧空流原子升级并重置发现 cursor；任何已观测范围或导入回执的旧流拒绝版本漂移，避免新算法读旧 hash/旧 ConnectorTurn。当前用户数据库尚未获得读取授权，故不能断言旧非空流的实际数量，也未迁移这类流。范围内 Cline plugin 21/21、Cline reader/native source 22/22、Hermes reader/native source 4/4、SourceEvidence owner 51/51 加新增跨层对账 1/1、Web 模型/面板 21/21、Web bundle 预算 7/7 通过；Core/Cline/Web 对应 strict 类型、构建、17 个改动文件 Biome 及 diff 检查通过。没有在此行为树运行完整根门、正式 Mac 九项或 Windows 实机；历史回执不代签。
+Claude Code、Cline、Hermes 在该行为提交中的 reader version 分别前进到 `2_001_232`、`300_056`、`20_001`。SourceEvidence 只允许没有范围、导入操作或预览的同 reader 旧空流原子升级并重置发现 cursor；任何已观测范围或导入回执的旧流拒绝版本漂移，避免新算法读旧 hash/旧 ConnectorTurn。当前用户数据库尚未获得读取授权，故不能断言旧非空流的实际数量，也未迁移这类流。范围内 Cline plugin 21/21、Cline reader/native source 22/22、Hermes reader/native source 4/4、SourceEvidence owner 51/51 加新增跨层对账 1/1、Web 模型/面板 21/21、Web bundle 预算 7/7 通过；Core/Cline/Web 对应 strict 类型、构建、17 个改动文件 Biome 及 diff 检查通过。没有在此行为树运行完整根门、正式 Mac 九项或 Windows 实机；历史回执不代签。
+
+### 17.64 L-01 Cline 中间可见文字缺口（2026-10-01）
+
+复审 §17.63 的工具循环处理时，发现助手 `tool_use` 消息也可能含 `text` 内容。如果整条跳过，会静默丢失可见中间文字。行为提交 `44a34078` 在同一 Cline reader 中只为**有非空可见文字的工具调用**写入零事件的 `UNAVAILABLE` range，原因 `CLINE_MESSAGES_INTERMEDIATE_TEXT_UNAVAILABLE`；纯工具载荷仍不当作用户消息，终答保持原用户轮次 ID 和可导入状态。界面提供中英文缺口说明。由于范围集合发生变化，Cline reader version 从 `300_056` 前进到 `300_057`，旧非空流继续按 §17.63 的漂移边界拒绝静默混用。Cline reader 7/7、SourceEvidence 工具循环跨层对账 1/1、Web 历史模型 3/3、Core/Web strict 类型、5 个改动文件 Biome 和 diff 检查均通过；完整根门与新候选正式平台实测仍未运行。
