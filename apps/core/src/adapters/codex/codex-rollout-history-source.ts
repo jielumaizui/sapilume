@@ -259,7 +259,16 @@ export class CodexRolloutHistorySource implements CodexRolloutSource {
         if (payload.type !== 'message' || (payload.role !== 'user' && payload.role !== 'assistant')) continue;
         const message = messageSchema.safeParse(envelope.data.payload);
         if (!message.success) throw new Error('CODEX_ROLLOUT_SCHEMA_INVALID');
-        if (current === null) throw new Error('CODEX_ROLLOUT_TURN_ID_MISSING');
+        if (current === null) {
+          const bootstrapEnvironment =
+            message.data.role === 'user' &&
+            message.data.content.length === 1 &&
+            message.data.content[0]?.type === 'input_text' &&
+            message.data.content[0].text?.startsWith('<environment_context>\n') &&
+            message.data.content[0].text.trimEnd().endsWith('</environment_context>');
+          if (bootstrapEnvironment) continue;
+          throw new Error('CODEX_ROLLOUT_TURN_ID_MISSING');
+        }
         const expectedType = message.data.role === 'user' ? 'input_text' : 'output_text';
         if (message.data.content.some((part) => part.type === expectedType && part.text === undefined)) {
           throw new Error('CODEX_ROLLOUT_SCHEMA_INVALID');

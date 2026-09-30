@@ -41,9 +41,9 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   };
 });
 
-import { CodexRolloutHistorySource } from './codex-rollout-history-source.js';
 import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { CodexConversationHistoryReader } from './codex-conversation-history-reader.js';
+import { CodexRolloutHistorySource } from './codex-rollout-history-source.js';
 
 const directories: string[] = [];
 afterEach(() => {
@@ -155,6 +155,14 @@ describe('CodexRolloutHistorySource', () => {
     mkdirSync(sessionDirectory, { recursive: true });
     const records = [
       { timestamp: '2026-08-16T00:00:00.000Z', type: 'session_meta', payload: { id: 'session-1' } },
+      {
+        type: 'response_item',
+        payload: {
+          type: 'message',
+          role: 'user',
+          content: [{ type: 'input_text', text: '<environment_context>\n  <cwd>/isolated</cwd>\n</environment_context>' }],
+        },
+      },
       { timestamp: '2026-08-16T00:00:01.000Z', type: 'turn_context', payload: { turn_id: 'turn-1' } },
       { type: 'response_item', payload: { type: 'function_call', name: 'isolated_tool' } },
       { type: 'response_item', payload: { type: 'message', role: 'developer', content: [] } },
