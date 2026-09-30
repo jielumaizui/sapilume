@@ -307,8 +307,6 @@ export const WorkshopDetailResponseSchema = z
         errorCode: z.enum(COGNITION_WORKSHOP_OPERATION_REASON_CODES),
         retryable: z.boolean(),
         attempt: z.number().int().min(1),
-        safeMessage: WorkshopText1024Schema,
-        userAction: WorkshopText1024Schema,
       })
       .strict()
       .nullable(),

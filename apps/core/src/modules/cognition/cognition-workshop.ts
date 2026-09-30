@@ -154,8 +154,6 @@ export class CognitionWorkshop {
               errorCode: failureReasonCode,
               retryable: operation.state === 'retry_pending',
               attempt,
-              safeMessage: boundedText(null, 1024),
-              userAction: boundedText(null, 1024),
             },
       artifacts: process.artifacts.map((artifact): CognitionWorkshopArtifact => {
         switch (artifact.kind) {

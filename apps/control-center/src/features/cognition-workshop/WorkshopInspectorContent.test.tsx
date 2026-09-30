@@ -156,8 +156,49 @@ describe('WorkshopInspectorContent judgment history', () => {
     expect(container.textContent).toContain('provenance groups 2/2');
     expect(container.textContent).toContain('evidence invalidated');
     expect(container.textContent).toContain('Maturity: Tentative · Not currently eligible · The exact user norm basis is not currently readable');
+    expect(container.textContent).toContain('Judgment standard proposal remains in Workshop for review');
+    expect(container.textContent).not.toContain('JUDGMENT_STANDARD_PROPOSAL_DEFERRED');
     expect(container.textContent).not.toContain('JUDGMENT_STANDARD_NO_EXACT_USER_NORM');
     expect(container.textContent).not.toContain('TENTATIVE · INELIGIBLE · NO_USER_NORM_BASIS');
     expect(container.textContent).toContain(payload.evidenceRequirements[0]!.description);
+  });
+
+  it('shows a failed operation reason without exposing its internal code or empty placeholders', async () => {
+    mocks.cognitionOperationDetail.mockResolvedValue({
+      operationId: 'operation-3',
+      trigger: {
+        triggerId: 'trigger-3',
+        triggerKind: 'EXPLICIT_COMMAND',
+        sourceId: null,
+        sourceRevisionId: null,
+        createdAtMs: 1,
+        requestIdFingerprint: null,
+      },
+      operation: {
+        kind: 'INTERPRETATION',
+        state: 'retry_pending',
+        attempt: 2,
+        interpretationRounds: 1,
+        effectiveMaxRounds: 3,
+        unknownAttemptCount: 0,
+        guidanceAssetId: null,
+        policyEvaluationId: null,
+        createdAtMs: 1,
+        startedAtMs: 1,
+        finishedAtMs: null,
+        deadlineMs: null,
+        terminalReasonCode: 'MODEL_REQUEST_TIMEOUT',
+      },
+      failure: { stage: 'OPERATION', errorCode: 'MODEL_REQUEST_TIMEOUT', retryable: true, attempt: 2 },
+      artifacts: [],
+      nextCursor: null,
+      judgmentStandard: null,
+    });
+
+    await act(async () => root.render(<WorkshopInspectorContent operationId="operation-3" />));
+    await act(async () => vi.waitFor(() => expect(container.textContent).toContain('Model request timed out')));
+    expect(container.textContent).toContain('Retry pending · Attempt 2');
+    expect(container.textContent).not.toContain('MODEL_REQUEST_TIMEOUT');
+    expect(container.querySelectorAll('[role="alert"] p')).toHaveLength(1);
   });
 });

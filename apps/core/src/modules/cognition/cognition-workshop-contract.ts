@@ -345,8 +345,6 @@ export interface CognitionWorkshopDetail {
     readonly errorCode: CognitionWorkshopOperationReasonCode;
     readonly retryable: boolean;
     readonly attempt: number;
-    readonly safeMessage: BoundedWorkshopText;
-    readonly userAction: BoundedWorkshopText;
   } | null;
   readonly artifacts: readonly CognitionWorkshopArtifact[];
   readonly nextCursor: string | null;

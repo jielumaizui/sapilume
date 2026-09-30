@@ -13,6 +13,55 @@ import { JudgmentStandardDetails } from '../cognition/JudgmentStandardDetails';
 import { JudgmentStandardProposalAssessment } from './JudgmentStandardProposalAssessment';
 import { WORKSHOP_STATE_LABELS } from './workshop-state-labels';
 
+const OPERATION_REASON_LABELS = {
+  DISCARDED_DELETED_GENERATION: { zh: '相关内容已删除，本次操作已丢弃', en: 'Related content was deleted; this operation was discarded' },
+  TARGET_HINT_MISSING: { zh: '缺少要处理的目标线索', en: 'No target hint was provided' },
+  TARGET_EVIDENCE_REF_NOT_FOUND: { zh: '找不到指定的证据引用', en: 'The selected evidence reference was not found' },
+  TARGET_EVIDENCE_INELIGIBLE: { zh: '指定证据不符合处理条件', en: 'The selected evidence is not eligible' },
+  TARGET_QUOTE_TOO_SHORT: { zh: '请提供至少包含 3 个 Unicode 标量值的更长原文', en: 'Provide a longer exact quote with at least 3 Unicode scalar values' },
+  TARGET_QUOTE_INDEX_UPDATING: { zh: '原文索引仍在更新', en: 'The exact quote index is still updating' },
+  TARGET_QUOTE_NOT_FOUND: { zh: '未找到指定原文', en: 'The exact quote was not found' },
+  TARGET_QUOTE_AMBIGUOUS: { zh: '指定原文对应多个位置，请缩小范围', en: 'The exact quote matches multiple locations; narrow the target' },
+  COGNITION_INTERPRETATION_ROUNDS_EXHAUSTED: { zh: '解释轮次已达上限', en: 'Interpretation round limit was reached' },
+  COGNITION_NO_ADMISSIBLE_INTERPRETATION: { zh: '没有符合准入条件的解释', en: 'No interpretation met admission requirements' },
+  COGNITION_EVIDENCE_VANISHED: { zh: '所依据的证据已不可用', en: 'The supporting evidence is no longer available' },
+  NO_CHANGE_IDEMPOTENT: { zh: '内容没有变化', en: 'No change was needed' },
+  PROCEDURE_HYPOTHESIS_DEFERRED_TO_WORKSHOP: { zh: '流程假设已留在 Workshop 待审', en: 'Procedure hypothesis remains in Workshop for review' },
+  JUDGMENT_STANDARD_PROPOSAL_DEFERRED: { zh: '判断标准提案已留在 Workshop 待审', en: 'Judgment standard proposal remains in Workshop for review' },
+  DISTILLATION_SUBJECT_MISSING: { zh: '缺少可提炼的对象', en: 'No subject is available for distillation' },
+  TURN_ACCEPTANCE_ORDER_UNKNOWN: { zh: '无法确认原生轮次的接收顺序', en: 'Native turn acceptance order could not be verified' },
+  COGNITION_LEXICAL_INDEX_STALE: { zh: '认知词汇索引需要更新', en: 'Cognition lexical index needs updating' },
+  COGNITION_HEAD_UNRESOLVED: { zh: '无法确定当前认知版本', en: 'Current cognition revision could not be resolved' },
+  COGNITION_TARGET_UNAVAILABLE: { zh: '目标认知不可用', en: 'Target cognition is unavailable' },
+  COGNITION_HEAD_MOVED: { zh: '目标认知已有新版本', en: 'Target cognition has a newer revision' },
+  COGNITION_TARGET_BUSY: { zh: '目标认知正在处理其他操作', en: 'Target cognition is busy' },
+  COGNITION_ALREADY_WITHDRAWN: { zh: '目标认知已撤回', en: 'Target cognition was already withdrawn' },
+  COGNITION_TARGET_WITHDRAWN: { zh: '目标认知已撤回', en: 'Target cognition was withdrawn' },
+  CORRECTION_MATCHES_CURRENT_HEAD: { zh: '纠正内容与当前版本相同', en: 'Correction matches the current revision' },
+  COGNITION_CORRECTED: { zh: '认知已纠正', en: 'Cognition was corrected' },
+  COGNITION_WITHDRAWN: { zh: '认知已撤回', en: 'Cognition was withdrawn' },
+  REINFORCED_EXISTING_COGNITION: { zh: '已有认知得到补充证据', en: 'Existing cognition was reinforced' },
+  MODEL_REQUEST_TIMEOUT: { zh: '模型请求超时', en: 'Model request timed out' },
+  MODEL_NETWORK_TRANSIENT: { zh: '模型网络暂时不可用', en: 'Model network is temporarily unavailable' },
+  MODEL_HTTP_TRANSIENT: { zh: '模型服务暂时不可用', en: 'Model service is temporarily unavailable' },
+  MODEL_ENDPOINT_INVALID: { zh: '模型服务地址无效', en: 'Model service endpoint is invalid' },
+  MODEL_ENDPOINT_REDIRECT: { zh: '模型服务发生不允许的跳转', en: 'Model service redirected unexpectedly' },
+  MODEL_HTTP_PERMANENT: { zh: '模型服务拒绝了请求', en: 'Model service rejected the request' },
+  MODEL_INPUT_TOO_LARGE: { zh: '模型输入超过上限', en: 'Model input exceeded the limit' },
+  MODEL_RESPONSE_TOO_LARGE: { zh: '模型响应超过上限', en: 'Model response exceeded the limit' },
+  MODEL_OUTPUT_INVALID: { zh: '模型输出无法验证', en: 'Model output could not be validated' },
+  MODEL_CALL_ABORTED: { zh: '模型调用已中止', en: 'Model call was aborted' },
+  MODEL_PROFILE_SNAPSHOT_STALE: { zh: '模型配置已变更', en: 'Model profile changed during the operation' },
+  MODEL_PERMISSION_SNAPSHOT_STALE: { zh: '模型用途授权已变更', en: 'Model-use authorization changed during the operation' },
+  CONSOLIDATION_HEAD_CUT_STALE: { zh: '归并时认知版本已变化', en: 'Cognition revision changed during consolidation' },
+  CONSOLIDATION_EVIDENCE_CUT_STALE: { zh: '归并时证据已变化', en: 'Evidence changed during consolidation' },
+  CONSOLIDATION_DENY_CUT_UNBOUNDED: { zh: '归并的拒绝条件无法界定', en: 'Consolidation denial boundary could not be bounded' },
+  CONSOLIDATION_NO_ADMISSIBLE_JUDGMENT: { zh: '归并未形成可准入的判断', en: 'Consolidation produced no admissible judgment' },
+  COGNITION_OPERATION_LEASE_EXPIRED: { zh: '操作执行期限已过', en: 'Operation execution lease expired' },
+  DISCARDED_BY_RESTORE: { zh: '数据恢复后本次操作已丢弃', en: 'Operation was discarded after data restore' },
+  OPERATION_FAILED_UNCLASSIFIED: { zh: '操作失败；可查看诊断记录', en: 'Operation failed; check diagnostics for details' },
+} satisfies Record<NonNullable<WorkshopDetailResponse['operation']['terminalReasonCode']>, Record<'zh' | 'en', string>>;
+
 export function WorkshopInspectorContent({ operationId }: { operationId: string }) {
   const { session } = useSession();
   const locale = session?.userControl.locale ?? 'en';
@@ -83,20 +132,16 @@ export function WorkshopInspectorContent({ operationId }: { operationId: string 
       {detail.judgmentStandard === null ? null : <JudgmentStandardDetails standard={detail.judgmentStandard} locale={locale} />}
       <section>
         <h3>{t('workshopBoundary', locale)}</h3>
-        <p>
-          {detail.operation.terminalReasonCode === 'TARGET_QUOTE_TOO_SHORT'
-            ? locale === 'zh'
-              ? '请提供至少包含 3 个 Unicode 标量值的更长原文。'
-              : 'Provide a longer exact quote with at least 3 Unicode scalar values.'
-            : (detail.operation.terminalReasonCode ?? '—')}
-        </p>
+        <p>{detail.operation.terminalReasonCode === null ? '—' : OPERATION_REASON_LABELS[detail.operation.terminalReasonCode][locale]}</p>
         {detail.failure === null ? null : (
           <div role="alert">
             <p>
-              {detail.failure.errorCode} · {detail.failure.retryable ? 'retryable' : 'terminal'} · attempt {detail.failure.attempt}
+              {OPERATION_REASON_LABELS[detail.failure.errorCode][locale]} ·{' '}
+              {detail.failure.retryable ? (locale === 'zh' ? '待重试' : 'Retry pending') : locale === 'zh' ? '已终止' : 'Terminal'} ·{' '}
+              {locale === 'zh' ? '第' : 'Attempt '}
+              {detail.failure.attempt}
+              {locale === 'zh' ? '次尝试' : ''}
             </p>
-            <p>{boundedValue(detail.failure.safeMessage)}</p>
-            <p>{boundedValue(detail.failure.userAction)}</p>
           </div>
         )}
       </section>

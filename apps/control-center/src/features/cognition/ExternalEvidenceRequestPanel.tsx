@@ -98,6 +98,78 @@ const copy = {
       CANCELLED: '已取消',
       INVALIDATED: '已失效',
     },
+    waitReason: '等待原因',
+    terminalReason: '执行原因',
+    otherReason: '当前原因无法在此解释，请查看诊断记录。',
+    waitReasons: {
+      PROVIDER_RATE_LIMITED: '提供方要求稍后重试',
+      ALL_QUOTA_POOLS_EXHAUSTED: '已核实的提供方额度池均已用尽，等待额度恢复',
+      PRODUCT_BUDGET_EXHAUSTED: '产品搜索预算已用尽，等待预算恢复',
+    },
+    operationReasons: {
+      READABLE_WEB_SOURCE: '已取得可读公开来源；缺口是否解决以缺口状态为准',
+      NO_READABLE_WEB_SOURCE: '搜索结束，未取得可读公开来源',
+      REQUIREMENT_NOT_COVERED: '可读来源尚未覆盖此证据条件',
+      RELATION_ASSESSMENT_PENDING: '证据关联判断仍在处理中',
+      RETENTION_NOT_ALLOWED: '当前留存策略不允许保存网页内容',
+      SEARCH_SEND_LIMIT_EXHAUSTED: '本次搜索的发送次数已达上限',
+      AUTH_REQUIRED: '提供方拒绝了凭证，请检查配置',
+      RATE_LIMITED: '提供方限制了请求频率',
+      QUOTA_POOL_EXHAUSTED: '当前提供方额度池已用尽',
+      BILLING_LIMIT_REACHED: '提供方账单额度已达上限',
+      RETRYABLE_PROVIDER_FAILURE: '提供方暂时不可用，本次尝试已结束',
+      PROVIDER_RESPONSE_INVALID: '提供方响应无法验证',
+      EXTERNAL_SEARCH_OUTCOME_UNKNOWN: '发送结果未确认；为避免重复请求，系统不会自动重发',
+      SENT_UNKNOWN: '发送结果未确认；为避免重复请求，系统不会自动重发',
+      AUTHORIZATION_REVOKED: '外部搜索授权已撤销',
+      PROFILE_CHANGED: '搜索配置已变更，本次操作已取消',
+      P5_DISABLED: 'P5 已关闭，本次操作已取消',
+      AUTOMATIC_SEARCH_DISABLED: '自动搜索已关闭，本次操作已取消',
+      RESTORE_REVALIDATION_REQUIRED: '数据恢复后须重新核验计划、配置和授权',
+      DUPLICATE_DOCUMENT: '与前一轮已抓取文档重复',
+      FETCH_RESPONSE_NOT_COMMITTED: '先前抓取的结果未能确认保存',
+      FETCH_LIMIT_REACHED: '本次查询的抓取次数已达上限',
+      RETENTION_PROHIBITED: '网页声明禁止保留内容',
+      ROBOTS_UNVERIFIED: '无法确认网站的抓取规则',
+      ROBOTS_DENIED: '网站的抓取规则不允许访问',
+      LICENSE_UNVERIFIED: '无法核实网页内容的开放许可',
+      PUBLIC_WEB_DNS_REJECTED: '无法核实网站的公网地址',
+      PUBLIC_WEB_DOH_REJECTED: '代理模式下无法核实网站的真实公网地址',
+      PUBLIC_WEB_PROXY_AUTO_UNSUPPORTED: '当前自动代理配置不受支持，请配置明确的 HTTPS 或 SOCKS 代理',
+      PUBLIC_WEB_PROXY_AUTH_UNSUPPORTED: '当前代理需要不受支持的身份验证',
+      PUBLIC_WEB_PROXY_CONFIG_CONFLICT: '代理配置有冲突，请检查系统和环境变量设置',
+      PUBLIC_WEB_PROXY_CONFIG_INVALID: '代理配置无效',
+      PUBLIC_WEB_PROXY_CONFIG_UNAVAILABLE: '无法读取当前代理配置',
+      PUBLIC_WEB_PROXY_CONNECT_REJECTED: '代理拒绝了到目标网站的连接',
+      PUBLIC_WEB_PROXY_RESPONSE_INVALID: '代理返回的连接响应无效',
+      PUBLIC_WEB_PROXY_TLS_UNVERIFIED: '无法验证代理的安全连接',
+      PUBLIC_WEB_PROXY_UNAVAILABLE: '所选代理不可用',
+      PUBLIC_WEB_PROXY_UNSUPPORTED: '当前代理类型不受支持',
+      PUBLIC_WEB_URL_REJECTED: '结果网址不符合公开抓取规则',
+      PUBLIC_WEB_HOST_DENIED: '目标网站不在授权范围内',
+      PUBLIC_WEB_HEADER_REJECTED: '网页请求头不符合安全规则',
+      PUBLIC_WEB_ABORTED: '网页请求已中止',
+      PUBLIC_WEB_RESPONSE_TOO_LARGE: '网页响应超过大小上限',
+      PUBLIC_WEB_PEER_MISMATCH: '连接目标与已核实的网站地址不一致',
+      PUBLIC_WEB_TLS_UNVERIFIED: '无法验证网站的安全连接',
+      PUBLIC_WEB_TIMEOUT: '网站请求超时',
+      URL_INVALID: '结果网址无效',
+      REDIRECT_LOCATION_MISSING: '网站跳转缺少目标地址',
+      REDIRECT_LOCATION_INVALID: '网站跳转目标地址无效',
+      REDIRECT_LIMIT: '网站跳转次数超过上限',
+      CROSS_ORIGIN_REDIRECT: '网页跳转到了未授权的网站',
+      MEDIA_TYPE_REJECTED: '网页格式不在允许范围内',
+      MIME_SIGNATURE_REJECTED: '网页内容与声明格式不符',
+      ATTACHMENT_REJECTED: '网站返回了不允许抓取的附件',
+      CHARSET_UNSUPPORTED: '网页字符编码不受支持',
+      CONTENT_ENCODING_REJECTED: '网页压缩格式不受支持',
+      DECOMPRESSION_LIMIT_EXCEEDED: '网页解压后的内容超过安全上限',
+      DECOMPRESSION_RATIO_EXCEEDED: '网页解压比例超过安全上限',
+      DECOMPRESSED_BODY_TOO_LARGE: '网页解压后的内容超过大小上限',
+      CANONICAL_BODY_TOO_LARGE: '可读网页正文超过大小上限',
+      PARSE_REJECTED: '无法安全解析网页正文',
+      FETCH_FAILED: '网页抓取失败',
+    },
   },
   en: {
     title: 'Prepare a public evidence query',
@@ -186,8 +258,89 @@ const copy = {
       CANCELLED: 'Cancelled',
       INVALIDATED: 'Invalidated',
     },
+    waitReason: 'Waiting reason',
+    terminalReason: 'Execution reason',
+    otherReason: 'The reason cannot be explained here; check diagnostics for details.',
+    waitReasons: {
+      PROVIDER_RATE_LIMITED: 'Provider requested a later retry',
+      ALL_QUOTA_POOLS_EXHAUSTED: 'All verified provider quota pools are exhausted; waiting for renewal',
+      PRODUCT_BUDGET_EXHAUSTED: 'Product search budget is exhausted; waiting for renewal',
+    },
+    operationReasons: {
+      READABLE_WEB_SOURCE: 'Readable public material was found; check the gap status to see whether it resolved the requirement',
+      NO_READABLE_WEB_SOURCE: 'Search ended without readable public material',
+      REQUIREMENT_NOT_COVERED: 'Readable material does not yet cover this evidence requirement',
+      RELATION_ASSESSMENT_PENDING: 'Evidence relevance assessment is still pending',
+      RETENTION_NOT_ALLOWED: 'Current retention policy does not allow saving page content',
+      SEARCH_SEND_LIMIT_EXHAUSTED: 'Search send limit reached for this operation',
+      AUTH_REQUIRED: 'Provider rejected the credential; check the profile',
+      RATE_LIMITED: 'Provider limited the request rate',
+      QUOTA_POOL_EXHAUSTED: 'Current provider quota pool is exhausted',
+      BILLING_LIMIT_REACHED: 'Provider billing limit has been reached',
+      RETRYABLE_PROVIDER_FAILURE: 'Provider was temporarily unavailable; this attempt ended',
+      PROVIDER_RESPONSE_INVALID: 'Provider response could not be verified',
+      EXTERNAL_SEARCH_OUTCOME_UNKNOWN: 'Send outcome is unknown; the system will not automatically resend',
+      SENT_UNKNOWN: 'Send outcome is unknown; the system will not automatically resend',
+      AUTHORIZATION_REVOKED: 'External search authorization was revoked',
+      PROFILE_CHANGED: 'Search profile changed; this operation was cancelled',
+      P5_DISABLED: 'P5 was turned off; this operation was cancelled',
+      AUTOMATIC_SEARCH_DISABLED: 'Automatic search was turned off; this operation was cancelled',
+      RESTORE_REVALIDATION_REQUIRED: 'Plan, profile and authorization must be checked again after restore',
+      DUPLICATE_DOCUMENT: 'Duplicate of a document fetched in an earlier round',
+      FETCH_RESPONSE_NOT_COMMITTED: 'Previous fetch result could not be confirmed as saved',
+      FETCH_LIMIT_REACHED: 'Fetch limit reached for this query',
+      RETENTION_PROHIBITED: 'Page declares that its content must not be retained',
+      ROBOTS_UNVERIFIED: 'Could not verify the website crawling rules',
+      ROBOTS_DENIED: 'Website crawling rules prohibit access',
+      LICENSE_UNVERIFIED: 'Could not verify the page open license',
+      PUBLIC_WEB_DNS_REJECTED: 'Could not verify a public address for the website',
+      PUBLIC_WEB_DOH_REJECTED: 'Could not verify the real public address through the selected proxy',
+      PUBLIC_WEB_PROXY_AUTO_UNSUPPORTED: 'Automatic proxy configuration is unsupported; configure an explicit HTTPS or SOCKS proxy',
+      PUBLIC_WEB_PROXY_AUTH_UNSUPPORTED: 'The proxy requires unsupported authentication',
+      PUBLIC_WEB_PROXY_CONFIG_CONFLICT: 'Proxy settings conflict; check system and environment settings',
+      PUBLIC_WEB_PROXY_CONFIG_INVALID: 'Proxy configuration is invalid',
+      PUBLIC_WEB_PROXY_CONFIG_UNAVAILABLE: 'Current proxy configuration could not be read',
+      PUBLIC_WEB_PROXY_CONNECT_REJECTED: 'Proxy refused the connection to the website',
+      PUBLIC_WEB_PROXY_RESPONSE_INVALID: 'Proxy returned an invalid connection response',
+      PUBLIC_WEB_PROXY_TLS_UNVERIFIED: 'Could not verify the secure proxy connection',
+      PUBLIC_WEB_PROXY_UNAVAILABLE: 'Selected proxy is unavailable',
+      PUBLIC_WEB_PROXY_UNSUPPORTED: 'Current proxy type is unsupported',
+      PUBLIC_WEB_URL_REJECTED: 'Result URL does not meet public fetch rules',
+      PUBLIC_WEB_HOST_DENIED: 'Website is outside the approved scope',
+      PUBLIC_WEB_HEADER_REJECTED: 'Web request headers do not meet safety rules',
+      PUBLIC_WEB_ABORTED: 'Web request was aborted',
+      PUBLIC_WEB_RESPONSE_TOO_LARGE: 'Web response exceeded the size limit',
+      PUBLIC_WEB_PEER_MISMATCH: 'Connected peer differs from the verified website address',
+      PUBLIC_WEB_TLS_UNVERIFIED: 'Could not verify the secure website connection',
+      PUBLIC_WEB_TIMEOUT: 'Website request timed out',
+      URL_INVALID: 'Result URL is invalid',
+      REDIRECT_LOCATION_MISSING: 'Website redirect has no destination',
+      REDIRECT_LOCATION_INVALID: 'Website redirect destination is invalid',
+      REDIRECT_LIMIT: 'Website redirect limit was reached',
+      CROSS_ORIGIN_REDIRECT: 'Page redirected to a website outside the approved origin',
+      MEDIA_TYPE_REJECTED: 'Page format is outside the allowed types',
+      MIME_SIGNATURE_REJECTED: 'Page content does not match its declared format',
+      ATTACHMENT_REJECTED: 'Website returned an attachment that cannot be fetched',
+      CHARSET_UNSUPPORTED: 'Page character encoding is unsupported',
+      CONTENT_ENCODING_REJECTED: 'Page compression format is unsupported',
+      DECOMPRESSION_LIMIT_EXCEEDED: 'Decompressed page exceeded the safety limit',
+      DECOMPRESSION_RATIO_EXCEEDED: 'Page compression ratio exceeded the safety limit',
+      DECOMPRESSED_BODY_TOO_LARGE: 'Decompressed page exceeded the size limit',
+      CANONICAL_BODY_TOO_LARGE: 'Readable page content exceeded the size limit',
+      PARSE_REJECTED: 'Page content could not be parsed safely',
+      FETCH_FAILED: 'Page fetch failed',
+    },
   },
 } as const;
+
+function operationReasonText(reason: string, locale: Locale): string {
+  const labels: Readonly<Record<string, string>> = copy[locale].operationReasons;
+  const httpStatus = /^HTTP_(\d{3})$/u.exec(reason)?.[1];
+  return (
+    labels[reason] ??
+    (httpStatus === undefined ? copy[locale].otherReason : locale === 'zh' ? `网站返回 HTTP ${httpStatus}` : `Website returned HTTP ${httpStatus}`)
+  );
+}
 
 function ProgressDetails({ progress, locale }: { readonly progress: JudgmentEvidenceProgress; readonly locale: Locale }) {
   const labels = copy[locale];
@@ -289,12 +442,12 @@ function PlanDetails({
           </p>
           {operation.waitReason === null ? null : (
             <p>
-              {locale === 'zh' ? '等待原因' : 'Waiting reason'}: {operation.waitReason}
+              {labels.waitReason}: {labels.waitReasons[operation.waitReason]}
             </p>
           )}
           {operation.terminalReason === null ? null : (
             <p>
-              {locale === 'zh' ? '执行原因' : 'Execution reason'}: {operation.terminalReason}
+              {labels.terminalReason}: {operationReasonText(operation.terminalReason, locale)}
             </p>
           )}
           <p>{locale === 'zh' ? '执行状态不等于证据缺口已解决。' : 'Execution status does not mean the evidence gap is resolved.'}</p>
@@ -309,7 +462,7 @@ function PlanDetails({
                   {locale === 'zh'
                     ? { NOT_ATTEMPTED: '未抓取', FETCHED: '当时抓取成功', REJECTED: '已拒绝', FAILED: '抓取失败' }[item.fetchState]
                     : { NOT_ATTEMPTED: 'not fetched', FETCHED: 'fetched at execution', REJECTED: 'rejected', FAILED: 'fetch failed' }[item.fetchState]}
-                  {item.rejectionReason === null ? null : ` (${item.rejectionReason})`}
+                  {item.rejectionReason === null ? null : ` (${operationReasonText(item.rejectionReason, locale)})`}
                   {item.fetchState === 'FETCHED' ? ` · ${labels.fetchedPolicy}` : null}
                 </li>
               ))}

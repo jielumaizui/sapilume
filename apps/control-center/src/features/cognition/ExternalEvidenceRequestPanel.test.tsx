@@ -364,6 +364,32 @@ describe('ExternalEvidenceRequestPanel', () => {
   });
 
   it('starts an admitted plan separately and renders refreshed operation state without exposing internal enums', async () => {
+    mocks.startExternalEvidenceSearch.mockResolvedValue({ ...operation, waitReason: 'PROVIDER_RATE_LIMITED' });
+    mocks.externalEvidenceSearchOperation.mockResolvedValue({
+      ...operation,
+      status: 'COMPLETED',
+      terminalReason: 'READABLE_WEB_SOURCE',
+      generation: 2,
+      updatedAtMs: 2,
+    });
+    mocks.externalEvidenceSearchResults.mockResolvedValue([
+      {
+        resultId: '11111111-1111-4111-8111-111111111111',
+        title: 'Public report',
+        canonicalUrl: 'https://evidence.example/report',
+        provenanceGroupKey: 'e'.repeat(64),
+        fetchState: 'FETCHED',
+        rejectionReason: null,
+      },
+      {
+        resultId: '22222222-2222-4222-8222-222222222222',
+        title: 'Restricted report',
+        canonicalUrl: 'https://mirror.example/report',
+        provenanceGroupKey: 'f'.repeat(64),
+        fetchState: 'REJECTED',
+        rejectionReason: 'ROBOTS_DENIED',
+      },
+    ]);
     const admitted = {
       ...result,
       admission: {
@@ -398,6 +424,8 @@ describe('ExternalEvidenceRequestPanel', () => {
     });
     expect(container.textContent).toContain('Search status: Queued');
     expect(container.textContent).not.toContain('Search status: QUEUED');
+    expect(container.textContent).toContain('Waiting reason: Provider requested a later retry');
+    expect(container.textContent).not.toContain('PROVIDER_RATE_LIMITED');
 
     const refresh = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh search status');
     if (refresh === undefined) throw new Error('missing refresh action');
@@ -405,6 +433,10 @@ describe('ExternalEvidenceRequestPanel', () => {
     expect(mocks.externalEvidenceSearchOperation).toHaveBeenCalledWith(operation.operationId);
     expect(mocks.externalEvidenceSearchResults).toHaveBeenCalledWith(operation.operationId);
     expect(container.textContent).toContain('Search status: Execution completed');
+    expect(container.textContent).toContain('Execution reason: Readable public material was found');
+    expect(container.textContent).toContain('Website crawling rules prohibit access');
+    expect(container.textContent).not.toContain('READABLE_WEB_SOURCE');
+    expect(container.textContent).not.toContain('ROBOTS_DENIED');
     expect(container.textContent).toContain('Evidence gap: Open');
     const recheck = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh search status');
     if (recheck === undefined) throw new Error('terminal operation must still allow independent gap refresh');
@@ -417,6 +449,34 @@ describe('ExternalEvidenceRequestPanel', () => {
     expect(container.textContent).toContain('Public report');
     expect(container.textContent).toContain('Search sends 0/2');
     expect(container.textContent).toContain('Execution status does not mean the evidence gap is resolved.');
+  });
+
+  it('explains an uncertain send and hides an unexpected internal failure code', async () => {
+    mocks.currentExternalEvidencePlan.mockResolvedValue(result);
+    mocks.externalEvidenceSearchOperationForPlan.mockResolvedValue({
+      ...operation,
+      status: 'RECONCILING',
+      terminalReason: 'EXTERNAL_SEARCH_OUTCOME_UNKNOWN',
+    });
+    await act(async () => root.render(<ExternalEvidenceRequestPanel standard={standard} locale="zh" />));
+    const view = [...container.querySelectorAll('button')].find((button) => button.textContent === '查看已保存的查询');
+    if (view === undefined) throw new Error('missing protected query action');
+    await act(async () => view.click());
+    expect(container.textContent).toContain('正在核对未确定发送');
+    expect(container.textContent).toContain('发送结果未确认；为避免重复请求，系统不会自动重发');
+    expect(container.textContent).not.toContain('EXTERNAL_SEARCH_OUTCOME_UNKNOWN');
+
+    mocks.externalEvidenceSearchOperation
+      .mockResolvedValueOnce({ ...operation, status: 'FAILED', terminalReason: 'PUBLIC_WEB_PROXY_AUTO_UNSUPPORTED' })
+      .mockResolvedValue({ ...operation, status: 'FAILED', terminalReason: 'UNRECOGNIZED_INTERNAL_FAILURE' });
+    const refresh = [...container.querySelectorAll('button')].find((button) => button.textContent === '刷新搜索状态');
+    if (refresh === undefined) throw new Error('missing refresh action');
+    await act(async () => refresh.click());
+    expect(container.textContent).toContain('当前自动代理配置不受支持，请配置明确的 HTTPS 或 SOCKS 代理');
+    expect(container.textContent).not.toContain('PUBLIC_WEB_PROXY_AUTO_UNSUPPORTED');
+    await act(async () => refresh.click());
+    expect(container.textContent).toContain('当前原因无法在此解释，请查看诊断记录。');
+    expect(container.textContent).not.toContain('UNRECOGNIZED_INTERNAL_FAILURE');
   });
 
   it('refreshes an automatic checkpoint against its own current gap instead of the explicit-request query', async () => {
