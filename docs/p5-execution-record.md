@@ -1750,3 +1750,9 @@ L-04 的 `control-center-operations.spec.ts` 英文晨光桌面布局矩阵先 *
 在隔离 `CLINE_HOME` 和其 `data/sessions`、仅本机合成 Chat Completions 服务下，以 Cline 3.0.61 公开交互 TUI 连续发送两轮；同一原生 session 的公开 messages 文件依次为 USER/ASSISTANT/USER/ASSISTANT，服务收到两次请求。现役 `ClineNativeHistorySource` 从该隔离 profile 列出一个 session；reader 以每页一个 range 走完四页，四项均为 `ORIGINAL_COMPLETE`、各计划一个事件。用户与助手的事件身份按轮成对：第一轮共用第一条用户消息 ID，第二轮共用第二条用户消息 ID；事件顺序为 USER、ASSISTANT、USER、ASSISTANT。临时 profile 及本机服务在探针结束后清理，未读取当前用户 Cline 内容或调用真实模型。探针最初把 Cline 的自定义 `--data-dir` 放在 `CLINE_HOME/data` 外，默认 reader 列出零项；这是探针配置与现役 profile 合同不一致，改为 `CLINE_HOME/data` 后重跑得到上述原生结果，不能把前次零项称作产品 reader 故障，也不声称任意自定义 `--data-dir` 已获支持。
 
 新增两项针对该原生形状的回归：reader 的四页 cursor/双轮事件身份，以及 SourceEvidence 现役导入 owner 对四条 range 的提交和重启再发现。定向 Cline 两文件 **25/25 PASS**，Core 测试 strict 类型、改动测试文件 Biome format 与 diff 检查通过。此段补齐 Cline 默认隔离 profile 的同 session 多轮证据；旧非空 reader 流安全升级、Hermes 压缩原文、六 Agent 完整撤权/删除/重启对账和正式平台九项仍需各自结算。
+
+### 17.74 L-03 与 L-05 现役入口及负例复核（2026-10-01）
+
+锁定 Node 24.19.0 下，L-03 的外部 Web 代理/安全抓取/认知模型定向三文件 **65/65 PASS**；覆盖无代理直连、HTTP CONNECT 与 SOCKS5、fake-IP 时由已选代理到 Cloudflare DoH、非公开或混合 DNS 拒绝、同源重定向再校验、压缩扩展/超时，以及恶意网页文本只作为不可信 Source 输入、虚构引用被拒。该合成分母没有走真实公网、VPN 提供商、Tavily 或真实模型；当前 Chrome CDP 前置仍显示 `chrome: not connected`，故真实 VPN/无 VPN 抓取不可记 PASS。
+
+L-05 用现役源码入口生成 esbuild import metafile：Core HTTP 入口 732 个输入，包含 `fast-uri@3.1.8` 和 `4.2.1`、不含 `express-rate-limit`/`ip-address`；Codex MCP stdio 入口 243 个输入，包含 `fast-uri@3.1.8`、不含 `express-rate-limit`/`ip-address`。这与 `mcp-main.ts` 只实例化 `StdioServerTransport` 一致，不能把 SDK 的 HTTP rate-limit 传递依赖写成当前 MCP 网络服务。锁文件的旧 `fast-uri@3.1.6/4.1.3`、`ip-address@10.4.0`、Vitest/mocker `3.2.7` 项均已归零。定向 Core HTTP/公开 URL 安全测试 **12/12 PASS**、Codex MCP 工具 **12/12 PASS**。metafile 只证明这两个现役入口的静态可打包依赖，不覆盖未来动态入口；最终候选仍需按正式冷安装、完整门与可联网时的依赖公告复核结算。
