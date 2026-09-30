@@ -11,6 +11,12 @@ describe('command error presentation', () => {
     expect(commandErrorText(error, 'en')).toContain('was not committed');
   });
 
+  it('explains a historical reader version conflict without suggesting a retry', () => {
+    const error = new ApiCommandError('CONVERSATION_HISTORY_READER_DRIFT', 409, undefined);
+    expect(commandErrorText(error, 'en')).toContain('old ranges cannot be safely discovered or imported yet');
+    expect(commandErrorText(error, 'zh')).toContain('旧范围暂不能安全地继续发现或导入');
+  });
+
   it('does not present a read or unclassified failure as a rejected command', () => {
     const message = commandErrorText(new TypeError('network'), 'en');
 

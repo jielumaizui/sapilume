@@ -3,17 +3,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../../composition/root.js';
-import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
+import { type RunningCore, startCore } from '../../composition/root.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
-  historyEventContentCut,
   type ConversationHistoryRangeReport,
   type ConversationHistoryReader,
+  historyEventContentCut,
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
+import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
+import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { freePort, loopbackHttp as http } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
-import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
-import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { CodexHistorySource } from '../codex/codex-conversation-history-reader.js';
 
 const tempDirectories: string[] = [];
@@ -268,6 +268,27 @@ describe('conversation history routes', () => {
     });
     expect(rejected.status).toBe(403);
     expect(reader.describeCalls).toEqual([null]);
+  });
+
+  it('returns a conflict without resetting an old stream when its reader changes', async () => {
+    const reader = new RouteTestHistoryReader();
+    reader.pages.push({ ranges: [rangeReport('old-range', 'ORIGINAL_COMPLETE', 1)], nextCursor: null, complete: true });
+    const { core, commandHeaders } = await fixture(reader);
+    const { stream } = await seedStream(core, reader);
+    const history = core.stack.sourceEvidence.conversationHistory;
+    const before = history.historyStream(stream.historyStreamId);
+    Object.defineProperty(reader, 'readerVersion', { value: reader.readerVersion + 1 });
+
+    const rejected = await http({
+      port: core.port,
+      path: `/api/v1/conversation-history/streams/${stream.historyStreamId}/discovery`,
+      method: 'POST',
+      headers: commandHeaders,
+      body: JSON.stringify({ restart: true }),
+    });
+    expect(rejected.status).toBe(409);
+    expect(JSON.parse(rejected.body)).toMatchObject({ error: { code: 'CONVERSATION_HISTORY_READER_DRIFT' } });
+    expect(history.historyStream(stream.historyStreamId)).toEqual(before);
   });
 
   it('lists streams, pages ranges and rejects unknown or unauthorized reads', async () => {

@@ -17,6 +17,10 @@ export const CONVERSATION_HISTORY_STRINGS = {
   historyImportSkipped: { zh: '已跳过（不可用）', en: 'Skipped (unavailable)' },
   historyRangeCounts: { zh: '事件 {imported}/{planned}', en: 'events {imported}/{planned}' },
   historyGapLabel: { zh: '缺口', en: 'Gap' },
+  historyReaderDrift: {
+    zh: '此会话的历史解析器已更新；旧范围暂不能安全地继续发现或导入。已有内容保留，实时采集可继续。',
+    en: 'This session’s history reader changed. Its old ranges cannot be safely discovered or imported yet. Existing content remains, and live capture can continue.',
+  },
   historyHermesActiveOnly: {
     zh: 'Hermes 当前公开导出会遗漏压缩归档的原文，这段历史无法完整导入。',
     en: 'Hermes currently omits compacted original messages from its public export, so this history cannot be fully imported.',

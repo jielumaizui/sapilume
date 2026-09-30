@@ -368,6 +368,41 @@ describe('conversation history discovery', () => {
     expect(() => populated.history.registerHistoryStream({ ...identity, readerVersion: reader.readerVersion + 1 })).toThrowError(
       ConversationHistoryReaderDrift,
     );
+    const before = populated.history.historyStream(oldStream.historyStreamId);
+    populated.readers.delete(`${reader.readerId}@${reader.readerVersion}`);
+    await expect(populated.history.discoverHistoryRanges({ historyStreamId: oldStream.historyStreamId, restart: true })).rejects.toThrowError(
+      ConversationHistoryReaderDrift,
+    );
+    expect(populated.history.historyStream(oldStream.historyStreamId)).toEqual(before);
+    expect(() =>
+      populated.history.requestHistoryImport({
+        userId: 'user-1',
+        historyStreamId: oldStream.historyStreamId,
+        historyRangeIds: populated.history.listHistoryRanges(oldStream.historyStreamId).map((range) => range.historyRangeId),
+      }),
+    ).toThrowError(ConversationHistoryReaderDrift);
+    expect(populated.database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_history_import_operations')?.count).toBe(0);
+  });
+
+  it('settles an already queued import when its reader version is no longer available', async () => {
+    const { history, readers } = harness();
+    const reader = new SyntheticHistoryReader();
+    const stream = registerSyntheticStream(history, reader);
+    reader.setEvents('range-a', [historyEvent('turn-1', 'USER_PROMPT_SUBMITTED', 'original prompt')]);
+    reader.pushPage({ ranges: [rangeReport('range-a', 'ORIGINAL_COMPLETE', 1)], nextCursor: null, complete: true });
+    await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
+    const [range] = history.listHistoryRanges(stream.historyStreamId);
+    const operation = history.requestHistoryImport({ userId: 'user-1', historyStreamId: stream.historyStreamId, historyRangeIds: [range!.historyRangeId] });
+    readers.delete(`${reader.readerId}@${reader.readerVersion}`);
+    const [claim] = history.claimDue(Date.now(), 1);
+    await expect(history.executeClaim(claim!, new AbortController().signal)).rejects.toThrowError(ConversationHistoryReaderDrift);
+    history.failClaim(claim!, { errorCode: 'CONVERSATION_HISTORY_READER_DRIFT' });
+    expect(history.historyImportOperation(operation.operationId)).toMatchObject({
+      state: 'FAILED',
+      attemptCount: 1,
+      lastErrorCode: 'CONVERSATION_HISTORY_READER_DRIFT',
+    });
+    expect(history.listHistoryRanges(stream.historyStreamId)[0]?.importState).toBe('PENDING');
   });
 
   it('persists out-of-order pages and resumes on the opaque cursor', async () => {

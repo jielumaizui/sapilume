@@ -1,25 +1,4 @@
 import { z } from 'zod';
-import {
-  ConfirmHistoryImportPreviewCommandSchema,
-  ConfirmHistoryImportPreviewResponseSchema,
-  ConversationHistoryStreamDetailResponseSchema,
-  ConversationHistoryStreamsResponseSchema,
-  DiscoverConversationHistoryRangesCommandSchema,
-  DiscoverConversationHistoryRangesResponseSchema,
-  DiscoverConversationHistorySessionsCommandSchema,
-  DiscoverConversationHistorySessionsResponseSchema,
-  CreateHistoryImportPreviewCommandSchema,
-  HistoryImportOperationResponseSchema,
-  HistoryImportPreviewDisplaySchema,
-  HistoryImportPreviewResponseSchema,
-  RequestHistoryImportCommandSchema,
-  type ConversationHistoryRangeView,
-  type ConversationHistoryStreamView,
-  type HistoryImportOperationView,
-  type HistoryImportPreviewView,
-} from './contracts/conversation-history.js';
-import type { VerticalRouteContext } from './route-context.js';
-import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
 import type {
   ConversationHistoryRangeRecord,
   ConversationHistoryStreamRecord,
@@ -27,13 +6,35 @@ import type {
   HistoryImportPreviewRecord,
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import {
-  ConversationHistoryPreviewInvalid,
   ConversationHistoryDiscoveryGap,
+  ConversationHistoryPreviewInvalid,
   ConversationHistoryRangeNotImportable,
+  ConversationHistoryReaderDrift,
   ConversationHistoryReadUnauthorized,
   ConversationHistoryRegistrationInvalid,
   ConversationHistoryStreamUnknown,
 } from '../../modules/source-evidence/source-conversation-history-contract.js';
+import { recordActivityAfterCommit } from '../../support/activity-log-support.js';
+import {
+  ConfirmHistoryImportPreviewCommandSchema,
+  ConfirmHistoryImportPreviewResponseSchema,
+  type ConversationHistoryRangeView,
+  ConversationHistoryStreamDetailResponseSchema,
+  ConversationHistoryStreamsResponseSchema,
+  type ConversationHistoryStreamView,
+  CreateHistoryImportPreviewCommandSchema,
+  DiscoverConversationHistoryRangesCommandSchema,
+  DiscoverConversationHistoryRangesResponseSchema,
+  DiscoverConversationHistorySessionsCommandSchema,
+  DiscoverConversationHistorySessionsResponseSchema,
+  HistoryImportOperationResponseSchema,
+  type HistoryImportOperationView,
+  HistoryImportPreviewDisplaySchema,
+  HistoryImportPreviewResponseSchema,
+  type HistoryImportPreviewView,
+  RequestHistoryImportCommandSchema,
+} from './contracts/conversation-history.js';
+import type { VerticalRouteContext } from './route-context.js';
 
 type ConversationHistoryRouteContext = VerticalRouteContext<
   'activityLog' | 'conversationHistoryDiscovery' | 'needsAttention' | 'sourceEvidence' | 'transaction' | 'userControl',
@@ -197,6 +198,7 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
     } catch (error) {
       if (error instanceof ConversationHistoryReadUnauthorized) return sendError(reply, 403, error.code);
       if (error instanceof ConversationHistoryRegistrationInvalid) return sendError(reply, 409, error.code);
+      if (error instanceof ConversationHistoryReaderDrift) return sendError(reply, 409, error.code);
       throw error;
     }
   });
@@ -225,6 +227,7 @@ export function registerConversationHistoryRoutes(context: ConversationHistoryRo
       if (error instanceof ConversationHistoryStreamUnknown) return sendError(reply, 404, error.code);
       if (error instanceof ConversationHistoryReadUnauthorized) return sendError(reply, 403, error.code);
       if (error instanceof ConversationHistoryDiscoveryGap) return sendError(reply, 409, error.code);
+      if (error instanceof ConversationHistoryReaderDrift) return sendError(reply, 409, error.code);
       throw error;
     }
   });
