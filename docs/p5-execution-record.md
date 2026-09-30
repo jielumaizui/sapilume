@@ -1706,3 +1706,9 @@ Claude Code、Cline、Hermes 在该行为提交中的 reader version 分别前�
 ### 17.66 历史导入 HTTP 冲突语义补齐（2026-10-01）
 
 复查 §17.65 发现其 HTTP 409 只覆盖会话与范围发现；旧 reader 版本下的新导入申请、压缩预览创建及预览确认虽已由 SourceEvidence owner 拒绝，却会在路由层落入通用 500。现役三条路由现将同一 `CONVERSATION_HISTORY_READER_DRIFT` 映射为 409，不改变 owner 决策或放宽导入。一个带 ORIGINAL 与 COMPRESSED 范围的旧流定向测试逐条验证四个命令均为 409，流、范围、旧预览不变，未创建新预览或导入操作；路由文件 7/7、测试 strict 类型、改动文件 Biome、diff 检查通过。旧非空流迁移、当前用户数据分母、完整根门与新候选平台实测仍依 §17.65 单独结算。
+
+### 17.67 历史 reader 漂移与实时采集分离（2026-10-01）
+
+沿实时 Agent 接入调用链复核发现：§17.65 的“实时采集继续”此前没有成立。`ensureOpenSession` 在打开/复用实时 session 前先调用历史流观察；旧非空流的 reader 版本冲突会从 `registerHistoryStream` 抛出并挡住该次实时会话。现在仅对实时观察使用 SourceEvidence 的 `observeLiveSession`：新流按现役 reader 注册、旧空流仍按原原子规则升级；同 reader 的旧非空流原样保留、不伪造历史升级，同时允许实时 session 继续。不同 reader 身份或版本倒退仍拒绝。主动历史发现、范围发现和导入继续返回漂移冲突，不读取不可信旧范围。
+
+定向跨层测试先登记有范围的旧版本流，再通过现役 Agent 历史集成观察同一 native session，确认实时 Source revision 提交、旧流和范围字节不变，主动历史发现仍拒绝；不同 reader 身份的观察仍拒绝。Core build、strict typecheck、SourceEvidence/Agent binding/历史路由 74/74、改动文件 Biome 和 diff 检查通过。此修复闭合实时采集被旧历史阻断的回归，旧非空流数据迁移仍待精确分母；Mac 新候选九项与完整根门尚未运行。

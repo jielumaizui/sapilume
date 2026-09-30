@@ -1,8 +1,8 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { CLAUDE_CODE_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
-import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ConversationHistoryRegistrationInvalid } from '../../modules/source-evidence/source-conversation-history-contract.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { CLAUDE_CODE_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import {
   CLAUDE_CODE_HISTORY_READER_ID,
   CLAUDE_CODE_HISTORY_READER_VERSION,
@@ -61,7 +61,7 @@ export function createClaudeCodeHistoryIntegration(input: {
       return { discoveredSessionCount: sessions.length };
     },
     observeSession(observation) {
-      input.history.registerHistoryStream({
+      input.history.observeLiveSession({
         userId: input.userId(),
         ...observation,
         surfaceId: 'tui',

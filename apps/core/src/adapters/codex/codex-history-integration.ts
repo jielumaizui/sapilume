@@ -79,7 +79,7 @@ export function createCodexHistoryIntegration(input: {
       return { discoveredSessionCount: sessions.length };
     },
     observeSession(observation: { readonly agentRegistrationId: string; readonly connectorInstallationId: string; readonly nativeSessionId: string }): void {
-      input.history.registerHistoryStream({
+      input.history.observeLiveSession({
         userId: input.userId(),
         ...observation,
         surfaceId: 'tui',

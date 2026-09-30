@@ -1,6 +1,6 @@
-import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ConversationHistoryRegistrationInvalid } from '../../modules/source-evidence/source-conversation-history-contract.js';
 import { callHistoryReader } from '../../modules/source-evidence/source-conversation-history-reader.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 
 interface HistorySessionReader {
   listSessions(input: {
@@ -25,22 +25,20 @@ export function createNativeHistoryIntegration<Reader extends HistorySessionRead
     readonly connectorInstallationId: string | null;
   } | null;
 }) {
-  const register = (
+  const streamInput = (
     identity: {
       readonly agentRegistrationId: string;
       readonly connectorInstallationId: string;
       readonly nativeSessionId: string;
     },
     userId = input.userId(),
-  ): void => {
-    input.history.registerHistoryStream({
-      userId,
-      ...identity,
-      surfaceId: input.surfaceId,
-      readerId: input.readerId,
-      readerVersion: input.readerVersion,
-    });
-  };
+  ) => ({
+    userId,
+    ...identity,
+    surfaceId: input.surfaceId,
+    readerId: input.readerId,
+    readerVersion: input.readerVersion,
+  });
   return {
     agentType: input.agentType,
     reader: input.reader,
@@ -61,17 +59,20 @@ export function createNativeHistoryIntegration<Reader extends HistorySessionRead
               input.readerCancellationSettlementMs,
             );
       for (const session of sessions) {
-        register(
-          {
-            agentRegistrationId: discovery.agentRegistrationId,
-            connectorInstallationId: registration.connectorInstallationId,
-            nativeSessionId: session.nativeSessionId,
-          },
-          userId,
+        input.history.registerHistoryStream(
+          streamInput(
+            {
+              agentRegistrationId: discovery.agentRegistrationId,
+              connectorInstallationId: registration.connectorInstallationId,
+              nativeSessionId: session.nativeSessionId,
+            },
+            userId,
+          ),
         );
       }
       return { discoveredSessionCount: sessions.length };
     },
-    observeSession: register,
+    observeSession: (identity: { readonly agentRegistrationId: string; readonly connectorInstallationId: string; readonly nativeSessionId: string }) =>
+      input.history.observeLiveSession(streamInput(identity)),
   };
 }

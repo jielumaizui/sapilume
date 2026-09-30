@@ -130,6 +130,19 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
     });
   }
 
+  /** A stale history reader cannot prevent an already authorized live session from opening. */
+  observeLiveSession(input: Parameters<SourceConversationHistory['registerHistoryStream']>[0]): void {
+    try {
+      this.registerHistoryStream(input);
+    } catch (error) {
+      if (!(error instanceof ConversationHistoryReaderDrift)) throw error;
+      const existing = this.repository.findHistoryStreamByIdentity(input);
+      if (existing === null || existing.userId !== input.userId || existing.readerId !== input.readerId || existing.readerVersion >= input.readerVersion) {
+        throw error;
+      }
+    }
+  }
+
   /**
    * Pages exactly one page of the reader's range report into the owner tables
    * and persists the opaque cursor in the same transaction, so a restart
