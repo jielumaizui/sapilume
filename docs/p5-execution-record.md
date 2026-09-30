@@ -1756,3 +1756,7 @@ L-04 的 `control-center-operations.spec.ts` 英文晨光桌面布局矩阵先 *
 锁定 Node 24.19.0 下，L-03 的外部 Web 代理/安全抓取/认知模型定向三文件 **65/65 PASS**；覆盖无代理直连、HTTP CONNECT 与 SOCKS5、fake-IP 时由已选代理到 Cloudflare DoH、非公开或混合 DNS 拒绝、同源重定向再校验、压缩扩展/超时，以及恶意网页文本只作为不可信 Source 输入、虚构引用被拒。该合成分母没有走真实公网、VPN 提供商、Tavily 或真实模型；当前 Chrome CDP 前置仍显示 `chrome: not connected`，故真实 VPN/无 VPN 抓取不可记 PASS。
 
 L-05 用现役源码入口生成 esbuild import metafile：Core HTTP 入口 732 个输入，包含 `fast-uri@3.1.8` 和 `4.2.1`、不含 `express-rate-limit`/`ip-address`；Codex MCP stdio 入口 243 个输入，包含 `fast-uri@3.1.8`、不含 `express-rate-limit`/`ip-address`。这与 `mcp-main.ts` 只实例化 `StdioServerTransport` 一致，不能把 SDK 的 HTTP rate-limit 传递依赖写成当前 MCP 网络服务。锁文件的旧 `fast-uri@3.1.6/4.1.3`、`ip-address@10.4.0`、Vitest/mocker `3.2.7` 项均已归零。定向 Core HTTP/公开 URL 安全测试 **12/12 PASS**、Codex MCP 工具 **12/12 PASS**。metafile 只证明这两个现役入口的静态可打包依赖，不覆盖未来动态入口；最终候选仍需按正式冷安装、完整门与可联网时的依赖公告复核结算。
+
+### 17.75 L-04 当前分支桌面视觉样本（2026-10-01）
+
+在文档/测试后继 `1cc63675`（行为代码仍为 `19f02ea0`）下定向重跑 `control-center-operations.spec.ts` 英文晨光桌面布局矩阵，**1/1 PASS**，自动检查 1024、1280、1440、1512、1728、1920px。稳定动画帧的 Garden、Sources、Workshop、Hive 四张 1440px 合成空状态截图已保存到桌面 `Sapilume-L04-视觉复核-2026-10-01/`，人工查看未见明显遮挡或溢出。该样本可供当前用户复核，不是读屏/键盘全分母、真实内容长时使用或用户视觉签收。
