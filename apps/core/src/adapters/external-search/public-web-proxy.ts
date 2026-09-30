@@ -90,7 +90,10 @@ export async function systemPublicWebRoute(target: URL, env: NodeJS.ProcessEnv =
     } else if (platform === 'win32') {
       const targetOrigin = `${target.origin}/`;
       const command =
-        "$p=Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'; $u=[Uri]$args[0]; $resolved=[System.Net.WebRequest]::GetSystemWebProxy().GetProxy($u); @{ProxyEnable=[int]$p.ProxyEnable;ProxyServer=[string]$p.ProxyServer;AutoConfigURL=[string]$p.AutoConfigURL;AutoDetect=[int]$p.AutoDetect;ResolvedProxy=$resolved.AbsoluteUri} | ConvertTo-Json -Compress";
+        "$p=Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings'; " +
+        '$u=[Uri]$args[0]; $resolved=[System.Net.WebRequest]::GetSystemWebProxy().GetProxy($u); ' +
+        '@{ProxyEnable=[int]$p.ProxyEnable;ProxyServer=[string]$p.ProxyServer;AutoConfigURL=[string]$p.AutoConfigURL;' +
+        'AutoDetect=[int]$p.AutoDetect;ResolvedProxy=$resolved.AbsoluteUri} | ConvertTo-Json -Compress';
       system = windowsProxyRoute(
         (await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command, targetOrigin], { timeout: 5_000, maxBuffer: 32 * 1024 })).stdout,
         targetOrigin,

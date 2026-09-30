@@ -203,7 +203,9 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
       <p>
         {locale === 'zh'
           ? '使用代理或 VPN 时，如果系统 DNS 仅返回 fake-IP，外部搜索和抓取会经已选代理向 Cloudflare 查询目的域名的 DNS 地址；该域名会提供给 Cloudflare。没有代理时使用本机 DNS。'
-          : 'With a proxy or VPN, if system DNS returns only fake IPs, external search and fetching ask Cloudflare for the destination domain’s DNS addresses through the selected proxy. Cloudflare receives that domain. Without a proxy, system DNS is used.'}
+          : 'With a proxy or VPN, if system DNS returns only fake IPs, external search and fetching ask Cloudflare ' +
+            'for the destination domain’s DNS addresses through the selected proxy. Cloudflare receives that domain. ' +
+            'Without a proxy, system DNS is used.'}
       </p>
       <p className={styles.links}>
         <a href="https://app.tavily.com/" target="_blank" rel="noopener noreferrer">

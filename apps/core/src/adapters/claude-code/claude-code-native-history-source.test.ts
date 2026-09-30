@@ -174,7 +174,13 @@ describe('ClaudeCodeNativeHistorySource', () => {
     await expect(source.listSessions(call)).resolves.toHaveLength(1);
     writeFileSync(
       path,
-      `${JSON.stringify({ type: 'user', sessionId: 'session-1', uuid: 'entry-2', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'replacement' } })}\n`,
+      `${JSON.stringify({
+        type: 'user',
+        sessionId: 'session-1',
+        uuid: 'entry-2',
+        promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c',
+        message: { content: 'replacement' },
+      })}\n`,
     );
     await expect(source.read({ ...call, nativeSessionId: 'session-1' })).rejects.toThrow('CLAUDE_CODE_TRANSCRIPT_CHANGED');
 

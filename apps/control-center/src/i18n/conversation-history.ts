@@ -19,11 +19,15 @@ export const CONVERSATION_HISTORY_STRINGS = {
   historyGapLabel: { zh: '缺口', en: 'Gap' },
   historyReaderDrift: {
     zh: '此会话的历史解析器已更新；旧范围暂不能安全地继续发现或导入。已有内容保留，实时采集可继续。',
-    en: 'This session’s history reader changed. Its old ranges cannot be safely discovered or imported yet. Existing content remains, and live capture can continue.',
+    en:
+      'This session’s history reader changed. Its old ranges cannot be safely discovered or imported yet. ' +
+      'Existing content remains, and live capture can continue.',
   },
   historyReaderDriftDuringDiscovery: {
     zh: '发现的会话中有 {count} 个历史解析器已更新，旧范围暂不可导入；其余会话仍继续发现，实时采集不受影响。',
-    en: 'History readers changed for {count} of the listed sessions. Their old ranges cannot be imported yet; discovery continued for the rest, and live capture continues.',
+    en:
+      'History readers changed for {count} of the listed sessions. Their old ranges cannot be imported yet; ' +
+      'discovery continued for the rest, and live capture continues.',
   },
   historyHermesActiveOnly: {
     zh: 'Hermes 当前公开导出会遗漏压缩归档的原文，这段历史无法完整导入。',
