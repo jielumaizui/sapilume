@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import * as safeFiles from '@sapilume/agent-connector-bridge/safe-files';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
-import { conversationHistoryHarness } from '../../test-support/conversation-history-fixture.js';
+import { conversationHistoryHarness, driveHistoryImport, revisionFacts } from '../../test-support/conversation-history-fixture.js';
 import { createClineHistoryIntegration } from './cline-history-integration.js';
 import { ClineNativeHistorySource } from './cline-native-history-source.js';
 
@@ -41,6 +41,57 @@ function fixture(): { root: string; sessions: string } {
 }
 const call = () => ({ signal: new AbortController().signal, deadlineAtMs: Date.now() + 10_000 });
 describe('ClineNativeHistorySource', () => {
+  it('imports two native turns from one messages file and preserves their identities after restart', async () => {
+    const { sessions } = fixture();
+    writeFileSync(
+      join(sessions, 'session-1', 'session-1.messages.json'),
+      JSON.stringify({
+        sessionId: 'session-1',
+        messages: [
+          { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'first prompt' }] },
+          { id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: 'first answer' }] },
+          { id: 'user-2', role: 'user', content: [{ type: 'text', text: 'second prompt' }] },
+          { id: 'assistant-2', role: 'assistant', content: [{ type: 'text', text: 'second answer' }] },
+        ],
+      }),
+    );
+    const { database, history, readers } = conversationHistoryHarness();
+    database.run("UPDATE uc_agent_registrations SET agent_type = 'cline' WHERE agent_registration_id = 'agent-1'");
+    const integration = createClineHistoryIntegration({
+      history,
+      userId: () => 'user-1',
+      source: new ClineNativeHistorySource({ sessionsDir: sessions }),
+      registration: () => ({ agentType: 'cline', connectorInstallationId: 'installation-1' }),
+    });
+    readers.set(`${integration.reader.readerId}@${integration.reader.readerVersion}`, integration.reader);
+    integration.observeSession({ agentRegistrationId: 'agent-1', connectorInstallationId: 'installation-1', nativeSessionId: 'session-1' });
+    const stream = history.listHistoryStreams('user-1')[0]!;
+    await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: false });
+    const ranges = history.listHistoryRanges(stream.historyStreamId);
+    expect(ranges.map(({ nativeRangeKey, fidelity }) => [nativeRangeKey, fidelity])).toEqual([
+      ['message:user-1', 'ORIGINAL_COMPLETE'],
+      ['message:assistant-1', 'ORIGINAL_COMPLETE'],
+      ['message:user-2', 'ORIGINAL_COMPLETE'],
+      ['message:assistant-2', 'ORIGINAL_COMPLETE'],
+    ]);
+    const operation = history.requestHistoryImport({
+      userId: 'user-1',
+      historyStreamId: stream.historyStreamId,
+      historyRangeIds: ranges.map(({ historyRangeId }) => historyRangeId),
+    });
+    await driveHistoryImport(history);
+    expect(history.historyImportOperation(operation.operationId)).toMatchObject({ state: 'COMPLETED', importedEventCount: 4 });
+    const revisions = revisionFacts(database);
+    expect(revisions.map(({ native_turn_id }) => native_turn_id)).toEqual(['user-1', 'user-1', 'user-2', 'user-2']);
+    expect(revisions.every(({ origin }) => origin === 'HISTORY_BACKFILL')).toBe(true);
+
+    await history.discoverHistoryRanges({ historyStreamId: stream.historyStreamId, restart: true });
+    expect(history.listHistoryRanges(stream.historyStreamId)).toEqual(
+      expect.arrayContaining(ranges.map((range) => expect.objectContaining({ historyRangeId: range.historyRangeId, importState: 'IMPORTED' }))),
+    );
+    expect(revisionFacts(database)).toEqual(revisions);
+  });
+
   it.each(['../outside', '..\\outside', 'C:outside'])(
     'blocks live-observed session %j at discovery without reading outside the root',
     async (nativeSessionId) => {

@@ -40,6 +40,45 @@ function source(): ClineHistorySource {
   };
 }
 describe('ClineConversationHistoryReader', () => {
+  it('keeps two native prompts in one session as four ordered ranges with distinct turn identities', async () => {
+    const turns = clineTurnsFromMessages('session-1', {
+      sessionId: 'session-1',
+      messages: [
+        { id: 'user-1', role: 'user', content: [{ type: 'text', text: 'first prompt' }] },
+        { id: 'assistant-1', role: 'assistant', content: [{ type: 'text', text: 'first answer' }] },
+        { id: 'user-2', role: 'user', content: [{ type: 'text', text: 'second prompt' }] },
+        { id: 'assistant-2', role: 'assistant', content: [{ type: 'text', text: 'second answer' }] },
+      ],
+    });
+    const reader = new ClineConversationHistoryReader({
+      listSessions: async () => [{ nativeSessionId: 'session-1', updatedAtMs: null }],
+      read: async () => ({ nativeSessionId: 'session-1', source: 'SESSION_MESSAGES', turns }),
+    });
+    const ranges = [];
+    let cursor: string | null = null;
+    for (;;) {
+      const page = await reader.describeRanges({ ...call, cursor, maxRanges: 1, maxBytes: 4_096 });
+      ranges.push(...page.ranges);
+      if (page.complete) break;
+      cursor = page.nextCursor;
+    }
+    expect(ranges.map((range) => [range.nativeRangeKey, range.fidelity, range.plannedEventCount])).toEqual([
+      ['message:user-1', 'ORIGINAL_COMPLETE', 1],
+      ['message:assistant-1', 'ORIGINAL_COMPLETE', 1],
+      ['message:user-2', 'ORIGINAL_COMPLETE', 1],
+      ['message:assistant-2', 'ORIGINAL_COMPLETE', 1],
+    ]);
+    const events = await Promise.all(
+      ranges.map((range) => reader.readRangeEvents({ ...call, nativeRangeKey: range.nativeRangeKey, cursor: null, maxEvents: 1, maxBytes: 4_096 })),
+    );
+    expect(events.flatMap((page) => page.events.map((event) => [event.nativeTurnId, event.eventKind]))).toEqual([
+      ['user-1', 'USER_PROMPT_SUBMITTED'],
+      ['user-1', 'ASSISTANT_STOP_OBSERVED'],
+      ['user-2', 'USER_PROMPT_SUBMITTED'],
+      ['user-2', 'ASSISTANT_STOP_OBSERVED'],
+    ]);
+  });
+
   it('uses the Cline user message id for the assistant event, matching the live afterModel hook', async () => {
     const reader = new ClineConversationHistoryReader(source());
     expect(reader.readerId).toBe(CLINE_HISTORY_READER_ID);
