@@ -1,8 +1,41 @@
-import { expect, navigateTo, openReadyControlCenter, seedExternalEvidenceModel, test } from './control-center-fixture';
+import { join } from 'node:path';
+import { openReadonlyDatabase } from '../../apps/core/dist/adapters/sqlite/database.js';
+import {
+  codexHome,
+  crashCoreInstance,
+  dataDir,
+  expect,
+  navigateTo,
+  openControlCenter,
+  openReadyControlCenter,
+  runCodexHook,
+  seedExternalEvidenceModel,
+  startCoreInstance,
+  test,
+} from './control-center-fixture';
 
-test('public query reaches a readable Web Source and independently settles its evidence gap', async ({ page }) => {
-  test.setTimeout(120_000);
+test('first use, Agent capture, model-backed public evidence, abrupt restart and backup restore keep readable Sources', async ({ page }) => {
+  test.setTimeout(180_000);
   await openReadyControlCenter(page, 'en');
+  await navigateTo(page, '/data-privacy');
+  const captureCard = page.getByRole('listitem').filter({
+    has: page.getByRole('heading', { name: 'New conversation capture', exact: true }),
+  });
+  await captureCard.getByRole('button', { name: 'Turn on', exact: true }).click();
+  await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
+  await runCodexHook(
+    {
+      session_id: 'p5-unified-e2e-session',
+      turn_id: 'p5-unified-e2e-turn',
+      transcript_path: join(codexHome, 'unused-transcript.jsonl'),
+      cwd: join(codexHome, 'isolated-workspace'),
+      hook_event_name: 'UserPromptSubmit',
+      model: 'synthetic-e2e',
+      permission_mode: 'default',
+      prompt: 'Check public maintenance evidence before choosing a production dependency.',
+    },
+    'p5-unified-e2e-capture',
+  );
   await seedExternalEvidenceModel();
   await navigateTo(page, '/workshop');
 
@@ -73,4 +106,85 @@ test('public query reaches a readable Web Source and independently settles its e
   await page.getByRole('combobox').first().selectOption('WEB');
   await page.getByRole('button', { name: /Public maintenance report/u }).click();
   await expect(page.getByRole('dialog')).toContainText('Readable public maintenance evidence.');
+  await page.getByRole('button', { name: 'Close details' }).click();
+
+  const databasePath = join(dataDir, 'sapilume.db');
+  await crashCoreInstance();
+  const database = openReadonlyDatabase(databasePath, 1_000);
+  try {
+    expect(database.get<{ status: string }>("SELECT status FROM se_connector_inbox WHERE bridge_request_id = 'p5-unified-e2e-capture'")).toEqual({
+      status: 'committed',
+    });
+    expect(
+      database.get<{ source_kind: string; revision_kind: string }>(
+        `SELECT source_kind, revision_kind FROM se_sources
+         JOIN se_source_revisions USING (source_id)
+         WHERE native_session_id = 'p5-unified-e2e-session'`,
+      ),
+    ).toEqual({ source_kind: 'AGENT_CONVERSATION', revision_kind: 'USER_PROMPT_SUBMITTED' });
+    expect(database.get<{ status: string }>('SELECT status FROM se_external_search_operations ORDER BY operation_seq DESC LIMIT 1')).toEqual({
+      status: 'COMPLETED',
+    });
+    const attempt = database.get<{ state: string; model_settlement_json: string }>(
+      'SELECT state, model_settlement_json FROM cg_external_evidence_relation_attempts ORDER BY settled_at_ms DESC LIMIT 1',
+    );
+    expect(attempt?.state).toBe('SUCCEEDED');
+    expect(JSON.parse(attempt!.model_settlement_json)).toMatchObject({ state: 'COMPLETED' });
+  } finally {
+    database.close();
+  }
+
+  await startCoreInstance();
+  await openControlCenter(page, '/sources');
+  await page.getByRole('combobox').first().selectOption('WEB');
+  await expect(page.getByRole('button', { name: /Public maintenance report/u })).toBeVisible();
+
+  await navigateTo(page, '/settings');
+  const fileLimit = page.locator('[data-configuration-key="file.max_size_mib"]');
+  await fileLimit.getByRole('spinbutton', { name: 'File import limit' }).fill('5');
+  await fileLimit.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await navigateTo(page, '/data-privacy');
+  await page.getByRole('button', { name: 'Create backup', exact: true }).click();
+  const createdPath = page.locator('code', { hasText: '.sapbk' });
+  await expect(createdPath).toBeVisible();
+  const backupPath = (await createdPath.textContent()) as string;
+
+  await navigateTo(page, '/settings');
+  await fileLimit.getByRole('spinbutton', { name: 'File import limit' }).fill('7');
+  await fileLimit.getByRole('button', { name: 'Check & save', exact: true }).click();
+  await navigateTo(page, '/data-privacy');
+  await page.getByRole('textbox', { name: 'Backup file path (.sapbk)' }).fill(backupPath);
+  await page.getByRole('button', { name: 'Restore from backup', exact: true }).click();
+  await page.getByRole('button', { name: 'Confirm restore', exact: true }).click();
+  await expect(page.getByText('Restore complete.')).toBeVisible();
+
+  await navigateTo(page, '/settings');
+  await expect(fileLimit.getByRole('spinbutton', { name: 'File import limit' })).toHaveValue('5');
+  await navigateTo(page, '/sources');
+  await page.getByRole('combobox').first().selectOption('WEB');
+  await page.getByRole('button', { name: /Public maintenance report/u }).click();
+  await expect(page.getByRole('dialog')).toContainText('Readable public maintenance evidence.');
+  const restoredDatabase = openReadonlyDatabase(databasePath, 1_000);
+  try {
+    expect(restoredDatabase.get<{ count: number }>("SELECT count(*) AS count FROM se_sources WHERE native_session_id = 'p5-unified-e2e-session'")?.count).toBe(
+      1,
+    );
+    expect(restoredDatabase.get<{ count: number }>('SELECT count(*) AS count FROM dl_external_search_authorizations')?.count).toBe(0);
+    expect(restoredDatabase.get<{ restore_epoch: number }>('SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1')?.restore_epoch).toBe(1);
+  } finally {
+    restoredDatabase.close();
+  }
+  await page.getByRole('button', { name: 'Close details' }).click();
+  await navigateTo(page, '/settings');
+  const restoredSetup = page.getByRole('region', { name: 'Tavily external evidence setup' });
+  await expect(restoredSetup.getByRole('list', { name: 'Saved credential slots' })).toContainText('needs rebind');
+  await restoredSetup.getByRole('checkbox', { name: 'Enable profile (not disclosure authorization)' }).check();
+  await restoredSetup.getByLabel('API key 1').fill('tvly-synthetic-browser-key-00000001');
+  await restoredSetup.getByRole('button', { name: 'Save profile' }).click();
+  await expect(restoredSetup.getByRole('list', { name: 'Saved credential slots' })).toContainText('ready');
+  await restoredSetup.getByRole('button', { name: 'Check allowance with Tavily' }).click();
+  await expect(restoredSetup.getByRole('status')).toContainText('Verified balance: default 1000 credits');
+  await restoredSetup.getByRole('textbox', { name: /In your own words, approve/u }).fill('I approve a new search authorization after this restore.');
+  await restoredSetup.getByRole('button', { name: 'Save separate authorization' }).click();
+  await expect(restoredSetup).toContainText('Local authorization recorded');
 });

@@ -104,6 +104,15 @@ export async function stopCoreInstance(): Promise<void> {
   await shutdownCoreProcess(child);
 }
 
+export async function crashCoreInstance(): Promise<void> {
+  const child = coreProcess;
+  if (child === null) throw new Error('Core is not running');
+  const exited = waitForProcessExit(child, 'Core abrupt termination', 5_000);
+  if (!child.kill('SIGKILL')) throw new Error('Core abrupt termination was not delivered');
+  await exited;
+  coreProcess = null;
+}
+
 export async function openControlCenter(
   page: Page,
   initialPath: '/' | '/sources' | '/workshop' | '/hive' | '/agents' | '/data-privacy' | '/settings' | '/system' | '/improvements' = '/',

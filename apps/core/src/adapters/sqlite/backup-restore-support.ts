@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { BackupInventory } from '../../composition/backup-archive.js';
 import { parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
 import { parseModelDestinationJson } from '../../modules/user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from './migrations.js';
-import type { SqliteDatabase, SqliteValue } from './database.js';
-import { discardRestoredPortableArchiveOperations } from './portable-archive-operation-repository.js';
-import { SqliteEvolutionRepository } from './evolution-repository.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
-import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
+import type { SqliteDatabase, SqliteValue } from './database.js';
+import { SqliteEvolutionRepository } from './evolution-repository.js';
+import { GLOBAL_SCHEMA_FAMILY, GLOBAL_SCHEMA_PAYLOAD_KIND } from './migrations.js';
+import { discardRestoredPortableArchiveOperations } from './portable-archive-operation-repository.js';
 
 interface SchemaMetadata {
   schema_family: string;
@@ -170,6 +170,10 @@ function reconcileIdentityAndAuthorization(
   now: number,
 ): void {
   db.run('DELETE FROM app_web_sessions');
+  // A restored search envelope is older external authority and holds FK
+  // references to grants that must be reconciled from the current owner.
+  // Reapproval after restore binds a fresh envelope to the new epoch.
+  db.run('DELETE FROM dl_external_search_authorizations');
 
   if (current === null) {
     replaceRows(db, 'app_installations', [
