@@ -40,8 +40,7 @@ export const mutations = [
     compiled: true,
     target: 'apps/core/src/adapters/external-search/public-web-transport.ts',
     search: 'const addresses = await this.resolve(hostname);',
-    replacement:
-      'const addresses = ((this as unknown as { previousAddress?: readonly PublicAddress[] }).previousAddress ??= await this.resolve(hostname));',
+    replacement: 'const addresses = ((this as unknown as { previousAddress?: readonly PublicAddress[] }).previousAddress ??= await this.resolve(hostname));',
     suite: 'src/adapters/external-search/public-web-transport.test.ts',
     testNamePattern: 're-resolves a same-origin redirect and refuses its second-hop private address before opening a socket',
   },
