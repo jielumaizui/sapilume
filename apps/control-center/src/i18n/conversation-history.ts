@@ -18,7 +18,7 @@ export const CONVERSATION_HISTORY_STRINGS = {
   historyRangeCounts: { zh: '事件 {imported}/{planned}', en: 'events {imported}/{planned}' },
   historyGapLabel: { zh: '缺口', en: 'Gap' },
   historyReaderDrift: {
-    zh: '历史解析器已更新；旧范围暂停发现与导入。已有内容保留，实时采集继续。',
+    zh: '历史解析器已更新；旧范围暂不能安全地发现或导入。已有内容保留，实时采集继续。',
     en: 'History reader changed; old ranges cannot be safely discovered or imported yet. Saved content and live capture remain.',
   },
   historyReaderDriftDuringDiscovery: {
@@ -46,11 +46,8 @@ export const CONVERSATION_HISTORY_STRINGS = {
   historyReviewCompressed: { zh: '查看压缩导入', en: 'Review compressed import' },
   historyPreviewTitle: { zh: '压缩历史导入确认', en: 'Confirm compressed history import' },
   historyConfirmContentHidden: {
-    zh: '确认之前，Core 不会读取或展示这些范围的正文。确认后将按压缩内容导入，并始终如实标记为「压缩」，不会洗成原始记录。',
-    en: [
-      'Core reads and shows no range content before you confirm.',
-      'After confirmation the compressed content is imported and always labeled honestly as Compressed — never laundered into the original record.',
-    ].join(' '),
+    zh: '确认前不读取或展示这些范围的正文；确认后按压缩内容导入，并始终标记为「压缩」，不会冒充原始记录。',
+    en: 'Core does not read or show these ranges before confirmation. After confirmation, imported content stays labeled Compressed, never Original.',
   },
   historyPreviewAgent: { zh: 'Agent 会话', en: 'Agent session' },
   historyPreviewMissing: { zh: '缺失原因', en: 'Missing reason' },
