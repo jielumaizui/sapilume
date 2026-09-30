@@ -18,32 +18,28 @@ export const CONVERSATION_HISTORY_STRINGS = {
   historyRangeCounts: { zh: '事件 {imported}/{planned}', en: 'events {imported}/{planned}' },
   historyGapLabel: { zh: '缺口', en: 'Gap' },
   historyReaderDrift: {
-    zh: '此会话的历史解析器已更新；旧范围暂不能安全地继续发现或导入。已有内容保留，实时采集可继续。',
-    en:
-      'This session’s history reader changed. Its old ranges cannot be safely discovered or imported yet. ' +
-      'Existing content remains, and live capture can continue.',
+    zh: '历史解析器已更新；旧范围暂停发现与导入。已有内容保留，实时采集继续。',
+    en: 'History reader changed; old ranges cannot be safely discovered or imported yet. Saved content and live capture remain.',
   },
   historyReaderDriftDuringDiscovery: {
-    zh: '发现的会话中有 {count} 个历史解析器已更新，旧范围暂不可导入；其余会话仍继续发现，实时采集不受影响。',
-    en:
-      'History readers changed for {count} of the listed sessions. Their old ranges cannot be imported yet; ' +
-      'discovery continued for the rest, and live capture continues.',
+    zh: '有 {count} 个会话的旧历史范围暂不可导入；其他会话与实时采集继续。',
+    en: 'History readers changed for {count} of the listed sessions. Old ranges remain blocked; other sessions and live capture continue.',
   },
   historyHermesActiveOnly: {
-    zh: 'Hermes 当前公开导出会遗漏压缩归档的原文，这段历史无法完整导入。',
-    en: 'Hermes currently omits compacted original messages from its public export, so this history cannot be fully imported.',
+    zh: 'Hermes 公开导出缺少压缩前原文，无法完整导入。',
+    en: 'Hermes currently omits compacted original messages; this history cannot be fully imported.',
   },
   historyHermesTurnUncorrelated: {
-    zh: 'Hermes 导出消息无法与实时采集轮次精确对应，已跳过以避免重复或错归。',
-    en: 'Hermes exported messages cannot be matched to live turn identities; they were skipped to avoid duplicates or wrong attribution.',
+    zh: 'Hermes 导出无法对应实时轮次，已跳过，避免重复或错归。',
+    en: 'Hermes export lacks live turn IDs; skipped to avoid duplicates or wrong attribution.',
   },
   historyClineTerminalAmbiguous: {
-    zh: '此用户轮次有多个可能的助手终答，原生历史无法确定应导入哪一条。',
-    en: 'This user turn has multiple possible final replies; the native history cannot identify which one to import.',
+    zh: '该轮有多个可能终答，无法安全导入。',
+    en: 'Multiple final replies exist for this turn; import is unsafe.',
   },
   historyClineIntermediateTextUnavailable: {
-    zh: '这条工具调用中的助手文字无法映射为终答，已记为缺口。',
-    en: 'Assistant text in this tool call cannot be mapped to a final reply and is recorded as a gap.',
+    zh: '工具调用内的助手文字不是终答，已记录缺口。',
+    en: 'Assistant tool-call text is not a final reply; recorded as a gap.',
   },
   historyImportRange: { zh: '导入该范围', en: 'Import this range' },
   historyImporting: { zh: '正在导入…', en: 'Importing…' },
