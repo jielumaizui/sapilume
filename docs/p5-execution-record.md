@@ -1839,3 +1839,7 @@ L-01 当前安装旧流计数为零，故本机无旧流迁移对象；其他安
 | Evolution | `EVOLUTION_EVALUATION` | `NOT_CONFIGURED` |
 
 蓝图 manifest 的 synthetic remote 轨保持 `NOT_STARTED`：逐项标记无配置只封闭当前安装的适用分母，不生成远程 PASS。未来新增用户 profile 时须重新冻结目的地并独立验收。
+
+### 17.85 L-04 最终候选四页稳定态截图（2026-10-01）
+
+发现 §17.75 的桌面四图拍于早期行为树，不能代签 `aedbe35e` 的精确视觉样本。因此在只含执行记录后继的该候选工作树中，单独重跑现役 `control-center-operations.spec.ts` 的 `desktop layout matrix stays intact for en/dawn`，**1/1 PASS**。该用例仍检查 1024、1280、1440、1512、1728、1920px 布局，并在页面入场动画稳定后保存 Garden、Sources、Workshop、Hive 的 1440px 英文晨光空态图。四图覆盖桌面 `Sapilume-L04-视觉复核-2026-10-01/` 中的旧同名样本；Sources、Workshop、Hive 与旧样本逐字节相同，Garden 新图人工复核未见遮挡/溢出。新图 SHA-256 依次为 `47b37bd5891b281fff29c6171cac6b9244719a46e51920f097f6115be4eb6a2d`、`a01b61e39170d6be33c265e3a8f1af0591cc40bb7c56ab26a6bfc31e80a925fc`、`09a50f5766784eeab40b5aebf9ea91f6a9c2107a00b70b36296db91b6ad3c174`、`a0a6d1f98bde0bf6fb921896e184ec1fd51476fb54b1e8a6de33886058342040`。此证据只覆盖合成空态与布局，不代替当前用户视觉签收或真实内容长时使用。
