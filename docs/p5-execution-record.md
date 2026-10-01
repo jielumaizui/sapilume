@@ -1798,3 +1798,21 @@ L-01 当前安装旧流计数为零，故本机无旧流迁移对象；其他安
 精确临时根 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-aedbe-d63d-01`（计划时不存在），隔离 Keychain `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-aedbe-d63d-01/isolated-test.keychain-db`，launchd 对象 `gui/501/com.sapilume.core.test.aedbed63d01`，复用隔离 Agent 安装 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-agents-1n3w7lto`。计划日志 `/private/tmp/sapilume-final-audit-90cf0869/macos-plan-aedbe.log`；首轮因运行环境遗漏已验证 headers 归档变量而在任何平台对象创建前 EXIT 1，补全该变量后同一候选计划 EXIT 0。该红项是运行前置，不是九格结果。
 
 本运行头**未授权执行**。此前用户批准的 `51810004`/蓝图 `7a13b1e`/旧 digest 只属于旧对象范围，不适用于上述新计划。只有用户批准本段精确候选、蓝图、digest、Keychain/launchd 对象后，才以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real execute --plan-digest sha256:304bcebaf39919a821404e2caf2eba3c1b49e28f75d8776833dcd0a93fbd28bb` 开始；执行前及结束后核对隔离对象和清理。当前用户 Agent 内容/真实 profile、真实供应商费用、Windows、push、cutover、release 不在本次计划范围。
+
+### 17.80 最终候选 Mac ARM64 九项正式结果（2026-10-01）
+
+用户对上一节已展示的新精确对象计划回复“我授权所有必要权限”，本次只执行该已冻结的 Mac 计划。产品候选 `aedbe35e02997f413771fdfb65f791e37265b4e9` / tree `e29596818ad5aa16b6746020266a828fe3a1e24e`，蓝图输入 `d63d6f92f2f0d467ed735c767078cc88c11b34aa`，计划摘要 `sha256:304bcebaf39919a821404e2caf2eba3c1b49e28f75d8776833dcd0a93fbd28bb`。同一次 `test:macos-real execute` **EXIT 0，9/9 PASS**：shared preflight、Core lifecycle/search safety、Control Center render/a11y、Claude Code 2.1.231、Codex 0.147.0、OpenClaw 2026.9.4、Hermes 0.20.0、OpenCode 1.18.18、Cline 3.0.61 各 PASS。浏览器格 111 PASS/9 个 Windows 条件 SKIP，六 Agent 均使用计划中的隔离原生安装；平台 runner 未拼接历史格。
+
+原始完整日志 `/private/tmp/sapilume-final-audit-90cf0869/macos-execute-aedbe.log`，SHA-256 `a1564148d1e9f42f9ab0681aa940c55ef4727c12b80dde3adc602f5c0eb9420e`。运行前临时根不存在、专用 launchd label 不存在；正常退出后临时根和 `isolated-test.keychain-db` 文件不存在，Keychain 列表无该对象，`launchctl print gui/501/com.sapilume.core.test.aedbed63d01` 返回 113（不存在）。旧 `51810004` Mac 9/9 继续只作历史；Windows x64 在本候选按用户允许暂缓，平台轨整体仍 `IN_PROGRESS`。本次未读取当前用户 Agent 内容/真实 profile，未发起真实模型/Tavily费用，也未执行 push、cutover、release。
+
+### 17.81 L-03 真实 VPN/代理公开 Web 路径（2026-10-01）
+
+`web-access` 的 Chrome CDP 前置由先前 `chrome: not connected` 变为 `chrome: ok (port 9222)`、`proxy: ready`；按其要求告知浏览器自动化风险后才继续公网检查。当前 macOS 系统 HTTPS 与 SOCKS 代理开关均开启，现役路由优先选择 HTTPS 的 `HTTP_CONNECT`；脚本不输出代理主机或当前用户内容。独立冷克隆使用同一 `aedbe35e` 现役 `NodePublicWebTransport` 对公开 `https://example.com/` 发 GET：本机 DNS 仅返回一个 198.18/15 fake-IP、零公网地址；已选代理条件触发经该代理到 Cloudflare DoH 的真实地址查询并固定到 CONNECT，TLS/peer 校验后得到 **HTTP 200、713 bytes**。此时 `response.peerAddress` 是被验证的本机代理对端，不能按直连公网 peer 判据解释；传输代码已按所选代理 peer 检查。
+
+同一现役 `GuardedPublicWebFetchAdapter` 对该公开页先查 `robots.txt`，随后按 `LICENSE_UNVERIFIED` **REJECTED**：页面可达但未声明本产品要求的 CC0，不能存为合资格 Web Source。把路由显式设为 `DIRECT` 而仍使用当前 fake-IP DNS 时，同一传输 owner 返回 `PUBLIC_WEB_DNS_REJECTED`，未触发 Cloudflare 回退或连接 fake-IP。三项脱敏回执分别为 `/private/tmp/sapilume-final-audit-90cf0869/public-web-vpn-aedbe-r2.json`、同目录 `public-web-guarded-vpn-aedbe.json`、`public-web-direct-fakeip-aedbe.json`，SHA-256 依次为 `1f8f3daf3f9700a73f681d2f2312eea24e422307af6e5909ff0d99882dff0cba`、`34a25e8a1e66cc0b965f0a064b7d32f2508f1cb334d9ebfe55dff8d61542a208`、`d2a0f424ca2b852ed7b1b5bcefe44abbc66ac15b98d45678486611199af21a05`。首份探针的 fake-IP 计数表达式误将 198.20—31 也归入 198.18/15，故重跑为 r2 精确限定 198.18/19；原始首轮回执保留，不用于该子网结论。已有 65/65 合成负例覆盖无代理公网 DNS 下的直连、HTTP CONNECT/SOCKS5、私网/混合 DNS、redirect、压缩/超时和提示注入；本轮没有关闭 VPN，因此不能把真实直连测试写成“已在无 VPN 实机完成”。真实 Tavily 请求及费用仍为独立授权/证据轨。
+
+### 17.82 L-05 在线公告和现役入口依赖复核（2026-10-01）
+
+在本候选的 `pnpm-lock.yaml` 中，`fast-uri` 仅为 **3.1.8、4.2.1**，`ip-address` 为 **10.7.2**，`express-rate-limit` 为 **8.6.2**；旧 `fast-uri` 3.1.6/4.1.3 与旧 `ip-address` 10.4.0 已归零。[fast-uri 维护者的 2026-09-15 公告](https://github.com/fastify/fast-uri/security/advisories/GHSA-hrr3-gc8f-f4qj)列出 3.1.8/4.1.5 为该 host case 问题的修复版；[其 mailto 公告](https://github.com/fastify/fast-uri/security/advisories/GHSA-jvvf-x445-j334)只影响 4.1.3 至低于 4.1.5；当前 4.2.1 不在所列范围。[ip-address 公告](https://github.com/advisories/GHSA-mwp4-54f8-5fhr)列出受影响版本至 10.3.0、修复版 10.3.1；当前 10.7.2 不在该公告范围。以上只核对这三条明确公告，不声称对所有现在或未来公告完成穷尽扫描。
+
+§17.74 同候选现役入口的 esbuild metafile 表明 Core HTTP 入口包含两个已修复 `fast-uri` 版本，但不包含 `express-rate-limit`/`ip-address`；Codex MCP stdio 入口包含 3.1.8，也不包含后两者。Core HTTP/公开 URL 及 Codex MCP 的定向 12/12 + 12/12 和完整根门已通过。故审计所问的旧依赖版本与这些现役入口的产品可达性已分别核实；不能把未打包的 SDK HTTP rate-limit 传递依赖写成现役 MCP 网络监听服务。
