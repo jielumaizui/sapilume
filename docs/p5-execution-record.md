@@ -1766,3 +1766,27 @@ L-05 用现役源码入口生成 esbuild import metafile：Core HTTP 入口 732 
 用户精确批准仅对当前 Sapilume 数据库读取旧 reader 的聚合数量。先确认唯一数据 generation 中的 SQLite 文件正被现役 Core 打开，再以 SQLite `mode=ro` 与 `query_only=ON` 执行只返回计数的查询；没有输出用户、Agent、session、range 身份或正文，也没有读取 Agent profile。Claude Code `<2_001_232`、Cline `<300_057`、Hermes `<20_001` 各自的旧流、非空流、范围、已导入范围、导入操作和预览均为 **0**。因此当前安装没有需要迁移的旧非空流，也没有执行数据迁移；§17.63—17.69 的防漂移、实时采集和其他会话发现机制仍保留。该零分母只适用于这台机器在此时的当前数据库，不证明其他安装没有旧流；如未来发现非空旧流，须按原生 range 与已导入 Source/ConnectorTurn 精确对账后再迁移，不能用版本号覆盖。
 
 产品后继 `82cff511` 的 Git 对象库原文扫描遍历 19,247 objects、12,555 blobs、231,041,199 bytes，零跳过；编码扫描检查 288,853 个 Base64/hex 候选，解码秘密模式零命中。18 个原文模式指纹逐项核对：当前树中 14 个在测试/夹具、1 个为 `task-outcome-...` 文件名子串误报；其余 3 个只在历史测试 blob。原文与编码回执 SHA-256 分别为 `707fff77a4f61804e0edb418a09fd80e002f34ef7122208a6737536b49c343c7`、`1d0470f504e997e5ba121c8b7f1bc5f0d26ce41047e61c74a38fcfad0488013b`。桌面 `Sapilume-L07-敏感信息复核-2026-10-01.md` 保存范围与限制；没有确认真实凭据泄漏，因此本次不轮换密钥或改写历史。专用模式扫描、相同行为代码的开发构建产物扫描不能代签未来正式发布包或穷尽所有非标准秘密。
+
+### 17.77 审计整改最终本地候选完整门与冷克隆（2026-10-01）
+
+干净产品行为/测试候选 `aedbe35e02997f413771fdfb65f791e37265b4e9`，tree `e29596818ad5aa16b6746020266a828fe3a1e24e`，蓝图输入 `82bbbda7b87ea8a98d17667120084ed3c73997ee`。本候选的最后测试改动只把 P5 M08 DNS 重定向变异靶点对齐现役 `public-web-transport.ts` resolver 闭包；旧靶点在 L-03 重构后已过时。定向变异 1/1 被杀；没有修改运行时行为、阈值、语料或样本数。桌面代码残留清单新增 C19 保存二次核验。
+
+| 完整本地门 | 本候选终态 |
+| --- | --- |
+| `check:source-quality`、`typecheck` | 各 EXIT 0；源码质量检查 9/9，十包与 E2E strict 类型通过 |
+| 根 `test` | EXIT 0；Core 2800 PASS/436 平台条件 SKIP、Control Center 546 PASS，其余 workspace 通过 |
+| 根 `test:coverage` | 串行完整复跑 EXIT 0；Core branch 66.81%（26078/39031）、Web branch 65.13%（4487/6889），32 个 critical alternate owner 通过 |
+| 根 `test:e2e` | EXIT 0；111 PASS/9 Windows 条件 SKIP；同一命令包括 L-02 首次使用→Agent 采集→模型关联→公开 Web Source→Core 异常重启→备份恢复链 |
+| 根 `test:performance` | 第二次完整、不中断运行 EXIT 0，P1—P5 所有叶及末尾 P2 平台可靠性性能聚合均通过；Web bundle 457977 raw / 143299 gzip bytes，低于现役上限 |
+| 完整 `check:p1-global-invariants` | EXIT 0；145 个对抗行为测试文件、572/572 变异被杀及末尾 P1R-09 静态合同通过 |
+| P2 专项 | portable、lifecycle、restore、package、diagnostics、restore-schema 与 platform-reliability 均 EXIT 0；8/8、13/13、18/18、42/42、303/303 加 3/3 相关变异均检出 |
+
+首次并行运行 `test:coverage` 时，`test:p2-package` 同时重建共享 worktree 的原生 bridge，导致三个套件临时找不到 `secure_files.node`，该次 coverage **EXIT 1**；在原生构建完成后从入口串行完整重跑才取得上述 PASS。首次根性能 **EXIT 1**：P1 三十万 Source 精确引用、32 并发 HTTP 请求的 p99 为 204.8969ms，超过 200ms 门槛 4.8969ms；第二次同一完整根门原样 PASS，未修改门槛或被测代码。保留首次红项；一次后继通过不证明尾延迟长期稳定。原始日志在 `/private/tmp/sapilume-final-audit-90cf0869/`；最终 E2E、串行 coverage、第二轮完整 performance、全局不变量、source-quality 日志 SHA-256 依次为 `9f1793a4854522e5a4b0f0996604cb2f48680f361ae18f43c939f38ceb33ca28`、`0d875d9d83126cd58f613d78e44b8e883cc74ea4c93cf42890c30ae1c3b6afad`、`682bef458847c3bbee0117e6422a570417b67bf16814b7697660b3bb2e755424`、`6d4e0c3262dad2678f452fdabb781ac9f4a3b9a430701886e0f7ca2c1eaaa376`、`e8c12f246e3729d33a44f76632356a56345f57647b5dc28f2b2fd0ec6712b24b`。首次性能红项日志 SHA-256 `52f28bcd58e6ee40456e4435c996eac2b50597c07836628e120b014ffa8f1753`。
+
+从该精确候选 `--no-hardlinks` 建立独立冷克隆 `/private/tmp/sapilume-final-cold-d572-cpm9tv/repo`，使用独立 HOME/cache/store、重新校验的 Node/pnpm/headers 归档完成冻结安装、根 `test` 与直接 Node CLI `doctor`，三者均 EXIT 0。冷克隆 Core 2800 PASS/436 条件 SKIP、Web 546 PASS，`doctor` 为 `status: pass (OK)` 与 `installation: absent`；旧 workspace `sapilume` bin 不存在，克隆 Git 工作树干净。bootstrap/install/test/doctor 日志 SHA-256 分别为 `afa62117aa64ac3514dc6f923267a0da2906e6dd84703b1064ff9c59246bef6f`、`6d7f7c75e1f40d8242cf3572f32641581baa7ed69bb1445827c81ddfd172c62f`、`f93b7dabcb5b99173886021ba21eeb81423e3f32e410133ae692f588c0bf2e82`、`bae21644b47653a1106db4c16d923380bff23513d89fec618f011e3df038233`。
+
+### 17.78 L-07 最终候选复扫与仍待独立证据（2026-10-01）
+
+对 `aedbe35e` 的完整 Git 对象库按同一专用模式复扫：19,317 objects、12,575 blobs、231,579,947 bytes，零大对象跳过；18 个原文脱敏指纹与上一轮已核验的测试/夹具/文件名误报一致，无新增指纹。290,044 个 Base64/hex 候选解码后零秘密模式命中。原文与编码回执 `/private/tmp/sapilume-l07-{raw,encoded}-scan-aedbe.json` 的 SHA-256 分别为 `91f2832613b5d97a5ef173b88c964c6f858e5c2300c60d1f06ab8f01f6422e7b`、`3a59515e826513f6f7720ebed967d89d0fa6d6dbf12a5ee8f3dfb7bca95ddfb3`。同一运行时代码较早构建产物扫描见 §17.72 与桌面 L-07 报告；本候选之后只改测试靶点/格式，不把开发构建目录当作未来签名发布包。没有确认真实凭据泄漏，故无密钥轮换或历史改写依据；模式扫描不能穷尽未知格式秘密。
+
+L-01 当前安装旧流计数为零，故本机无旧流迁移对象；其他安装仍须逐流对账。L-03 直连/代理/fake-IP DoH 等 65/65 合成安全回归及 L-05 当前入口静态依赖图已复核，但实际公网 VPN/非 VPN 与在线公告仍缺独立实测。L-04 合成视觉样本已保存，当前用户视觉签收未取得。正式 Mac ARM64 九项在本新候选尚为 0/9，旧 `51810004` 的 Mac 9/9 不代签；Windows x64 按用户允许暂缓。真实供应商费用/用户内容、push、cutover、release 均未由上述本地门授权或代签。下一步先冻结新候选和蓝图的精确 Mac 计划，再对新 Keychain/launchd 对象取得单独授权。
