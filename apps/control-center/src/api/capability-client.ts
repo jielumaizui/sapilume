@@ -1,4 +1,5 @@
 import {
+  CapabilityLearningViewSchema,
   ActionExecutionSchema,
   CapabilityStatusSchema,
   ProblemThreadSchema,
@@ -11,6 +12,21 @@ import { browserSessionTransport as transport, queryOf } from './transport';
 
 type UserAnswer = { kind: 'USER_TEXT'; text: string } | { kind: 'USER_SOURCE'; sourceRef: ProblemSourceRef };
 export const capabilityClient = {
+  learn(input: { requestId: string; target: { kind: 'USER_REQUEST'; problemId: string; goalEvidenceRefs: readonly ProblemSourceRef[] } }) {
+    return transport.enqueueCommand(`capability-learning:${input.requestId}`, async () =>
+      CapabilityLearningViewSchema.parse(await transport.command('/api/v1/improvements/capability-learning-attempts', input)),
+    );
+  },
+  learning(id: string, signal?: AbortSignal) {
+    return transport.read(CapabilityLearningViewSchema, `/api/v1/improvements/capability-learning-attempts/${encodeURIComponent(id)}`, undefined, signal);
+  },
+  cancelLearning(id: string, expectedRevision: number) {
+    return transport.enqueueCommand(`capability-learning:${id}`, async () =>
+      CapabilityLearningViewSchema.parse(
+        await transport.command(`/api/v1/improvements/capability-learning-attempts/${encodeURIComponent(id)}/cancel`, { expectedRevision }),
+      ),
+    );
+  },
   problems(cursor?: string, signal?: AbortSignal) {
     return transport.read(ProblemPageSchema, '/api/v1/problems', queryOf({ cursor, limit: 20 }), signal);
   },

@@ -192,6 +192,29 @@ function ModelProfileFacts({ profile, locale }: { readonly profile: ModelProfile
   );
 }
 
+function ModelPurposePreviews({
+  disabled,
+  locale,
+  problem,
+  build,
+}: {
+  readonly disabled: boolean;
+  readonly locale: Locale;
+  readonly problem: () => Promise<void>;
+  readonly build: () => Promise<void>;
+}) {
+  return (
+    <>
+      <button type="button" disabled={disabled} onClick={() => void problem()}>
+        {locale === 'zh' ? '测试问题分析（合成内容）' : 'Test problem analysis (synthetic)'}
+      </button>
+      <button type="button" disabled={disabled} onClick={() => void build()}>
+        {locale === 'zh' ? '测试能力构建（合成内容）' : 'Test capability build (synthetic)'}
+      </button>
+    </>
+  );
+}
+
 export function ModelProfileCard({
   locale,
   platform,
@@ -470,15 +493,20 @@ export function ModelProfileCard({
     });
   };
 
-  const previewProblem = () => {
-    const submitted = editor;
-    return run('problem-preview', 'profile', async (request) => {
-      if (submitted.profile === null) return;
-      const result = await modelProfileClient.previewProblemAnalysis({
-        profileId: submitted.profile.profileId,
-        expectedGeneration: submitted.profile.generation,
-      });
-      if (request.accepts()) setNotice(`${locale === 'zh' ? '合成问题分析测试通过：' : 'Synthetic problem analysis passed: '}${result.summary}`);
+  const previewModel = (purpose: 'PROBLEM_ANALYSIS' | 'CAPABILITY_BUILD') => {
+    const submitted = editor.profile;
+    return run(purpose === 'PROBLEM_ANALYSIS' ? 'problem-preview' : 'capability-build-preview', 'profile', async (request) => {
+      if (submitted === null) return;
+      const input = { profileId: submitted.profileId, expectedGeneration: submitted.generation };
+      let notice: string;
+      if (purpose === 'PROBLEM_ANALYSIS') {
+        const result = await modelProfileClient.previewProblemAnalysis(input);
+        notice = `${locale === 'zh' ? '合成问题分析测试通过：' : 'Synthetic problem analysis passed: '}${result.summary}`;
+      } else {
+        const result = await modelProfileClient.previewCapabilityBuild(input);
+        notice = `${locale === 'zh' ? '合成能力构建测试：' : 'Synthetic capability build test: '}${result.kind === 'BUILT' ? result.title : result.reason}`;
+      }
+      if (request.accepts()) setNotice(notice);
     });
   };
 
@@ -564,7 +592,6 @@ export function ModelProfileCard({
 
   const grantedPurposes = new Set(profile?.remoteProcessingGrants ?? []);
   const requiredGrants = REMOTE_GRANTS[role];
-  const embeddingIndexGranted = grantedPurposes.has('EMBEDDING_INDEX');
   const allPurposesGranted = requiredGrants.every(({ purpose }) => grantedPurposes.has(purpose));
   const copy = MODEL_ROLE_COPY[role];
 
@@ -596,9 +623,12 @@ export function ModelProfileCard({
             {t('settingsModelSmoke', locale)}
           </button>{' '}
           {role === 'LLM' ? (
-            <button type="button" disabled={busy !== null || profile === null} onClick={() => void previewProblem()}>
-              {locale === 'zh' ? '测试问题分析（合成内容）' : 'Test problem analysis (synthetic)'}
-            </button>
+            <ModelPurposePreviews
+              disabled={busy !== null || profile === null}
+              locale={locale}
+              problem={() => previewModel('PROBLEM_ANALYSIS')}
+              build={() => previewModel('CAPABILITY_BUILD')}
+            />
           ) : null}
           <button type="button" disabled={busy !== null || profile === null || profile.state !== 'verified'} onClick={() => void activate()}>
             {t('settingsModelActivate', locale)}
@@ -619,13 +649,13 @@ export function ModelProfileCard({
                 .filter(({ purpose }) => !grantedPurposes.has(purpose))
                 .map(({ purpose, required, action, testId }) => (
                   <p className={styles.scopeHint} data-testid={testId} key={purpose}>
-                    {purpose === 'PROBLEM_ANALYSIS'
+                    {purpose === 'PROBLEM_ANALYSIS' || purpose === 'CAPABILITY_BUILD'
                       ? capabilityText(required, locale)
                       : purpose === 'EVOLUTION_PROPOSAL'
                         ? evolutionText(required, locale)
                         : t(required, locale)}{' '}
                     <button type="button" disabled={busy !== null} onClick={() => void grantProcessing(purpose)}>
-                      {purpose === 'PROBLEM_ANALYSIS'
+                      {purpose === 'PROBLEM_ANALYSIS' || purpose === 'CAPABILITY_BUILD'
                         ? capabilityText(action, locale)
                         : purpose === 'EVOLUTION_PROPOSAL'
                           ? evolutionText(action, locale)
@@ -656,7 +686,7 @@ export function ModelProfileCard({
               </button>
             </section>
           ) : null}
-          {role === 'EMBEDDING' && profile !== null && profile.state === 'active' && embeddingIndexGranted ? (
+          {role === 'EMBEDDING' && profile !== null && profile.state === 'active' && grantedPurposes.has('EMBEDDING_INDEX') ? (
             <p className={styles.scopeHint} data-testid="vector-index-status">
               {t('settingsEmbeddingVectorLabel', locale)}
               {vectorStatus?.readiness ?? 'UNAVAILABLE'}

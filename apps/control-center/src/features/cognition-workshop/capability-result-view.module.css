@@ -1,0 +1,11 @@
+.view { display: grid; gap: var(--space-4); min-width: 0; }
+.component { min-width: 0; overflow-wrap: anywhere; }
+.component p, .component dd { white-space: pre-wrap; }
+.component dl { display: grid; gap: var(--space-3); }
+.component dd { margin: 0; }
+.component dt, .component time { color: var(--muted); }
+.table { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.table table { width: 100%; border-collapse: collapse; }
+.table th, .table td { padding: var(--space-2); text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); min-width: 8rem; max-width: 28rem; white-space: pre-wrap; }
+.table caption { padding: var(--space-2); text-align: left; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }

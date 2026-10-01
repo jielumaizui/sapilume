@@ -1,3 +1,9 @@
+import { SqliteCapabilityLearningStore } from '../adapters/sqlite/capability-learning-store.js';
+import { QuickJsCapabilityRuntime } from '../adapters/capability-runtime/quickjs-runtime.js';
+import { CapabilityLearning } from '../modules/evolution/capability-learning.js';
+import type { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
+import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
+import { buildCapabilityModelResolver } from './capability-build-model-resolver.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
 import { SqliteActionExecutionStore } from '../adapters/sqlite/action-execution-store.js';
@@ -26,6 +32,8 @@ export function buildCapabilityStack(input: {
   readonly context: Context;
   readonly userControl: UserControl;
   readonly evolution: Evolution;
+  readonly evolutionRepository: SqliteEvolutionRepository;
+  readonly evolutionConfiguration: EvolutionConfiguration;
   readonly credentials: CoreStackDeps['credentials'];
   readonly modelTransport: CoreStackDeps['modelTransport'];
   readonly claimLeaseMs: number;
@@ -52,7 +60,28 @@ export function buildCapabilityStack(input: {
     modelTransport: modelTransport,
     allowActive: (profileId, generation) => evolution.eligibleActiveLlm(profileId, generation),
   });
-  const executionCurrent = (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution): boolean => {
+  const capabilityRuntime = new QuickJsCapabilityRuntime();
+  const capabilityModels = buildCapabilityModelResolver({
+    userControl,
+    dataLifecycle,
+    credentials,
+    modelTransport,
+    allowActive: (profileId, generation) => evolution.eligibleActiveLlm(profileId, generation),
+  });
+  const capabilityLearning = new CapabilityLearning({
+    repository: new SqliteCapabilityLearningStore(database, input.evolutionRepository, actionStore),
+    sourceEvidence,
+    dataLifecycle,
+    userId: () => userControl.getState().userId,
+    learningEnabled: () => input.evolutionConfiguration.read().enabled && evolution.summary().enabled,
+    cancelExecution: (executionId) => capabilityRuntime.cancel(executionId),
+    findProblem: (id, userId) => problems.find(id, userId),
+    problemRefs: (id) => problems.sourceRefs(id),
+    modelSnapshot: capabilityModels.snapshot,
+    resolveModel: capabilityModels.resolve,
+  });
+  const executionCurrent = (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution, acceptedStep = false): boolean => {
+    if (execution.purpose === 'TRAIN') return capabilityLearning.training.current(execution, acceptedStep) !== null;
     if (execution.modelSnapshot !== null && JSON.stringify(execution.modelSnapshot) !== JSON.stringify(actionModels.snapshot())) return false;
     if (!hasCapabilityExecution(database, { ...execution, allowWaiting: execution.state === 'WAITING_OBSERVATION' })) return false;
     const continuation = actionStore.continuation(execution.executionId);
@@ -74,6 +103,8 @@ export function buildCapabilityStack(input: {
     outputs: new SourceCapabilityOutput(sourceEvidenceRepository, new SqliteCapabilityOutputStore(database)),
     transact: <T>(operation: () => T): T => database.transaction(operation),
     executionCurrent,
+    training: capabilityLearning.training,
+    computation: capabilityRuntime,
     resolveModel: actionModels.resolve,
     claimLeaseMs: Math.max(claimLeaseMs, 120_000),
   });
@@ -88,5 +119,6 @@ export function buildCapabilityStack(input: {
     executionCurrent,
   });
   actionStore.recoverExpired(Number.MAX_SAFE_INTEGER);
-  return { problems, actionStore, action, capabilityCommands };
+  capabilityLearning.recoverExpiredClaims(Number.MAX_SAFE_INTEGER);
+  return { problems, actionStore, action, capabilityCommands, capabilityLearning, capabilityRuntime };
 }

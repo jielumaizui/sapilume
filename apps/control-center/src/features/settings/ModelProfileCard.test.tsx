@@ -62,6 +62,7 @@ const GRANTED_PROFILE: ModelProfileView = {
     'EXTERNAL_EVIDENCE_RELEVANCE',
     'EVIDENCE_ANSWER',
     'PROBLEM_ANALYSIS',
+    'CAPABILITY_BUILD',
   ],
 };
 const EMBEDDING_PROFILE: ModelProfileView = {
@@ -360,7 +361,11 @@ describe('ModelProfileCard', () => {
       })
       .mockResolvedValueOnce({
         ...GRANTED_PROFILE,
-        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter((purpose) => purpose !== 'PROBLEM_ANALYSIS'),
+        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter((purpose) => purpose !== 'PROBLEM_ANALYSIS' && purpose !== 'CAPABILITY_BUILD'),
+      })
+      .mockResolvedValueOnce({
+        ...GRANTED_PROFILE,
+        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter((purpose) => purpose !== 'CAPABILITY_BUILD'),
       })
       .mockResolvedValueOnce(GRANTED_PROFILE);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
@@ -429,7 +434,9 @@ describe('ModelProfileCard', () => {
     );
     await click(button(container, 'Grant problem analysis'));
     expect(grant).toHaveBeenNthCalledWith(7, 'MODEL_PROCESSING', expect.objectContaining({ modelRole: 'LLM', modelPurpose: 'PROBLEM_ANALYSIS' }));
-    expect(reload).toHaveBeenCalledTimes(7);
+    await click(button(container, 'Grant capability learning'));
+    expect(grant).toHaveBeenNthCalledWith(8, 'MODEL_PROCESSING', expect.objectContaining({ modelRole: 'LLM', modelPurpose: 'CAPABILITY_BUILD' }));
+    expect(reload).toHaveBeenCalledTimes(8);
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 

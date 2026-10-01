@@ -272,7 +272,8 @@ describe('Action lifecycle on production owners', () => {
     const fixture = await startCapabilityHttpFixture(roots, cores);
     const profiles = fixture.core.stack.modelProfiles.modelRoleProfiles('LLM');
     const beforeGrants = fixture.core.stack.db.get('SELECT COUNT(*) AS count FROM dl_data_use_grants');
-    const result = await fixture.core.stack.modelProfiles.previewProblemAnalysis({
+    const result = await fixture.core.stack.modelProfiles.previewModelPurpose({
+      purpose: 'PROBLEM_ANALYSIS',
       profileId: fixture.active.profileId,
       expectedGeneration: fixture.active.generation,
     });
@@ -283,7 +284,11 @@ describe('Action lifecycle on production owners', () => {
     expect(fixture.core.stack.db.get('SELECT COUNT(*) AS count FROM dl_data_use_grants')).toEqual(beforeGrants);
     expect(fixture.core.stack.db.get('SELECT COUNT(*) AS count FROM ac_executions')).toEqual({ count: 0 });
     await expect(
-      fixture.core.stack.modelProfiles.previewProblemAnalysis({ profileId: fixture.active.profileId, expectedGeneration: fixture.active.generation + 1 }),
+      fixture.core.stack.modelProfiles.previewModelPurpose({
+        purpose: 'PROBLEM_ANALYSIS',
+        profileId: fixture.active.profileId,
+        expectedGeneration: fixture.active.generation + 1,
+      }),
     ).rejects.toThrow();
     expect(fixture.requests).toHaveLength(1);
   });

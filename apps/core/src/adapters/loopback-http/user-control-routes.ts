@@ -349,20 +349,32 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
     });
 
     if (descriptor.role === 'LLM')
-      app.post(`${basePath}/problem-analysis-preview`, async (request, reply) => {
-        const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);
-        if (!parsed.success || parsed.data.expectedGeneration === undefined) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
-        try {
-          return await options.modelProfiles.previewProblemAnalysis({ ...parsed.data, expectedGeneration: parsed.data.expectedGeneration! });
-        } catch (error) {
-          if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
-          if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
-          if (error instanceof ModelProfileStateInvalid || error instanceof ModelCredentialMissing) return sendError(reply, 422, error.code);
-          if (error instanceof CognitionModelPermanentFailure || error instanceof CognitionModelTransientFailure || error instanceof CognitionModelCallAborted)
-            return sendError(reply, 422, error.code);
-          throw error;
-        }
-      });
+      for (const preview of [
+        { path: 'problem-analysis-preview', purpose: 'PROBLEM_ANALYSIS' },
+        { path: 'capability-build-preview', purpose: 'CAPABILITY_BUILD' },
+      ] as const)
+        app.post(`${basePath}/${preview.path}`, async (request, reply) => {
+          const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);
+          if (!parsed.success || parsed.data.expectedGeneration === undefined) return sendError(reply, 400, 'MODEL_PROFILE_COMMAND_INVALID');
+          try {
+            return await options.modelProfiles.previewModelPurpose({
+              ...parsed.data,
+              purpose: preview.purpose,
+              expectedGeneration: parsed.data.expectedGeneration!,
+            });
+          } catch (error) {
+            if (error instanceof ModelProfileUnknown) return sendError(reply, 404, error.code);
+            if (error instanceof ModelProfileGenerationConflict) return sendError(reply, 409, error.code);
+            if (error instanceof ModelProfileStateInvalid || error instanceof ModelCredentialMissing) return sendError(reply, 422, error.code);
+            if (
+              error instanceof CognitionModelPermanentFailure ||
+              error instanceof CognitionModelTransientFailure ||
+              error instanceof CognitionModelCallAborted
+            )
+              return sendError(reply, 422, error.code);
+            throw error;
+          }
+        });
 
     app.post(`${basePath}/smoke`, async (request, reply) => {
       const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);

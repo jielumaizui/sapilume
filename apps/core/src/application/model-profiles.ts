@@ -1,3 +1,4 @@
+import { buildCapabilityBuildSmokeRequest, type CapabilityBuildModelPort } from '../modules/evolution/capability-build-model.js';
 import { buildProblemAnalysisRequest, type ProblemAnalysisModelPort } from '../modules/action/problem-analysis-model.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
@@ -40,7 +41,8 @@ export type ModelProcessingPurpose =
   | 'EVIDENCE_ANSWER'
   | 'EVOLUTION_PROPOSAL'
   | 'EVOLUTION_EVALUATION'
-  | 'PROBLEM_ANALYSIS';
+  | 'PROBLEM_ANALYSIS'
+  | 'CAPABILITY_BUILD';
 
 export interface ModelProfileView {
   readonly profileId: string;
@@ -163,6 +165,7 @@ const MODEL_PURPOSES_BY_ROLE = {
     'EVOLUTION_PROPOSAL',
     'EVOLUTION_EVALUATION',
     'PROBLEM_ANALYSIS',
+    'CAPABILITY_BUILD',
   ],
   EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],
   RERANKER: [RERANK_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],
@@ -212,6 +215,7 @@ export class ModelProfileService {
       };
       cognitionAdapterFactory: CognitionModelAdapterFactory;
       problemAnalysisAdapterFactory?: ((input: Parameters<CognitionModelAdapterFactory>[0]) => ProblemAnalysisModelPort) | undefined;
+      capabilityBuildAdapterFactory?: ((input: Parameters<CognitionModelAdapterFactory>[0]) => CapabilityBuildModelPort) | undefined;
       embeddingAdapterFactory: EmbeddingModelAdapterFactory;
       rerankerAdapterFactory: RerankerModelAdapterFactory;
       transact: <T>(operation: () => T) => T;
@@ -360,13 +364,12 @@ export class ModelProfileService {
     return this.smokeProfile(input, false);
   }
 
-  async previewProblemAnalysis(input: { profileId: string; expectedGeneration: number }) {
+  async previewModelPurpose(input: { profileId: string; expectedGeneration: number; purpose: 'PROBLEM_ANALYSIS' | 'CAPABILITY_BUILD' }) {
     const profile = this.requireProfile(input.profileId);
     if (profile.role !== 'LLM' || profile.limits.kind !== 'LLM' || profile.state === 'retired')
-      throw new ModelProfileStateInvalid('problem analysis requires a current LLM profile');
+      throw new ModelProfileStateInvalid('purpose preview requires a current LLM profile');
     if (profile.generation !== input.expectedGeneration) throw new ModelProfileGenerationConflict(input.profileId);
-    const factory = this.dependencies.problemAnalysisAdapterFactory;
-    if (factory === undefined) throw new ModelProfileStateInvalid('problem analysis adapter is unavailable');
+
     const credentialSecret =
       profile.credentialRef === null ? null : await this.dependencies.credentials.read(this.dependencies.credentialServiceFor('LLM'), profile.credentialRef);
     if (profile.credentialRef !== null && credentialSecret === null) throw new ModelCredentialMissing();
@@ -375,7 +378,7 @@ export class ModelProfileService {
       if (latest.generation !== input.expectedGeneration || latest.state === 'retired') throw new ModelProfileGenerationConflict(input.profileId);
     };
     current();
-    const result = await factory({
+    const adapterInput = {
       adapterKind: profile.adapterKind,
       structuredOutput: profile.limits.structuredOutput,
       endpointUrl: profile.endpointUrl,
@@ -384,14 +387,37 @@ export class ModelProfileService {
       destination: profile.destination,
       inputBudgetTokens: profile.limits.inputBudgetTokens,
       outputBudgetTokens: profile.limits.outputBudgetTokens,
-    }).analyze(
+    };
+    const callOptions = {
+      signal: new AbortController().signal,
+      deadlineMs: Date.now() + profile.limits.timeoutMs,
+      attempt: { beforeSend: current, settle: () => undefined },
+    };
+    if (input.purpose === 'CAPABILITY_BUILD') {
+      const factory = this.dependencies.capabilityBuildAdapterFactory;
+      if (factory === undefined) throw new ModelProfileStateInvalid('capability build adapter is unavailable');
+      const result = await factory(adapterInput).build(buildCapabilityBuildSmokeRequest(), callOptions);
+      current();
+      return result.kind === 'BUILT'
+        ? {
+            kind: result.kind,
+            title: result.specification.title,
+            changeExplanation: result.specification.changeExplanation,
+            nodeCount: result.specification.workflow.length,
+            programCount: result.specification.programs.length,
+          }
+        : result;
+    }
+    const factory = this.dependencies.problemAnalysisAdapterFactory;
+    if (factory === undefined) throw new ModelProfileStateInvalid('problem analysis adapter is unavailable');
+    const result = await factory(adapterInput).analyze(
       buildProblemAnalysisRequest({
         question: 'Why did the synthetic total change?',
         context: '',
         observationAllowed: false,
         evidence: [{ alias: 'e0', role: 'USER', quote: 'Synthetic total was 10 on day 1 and 12 on day 2. No causal observation is available.' }],
       }),
-      { signal: new AbortController().signal, deadlineMs: Date.now() + profile.limits.timeoutMs, attempt: { beforeSend: current, settle: () => undefined } },
+      callOptions,
     );
     current();
     return result;

@@ -627,7 +627,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
     if (claim.workId.startsWith('evaluation:')) {
       this.repository.transact(() => {
         const nowMs = Date.now();
-        if (!this.repository.evaluationClaimCurrent(claim.workId, claim.claimToken, nowMs)) {
+        if (!this.repository.workClaimCurrent(claim.workId, claim.claimToken, nowMs)) {
           throw new Error('EVOLUTION_EVALUATION_CLAIM_STALE');
         }
         const evaluationId = claim.workId.slice('evaluation:'.length);

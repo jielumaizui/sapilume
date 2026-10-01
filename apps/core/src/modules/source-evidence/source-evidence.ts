@@ -353,6 +353,10 @@ export class SourceEvidence {
     };
   }
 
+  capabilityOutputInputRefs(sourceId: string) {
+    return this.repository.capabilityOutputInputRefs(sourceId);
+  }
+
   isSourceRevisionAvailable(sourceId: string, sourceRevisionId: string): boolean {
     return this.repository.isSourceRevisionAvailable(sourceId, sourceRevisionId);
   }

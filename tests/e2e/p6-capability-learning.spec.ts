@@ -1,0 +1,54 @@
+import { rmSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, test } from '@playwright/test';
+import { startCapabilityLearningHttpFixture } from '../../apps/core/src/test-support/capability-learning-http-fixture';
+import type { RunningCore } from '../../apps/core/src/composition/root';
+import { openControlCenter } from '../../apps/core/dist/composition/control-center-launcher.js';
+import { expectNoSeriousAccessibilityViolations, expectLayoutIntegrity } from './control-center-fixture';
+
+const roots: string[] = [];
+const cores: RunningCore[] = [];
+test.afterEach(async () => {
+  for (const core of cores.splice(0)) await core.close();
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+test('Workshop learns through the real model port and QuickJS, shows an unqualified preview, and refreshes without another invocation', async ({ page }) => {
+  test.setTimeout(60_000);
+  const f = await startCapabilityLearningHttpFixture(roots, cores, undefined, resolve('apps/control-center/dist'));
+  f.core.stack.userControl.acknowledgeBookmark();
+  f.core.stack.userControl.completeOnboarding('en');
+  const opened = await openControlCenter({ runtimeRoot: f.platform.defaultDataDir() }, f.platform);
+  const url = new URL(opened.openUrl);
+  url.pathname = '/workshop';
+  await page.goto(url.href);
+  const panel = page.getByRole('region', { name: 'Problem analysis', exact: true });
+  const question = 'Count the supplied evidence records.';
+  await panel.getByRole('textbox', { name: 'What change or evidence would you like to understand?' }).fill(question);
+  await panel.getByRole('button', { name: 'Save question', exact: true }).click();
+  const current = panel.getByRole('region', { name: 'Current question', exact: true });
+  await expect(current.getByRole('heading', { name: question })).toBeVisible();
+  await current.getByRole('button', { name: 'Learn a method · training preview', exact: true }).click();
+  await expect(page).toHaveURL(/\/improvements\?learning=/u);
+  const detail = page.getByRole('region', { name: 'Capability learning preview', exact: true });
+  await expect(detail.getByRole('status')).toHaveText('Building a method');
+  await f.generate();
+  await f.train();
+  await detail.getByRole('button', { name: 'Refresh learning status', exact: true }).click();
+  await expect(detail.getByRole('status')).toHaveText('Training preview ready');
+  await expect(detail.getByRole('heading', { name: 'Synthetic evidence count', exact: true })).toBeVisible();
+  await expect(detail).toContainText('has not passed independent validation');
+  await expect(detail.getByRole('region', { name: 'Observation', exact: true })).toContainText('1');
+  await detail.getByRole('button', { name: 'Evidence 1 · e0', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: 'Sources' })).toContainText(question);
+  await page.keyboard.press('Escape');
+  await expectNoSeriousAccessibilityViolations(page, 'P6 capability training preview');
+  await expectLayoutIntegrity(page, 'P6 capability training preview');
+  await page.screenshot({ path: 'test-results/p6-02a-capability-learning.png', fullPage: true });
+  await page.reload();
+  await expect(detail.getByRole('status')).toHaveText('Training preview ready');
+  expect(f.requests).toHaveLength(1);
+  expect(f.core.stack.db.get('SELECT count(*) AS count FROM ac_executions')).toEqual({ count: 1 });
+  expect(f.core.stack.db.get('SELECT count(*) AS count FROM cg_problem_episodes')).toEqual({ count: 0 });
+  expect(f.core.stack.db.get("SELECT count(*) AS count FROM se_sources WHERE source_kind = 'CAPABILITY_OUTPUT'")).toEqual({ count: 0 });
+});

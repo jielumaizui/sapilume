@@ -1,6 +1,28 @@
-import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
+import { spawn, type ChildProcess, type Serializable, type SpawnOptions } from 'node:child_process';
 
 type ChildStreamName = 'stdin' | 'stdout' | 'stderr';
+
+export interface ChildResourceMeasurements {
+  readonly sampleIntervalMs: number;
+  readonly samples: number;
+  readonly peakRssBytes: number;
+  readonly terminationLatencyMs: number | null;
+}
+
+export interface ChildResourceObserver {
+  readonly sampleIntervalMs: number;
+  readonly probeDeadlineMs: number;
+  readonly rssLimitBytes: number;
+  readonly maxConsecutiveFailures: number;
+  readonly probe: (pid: number, signal: AbortSignal) => Promise<number | null>;
+}
+
+export interface NodeIpcTransport {
+  readonly kind: 'NODE_IPC';
+  readonly request: Serializable;
+  readonly cumulativeLimitBytes: number;
+  readonly acceptResponse: (message: unknown) => boolean;
+}
 
 export type BoundedChildProcessResult =
   | Readonly<{
@@ -9,10 +31,18 @@ export type BoundedChildProcessResult =
       signal: NodeJS.Signals | null;
       stdout: Buffer;
       stderr: Buffer;
+      ipcResponse?: unknown;
+      resources?: ChildResourceMeasurements;
+    }>
+  | Readonly<{
+      status: 'IPC_FAILED' | 'RESOURCE_LIMIT' | 'RESOURCE_OBSERVATION_FAILED';
+      terminationConfirmed: boolean;
+      resources?: ChildResourceMeasurements;
     }>
   | Readonly<{
       status: 'TIMEOUT_TERMINATED';
       terminationConfirmed: boolean;
+      resources?: ChildResourceMeasurements;
     }>
   | Readonly<{
       status: 'OUTPUT_LIMIT_TERMINATED';
@@ -22,6 +52,7 @@ export type BoundedChildProcessResult =
   | Readonly<{
       status: 'ABORTED';
       terminationConfirmed: boolean;
+      resources?: ChildResourceMeasurements;
     }>
   | Readonly<{
       status: 'STREAM_FAILED';
@@ -50,10 +81,20 @@ export interface BoundedChildProcessInput {
   readonly stderrLimitBytes: number;
   readonly terminationConfirmationMs: number;
   readonly signal?: AbortSignal | undefined;
+  readonly transport?: NodeIpcTransport;
+  readonly resourceObserver?: ChildResourceObserver;
 }
 
 type StreamTerminationReason = 'STDIN_ERROR' | 'STDOUT_ERROR' | 'STDERR_ERROR';
-type TerminationReason = 'TIMEOUT' | 'STDOUT_LIMIT' | 'STDERR_LIMIT' | 'ABORT' | StreamTerminationReason;
+type TerminationReason =
+  | 'TIMEOUT'
+  | 'STDOUT_LIMIT'
+  | 'STDERR_LIMIT'
+  | 'ABORT'
+  | 'IPC_FAILED'
+  | 'RESOURCE_LIMIT'
+  | 'RESOURCE_OBSERVATION_FAILED'
+  | StreamTerminationReason;
 export interface BoundedChildProcessDependencies {
   readonly spawn: (command: string, args: string[], options: SpawnOptions) => ChildProcess;
 }
@@ -69,7 +110,7 @@ function positiveSafe(value: number, field: string): void {
   if (!Number.isSafeInteger(value) || value < 1) throw new Error(`BOUNDED_CHILD_INVALID: ${field}`);
 }
 
-/** Sole low-level deadline, stream-cap and forceful-termination owner for F and G children. */
+/** Sole process transport, deadline, resource observation and forceful-termination owner. */
 export function runBoundedChildProcess(
   input: BoundedChildProcessInput,
   dependencies: BoundedChildProcessDependencies = productionDependencies,
@@ -79,6 +120,15 @@ export function runBoundedChildProcess(
   positiveSafe(input.stderrLimitBytes, 'stderrLimitBytes');
   positiveSafe(input.terminationConfirmationMs, 'terminationConfirmationMs');
   if (input.command.length < 1) throw new Error('BOUNDED_CHILD_INVALID: command');
+  const ipc = input.transport;
+  const observer = input.resourceObserver;
+  if (ipc !== undefined) positiveSafe(ipc.cumulativeLimitBytes, 'cumulativeLimitBytes');
+  if (observer !== undefined) {
+    positiveSafe(observer.sampleIntervalMs, 'sampleIntervalMs');
+    positiveSafe(observer.probeDeadlineMs, 'probeDeadlineMs');
+    positiveSafe(observer.rssLimitBytes, 'rssLimitBytes');
+    positiveSafe(observer.maxConsecutiveFailures, 'maxConsecutiveFailures');
+  }
   if (input.signal?.aborted) return Promise.resolve(Object.freeze({ status: 'ABORTED', terminationConfirmed: true }));
 
   return new Promise((resolve) => {
@@ -88,7 +138,8 @@ export function runBoundedChildProcess(
       shell: false,
       detached: false,
       windowsHide: true,
-      stdio: [input.stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+      stdio: ipc === undefined ? [input.stdin === null ? 'ignore' : 'pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', 'ipc'],
+      ...(ipc === undefined ? {} : { serialization: 'json' }),
     });
     const childPid = child.pid;
     const childStdout = child.stdout!;
@@ -105,20 +156,40 @@ export function runBoundedChildProcess(
     let exitCode: number | null = null;
     let signal: NodeJS.Signals | null = null;
     let confirmationTimer: NodeJS.Timeout | null = null;
+    let resourceTimer: NodeJS.Timeout | null = null;
+    let activeProbe: AbortController | null = null;
+    let samples = 0;
+    let peakRssBytes = 0;
+    let consecutiveFailures = 0;
+    let terminationStartedAt: number | null = null;
+    let ipcBytes = 0;
+    let responseSeen = false;
+    let ipcResponse: unknown;
+    const measurements = (): ChildResourceMeasurements => ({
+      sampleIntervalMs: observer!.sampleIntervalMs,
+      samples,
+      peakRssBytes,
+      terminationLatencyMs: terminationStartedAt === null ? null : performance.now() - terminationStartedAt,
+    });
+    const resourceProjection = (): { resources?: ChildResourceMeasurements } => (observer === undefined ? {} : { resources: measurements() });
 
     const finish = (result: BoundedChildProcessResult): void => {
       if (settled) return;
       settled = true;
       clearTimeout(deadlineTimer);
       if (confirmationTimer !== null) clearTimeout(confirmationTimer);
+      if (resourceTimer !== null) clearInterval(resourceTimer);
+      activeProbe?.abort();
       input.signal?.removeEventListener('abort', onAbort);
       resolve(Object.freeze(result));
     };
     const finishTerminationIfConfirmed = (): void => {
       if (termination === null || !exitSeen || !closeSeen) return;
-      if (termination === 'TIMEOUT') finish({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true });
-      else if (termination === 'ABORT') finish({ status: 'ABORTED', terminationConfirmed: true });
-      else if (streamFailure !== null) finish({ status: 'STREAM_FAILED', ...streamFailure, terminationConfirmed: true });
+      if (termination === 'TIMEOUT') finish({ status: 'TIMEOUT_TERMINATED', terminationConfirmed: true, ...resourceProjection() });
+      else if (termination === 'ABORT') finish({ status: 'ABORTED', terminationConfirmed: true, ...resourceProjection() });
+      else if (termination === 'IPC_FAILED' || termination === 'RESOURCE_LIMIT' || termination === 'RESOURCE_OBSERVATION_FAILED') {
+        finish({ status: termination, terminationConfirmed: true, ...resourceProjection() });
+      } else if (streamFailure !== null) finish({ status: 'STREAM_FAILED', ...streamFailure, terminationConfirmed: true });
       else
         finish({
           status: 'OUTPUT_LIMIT_TERMINATED',
@@ -129,6 +200,9 @@ export function runBoundedChildProcess(
     const terminate = (reason: TerminationReason): void => {
       if (termination !== null || settled) return;
       termination = reason;
+      terminationStartedAt = performance.now();
+      if (resourceTimer !== null) clearInterval(resourceTimer);
+      activeProbe?.abort();
       childStdout.pause();
       childStderr.pause();
       child.kill('SIGKILL');
@@ -148,6 +222,79 @@ export function runBoundedChildProcess(
     const deadlineTimer = setTimeout(() => terminate('TIMEOUT'), input.deadlineMs);
     input.signal?.addEventListener('abort', onAbort, { once: true });
     if (input.signal?.aborted) onAbort();
+
+    const probeResources = async (): Promise<void> => {
+      if (observer === undefined || childPid === undefined || activeProbe !== null || termination !== null || settled || exitSeen) return;
+      const controller = new AbortController();
+      activeProbe = controller;
+      let probeTimer: NodeJS.Timeout | undefined;
+      const timedOut = new Promise<null>((resolveProbe) => {
+        probeTimer = setTimeout(() => {
+          controller.abort();
+          resolveProbe(null);
+        }, observer.probeDeadlineMs);
+      });
+      const reading = await Promise.race([observer.probe(childPid, controller.signal).catch(() => null), timedOut]);
+      clearTimeout(probeTimer);
+      if (activeProbe === controller) activeProbe = null;
+      if (termination !== null || settled || exitSeen) return;
+      if (reading === null || !Number.isSafeInteger(reading) || reading < 1) {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= observer.maxConsecutiveFailures) terminate('RESOURCE_OBSERVATION_FAILED');
+        return;
+      }
+      consecutiveFailures = 0;
+      samples += 1;
+      peakRssBytes = Math.max(peakRssBytes, reading);
+      if (reading > observer.rssLimitBytes) terminate('RESOURCE_LIMIT');
+    };
+    if (observer !== undefined)
+      resourceTimer = setInterval(() => {
+        void probeResources();
+      }, observer.sampleIntervalMs);
+
+    const frameBytes = (message: unknown): number | null => {
+      try {
+        const encoded = JSON.stringify(message);
+        return encoded === undefined ? null : Buffer.byteLength(encoded);
+      } catch {
+        return null;
+      }
+    };
+    const onIpcMessage = (message: unknown): void => {
+      if (ipc === undefined || termination !== null || settled) return;
+      const bytes = frameBytes(message);
+      if (bytes === null || responseSeen || ipcBytes + bytes > ipc.cumulativeLimitBytes) {
+        terminate('IPC_FAILED');
+        return;
+      }
+      let accepted = false;
+      try {
+        accepted = ipc.acceptResponse(message);
+      } catch {
+        /* Malformed responses close the transport. */
+      }
+      if (!accepted) {
+        terminate('IPC_FAILED');
+        return;
+      }
+      ipcBytes += bytes;
+      responseSeen = true;
+      ipcResponse = message;
+    };
+    const onSpawn = (): void => {
+      void probeResources();
+      if (ipc === undefined || termination !== null || settled) return;
+      const bytes = frameBytes(ipc.request);
+      if (bytes === null || bytes > ipc.cumulativeLimitBytes || child.send === undefined) {
+        terminate('IPC_FAILED');
+        return;
+      }
+      ipcBytes = bytes;
+      child.send(ipc.request, (error) => {
+        if (error !== null) terminate('IPC_FAILED');
+      });
+    };
 
     const onStdoutData = (chunk: Buffer): void => {
       if (termination !== null || settled) return;
@@ -180,6 +327,8 @@ export function runBoundedChildProcess(
       child.removeListener('error', onChildError);
       child.removeListener('exit', onChildExit);
       child.removeListener('close', onChildClose);
+      child.removeListener('spawn', onSpawn);
+      child.removeListener('message', onIpcMessage);
     }
     function onChildError(error: Error): void {
       if (termination === null) finish({ status: 'SPAWN_FAILED', reason: error.message });
@@ -195,7 +344,17 @@ export function runBoundedChildProcess(
       closeSeen = true;
       cleanupListeners();
       if (termination !== null) finishTerminationIfConfirmed();
-      else finish({ status: 'COMPLETED', exitCode, signal, stdout: Buffer.concat(stdout), stderr: Buffer.concat(stderr) });
+      else if (ipc !== undefined && !responseSeen) finish({ status: 'IPC_FAILED', terminationConfirmed: true, ...resourceProjection() });
+      else
+        finish({
+          status: 'COMPLETED',
+          exitCode,
+          signal,
+          stdout: Buffer.concat(stdout),
+          stderr: Buffer.concat(stderr),
+          ...(ipc === undefined ? {} : { ipcResponse }),
+          ...resourceProjection(),
+        });
     }
 
     childStdout.on('data', onStdoutData);
@@ -206,6 +365,9 @@ export function runBoundedChildProcess(
     child.once('error', onChildError);
     child.once('exit', onChildExit);
     child.once('close', onChildClose);
-    if (input.stdin !== null) child.stdin!.end(input.stdin);
+    if (ipc !== undefined) {
+      child.on('message', onIpcMessage);
+    } else if (input.stdin !== null) child.stdin!.end(input.stdin);
+    if (ipc !== undefined || observer !== undefined) child.once('spawn', onSpawn);
   });
 }

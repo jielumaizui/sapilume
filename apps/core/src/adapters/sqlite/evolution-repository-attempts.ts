@@ -43,7 +43,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   }
 
   modelEvaluationStep(workId: string, claimToken: string, nowMs: number): ReturnType<EvolutionRepository['modelEvaluationStep']> {
-    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return null;
+    if (!this.workClaimCurrent(workId, claimToken, nowMs)) return null;
     const row = this.db.get<{
       evaluationId: string;
       programmeId: string;
@@ -98,7 +98,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
 
   saveModelSelectionCut(input: Parameters<EvolutionRepository['saveModelSelectionCut']>[0]): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      if (!this.workClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
       const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string; intent: string }>(
         `SELECT work.evaluation_id, work.current_unit_ordinal, work.next_step, evaluation.intent
          FROM ev_work AS work JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
@@ -163,7 +163,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
 
   saveModelRerank(input: Parameters<EvolutionRepository['saveModelRerank']>[0]): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      if (!this.workClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
       const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string; intent: string }>(
         `SELECT work.evaluation_id, work.current_unit_ordinal, work.next_step, evaluation.intent
          FROM ev_work AS work JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
@@ -201,7 +201,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
 
   saveModelListResult(input: Parameters<EvolutionRepository['saveModelListResult']>[0]): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      if (!this.workClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
       const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; next_step: string; intent: string }>(
         `SELECT work.evaluation_id, work.current_unit_ordinal, work.next_step, evaluation.intent
          FROM ev_work AS work JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
@@ -266,7 +266,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
 
   skipModelUnit(input: Parameters<EvolutionRepository['skipModelUnit']>[0]): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      if (!this.workClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
       const work = this.db.get<{ evaluation_id: string; current_unit_ordinal: number; intent: string }>(
         `SELECT work.evaluation_id, work.current_unit_ordinal, evaluation.intent FROM ev_work AS work
          JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id WHERE work.work_id = ?`,
@@ -305,7 +305,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
     nowMs: number,
   ): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
+      if (!this.workClaimCurrent(workId, claimToken, nowMs)) return false;
       const row = this.db.get<{ budget_day: string | null }>(
         `SELECT programme.budget_day FROM ev_programme AS programme
          JOIN ev_evaluations AS evaluation ON evaluation.programme_id = programme.programme_id
@@ -344,7 +344,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   }
 
   beginModelQualification(workId: string, claimToken: string, progressJson: string, nowMs: number): boolean {
-    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
+    if (!this.workClaimCurrent(workId, claimToken, nowMs)) return false;
     return (
       this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
@@ -361,7 +361,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   }
 
   advanceModelQualification(workId: string, claimToken: string, progressJson: string | null, nowMs: number): boolean {
-    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
+    if (!this.workClaimCurrent(workId, claimToken, nowMs)) return false;
     return (
       this.db.run(
         `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL,
@@ -486,7 +486,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
     nowMs: number,
   ): 'READY' | 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | 'CLAIM_STALE' {
     if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) throw new Error('EVOLUTION_ATTEMPT_LIMIT_INVALID');
-    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return 'CLAIM_STALE';
+    if (!this.workClaimCurrent(workId, claimToken, nowMs)) return 'CLAIM_STALE';
     const limit = this.settings.read().remoteAttemptBudget;
     if (limit < maxAttempts) return 'BUDGET_CONFIGURATION_REQUIRED';
     const programme = this.db.get<{ budget_day: string | null; budget_attempts: number }>(
@@ -504,7 +504,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
 
   reserveModelAttempt(input: EvolutionAttemptIdentity, nowMs: number, authorized: () => boolean): void {
     this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
+      if (!this.workClaimCurrent(input.workId, input.claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
       if (!authorized()) throw new Error('EVOLUTION_ATTEMPT_PERMISSION_STALE');
       const profile = this.db.get<{ state: string; model_role: string; generation: number; destination_json: string }>(
         `SELECT state, model_role, generation, destination_json FROM uc_cognition_model_profiles WHERE profile_id = ?`,
@@ -522,11 +522,18 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       const configuration = this.settings.read();
       if (configuration.budgetRevision !== input.budgetRevision) throw new Error('EVOLUTION_ATTEMPT_BUDGET_CHANGED');
       const limit = configuration.remoteAttemptBudget;
-      const row = this.db.get<{ programme_id: string; evaluation_id: string; budget_day: string | null; budget_attempts: number }>(
-        `SELECT programme.programme_id, evaluation.evaluation_id, programme.budget_day, programme.budget_attempts
-         FROM ev_programme AS programme
-         JOIN ev_evaluations AS evaluation ON evaluation.programme_id = programme.programme_id
-         JOIN ev_work AS work ON work.evaluation_id = evaluation.evaluation_id
+      const row = this.db.get<{
+        programme_id: string;
+        evaluation_id: string | null;
+        learning_attempt_id: string | null;
+        budget_day: string | null;
+        budget_attempts: number;
+      }>(
+        `SELECT programme.programme_id, evaluation.evaluation_id, learning.learning_attempt_id, programme.budget_day, programme.budget_attempts
+         FROM ev_work AS work
+         LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+         LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = work.learning_attempt_id
+         JOIN ev_programme AS programme ON programme.programme_id = COALESCE(evaluation.programme_id, learning.programme_id)
          WHERE work.work_id = ?`,
         input.workId,
       );
@@ -563,13 +570,21 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
         day,
         nowMs,
       );
-      this.db.run(
-        `INSERT OR IGNORE INTO ev_dependencies (evaluation_id, owner, ref_kind, ref_id, ref_generation)
+      if (row.evaluation_id !== null)
+        this.db.run(
+          `INSERT OR IGNORE INTO ev_dependencies (evaluation_id, owner, ref_kind, ref_id, ref_generation)
          VALUES (?, 'DL', 'GRANT', ?, ?)`,
-        row.evaluation_id,
-        input.permissionId,
-        String(input.permissionGeneration),
-      );
+          row.evaluation_id,
+          input.permissionId,
+          String(input.permissionGeneration),
+        );
+      else
+        this.db.run(
+          `UPDATE ev_learning_attempts SET model_permission_id = ?, model_permission_generation = ? WHERE learning_attempt_id = ?`,
+          input.permissionId,
+          input.permissionGeneration,
+          row.learning_attempt_id,
+        );
     });
   }
 
@@ -586,7 +601,7 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
          FROM ev_model_attempts WHERE attempt_id = ? AND state = 'RESERVED'`,
         attemptId,
       );
-      if (attempt === undefined || !this.evaluationClaimCurrent(attempt.work_id, claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
+      if (attempt === undefined || !this.workClaimCurrent(attempt.work_id, claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
       if (!authorized()) throw new Error('EVOLUTION_ATTEMPT_PERMISSION_STALE');
       const configuration = this.settings.read();
       if (configuration.budgetRevision !== attempt.budget_revision) throw new Error('EVOLUTION_ATTEMPT_BUDGET_CHANGED');
@@ -625,9 +640,9 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   }): void {
     if (
       this.db.run(
-        `UPDATE ev_model_attempts SET state = ?, input_tokens = ?, output_tokens = ?,
-           latency_ms = ?, error_code = ?, settled_at_ms = ?
-         WHERE attempt_id = ? AND state = 'SENT'`,
+        `UPDATE ev_model_attempts SET state = CASE WHEN state = 'UNKNOWN' THEN state ELSE ? END, input_tokens = ?, output_tokens = ?,
+           latency_ms = ?, error_code = CASE WHEN state = 'UNKNOWN' THEN error_code ELSE ? END, settled_at_ms = ?
+         WHERE attempt_id = ? AND (state = 'SENT' OR (state = 'UNKNOWN' AND sent_at_ms IS NOT NULL AND latency_ms IS NULL))`,
         input.state,
         input.inputTokens,
         input.outputTokens,

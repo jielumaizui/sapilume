@@ -1,3 +1,4 @@
+import { resultViewEvidenceValid } from './result-view.js';
 import { createHash } from 'node:crypto';
 import type { ActionWorkStore, FrozenActionExecution, ProblemExecutionPort } from './action-persistence-port.js';
 import type { OwnerWorkClaim, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
@@ -14,6 +15,9 @@ import {
   type ProblemAnalysisRequest,
 } from './problem-analysis-model.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import { capabilityDigest, matchesJsonSchema } from '../evolution/capability-revision.js';
+import { TRAINING_COMPUTATION_BUDGET, type ActionTrainingPort } from './action-training-port.js';
+import type { PureComputationPort, PureJsonExecutionResult } from './pure-computation.js';
 
 interface ActionDependencies {
   readonly store: ActionWorkStore;
@@ -22,12 +26,14 @@ interface ActionDependencies {
   readonly outputs: SourceCapabilityOutput;
   readonly context: Context;
   readonly transact: <T>(operation: () => T) => T;
-  readonly executionCurrent: (execution: FrozenActionExecution) => boolean;
+  readonly executionCurrent: (execution: FrozenActionExecution, acceptedStep?: boolean) => boolean;
   readonly resolveModel: (snapshot: ActionModelSnapshot | null) => Promise<ActionModelAccess>;
   readonly claimLeaseMs: number;
+  readonly training?: ActionTrainingPort;
+  readonly computation?: PureComputationPort;
 }
 
-/** Finite baseline graph. Each owner claim advances one node and releases its lane. */
+/** Finite methods share execution claims, input checks, budgets and terminal transitions. */
 export class Action {
   constructor(private readonly dependencies: ActionDependencies) {}
 
@@ -53,17 +59,33 @@ export class Action {
       },
       failClaim: (claim, failure) => {
         if (!owned(claim)) return;
-        this.dependencies.transact(() =>
-          this.dependencies.store.settleTerminal(claim, this.dependencies.store.sentForClaim(claim) ? 'INTERRUPTED_UNKNOWN' : 'FAILED', failure.errorCode),
-        );
+        this.dependencies.transact(() => {
+          const execution = this.dependencies.store.frozen(claim.workId);
+          this.dependencies.store.settleTerminal(claim, this.dependencies.store.sentForClaim(claim) ? 'INTERRUPTED_UNKNOWN' : 'FAILED', failure.errorCode);
+          if (execution?.purpose === 'TRAIN') this.dependencies.training?.fail(execution, failure.errorCode);
+        });
       },
     };
   }
 
-  private current(claim: OwnerWorkClaim, signal: AbortSignal): FrozenActionExecution {
+  private current(claim: OwnerWorkClaim, signal: AbortSignal, acceptedStep = false): FrozenActionExecution {
     const execution = this.dependencies.store.frozen(claim.workId);
     if (signal.aborted || execution === null || !this.dependencies.store.owns(claim)) throw new Error('ACTION_CLAIM_STALE');
-    if (
+    if (execution.purpose === 'TRAIN') {
+      const revision = this.dependencies.training?.current(execution, acceptedStep);
+      if (
+        execution.methodKind !== 'LEARNED' ||
+        revision === undefined ||
+        revision === null ||
+        execution.capabilityRevisionId !== revision.revisionId ||
+        execution.methodVersion !== revision.revisionId ||
+        execution.methodDigest !== capabilityDigest(revision) ||
+        execution.graphJson !== '[]' ||
+        execution.budgetJson !== canonicalJsonScj1(TRAINING_COMPUTATION_BUDGET)
+      )
+        throw new Error('ACTION_TRAINING_BINDING_INVALID');
+    } else if (
+      execution.methodKind !== 'BUILTIN_BASELINE' ||
       execution.methodVersion !== BASELINE_METHOD_VERSION ||
       execution.methodDigest !== BASELINE_METHOD_DIGEST ||
       execution.graphJson !== canonicalJsonScj1(BASELINE_GRAPH) ||
@@ -71,7 +93,7 @@ export class Action {
     ) {
       throw new Error('ACTION_METHOD_BINDING_INVALID');
     }
-    if (!this.dependencies.executionCurrent(execution)) throw new Error('ACTION_INPUT_OR_PERMISSION_INVALIDATED');
+    if (!this.dependencies.executionCurrent(execution, acceptedStep)) throw new Error('ACTION_INPUT_OR_PERMISSION_INVALIDATED');
     this.readEvidence(execution);
     return execution;
   }
@@ -102,6 +124,10 @@ export class Action {
 
   private async execute(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     const execution = this.current(claim, signal);
+    if (execution.purpose === 'TRAIN') {
+      await this.executeTraining(claim, execution, signal);
+      return;
+    }
     switch (execution.stepCursor) {
       case 1: {
         this.readEvidence(execution);
@@ -202,6 +228,95 @@ export class Action {
       default:
         throw new Error('ACTION_NODE_INVALID');
     }
+  }
+
+  private async executeTraining(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {
+    const training = this.dependencies.training;
+    const computation = this.dependencies.computation;
+    const revision = training?.current(execution);
+    if (training === undefined || computation === undefined || revision === null || revision === undefined) throw new Error('ACTION_TRAINING_UNAVAILABLE');
+    const node = revision.specification.workflow[execution.stepCursor - 1];
+    if (node?.nodeId !== execution.stepCursor) throw new Error('ACTION_NODE_INVALID');
+    if (node.kind === 'emit_result') {
+      const artifactRef = this.dependencies.store.stepRef(execution.executionId, node.input.nodeId);
+      const output = training.output(execution, node.input.nodeId);
+      if (
+        artifactRef === null ||
+        output === null ||
+        !matchesJsonSchema(JSON.parse(output) as unknown, revision.specification.outputSchema) ||
+        !resultViewEvidenceValid(JSON.parse(output) as unknown, revision.specification.view, execution.currentRefs.length)
+      )
+        throw new Error('ACTION_TRAINING_OUTPUT_INVALID');
+      this.dependencies.transact(() => {
+        this.current(claim, signal);
+        training.finish(execution, artifactRef);
+        this.dependencies.store.succeedTraining(claim, artifactRef);
+      });
+      return;
+    }
+    const stepAttempt = this.dependencies.store.stepAttempt(claim);
+    if (stepAttempt < 1 || stepAttempt > TRAINING_COMPUTATION_BUDGET.maxComputeAttempts) throw new Error('ACTION_COMPUTATION_ATTEMPTS_EXHAUSTED');
+    if (node.kind === 'read_evidence') {
+      const outputJson = canonicalJsonScj1({ evidence: this.readEvidence(execution) });
+      if (!matchesJsonSchema(JSON.parse(outputJson) as unknown, revision.specification.inputSchema)) throw new Error('ACTION_TRAINING_INPUT_INVALID');
+      this.dependencies.transact(() => {
+        this.current(claim, signal);
+        const artifactRef = training.record({
+          execution,
+          nodeId: node.nodeId,
+          stepAttempt,
+          inputDigest: execution.inputCutDigest,
+          result: {
+            status: 'INPUT_READY',
+            outputJson: canonicalJsonScj1({ kind: 'SOURCE_EVIDENCE_REF', inputCutDigest: execution.inputCutDigest, refs: execution.currentRefs }),
+          },
+        });
+        this.dependencies.store.advance(claim, node.next, artifactRef);
+      });
+      return;
+    }
+    const inputJson = node.input.nodeId === 1 ? canonicalJsonScj1({ evidence: this.readEvidence(execution) }) : training.output(execution, node.input.nodeId);
+    const program = revision.specification.programs.find(({ programId }) => programId === node.programId);
+    if (inputJson === null || program === undefined) throw new Error('ACTION_COMPUTATION_INPUT_UNAVAILABLE');
+    if (training.elapsedMs(execution.executionId) >= TRAINING_COMPUTATION_BUDGET.maxComputeTotalMs) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+    this.current(claim, signal);
+    let result: PureJsonExecutionResult = await computation.execute({
+      executionId: execution.executionId,
+      sourceUtf8: program.sourceUtf8,
+      inputJson,
+      referenceTime: execution.createdAtMs,
+      seed: Number.parseInt(execution.inputCutDigest.slice(0, 8), 16),
+      signal,
+      deadlineMs: Date.now() + TRAINING_COMPUTATION_BUDGET.maxComputeTotalMs - training.elapsedMs(execution.executionId),
+    });
+    if (result.status === 'COMPLETED' && !matchesJsonSchema(JSON.parse(result.outputJson) as unknown, node.outputSchema)) {
+      result = { status: 'FAILED', code: 'INVALID_OUTPUT', elapsedMs: result.elapsedMs, resources: result.resources };
+    }
+    const settled = result;
+    this.dependencies.transact(() => {
+      this.current(claim, signal, true);
+      const artifactRef = training.record({
+        execution,
+        nodeId: node.nodeId,
+        stepAttempt,
+        inputDigest: createHash('sha256').update(inputJson).digest('hex'),
+        result: settled,
+      });
+      if (training.elapsedMs(execution.executionId) >= TRAINING_COMPUTATION_BUDGET.maxComputeTotalMs) {
+        this.dependencies.store.settleTerminal(claim, 'FAILED', 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+        training.fail(execution, 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+      } else if (settled.status === 'COMPLETED') this.dependencies.store.advance(claim, node.next, artifactRef);
+      else if (
+        stepAttempt < TRAINING_COMPUTATION_BUDGET.maxComputeAttempts &&
+        !['CANCELLED', 'PLATFORM_UNAVAILABLE', 'RESOURCE_LIMIT', 'RESOURCE_OBSERVATION_FAILED', 'TERMINATION_UNCONFIRMED'].includes(settled.code) &&
+        training.elapsedMs(execution.executionId) < TRAINING_COMPUTATION_BUDGET.maxComputeTotalMs
+      ) {
+        this.dependencies.store.retryPureComputation(claim, settled.code, artifactRef);
+      } else {
+        this.dependencies.store.settleTerminal(claim, 'FAILED', settled.code);
+        training.fail(execution, settled.code);
+      }
+    });
   }
 
   private async infer(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {

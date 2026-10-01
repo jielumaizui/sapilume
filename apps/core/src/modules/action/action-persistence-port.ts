@@ -11,6 +11,10 @@ export interface FrozenInputCut {
   readonly restoreEpoch: number;
 }
 export interface FrozenActionExecution extends ActionExecution {
+  readonly purpose: 'TASK' | 'TRAIN';
+  readonly methodKind: 'BUILTIN_BASELINE' | 'LEARNED';
+  readonly capabilityRevisionId: string | null;
+  readonly trainingPermitId: string | null;
   readonly initialCut: FrozenInputCut;
   readonly currentRefs: FrozenInputCut['refs'];
   readonly inputCutDigest: string;
@@ -40,6 +44,9 @@ export interface ActionWorkStore {
   stepRef(executionId: string, nodeId: number): string | null;
   waitForObservation(claim: OwnerWorkClaim, requestRef: string): void;
   succeed(claim: OwnerWorkClaim, output: ProblemSourceRef): void;
+  succeedTraining(claim: OwnerWorkClaim, artifactRef: string): void;
+  retryPureComputation(claim: OwnerWorkClaim, failureCode: string, artifactRef: string): void;
+  stepAttempt(claim: OwnerWorkClaim): number;
   reserveModel(
     claim: OwnerWorkClaim,
     input: { nodeId: 3 | 5; inputDigest: string; profileId: string; profileGeneration: number; permissionId: string; permissionGeneration: number },

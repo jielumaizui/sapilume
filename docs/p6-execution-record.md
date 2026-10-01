@@ -1,12 +1,28 @@
 # P6 施工执行记录
 
-> 当前执行投影：`P6_01_IMPLEMENTED / P6_02A_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0053 / CONNECTOR_V15`
+> 当前执行投影：`P6_02A_IMPLEMENTED / P6_02B_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0054 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_01_IMPLEMENTED","nextSlice":"P6_02A_NOT_STARTED","migrationRange":"0001-0053","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"NOT_STARTED","02B":"NOT_STARTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_02A_IMPLEMENTED","nextSlice":"P6_02B_NOT_STARTED","migrationRange":"0001-0054","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"NOT_STARTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
-状态：`P6_01_IMPLEMENTED / P6_02A_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+状态：`P6_02A_IMPLEMENTED / P6_02B_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+
+## P6-02A 开工边界（2026-10-02）
+
+输入产品 `70c83d1f262a3d8ccd9798354a369b0fdbc7ce43`，tree `89402fe00ff0d5f663a68dd29fc9ceb3afdd5a8d`；输入蓝图 `a13c9f2d7ed4fc0836b5b3a44d5cb97a5f6b0a39`。本片按计划 §6 落地显式学习请求、同 Action executor 的内部 TRAINING permit、QuickJS 程序与实际结果视图。生产问题结果继续由已完成的 baseline 产生。本片不提前实现保护留出、slot 激活或自主调度。
+
+关联分母冻结为 T03 实际 guest/IPC/资源/打包运行与既有 bounded child 回归、T08 本片生成内容的删除/撤权/取消/恢复/便携分类、T10 学习请求与只读预览；D05 禁止 Node eval/vm/shell/任意 host 能力。本片必要的 CAPABILITY_BUILD typed prompt/schema 与模型配置检查沿现役模型 transport。全量根门禁仍只在 P6-07 执行。
+
+已精确安装 `quickjs-emscripten-core@0.32.0` 与 `@jitl/quickjs-wasmfile-release-sync@0.32.0`；读取官方仓库与安装包 API 源码。依赖安装不是运行器验收。必须删除的旧路径：现役没有生成程序执行路径，因此不建临时 direct execute API、第二 spawn 或训练 artifact 的生产 Source writer；最终以真实 import graph/消费者和检索归零核验。
+
+### 02A 已取得的运行器相关证据（仍在施工）
+
+- 真实 pinned QuickJS guest 31/31、真实 IPC/资源集成 10/10、既有 bounded-child STDIO 回归 10/10，共 51 PASS；日志 `/tmp/sapilume-p6-02a-runtime-tests.log`。包含 getter/toJSON/intrinsics 覆盖、非 JSON 值、Promise/pending job、OOM、栈溢出、deadline、取消和 quiescence。
+- 首轮栈攻击暴露 V8 宿主默认栈先于 QuickJS 512KiB guard 溢出，随后释放 runtime 断言失败。修复可信 Node child 的宿主栈配置，使 guest guard 先触发；未降低 guest 分母、跳过释放或吞掉断言。首轮失败日志 `/tmp/sapilume-p6-02a-runtime-errors.log`，同分母复验见上述日志。
+- 实际 Mac child 分配并触碰 300MiB，固定 `/bin/ps` 观察 RSS 越过 256MiB 后 ≤500ms 终止、PID 不存活；另有两次观测失败的 typed termination。该结果只覆盖本机 Mac ARM64。Windows runtime 未准入，未创建 VM。
+- 实际稳定 app generation 中的可信 child 和 WASM 清单/哈希已验证；仅复制打包文件到隔离目录、cwd `/`、无外部 node_modules/PATH 的执行 1/1 PASS；关联 database integrity 6 PASS/3 Windows SKIP。日志 `/tmp/sapilume-p6-02a-packaged-runtime-tests.log`。
+- 本片已新增0054最小学习/训练 schema，并接入既有 EV programme/work/model attempt/预算及唯一 Action executor；尚未完成本片纵链、UI、删除/恢复和分类的最终复验，不能据此标记02A完成或L2资格。
 
 ## P6-00 基线与评价准备（2026-10-01）
 
@@ -147,3 +163,55 @@ D01/D02：Workshop union 是真实 command/problem/execution，无伪 Run、Agen
 本片没有运行 P6-07 的完整根 test/performance/coverage/platform 分母。真实 P6 模型收益、长期真实使用和 Windows 仍未验证；这些不由本片工程 PASS 代签。下一步直接进入 P6-02A 的真实 QuickJS 训练预览。
 
 提交前静态收口：150个变更源码按现役生产/验证尺寸规则全部通过；scoped format/lint通过，生产依赖图无环，diff whitespace零。恢复分类8/8反例通过，201对象/247索引或触发器；之前246断言遗漏恢复的 immutable retrieval trace trigger，已改为实际247。状态/入口/性能命令计划及构建合同57 PASS / 1 Windows条件SKIP；新增P6性能叶同时加入现役Windows串行计划，未减少旧分母。E2E类型检查通过，配置卡关联复测31/31通过；只抽出实际profile facts展示组件，删除旧嵌套展示代码。SQL换行后的Action生命周期/便携/迁移16/16通过。蓝图的P6分类补充沿同一分类校验器与P5继承条款核对，不复制旧设计。
+
+## P6-02A 工程退出核对（2026-10-02）
+
+本片输入产品/蓝图为上述 C1/B2；实际 migration `0054_p6_capability_training.sql`，活动 schema `0001—0054`，Connector v15。Workshop 的唯一显式学习命令保存 exact USER 目标与来源 cut，经现役 EV work/model attempts/额度、CAPABILITY_BUILD typed builder/transport 生成 immutable manifest/原字节程序/view，再以 EV opaque TRAINING permit 调用同一 Action executor 和真实 pinned QuickJS。改进页只读未合格预览，刷新不重发；没有训练工件进入生产 Source、episode 或 Context。
+
+### 关联审核与原 owner 修复
+
+- QuickJS 宿主/guest 栈边界、JSON 字节与结构、serializer intrinsics、IPC 单响应、RSS/观测失败、取消/退出确认全部由真实 child 行为核验。无法确认 child 终止时明确 TERMINATION_UNCONFIRMED 并关闭 runtime 准入，不重试。
+- SE revision 是开放字符串身份；移除误设 UUID 的新 decoder 限制。manifest 使用 CANONICAL_JSON_V1 支持合法负数/小数，程序 hash 仍是 UTF-8 原字节；实际时延/RSS统计不用非负整数 SCJ1。冻结 profile 用现役 canonical snapshot 比较，消除对象键顺序造成的假 PROFILE_CHANGED。
+- 原 EV model attempt owner 对迟到取消费用只结算一次且保留 UNKNOWN，不复活候选。RESERVED 重启后计入真实 ordinal，再开新未发送 attempt；SENT 恢复 UNKNOWN 永不重放。预算容量沿唯一原方法，不重复 count。
+- exact 当前删除记录优先于旧备份：EV 恢复清除相关程序正文、解释和 lineage 正文引用，保留必要无内容失效及费用事实。原模型恢复 writer 改为按 ID 协调 current authority 与 retired archive shell，修复 DELETE-ALL 被历史 attempt FK 拒绝的问题，不造第二恢复路径。
+- 删除 direct/生成来源的扁平祖先都使 body/artifact 清除；同 Action 停止在途 child，清理按有界 quantum。读取在清理前即隐藏失效内容，期满预览不可见；取消、撤权和删除语义分别核验。
+- 原 current-schema/upgrade/portable 的静态 ledger、target 类别数与 rebuilt column/trigger 断言按真实 0054 更新；保留历史 rollback 分母。首次最终 portable cohort 中旧 DISCARD=50 失败已修为实际55并复验，不降低门槛。
+- 唯一 UC 模型预览 service 与配置卡操作按实际 purpose 共享 builder/schema/transport；旧 service 与重复操作代码删除。Action row decode/read projection 移到实际 read owner、模型恢复协调移到实际 helper，旧实现移除；不是保留转发 wrapper。
+
+### 最终关联分母
+
+| 关联验证 | 实际结果 |
+| --- | --- |
+| 学习纵链、manifest、Action/HTTP 及全当前 schema migration cohort | 125 PASS / 6 既有平台条件 SKIP，39 files |
+| QuickJS guest、guest serializer、IPC/资源与原 bounded STDIO | 53/53 PASS；实际2秒 deadline约2076ms，早于父5秒终止 |
+| 真实 Core restart/backup/delete-model-route 与原 Action、current-schema/upgrade 复验 | 47 PASS / 6 SKIP |
+| 离线打包 child/WASM、完整 portable/empty-target/materializer、原 EV guidance/cleanup | 首轮47 PASS/1旧数量FAIL/3 Windows SKIP；该13项 empty-target 及17项原费用 owner 最终30/30 PASS，其余未改且通过 |
+| 恢复分类及反例 | 8/8 PASS；206 objects / 257 indexes-triggers |
+| Control Center 问题/生成view/模型用途与配置 editor | 47/47 PASS |
+| 真实浏览器02A纵链＋01回归、刷新、exact Source inspector、axe/layout | 2/2 PASS；截图已检查 |
+| M04 三个实际生产变异 | host callback、移除 guest deadline、放大 guest serialization bound 全被实际行为杀死；各 baseline 通过，编译错误不计杀 |
+| 变更源码现役尺寸规则/format/lint | 109源码/67生产lint全部PASS；diff whitespace零 |
+| 生产 import graph、Core及E2E类型、关联Core/Web构建 | PASS；graph2/2，startup455722 raw/142894 gzip，原预算未改 |
+
+D05/D06归零：生成程序仅由 QuickJS guest 执行；adapter没有 Node eval/vm/shell 或第二 spawn/kill，原 bounded-child supervisor 唯一负责进程/IPC/资源生命周期。学习 route 不能接受代码、TRAIN用途或直接执行命令；无 production artifact writer。ResultViewSpec 按输出 schema 验证只读指针、React文本渲染、受控证据别名和50行分页，没有任意HTML/导航/授权控件。
+
+当前 runtime 只准入本机 macOS ARM64；Windows 尚未验证且未准入。工程 provider 是明确合成响应，真实模型自主创造能力与 L2 独立收益为 NOT_RUN；短片段静态检查不构成无记忆或泛化证明。没有运行 P6-07 的完整根 test/performance/coverage/platform 门。下一步按计划进入02B的保护协议、gap、slot/UC选择、评价与显式激活。
+
+关联日志 SHA-256（含首次红项日志，避免掩盖历史失败）：
+
+- `sapilume-p6-02a-final-owner-closure.log`：`1a23fbebe22b2080e81cc0802274d1a0cf90d4ac28d58cd4c6aaf85b1e0564b2`
+- `sapilume-p6-02a-final-runtime-tests.log`：`2dd94b9ea54b0f3b4a7def32cd216c074fc28f05de558bb2da453f859976b382`
+- `sapilume-p6-02a-final-restore-schema-tests.log`：`22bf682118989909179cf46b5afe279a46dc3c281d8ec48258d760014e72ecff`
+- `sapilume-p6-02a-final-packaging-owner-regression.log`：`6aaad4a296731927d6c0c4b2e358665e81022415962f7cf90986e77551959358`
+- `sapilume-p6-02a-final-empty-billing-tests.log`：`7aaaf5ac89f99742d8b193412664355676bbefc5427e0ce9426122d8b8ccdce6`
+- `sapilume-p6-02a-final-classification-tests.log`：`f303edc1c5ea8916074574819f624043db6062df361900b77af75aec8c302863`
+- `sapilume-p6-02a-final-ui-tests.log`：`ba510c36b788763ee82903b011d4c324ca3f7905b2852bb7e2ac7451a4d266f2`
+- `sapilume-p6-02a-browser-tests.log`：`9f3de18362a576f46fe32b2f0fe08540ea40e6f40367942a5adf9928e7cb81e8`
+- `sapilume-p6-02a-m04-mutations.log`：`da2162a5a0a19ebcea120503bdf97c58eda7d19ee90af60aca9e8ae164efa469`
+- `sapilume-p6-02a-import-graph.log`：`87e9753a35f1739d8a0f2ac8cfea9d250208ffbafb3bb9d2e746a559917750b2`
+- `sapilume-p6-02a-scoped-format.log`：`0eb7fdf4562681a2e68a368f5683a9fbbdf669f361e9fef03047c03c135cce39`
+- `sapilume-p6-02a-scoped-lint.log`：`2d875a1e2cc0aa08a389500e7c79de1cb7455714d46a3abcd370b93c600526da`
+- `sapilume-p6-02a-final-core-typecheck.log`：`352d3afbb46172acd48564088d02dcd4891f3f8e0994b281bce786580ab48d2f`
+- `sapilume-p6-02a-final-e2e-typecheck.log`：`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
+- `sapilume-p6-02a-final-core-build.log`：`814df75cf1379e7f485d854b6d9a3e54de71e34c0e353139ac3209ab90e31901`
+- `sapilume-p6-02a-final-ui-build.log`：`4217ecfe5193ef762fb5055128fe1717de169dcb8563694c116158a5c0830cb0`

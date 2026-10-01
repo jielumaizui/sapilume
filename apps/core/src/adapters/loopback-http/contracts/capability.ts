@@ -49,3 +49,45 @@ export type ProblemDetail = z.infer<typeof ProblemDetailSchema>;
 export type CapabilityStatus = z.infer<typeof CapabilityStatusSchema>;
 
 export { ProblemAnalysisResultSchema } from '../../../modules/action/problem-analysis-model.js';
+
+export { ResultViewSpecSchema, resultValueAtPointer } from '../../../modules/action/result-view.js';
+export type { ResultViewSpec } from '../../../modules/action/result-view.js';
+import { ResultViewSpecSchema } from '../../../modules/action/result-view.js';
+export const CapabilityLearningViewSchema = z
+  .object({
+    learningAttemptId: z.string().uuid(),
+    problemId: z.string().uuid(),
+    state: z.enum(['BUILDING', 'TRAINING', 'PREVIEW_READY', 'REJECTED', 'FAILED', 'INVALIDATED', 'CANCELLED', 'INTERRUPTED_UNKNOWN']),
+    revision: z.number().int().positive(),
+    reasonCode: z.string().nullable(),
+    explanation: z.string().nullable(),
+    createdAtMs: z.number().int().nonnegative(),
+    updatedAtMs: z.number().int().nonnegative(),
+    qualification: z.literal('UNQUALIFIED'),
+    preview: z
+      .object({
+        capabilityRevisionId: z.string().uuid(),
+        title: z.string().max(160),
+        changeExplanation: z.string().max(1600),
+        view: ResultViewSpecSchema,
+        output: z.unknown(),
+        evidenceRefs: z.array(ProblemSourceRefSchema.extend({ sourceGeneration: z.number().int().positive() }).strict()).max(22),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type CapabilityLearningView = z.infer<typeof CapabilityLearningViewSchema>;
+export const CapabilityBuildPreviewSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('BUILT'),
+      title: z.string().max(160),
+      changeExplanation: z.string().max(1600),
+      nodeCount: z.number().int().min(3).max(12),
+      programCount: z.number().int().min(1).max(4),
+    })
+    .strict(),
+  z.object({ kind: z.literal('INSUFFICIENT_INPUT'), reason: z.string().max(1600), question: z.string().max(800) }).strict(),
+  z.object({ kind: z.literal('NO_NEW_CAPABILITY'), reason: z.string().max(1600) }).strict(),
+]);

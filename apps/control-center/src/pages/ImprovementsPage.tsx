@@ -1,3 +1,4 @@
+import { CapabilityLearningDetail } from './CapabilityLearningDetail';
 import type {
   EvolutionEvaluationCreateCommand,
   EvolutionEvaluationDetailResponse,
@@ -48,6 +49,9 @@ export default function ImprovementsPage(props: PageEntryProps) {
 function ImprovementsSessionPage({ eyebrow, title, displayTitle, linkedEvaluationId }: PageEntryProps & { linkedEvaluationId: string | null }) {
   const { session, refresh } = useSession();
   const locale = session?.userControl.locale ?? 'en';
+  const location = useLocation();
+  const requestedLearning = new URLSearchParams(location.search).get('learning');
+  const learningId = requestedLearning !== null && /^[0-9a-f-]{36}$/iu.test(requestedLearning) ? requestedLearning : null;
   const label = (key: Parameters<typeof evolutionText>[0]) => evolutionText(key, locale);
   const stateLabel = (state: string) => (state in stateKey ? label(stateKey[state as keyof typeof stateKey]) : state);
   const [overview, setOverview] = useState<EvolutionOverviewResponse | null>(null);
@@ -292,6 +296,7 @@ function ImprovementsSessionPage({ eyebrow, title, displayTitle, linkedEvaluatio
   return (
     <div className={primitives.pageStack} data-page-stack>
       <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={label('description')} />
+      {learningId === null ? null : <CapabilityLearningDetail key={learningId} id={learningId} locale={locale} />}
       {loading && overview === null ? <p role="status">{label('loading')}</p> : null}
       {loadError ? (
         <p role="alert">

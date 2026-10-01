@@ -31,6 +31,7 @@ export function buildOwnerWorkRunner(input: {
   readonly cognitionVectorGeneration: CognitionVectorGeneration;
   readonly context: Context;
   readonly action: Action;
+  readonly capabilityLearning: import('../modules/evolution/capability-learning.js').CapabilityLearning;
   readonly evolution: Evolution;
   readonly dataLifecycle: DataLifecycle;
   readonly lexicalIndex: CognitionLexicalIndex;
@@ -53,6 +54,7 @@ export function buildOwnerWorkRunner(input: {
   ownerWorkRegistry.register(input.cognitionQuality);
   ownerWorkRegistry.register(input.cognitionVectorGeneration);
   ownerWorkRegistry.register(input.evolution.modelWork());
+  ownerWorkRegistry.register(input.capabilityLearning);
   ownerWorkRegistry.register(input.context);
   ownerWorkRegistry.register(input.action.work('MODEL'));
   ownerWorkRegistry.register(input.action.work('MAINTENANCE'));

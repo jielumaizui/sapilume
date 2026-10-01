@@ -94,13 +94,14 @@
     }
   },
   "scripts": {
-    "build": "node ../../scripts/clean-generated-output.mjs apps/core/dist && tsc -p tsconfig.json && node ../../scripts/build-office-worker.mjs && node ../../scripts/build-stable-launcher.mjs",
+    "build": "node ../../scripts/clean-generated-output.mjs apps/core/dist && tsc -p tsconfig.json && node ../../scripts/build-capability-runtime.mjs && node ../../scripts/build-office-worker.mjs && node ../../scripts/build-stable-launcher.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.stable-launcher.json && tsc -p tsconfig.test.json && tsc -p tsconfig.performance.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage --maxWorkers=2"
   },
   "dependencies": {
     "@fastify/multipart": "^9.4.0",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@sapilume/agent-connector-bridge": "workspace:*",
     "@sapilume/contracts": "workspace:*",
     "better-sqlite3": "13.0.3",
@@ -109,6 +110,7 @@
     "jszip": "3.10.1",
     "linkedom": "0.18.13",
     "pdfjs-dist": "6.2.108",
+    "quickjs-emscripten-core": "0.32.0",
     "smol-toml": "1.8.0",
     "sqlite-vec": "0.1.9",
     "zod": "^4.4.3"

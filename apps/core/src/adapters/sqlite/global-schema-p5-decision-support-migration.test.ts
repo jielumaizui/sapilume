@@ -21,8 +21,8 @@ function databaseAtVersion44() {
 describe('migration 0045 P5 decision support owner boundaries', () => {
   it('adds only the UserControl reservation and Context Pack/render tables with constrained identities', () => {
     const database = databaseAtVersion44();
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([45, 46, 47, 48, 49, 50, 51, 52, 53]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 53 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([45, 46, 47, 48, 49, 50, 51, 52, 53, 54]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 54 });
     expect(
       database
         .all<{ name: string }>(

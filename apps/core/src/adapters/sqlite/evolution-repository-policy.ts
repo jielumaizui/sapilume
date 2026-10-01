@@ -15,6 +15,14 @@ export class SqliteEvolutionRepositoryPolicy {
     protected readonly settings: EvolutionConfiguration,
   ) {}
 
+  reserveCandidateSlot(): void {
+    const count =
+      this.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ev_candidates AS candidate
+      LEFT JOIN ev_capability_bodies AS body ON body.candidate_id = candidate.candidate_id
+      WHERE candidate.target != 'TASK_CAPABILITY_V1' OR body.content_state = 'AVAILABLE'`)?.count ?? 0;
+    if (count >= 200) throw new EvolutionCapacityExceeded('EVOLUTION_CANDIDATE_CAPACITY');
+  }
+
   protected reserveEvaluationSlot(): void {
     const count = this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_evaluations')?.count ?? 0;
     if (count >= 100) throw new EvolutionCapacityExceeded('EVOLUTION_EVALUATION_CAPACITY');

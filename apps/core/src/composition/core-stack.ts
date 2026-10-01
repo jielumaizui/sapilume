@@ -133,6 +133,7 @@ function buildAgentGateway(input: {
 function prepareOwnerWork(input: {
   readonly dataLifecycle: DataLifecycle;
   readonly actionStore: SqliteActionExecutionStore;
+  readonly capabilityLearning: import('../modules/evolution/capability-learning.js').CapabilityLearning;
   readonly problems: SqliteCognitionProblemStore;
   readonly context: Context;
   readonly evolution: Evolution;
@@ -150,7 +151,7 @@ function prepareOwnerWork(input: {
   readonly externalEvidenceSearchWork: ExternalEvidenceSearchWork;
 }): void {
   input.dataLifecycle.attachSourceDeletion({
-    participants: [input.evolution, input.context, input.actionStore, input.problems, input.sourceEvidence],
+    participants: [input.evolution, input.capabilityLearning, input.context, input.actionStore, input.problems, input.sourceEvidence],
     retryPolicy: input.retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     onTerminalFailure: (failure) => {
@@ -278,14 +279,13 @@ function createModelCredentialCleanup(
 }
 
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
-  const database = deps.database;
+  const { database, readModelPublication } = deps;
   const contextRepository = new SqliteContextRepository(database);
   contextRepository.recoverInterruptedModelCalls(Date.now());
   const installations = new SqliteInstallationRepository(database);
   const settings = new SqliteSettingsRepository(database);
   const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
   const modelProfileRepository = new SqliteModelProfileRepository(database);
-  const readModelPublication = deps.readModelPublication;
   const readModelStore = new ReadModelStore(database);
   const agentCatalog = SUPPORTED_AGENT_CATALOG;
   const userControl = new UserControl(new SqliteUserControlRepository(database), modelProfileRepository, agentCatalog);
@@ -325,10 +325,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     contextRepository,
   );
-  const { cognitionAdapterFactory, problemAnalysisAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory } = buildRemoteModelAdapterFactories(
-    deps.modelTransport,
-    configurationCatalog,
-  );
+  const { capabilityBuildAdapterFactory, cognitionAdapterFactory, problemAnalysisAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory } =
+    buildRemoteModelAdapterFactories(deps.modelTransport, configurationCatalog);
   const modelCredentialCleanup = createModelCredentialCleanup(modelProfileRepository, deps.credentials, durableRetryPolicy, needsAttention);
   // Rebuildable Support FTS; its late-bound projection source is Cognition.
   const lexicalStore = new SqliteCognitionLexicalStore(database);
@@ -539,6 +537,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     modelTransport: deps.modelTransport,
     cognitionAdapterFactory,
     problemAnalysisAdapterFactory,
+    capabilityBuildAdapterFactory,
     embeddingAdapterFactory,
     rerankerAdapterFactory,
   });
@@ -555,7 +554,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     judgmentFeedback: new JudgmentFeedbackObserver(agentRuntime, context, judgmentSignals, p5Settings, judgmentReviews, evolution),
     judgmentReviews,
   });
-  const { problems, actionStore, action, capabilityCommands } = buildCapabilityStack({
+  const { problems, actionStore, action, capabilityCommands, capabilityLearning, capabilityRuntime } = buildCapabilityStack({
     database,
     readModelStore,
     dataLifecycle,
@@ -567,6 +566,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     credentials: deps.credentials,
     modelTransport: deps.modelTransport,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    evolutionRepository,
+    evolutionConfiguration,
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
@@ -623,6 +624,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   prepareOwnerWork({
     dataLifecycle,
     actionStore,
+    capabilityLearning,
     problems,
     context,
     evolution,
@@ -667,6 +669,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognitionVectorGeneration,
     context,
     action,
+    capabilityLearning,
     evolution,
     dataLifecycle,
     lexicalIndex,
@@ -708,6 +711,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     humanReadableExport,
     context,
     officeParsePool,
+    capabilityRuntime,
   });
   const stack: CoreStack = {
     db: database,
@@ -738,6 +742,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     evolution,
     runFeedback,
     capabilityCommands,
+    capabilityLearning,
     action,
     cognition,
     judgmentStandards,

@@ -217,6 +217,7 @@ export class CapabilityCommands {
         throw new Error('CAPABILITY_EXECUTION_DENIED');
       const acceptedAtMs = Date.now();
       const execution = actions.accept({
+        purpose: 'TASK',
         executionId,
         invocationId: randomUUID(),
         userId,

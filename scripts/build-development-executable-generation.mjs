@@ -140,6 +140,7 @@ const generationPathsPlugin = {
           export const databaseBackupEntrypoint = join(corePackageDir, 'core', 'database-backup-entry.js');
           export const databaseCheckpointEntrypoint = join(corePackageDir, 'core', 'database-checkpoint-entry.js');
           export const databaseIntegrityEntrypoint = join(corePackageDir, 'core', 'database-integrity-entry.js');
+          export const capabilityRuntimeEntrypoint = join(corePackageDir, 'core', 'capability-runtime', 'quickjs-child-entry.js');
           export const codexPluginTemplatesDir = join(corePackageDir, 'agent-assets', 'codex-marketplace');
           export const defaultCodexBridgeMainPath = join(corePackageDir, 'agent-assets', 'codex-connector', 'main.js');
           export const defaultClaudeCodeBridgeMainPath = join(corePackageDir, 'agent-assets', 'claude-code-connector', 'main.js');
@@ -252,6 +253,12 @@ try {
   };
   writeFileSync(join(stagingRoot, 'candidate', 'migration-plan.scj1'), canonicalModule.canonicalJsonScj1(candidateMigrationPlan), { mode: 0o600, flag: 'wx' });
   await bundle(join(coreRoot, 'src', 'main.ts'), join(stagingRoot, 'core', 'main.mjs'), '../native', [generationPathsPlugin], true);
+  await bundle(
+    join(coreRoot, 'src', 'adapters', 'capability-runtime', 'quickjs-child-entry.ts'),
+    join(stagingRoot, 'core', 'capability-runtime', 'quickjs-child-entry.js'),
+    '../../native',
+  );
+  copyRegular(requireFromCore.resolve('@jitl/quickjs-wasmfile-release-sync/wasm'), join(stagingRoot, 'core', 'capability-runtime', 'quickjs.wasm'));
   await bundle(
     join(coreRoot, 'src', 'modules', 'context', 'worker', 'context-worker-entry.ts'),
     join(stagingRoot, 'core', 'worker', 'context-worker-entry.js'),

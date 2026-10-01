@@ -10,7 +10,7 @@ export const ActionExecutionSchema = z
     requestId: z.string().min(1),
     revision: z.number().int().positive(),
     state: z.enum(['ACCEPTED', 'RUNNING', 'WAITING_OBSERVATION', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'INVALIDATED', 'INTERRUPTED_UNKNOWN']),
-    stepCursor: z.number().int().min(1).max(6),
+    stepCursor: z.number().int().min(1).max(12),
     outcomeState: z.enum(['SATISFIED', 'UNSATISFIED', 'UNKNOWN']),
     outputSourceId: z.string().nullable(),
     outputSourceRevisionId: z.string().nullable(),

@@ -86,6 +86,7 @@ export interface CoreStackLifecycleFactoryInput {
   readonly context: AsyncClosable;
   readonly officeParsePool: AsyncClosable;
   readonly cliProcesses: AsyncClosable;
+  readonly capabilityRuntime?: { quiesce(): Promise<void> };
 }
 
 export type CoreStackLifecycleFactory = (input: CoreStackLifecycleFactoryInput) => CoreStackLifecycle;
@@ -144,6 +145,7 @@ export interface CoreStack extends CoreStackLifecycle {
   evolution: Evolution;
   runFeedback: RunFeedbackCommand;
   capabilityCommands: import('../application/capability-commands.js').CapabilityCommands;
+  capabilityLearning: import('../modules/evolution/capability-learning.js').CapabilityLearning;
   action: import('../modules/action/action.js').Action;
   ownerWorkRegistry: OwnerWorkRegistry;
   durableWorkRunner: DurableWorkRunner;

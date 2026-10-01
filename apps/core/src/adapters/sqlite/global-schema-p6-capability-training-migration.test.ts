@@ -1,0 +1,154 @@
+import { copyFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
+
+const harness = createGlobalSchemaTestHarness();
+afterEach(harness.cleanup);
+const targets = [
+  'CONTEXT_SELECTION_V1',
+  'COGNITION_GUIDANCE_V1',
+  'COGNITION_RETRY_BUDGET_V1',
+  'SAPILUME_LLM_ROUTE_V1',
+  'IMPROVEMENT_NUDGE_V1',
+  'DECISION_SUPPORT_DELIVERY_V1',
+];
+
+function version53() {
+  const directory = harness.temporaryDirectory();
+  for (const name of readdirSync(defaultMigrationsDir).filter((entry) => /^\d{4}_.+\.sql$/u.test(entry) && Number(entry.slice(0, 4)) <= 53))
+    copyFileSync(join(defaultMigrationsDir, name), join(directory, name));
+  const db = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
+  expect(runMigrations(db, directory).at(-1)).toBe(53);
+  db.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");
+  db.run("INSERT INTO ev_programme (user_id, programme_id, created_at_ms, updated_at_ms) VALUES ('user-1', 'programme-1', 1, 1)");
+  db.run(`INSERT INTO uc_cognition_model_profiles (profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json, limits_json,
+  state, generation, created_at_ms, updated_at_ms)
+    VALUES ('profile', 'LLM', 'OPENAI_COMPATIBLE', 'https://models.example.test/v1/chat/completions', 'synthetic', '{}', '{}', 'candidate', 1, 1, 1)`);
+  for (const [index, target] of targets.entries()) {
+    const id = String(index);
+    db.run(
+      `INSERT INTO ev_candidates (candidate_id, programme_id, target, bundle_json, payload_digest, training_evaluation_id, prediction_json,
+      rationale_code, binding_json, producer_version, created_at_ms, proposal_expires_at_ms)
+      VALUES (?, 'programme-1', ?, '{}', ?, ?, '{}', 'historical', '{}', 'V1', 1, 1000)`,
+      `candidate-${id}`,
+      target,
+      'a'.repeat(64),
+      `evaluation-${id}`,
+    );
+    db.run(
+      `INSERT INTO ev_evaluations (evaluation_id, programme_id, mode, intent, target, candidate_id, state, metric_version, valid_until_ms,
+      restore_epoch, activation_precondition_json, execution_binding_json, input_validity_json, created_at_ms, updated_at_ms)
+      VALUES (?, 'programme-1', 'OFFLINE', 'NEW_CANDIDATE', ?, ?, 'PASS', 'V1', 1000, 0, '{}', '{}', '{}', 1, 1)`,
+      `evaluation-${id}`,
+      target,
+      `candidate-${id}`,
+    );
+    db.run(
+      `INSERT INTO ev_work (work_id, evaluation_id, kind, state, next_due_at_ms, created_at_ms) VALUES (?, ?, 'EVALUATION', 'COMPLETED', 1, 1)`,
+      `work-${id}`,
+      `evaluation-${id}`,
+    );
+    db.run(
+      `INSERT INTO ev_model_attempts (attempt_id, work_id, unit_key, arm, call_kind, ordinal, profile_id, profile_generation,
+      destination_fingerprint, budget_revision, budget_day, state, input_tokens, output_tokens, latency_ms, reserved_at_ms, sent_at_ms,
+      settled_at_ms)
+      VALUES (?, ?, 'unit', 'PROPOSAL', 'GUIDANCE_PROPOSAL', 1, 'profile', 1, 'destination', 1, '2026-10-01', 'COMPLETED', ?, 40, 0.5, 1, 2, 3)`,
+      `attempt-${id}`,
+      `work-${id}`,
+      index + 1,
+    );
+  }
+  const body = Buffer.from('Historical goal');
+  const hash = createHash('sha256').update(body).digest('hex');
+  db.run(
+    `INSERT INTO se_sources (source_id, user_id, source_kind, stable_origin_key, source_generation, lifecycle_state, created_at_ms)
+    VALUES ('source', 'user-1', 'USER_COMMAND', ?, 1, 'ACTIVE', 1)`,
+    Buffer.from('origin'),
+  );
+  db.run('INSERT INTO se_content_objects VALUES (?, ?, ?, ?, ?, NULL)', 'content', hash, body.length, body, 1);
+  db.run(`INSERT INTO se_source_revisions (source_revision_id, source_id, revision_seq, revision_kind, completeness, content_id,
+  permission_generation_observed, deletion_generation_observed, committed_at_ms)
+    VALUES ('revision', 'source', 1, 'USER_COMMAND_RECORDED', 'COMPLETE', 'content', 1, 0, 1)`);
+  db.run(`INSERT INTO se_evidence (evidence_id, source_revision_id, role, fragment_ordinal, created_at_ms) VALUES ('evidence', 'revision', 'USER', 0, 1)`);
+  db.run(
+    `INSERT INTO se_evidence_spans (evidence_span_id, evidence_id, start_utf8_byte, end_utf8_byte, quote_sha256, line_start, line_end, created_at_ms)
+    VALUES ('span', 'evidence', 0, ?, ?, 1, 1, 1)`,
+    body.length,
+    hash,
+  );
+  db.run(`INSERT INTO se_user_command_receipts (command_id, typed_kind, source_id, source_revision_id, evidence_span_id, created_at_ms)
+    VALUES ('command', 'PLAIN', 'source', 'revision', 'span', 1)`);
+  db.run(`INSERT INTO cg_problem_threads (problem_id, user_id, command_id, revision, status, created_at_ms, updated_at_ms)
+    VALUES ('problem', 'user-1', 'command', 1, 'CLOSED', 1, 2)`);
+  db.run(
+    `INSERT INTO ac_executions (execution_id, invocation_id, user_id, problem_id, caller_key, request_id, payload_digest, origin_kind, method_kind,
+    method_version, method_digest, graph_json, budget_json, input_cut_json, input_cut_digest, restore_epoch, due_at_ms, permission_id,
+    permission_generation, deletion_generation, revision, state, step_cursor, outcome_state, created_at_ms, updated_at_ms, terminal_at_ms)
+    VALUES ('execution', 'invocation', 'user-1', 'problem', 'WORKSHOP', 'action-request', ?, 'WORKSHOP', 'BUILTIN_BASELINE', 'PROBLEM_ANALYSIS_V1',
+    ?, '[]', '{}', '{}', ?, 0, 1, 'permission', 1, 0, 2, 'FAILED', 4, 'UNKNOWN', 1, 2, 2)`,
+    'a'.repeat(64),
+    'b'.repeat(64),
+    'c'.repeat(64),
+  );
+  db.run(
+    `INSERT INTO ac_execution_steps (execution_id, node_id, attempt_no, state, input_digest, created_at_ms, updated_at_ms)
+    VALUES ('execution', 4, 1, 'FAILED', ?, 1, 2)`,
+    'c'.repeat(64),
+  );
+  return db;
+}
+
+function snapshot(db: ReturnType<typeof version53>) {
+  return Object.fromEntries(
+    ['ev_candidates', 'ev_evaluations', 'ev_work', 'ev_model_attempts', 'ac_executions', 'ac_execution_steps'].map((table) => [
+      table,
+      db.all(`SELECT * FROM ${table} ORDER BY 1`),
+    ]),
+  );
+}
+
+describe('P6-02A migration 0054', () => {
+  it('preserves all six historical EV targets, linked work, usage, and baseline execution while enforcing trusted training', () => {
+    const db = version53();
+    const before = snapshot(db);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54]);
+    for (const [table, rows] of Object.entries(before)) expect(db.all(`SELECT ${Object.keys(rows[0]!).join(',')} FROM ${table} ORDER BY 1`)).toEqual(rows);
+    expect(db.get('SELECT purpose, capability_revision_id, training_permit_id FROM ac_executions')).toEqual({
+      purpose: 'TASK',
+      capability_revision_id: null,
+      training_permit_id: null,
+    });
+    expect(() => db.run("UPDATE ac_executions SET purpose = 'TRAIN' WHERE execution_id = 'execution'")).toThrow();
+    expect(() => db.run("UPDATE ev_work SET kind = 'CAPABILITY_BUILD' WHERE work_id = 'work-0'")).toThrow();
+    expect(() => db.run("UPDATE ev_candidates SET target = 'TASK_CAPABILITY_V1' WHERE candidate_id = 'candidate-0'")).toThrow();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(db.all("SELECT name FROM sqlite_schema WHERE name LIKE '%v53'")).toEqual([]);
+  });
+
+  it('rolls back rebuilt tables, columns, constraints, and publication together', () => {
+    const db = version53();
+    const before = snapshot(db);
+    db.exec(
+      `CREATE TEMP TRIGGER reject_54 BEFORE UPDATE OF schema_version ON sl_schema_metadata WHEN NEW.schema_version = 54
+      BEGIN SELECT RAISE(ABORT, 'synthetic publication failure'); END`,
+    );
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow('synthetic publication failure');
+    expect(snapshot(db)).toEqual(before);
+    expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 53 });
+    expect(db.get("SELECT name FROM sqlite_schema WHERE name = 'ev_capability_bodies'")).toBeUndefined();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
+  it('rejects an unknown historical target and preserves the original app/data pair', () => {
+    const db = version53();
+    db.exec('PRAGMA ignore_check_constraints = ON');
+    db.run("UPDATE ev_candidates SET target = 'UNKNOWN_TARGET' WHERE candidate_id = 'candidate-0'");
+    db.exec('PRAGMA ignore_check_constraints = OFF');
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow();
+    expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 53 });
+    expect(db.get("SELECT target FROM ev_candidates WHERE candidate_id = 'candidate-0'")).toEqual({ target: 'UNKNOWN_TARGET' });
+    expect(db.get("SELECT name FROM sqlite_schema WHERE name = 'ev_capability_bodies'")).toBeUndefined();
+  });
+});

@@ -14,6 +14,7 @@ export const defaultControlCenterUiDir = join(repoRootDir, 'apps', 'control-cent
 export const databaseBackupEntrypoint = join(corePackageDir, 'dist', 'adapters', 'sqlite', 'database-backup-entry.js');
 export const databaseCheckpointEntrypoint = join(corePackageDir, 'dist', 'adapters', 'sqlite', 'database-checkpoint-entry.js');
 export const databaseIntegrityEntrypoint = join(corePackageDir, 'dist', 'adapters', 'sqlite', 'database-integrity-entry.js');
+export const capabilityRuntimeEntrypoint = join(corePackageDir, 'dist', 'adapters', 'capability-runtime', 'quickjs-child-entry.js');
 export const codexPluginTemplatesDir = join(repoRootDir, 'integrations', 'codex-marketplace');
 export const defaultCodexBridgeMainPath = join(repoRootDir, 'apps', 'codex-connector', 'dist', 'main.js');
 export const defaultClaudeCodeBridgeMainPath = join(repoRootDir, 'apps', 'claude-code-connector', 'dist', 'main.js');

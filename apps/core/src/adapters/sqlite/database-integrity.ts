@@ -43,5 +43,7 @@ export async function databaseFileIntegrityOk(filePath: string, options: Databas
   if (result.status === 'SPAWN_FAILED') throw new Error('SQLITE_INTEGRITY_CHECK_SPAWN_FAILED');
   if (result.status === 'TIMEOUT_TERMINATED') throw new Error('SQLITE_INTEGRITY_CHECK_TIMEOUT');
   if (result.status === 'OUTPUT_LIMIT_TERMINATED') throw new Error(`SQLITE_INTEGRITY_CHECK_OUTPUT_LIMIT: ${result.stream}`);
-  throw new Error(`SQLITE_INTEGRITY_CHECK_TERMINATION_UNCONFIRMED: ${result.reason}`);
+  if (result.status === 'STREAM_FAILED') throw new Error(`SQLITE_INTEGRITY_CHECK_STREAM_FAILED: ${result.stream}`);
+  if (result.status === 'TERMINATION_UNCONFIRMED') throw new Error(`SQLITE_INTEGRITY_CHECK_TERMINATION_UNCONFIRMED: ${result.reason}`);
+  throw new Error(`SQLITE_INTEGRITY_CHECK_${result.status}`);
 }

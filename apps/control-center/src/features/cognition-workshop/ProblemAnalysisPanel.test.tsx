@@ -3,7 +3,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProblemAnalysisPanel } from './ProblemAnalysisPanel';
+vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
 const client = vi.hoisted(() => ({
+  learn: vi.fn(),
   problems: vi.fn(),
   problem: vi.fn(),
   status: vi.fn(),

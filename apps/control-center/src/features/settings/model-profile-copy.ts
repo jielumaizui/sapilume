@@ -43,7 +43,8 @@ export type GrantPurpose =
   | 'RERANK'
   | 'EVOLUTION_PROPOSAL'
   | 'EVOLUTION_EVALUATION'
-  | 'PROBLEM_ANALYSIS';
+  | 'PROBLEM_ANALYSIS'
+  | 'CAPABILITY_BUILD';
 
 export const REMOTE_GRANTS = {
   LLM: [
@@ -89,6 +90,7 @@ export const REMOTE_GRANTS = {
       action: 'problemGrantAction',
       testId: 'problem-analysis-grant-required',
     },
+    { purpose: 'CAPABILITY_BUILD', required: 'buildGrantRequired', action: 'buildGrantAction', testId: 'capability-build-grant-required' },
   ],
   EMBEDDING: [
     {

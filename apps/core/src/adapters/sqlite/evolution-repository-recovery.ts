@@ -2,6 +2,14 @@ import { SqliteEvolutionRepositoryDecisionSupport } from './evolution-repository
 
 export class SqliteEvolutionRepositoryRecovery extends SqliteEvolutionRepositoryDecisionSupport {
   retireForRestore(nowMs: number): void {
+    const deletedLearning = `SELECT DISTINCT dependency.learning_attempt_id FROM ev_learning_source_refs AS dependency
+      JOIN se_sources AS source ON source.source_id = dependency.source_id WHERE source.lifecycle_state <> 'ACTIVE'`;
+    this.db.run(`UPDATE ev_capability_bodies SET manifest_json = NULL, content_state = 'CLEARED'
+      WHERE content_state = 'AVAILABLE' AND candidate_id IN (
+        SELECT candidate_id FROM ev_learning_attempts WHERE learning_attempt_id IN (${deletedLearning}))`);
+    this.db.run(`UPDATE ev_learning_attempts SET explanation = NULL, lineage_refs_json = '[]'
+      WHERE learning_attempt_id IN (${deletedLearning})`);
+    this.db.run(`DELETE FROM ev_learning_source_refs WHERE learning_attempt_id IN (${deletedLearning})`);
     const configuration = this.settings.read();
     if (configuration.enabled || configuration.remoteAttemptBudget !== 0) this.settings.configure({ enabled: false, remoteAttemptBudget: 0 });
     this.db.run(

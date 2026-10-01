@@ -4,7 +4,15 @@ export interface EvolutionAttemptIdentity {
   readonly claimToken: string;
   readonly unitKey: string;
   readonly arm: 'BASELINE' | 'CANDIDATE' | 'SHARED' | 'QUALIFICATION' | 'PROPOSAL';
-  readonly callKind: 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION' | 'GUIDANCE_PROPOSAL' | 'CG_INTERPRETATION' | 'CG_CONSOLIDATION';
+  readonly callKind:
+    | 'QUERY_EMBEDDING'
+    | 'RERANK'
+    | 'EVIDENCE_QA'
+    | 'QA_QUALIFICATION'
+    | 'GUIDANCE_PROPOSAL'
+    | 'CG_INTERPRETATION'
+    | 'CG_CONSOLIDATION'
+    | 'CAPABILITY_BUILD';
   readonly roundNo: number;
   readonly ordinal: number;
   readonly profileId: string;

@@ -1,3 +1,4 @@
+import { reconcileModelProfiles } from './backup-restore-model-profiles.js';
 import { randomUUID } from 'node:crypto';
 import type { BackupInventory } from '../../composition/backup-archive.js';
 import { parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -206,7 +207,7 @@ function reconcileIdentityAndAuthorization(
     replaceRows(db, 'uc_agent_connection_preferences', current.preferences);
     replaceRows(db, 'uc_local_agent_bindings', current.bindings);
     db.run('DELETE FROM uc_model_role_activation');
-    replaceRows(db, 'uc_cognition_model_profiles', current.modelProfiles);
+    reconcileModelProfiles(db, current.modelProfiles, now);
     replaceRows(db, 'uc_model_role_activation', current.modelRoleActivation);
     db.run('DELETE FROM dl_data_use_grants');
     for (const grant of current.dataUseGrants) {
@@ -455,6 +456,21 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     now,
   );
   db.run(`UPDATE cg_problem_observation_requests SET state = 'INVALIDATED', updated_at_ms = ? WHERE state = 'OPEN'`, now);
+  db.run(
+    `UPDATE ev_model_attempts SET state = CASE WHEN state = 'SENT' THEN 'UNKNOWN' ELSE 'FAILED' END,
+    settled_at_ms = coalesce(settled_at_ms, ?), error_code = 'RESTORED_EPOCH_CHANGED'
+    WHERE work_id IN (SELECT work_id FROM ev_work WHERE kind = 'CAPABILITY_BUILD') AND state IN ('RESERVED','SENT')`,
+    now,
+  );
+  db.run(`UPDATE ev_work SET state = 'FAILED', claim_token = NULL, lease_until_ms = NULL WHERE kind = 'CAPABILITY_BUILD' AND state IN ('PENDING','CLAIMED')`);
+  db.run(
+    `UPDATE ev_learning_attempts SET state = 'INVALIDATED', reason_code = 'RESTORED_EPOCH_CHANGED',
+    revision = revision + 1, updated_at_ms = ? WHERE state IN ('BUILDING','TRAINING','PREVIEW_READY','INTERRUPTED_UNKNOWN')`,
+    now,
+  );
+  db.run(`UPDATE ac_executions SET output_artifact_ref = NULL WHERE purpose = 'TRAIN'`);
+  db.run(`UPDATE ac_execution_steps SET result_ref = NULL WHERE execution_id IN (SELECT execution_id FROM ac_executions WHERE purpose = 'TRAIN')`);
+  db.run('DELETE FROM ev_training_artifacts');
   // SAPBK02 carries SQLite owner truth, not the external plaintext scratch
   // files bound to portable operations. Such rows cannot survive a restore.
   discardRestoredPortableArchiveOperations(db);

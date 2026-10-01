@@ -119,9 +119,10 @@ export const ModelProfileViewSchema = z
           'EVOLUTION_PROPOSAL',
           'EVOLUTION_EVALUATION',
           'PROBLEM_ANALYSIS',
+          'CAPABILITY_BUILD',
         ]),
       )
-      .max(9)
+      .max(10)
       .nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),

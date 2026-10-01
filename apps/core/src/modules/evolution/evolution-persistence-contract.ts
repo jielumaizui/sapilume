@@ -678,7 +678,7 @@ export interface EvolutionRepository
   beginModelQualification(workId: string, claimToken: string, progressJson: string, nowMs: number): boolean;
   advanceModelQualification(workId: string, claimToken: string, progressJson: string | null, nowMs: number): boolean;
   renewEvaluationClaim(workId: string, claimToken: string, leaseUntilMs: number): boolean;
-  evaluationClaimCurrent(workId: string, claimToken: string, nowMs: number): boolean;
+  workClaimCurrent(workId: string, claimToken: string, nowMs: number): boolean;
   saveContextUnitResult(input: {
     readonly evaluationId: string;
     readonly ordinal: number;

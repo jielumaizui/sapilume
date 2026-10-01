@@ -1,3 +1,4 @@
+import { registerCapabilityLearningRoutes } from './capability-learning-routes.js';
 import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs';
 import { extname, resolve, sep } from 'node:path';
 import fastifyMultipart from '@fastify/multipart';
@@ -271,6 +272,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerPortableRestoreRoutes(controlCenterRoutes);
   registerWorkshopRoutes(controlCenterRoutes);
   registerCapabilityRoutes(controlCenterRoutes);
+  registerCapabilityLearningRoutes(controlCenterRoutes);
   registerJudgmentRoutes(controlCenterRoutes);
   registerHiveRoutes(controlCenterRoutes);
   registerContextRoutes(controlCenterRoutes);

@@ -8,7 +8,6 @@ import {
 } from '../../modules/evolution/behavior-policy.js';
 import type { CognitionRequalificationEvidence } from '../../modules/evolution/evolution-renewal-contract.js';
 import { SqliteEvolutionRepositoryGuidanceShadow } from './evolution-repository-guidance-shadow.js';
-import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
 
 export class SqliteEvolutionRepositoryRetry extends SqliteEvolutionRepositoryGuidanceShadow {
   protected insertCognitionRequalificationUnits(evaluationId: string, startOrdinal: number, evidence: CognitionRequalificationEvidence): void {
@@ -491,8 +490,7 @@ export class SqliteEvolutionRepositoryRetry extends SqliteEvolutionRepositoryGui
 
   freezeCognitionRetryEvaluation(input: Parameters<EvolutionRepository['freezeCognitionRetryEvaluation']>[0]): void {
     this.reserveEvaluationSlot();
-    if ((this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_candidates')?.count ?? 0) >= 200)
-      throw new EvolutionCapacityExceeded('EVOLUTION_CANDIDATE_CAPACITY');
+    this.reserveCandidateSlot();
     const bundle = BehaviorPolicyBundleSchema.parse({
       ...nextBehaviorPolicyBundle(input.baselineBundle),
       cognition: { ...input.baselineBundle.cognition, maxRetryRounds: input.candidateCap },

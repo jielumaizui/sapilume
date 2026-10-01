@@ -8,7 +8,6 @@ import {
   type BehaviorPolicyBundle,
 } from '../../modules/evolution/behavior-policy.js';
 import { SqliteEvolutionRepositoryLifecycle } from './evolution-repository-lifecycle.js';
-import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
 
 export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepositoryLifecycle {
   protected nextEvaluationUnit(
@@ -51,20 +50,22 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
     };
   }
 
-  evaluationClaimCurrent(workId: string, claimToken: string, nowMs: number): boolean {
+  workClaimCurrent(workId: string, claimToken: string, nowMs: number): boolean {
     if (!this.settings.read().enabled) return false;
     return (
       this.db.get<{ count: number }>(
         `SELECT COUNT(*) AS count FROM ev_work AS work
-       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
-       JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
+       LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+       LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = work.learning_attempt_id
+       JOIN ev_programme AS programme ON programme.programme_id = COALESCE(evaluation.programme_id, learning.programme_id)
        WHERE work.work_id = ? AND work.state = 'CLAIMED' AND work.claim_token = ?
-         AND work.lease_until_ms > ? AND evaluation.valid_until_ms > ? AND
-           ((work.kind = 'PROPOSAL' AND evaluation.mode = 'OFFLINE' AND evaluation.state = 'PROPOSING') OR
+         AND work.lease_until_ms > ? AND (work.kind = 'CAPABILITY_BUILD' OR evaluation.valid_until_ms > ?) AND
+           ((work.kind = 'CAPABILITY_BUILD' AND learning.state = 'BUILDING') OR
+            (work.kind = 'PROPOSAL' AND evaluation.mode = 'OFFLINE' AND evaluation.state = 'PROPOSING') OR
             (work.kind = 'EVALUATION' AND evaluation.mode = 'OFFLINE' AND evaluation.state = 'QUEUED') OR
             (evaluation.mode = 'SHADOW' AND evaluation.state = 'AWAITING_JUDGMENT'))
-         AND evaluation.restore_epoch = (SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1)
-         AND (evaluation.mode <> 'SHADOW' OR EXISTS (
+         AND COALESCE(evaluation.restore_epoch, learning.restore_epoch) = (SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1)
+         AND (work.kind = 'CAPABILITY_BUILD' OR evaluation.mode <> 'SHADOW' OR EXISTS (
            SELECT 1 FROM ev_observations AS observation
            JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
            WHERE observation.evaluation_id = evaluation.evaluation_id
@@ -180,7 +181,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
   }
 
   guidanceProposalStep(workId: string, claimToken: string, nowMs: number) {
-    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return null;
+    if (!this.workClaimCurrent(workId, claimToken, nowMs)) return null;
     const row = this.db.get<{
       evaluationId: string;
       programmeId: string;
@@ -244,7 +245,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
     readonly nowMs: number;
   }): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      if (!this.workClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
       const evaluation = this.db.get<{ valid_until_ms: number; baseline_candidate_id: string | null }>(
         `SELECT valid_until_ms, baseline_candidate_id FROM ev_evaluations
          WHERE evaluation_id = ? AND programme_id = ? AND state = 'PROPOSING' AND target = 'COGNITION_GUIDANCE_V1'`,
@@ -266,8 +267,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
       );
       if (attempts.length === 0 || attempts.at(-1)?.state !== 'COMPLETED' || attempts.some((attempt) => !['COMPLETED', 'FAILED'].includes(attempt.state)))
         return false;
-      if ((this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_candidates')?.count ?? 0) >= 200)
-        throw new EvolutionCapacityExceeded('EVOLUTION_CANDIDATE_CAPACITY');
+      this.reserveCandidateSlot();
       const bundle = nextBehaviorPolicyBundle(BehaviorPolicyBundleSchema.parse(input.bundle));
       this.db.run(
         `INSERT INTO ev_candidates (
@@ -329,7 +329,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
     readonly nowMs: number;
   }): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      if (!this.workClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
       const unsettled = this.db.get<{ count: number }>(
         `SELECT COUNT(*) AS count FROM ev_model_attempts
          WHERE work_id = ? AND state IN ('RESERVED', 'SENT')`,
@@ -362,7 +362,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
   }
 
   cognitionEvaluationStep(workId: string, claimToken: string, nowMs: number) {
-    if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return null;
+    if (!this.workClaimCurrent(workId, claimToken, nowMs)) return null;
     const row = this.db.get<{
       evaluationId: string;
       programmeId: string;
@@ -460,7 +460,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
     readonly nowMs: number;
   }): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs) || input.roundNo >= 3) return false;
+      if (!this.workClaimCurrent(input.workId, input.claimToken, input.nowMs) || input.roundNo >= 3) return false;
       const nextStep = input.arm === 'BASELINE' ? 'CG_BASELINE' : 'CG_CANDIDATE';
       const unsettled = this.db.get<{ count: number }>(
         `SELECT COUNT(*) AS count FROM ev_model_attempts WHERE work_id = ? AND state IN ('RESERVED', 'SENT')`,
@@ -496,7 +496,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
     readonly nowMs: number;
   }): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
+      if (!this.workClaimCurrent(input.workId, input.claimToken, input.nowMs)) return false;
       if (input.resultJson === null && input.reasonCode === null) return false;
       if (input.resultJson !== null && Buffer.byteLength(input.resultJson, 'utf8') > 32_768) return false;
       const expectedStep = input.arm === 'BASELINE' ? 'CG_BASELINE' : 'CG_CANDIDATE';
@@ -614,7 +614,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
 
   settleCognitionPreviews(workId: string, claimToken: string, evaluationId: string, nowMs: number): boolean {
     return this.db.transaction(() => {
-      if (!this.evaluationClaimCurrent(workId, claimToken, nowMs)) return false;
+      if (!this.workClaimCurrent(workId, claimToken, nowMs)) return false;
       const work = this.db.get<{ next_step: string; evaluation_id: string; intent: string; target: string }>(
         `SELECT work.next_step, work.evaluation_id, evaluation.intent, evaluation.target FROM ev_work AS work
          JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id WHERE work.work_id = ?`,

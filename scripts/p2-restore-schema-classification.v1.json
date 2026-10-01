@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 53,
+  "schemaVersion": 54,
   "objects": [
     {
       "objectName": "ac_continuation_cuts",
@@ -1227,6 +1227,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "ev_capability_bodies",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "ev_command_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -1264,6 +1273,24 @@
     },
     {
       "objectName": "ev_evaluations",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_learning_attempts",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_learning_source_refs",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Evolution",
@@ -1327,6 +1354,24 @@
     },
     {
       "objectName": "ev_signals",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_training_artifacts",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "Evolution",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ev_training_permits",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Evolution",

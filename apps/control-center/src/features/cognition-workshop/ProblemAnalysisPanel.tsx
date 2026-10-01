@@ -1,3 +1,4 @@
+import { useNavigate } from 'react-router';
 import type { CapabilityStatus, ProblemDetail, ProblemSourceRef, ProblemThread } from '@sapilume/core/control-center/capability-contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { capabilityClient } from '../../api/capability-client';
@@ -9,6 +10,8 @@ import { executionIsActive } from './problem-labels';
 import styles from './problem-analysis.module.css';
 
 export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Locale; readonly revision: string }) {
+  const navigate = useNavigate();
+  const learningRequest = useRef<string | null>(null);
   const [question, setQuestion] = useState('');
   const [sourceRefs, setSourceRefs] = useState<ProblemSourceRef[]>([]);
   const [items, setItems] = useState<ProblemThread[]>([]);
@@ -57,6 +60,7 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
     setAnswer('');
     answerRequest.current = null;
     analyzeRequest.current = null;
+    learningRequest.current = null;
     setProblem(null);
     setStatus(null);
     setProblemId(id);
@@ -182,6 +186,30 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
             </button>
             <button type="button" disabled={busy} onClick={() => void command(() => readProblem(problem.problemId))}>
               {locale === 'zh' ? '刷新状态' : 'Refresh status'}
+            </button>
+            <button
+              type="button"
+              disabled={busy || problem.status === 'CLOSED' || problem.question === null}
+              onClick={() =>
+                void command(async () => {
+                  if (problem.goalSourceId === null || problem.goalSourceRevisionId === null || problem.goalEvidenceSpanId === null) return;
+                  learningRequest.current ??= crypto.randomUUID();
+                  const attempt = await capabilityClient.learn({
+                    requestId: learningRequest.current,
+                    target: {
+                      kind: 'USER_REQUEST',
+                      problemId: problem.problemId,
+                      goalEvidenceRefs: [
+                        { sourceId: problem.goalSourceId, sourceRevisionId: problem.goalSourceRevisionId, evidenceSpanId: problem.goalEvidenceSpanId },
+                      ],
+                    },
+                  });
+                  learningRequest.current = null;
+                  await navigate(`/improvements?learning=${encodeURIComponent(attempt.learningAttemptId)}`);
+                })
+              }
+            >
+              {locale === 'zh' ? '学习新方法 · 训练预览' : 'Learn a method · training preview'}
             </button>
             {status === null || !['ACCEPTED', 'RUNNING', 'WAITING_OBSERVATION', 'INTERRUPTED_UNKNOWN'].includes(status.state) ? null : (
               <button

@@ -21,6 +21,7 @@ export function createCoreStackLifecycle(input: {
   readonly humanReadableExport: { stop(): Promise<void> };
   readonly context: AsyncClosable;
   readonly officeParsePool: AsyncClosable;
+  readonly capabilityRuntime?: { quiesce(): Promise<void> };
 }): CoreStackLifecycle {
   return {
     startBackgroundWork: (intervalMs) => {
@@ -28,6 +29,9 @@ export function createCoreStackLifecycle(input: {
       input.portableArchive.startMaintenance(intervalMs);
     },
     stopBackgroundWork: () => Promise.all([input.durableWorkRunner.stop(), input.portableArchive.stop()]).then(() => undefined),
-    closeForDatabaseReplacement: () => Promise.all([input.portableArchive.stop(), input.context.close(), input.officeParsePool.close()]).then(() => undefined),
+    closeForDatabaseReplacement: () =>
+      Promise.all([input.portableArchive.stop(), input.context.close(), input.officeParsePool.close(), input.capabilityRuntime?.quiesce()]).then(
+        () => undefined,
+      ),
   };
 }

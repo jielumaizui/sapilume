@@ -10,7 +10,7 @@ import {
   VectorIndexStatusResponseSchema,
 } from '@sapilume/core/control-center/user-control-contract';
 import type { ModelRole, ModelAdapterKind, LlmStructuredOutputMode } from '@sapilume/core/user-control-contract';
-import { ProblemAnalysisResultSchema } from '@sapilume/core/control-center/capability-contract';
+import { CapabilityBuildPreviewSchema, ProblemAnalysisResultSchema } from '@sapilume/core/control-center/capability-contract';
 import { ApiCommandError, type ApiPath, type BrowserSessionTransport, browserSessionTransport } from './transport';
 
 /** Model configuration is loaded by its settings and improvement consumers. */
@@ -20,6 +20,12 @@ export class ModelProfileClient {
   previewProblemAnalysis(input: { profileId: string; expectedGeneration: number }) {
     return this.transport.enqueueCommand('model-profile:LLM', async () =>
       ProblemAnalysisResultSchema.parse(await this.transport.command('/api/v1/model-profiles/llm/problem-analysis-preview', input)),
+    );
+  }
+
+  previewCapabilityBuild(input: { profileId: string; expectedGeneration: number }) {
+    return this.transport.enqueueCommand('model-profile:LLM', async () =>
+      CapabilityBuildPreviewSchema.parse(await this.transport.command('/api/v1/model-profiles/llm/capability-build-preview', input)),
     );
   }
 

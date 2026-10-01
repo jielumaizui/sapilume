@@ -491,8 +491,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
   }): void {
     if (input.candidateId !== null) {
       if (input.bundleJson === null || input.payloadDigest === null) throw new Error('EVOLUTION_PROPOSAL_INVALID');
-      if ((this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_candidates')?.count ?? 0) >= 200)
-        throw new EvolutionCapacityExceeded('EVOLUTION_CANDIDATE_CAPACITY');
+      this.reserveCandidateSlot();
       this.db.run(
         `INSERT INTO ev_candidates (
            candidate_id, programme_id, parent_candidate_id, target, bundle_json,

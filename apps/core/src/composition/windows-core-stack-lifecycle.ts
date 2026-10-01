@@ -66,7 +66,7 @@ interface RetirableOwner {
 }
 
 interface ChildOwner {
-  readonly kind: 'CONTEXT' | 'OFFICE' | 'CLI';
+  readonly kind: 'CONTEXT' | 'OFFICE' | 'CLI' | 'CAPABILITY';
   processesSettled: boolean;
   artifactsClean: boolean;
   readonly retire: () => Promise<void>;
@@ -121,6 +121,7 @@ export function createWindowsCoreStackLifecycle(input: {
   readonly context: AsyncClosable;
   readonly officeParsePool: AsyncClosable;
   readonly cliProcesses: AsyncClosable;
+  readonly capabilityRuntime?: { quiesce(): Promise<void> };
   readonly database: WindowsSqliteCheckpointPort;
 }): CoreStackLifecycle {
   const writers: RetirableOwner[] = [
@@ -133,6 +134,10 @@ export function createWindowsCoreStackLifecycle(input: {
     { kind: 'OFFICE', processesSettled: false, artifactsClean: false, retire: () => input.officeParsePool.close() },
     { kind: 'CLI', processesSettled: false, artifactsClean: false, retire: () => input.cliProcesses.close() },
   ];
+  if (input.capabilityRuntime !== undefined) {
+    const runtime = input.capabilityRuntime;
+    children.push({ kind: 'CAPABILITY', processesSettled: false, artifactsClean: false, retire: () => runtime.quiesce() });
+  }
   let checkpoint: 'PENDING' | 'DRAINED' | 'FAILED' = 'PENDING';
   let checkpointFailure: unknown;
   let writerAttempt: Promise<void> | null = null;

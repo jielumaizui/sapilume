@@ -1,4 +1,4 @@
-import { sourceExactRefAvailable } from './source-capability-lineage.js';
+import { decodeActionExecution, type ExecutionRow } from './action-execution-read.js';
 import type { ActionWorkStore, FrozenActionExecution, FrozenInputCut } from '../../modules/action/action-persistence-port.js';
 import { randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim, OwnerWorkLane } from '../../support/durable-work/owner-work-contract.js';
@@ -7,55 +7,6 @@ import type { ProblemSourceRef } from '../../modules/cognition/problem-thread.js
 import type { ActionExecution } from '../../modules/action/action-contract.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SqliteDatabase } from './database.js';
-
-interface ExecutionRow {
-  execution_id: string;
-  invocation_id: string;
-  user_id: string;
-  problem_id: string;
-  caller_key: string;
-  request_id: string;
-  revision: number;
-  state: ActionExecution['state'];
-  step_cursor: number;
-  outcome_state: ActionExecution['outcomeState'];
-  outcome_evidence_source_revision_id: string | null;
-  outcome_evidence_span_id: string | null;
-  output_source_id: string | null;
-  output_source_revision_id: string | null;
-  observation_request_ref: string | null;
-  failure_code: string | null;
-  created_at_ms: number;
-  updated_at_ms: number;
-  terminal_at_ms: number | null;
-}
-
-function decode(db: SqliteDatabase, row: ExecutionRow): ActionExecution {
-  return {
-    executionId: row.execution_id,
-    invocationId: row.invocation_id,
-    userId: row.user_id,
-    problemId: row.problem_id,
-    callerKey: row.caller_key,
-    requestId: row.request_id,
-    revision: row.revision,
-    state: row.state,
-    stepCursor: row.step_cursor,
-    outcomeState:
-      row.outcome_evidence_source_revision_id !== null &&
-      row.outcome_evidence_span_id !== null &&
-      sourceExactRefAvailable(db, { sourceRevisionId: row.outcome_evidence_source_revision_id, evidenceSpanId: row.outcome_evidence_span_id }, row.user_id)
-        ? row.outcome_state
-        : 'UNKNOWN',
-    outputSourceId: row.output_source_id,
-    outputSourceRevisionId: row.output_source_revision_id,
-    observationRequestRef: row.observation_request_ref,
-    failureCode: row.failure_code,
-    createdAtMs: row.created_at_ms,
-    updatedAtMs: row.updated_at_ms,
-    terminalAtMs: row.terminal_at_ms,
-  };
-}
 
 /** Action owns frozen execution identity and CAS transitions. */
 export class SqliteActionExecutionStore implements ActionWorkStore {
@@ -82,7 +33,7 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
       userId,
       callerKey,
     );
-    return row === undefined ? null : decode(this.db, row);
+    return row === undefined ? null : decodeActionExecution(this.db, row);
   }
 
   findRequest(userId: string, callerKey: string, requestId: string): { execution: ActionExecution; payloadDigest: string } | null {
@@ -92,10 +43,13 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
       callerKey,
       requestId,
     );
-    return row === undefined ? null : { execution: decode(this.db, row), payloadDigest: row.payload_digest };
+    return row === undefined ? null : { execution: decodeActionExecution(this.db, row), payloadDigest: row.payload_digest };
   }
 
   accept(input: {
+    purpose: 'TASK' | 'TRAIN';
+    capabilityRevisionId?: string;
+    trainingPermitId?: string;
     executionId: string;
     invocationId: string;
     userId: string;
@@ -121,8 +75,9 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
          execution_id, invocation_id, user_id, problem_id, caller_key, request_id, payload_digest,
          origin_kind, method_kind, method_version, method_digest, graph_json, budget_json,
          input_cut_json, input_cut_digest, model_snapshot_json, restore_epoch, permission_id, permission_generation,
-         deletion_generation, due_at_ms, revision, state, step_cursor, outcome_state, created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 'WORKSHOP', 'BUILTIN_BASELINE', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'ACCEPTED', 1, 'UNKNOWN', ?, ?)`,
+         deletion_generation, due_at_ms, revision, state, step_cursor, outcome_state, created_at_ms, updated_at_ms,
+         purpose, capability_revision_id, training_permit_id
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'ACCEPTED', 1, 'UNKNOWN', ?, ?, ?, ?, ?)`,
       input.executionId,
       input.invocationId,
       input.userId,
@@ -130,6 +85,8 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
       input.callerKey,
       input.requestId,
       input.payloadDigest,
+      input.purpose === 'TASK' ? 'WORKSHOP' : 'EV_TRAINING',
+      input.purpose === 'TASK' ? 'BUILTIN_BASELINE' : 'LEARNED',
       input.methodVersion,
       input.methodDigest,
       input.graphJson,
@@ -144,6 +101,9 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
       input.nowMs,
       input.nowMs,
       input.nowMs,
+      input.purpose,
+      input.capabilityRevisionId ?? null,
+      input.trainingPermitId ?? null,
     );
     this.publish(input.executionId, input.nowMs);
     return this.find(input.executionId, input.userId, input.callerKey)!;
@@ -182,6 +142,26 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
     this.publish(executionId, nowMs);
     return this.find(executionId, userId, callerKey)!;
   }
+  invalidateTraining(executionId: string, code: string): void {
+    const nowMs = Date.now();
+    this.db.run(
+      `UPDATE ac_executions SET state = 'INVALIDATED', failure_code = ?, output_artifact_ref = NULL,
+      claim_token = NULL, lease_until_ms = NULL, terminal_at_ms = ?, updated_at_ms = ?, revision = revision + 1
+      WHERE execution_id = ? AND purpose = 'TRAIN'`,
+      code,
+      nowMs,
+      nowMs,
+      executionId,
+    );
+    this.db.run(
+      `UPDATE ac_execution_steps SET state = CASE WHEN state = 'RESERVED' THEN 'FAILED' ELSE state END,
+      claim_token = NULL, result_ref = NULL, updated_at_ms = ? WHERE execution_id = ?`,
+      nowMs,
+      executionId,
+    );
+    this.publish(executionId, nowMs);
+  }
+
   readonly participantName = 'ACTION_EXECUTIONS';
 
   applySourceDeletion(operation: { readonly sourceId: string }): boolean {
@@ -257,6 +237,10 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
         budget_json: string;
         model_snapshot_json: string | null;
         claim_token: string | null;
+        purpose: 'TASK' | 'TRAIN';
+        method_kind: 'BUILTIN_BASELINE' | 'LEARNED';
+        capability_revision_id: string | null;
+        training_permit_id: string | null;
       }
     >('SELECT * FROM ac_executions WHERE execution_id = ?', executionId);
     if (row === undefined) return null;
@@ -266,7 +250,11 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
       executionId,
     );
     return {
-      ...decode(this.db, row),
+      ...decodeActionExecution(this.db, row),
+      purpose: row.purpose,
+      methodKind: row.method_kind,
+      capabilityRevisionId: row.capability_revision_id,
+      trainingPermitId: row.training_permit_id,
       initialCut,
       inputCutDigest: row.input_cut_digest,
       currentRefs:
@@ -330,7 +318,7 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
       const rows = this.db.all<{ execution_id: string; step_cursor: number; input_cut_digest: string }>(
         `SELECT execution_id, step_cursor, input_cut_digest FROM ac_executions
          WHERE state IN ('ACCEPTED', 'RUNNING') AND claim_token IS NULL AND due_at_ms <= ?
-           AND ${lane === 'MODEL' ? 'step_cursor IN (3, 5)' : 'step_cursor IN (1, 2, 4, 6)'}
+           AND ${lane === 'MODEL' ? "method_kind = 'BUILTIN_BASELINE' AND step_cursor IN (3, 5)" : "(method_kind = 'LEARNED' OR step_cursor IN (1, 2, 4, 6))"}
          ORDER BY due_at_ms, execution_id LIMIT ?`,
         nowMs,
         limit,
@@ -552,7 +540,8 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
   hasOpenProblem(problemId: string): boolean {
     return (
       this.db.get(
-        `SELECT 1 FROM ac_executions WHERE problem_id = ? AND state IN ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN') LIMIT 1`,
+        `SELECT 1 FROM ac_executions WHERE problem_id = ? AND purpose = 'TASK' AND state IN
+        ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN') LIMIT 1`,
         problemId,
       ) !== undefined
     );
@@ -568,7 +557,7 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
       userId,
       callerKey,
     );
-    return row === undefined ? null : decode(this.db, row);
+    return row === undefined ? null : decodeActionExecution(this.db, row);
   }
 
   reserveModel(
@@ -686,6 +675,52 @@ export class SqliteActionExecutionStore implements ActionWorkStore {
       claim.workId,
     );
     this.db.run('UPDATE ac_model_attempts SET result_json = NULL WHERE execution_id = ?', claim.workId);
+  }
+
+  succeedTraining(claim: OwnerWorkClaim, artifactRef: string): void {
+    const current = this.frozen(claim.workId);
+    if (current?.purpose !== 'TRAIN') throw new Error('ACTION_TRAINING_MODE_INVALID');
+    this.advance(claim, current.stepCursor, artifactRef);
+    this.db.run(
+      `UPDATE ac_executions SET state = 'SUCCEEDED', output_artifact_ref = ?, terminal_at_ms = ?,
+      revision = revision + 1, updated_at_ms = ? WHERE execution_id = ? AND state = 'RUNNING' AND purpose = 'TRAIN'`,
+      artifactRef,
+      Date.now(),
+      Date.now(),
+      claim.workId,
+    );
+  }
+
+  retryPureComputation(claim: OwnerWorkClaim, failureCode: string, artifactRef: string): void {
+    if (!this.owns(claim)) throw new Error('ACTION_CLAIM_STALE');
+    const nowMs = Date.now();
+    this.db.run(
+      `UPDATE ac_execution_steps SET state = 'FAILED', result_ref = ?, claim_token = NULL, updated_at_ms = ? WHERE execution_id = ? AND claim_token = ?`,
+      artifactRef,
+      nowMs,
+      claim.workId,
+      claim.claimToken,
+    );
+    this.db.run(
+      `UPDATE ac_executions SET claim_token = NULL, lease_until_ms = NULL, failure_code = ?, due_at_ms = ?,
+        revision = revision + 1, updated_at_ms = ? WHERE execution_id = ? AND claim_token = ?`,
+      failureCode,
+      nowMs,
+      nowMs,
+      claim.workId,
+      claim.claimToken,
+    );
+    this.publish(claim.workId, nowMs);
+  }
+
+  stepAttempt(claim: OwnerWorkClaim): number {
+    return (
+      this.db.get<{ attempt_no: number }>(
+        'SELECT attempt_no FROM ac_execution_steps WHERE execution_id = ? AND claim_token = ?',
+        claim.workId,
+        claim.claimToken,
+      )?.attempt_no ?? 0
+    );
   }
 
   sentForClaim(claim: OwnerWorkClaim): boolean {
