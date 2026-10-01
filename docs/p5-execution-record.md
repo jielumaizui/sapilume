@@ -1816,3 +1816,9 @@ L-01 当前安装旧流计数为零，故本机无旧流迁移对象；其他安
 在本候选的 `pnpm-lock.yaml` 中，`fast-uri` 仅为 **3.1.8、4.2.1**，`ip-address` 为 **10.7.2**，`express-rate-limit` 为 **8.6.2**；旧 `fast-uri` 3.1.6/4.1.3 与旧 `ip-address` 10.4.0 已归零。[fast-uri 维护者的 2026-09-15 公告](https://github.com/fastify/fast-uri/security/advisories/GHSA-hrr3-gc8f-f4qj)列出 3.1.8/4.1.5 为该 host case 问题的修复版；[其 mailto 公告](https://github.com/fastify/fast-uri/security/advisories/GHSA-jvvf-x445-j334)只影响 4.1.3 至低于 4.1.5；当前 4.2.1 不在所列范围。[ip-address 公告](https://github.com/advisories/GHSA-mwp4-54f8-5fhr)列出受影响版本至 10.3.0、修复版 10.3.1；当前 10.7.2 不在该公告范围。以上只核对这三条明确公告，不声称对所有现在或未来公告完成穷尽扫描。
 
 §17.74 同候选现役入口的 esbuild metafile 表明 Core HTTP 入口包含两个已修复 `fast-uri` 版本，但不包含 `express-rate-limit`/`ip-address`；Codex MCP stdio 入口包含 3.1.8，也不包含后两者。Core HTTP/公开 URL 及 Codex MCP 的定向 12/12 + 12/12 和完整根门已通过。故审计所问的旧依赖版本与这些现役入口的产品可达性已分别核实；不能把未打包的 SDK HTTP rate-limit 传递依赖写成现役 MCP 网络监听服务。
+
+### 17.83 L-06 当前安装远程路由只读分母（2026-10-01）
+
+按用户对本次必要只读核对的授权，先从现役安装 lifecycle 的 `activePair.dataDir` 定位当前 SQLite，再以 `mode=ro` 与 `PRAGMA query_only=ON` 只聚合配置数量。查询时该活动数据库中 `uc_cognition_model_profiles` 为 **0 行**，`p5.external_search_profile` 为 **0 行**；没有读取或输出 endpoint、凭据引用、身份、正文或 Agent profile。脱敏回执 `/private/tmp/sapilume-final-audit-90cf0869/remote-config-inventory-aedbe.json`，SHA-256 `861803e2bbd7ac8cdeaa164294cf7924655c91ace706af04d4d109a74bde03b3`。该分母只代表 2026-10-01T07:01:19Z 当前安装，不代表其他安装或未来用户配置。
+
+据 P5-09 §13.2，现时没有可冻结的实际已配置 Tavily 或模型目的地；外部搜索未配置，其派生公开 Web fetch 也未启用。因此这台安装上的八个远程 purpose 均须在若启动真实远程 run header 时逐项记 `NOT_CONFIGURED`，不能以本地合成服务、公开网页连通或历史供应商回执填写 `SYNTHETIC_REMOTE_VERIFIED`。现役平台九项和 L-03 公网路径的结果保持有效。若后续由用户配置远程 profile，须在新配置分母上另行冻结 exact endpoint/purpose/payload、请求与费用上限、保留和许可范围，再由相应 owner 执行；本次未替用户创建 profile、使用真实供应商费用或读取真实内容。
