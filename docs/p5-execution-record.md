@@ -1822,3 +1822,20 @@ L-01 当前安装旧流计数为零，故本机无旧流迁移对象；其他安
 按用户对本次必要只读核对的授权，先从现役安装 lifecycle 的 `activePair.dataDir` 定位当前 SQLite，再以 `mode=ro` 与 `PRAGMA query_only=ON` 只聚合配置数量。查询时该活动数据库中 `uc_cognition_model_profiles` 为 **0 行**，`p5.external_search_profile` 为 **0 行**；没有读取或输出 endpoint、凭据引用、身份、正文或 Agent profile。脱敏回执 `/private/tmp/sapilume-final-audit-90cf0869/remote-config-inventory-aedbe.json`，SHA-256 `861803e2bbd7ac8cdeaa164294cf7924655c91ace706af04d4d109a74bde03b3`。该分母只代表 2026-10-01T07:01:19Z 当前安装，不代表其他安装或未来用户配置。
 
 据 P5-09 §13.2，现时没有可冻结的实际已配置 Tavily 或模型目的地；外部搜索未配置，其派生公开 Web fetch 也未启用。因此这台安装上的八个远程 purpose 均须在若启动真实远程 run header 时逐项记 `NOT_CONFIGURED`，不能以本地合成服务、公开网页连通或历史供应商回执填写 `SYNTHETIC_REMOTE_VERIFIED`。现役平台九项和 L-03 公网路径的结果保持有效。若后续由用户配置远程 profile，须在新配置分母上另行冻结 exact endpoint/purpose/payload、请求与费用上限、保留和许可范围，再由相应 owner 执行；本次未替用户创建 profile、使用真实供应商费用或读取真实内容。
+
+### 17.84 本次只读安装的八个远程 purpose 冻结表（2026-10-01）
+
+本表把 §17.83 的零配置聚合展开到 P5-09 §13.2 的固定 purpose 名单。作用域仅为 2026-10-01T07:01:19Z 的这台安装；没有进行真实供应商调用。
+
+| owner | purpose | 配置状态 |
+| --- | --- | --- |
+| Cognition | `JUDGMENT_STANDARD_EXTRACTION` | `NOT_CONFIGURED` |
+| Cognition | `JUDGMENT_SIGNAL_INTERPRETATION` | `NOT_CONFIGURED` |
+| Cognition | `JUDGMENT_REVIEW` | `NOT_CONFIGURED` |
+| Cognition | `EXTERNAL_EVIDENCE_QUERY_PLANNING` | `NOT_CONFIGURED` |
+| Context | `DECISION_SITUATION_INTERPRETATION` | `NOT_CONFIGURED` |
+| SourceEvidence | `EXTERNAL_EVIDENCE_SEARCH` | `NOT_CONFIGURED` |
+| SourceEvidence | `EXTERNAL_EVIDENCE_FETCH` | `NOT_CONFIGURED`（搜索未配置，无本次 canonical URL） |
+| Evolution | `EVOLUTION_EVALUATION` | `NOT_CONFIGURED` |
+
+蓝图 manifest 的 synthetic remote 轨保持 `NOT_STARTED`：逐项标记无配置只封闭当前安装的适用分母，不生成远程 PASS。未来新增用户 profile 时须重新冻结目的地并独立验收。
