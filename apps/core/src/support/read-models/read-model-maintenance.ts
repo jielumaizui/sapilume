@@ -95,6 +95,8 @@ export class ReadModelMaintenance implements OwnerWorkParticipant {
       for (const receipt of receipts) {
         if (receipt.space === 'sources' && receipt.ownerKind === 'SOURCE') sourceIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'workshop' && receipt.ownerKind === 'OPERATION') operationIds.push(receipt.ownerObjectId);
+        // Problem lists read canonical owner rows; settling the receipt advances the Workshop cache generation.
+        else if (receipt.space === 'workshop' && ['PROBLEM_THREAD', 'CAPABILITY_EXECUTION'].includes(receipt.ownerKind)) continue;
         else if (receipt.space === 'workshop' && receipt.ownerKind === 'QUALITY_FINDING') qualityFindingVersions.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'COGNITION') cognitionIds.push(receipt.ownerObjectId);
         else if (receipt.space === 'hive' && receipt.ownerKind === 'COGNITION_OPERATION') cognitionOperationIds.push(receipt.ownerObjectId);

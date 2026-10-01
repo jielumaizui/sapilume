@@ -78,6 +78,7 @@ export function readBackupInventory(db: SqliteDatabase): BackupInventory {
       count(`SELECT count(*) AS count FROM cg_operations WHERE state IN (${cognitionStates})`, ...NON_TERMINAL_COGNITION_STATES) +
       count(`SELECT count(*) AS count FROM dl_lifecycle_operations WHERE status IN ('WAITING','PARTIAL')`) +
       count(`SELECT count(*) AS count FROM ct_work_receipts WHERE state = 'pending'`) +
+      count(`SELECT count(*) AS count FROM ac_executions WHERE state IN ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN')`) +
       count(`SELECT count(*) AS count FROM uc_credential_cleanup_operations WHERE status IN ('PENDING','CLAIMED')`),
     deletionTombstones: count('SELECT count(*) AS count FROM dl_deletion_tombstones'),
     dataUseGrants: count('SELECT count(*) AS count FROM dl_data_use_grants'),
@@ -370,6 +371,32 @@ function reconcileDeletionState(db: SqliteDatabase, current: CurrentSecuritySnap
       SELECT coalesce(source_id, target_key) FROM dl_deletion_tombstones
       WHERE source_id IS NOT NULL OR target_type IN ('SOURCE','source')
     )`);
+  db.run(`UPDATE se_sources SET lifecycle_state='CONTENT_REMOVED' WHERE source_id IN (
+    SELECT output.source_id FROM (SELECT source_id, input_refs_json FROM se_capability_output_receipts
+      UNION ALL SELECT source_id, input_refs_json FROM se_portable_capability_outputs) AS output, json_each(output.input_refs_json) AS ref
+    JOIN se_sources AS input ON input.source_id = json_extract(ref.value, '$.sourceId') WHERE input.lifecycle_state <> 'ACTIVE')`);
+  db.run(
+    `UPDATE cg_problem_threads SET question = NULL, goal_source_id = NULL, goal_source_revision_id = NULL,
+    goal_evidence_span_id = NULL, status = 'CLOSED', revision = revision + 1, updated_at_ms = ?
+    WHERE goal_source_id IN (SELECT source_id FROM se_sources WHERE lifecycle_state <> 'ACTIVE')`,
+    now,
+  );
+  db.run(`DELETE FROM cg_problem_source_refs WHERE source_id IN (SELECT source_id FROM se_sources WHERE lifecycle_state <> 'ACTIVE')`);
+  db.run(
+    `UPDATE cg_problem_episodes SET output_source_revision_id = NULL, outcome_state = 'UNKNOWN', observability = 'UNKNOWN', updated_at_ms = ?
+    WHERE output_source_revision_id IN (
+      SELECT source_revision_id FROM se_source_revisions AS revision
+      JOIN se_sources AS source ON source.source_id = revision.source_id WHERE source.lifecycle_state <> 'ACTIVE')`,
+    now,
+  );
+  db.run(
+    `UPDATE ac_executions SET state = 'INVALIDATED', failure_code = 'SOURCE_DELETED', output_source_id = NULL, output_source_revision_id = NULL,
+    observation_request_ref = NULL, claim_token = NULL, lease_until_ms = NULL, revision = revision + 1,
+    outcome_state = 'UNKNOWN', terminal_at_ms = coalesce(terminal_at_ms, ?), updated_at_ms = ?
+    WHERE output_source_id IN (SELECT source_id FROM se_sources WHERE lifecycle_state <> 'ACTIVE')`,
+    now,
+    now,
+  );
   db.run(
     `UPDATE se_content_objects SET payload=NULL, removed_at_ms=coalesce(removed_at_ms, ?)
     WHERE content_id IN (
@@ -404,6 +431,30 @@ function reconcileCredentialCleanups(db: SqliteDatabase, current: CurrentSecurit
 }
 
 function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): void {
+  db.run(
+    `UPDATE ac_model_attempts SET state = CASE WHEN state = 'SENT' THEN 'SENT_RESULT_UNKNOWN' ELSE 'FAILED' END,
+    result_json = NULL, settled_at_ms = coalesce(settled_at_ms, ?) WHERE state IN ('RESERVED','SENT')`,
+    now,
+  );
+  db.run('UPDATE ac_model_attempts SET result_json = NULL');
+  db.run(
+    `UPDATE ac_execution_steps SET state = CASE WHEN state = 'SENT' THEN 'SENT_RESULT_UNKNOWN' ELSE 'FAILED' END,
+    claim_token = NULL, updated_at_ms = ? WHERE state IN ('RESERVED','SENT')`,
+    now,
+  );
+  db.run(
+    `UPDATE ac_executions SET state = 'INVALIDATED', failure_code = 'RESTORED_EPOCH_CHANGED',
+    claim_token = NULL, lease_until_ms = NULL, observation_request_ref = NULL, terminal_at_ms = ?,
+    updated_at_ms = ?, revision = revision + 1 WHERE state IN ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN')`,
+    now,
+    now,
+  );
+  db.run(
+    `UPDATE cg_problem_threads SET status = 'PAUSED', revision = revision + 1, updated_at_ms = ?
+    WHERE status = 'WAITING_EVIDENCE'`,
+    now,
+  );
+  db.run(`UPDATE cg_problem_observation_requests SET state = 'INVALIDATED', updated_at_ms = ? WHERE state = 'OPEN'`, now);
   // SAPBK02 carries SQLite owner truth, not the external plaintext scratch
   // files bound to portable operations. Such rows cannot survive a restore.
   discardRestoredPortableArchiveOperations(db);

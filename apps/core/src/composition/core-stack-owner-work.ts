@@ -1,3 +1,4 @@
+import type { Action } from '../modules/action/action.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { ConfigurationCatalog } from '../application/configuration-catalog.js';
 import { Cognition } from '../modules/cognition/cognition.js';
@@ -29,6 +30,7 @@ export function buildOwnerWorkRunner(input: {
   readonly cognitionQuality: CognitionQuality;
   readonly cognitionVectorGeneration: CognitionVectorGeneration;
   readonly context: Context;
+  readonly action: Action;
   readonly evolution: Evolution;
   readonly dataLifecycle: DataLifecycle;
   readonly lexicalIndex: CognitionLexicalIndex;
@@ -52,6 +54,8 @@ export function buildOwnerWorkRunner(input: {
   ownerWorkRegistry.register(input.cognitionVectorGeneration);
   ownerWorkRegistry.register(input.evolution.modelWork());
   ownerWorkRegistry.register(input.context);
+  ownerWorkRegistry.register(input.action.work('MODEL'));
+  ownerWorkRegistry.register(input.action.work('MAINTENANCE'));
   ownerWorkRegistry.register(input.evolution);
   ownerWorkRegistry.register(input.dataLifecycle);
   ownerWorkRegistry.register(input.lexicalIndex);

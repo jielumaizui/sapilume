@@ -14,7 +14,7 @@ import styles from './judgment-standard-editor.module.css';
 
 type MoveKind = 'CHECK' | 'COMPARE' | 'SEEK_COUNTEREVIDENCE' | 'REQUIRE_CONDITION' | 'ABSTAIN' | 'ESCALATE';
 type EvidenceRole = 'SUPPORT' | 'CHALLENGE' | 'MISSING_CONDITION';
-type SourceKind = 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB';
+type SourceKind = 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'CAPABILITY_OUTPUT';
 type Relation = 'REFINES' | 'NARROWS' | 'SUPERSEDES';
 
 interface MoveDraft {
@@ -52,7 +52,7 @@ interface EditorDraft {
 
 const MOVE_KINDS: readonly MoveKind[] = ['CHECK', 'COMPARE', 'SEEK_COUNTEREVIDENCE', 'REQUIRE_CONDITION', 'ABSTAIN', 'ESCALATE'];
 const EVIDENCE_ROLES: readonly EvidenceRole[] = ['SUPPORT', 'CHALLENGE', 'MISSING_CONDITION'];
-const SOURCE_KINDS: readonly SourceKind[] = ['USER_COMMAND', 'FILE', 'AGENT_CONVERSATION', 'VERIFIED_OBSERVATION', 'WEB'];
+const SOURCE_KINDS: readonly SourceKind[] = ['USER_COMMAND', 'FILE', 'AGENT_CONVERSATION', 'VERIFIED_OBSERVATION', 'WEB', 'CAPABILITY_OUTPUT'];
 const APPLICABILITY_LABELS = {
   activities: 'judgmentActivities',
   objects: 'judgmentObjects',

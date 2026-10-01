@@ -1,4 +1,4 @@
-import { ContextStateCorrupt } from '../../modules/context/context.js';
+import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import type { SqliteDatabase } from './database.js';
 
 export function countPacksForRun(db: SqliteDatabase, runId: string): number {

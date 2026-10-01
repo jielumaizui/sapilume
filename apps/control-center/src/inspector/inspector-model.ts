@@ -9,6 +9,7 @@ export type InspectorDescriptor =
   | { readonly kind: 'diagnostic-activity'; readonly id: string }
   | { readonly kind: 'source'; readonly id: string; readonly evidenceSpanId?: string }
   | { readonly kind: 'cognition-operation'; readonly id: string }
+  | { readonly kind: 'capability-execution'; readonly id: string }
   | { readonly kind: 'cognition'; readonly id: string };
 
 type DiagnosticActivity = ControlCenterSession['diagnostics']['recentActivity'][number];
@@ -25,6 +26,7 @@ const ID_PARAMETER = {
   'diagnostic-activity': 'activityId',
   source: 'sourceId',
   'cognition-operation': 'operationId',
+  'capability-execution': 'executionId',
   cognition: 'cognitionId',
 } as const;
 
@@ -32,24 +34,15 @@ const INSPECTOR_PARAMETERS = ['inspect', 'evidenceSpanId', ...Object.values(ID_P
 
 export function parseInspectorDescriptor(search: URLSearchParams): InspectorDescriptor | null {
   const kind = search.get('inspect');
-  if (
-    kind !== 'agent' &&
-    kind !== 'agent-run' &&
-    kind !== 'needs-attention' &&
-    kind !== 'diagnostic-activity' &&
-    kind !== 'source' &&
-    kind !== 'cognition-operation' &&
-    kind !== 'cognition'
-  ) {
-    return null;
-  }
-  const id = search.get(ID_PARAMETER[kind]);
+  if (kind === null || !Object.hasOwn(ID_PARAMETER, kind)) return null;
+  const inspectorKind = kind as InspectorDescriptor['kind'];
+  const id = search.get(ID_PARAMETER[inspectorKind]);
   if (id === null || id.length === 0) return null;
   if (kind === 'source') {
     const evidenceSpanId = search.get('evidenceSpanId');
     return evidenceSpanId === null || evidenceSpanId.length === 0 ? { kind, id } : { kind, id, evidenceSpanId };
   }
-  return { kind, id };
+  return { kind: inspectorKind, id };
 }
 
 export function removeInspectorDescriptor(search: URLSearchParams): URLSearchParams {

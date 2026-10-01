@@ -122,13 +122,17 @@ export class SourceRunFeedback {
     const source = this.repository.findSourceById(receipt.sourceId);
     if (source === null || source.userId !== userId) throw new SourceEvidenceStateCorrupt();
     const revision = this.repository.findRevisionById(receipt.sourceRevisionId);
-    const evidence = revision === null ? null : this.repository.findEvidenceByRevision(revision.sourceRevisionId);
-    const span =
-      evidence === null
-        ? null
-        : this.repository.findSpansByEvidence(evidence.evidenceId).find((candidate) => candidate.evidenceSpanId === receipt.evidenceSpanId);
+    const join = this.repository.findSpanJoinsByIds([receipt.evidenceSpanId])[0];
+    const span = join === undefined ? null : { evidenceSpanId: join.evidenceSpanId };
+    const evidence = join === undefined ? null : { evidenceId: join.evidenceId };
     const content = revision?.contentId === null || revision?.contentId === undefined ? null : this.repository.readContentObjectIdentity(revision.contentId);
-    if (revision?.sourceId !== source.sourceId || evidence === null || span === null || span === undefined || content === null) {
+    if (
+      revision?.sourceId !== source.sourceId ||
+      join?.sourceRevisionId !== revision?.sourceRevisionId ||
+      evidence === null ||
+      span === null ||
+      content === null
+    ) {
       throw new SourceEvidenceStateCorrupt();
     }
     return {
@@ -180,6 +184,14 @@ export class SourceRunFeedback {
 
   findExternalSearchRequest(userId: string, commandId: string): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
     return this.findVersionedCommand(userId, 'EXTERNAL_SEARCH_REQUEST', commandId);
+  }
+
+  findProblemCommand(
+    userId: string,
+    kind: 'PROBLEM_GOAL' | 'PROBLEM_OBSERVATION' | 'PROBLEM_OUTCOME',
+    commandId: string,
+  ): { readonly record: RunFeedbackSourceRecord; readonly revisionSeq: number } | null {
+    return this.findVersionedCommand(userId, kind, commandId);
   }
 
   readEvolutionCorrection(commandId: string): string | null {
@@ -262,6 +274,53 @@ export class SourceRunFeedback {
     };
   }
 
+  bindAcceptedProblemReference(input: {
+    readonly userId: string;
+    readonly commandId: string;
+    readonly typedKind: 'PROBLEM_OBSERVATION_V1' | 'PROBLEM_OUTCOME_V1';
+    readonly sourceId: string;
+    readonly sourceRevisionId: string;
+    readonly evidenceSpanId: string;
+    readonly fingerprint: string;
+  }): void {
+    const previous = this.repository.findUserCommandReceipt(input.commandId);
+    if (previous !== null) {
+      if (
+        previous.typedKind !== input.typedKind ||
+        previous.commandFingerprint !== input.fingerprint ||
+        previous.sourceId !== input.sourceId ||
+        previous.sourceRevisionId !== input.sourceRevisionId ||
+        previous.evidenceSpanId !== input.evidenceSpanId
+      ) {
+        throw new RunFeedbackConflict();
+      }
+      return;
+    }
+    const source = this.repository.findSourceById(input.sourceId);
+    const span = this.repository.findSpanJoinsByIds([input.evidenceSpanId])[0];
+    if (
+      source?.userId !== input.userId ||
+      source.lifecycleState !== 'ACTIVE' ||
+      span?.sourceId !== input.sourceId ||
+      span.sourceRevisionId !== input.sourceRevisionId ||
+      span.role !== 'USER' ||
+      !this.repository.isSourceRevisionAvailable(input.sourceId, input.sourceRevisionId)
+    ) {
+      throw new RunFeedbackInvalid('The accepted USER source reference is unavailable');
+    }
+    this.repository.insertUserCommandReceipt({
+      commandId: input.commandId,
+      feedbackId: input.commandId,
+      typedKind: input.typedKind,
+      sourceId: input.sourceId,
+      sourceRevisionId: input.sourceRevisionId,
+      evidenceSpanId: input.evidenceSpanId,
+      commandFingerprint: input.fingerprint,
+      originRunId: null,
+      createdAtMs: Date.now(),
+    });
+  }
+
   record(input: {
     readonly sourceId: string;
     readonly userId: string;
@@ -279,6 +338,9 @@ export class SourceRunFeedback {
     readonly judgmentReviewAnswerId?: string;
     readonly externalSearchApprovalId?: string;
     readonly externalSearchRequestId?: string;
+    readonly problemGoalCommandId?: string;
+    readonly problemObservationCommandId?: string;
+    readonly problemOutcomeCommandId?: string;
     readonly expectedFeedbackRevision?: number;
     readonly fingerprint?: string;
   }): { readonly record: RunFeedbackSourceRecord; readonly created: boolean } {
@@ -295,6 +357,9 @@ export class SourceRunFeedback {
         input.judgmentReviewAnswerId,
         input.externalSearchApprovalId,
         input.externalSearchRequestId,
+        input.problemGoalCommandId,
+        input.problemObservationCommandId,
+        input.problemOutcomeCommandId,
       ].filter((id) => id !== undefined).length > 1
     ) {
       throw new RunFeedbackInvalid('Ambiguous typed command');
@@ -352,6 +417,21 @@ export class SourceRunFeedback {
       typedIdentity = input.externalSearchRequestId;
       typedOrigin = 'EXTERNAL_SEARCH_REQUEST';
       previous = this.findExternalSearchRequest(input.userId, input.externalSearchRequestId);
+    } else if (input.problemGoalCommandId !== undefined) {
+      typedKind = 'PROBLEM_GOAL_V1';
+      typedIdentity = input.problemGoalCommandId;
+      typedOrigin = 'PROBLEM_GOAL';
+      previous = this.findProblemCommand(input.userId, 'PROBLEM_GOAL', input.problemGoalCommandId);
+    } else if (input.problemObservationCommandId !== undefined) {
+      typedKind = 'PROBLEM_OBSERVATION_V1';
+      typedIdentity = input.problemObservationCommandId;
+      typedOrigin = 'PROBLEM_OBSERVATION';
+      previous = this.findProblemCommand(input.userId, 'PROBLEM_OBSERVATION', input.problemObservationCommandId);
+    } else if (input.problemOutcomeCommandId !== undefined) {
+      typedKind = 'PROBLEM_OUTCOME_V1';
+      typedIdentity = input.problemOutcomeCommandId;
+      typedOrigin = 'PROBLEM_OUTCOME';
+      previous = this.findProblemCommand(input.userId, 'PROBLEM_OUTCOME', input.problemOutcomeCommandId);
     }
     const typed = typedKind !== 'PLAIN';
     const exactTextCommand = [
@@ -360,10 +440,13 @@ export class SourceRunFeedback {
       'JUDGMENT_REVIEW_ANSWER_V1',
       'EXTERNAL_SEARCH_APPROVAL_V1',
       'EXTERNAL_SEARCH_REQUEST_V1',
+      'PROBLEM_GOAL_V1',
+      'PROBLEM_OBSERVATION_V1',
+      'PROBLEM_OUTCOME_V1',
     ].includes(typedKind);
     let textSha256: string;
     if (exactTextCommand) {
-      if (typedIdentity !== input.commandId) throw new RunFeedbackInvalid('Cognition source must name its exact command');
+      if (typedIdentity !== input.commandId) throw new RunFeedbackInvalid('User source must name its exact command');
       textSha256 = this.textSha256(input.text);
     } else if (typed) {
       let payload: unknown;
@@ -439,13 +522,19 @@ export class SourceRunFeedback {
                       ? 'External search authorization'
                       : input.externalSearchRequestId !== undefined
                         ? 'External evidence request'
-                        : input.correctionId !== undefined
-                          ? 'Cognition correction'
-                          : input.controlledInputId !== undefined
-                            ? 'Controlled Context input'
-                            : input.nudgeFeedbackId === undefined
-                              ? 'Run feedback'
-                              : 'Improvement feedback',
+                        : input.problemGoalCommandId !== undefined
+                          ? 'Problem goal'
+                          : input.problemObservationCommandId !== undefined
+                            ? 'Problem observation'
+                            : input.problemOutcomeCommandId !== undefined
+                              ? 'Problem outcome'
+                              : input.correctionId !== undefined
+                                ? 'Cognition correction'
+                                : input.controlledInputId !== undefined
+                                  ? 'Controlled Context input'
+                                  : input.nudgeFeedbackId === undefined
+                                    ? 'Run feedback'
+                                    : 'Improvement feedback',
               observedPathHint: null,
             },
           })

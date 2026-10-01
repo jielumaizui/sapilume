@@ -36,11 +36,13 @@ it('upgrades populated profiles without changing identity, activation references
   db.run("UPDATE uc_model_role_activation SET manual_base_profile_id = ?, manual_base_generation = 7 WHERE model_role = 'LLM'", profile.profileId);
   db.run('INSERT INTO ct_model_route_inflight VALUES (?, ?, ?, ?)', 'pending-exposure', profile.profileId, 7, 1);
   const before = db.all('SELECT * FROM uc_cognition_model_profiles');
-  const triggers = db.all("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name");
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52]);
+  const triggers = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name");
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53]);
   expect(repository.findProfileById(profile.profileId)).toEqual(profile);
   expect(db.all('SELECT * FROM uc_cognition_model_profiles')).toEqual(before);
-  expect(db.all("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).toEqual(triggers);
+  expect(db.all("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).toEqual(
+    [...triggers, { name: 'ct_selection_frame_consumer_matches' }].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)),
+  );
   expect(db.get('SELECT profile_id FROM ct_model_route_inflight')).toEqual({ profile_id: profile.profileId });
   expect(db.get('SELECT manual_base_profile_id FROM uc_model_role_activation')).toEqual({ manual_base_profile_id: profile.profileId });
   expect(db.all('PRAGMA foreign_key_check')).toEqual([]);

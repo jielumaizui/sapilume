@@ -267,7 +267,15 @@ function validateP5Tracks(execution, snapshot, currentProductHead) {
   return errors;
 }
 
-export function validateP5Execution(snapshot, manifest, summary, migrationMax, connectorVersion, validateRestoreSchemaClassification) {
+export function validateP5Execution(
+  snapshot,
+  manifest,
+  summary,
+  migrationMax,
+  connectorVersion,
+  validateRestoreSchemaClassification,
+  { historical = false } = {},
+) {
   const errors = [];
   const execution = manifest.p5_execution;
   const fields = [
@@ -293,6 +301,7 @@ export function validateP5Execution(snapshot, manifest, summary, migrationMax, c
   addError(errors, execution?.productExecutionRecord === 'docs/p5-execution-record.md', 'P5 product execution record is not canonical');
 
   for (const name of ['productReadme', 'productAgents', 'blueprintReadme', 'blueprintAgents', 'domainLanguage']) {
+    if (historical) continue;
     const document = snapshot.currentDocuments?.[name];
     if (typeof document !== 'string') continue;
     const currentHeader = document.split(/\r?\n/u).slice(0, 12).join('\n');
@@ -418,12 +427,13 @@ export function validateP5Execution(snapshot, manifest, summary, migrationMax, c
   if (summary !== null) {
     addError(errors, manifest.current_slice === summary.currentSlice, 'manifest current_slice does not project the P5 execution matrix');
     addError(errors, manifest.next_slice === summary.nextSlice, 'manifest next_slice does not project the P5 execution matrix');
-    errors.push(
-      ...validateRestoreSchemaClassification(
-        { ...snapshot.restoreSchemaClassification, expectedSha256: execution.restoreSchemaClassificationSha256 },
-        summary.restoreSchemaVersion,
-      ),
-    );
+    if (!historical)
+      errors.push(
+        ...validateRestoreSchemaClassification(
+          { ...snapshot.restoreSchemaClassification, expectedSha256: execution.restoreSchemaClassificationSha256 },
+          summary.restoreSchemaVersion,
+        ),
+      );
   }
   return errors;
 }

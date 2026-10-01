@@ -56,6 +56,25 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     return this.rerank(workerInput, selection, input.queryText, input.signal, undefined, input.rerankAttempt);
   }
 
+  async selectWorkshop(input: Parameters<ContextCandidateSelectorPort['selectWorkshop']>[0]): Promise<ContextCandidateSelection> {
+    const workerInput = {
+      consumer: 'WORKSHOP_ANALYSIS',
+      userId: input.userId,
+      executionId: input.executionId,
+      inputCutDigest: input.inputCutDigest,
+      permissionId: input.permissionId,
+      permissionGeneration: input.permissionGeneration,
+      terms: input.terms,
+      evaluatedAtMs: input.evaluatedAtMs,
+      limit: input.limit,
+      deadlineMs: input.deadlineMs,
+      vectorState: 'DISABLED_POLICY',
+      vectorQuery: null,
+      weightMode: 'EQUAL',
+    } as const satisfies RetrievalWorkerSelectionInput;
+    return this.dependencies.reranker.skip(await this.dependencies.worker.select(workerInput));
+  }
+
   async selectPair(
     input: Parameters<ContextCandidateSelectorPort['selectPair']>[0],
   ): Promise<readonly [PreRerankCandidateSelection, PreRerankCandidateSelection]> {

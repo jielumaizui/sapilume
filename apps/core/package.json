@@ -48,6 +48,10 @@
       "types": "./src/adapters/loopback-http/contracts/conversation-history.ts",
       "import": "./dist/adapters/loopback-http/contracts/conversation-history.js"
     },
+    "./control-center/capability-contract": {
+      "types": "./src/adapters/loopback-http/contracts/capability.ts",
+      "import": "./dist/adapters/loopback-http/contracts/capability.js"
+    },
     "./control-center/workshop-contract": {
       "types": "./src/adapters/loopback-http/contracts/workshop.ts",
       "import": "./dist/adapters/loopback-http/contracts/workshop.js"

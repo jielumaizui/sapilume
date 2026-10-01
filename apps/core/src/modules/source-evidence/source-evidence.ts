@@ -1,3 +1,4 @@
+import { SourceEvidenceDeletion } from './source-evidence-deletion.js';
 import { scheduler } from 'node:timers/promises';
 import { type ConfigurationHistoryPageRequest, type ConfigurationStore, ConfigurationValueInvalid } from '../../application/configuration-store.js';
 import { conversationStreamWindow } from './conversation-stream-window.js';
@@ -80,6 +81,7 @@ export class SourceEvidence {
   readonly runFeedback: SourceRunFeedback;
   private readonly fileCommits: SourceFileCommitService;
   readonly web: SourceWebCommitService;
+  private readonly deletion: SourceEvidenceDeletion;
   private exactQuoteReadTail: Promise<void> = Promise.resolve();
   private exactQuoteTimerTurn: Promise<void> | null = null;
   private exactQuoteTimerTurnDeadlineMs = performance.now() + EXACT_QUOTE_TIMER_TURN_BUDGET_MS;
@@ -90,6 +92,7 @@ export class SourceEvidence {
     private readonly configurationStore: ConfigurationStore | null = null,
     officeParser: OfficeParsePort | null = null,
   ) {
+    this.deletion = new SourceEvidenceDeletion(repository);
     this.connectorCapture = new SourceConnectorCapture(repository);
     this.runFeedback = new SourceRunFeedback(repository);
     this.fileCommits = new SourceFileCommitService(repository, officeParser);
@@ -310,6 +313,7 @@ export class SourceEvidence {
   } | null {
     const source = this.repository.findSourceById(sourceId);
     if (source === null) return null;
+    if (source.sourceKind === 'CAPABILITY_OUTPUT' && !this.repository.capabilityOutputAvailable(sourceId)) return null;
     if (source.sourceKind === 'WEB' && this.repository.findWebSourceReceiptBySourceId(sourceId, Date.now()) === null) return null;
     const latestRevision = this.repository.findLatestRevision(sourceId);
     const limit = input.limit ?? 100;
@@ -663,41 +667,19 @@ export class SourceEvidence {
   }
 
   findSourceDeletionTarget(sourceId: string): SourceDeletionIdentity | null {
-    const source = this.repository.findSourceById(sourceId);
-    return source?.lifecycleState === 'ACTIVE'
-      ? {
-          sourceId: source.sourceId,
-          sourceGeneration: source.sourceGeneration,
-          displayName: this.repository.findSourceOrganization(sourceId)?.displayName ?? null,
-        }
-      : null;
+    return this.deletion.findSourceDeletionTarget(sourceId);
   }
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): SourceDeletionIdentity {
-    if (!this.repository.markSourceDeletePending(sourceId, expectedGeneration)) {
-      throw new SourceEvidenceStateCorrupt();
-    }
-    const source = this.repository.findSourceById(sourceId);
-    if (source === null) throw new SourceEvidenceStateCorrupt();
-    return {
-      sourceId,
-      sourceGeneration: source.sourceGeneration,
-      displayName: this.repository.findSourceOrganization(sourceId)?.displayName ?? null,
-    };
+    return this.deletion.markSourceDeletePending(sourceId, expectedGeneration);
   }
 
   removeSourceContent(sourceId: string, expectedGeneration: number): void {
-    this.repository.transact(() => {
-      this.repository.removeSourceContent(sourceId, Date.now());
-      if (!this.repository.markSourceContentRemoved(sourceId, expectedGeneration)) {
-        throw new SourceEvidenceStateCorrupt();
-      }
-    });
+    this.deletion.removeSourceContent(sourceId, expectedGeneration);
   }
 
   applySourceDeletion(operation: { readonly sourceId: string; readonly sourceGeneration: number }): boolean {
-    this.removeSourceContent(operation.sourceId, operation.sourceGeneration);
-    return true;
+    return this.deletion.applySourceDeletion(operation);
   }
 
   /** Content-free accepted-order headers; the scanner checks DL before reading a body. */
@@ -781,7 +763,12 @@ export class SourceEvidence {
     content = this.repository.readContentObject(join.contentId),
     barrier = this.deletionBarriers.deletionBarrierFor('source', join.sourceId),
   ): EvidenceSpanView {
-    return evidenceSpanView(join, join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, barrier);
+    const available = join.sourceKind !== 'CAPABILITY_OUTPUT' || this.repository.capabilityOutputAvailable(join.sourceId);
+    return evidenceSpanView(
+      join,
+      !available || (join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now())) ? null : content,
+      barrier,
+    );
   }
 
   private folderName(value: string): string {

@@ -56,7 +56,16 @@ type RetrievalWorkerIdentity =
       readonly contextPermissionGeneration: number;
       readonly weightMode?: 'EQUAL' | 'LEXICAL_HEAVY' | 'VECTOR_HEAVY';
     }
-  | { readonly consumer: 'GLOBAL_SEARCH'; readonly userId: string };
+  | { readonly consumer: 'GLOBAL_SEARCH'; readonly userId: string }
+  | {
+      readonly consumer: 'WORKSHOP_ANALYSIS';
+      readonly userId: string;
+      readonly executionId: string;
+      readonly inputCutDigest: string;
+      readonly permissionId: string;
+      readonly permissionGeneration: number;
+      readonly weightMode?: 'EQUAL' | 'LEXICAL_HEAVY' | 'VECTOR_HEAVY';
+    };
 
 export type RetrievalWorkerSelectionInput = {
   readonly terms: readonly string[];
@@ -150,7 +159,17 @@ export class ContextWorkerPool {
             contextPermissionGeneration: input.contextPermissionGeneration,
             ...(input.weightMode === undefined ? {} : { weightMode: input.weightMode }),
           }
-        : { ...common, consumer: 'GLOBAL_SEARCH' };
+        : input.consumer === 'WORKSHOP_ANALYSIS'
+          ? {
+              ...common,
+              consumer: 'WORKSHOP_ANALYSIS',
+              executionId: input.executionId,
+              inputCutDigest: input.inputCutDigest,
+              permissionId: input.permissionId,
+              permissionGeneration: input.permissionGeneration,
+              ...(input.weightMode === undefined ? {} : { weightMode: input.weightMode }),
+            }
+          : { ...common, consumer: 'GLOBAL_SEARCH' };
     if (ipcBytes(request) > CONTEXT_WORKER_IPC_MAX_BYTES) {
       return Promise.reject(new ContextSelectionUnavailable());
     }
@@ -232,7 +251,16 @@ export class ContextWorkerPool {
             agentRegistrationId: input.agentRegistrationId,
             contextPermissionGeneration: input.contextPermissionGeneration,
           }
-        : { ...common, consumer: 'GLOBAL_SEARCH' };
+        : input.consumer === 'WORKSHOP_ANALYSIS'
+          ? {
+              ...common,
+              consumer: 'WORKSHOP_ANALYSIS',
+              executionId: input.executionId,
+              inputCutDigest: input.inputCutDigest,
+              permissionId: input.permissionId,
+              permissionGeneration: input.permissionGeneration,
+            }
+          : { ...common, consumer: 'GLOBAL_SEARCH' };
     if (ipcBytes(request) > CONTEXT_WORKER_IPC_MAX_BYTES) {
       return Promise.reject(new ContextSelectionUnavailable());
     }

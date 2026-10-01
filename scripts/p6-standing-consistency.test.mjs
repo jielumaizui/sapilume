@@ -1,0 +1,119 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { canonicalStandingFromManifest, currentStandingBlock, validateRestoreSchemaClassification } from './p2-standing-consistency-lib.mjs';
+import { p6Summary, validateP6Execution } from './p6-standing-consistency-lib.mjs';
+
+function fixture() {
+  const order = ['00', '01', '02A', '02B', '03', '04', '05', '06', '07'];
+  const baseline = 'a'.repeat(40);
+  const candidate = 'b'.repeat(40);
+  const tree = 'c'.repeat(40);
+  const blueprint = 'd'.repeat(40);
+  const recordDigest = 'e'.repeat(64);
+  const execution = {
+    schemaVersion: 'sapilume.p6-execution.v2',
+    baseline: { status: 'P6_00_BASELINE_FROZEN', product_commit: baseline },
+    historical_p5_candidate: 'f'.repeat(40),
+    productExecutionRecord: 'docs/p6-execution-record.md',
+    local_slice_status: Object.fromEntries(order.map((slice) => [slice, ['00', '01'].includes(slice) ? 'IMPLEMENTED' : 'NOT_STARTED'])),
+    migration_after_slice: Object.fromEntries(order.map((slice) => [slice, slice === '00' ? 52 : slice === '01' ? 53 : null])),
+    local_slice_receipts: {
+      '01': {
+        product_parent_commit: baseline,
+        resulting_product_commit: candidate,
+        tested_product_tree: tree,
+        blueprint_input_commit: blueprint,
+        product_execution_record_sha256: recordDigest,
+      },
+    },
+  };
+  const manifest = {
+    p6_execution: execution,
+    current_product_head: candidate,
+    current_slice: 'P6_01_IMPLEMENTED',
+    next_slice: 'P6_02A_NOT_STARTED',
+    migration: 'SAPILUME_GLOBAL_V1_MIGRATIONS_0001_TO_0053_ACTIVE_OLD_PROJECT_MIGRATIONS_HISTORICAL_ONLY',
+    connector_contract: 'CONNECTOR_V15',
+  };
+  const snapshot = {
+    productFirstParent: (commit) => (commit === candidate ? baseline : null),
+    productTree: (commit) => (commit === candidate ? tree : null),
+    isBlueprintAncestor: (commit) => commit === blueprint,
+    productFileSha256: (commit, path) => (commit === candidate && path === execution.productExecutionRecord ? recordDigest : null),
+  };
+  return { execution, manifest, snapshot };
+}
+
+test('projects the first P6 consumer while leaving its parent and future migrations explicit', () => {
+  const { execution, manifest } = fixture();
+  assert.deepEqual(p6Summary(execution), {
+    currentSlice: 'P6_01_IMPLEMENTED',
+    nextSlice: 'P6_02A_NOT_STARTED',
+    restoreSchemaVersion: 53,
+    connectorVersion: 15,
+  });
+  assert.equal(canonicalStandingFromManifest(manifest), 'P6_01_IMPLEMENTED / P6_02A_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0053 / CONNECTOR_V15');
+  assert.equal(currentStandingBlock(manifest).schemaVersion, 'sapilume.current-standing.v9');
+  execution.local_slice_status['03'] = 'IMPLEMENTED';
+  assert.equal(p6Summary(execution), null);
+  execution.local_slice_status['03'] = 'NOT_STARTED';
+  execution.migration_after_slice['02A'] = 54;
+  assert.equal(p6Summary(execution), null);
+});
+
+test('rejects a borrowed tree, record, blueprint, parent or current candidate', () => {
+  const { execution, manifest, snapshot } = fixture();
+  const validate = (input = snapshot, status = manifest) => validateP6Execution(input, status, p6Summary(execution), 53, 15, () => []);
+  assert.deepEqual(validate(), []);
+  for (const changed of [
+    { ...snapshot, productFirstParent: () => null },
+    { ...snapshot, productTree: () => '0'.repeat(40) },
+    { ...snapshot, isBlueprintAncestor: () => false },
+    { ...snapshot, productFileSha256: () => '0'.repeat(64) },
+  ])
+    assert.ok(validate(changed).length > 0);
+  assert.ok(validate(snapshot, { ...manifest, current_product_head: execution.baseline.product_commit }).length > 0);
+});
+
+test('keeps closure engineering separate from external evidence', () => {
+  const { execution } = fixture();
+  for (const slice of Object.keys(execution.local_slice_status)) {
+    execution.local_slice_status[slice] = 'IMPLEMENTED';
+    execution.migration_after_slice[slice] = slice === '00' ? 52 : 53;
+  }
+  assert.deepEqual(p6Summary(execution), {
+    currentSlice: 'P6_LOCAL_IMPLEMENTED',
+    nextSlice: 'P6_EXTERNAL_EVIDENCE_IN_PROGRESS',
+    restoreSchemaVersion: 53,
+    connectorVersion: 16,
+  });
+});
+
+test('checks inherited schema and the P6 addendum in their actual categories', () => {
+  const inherited = [
+    '`SEED_FROM_CURRENT_BUILD` exact objects：',
+    '`TARGET_EPHEMERAL_BOOTSTRAP` exact object',
+    '`RESTORE` exact objects： `old_source`',
+    '`BLOCK_IF_NONEMPTY` exact objects',
+    '`REBUILD` exact objects',
+    '`DISCARD_AS_DEVICE_LOCAL` exact objects',
+    '当前最终schema没有view',
+  ].join('\n');
+  const addendum = inherited.replace('`old_source`', '`generated_source`');
+  const binding = {
+    expectedSha256: 'a'.repeat(64),
+    sha256: 'a'.repeat(64),
+    registry: {
+      schema: 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1',
+      schemaVersion: 53,
+      objects: [
+        { objectName: 'old_source', category: 'RESTORE' },
+        { objectName: 'generated_source', category: 'RESTORE' },
+      ],
+    },
+    design: [inherited, addendum],
+  };
+  assert.deepEqual(validateRestoreSchemaClassification(binding, 53), []);
+  assert.ok(validateRestoreSchemaClassification({ ...binding, design: inherited }, 53).length > 0);
+  assert.ok(validateRestoreSchemaClassification({ ...binding, design: [inherited, addendum.replace('`RESTORE` exact objects：', 'missing')] }, 53).length > 0);
+});

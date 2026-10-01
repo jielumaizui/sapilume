@@ -43,6 +43,9 @@ const WorkshopInspectorContent = lazy(() =>
     default: module.WorkshopInspectorContent,
   })),
 );
+const CapabilityInspectorContent = lazy(() =>
+  import('../../features/cognition-workshop/CapabilityInspectorContent').then((module) => ({ default: module.CapabilityInspectorContent })),
+);
 const CognitionInspectorContent = lazy(() =>
   import('../../features/cognition-hive/CognitionInspectorContent').then((module) => ({
     default: module.CognitionInspectorContent,
@@ -90,6 +93,7 @@ export function InspectorPanel() {
     if (descriptor?.kind === 'source') return t('sourcesTitle', locale);
     if (descriptor?.kind === 'cognition-operation') return t('workshopTitle', locale);
     if (descriptor?.kind === 'cognition') return t('hiveTitle', locale);
+    if (descriptor?.kind === 'capability-execution') return locale === 'zh' ? '分析步骤' : 'Analysis steps';
     if (descriptor?.kind === 'agent-run') return locale === 'zh' ? '任务详情' : 'Run details';
     if (entity?.kind === 'agent') {
       return `${entity.value.displayName} ${t('inspectorDetailsSuffix', locale)}`;
@@ -186,6 +190,8 @@ export function InspectorPanel() {
               />
             ) : descriptor.kind === 'cognition-operation' ? (
               <WorkshopInspectorContent operationId={descriptor.id} />
+            ) : descriptor.kind === 'capability-execution' ? (
+              <CapabilityInspectorContent executionId={descriptor.id} locale={locale} />
             ) : descriptor.kind === 'cognition' ? (
               <CognitionInspectorContent cognitionId={descriptor.id} />
             ) : (

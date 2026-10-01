@@ -143,6 +143,8 @@ export interface CoreStack extends CoreStackLifecycle {
   agentRuntime: AgentRuntime;
   evolution: Evolution;
   runFeedback: RunFeedbackCommand;
+  capabilityCommands: import('../application/capability-commands.js').CapabilityCommands;
+  action: import('../modules/action/action.js').Action;
   ownerWorkRegistry: OwnerWorkRegistry;
   durableWorkRunner: DurableWorkRunner;
   activityLog: ActivityLog;

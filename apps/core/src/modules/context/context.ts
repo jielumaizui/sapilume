@@ -1,3 +1,5 @@
+import { ContextCommitRejected, ContextStateCorrupt } from './context-errors.js';
+import { prepareWorkshopContext } from './workshop-context-consumer.js';
 import { randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { AgentRunDeletionOperation } from '../data-lifecycle/data-lifecycle.js';
@@ -11,6 +13,8 @@ import type {
   ContextRequest,
   ContextSuggestionEvidenceIssue,
   PreparedContextPack,
+  WorkshopContextRequest,
+  WorkshopContextPack,
 } from './context-contract.js';
 import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
 import {
@@ -205,6 +209,17 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
         ).values(),
       ],
     };
+  }
+
+  workshopContent(packId: string, executionId: string): string | null {
+    return this.dependencies.repository.workshopContent(packId, executionId, this.dependencies.nowMs());
+  }
+
+  prepareWorkshop(request: WorkshopContextRequest): Promise<WorkshopContextPack> {
+    return prepareWorkshopContext(this.dependencies, request, {
+      assertBeforeDeadline: (deadlineMs) => this.assertBeforeDeadline(deadlineMs),
+      evidenceStillCurrent: (items) => this.evidenceStillCurrent(items),
+    });
   }
 
   async prepare(request: ContextRequest): Promise<PreparedContextPack> {
@@ -699,22 +714,6 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
   applySourceDeletion(operation: { readonly sourceId: string }): boolean {
     this.dependencies.repository.invalidateSource(operation.sourceId, Date.now());
     return true;
-  }
-}
-
-export class ContextCommitRejected extends Error {
-  readonly code = 'CONTEXT_COMMIT_REJECTED';
-  constructor() {
-    super('The Context selection is no longer eligible to commit');
-    this.name = 'ContextCommitRejected';
-  }
-}
-
-export class ContextStateCorrupt extends Error {
-  readonly code = 'CONTEXT_STATE_CORRUPT';
-  constructor() {
-    super('The Context owner state is missing or invalid');
-    this.name = 'ContextStateCorrupt';
   }
 }
 

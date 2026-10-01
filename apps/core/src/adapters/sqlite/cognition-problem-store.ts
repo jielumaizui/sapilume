@@ -1,0 +1,461 @@
+import { sourceExactRefAvailable } from './source-capability-lineage.js';
+import { randomUUID } from 'node:crypto';
+import type { ProblemSourceRef, ProblemThread } from '../../modules/cognition/problem-thread.js';
+import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import type { SqliteDatabase } from './database.js';
+
+interface ProblemRow {
+  problem_id: string;
+  user_id: string;
+  command_id: string;
+  question: string | null;
+  goal_source_id: string | null;
+  goal_source_revision_id: string | null;
+  goal_evidence_span_id: string | null;
+  revision: number;
+  status: ProblemThread['status'];
+  latest_episode_id: string | null;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+
+function decode(db: SqliteDatabase, row: ProblemRow): ProblemThread {
+  const goalAvailable =
+    row.goal_source_id !== null &&
+    row.goal_source_revision_id !== null &&
+    row.goal_evidence_span_id !== null &&
+    sourceExactRefAvailable(
+      db,
+      { sourceId: row.goal_source_id, sourceRevisionId: row.goal_source_revision_id, evidenceSpanId: row.goal_evidence_span_id },
+      row.user_id,
+    );
+  const latest =
+    row.status === 'RESOLVED'
+      ? db.get<{ evidence_source_revision_id: string; evidence_span_id: string }>(
+          'SELECT evidence_source_revision_id, evidence_span_id FROM cg_problem_outcomes WHERE episode_id = ? ORDER BY accepted_revision DESC LIMIT 1',
+          row.latest_episode_id,
+        )
+      : undefined;
+  const status = !goalAvailable
+    ? 'CLOSED'
+    : row.status === 'RESOLVED' &&
+        (latest === undefined ||
+          !sourceExactRefAvailable(db, { sourceRevisionId: latest.evidence_source_revision_id, evidenceSpanId: latest.evidence_span_id }, row.user_id))
+      ? 'OPEN'
+      : row.status;
+  return {
+    problemId: row.problem_id,
+    userId: row.user_id,
+    commandId: row.command_id,
+    question: goalAvailable ? row.question : null,
+    goalSourceId: row.goal_source_id,
+    goalSourceRevisionId: row.goal_source_revision_id,
+    goalEvidenceSpanId: row.goal_evidence_span_id,
+    revision: row.revision,
+    status,
+    latestEpisodeId: row.latest_episode_id,
+    createdAtMs: row.created_at_ms,
+    updatedAtMs: row.updated_at_ms,
+  };
+}
+
+/** Cognition owns problem state and exact refs; SourceEvidence owns the text. */
+export class SqliteCognitionProblemStore {
+  constructor(
+    private readonly db: SqliteDatabase,
+    private readonly readModels: ReadModelStore,
+  ) {}
+
+  private publish(problemId: string, nowMs: number): void {
+    this.readModels.recordOwnerChange({
+      space: 'workshop',
+      ownerKind: 'PROBLEM_THREAD',
+      ownerObjectId: problemId,
+      summaryDelta: 0,
+      dueAtMs: nowMs,
+      createdAtMs: nowMs,
+    });
+  }
+
+  findByCommand(commandId: string): ProblemThread | null {
+    const row = this.db.get<ProblemRow>('SELECT * FROM cg_problem_threads WHERE command_id = ?', commandId);
+    return row === undefined ? null : decode(this.db, row);
+  }
+
+  find(problemId: string, userId: string): ProblemThread | null {
+    const row = this.db.get<ProblemRow>('SELECT * FROM cg_problem_threads WHERE problem_id = ? AND user_id = ?', problemId, userId);
+    return row === undefined ? null : decode(this.db, row);
+  }
+
+  list(userId: string, after: { updatedAtMs: number; problemId: string } | null, limit: number): readonly ProblemThread[] {
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 101) throw new Error('PROBLEM_PAGE_INVALID');
+    const rows =
+      after === null
+        ? this.db.all<ProblemRow>('SELECT * FROM cg_problem_threads WHERE user_id = ? ORDER BY updated_at_ms DESC, problem_id DESC LIMIT ?', userId, limit)
+        : this.db.all<ProblemRow>(
+            `SELECT * FROM cg_problem_threads WHERE user_id = ? AND
+             (updated_at_ms < ? OR (updated_at_ms = ? AND problem_id < ?))
+           ORDER BY updated_at_ms DESC, problem_id DESC LIMIT ?`,
+            userId,
+            after.updatedAtMs,
+            after.updatedAtMs,
+            after.problemId,
+            limit,
+          );
+    return rows.map((row) => decode(this.db, row));
+  }
+
+  sourceRefs(problemId: string): readonly (ProblemSourceRef & { sourceGeneration: number })[] {
+    return this.db
+      .all<{
+        source_id: string;
+        source_revision_id: string;
+        evidence_span_id: string;
+        source_generation: number;
+      }>(
+        'SELECT source_id, source_revision_id, evidence_span_id, source_generation FROM cg_problem_source_refs WHERE problem_id = ? ORDER BY ordinal',
+        problemId,
+      )
+      .map((row) => ({
+        sourceId: row.source_id,
+        sourceRevisionId: row.source_revision_id,
+        evidenceSpanId: row.evidence_span_id,
+        sourceGeneration: row.source_generation,
+      }));
+  }
+
+  create(input: {
+    userId: string;
+    commandId: string;
+    question: string;
+    goal: ProblemSourceRef;
+    sourceRefs: readonly (ProblemSourceRef & { sourceGeneration: number })[];
+    nowMs: number;
+  }): ProblemThread {
+    const problemId = randomUUID();
+    this.db.run(
+      `INSERT INTO cg_problem_threads (
+         problem_id, user_id, command_id, question, goal_source_id,
+         goal_source_revision_id, goal_evidence_span_id, revision, status,
+         created_at_ms, updated_at_ms
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'OPEN', ?, ?)`,
+      problemId,
+      input.userId,
+      input.commandId,
+      input.question,
+      input.goal.sourceId,
+      input.goal.sourceRevisionId,
+      input.goal.evidenceSpanId,
+      input.nowMs,
+      input.nowMs,
+    );
+    input.sourceRefs.forEach((ref, ordinal) => {
+      this.db.run(
+        `INSERT INTO cg_problem_source_refs (
+         problem_id, source_id, source_revision_id, evidence_span_id, source_generation, ordinal
+       ) VALUES (?, ?, ?, ?, ?, ?)`,
+        problemId,
+        ref.sourceId,
+        ref.sourceRevisionId,
+        ref.evidenceSpanId,
+        ref.sourceGeneration,
+        ordinal,
+      );
+    });
+    this.publish(problemId, input.nowMs);
+    return this.find(problemId, input.userId)!;
+  }
+  readonly participantName = 'COGNITION_PROBLEMS';
+
+  applySourceDeletion(operation: { readonly sourceId: string }): boolean {
+    const nowMs = Date.now();
+    return this.db.transaction(() => {
+      const changed = new Set<string>();
+      const goals = this.db.all<{ problem_id: string }>(
+        'SELECT problem_id FROM cg_problem_threads WHERE goal_source_id = ? ORDER BY problem_id LIMIT 25',
+        operation.sourceId,
+      );
+      for (const goal of goals) {
+        this.db.run(
+          `UPDATE cg_problem_threads SET question = NULL, goal_source_id = NULL, goal_source_revision_id = NULL,
+          goal_evidence_span_id = NULL, status = 'CLOSED' WHERE problem_id = ?`,
+          goal.problem_id,
+        );
+        changed.add(goal.problem_id);
+      }
+      const refs = this.db.all<{ problem_id: string; ordinal: number }>(
+        'SELECT problem_id, ordinal FROM cg_problem_source_refs WHERE source_id = ? ORDER BY problem_id, ordinal LIMIT 25',
+        operation.sourceId,
+      );
+      for (const ref of refs) {
+        this.db.run('DELETE FROM cg_problem_source_refs WHERE problem_id = ? AND ordinal = ?', ref.problem_id, ref.ordinal);
+        changed.add(ref.problem_id);
+      }
+      const outcomes = this.db.all<{ command_id: string; problem_id: string; episode_id: string }>(
+        `SELECT command_id, problem_id, episode_id FROM cg_problem_outcomes
+         WHERE outcome_state <> 'UNKNOWN' AND evidence_source_revision_id IN (SELECT source_revision_id FROM se_source_revisions WHERE source_id = ?)
+         ORDER BY command_id LIMIT 25`,
+        operation.sourceId,
+      );
+      for (const outcome of outcomes) {
+        this.db.run("UPDATE cg_problem_outcomes SET outcome_state = 'UNKNOWN' WHERE command_id = ?", outcome.command_id);
+        const latest = this.outcomeForEpisode(outcome.episode_id);
+        this.db.run(
+          'UPDATE cg_problem_episodes SET outcome_state = ?, observability = ?, updated_at_ms = ? WHERE episode_id = ?',
+          latest,
+          latest === 'UNKNOWN' ? 'UNKNOWN' : 'OBSERVED',
+          nowMs,
+          outcome.episode_id,
+        );
+        this.db.run(
+          `UPDATE cg_problem_threads SET status = CASE WHEN status = 'RESOLVED' AND latest_episode_id = ? AND ? <> 'SATISFIED' THEN 'OPEN'
+           ELSE status END WHERE problem_id = ?`,
+          outcome.episode_id,
+          latest,
+          outcome.problem_id,
+        );
+        changed.add(outcome.problem_id);
+      }
+      const affectedRevisions = `SELECT source_revision_id FROM se_capability_output_receipts AS output WHERE output.source_id = ?
+        OR EXISTS (SELECT 1 FROM json_each(output.input_refs_json) AS ref WHERE json_extract(ref.value, '$.sourceId') = ?)`;
+      const episodes = this.db.all<{ episode_id: string; problem_id: string }>(
+        `SELECT episode_id, problem_id FROM cg_problem_episodes WHERE output_source_revision_id IN (${affectedRevisions}) ORDER BY episode_id LIMIT 25`,
+        operation.sourceId,
+        operation.sourceId,
+      );
+      for (const episode of episodes) {
+        this.db.run(
+          `UPDATE cg_problem_episodes SET output_source_revision_id = NULL, outcome_state = 'UNKNOWN', observability = 'UNKNOWN',
+           updated_at_ms = ? WHERE episode_id = ?`,
+          nowMs,
+          episode.episode_id,
+        );
+        this.db.run(
+          "UPDATE cg_problem_threads SET status = 'OPEN' WHERE problem_id = ? AND latest_episode_id = ? AND status = 'RESOLVED'",
+          episode.problem_id,
+          episode.episode_id,
+        );
+        changed.add(episode.problem_id);
+      }
+      const requests = this.db.all<{ request_ref: string; problem_id: string }>(
+        `SELECT request_ref, problem_id FROM cg_problem_observation_requests
+        WHERE state <> 'INVALIDATED' AND source_revision_id IN (${affectedRevisions}) ORDER BY request_ref LIMIT 25`,
+        operation.sourceId,
+        operation.sourceId,
+      );
+      for (const request of requests) {
+        this.db.run("UPDATE cg_problem_observation_requests SET state = 'INVALIDATED', updated_at_ms = ? WHERE request_ref = ?", nowMs, request.request_ref);
+        this.db.run("UPDATE cg_problem_threads SET status = 'OPEN' WHERE problem_id = ? AND status = 'WAITING_EVIDENCE'", request.problem_id);
+        changed.add(request.problem_id);
+      }
+      for (const problemId of changed) {
+        this.db.run('UPDATE cg_problem_threads SET revision = revision + 1, updated_at_ms = ? WHERE problem_id = ?', nowMs, problemId);
+        this.publish(problemId, nowMs);
+      }
+      return [goals, refs, outcomes, episodes, requests].every((batch) => batch.length < 25);
+    });
+  }
+
+  invalidateObservation(executionId: string, nowMs: number): void {
+    const request = this.db.get<{ problem_id: string }>(
+      `SELECT problem_id FROM cg_problem_observation_requests WHERE execution_id = ? AND state = 'OPEN'`,
+      executionId,
+    );
+    if (request !== undefined) {
+      this.db.run(
+        `UPDATE cg_problem_threads SET status = 'OPEN', revision = revision + 1, updated_at_ms = ? WHERE problem_id = ? AND status = 'WAITING_EVIDENCE'`,
+        nowMs,
+        request.problem_id,
+      );
+      this.publish(request.problem_id, nowMs);
+    }
+    this.db.run(
+      `UPDATE cg_problem_observation_requests SET state = 'INVALIDATED', updated_at_ms = ? WHERE execution_id = ? AND state = 'OPEN'`,
+      nowMs,
+      executionId,
+    );
+  }
+
+  observationRequest(requestRef: string) {
+    return (
+      this.db.get<{ problem_id: string; execution_id: string; state: string; source_revision_id: string }>(
+        'SELECT * FROM cg_problem_observation_requests WHERE request_ref = ?',
+        requestRef,
+      ) ?? null
+    );
+  }
+
+  answerObservation(problemId: string, requestRef: string, expectedRevision: number, nowMs: number): void {
+    const changed = this.db.run(
+      `UPDATE cg_problem_threads SET status = 'OPEN', revision = revision + 1, updated_at_ms = ?
+      WHERE problem_id = ? AND status = 'WAITING_EVIDENCE' AND revision = ?`,
+      nowMs,
+      problemId,
+      expectedRevision,
+    ).changes;
+    if (changed !== 1) throw new Error('CAPABILITY_PROBLEM_REVISION_CONFLICT');
+    const requestChanged = this.db.run(
+      `UPDATE cg_problem_observation_requests SET state = 'ANSWERED', updated_at_ms = ?
+      WHERE request_ref = ? AND problem_id = ? AND state = 'OPEN'`,
+      nowMs,
+      requestRef,
+      problemId,
+    ).changes;
+    if (requestChanged !== 1) throw new Error('CAPABILITY_OBSERVATION_BINDING_INVALID');
+    this.publish(problemId, nowMs);
+  }
+
+  private outcomeForEpisode(episodeId: string): 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN' {
+    const row = this.db.get<{ outcome_state: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN'; evidence_source_revision_id: string; evidence_span_id: string }>(
+      `SELECT outcome_state, evidence_source_revision_id, evidence_span_id FROM cg_problem_outcomes WHERE episode_id = ? ORDER BY
+       accepted_revision DESC LIMIT 1`,
+      episodeId,
+    );
+    return row !== undefined && sourceExactRefAvailable(this.db, { sourceRevisionId: row.evidence_source_revision_id, evidenceSpanId: row.evidence_span_id })
+      ? row.outcome_state
+      : 'UNKNOWN';
+  }
+
+  episode(episodeId: string, problemId: string) {
+    return (
+      this.db.get<{
+        episode_id: string;
+        problem_id: string;
+        execution_id: string;
+        outcome_state: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN';
+        output_source_revision_id: string | null;
+      }>('SELECT * FROM cg_problem_episodes WHERE episode_id = ? AND problem_id = ?', episodeId, problemId) ?? null
+    );
+  }
+
+  episodeForExecution(executionId: string) {
+    return this.db.get<{ episode_id: string }>('SELECT episode_id FROM cg_problem_episodes WHERE execution_id = ?', executionId) ?? null;
+  }
+
+  outcome(commandId: string) {
+    return (
+      this.db.get<{ command_id: string; problem_id: string; episode_id: string; execution_id: string; outcome_state: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN' }>(
+        'SELECT * FROM cg_problem_outcomes WHERE command_id = ?',
+        commandId,
+      ) ?? null
+    );
+  }
+
+  recordOutcome(input: {
+    commandId: string;
+    problemId: string;
+    episodeId: string;
+    executionId: string;
+    expectedProblemRevision: number;
+    outcomeState: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN';
+    evidence: ProblemSourceRef;
+    nowMs: number;
+  }): void {
+    this.db.run(
+      `INSERT INTO cg_problem_outcomes (command_id, problem_id, episode_id, execution_id, outcome_state,
+      evidence_source_revision_id, evidence_span_id, accepted_revision, created_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      input.commandId,
+      input.problemId,
+      input.episodeId,
+      input.executionId,
+      input.outcomeState,
+      input.evidence.sourceRevisionId,
+      input.evidence.evidenceSpanId,
+      input.expectedProblemRevision + 1,
+      input.nowMs,
+    );
+    this.db.run(
+      'UPDATE cg_problem_episodes SET outcome_state = ?, observability = ?, updated_at_ms = ? WHERE episode_id = ?',
+      input.outcomeState,
+      input.outcomeState === 'UNKNOWN' ? 'UNKNOWN' : 'OBSERVED',
+      input.nowMs,
+      input.episodeId,
+    );
+    const changed = this.db.run(
+      `UPDATE cg_problem_threads SET status = CASE WHEN latest_episode_id = ? AND status IN ('OPEN','RESOLVED','PAUSED')
+      AND NOT EXISTS (SELECT 1 FROM ac_executions WHERE problem_id = cg_problem_threads.problem_id AND state IN
+      ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN'))
+      THEN ? ELSE status END, revision = revision + 1, updated_at_ms = ?
+      WHERE problem_id = ? AND revision = ?`,
+      input.episodeId,
+      input.outcomeState === 'SATISFIED' ? 'RESOLVED' : 'OPEN',
+      input.nowMs,
+      input.problemId,
+      input.expectedProblemRevision,
+    ).changes;
+    if (changed !== 1) throw new Error('CAPABILITY_PROBLEM_REVISION_CONFLICT');
+    this.publish(input.problemId, input.nowMs);
+  }
+
+  requestObservation(input: { problemId: string; executionId: string; requestRef: string; sourceRevisionId: string; nowMs: number }): void {
+    this.db.run(
+      `INSERT INTO cg_problem_observation_requests (request_ref, problem_id, execution_id, source_revision_id, state, created_at_ms, updated_at_ms)
+      VALUES (?, ?, ?, ?, 'OPEN', ?, ?)`,
+      input.requestRef,
+      input.problemId,
+      input.executionId,
+      input.sourceRevisionId,
+      input.nowMs,
+      input.nowMs,
+    );
+    this.db.run(
+      `UPDATE cg_problem_threads SET status = 'WAITING_EVIDENCE', revision = revision + 1, updated_at_ms = ? WHERE problem_id = ?`,
+      input.nowMs,
+      input.problemId,
+    );
+    this.publish(input.problemId, input.nowMs);
+  }
+
+  acceptEpisode(input: { problemId: string; expectedProblemRevision: number; executionId: string; inputCutDigest: string; nowMs: number }): string {
+    const episodeId = randomUUID();
+    this.db.run(
+      `INSERT INTO cg_problem_episodes (episode_id, problem_id, origin_kind, origin_key, input_cut_digest,
+      execution_id, independence_group, created_at_ms, updated_at_ms) VALUES (?, ?, 'WORKSHOP', ?, ?, ?, ?, ?, ?)`,
+      episodeId,
+      input.problemId,
+      input.executionId,
+      input.inputCutDigest,
+      input.executionId,
+      input.problemId,
+      input.nowMs,
+      input.nowMs,
+    );
+    const changed = this.db.run(
+      `UPDATE cg_problem_threads SET latest_episode_id = ?, status = 'OPEN', revision = revision + 1, updated_at_ms = ?
+      WHERE problem_id = ? AND revision = ?`,
+      episodeId,
+      input.nowMs,
+      input.problemId,
+      input.expectedProblemRevision,
+    ).changes;
+    if (changed !== 1) throw new Error('CAPABILITY_PROBLEM_REVISION_CONFLICT');
+    this.publish(input.problemId, input.nowMs);
+    return episodeId;
+  }
+
+  commitEpisodeResult(input: { problemId: string; executionId: string; inputCutDigest: string; outputSourceRevisionId: string; nowMs: number }): string {
+    const episode = this.db.get<{ episode_id: string }>(
+      'SELECT episode_id FROM cg_problem_episodes WHERE problem_id = ? AND execution_id = ? AND input_cut_digest = ?',
+      input.problemId,
+      input.executionId,
+      input.inputCutDigest,
+    );
+    if (episode === undefined) throw new Error('CAPABILITY_EPISODE_BINDING_INVALID');
+    this.db.run(
+      'UPDATE cg_problem_episodes SET output_source_revision_id = ?, updated_at_ms = ? WHERE episode_id = ?',
+      input.outputSourceRevisionId,
+      input.nowMs,
+      episode.episode_id,
+    );
+    const changed = this.db.run(
+      `UPDATE cg_problem_threads SET status = 'OPEN', revision = revision + 1, updated_at_ms = ?
+      WHERE problem_id = ? AND latest_episode_id = ?`,
+      input.nowMs,
+      input.problemId,
+      episode.episode_id,
+    ).changes;
+    if (changed !== 1) throw new Error('CAPABILITY_EPISODE_BINDING_INVALID');
+    this.publish(input.problemId, input.nowMs);
+    return episode.episode_id;
+  }
+}

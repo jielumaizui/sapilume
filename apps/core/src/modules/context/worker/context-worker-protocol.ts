@@ -95,6 +95,14 @@ export const ContextWorkerRequestSchema = z
     SelectionRequestBaseSchema.extend({
       consumer: z.literal('GLOBAL_SEARCH'),
     }).strict(),
+    SelectionRequestBaseSchema.extend({
+      consumer: z.literal('WORKSHOP_ANALYSIS'),
+      executionId: WorkerIdSchema,
+      inputCutDigest: z.string().regex(/^[0-9a-f]{64}$/),
+      permissionId: WorkerIdSchema,
+      permissionGeneration: z.number().int().positive(),
+      weightMode: z.enum(['EQUAL', 'LEXICAL_HEAVY', 'VECTOR_HEAVY']).optional(),
+    }).strict(),
   ])
   .or(PairSelectionRequestSchema)
   .or(
@@ -106,6 +114,13 @@ export const ContextWorkerRequestSchema = z
       }).strict(),
       RecheckRequestBaseSchema.extend({
         consumer: z.literal('GLOBAL_SEARCH'),
+      }).strict(),
+      RecheckRequestBaseSchema.extend({
+        consumer: z.literal('WORKSHOP_ANALYSIS'),
+        executionId: WorkerIdSchema,
+        inputCutDigest: z.string().regex(/^[0-9a-f]{64}$/),
+        permissionId: WorkerIdSchema,
+        permissionGeneration: z.number().int().positive(),
       }).strict(),
     ]),
   );

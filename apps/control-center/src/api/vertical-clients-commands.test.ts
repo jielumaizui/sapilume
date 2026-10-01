@@ -420,7 +420,7 @@ describe('vertical clients F1-02 commands', () => {
       ),
     );
     vi.stubGlobal('fetch', request);
-    const client = makeClients().userControl;
+    const client = makeClients().modelProfiles;
 
     const profile = await client.saveModelProfile({
       role: 'LLM',
@@ -457,7 +457,7 @@ describe('vertical clients F1-02 commands', () => {
     vi.stubGlobal('fetch', request);
     const controller = new AbortController();
 
-    const result = makeClients().userControl.vectorIndexStatus(controller.signal);
+    const result = makeClients().modelProfiles.vectorIndexStatus(controller.signal);
     try {
       await Promise.resolve();
       const [, init] = request.mock.calls[0] as [string, RequestInit];
@@ -745,6 +745,10 @@ describe('vertical clients F1-02 commands', () => {
       new Response(
         JSON.stringify({
           packId: 'pack-1',
+          consumerKind: 'AGENT_RUN',
+          commandId: null,
+          problemId: null,
+          executionId: null,
           packIdentity: 'pack-identity-1',
           runId: 'run-1',
           nativeTurnId: 'turn-1',

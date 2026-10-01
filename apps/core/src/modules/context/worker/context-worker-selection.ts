@@ -1,3 +1,4 @@
+import { hasCapabilityExecution } from './context-capability-eligibility.js';
 import { createHash } from 'node:crypto';
 import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../data-lifecycle/data-lifecycle-contract.js';
 import type { RetrievalEligibilityRejectionCounts, RetrievalLexicalState, RetrievalRelationState, RetrievalVectorState } from '../context-contract.js';
@@ -107,6 +108,9 @@ export function recheckContextCandidateSelection(db: SqliteDatabase, request: Co
     if (request.consumer === 'CONTEXT' && !hasContextDelivery(db, request)) {
       return { ...base, outcome: 'STALE' as const };
     }
+    if (request.consumer === 'WORKSHOP_ANALYSIS' && !hasCapabilityExecution(db, request)) {
+      return { ...base, outcome: 'STALE' as const };
+    }
     const owner = request.exactCutOnly ? null : currentIndexOwner(db);
     const deletionGeneration = request.exactCutOnly
       ? null
@@ -131,6 +135,9 @@ function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionR
     generation: request.generation,
   };
   if (request.consumer === 'CONTEXT' && !hasContextDelivery(db, request)) {
+    return { ...base, outcome: 'REJECTED' };
+  }
+  if (request.consumer === 'WORKSHOP_ANALYSIS' && !hasCapabilityExecution(db, request)) {
     return { ...base, outcome: 'REJECTED' };
   }
   const snapshot = captureEligibilitySnapshot(db, request);
@@ -160,7 +167,7 @@ function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionR
       }
     }
   }
-  const weights = request.consumer === 'CONTEXT' ? (request.weightMode ?? 'EQUAL') : 'EQUAL';
+  const weights = request.consumer === 'GLOBAL_SEARCH' ? 'EQUAL' : (request.weightMode ?? 'EQUAL');
   const lexicalWeight = weights === 'LEXICAL_HEAVY' ? 2 : 1;
   const vectorWeight = weights === 'VECTOR_HEAVY' ? 2 : 1;
   const relationSeeds = mergeLaneScores([
@@ -169,8 +176,8 @@ function selectFromSnapshot(db: SqliteDatabase, request: ContextWorkerSelectionR
   ]);
   const relation = relationCandidates(db, snapshot.relation, relationSeeds, laneLimit);
   const relationState: RetrievalRelationState = relationSeeds.length === 0 ? 'NOT_USED_NO_SEEDS' : relation.length === 0 ? 'NOT_USED_NO_MATCHES' : 'USED';
-  const continuous = request.consumer === 'CONTEXT' ? continuousCandidates(db, snapshot.relation, request.limit) : [];
-  const protectedRefs = request.consumer === 'CONTEXT' ? protectedCandidates(db, snapshot.relation, lexical, Math.min(request.limit, 80)) : [];
+  const continuous = request.consumer !== 'GLOBAL_SEARCH' ? continuousCandidates(db, snapshot.relation, request.limit) : [];
+  const protectedRefs = request.consumer !== 'GLOBAL_SEARCH' ? protectedCandidates(db, snapshot.relation, lexical, Math.min(request.limit, 80)) : [];
   const protectedIds = new Set(protectedRefs.map(({ revisionId }) => revisionId));
   const ordinary = rankCandidates(db, request, lexical, vector, relation, continuous, request.limit + protectedRefs.length, lexicalWeight, vectorWeight)
     .filter(({ revisionId }) => !protectedIds.has(revisionId))
@@ -331,6 +338,12 @@ type EligibilityRequest =
       readonly consumer: 'GLOBAL_SEARCH';
       readonly userId: string;
       readonly evaluatedAtMs: number;
+    }
+  | {
+      readonly consumer: 'WORKSHOP_ANALYSIS';
+      readonly userId: string;
+      readonly executionId: string;
+      readonly evaluatedAtMs: number;
     };
 
 function eligibilityEvaluation(request: EligibilityRequest): {
@@ -343,6 +356,24 @@ function eligibilityEvaluation(request: EligibilityRequest): {
          ON exception.cognition_id = cognition.cognition_id
         AND exception.agent_registration_id = ?`
     : '';
+  const workshopRestriction =
+    request.consumer === 'WORKSHOP_ANALYSIS'
+      ? `AND EXISTS (
+        SELECT 1 FROM cg_revision_evidence AS evidence
+        JOIN json_each((SELECT input_cut_json FROM ac_executions WHERE execution_id = ?), '$.refs') AS selected
+          ON evidence.evidence_span_id = json_extract(selected.value, '$.evidenceSpanId')
+         AND evidence.source_revision_id = json_extract(selected.value, '$.sourceRevisionId')
+        WHERE evidence.cognitive_revision_id = revision.cognitive_revision_id
+      ) AND NOT EXISTS (
+        SELECT 1 FROM cg_revision_evidence AS evidence
+        WHERE evidence.cognitive_revision_id = revision.cognitive_revision_id
+          AND NOT EXISTS (
+            SELECT 1 FROM json_each((SELECT input_cut_json FROM ac_executions WHERE execution_id = ?), '$.refs') AS selected
+            WHERE evidence.evidence_span_id = json_extract(selected.value, '$.evidenceSpanId')
+              AND evidence.source_revision_id = json_extract(selected.value, '$.sourceRevisionId')
+          )
+      )`
+      : '';
   return {
     sql: `SELECT revision.cognitive_revision_id AS revision_id, cognition.cognition_id,
                  ${retrievalEligibilityDecision(deliveryScoped)} AS decision
@@ -351,8 +382,12 @@ function eligibilityEvaluation(request: EligibilityRequest): {
         ON revision.cognitive_revision_id = cognition.current_revision_id
        AND revision.cognition_id = cognition.cognition_id
       ${exceptionJoin}
-      WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE'`,
-    parameters: deliveryScoped ? [request.evaluatedAtMs, request.evaluatedAtMs, request.agentRegistrationId] : [request.evaluatedAtMs, request.evaluatedAtMs],
+      WHERE cognition.lifecycle_state = 'ACTIVE' AND revision.lifecycle_state = 'ACTIVE' ${workshopRestriction}`,
+    parameters: deliveryScoped
+      ? [request.evaluatedAtMs, request.evaluatedAtMs, request.agentRegistrationId]
+      : request.consumer === 'WORKSHOP_ANALYSIS'
+        ? [request.evaluatedAtMs, request.evaluatedAtMs, request.executionId, request.executionId]
+        : [request.evaluatedAtMs, request.evaluatedAtMs],
   };
 }
 

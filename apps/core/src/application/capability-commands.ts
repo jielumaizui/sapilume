@@ -1,0 +1,462 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { SqliteActionExecutionStore } from '../adapters/sqlite/action-execution-store.js';
+import type { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
+import { CreateProblemSchema, type CreateProblem, type ProblemSourceRef } from '../modules/cognition/problem-thread.js';
+import { z } from 'zod';
+import {
+  ContinueCapabilityTaskSchema,
+  ReportProblemOutcomeSchema,
+  ProblemUserAnswerSchema,
+  AcceptCapabilityTaskSchema,
+  BASELINE_BUDGET,
+  BASELINE_GRAPH,
+  BASELINE_METHOD_DIGEST,
+  BASELINE_METHOD_VERSION,
+  type AcceptCapabilityTask,
+} from '../modules/action/action-contract.js';
+import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
+
+/** One atomic command from an explicit Workshop USER goal to a Cognition problem. */
+export class CapabilityCommands {
+  constructor(
+    private readonly dependencies: {
+      readonly db: SqliteDatabase;
+      readonly problems: SqliteCognitionProblemStore;
+      readonly actions: SqliteActionExecutionStore;
+      readonly sourceEvidence: SourceEvidence;
+      readonly dataLifecycle: DataLifecycle;
+      readonly userId: () => string;
+      readonly executionCurrent: (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution) => boolean;
+      readonly modelSnapshot: () => import('../modules/action/problem-analysis-model.js').ActionModelSnapshot | null;
+    },
+  ) {}
+
+  createProblem(callerKey: string, raw: CreateProblem) {
+    const input = CreateProblemSchema.parse(raw);
+    if (callerKey.length < 1 || callerKey.length > 128) throw new Error('PROBLEM_CALLER_INVALID');
+    const fingerprint = createHash('sha256').update(canonicalJsonScj1(input)).digest('hex');
+    return this.dependencies.db.transaction(() => {
+      const { problems, sourceEvidence, dataLifecycle } = this.dependencies;
+      const userId = this.dependencies.userId();
+      const commandId = createHash('sha256')
+        .update(canonicalJsonScj1(['PROBLEM_GOAL_V1', userId, callerKey, input.requestId]))
+        .digest('hex');
+      const previous = sourceEvidence.runFeedback.findCommand(userId, commandId);
+      if (previous !== null) {
+        const problem = problems.findByCommand(commandId);
+        if (
+          previous.typedKind !== 'PROBLEM_GOAL_V1' ||
+          previous.fingerprint !== fingerprint ||
+          previous.record.lifecycleState !== 'ACTIVE' ||
+          problem?.userId !== userId ||
+          problem.goalEvidenceSpanId !== previous.record.evidenceSpanId
+        )
+          throw new Error('PROBLEM_REQUEST_CONFLICT');
+        return problem;
+      }
+      const exactIds = input.sourceRefs.map((ref) => ref.evidenceSpanId);
+      if (new Set(exactIds).size !== exactIds.length) throw new Error('PROBLEM_SOURCE_DUPLICATE');
+      const spans =
+        exactIds.length === 0
+          ? []
+          : sourceEvidence.read({
+              mode: 'EXACT_SPANS',
+              purpose: 'EXPLICIT_COMMAND',
+              evidenceSpanIds: exactIds,
+            }).spans;
+      if (spans.length !== exactIds.length) throw new Error('PROBLEM_SOURCE_UNAVAILABLE');
+      const byId = new Map(spans.map((span) => [span.evidenceSpanId, span]));
+      const sourceRefs = input.sourceRefs.map((ref) => {
+        const span = byId.get(ref.evidenceSpanId);
+        const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+        if (
+          span === undefined ||
+          span.sourceId !== ref.sourceId ||
+          span.sourceRevisionId !== ref.sourceRevisionId ||
+          !span.eligibleForCognition ||
+          source?.userId !== userId ||
+          source.lifecycleState !== 'ACTIVE'
+        )
+          throw new Error('PROBLEM_SOURCE_UNAVAILABLE');
+        return { ...ref, sourceGeneration: source.sourceGeneration };
+      });
+      const sourceId = sourceEvidence.runFeedback.allocateSourceId();
+      const scope = exactDataUseScope({ source: sourceId, operation: commandId });
+      const grant = dataLifecycle.grantUse({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
+      const eligibility = dataLifecycle.checkEligibility({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
+      const current = dataLifecycle.dataUseGrant(grant.permissionId);
+      if (
+        current?.state !== 'granted' ||
+        current.generation !== grant.generation ||
+        !dataUseGrantCovers('USER_COMMAND_CAPTURE', current.scope, scope) ||
+        eligibility.generation !== grant.generation ||
+        !eligibility.matchedGrants.some((candidate) => candidate.permissionId === grant.permissionId) ||
+        dataLifecycle.deletionBarrierFor('source', sourceId) !== null
+      )
+        throw new Error('PROBLEM_CAPTURE_DENIED');
+      const captured = sourceEvidence.runFeedback.record({
+        sourceId,
+        userId,
+        commandId,
+        problemGoalCommandId: commandId,
+        text: input.question,
+        permissionGeneration: grant.generation,
+        fingerprint,
+      });
+      const goal = {
+        sourceId: captured.record.sourceId,
+        sourceRevisionId: captured.record.sourceRevisionId,
+        evidenceSpanId: captured.record.evidenceSpanId,
+      } satisfies ProblemSourceRef;
+      const exactGoal = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [goal.evidenceSpanId] }).spans[0];
+      if (exactGoal?.role !== 'USER' || !exactGoal.eligibleForCognition || exactGoal.quote !== input.question) {
+        throw new Error('PROBLEM_GOAL_STALE');
+      }
+      return problems.create({ userId, commandId, question: input.question, goal, sourceRefs, nowMs: Date.now() });
+    });
+  }
+
+  readProblem(problemId: string) {
+    const userId = this.dependencies.userId();
+    const problem = this.dependencies.problems.find(problemId, userId);
+    if (problem === null) return null;
+    return {
+      ...problem,
+      sourceRefs: this.dependencies.problems.sourceRefs(problemId),
+      latestExecution: this.dependencies.actions.latestForProblem(problemId, userId, `${userId}:WORKSHOP`),
+    };
+  }
+
+  listProblems(after: { updatedAtMs: number; problemId: string } | null, limit: number) {
+    return this.dependencies.problems.list(this.dependencies.userId(), after, limit);
+  }
+
+  acceptTask(callerKey: string, raw: AcceptCapabilityTask) {
+    const input = AcceptCapabilityTaskSchema.parse(raw);
+    const userId = this.dependencies.userId();
+    const caller = `${userId}:${callerKey}`;
+    const payloadDigest = createHash('sha256').update(canonicalJsonScj1(input)).digest('hex');
+    return this.dependencies.db.transaction(() => {
+      const { actions, problems, sourceEvidence, dataLifecycle, db } = this.dependencies;
+      const prior = actions.findRequest(userId, caller, input.requestId);
+      if (prior !== null) {
+        if (prior.payloadDigest !== payloadDigest) throw new Error('CAPABILITY_TASK_REQUEST_CONFLICT');
+        return prior.execution;
+      }
+      const problem = problems.find(input.problemId, userId);
+      if (
+        problem === null ||
+        !['OPEN', 'PAUSED'].includes(problem.status) ||
+        problem.goalEvidenceSpanId === null ||
+        problem.goalSourceId === null ||
+        problem.goalSourceRevisionId === null
+      ) {
+        throw new Error('CAPABILITY_PROBLEM_UNAVAILABLE');
+      }
+      if (actions.hasOpenProblem(problem.problemId)) throw new Error('CAPABILITY_PROBLEM_BUSY');
+      const allowed = new Map(problems.sourceRefs(problem.problemId).map((ref) => [ref.evidenceSpanId, ref]));
+      if (new Set(input.inputRefs.map((ref) => ref.evidenceSpanId)).size !== input.inputRefs.length) throw new Error('CAPABILITY_INPUT_DUPLICATE');
+      for (const ref of input.inputRefs) {
+        const existing = allowed.get(ref.evidenceSpanId);
+        if (existing?.sourceId !== ref.sourceId || existing.sourceRevisionId !== ref.sourceRevisionId) throw new Error('CAPABILITY_INPUT_NOT_SELECTED');
+      }
+      const exactRefs = [
+        { sourceId: problem.goalSourceId, sourceRevisionId: problem.goalSourceRevisionId, evidenceSpanId: problem.goalEvidenceSpanId },
+        ...input.inputRefs,
+      ];
+      const spans = sourceEvidence.read({
+        mode: 'EXACT_SPANS',
+        purpose: 'EXPLICIT_COMMAND',
+        evidenceSpanIds: exactRefs.map((ref) => ref.evidenceSpanId),
+      }).spans;
+      const byId = new Map(spans.map((span) => [span.evidenceSpanId, span]));
+      const frozenRefs = exactRefs.map((ref) => {
+        const span = byId.get(ref.evidenceSpanId);
+        const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+        if (
+          span?.sourceId !== ref.sourceId ||
+          span.sourceRevisionId !== ref.sourceRevisionId ||
+          !span.eligibleForCognition ||
+          source?.userId !== userId ||
+          source.lifecycleState !== 'ACTIVE'
+        ) {
+          throw new Error('CAPABILITY_INPUT_STALE');
+        }
+        const atCreation = allowed.get(ref.evidenceSpanId);
+        if (atCreation !== undefined && source.sourceGeneration !== atCreation.sourceGeneration) throw new Error('CAPABILITY_INPUT_STALE');
+        return { ...ref, sourceGeneration: source.sourceGeneration };
+      });
+      const generations = dataLifecycle.ownerGenerations();
+      const restoreEpoch = db.get<{ restore_epoch: number }>('SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1')?.restore_epoch;
+      if (restoreEpoch === undefined) throw new Error('CAPABILITY_RESTORE_EPOCH_UNAVAILABLE');
+      const inputCut = {
+        problemId: problem.problemId,
+        problemRevision: problem.revision,
+        refs: frozenRefs,
+        deletionGeneration: generations.deletionGeneration,
+        restoreEpoch,
+      };
+      const inputCutJson = canonicalJsonScj1(inputCut);
+      const inputCutDigest = createHash('sha256').update(inputCutJson).digest('hex');
+      const executionId = randomUUID();
+      const scope = exactDataUseScope({ operation: executionId, source: inputCutDigest });
+      const grant = dataLifecycle.grantUse({ useKind: 'CAPABILITY_EXECUTION', userId, scope });
+      const eligibility = dataLifecycle.checkEligibility({ useKind: 'CAPABILITY_EXECUTION', userId, scope });
+      const current = dataLifecycle.dataUseGrant(grant.permissionId);
+      if (
+        current?.state !== 'granted' ||
+        current.generation !== grant.generation ||
+        !dataUseGrantCovers('CAPABILITY_EXECUTION', current.scope, scope) ||
+        eligibility.generation !== grant.generation ||
+        !eligibility.matchedGrants.some((candidate) => candidate.permissionId === grant.permissionId)
+      )
+        throw new Error('CAPABILITY_EXECUTION_DENIED');
+      const acceptedAtMs = Date.now();
+      const execution = actions.accept({
+        executionId,
+        invocationId: randomUUID(),
+        userId,
+        problemId: problem.problemId,
+        callerKey: caller,
+        requestId: input.requestId,
+        payloadDigest,
+        methodVersion: BASELINE_METHOD_VERSION,
+        methodDigest: BASELINE_METHOD_DIGEST,
+        graphJson: canonicalJsonScj1(BASELINE_GRAPH),
+        budgetJson: canonicalJsonScj1(BASELINE_BUDGET),
+        inputCutJson,
+        inputCutDigest,
+        modelSnapshot: this.dependencies.modelSnapshot(),
+        restoreEpoch,
+        permissionId: grant.permissionId,
+        permissionGeneration: grant.generation,
+        deletionGeneration: generations.deletionGeneration,
+        nowMs: acceptedAtMs,
+      });
+      problems.acceptEpisode({ problemId: problem.problemId, expectedProblemRevision: problem.revision, executionId, inputCutDigest, nowMs: acceptedAtMs });
+      return execution;
+    });
+  }
+
+  continueTask(callerKey: string, executionId: string, raw: z.infer<typeof ContinueCapabilityTaskSchema>) {
+    const input = ContinueCapabilityTaskSchema.parse(raw);
+    const fingerprint = createHash('sha256').update(canonicalJsonScj1(input)).digest('hex');
+    const userId = this.dependencies.userId();
+    return this.dependencies.db.transaction(() => {
+      const { actions, problems, sourceEvidence, dataLifecycle } = this.dependencies;
+      const execution = actions.find(executionId, userId, `${userId}:${callerKey}`);
+      if (execution === null) return null;
+      const prior = actions.continuation(executionId, input.requestId);
+      if (prior !== null) {
+        if (prior.payload_digest !== fingerprint) throw new Error('CAPABILITY_CONTINUATION_CONFLICT');
+        return execution;
+      }
+      const problem = problems.find(input.problemId, userId);
+      const request = problems.observationRequest(input.requestRef);
+      if (
+        execution.problemId !== input.problemId ||
+        execution.state !== 'WAITING_OBSERVATION' ||
+        execution.observationRequestRef !== input.requestRef ||
+        execution.revision !== input.expectedExecutionRevision ||
+        problem?.revision !== input.expectedProblemRevision ||
+        request?.state !== 'OPEN' ||
+        request.execution_id !== executionId ||
+        request.problem_id !== input.problemId
+      )
+        throw new Error('CAPABILITY_CONTINUATION_CONFLICT');
+      const frozen = actions.frozen(executionId)!;
+      if (!this.dependencies.executionCurrent(frozen)) throw new Error('CAPABILITY_CONTINUATION_INVALIDATED');
+      const requestSpan = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [input.requestRef] }).spans[0];
+      if (requestSpan?.sourceRevisionId !== request.source_revision_id || !requestSpan.eligibleForCognition)
+        throw new Error('CAPABILITY_CONTINUATION_INVALIDATED');
+      const commandId = createHash('sha256')
+        .update(canonicalJsonScj1(['PROBLEM_OBSERVATION_V1', userId, callerKey, executionId, input.requestId]))
+        .digest('hex');
+      const captured = this.captureProblemAnswer(userId, commandId, 'PROBLEM_OBSERVATION_V1', input.answer, fingerprint);
+      const source = sourceEvidence.inspectSource(captured.ref.sourceId, { limit: 1 })!.source;
+      const refs = [{ ...captured.ref, sourceGeneration: source.sourceGeneration }];
+      const cutDigest = createHash('sha256')
+        .update(
+          canonicalJsonScj1({ executionId, parentCutDigest: frozen.currentCutDigest, requestRef: input.requestRef, refs, restoreEpoch: frozen.restoreEpoch }),
+        )
+        .digest('hex');
+      const scope = exactDataUseScope({ operation: executionId, source: cutDigest });
+      const grant = dataLifecycle.grantUse({ useKind: 'CAPABILITY_EXECUTION', userId, scope });
+      const eligible = dataLifecycle.checkEligibility({ useKind: 'CAPABILITY_EXECUTION', userId, scope });
+      if (!eligible.matchedGrants.some((candidate) => candidate.permissionId === grant.permissionId && candidate.generation === grant.generation)) {
+        throw new Error('CAPABILITY_EXECUTION_DENIED');
+      }
+      actions.continue({
+        executionId,
+        requestId: input.requestId,
+        requestRef: input.requestRef,
+        expectedRevision: input.expectedExecutionRevision,
+        sourceRefs: refs,
+        cutDigest,
+        parentCutDigest: frozen.currentCutDigest,
+        payloadDigest: fingerprint,
+        permissionId: grant.permissionId,
+        permissionGeneration: grant.generation,
+        nowMs: Date.now(),
+      });
+      problems.answerObservation(input.problemId, input.requestRef, input.expectedProblemRevision, Date.now());
+      return actions.find(executionId, userId, `${userId}:${callerKey}`)!;
+    });
+  }
+
+  reportOutcome(callerKey: string, problemId: string, raw: z.infer<typeof ReportProblemOutcomeSchema>) {
+    const input = ReportProblemOutcomeSchema.parse(raw);
+    const userId = this.dependencies.userId();
+    const fingerprint = createHash('sha256').update(canonicalJsonScj1(input)).digest('hex');
+    const commandId = createHash('sha256')
+      .update(canonicalJsonScj1(['PROBLEM_OUTCOME_V1', userId, callerKey, problemId, input.requestId]))
+      .digest('hex');
+    return this.dependencies.db.transaction(() => {
+      const { problems, actions, sourceEvidence } = this.dependencies;
+      const previous = problems.outcome(commandId);
+      if (previous !== null) {
+        if (sourceEvidence.runFeedback.findCommand(userId, commandId)?.fingerprint !== fingerprint || previous.problem_id !== problemId) {
+          throw new Error('CAPABILITY_OUTCOME_REQUEST_CONFLICT');
+        }
+        return projectOutcome(previous);
+      }
+      const problem = problems.find(problemId, userId);
+      const episode = problems.episode(input.episodeId, problemId);
+      const execution = actions.find(input.executionId, userId, `${userId}:${callerKey}`);
+      if (
+        problem?.revision !== input.expectedProblemRevision ||
+        episode?.execution_id !== input.executionId ||
+        execution?.problemId !== problemId ||
+        execution.state !== 'SUCCEEDED'
+      )
+        throw new Error('CAPABILITY_OUTCOME_BINDING_INVALID');
+      const answer = this.captureProblemAnswer(userId, commandId, 'PROBLEM_OUTCOME_V1', input.answer, fingerprint);
+      const outcomeState = explicitProblemOutcome(answer.text);
+      problems.recordOutcome({
+        commandId,
+        problemId,
+        episodeId: input.episodeId,
+        executionId: input.executionId,
+        expectedProblemRevision: input.expectedProblemRevision,
+        outcomeState,
+        evidence: answer.ref,
+        nowMs: Date.now(),
+      });
+      actions.recordOutcome(input.executionId, outcomeState, Date.now(), answer.ref);
+      return projectOutcome(problems.outcome(commandId)!);
+    });
+  }
+
+  private captureProblemAnswer(
+    userId: string,
+    commandId: string,
+    kind: 'PROBLEM_OBSERVATION_V1' | 'PROBLEM_OUTCOME_V1',
+    answer: z.infer<typeof ProblemUserAnswerSchema>,
+    fingerprint: string,
+  ) {
+    const { sourceEvidence, dataLifecycle } = this.dependencies;
+    if (answer.kind === 'USER_SOURCE') {
+      const span = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [answer.sourceRef.evidenceSpanId] }).spans[0];
+      const source = sourceEvidence.inspectSource(answer.sourceRef.sourceId, { limit: 1 })?.source;
+      if (
+        span?.sourceId !== answer.sourceRef.sourceId ||
+        span.sourceRevisionId !== answer.sourceRef.sourceRevisionId ||
+        span.role !== 'USER' ||
+        !span.eligibleForCognition ||
+        source?.userId !== userId ||
+        source.lifecycleState !== 'ACTIVE'
+      ) {
+        throw new Error('CAPABILITY_ANSWER_SOURCE_UNAVAILABLE');
+      }
+      sourceEvidence.runFeedback.bindAcceptedProblemReference({ userId, commandId, typedKind: kind, ...answer.sourceRef, fingerprint });
+      return { ref: answer.sourceRef, text: span.quote };
+    }
+    const previous = sourceEvidence.runFeedback.findCommand(userId, commandId);
+    if (previous !== null) {
+      if (previous.typedKind !== kind || previous.fingerprint !== fingerprint || previous.record.lifecycleState !== 'ACTIVE') {
+        throw new Error('CAPABILITY_ANSWER_REQUEST_CONFLICT');
+      }
+      return {
+        ref: { sourceId: previous.record.sourceId, sourceRevisionId: previous.record.sourceRevisionId, evidenceSpanId: previous.record.evidenceSpanId },
+        text: answer.text,
+      };
+    }
+    const sourceId = sourceEvidence.runFeedback.allocateSourceId();
+    const scope = exactDataUseScope({ operation: commandId, source: sourceId });
+    const grant = dataLifecycle.grantUse({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
+    const eligibility = dataLifecycle.checkEligibility({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
+    if (
+      !eligibility.matchedGrants.some((candidate) => candidate.permissionId === grant.permissionId && candidate.generation === grant.generation) ||
+      dataLifecycle.deletionBarrierFor('source', sourceId) !== null
+    )
+      throw new Error('PROBLEM_CAPTURE_DENIED');
+    const captured = sourceEvidence.runFeedback.record({
+      sourceId,
+      userId,
+      commandId,
+      text: answer.text,
+      permissionGeneration: grant.generation,
+      fingerprint,
+      ...(kind === 'PROBLEM_OBSERVATION_V1' ? { problemObservationCommandId: commandId } : { problemOutcomeCommandId: commandId }),
+    });
+    return {
+      ref: { sourceId: captured.record.sourceId, sourceRevisionId: captured.record.sourceRevisionId, evidenceSpanId: captured.record.evidenceSpanId },
+      text: answer.text,
+    };
+  }
+
+  readStatus(callerKey: string, executionId: string) {
+    const userId = this.dependencies.userId();
+    const execution = this.dependencies.actions.find(executionId, userId, `${userId}:${callerKey}`);
+    if (execution === null) return null;
+    const frozen = this.dependencies.actions.frozen(executionId)!;
+    const view = this.dependencies.actions.presentation(executionId);
+    const generated = (ref: ProblemSourceRef | null) => {
+      if (ref === null) return null;
+      const span = this.dependencies.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [ref.evidenceSpanId] }).spans[0];
+      if (span?.sourceId !== ref.sourceId || span.sourceRevisionId !== ref.sourceRevisionId || !span.eligibleForCognition || span.role !== 'AGENT_GENERATED')
+        return null;
+      return { ...ref, text: span.quote, role: 'AGENT_GENERATED' as const };
+    };
+    const episode = this.dependencies.problems.episodeForExecution(executionId);
+    return {
+      ...execution,
+      methodVersion: frozen.methodVersion,
+      episodeId: episode?.episode_id ?? null,
+      output: execution.state === 'SUCCEEDED' ? generated(view.output) : null,
+      observation: execution.state === 'WAITING_OBSERVATION' ? generated(view.observation) : null,
+      evidenceRefs: frozen.currentRefs.map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({ sourceId, sourceRevisionId, evidenceSpanId })),
+      steps: view.steps,
+    };
+  }
+
+  cancelTask(callerKey: string, executionId: string, expectedRevision: number) {
+    const userId = this.dependencies.userId();
+    return this.dependencies.db.transaction(() => {
+      const execution = this.dependencies.actions.cancel(executionId, userId, `${userId}:${callerKey}`, expectedRevision, Date.now());
+      if (execution !== null) this.dependencies.problems.invalidateObservation(executionId, Date.now());
+      return execution;
+    });
+  }
+}
+
+function explicitProblemOutcome(text: string): 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN' {
+  const normalized = text.trim().toLocaleLowerCase();
+  if (/^(?:问题)?(?:没|没有|未)解决[。.!！]?$/u.test(normalized) || /^(?:not solved|unsatisfied)[.!]?$/u.test(normalized)) return 'UNSATISFIED';
+  if (/^(?:问题)?(?:已|已经)?解决(?:了)?[。.!！]?$/u.test(normalized) || /^(?:solved|satisfied)[.!]?$/u.test(normalized)) return 'SATISFIED';
+  return 'UNKNOWN';
+}
+
+function projectOutcome(row: {
+  command_id: string;
+  problem_id: string;
+  episode_id: string;
+  execution_id: string;
+  outcome_state: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN';
+}) {
+  return { commandId: row.command_id, problemId: row.problem_id, episodeId: row.episode_id, executionId: row.execution_id, outcomeState: row.outcome_state };
+}

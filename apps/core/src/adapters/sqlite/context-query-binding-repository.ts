@@ -70,7 +70,7 @@ export function readEvaluationQuery(db: SqliteDatabase, packId: string, nowMs: n
               pack.evaluated_at_ms, pack.expires_at_ms
        FROM ct_context_packs AS pack
        JOIN ct_context_selection_frames AS frame ON frame.pack_id = pack.pack_id
-       WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL
+       WHERE pack.consumer_kind = 'AGENT_RUN' AND pack.pack_id = ? AND pack.invalidated_at_ms IS NULL
          AND pack.expires_at_ms > ? AND frame.expires_at_ms > ?`,
     packId,
     nowMs,

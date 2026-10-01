@@ -1,7 +1,43 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 52,
+  "schemaVersion": 53,
   "objects": [
+    {
+      "objectName": "ac_continuation_cuts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Action",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ac_execution_steps",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Action",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ac_executions",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Action",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "ac_model_attempts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Action",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
     {
       "objectName": "app_activity_log",
       "type": "table",
@@ -534,6 +570,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "cg_explicit_commands",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "cg_external_evidence_query_plans",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
@@ -562,15 +607,6 @@
     },
     {
       "objectName": "cg_external_evidence_settlements",
-      "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
-      "owner": "Cognition",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
-      "parentVirtualTable": null
-    },
-    {
-      "objectName": "cg_explicit_commands",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
       "owner": "Cognition",
@@ -693,6 +729,51 @@
       "owner": "Cognition",
       "predicate": "CURRENT_BUILD_SINGLETON",
       "action": "RECOMPUTE_FROM_RESTORED_OWNERS",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_problem_episodes",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_problem_observation_requests",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_problem_outcomes",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_problem_source_refs",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "cg_problem_threads",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
       "parentVirtualTable": null
     },
     {
@@ -849,6 +930,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "cg_user_reference_facts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "Cognition",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "ct_context_decisions",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
@@ -945,15 +1035,6 @@
       "owner": "Context",
       "predicate": "DEVICE_LOCAL",
       "action": "DISCARD",
-      "parentVirtualTable": null
-    },
-    {
-      "objectName": "cg_user_reference_facts",
-      "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
-      "owner": "Cognition",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
       "parentVirtualTable": null
     },
     {
@@ -1146,7 +1227,7 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "ev_decision_support_attributions",
+      "objectName": "ev_command_receipts",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Evolution",
@@ -1155,7 +1236,7 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "ev_command_receipts",
+      "objectName": "ev_decision_support_attributions",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "Evolution",
@@ -1263,6 +1344,15 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "se_capability_output_receipts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "se_connector_inbox",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
@@ -1353,60 +1443,6 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "se_external_search_attempts",
-      "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
-      "owner": "SourceEvidence",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
-      "parentVirtualTable": null
-    },
-    {
-      "objectName": "se_external_search_budget_buckets",
-      "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
-      "owner": "SourceEvidence",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
-      "parentVirtualTable": null
-    },
-    {
-      "objectName": "se_external_search_circuits",
-      "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
-      "owner": "SourceEvidence",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
-      "parentVirtualTable": null
-    },
-    {
-      "objectName": "se_external_search_operations",
-      "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
-      "owner": "SourceEvidence",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
-      "parentVirtualTable": null
-    },
-    {
-      "objectName": "se_external_search_pool_usage",
-      "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
-      "owner": "SourceEvidence",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
-      "parentVirtualTable": null
-    },
-    {
-      "objectName": "se_external_search_results",
-      "type": "table",
-      "category": "BLOCK_IF_NONEMPTY",
-      "owner": "SourceEvidence",
-      "predicate": "TARGET_EMPTY",
-      "action": "BLOCK_RESTORE",
-      "parentVirtualTable": null
-    },
-    {
       "objectName": "se_exact_quote_documents",
       "type": "table",
       "category": "REBUILD",
@@ -1470,6 +1506,60 @@
       "parentVirtualTable": null
     },
     {
+      "objectName": "se_external_search_attempts",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_budget_buckets",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_circuits",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_operations",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_pool_usage",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_external_search_results",
+      "type": "table",
+      "category": "BLOCK_IF_NONEMPTY",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
       "objectName": "se_history_import_operations",
       "type": "table",
       "category": "BLOCK_IF_NONEMPTY",
@@ -1494,6 +1584,15 @@
       "owner": "SourceEvidence",
       "predicate": "TARGET_EMPTY",
       "action": "BLOCK_RESTORE",
+      "parentVirtualTable": null
+    },
+    {
+      "objectName": "se_portable_capability_outputs",
+      "type": "table",
+      "category": "RESTORE",
+      "owner": "SourceEvidence",
+      "predicate": "TARGET_EMPTY",
+      "action": "RESTORE_FROM_PORTABLE_CODEC",
       "parentVirtualTable": null
     },
     {
@@ -1632,7 +1731,7 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "uc_behavior_approvals",
+      "objectName": "uc_behavior_activation_authorizations",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "UserControl",
@@ -1641,7 +1740,7 @@
       "parentVirtualTable": null
     },
     {
-      "objectName": "uc_behavior_activation_authorizations",
+      "objectName": "uc_behavior_approvals",
       "type": "table",
       "category": "DISCARD_AS_DEVICE_LOCAL",
       "owner": "UserControl",

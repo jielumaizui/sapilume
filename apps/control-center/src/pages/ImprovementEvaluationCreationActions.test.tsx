@@ -4,7 +4,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { evolutionClient } from '../api/evolution-client';
-import { userControlClient } from '../api/user-control-client';
+import { modelProfileClient } from '../api/model-profile-client';
 import { evolutionText } from '../i18n/evolution';
 import { EvaluationCreationActions } from './ImprovementEvaluationCreationActions';
 
@@ -13,7 +13,7 @@ vi.mock('./ControlledContextInputPicker', () => ({ ControlledContextInputPicker:
 it('creates a feedback evaluation and selects only a verified backup for a route evaluation', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const profiles = vi
-    .spyOn(userControlClient, 'modelProfiles')
+    .spyOn(modelProfileClient, 'modelProfiles')
     .mockResolvedValue({ backups: [{ profileId: 'backup-b', modelId: 'model-b', state: 'verified' }] } as never);
   const create = vi.spyOn(evolutionClient, 'createEvaluation').mockResolvedValue({ evaluationId: 'evaluation-1' } as never);
   const onCreated = vi.fn();

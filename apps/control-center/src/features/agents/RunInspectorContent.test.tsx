@@ -106,6 +106,10 @@ const detail: AgentRunDetailResponse = {
 };
 
 const explanation: ContextPackExplanationResponse = {
+  consumerKind: 'AGENT_RUN',
+  commandId: null,
+  problemId: null,
+  executionId: null,
   packId: 'pack-id-1',
   packIdentity: 'pack-1',
   runId: 'run-1',

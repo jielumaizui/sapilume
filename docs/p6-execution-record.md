@@ -1,6 +1,12 @@
 # P6 施工执行记录
 
-状态：`P6_00_BASELINE_FROZEN / P6_01_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+> 当前执行投影：`P6_01_IMPLEMENTED / P6_02A_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0053 / CONNECTOR_V15`
+
+<!-- SAPILUME_CURRENT_STANDING_BEGIN -->
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_01_IMPLEMENTED","nextSlice":"P6_02A_NOT_STARTED","migrationRange":"0001-0053","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"NOT_STARTED","02B":"NOT_STARTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
+<!-- SAPILUME_CURRENT_STANDING_END -->
+
+状态：`P6_01_IMPLEMENTED / P6_02A_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
 
 ## P6-00 基线与评价准备（2026-10-01）
 
@@ -78,3 +84,66 @@ P6 首域固定为 Workshop 的变化解释与证据分析，第二独立问题�
 根测试、类型检查、Context/Web 性能与全局不变量是在上述已提交 parent 的隔离 checkout 上运行；P6-00 随后只增加本记录和 standing 输入核对脚本，后两者另由 32 个既有 standing 测试、1 个 P6-00 身份反例测试及完整 source-quality 复验。首次 source-quality 发现格式和将原 standing 测试文件推过长度界，移为同目录独立小测试并按 formatter 收口后，完整入口 EXIT 0；不把首次红项抹掉。
 
 P6-00 不替换产品业务路径；D01—D18 按对应切片同提交归零。01 的首个实际落点为 CG/SE/Action、Context consumer union、DL 本地用途、Workshop HTTP/UI，逻辑 M1/M2 与 M4 首用；实际 migration 编号须在 01 提交前重核，不能预占 `0053`。P5 行为候选与平台结果不随本片 docs/standing 提交迁移，后续 P6 正式平台测试另按其精确候选运行。
+
+## P6-01 施工分母与现役 owner 核对（进行中）
+
+本片产品 parent 为 `b5eba0e75ae3e73d01980da4c128ae21a0e313be`，蓝图输入为 `644da32e5bb8aa8ac83ded35dafd97a0f837701c`；两仓开片均干净。按本轮第四次上下文整理要求重读 P6 设计 §3—4、§6、§14—19 和计划 §0—5、§12—16、§18 后冻结 P6-01 的 T01/T02/T07/T08 与 D01—D04、D13 首消费者分母。此节是施工中核对，不是 P6-01 通过回执。
+
+| 根因/现役事实 | 本片必须同一 owner 修复与核验 |
+| --- | --- |
+| `ContextRequest`、`Context.prepareRegistered`、`ct_context_packs`、query binding、只读 worker 和 final recheck 当前都以真实 Agent Run 为唯一 consumer；P4/P5 evaluation frame 也按 Run 取样 | 原 Context 路径扩严格 `AGENT_RUN/WORKSHOP_ANALYSIS` union，旧 Agent 行原样迁移；Workshop 用真实 command/problem/execution 和 `CAPABILITY_EXECUTION` 来源范围；旧 evaluation 明确只取 Agent 分支，无伪 Run、伪 Agent、GLOBAL_SEARCH（D01/D02） |
+| CG 的 `cg_conversation_episodes` 是历史蒸馏覆盖段，不能代表持续任务；当前没有 ProblemThread/ProblemEpisode | CG 原 owner 加 thread/episode、唯一 origin 与修订；同一个任务续证/纠正不增加独立经历（M1） |
+| 当前无业务 Action；`lifecycle-action-plan` 只是安装动作；owner work registry 已有 MODEL/MAINTENANCE lane | Action 加真实执行/step/cut、固定六节点 baseline、幂等/CAS、取消/未知/恢复；接原 owner work 与 quiescence，不建 generic job 或伪 EV 资格（M2/D04） |
+| SE `USER_COMMAND`/`runFeedback.record` 是现役 USER 正文入口；`TaskOutcomeFeedbackV1` 强制 Run；SourceKind/RevisionKind/typed receipt 有 SQL 与 TS CHECK | 增 exact 用户问题/观察/结果的 typed 分支与 `CAPABILITY_OUTPUT` 真实生成 Source；输出正文只由 SE 持有，CG/Action 存引用；问题 outcome 不伪造 Run（M1/D03） |
+| DL `DataUseKind` 与 `dl_data_use_generations` 无 `CAPABILITY_EXECUTION`；`CONTEXT_DELIVERY` 要求 exact Agent | 增真实本地任务用途并绑定 execution/exact source cut，每个新 effect 检验；`MODEL_PROCESSING` 的 `PROBLEM_ANALYSIS` 仍要独立远程 grant；旧 Agent 分支规则保留（M4 首用） |
+| 模型 profile catalog、JSON decoder、transport、配置卡目前无 Action 的 `PROBLEM_ANALYSIS`；CognitionModelRequest 属 CG | Action 自己的 typed prompt/schema/attempt/usage 接现役 transport/profile/grant，不把 Action 请求塞 CG 请求；前后端实际可配置、smoke/preview 一致（D13 首消费者） |
+| Workshop 路由/页面只有现有 Cognition 命令与结果 | 加问题/执行/取消/观察/自然结果反馈的真实 HTTP 和 UI，列表分页、Inspector、i18n、键盘/a11y；刷新和 Core 重启后状态仍来自 owner |
+
+升级分母包含干净新库、P4/P5 旧 Context/SE/用途行的迁移、外键与中断回退、现役 Agent Context 回归、HTTP→Action→Context/合成模型→SE→Workshop、并发同键与异文409、SENT_UNKNOWN 不重发、撤权与 Delete 对偶、旧观察不复活、backup/portable/restore 分类、相关浏览器场景与本片性能。最大活动 migration 在开片为 `0052`；实际新增文件及编号以本片最终差异为准，不用暂存 migration 名称冒充提交结果。
+
+### 施工中局部验证（未结算切片）
+
+P6-01 已由真实 HTTP、Action MODEL/MAINTENANCE owner、Context 只读 worker、隔离合成远程 transport、SE 单一输出正文和 CG episode 贯通 READY_RESULT 与 NEEDS_OBSERVATION 两分支。相关 HTTP 五例和 migration 两例 7/7 PASS；续证只新增一个 immutable cut，第二次请求观察转 unknown；同请求幂等和原自然结果反馈未增加 episode。这里仍是合成模型机制证据。
+
+测试发现现役 selector 的 `DISABLED_POLICY` 未被 CT retrieval trace 的 SQL CHECK 接受，已原位迁移该表、保留旧行和 live trigger；未映射成另一虚假原因。恢复审核发现新增 Action 授权外键会阻止 DL 授权替换，改为历史内容为空的身份引用，任何新 effect 仍查询 DL 现役资格；恢复后未完成执行失效、不重放。Workshop 页面、删除与恢复的完整对偶、portable 分类及相关性能仍在施工，7/7 不作为 P6-01 退出证据。
+
+### P6-01 关联审核问题清单（2026-10-02，修复前冻结）
+
+本轮关联测试 47 例中的 11 个红项归为三个共同原因：portable staging 仍限定旧 schema 52（8 例）、分类计数断言未包含 11 张新表（1 例）、取消/删除清了 execution lease 但未清 step claim（2 例）。类型检查另发现测试调用的现役 grant-list 需要用途与 user 两参数，以及一个未用 import。没有发现重复发送或报告迟到复活；这不代替仍待补齐的其他切片分母。
+
+页面审核另冻结：来源请求的迟到响应可能覆盖新选择；全局 Workshop publication 变化会清空正在输入的回答；结果直接显示内部 failure code；span 页缺返回首页；生成报告缺失时缺少可读性说明。生命周期审核补充：删除自然结果反馈来源须撤销该反馈对当前 outcome 的支持，同时保留分析执行事实；多次反馈须按真实接受 revision 排序，不能用同毫秒时间或 UUID 顺序猜最后一次。上述问题由原 owner 一批修复并作对应行为验证，后续不建立绕路状态。
+
+局部修复复验：2026-10-02 Core 关联 40/40 PASS（Action lifecycle 9、capability HTTP 5、P6 migration 2、portable restore 11、empty-target 13）；前端问题面板与 Inspector identity 8/8 PASS；恢复分类入口的 8 个反例 PASS，当前 schema 201 objects / 246 indexes-triggers。修复前 11 个红项全部在原 owner 中结算。上述发生于未提交施工树，仍未结算 P6-01；后续新增反馈删除、来源迟到、浏览器和性能分母单独记录。格式化后的 scoped lint 找出 7 处 hooks/forEach 问题，正按真实刷新身份与回调语义收口；未跑 P6 闭合前的全量根门禁。
+
+新一轮关联审核冻结：Context worker 的直接输入检查未覆盖生成来源的扁平血缘；自然反馈 Source 的删除屏障至 owner 清理之间仍可能展示 SATISFIED；旧 episode 的反馈可改写较新执行的 WAITING_EVIDENCE；CG 的反馈删除扫描未分页；生成报告重复展开完整 UUID 可能超过 SE 的 16KiB 正文界。统一从 SE 读取精确引用/扁平血缘，读取投影立即撤回失效支持，线程状态只由当前 episode 且无活动执行的反馈更新，删除按 25 条 owner quantum 收口，报告引用使用别名加唯一 exact legend 并显式拒绝超预算。上述不是新增切片范围，均属于 T01/T02/T07/T08 原分母，修复后的测试待本轮结算。
+
+第八次上下文整理后完整重读本片治理范围：P6 设计 §0—7、§15、§19 及计划 §0—5、§12.1—12.3；保留原 T01/T02/T07/T08 与 D01—D04、D13 分母，未扩大到后继生成能力。新增真实便携加密导出测试揭示 SE output 血缘误带 Action cut 的 sourceGeneration；在 SE owner 写入时只投影 exact source/revision/span，执行 generation 仍归 Action cut，不放宽便携 schema。
+
+本轮接受/清理审核追加冻结：CG episode 仅在最终报告创建，漏掉已接受但失败/停止的经历；AC 反馈删除仍 bulk 更新且缺 publication；CG goal/ref/output/request 删除仍 bulk 更新；同问题多次执行的 latest 使用毫秒+UUID 顺序有歧义。按原合同修为接任务原子建立 episode/CAS 当前引用、完成时只更新该 episode；删除每阶段最多25条且发布原 owner 变化；latest 沿 CG 唯一当前 episode 读取。首屏 bundle 仍超64字节 gzip，根因是模型配置 client 随语言/onboarding client 进入 startup；将其实际方法/preview及所有真实消费者移为同 UC 模型 client，删除旧入口，不调 bundle 门。
+
+截图审核补充：浏览器流程已跑通但空创建表单把当前结果推到页下，正文 exact legend 的内部 ID 直接显示；当前问题/结果移到新问题表单前，创建表单在当前问题已选时收起；同一 Source 正文的 exact legend 按 status 引用匹配为证据按钮，不另存可变报告或改变来源正文。关联浏览器/a11y/layout 须重新验证。
+
+最后一轮模型边界审核：第二次 NEEDS_OBSERVATION 在已有12条 unknown 时曾用 slice 丢掉最后一条；保留全部原 unknown 与观察问题并经同一严格 schema 复核，超过界就显式 MODEL_OUTPUT_INVALID，不丢未知条件、不再请求第二轮观察。界面接受新执行时清理旧回答 request/draft，publication 刷新仍保留当前输入。千条问题/执行/episode，3 warmup + 30样本的实际 p95 为 accept 9.04ms、read 0.18ms、cancel 0.21ms（预算300/200/500ms）；同量测1000次typed模型发送，取消不追加发送。
+
+## P6-01 工程退出核对（2026-10-02）
+
+实际 migration 为 `0053_p6_problem_action_execution.sql`，活动 schema `0001—0053`；Connector v15 保持。首消费者由真实 HTTP → USER Source/CG ProblemThread → Action 六节点 baseline → 真实 Context selector/worker/pack → Action typed PROBLEM_ANALYSIS/现役远程 transport → SE 单一报告正文 → CG 已接受 episode → Workshop 贯通。工程合成模型响应只证明机制。
+
+| 关联验证 | 最终结果 |
+| --- | --- |
+| Core owner 回归（真实 Agent Context/worker/query、来源与模型用途） | 205 PASS / 11 平台条件 SKIP |
+| 最终 Action/HTTP/migration/current schema/portable 与 empty-target cohort | 61 PASS / 10 平台条件 SKIP |
+| exact 非首段 USER ref 的观察/结果、取消与删除后的迟到回答 | 3/3 PASS；没有新增孤立 Source、grant 或 episode |
+| Control Center 关联 API/模型配置/问题面板/来源选择 | 69/69 PASS |
+| 真实编译 Core + Web 浏览器、刷新、反馈、取消、键盘、axe/layout | 1/1 PASS；最终截图已检查，证据精确链接和当前结果优先 |
+| 真实隔离生产 owner 变异 M01/M02/M03 | 3/3 baseline 通过、变异被行为断言杀死；不以编译错误计杀 |
+| 1000 problem/execution/episode 性能 | 1/1 PASS；3 warmup / 30样本，p95 9.04/0.18/0.21ms |
+| Core 关联类型、Web build 与 startup bundle | PASS；startup 455657 raw / 142869 gzip，未改门槛 |
+
+D01/D02：Workshop union 是真实 command/problem/execution，无伪 Run、Agent 或 GLOBAL_SEARCH；原 Agent consumer 全部沿旧身份。D03：正文仅在 SE，CG/Action 只存 exact 引用与必要执行事实；便携生成来源恢复为无授权来源。D04：MODEL/MAINTENANCE 接现役 owner runner，无 generic job/第二调度器/伪 EV qualification。D13：PROBLEM_ANALYSIS 的 production/smoke/preview 使用同一 Action typed builder/schema/transport；未借 CognitionModelRequest。模型配置方法的原 eager UserControlClient 入口及所有旧消费者已删除，没有转发 wrapper。CT pack persist、来源血缘/删除、Context error 已抽到原职责共享 owner，没有并行生产路径；生产 import graph 无 cycle。
+
+已接受任务原子建 episode，失败或取消仍是 UNKNOWN 同问题组；报告完成只更新已有 episode。SENT_UNKNOWN 重启不重发；撤权阻止新 effect、已发送远程结果可排空；删除立即封闭正文读取并逐25条清理；restore 替换 live authority、失效未完成执行；自然反馈删除撤回其支持，未知保持未知。首次红项和修复原因保留在上方施工记录。
+
+本片没有运行 P6-07 的完整根 test/performance/coverage/platform 分母。真实 P6 模型收益、长期真实使用和 Windows 仍未验证；这些不由本片工程 PASS 代签。下一步直接进入 P6-02A 的真实 QuickJS 训练预览。
+
+提交前静态收口：150个变更源码按现役生产/验证尺寸规则全部通过；scoped format/lint通过，生产依赖图无环，diff whitespace零。恢复分类8/8反例通过，201对象/247索引或触发器；之前246断言遗漏恢复的 immutable retrieval trace trigger，已改为实际247。状态/入口/性能命令计划及构建合同57 PASS / 1 Windows条件SKIP；新增P6性能叶同时加入现役Windows串行计划，未减少旧分母。E2E类型检查通过，配置卡关联复测31/31通过；只抽出实际profile facts展示组件，删除旧嵌套展示代码。SQL换行后的Action生命周期/便携/迁移16/16通过。蓝图的P6分类补充沿同一分类校验器与P5继承条款核对，不复制旧设计。

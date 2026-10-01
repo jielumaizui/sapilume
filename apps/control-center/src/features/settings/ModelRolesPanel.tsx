@@ -3,7 +3,7 @@ import type { ModelProfilesOverviewResponse } from '@sapilume/core/control-cente
 import type { Locale } from '@sapilume/core/user-control-contract';
 import { useCallback, useEffect, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
-import { userControlClient } from '../../api/user-control-client';
+import { modelProfileClient } from '../../api/model-profile-client';
 import { translate as t } from '../../i18n';
 import { ModelProfileCard } from './ModelProfileCard';
 
@@ -19,7 +19,7 @@ export function ModelRolesPanel({ locale, platform }: { locale: Locale; platform
   const [addingBackup, setAddingBackup] = useState(false);
 
   const refresh = useCallback(() => {
-    void userControlClient.modelProfilesOverview().then(
+    void modelProfileClient.modelProfilesOverview().then(
       (next) => {
         setOverview(next);
         setAddingBackup(false);

@@ -1,6 +1,7 @@
+import { persistContextPackDetails } from './context-repository-pack-persistence.js';
 import { randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import { ContextStateCorrupt } from '../../modules/context/context.js';
+import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import type {
   ContextExplanationSummary,
   ContextPackExplanation,
@@ -10,13 +11,13 @@ import type {
   ContextSuggestionEvidenceIssue,
   LiveRetrievalTrace,
   PreparedContextPack,
+  WorkshopContextPack,
 } from '../../modules/context/context-contract.js';
+import { hasCapabilityExecution } from '../../modules/context/worker/context-capability-eligibility.js';
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
 import { retrievalEligibilityPredicate } from '../../modules/context/retrieval-eligibility-sql.js';
 import { persistDecisionSupportFrame } from './context-repository-decision-support.js';
 import { countPacksForRun, deletePacksForRunBatch } from './context-repository-deletion.js';
-import { canonicalRetrievalRerankReceiptJson } from '../../modules/context/retrieval-rerank-receipt.js';
-import { canonicalRetrievalVectorReceiptJson } from '../../modules/context/retrieval-vector-receipt.js';
 import { dataUseGrantCovers, exactDataUseScope, parseDataUseScopeJson } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SqliteDatabase } from './database.js';
 import { bindLiveQuery, readControlledEvaluationQuery, readEvaluationQuery } from './context-query-binding-repository.js';
@@ -77,7 +78,7 @@ export class SqliteContextRepository implements ContextRepository {
          FROM ct_p5_decision_frames AS frame
          JOIN ct_context_packs AS pack ON pack.pack_id = frame.pack_id
          LEFT JOIN ct_p5_render_receipts AS receipt ON receipt.pack_id = frame.pack_id
-         WHERE frame.pack_id = ? AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ?`,
+         WHERE frame.pack_id = ? AND pack.consumer_kind = 'AGENT_RUN' AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ?`,
         input.packId,
         input.renderedAtMs,
       );
@@ -114,7 +115,7 @@ export class SqliteContextRepository implements ContextRepository {
       const pack = this.db.get<{ run_id: string }>(
         `SELECT pack.run_id FROM ct_context_packs AS pack
          JOIN ct_context_pack_items AS item ON item.pack_id = pack.pack_id
-         WHERE pack.pack_id = ? AND item.cognitive_revision_id = ?
+         WHERE pack.consumer_kind = 'AGENT_RUN' AND pack.pack_id = ? AND item.cognitive_revision_id = ?
            AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ?`,
         item.packId,
         item.cognitiveRevisionId,
@@ -139,7 +140,7 @@ export class SqliteContextRepository implements ContextRepository {
               frame.expires_at_ms AS expiresAtMs, pack.created_at_ms AS createdAtMs
        FROM ct_context_selection_frames AS frame
        JOIN ct_context_packs AS pack ON pack.pack_id = frame.pack_id
-       WHERE pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ? AND frame.expires_at_ms > ?
+       WHERE pack.consumer_kind = 'AGENT_RUN' AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ? AND frame.expires_at_ms > ?
          AND pack.evidence_answer_state IN ('ANSWER', 'ABSTAIN')
        ORDER BY pack.created_at_ms DESC, pack.pack_id DESC LIMIT ?`,
       nowMs,
@@ -165,7 +166,7 @@ export class SqliteContextRepository implements ContextRepository {
        FROM ct_context_packs AS pack
        JOIN ct_context_selection_frames AS frame ON frame.pack_id = pack.pack_id
        JOIN ct_context_retrieval_traces AS trace ON trace.pack_id = pack.pack_id
-       WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL
+       WHERE pack.consumer_kind = 'AGENT_RUN' AND pack.pack_id = ? AND pack.invalidated_at_ms IS NULL
          AND pack.expires_at_ms > ? AND frame.expires_at_ms > ?`,
       packId,
       nowMs,
@@ -399,126 +400,85 @@ export class SqliteContextRepository implements ContextRepository {
       createdAtMs + retentionDays * 86_400_000,
       createdAtMs,
     );
-    this.db.run(
-      `INSERT INTO ct_context_retrieval_traces (
-         pack_id, evaluated_at_ms, cognition_watermark, context_watermark,
-         eligibility_digest, deletion_generation, eligible_count,
-         rejection_counts_json, lexical_candidate_count, lexical_state,
-         vector_candidate_count, vector_state, vector_receipt_json,
-         relation_candidate_count, relation_state,
-         rerank_candidate_count, rerank_state, rerank_receipt_json
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      prepared.packId,
-      prepared.retrievalTrace.evaluatedAtMs,
-      Number(prepared.retrievalTrace.cognitionWatermark),
-      prepared.retrievalTrace.contextWatermark,
-      prepared.retrievalTrace.eligibilityDigest,
-      prepared.retrievalTrace.deletionGeneration,
-      prepared.retrievalTrace.eligibleCount,
-      JSON.stringify(prepared.retrievalTrace.rejectionCounts),
-      prepared.retrievalTrace.lexicalCandidateCount,
-      prepared.retrievalTrace.lexicalState,
-      prepared.retrievalTrace.vectorCandidateCount,
-      prepared.retrievalTrace.vectorState,
-      prepared.retrievalTrace.vectorReceipt === null ? null : canonicalRetrievalVectorReceiptJson(prepared.retrievalTrace.vectorReceipt),
-      prepared.retrievalTrace.relationCandidateCount,
-      prepared.retrievalTrace.relationState,
-      prepared.retrievalTrace.rerankCandidateCount,
-      prepared.retrievalTrace.rerankState,
-      prepared.retrievalTrace.rerankReceipt === null ? null : canonicalRetrievalRerankReceiptJson(prepared.retrievalTrace.rerankReceipt),
+    persistContextPackDetails(this.db, prepared);
+  }
+
+  workshopContent(packId: string, executionId: string, nowMs: number): string | null {
+    return (
+      this.db.get<{ rendered_content: string }>(
+        `SELECT rendered_content FROM ct_context_packs
+      WHERE pack_id = ? AND execution_id = ? AND consumer_kind = 'WORKSHOP_ANALYSIS'
+        AND invalidated_at_ms IS NULL AND expires_at_ms > ?`,
+        packId,
+        executionId,
+        nowMs,
+      )?.rendered_content ?? null
     );
-    for (const [ordinal, item] of prepared.items.entries()) {
-      this.db.run(
-        `INSERT INTO ct_context_pack_items (
-           pack_id, ordinal, cognition_id, cognitive_revision_id, cognition_type,
-           statement, applicability_summary, allowed_influence_json, temporal_summary,
-           uncertainty, conflict_notice, provenance_health, inclusion_codes_json,
-           evidence_state
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        prepared.packId,
-        ordinal,
-        item.cognitionId,
-        item.revisionId,
-        item.type,
-        item.statement,
-        item.applicabilitySummary,
-        JSON.stringify(item.allowedInfluence),
-        item.temporalSummary,
-        item.uncertainty,
-        item.conflictNotice,
-        item.provenanceHealth,
-        JSON.stringify(item.inclusionCodes),
-        item.evidenceState,
-      );
-      for (const [evidenceOrdinal, span] of item.evidenceSpans.entries()) {
-        this.db.run(
-          `INSERT INTO ct_context_pack_evidence_spans (
-             pack_id, item_ordinal, evidence_ordinal, evidence_span_id,
-             source_revision_id, source_id, revision_seq, fragment_ordinal,
-             evidence_role, link_role, link_ordinal, start_utf8_byte,
-             end_utf8_byte, quote_sha256, line_start, line_end
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          prepared.packId,
-          ordinal,
-          evidenceOrdinal,
-          span.evidenceSpanId,
-          span.sourceRevisionId,
-          span.sourceId,
-          span.revisionSeq,
-          span.fragmentOrdinal,
-          span.role,
-          span.linkRole,
-          span.linkOrdinal,
-          span.startUtf8Byte,
-          span.endUtf8Byte,
-          span.quoteSha256,
-          span.lineStart,
-          span.lineEnd,
-        );
-      }
+  }
+
+  persistWorkshop(prepared: WorkshopContextPack, retentionDays: number): void {
+    if (!Number.isInteger(retentionDays) || retentionDays < 1 || retentionDays > 30 || !hasCapabilityExecution(this.db, prepared.request))
+      throw new ContextStateCorrupt();
+    const owner = this.db.get<{ watermark: number; context_watermark: number }>('SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1');
+    if (String(owner?.watermark) !== prepared.cognitionWatermark || owner?.context_watermark !== prepared.contextWatermark) {
+      throw new ContextStateCorrupt();
     }
-    if (evidenceAnswer.kind === 'ANSWER') {
-      for (const [claimOrdinal, claim] of evidenceAnswer.claims.entries()) {
-        this.db.run(
-          `INSERT INTO ct_context_evidence_answer_claims (
-             pack_id, claim_ordinal, claim_text
-           ) VALUES (?, ?, ?)`,
-          prepared.packId,
-          claimOrdinal,
-          claim.text,
-        );
-        for (const [citationOrdinal, evidenceSpanId] of claim.evidenceSpanIds.entries()) {
-          this.db.run(
-            `INSERT INTO ct_context_evidence_answer_citations (
-               pack_id, claim_ordinal, citation_ordinal, evidence_span_id
-             ) VALUES (?, ?, ?, ?)`,
-            prepared.packId,
-            claimOrdinal,
-            citationOrdinal,
-            evidenceSpanId,
-          );
-        }
-      }
+    validateEvidenceAnswer(prepared.evidenceAnswer, prepared.retrievalTrace, prepared.items);
+    if (
+      !retrievalExecutionReceiptsAreConsistent(prepared.retrievalTrace) ||
+      prepared.retrievalTrace.eligibilityDigest === null ||
+      prepared.retrievalTrace.deletionGeneration === null
+    ) {
+      throw new ContextStateCorrupt();
     }
-    const sourceIds = new Set(prepared.items.flatMap(({ evidenceSpans }) => evidenceSpans.map(({ sourceId }) => sourceId)));
-    for (const sourceId of [...sourceIds].sort()) {
-      this.db.run(`INSERT INTO ct_context_pack_sources (pack_id, source_id) VALUES (?, ?)`, prepared.packId, sourceId);
-    }
-    for (const decision of prepared.decisions) {
-      this.db.run(
-        `INSERT INTO ct_context_decisions (
-           decision_id, pack_id, cognition_id, cognitive_revision_id, outcome,
-           reason_codes_json, created_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        randomUUID(),
-        prepared.packId,
-        decision.cognitionId,
-        decision.revisionId,
-        decision.outcome,
-        JSON.stringify(decision.reasonCodes),
-        prepared.evaluatedAtMs,
-      );
-    }
+    const createdAtMs = Date.now();
+    const expiresAtMs = createdAtMs + retentionDays * 86_400_000;
+    this.db.run(
+      `INSERT INTO ct_context_packs (
+         pack_id, pack_identity, request_identity, consumer_kind, command_id, problem_id, execution_id,
+         deletion_generation_observed, cognition_watermark, renderer_version, rendered_content,
+         truncated, evaluated_at_ms, created_at_ms, expires_at_ms, evidence_answer_state, evidence_answer_reason_code
+       ) VALUES (?, ?, ?, 'WORKSHOP_ANALYSIS', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'EVIDENCE_LIST_ONLY', ?)`,
+      prepared.packId,
+      prepared.packIdentity,
+      prepared.requestIdentity,
+      prepared.request.commandId,
+      prepared.request.problemId,
+      prepared.request.executionId,
+      prepared.retrievalTrace.deletionGeneration,
+      Number(prepared.cognitionWatermark),
+      prepared.rendererVersion,
+      prepared.renderedContent,
+      prepared.truncated ? 1 : 0,
+      prepared.evaluatedAtMs,
+      createdAtMs,
+      expiresAtMs,
+      prepared.evidenceAnswer.reasonCode,
+    );
+    this.db.run(
+      `INSERT INTO ct_context_selection_frames (pack_id, consumer_kind, metadata_json, query_binding_json, expires_at_ms)
+       VALUES (?, 'WORKSHOP_ANALYSIS', ?, ?, ?)`,
+      prepared.packId,
+      JSON.stringify({
+        maxItems: prepared.request.maxItems,
+        outputBudgetChars: prepared.request.outputBudgetChars,
+        evaluatedAtMs: prepared.evaluatedAtMs,
+        cognitionWatermark: prepared.cognitionWatermark,
+        contextWatermark: prepared.contextWatermark,
+        rendererVersion: prepared.rendererVersion,
+      }),
+      JSON.stringify(prepared.queryBinding),
+      expiresAtMs,
+    );
+    this.db.run(
+      `INSERT INTO ct_work_receipts (receipt_id, receipt_kind, pack_id, state, due_at_ms, created_at_ms)
+       VALUES (?, 'PACK_EXPIRY', ?, 'pending', ?, ?)`,
+      `pack-expiry:${prepared.packId}`,
+      prepared.packId,
+      expiresAtMs,
+      createdAtMs,
+    );
+    persistContextPackDetails(this.db, prepared);
   }
 
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null {
@@ -626,7 +586,7 @@ export class SqliteContextRepository implements ContextRepository {
     return (
       this.db.get<{ pack_id: string }>(
         `SELECT pack.pack_id FROM ct_context_packs AS pack
-       WHERE pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ? AND EXISTS (
+       WHERE pack.consumer_kind = 'AGENT_RUN' AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ? AND EXISTS (
          SELECT 1 FROM ct_context_decisions AS decision
          WHERE decision.pack_id = pack.pack_id AND decision.cognition_id = ?
        )

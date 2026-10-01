@@ -111,6 +111,16 @@ export class SqliteSourceEvidencePortableRestoreRepository implements PortableOw
           body.lifecycleState as string,
           body.createdAtMs as number,
         );
+        if (body.sourceKind === 'CAPABILITY_OUTPUT') {
+          const provenance = body.capabilityProvenance as { methodVersion: string; methodDigest: string; inputRefs: unknown };
+          this.database.run(
+            'INSERT INTO se_portable_capability_outputs (source_id, method_version, method_digest, input_refs_json) VALUES (?, ?, ?, ?)',
+            body.sourceId as string,
+            provenance.methodVersion,
+            provenance.methodDigest,
+            JSON.stringify(provenance.inputRefs),
+          );
+        }
         if (body.sourceKind === 'WEB') {
           const web = body.webProvenance as Record<string, unknown>;
           this.database.run(

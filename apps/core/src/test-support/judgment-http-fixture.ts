@@ -45,13 +45,16 @@ export async function startJudgmentHttpFixture(
   cores: RunningCore[],
   publicWebTransport?: PublicWebTransport,
   modelTransport?: ModelTransport,
+  builtUiDir?: string,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-judgment-http-'));
   roots.push(root);
   const dataDir = join(root, 'data');
-  const uiDir = join(root, 'ui');
-  mkdirSync(uiDir, { recursive: true });
-  writeFileSync(join(uiDir, 'index.html'), '<!doctype html><title>Sapilume</title>');
+  const uiDir = builtUiDir ?? join(root, 'ui');
+  if (builtUiDir === undefined) {
+    mkdirSync(uiDir, { recursive: true });
+    writeFileSync(join(uiDir, 'index.html'), '<!doctype html><title>Sapilume</title>');
+  }
   const platform = new FakePlatformAdapter(dataDir);
   const core = await productionStart({
     dataDir,

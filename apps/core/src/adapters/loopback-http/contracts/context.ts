@@ -91,12 +91,11 @@ const ContextExplanationDecisionResponseSchema = z
   })
   .strict();
 
-export const ContextPackExplanationResponseSchema = z
+const ContextPackExplanationDetailsSchema = z
   .object({
     packId: z.string().min(1),
     packIdentity: z.string().min(1),
-    runId: z.string().min(1),
-    nativeTurnId: z.string().min(1),
+
     evaluatedAtMs: z.number().int().nonnegative(),
     status: z.enum(['FROZEN', 'HISTORICAL_DECISION_UNAVAILABLE']),
     truncated: z.boolean(),
@@ -106,7 +105,26 @@ export const ContextPackExplanationResponseSchema = z
     decisions: z.array(ContextExplanationDecisionResponseSchema).max(100),
     decisionSupport: DecisionSupportExplanationSchema.optional(),
   })
-  .strict()
+  .strict();
+export const ContextPackExplanationResponseSchema = z
+  .discriminatedUnion('consumerKind', [
+    ContextPackExplanationDetailsSchema.extend({
+      consumerKind: z.literal('AGENT_RUN'),
+      runId: z.string().min(1),
+      nativeTurnId: z.string().min(1),
+      commandId: z.null(),
+      problemId: z.null(),
+      executionId: z.null(),
+    }).strict(),
+    ContextPackExplanationDetailsSchema.extend({
+      consumerKind: z.literal('WORKSHOP_ANALYSIS'),
+      runId: z.null(),
+      nativeTurnId: z.null(),
+      commandId: z.string().min(1),
+      problemId: z.string().min(1),
+      executionId: z.string().min(1),
+    }).strict(),
+  ])
   .superRefine((explanation, context) => {
     if (
       explanation.selectedDecision !== null &&

@@ -1,5 +1,5 @@
 import type { PreparedContextPack } from '../../modules/context/context-contract.js';
-import { ContextStateCorrupt } from '../../modules/context/context.js';
+import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import { DECISION_SUPPORT_RENDERER_VERSION, DECISION_SUPPORT_SELECTOR_VERSION } from '../../modules/context/decision-support-versions.js';
 import type { SqliteDatabase } from './database.js';
 

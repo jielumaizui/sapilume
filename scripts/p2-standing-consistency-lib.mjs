@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { validateP206IClosurePredicateV3, validateP206IReleaseBoundary } from './p2-standing-closure-predicate-v3.mjs';
 import { p5DocumentationDescendant, p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
+import { p6Summary, validateP6Execution } from './p6-standing-consistency-lib.mjs';
 
 export { p5Summary } from './p5-standing-consistency-lib.mjs';
 
@@ -254,6 +255,15 @@ function p4Summary(execution) {
 
 export function canonicalStandingFromManifest(manifest, { p206iClosed = false } = {}) {
   const migrationMax = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
+  if (manifest.p6_execution?.local_slice_status !== undefined) {
+    const p6 = p6Summary(manifest.p6_execution);
+    return [
+      p6?.currentSlice ?? 'INVALID_P6_EXECUTION',
+      p6?.nextSlice ?? 'INVALID_P6_EXECUTION',
+      `SAPILUME_GLOBAL_V1_0001_TO_${migrationMax}`,
+      manifest.connector_contract,
+    ].join(' / ');
+  }
   const p5 = manifest.p5_execution === undefined ? null : p5Summary(manifest.p5_execution);
   const p4 = manifest.p4_execution === undefined ? null : p4Summary(manifest.p4_execution);
   const p3 = manifest.p3_execution === undefined ? null : p3Summary(manifest.p3_execution);
@@ -307,17 +317,23 @@ export function currentStandingBlock(manifest) {
   const migrationMaximum = manifest.migration?.match(MIGRATION)?.[1] ?? 'INVALID';
   return {
     schemaVersion:
-      manifest.p5_execution !== undefined
-        ? 'sapilume.current-standing.v8'
-        : manifest.p4_execution === undefined
-          ? 'sapilume.current-standing.v6'
-          : 'sapilume.current-standing.v7',
+      manifest.p6_execution?.local_slice_status !== undefined
+        ? 'sapilume.current-standing.v9'
+        : manifest.p5_execution !== undefined
+          ? 'sapilume.current-standing.v8'
+          : manifest.p4_execution === undefined
+            ? 'sapilume.current-standing.v6'
+            : 'sapilume.current-standing.v7',
     currentSlice: manifest.current_slice,
     nextSlice: manifest.next_slice,
     migrationRange: `0001-${migrationMaximum}`,
     connectorContract: manifest.connector_contract,
     localSliceStatus:
-      manifest.p5_execution?.local_slice_status ?? manifest.p4_execution?.local_slice_status ?? manifest.p3_execution?.local_slice_status ?? null,
+      manifest.p6_execution?.local_slice_status ??
+      manifest.p5_execution?.local_slice_status ??
+      manifest.p4_execution?.local_slice_status ??
+      manifest.p3_execution?.local_slice_status ??
+      null,
   };
 }
 
@@ -344,7 +360,8 @@ export function validateRestoreSchemaClassification(binding, expectedSchemaVersi
     Array.isArray(binding.registry.objects)
       ? binding.registry.objects
       : null;
-  if (objects === null || typeof binding.design !== 'string') {
+  const designs = Array.isArray(binding.design) ? binding.design : [binding.design];
+  if (objects === null || designs.length === 0 || designs.some((design) => typeof design !== 'string')) {
     errors.push('portable restore schema classification registry or design is malformed');
     return errors;
   }
@@ -357,13 +374,16 @@ export function validateRestoreSchemaClassification(binding, expectedSchemaVersi
     names.add(object.objectName);
   }
   for (const [category, startMarker, endMarker] of RESTORE_SCHEMA_CATEGORY_SECTIONS) {
-    const start = binding.design.indexOf(startMarker);
-    const end = binding.design.indexOf(endMarker, start + startMarker.length);
-    if (start < 0 || end < 0) {
+    const sections = designs.flatMap((design) => {
+      const start = design.indexOf(startMarker);
+      const end = design.indexOf(endMarker, start + startMarker.length);
+      return start < 0 || end < 0 ? [] : [design.slice(start, end)];
+    });
+    if (sections.length === 0) {
       errors.push(`portable restore design category section is missing: ${category}`);
       continue;
     }
-    const section = binding.design.slice(start, end);
+    const section = sections.join('\n');
     const missing = objects
       .filter((object) => object.category === category && !section.includes(`\`${object.objectName}\``))
       .map((object) => object.objectName);
@@ -424,6 +444,8 @@ export function validateP2Standing(snapshot) {
   const migrationMax = migrationMatch ? Number(migrationMatch[1]) : undefined;
   const connectorMatch = manifest.connector_contract?.match(CONNECTOR);
   const connectorVersion = connectorMatch ? Number(connectorMatch[1]) : undefined;
+  const p6Active = manifest.p6_execution?.local_slice_status !== undefined;
+  const p6 = p6Active ? p6Summary(manifest.p6_execution) : null;
   const p5 = manifest.p5_execution === undefined ? null : p5Summary(manifest.p5_execution);
   const p5Active = manifest.p5_execution !== undefined;
   const p3 = manifest.p3_execution === undefined ? null : p3Summary(manifest.p3_execution);
@@ -436,7 +458,28 @@ export function validateP2Standing(snapshot) {
   const reliability = manifest.p2_06_reliability === undefined ? undefined : reliabilitySummary(manifest.p2_06_reliability, p206iClosed);
   const canonicalStanding = canonicalStandingFromManifest(manifest, { p206iClosed });
 
-  if (p5Active) {
+  if (p6Active) {
+    errors.push(...validateP6Execution(snapshot, manifest, p6, migrationMax, connectorVersion, validateRestoreSchemaClassification));
+    addError(errors, p5?.currentSlice === 'P5_LOCAL_IMPLEMENTED', 'P6 does not preserve P5 local implementation and unfinished platform history');
+    if (p5 !== null)
+      errors.push(
+        ...validateP5Execution(
+          snapshot,
+          {
+            ...manifest,
+            current_product_head: manifest.p6_execution.historical_p5_candidate,
+            current_slice: p5.currentSlice,
+            next_slice: p5.nextSlice,
+          },
+          p5,
+          p5.restoreSchemaVersion,
+          15,
+          validateRestoreSchemaClassification,
+          { historical: true },
+        ),
+      );
+    addError(errors, p4 !== null && p3?.currentSlice === 'P3_LOCAL_IMPLEMENTED' && reliability !== null, 'P6 historical phase state is invalid');
+  } else if (p5Active) {
     errors.push(...validateP5Execution(snapshot, manifest, p5, migrationMax, connectorVersion, validateRestoreSchemaClassification));
     addError(errors, p4 !== null, 'manifest P4 history is invalid');
     addError(errors, p3?.currentSlice === 'P3_LOCAL_IMPLEMENTED', 'manifest P3 history is not complete');
@@ -509,7 +552,8 @@ export function validateP2Standing(snapshot) {
       }),
     );
   }
-  const projectedCurrentSlice = p5?.currentSlice ?? p4?.currentSlice ?? p3?.currentSlice ?? reliability?.currentSlice ?? manifest.current_slice;
+  const projectedCurrentSlice =
+    p6?.currentSlice ?? p5?.currentSlice ?? p4?.currentSlice ?? p3?.currentSlice ?? reliability?.currentSlice ?? manifest.current_slice;
   addError(errors, manifest.phase?.includes(projectedCurrentSlice), 'manifest phase does not project current_slice');
   addError(errors, manifest.product_source?.includes(projectedCurrentSlice), 'manifest product_source does not project current_slice');
   addError(errors, migrationMax !== undefined, 'manifest migration range is invalid');
@@ -517,7 +561,8 @@ export function validateP2Standing(snapshot) {
   addError(
     errors,
     snapshot.productHead.startsWith(manifest.current_product_head) ||
-      (p5 !== null &&
+      (!p6Active &&
+        p5 !== null &&
         manifest.p5_execution?.local_slice_status?.['08'] === 'IMPLEMENTED' &&
         p5DocumentationDescendant(snapshot, manifest.current_product_head)) ||
       p6BaselineMatches(snapshot, manifest),

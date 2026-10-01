@@ -4,7 +4,7 @@ import type { ModelProfileView } from '@sapilume/core/control-center/user-contro
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { userControlClient } from '../../api/user-control-client';
+import { modelProfileClient } from '../../api/model-profile-client';
 import { ModelRolesPanel } from './ModelRolesPanel';
 
 const WINDOWS_PLATFORM = { kind: 'windows', credentialStoreLabel: 'Credential Manager' } as const;
@@ -47,13 +47,13 @@ describe('ModelRolesPanel', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockResolvedValue({
       readiness: 'UNAVAILABLE',
       active: null,
       building: null,
       failed: null,
     });
-    vi.spyOn(userControlClient, 'evidenceAnswerQualificationStatus').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'evidenceAnswerQualificationStatus').mockResolvedValue({
       state: 'UNQUALIFIED',
       qualifiedModes: 0,
       executableModes: 1,
@@ -85,7 +85,7 @@ describe('ModelRolesPanel', () => {
           reranker: { active: ModelProfileView | null; backups: ModelProfileView[] };
         }) => void)
       | undefined;
-    vi.spyOn(userControlClient, 'modelProfilesOverview').mockReturnValue(
+    vi.spyOn(modelProfileClient, 'modelProfilesOverview').mockReturnValue(
       new Promise((resolve) => {
         resolveOverview = resolve;
       }),
@@ -110,7 +110,7 @@ describe('ModelRolesPanel', () => {
   });
 
   it('shows active A and backup B separately without replacing the production card', async () => {
-    vi.spyOn(userControlClient, 'modelProfilesOverview').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'modelProfilesOverview').mockResolvedValue({
       llm: { active: LLM_PROFILE, backups: [{ ...LLM_PROFILE, profileId: 'llm-backup', modelId: 'backup-model', state: 'verified' }] },
       embedding: { active: null, backups: [] },
       reranker: { active: null, backups: [] },
@@ -124,14 +124,14 @@ describe('ModelRolesPanel', () => {
 
   it('opens a second backup slot and removes only the selected unused backup', async () => {
     const backup = { ...LLM_PROFILE, profileId: 'llm-backup', modelId: 'backup-model', state: 'verified' as const };
-    vi.spyOn(userControlClient, 'modelProfilesOverview')
+    vi.spyOn(modelProfileClient, 'modelProfilesOverview')
       .mockResolvedValueOnce({
         llm: { active: LLM_PROFILE, backups: [backup] },
         embedding: { active: null, backups: [] },
         reranker: { active: null, backups: [] },
       })
       .mockResolvedValue({ llm: { active: LLM_PROFILE, backups: [] }, embedding: { active: null, backups: [] }, reranker: { active: null, backups: [] } });
-    const remove = vi.spyOn(userControlClient, 'removeModelProfile').mockResolvedValue();
+    const remove = vi.spyOn(modelProfileClient, 'removeModelProfile').mockResolvedValue();
     await act(async () => root.render(<ModelRolesPanel locale="en" platform={WINDOWS_PLATFORM} />));
     await act(async () => {
       [...container.querySelectorAll('button')].find((button) => button.textContent === 'Add backup model')?.click();
@@ -150,7 +150,7 @@ describe('ModelRolesPanel', () => {
   it('keeps the first backup in the primary card when no LLM is active and bounds the slot at two backups', async () => {
     const first = { ...LLM_PROFILE, profileId: 'first-backup', state: 'candidate' as const };
     const second = { ...LLM_PROFILE, profileId: 'second-backup', state: 'verified' as const };
-    vi.spyOn(userControlClient, 'modelProfilesOverview').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'modelProfilesOverview').mockResolvedValue({
       llm: { active: null, backups: [first, second] },
       embedding: { active: null, backups: [] },
       reranker: { active: null, backups: [] },
@@ -168,7 +168,7 @@ describe('ModelRolesPanel', () => {
     { locale: 'zh' as const, noActive: '当前没有生效的语言模型。', add: '添加备用模型' },
   ])('offers the second backup slot in $locale while the first waits for activation', async ({ locale, noActive, add }) => {
     const backup = { ...LLM_PROFILE, profileId: 'first-backup', state: 'verified' as const };
-    vi.spyOn(userControlClient, 'modelProfilesOverview').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'modelProfilesOverview').mockResolvedValue({
       llm: { active: null, backups: [backup] },
       embedding: { active: null, backups: [] },
       reranker: { active: null, backups: [] },
@@ -189,7 +189,7 @@ describe('ModelRolesPanel', () => {
     { locale: 'en' as const, label: 'New credential (stored in Credential Manager only)' },
     { locale: 'zh' as const, label: '新凭据（只写入 Credential Manager）' },
   ])('uses the Windows credential owner for every model role in $locale', async ({ locale, label }) => {
-    vi.spyOn(userControlClient, 'modelProfilesOverview').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'modelProfilesOverview').mockResolvedValue({
       llm: { active: null, backups: [] },
       embedding: { active: null, backups: [] },
       reranker: { active: null, backups: [] },
@@ -210,7 +210,7 @@ describe('ModelRolesPanel', () => {
   });
 
   it('renders a command error when the overview request fails', async () => {
-    vi.spyOn(userControlClient, 'modelProfilesOverview').mockRejectedValue(new Error('overview unavailable'));
+    vi.spyOn(modelProfileClient, 'modelProfilesOverview').mockRejectedValue(new Error('overview unavailable'));
 
     await act(async () => {
       root.render(<ModelRolesPanel locale="en" platform={WINDOWS_PLATFORM} />);

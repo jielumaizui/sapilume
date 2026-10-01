@@ -395,14 +395,21 @@ export function decodeOwnerRecord(
     !Array.isArray(object.body) &&
     (object.body as Record<string, unknown>).sourceKind === 'WEB'
       ? [...SOURCE_BODY_FIELDS, 'webProvenance']
-      : id === 'cognition' &&
-          object.recordType === 'JUDGMENT_STANDARD_PROPOSAL' &&
+      : id === 'source-evidence' &&
+          object.recordType === 'SOURCE' &&
           object.body !== null &&
           typeof object.body === 'object' &&
           !Array.isArray(object.body) &&
-          (object.body as Record<string, unknown>).recordVersion === 2
-        ? JUDGMENT_STANDARD_PROPOSAL_V2_BODY_FIELDS
-        : RECORD_BODY_FIELDS[id][object.recordType];
+          (object.body as Record<string, unknown>).sourceKind === 'CAPABILITY_OUTPUT'
+        ? [...SOURCE_BODY_FIELDS, 'capabilityProvenance']
+        : id === 'cognition' &&
+            object.recordType === 'JUDGMENT_STANDARD_PROPOSAL' &&
+            object.body !== null &&
+            typeof object.body === 'object' &&
+            !Array.isArray(object.body) &&
+            (object.body as Record<string, unknown>).recordVersion === 2
+          ? JUDGMENT_STANDARD_PROPOSAL_V2_BODY_FIELDS
+          : RECORD_BODY_FIELDS[id][object.recordType];
   if (fields === undefined) invalid();
   const body = exactObject(object.body, fields);
   const primaryKeyScj1 = recordPrimaryKeyScj1(id, object.recordType, body);
@@ -435,4 +442,33 @@ export function decodeOwnerRecord(
     contentRefs,
     contentMeta,
   };
+}
+
+export function nullableText(value: unknown, maximum: number): string | null {
+  return value === null ? null : stringValue(value, maximum);
+}
+
+export function nullableNumber(value: unknown): number | null {
+  return value === null ? null : numberValue(value);
+}
+
+export function oneOf(value: unknown, choices: readonly string[]): string {
+  if (typeof value !== 'string' || !choices.includes(value)) invalid();
+  return value;
+}
+
+export function aliasValue(value: unknown): string {
+  const alias = stringValue(value, 43);
+  if (!/^[A-Za-z0-9_-]{43}$/u.test(alias)) invalid();
+  return alias;
+}
+
+export function jsonText(value: unknown): string {
+  const text = stringValue(value, 16 * 1024 * 1024);
+  try {
+    JSON.parse(text);
+  } catch {
+    invalid();
+  }
+  return text;
 }

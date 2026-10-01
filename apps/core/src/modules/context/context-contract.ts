@@ -98,6 +98,42 @@ export interface ContextRequest {
   readonly policyPayloadDigest?: string;
 }
 
+export interface WorkshopContextRequest {
+  readonly userId: string;
+  readonly commandId: string;
+  readonly problemId: string;
+  readonly executionId: string;
+  readonly inputCutDigest: string;
+  readonly permissionId: string;
+  readonly permissionGeneration: number;
+  readonly goalSourceRevisionId: string;
+  readonly goalEvidenceSpanId: string;
+  readonly inputEvidenceSpanIds: readonly string[];
+  readonly taskText: string;
+  readonly maxItems: number;
+  readonly outputBudgetChars: number;
+  readonly deadlineMs: number;
+  readonly signal: AbortSignal;
+}
+
+export interface WorkshopContextPack {
+  readonly packId: string;
+  readonly packIdentity: string;
+  readonly requestIdentity: string;
+  readonly request: WorkshopContextRequest;
+  readonly evaluatedAtMs: number;
+  readonly cognitionWatermark: string;
+  readonly contextWatermark: number;
+  readonly retrievalTrace: LiveRetrievalTrace;
+  readonly evidenceAnswer: Extract<EvidenceAnswer, { kind: 'EVIDENCE_LIST_ONLY' }>;
+  readonly rendererVersion: string;
+  readonly items: readonly ContextPackItem[];
+  readonly decisions: readonly PreparedContextPack['decisions'][number][];
+  readonly renderedContent: string;
+  readonly truncated: boolean;
+  readonly queryBinding: Extract<ContextQueryBinding, { kind: 'WORKSHOP_EXACT_SOURCE' }>;
+}
+
 export interface ContextCandidateSelection {
   readonly cognitionWatermark: string;
   readonly contextWatermark: number;
@@ -234,6 +270,19 @@ export interface LiveRetrievalTrace
 export type PreRerankRetrievalTrace = Omit<LiveRetrievalTrace, 'rerankCandidateCount' | 'rerankState' | 'rerankReceipt'>;
 
 export interface ContextCandidateSelectorPort {
+  selectWorkshop(input: {
+    readonly userId: string;
+    readonly executionId: string;
+    readonly inputCutDigest: string;
+    readonly permissionId: string;
+    readonly permissionGeneration: number;
+    readonly queryText: string;
+    readonly terms: readonly string[];
+    readonly evaluatedAtMs: number;
+    readonly limit: number;
+    readonly deadlineMs: number;
+    readonly signal: AbortSignal;
+  }): Promise<ContextCandidateSelection>;
   select(input: {
     readonly userId: string;
     readonly agentRegistrationId: string;
@@ -415,7 +464,18 @@ export type ContextQueryBinding =
       readonly queryTruncated: boolean;
       readonly termsVersion: string;
     }
-  | { readonly kind: 'UNAVAILABLE'; readonly reason: 'SOURCE_NOT_READY' | 'SOURCE_MISMATCH' | 'CWD_UNAVAILABLE' | 'AMBIGUOUS_SOURCE' };
+  | { readonly kind: 'UNAVAILABLE'; readonly reason: 'SOURCE_NOT_READY' | 'SOURCE_MISMATCH' | 'CWD_UNAVAILABLE' | 'AMBIGUOUS_SOURCE' }
+  | {
+      readonly kind: 'WORKSHOP_EXACT_SOURCE';
+      readonly commandId: string;
+      readonly problemId: string;
+      readonly executionId: string;
+      readonly sourceRevisionId: string;
+      readonly evidenceSpanId: string;
+      readonly inputCutDigest: string;
+      readonly queryTruncated: boolean;
+      readonly termsVersion: string;
+    };
 
 export interface ContextPackSnapshot {
   readonly packIdentity: string;
@@ -447,11 +507,9 @@ export interface ContextExplanationDecision {
   readonly delivery?: { readonly renderedLine: boolean; readonly usedForQa: boolean } | null;
 }
 
-export interface ContextPackExplanation {
+interface ContextPackExplanationDetails {
   readonly packId: string;
   readonly packIdentity: string;
-  readonly runId: string;
-  readonly nativeTurnId: string;
   readonly evaluatedAtMs: number;
   readonly status: 'FROZEN' | 'HISTORICAL_DECISION_UNAVAILABLE';
   readonly truncated: boolean;
@@ -464,7 +522,29 @@ export interface ContextPackExplanation {
   readonly decisionSupport?: DecisionSupportExplanation;
 }
 
+export type ContextPackExplanation = ContextPackExplanationDetails &
+  (
+    | {
+        readonly consumerKind: 'AGENT_RUN';
+        readonly runId: string;
+        readonly nativeTurnId: string;
+        readonly commandId: null;
+        readonly problemId: null;
+        readonly executionId: null;
+      }
+    | {
+        readonly consumerKind: 'WORKSHOP_ANALYSIS';
+        readonly runId: null;
+        readonly nativeTurnId: null;
+        readonly commandId: string;
+        readonly problemId: string;
+        readonly executionId: string;
+      }
+  );
+
 export interface ContextRepository extends ContextModelCallStore {
+  persistWorkshop(prepared: WorkshopContextPack, retentionDays: number): void;
+  workshopContent(packId: string, executionId: string, nowMs: number): string | null;
   recordDecisionRender(input: {
     readonly packId: string;
     readonly blockId: string;

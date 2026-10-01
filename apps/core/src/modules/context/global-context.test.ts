@@ -27,7 +27,8 @@ import { EvolutionConfiguration } from '../evolution/evolution-configuration.js'
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../evolution/behavior-policy.js';
 import { canonicalDataUseScopeJson, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { type CognitionModelProfile, freezeModelDestination } from '../user-control/user-control-contract.js';
-import { Context, ContextCommitRejected, ContextStateCorrupt } from './context.js';
+import { Context } from './context.js';
+import { ContextCommitRejected, ContextStateCorrupt } from './context-errors.js';
 import { ContextConfiguration } from './context-configuration.js';
 import type { ContextCandidateSelection, ContextDependencies, ContextRequest } from './context-contract.js';
 import { CONTEXT_MAX_ITEMS_KEY, CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
@@ -214,6 +215,9 @@ function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
     repository: new SqliteContextRepository(database),
     interventionBudget: { reserve: () => budgetAvailable },
     selector: {
+      selectWorkshop: async () => {
+        throw new Error('Workshop selection is outside this Agent Run fixture');
+      },
       select: async (input) => {
         selectorSignal = input.signal;
         selectorTerms = input.terms;

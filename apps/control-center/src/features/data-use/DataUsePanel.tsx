@@ -1,3 +1,4 @@
+import { capabilityText } from '../../i18n/capability';
 import { hasAgentProvider, type ProviderAgentListEntry } from '@sapilume/core/agent-connection-contract';
 import type { DataUseOverview } from '@sapilume/core/control-center/data-lifecycle-contract';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
@@ -287,7 +288,8 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
         </div>
         <ul className={styles.permissionGrid}>
           {dataUses.map((overview) => {
-            const presentation = overview.useKind === 'EVOLUTION_ANALYSIS' ? null : DATA_USE_PRESENTATION[overview.useKind];
+            const presentation =
+              overview.useKind === 'EVOLUTION_ANALYSIS' || overview.useKind === 'CAPABILITY_EXECUTION' ? null : DATA_USE_PRESENTATION[overview.useKind];
             const wide = overview.useKind === 'CONTEXT_DELIVERY' ? undefined : userWideGrant(overview);
             const active = isActive(overview);
             const wideActive = wide?.state === 'granted';
@@ -298,10 +300,22 @@ export function DataUsePanel({ dataUses, locale }: { dataUses: ControlCenterSess
             return (
               <li key={overview.useKind}>
                 <div className={styles.permissionTitle}>
-                  <h3>{presentation === null ? evolutionText('dataUseTitle', locale) : t(presentation.label, locale)}</h3>
+                  <h3>
+                    {presentation === null
+                      ? overview.useKind === 'CAPABILITY_EXECUTION'
+                        ? capabilityText('localExecution', locale)
+                        : evolutionText('dataUseTitle', locale)
+                      : t(presentation.label, locale)}
+                  </h3>
                   <StatusBadge tone={active ? 'healthy' : 'neutral'}>{active ? t('dataUseOn', locale) : t('dataUseOff', locale)}</StatusBadge>
                 </div>
-                <p>{presentation === null ? evolutionText('dataUseDescription', locale) : t(presentation.description, locale)}</p>
+                <p>
+                  {presentation === null
+                    ? overview.useKind === 'CAPABILITY_EXECUTION'
+                      ? capabilityText('localExecutionDescription', locale)
+                      : evolutionText('dataUseDescription', locale)
+                    : t(presentation.description, locale)}
+                </p>
                 <div className={styles.grantSummary}>
                   <h4>{t('dataUseGrantList', locale)}</h4>
                   {overview.grants.length === 0 ? (

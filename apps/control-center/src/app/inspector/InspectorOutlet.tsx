@@ -14,7 +14,7 @@ export function InspectorOutlet() {
   const revision =
     descriptor.kind === 'source'
       ? sessionCacheRevision(session, 'sources')
-      : descriptor.kind === 'cognition-operation'
+      : descriptor.kind === 'cognition-operation' || descriptor.kind === 'capability-execution'
         ? sessionCacheRevision(session, 'workshop')
         : descriptor.kind === 'cognition'
           ? sessionCacheRevision(session, 'hive')

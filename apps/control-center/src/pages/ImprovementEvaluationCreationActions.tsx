@@ -1,7 +1,7 @@
 import type { EvolutionEvaluationCreateCommand, EvolutionOverviewResponse } from '@sapilume/core/control-center/evolution-contract';
 import { useEffect, useRef, useState } from 'react';
 import { evolutionClient } from '../api/evolution-client';
-import { userControlClient } from '../api/user-control-client';
+import { modelProfileClient } from '../api/model-profile-client';
 import { evolutionText } from '../i18n/evolution';
 import styles from './improvements.module.css';
 import { ControlledContextInputPicker } from './ControlledContextInputPicker';
@@ -73,7 +73,7 @@ export function EvaluationCreationActions({
     const requestEpoch = refreshEpoch;
     setRouteProfiles([]);
     setRouteLoadError(false);
-    void userControlClient.modelProfiles('LLM').then(
+    void modelProfileClient.modelProfiles('LLM').then(
       (profiles) => {
         if (current && refreshEpochRef.current === requestEpoch) setRouteProfiles(profiles.backups);
       },
@@ -136,7 +136,7 @@ export function EvaluationCreationActions({
   };
 
   const reverifyApprovedRoute = (profileId: string, generation: number) => {
-    void mutate(() => userControlClient.reverifyApprovedModelProfile({ profileId, expectedGeneration: generation }));
+    void mutate(() => modelProfileClient.reverifyApprovedModelProfile({ profileId, expectedGeneration: generation }));
   };
 
   const requalifyRoute = (candidateId: string) => {

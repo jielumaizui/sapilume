@@ -295,7 +295,15 @@ export function CognitionInspectorContent({ cognitionId }: { cognitionId: string
                 {t('contextExplanationEvaluatedAt', locale)}：{new Date(contextExplanation.evaluatedAtMs).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US')}
               </p>
               <p>
-                {t('contextExplanationTurn', locale)}：{contextExplanation.nativeTurnId}
+                {contextExplanation.consumerKind === 'AGENT_RUN' ? (
+                  <>
+                    {t('contextExplanationTurn', locale)}：{contextExplanation.nativeTurnId}
+                  </>
+                ) : locale === 'zh' ? (
+                  'Workshop 问题分析'
+                ) : (
+                  'Workshop problem analysis'
+                )}
               </p>
               {contextExplanation.status === 'HISTORICAL_DECISION_UNAVAILABLE' ? (
                 <p>{t('contextExplanationUnavailable', locale)}</p>

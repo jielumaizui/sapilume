@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ContextStateCorrupt } from '../../modules/context/context.js';
+import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import type { ContextPackExplanation, ContextPackItem, RetrievalTrace } from '../../modules/context/context-contract.js';
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
 import {
@@ -50,8 +50,12 @@ export class SqliteContextExplanationReader {
     const pack = this.db.get<{
       pack_id: string;
       pack_identity: string;
-      run_id: string;
-      native_turn_id: string;
+      consumer_kind: 'AGENT_RUN' | 'WORKSHOP_ANALYSIS';
+      run_id: string | null;
+      native_turn_id: string | null;
+      command_id: string | null;
+      problem_id: string | null;
+      execution_id: string | null;
       truncated: number;
       evaluated_at_ms: number;
       trace_evaluated_at_ms: number;
@@ -80,7 +84,7 @@ export class SqliteContextExplanationReader {
       evidence_permission_generation: number | null;
       rendered_content: string;
     }>(
-      `SELECT pack.pack_id, pack.pack_identity, pack.run_id, pack.native_turn_id,
+      `SELECT pack.pack_id, pack.pack_identity, pack.consumer_kind, pack.command_id, pack.problem_id, pack.execution_id, pack.run_id, pack.native_turn_id,
               pack.truncated, pack.evaluated_at_ms,
               trace.evaluated_at_ms AS trace_evaluated_at_ms,
               trace.cognition_watermark AS trace_cognition_watermark,
@@ -273,12 +277,22 @@ export class SqliteContextExplanationReader {
       throw new ContextStateCorrupt();
     }
     const evidenceAnswer = historical ? storedEvidenceAnswer : validateEvidenceAnswer(storedEvidenceAnswer, retrievalTrace, [...items.values()]);
-    const decisionSupport = this.readDecisionSupport(pack);
+    const consumer =
+      pack.consumer_kind === 'AGENT_RUN'
+        ? { consumerKind: 'AGENT_RUN' as const, runId: pack.run_id!, nativeTurnId: pack.native_turn_id!, commandId: null, problemId: null, executionId: null }
+        : {
+            consumerKind: 'WORKSHOP_ANALYSIS' as const,
+            runId: null,
+            nativeTurnId: null,
+            commandId: pack.command_id!,
+            problemId: pack.problem_id!,
+            executionId: pack.execution_id!,
+          };
+    const decisionSupport = consumer.consumerKind === 'AGENT_RUN' ? this.readDecisionSupport({ ...pack, run_id: consumer.runId }) : undefined;
     return {
       packId: pack.pack_id,
       packIdentity: pack.pack_identity,
-      runId: pack.run_id,
-      nativeTurnId: pack.native_turn_id,
+      ...consumer,
       evaluatedAtMs: pack.evaluated_at_ms,
       status: 'FROZEN',
       truncated: pack.truncated === 1,

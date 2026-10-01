@@ -41,6 +41,7 @@ export function buildEvolutionStack(input: {
   readonly credentials: CoreStackDeps['credentials'];
   readonly modelTransport: CoreStackDeps['modelTransport'];
   readonly cognitionAdapterFactory: CognitionModelAdapterFactory;
+  readonly problemAnalysisAdapterFactory: NonNullable<ConstructorParameters<typeof ModelProfileService>[0]['problemAnalysisAdapterFactory']>;
   readonly embeddingAdapterFactory: EmbeddingModelAdapterFactory;
   readonly rerankerAdapterFactory: RerankerModelAdapterFactory;
 }): { readonly evolution: Evolution; readonly modelProfiles: ModelProfileService } {
@@ -73,6 +74,7 @@ export function buildEvolutionStack(input: {
     credentialAccountFor: modelProfileCredentialAccount,
     distillationReserves: () => input.configurationCatalog.effectiveDistillationReserves(),
     cognitionAdapterFactory: input.cognitionAdapterFactory,
+    problemAnalysisAdapterFactory: input.problemAnalysisAdapterFactory,
     embeddingAdapterFactory: input.embeddingAdapterFactory,
     rerankerAdapterFactory: input.rerankerAdapterFactory,
     transact: <T>(operation: () => T): T => input.database.transaction(operation),

@@ -12,6 +12,7 @@ export const DataUseKindSchema = z.enum([
   'EVOLUTION_ANALYSIS',
   'EXTERNAL_SEARCH_QUERY',
   'EXTERNAL_PUBLIC_FETCH',
+  'CAPABILITY_EXECUTION',
 ]);
 export type DataUseKind = z.infer<typeof DataUseKindSchema>;
 export const DATA_USE_KINDS = DataUseKindSchema.options;
@@ -112,7 +113,7 @@ export function dataUseGrantCovers(useKind: DataUseKind, grantScope: DataUseScop
     return false;
   }
   if (
-    useKind === 'USER_COMMAND_CAPTURE' &&
+    (useKind === 'USER_COMMAND_CAPTURE' || useKind === 'CAPABILITY_EXECUTION') &&
     (grantScope.source.mode !== 'EXACT' ||
       requestScope.source.mode !== 'EXACT' ||
       grantScope.source.value !== requestScope.source.value ||

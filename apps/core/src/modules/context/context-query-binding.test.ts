@@ -201,6 +201,9 @@ describe('Context live query binding', () => {
       judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [], currentCounterexamples: () => [] },
       judgmentSignals: { presentationHold: () => false },
       selector: {
+        selectWorkshop: async () => {
+          throw new Error('Workshop selection is outside this Agent Run fixture');
+        },
         select: async () => selection,
         selectPair,
         rerankEvaluationArm,
@@ -317,6 +320,9 @@ describe('Context live query binding', () => {
       judgmentStandards: { isStructuredRevision: () => false, read: () => null, currentEvidenceRelations: () => [], currentCounterexamples: () => [] },
       judgmentSignals: { presentationHold: () => false },
       selector: {
+        selectWorkshop: async () => {
+          throw new Error('Workshop selection is outside this Agent Run fixture');
+        },
         select: async () => {
           addTurn('late', 'Same task', '/workspace');
           return {

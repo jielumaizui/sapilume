@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import type { PreparedContextPack } from '../../modules/context/context-contract.js';
-import { ContextStateCorrupt } from '../../modules/context/context.js';
+import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteContextRepository } from './context-repository.js';

@@ -5,6 +5,7 @@ import { HiveClient } from '../api/hive-client';
 import { SourcesClient } from '../api/sources-client';
 import { SystemClient } from '../api/system-client';
 import { BrowserSessionTransport } from '../api/transport';
+import { ModelProfileClient } from '../api/model-profile-client';
 import { UserControlClient } from '../api/user-control-client';
 import { WorkshopClient } from '../api/workshop-client';
 
@@ -62,6 +63,7 @@ export function makeClients() {
     sources: new SourcesClient(transport),
     system: new SystemClient(transport),
     userControl: new UserControlClient(transport),
+    modelProfiles: new ModelProfileClient(transport),
     workshop: new WorkshopClient(transport),
   };
 }

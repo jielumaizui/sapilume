@@ -30,6 +30,7 @@ import { registerSourcesRoutes } from './sources-routes.js';
 import { registerSystemRoutes } from './system-routes.js';
 import { registerUserControlRoutes } from './user-control-routes.js';
 import { registerWorkshopRoutes } from './workshop-routes.js';
+import { registerCapabilityRoutes } from './capability-routes.js';
 
 export type { BackupRestoreRoutes, ControlCenterServerOptions } from './server-dependencies.js';
 
@@ -269,6 +270,7 @@ export function buildControlCenterServer(options: ControlCenterServerOptions): F
   registerPortableArchiveRoutes(controlCenterRoutes);
   registerPortableRestoreRoutes(controlCenterRoutes);
   registerWorkshopRoutes(controlCenterRoutes);
+  registerCapabilityRoutes(controlCenterRoutes);
   registerJudgmentRoutes(controlCenterRoutes);
   registerHiveRoutes(controlCenterRoutes);
   registerContextRoutes(controlCenterRoutes);

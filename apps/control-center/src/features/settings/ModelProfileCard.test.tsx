@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
 import { ApiRequestTimeout } from '../../api/transport';
-import { userControlClient } from '../../api/user-control-client';
+import { modelProfileClient } from '../../api/model-profile-client';
 import { ModelProfileCard } from './ModelProfileCard';
 
 const WINDOWS_PLATFORM = { kind: 'windows', credentialStoreLabel: 'Credential Manager' } as const;
@@ -61,6 +61,7 @@ const GRANTED_PROFILE: ModelProfileView = {
     'JUDGMENT_REVIEW',
     'EXTERNAL_EVIDENCE_RELEVANCE',
     'EVIDENCE_ANSWER',
+    'PROBLEM_ANALYSIS',
   ],
 };
 const EMBEDDING_PROFILE: ModelProfileView = {
@@ -132,7 +133,7 @@ describe('ModelProfileCard', () => {
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    vi.spyOn(userControlClient, 'evidenceAnswerQualificationStatus').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'evidenceAnswerQualificationStatus').mockResolvedValue({
       state: 'UNQUALIFIED',
       qualifiedModes: 0,
       executableModes: 1,
@@ -171,7 +172,7 @@ describe('ModelProfileCard', () => {
   });
 
   it('saves the edited candidate including the write-only credential action', async () => {
-    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue(CANDIDATE_PROFILE);
+    const save = vi.spyOn(modelProfileClient, 'saveModelProfile').mockResolvedValue(CANDIDATE_PROFILE);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={null} />));
 
     await change(control(container, 'Endpoint URL'), ACTIVE_PROFILE.endpointUrl);
@@ -205,11 +206,11 @@ describe('ModelProfileCard', () => {
     { role: 'EMBEDDING' as const, profile: EMBEDDING_PROFILE },
     { role: 'RERANKER' as const, profile: RERANKER_PROFILE },
   ])('keeps edits made after a $role save submission and advances its CAS generation', async ({ role, profile }) => {
-    vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
+    vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
     const firstSave = deferred<ModelProfileView>();
     const saved = { ...profile, state: 'candidate' as const, generation: profile.generation + 1, modelId: 'submitted-model' };
     const save = vi
-      .spyOn(userControlClient, 'saveModelProfile')
+      .spyOn(modelProfileClient, 'saveModelProfile')
       .mockReturnValueOnce(firstSave.promise)
       .mockResolvedValueOnce({
         ...saved,
@@ -230,8 +231,8 @@ describe('ModelProfileCard', () => {
 
   it('keeps a post-submission draft when a smoke result advances the profile generation', async () => {
     const smokeResult = deferred<ModelProfileView>();
-    vi.spyOn(userControlClient, 'smokeModelProfile').mockReturnValue(smokeResult.promise);
-    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...VERIFIED_PROFILE, generation: 4, modelId: 'newer-after-smoke' });
+    vi.spyOn(modelProfileClient, 'smokeModelProfile').mockReturnValue(smokeResult.promise);
+    const save = vi.spyOn(modelProfileClient, 'saveModelProfile').mockResolvedValue({ ...VERIFIED_PROFILE, generation: 4, modelId: 'newer-after-smoke' });
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
     await click(button(container, 'Test with synthetic input'));
@@ -245,8 +246,8 @@ describe('ModelProfileCard', () => {
 
   it('keeps a post-submission draft when activation advances the profile generation', async () => {
     const activationResult = deferred<ModelProfileView>();
-    vi.spyOn(userControlClient, 'activateModelProfile').mockReturnValue(activationResult.promise);
-    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...ACTIVE_PROFILE, generation: 5, modelId: 'newer-after-activation' });
+    vi.spyOn(modelProfileClient, 'activateModelProfile').mockReturnValue(activationResult.promise);
+    const save = vi.spyOn(modelProfileClient, 'saveModelProfile').mockResolvedValue({ ...ACTIVE_PROFILE, generation: 5, modelId: 'newer-after-activation' });
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={VERIFIED_PROFILE} />));
 
     await click(button(container, 'Activate'));
@@ -260,7 +261,7 @@ describe('ModelProfileCard', () => {
 
   it('rejects a late LLM save result after the card identity changes to Reranker', async () => {
     const obsoleteSave = deferred<ModelProfileView>();
-    vi.spyOn(userControlClient, 'saveModelProfile').mockReturnValue(obsoleteSave.promise);
+    vi.spyOn(modelProfileClient, 'saveModelProfile').mockReturnValue(obsoleteSave.promise);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />));
     await change(control(container, 'Model ID'), 'obsolete-llm-edit');
     await click(button(container, 'Save candidate'));
@@ -276,7 +277,7 @@ describe('ModelProfileCard', () => {
   it('rejects a late save result after a newer external generation arrives for the same role', async () => {
     const obsoleteSave = deferred<ModelProfileView>();
     const save = vi
-      .spyOn(userControlClient, 'saveModelProfile')
+      .spyOn(modelProfileClient, 'saveModelProfile')
       .mockReturnValueOnce(obsoleteSave.promise)
       .mockResolvedValueOnce({ ...CANDIDATE_PROFILE, generation: 5, modelId: 'local-draft' });
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />));
@@ -304,8 +305,8 @@ describe('ModelProfileCard', () => {
   it('keeps the newer profile command result when save and smoke return in reverse order', async () => {
     const obsoleteSave = deferred<ModelProfileView>();
     const newerSmoke = deferred<ModelProfileView>();
-    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockReturnValue(obsoleteSave.promise);
-    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockReturnValue(newerSmoke.promise);
+    const save = vi.spyOn(modelProfileClient, 'saveModelProfile').mockReturnValue(obsoleteSave.promise);
+    const smoke = vi.spyOn(modelProfileClient, 'smokeModelProfile').mockReturnValue(newerSmoke.promise);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
     await act(async () => {
@@ -326,11 +327,11 @@ describe('ModelProfileCard', () => {
   });
 
   it('runs candidate smoke, activation and exact remote grant as one stateful workflow', async () => {
-    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockResolvedValue(VERIFIED_PROFILE);
-    const activate = vi.spyOn(userControlClient, 'activateModelProfile').mockResolvedValue(ACTIVE_PROFILE);
+    const smoke = vi.spyOn(modelProfileClient, 'smokeModelProfile').mockResolvedValue(VERIFIED_PROFILE);
+    const activate = vi.spyOn(modelProfileClient, 'activateModelProfile').mockResolvedValue(ACTIVE_PROFILE);
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
     const reload = vi
-      .spyOn(userControlClient, 'modelProfileById')
+      .spyOn(modelProfileClient, 'modelProfileById')
       .mockResolvedValueOnce({
         ...ACTIVE_PROFILE,
         remoteProcessingGrants: ['COGNITION_INTERPRETATION'],
@@ -356,6 +357,10 @@ describe('ModelProfileCard', () => {
           'JUDGMENT_REVIEW',
           'EXTERNAL_EVIDENCE_RELEVANCE',
         ],
+      })
+      .mockResolvedValueOnce({
+        ...GRANTED_PROFILE,
+        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter((purpose) => purpose !== 'PROBLEM_ANALYSIS'),
       })
       .mockResolvedValueOnce(GRANTED_PROFILE);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
@@ -422,7 +427,9 @@ describe('ModelProfileCard', () => {
         modelPurpose: 'EVIDENCE_ANSWER',
       }),
     );
-    expect(reload).toHaveBeenCalledTimes(6);
+    await click(button(container, 'Grant problem analysis'));
+    expect(grant).toHaveBeenNthCalledWith(7, 'MODEL_PROCESSING', expect.objectContaining({ modelRole: 'LLM', modelPurpose: 'PROBLEM_ANALYSIS' }));
+    expect(reload).toHaveBeenCalledTimes(7);
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 
@@ -448,11 +455,11 @@ describe('ModelProfileCard', () => {
   ] satisfies readonly { role: ModelProfileView['role']; label: string; initial: ModelProfileView; refreshed: ModelProfileView }[])(
     'keeps a newer $role draft while hydrating the granted profile',
     async ({ role, label, initial, refreshed }) => {
-      vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
+      vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
       const grantResult = deferred<Awaited<ReturnType<typeof dataLifecycleClient.grantDataUse>>>();
       vi.spyOn(dataLifecycleClient, 'grantDataUse').mockReturnValue(grantResult.promise);
-      vi.spyOn(userControlClient, 'modelProfileById').mockResolvedValue(refreshed);
-      const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({
+      vi.spyOn(modelProfileClient, 'modelProfileById').mockResolvedValue(refreshed);
+      const save = vi.spyOn(modelProfileClient, 'saveModelProfile').mockResolvedValue({
         ...refreshed,
         state: 'candidate',
         generation: refreshed.generation + 1,
@@ -476,7 +483,7 @@ describe('ModelProfileCard', () => {
 
   it('keeps synthetic qualification separate from real-content permission', async () => {
     const qualify = vi
-      .spyOn(userControlClient, 'qualifyEvidenceAnswer')
+      .spyOn(modelProfileClient, 'qualifyEvidenceAnswer')
       .mockResolvedValueOnce({
         state: 'QUALIFIED',
         qualifiedModes: 4,
@@ -504,9 +511,9 @@ describe('ModelProfileCard', () => {
   });
 
   it('does not let an obsolete qualification read overwrite the current profile snapshot', async () => {
-    const oldStatus = deferred<Awaited<ReturnType<typeof userControlClient.evidenceAnswerQualificationStatus>>>();
-    const currentStatus = deferred<Awaited<ReturnType<typeof userControlClient.evidenceAnswerQualificationStatus>>>();
-    vi.mocked(userControlClient.evidenceAnswerQualificationStatus).mockReturnValueOnce(oldStatus.promise).mockReturnValueOnce(currentStatus.promise);
+    const oldStatus = deferred<Awaited<ReturnType<typeof modelProfileClient.evidenceAnswerQualificationStatus>>>();
+    const currentStatus = deferred<Awaited<ReturnType<typeof modelProfileClient.evidenceAnswerQualificationStatus>>>();
+    vi.mocked(modelProfileClient.evidenceAnswerQualificationStatus).mockReturnValueOnce(oldStatus.promise).mockReturnValueOnce(currentStatus.promise);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={GRANTED_PROFILE} />));
     await act(async () =>
       root.render(
@@ -543,7 +550,7 @@ describe('ModelProfileCard', () => {
   });
 
   it('does not let an obsolete qualification command overwrite a newer profile qualification read', async () => {
-    vi.mocked(userControlClient.evidenceAnswerQualificationStatus)
+    vi.mocked(modelProfileClient.evidenceAnswerQualificationStatus)
       .mockResolvedValueOnce({
         state: 'UNQUALIFIED',
         qualifiedModes: 0,
@@ -558,8 +565,8 @@ describe('ModelProfileCard', () => {
         modelIdentityKind: 'IMMUTABLE_REVISION',
         expiresAtMs: null,
       });
-    const obsoleteCommand = deferred<Awaited<ReturnType<typeof userControlClient.qualifyEvidenceAnswer>>>();
-    vi.spyOn(userControlClient, 'qualifyEvidenceAnswer').mockReturnValue(obsoleteCommand.promise);
+    const obsoleteCommand = deferred<Awaited<ReturnType<typeof modelProfileClient.qualifyEvidenceAnswer>>>();
+    vi.spyOn(modelProfileClient, 'qualifyEvidenceAnswer').mockReturnValue(obsoleteCommand.promise);
     await act(async () => {
       root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={GRANTED_PROFILE} />);
       await Promise.resolve();
@@ -593,8 +600,8 @@ describe('ModelProfileCard', () => {
   });
 
   it('keeps a failed command visible and permits clearing an existing credential', async () => {
-    const smoke = vi.spyOn(userControlClient, 'smokeModelProfile').mockRejectedValue(new ApiRequestTimeout('/api/v1/model-profiles/llm/smoke', true));
-    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue(CANDIDATE_PROFILE);
+    const smoke = vi.spyOn(modelProfileClient, 'smokeModelProfile').mockRejectedValue(new ApiRequestTimeout('/api/v1/model-profiles/llm/smoke', true));
+    const save = vi.spyOn(modelProfileClient, 'saveModelProfile').mockResolvedValue(CANDIDATE_PROFILE);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
     await click(button(container, 'Test with synthetic input'));
@@ -614,13 +621,13 @@ describe('ModelProfileCard', () => {
   });
 
   it('renders Embedding limits and starts only the explicit local vector rebuild', async () => {
-    vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockResolvedValue({
       readiness: 'CURRENT',
       active: null,
       building: null,
       failed: null,
     });
-    const rebuild = vi.spyOn(userControlClient, 'rebuildVectorIndex').mockResolvedValue({
+    const rebuild = vi.spyOn(modelProfileClient, 'rebuildVectorIndex').mockResolvedValue({
       readiness: 'BUILDING',
       active: null,
       building: null,
@@ -635,9 +642,9 @@ describe('ModelProfileCard', () => {
   });
 
   it('adopts only the newest vector read when profile generations return in reverse order', async () => {
-    const older = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
-    const newer = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
-    const status = vi.spyOn(userControlClient, 'vectorIndexStatus').mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+    const older = deferred<Awaited<ReturnType<typeof modelProfileClient.vectorIndexStatus>>>();
+    const newer = deferred<Awaited<ReturnType<typeof modelProfileClient.vectorIndexStatus>>>();
+    const status = vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
     await act(async () => {
       root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
       await Promise.resolve();
@@ -663,9 +670,9 @@ describe('ModelProfileCard', () => {
   });
 
   it('does not let a pre-rebuild vector read roll BUILDING back to an older status', async () => {
-    const older = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
-    const status = vi.spyOn(userControlClient, 'vectorIndexStatus').mockReturnValue(older.promise);
-    vi.spyOn(userControlClient, 'rebuildVectorIndex').mockResolvedValue({ readiness: 'BUILDING', active: null, building: null, failed: null });
+    const older = deferred<Awaited<ReturnType<typeof modelProfileClient.vectorIndexStatus>>>();
+    const status = vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockReturnValue(older.promise);
+    vi.spyOn(modelProfileClient, 'rebuildVectorIndex').mockResolvedValue({ readiness: 'BUILDING', active: null, building: null, failed: null });
     await act(async () => {
       root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
       await Promise.resolve();
@@ -679,12 +686,12 @@ describe('ModelProfileCard', () => {
   });
 
   it('does not let an obsolete rebuild result overwrite a newer profile generation status', async () => {
-    const obsoleteRebuild = deferred<Awaited<ReturnType<typeof userControlClient.rebuildVectorIndex>>>();
+    const obsoleteRebuild = deferred<Awaited<ReturnType<typeof modelProfileClient.rebuildVectorIndex>>>();
     const status = vi
-      .spyOn(userControlClient, 'vectorIndexStatus')
+      .spyOn(modelProfileClient, 'vectorIndexStatus')
       .mockResolvedValueOnce({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null })
       .mockResolvedValueOnce({ readiness: 'CURRENT', active: null, building: null, failed: null });
-    vi.spyOn(userControlClient, 'rebuildVectorIndex').mockReturnValue(obsoleteRebuild.promise);
+    vi.spyOn(modelProfileClient, 'rebuildVectorIndex').mockReturnValue(obsoleteRebuild.promise);
     await act(async () => {
       root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
       await Promise.resolve();
@@ -711,12 +718,12 @@ describe('ModelProfileCard', () => {
 
   it('does not let an in-flight vector poll overwrite a newer rebuild result', async () => {
     vi.useFakeTimers();
-    const obsoletePoll = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
+    const obsoletePoll = deferred<Awaited<ReturnType<typeof modelProfileClient.vectorIndexStatus>>>();
     const status = vi
-      .spyOn(userControlClient, 'vectorIndexStatus')
+      .spyOn(modelProfileClient, 'vectorIndexStatus')
       .mockResolvedValueOnce({ readiness: 'BUILDING', active: null, building: null, failed: null })
       .mockReturnValueOnce(obsoletePoll.promise);
-    vi.spyOn(userControlClient, 'rebuildVectorIndex').mockResolvedValue({ readiness: 'BUILDING', active: null, building: null, failed: null });
+    vi.spyOn(modelProfileClient, 'rebuildVectorIndex').mockResolvedValue({ readiness: 'BUILDING', active: null, building: null, failed: null });
     await act(async () => {
       root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
       await Promise.resolve();
@@ -737,8 +744,8 @@ describe('ModelProfileCard', () => {
   });
 
   it('aborts an in-flight vector read and ignores its late result after unmount', async () => {
-    const pending = deferred<Awaited<ReturnType<typeof userControlClient.vectorIndexStatus>>>();
-    const status = vi.spyOn(userControlClient, 'vectorIndexStatus').mockReturnValue(pending.promise);
+    const pending = deferred<Awaited<ReturnType<typeof modelProfileClient.vectorIndexStatus>>>();
+    const status = vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockReturnValue(pending.promise);
     await act(async () => {
       root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="EMBEDDING" initialProfile={EMBEDDING_PROFILE} />);
       await Promise.resolve();
@@ -752,14 +759,14 @@ describe('ModelProfileCard', () => {
   });
 
   it('keeps Embedding Index and Query as two explicit exact grants', async () => {
-    vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockResolvedValue({
       readiness: 'UNAVAILABLE',
       active: null,
       building: null,
       failed: null,
     });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'modelProfileById')
+    vi.spyOn(modelProfileClient, 'modelProfileById')
       .mockResolvedValueOnce({ ...EMBEDDING_PROFILE, remoteProcessingGrants: ['EMBEDDING_INDEX'] })
       .mockResolvedValueOnce(EMBEDDING_PROFILE);
     await act(async () =>
@@ -793,9 +800,9 @@ describe('ModelProfileCard', () => {
     const base = role === 'LLM' ? VERIFIED_PROFILE : role === 'EMBEDDING' ? EMBEDDING_PROFILE : RERANKER_PROFILE;
     const verified = { ...base, state: 'verified' as const, remoteProcessingGrants: [] };
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'modelProfileById').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_EVALUATION'] });
+    vi.spyOn(modelProfileClient, 'modelProfileById').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_EVALUATION'] });
     if (role === 'EMBEDDING') {
-      vi.spyOn(userControlClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
+      vi.spyOn(modelProfileClient, 'vectorIndexStatus').mockResolvedValue({ readiness: 'UNAVAILABLE', active: null, building: null, failed: null });
     }
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role={role} initialProfile={verified} />));
     expect(container.querySelector('[data-testid="model-evolution-evaluation-grant-required"]')).not.toBeNull();
@@ -811,7 +818,7 @@ describe('ModelProfileCard', () => {
   it('offers a separate proposal grant only for a verified LLM', async () => {
     const verified = { ...VERIFIED_PROFILE, state: 'verified' as const, remoteProcessingGrants: [] };
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'modelProfileById').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_PROPOSAL'] });
+    vi.spyOn(modelProfileClient, 'modelProfileById').mockResolvedValue({ ...verified, remoteProcessingGrants: ['EVOLUTION_PROPOSAL'] });
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={verified} />));
     expect(container.querySelector('[data-testid="model-evolution-proposal-grant-required"]')).not.toBeNull();
     await click(button(container, 'Grant proposal generation'));
@@ -827,9 +834,9 @@ describe('ModelProfileCard', () => {
   });
 
   it('edits the Reranker candidate limit and grants only the exact RERANK purpose', async () => {
-    const save = vi.spyOn(userControlClient, 'saveModelProfile').mockResolvedValue({ ...RERANKER_PROFILE, state: 'candidate' });
+    const save = vi.spyOn(modelProfileClient, 'saveModelProfile').mockResolvedValue({ ...RERANKER_PROFILE, state: 'candidate' });
     const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse').mockResolvedValue([]);
-    vi.spyOn(userControlClient, 'modelProfileById').mockResolvedValue({
+    vi.spyOn(modelProfileClient, 'modelProfileById').mockResolvedValue({
       ...RERANKER_PROFILE,
       generation: RERANKER_PROFILE.generation + 1,
       remoteProcessingGrants: ['RERANK'],
@@ -882,7 +889,7 @@ describe('ModelProfileCard', () => {
       activatedAtMs: null,
     };
     const status = vi
-      .spyOn(userControlClient, 'vectorIndexStatus')
+      .spyOn(modelProfileClient, 'vectorIndexStatus')
       .mockResolvedValueOnce({ readiness: 'BUILDING', active: null, building: null, failed: null })
       .mockResolvedValueOnce({ readiness: 'UNAVAILABLE', active: null, building: null, failed });
     await act(async () => {

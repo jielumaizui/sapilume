@@ -12,6 +12,7 @@ describe('model processing role-purpose binding', () => {
       'EVIDENCE_ANSWER',
       'EVOLUTION_PROPOSAL',
       'EVOLUTION_EVALUATION',
+      'PROBLEM_ANALYSIS',
     ]);
     expect(modelPurposesForProfileRole('EMBEDDING')).toEqual(['EMBEDDING_INDEX', 'EMBEDDING_QUERY', 'EVOLUTION_EVALUATION']);
     expect(modelPurposesForProfileRole('RERANKER')).toEqual(['RERANK', 'EVOLUTION_EVALUATION']);

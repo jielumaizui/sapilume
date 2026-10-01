@@ -1,3 +1,4 @@
+import { ProblemAnalysisJsonAdapter } from '../adapters/remote-model/problem-analysis-json-adapter.js';
 import { CognitionJsonModelAdapter, type ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
 import { OpenAiCompatibleRerankerAdapter } from '../adapters/remote-model/openai-compatible-reranker-adapter.js';
@@ -34,5 +35,7 @@ export function buildRemoteModelAdapterFactories(transport: ModelTransport | und
       ...input,
       ...(transport === undefined ? {} : { transport: transport }),
     });
-  return { cognitionAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory };
+  const problemAnalysisAdapterFactory = (input: CognitionModelAdapterInput) =>
+    new ProblemAnalysisJsonAdapter({ ...input, ...(transport === undefined ? {} : { transport }) });
+  return { cognitionAdapterFactory, problemAnalysisAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory };
 }

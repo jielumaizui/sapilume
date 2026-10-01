@@ -21,8 +21,8 @@ export class PortableExportOriginError extends Error {
 
 export interface PortableOriginDescriptor {
   readonly originAlias: string;
-  readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'COGNITION_DERIVATION';
-  readonly sourceKind: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | null;
+  readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'CAPABILITY_OUTPUT' | 'COGNITION_DERIVATION';
+  readonly sourceKind: 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'CAPABILITY_OUTPUT' | null;
   readonly agentType: string | null;
   readonly surface: string | null;
   readonly readerVersion: number | null;
@@ -396,7 +396,9 @@ export function freezePortableExportOrigins(input: {
             ? ('USER_COMMAND' as const)
             : fact.sourceKind === 'WEB'
               ? ('WEB' as const)
-              : null;
+              : fact.sourceKind === 'CAPABILITY_OUTPUT'
+                ? ('CAPABILITY_OUTPUT' as const)
+                : null;
     if (originClass === null) fail('ORIGIN_INPUT_MISMATCH');
     const descriptor = {
       originClass,

@@ -1,3 +1,5 @@
+import { capabilityText } from '../../i18n/capability';
+import { MODEL_ROLE_COPY, REMOTE_GRANTS, EVALUATION_GRANT, PROPOSAL_GRANT, type GrantPurpose } from './model-profile-copy';
 import type { EvidenceAnswerQualificationStatusResponse } from '@sapilume/core/control-center/context-contract';
 import type { ControlCenterSession } from '@sapilume/core/control-center/system-contract';
 import type { ModelProfileView, VectorIndexStatusResponse } from '@sapilume/core/control-center/user-control-contract';
@@ -5,141 +7,13 @@ import { type Locale, type ModelRole, RERANKER_CANDIDATE_LIMIT_MAX } from '@sapi
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { dataLifecycleClient } from '../../api/data-lifecycle-client';
-import { userControlClient } from '../../api/user-control-client';
-import type { StringKey } from '../../i18n';
+import { modelProfileClient } from '../../api/model-profile-client';
 import { translate as t } from '../../i18n';
 import { evolutionText } from '../../i18n/evolution';
 import { platformCopy } from '../../i18n/platform-copy';
 import { adoptModelProfileResult, editModelProfileDraft, type ModelProfileDraft, modelProfileEditor, refreshModelProfileEditor } from './model-profile-editor';
 import styles from './settings.module.css';
 import { LlmFormatFields } from './LlmFormatFields';
-
-const MODEL_ROLE_COPY = {
-  LLM: {
-    title: 'settingsModelTitle',
-    description: 'settingsModelDescription',
-    endpointHint: 'settingsModelEndpointHint',
-    endpointPlaceholder: 'https://models.example.com/v1/chat/completions',
-  },
-  EMBEDDING: {
-    title: 'settingsEmbeddingTitle',
-    description: 'settingsEmbeddingDescription',
-    endpointHint: 'settingsEmbeddingEndpointHint',
-    endpointPlaceholder: 'https://models.example.com/v1/embeddings',
-  },
-  RERANKER: {
-    title: 'settingsRerankerTitle',
-    description: 'settingsRerankerDescription',
-    endpointHint: 'settingsRerankerEndpointHint',
-    endpointPlaceholder: 'https://models.example.com/v1/rerank',
-  },
-} satisfies Record<
-  ModelRole,
-  {
-    title: StringKey;
-    description: StringKey;
-    endpointHint: StringKey;
-    endpointPlaceholder: string;
-  }
->;
-
-type GrantPurpose =
-  | 'COGNITION_INTERPRETATION'
-  | 'COGNITION_CONSOLIDATION'
-  | 'JUDGMENT_STANDARD_EXTRACTION'
-  | 'JUDGMENT_REVIEW'
-  | 'EXTERNAL_EVIDENCE_RELEVANCE'
-  | 'EVIDENCE_ANSWER'
-  | 'EMBEDDING_INDEX'
-  | 'EMBEDDING_QUERY'
-  | 'RERANK'
-  | 'EVOLUTION_PROPOSAL'
-  | 'EVOLUTION_EVALUATION';
-
-const REMOTE_GRANTS = {
-  LLM: [
-    {
-      purpose: 'COGNITION_INTERPRETATION',
-      required: 'settingsInterpretationGrantRequired',
-      action: 'settingsInterpretationGrantAction',
-      testId: 'interpretation-grant-required',
-    },
-    {
-      purpose: 'COGNITION_CONSOLIDATION',
-      required: 'settingsConsolidationGrantRequired',
-      action: 'settingsConsolidationGrantAction',
-      testId: 'consolidation-grant-required',
-    },
-    {
-      purpose: 'JUDGMENT_STANDARD_EXTRACTION',
-      required: 'settingsJudgmentExtractionGrantRequired',
-      action: 'settingsJudgmentExtractionGrantAction',
-      testId: 'judgment-extraction-grant-required',
-    },
-    {
-      purpose: 'JUDGMENT_REVIEW',
-      required: 'settingsJudgmentReviewGrantRequired',
-      action: 'settingsJudgmentReviewGrantAction',
-      testId: 'judgment-review-grant-required',
-    },
-    {
-      purpose: 'EXTERNAL_EVIDENCE_RELEVANCE',
-      required: 'settingsExternalEvidenceRelevanceGrantRequired',
-      action: 'settingsExternalEvidenceRelevanceGrantAction',
-      testId: 'external-evidence-relevance-grant-required',
-    },
-    {
-      purpose: 'EVIDENCE_ANSWER',
-      required: 'settingsEvidenceAnswerGrantRequired',
-      action: 'settingsEvidenceAnswerGrantAction',
-      testId: 'evidence-answer-grant-required',
-    },
-  ],
-  EMBEDDING: [
-    {
-      purpose: 'EMBEDDING_INDEX',
-      required: 'settingsEmbeddingIndexGrantRequired',
-      action: 'settingsEmbeddingIndexGrantAction',
-      testId: 'embedding-index-grant-required',
-    },
-    {
-      purpose: 'EMBEDDING_QUERY',
-      required: 'settingsEmbeddingQueryGrantRequired',
-      action: 'settingsEmbeddingQueryGrantAction',
-      testId: 'embedding-query-grant-required',
-    },
-  ],
-  RERANKER: [
-    {
-      purpose: 'RERANK',
-      required: 'settingsRerankerGrantRequired',
-      action: 'settingsRerankerGrantAction',
-      testId: 'reranker-grant-required',
-    },
-  ],
-} as const satisfies Record<
-  ModelRole,
-  readonly {
-    purpose: GrantPurpose;
-    required: StringKey;
-    action: StringKey;
-    testId: string;
-  }[]
->;
-
-const EVALUATION_GRANT = {
-  purpose: 'EVOLUTION_EVALUATION',
-  required: 'settingsModelEvaluationGrantRequired',
-  action: 'settingsModelEvaluationGrantAction',
-  testId: 'model-evolution-evaluation-grant-required',
-} as const;
-
-const PROPOSAL_GRANT = {
-  purpose: 'EVOLUTION_PROPOSAL',
-  required: 'modelProposalGrantRequired',
-  action: 'modelProposalGrantAction',
-  testId: 'model-evolution-proposal-grant-required',
-} as const;
 
 type AsyncOwner = 'profile' | 'qualification' | 'vector';
 
@@ -299,6 +173,25 @@ function ModelProfileFields({
  * and the frozen destination. Embedding also exposes its explicit local
  * generation rebuild.
  */
+function ModelProfileFacts({ profile, locale }: { readonly profile: ModelProfileView; readonly locale: Locale }) {
+  const stateLabel = {
+    candidate: 'settingsModelStateCandidate',
+    verified: 'settingsModelStateVerified',
+    active: 'settingsModelStateActive',
+  } as const;
+  const stateIcon = { candidate: '○', verified: '◐', active: '●' };
+  return (
+    <p className={styles.scopeHint} data-testid="model-profile-state">
+      <span aria-hidden="true">{stateIcon[profile.state]} </span>
+      {t('settingsModelFacts', locale)
+        .replace('{state}', t(stateLabel[profile.state], locale))
+        .replace('{destination}', `${profile.destination.host}:${profile.destination.port}`)
+        .replace('{generation}', String(profile.generation))}
+      {profile.verifiedAtMs !== null ? ` · ${t('settingsModelVerifiedAt', locale).replace('{time}', new Date(profile.verifiedAtMs).toLocaleString())}` : ''}
+    </p>
+  );
+}
+
 export function ModelProfileCard({
   locale,
   platform,
@@ -417,7 +310,7 @@ export function ModelProfileCard({
     }
     const request = beginRequest('vector', true);
     const requestProfile = { role, profileId, generation: profileGeneration };
-    void userControlClient
+    void modelProfileClient
       .vectorIndexStatus(request.signal)
       .then((status) => {
         const current = renderedProfile.current;
@@ -449,7 +342,7 @@ export function ModelProfileCard({
     let request: AsyncAdoptionGuard | null = null;
     const timer = window.setTimeout(() => {
       request = beginRequest('vector', true);
-      void userControlClient
+      void modelProfileClient
         .vectorIndexStatus(request.signal)
         .then((status) => {
           if (request?.accepts()) setVectorStatus(status);
@@ -472,7 +365,7 @@ export function ModelProfileCard({
     const request = beginRequest('qualification', true);
     const requestProfile = { role, profileId, generation: profileGeneration };
     setAnswerQualification(null);
-    void userControlClient
+    void modelProfileClient
       .evidenceAnswerQualificationStatus(request.signal)
       .then((status) => {
         const current = renderedProfile.current;
@@ -536,7 +429,7 @@ export function ModelProfileCard({
       };
       const next =
         role === 'LLM'
-          ? await userControlClient.saveModelProfile({
+          ? await modelProfileClient.saveModelProfile({
               role,
               ...common,
               adapterKind: submitted.draft.adapterKind,
@@ -545,12 +438,12 @@ export function ModelProfileCard({
               outputBudgetTokens: Number(submitted.draft.outputBudgetTokens),
             })
           : role === 'EMBEDDING'
-            ? await userControlClient.saveModelProfile({
+            ? await modelProfileClient.saveModelProfile({
                 role,
                 ...common,
                 dimension: Number(submitted.draft.dimension),
               })
-            : await userControlClient.saveModelProfile({
+            : await modelProfileClient.saveModelProfile({
                 role,
                 ...common,
                 candidateLimit: Number(submitted.draft.candidateLimit),
@@ -566,7 +459,7 @@ export function ModelProfileCard({
     const submitted = editor;
     return run('smoke', 'profile', async (request) => {
       if (submitted.profile === null) return;
-      const next = await userControlClient.smokeModelProfile(role, {
+      const next = await modelProfileClient.smokeModelProfile(role, {
         profileId: submitted.profile.profileId,
         expectedGeneration: submitted.profile.generation,
       });
@@ -577,11 +470,23 @@ export function ModelProfileCard({
     });
   };
 
+  const previewProblem = () => {
+    const submitted = editor;
+    return run('problem-preview', 'profile', async (request) => {
+      if (submitted.profile === null) return;
+      const result = await modelProfileClient.previewProblemAnalysis({
+        profileId: submitted.profile.profileId,
+        expectedGeneration: submitted.profile.generation,
+      });
+      if (request.accepts()) setNotice(`${locale === 'zh' ? '合成问题分析测试通过：' : 'Synthetic problem analysis passed: '}${result.summary}`);
+    });
+  };
+
   const activate = () => {
     const submitted = editor;
     return run('activate', 'profile', async (request) => {
       if (submitted.profile === null) return;
-      const next = await userControlClient.activateModelProfile(role, {
+      const next = await modelProfileClient.activateModelProfile(role, {
         profileId: submitted.profile.profileId,
         expectedGeneration: submitted.profile.generation,
       });
@@ -615,14 +520,14 @@ export function ModelProfileCard({
         modelPurpose: purpose,
       });
       if (!request.accepts()) return;
-      const refreshed = await userControlClient.modelProfileById(role, submitted.profile.profileId);
+      const refreshed = await modelProfileClient.modelProfileById(role, submitted.profile.profileId);
       if (!request.accepts()) return;
       setEditor((current) => (request.accepts() ? adoptModelProfileResult(current, submitted, refreshed, role) : current));
       if (request.accepts()) onChanged?.();
       if (role === 'EMBEDDING') {
         const vectorRequest = beginRequest('vector', true);
         try {
-          const status = await userControlClient.vectorIndexStatus(vectorRequest.signal);
+          const status = await modelProfileClient.vectorIndexStatus(vectorRequest.signal);
           if (vectorRequest.accepts()) setVectorStatus(status);
         } catch (failure) {
           if (vectorRequest.accepts()) throw failure;
@@ -634,7 +539,7 @@ export function ModelProfileCard({
 
   const qualifyEvidenceAnswer = (modelIdentityKind: 'IMMUTABLE_REVISION' | 'MUTABLE_ALIAS') =>
     run(`qualify-${modelIdentityKind}`, 'qualification', async (request) => {
-      const status = await userControlClient.qualifyEvidenceAnswer(modelIdentityKind);
+      const status = await modelProfileClient.qualifyEvidenceAnswer(modelIdentityKind);
       if (!request.accepts()) return;
       setAnswerQualification(status);
       setNotice(t('settingsEvidenceAnswerQualificationSaved', locale));
@@ -642,7 +547,7 @@ export function ModelProfileCard({
 
   const rebuildVectors = () =>
     run('rebuild', 'vector', async (request) => {
-      const status = await userControlClient.rebuildVectorIndex();
+      const status = await modelProfileClient.rebuildVectorIndex();
       if (!request.accepts()) return;
       setVectorStatus(status);
       setNotice(status.readiness === 'CURRENT' ? t('settingsEmbeddingRebuildCompleted', locale) : t('settingsEmbeddingRebuildStarted', locale));
@@ -652,21 +557,11 @@ export function ModelProfileCard({
     const submitted = editor.profile;
     return run('remove', 'profile', async (request) => {
       if (submitted === null) return;
-      await userControlClient.removeModelProfile(role, submitted.profileId, submitted.generation);
+      await modelProfileClient.removeModelProfile(role, submitted.profileId, submitted.generation);
       if (request.accepts()) onChanged?.();
     });
   };
 
-  const stateText = (state: ModelProfileView['state']): string => {
-    if (state === 'verified') return t('settingsModelStateVerified', locale);
-    if (state === 'active') return t('settingsModelStateActive', locale);
-    return t('settingsModelStateCandidate', locale);
-  };
-  const stateIcon = (state: ModelProfileView['state']): string => {
-    if (state === 'verified') return '◐';
-    if (state === 'active') return '●';
-    return '○';
-  };
   const grantedPurposes = new Set(profile?.remoteProcessingGrants ?? []);
   const requiredGrants = REMOTE_GRANTS[role];
   const embeddingIndexGranted = grantedPurposes.has('EMBEDDING_INDEX');
@@ -700,6 +595,11 @@ export function ModelProfileCard({
           >
             {t('settingsModelSmoke', locale)}
           </button>{' '}
+          {role === 'LLM' ? (
+            <button type="button" disabled={busy !== null || profile === null} onClick={() => void previewProblem()}>
+              {locale === 'zh' ? '测试问题分析（合成内容）' : 'Test problem analysis (synthetic)'}
+            </button>
+          ) : null}
           <button type="button" disabled={busy !== null || profile === null || profile.state !== 'verified'} onClick={() => void activate()}>
             {t('settingsModelActivate', locale)}
           </button>
@@ -708,18 +608,7 @@ export function ModelProfileCard({
               {locale === 'zh' ? '移除备用' : 'Remove backup'}
             </button>
           ) : null}
-          {profile !== null ? (
-            <p className={styles.scopeHint} data-testid="model-profile-state">
-              <span aria-hidden="true">{stateIcon(profile.state)} </span>
-              {t('settingsModelFacts', locale)
-                .replace('{state}', stateText(profile.state))
-                .replace('{destination}', `${profile.destination.host}:${profile.destination.port}`)
-                .replace('{generation}', String(profile.generation))}
-              {profile.verifiedAtMs !== null
-                ? ` · ${t('settingsModelVerifiedAt', locale).replace('{time}', new Date(profile.verifiedAtMs).toLocaleString())}`
-                : ''}
-            </p>
-          ) : null}
+          {profile !== null ? <ModelProfileFacts profile={profile} locale={locale} /> : null}
           {profile !== null && profile.state !== 'active' ? (
             <p className={styles.scopeHint} data-testid="model-remote-grant-notice">
               {t('settingsModelRemoteGrantNotice', locale)}
@@ -730,9 +619,17 @@ export function ModelProfileCard({
                 .filter(({ purpose }) => !grantedPurposes.has(purpose))
                 .map(({ purpose, required, action, testId }) => (
                   <p className={styles.scopeHint} data-testid={testId} key={purpose}>
-                    {purpose === 'EVOLUTION_PROPOSAL' ? evolutionText(required, locale) : t(required, locale)}{' '}
+                    {purpose === 'PROBLEM_ANALYSIS'
+                      ? capabilityText(required, locale)
+                      : purpose === 'EVOLUTION_PROPOSAL'
+                        ? evolutionText(required, locale)
+                        : t(required, locale)}{' '}
                     <button type="button" disabled={busy !== null} onClick={() => void grantProcessing(purpose)}>
-                      {purpose === 'EVOLUTION_PROPOSAL' ? evolutionText(action, locale) : t(action, locale)}
+                      {purpose === 'PROBLEM_ANALYSIS'
+                        ? capabilityText(action, locale)
+                        : purpose === 'EVOLUTION_PROPOSAL'
+                          ? evolutionText(action, locale)
+                          : t(action, locale)}
                     </button>
                   </p>
                 ))

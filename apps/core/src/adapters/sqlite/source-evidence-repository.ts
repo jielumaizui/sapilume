@@ -1,3 +1,4 @@
+import { capabilityOutputInputRefs, capabilityOutputAvailable, capabilityOutputsDependingOn } from './source-capability-lineage.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type {
   EvidenceRecord,
@@ -726,6 +727,18 @@ export class SqliteSourceEvidenceRepository extends SqliteSourceConnectorReposit
       throw new SourceEvidenceStateCorrupt();
     }
     return row.latest;
+  }
+
+  capabilityOutputInputRefs(sourceId: string) {
+    return capabilityOutputInputRefs(this.db, sourceId);
+  }
+
+  capabilityOutputAvailable(sourceId: string): boolean {
+    return capabilityOutputAvailable(this.db, sourceId);
+  }
+
+  capabilityOutputsDependingOn(sourceId: string, limit: number) {
+    return capabilityOutputsDependingOn(this.db, sourceId, limit);
   }
 
   markSourceDeletePending(sourceId: string, expectedGeneration: number): boolean {

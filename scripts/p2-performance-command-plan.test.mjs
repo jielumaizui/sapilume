@@ -21,7 +21,7 @@ test('binds the Windows leaf plan to the exact package-script DAG and nested pla
     P2_PLATFORM_PERFORMANCE_GATE_PLAN.map(({ gateFile }) => gateFile),
     ['p2-portable-gate.mjs', 'p2-lifecycle-gate.mjs', 'p2-restore-gate.mjs', 'p2-package-gate.mjs', 'p2-diagnostics-gate.mjs'],
   );
-  assert.equal(deriveSerialPlanDeadline(P2_WINDOWS_PERFORMANCE_LEAF_PLAN), 836 * minute);
+  assert.equal(deriveSerialPlanDeadline(P2_WINDOWS_PERFORMANCE_LEAF_PLAN), 868 * minute);
 });
 
 test('rejects an aggregate leaf or nested parent shorter than its legal subtree', () => {

@@ -19,7 +19,7 @@ import type {
   TransientContextTimeout,
   ContextRunBudgetSnapshot,
 } from './agent-runtime-contract.js';
-import { ContextCommitRejected } from '../context/context.js';
+import { ContextCommitRejected } from '../context/context-errors.js';
 import {
   CONTEXT_HARD_TIMEOUT_MS_DEFAULT,
   CONTEXT_MAX_ITEMS_DEFAULT,

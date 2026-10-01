@@ -1,3 +1,11 @@
+import type {
+  OriginClass,
+  SourceKind,
+  GraphVisitState,
+  PortableOriginRelation,
+  PortableSourceRelation,
+  PortableSourceRevisionRelation,
+} from './portable-source-relationship-types.js';
 import {
   AllowedInfluenceSchema,
   ApplicabilityProfileSchema,
@@ -9,6 +17,11 @@ import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { ModelAdapterKindSchema } from '../modules/user-control/user-control-contract.js';
 import { PortableArchiveRelationshipList, PortableArchiveRelationshipMap } from './portable-archive-relationship-index.js';
 import {
+  nullableText,
+  nullableNumber,
+  oneOf,
+  aliasValue,
+  jsonText,
   invalid,
   numberValue,
   type PortableArchiveOwnerId,
@@ -19,68 +32,17 @@ import {
   validText,
 } from './portable-archive-semantic-base.js';
 import { parsePortableJudgmentStandardProposal, type PortableJudgmentStandardBasisRef } from './portable-judgment-standard-semantic.js';
+import { parsePortableCapabilityProvenance, validatePortableCapabilityRelationships } from './portable-capability-source-semantic.js';
+import type { PortableCapabilityProvenance } from '../modules/source-evidence/portable-export-contract.js';
 import { parsePortableWebSourceProvenance } from './portable-web-source-semantic.js';
 
 export * from './portable-archive-semantic-base.js';
-
-function nullableText(value: unknown, maximum: number): string | null {
-  return value === null ? null : stringValue(value, maximum);
-}
-
-function nullableNumber(value: unknown): number | null {
-  return value === null ? null : numberValue(value);
-}
-
-function oneOf(value: unknown, choices: readonly string[]): string {
-  if (typeof value !== 'string' || !choices.includes(value)) invalid();
-  return value;
-}
-
-function aliasValue(value: unknown): string {
-  const alias = stringValue(value, 43);
-  if (!/^[A-Za-z0-9_-]{43}$/u.test(alias)) invalid();
-  return alias;
-}
-
-function jsonText(value: unknown): string {
-  const text = stringValue(value, 16 * 1024 * 1024);
-  try {
-    JSON.parse(text);
-  } catch {
-    invalid();
-  }
-  return text;
-}
-
-type OriginClass = 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'COGNITION_DERIVATION';
-type SourceKind = 'AGENT_CONVERSATION' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB';
-type GraphVisitState = 'UNSEEN' | 'VISITING' | 'VISITED';
-
-interface PortableOriginRelation {
-  readonly originClass: OriginClass;
-  readonly sourceKind: SourceKind | null;
-}
-
-interface PortableSourceRelation {
-  readonly userId: string;
-  readonly sourceGeneration: number;
-  readonly originAlias: string;
-  readonly sourceKind: SourceKind;
-  readonly lifecycleState: 'ACTIVE' | 'DELETE_PENDING' | 'CONTENT_REMOVED';
-}
-
-interface PortableSourceRevisionRelation {
-  readonly sourceId: string;
-  readonly parentSourceRevisionId: string | null;
-  readonly contentId: string | null;
-  readonly originAlias: string;
-  readonly revisionSeq: number;
-}
 
 /**
  * Cross-owner archive facts. It is rebuilt from encrypted records by both
  * writer and reader; it never owns product state or persists outside one run.
  */
+
 export class PortableArchiveRelationships {
   private userId: string | null = null;
   private restoreEpochValue: number | null = null;
@@ -99,6 +61,7 @@ export class PortableArchiveRelationships {
     readonly maximum: number;
   }>;
   private readonly webSources: PortableArchiveRelationshipMap<string>;
+  private readonly capabilitySources: PortableArchiveRelationshipMap<PortableCapabilityProvenance>;
   private readonly representations: PortableArchiveRelationshipMap<{
     readonly sourceRevisionId: string;
     readonly outputContentId: string;
@@ -176,6 +139,7 @@ export class PortableArchiveRelationships {
     this.sourceRevisionSequences = new PortableArchiveRelationshipMap(index, 'source-revision-sequences');
     this.sourceRevisionSummaries = new PortableArchiveRelationshipMap(index, 'source-revision-summaries');
     this.webSources = new PortableArchiveRelationshipMap(index, 'web-sources');
+    this.capabilitySources = new PortableArchiveRelationshipMap(index, 'capability-sources');
     this.representations = new PortableArchiveRelationshipMap(index, 'representations');
     this.evidence = new PortableArchiveRelationshipMap(index, 'evidence');
     this.evidenceSpans = new PortableArchiveRelationshipMap(index, 'evidence-spans');
@@ -260,11 +224,19 @@ export class PortableArchiveRelationships {
     if (owner === 'source-evidence') {
       if (recordType === 'PORTABLE_ORIGIN') {
         const alias = aliasValue(body.originAlias);
-        const originClass = oneOf(body.originClass, ['AGENT', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'WEB', 'COGNITION_DERIVATION']) as OriginClass;
+        const originClass = oneOf(body.originClass, [
+          'AGENT',
+          'FILE',
+          'VERIFIED_OBSERVATION',
+          'USER_COMMAND',
+          'WEB',
+          'CAPABILITY_OUTPUT',
+          'COGNITION_DERIVATION',
+        ]) as OriginClass;
         const sourceKind =
           body.sourceKind === null
             ? null
-            : (oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'WEB']) as SourceKind);
+            : (oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'WEB', 'CAPABILITY_OUTPUT']) as SourceKind);
         const agentType = nullableText(body.agentType, 128);
         const surface = nullableText(body.surface, 200);
         const readerVersion = nullableNumber(body.readerVersion);
@@ -314,7 +286,7 @@ export class PortableArchiveRelationships {
           userId: stringValue(body.userId, 512),
           sourceGeneration: numberValue(body.sourceGeneration),
           originAlias: aliasValue(body.originAlias),
-          sourceKind: oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'WEB']) as SourceKind,
+          sourceKind: oneOf(body.sourceKind, ['AGENT_CONVERSATION', 'FILE', 'VERIFIED_OBSERVATION', 'USER_COMMAND', 'WEB', 'CAPABILITY_OUTPUT']) as SourceKind,
           lifecycleState: oneOf(body.lifecycleState, ['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']) as PortableSourceRelation['lifecycleState'],
         };
         if (relation.sourceGeneration < 1 || !validNonnegative(numberValue(body.createdAtMs)) || this.sources.has(sourceId)) invalid();
@@ -322,6 +294,7 @@ export class PortableArchiveRelationships {
           const { contentSha256 } = parsePortableWebSourceProvenance(body.webProvenance);
           this.webSources.set(sourceId, contentSha256);
         }
+        if (relation.sourceKind === 'CAPABILITY_OUTPUT') this.capabilitySources.set(sourceId, parsePortableCapabilityProvenance(body.capabilityProvenance));
         this.sources.set(sourceId, relation);
         return;
       }
@@ -341,6 +314,7 @@ export class PortableArchiveRelationships {
             'VERIFIED_OBSERVATION_RECORDED',
             'USER_COMMAND_RECORDED',
             'WEB_FETCH_V1',
+            'CAPABILITY_OUTPUT_V1',
           ].includes(String(body.revisionKind)) ||
           !['COMPLETE', 'PARTIAL'].includes(String(body.completeness)) ||
           !validNonnegative(numberValue(body.deletionGenerationObserved)) ||
@@ -713,6 +687,7 @@ export class PortableArchiveRelationships {
         origin.sourceKind !== source.sourceKind ||
         (source.sourceKind === 'AGENT_CONVERSATION' ? origin.originClass !== 'AGENT' : origin.originClass !== source.sourceKind) ||
         (source.sourceKind === 'WEB') !== this.webSources.has(sourceId) ||
+        (source.sourceKind === 'CAPABILITY_OUTPUT') !== this.capabilitySources.has(sourceId) ||
         (revisionSummary !== undefined && revisionSummary.count !== revisionSummary.maximum)
       )
         invalid();
@@ -731,6 +706,14 @@ export class PortableArchiveRelationships {
       )
         invalid();
     }
+    validatePortableCapabilityRelationships({
+      capabilities: this.capabilitySources,
+      sources: this.sources,
+      revisions: this.sourceRevisions,
+      evidenceSpans: this.evidenceSpans,
+      evidence: this.evidence,
+      contentMetadata: this.contentMetadata,
+    });
     for (const representation of this.representations.values())
       if (!this.sourceRevisions.has(representation.sourceRevisionId) || !this.contentMetadata.has(representation.outputContentId)) invalid();
     for (const evidence of this.evidence.values()) {

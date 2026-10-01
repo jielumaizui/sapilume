@@ -1,7 +1,11 @@
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
 import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { buildCapabilityStack } from './core-capability-composition.js';
+import type { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
+import type { SqliteActionExecutionStore } from '../adapters/sqlite/action-execution-store.js';
 import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
@@ -33,7 +37,6 @@ import type { CognitionVectorGeneration } from '../modules/context/cognition-vec
 import type { Context } from '../modules/context/context.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
 import { Evolution } from '../modules/evolution/evolution.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
@@ -129,6 +132,8 @@ function buildAgentGateway(input: {
 
 function prepareOwnerWork(input: {
   readonly dataLifecycle: DataLifecycle;
+  readonly actionStore: SqliteActionExecutionStore;
+  readonly problems: SqliteCognitionProblemStore;
   readonly context: Context;
   readonly evolution: Evolution;
   readonly sourceEvidence: SourceEvidence;
@@ -145,7 +150,7 @@ function prepareOwnerWork(input: {
   readonly externalEvidenceSearchWork: ExternalEvidenceSearchWork;
 }): void {
   input.dataLifecycle.attachSourceDeletion({
-    participants: [input.evolution, input.context, input.sourceEvidence],
+    participants: [input.evolution, input.context, input.actionStore, input.problems, input.sourceEvidence],
     retryPolicy: input.retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     onTerminalFailure: (failure) => {
@@ -320,7 +325,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     contextRepository,
   );
-  const { cognitionAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory } = buildRemoteModelAdapterFactories(
+  const { cognitionAdapterFactory, problemAnalysisAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory } = buildRemoteModelAdapterFactories(
     deps.modelTransport,
     configurationCatalog,
   );
@@ -533,6 +538,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     credentials: deps.credentials,
     modelTransport: deps.modelTransport,
     cognitionAdapterFactory,
+    problemAnalysisAdapterFactory,
     embeddingAdapterFactory,
     rerankerAdapterFactory,
   });
@@ -548,6 +554,19 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     observeEvolutionFeedback: (input) => evolution.observeFeedback(input),
     judgmentFeedback: new JudgmentFeedbackObserver(agentRuntime, context, judgmentSignals, p5Settings, judgmentReviews, evolution),
     judgmentReviews,
+  });
+  const { problems, actionStore, action, capabilityCommands } = buildCapabilityStack({
+    database,
+    readModelStore,
+    dataLifecycle,
+    sourceEvidence,
+    sourceEvidenceRepository,
+    context,
+    userControl,
+    evolution,
+    credentials: deps.credentials,
+    modelTransport: deps.modelTransport,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
@@ -603,6 +622,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   prepareOwnerWork({
     dataLifecycle,
+    actionStore,
+    problems,
     context,
     evolution,
     sourceEvidence,
@@ -645,6 +666,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognitionQuality,
     cognitionVectorGeneration,
     context,
+    action,
     evolution,
     dataLifecycle,
     lexicalIndex,
@@ -715,6 +737,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     agentRuntime,
     evolution,
     runFeedback,
+    capabilityCommands,
+    action,
     cognition,
     judgmentStandards,
     judgmentReviews,

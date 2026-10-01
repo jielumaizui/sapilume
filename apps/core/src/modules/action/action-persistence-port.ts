@@ -1,0 +1,56 @@
+import type { OwnerWorkClaim, OwnerWorkLane } from '../../support/durable-work/owner-work-contract.js';
+import type { ActionExecution } from './action-execution-contract.js';
+import type { ActionModelSnapshot, ProblemAnalysisResult } from './problem-analysis-model.js';
+import type { ProblemSourceRef, ProblemThread } from '../cognition/problem-thread.js';
+
+export interface FrozenInputCut {
+  readonly problemId: string;
+  readonly problemRevision: number;
+  readonly refs: readonly (ProblemSourceRef & { readonly sourceGeneration: number })[];
+  readonly deletionGeneration: number;
+  readonly restoreEpoch: number;
+}
+export interface FrozenActionExecution extends ActionExecution {
+  readonly initialCut: FrozenInputCut;
+  readonly currentRefs: FrozenInputCut['refs'];
+  readonly inputCutDigest: string;
+  readonly currentCutDigest: string;
+  readonly permissionId: string;
+  readonly permissionGeneration: number;
+  readonly restoreEpoch: number;
+  readonly deletionGeneration: number;
+  readonly methodVersion: string;
+  readonly methodDigest: string;
+  readonly graphJson: string;
+  readonly budgetJson: string;
+  readonly modelSnapshot: ActionModelSnapshot | null;
+  readonly claimToken: string | null;
+}
+
+export interface ActionWorkStore {
+  frozen(executionId: string): FrozenActionExecution | null;
+  recoverExpired(nowMs: number): number;
+  claimDue(lane: OwnerWorkLane, nowMs: number, limit: number, leaseMs: number): readonly OwnerWorkClaim[];
+  renew(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
+  owns(claim: OwnerWorkClaim): boolean;
+  sentForClaim(claim: OwnerWorkClaim): boolean;
+  settleTerminal(claim: OwnerWorkClaim, state: 'FAILED' | 'INVALIDATED' | 'INTERRUPTED_UNKNOWN', code: string): void;
+  advance(claim: OwnerWorkClaim, next: number, resultRef: string | null): void;
+  modelResult(executionId: string, nodeId: 3 | 5): ProblemAnalysisResult | null;
+  stepRef(executionId: string, nodeId: number): string | null;
+  waitForObservation(claim: OwnerWorkClaim, requestRef: string): void;
+  succeed(claim: OwnerWorkClaim, output: ProblemSourceRef): void;
+  reserveModel(
+    claim: OwnerWorkClaim,
+    input: { nodeId: 3 | 5; inputDigest: string; profileId: string; profileGeneration: number; permissionId: string; permissionGeneration: number },
+  ): string;
+  sent(claim: OwnerWorkClaim, attemptId: string): void;
+  recordUsage(attemptId: string, usage: unknown): void;
+  commitModel(claim: OwnerWorkClaim, attemptId: string, result: ProblemAnalysisResult): void;
+}
+
+export interface ProblemExecutionPort {
+  find(problemId: string, userId: string): ProblemThread | null;
+  requestObservation(input: { problemId: string; executionId: string; requestRef: string; sourceRevisionId: string; nowMs: number }): void;
+  commitEpisodeResult(input: { problemId: string; executionId: string; inputCutDigest: string; outputSourceRevisionId: string; nowMs: number }): string;
+}

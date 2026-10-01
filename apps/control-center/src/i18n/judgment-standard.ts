@@ -19,6 +19,7 @@ export const JUDGMENT_SOURCE_KIND_LABEL_KEYS = {
   AGENT_CONVERSATION: 'judgmentSourceAgentConversation',
   VERIFIED_OBSERVATION: 'judgmentSourceVerifiedObservation',
   WEB: 'judgmentSourceWeb',
+  CAPABILITY_OUTPUT: 'judgmentSourceCapabilityOutput',
 } as const;
 
 export const JUDGMENT_SOURCE_ROLE_LABEL_KEYS = {
@@ -97,6 +98,7 @@ export const JUDGMENT_STANDARD_STRINGS = {
   judgmentSourceAgentConversation: { zh: 'Agent 对话', en: 'Agent conversation' },
   judgmentSourceVerifiedObservation: { zh: '已验证观察', en: 'Verified observation' },
   judgmentSourceWeb: { zh: '公开网页', en: 'Public web document' },
+  judgmentSourceCapabilityOutput: { zh: '能力生成结果', en: 'Capability output' },
   judgmentSourceRoleUser: { zh: '用户原话', en: 'User wording' },
   judgmentSourceRoleAgentGenerated: { zh: 'Agent 生成内容', en: 'Agent-generated content' },
   judgmentSourceRoleDocument: { zh: '文档内容', en: 'Document content' },

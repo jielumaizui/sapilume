@@ -58,6 +58,10 @@ export function registerContextRoutes(context: ContextRouteContext): void {
     return ContextPackExplanationResponseSchema.parse({
       packId: explanation.packId,
       packIdentity: explanation.packIdentity,
+      consumerKind: explanation.consumerKind,
+      commandId: explanation.commandId,
+      problemId: explanation.problemId,
+      executionId: explanation.executionId,
       runId: explanation.runId,
       nativeTurnId: explanation.nativeTurnId,
       evaluatedAtMs: explanation.evaluatedAtMs,

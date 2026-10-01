@@ -1,0 +1,149 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ProblemAnalysisPanel } from './ProblemAnalysisPanel';
+const client = vi.hoisted(() => ({
+  problems: vi.fn(),
+  problem: vi.fn(),
+  status: vi.fn(),
+  create: vi.fn(),
+  analyze: vi.fn(),
+  cancel: vi.fn(),
+  continue: vi.fn(),
+  outcome: vi.fn(),
+  inspect: vi.fn(),
+}));
+vi.mock('../../api/capability-client', () => ({ capabilityClient: client }));
+vi.mock('../../inspector/InspectorProvider', () => ({ useInspector: () => ({ openInspector: client.inspect }) }));
+vi.mock('./ProblemSourcePicker', () => ({ ProblemSourcePicker: () => <p>No material selected</p> }));
+const problem = {
+  problemId: 'problem-1',
+  userId: 'user',
+  commandId: 'goal',
+  question: 'Why did the count change?',
+  goalSourceId: 'goal-source',
+  goalSourceRevisionId: 'goal-revision',
+  goalEvidenceSpanId: 'goal-span',
+  revision: 2,
+  status: 'WAITING_EVIDENCE',
+  latestEpisodeId: null,
+  createdAtMs: 1,
+  updatedAtMs: 1,
+  sourceRefs: [],
+  latestExecution: { executionId: 'execution-1', requestId: 'analysis-1' },
+};
+const waiting = {
+  executionId: 'execution-1',
+  problemId: 'problem-1',
+  requestId: 'analysis-1',
+  revision: 4,
+  state: 'WAITING_OBSERVATION',
+  observationRequestRef: 'request-span',
+  failureCode: null,
+  outcomeState: 'UNKNOWN',
+  output: null,
+  episodeId: null,
+  evidenceRefs: [{ sourceId: 'goal-source', sourceRevisionId: 'goal-revision', evidenceSpanId: 'goal-span' }],
+  observation: {
+    sourceId: 'request-source',
+    sourceRevisionId: 'request-revision',
+    evidenceSpanId: 'request-span',
+    text: 'What changed in the count?',
+    role: 'AGENT_GENERATED',
+  },
+  steps: [],
+  methodVersion: 'BUILTIN_BASELINE_V1',
+};
+let container: HTMLDivElement;
+let root: Root;
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.clearAllMocks();
+  client.problems.mockResolvedValue({ items: [problem], nextCursor: null });
+  client.problem.mockResolvedValue(problem);
+  client.status.mockResolvedValue(waiting);
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  container.remove();
+});
+const button = (text: string) => Array.from(container.querySelectorAll('button')).find((item) => item.textContent === text)!;
+async function openProblem() {
+  await act(async () => root.render(<ProblemAnalysisPanel locale="zh" revision="1" />));
+  await act(async () => button(problem.question).click());
+}
+async function answer(text: string) {
+  await act(async () => {
+    const element = container.querySelector<HTMLTextAreaElement>('[aria-label="当前问题"] textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(element, text);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
+it('preserves an observation draft across Workshop publication and binds one exact continuation', async () => {
+  await openProblem();
+  await answer('The count rose from 10 to 12.');
+  await act(async () => root.render(<ProblemAnalysisPanel locale="zh" revision="2" />));
+  expect(container.querySelector<HTMLTextAreaElement>('[aria-label="当前问题"] textarea')?.value).toBe('The count rose from 10 to 12.');
+  client.continue.mockResolvedValue({ executionId: waiting.executionId });
+  client.problem.mockResolvedValue({ ...problem, status: 'OPEN', latestEpisodeId: 'episode-1', revision: 4 });
+  client.status.mockResolvedValue({
+    ...waiting,
+    state: 'SUCCEEDED',
+    episodeId: 'episode-1',
+    observation: null,
+    output: {
+      sourceId: 'output-source',
+      sourceRevisionId: 'output-revision',
+      evidenceSpanId: 'output-span',
+      role: 'AGENT_GENERATED',
+      text: 'Cause unknown; no evidence establishes a cause.',
+    },
+  });
+  await act(async () => button('保存观察并继续').click());
+  expect(client.continue).toHaveBeenCalledWith(
+    'execution-1',
+    expect.objectContaining({
+      problemId: 'problem-1',
+      requestRef: 'request-span',
+      expectedExecutionRevision: 4,
+      expectedProblemRevision: 2,
+      answer: { kind: 'USER_TEXT', text: 'The count rose from 10 to 12.' },
+    }),
+  );
+  expect(container.textContent).toContain('用户报告的效果：未知');
+  expect(container.textContent).toContain('模型生成的分析');
+  await answer('问题没有解决');
+  await act(async () => button('保存结果反馈').click());
+  expect(client.outcome).toHaveBeenCalledWith(
+    'problem-1',
+    expect.objectContaining({
+      episodeId: 'episode-1',
+      executionId: 'execution-1',
+      expectedProblemRevision: 4,
+      answer: { kind: 'USER_TEXT', text: '问题没有解决' },
+    }),
+  );
+});
+it('stops the exact current revision and reads owner state without resubmitting an analysis', async () => {
+  await openProblem();
+  client.cancel.mockResolvedValue({ ...waiting, state: 'CANCELLED', revision: 5 });
+  client.status.mockResolvedValue({ ...waiting, state: 'CANCELLED', revision: 5, observation: null });
+  await act(async () => button('停止分析').click());
+  expect(client.cancel).toHaveBeenCalledWith('execution-1', 4);
+  expect(container.textContent).toContain('已停止');
+  await act(async () => button('刷新状态').click());
+  expect(client.analyze).not.toHaveBeenCalled();
+  await act(async () => button('查看步骤').click());
+  expect(client.inspect).toHaveBeenCalledWith({ kind: 'capability-execution', id: 'execution-1' }, expect.any(HTMLElement));
+});
+it('shows actionable missing-model information without exposing internal failure codes', async () => {
+  client.problem.mockResolvedValue({ ...problem, status: 'OPEN' });
+  client.status.mockResolvedValue({ ...waiting, state: 'FAILED', failureCode: 'PROBLEM_ANALYSIS_PROFILE_REQUIRED', observation: null });
+  await openProblem();
+  expect(container.textContent).toContain('请在设置中配置并激活问题分析模型。');
+  expect(container.textContent).not.toContain('PROBLEM_ANALYSIS_PROFILE_REQUIRED');
+});

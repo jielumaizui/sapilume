@@ -59,7 +59,7 @@ interface OriginFactRow extends SourceRow {
   matching_history_stream_count: number;
   matching_history_surface: string | null;
   matching_history_reader_version: number | null;
-  portable_origin_class: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'COGNITION_DERIVATION' | null;
+  portable_origin_class: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'CAPABILITY_OUTPUT' | 'COGNITION_DERIVATION' | null;
   portable_source_kind: PortableSourceOriginFact['sourceKind'] | null;
   portable_agent_type: string | null;
   portable_surface: string | null;
@@ -220,6 +220,18 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
       const source = sourceFromRow(row);
       if (source === null) throw new SourceEvidenceStateCorrupt();
       const web = source.sourceKind === 'WEB' ? webSources.get(source.sourceId) : undefined;
+      const capabilityRows =
+        source.sourceKind !== 'CAPABILITY_OUTPUT'
+          ? []
+          : this.db.all<{ method_version: string; method_digest: string; input_refs_json: string }>(
+              `SELECT method_version, method_digest, input_refs_json FROM se_capability_output_receipts WHERE source_id = ?
+               UNION ALL SELECT method_version, method_digest, input_refs_json FROM se_portable_capability_outputs WHERE source_id = ?`,
+              source.sourceId,
+              source.sourceId,
+            );
+      if (source.sourceKind === 'CAPABILITY_OUTPUT' && capabilityRows.length !== 1) throw new SourceEvidenceStateCorrupt();
+      const capability = capabilityRows[0];
+
       if (source.sourceKind === 'WEB' && web === undefined) throw new SourceEvidenceStateCorrupt();
       yield {
         sourceId: source.sourceId,
@@ -228,6 +240,15 @@ export class SqliteSourceEvidencePortableExportRepository implements SourceEvide
         sourceGeneration: source.sourceGeneration,
         lifecycleState: source.lifecycleState,
         createdAtMs: source.createdAtMs,
+        ...(capability === undefined
+          ? {}
+          : {
+              capabilityProvenance: {
+                methodVersion: capability.method_version,
+                methodDigest: capability.method_digest,
+                inputRefs: JSON.parse(capability.input_refs_json) as NonNullable<PortableSourceRecord['capabilityProvenance']>['inputRefs'],
+              },
+            }),
         ...(web === undefined
           ? {}
           : {

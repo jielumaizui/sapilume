@@ -1,14 +1,18 @@
 # Sapilume 代码仓库
 
-> 当前执行投影：`P5_LOCAL_IMPLEMENTED / P5_09_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0052 / CONNECTOR_V15`
-> 当前P5-09平台轨状态：`IN_PROGRESS`。当前产品行为候选以蓝图`manifest.json`的`current_product_head`为准；P5-01—08已沿现役owner完成本地机制与全分母验收。历史C9产品`2b0ba3ff2264758d7c49151a4b011797d67c3e36`在冻结蓝图输入`e36c892caf20ef72856b756b99abd937fe69ad14`上的Windows 10 x64本机九项R2为9/9 PASS；C8 Mac与模型结果各自绑定历史候选，不能与新候选拼成同候选验收。本次审计整改改变行为树后，新候选的平台九项须独立重验；P5-09整体仍为IN_PROGRESS，真实Tavily/用户内容、push、cutover和release未由此代签。精确事实见蓝图manifest、C9回执及`docs/p5-execution-record.md`。P4-09的`SUPERSEDED_BY_USER`入口裁决与历史Windows x64 0/4 billing-blocked回执保持原样。
+> 当前执行投影：`P6_01_IMPLEMENTED / P6_02A_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0053 / CONNECTOR_V15`
+> 历史P5-09平台轨状态：`IN_PROGRESS`。当前产品行为候选以蓝图`manifest.json`的`current_product_head`为准；P5-01—08已沿现役owner完成本地机制与全分母验收。历史C9产品`2b0ba3ff2264758d7c49151a4b011797d67c3e36`在冻结蓝图输入`e36c892caf20ef72856b756b99abd937fe69ad14`上的Windows 10 x64本机九项R2为9/9 PASS；C8 Mac与模型结果各自绑定历史候选，不能与新候选拼成同候选验收。本次审计整改改变行为树后，新候选的平台九项须独立重验；P5-09整体仍为IN_PROGRESS，真实Tavily/用户内容、push、cutover和release未由此代签。精确事实见蓝图manifest、C9回执及`docs/p5-execution-record.md`。P4-09的`SUPERSEDED_BY_USER`入口裁决与历史Windows x64 0/4 billing-blocked回执保持原样。
 
 > P3历史状态：P3-00—P3-06 已完成本地实现和完整验收，P3历史 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`。P3-07 Windows x64 独立平台验证已在产品 `97930b2b0dec1896b819aac5784182a73d60de79` / tree `84eccee0c712a950c82c6bc24d01c19a52a1258f`、蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` / tree `a73eb8633f399cbcaa2014c30bc9fb0e5771602a` 的完整 R3 中 17/17 cell PASS；六 adapter 合同、shared bridge、Codex 真实 MCP stdio、六个隔离 native host、Codex real app-server 与 build/standing 均通过。该证据只覆盖本机 Windows 10.0.19045 OS/process x64 与记录的原生版本，不代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 仍是独立未闭合边界：Windows x64 是唯一正式支持目标，后续 remote 分母仍为同一 commit 的 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍需独立授权与证据。production trust/signing、真实用户内容 Agent effect、真实远程内容、用户视觉签收、actual reset、cutover 与 release 继续保持独立边界。
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v8","currentSlice":"P5_LOCAL_IMPLEMENTED","nextSlice":"P5_09_IN_PROGRESS","migrationRange":"0001-0052","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED","08":"IMPLEMENTED","09":"IN_PROGRESS"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_01_IMPLEMENTED","nextSlice":"P6_02A_NOT_STARTED","migrationRange":"0001-0053","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"NOT_STARTED","02B":"NOT_STARTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 > P1 最终代码树门禁记录：Connector `73/73`、Core `516/516`、Control Center `83/83`（合计 `672/672`）、Chromium `43/43`、global invariant `19/19`、完整审计门 `22/22`；P2-01A 后实测数字见 `docs/p2-execution-record.md`。
+
+## P6 当前施工
+
+P6-01 已实现 Workshop 的明确问题、真实 Context consumer、基线分析、一次续证、取消与自然结果反馈；报告正文归 SourceEvidence，执行成功与问题解决独立。当前只完成工程机制，未宣称已学会新能力。事实及关联验证见 [P6 执行记录](docs/p6-execution-record.md)，下一步 P6-02A。
 
 ## 普通使用说明
 

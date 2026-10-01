@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SystemClient } from './api/system-client';
 import { ApiCommandError, BrowserSessionTransport } from './api/transport';
+import { ModelProfileClient } from './api/model-profile-client';
 import { UserControlClient } from './api/user-control-client';
 
 function makeClients() {
@@ -8,6 +9,7 @@ function makeClients() {
   return {
     system: new SystemClient(transport),
     userControl: new UserControlClient(transport),
+    modelProfiles: new ModelProfileClient(transport),
   };
 }
 
@@ -190,7 +192,7 @@ describe('Control Center API client', () => {
         ),
       );
     vi.stubGlobal('fetch', request);
-    const client = makeClients().userControl;
+    const client = makeClients().modelProfiles;
 
     await expect(client.evidenceAnswerQualificationStatus()).resolves.toMatchObject({
       state: 'UNQUALIFIED',

@@ -1,3 +1,4 @@
+import type { ProblemSourceRef } from '../cognition/problem-thread.js';
 import type { Completeness, ConversationOrigin, EvidenceRole, RevisionKind, SourceKind, SourceLifecycleState } from './source-evidence-contract.js';
 
 /** Raw provenance is coordinator-only input and never becomes an owner record. */
@@ -20,7 +21,7 @@ export interface PortableSourceOriginFact {
   readonly matchingHistoryReaderVersion: number | null;
   readonly portableOrigin?: {
     readonly previousOriginAlias: string;
-    readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB';
+    readonly originClass: 'AGENT' | 'FILE' | 'VERIFIED_OBSERVATION' | 'USER_COMMAND' | 'WEB' | 'CAPABILITY_OUTPUT';
     readonly sourceKind: SourceKind;
     readonly agentType: string | null;
     readonly surface: string | null;
@@ -38,6 +39,13 @@ export interface PortableSourceRecord {
   readonly lifecycleState: SourceLifecycleState;
   readonly createdAtMs: number;
   readonly webProvenance?: Omit<PortableWebSourceProvenanceRecord, 'sourceId'>;
+  readonly capabilityProvenance?: PortableCapabilityProvenance;
+}
+
+export interface PortableCapabilityProvenance {
+  readonly methodVersion: string;
+  readonly methodDigest: string;
+  readonly inputRefs: readonly ProblemSourceRef[];
 }
 
 export interface PortableWebSourceProvenanceRecord {

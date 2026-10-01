@@ -390,6 +390,7 @@ function* sourceEvidenceDefinitions(port: SourceEvidencePortableExportReadPort, 
   }
   for (const source of port.sources()) {
     if (source.sourceKind === 'WEB' && source.webProvenance === undefined) invalid();
+    if (source.sourceKind === 'CAPABILITY_OUTPUT' && source.capabilityProvenance === undefined) invalid();
     yield definition('SOURCE', [source.sourceId], {
       createdAtMs: source.createdAtMs,
       lifecycleState: source.lifecycleState,
@@ -399,6 +400,7 @@ function* sourceEvidenceDefinitions(port: SourceEvidencePortableExportReadPort, 
       sourceKind: source.sourceKind,
       userId: source.userId,
       ...(source.sourceKind === 'WEB' ? { webProvenance: source.webProvenance } : {}),
+      ...(source.sourceKind === 'CAPABILITY_OUTPUT' ? { capabilityProvenance: source.capabilityProvenance } : {}),
     });
   }
   for (const revision of port.revisions()) {
