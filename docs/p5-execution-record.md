@@ -1790,3 +1790,11 @@ L-05 用现役源码入口生成 esbuild import metafile：Core HTTP 入口 732 
 对 `aedbe35e` 的完整 Git 对象库按同一专用模式复扫：19,317 objects、12,575 blobs、231,579,947 bytes，零大对象跳过；18 个原文脱敏指纹与上一轮已核验的测试/夹具/文件名误报一致，无新增指纹。290,044 个 Base64/hex 候选解码后零秘密模式命中。原文与编码回执 `/private/tmp/sapilume-l07-{raw,encoded}-scan-aedbe.json` 的 SHA-256 分别为 `91f2832613b5d97a5ef173b88c964c6f858e5c2300c60d1f06ab8f01f6422e7b`、`3a59515e826513f6f7720ebed967d89d0fa6d6dbf12a5ee8f3dfb7bca95ddfb3`。同一运行时代码较早构建产物扫描见 §17.72 与桌面 L-07 报告；本候选之后只改测试靶点/格式，不把开发构建目录当作未来签名发布包。没有确认真实凭据泄漏，故无密钥轮换或历史改写依据；模式扫描不能穷尽未知格式秘密。
 
 L-01 当前安装旧流计数为零，故本机无旧流迁移对象；其他安装仍须逐流对账。L-03 直连/代理/fake-IP DoH 等 65/65 合成安全回归及 L-05 当前入口静态依赖图已复核，但实际公网 VPN/非 VPN 与在线公告仍缺独立实测。L-04 合成视觉样本已保存，当前用户视觉签收未取得。正式 Mac ARM64 九项在本新候选尚为 0/9，旧 `51810004` 的 Mac 9/9 不代签；Windows x64 按用户允许暂缓。真实供应商费用/用户内容、push、cutover、release 均未由上述本地门授权或代签。下一步先冻结新候选和蓝图的精确 Mac 计划，再对新 Keychain/launchd 对象取得单独授权。
+
+### 17.79 最终候选 Mac ARM64 九项实测运行头（2026-10-01，待对象授权）
+
+干净产品行为/测试候选 `aedbe35e02997f413771fdfb65f791e37265b4e9` / tree `e29596818ad5aa16b6746020266a828fe3a1e24e`，产品事实后继 `2e42ab8630896151069864463c554412d589c199`；干净蓝图输入 `d63d6f92f2f0d467ed735c767078cc88c11b34aa`。计划在 macOS 15.7.4（24G517）/ARM64、锁定 Node 24.19.0 与六个隔离原生 Agent 安装上由现役 `pnpm test:macos-real plan` 生成，摘要 **`sha256:304bcebaf39919a821404e2caf2eba3c1b49e28f75d8776833dcd0a93fbd28bb`**。九格分母为 shared preflight、Core lifecycle/search safety、Control Center render/a11y 与 Claude Code、Codex、OpenClaw、Hermes、OpenCode、Cline 各一格；任何一格 RED 均不得拼接历史回执。
+
+精确临时根 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-aedbe-d63d-01`（计划时不存在），隔离 Keychain `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-aedbe-d63d-01/isolated-test.keychain-db`，launchd 对象 `gui/501/com.sapilume.core.test.aedbed63d01`，复用隔离 Agent 安装 `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-agents-1n3w7lto`。计划日志 `/private/tmp/sapilume-final-audit-90cf0869/macos-plan-aedbe.log`；首轮因运行环境遗漏已验证 headers 归档变量而在任何平台对象创建前 EXIT 1，补全该变量后同一候选计划 EXIT 0。该红项是运行前置，不是九格结果。
+
+本运行头**未授权执行**。此前用户批准的 `51810004`/蓝图 `7a13b1e`/旧 digest 只属于旧对象范围，不适用于上述新计划。只有用户批准本段精确候选、蓝图、digest、Keychain/launchd 对象后，才以 `SAPILUME_ALLOW_MACOS_REAL_TESTS=1 pnpm test:macos-real execute --plan-digest sha256:304bcebaf39919a821404e2caf2eba3c1b49e28f75d8776833dcd0a93fbd28bb` 开始；执行前及结束后核对隔离对象和清理。当前用户 Agent 内容/真实 profile、真实供应商费用、Windows、push、cutover、release 不在本次计划范围。
