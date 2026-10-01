@@ -269,6 +269,31 @@ export function canonicalStandingFromManifest(manifest, { p206iClosed = false } 
   return `${currentSlice} / ${nextSlice} / SAPILUME_GLOBAL_V1_0001_TO_${migrationMax} / ${manifest.connector_contract}`;
 }
 
+/** P6-00 advances only the baseline record; P5 remains the behavior candidate until P6-01. */
+export function p6BaselineMatches(snapshot, manifest) {
+  const baseline = manifest.p6_execution;
+  if (
+    baseline?.schemaVersion !== 'sapilume.p6-execution.v1' ||
+    baseline.status !== 'P6_00_BASELINE_FROZEN' ||
+    baseline.productExecutionRecord !== 'docs/p6-execution-record.md' ||
+    baseline.product_commit !== snapshot.productHead ||
+    baseline.product_parent_commit !== snapshot.productFirstParent?.(snapshot.productHead) ||
+    baseline.product_tree !== snapshot.productTree?.(snapshot.productHead) ||
+    baseline.blueprint_input_commit === undefined ||
+    snapshot.isBlueprintAncestor?.(baseline.blueprint_input_commit) !== true ||
+    baseline.product_execution_record_sha256 !== snapshot.productFileSha256?.(snapshot.productHead, baseline.productExecutionRecord)
+  )
+    return false;
+  const descendants = snapshot.productCommitsSinceTested?.(manifest.current_product_head, snapshot.productHead);
+  if (!Array.isArray(descendants) || descendants.length === 0) return false;
+  let parent = manifest.current_product_head;
+  for (const entry of descendants) {
+    if (entry.parentCount !== 1 || snapshot.productFirstParent?.(entry.commit) !== parent) return false;
+    parent = entry.commit;
+  }
+  return parent === snapshot.productHead;
+}
+
 function addError(errors, condition, message) {
   if (!condition) errors.push(message);
 }
@@ -494,7 +519,8 @@ export function validateP2Standing(snapshot) {
     snapshot.productHead.startsWith(manifest.current_product_head) ||
       (p5 !== null &&
         manifest.p5_execution?.local_slice_status?.['08'] === 'IMPLEMENTED' &&
-        p5DocumentationDescendant(snapshot, manifest.current_product_head)),
+        p5DocumentationDescendant(snapshot, manifest.current_product_head)) ||
+      p6BaselineMatches(snapshot, manifest),
     'manifest current_product_head does not match the product repository',
   );
   if (migrationMax !== undefined) {
