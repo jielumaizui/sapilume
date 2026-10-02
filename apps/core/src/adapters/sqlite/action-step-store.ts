@@ -24,7 +24,10 @@ export abstract class SqliteActionStepStore {
   computationElapsedMs(executionId: string): number {
     return this.db.get<{ elapsed: number }>(
       `SELECT COALESCE(SUM(COALESCE(compute_elapsed_ms,reserved_compute_ms,0)),0) AS elapsed
-      FROM ac_execution_steps WHERE execution_id = ?`,
+      FROM ac_execution_steps WHERE execution_id IN (
+        SELECT execution_id FROM ev_training_permits WHERE learning_attempt_id = (SELECT learning_attempt_id FROM ev_training_permits WHERE execution_id = ?)
+        UNION SELECT ?)`,
+      executionId,
       executionId,
     )!.elapsed;
   }
@@ -116,7 +119,7 @@ export abstract class SqliteActionStepStore {
   reserveExperimentalEffect(claim: OwnerWorkClaim, attemptId: string, inputDigest: string): void {
     if (
       !this.owns(claim) ||
-      this.frozen(claim.workId)?.purpose !== 'EVALUATE' ||
+      !this.protectedModelExecution(claim.workId) ||
       this.db.get("SELECT 1 FROM ev_model_attempts WHERE attempt_id = ? AND action_execution_id = ? AND state = 'RESERVED'", attemptId, claim.workId) ===
         undefined
     )
@@ -133,7 +136,7 @@ export abstract class SqliteActionStepStore {
   sentExperimentalEffect(claim: OwnerWorkClaim, attemptId: string): void {
     if (
       !this.owns(claim) ||
-      this.frozen(claim.workId)?.purpose !== 'EVALUATE' ||
+      !this.protectedModelExecution(claim.workId) ||
       this.db.get("SELECT 1 FROM ev_model_attempts WHERE attempt_id = ? AND action_execution_id = ? AND state = 'SENT'", attemptId, claim.workId) === undefined
     )
       throw new Error('ACTION_EXPERIMENT_EFFECT_CONFLICT');
@@ -148,6 +151,25 @@ export abstract class SqliteActionStepStore {
       ).changes !== 1
     )
       throw new Error('ACTION_MODEL_SEND_CONFLICT');
+  }
+
+  private protectedModelExecution(executionId: string): boolean {
+    const execution = this.frozen(executionId);
+    return (
+      execution?.purpose === 'EVALUATE' ||
+      (execution?.purpose === 'TRAIN' &&
+        this.db.get(
+          `SELECT 1 FROM ev_training_permits AS permit
+        JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = permit.learning_attempt_id
+        JOIN ev_capability_bodies AS method ON method.revision_id = permit.capability_revision_id
+        WHERE permit.permit_id = ? AND permit.execution_id = ? AND permit.permit_kind = 'LEARNER'
+          AND learning.execution_id = permit.execution_id AND learning.state = 'TRAINING'
+          AND method.role = 'LEARNING_METHOD' AND method.manifest_digest = ?`,
+          execution.trainingPermitId,
+          executionId,
+          execution.methodDigest,
+        ) !== undefined)
+    );
   }
 
   presentation(executionId: string) {

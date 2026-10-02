@@ -61,7 +61,8 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
       WHERE authorization.authorization_id = ? AND authorization.candidate_id = ? AND authorization.evaluation_id = ? AND authorization.payload_digest = ?
         AND ((authorization.kind = 'USER_APPROVAL' AND approval.candidate_id = authorization.candidate_id
           AND approval.evaluation_id = authorization.evaluation_id AND approval.payload_digest = authorization.payload_digest)
-          OR (authorization.kind='AUTONOMY_ENVELOPE_DERIVATION' AND authorization.target='TASK_CAPABILITY_V1' AND authorization.approval_id IS NULL))`,
+          OR (authorization.kind='AUTONOMY_ENVELOPE_DERIVATION' AND authorization.target IN ('TASK_CAPABILITY_V1','LEARNING_METHOD_V1')
+        AND authorization.approval_id IS NULL))`,
       authorizationId,
       candidateId,
       evaluationId,
@@ -90,6 +91,8 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
       `SELECT evaluation.evaluation_id AS evaluationId, evaluation.created_at_ms AS createdAtMs FROM ev_evaluations AS evaluation
        JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
        WHERE programme.user_id = ? AND evaluation.target = 'TASK_CAPABILITY_V1' AND evaluation.retention_class = 'MATERIALIZED'
+         AND NOT EXISTS (SELECT 1 FROM ev_learning_attempts AS learning WHERE learning.evaluation_id = evaluation.evaluation_id
+           AND learning.orchestrator_evaluation_id IS NOT NULL)
          AND evaluation.state = 'PASS' AND json_extract(evaluation.result_json,'$.state') = 'QUALIFIED'
          AND (? = 0 OR EXISTS (SELECT 1 FROM ev_policy_state AS slot WHERE slot.programme_id = programme.programme_id
            AND slot.slot_kind = 'TASK_CAPABILITY' AND slot.state = 'ACTIVE' AND slot.active_evaluation_id = evaluation.evaluation_id))
@@ -149,6 +152,8 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
        JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
        JOIN ev_capability_bodies AS body ON body.candidate_id = candidate.candidate_id
        WHERE programme.user_id = ? AND evaluation.evaluation_id = ? AND evaluation.target = 'TASK_CAPABILITY_V1'
+         AND NOT EXISTS (SELECT 1 FROM ev_learning_attempts AS learning WHERE learning.evaluation_id = evaluation.evaluation_id
+           AND learning.orchestrator_evaluation_id IS NOT NULL)
          AND evaluation.state = 'PASS' AND json_extract(evaluation.result_json,'$.state') = 'QUALIFIED'
          AND evaluation.retention_class = 'MATERIALIZED' AND evaluation.restore_epoch = ? AND evaluation.valid_until_ms > ?
          AND body.content_state = 'AVAILABLE' AND body.manifest_digest = candidate.payload_digest`,
@@ -221,7 +226,7 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
       this.db.run(
         `UPDATE ev_evaluations SET candidate_id = ?, state = CASE WHEN state = 'PROPOSING' THEN 'QUEUED' ELSE state END,
           revision = revision + 1, updated_at_ms = ?
-      WHERE evaluation_id = ? AND target = 'TASK_CAPABILITY_V1' AND candidate_id IS NULL
+      WHERE evaluation_id = ? AND target IN ('TASK_CAPABILITY_V1','LEARNING_METHOD_V1') AND candidate_id IS NULL
         AND (state = 'PROPOSING' OR (state = 'INVALIDATED' AND json_extract(result_json,'$.reasonCode') = 'EVOLUTION_USE_REVOKED'))
         AND valid_until_ms > ? AND restore_epoch = ?`,
         candidateId,
@@ -238,13 +243,38 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
     if (evaluationId === null) return;
     this.db.run(
       `UPDATE ev_evaluations SET state = ?, result_json = ?, validity_generation = validity_generation + 1,
-      revision = revision + 1, updated_at_ms = ? WHERE evaluation_id = ? AND target = 'TASK_CAPABILITY_V1'
+      revision = revision + 1, updated_at_ms = ? WHERE evaluation_id = ? AND target IN ('TASK_CAPABILITY_V1','LEARNING_METHOD_V1')
       AND state IN ('PROPOSING','QUEUED','RUNNING','AWAITING_JUDGMENT')`,
       state,
       canonicalJson({ reasonCode }),
       Date.now(),
       evaluationId,
     );
+    this.db.run(
+      `UPDATE ev_work SET next_due_at_ms = ? WHERE kind = 'EVALUATION' AND state = 'PENDING'
+      AND evaluation_id IN (SELECT orchestrator_evaluation_id FROM ev_learning_attempts WHERE evaluation_id = ?)`,
+      Date.now(),
+      evaluationId,
+    );
+    this.db.run(
+      `UPDATE ev_learning_attempts SET state = ?,reason_code = ?,revision = revision+1,updated_at_ms = ?
+      WHERE evaluation_id = ? AND output_role = 'LEARNING_METHOD' AND state IN ('BUILDING','TRAINING')`,
+      state === 'CANCELLED' ? 'CANCELLED' : state === 'INVALIDATED' ? 'INVALIDATED' : 'REJECTED',
+      reasonCode,
+      Date.now(),
+      evaluationId,
+    );
+    this.db.run(
+      `UPDATE ev_work SET state = 'FAILED',claim_token = NULL,lease_until_ms = NULL
+      WHERE evaluation_id = ? AND kind = 'EVALUATION' AND state IN ('PENDING','CLAIMED')`,
+      evaluationId,
+    );
+    if (state === 'INVALIDATED' || state === 'CANCELLED')
+      this.db.run(
+        `UPDATE ev_evaluations SET execution_binding_json = '{}'
+      WHERE evaluation_id = ? AND target = 'LEARNING_METHOD_V1' AND state IN ('INVALIDATED','CANCELLED')`,
+        evaluationId,
+      );
   }
 
   capabilityGap(userId: string, gapId: string): CapabilityGap | null {
@@ -265,7 +295,7 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
     const row = this.db.get<{ gap_id: string }>(
       `SELECT gap.gap_id FROM ev_capability_gaps AS gap
       JOIN ev_programme AS programme ON programme.programme_id = gap.programme_id
-      WHERE programme.user_id = ? AND gap.diagnosis_json IS NOT NULL
+      WHERE programme.user_id = ? AND gap.diagnosis_json IS NOT NULL AND gap.orchestrator_evaluation_id IS NULL
         AND EXISTS (SELECT 1 FROM json_each(gap.diagnosis_json,'$.problemIds') AS problem WHERE problem.value = ?)
         AND EXISTS (SELECT 1 FROM json_each(gap.diagnosis_json,'$.goalEvidenceRefs') AS ref
           WHERE json_extract(ref.value,'$.sourceId') = ? AND json_extract(ref.value,'$.sourceRevisionId') = ?

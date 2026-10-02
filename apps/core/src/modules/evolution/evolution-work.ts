@@ -496,13 +496,17 @@ export class EvolutionWork extends EvolutionRequalificationWork {
         result: evaluation.resultJson === null ? null : (JSON.parse(evaluation.resultJson) as unknown),
         bundle:
           evaluation.target !== 'TASK_CAPABILITY_V1' &&
+          evaluation.target !== 'LEARNING_METHOD_V1' &&
           readable &&
           ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state) &&
           evaluation.bundleJson !== null
             ? BehaviorPolicyBundleSchema.parse(JSON.parse(evaluation.bundleJson))
             : null,
         baselineBundle:
-          evaluation.target !== 'TASK_CAPABILITY_V1' && readable && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state)
+          evaluation.target !== 'TASK_CAPABILITY_V1' &&
+          evaluation.target !== 'LEARNING_METHOD_V1' &&
+          readable &&
+          ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state)
             ? evaluation.baselineBundleJson === null
               ? BASELINE_BEHAVIOR_BUNDLE
               : BehaviorPolicyBundleSchema.parse(JSON.parse(evaluation.baselineBundleJson))

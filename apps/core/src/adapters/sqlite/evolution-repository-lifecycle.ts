@@ -435,9 +435,11 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
       JSON.stringify(
         input.slot.kind === 'TASK_CAPABILITY'
           ? { problemClass: input.problemClass, capabilityEvaluationId: input.previous?.evaluationId ?? null }
-          : input.previous === null
-            ? {}
-            : { contextEvaluationId: input.previous.evaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) },
+          : input.slot.kind === 'LEARNING_METHOD'
+            ? { learningMethodEvaluationId: input.previous?.evaluationId ?? null }
+            : input.previous === null
+              ? {}
+              : { contextEvaluationId: input.previous.evaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) },
       ),
       input.reasonCode,
       input.nowMs,
@@ -761,7 +763,7 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
   openOfflineEvaluation(programmeId: string): string | null {
     return (
       this.db.get<{ evaluation_id: string }>(
-        `SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ? AND mode = 'OFFLINE'
+        `SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ? AND mode = 'OFFLINE' AND execution_role = 'LEAF'
        AND state IN ('PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT') LIMIT 1`,
         programmeId,
       )?.evaluation_id ?? null

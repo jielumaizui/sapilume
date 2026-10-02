@@ -553,7 +553,7 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
          attempts = attempts + 1, claim_token = NULL, lease_until_ms = NULL,
          next_due_at_ms = ?
        WHERE kind = 'EVALUATION' AND state = 'CLAIMED' AND lease_until_ms <= ?
-         AND evaluation_id IN (SELECT evaluation_id FROM ev_evaluations WHERE target != 'TASK_CAPABILITY_V1')`,
+         AND evaluation_id IN (SELECT evaluation_id FROM ev_evaluations WHERE target NOT IN ('TASK_CAPABILITY_V1','LEARNING_METHOD_V1'))`,
       nowMs + 60_000,
       nowMs,
     ).changes;
@@ -576,7 +576,8 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
         `SELECT work.work_id FROM ev_work AS work
          JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
          JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
-         WHERE evaluation.target != 'TASK_CAPABILITY_V1' AND work.kind = 'EVALUATION' AND work.next_step = 'LOCAL' AND work.state = 'PENDING'
+         WHERE evaluation.target NOT IN ('TASK_CAPABILITY_V1','LEARNING_METHOD_V1') AND work.kind = 'EVALUATION'
+        AND work.next_step = 'LOCAL' AND work.state = 'PENDING'
            AND work.next_due_at_ms <= ?
          ORDER BY CASE evaluation.mode WHEN 'OFFLINE' THEN 0 ELSE 1 END,
                   work.next_due_at_ms, work.work_id LIMIT 1`,

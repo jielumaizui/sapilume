@@ -3,6 +3,7 @@ import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { AutonomyPolicy } from './autonomy-policy.js';
 
 export interface AutonomyActivationAuthorization {
+  readonly target?: 'TASK_CAPABILITY_V1' | 'LEARNING_METHOD_V1';
   readonly authorizationId: string;
   readonly candidateId: string;
   readonly evaluationId: string;

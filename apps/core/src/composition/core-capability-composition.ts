@@ -22,6 +22,7 @@ import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js'
 import { CapabilityEvaluation } from '../modules/evolution/capability-evaluation.js';
 import { CapabilityEvaluationWork } from '../modules/evolution/capability-evaluation-work.js';
 import { CapabilityLearning } from '../modules/evolution/capability-learning.js';
+import { LearningMethodEvaluation } from '../modules/evolution/learning-method-evaluation.js';
 import { CapabilityTrialExecution } from '../modules/evolution/capability-trial-execution.js';
 import type { Evolution } from '../modules/evolution/evolution.js';
 import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
@@ -79,6 +80,7 @@ export function buildCapabilityStack(input: {
     () => input.evolutionConfiguration.read().canLearn,
     wakeCapabilityScan,
     () => input.evolutionConfiguration.autonomy.readEffective().envelope?.dailyComputeMs,
+    (executionId) => input.evolutionRepository.learningComputationRemaining(executionId),
   );
   const sourceAllowed = (sourceId: string) => {
     const envelope = input.evolutionConfiguration.autonomy.readEffective().envelope;
@@ -105,21 +107,40 @@ export function buildCapabilityStack(input: {
     sourceAllowed,
   });
   const runtimeDigest = capabilityRuntime.fingerprint();
+  const modelTokenLimit = (snapshot: import('../modules/evolution/capability-learning-contract.js').CapabilityBuildSnapshot) => {
+    const profile = userControl
+      .listCognitionModelProfiles()
+      .find((item) => item.profileId === snapshot.profileId && item.generation === snapshot.profileGeneration);
+    if (profile?.limits.kind !== 'LLM') throw new Error('CAPABILITY_BUILD_PROFILE_CHANGED');
+    return profile.limits.inputBudgetTokens + profile.limits.outputBudgetTokens;
+  };
   const capabilityEvaluation = new CapabilityEvaluation({
     repository: input.evolutionRepository,
     dailyModelCalls: () => input.evolutionConfiguration.read().remoteAttemptBudget,
-    modelTokenLimit: (snapshot) => {
-      const profile = userControl
-        .listCognitionModelProfiles()
-        .find((item) => item.profileId === snapshot.profileId && item.generation === snapshot.profileGeneration);
-      if (profile?.limits.kind !== 'LLM') throw new Error('CAPABILITY_BUILD_PROFILE_CHANGED');
-      return profile.limits.inputBudgetTokens + profile.limits.outputBudgetTokens;
-    },
+    modelTokenLimit,
     runtimeDigest,
     initialLibrary: () => input.evolutionRepository.activeCapabilityLibrary(userControl.getState().userId),
   });
   const learningStore = new SqliteCapabilityLearningStore(database, input.evolutionRepository, actionStore);
-  const capabilityLearning = new CapabilityLearning({
+  const learningMethods: LearningMethodEvaluation = new LearningMethodEvaluation({
+    repository: input.evolutionRepository,
+    learning: learningStore,
+    currentMethod: () => evolution.currentLearningMethodRef(),
+    runtimeDigest,
+    modelSnapshot: capabilityModels.snapshot,
+    dailyModelCalls: () => input.evolutionConfiguration.read().remoteAttemptBudget,
+    modelTokenLimit,
+    inputCurrent: (id) => capabilityLearning.inputCurrent(id),
+    startLeaf: (protocol, phase, ordinal, candidateId) => capabilityLearning.acceptComparison(protocol, phase, ordinal, candidateId),
+    onQualified: (id) => evolution.activateQualifiedLearningMethod(id),
+    activationView: (id) => evolution.learningMethodActivationView(id),
+    stopChildren: (id, code) => {
+      for (const executionId of learningStore.invalidateComparison(id, code)) capabilityRuntime.cancel(executionId);
+    },
+  });
+  const capabilityLearning: CapabilityLearning = new CapabilityLearning({
+    learningMethods,
+    currentMethod: () => evolution.currentLearningMethodRef(),
     evaluation: capabilityEvaluation,
     repository: learningStore,
     sourceEvidence,
@@ -146,9 +167,15 @@ export function buildCapabilityStack(input: {
     runtimeDigest,
     resolveBuildModel: capabilityModels.resolve,
   });
-  const capabilityEvaluationWork = new CapabilityEvaluationWork(input.evolutionRepository, capabilityTrialExecution, capabilityLearning, (evaluationId) => {
-    evolution.activateQualifiedCapability(evaluationId);
-  });
+  const capabilityEvaluationWork = new CapabilityEvaluationWork(
+    input.evolutionRepository,
+    capabilityTrialExecution,
+    capabilityLearning,
+    (evaluationId) => {
+      evolution.activateQualifiedCapability(evaluationId);
+    },
+    learningMethods,
+  );
   const taskMethods = new ActionTaskMethods({
     current: (execution, accepted) => evolution.pinnedTaskCapability(execution, accepted),
     sourceEvidence,
@@ -161,6 +188,7 @@ export function buildCapabilityStack(input: {
         ? capabilityLearning.training
         : capabilityTrialExecution.methods;
   const methods: ActionMethodPort = {
+    learner: capabilityLearning.learner,
     current: (execution, accepted) => methodPort(execution).current(execution, accepted),
     input: (execution) => methodPort(execution).input(execution),
     inputReference: (execution) => methodPort(execution).inputReference(execution),

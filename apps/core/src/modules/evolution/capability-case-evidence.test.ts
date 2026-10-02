@@ -82,8 +82,10 @@ async function prepare(f: Fixture, corruptHiddenLabel = false) {
     userId: previous.userId,
     scope: exactDataUseScope({ operation: id, source: previous.inputCutDigest }),
   });
+  if (previous.methodRef === null) throw new Error('test parent has no pinned learning method');
   store.accept({
     ...previous,
+    methodRef: previous.methodRef,
     learningAttemptId: id,
     rootLearningAttemptId: id,
     authorizationOperationId: id,

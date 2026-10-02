@@ -50,7 +50,7 @@
     "check:p2-standing": "node scripts/check-p2-standing-consistency.mjs --run-tests",
     "check:p2-platform-reliability": "node scripts/p2-platform-reliability-gate.mjs test",
     "check:p2-06-local": "node scripts/p2-06-local-gate.mjs",
-    "check:p1-global-invariants": "node --test scripts/check-p1-global-invariants.test.mjs && node scripts/check-p2-adverse-behavior.mjs && node scripts/check-p2-adverse-mutations.mjs && node scripts/p6-problem-action-adverse.mjs && node scripts/p6-capability-runtime-adverse.mjs && node scripts/p6-capability-validation-adverse.mjs && node scripts/p6-native-capability-adverse.mjs && node scripts/p6-adaptive-cognition-adverse.mjs && node scripts/p6-autonomy-adverse.mjs && node scripts/check-p1-global-invariants.mjs",
+    "check:p1-global-invariants": "node --test scripts/check-p1-global-invariants.test.mjs && node scripts/check-p2-adverse-behavior.mjs && node scripts/check-p2-adverse-mutations.mjs && node scripts/p6-problem-action-adverse.mjs && node scripts/p6-capability-runtime-adverse.mjs && node scripts/p6-capability-validation-adverse.mjs && node scripts/p6-native-capability-adverse.mjs && node scripts/p6-adaptive-cognition-adverse.mjs && node scripts/p6-autonomy-adverse.mjs && node scripts/p6-learning-method-adverse.mjs && node scripts/check-p1-global-invariants.mjs",
     "typecheck": "pnpm -r typecheck && tsc -p tsconfig.e2e.json",
     "format": "biome format --write . && node scripts/format-native-sources.mjs --write",
     "format:check": "biome format . && node scripts/format-native-sources.mjs --check",
@@ -62,7 +62,8 @@
     "test:p6-capability-validation-adverse": "node scripts/p6-capability-validation-adverse.mjs",
     "test:p6-native-capability-adverse": "node scripts/p6-native-capability-adverse.mjs",
     "test:p6-adaptive-cognition-adverse": "node scripts/p6-adaptive-cognition-adverse.mjs",
-    "test:p6-autonomy-adverse": "node scripts/p6-autonomy-adverse.mjs"
+    "test:p6-autonomy-adverse": "node scripts/p6-autonomy-adverse.mjs",
+    "test:p6-learning-method-adverse": "node scripts/p6-learning-method-adverse.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.12.1",

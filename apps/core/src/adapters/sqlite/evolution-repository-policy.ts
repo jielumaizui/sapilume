@@ -29,8 +29,12 @@ export class SqliteEvolutionRepositoryPolicy {
   }
 
   protected reserveEvaluationSlot(): void {
-    const count = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM ev_evaluations WHERE retention_class = 'MATERIALIZED'")?.count ?? 0;
-    if (count >= 100) throw new EvolutionCapacityExceeded('EVOLUTION_EVALUATION_CAPACITY');
+    if (this.availableEvaluationSlots() === 0) throw new EvolutionCapacityExceeded('EVOLUTION_EVALUATION_CAPACITY');
+  }
+
+  availableEvaluationSlots(): number {
+    const count = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM ev_evaluations WHERE retention_class = 'MATERIALIZED'")!.count;
+    return Math.max(0, 100 - count);
   }
 
   protected advanceCommandGeneration(programmeId: string): void {

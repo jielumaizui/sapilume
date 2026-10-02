@@ -1,5 +1,6 @@
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import { EvolutionBudgetUnavailable } from '../../modules/evolution/evolution-model-attempt-persistence-contract.js';
+import { CAPABILITY_COMPUTATION_BUDGET } from '../../modules/action/action-method-port.js';
 import { SqliteActionClaimStore } from './action-claim-store.js';
 import type { SqliteDatabase } from './database.js';
 
@@ -9,6 +10,7 @@ export abstract class SqliteActionComputationStore extends SqliteActionClaimStor
     db: SqliteDatabase,
     evaluationEnabled: () => boolean,
     private readonly dailyComputeLimit: () => number | undefined,
+    private readonly learningComputationRemaining: (executionId: string) => number | null,
   ) {
     super(db, evaluationEnabled);
   }
@@ -41,7 +43,15 @@ export abstract class SqliteActionComputationStore extends SqliteActionClaimStor
       const today = new Date(nowMs).toISOString().slice(0, 10);
       const day = row?.compute_budget_day !== undefined && row.compute_budget_day !== null && row.compute_budget_day > today ? row.compute_budget_day : today;
       const used = row?.compute_budget_day === day ? row.budget_compute_ms : 0;
-      const reserved = row === undefined || limit === undefined ? Math.floor(maxMs) : Math.min(Math.floor(maxMs), Math.max(0, limit - used));
+      const remaining = Math.min(
+        Math.floor(CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs - this.computationElapsedMs(claim.workId)),
+        this.learningComputationRemaining(claim.workId) ?? Number.POSITIVE_INFINITY,
+      );
+      if (remaining <= 0) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+      const reserved = Math.min(
+        remaining,
+        row === undefined || limit === undefined ? Math.floor(maxMs) : Math.min(Math.floor(maxMs), Math.max(0, limit - used)),
+      );
       if (reserved === 0) throw new EvolutionBudgetUnavailable('WAIT_NEXT_DAY', 'COMPUTE');
       const changed = this.db.run(
         `UPDATE ac_execution_steps SET compute_budget_day = ?, reserved_compute_ms = ?

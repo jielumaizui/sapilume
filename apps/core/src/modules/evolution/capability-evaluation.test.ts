@@ -106,6 +106,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('fixed
     for (const request of f.requests.slice(1)) {
       expect(request.revisionFeedback).toMatchObject({ failureCode: 'TRAINING_FAILED', previousSpecification: { title: 'Synthetic evidence count' } });
       expect(request.revisionFeedback!.trainingResults).toHaveLength(8);
+      expect(request.trainingExamples).toEqual([]);
       expect(request.revisionFeedback!.trainingResults.every((row) => row.failureCode === 'TRAINING_RESULT_MISMATCH')).toBe(true);
       const serialized = JSON.stringify(request);
       for (const hidden of db.all<{ case_id: string; input_json: string }>("SELECT case_id,input_json FROM ev_capability_cases WHERE split != 'TRAINING'")) {

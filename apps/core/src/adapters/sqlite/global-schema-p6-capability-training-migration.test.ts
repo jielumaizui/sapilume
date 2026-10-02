@@ -119,7 +119,7 @@ describe('P6-02A migration 0054', () => {
   it('preserves all six historical EV targets, linked work, usage, and baseline execution while enforcing trusted training', () => {
     const db = version53();
     const before = snapshot(db);
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55, 56, 57, 58]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55, 56, 57, 58, 59]);
     for (const [table, rows] of Object.entries(before)) expect(db.all(`SELECT ${Object.keys(rows[0]!).join(',')} FROM ${table} ORDER BY 1`)).toEqual(rows);
     expect(db.get('SELECT purpose, capability_revision_id, training_permit_id FROM ac_executions')).toEqual({
       purpose: 'TASK',
@@ -159,8 +159,8 @@ describe('P6-02A migration 0054', () => {
   });
 });
 
-function legacyAutonomyCosts() {
-  const db = version53(57),
+function legacyAutonomyCosts(version = 57) {
+  const db = version53(version),
     now = Date.now();
   db.run('UPDATE ev_programme SET budget_day = ?', new Date(now).toISOString().slice(0, 10));
   db.run('UPDATE ev_model_attempts SET budget_day = ?', new Date(now).toISOString().slice(0, 10));
@@ -245,7 +245,7 @@ describe('P6-05 migration 0058', () => {
     const db = legacyAutonomyCosts();
     if (unknownTokens) db.run(`UPDATE ev_model_attempts SET input_tokens = NULL WHERE attempt_id = 'attempt-0'`);
     const authorization = db.get<Record<string, unknown>>('SELECT * FROM uc_behavior_activation_authorizations');
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([58]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([58, 59]);
     expect(db.get(`SELECT compute_elapsed_ms,reserved_compute_ms FROM ac_execution_steps WHERE node_id = 2`)).toEqual({
       compute_elapsed_ms: 171.25,
       reserved_compute_ms: 172,
@@ -278,6 +278,67 @@ describe('P6-05 migration 0058', () => {
     expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 57 });
     expect(db.all<{ name: string }>('PRAGMA table_info(ac_execution_steps)').some((row) => row.name === 'reserved_compute_ms')).toBe(false);
     expect(db.get(`SELECT name FROM sqlite_schema WHERE name = 'cg_triggers_readiness_generation'`)).toBeUndefined();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+});
+
+describe('P6-06 migration 0059', () => {
+  const tables = [
+    'ev_candidates',
+    'ev_evaluations',
+    'ev_learning_attempts',
+    'ev_capability_bodies',
+    'ev_training_permits',
+    'ev_work',
+    'ev_model_attempts',
+    'ac_executions',
+    'ac_execution_steps',
+    'uc_behavior_activation_authorizations',
+  ];
+  it('preserves all historical owners and fees and seeds only the separate baseline learner slot', () => {
+    const db = legacyAutonomyCosts(58),
+      before = Object.fromEntries(tables.map((table) => [table, db.all<Record<string, unknown>>(`SELECT * FROM ${table} ORDER BY 1`)]));
+    db.run("INSERT INTO ev_policy_state (programme_id,slot_kind,slot_id,updated_at_ms) VALUES ('programme-1','BEHAVIOR_POLICY','default',1)");
+    const policy = db.get("SELECT * FROM ev_policy_state WHERE slot_kind = 'BEHAVIOR_POLICY'");
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([59]);
+    for (const [table, rows] of Object.entries(before)) expect(db.all(`SELECT ${Object.keys(rows[0]!).join(',')} FROM ${table} ORDER BY 1`)).toEqual(rows);
+    expect(db.get("SELECT * FROM ev_policy_state WHERE slot_kind = 'BEHAVIOR_POLICY'")).toEqual(policy);
+    expect(db.get("SELECT state,revision,active_candidate_id,active_authorization_id FROM ev_policy_state WHERE slot_kind = 'LEARNING_METHOD'")).toEqual({
+      state: 'BASELINE',
+      revision: 0,
+      active_candidate_id: null,
+      active_authorization_id: null,
+    });
+    expect(db.all('SELECT DISTINCT execution_role FROM ev_evaluations')).toEqual([{ execution_role: 'LEAF' }]);
+    expect(db.get('SELECT output_role,orchestrator_evaluation_id,method_ref_json FROM ev_learning_attempts')).toEqual({
+      output_role: 'TASK_METHOD',
+      orchestrator_evaluation_id: null,
+      method_ref_json: null,
+    });
+    expect(db.get('SELECT permit_kind,parent_execution_id,input_json FROM ev_training_permits')).toEqual({
+      permit_kind: 'CANDIDATE',
+      parent_execution_id: null,
+      input_json: null,
+    });
+    expect(() => db.run("UPDATE ev_learning_attempts SET output_role = 'LEARNING_METHOD'")).toThrow('LEARNING_COMPARISON_IDENTITY_IMMUTABLE');
+    expect(() => db.run("UPDATE ev_evaluations SET execution_role = 'ORCHESTRATOR' WHERE evaluation_id = 'evaluation-0'")).toThrow();
+    expect(db.all("SELECT name FROM sqlite_schema WHERE name LIKE '%v58'")).toEqual([]);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+  it('rolls back all rebuilt identities, indexes, triggers and learner defaults when publication fails', () => {
+    const db = legacyAutonomyCosts(58),
+      before = snapshot(db),
+      bodies = db.all('SELECT * FROM ev_capability_bodies'),
+      schema = db.all('SELECT name,type,sql FROM sqlite_schema ORDER BY name');
+    db.exec(
+      `CREATE TEMP TRIGGER reject_59 BEFORE UPDATE OF schema_version ON sl_schema_metadata
+        WHEN NEW.schema_version = 59 BEGIN SELECT RAISE(ABORT,'synthetic schema 59 failure'); END`,
+    );
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow('synthetic schema 59 failure');
+    expect(snapshot(db)).toEqual(before);
+    expect(db.all('SELECT * FROM ev_capability_bodies')).toEqual(bodies);
+    expect(db.all('SELECT name,type,sql FROM sqlite_schema ORDER BY name')).toEqual(schema);
+    expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 58 });
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

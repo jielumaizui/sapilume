@@ -103,6 +103,50 @@ function caseInput(family: CapabilityCaseIdentity['family'], novel: boolean, ran
   return { before: { start: iso(0), end: iso(1) }, after: { start: iso(1), end: iso(2) }, unitFactors: { base: 1, scaled: scale }, records, comparable: true };
 }
 
+/** Gap families change the data structure across all four task conditions, not just the goal text. */
+function comparisonInput(
+  input: ChangeAnalysisInput,
+  profile: NonNullable<CapabilityProtocol['comparison']>['family'],
+  random: () => number,
+): ChangeAnalysisInput {
+  if (profile === 'TIME_ALIGNMENT') {
+    const offset = (3 + Math.floor(random() * 10)) * 86400000;
+    const shift = (iso: string) => new Date(Date.parse(iso) + offset).toISOString();
+    const before = { start: shift(input.before.start), end: shift(input.before.end) },
+      after = { start: shift(input.after.start), end: shift(input.after.end) };
+    return {
+      ...input,
+      before,
+      after,
+      records: [
+        ...input.records.map((row) => ({ ...row, time: shift(row.time) })),
+        { time: new Date(Date.parse(before.start) - 1000).toISOString(), group: 'outside', value: 100000, unit: 'base' },
+        { time: after.end, group: 'outside', value: -100000, unit: 'base' },
+      ],
+    };
+  }
+  if (profile === 'UNIT_CONVERSION') {
+    const factors = { ...input.unitFactors, small: 0.001, large: 1000 };
+    return {
+      ...input,
+      unitFactors: factors,
+      records: input.records.map((row, index) => {
+        const old = input.unitFactors[row.unit];
+        if (old === undefined || row.value === null) return row;
+        const unit = index % 2 === 0 ? 'small' : 'large';
+        return { ...row, unit, value: (row.value * old) / factors[unit] };
+      }),
+    };
+  }
+  const count = 3 + Math.floor(random() * 3);
+  return {
+    ...input,
+    records: Array.from({ length: count }, (_, cohort) =>
+      input.records.map((row) => ({ ...row, group: `cohort-${cohort}/${row.group}`, value: row.value === null ? null : row.value * (cohort + 1) })),
+    ).flat(),
+  };
+}
+
 /** Freeze all identities, structures and oracle labels before exposing any training material. */
 export function generateChangeAnalysisCases(protocol: CapabilityProtocol): readonly CapabilityCase[] {
   const random = protocolRandom(protocol.generatorSeed);
@@ -116,7 +160,8 @@ export function generateChangeAnalysisCases(protocol: CapabilityProtocol): reado
     for (let index = 0; index < count; index += 1) {
       const family = families[index % families.length]!;
       const novel = split !== 'TRAINING' && (family === 'TIME_ALIGNMENT' || family === 'UNIT_CONVERSION');
-      const value = caseInput(family, novel, random);
+      const base = caseInput(family, novel, random);
+      const value = protocol.comparison === undefined ? base : comparisonInput(base, protocol.comparison.family, random);
       const inputJson = canonicalJson({ evidence: [{ alias: 'e0', role: 'OBSERVATION', quote: canonicalJson(value) }] });
       const oracleJson = canonicalJson(changeAnalysisOracle(value));
       cases.push({

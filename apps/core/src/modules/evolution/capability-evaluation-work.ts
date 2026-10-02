@@ -7,6 +7,7 @@ import {
   type CapabilityTrial,
 } from './capability-evaluation-protocol.js';
 import type { CapabilityTrialExecution } from './capability-trial-execution.js';
+import type { LearningMethodEvaluation } from './learning-method-evaluation.js';
 
 interface CapabilityEvaluationWorkRepository {
   transact<T>(operation: () => T): T;
@@ -16,6 +17,8 @@ interface CapabilityEvaluationWorkRepository {
   capabilityEvaluationForClaim(claim: OwnerWorkClaim): string | null;
   releaseCapabilityEvaluation(claim: OwnerWorkClaim): void;
   capabilityProtocol(evaluationId: string): CapabilityProtocol | null;
+  learningMethodProtocol(evaluationId: string): import('./learning-method-protocol.js').LearningMethodProtocol | null;
+  isLearningMethodTrainingLeaf(evaluationId: string): boolean;
   capabilityCaseIdentities(evaluationId: string): readonly CapabilityCaseIdentity[];
   capabilityTrials(evaluationId: string): readonly CapabilityTrial[];
   capabilityProtocolUsage(evaluationId: string): { modelCalls: number; tokens: number | null; elapsedMs: number };
@@ -50,6 +53,7 @@ export class CapabilityEvaluationWork implements OwnerWorkParticipant {
     private readonly trials: CapabilityTrialExecution,
     private readonly learning: { revise(evaluationId: string, failureCode: string): void; holdEvaluation(evaluationId: string): void },
     private readonly onQualified: (evaluationId: string) => void,
+    private readonly learningMethods: LearningMethodEvaluation,
   ) {}
   recoverExpiredClaims(nowMs: number) {
     return this.repository.recoverCapabilityEvaluationClaims(nowMs);
@@ -66,6 +70,10 @@ export class CapabilityEvaluationWork implements OwnerWorkParticipant {
     this.repository.transact(() => {
       const evaluationId = this.repository.capabilityEvaluationForClaim(claim);
       if (signal.aborted || claim.ownerId !== this.participantId || evaluationId === null) throw new Error('CAPABILITY_EVALUATION_CLAIM_STALE');
+      if (this.repository.learningMethodProtocol(evaluationId) !== null) {
+        this.learningMethods.execute(claim, signal);
+        return;
+      }
       const protocol = this.repository.capabilityProtocol(evaluationId);
       if (protocol === null || !this.trials.evaluationCurrent(evaluationId)) {
         this.repository.settleCapabilityProtocol(claim, 'INVALIDATED', { reasonCode: 'CAPABILITY_EVALUATION_DEPENDENCY_CHANGED' });
@@ -112,6 +120,10 @@ export class CapabilityEvaluationWork implements OwnerWorkParticipant {
         return;
       }
       const sequence = capabilityEvaluationSequence(protocol, cases);
+      if (training.length === 8 && this.repository.isLearningMethodTrainingLeaf(evaluationId)) {
+        this.repository.settleCapabilityProtocol(claim, 'PASS', { state: 'TRAINING_ONLY', trainingGroups: 8, usage });
+        return;
+      }
       const next = sequence.find((item) => !completed.has(`${item.caseId}/${item.arm}/${item.repeatIndex}`));
       if (next !== undefined) {
         this.trials.issueTrial({ evaluationId, ...next });

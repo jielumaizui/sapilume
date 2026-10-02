@@ -23,6 +23,7 @@ body {
 
 button,
 input,
+textarea,
 select {
   font: inherit;
 }
@@ -96,6 +97,7 @@ input[type='number'],
 input[type='password'],
 input[type='file'],
 input[type='datetime-local'],
+textarea,
 select {
   min-height: var(--control-min-height);
   min-width: 0;

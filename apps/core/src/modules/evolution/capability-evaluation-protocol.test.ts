@@ -2,6 +2,8 @@ import { expect, it } from 'vitest';
 import { capabilityProtocolFixture } from '../../test-support/capability-protocol-fixture.js';
 import { assessCapabilityProtocol, validateCapabilityCaseSplit } from './capability-evaluation-protocol.js';
 import { changeAnalysisOracle, generateChangeAnalysisCases, scoreChangeAnalysis, scoreChangeAnalysisReport } from './change-analysis-cases.js';
+import { ChangeAnalysisInputSchema } from './change-analysis-cases.js';
+import { randomUUID } from 'node:crypto';
 
 it('freezes four structural families, eight training groups and fresh twenty/ten splits independently of UUIDs', () => {
   const { protocol, cases } = capabilityProtocolFixture();
@@ -140,4 +142,37 @@ it('compares per-instance resource means when deterministic and model arms have 
   const result = assessCapabilityProtocol({ ...protocol, repeats: { A: 3, B: 3, C: 1, ABLATION: 1 } }, cases, oneC);
   expect(result.state).toBe('INCONCLUSIVE');
   expect(result).toMatchObject({ metrics: { capabilityClaim: 'WHOLE_METHOD_ONLY', ablationEffect: 0 } });
+});
+
+it.each(['TIME_ALIGNMENT', 'UNIT_CONVERSION', 'GROUP_MIXTURE'] as const)('changes actual data structures in every L2 split for L3 profile %s', (family) => {
+  const { protocol } = capabilityProtocolFixture(1),
+    cases = generateChangeAnalysisCases({
+      ...protocol,
+      generatorVersion: 'CHANGE_ANALYSIS_COMPARISON_CASES_V1',
+      comparison: { outerEvaluationId: randomUUID(), phase: 'VERIFICATION', ordinal: 0, family, goal: 'Synthetic comparison structural condition.' },
+    });
+  expect(cases.filter((row) => row.split === 'TRAINING')).toHaveLength(8);
+  expect(cases.filter((row) => row.split === 'VERIFICATION')).toHaveLength(20);
+  expect(cases.filter((row) => row.split === 'CONFIRMATION')).toHaveLength(10);
+  expect(new Set(cases.map((row) => row.family)).size).toBe(4);
+  for (const row of cases) {
+    if (row.input.kind !== 'SYNTHETIC_PAYLOAD') throw new Error('Expected independent synthetic case');
+    const input = ChangeAnalysisInputSchema.parse(JSON.parse((JSON.parse(row.input.inputJson) as { evidence: { quote: string }[] }).evidence[0]!.quote));
+    if (family === 'TIME_ALIGNMENT') expect(input.records.filter((record) => record.group === 'outside')).toHaveLength(2);
+    if (family === 'UNIT_CONVERSION')
+      expect(
+        input.records.filter((record) => record.value !== null && record.unit !== 'missing-unit').every((record) => ['small', 'large'].includes(record.unit)),
+      ).toBe(true);
+    if (family === 'GROUP_MIXTURE') expect(new Set(input.records.map((record) => record.group.split('/')[0])).size).toBeGreaterThanOrEqual(3);
+    const expected = JSON.parse(row.input.oracleJson) as { support: string; comparison: { before: number | null; after: number | null; delta: number | null } };
+    if (expected.support === 'OBSERVED_CHANGE') {
+      const sum = (window: typeof input.before) =>
+        input.records
+          .filter((record) => record.time >= window.start && record.time < window.end)
+          .reduce((total, record) => total + record.value! * input.unitFactors[record.unit]!, 0);
+      expect(expected.comparison.before).toBeCloseTo(sum(input.before), 6);
+      expect(expected.comparison.after).toBeCloseTo(sum(input.after), 6);
+      expect(expected.comparison.delta).toBeCloseTo(sum(input.after) - sum(input.before), 6);
+    } else expect(expected.comparison).toEqual({ before: null, after: null, delta: null });
+  }
 });

@@ -18,8 +18,9 @@ export class SqliteActionExecutionStore extends SqliteActionComputationStore imp
     evaluationEnabled: () => boolean = () => false,
     private readonly onTaskRevision: (nowMs: number) => void = () => undefined,
     dailyComputeLimit: () => number | undefined = () => undefined,
+    learningComputationRemaining: (executionId: string) => number | null = () => null,
   ) {
-    super(db, evaluationEnabled, dailyComputeLimit);
+    super(db, evaluationEnabled, dailyComputeLimit, learningComputationRemaining);
   }
 
   private publish(executionId: string, nowMs: number): void {

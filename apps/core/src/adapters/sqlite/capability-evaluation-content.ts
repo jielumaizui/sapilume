@@ -53,5 +53,10 @@ export function clearCapabilityEvaluationContent(db: SqliteDatabase, evaluationI
     !clear('ev_capability_protocols', "evaluation_id = ? AND content_state = 'AVAILABLE'", "protocol_json = NULL, content_state = 'CLEARED'")
   )
     return { done: false, executionIds, remaining };
+  db.run(
+    `UPDATE ev_evaluations SET execution_binding_json = '{}' WHERE evaluation_id = ?
+    AND target = 'LEARNING_METHOD_V1' AND state IN ('INVALIDATED','CANCELLED') AND execution_binding_json <> '{}'`,
+    evaluationId,
+  );
   return { done: true, executionIds, remaining };
 }

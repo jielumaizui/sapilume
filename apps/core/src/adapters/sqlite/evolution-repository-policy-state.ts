@@ -55,7 +55,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       if (row.kind === 'AUTONOMY_ENVELOPE_DERIVATION') {
         const policy = this.settings.autonomy.readEffective();
         return proof === undefined &&
-          row.target === 'TASK_CAPABILITY_V1' &&
+          (row.target === 'TASK_CAPABILITY_V1' || row.target === 'LEARNING_METHOD_V1') &&
           row.candidate_target === row.target &&
           row.approval_id === null &&
           row.autonomy_revision != null &&
@@ -236,7 +236,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly authorizationId: string;
     readonly nowMs: number;
   }): number {
-    if (input.approvalId === null && input.slot.kind !== 'TASK_CAPABILITY') throw new Error('EVOLUTION_POLICY_APPROVAL_REQUIRED');
+    if (input.approvalId === null && input.slot.kind === 'BEHAVIOR_POLICY') throw new Error('EVOLUTION_POLICY_APPROVAL_REQUIRED');
     if (input.slot.kind === 'TASK_CAPABILITY') {
       if (input.problemClass === undefined) throw new Error('CAPABILITY_ACTIVATION_CLASS_REQUIRED');
       const primary = this.db.get<{ slot_id: string }>(
@@ -281,7 +281,9 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       JSON.stringify(
         input.slot.kind === 'TASK_CAPABILITY'
           ? { problemClass: input.problemClass }
-          : { contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) },
+          : input.slot.kind === 'LEARNING_METHOD'
+            ? { learningMethodEvaluationId: input.evaluationId }
+            : { contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) },
       ),
       input.nowMs,
       input.slot.kind,

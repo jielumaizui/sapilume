@@ -11,6 +11,7 @@ vi.mock('react-router', () => ({ useLocation: () => ({ search: '' }) }));
 vi.mock('../session/SessionProvider', () => ({ useSession: () => ({ session: sessionFixture(), refresh: async () => undefined }) }));
 vi.mock('./ImprovementEvaluationCreationActions', () => ({ EvaluationCreationActions: () => null }));
 vi.mock('./ImprovementGrantControls', () => ({ ImprovementGrantControls: () => null }));
+vi.mock('./LearningMethodPanel', () => ({ LearningMethodPanel: () => null }));
 
 it('keeps the judgment editor mounted and focused while the same evaluation refreshes', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

@@ -24,10 +24,13 @@ interface EvaluationRepository {
   freezeCapabilityProtocol(input: { programmeId: string; protocol: CapabilityProtocol; cases: readonly CapabilityCase[] }): void;
   capabilityProtocol(evaluationId: string): CapabilityProtocol | null;
   capabilityTrainingMaterials(evaluationId: string): readonly {
+    caseId: string;
     inputJson: string | null;
     oracleJson: string | null;
   }[];
   capabilityTrainingSourceIds(evaluationId: string): readonly string[];
+  comparisonInitialLibrary(outerEvaluationId: string): CapabilityProtocol['initialLibrary'];
+  markComparisonGap(gapId: string, outerId: string): void;
 }
 
 /** EV freezes the criterion before its producer receives only the training read port. */
@@ -45,6 +48,9 @@ export class CapabilityEvaluation {
   initialLibrary(evaluationId: string | null): CapabilityProtocol['initialLibrary'] {
     return evaluationId === null ? [] : (this.dependencies.repository.capabilityProtocol(evaluationId)?.initialLibrary ?? []);
   }
+  comparisonGoal(evaluationId: string | null): string | null {
+    return evaluationId === null ? null : (this.dependencies.repository.capabilityProtocol(evaluationId)?.comparison?.goal ?? null);
+  }
 
   prepare(input: {
     programmeId: string;
@@ -54,16 +60,22 @@ export class CapabilityEvaluation {
     model: CapabilityBuildSnapshot;
     evaluationWindowDays: number;
     gapRef?: { readonly gapId: string; readonly expectedRevision: number };
+    comparison?: NonNullable<CapabilityProtocol['comparison']> & { readonly generatorSeed: number; readonly validUntilMs: number };
   }): { readonly gapId: string; readonly evaluationId: string; readonly gapGeneration: number } {
     const existing =
-      input.gapRef === undefined
-        ? this.dependencies.repository.capabilityGapForGoal(input.userId, input.problemId, input.goalRef)
-        : this.gapTarget(input.userId, input.gapRef).gap;
+      input.comparison !== undefined
+        ? null
+        : input.gapRef === undefined
+          ? this.dependencies.repository.capabilityGapForGoal(input.userId, input.problemId, input.goalRef)
+          : this.gapTarget(input.userId, input.gapRef).gap;
     if (existing !== null && existing.candidateCount > 0) throw new Error('CAPABILITY_LEARNING_GAP_REQUIRES_NEW_FACTS');
     if (existing !== null && (existing.state !== 'READY' || existing.nextStep !== 'BUILD_METHOD')) throw new Error('CAPABILITY_LEARNING_GAP_NOT_BUILDABLE');
     const nowMs = Date.now(),
       gapId = existing?.gapId ?? randomUUID();
-    const initialLibrary = this.dependencies.initialLibrary();
+    const initialLibrary =
+      input.comparison === undefined
+        ? this.dependencies.initialLibrary()
+        : this.dependencies.repository.comparisonInitialLibrary(input.comparison.outerEvaluationId);
     const gap =
       existing ??
       CapabilityGapSchema.parse({
@@ -91,7 +103,16 @@ export class CapabilityEvaluation {
         updatedAtMs: nowMs,
       });
     if (existing === null) this.dependencies.repository.saveCapabilityGap(gap, 0);
-    return this.freeze(input.programmeId, gap, input.model, nowMs + input.evaluationWindowDays * 86_400_000, initialLibrary);
+    if (input.comparison !== undefined) this.dependencies.repository.markComparisonGap(gap.gapId, input.comparison.outerEvaluationId);
+    return this.freeze(
+      input.programmeId,
+      gap,
+      input.model,
+      input.comparison?.validUntilMs ?? nowMs + input.evaluationWindowDays * 86_400_000,
+      initialLibrary,
+      undefined,
+      input.comparison,
+    );
   }
 
   gapTarget(userId: string, input: { readonly gapId: string; readonly expectedRevision: number }) {
@@ -117,7 +138,7 @@ export class CapabilityEvaluation {
       this.hold(input.userId, gap.gapId, 'EXHAUSTED');
       return null;
     }
-    return this.freeze(gap.programmeId, gap, previous.model, previous.validUntilMs, previous.initialLibrary, previous.capabilityId);
+    return this.freeze(gap.programmeId, gap, previous.model, previous.validUntilMs, previous.initialLibrary, previous.capabilityId, previous.comparison);
   }
 
   hold(userId: string, gapId: string, state: 'BLOCKED' | 'EXHAUSTED'): void {
@@ -137,6 +158,7 @@ export class CapabilityEvaluation {
     validUntilMs: number,
     initialLibrary: CapabilityProtocol['initialLibrary'],
     capabilityId = this.dependencies.repository.capabilityIdentityForClass(programmeId, gap.problemClass) ?? gap.gapId,
+    comparison?: NonNullable<CapabilityProtocol['comparison']> & { readonly generatorSeed?: number },
   ) {
     const nowMs = Date.now(),
       evaluationId = randomUUID();
@@ -154,8 +176,8 @@ export class CapabilityEvaluation {
       candidateOrdinal: gap.candidateCount + 1,
       problemClass: gap.problemClass,
       datasetId: 'CHANGE_ANALYSIS_DATASET_V1',
-      generatorVersion: 'CHANGE_ANALYSIS_CASES_V1',
-      generatorSeed: randomInt(1, 0x100000000),
+      generatorVersion: comparison === undefined ? 'CHANGE_ANALYSIS_CASES_V1' : 'CHANGE_ANALYSIS_COMPARISON_CASES_V1',
+      generatorSeed: comparison?.generatorSeed ?? randomInt(1, 0x100000000),
       bootstrapSeed: randomInt(1, 0x100000000),
       criterion: gap.improvementCriterion,
       minimumTrainingScore: 0.8,
@@ -166,6 +188,17 @@ export class CapabilityEvaluation {
       selectorVersion: CAPABILITY_SELECTOR_VERSION,
       promptVersion: CAPABILITY_PROTOCOL_PROMPT_VERSION,
       initialLibrary,
+      ...(comparison === undefined
+        ? {}
+        : {
+            comparison: {
+              outerEvaluationId: comparison.outerEvaluationId,
+              phase: comparison.phase,
+              ordinal: comparison.ordinal,
+              family: comparison.family,
+              goal: comparison.goal,
+            },
+          }),
       repeats: { A: 3, B: 3, C: 1, ABLATION: 1 },
       budget: {
         maxModelCalls,
@@ -184,9 +217,12 @@ export class CapabilityEvaluation {
   }
 
   trainingExamples(evaluationId: string): readonly { readonly inputJson: string; readonly expectedJson: string }[] {
+    return this.trainingCases(evaluationId).map(({ inputJson, expectedJson }) => ({ inputJson, expectedJson }));
+  }
+  trainingCases(evaluationId: string): readonly { readonly caseId: string; readonly inputJson: string; readonly expectedJson: string }[] {
     return this.dependencies.repository.capabilityTrainingMaterials(evaluationId).map((item) => {
       if (item.inputJson === null || item.oracleJson === null) throw new Error('CAPABILITY_TRAINING_MATERIAL_UNAVAILABLE');
-      return { inputJson: item.inputJson, expectedJson: item.oracleJson };
+      return { caseId: item.caseId, inputJson: item.inputJson, expectedJson: item.oracleJson };
     });
   }
   trainingSourceIds(evaluationId: string | null): readonly string[] {

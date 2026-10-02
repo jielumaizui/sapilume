@@ -1,7 +1,7 @@
 import { baselineAnalysisResult, methodAnalysisResult, serializeAnalysisResult } from './analysis-result.js';
 import { readActionEvidence } from './action-evidence.js';
 import type { ProblemSourceRef } from '../cognition/problem-thread.js';
-import { resultViewEvidenceValid } from './result-view.js';
+import { resultViewEvidenceValid, resultValueAtPointer } from './result-view.js';
 import { createHash } from 'node:crypto';
 import type { ActionWorkStore, FrozenActionExecution, ProblemExecutionPort } from './action-persistence-port.js';
 import type { OwnerWorkClaim, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
@@ -45,6 +45,13 @@ interface ActionDependencies {
   readonly capabilitySourceRefs?: (revisionId: string) => readonly ProblemSourceRef[];
   readonly experiments?: ActionExperimentPort;
   readonly computation?: PureComputationPort;
+}
+
+function methodNext(
+  node: { readonly next: number; readonly branch?: { readonly path: string; readonly equals: unknown; readonly next: number } | undefined },
+  output: unknown,
+): number {
+  return node.branch !== undefined && resultValueAtPointer(output, node.branch.path) === node.branch.equals ? node.branch.next : node.next;
 }
 
 /** Finite methods share execution claims, input checks, budgets and terminal transitions. */
@@ -347,6 +354,35 @@ export class Action {
     }
     const inputJson = node.input.nodeId === 1 ? methods.input(execution) : methods.output(execution, node.input.nodeId);
     if (inputJson === null) throw new Error('ACTION_COMPUTATION_INPUT_UNAVAILABLE');
+    if (node.kind === 'infer' || node.kind === 'submit_candidate' || node.kind === 'run_training_trial') {
+      const learner = methods.learner;
+      if (revision.role !== 'LEARNING_METHOD' || execution.purpose !== 'TRAIN' || execution.trainingPermitId === null || learner === undefined)
+        throw new Error('ACTION_LEARNER_PORT_FORBIDDEN');
+      this.current(claim, signal);
+      const input = { claim, execution, nodeId: node.nodeId, inputJson, signal };
+      const outputJson =
+        node.kind === 'infer'
+          ? await learner.infer(input)
+          : node.kind === 'submit_candidate'
+            ? learner.submitCandidate(input)
+            : learner.runTrainingTrial(input);
+      if (outputJson === null) return;
+      if (Buffer.byteLength(outputJson) > 1024 * 1024) throw new Error('ACTION_LEARNER_OUTPUT_LIMIT');
+      const output: unknown = JSON.parse(outputJson);
+      this.dependencies.transact(() => {
+        this.current(claim, signal, true);
+        const artifactRef = methods.record({
+          execution,
+          nodeId: node.nodeId,
+          stepAttempt,
+          ...(node.kind === 'infer' ? { acceptedStep: true as const } : {}),
+          inputDigest: createHash('sha256').update(inputJson).digest('hex'),
+          result: { status: 'INPUT_READY', outputJson },
+        });
+        this.dependencies.store.advance(claim, methodNext(node, output), artifactRef);
+      });
+      return;
+    }
     if (node.kind === 'invoke_capability') {
       const ref = revision.specification.dependencies!.find((item) => item.revisionId === node.dependencyRevisionId)!;
       const child = this.dependency(execution, revision, ref);
@@ -391,7 +427,7 @@ export class Action {
       if (this.dependencies.store.computationElapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs) {
         this.dependencies.store.settleTerminal(claim, 'FAILED', 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
         methods.fail(execution, 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
-      } else if (settled.status === 'COMPLETED') this.dependencies.store.advance(claim, node.next, artifactRef);
+      } else if (settled.status === 'COMPLETED') this.dependencies.store.advance(claim, methodNext(node, JSON.parse(settled.outputJson)), artifactRef);
       else if (
         stepAttempt < CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts &&
         !this.dependencies.experiments?.omitComputation(execution, node.nodeId) &&
@@ -410,6 +446,7 @@ export class Action {
     const child = this.dependencies.capabilityDependency?.(execution, ref, acceptedStep);
     if (
       child == null ||
+      child.role !== 'TASK_METHOD' ||
       child.revisionId === parent.revisionId ||
       child.capabilityId !== ref.capabilityId ||
       child.revisionId !== ref.revisionId ||
@@ -470,6 +507,7 @@ export class Action {
     signal: AbortSignal,
   ): Promise<string> {
     const methods = this.dependencies.methods!;
+    if (child.role !== 'TASK_METHOD') throw new Error('ACTION_DEPENDENCY_ROLE_INVALID');
     if (!matchesJsonSchema(JSON.parse(inputJson) as unknown, child.specification.inputSchema)) throw new Error('ACTION_DEPENDENCY_INPUT_INVALID');
     const outputs = new Map<number, string>();
     for (const node of child.specification.workflow) {

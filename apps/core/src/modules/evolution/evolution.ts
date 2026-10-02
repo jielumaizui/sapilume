@@ -11,13 +11,13 @@ import { assessGuidanceJudgments } from './cognition-guidance-gate.js';
 import { assessContextAcceptability } from './context-acceptability-gate.js';
 import { pairedCalibration } from './evolution-calibration.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
-import { EvolutionCapability } from './evolution-capability.js';
+import { EvolutionLearningMethod } from './evolution-learning-method.js';
 import type { CognitionPolicySnapshot } from '../cognition/cognition-policy-port.js';
 import type { EvolutionRepository } from './evolution-persistence-contract.js';
 
 export { EvolutionCommandConflict, ModelRouteBusy } from './evolution-comparison.js';
 
-export class Evolution extends EvolutionCapability implements OwnerWorkParticipant {
+export class Evolution extends EvolutionLearningMethod implements OwnerWorkParticipant {
   attentionFacts() {
     const programme = this.repository.findProgramme(this.userId);
     if (programme === null) return { policy: null, input: null };

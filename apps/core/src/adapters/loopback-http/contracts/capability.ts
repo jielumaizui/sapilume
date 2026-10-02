@@ -13,6 +13,13 @@ import { ActionExecutionSchema } from '../../../modules/action/action-execution-
 import { AnalysisResultSchema } from '../../../modules/action/analysis-result.js';
 import { ResultViewSpecSchema } from '../../../modules/action/result-view.js';
 import { ProblemSourceRefSchema, ProblemThreadSchema } from '../../../modules/cognition/problem-thread.js';
+import { LearningMethodRefSchema } from '../../../modules/evolution/learning-method-contract.js';
+import { LearningMethodComparisonViewSchema } from '../../../modules/evolution/learning-method-view.js';
+export { LearningMethodOpportunitySchema, LearningMethodSlotResultSchema } from '../../../modules/evolution/learning-method-view.js';
+export type { LearningMethodOpportunity } from '../../../modules/evolution/learning-method-view.js';
+export const LearningMethodActivationResultSchema = z
+  .object({ candidateId: z.string().uuid(), evaluationId: z.string().uuid(), slotRevision: z.number().int().positive() })
+  .strict();
 
 export type { ActionExecution } from '../../../modules/action/action-execution-contract.js';
 export type { ProblemSourceRef, ProblemThread } from '../../../modules/cognition/problem-thread.js';
@@ -86,6 +93,9 @@ export const CapabilityLearningViewSchema = z
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
     qualification: z.literal('UNQUALIFIED'),
+    outputRole: z.enum(['TASK_METHOD', 'LEARNING_METHOD']),
+    methodRef: LearningMethodRefSchema.nullable(),
+    learningMethod: LearningMethodComparisonViewSchema.nullable(),
     productChange: ProductChangeViewSchema.nullable(),
     preview: z
       .object({

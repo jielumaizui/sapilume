@@ -239,7 +239,7 @@ export class CapabilityTrialExecution {
               throw new Error('CAPABILITY_PROTOCOL_BUDGET_EXHAUSTED');
             this.dependencies.repository.reserveModelAttempt(
               {
-                ownerKind: 'ACTION_EVALUATION',
+                ownerKind: 'ACTION_EXECUTION',
                 attemptId,
                 workId: execution.executionId,
                 claimToken: claim.claimToken,
@@ -277,7 +277,7 @@ export class CapabilityTrialExecution {
     prepareModel: (claim, execution) =>
       this.dependencies.repository.transact(() => {
         if (this.binding(execution) === null) throw new Error('CAPABILITY_TRIAL_BINDING_INVALID');
-        const budget = this.dependencies.repository.modelCallBudget(execution.executionId, claim.claimToken, 1, Date.now(), 'ACTION_EVALUATION');
+        const budget = this.dependencies.repository.modelCallBudget(execution.executionId, claim.claimToken, 1, Date.now(), 'ACTION_EXECUTION');
         if (budget === 'CLAIM_STALE') throw new Error('ACTION_CLAIM_STALE');
         if (budget === 'READY') return true;
         this.dependencies.actions.parkModel(claim, budget, Date.now());

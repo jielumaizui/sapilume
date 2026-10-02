@@ -157,7 +157,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6 ca
     expect(preview).toMatchObject({ kind: 'BUILT', title: 'Synthetic evidence count', nodeCount: 3, programCount: 1 });
     expect(f.requests).toHaveLength(1);
     expect(f.requests[0]).toMatchObject({
-      promptVersion: 'CAPABILITY_BUILD_V3',
+      promptVersion: 'CAPABILITY_BUILD_V4',
       evidence: [{ quote: 'Synthetic training observation: values 3 and 5. No real user content.' }],
     });
     await expect(

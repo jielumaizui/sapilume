@@ -331,9 +331,9 @@ it('stops at the cumulative root computation limit without granting a child budg
   const work = f.core.stack.action.work('MAINTENANCE');
   await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
   // Fault injection into the recorded elapsed measurement tests the budget boundary, not wall-clock performance.
-  f.core.stack.db.exec(`CREATE TRIGGER exhaust_root_budget AFTER UPDATE OF measurements_json ON ac_execution_steps
-    WHEN NEW.node_id = 26 AND NEW.measurements_json IS NOT NULL
-    BEGIN UPDATE ac_execution_steps SET measurements_json = json_set(NEW.measurements_json,'$.elapsedMs',10000)
+  f.core.stack.db.exec(`CREATE TRIGGER exhaust_root_budget AFTER UPDATE OF compute_elapsed_ms ON ac_execution_steps
+    WHEN NEW.node_id = 26 AND NEW.compute_elapsed_ms IS NOT NULL
+    BEGIN UPDATE ac_execution_steps SET compute_elapsed_ms = 10000
       WHERE execution_id = NEW.execution_id AND node_id = NEW.node_id AND attempt_no = NEW.attempt_no; END`);
   const count = f.core.stack.db.get('SELECT count(*) AS count FROM dl_data_use_grants');
   const claim = work.claimDue(Date.now(), 1)[0]!;

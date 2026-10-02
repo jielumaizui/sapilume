@@ -1,6 +1,6 @@
-import { SqliteEvolutionRepositoryCapabilityWork } from './evolution-repository-capability-work.js';
+import { SqliteEvolutionRepositoryLearningMethod } from './evolution-repository-learning-method.js';
 
-export class SqliteEvolutionRepositoryRecovery extends SqliteEvolutionRepositoryCapabilityWork {
+export class SqliteEvolutionRepositoryRecovery extends SqliteEvolutionRepositoryLearningMethod {
   retireForRestore(nowMs: number): void {
     const deletedLearning = `SELECT DISTINCT learning.learning_attempt_id FROM ev_learning_attempts AS learning WHERE
       EXISTS (SELECT 1 FROM ev_learning_source_refs AS dependency LEFT JOIN se_sources AS source ON source.source_id = dependency.source_id

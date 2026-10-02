@@ -20,6 +20,9 @@ function detail(): CapabilityLearningView {
     createdAtMs: 1,
     updatedAtMs: 2,
     qualification: 'UNQUALIFIED',
+    outputRole: 'TASK_METHOD',
+    methodRef: null,
+    learningMethod: null,
     preview: null,
     productChange: {
       candidateId: crypto.randomUUID(),

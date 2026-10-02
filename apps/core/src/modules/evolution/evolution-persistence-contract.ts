@@ -739,6 +739,8 @@ export interface EvolutionRepository
       | 'CONFIGURE'
       | 'ACTIVATE'
       | 'CAPABILITY_ACTIVATE'
+      | 'LEARNING_METHOD_ACTIVATE'
+      | 'LEARNING_METHOD_ROLLBACK'
       | 'SHADOW_START'
       | 'SHADOW_CANCEL'
       | 'REQUALIFY'

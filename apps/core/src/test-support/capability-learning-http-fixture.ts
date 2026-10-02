@@ -6,6 +6,7 @@ import type { RunningCore } from '../composition/root.js';
 import type { ProblemSourceRef } from '../modules/cognition/problem-thread.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { CapabilityBuildRequest } from '../modules/evolution/capability-build-model.js';
+import type { LearningMethodBuildRequest } from '../modules/evolution/learning-method-model.js';
 import { readyProblemResult } from './capability-http-fixture.js';
 import { loopbackHttp } from './core-start-fixture.js';
 import { startJudgmentHttpFixture } from './judgment-http-fixture.js';
@@ -49,15 +50,21 @@ export async function startCapabilityLearningHttpFixture(
   cores: RunningCore[],
   build: (request: CapabilityBuildRequest) => Promise<unknown> = async () => syntheticCapabilityBuild(),
   builtUiDir?: string,
+  buildLearner?: (request: LearningMethodBuildRequest) => Promise<unknown>,
 ) {
   const requests: CapabilityBuildRequest[] = [];
+  const learnerRequests: LearningMethodBuildRequest[] = [];
   const transport: ModelTransport = async (_url, init) => {
     const body = JSON.parse(init.body) as { model: string; messages: { content: string }[]; response_format: { json_schema: { name: string } } };
     let result: unknown;
     if (body.response_format.json_schema.name === 'sapilume_cognition_interpretation_batch')
       result = JSON.parse(readFileSync(new URL('../../test-fixtures/cognition-model/valid-batch.json', import.meta.url), 'utf8'));
     else if (body.response_format.json_schema.name === 'sapilume_problem_analysis') result = { result: readyProblemResult };
-    else {
+    else if (body.response_format.json_schema.name === 'sapilume_learning_method_build' && buildLearner !== undefined) {
+      const request = JSON.parse(body.messages[1]!.content) as LearningMethodBuildRequest;
+      learnerRequests.push(request);
+      result = { result: await buildLearner(request) };
+    } else {
       if (body.response_format.json_schema.name !== 'sapilume_capability_build') throw new Error('Unexpected model purpose');
       const request = JSON.parse(body.messages[1]!.content) as CapabilityBuildRequest;
       requests.push(request);
@@ -150,5 +157,5 @@ export async function startCapabilityLearningHttpFixture(
       }
     }
   };
-  return { ...fixture, transport, active, remoteGrant, requests, post, create, learn, read, generate, train };
+  return { ...fixture, transport, active, remoteGrant, requests, learnerRequests, post, create, learn, read, generate, train };
 }

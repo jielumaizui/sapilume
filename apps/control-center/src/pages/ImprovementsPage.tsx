@@ -1,4 +1,5 @@
 import { CapabilityLearningDetail } from './CapabilityLearningDetail';
+import { LearningMethodPanel } from './LearningMethodPanel';
 import type {
   EvolutionEvaluationCreateCommand,
   EvolutionEvaluationDetailResponse,
@@ -297,6 +298,7 @@ function ImprovementsSessionPage({ eyebrow, title, displayTitle, linkedEvaluatio
     <div className={primitives.pageStack} data-page-stack>
       <PageHeader eyebrow={eyebrow} title={title} displayTitle={displayTitle} description={label('description')} />
       {learningId === null ? null : <CapabilityLearningDetail key={learningId} id={learningId} locale={locale} />}
+      <LearningMethodPanel locale={locale} epoch={refreshEpoch} />
       {loading && overview === null ? <p role="status">{label('loading')}</p> : null}
       {loadError ? (
         <p role="alert">

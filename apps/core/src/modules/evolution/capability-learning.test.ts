@@ -91,7 +91,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02
     });
     expect(() => db.run("UPDATE ev_capability_bodies SET manifest_json = '{}' WHERE content_state = 'AVAILABLE'")).toThrow();
     expect(f.requests[0]).toMatchObject({
-      promptVersion: 'CAPABILITY_BUILD_V3',
+      promptVersion: 'CAPABILITY_BUILD_V4',
       question: problem.question,
       evidence: [{ role: 'USER', quote: problem.question }],
     });

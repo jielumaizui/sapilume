@@ -1,22 +1,28 @@
 import { z } from 'zod';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { ActionMethodPort } from '../action/action-method-port.js';
-import type { FrozenInputCut } from '../action/action-persistence-port.js';
+import type { FrozenInputCut, FrozenActionExecution } from '../action/action-persistence-port.js';
 import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
 import { CAPABILITY_BUILD_PROMPT_VERSION, type CapabilityBuildModelPort } from './capability-build-model.js';
 import type { CapabilityRevision } from './capability-revision.js';
+import type { LearningMethodRef } from './learning-method-contract.js';
 import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-persistence-contract.js';
 
 export const CapabilityLearningCommandSchema = z
   .object({
     requestId: z.string().min(1).max(128),
-    evaluationWindowDays: z.number().int().min(1).max(90).default(30),
+    evaluationWindowDays: z.number().int().min(1).max(3650).default(30),
     target: z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('USER_REQUEST'), problemId: z.string().uuid(), goalEvidenceRefs: z.array(ProblemSourceRefSchema).min(1).max(20) }).strict(),
+      z.object({ kind: z.literal('LEARNING_METHOD'), problemId: z.string().uuid(), goalEvidenceRefs: z.array(ProblemSourceRefSchema).min(1).max(20) }).strict(),
       z.object({ kind: z.literal('GAP_REF'), gapId: z.string().uuid(), expectedRevision: z.number().int().positive() }).strict(),
     ]),
   })
-  .strict();
+  .strict()
+  .superRefine((value, context) => {
+    if (value.target.kind !== 'LEARNING_METHOD' && value.evaluationWindowDays > 90)
+      context.addIssue({ code: 'custom', message: 'task evaluation window exceeds 90 days' });
+  });
 export type CapabilityLearningCommand = z.infer<typeof CapabilityLearningCommandSchema>;
 export const CapabilityBuildSnapshotSchema = z
   .object({
@@ -39,7 +45,13 @@ export interface CapabilityBuildAccess {
   readonly isCurrent: () => boolean;
 }
 export type LearningState = 'BUILDING' | 'TRAINING' | 'PREVIEW_READY' | 'REJECTED' | 'FAILED' | 'INVALIDATED' | 'CANCELLED' | 'INTERRUPTED_UNKNOWN';
+export function capabilityLearningFailureCode(value: string): string {
+  return /^[A-Z][A-Z0-9_]{0,63}$/u.test(value) ? value : 'CAPABILITY_BUILD_FAILED';
+}
 export interface LearningAttempt {
+  readonly outputRole: CapabilityRevision['role'];
+  readonly orchestratorEvaluationId: string | null;
+  readonly comparison: { readonly phase: 'TRAINING' | 'VERIFICATION'; readonly ordinal: number } | null;
   readonly learningAttemptId: string;
   readonly rootLearningAttemptId: string;
   readonly authorizationOperationId: string;
@@ -57,6 +69,7 @@ export interface LearningAttempt {
   readonly inputCut: FrozenInputCut;
   readonly inputCutDigest: string;
   readonly modelSnapshot: CapabilityBuildSnapshot;
+  readonly methodRef: LearningMethodRef | null;
   readonly permissionId: string;
   readonly permissionGeneration: number;
   readonly state: LearningState;
@@ -69,6 +82,10 @@ export interface LearningAttempt {
   readonly updatedAtMs: number;
 }
 export interface LearningPermit {
+  readonly kind: 'CANDIDATE' | 'LEARNER';
+  readonly parentExecutionId: string | null;
+  readonly caseId: string | null;
+  readonly inputJson: string | null;
   readonly permitId: string;
   readonly executionId: string;
   readonly capabilityRevisionId: string;
@@ -77,6 +94,16 @@ export interface LearningPermit {
   readonly learningAttempt: LearningAttempt;
   readonly revision: CapabilityRevision | null;
   readonly digest: string;
+}
+export interface LearningTrainingChild {
+  readonly executionId: string;
+  readonly candidateId: string;
+  readonly caseId: string | null;
+  readonly ordinal: number;
+  readonly state: import('../action/action-execution-contract.js').ActionExecution['state'];
+  readonly outputJson: string | null;
+  readonly failureCode: string | null;
+  readonly elapsedMs: number | null;
 }
 export interface CapabilityLearningRepository {
   readonly productChanges: {
@@ -88,15 +115,39 @@ export interface CapabilityLearningRepository {
   transact<T>(work: () => T): T;
   restoreEpoch(): number;
   programme(userId: string): string;
-  hasActiveLearning(userId: string): boolean;
+  learningMethodFacts(userId: string): readonly import('./learning-method-facts.js').LearningMethodFact[];
+  learningRootUsage(rootId: string): { modelCalls: number; tokens: number | null; elapsedMs: number };
+  learningMethodProtocol(evaluationId: string): import('./learning-method-protocol.js').LearningMethodProtocol | null;
+  hasActiveLearning(userId: string, outerId?: string | null): boolean;
   findRequest(userId: string, callerKey: string, requestId: string): LearningAttempt | null;
   find(learningAttemptId: string): LearningAttempt | null;
   findLatest(learningAttemptId: string): LearningAttempt | null;
   findForEvaluation(evaluationId: string): LearningAttempt | null;
   storedRevision(candidateId: string | null): CapabilityRevision | null;
   buildUsageKnown(learningAttemptId: string): boolean;
-  accept(input: Omit<LearningAttempt, 'state' | 'revision' | 'candidateId' | 'executionId' | 'reasonCode' | 'explanation' | 'updatedAtMs'>): LearningAttempt;
+  accept(
+    input: Omit<
+      LearningAttempt,
+      | 'state'
+      | 'revision'
+      | 'candidateId'
+      | 'executionId'
+      | 'reasonCode'
+      | 'explanation'
+      | 'updatedAtMs'
+      | 'methodRef'
+      | 'outputRole'
+      | 'orchestratorEvaluationId'
+      | 'comparison'
+    > & {
+      readonly methodRef: LearningMethodRef;
+      readonly outputRole?: CapabilityRevision['role'];
+      readonly orchestratorEvaluationId?: string | null;
+      readonly comparison?: LearningAttempt['comparison'];
+    },
+  ): LearningAttempt;
   protocolCurrent(evaluationId: string | null, nowMs: number): boolean;
+  invalidateComparison(evaluationId: string, reasonCode: string): readonly string[];
   protocolCapabilityId(evaluationId: string | null): string | null;
   protocolProblemClass(evaluationId: string | null): string | null;
   protocolModelBudget(evaluationId: string | null, timeoutMs: number): boolean;
@@ -109,6 +160,29 @@ export interface CapabilityLearningRepository {
   settleBuild(claim: OwnerWorkClaim, state: 'REJECTED' | 'FAILED', code: string, explanation: string | null): void;
   failClaim(claim: OwnerWorkClaim, code: string): void;
   publishRevision(claim: OwnerWorkClaim, revision: CapabilityRevision): void;
+  queueLearningMethod(claim: OwnerWorkClaim, candidateId: string): void;
+  startLearner(
+    claim: OwnerWorkClaim,
+    revision: Extract<CapabilityRevision, { role: 'LEARNING_METHOD' }>,
+    grant: { permissionId: string; generation: number },
+    executionId: string,
+  ): void;
+  publishLearnerCandidate(execution: FrozenActionExecution, revision: Extract<CapabilityRevision, { role: 'TASK_METHOD' }>): void;
+  learnerChildren(executionId: string, nodeId: number): readonly LearningTrainingChild[];
+  issueLearnerTrial(
+    input: Parameters<CapabilityLearningRepository['issueTraining']>[0] & {
+      parentExecutionId: string;
+      parentNodeId: number;
+      caseId: string | null;
+      ordinal: number;
+      inputJson: string;
+    },
+  ): void;
+  parkLearner(claim: OwnerWorkClaim): void;
+  finishLearner(execution: FrozenActionExecution, candidateId: string): void;
+  reserveLearnerEffect(claim: OwnerWorkClaim, attemptId: string, inputDigest: string): void;
+  sendLearnerEffect(claim: OwnerWorkClaim, attemptId: string): void;
+  learnerClaimCurrent(claim: OwnerWorkClaim, learningAttemptId: string): boolean;
   issueTraining(input: {
     learningAttempt: LearningAttempt;
     revision: CapabilityRevision;
@@ -121,7 +195,7 @@ export interface CapabilityLearningRepository {
   artifactOutput(executionId: string, nodeId: number): string | null;
   recordArtifact(input: Parameters<ActionMethodPort['record']>[0]): string;
   finishTraining(executionId: string): void;
-  failTraining(executionId: string, code: string): void;
+  failTraining(executionId: string, code: string): readonly string[];
   cancel(
     learningAttemptId: string,
     userId: string,

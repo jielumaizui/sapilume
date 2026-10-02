@@ -57,12 +57,16 @@ describe('P6 capability slots and preserved legacy choice', () => {
     const beforeCandidates = db.all('SELECT * FROM ev_candidates ORDER BY candidate_id');
     const beforeEvaluations = db.all<Record<string, unknown>>('SELECT * FROM ev_evaluations ORDER BY evaluation_id');
     const oldPolicy = db.get<Record<string, unknown>>('SELECT * FROM ev_policy_state');
-    expect(runMigrations(db, defaultMigrationsDir).at(-1)).toBe(58);
+    expect(runMigrations(db, defaultMigrationsDir).at(-1)).toBe(59);
     expect(db.all('SELECT * FROM ev_candidates ORDER BY candidate_id')).toEqual(beforeCandidates);
     expect(db.all<Record<string, unknown>>('SELECT * FROM ev_evaluations ORDER BY evaluation_id')).toEqual(
-      beforeEvaluations.map((row) => ({ ...row, retention_class: 'MATERIALIZED' })),
+      beforeEvaluations.map((row) => ({ ...row, retention_class: 'MATERIALIZED', execution_role: 'LEAF' })),
     );
-    expect(db.get('SELECT * FROM ev_policy_state')).toEqual({ ...oldPolicy, slot_kind: 'BEHAVIOR_POLICY', slot_id: 'default' });
+    expect(db.get("SELECT * FROM ev_policy_state WHERE slot_kind = 'BEHAVIOR_POLICY'")).toEqual({
+      ...oldPolicy,
+      slot_kind: 'BEHAVIOR_POLICY',
+      slot_id: 'default',
+    });
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(new AutonomyPolicy(new SqliteConfigurationRepository(db)).readEffective()).toEqual({
       mode: value === '1' ? 'BOUNDED_AUTO' : 'ARRANGE_ONLY',
@@ -76,7 +80,12 @@ describe('P6 capability slots and preserved legacy choice', () => {
       db.run("INSERT INTO ev_policy_state (programme_id, slot_kind, slot_id, updated_at_ms) VALUES ('programme', 'BEHAVIOR_POLICY', 'other', 1)"),
     ).toThrow();
     db.run("INSERT INTO ev_policy_state (programme_id, slot_kind, slot_id, updated_at_ms) VALUES ('programme', 'TASK_CAPABILITY', 'capability', 1)");
-    expect(db.get('SELECT count(*) AS count FROM ev_policy_state')).toEqual({ count: 2 });
+    expect(db.get('SELECT count(*) AS count FROM ev_policy_state')).toEqual({ count: 3 });
+    expect(db.get("SELECT state,active_candidate_id,active_evaluation_id FROM ev_policy_state WHERE slot_kind = 'LEARNING_METHOD'")).toEqual({
+      state: 'BASELINE',
+      active_candidate_id: null,
+      active_evaluation_id: null,
+    });
   });
 
   it('rolls back choice migration and slots together when metadata publication fails', () => {

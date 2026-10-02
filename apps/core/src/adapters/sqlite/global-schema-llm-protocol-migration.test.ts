@@ -37,7 +37,7 @@ it('upgrades populated profiles without changing identity, activation references
   db.run('INSERT INTO ct_model_route_inflight VALUES (?, ?, ?, ?)', 'pending-exposure', profile.profileId, 7, 1);
   const before = db.all('SELECT * FROM uc_cognition_model_profiles');
   const triggers = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name");
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53, 54, 55, 56, 57, 58]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53, 54, 55, 56, 57, 58, 59]);
   expect(repository.findProfileById(profile.profileId)).toEqual(profile);
   expect(db.all('SELECT * FROM uc_cognition_model_profiles')).toEqual(before);
   expect(db.all("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).toEqual(
@@ -51,6 +51,10 @@ it('upgrades populated profiles without changing identity, activation references
         'ev_training_permits_immutable',
         'ev_learning_root_required',
         'ev_learning_root_immutable',
+        'ev_learning_method_ref_immutable',
+        'ev_learning_comparison_identity_immutable',
+        'ev_learning_outer_protocol_immutable',
+        'ev_training_input_immutable',
         'ev_capability_protocol_immutable',
         'ev_capability_case_seen_group',
         'ev_capability_case_identity_immutable',

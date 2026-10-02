@@ -22,7 +22,7 @@ export const CapabilityProtocolSchema = z
     candidateOrdinal: z.number().int().min(1).max(3),
     problemClass: z.string().min(1).max(240),
     datasetId: z.literal('CHANGE_ANALYSIS_DATASET_V1'),
-    generatorVersion: z.literal('CHANGE_ANALYSIS_CASES_V1'),
+    generatorVersion: z.enum(['CHANGE_ANALYSIS_CASES_V1', 'CHANGE_ANALYSIS_COMPARISON_CASES_V1']),
     generatorSeed: z.number().int().min(1).max(0xffffffff),
     bootstrapSeed: z.number().int().min(1).max(0xffffffff),
     criterion: z.literal('CHANGE_ANALYSIS_ORACLE_V1'),
@@ -34,6 +34,16 @@ export const CapabilityProtocolSchema = z
     selectorVersion: Identity,
     promptVersion: Identity,
     initialLibrary: z.array(z.object({ capabilityId: z.string().uuid(), revisionId: z.string().uuid(), digest: Digest }).strict()).max(12),
+    comparison: z
+      .object({
+        outerEvaluationId: z.string().uuid(),
+        phase: z.enum(['TRAINING', 'VERIFICATION']),
+        ordinal: z.number().int().min(0).max(23),
+        family: z.enum(['TIME_ALIGNMENT', 'UNIT_CONVERSION', 'GROUP_MIXTURE']),
+        goal: z.string().min(1).max(4000),
+      })
+      .strict()
+      .optional(),
     repeats: z
       .object({
         A: z.union([z.literal(1), z.literal(3)]),
@@ -145,7 +155,7 @@ export function protocolRandom(seed: number): () => number {
 }
 
 const average = (values: readonly number[]) => values.reduce((sum, value) => sum + value, 0) / values.length;
-function pairedInterval(left: readonly number[], right: readonly number[], seed: number): readonly [number, number] {
+export function pairedBootstrapInterval(left: readonly number[], right: readonly number[], seed: number): readonly [number, number] {
   const random = protocolRandom(seed);
   const differences = left.map((value, index) => value - right[index]!);
   const samples: number[] = [];
@@ -196,8 +206,8 @@ export function assessCapabilityProtocol(protocol: CapabilityProtocol, cases: re
   const a = scores(verification, 'A'),
     b = scores(verification, 'B'),
     c = scores(verification, 'C');
-  const intervalA = pairedInterval(c, a, protocol.bootstrapSeed),
-    intervalB = pairedInterval(c, b, protocol.bootstrapSeed);
+  const intervalA = pairedBootstrapInterval(c, a, protocol.bootstrapSeed),
+    intervalB = pairedBootstrapInterval(c, b, protocol.bootstrapSeed);
   const confirmationPasses = scores(confirmation, 'C').filter((score) => score >= 0.8).length;
   const metrics = {
     verificationGroups: 20,

@@ -14,25 +14,16 @@ const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
 
-function version21Repository() {
+function version21Database() {
   const migrations = temporaryDirectory();
   for (const name of readdirSync(defaultMigrationsDir).filter((entry) => entry.endsWith('.sql') && entry.slice(0, 4) <= '0021')) {
     copyFileSync(join(defaultMigrationsDir, name), join(migrations, name));
   }
   const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
   expect(runMigrations(database, migrations)).toHaveLength(21);
-  const repository = new SqliteCognitionRepository(database, new ReadModelStore(database));
-  repository.insertTrigger({
-    triggerId: 'trigger-1',
-    kind: 'EXPLICIT_COMMAND',
-    sourceRevisionId: null,
-    observedDeletionGeneration: 0,
-    processorVersion: 'receipt-binding-v1',
-    priority: 1,
-    createdAtMs: 1,
-    requestIdFingerprint: null,
-    subjectKey: null,
-  });
+  database.run(`INSERT INTO cg_triggers
+    (trigger_id,kind,observed_deletion_generation,processor_version,priority,created_at_ms)
+    VALUES ('trigger-1','EXPLICIT_COMMAND',0,'receipt-binding-v1',1,1)`);
   for (const operationId of ['operation-1', 'operation-2']) {
     database.run(
       `INSERT INTO cg_operations (
@@ -45,7 +36,7 @@ function version21Repository() {
       `claim-${operationId}`,
     );
   }
-  return { database, repository };
+  return database;
 }
 
 function insertVersion21ModelCall(database: ReturnType<typeof databaseAt>, modelCallId: string, operationId: string): void {
@@ -205,7 +196,7 @@ describe('migration 0022 Cognition model receipt binding', () => {
   });
 
   it('fails closed instead of legitimizing replayed operation rounds', () => {
-    const { database } = version21Repository();
+    const database = version21Database();
     insertVersion21ModelCall(database, 'call-1', 'operation-1');
     insertVersion21ModelCall(database, 'call-replay', 'operation-1');
 
@@ -220,7 +211,7 @@ describe('migration 0022 Cognition model receipt binding', () => {
   });
 
   it('fails closed on a foreign interpretation receipt before publishing version 22', () => {
-    const { database } = version21Repository();
+    const database = version21Database();
     insertVersion21ModelCall(database, 'call-1', 'operation-1');
     database.run(
       `INSERT INTO cg_interpretations (

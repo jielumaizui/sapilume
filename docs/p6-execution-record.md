@@ -1,12 +1,12 @@
 # P6 施工执行记录
 
-> 当前执行投影：`P6_05_IMPLEMENTED / P6_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0058 / CONNECTOR_V16`
+> 当前执行投影：`P6_06_IMPLEMENTED / P6_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0059 / CONNECTOR_V16`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_05_IMPLEMENTED","nextSlice":"P6_06_NOT_STARTED","migrationRange":"0001-0058","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_06_IMPLEMENTED","nextSlice":"P6_07_NOT_STARTED","migrationRange":"0001-0059","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
-状态：`P6_05_IMPLEMENTED / P6_06_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+状态：`P6_06_IMPLEMENTED / P6_07_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
 
 
 ## P6-02A 开工边界（2026-10-02）
@@ -573,3 +573,76 @@ P6-05只签本地工程IMPLEMENTED，P6-06/07尚未施工。当前安装模型pr
 
 
 首次05跨仓standing的47合同测试为46 PASS/1 Windows条件SKIP，但当前投影检查返回两错：本记录页头文本/结构化block仍为04。统一同步本记录原页头三处当前字段，历史段落保持；未改产品行为或重跑无关门。未推送的本片提交更新后重新绑定蓝图精确commit/tree/record SHA，不能沿用旧记录hash。
+
+
+## P6-06 开工边界（2026-10-03）
+
+输入产品`6b490da51ce6cccc0858b5846eb3f93ce1c1ff85`/tree`1b3838d64f2c60911ced2ed9b9b0ecb8e5d51411`、蓝图`e6ebe3bc6123524c62b09ddebbf1e4da3bdcd1af`/tree`9f4cbd19134e963a4978ba0a01c68eb647ab9141`。05两仓干净、跨仓standing46 PASS/1 Windows条件SKIP及336项完整性通过。主产品HEAD仍`64fb3b0d`。开工前重读计划§11及设计§8/20.4，对照原EV learning/protocol/work/fee、Action methods/step及数据库约束。
+
+本片按顺序沿原owner收集三独立已结算attempt事实、加入LEARNING_METHOD role/default slot与内部submit_candidate/run_training_trial、让下一真实构建pin BUILTIN_LEARNER或不可变LEARNED方法并运行实际程序/分支；保护外层固定oracle，24个串行leaf独立初始库/反馈/资产，ORCHESTRATOR不占leaf槽且只允许一个，等待时释放claim/lane。最窄真实T04/T11行为先验；完整P4/P5 EV、数据隔离/预算/回退及M10关联退出，完整根门留07。没有新权限或可自改evaluator的接口。
+
+必须删除：原构建入口不读取methodRef的硬编码派发、只支持TASK_METHOD的manifest/slot假设和跨arm/gap读当前全局库的入口；新consumer接管时同片删除原路径，不增加第二EV、Action、费用或调度状态机。现役每attempt唯一training permit与active OFFLINE排他约束必须在真实learner/子任务首个consumer中原位迁移，不能以外层等待绕过。
+
+当前仍为施工中；0059是首个真实methodRef consumer的工作树迁移，未签06退出。模型profile配置为空，正式L3收益EVIDENCE_UNAVAILABLE，本地合成模型和真实QuickJS只证明机制与实际路径，不代签学习收益。
+
+
+### 06固定producer引用首组（施工中）
+
+原LearningAttempt在受理前pin build-time BUILTIN_LEARNER身份及版本/digest，重试继承相同pin；SQL引用不可变，旧历史缺字段保留NULL而不猜测或补资格。新caller参数不能自选内部methodRef。三个独立USER请求经原EV真实接受、合成provider物理transport与原费用owner结算为INSUFFICIENT_INPUT；它们是三个不同root的实际工程尝试，不能代签三次真实模型学习收益。
+
+新pin/原构建/有界修订/exact evidence四文件19 PASS，Core build及顺序运行的四套strict types PASS。首次types收齐一处测试父记录nullable引用，增加明确非空检查后沿原pin复制；一次并发build/types导致15个dist import暂时缺失为INVALID_PREREQUISITE，未改代码绕过，build完成后顺序复验通过。相关日志pinned-learner-first/build/types-sequential-45保留。
+
+LEARNING_METHOD role、typed内部节点、L3外层/leaf组织与M10尚未落地，不能以固定引用或三条合成尝试声明06完成；当前0059还在同片施工，restore分类/当前schema消费者及关联退出将在实际consumer齐全后一起更新。
+
+
+### P6-06 实际流程与生命周期施工进展（2026-10-03，未退出）
+
+上下文46—48：沿原Action owner执行不可变LEARNING_METHOD程序，实际预检、TRAINING子执行与失败后前向修订已接入；submit_candidate/run_training_trial只在内部学习端口，选用者提交精确candidate/digest。生产方法固定至三候选，learner最多12个前向节点；原EV物理模型账保存Action构建费用。自动引用读取由原EV资格、独立slot及UC/DL授权判定，删除旧的宽松SQL引用读取。比较输入的时间/单位/群组条件实际改变所有8/20/10 case的结构；比较生成器单独冻结版本，旧普通生成器保持原身份。
+
+保护oracle不能更新。47的生成测试非法改写CONFIRMATION oracle，被原不可变trigger拒绝；修正测试以实际保护case/label检查真实模型请求隔离。48的两项合成启用fixture错误假设slot revision=1，改用原owner实际baseline revision=0。最终48 Core构建、strict测试类型检查PASS，7文件45测试PASS，见 `/tmp/sapilume-p6-06-protected-owner-{build,tests,test-types}-48.log`。这仅证明工程机制。
+
+上下文49：物理调用聚合改为按owner关联的唯一调用行计数，未知compute保留reservation；原canUseValidated、Source、schema/runtime/model/prompt与精确DL grant控制后续方法pin。取消外层比较和协议失效沿原学习/Action owner有界停止在途child；外层结束后的child不能发送新效应。ORCHESTRATOR的等待释放原work claim，过期可在busy child时取得claim并停止child。冻结worst-case需要91个已有EV materialized槽，容量和预算窗口不足都保存EVIDENCE_UNAVAILABLE，不提高100槽上限、每日调用额度或比较阈值。训练gap与六个独立新gap身份分开冻结。
+
+49新增页面、严格公共DTO与原HTTP命令：真实结算尝试数、预算等待、已完成训练/24比较、未知token、资格/启用和learner slot回退。用户目标先保存exact USER Source，再发起流程改进。浏览器契约意外引入Core哈希计算导致Vite构建失败，根因通过纯引用契约与Core哈希计算分离修复。页面构建和bundle gate 7/7 PASS，startup gzip142489 <=143360；UI三文件7测试PASS，原tsconfig完整类型检查PASS。新增迁移保留与失败回滚以及三profile实际算术检查，Core九文件59测试PASS，strict测试类型检查PASS；日志 `/tmp/sapilume-p6-06-lifecycle-view-tests-49.log`、`/tmp/sapilume-p6-06-ui-tests-49.log`、`/tmp/sapilume-p6-06-ui-build-49c.log`。
+
+实际L3入口四项首轮均被strict gap contract拒绝：比较consumer错传含sourceGeneration的lineage Ref给ProblemSourceRef，现只传exact source/revision/span三字段。修复后M10的真实前组资产隔离、取消与过期三项行为PASS；完整6+24组织单项运行217秒后FAIL，外部错误文本超出原64字节reason_code且遮蔽首个错误。现原failClaim统一持有machine code，异常文本不成为公开reason code；后续重验将记录原异常并继续查明。子协议直接继承外层absolute validUntilMs，避免浮点天数往返与生命周期漂移。此FAIL未改签PASS。
+
+0059没有新增表；restore分类仍213表，已有owner的index/trigger总对象为306，旧295计数对应58。首轮分类8项7PASS/1旧计数FAIL，正在按真实schema更新及重验。全量EV回归、M10实际源码mutation、生命周期/恢复/预算剩余项和切片退出尚未完成；未提交C7/B8，06/07 standing保持未退出，根门未提前运行。当前无实际模型profile，因此真实收益、20% token实证、自然日/100任务均未签收。
+
+
+## P6-06 审核与本地工程退出（2026-10-03）
+
+本片在C6 `6b490da51ce6cccc0858b5846eb3f93ce1c1ff85`、B7 `e6ebe3bc6123524c62b09ddebbf1e4da3bdcd1af`输入上完成T04/T11与原EV/Action、数据隔离、预算、生命周期和回退关联分母。0059在原表加入LEARNING_METHOD及ORCHESTRATOR/LEAF、immutable methodRef/训练输入/比较绑定；没有第二业务owner或新表。
+
+### 收齐的失败与原位根修
+
+完整比较第一次外部错误被reason_code长度遮蔽；机器错误码归原failClaim。保留实际错误后查明GROUP_MIXTURE修订输入同时带完整八例与完整八例反馈，越过实际模型16000 token限制；原producer在完整八例反馈时以反馈提供修订材料，删除重复训练输入，保留全部实际输入/期望/错误，build prompt冻结V4。无反馈或不完整反馈仍带完整训练cut；未缩小独立评价分母。
+
+生成阶段生命周期五项收齐后，原publishRevision接管TASK和LEARNING_METHOD accepted body；删除特殊publishLearningMethod writer。SENT撤权仍结算已花费和已接受body，但原evidence复查阻止下一步；取消/删除不复活，未知费用保持未知。最后完整比较发现rollback首次/重放JSON键顺序不一致，原结果序列化一次并原样重放。
+
+当前schema整组40文件首轮14项失败集中于五文件的59版本、learner slot语义、portable metadata及旧21迁移fixture误用当前Cognition reader；按实际版本/角色更新消费者，历史定点rollback保留，旧21触发器直接用当时schema验。未加入生产fallback或删除断言。工程串联按真实CHANGE_EXPLANATION_V1域建立gap。
+
+源码质量首轮12问题与lint依赖问题收齐后，原repository命令参数引用既有合同、原长SQL按可读行排布、实际query身份控制页面刷新。浏览器发现320px/200%字号textarea过小，原全局表单样式统一包括textarea并保留42px门槛。独立seed生成以有限31项冲突检查代替随机重试while，保持非零与全组唯一。
+
+### 最终关联验证事实
+
+| 分母 | 最终事实及日志 |
+| --- | --- |
+| 实际完整比较与next consumer | learning-method-comparison四项全部PASS；6训练+24独立root，每leaf完整8/20/10 L2，保护oracle、真实QuickJS learner程序、原HTTP激活、下一真实构建pin及幂等回退；`/tmp/sapilume-p6-06-comparison-lifecycle-50b.log`。同次四文件批次EXIT1来自portable旧58断言，后续已根修；不把该批次签EXIT0 |
+| 完整EV关联回归 | 34文件143 PASS/EXIT0，`/tmp/sapilume-p6-06-evolution-associated-final-50.log`；重型完整比较另列 |
+| 原P4/P5及恢复生命周期 | 17文件149 PASS/8平台条件SKIP，`/tmp/sapilume-p6-06-evolution-lifecycle-associated-50.log` |
+| 完整关联schema/portable/materialization | 40文件121 PASS/6历史或平台条件SKIP，EXIT0；`/tmp/sapilume-p6-06-schema-associated-final-50.log`；六修复文件36 PASS见schema-repair-50c |
+| M10实际源码mutation | 实际跨group读资产mutant被行为断言杀死，原目标还原；`/tmp/sapilume-p6-06-m10-final-50b.log`；patch SHA645c040d7d28a4cb2ee9faa45344ba237297ec64574fb6a1dd66d80528cea38b |
+| 页面/UI与严格类型 | UI三文件7 PASS；Core测试、Control Center完整tsconfig及E2E strict types EXIT0，final-50日志 |
+| 实际浏览器 | 新流程请求、诚实EVIDENCE_UNAVAILABLE/24分母、无启用、320px/200%字号、axe及layout：1 PASS；`/tmp/sapilume-p6-06-learner-browser-final-50b.log`；test-results/p6-06-learning-method-unavailable.png |
+| 最后有限seed及当前合同回归 | fresh Core build后五文件33 PASS；`/tmp/sapilume-p6-06-core-build-final-51.log`、`/tmp/sapilume-p6-06-last-focused-51.log` |
+| 最终质量与体积 | 113关联源码format/lint/source quality零问题；diff无空白错；final-50日志。Control Center startup gzip142492<=143360；8原bundle gate PASS，ui-build-final-50 |
+| restore分类 | 213 table/view、306所属index/trigger；原分类consumer/schema整组通过，历史58分类保持历史身份 |
+
+完整比较中的MOCK_SCORER_ENGINEERING_ONLY只签本地编排与真实程序机制，不能签正式L2/L3、20%收益或天然可用的learner。真实模型profile未配置，当前原预算与默认30日窗口不足时保存EVIDENCE_UNAVAILABLE，旧learner继续。所有arm/gap/repeat各自冻结初始库、seed与资产；失败/未知在完整分母内。原物理费用聚合按唯一调用行，已花费不退款、unknown不记零。
+
+### 删除与退出边界
+
+删除原不读取methodRef的构建派发、只认TASK的默认slot假设及特殊learner body writer；新consumer统一经过原publishRevision和Action方法端口。普通TASK不能调用内部submit/training。初始库按outer/leaf绑定读取，前group资产不能成为后group输入；没有双读、兼容writer或默认全局资产fallback。数据库immutable绑定与typed端口共同保护外层oracle，Source删除/撤权/restore沿原owner清正文而保留已消费身份和费用。
+
+本片06签IMPLEMENTED，下一片07执行完整工程、性能与精确Mac平台分母。初始T12大数据/完整runtime/UI性能及P6现役平台runner扩展将在07完成并验证，不用本片局部门代签。真实模型、真实用户内容及14自然日/100任务仍EVIDENCE_UNAVAILABLE，Windows按用户本机豁免。主产品仍64fb3b0d，未push/cutover/release。

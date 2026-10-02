@@ -61,7 +61,7 @@ it('MOCK_SCORER_ENGINEERING_ONLY: follows diagnosed gap, generation, all frozen 
     }),
   });
   for (let group = 0; group < 3; group += 1) {
-    const problem = await f.create();
+    const problem = await f.create([], 'CHANGE_EXPLANATION_V1');
     const task = commands.acceptTask('WORKSHOP', { requestId: randomUUID(), problemId: problem.problemId, inputRefs: [], method: 'BASELINE' });
     for (let pass = 0; pass < 6; pass += 1) await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE', 'MODEL'] });
     const current = commands.readProblem(problem.problemId)!;

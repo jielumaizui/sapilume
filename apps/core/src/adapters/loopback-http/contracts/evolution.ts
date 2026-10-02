@@ -299,6 +299,7 @@ export const EvolutionOverviewResponseSchema = z
         'IMPROVEMENT_NUDGE_V1',
         'DECISION_SUPPORT_DELIVERY_V1',
         'TASK_CAPABILITY_V1',
+        'LEARNING_METHOD_V1',
       ])
       .nullable(),
     routeRequalification: z
@@ -399,6 +400,7 @@ export const EvolutionEvaluationDetailResponseSchema = z
           'IMPROVEMENT_NUDGE_V1',
           'DECISION_SUPPORT_DELIVERY_V1',
           'TASK_CAPABILITY_V1',
+          'LEARNING_METHOD_V1',
         ]),
         state: z.string(),
         mode: z.enum(['OFFLINE', 'SHADOW']),

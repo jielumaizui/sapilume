@@ -1,6 +1,6 @@
 export interface EvolutionAttemptIdentity {
   readonly attemptId: string;
-  readonly ownerKind: 'EV_WORK' | 'ACTION_EVALUATION';
+  readonly ownerKind: 'EV_WORK' | 'ACTION_EXECUTION';
   readonly workId: string;
   readonly claimToken: string;
   readonly unitKey: string;

@@ -1,6 +1,11 @@
 import type { LearningAttempt } from '../../modules/evolution/capability-learning-contract.js';
+import { LearningMethodRefSchema } from '../../modules/evolution/learning-method-contract.js';
 
 export interface CapabilityLearningRow {
+  output_role: LearningAttempt['outputRole'];
+  orchestrator_evaluation_id: string | null;
+  comparison_phase: 'TRAINING' | 'VERIFICATION' | null;
+  comparison_ordinal: number | null;
   learning_attempt_id: string;
   root_learning_attempt_id: string;
   authorization_operation_id: string;
@@ -18,6 +23,7 @@ export interface CapabilityLearningRow {
   input_cut_digest: string;
   lineage_refs_json: string;
   model_snapshot_json: string;
+  method_ref_json: string | null;
   permission_id: string;
   permission_generation: number;
   state: LearningAttempt['state'];
@@ -31,6 +37,9 @@ export interface CapabilityLearningRow {
 }
 export function decodeCapabilityLearningRow(row: CapabilityLearningRow): LearningAttempt {
   return {
+    outputRole: row.output_role,
+    orchestratorEvaluationId: row.orchestrator_evaluation_id,
+    comparison: row.comparison_phase === null || row.comparison_ordinal === null ? null : { phase: row.comparison_phase, ordinal: row.comparison_ordinal },
     learningAttemptId: row.learning_attempt_id,
     rootLearningAttemptId: row.root_learning_attempt_id,
     authorizationOperationId: row.authorization_operation_id,
@@ -48,6 +57,7 @@ export function decodeCapabilityLearningRow(row: CapabilityLearningRow): Learnin
     inputCut: JSON.parse(row.input_cut_json) as LearningAttempt['inputCut'],
     inputCutDigest: row.input_cut_digest,
     modelSnapshot: JSON.parse(row.model_snapshot_json) as LearningAttempt['modelSnapshot'],
+    methodRef: row.method_ref_json === null ? null : LearningMethodRefSchema.parse(JSON.parse(row.method_ref_json)),
     permissionId: row.permission_id,
     permissionGeneration: row.permission_generation,
     state: row.state,

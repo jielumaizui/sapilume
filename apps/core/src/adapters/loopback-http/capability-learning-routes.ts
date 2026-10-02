@@ -3,6 +3,7 @@ import { CapabilityLearningCommandSchema } from '../../modules/evolution/capabil
 import { EvolutionCommandConflict } from '../../modules/evolution/evolution.js';
 import { CapabilityActivationCommandSchema } from '../../modules/evolution/evolution-capability-contract.js';
 import { ProductChangeContinuationSchema } from '../../modules/evolution/product-change-proposal.js';
+import { LearningMethodActivationCommandSchema, LearningMethodRollbackCommandSchema } from '../../modules/evolution/evolution-learning-method.js';
 import type { VerticalRouteContext } from './route-context.js';
 
 type LearningRoutes = VerticalRouteContext<'capabilityLearning' | 'evolution', 'requireWebSession'>;
@@ -11,6 +12,33 @@ const cancelSchema = z.object({ expectedRevision: z.number().int().positive() })
 const base = '/api/v1/improvements/capability-learning-attempts';
 
 export function registerCapabilityLearningRoutes({ app, options, requireWebSession, sendError }: LearningRoutes): void {
+  app.get('/api/v1/improvements/learning-method-opportunity', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    return { ...options.capabilityLearning.learningMethodOpportunity(), ...options.evolution.learningMethodStatus() };
+  });
+  app.post('/api/v1/improvements/learning-methods/:id/activate', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = paramsSchema.safeParse(request.params),
+      command = LearningMethodActivationCommandSchema.safeParse(request.body);
+    if (!params.success || !command.success) return sendError(reply, 400, 'LEARNING_METHOD_ACTIVATION_INVALID');
+    try {
+      return options.evolution.activateLearningMethod(params.data.id, command.data);
+    } catch (error) {
+      if (error instanceof EvolutionCommandConflict) return sendError(reply, 409, 'LEARNING_METHOD_ACTIVATION_CONFLICT');
+      throw error;
+    }
+  });
+  app.post('/api/v1/improvements/learning-methods/rollback', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const command = LearningMethodRollbackCommandSchema.safeParse(request.body);
+    if (!command.success) return sendError(reply, 400, 'LEARNING_METHOD_ROLLBACK_INVALID');
+    try {
+      return options.evolution.rollbackLearningMethod(command.data);
+    } catch (error) {
+      if (error instanceof EvolutionCommandConflict) return sendError(reply, 409, 'LEARNING_METHOD_ROLLBACK_CONFLICT');
+      throw error;
+    }
+  });
   app.get('/api/v1/improvements/capabilities', async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const query = z
@@ -51,7 +79,7 @@ export function registerCapabilityLearningRoutes({ app, options, requireWebSessi
       const attempt = options.capabilityLearning.accept('WORKSHOP', command.data);
       return reply.code(202).send(options.capabilityLearning.read(attempt.learningAttemptId));
     } catch (error) {
-      if (!(error instanceof Error) || !/^(CAPABILITY_LEARNING_|CAPABILITY_BUILD_)/u.test(error.message)) throw error;
+      if (!(error instanceof Error) || !/^(CAPABILITY_LEARNING_|CAPABILITY_BUILD_|LEARNING_METHOD_|CAPABILITY_LEARNER_)/u.test(error.message)) throw error;
       return sendError(reply, /CONFLICT|BUSY|GAP_REQUIRES_NEW_FACTS/u.test(error.message) ? 409 : 422, error.message);
     }
   });

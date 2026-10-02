@@ -60,7 +60,7 @@ function version52() {
 describe('P6-01 owner migration', () => {
   it('preserves old USER sources and real Agent Context packs while enforcing the new consumer union', () => {
     const db = version52();
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([53, 54, 55, 56, 57, 58]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([53, 54, 55, 56, 57, 58, 59]);
     expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
     expect(db.get("SELECT typed_kind, source_id FROM se_user_command_receipts WHERE command_id = 'command-old'")).toEqual({
       typed_kind: 'PLAIN',

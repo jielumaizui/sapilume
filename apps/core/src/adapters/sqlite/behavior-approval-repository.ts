@@ -71,8 +71,9 @@ export class SqliteBehaviorApprovalRepository implements BehaviorApprovalReposit
       `INSERT INTO uc_behavior_activation_authorizations (
       authorization_id,kind,approval_id,envelope_id,envelope_generation,target,candidate_id,evaluation_id,payload_digest,
       old_bundle_digest,one_field_delta_digest,owner_watermarks_json,created_at_ms,autonomy_revision,autonomy_envelope_digest
-    ) VALUES (?,'AUTONOMY_ENVELOPE_DERIVATION',NULL,NULL,NULL,'TASK_CAPABILITY_V1',?,?,?,NULL,NULL,?,?,?,?)`,
+    ) VALUES (?,'AUTONOMY_ENVELOPE_DERIVATION',NULL,NULL,NULL,?,?,?,?,NULL,NULL,?,?,?,?)`,
       record.authorizationId,
+      record.target ?? 'TASK_CAPABILITY_V1',
       record.candidateId,
       record.evaluationId,
       record.payloadDigest,

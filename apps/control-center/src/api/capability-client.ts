@@ -4,6 +4,9 @@ import {
   CapabilityLearningViewSchema,
   CapabilityLibraryPageSchema,
   CapabilityStatusSchema,
+  LearningMethodOpportunitySchema,
+  LearningMethodActivationResultSchema,
+  LearningMethodSlotResultSchema,
   ProblemDetailSchema,
   ProblemOutcomeSchema,
   ProblemPageSchema,
@@ -26,7 +29,7 @@ export const capabilityClient = {
   learn(input: {
     requestId: string;
     evaluationWindowDays?: number;
-    target: { kind: 'USER_REQUEST'; problemId: string; goalEvidenceRefs: readonly ProblemSourceRef[] };
+    target: { kind: 'USER_REQUEST' | 'LEARNING_METHOD'; problemId: string; goalEvidenceRefs: readonly ProblemSourceRef[] };
   }) {
     return transport.enqueueCommand(`capability-learning:${input.requestId}`, async () =>
       CapabilityLearningViewSchema.parse(await transport.command('/api/v1/improvements/capability-learning-attempts', input)),
@@ -34,6 +37,21 @@ export const capabilityClient = {
   },
   learning(id: string, signal?: AbortSignal) {
     return transport.read(CapabilityLearningViewSchema, `/api/v1/improvements/capability-learning-attempts/${encodeURIComponent(id)}`, undefined, signal);
+  },
+  learningMethodOpportunity(signal?: AbortSignal) {
+    return transport.read(LearningMethodOpportunitySchema, '/api/v1/improvements/learning-method-opportunity', undefined, signal);
+  },
+  activateLearningMethod(candidateId: string, input: { commandId: string; evaluationId: string; expectedSlotRevision: number }) {
+    return transport.enqueueCommand('learning-method-slot', async () =>
+      LearningMethodActivationResultSchema.parse(
+        await transport.command(`/api/v1/improvements/learning-methods/${encodeURIComponent(candidateId)}/activate`, input),
+      ),
+    );
+  },
+  rollbackLearningMethod(input: { commandId: string; expectedSlotRevision: number }) {
+    return transport.enqueueCommand('learning-method-slot', async () =>
+      LearningMethodSlotResultSchema.parse(await transport.command('/api/v1/improvements/learning-methods/rollback', input)),
+    );
   },
   linkProductChange(id: string, input: ProductChangeContinuation) {
     return transport.enqueueCommand(`capability-learning:${id}`, async () =>

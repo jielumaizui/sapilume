@@ -38,6 +38,16 @@ export const CapabilityActivationViewSchema = z
   })
   .strict();
 export interface EvolutionCapabilityRepository {
+  learningMethodActivationSubject(
+    userId: string,
+    evaluationId: string,
+  ): {
+    programmeId: string;
+    revision: Extract<CapabilityRevision, { role: 'LEARNING_METHOD' }>;
+    digest: string;
+    protocol: import('./learning-method-protocol.js').LearningMethodProtocol;
+    evaluationRevision: number;
+  } | null;
   capabilityEvaluationForRevision(userId: string, revisionId: string): string | null;
   capabilityUsePermission(
     authorizationId: string,

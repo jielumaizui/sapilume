@@ -6,7 +6,8 @@ import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contr
 import { SqliteEvolutionRepositoryCapability } from './evolution-repository-capability.js';
 
 /** The existing EV work row dispatches children; it never holds a lane while they execute. */
-export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepositoryCapability {
+export abstract class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepositoryCapability {
+  protected abstract comparisonBudgetCurrent(outerEvaluationId: string, timeoutMs: number): boolean;
   capabilityRevisionCursor(programmeId: string): CapabilityRevisionCursor {
     const row = this.db.get<CapabilityRevisionCursor>(
       `SELECT capability_problem_seq AS problemSeq, capability_problem_id AS problemId,
@@ -132,7 +133,8 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
   automaticCapabilityGap(userId: string) {
     const row = this.db.get<{ gap_id: string }>(
       `SELECT gap.gap_id FROM ev_capability_gaps AS gap JOIN ev_programme AS programme ON programme.programme_id = gap.programme_id
-      WHERE programme.user_id = ? AND json_extract(gap.diagnosis_json,'$.trigger') = 'EPISODE_FACTS' ORDER BY gap.updated_at_ms
+      WHERE programme.user_id = ? AND gap.orchestrator_evaluation_id IS NULL
+        AND json_extract(gap.diagnosis_json,'$.trigger') = 'EPISODE_FACTS' ORDER BY gap.updated_at_ms
         DESC,gap.gap_id LIMIT 1`,
       userId,
     );
@@ -155,7 +157,7 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
     return this.db.run(
       `UPDATE ev_work SET state = 'PENDING', claim_token = NULL, lease_until_ms = NULL, next_due_at_ms = ?
       WHERE kind = 'EVALUATION' AND state = 'CLAIMED' AND lease_until_ms <= ? AND evaluation_id IN
-      (SELECT evaluation_id FROM ev_evaluations WHERE target = 'TASK_CAPABILITY_V1')`,
+      (SELECT evaluation_id FROM ev_evaluations WHERE target IN ('TASK_CAPABILITY_V1','LEARNING_METHOD_V1'))`,
       nowMs,
       nowMs,
     ).changes;
@@ -168,11 +170,16 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
         `SELECT work.work_id FROM ev_work AS work
         JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
         WHERE work.kind = 'EVALUATION' AND work.state = 'PENDING' AND work.next_due_at_ms <= ?
-          AND evaluation.target = 'TASK_CAPABILITY_V1' AND evaluation.state IN ('QUEUED','RUNNING')
+          AND evaluation.target IN ('TASK_CAPABILITY_V1','LEARNING_METHOD_V1') AND evaluation.state IN ('QUEUED','RUNNING')
+          AND (evaluation.target <> 'LEARNING_METHOD_V1' OR evaluation.valid_until_ms <= ? OR NOT EXISTS (
+            SELECT 1 FROM ev_learning_attempts AS learning LEFT JOIN ev_evaluations AS child ON child.evaluation_id = learning.evaluation_id
+            WHERE learning.orchestrator_evaluation_id = evaluation.evaluation_id AND
+              (learning.state IN ('BUILDING','TRAINING') OR child.state IN ('PROPOSING','QUEUED','RUNNING','AWAITING_JUDGMENT'))))
           AND NOT EXISTS (SELECT 1 FROM ev_capability_trial_results AS trial JOIN ac_executions AS execution ON execution.execution_id
             = trial.execution_id
             WHERE trial.evaluation_id = evaluation.evaluation_id AND execution.state IN ('ACCEPTED','RUNNING','WAITING_OBSERVATION'))
         ORDER BY work.next_due_at_ms, work.work_id LIMIT 1`,
+        nowMs,
         nowMs,
       );
       if (row === undefined) return null;
@@ -194,7 +201,7 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
         `SELECT work.evaluation_id FROM ev_work AS work
       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
       WHERE work.work_id = ? AND work.state = 'CLAIMED' AND work.claim_token = ? AND work.lease_until_ms > ?
-        AND evaluation.target = 'TASK_CAPABILITY_V1' AND evaluation.state IN ('QUEUED','RUNNING')`,
+        AND evaluation.target IN ('TASK_CAPABILITY_V1','LEARNING_METHOD_V1') AND evaluation.state IN ('QUEUED','RUNNING')`,
         claim.workId,
         claim.claimToken,
         Date.now(),
@@ -251,9 +258,11 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
     const attempts = this.db.all<{ state: string; input_tokens: number | null; output_tokens: number | null; latency_ms: number | null }>(
       `SELECT attempt.state, attempt.input_tokens, attempt.output_tokens, attempt.latency_ms
       FROM ev_model_attempts AS attempt WHERE attempt.action_execution_id IN (SELECT execution_id FROM ev_capability_trial_results
-        WHERE evaluation_id = ?)
+        WHERE evaluation_id = ? UNION SELECT permit.execution_id FROM ev_training_permits AS permit
+          JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = permit.learning_attempt_id WHERE learning.evaluation_id = ?)
         OR attempt.work_id IN (SELECT work.work_id FROM ev_work AS work JOIN ev_learning_attempts AS learning ON
           learning.learning_attempt_id = work.learning_attempt_id WHERE learning.evaluation_id = ?)`,
+      evaluationId,
       evaluationId,
       evaluationId,
     );
@@ -262,7 +271,10 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
        FROM ac_execution_steps AS step WHERE step.execution_id IN (
          SELECT execution_id FROM ev_capability_trial_results WHERE evaluation_id = ?
          UNION SELECT execution_id FROM ev_learning_attempts WHERE evaluation_id = ?
+         UNION SELECT permit.execution_id FROM ev_training_permits AS permit JOIN ev_learning_attempts AS learning
+           ON learning.learning_attempt_id = permit.learning_attempt_id WHERE learning.evaluation_id = ?
        )`,
+      evaluationId,
       evaluationId,
       evaluationId,
     )!.elapsed;
@@ -284,6 +296,7 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
   capabilityModelBudget(evaluationId: string, timeoutMs: number): boolean {
     const protocol = this.capabilityProtocol(evaluationId);
     if (protocol === null || protocol.validUntilMs <= Date.now()) return false;
+    if (protocol.comparison !== undefined && !this.comparisonBudgetCurrent(protocol.comparison.outerEvaluationId, timeoutMs)) return false;
     const usage = this.capabilityProtocolUsage(evaluationId);
     return (
       usage.modelCalls + 1 <= protocol.budget.maxModelCalls &&
@@ -301,6 +314,20 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
       `UPDATE ev_evaluations SET state = ?, result_json = ?, revision = revision + 1, updated_at_ms = ? WHERE evaluation_id = ?`,
       state,
       encoded,
+      Date.now(),
+      evaluationId,
+    );
+    this.db.run(
+      `UPDATE ev_learning_attempts SET state = ?,reason_code = ?,revision = revision+1,updated_at_ms = ?
+      WHERE evaluation_id = ? AND output_role = 'LEARNING_METHOD' AND state IN ('BUILDING','TRAINING')`,
+      state === 'PASS' ? 'PREVIEW_READY' : state === 'INVALIDATED' ? 'INVALIDATED' : 'REJECTED',
+      state === 'PASS' ? null : 'LEARNING_METHOD_COMPARISON_NOT_QUALIFIED',
+      Date.now(),
+      evaluationId,
+    );
+    this.db.run(
+      `UPDATE ev_work SET next_due_at_ms = ? WHERE kind = 'EVALUATION' AND state = 'PENDING'
+      AND evaluation_id IN (SELECT orchestrator_evaluation_id FROM ev_learning_attempts WHERE evaluation_id = ?)`,
       Date.now(),
       evaluationId,
     );

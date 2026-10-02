@@ -24,7 +24,12 @@ export function discardRestoredCapabilityWork(db: SqliteDatabase, now: number): 
   db.run(
     `UPDATE ac_execution_steps SET result_ref = NULL WHERE execution_id IN (SELECT execution_id FROM ac_executions WHERE purpose IN ('TRAIN','EVALUATE'))`,
   );
+  db.run(`UPDATE ev_evaluations SET state = 'INVALIDATED',execution_binding_json = '{}',result_json = NULL,
+    revision = revision+1,validity_generation = validity_generation+1 WHERE target = 'LEARNING_METHOD_V1'`);
+  db.run(`UPDATE ev_work SET state = 'FAILED',claim_token = NULL,lease_until_ms = NULL
+    WHERE evaluation_id IN (SELECT evaluation_id FROM ev_evaluations WHERE target = 'LEARNING_METHOD_V1')`);
   db.run('DELETE FROM ev_training_artifacts');
+  db.run('UPDATE ev_training_permits SET input_json = NULL WHERE input_json IS NOT NULL');
   db.run('DELETE FROM ev_capability_trial_artifacts');
   db.run('UPDATE ev_capability_trial_results SET temporary_method_json = NULL, result_json = NULL, score_json = NULL');
   db.run(`UPDATE ev_capability_cases SET input_json = NULL, input_refs_json = NULL, lineage_refs_json = NULL,

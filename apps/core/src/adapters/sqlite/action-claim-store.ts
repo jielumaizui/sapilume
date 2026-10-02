@@ -14,6 +14,11 @@ export abstract class SqliteActionClaimStore extends SqliteActionStepStore {
 
   claimDue(lane: OwnerWorkLane, nowMs: number, limit: number, leaseMs: number): readonly OwnerWorkClaim[] {
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('ACTION_CLAIM_LIMIT_INVALID');
+    const learnerModelNode = `EXISTS (SELECT 1 FROM ev_training_permits AS permit
+      JOIN ev_capability_bodies AS body ON body.revision_id = permit.capability_revision_id
+      WHERE permit.execution_id = ac_executions.execution_id AND permit.permit_kind = 'LEARNER'
+        AND body.role = 'LEARNING_METHOD' AND body.content_state = 'AVAILABLE'
+        AND json_extract(body.manifest_json,'$.specification.workflow[' || (step_cursor-1) || '].kind') = 'infer')`;
     return this.db.transaction(() => {
       const rows = this.db.all<{ execution_id: string; step_cursor: number; input_cut_digest: string }>(
         `SELECT execution_id, step_cursor, input_cut_digest FROM ac_executions
@@ -21,8 +26,9 @@ export abstract class SqliteActionClaimStore extends SqliteActionStepStore {
            AND (purpose = 'TASK' OR ? = 1)
            AND (${
              lane === 'MODEL'
-               ? "(method_kind = 'BUILTIN_BASELINE' AND step_cursor IN (3, 5)) OR (method_kind = 'TEMPORARY' AND step_cursor = 0)"
-               : "(method_kind IN ('LEARNED','TEMPORARY') AND step_cursor > 0) OR (method_kind = 'BUILTIN_BASELINE' AND step_cursor IN (1, 2, 4, 6))"
+               ? `(method_kind = 'BUILTIN_BASELINE' AND step_cursor IN (3, 5)) OR (method_kind = 'TEMPORARY' AND step_cursor = 0) OR ${learnerModelNode}`
+               : `((method_kind IN ('LEARNED','TEMPORARY') AND step_cursor > 0) OR (method_kind = 'BUILTIN_BASELINE'
+        AND step_cursor IN (1, 2, 4, 6))) AND NOT ${learnerModelNode}`
 })
          ORDER BY due_at_ms, execution_id LIMIT ?`,
         nowMs,

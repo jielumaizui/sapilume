@@ -155,7 +155,10 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
       nowMs,
     );
     this.db.run(
-      `INSERT INTO ev_policy_state (programme_id, slot_kind, slot_id, updated_at_ms) VALUES (?, 'BEHAVIOR_POLICY', 'default', ?)`,
+      `INSERT INTO ev_policy_state (programme_id, slot_kind, slot_id, updated_at_ms)
+        VALUES (?, 'BEHAVIOR_POLICY', 'default', ?),(?, 'LEARNING_METHOD', 'default', ?)`,
+      programmeId,
+      nowMs,
       programmeId,
       nowMs,
     );
@@ -248,24 +251,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
         };
   }
 
-  recordCommand(input: {
-    commandId: string;
-    programmeId: string;
-    kind:
-      | 'CONFIGURE'
-      | 'ACTIVATE'
-      | 'CAPABILITY_ACTIVATE'
-      | 'SHADOW_START'
-      | 'SHADOW_CANCEL'
-      | 'REQUALIFY'
-      | 'EVALUATION_CREATE'
-      | 'DELIVERY_HOLDOUT'
-      | 'EVALUATION_CANCEL'
-      | 'POLICY_RESUME';
-    fingerprint: string;
-    resultRef: string;
-    nowMs: number;
-  }): void {
+  recordCommand(input: Parameters<EvolutionRepository['recordCommand']>[0]): void {
     const count = this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_command_receipts')?.count ?? 0;
     if (count >= 1_000) throw new Error('EVOLUTION_COMMAND_CAPACITY');
     this.db.run(

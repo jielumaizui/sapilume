@@ -167,10 +167,13 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
     const limit = this.settings.read().remoteAttemptBudget;
     if (limit < maxAttempts) return 'BUDGET_CONFIGURATION_REQUIRED';
     const programme = this.db.get<{ budget_day: string | null; budget_attempts: number; budget_tokens: number | null }>(
-      ownerKind === 'ACTION_EVALUATION'
-        ? `SELECT programme.budget_day, programme.budget_attempts, programme.budget_tokens FROM ev_capability_trial_results AS trial
-         JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
-         JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id WHERE trial.execution_id = ?`
+      ownerKind === 'ACTION_EXECUTION'
+        ? `SELECT programme.budget_day, programme.budget_attempts, programme.budget_tokens FROM ac_executions AS execution
+         LEFT JOIN ev_capability_trial_results AS trial ON trial.execution_id = execution.execution_id
+         LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
+         LEFT JOIN ev_training_permits AS permit ON permit.execution_id = execution.execution_id AND permit.permit_kind = 'LEARNER'
+         LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = permit.learning_attempt_id
+         JOIN ev_programme AS programme ON programme.programme_id = COALESCE(evaluation.programme_id,learning.programme_id) WHERE execution.execution_id = ?`
         : `SELECT programme.budget_day, programme.budget_attempts, programme.budget_tokens FROM ev_work AS work
        LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
        LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = work.learning_attempt_id
@@ -194,14 +197,23 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
     return (
       this.db.get(
         `SELECT 1 FROM ac_executions AS execution
-      JOIN ev_capability_trial_results AS trial ON trial.execution_id = execution.execution_id AND trial.permit_id = execution.experiment_permit_id
-      JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
-      WHERE execution.execution_id = ? AND execution.purpose = 'EVALUATE' AND execution.state = 'RUNNING'
-        AND execution.claim_token = ? AND execution.lease_until_ms > ? AND trial.score_json IS NULL
-        AND evaluation.state = 'RUNNING' AND evaluation.valid_until_ms > ?
-        AND evaluation.restore_epoch = (SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1)`,
+      LEFT JOIN ev_capability_trial_results AS trial ON trial.execution_id = execution.execution_id AND trial.permit_id = execution.experiment_permit_id
+      LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
+      LEFT JOIN ev_training_permits AS permit ON permit.execution_id = execution.execution_id AND permit.permit_id = execution.training_permit_id
+      LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = permit.learning_attempt_id
+      LEFT JOIN ev_capability_bodies AS method ON method.revision_id = permit.capability_revision_id
+      LEFT JOIN ev_evaluations AS learning_evaluation ON learning_evaluation.evaluation_id = learning.evaluation_id
+      WHERE execution.execution_id = ? AND execution.state = 'RUNNING' AND execution.claim_token = ? AND execution.lease_until_ms > ?
+        AND execution.restore_epoch = (SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1)
+        AND ((execution.purpose = 'EVALUATE' AND trial.score_json IS NULL AND evaluation.state = 'RUNNING' AND evaluation.valid_until_ms > ?)
+          OR (execution.purpose = 'TRAIN' AND permit.permit_kind = 'LEARNER' AND learning.state = 'TRAINING'
+            AND learning.execution_id = execution.execution_id AND method.role = 'LEARNING_METHOD' AND method.content_state = 'AVAILABLE'
+            AND json_extract(learning.method_ref_json,'$.capabilityRevisionId') = method.revision_id
+            AND json_extract(learning.method_ref_json,'$.digest') = method.manifest_digest
+            AND (learning.evaluation_id IS NULL OR (learning_evaluation.state = 'PROPOSING' AND learning_evaluation.valid_until_ms > ?))))`,
         id,
         claimToken,
+        nowMs,
         nowMs,
         nowMs,
       ) !== undefined
@@ -247,11 +259,14 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
         budget_attempts: number;
         budget_tokens: number | null;
       }>(
-        input.ownerKind === 'ACTION_EVALUATION'
-          ? `SELECT programme.programme_id, evaluation.evaluation_id, NULL AS learning_attempt_id,
+        input.ownerKind === 'ACTION_EXECUTION'
+          ? `SELECT programme.programme_id, COALESCE(evaluation.evaluation_id,learning.evaluation_id) AS evaluation_id, learning.learning_attempt_id,
              programme.budget_day, programme.budget_attempts, programme.budget_tokens
-           FROM ev_capability_trial_results AS trial JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
-           JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id WHERE trial.execution_id = ?`
+           FROM ac_executions AS execution LEFT JOIN ev_capability_trial_results AS trial ON trial.execution_id = execution.execution_id
+           LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
+           LEFT JOIN ev_training_permits AS permit ON permit.execution_id = execution.execution_id AND permit.permit_kind = 'LEARNER'
+           LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = permit.learning_attempt_id
+           JOIN ev_programme AS programme ON programme.programme_id = COALESCE(evaluation.programme_id,learning.programme_id) WHERE execution.execution_id = ?`
           : `SELECT programme.programme_id, COALESCE(evaluation.evaluation_id, learning.evaluation_id) AS evaluation_id, learning.learning_attempt_id,
              programme.budget_day, programme.budget_attempts, programme.budget_tokens
          FROM ev_work AS work
@@ -292,7 +307,7 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?, ?)`,
         input.attemptId,
         input.ownerKind === 'EV_WORK' ? input.workId : null,
-        input.ownerKind === 'ACTION_EVALUATION' ? input.workId : null,
+        input.ownerKind === 'ACTION_EXECUTION' ? input.workId : null,
         input.unitKey,
         input.arm,
         input.callKind,
@@ -343,7 +358,7 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
       if (
         attempt === undefined ||
         !this.modelClaimCurrent(
-          attempt.action_execution_id === null ? 'EV_WORK' : 'ACTION_EVALUATION',
+          attempt.action_execution_id === null ? 'EV_WORK' : 'ACTION_EXECUTION',
           (attempt.work_id ?? attempt.action_execution_id)!,
           claimToken,
           nowMs,
@@ -390,7 +405,8 @@ export class SqliteEvolutionRepositoryModelAttempts extends SqliteEvolutionRepos
       const attempt = this.db.get<{ budget_day: string; reserved_tokens: number | null; programme_id: string }>(
         `SELECT attempt.budget_day, attempt.reserved_tokens, COALESCE(evaluation.programme_id, learning.programme_id) AS programme_id
          FROM ev_model_attempts AS attempt LEFT JOIN ev_work AS work ON work.work_id = attempt.work_id
-         LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = work.learning_attempt_id
+         LEFT JOIN ev_training_permits AS permit ON permit.execution_id = attempt.action_execution_id AND permit.permit_kind = 'LEARNER'
+         LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = COALESCE(work.learning_attempt_id,permit.learning_attempt_id)
          LEFT JOIN ev_capability_trial_results AS trial ON trial.execution_id = attempt.action_execution_id
          LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = COALESCE(work.evaluation_id, trial.evaluation_id)
          WHERE attempt.attempt_id = ? AND (attempt.state = 'SENT' OR

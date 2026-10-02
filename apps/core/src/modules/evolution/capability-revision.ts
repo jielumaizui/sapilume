@@ -264,12 +264,97 @@ export const GeneratedCapabilitySpecSchema = z
       context.addIssue({ code: 'custom', message: 'capability graph, schema, programme or view binding invalid' });
   });
 export type GeneratedCapabilitySpec = z.infer<typeof GeneratedCapabilitySpecSchema>;
-export interface CapabilityRevision {
+
+const ForwardBranchSchema = z
+  .object({
+    path: z
+      .string()
+      .max(512)
+      .regex(/^(|\/(?:[^~]|~[01])*)$/u),
+    equals: z.union([z.string().max(400), z.number().finite(), z.boolean(), z.null()]),
+    next: NodeId,
+  })
+  .strict();
+const LearningNodeSchema = z.discriminatedUnion('kind', [
+  z.object({ nodeId: NodeId, kind: z.literal('read_evidence'), next: NodeId }).strict(),
+  z
+    .object({
+      nodeId: NodeId,
+      kind: z.literal('compute'),
+      programId: ProgramId,
+      input: ComputeInput,
+      outputSchema: JsonSchemaSubsetSchema,
+      next: NodeId,
+      branch: ForwardBranchSchema.optional(),
+    })
+    .strict(),
+  z.object({ nodeId: NodeId, kind: z.literal('infer'), input: ComputeInput, next: NodeId, branch: ForwardBranchSchema.optional() }).strict(),
+  z.object({ nodeId: NodeId, kind: z.literal('submit_candidate'), input: ComputeInput, next: NodeId }).strict(),
+  z.object({ nodeId: NodeId, kind: z.literal('run_training_trial'), input: ComputeInput, next: NodeId, branch: ForwardBranchSchema.optional() }).strict(),
+  z.object({ nodeId: NodeId, kind: z.literal('emit_result'), input: ComputeInput, next: z.null() }).strict(),
+]);
+
+/** A learner can change a finite producer graph, but has no evaluator or activation node. */
+export const GeneratedLearningMethodSpecSchema = z
+  .object({
+    ...GeneratedCapabilitySpecSchema.shape,
+    workflow: z.array(LearningNodeSchema).min(4).max(12),
+    dependencies: z.array(CapabilityDependencyRefSchema).max(0).optional(),
+  })
+  .strict()
+  .superRefine((spec, context) => {
+    const programs = new Set(spec.programs.map(({ programId }) => programId));
+    const used = new Set<string>(),
+      reachable = new Set([1]);
+    const parents = new Map<number, number[]>(),
+      dominators = new Map<number, Set<number>>();
+    let submits = 0,
+      trials = 0;
+    let valid = programs.size === spec.programs.length && validView(spec.view, spec.outputSchema);
+    for (const [index, node] of spec.workflow.entries()) {
+      const last = index === spec.workflow.length - 1;
+      if (
+        node.nodeId !== index + 1 ||
+        !reachable.has(node.nodeId) ||
+        (node.kind === 'read_evidence') !== (index === 0) ||
+        (last && node.kind !== 'emit_result')
+      )
+        valid = false;
+      const incoming = parents.get(node.nodeId) ?? [];
+      const shared = index === 0 ? new Set<number>() : new Set(dominators.get(incoming[0] ?? 0) ?? []);
+      for (const parent of incoming.slice(1)) for (const id of shared) if (!dominators.get(parent)?.has(id)) shared.delete(id);
+      if (node.kind !== 'read_evidence' && !shared.has(node.input.nodeId)) valid = false;
+      shared.add(node.nodeId);
+      dominators.set(node.nodeId, shared);
+      if (node.kind !== 'read_evidence' && node.input.nodeId >= node.nodeId) valid = false;
+      if (node.next !== null) {
+        if (node.next <= node.nodeId || node.next > spec.workflow.length) valid = false;
+        reachable.add(node.next);
+        parents.set(node.next, [...(parents.get(node.next) ?? []), node.nodeId]);
+      }
+      if ('branch' in node && node.branch !== undefined) {
+        if (node.branch.next <= node.nodeId || node.branch.next > spec.workflow.length) valid = false;
+        reachable.add(node.branch.next);
+        parents.set(node.branch.next, [...(parents.get(node.branch.next) ?? []), node.nodeId]);
+      }
+      if (node.kind === 'compute') {
+        used.add(node.programId);
+        if (!programs.has(node.programId)) valid = false;
+      }
+      if (node.kind === 'submit_candidate') submits += 1;
+      if (node.kind === 'run_training_trial') trials += 1;
+      if (node.kind === 'emit_result' && !['compute', 'submit_candidate', 'run_training_trial'].includes(spec.workflow[node.input.nodeId - 1]?.kind ?? ''))
+        valid = false;
+    }
+    if (submits < 1 || submits > 3 || trials < 1 || trials > 3 || used.size !== programs.size || !valid || Buffer.byteLength(canonicalJson(spec)) > 256 * 1024)
+      context.addIssue({ code: 'custom', message: 'learning graph must be finite, reachable and producer-only' });
+  });
+export type GeneratedLearningMethodSpec = z.infer<typeof GeneratedLearningMethodSpecSchema>;
+
+interface CapabilityRevisionIdentity {
   readonly capabilityId: string;
   readonly revisionId: string;
   readonly parentRevisionId: string | null;
-  readonly role: 'TASK_METHOD';
-  readonly specification: GeneratedCapabilitySpec;
   readonly programDigests: Readonly<Record<string, string>>;
   readonly producerCutRef: string;
   readonly learningAttemptId: string;
@@ -278,22 +363,28 @@ export interface CapabilityRevision {
   readonly digestContract: 'CANONICAL_JSON_V1';
   readonly createdAtMs: number;
 }
+export type CapabilityRevision = CapabilityRevisionIdentity &
+  (
+    | { readonly role: 'TASK_METHOD'; readonly specification: GeneratedCapabilitySpec }
+    | { readonly role: 'LEARNING_METHOD'; readonly specification: GeneratedLearningMethodSpec }
+  );
+const RevisionIdentityShape = {
+  capabilityId: z.string().uuid(),
+  revisionId: z.string().uuid(),
+  parentRevisionId: z.string().uuid().nullable(),
+  programDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/u)),
+  producerCutRef: z.string().regex(/^[a-f0-9]{64}$/u),
+  learningAttemptId: z.string().uuid(),
+  lineageRefs: z.array(ProblemSourceRefSchema.shape.sourceRevisionId).min(1).max(64),
+  runtimeContract: z.literal('JSON_PURE_V1'),
+  digestContract: z.literal('CANONICAL_JSON_V1'),
+  createdAtMs: z.number().int().nonnegative(),
+};
 export const CapabilityRevisionSchema = z
-  .object({
-    capabilityId: z.string().uuid(),
-    revisionId: z.string().uuid(),
-    parentRevisionId: z.string().uuid().nullable(),
-    role: z.literal('TASK_METHOD'),
-    specification: GeneratedCapabilitySpecSchema,
-    programDigests: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/u)),
-    producerCutRef: z.string().regex(/^[a-f0-9]{64}$/u),
-    learningAttemptId: z.string().uuid(),
-    lineageRefs: z.array(ProblemSourceRefSchema.shape.sourceRevisionId).min(1).max(64),
-    runtimeContract: z.literal('JSON_PURE_V1'),
-    digestContract: z.literal('CANONICAL_JSON_V1'),
-    createdAtMs: z.number().int().nonnegative(),
-  })
-  .strict()
+  .discriminatedUnion('role', [
+    z.object({ ...RevisionIdentityShape, role: z.literal('TASK_METHOD'), specification: GeneratedCapabilitySpecSchema }).strict(),
+    z.object({ ...RevisionIdentityShape, role: z.literal('LEARNING_METHOD'), specification: GeneratedLearningMethodSpecSchema }).strict(),
+  ])
   .superRefine((revision, context) => {
     if (
       new Set(revision.lineageRefs).size !== revision.lineageRefs.length ||
