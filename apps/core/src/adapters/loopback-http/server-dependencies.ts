@@ -134,6 +134,7 @@ export interface ControlCenterServerOptions {
   readModelMaintenance: ReadModelMaintenance;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
+  autonomySetup: import('../../application/autonomy-setup.js').AutonomySetup;
   commandRouter: ApplicationCommandRouter;
   sessionEndWatcher: Pick<SessionEndWatcher, 'register' | 'cancel'>;
   transaction<T>(operation: () => T): T;

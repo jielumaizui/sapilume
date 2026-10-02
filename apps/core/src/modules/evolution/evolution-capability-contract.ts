@@ -1,8 +1,9 @@
 import { z } from 'zod';
-import type { CapabilityRevision } from './capability-revision.js';
+import type { AutonomyPolicy } from '../user-control/autonomy-policy.js';
+import type { CapabilityUseChoices } from '../user-control/capability-use-choice.js';
 import type { CapabilityProtocol } from './capability-evaluation-protocol.js';
 import type { CapabilityBuildSnapshot } from './capability-learning-contract.js';
-import type { CapabilityUseChoices } from '../user-control/capability-use-choice.js';
+import type { CapabilityRevision } from './capability-revision.js';
 
 export const CapabilityActivationCommandSchema = z
   .object({
@@ -61,6 +62,8 @@ export interface EvolutionCapabilityRepository {
 }
 export interface CapabilityPolicyContext {
   readonly choices: CapabilityUseChoices;
+  readonly autonomy: AutonomyPolicy;
   readonly runtimeDigest: () => string;
+  readonly schemaVersion: () => number;
   readonly modelSnapshot: () => CapabilityBuildSnapshot | null;
 }

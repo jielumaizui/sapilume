@@ -29,6 +29,8 @@ export const ExternalEvidenceAdmissionEstimateSchema = z
         'MODEL_RELEVANCE_GRANT_DENIED',
         'GAP_NOT_OPEN',
         'CAUSAL_DEPTH_LIMIT',
+        'CAUSAL_ROOT_SEND_LIMIT',
+        'PUBLIC_QUERY_BASIS_DENIED',
         'PROVIDER_ALLOWANCE_UNVERIFIED',
         'PROVIDER_ALLOWANCE_EXHAUSTED',
         'PRODUCT_BUDGET_UNAVAILABLE',

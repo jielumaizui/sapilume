@@ -7,12 +7,16 @@ import type { CognitionDependencies } from './cognition-dependencies.js';
 import { cognitionModelAttemptObserver } from './cognition-model-attempt-facts.js';
 import { cognitionModelCallRecord } from './cognition-model-call-record.js';
 import { cognitionModelPermissionScope } from './cognition-model-permission.js';
+import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { SourceEvidence } from '../source-evidence/source-evidence.js';
 
 const harness = createGlobalCognitionTestHarness();
 afterEach(harness.cleanup);
 
 it('records actual HTTP sends, partial reported usage and a crash orphan without replaying it', async () => {
   const { database, repository } = harness.setup();
+  const sourcePersistence = createSourceEvidencePersistenceComposition(database, new ReadModelStore(database), process.platform);
   const endpointUrl = 'https://models.example.test/v1/chat/completions';
   const destination = freezeModelDestination(endpointUrl)!;
   const model = {
@@ -63,6 +67,7 @@ it('records actual HTTP sends, partial reported usage and a crash orphan without
   });
   const dependencies = {
     repository,
+    sourceEvidence: new SourceEvidence(sourcePersistence.repository, { deletionBarrierFor: () => null }),
     modelResolver: async () => model,
     policy: { snapshot: () => null, frozen: () => null, prepared: () => undefined },
     dataLifecycle: {
@@ -86,7 +91,7 @@ it('records actual HTTP sends, partial reported usage and a crash orphan without
       deletionBarrierFor: () => null,
     },
     userId: () => 'user-1',
-  } satisfies Pick<CognitionDependencies, 'repository' | 'modelResolver' | 'dataLifecycle' | 'userId' | 'policy'>;
+  } satisfies Pick<CognitionDependencies, 'repository' | 'modelResolver' | 'dataLifecycle' | 'userId' | 'policy' | 'sourceEvidence'>;
   const operation = repository.getOperation('operation-attempts')!;
   const observer = cognitionModelAttemptObserver(dependencies, operation, model, 'call-1', 1);
   let sends = 0;

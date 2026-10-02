@@ -1,12 +1,11 @@
-import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, behaviorPolicyDigest, changesOnlyTarget } from './behavior-policy.js';
 import { EvolutionCommandConflict, ModelRouteBusy } from './evolution-comparison.js';
-import { EvolutionWork } from './evolution-work.js';
 import { EvolutionModelWork } from './evolution-model-work.js';
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
+import { EvolutionWork } from './evolution-work.js';
 
 export class EvolutionRouteLifecycle extends EvolutionWork {
   override createModelRouteEvaluation(input: Parameters<EvolutionWork['createModelRouteEvaluation']>[0]) {

@@ -185,6 +185,7 @@ export type RetrievalRerankState =
   | 'UNAVAILABLE_HISTORICAL';
 
 export interface RetrievalRerankReceipt {
+  readonly inputPermissions?: readonly import('../data-lifecycle/model-input-permission.js').ModelInputPermission[] | undefined;
   readonly profileId: string;
   readonly profileGeneration: number;
   readonly permissionId: string;
@@ -195,6 +196,7 @@ export interface RetrievalRerankReceipt {
 }
 
 export interface RetrievalVectorReceipt {
+  readonly inputPermissions?: readonly import('../data-lifecycle/model-input-permission.js').ModelInputPermission[] | undefined;
   readonly generationId: string;
   readonly profileId: string;
   readonly profileGeneration: number;
@@ -291,6 +293,7 @@ export interface ContextCandidateSelectorPort {
     /** Transient query content. Outbound embedding or reranking requires the
      * corresponding exact EMBEDDING_QUERY or RERANK grant. Never sent to the readonly child or stored. */
     readonly queryText: string;
+    readonly sourceIds?: readonly string[];
     readonly taskQuery?: import('./task-query.js').TaskQuery;
     readonly terms: readonly string[];
     readonly evaluatedAtMs: number;
@@ -307,6 +310,7 @@ export interface ContextCandidateSelectorPort {
     readonly agentRegistrationId: string;
     readonly contextPermissionGeneration: number;
     readonly queryText: string;
+    readonly sourceIds?: readonly string[];
     readonly taskQuery?: import('./task-query.js').TaskQuery;
     readonly terms: readonly string[];
     readonly limit: number;
@@ -321,6 +325,7 @@ export interface ContextCandidateSelectorPort {
     readonly agentRegistrationId: string;
     readonly contextPermissionGeneration: number;
     readonly queryText: string;
+    readonly sourceIds?: readonly string[];
     readonly selection: PreRerankCandidateSelection;
     readonly route: ContextSelectionPolicy['route'];
     readonly deadlineMs: number;
@@ -657,6 +662,7 @@ export interface ContextFeedbackItemsPort {
 }
 
 export interface ContextDependencies {
+  readonly querySourceIds?: (binding: ContextQueryBinding) => readonly string[];
   readonly queryInterpreter?: import('./task-query-model.js').TaskQueryInterpreter;
   readonly queryInterpretationAvailable?: (exposureId: string) => boolean;
   readonly repository: ContextRepository;
@@ -706,6 +712,7 @@ export interface ContextDependencies {
   readonly evidenceAnswer: {
     answer(input: {
       readonly question: string;
+      readonly sourceIds?: readonly string[];
       readonly retrievalTrace: LiveRetrievalTrace;
       readonly candidates: readonly PackagedContextCandidate[];
       readonly deadlineMs: number;
@@ -716,6 +723,7 @@ export interface ContextDependencies {
     }): Promise<EvidenceAnswer>;
     previewAnswer(input: {
       readonly question: string;
+      readonly sourceIds?: readonly string[];
       readonly retrievalTrace: LiveRetrievalTrace;
       readonly candidates: readonly PackagedContextCandidate[];
       readonly deadlineMs: number;
@@ -740,7 +748,7 @@ export interface ContextDependencies {
     }): Promise<void>;
     status(): EvidenceQaQualificationStatus;
     isCurrent(answer: EvidenceAnswer, policyPayloadDigest?: string): boolean;
-    listOnlyByUserChoice(): boolean;
+    listOnlyByUserChoice(sourceIds?: readonly string[]): boolean;
   };
   readonly retentionDays: () => number;
   /** Context evaluates time once per newly prepared pack; frozen packs never re-evaluate it. */

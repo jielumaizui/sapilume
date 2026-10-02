@@ -1,12 +1,22 @@
-import { AnalysisResultSchema } from '../../../modules/action/analysis-result.js';
-import { z } from 'zod';
-import { ProblemThreadSchema, ProblemSourceRefSchema } from '../../../modules/cognition/problem-thread.js';
-import { ResultViewSpecSchema } from '../../../modules/action/result-view.js';
-import { ActionExecutionSchema } from '../../../modules/action/action-execution-contract.js';
+import { ProductChangeViewSchema } from '../../../modules/evolution/product-change-proposal.js';
 
-export { ProblemThreadSchema, ProblemSourceRefSchema, ActionExecutionSchema };
-export type { ProblemThread, ProblemSourceRef } from '../../../modules/cognition/problem-thread.js';
+export type { ProductChangeContinuation, ProductChangeView } from '../../../modules/evolution/product-change-proposal.js';
+export {
+  ProductChangeContinuationSchema,
+  ProductChangeLearningRefSchema,
+  ProductChangeViewSchema,
+  productChangeMarkdown,
+} from '../../../modules/evolution/product-change-proposal.js';
+
+import { z } from 'zod';
+import { ActionExecutionSchema } from '../../../modules/action/action-execution-contract.js';
+import { AnalysisResultSchema } from '../../../modules/action/analysis-result.js';
+import { ResultViewSpecSchema } from '../../../modules/action/result-view.js';
+import { ProblemSourceRefSchema, ProblemThreadSchema } from '../../../modules/cognition/problem-thread.js';
+
 export type { ActionExecution } from '../../../modules/action/action-execution-contract.js';
+export type { ProblemSourceRef, ProblemThread } from '../../../modules/cognition/problem-thread.js';
+export { ActionExecutionSchema, ProblemSourceRefSchema, ProblemThreadSchema };
 
 export const ProblemPageSchema = z.object({ items: z.array(ProblemThreadSchema).max(100), nextCursor: z.string().nullable() }).strict();
 export const ProblemDetailSchema = ProblemThreadSchema.extend({
@@ -63,9 +73,8 @@ export type ProblemDetail = z.infer<typeof ProblemDetailSchema>;
 export type CapabilityStatus = z.infer<typeof CapabilityStatusSchema>;
 
 export { ProblemAnalysisResultSchema } from '../../../modules/action/problem-analysis-model.js';
-
-export { ResultViewSpecSchema, resultValueAtPointer } from '../../../modules/action/result-view.js';
 export type { ResultViewSpec } from '../../../modules/action/result-view.js';
+export { ResultViewSpecSchema, resultValueAtPointer } from '../../../modules/action/result-view.js';
 export const CapabilityLearningViewSchema = z
   .object({
     learningAttemptId: z.string().uuid(),
@@ -77,6 +86,7 @@ export const CapabilityLearningViewSchema = z
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
     qualification: z.literal('UNQUALIFIED'),
+    productChange: ProductChangeViewSchema.nullable(),
     preview: z
       .object({
         capabilityRevisionId: z.string().uuid(),
@@ -106,6 +116,7 @@ export const CapabilityBuildPreviewSchema = z.discriminatedUnion('kind', [
 ]);
 
 export { CapabilityActivationCommandSchema, CapabilityActivationViewSchema } from '../../../modules/evolution/evolution-capability-contract.js';
+
 import { CapabilityActivationViewSchema } from '../../../modules/evolution/evolution-capability-contract.js';
 export const CapabilityActivationResultSchema = z
   .object({

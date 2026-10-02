@@ -131,6 +131,7 @@ export async function postLlmJson(
     body,
     options,
     inputBudgetTokens,
+    request.outputTokens,
   );
   let model: string;
   let content: string;

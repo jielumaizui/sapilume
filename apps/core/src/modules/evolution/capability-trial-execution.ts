@@ -1,23 +1,23 @@
-import type { SourceEvidence } from '../source-evidence/source-evidence.js';
-import { readCapabilityCaseInput } from './capability-case-evidence.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import type { CapabilityTrialRepository, CapabilityTrialBinding } from './capability-trial-contract.js';
-import type { CapabilityLearningRepository, CapabilityBuildSnapshot, CapabilityBuildAccess } from './capability-learning-contract.js';
-import type { CapabilityLearning } from './capability-learning.js';
-import { CapabilityBuildSnapshotSchema } from './capability-learning-contract.js';
-import { CapabilityRevisionSchema, capabilityDigest, type CapabilityDependencyRef } from './capability-revision.js';
-import type { ActionExperimentPort } from '../action/action-experiment-port.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import { BASELINE_GRAPH, BASELINE_METHOD_DIGEST, BASELINE_METHOD_VERSION, BASELINE_BUDGET } from '../action/action-contract.js';
-import { ProblemAnalysisResultSchema, PROBLEM_ANALYSIS_PROMPT_VERSION, type ActionModelSnapshot } from '../action/problem-analysis-model.js';
+import { BASELINE_BUDGET, BASELINE_GRAPH, BASELINE_METHOD_DIGEST, BASELINE_METHOD_VERSION } from '../action/action-contract.js';
+import type { ActionExperimentPort } from '../action/action-experiment-port.js';
 import { CAPABILITY_COMPUTATION_BUDGET, TEMPORARY_METHOD_VERSION } from '../action/action-method-port.js';
 import type { FrozenActionExecution } from '../action/action-persistence-port.js';
-import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
-import { buildCapabilityBuildRequest } from './capability-build-model.js';
-import type { CapabilityArm } from './capability-evaluation-protocol.js';
 import type { ActionModelAccess } from '../action/problem-analysis-model.js';
+import { type ActionModelSnapshot, PROBLEM_ANALYSIS_PROMPT_VERSION, ProblemAnalysisResultSchema } from '../action/problem-analysis-model.js';
+import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { dataUseGrantCovers, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import type { SourceEvidence } from '../source-evidence/source-evidence.js';
+import { buildCapabilityBuildRequest } from './capability-build-model.js';
+import { capabilityCaseSourceIds, readCapabilityCaseInput } from './capability-case-evidence.js';
+import { CAPABILITY_PROTOCOL_PROMPT_VERSION, CAPABILITY_SELECTOR_VERSION, type CapabilityArm } from './capability-evaluation-protocol.js';
+import type { CapabilityLearning } from './capability-learning.js';
+import type { CapabilityBuildAccess, CapabilityBuildSnapshot, CapabilityLearningRepository } from './capability-learning-contract.js';
+import { CapabilityBuildSnapshotSchema } from './capability-learning-contract.js';
+import { type CapabilityDependencyRef, CapabilityRevisionSchema, capabilityDigest } from './capability-revision.js';
+import type { CapabilityTrialBinding, CapabilityTrialRepository } from './capability-trial-contract.js';
 
 interface TrialActionStore {
   accept(input: {
@@ -65,7 +65,7 @@ export class CapabilityTrialExecution {
       dataLifecycle: DataLifecycle;
       modelSnapshot: () => CapabilityBuildSnapshot | null;
       runtimeDigest: string;
-      resolveBuildModel: (snapshot: CapabilityBuildSnapshot) => Promise<CapabilityBuildAccess>;
+      resolveBuildModel: (snapshot: CapabilityBuildSnapshot, sourceIds: readonly string[]) => Promise<CapabilityBuildAccess>;
     },
   ) {}
 
@@ -77,6 +77,9 @@ export class CapabilityTrialExecution {
       candidate !== null &&
       protocol.validUntilMs > Date.now() &&
       protocol.runtimeDigest === this.dependencies.runtimeDigest &&
+      protocol.schemaVersion === this.dependencies.repository.capabilitySchemaVersion() &&
+      protocol.selectorVersion === CAPABILITY_SELECTOR_VERSION &&
+      protocol.promptVersion === CAPABILITY_PROTOCOL_PROMPT_VERSION &&
       canonicalJsonScj1(protocol.model) === canonicalJsonScj1(this.dependencies.modelSnapshot()) &&
       this.dependencies.learning.inputCurrent(candidate.learningAttemptId)
     );
@@ -150,7 +153,11 @@ export class CapabilityTrialExecution {
       binding.restoreEpoch !== execution.restoreEpoch ||
       binding.restoreEpoch !== this.dependencies.learningStore.restoreEpoch() ||
       binding.validUntilMs <= Date.now() ||
-      binding.runtimeDigest !== this.dependencies.runtimeDigest ||
+      (!acceptedStep &&
+        (binding.runtimeDigest !== this.dependencies.runtimeDigest ||
+          binding.schemaVersion !== this.dependencies.repository.capabilitySchemaVersion() ||
+          binding.selectorVersion !== CAPABILITY_SELECTOR_VERSION ||
+          binding.promptVersion !== CAPABILITY_PROTOCOL_PROMPT_VERSION)) ||
       !this.dependencies.learning.inputCurrent(binding.learningAttemptId, acceptedStep)
     )
       return null;
@@ -171,7 +178,7 @@ export class CapabilityTrialExecution {
     } catch {
       return null;
     }
-    if (canonicalJsonScj1(snapshot) !== canonicalJsonScj1(this.dependencies.modelSnapshot())) return null;
+    if (!acceptedStep && canonicalJsonScj1(snapshot) !== canonicalJsonScj1(this.dependencies.modelSnapshot())) return null;
     if (!acceptedStep) {
       const grant = this.dependencies.dataLifecycle.dataUseGrant(execution.permissionId);
       if (
@@ -217,41 +224,44 @@ export class CapabilityTrialExecution {
     access: ActionModelAccess | CapabilityBuildAccess,
     signal: AbortSignal,
     inputDigest: string,
-  ) {
+  ): import('../cognition/cognition-model-port.js').CognitionModelCallOptions {
     const binding = this.binding(execution);
     if (binding === null || !['A', 'B'].includes(binding.arm)) throw new Error('CAPABILITY_TRIAL_BINDING_INVALID');
     const attemptId = randomUUID();
     const authorized = () => !signal.aborted && access.isCurrent() && this.binding(execution) !== null;
-    this.dependencies.repository.transact(() => {
-      if (!this.dependencies.repository.capabilityModelBudget(binding.evaluationId, access.timeoutMs)) throw new Error('CAPABILITY_PROTOCOL_BUDGET_EXHAUSTED');
-      this.dependencies.repository.reserveModelAttempt(
-        {
-          ownerKind: 'ACTION_EVALUATION',
-          attemptId,
-          workId: execution.executionId,
-          claimToken: claim.claimToken,
-          unitKey: binding.trialId,
-          arm: 'BASELINE',
-          callKind: binding.arm === 'B' ? 'CAPABILITY_BUILD' : 'PROBLEM_ANALYSIS',
-          roundNo: 1,
-          ordinal: this.dependencies.repository.nextCapabilityModelOrdinal(execution.executionId),
-          profileId: access.snapshot.profileId,
-          profileGeneration: access.snapshot.profileGeneration,
-          permissionId: access.permissionId,
-          permissionGeneration: access.permissionGeneration,
-          destinationFingerprint: access.snapshot.destinationFingerprint,
-          budgetRevision: this.dependencies.repository.currentModelBudgetRevision(),
-        },
-        Date.now(),
-        authorized,
-      );
-      this.dependencies.actions.reserveExperimentalEffect(claim, attemptId, inputDigest);
-    });
     return {
       signal,
       deadlineMs: Math.min(claim.deadlineMs, Date.now() + access.timeoutMs),
       attempt: {
-        beforeSend: () => {
+        beforeSend: (reservation) => {
+          this.dependencies.repository.transact(() => {
+            if (!this.dependencies.repository.capabilityModelBudget(binding.evaluationId, access.timeoutMs))
+              throw new Error('CAPABILITY_PROTOCOL_BUDGET_EXHAUSTED');
+            this.dependencies.repository.reserveModelAttempt(
+              {
+                ownerKind: 'ACTION_EVALUATION',
+                attemptId,
+                workId: execution.executionId,
+                claimToken: claim.claimToken,
+                unitKey: binding.trialId,
+                arm: 'BASELINE',
+                callKind: binding.arm === 'B' ? 'CAPABILITY_BUILD' : 'PROBLEM_ANALYSIS',
+                roundNo: 1,
+                ordinal: this.dependencies.repository.nextCapabilityModelOrdinal(execution.executionId),
+                profileId: access.snapshot.profileId,
+                profileGeneration: access.snapshot.profileGeneration,
+                permissionId: access.permissionId,
+                permissionGeneration: access.permissionGeneration,
+                inputPermissions: access.inputPermissions,
+                destinationFingerprint: access.snapshot.destinationFingerprint,
+                budgetRevision: this.dependencies.repository.currentModelBudgetRevision(),
+                ...(reservation === undefined ? {} : { reservedTokens: reservation.estimatedInputTokens + reservation.maxOutputTokens }),
+              },
+              Date.now(),
+              authorized,
+            );
+            this.dependencies.actions.reserveExperimentalEffect(claim, attemptId, inputDigest);
+          });
           this.dependencies.repository.transact(() => {
             this.dependencies.repository.sendModelAttempt(attemptId, claim.claimToken, Date.now(), authorized);
             this.dependencies.actions.sentExperimentalEffect(claim, attemptId);
@@ -278,6 +288,8 @@ export class CapabilityTrialExecution {
       if (binding?.arm !== 'B' || execution.stepCursor !== 0 || binding.temporaryMethodJson !== null) throw new Error('CAPABILITY_TEMPORARY_METHOD_CONFLICT');
       if (!this.methods.prepareModel(claim, execution)) return;
       const { question, evidence } = this.methods.baselineRequest(execution);
+      const snapshot = CapabilityBuildSnapshotSchema.parse(JSON.parse(binding.modelSnapshotJson));
+      const library = this.dependencies.learning.availableCapabilities(binding.evaluationId, snapshot);
       const request = buildCapabilityBuildRequest({
         evidence,
         question: [
@@ -285,11 +297,10 @@ export class CapabilityTrialExecution {
           'No persistent candidate, training assets or oracle are supplied.',
           question,
         ].join(' '),
-        availableCapabilities: this.dependencies.learning.availableCapabilities(binding.evaluationId),
+        availableCapabilities: library.capabilities,
         trainingExamples: [],
       });
-      const snapshot = CapabilityBuildSnapshotSchema.parse(JSON.parse(binding.modelSnapshotJson));
-      const access = await this.dependencies.resolveBuildModel(snapshot);
+      const access = await this.dependencies.resolveBuildModel(snapshot, [...this.methods.modelSourceIds(execution), ...library.sourceIds]);
       const inputDigest = createHash('sha256').update(canonicalJsonScj1(request)).digest('hex');
       const result = await access.adapter.build(request, this.modelOptions(claim, execution, access, signal, inputDigest));
       this.dependencies.repository.transact(() => {
@@ -348,6 +359,13 @@ export class CapabilityTrialExecution {
         observationAllowed: false,
       };
     },
+    modelSourceIds: (execution) => {
+      const binding = this.binding(execution);
+      if (binding?.inputKind === 'SYNTHETIC_PAYLOAD') return [];
+      if (binding?.inputKind === 'SOURCE_EVIDENCE_REF' && binding.inputRefsJson !== null && binding.lineageRefsJson !== null)
+        return capabilityCaseSourceIds(binding.inputRefsJson, binding.lineageRefsJson);
+      throw new Error('CAPABILITY_CASE_INPUT_UNAVAILABLE');
+    },
     modelOptions: (claim, execution, access, signal, inputDigest) => this.modelOptions(claim, execution, access, signal, inputDigest),
     commitModel: (claim, execution, result) => {
       if (this.binding(execution, true) === null) throw new Error('CAPABILITY_TRIAL_BINDING_INVALID');
@@ -402,7 +420,6 @@ export class CapabilityTrialExecution {
     },
     output: (execution, nodeId) =>
       this.binding(execution) === null ? null : this.dependencies.repository.capabilityTrialOutput(execution.executionId, nodeId),
-    elapsedMs: (executionId) => this.dependencies.repository.capabilityTrialElapsedMs(executionId),
     record: (input) => {
       const binding = this.binding(input.execution, input.result.status !== 'INPUT_READY');
       if (binding === null) throw new Error('CAPABILITY_TRIAL_BINDING_INVALID');

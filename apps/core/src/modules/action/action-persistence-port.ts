@@ -48,6 +48,10 @@ export interface ActionWorkStore {
   renew(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
   owns(claim: OwnerWorkClaim): boolean;
   sentForClaim(claim: OwnerWorkClaim): boolean;
+  parkModel(claim: OwnerWorkClaim, reasonCode: string, nowMs: number): void;
+  reserveComputation(claim: OwnerWorkClaim, nodeId: number, attemptNo: number, maxMs: number, nowMs: number): number;
+  settleComputation(claim: OwnerWorkClaim, nodeId: number, attemptNo: number, elapsedMs: number): void;
+  computationElapsedMs(executionId: string): number;
   settleTerminal(claim: OwnerWorkClaim, state: 'FAILED' | 'INVALIDATED' | 'INTERRUPTED_UNKNOWN', code: string): void;
   advance(claim: OwnerWorkClaim, next: number, resultRef: string | null): void;
   modelResult(executionId: string, nodeId: 3 | 5): ProblemAnalysisResult | null;

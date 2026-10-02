@@ -15,9 +15,9 @@ export interface CapabilityRevisionCursor {
 export interface CapabilityEpisodeFact {
   readonly episodeId: string;
   readonly problemId: string;
-  readonly executionId: string;
+  readonly executionId: string | null;
   readonly problemRevision: number;
-  readonly executionRevision: number;
+  readonly executionRevision: number | null;
   readonly episodeRevision: number;
   readonly goal: ProblemSourceRef;
   readonly inputRefs: readonly ProblemSourceRef[];
@@ -40,7 +40,7 @@ interface DiscoveryRepository {
     readonly more: boolean;
   };
   advanceCapabilityRevisionCursor(programmeId: string, previous: CapabilityRevisionCursor, next: CapabilityRevisionCursor): void;
-  capabilityEpisodeFacts(userId: string): readonly CapabilityEpisodeFact[];
+  capabilityEpisodeFacts(userId: string, problemClass?: 'CHANGE_EXPLANATION_V1'): readonly CapabilityEpisodeFact[];
   automaticCapabilityGap(userId: string): CapabilityGap | null;
   capabilityGapInputCurrent(gap: CapabilityGap): boolean;
   activeCapabilityLibrary(userId: string): readonly { readonly revisionId: string }[];
@@ -155,7 +155,7 @@ export class CapabilityGapDiscovery {
     if (!changes.changed) return false;
     const independent = independentCapabilityFacts(
       repository
-        .capabilityEpisodeFacts(userId)
+        .capabilityEpisodeFacts(userId, 'CHANGE_EXPLANATION_V1')
         .map((fact) => this.fact(programmeId, fact))
         .filter((fact): fact is IndependentFact => fact !== null),
     );

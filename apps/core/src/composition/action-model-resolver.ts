@@ -2,7 +2,8 @@ import { modelProfileCredentialService } from '@sapilume/contracts/credential-ac
 import { ProblemAnalysisJsonAdapter } from '../adapters/remote-model/problem-analysis-json-adapter.js';
 import type { ActionModelSnapshot, ActionModelAccess } from '../modules/action/problem-analysis-model.js';
 import { PROBLEM_ANALYSIS_PROMPT_VERSION } from '../modules/action/problem-analysis-model.js';
-import { exactEligibleDataUseGrant, type DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { freezeModelInputPermissions, modelInputPermissionsCurrent } from '../modules/data-lifecycle/model-input-permission.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
@@ -14,6 +15,7 @@ export function buildActionModelResolver(input: {
   readonly credentials: CoreStackDeps['credentials'];
   readonly modelTransport: CoreStackDeps['modelTransport'];
   readonly allowActive: (profileId: string, generation: number) => boolean;
+  readonly sourceAllowed: (sourceId: string) => boolean;
 }) {
   const snapshot = (): ActionModelSnapshot | null => {
     const profile = input.userControl.listCognitionModelProfiles().find((p) => p.role === 'LLM' && p.state === 'active');
@@ -33,7 +35,7 @@ export function buildActionModelResolver(input: {
       promptVersion: PROBLEM_ANALYSIS_PROMPT_VERSION,
     };
   };
-  const resolve = async (expected: ActionModelSnapshot | null): Promise<ActionModelAccess> => {
+  const resolve = async (expected: ActionModelSnapshot | null, sourceIds: readonly string[]): Promise<ActionModelAccess> => {
     if (expected === null) throw new Error('PROBLEM_ANALYSIS_PROFILE_REQUIRED');
     const current = snapshot();
     if (JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('PROBLEM_ANALYSIS_PROFILE_CHANGED');
@@ -47,22 +49,19 @@ export function buildActionModelResolver(input: {
       modelPurpose: 'PROBLEM_ANALYSIS',
       destinationFingerprint: expected.destinationFingerprint,
     });
-    const access = () =>
-      exactEligibleDataUseGrant(
-        input.dataLifecycle.checkEligibility({
-          useKind: 'MODEL_PROCESSING',
-          userId: input.userControl.getState().userId,
-          scope,
-        }),
-      );
-    const grant = access();
-    if (grant === null) throw new Error('PROBLEM_ANALYSIS_PERMISSION_REQUIRED');
+    const userId = input.userControl.getState().userId;
+    const permissions = freezeModelInputPermissions(input.dataLifecycle, userId, scope, sourceIds);
+    if (permissions === null || !sourceIds.every(input.sourceAllowed)) throw new Error('PROBLEM_ANALYSIS_PERMISSION_REQUIRED');
+    const grant = permissions[0]!;
     const credentialSecret = profile.credentialRef === null ? null : await input.credentials.read(modelProfileCredentialService('LLM'), profile.credentialRef);
     if (profile.credentialRef !== null && credentialSecret === null) throw new Error('PROBLEM_ANALYSIS_CREDENTIAL_UNAVAILABLE');
     const isCurrent = () => {
       const latest = snapshot();
-      const permitted = access();
-      return JSON.stringify(latest) === JSON.stringify(expected) && permitted?.permissionId === grant.permissionId && permitted.generation === grant.generation;
+      return (
+        JSON.stringify(latest) === JSON.stringify(expected) &&
+        sourceIds.every(input.sourceAllowed) &&
+        modelInputPermissionsCurrent(input.dataLifecycle, userId, permissions)
+      );
     };
     if (!isCurrent()) throw new Error('PROBLEM_ANALYSIS_ACCESS_CHANGED');
     return {
@@ -79,7 +78,8 @@ export function buildActionModelResolver(input: {
       }),
       snapshot: expected,
       permissionId: grant.permissionId,
-      permissionGeneration: grant.generation,
+      permissionGeneration: grant.permissionGeneration,
+      inputPermissions: permissions,
       timeoutMs: profile.limits.timeoutMs,
       isCurrent,
     };

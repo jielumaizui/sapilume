@@ -13,6 +13,7 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
   const navigate = useNavigate();
   const learningRequest = useRef<string | null>(null);
   const [question, setQuestion] = useState('');
+  const [problemClass, setProblemClass] = useState<ProblemThread['problemClass']>('GENERAL');
   const [method, setMethod] = useState('AUTO');
   const [library, setLibrary] = useState<Awaited<ReturnType<typeof capabilityClient.library>>['items']>([]);
   const [evaluationWindowDays, setEvaluationWindowDays] = useState(30);
@@ -139,9 +140,10 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
   const create = () =>
     command(async () => {
       createRequest.current ??= crypto.randomUUID();
-      const created = await capabilityClient.create({ requestId: createRequest.current, question, sourceRefs });
+      const created = await capabilityClient.create({ requestId: createRequest.current, question, sourceRefs, problemClass });
       createRequest.current = null;
       setQuestion('');
+      setProblemClass('GENERAL');
       setSourceRefs([]);
       setCursor(undefined);
       selectProblem(created.problemId);
@@ -327,6 +329,20 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
       )}
       <details open={problem === null}>
         <summary>{locale === 'zh' ? '提出一个新问题' : 'Start a new question'}</summary>
+        <label>
+          {locale === 'zh' ? '问题类别' : 'Question type'}
+          <select
+            value={problemClass}
+            disabled={busy}
+            onChange={(event) => {
+              setProblemClass(event.target.value as ProblemThread['problemClass']);
+              createRequest.current = null;
+            }}
+          >
+            <option value="GENERAL">{locale === 'zh' ? '一般问题' : 'General question'}</option>
+            <option value="CHANGE_EXPLANATION_V1">{locale === 'zh' ? '变化解释' : 'Explain a change'}</option>
+          </select>
+        </label>
         <label>
           {locale === 'zh' ? '你想解释什么变化，或核对哪些证据？' : 'What change or evidence would you like to understand?'}
           <textarea

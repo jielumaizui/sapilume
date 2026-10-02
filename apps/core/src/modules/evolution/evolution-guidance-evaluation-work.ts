@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import {
   CognitionModelCallAborted,
   CognitionModelPermanentFailure,
@@ -6,11 +7,10 @@ import {
   type ModelAttemptObserver,
   type ModelAttemptProfileIdentity,
 } from '../cognition/cognition-model-port.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import type { EvolutionRepository } from './evolution-persistence-contract.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
+import { modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
 import { EvolutionGuidanceProposalWork } from './evolution-guidance-proposal-work.js';
+import type { EvolutionRepository } from './evolution-persistence-contract.js';
 
 export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWork {
   protected async executeCognitionPreview(
@@ -49,14 +49,16 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
             this.dataLifecycle.checkEligibility({
               useKind: 'MODEL_PROCESSING',
               userId: this.userId,
-              scope: exactDataUseScope({
-                processingLocation: 'REMOTE',
-                provider: profile.profileId,
-                profileGeneration: profile.profileGeneration,
-                modelRole: 'LLM',
-                modelPurpose: 'EVOLUTION_EVALUATION',
-                destinationFingerprint: profile.destinationFingerprint,
-              }),
+              scope:
+                profile.inputPermissions?.[0]?.permissionScope ??
+                exactDataUseScope({
+                  processingLocation: 'REMOTE',
+                  provider: profile.profileId,
+                  profileGeneration: profile.profileGeneration,
+                  modelRole: 'LLM',
+                  modelPurpose: 'EVOLUTION_EVALUATION',
+                  destinationFingerprint: profile.destinationFingerprint,
+                }),
             }),
           );
     const authorized = () => {
@@ -66,6 +68,7 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
         (step.mode !== 'SHADOW' || (step.sourceEvaluationId !== null && this.cognitionBindingCurrent(step.sourceEvaluationId))) &&
         this.repository.cognitionEvaluationStep(claim.workId, claim.claimToken, Date.now())?.roundNo === step.roundNo &&
         grant !== null &&
+        (profile?.inputPermissions === undefined || modelInputPermissionsCurrent(this.dataLifecycle, this.userId, profile.inputPermissions)) &&
         (boundGrant === null || (grant.permissionId === boundGrant.permissionId && grant.generation === boundGrant.generation))
       );
     };
@@ -79,7 +82,7 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
           throw new Error('EVOLUTION_COGNITION_PROFILE_INVALID');
         profile = identity;
       },
-      beforeSend: () => {
+      beforeSend: (reservation) => {
         const selected = profile;
         const grant = modelGrant();
         if (selected === null || grant === null || pendingAttemptId !== null || ordinal >= 3 || !authorized())
@@ -101,8 +104,10 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
             profileGeneration: selected.profileGeneration,
             permissionId: grant.permissionId,
             permissionGeneration: grant.generation,
+            ...(selected.inputPermissions === undefined ? {} : { inputPermissions: selected.inputPermissions }),
             destinationFingerprint: selected.destinationFingerprint,
             budgetRevision,
+            ...(reservation === undefined ? {} : { reservedTokens: reservation.estimatedInputTokens + reservation.maxOutputTokens }),
           },
           Date.now(),
           authorized,
@@ -145,6 +150,11 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
             nowMs: Date.now(),
           })
         )
+          throw new Error('EVOLUTION_COGNITION_CLAIM_STALE');
+        return;
+      }
+      if (preview.state === 'INPUT_UNAVAILABLE' && preview.reason === 'MODEL_PERMISSION_UNAVAILABLE') {
+        if (!this.repository.deferModelStep(claim.workId, claim.claimToken, 'PERMISSION_REQUIRED', Date.now()))
           throw new Error('EVOLUTION_COGNITION_CLAIM_STALE');
         return;
       }

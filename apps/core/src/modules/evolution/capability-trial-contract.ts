@@ -1,7 +1,7 @@
+import type { ActionMethodPort } from '../action/action-method-port.js';
 import type { CapabilityArm, CapabilityProtocol } from './capability-evaluation-protocol.js';
 import type { CapabilityRevision } from './capability-revision.js';
 import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-persistence-contract.js';
-import type { ActionMethodPort } from '../action/action-method-port.js';
 
 export interface CapabilityTrialBinding {
   readonly trialId: string;
@@ -20,11 +20,15 @@ export interface CapabilityTrialBinding {
   readonly learningAttemptId: string;
   readonly validUntilMs: number;
   readonly runtimeDigest: string;
+  readonly schemaVersion: number | null;
+  readonly selectorVersion: string;
+  readonly promptVersion: string;
   readonly referenceTime: number;
 }
 
 /** This Action read port contains no oracle, label, generator seed or other arm's method. */
 export interface CapabilityTrialRepository extends EvolutionModelAttemptRepository {
+  capabilitySchemaVersion(): number;
   transact<T>(operation: () => T): T;
   capabilityProtocol(evaluationId: string): CapabilityProtocol | null;
   capabilityModelBudget(evaluationId: string, timeoutMs: number): boolean;
@@ -40,7 +44,6 @@ export interface CapabilityTrialRepository extends EvolutionModelAttemptReposito
   capabilityTrialBinding(permitId: string, executionId: string, userId: string): CapabilityTrialBinding | null;
   capabilityTrialMethod(revisionId: string): CapabilityRevision | null;
   capabilityTrialOutput(executionId: string, nodeId: number): string | null;
-  capabilityTrialElapsedMs(executionId: string): number;
   recordCapabilityTrialArtifact(trialId: string, input: Parameters<ActionMethodPort['record']>[0]): string;
   finishCapabilityTrial(executionId: string, artifactRef: string): void;
   saveTemporaryCapabilityMethod(executionId: string, revision: CapabilityRevision): void;

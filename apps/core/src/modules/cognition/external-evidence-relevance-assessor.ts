@@ -2,16 +2,16 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { SqliteCognitionExternalEvidencePlanStore } from '../../adapters/sqlite/cognition-external-evidence-plan-store.js';
 import type { SqliteSourceExternalSearchRepository } from '../../adapters/sqlite/source-external-search-repository.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import type { SourceEvidence } from '../source-evidence/source-evidence.js';
-import type { ExternalEvidenceSearchOperation } from '../source-evidence/external-evidence-search.js';
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import type { CognitionModelResolution } from './cognition-persistence-contract.js';
-import type { ExternalEvidenceRelevanceRequest } from './cognition-model-port.js';
+import { freezeModelInputPermissions, modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
+import type { ExternalEvidenceSearchOperation } from '../source-evidence/external-evidence-search.js';
+import type { ExternalEvidenceExecutionCut } from '../source-evidence/external-evidence-work.js';
+import type { SourceEvidence } from '../source-evidence/source-evidence.js';
 import { cognitionModelPermissionScope } from './cognition-model-permission.js';
+import type { ExternalEvidenceRelevanceRequest } from './cognition-model-port.js';
+import type { CognitionModelResolution } from './cognition-persistence-contract.js';
 import { evidenceGapSourceCutDigest } from './evidence-gap-digest.js';
 import { externalEvidenceCoverage } from './external-evidence-relevance.js';
-import type { ExternalEvidenceExecutionCut } from '../source-evidence/external-evidence-work.js';
 
 interface ExactWebSpan {
   sourceId: string;
@@ -32,6 +32,8 @@ export class ExternalEvidenceRelevanceAssessor {
       modelResolver: () => Promise<CognitionModelResolution | null>;
       modelProfileCurrent: (profileId: string, generation: number) => boolean;
       userId: () => string;
+      modelInputSourceAllowed?: (sourceId: string) => boolean;
+      modelBasisRefs?: (gap: ExternalEvidenceExecutionCut['gap']) => readonly string[];
     },
   ) {}
 
@@ -75,16 +77,19 @@ export class ExternalEvidenceRelevanceAssessor {
       if (resolved?.adapter.reviewExternalEvidence === undefined || !this.dependencies.modelProfileCurrent(resolved.profileId, resolved.profileGeneration))
         return { state: 'PENDING' as const, reformulationReason: null };
       const scope = cognitionModelPermissionScope(resolved, 'EXTERNAL_EVIDENCE_RELEVANCE');
-      const eligibleGrant = () =>
-        exactEligibleDataUseGrant(
-          this.dependencies.dataLifecycle.checkEligibility({
-            useKind: 'MODEL_PROCESSING',
-            userId: this.dependencies.userId(),
-            scope,
-          }),
-        );
-      const grant = eligibleGrant();
-      if (grant === null) return { state: 'PENDING' as const, reformulationReason: null };
+      const basis = this.dependencies.plans.relations.currentGapSourceCut(cut.gap, Date.now())[0];
+      if (basis === undefined) return { state: 'PENDING' as const, reformulationReason: null };
+      const refs = [
+        ...new Set([basis.evidenceSpanId, ...(this.dependencies.modelBasisRefs?.(cut.gap) ?? []), ...roundSpans.map((span) => span.evidenceSpanId)]),
+      ];
+      const spans = this.dependencies.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: refs }).spans;
+      if (spans.length !== refs.length || spans.some((span) => !span.eligibleForCognition)) return { state: 'PENDING' as const, reformulationReason: null };
+      const sourceIds = [...new Set(spans.map((span) => span.sourceId))];
+      const permissions = freezeModelInputPermissions(this.dependencies.dataLifecycle, this.dependencies.userId(), scope, sourceIds);
+      if (permissions === null || sourceIds.some((sourceId) => this.dependencies.modelInputSourceAllowed?.(sourceId) === false))
+        return { state: 'PENDING' as const, reformulationReason: null };
+      const grant = permissions[0]!;
+      const provenance = this.dependencies.sourceEvidence.evidenceProvenance(refs);
       const request: ExternalEvidenceRelevanceRequest = {
         requestId: randomUUID(),
         requirement: { role: cut.gap.requirement.role, description: cut.gap.requirement.description },
@@ -96,6 +101,11 @@ export class ExternalEvidenceRelevanceAssessor {
         const latest = this.dependencies.searches.read(input.operationId);
         if (latest === null || latest.roundCursor !== input.roundOrdinal) throw new Error('EXTERNAL_EVIDENCE_ASSESSMENT_STALE');
         input.assertAcceptedCutCurrent(latest);
+        if (
+          this.dependencies.sourceEvidence.evidenceProvenance(refs).sourceCutDigest !== provenance.sourceCutDigest ||
+          provenance.items.some((item) => this.dependencies.dataLifecycle.deletionBarrierFor('source', item.sourceId) !== null)
+        )
+          throw new Error('EXTERNAL_EVIDENCE_SOURCE_CUT_STALE');
         if (evidenceGapSourceCutDigest(this.dependencies.plans.relations.currentWebSourceCut(cut.gap.gapId, Date.now())) !== sourceCutDigest)
           throw new Error('EXTERNAL_EVIDENCE_SOURCE_CUT_STALE');
         const current = this.dependencies.sourceEvidence.evidenceProvenance(roundSpans.map((span) => span.evidenceSpanId)).items;
@@ -125,18 +135,18 @@ export class ExternalEvidenceRelevanceAssessor {
                 inputDigest,
                 sourceCutDigest,
                 permissionId: grant.permissionId,
-                permissionGeneration: grant.generation,
+                permissionGeneration: grant.permissionGeneration,
+                inputPermissions: permissions.map(({ permissionId, permissionGeneration }) => ({ permissionId, permissionGeneration })),
                 profileId: resolved.profileId,
                 profileGeneration: resolved.profileGeneration,
                 destinationFingerprint: resolved.destinationFingerprint,
                 nowMs: Date.now(),
                 validate: () => {
                   currentSpanCut();
-                  const currentGrant = eligibleGrant();
                   if (
                     !this.dependencies.modelProfileCurrent(resolved.profileId, resolved.profileGeneration) ||
-                    currentGrant?.permissionId !== grant.permissionId ||
-                    currentGrant.generation !== grant.generation
+                    !modelInputPermissionsCurrent(this.dependencies.dataLifecycle, this.dependencies.userId(), permissions) ||
+                    sourceIds.some((sourceId) => this.dependencies.modelInputSourceAllowed?.(sourceId) === false)
                   )
                     throw new Error('EXTERNAL_EVIDENCE_MODEL_PERMISSION_STALE');
                 },

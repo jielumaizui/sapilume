@@ -25,6 +25,7 @@ const problem = {
   userId: 'user',
   commandId: 'goal',
   question: 'Why did the count change?',
+  problemClass: 'GENERAL',
   goalSourceId: 'goal-source',
   goalSourceRevisionId: 'goal-revision',
   goalEvidenceSpanId: 'goal-span',
@@ -88,6 +89,20 @@ async function answer(text: string) {
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+it('saves the selected problem class from the new-question form', async () => {
+  client.create.mockResolvedValue({ ...problem, problemClass: 'CHANGE_EXPLANATION_V1' });
+  await act(async () => root.render(<ProblemAnalysisPanel locale="zh" revision="1" />));
+  await act(async () => {
+    const select = container.querySelector<HTMLSelectElement>('details select')!;
+    select.value = 'CHANGE_EXPLANATION_V1';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    const textarea = container.querySelector<HTMLTextAreaElement>('details textarea')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, 'Why did the count change?');
+    textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('保存问题').click());
+  expect(client.create).toHaveBeenCalledWith(expect.objectContaining({ question: 'Why did the count change?', problemClass: 'CHANGE_EXPLANATION_V1' }));
+});
 it('preserves an observation draft across Workshop publication and binds one exact continuation', async () => {
   await openProblem();
   await answer('The count rose from 10 to 12.');

@@ -290,7 +290,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     const card = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/ModelProfileCard.tsx'), 'utf8');
     const editor = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/model-profile-editor.ts'), 'utf8');
     const oracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/features/settings/ModelProfileCard.test.tsx'), 'utf8');
-    const client = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/user-control-client.ts'), 'utf8');
+    const client = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/model-profile-client.ts'), 'utf8');
     const clientOracle = readFileSync(join(repositoryRoot, 'apps/control-center/src/api/vertical-clients-commands.test.ts'), 'utf8');
 
     expect(editor).toContain('readonly role: ModelRole');
@@ -785,7 +785,8 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(readModelStack).toContain('new CognitionHiveReadModel(input.database, input.publication.hiveCellWrite)');
     expect(readModelStack).toContain('maintenance: new ReadModelMaintenance({');
     expect(readModelStack).toContain('receiptBatchLimits: input.publication.receiptBatchLimits');
-    expect(coreStack).toContain('const readModelPublication = deps.readModelPublication;');
+    expect(coreStack).toContain('const { database, readModelPublication } = deps;');
+    expect(coreStack).toContain('publication: readModelPublication,');
     expect(coreStack).toContain('const readModelStore = new ReadModelStore(database);');
     expect(coreStack).toContain('processes: cliProcesses,');
     expect(coreStack).not.toContain('process.platform');

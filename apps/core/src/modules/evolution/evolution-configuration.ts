@@ -1,6 +1,7 @@
 import { type ConfigurationStore, ConfigurationValueInvalid } from '../../application/configuration-store.js';
 import { AutonomyPolicy, type AutonomyMode } from '../user-control/autonomy-policy.js';
 import { CapabilityUseChoices } from '../user-control/capability-use-choice.js';
+import type { AutonomyEnvelope } from '../user-control/autonomy-envelope.js';
 
 const REMOTE_BUDGET_KEY = 'evolution.remote_attempt_budget';
 const NUDGE_LIMIT_KEY = 'evolution.nudge_limit';
@@ -33,7 +34,7 @@ export class EvolutionConfiguration {
       mode: autonomy.mode,
       canLearn: autonomy.canLearn,
       canUseValidated: autonomy.canUseValidated,
-      remoteAttemptBudget: readNumber(REMOTE_BUDGET_KEY, budget?.valueJson, 0, 20),
+      remoteAttemptBudget: Math.min(readNumber(REMOTE_BUDGET_KEY, budget?.valueJson, 0, 20), autonomy.envelope?.dailyModelCalls ?? 20),
       modeRevision: autonomy.revision,
       budgetRevision: budget?.revision ?? 0,
       nudgeLimit: parsedLimit as NudgeLimit,
@@ -41,13 +42,22 @@ export class EvolutionConfiguration {
     };
   }
 
-  configure(input: { readonly mode: AutonomyMode; readonly remoteAttemptBudget: number }): void {
+  configure(input: {
+    readonly mode: AutonomyMode;
+    readonly remoteAttemptBudget: number;
+    readonly envelope?: AutonomyEnvelope;
+    readonly expectedAutonomyRevision?: number;
+  }): void {
     if (!Number.isSafeInteger(input.remoteAttemptBudget) || input.remoteAttemptBudget < 0 || input.remoteAttemptBudget > 20) {
       throw new ConfigurationValueInvalid(REMOTE_BUDGET_KEY, 'integer 0-20 required');
     }
     this.store.transact(() => {
       const current = this.read();
-      this.autonomy.configure({ mode: input.mode, expectedRevision: current.modeRevision });
+      this.autonomy.configure({
+        mode: input.mode,
+        expectedRevision: input.expectedAutonomyRevision ?? current.modeRevision,
+        ...(input.envelope === undefined ? {} : { envelope: input.envelope }),
+      });
       this.store.saveValue({
         key: REMOTE_BUDGET_KEY,
         valueJson: JSON.stringify(input.remoteAttemptBudget),

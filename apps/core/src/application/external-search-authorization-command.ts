@@ -15,6 +15,7 @@ import type { SourceEvidence } from '../modules/source-evidence/source-evidence.
 import type { P5Settings } from '../modules/user-control/p5-settings.js';
 import type { ExternalSearchProfileCommand } from './external-search-profile-command.js';
 import type { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
+import { assertPublicSpanDeclarations } from './public-evidence-query-policy.js';
 
 /** Cross-owner command; no approval body or remote-work state is copied into this coordinator. */
 export class ExternalSearchAuthorizationCommand {
@@ -28,11 +29,16 @@ export class ExternalSearchAuthorizationCommand {
       readonly profile: ExternalSearchProfileCommand;
       readonly userId: () => string;
       readonly operations: SqliteSourceExternalSearchRepository;
+      readonly onConfigurationChanged?: () => void;
     },
   ) {}
 
   read(): ExternalSearchAuthorization | null {
     return this.dependencies.store.read(this.dependencies.userId());
+  }
+
+  reconcilePublicQueries(): void {
+    this.dependencies.onConfigurationChanged?.();
   }
 
   preconditions(): ExternalSearchAuthorizationPreconditions {
@@ -90,6 +96,7 @@ export class ExternalSearchAuthorizationCommand {
         (input.scope.validUntilMs !== null && input.scope.validUntilMs <= Date.now())
       )
         throw new Error('EXTERNAL_SEARCH_AUTHORIZATION_STALE');
+      assertPublicSpanDeclarations(sourceEvidence, input.scope.publicInputPolicy?.declaredPublicSpans ?? []);
       const sourceId = sourceEvidence.runFeedback.allocateSourceId();
       const captureScope = exactDataUseScope({ source: sourceId, operation: input.commandId });
       const captureGrant = dataLifecycle.grantUse({ useKind: 'USER_COMMAND_CAPTURE', userId, scope: captureScope });

@@ -48,6 +48,7 @@ type StackBoundServerOptions = Pick<
   | 'readModelMaintenance'
   | 'configurationCatalog'
   | 'modelProfiles'
+  | 'autonomySetup'
   | 'commandRouter'
 >;
 
@@ -99,6 +100,7 @@ export function coreStackServerOptions(stack: CoreStack): StackBoundServerOption
     readModelMaintenance: stack.readModelMaintenance,
     configurationCatalog: stack.configurationCatalog,
     modelProfiles: stack.modelProfiles,
+    autonomySetup: stack.autonomySetup,
     commandRouter: stack.commandRouter,
   };
 }

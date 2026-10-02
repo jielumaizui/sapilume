@@ -1,10 +1,10 @@
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
-import { startCapabilityLearningHttpFixture } from '../../apps/core/src/test-support/capability-learning-http-fixture';
-import type { RunningCore } from '../../apps/core/src/composition/root';
 import { openControlCenter } from '../../apps/core/dist/composition/control-center-launcher.js';
-import { expectNoSeriousAccessibilityViolations, expectLayoutIntegrity } from './control-center-fixture';
+import type { RunningCore } from '../../apps/core/src/composition/root';
+import { startCapabilityLearningHttpFixture } from '../../apps/core/src/test-support/capability-learning-http-fixture';
+import { expectLayoutIntegrity, expectNoSeriousAccessibilityViolations } from './control-center-fixture';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -58,29 +58,36 @@ test('engineering qualification fixture activates through Improvements and execu
   const f = await startCapabilityLearningHttpFixture(roots, cores, undefined, resolve('apps/control-center/dist'));
   f.core.stack.userControl.acknowledgeBookmark();
   f.core.stack.userControl.completeOnboarding('en');
-  await f.learn(await f.create()); await f.generate(); await f.train();
+  await f.learn(await f.create());
+  await f.generate();
+  await f.train();
   const db = f.core.stack.db;
   const candidate = db.get<{ evaluation_id: string; capability_id: string }>(
     'SELECT learning.evaluation_id,body.capability_id FROM ev_learning_attempts AS learning JOIN ev_capability_bodies AS body USING(candidate_id)',
   )!;
   const opened = await openControlCenter({ runtimeRoot: f.platform.defaultDataDir() }, f.platform);
   const url = new URL(opened.openUrl);
-  url.pathname = '/improvements'; url.searchParams.set('evaluation', candidate.evaluation_id);
+  url.pathname = '/improvements';
+  url.searchParams.set('evaluation', candidate.evaluation_id);
   await page.goto(url.href);
   await expect(page.getByRole('region', { name: 'Capability validation · Queued for local evaluation', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Enable this capability', exact: true })).toHaveCount(0);
   // Owner-level synthetic qualification enables a browser mechanism test, not L2 benefit evidence.
-  db.run("UPDATE ev_evaluations SET state = 'PASS',result_json = ? WHERE evaluation_id = ?",
-    JSON.stringify({ state: 'QUALIFIED',reasonCode: 'SYNTHETIC_BROWSER_OWNER_FIXTURE' }),candidate.evaluation_id);
+  db.run(
+    "UPDATE ev_evaluations SET state = 'PASS',result_json = ? WHERE evaluation_id = ?",
+    JSON.stringify({ state: 'QUALIFIED', reasonCode: 'SYNTHETIC_BROWSER_OWNER_FIXTURE' }),
+    candidate.evaluation_id,
+  );
   await page.reload();
   await page.getByRole('button', { name: 'Enable this capability', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Enabled', exact: true })).toBeDisabled();
   expect(db.get("SELECT active_evaluation_id FROM ev_policy_state WHERE slot_kind = 'TASK_CAPABILITY'")).toEqual({
     active_evaluation_id: candidate.evaluation_id,
   });
-  url.pathname = '/workshop'; url.searchParams.delete('evaluation');
+  url.pathname = '/workshop';
+  url.searchParams.delete('evaluation');
   await page.goto(url.href);
-  const panel = page.getByRole('region', { name: 'Problem analysis',exact: true });
+  const panel = page.getByRole('region', { name: 'Problem analysis', exact: true });
   const question = 'Count evidence with the enabled method.';
   await panel.getByRole('textbox', { name: 'What change or evidence would you like to understand?' }).fill(question);
   await panel.getByRole('button', { name: 'Save question', exact: true }).click();
@@ -103,4 +110,68 @@ test('engineering qualification fixture activates through Improvements and execu
   expect(f.requests).toHaveLength(1);
   expect(db.get('SELECT count(*) AS count FROM se_capability_output_receipts')).toEqual({ count: 1 });
   expect(db.get('SELECT count(*) AS count FROM cg_problem_episodes')).toEqual({ count: 1 });
+});
+
+test('product change proposal remains unqualified, downloads from Improvements and links actual validation evidence', async ({ page }) => {
+  test.setTimeout(60_000);
+  const f = await startCapabilityLearningHttpFixture(
+    roots,
+    cores,
+    async () => ({
+      kind: 'REQUIRES_PRODUCT_CHANGE',
+      proposal: {
+        boundary: 'FILE_PARSER',
+        problemSummary: 'The requested archive has no current parser.',
+        evidenceAliases: ['e0'],
+        owner: 'SourceEvidence',
+        consumers: ['Explicit file import'],
+        minimumContract: 'Read the selected archive into exact Source evidence.',
+        replacementPaths: [],
+        expectedBenefit: 'Analyze the requested archive.',
+        testSamples: [{ input: 'One text entry.', expected: 'One Source with file lineage.' }],
+        effectRange: 'Read only the selected file; no external writes.',
+      },
+    }),
+    resolve('apps/control-center/dist'),
+  );
+  f.core.stack.userControl.acknowledgeBookmark();
+  f.core.stack.userControl.completeOnboarding('en');
+  const problem = await f.create([], undefined, 'Read my selected archive.');
+  const { attempt } = await f.learn(problem);
+  await f.generate();
+  const evaluationId = f.core.stack.db.get<{ evaluation_id: string }>('SELECT evaluation_id FROM ev_learning_attempts')!.evaluation_id;
+  const validationText = 'The isolated parser validation correctly rejected a truncated archive.';
+  const validation = await f.create([], undefined, validationText);
+  await f.core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+  const opened = await openControlCenter({ runtimeRoot: f.platform.defaultDataDir() }, f.platform),
+    url = new URL(opened.openUrl);
+  url.pathname = '/improvements';
+  url.searchParams.set('evaluation', evaluationId);
+  await page.goto(url.href);
+  await page.getByRole('link', { name: 'View product change proposal', exact: true }).click();
+  const panel = page.getByRole('region', { name: 'Product change proposal', exact: true });
+  await expect(panel).toContainText('Read the selected archive into exact Source evidence.');
+  const downloading = page.waitForEvent('download');
+  await panel.getByRole('button', { name: 'Download development proposal', exact: true }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toMatch(/^sapilume-product-change-.*\.md$/u);
+  const file = await download.path();
+  expect(file).not.toBeNull();
+  expect(readFileSync(file!, 'utf8')).toContain(problem.goalEvidenceSpanId!);
+  await panel.getByLabel('Development version', { exact: true }).fill('isolated-dev:abc123');
+  await panel.getByLabel('Result summary', { exact: true }).fill('The malformed archive test passed.');
+  await panel.getByRole('combobox', { name: 'Source', exact: true }).selectOption(validation.goalSourceId!);
+  await panel.getByRole('checkbox', { name: validationText, exact: true }).check();
+  await panel.getByRole('button', { name: 'Link validation evidence and result', exact: true }).click();
+  await expect(panel.getByRole('status')).toContainText('isolated-dev:abc123');
+  const view = await f.read(attempt.learningAttemptId);
+  expect(view.qualification).toBe('UNQUALIFIED');
+  expect(view.productChange!.continuation!.validationRefs).toEqual([
+    { sourceId: validation.goalSourceId!, sourceRevisionId: validation.goalSourceRevisionId!, evidenceSpanId: validation.goalEvidenceSpanId! },
+  ]);
+  await expectNoSeriousAccessibilityViolations(page, 'P6 product change proposal');
+  await expectLayoutIntegrity(page, 'P6 product change proposal');
+  await page.screenshot({ path: 'test-results/p6-05-product-change-proposal.png', fullPage: true });
+  expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM ac_executions')).toEqual({ n: 0 });
+  expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM ev_policy_state WHERE active_candidate_id IS NOT NULL')).toEqual({ n: 0 });
 });

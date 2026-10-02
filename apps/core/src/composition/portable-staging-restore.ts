@@ -2,19 +2,19 @@ import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cogn
 import { SqliteCognitionPortableRestoreRepository } from '../adapters/sqlite/cognition-portable-restore-repository.js';
 import { SqliteDataLifecyclePortableExportRepository } from '../adapters/sqlite/data-lifecycle-portable-export-repository.js';
 import { SqliteDataLifecyclePortableRestoreRepository } from '../adapters/sqlite/data-lifecycle-portable-restore-repository.js';
-import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { SqliteSourceEvidencePortableExportRepository } from '../adapters/sqlite/source-evidence-portable-export-repository.js';
 import { SqliteSourceEvidencePortableRestoreRepository } from '../adapters/sqlite/source-evidence-portable-restore-repository.js';
 import { SqliteUserControlPortableExportRepository } from '../adapters/sqlite/user-control-portable-export-repository.js';
 import { SqliteUserControlPortableRestoreRepository } from '../adapters/sqlite/user-control-portable-restore-repository.js';
-import { freezePortableExportOrigins } from './portable-export-origins.js';
 import type { PortableArchiveCryptoPolicy } from './portable-archive-format.js';
-import { readPortableArchive, type PortableArchiveSemanticReadReceipt } from './portable-archive-reader.js';
+import { type PortableArchiveSemanticReadReceipt, readPortableArchive } from './portable-archive-reader.js';
 import type { PortableArchiveInventoryJournal, PortableArchiveRelationshipIndex } from './portable-archive-semantic.js';
+import { rebuildPortableDerivedState } from './portable-derived-rebuild.js';
+import { freezePortableExportOrigins } from './portable-export-origins.js';
 import { createPortableOwnerCodecs } from './portable-owner-records.js';
 import { collectPortableOriginFacts } from './portable-owner-registry.js';
-import { rebuildPortableDerivedState } from './portable-derived-rebuild.js';
 import type { ReadModelPublicationStrategy } from './read-model-publication.js';
 
 export interface PortableStagingValidationChecks {
@@ -36,7 +36,7 @@ function assertFreshStagingDatabase(database: SqliteDatabase): void {
     SELECT schema_family AS family, payload_kind AS kind, schema_version AS version, restore_epoch AS epoch
     FROM sl_schema_metadata WHERE metadata_id = 1
   `);
-  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 57, epoch: 0 })) {
+  if (JSON.stringify(metadata) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 58, epoch: 0 })) {
     throw new Error('PORTABLE_STAGING_SCHEMA_INVALID');
   }
   if (
@@ -228,7 +228,7 @@ export async function restorePortableArchiveToStaging(input: {
       },
       signal: input.signal,
     });
-    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 57) {
+    if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 58) {
       throw new Error('PORTABLE_ARCHIVE_SCHEMA_UNSUPPORTED');
     }
     sourceEvidence.finalize(archive.cutCreatedAtMs);

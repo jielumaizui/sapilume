@@ -1,7 +1,7 @@
 import type { SourceConnectorCapture } from './source-connector-capture.js';
 import {
-  ConversationHistoryImportDeferred,
   type ConversationHistoryEvent,
+  ConversationHistoryImportDeferred,
   type ConversationHistoryPorts,
   type ConversationHistoryStreamRecord,
   type HistoryImportOperationRecord,
@@ -18,6 +18,7 @@ export function importConversationHistoryEvent(input: {
   readonly ports: ConversationHistoryPorts;
   readonly stream: ConversationHistoryStreamRecord;
   readonly operation: HistoryImportOperationRecord;
+  readonly historyRangeId: string;
   readonly permissionGeneration: number;
   readonly event: ConversationHistoryEvent;
 }): 'imported' | 'skipped-deleted' {
@@ -41,6 +42,7 @@ export function importConversationHistoryEvent(input: {
       {
         ...identity,
         origin: 'HISTORY_BACKFILL',
+        historyRangeId: input.historyRangeId,
         bridgeRequestId: `history-import:${operation.operationId}`,
         agentSessionGeneration: 1,
         permissionGeneration,

@@ -1,14 +1,13 @@
-import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import { cognitionRetryProfileDigest } from './cognition-retry-comparison.js';
-import { freezeCognitionGroupedCut } from './cognition-grouped-cut.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, changesOnlyTarget, nextBehaviorPolicyBundle } from './behavior-policy.js';
-import type { EvolutionProgramme, FrozenContextEvaluationUnit, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
-import { SIGNAL_RETENTION_MS, EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
+import { freezeCognitionGroupedCut } from './cognition-grouped-cut.js';
+import { cognitionRetryProfileDigest } from './cognition-retry-comparison.js';
 import { EvolutionCognitionDiscovery } from './evolution-cognition-discovery.js';
+import { EvolutionCommandConflict, EvolutionInputUnavailable, SIGNAL_RETENTION_MS } from './evolution-comparison.js';
+import type { EvolutionDependency, EvolutionProgramme, EvolutionRepository, FrozenContextEvaluationUnit } from './evolution-persistence-contract.js';
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 
 export abstract class EvolutionRouteDiscovery extends EvolutionCognitionDiscovery {
   abstract scanFeedback(nowMs: number, freezeEvaluation?: boolean): { readonly state: string };

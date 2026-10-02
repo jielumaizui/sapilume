@@ -2,17 +2,16 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RunningCore, startCore } from '../../composition/root.js';
-import { startCapabilityHttpFixture } from '../../test-support/capability-http-fixture.js';
-import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
-import { freePort } from '../../test-support/core-start-fixture.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
-import { EvolutionConfiguration } from './evolution-configuration.js';
 import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
-import { CapabilityGapDiscovery } from './capability-gap-discovery.js';
+import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
+import type { RunningCore, startCore } from '../../composition/root.js';
+import { readyProblemResult, startCapabilityHttpFixture } from '../../test-support/capability-http-fixture.js';
+import { freePort } from '../../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import type { ProblemAnalysisRequest, ProblemAnalysisResult } from '../action/problem-analysis-model.js';
-import { readyProblemResult } from '../../test-support/capability-http-fixture.js';
+import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { CapabilityGapDiscovery } from './capability-gap-discovery.js';
+import { EvolutionConfiguration } from './evolution-configuration.js';
 
 const productionStart = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
 const roots: string[] = [],
@@ -22,13 +21,18 @@ afterEach(async () => {
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-async function history(count: number, sameProblem = false, analyze?: (input: ProblemAnalysisRequest) => Promise<ProblemAnalysisResult>) {
+async function history(
+  count: number,
+  sameProblem = false,
+  analyze?: (input: ProblemAnalysisRequest) => Promise<ProblemAnalysisResult>,
+  problemClass: 'GENERAL' | 'CHANGE_EXPLANATION_V1' = 'CHANGE_EXPLANATION_V1',
+) {
   const f = await startCapabilityHttpFixture(roots, cores, analyze);
   const programmes = f.core.stack.evolution;
   programmes.configure({ commandId: randomUUID(), expectedRevision: programmes.summary().revision, mode: 'BOUNDED_AUTO', remoteAttemptBudget: 8 });
-  const first = await f.create();
+  const first = await f.create(undefined, problemClass);
   for (let ordinal = 0; ordinal < count; ordinal += 1) {
-    const problem = ordinal === 0 || sameProblem ? first : await f.create();
+    const problem = ordinal === 0 || sameProblem ? first : await f.create(undefined, problemClass);
     const task = await f.accept(problem.problemId);
     await f.run();
     const current = f.core.stack.capabilityCommands.readProblem(problem.problemId)!;
@@ -55,6 +59,15 @@ async function history(count: number, sameProblem = false, analyze?: (input: Pro
 }
 
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('durable CG/Action revision discovery', () => {
+  it('keeps three independent GENERAL failures outside the supported change-analysis learning denominator', async () => {
+    const f = await history(3, false, undefined, 'GENERAL');
+    expect(f.repository.capabilityEpisodeFacts(f.core.stack.userControl.getState().userId)).toHaveLength(3);
+    expect(f.repository.capabilityEpisodeFacts(f.core.stack.userControl.getState().userId, 'CHANGE_EXPLANATION_V1')).toEqual([]);
+    f.core.stack.evolution.scanFeedback(Date.now(), false);
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM ev_capability_gaps')).toEqual({ n: 0 });
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM ev_learning_attempts')).toEqual({ n: 0 });
+    expect(f.requests).toHaveLength(3);
+  });
   it('discovers missed notifications after actual Core reopen without inferring missing observations from Source count', async () => {
     const f = await history(3);
     expect(f.core.stack.db.get('SELECT count(*) AS count FROM ev_capability_gaps')).toEqual({ count: 0 });
@@ -96,7 +109,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('durab
         ? { ...readyProblemResult, kind: 'NEEDS_OBSERVATION', question: 'What was the observed value?' }
         : readyProblemResult,
     );
-    const problem = await f.create('Need an observation');
+    const problem = await f.create('Need an observation', 'CHANGE_EXPLANATION_V1');
     const task = await f.accept(problem.problemId);
     await f.run();
     expect(f.core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)?.state).toBe('WAITING_OBSERVATION');

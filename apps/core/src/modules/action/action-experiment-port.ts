@@ -11,6 +11,7 @@ export interface ActionExperimentPort extends ActionMethodPort {
   omitComputation(execution: FrozenActionExecution, nodeId: number): boolean;
   isCurrent(execution: FrozenActionExecution, acceptedStep?: boolean): boolean;
   baselineRequest(execution: FrozenActionExecution): Omit<ProblemAnalysisRequest, 'promptVersion'>;
+  modelSourceIds(execution: FrozenActionExecution): readonly string[];
   modelOptions(
     claim: OwnerWorkClaim,
     execution: FrozenActionExecution,

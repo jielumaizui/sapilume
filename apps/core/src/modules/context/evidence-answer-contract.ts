@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ModelInputPermissionSchema } from '../data-lifecycle/model-input-permission.js';
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
 
 export const EVIDENCE_ANSWER_MAX_SPANS = 100;
@@ -180,6 +181,7 @@ const EvidenceAnswerReceiptSchema = z.object({
   retrievalMode: EvidenceAnswerRetrievalModeSchema,
   permissionId: z.string().min(1),
   permissionGeneration: z.number().int().positive(),
+  inputPermissions: z.array(ModelInputPermissionSchema).min(1).max(256).optional(),
 });
 
 export const EvidenceAnswerSchema = z.discriminatedUnion('kind', [

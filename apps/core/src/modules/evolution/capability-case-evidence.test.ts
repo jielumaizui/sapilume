@@ -13,6 +13,7 @@ import { generateChangeAnalysisCases } from './change-analysis-cases.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { ProblemThreadSchema } from '../../adapters/loopback-http/contracts/capability.js';
 import { readCapabilityCaseInput } from './capability-case-evidence.js';
+import { AUTONOMY_RECOMMENDED_BUDGET } from '../user-control/autonomy-envelope.js';
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
@@ -94,13 +95,58 @@ async function prepare(f: Fixture, corruptHiddenLabel = false) {
     permissionGeneration: permission.generation,
     createdAtMs: Date.now(),
   });
-  return { db, repository, protocol, cases, real, id };
+  return { db, repository, protocol, cases, real, id, lineageRefs: previous.lineageRefs };
 }
 
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('protected native SE case reads', () => {
+  it('pins every actual Source grant and invalidates on training-feedback revocation without exposing heldout sources', async () => {
+    const f = await startCapabilityLearningHttpFixture(roots, cores),
+      p = await prepare(f);
+    const setup = f.core.stack.autonomySetup.read();
+    f.core.stack.autonomySetup.configure({
+      commandId: randomUUID(),
+      expectedRevision: setup.revision,
+      expectedProgrammeRevision: setup.programmeRevision,
+      mode: 'BOUNDED_AUTO',
+      envelope: {
+        version: 'autonomy-envelope-v1',
+        sourceScope: {
+          kind: 'SOURCE_SET',
+          sourceIds: [...new Set([...p.lineageRefs.map((ref) => ref.sourceId), ...p.real.flatMap((item) => [item.input.sourceId, item.label.sourceId])])],
+        },
+        agentRegistrationIds: [],
+        models: [{ role: 'LLM', profileId: f.active.profileId, generation: f.active.generation, purposes: ['CAPABILITY_BUILD'] }],
+        capabilityLearning: true,
+        useQualifiedCapabilities: true,
+        automaticActivation: true,
+        publicSearchAuthorization: null,
+        ...AUTONOMY_RECOMMENDED_BUDGET,
+      },
+    });
+    await f.generate();
+    await f.train();
+    const grants = f.core.stack.dataLifecycle.listCurrentGrantedGrants('MODEL_PROCESSING', f.core.stack.userControl.getState().userId);
+    const actual = [...new Set([...p.lineageRefs.map((ref) => ref.sourceId), p.real[0]!.input.sourceId, p.real[0]!.label.sourceId])];
+    const expected = grants.filter((grant) => grant.scope.source.mode === 'EXACT' && actual.includes(grant.scope.source.value));
+    const pinned = p.db.all<{ ref_id: string }>(
+      "SELECT ref_id FROM ev_dependencies WHERE evaluation_id = ? AND owner = 'DL' AND ref_kind = 'GRANT'",
+      p.protocol.evaluationId,
+    );
+    for (const grant of expected) expect(pinned.map((item) => item.ref_id)).toContain(grant.permissionId);
+    for (const grant of grants.filter(
+      (grant) => grant.scope.source.mode === 'EXACT' && [p.real[1]!.input.sourceId, p.real[1]!.label.sourceId].includes(grant.scope.source.value),
+    ))
+      expect(pinned.map((item) => item.ref_id)).not.toContain(grant.permissionId);
+    const feedback = expected.find((grant) => grant.scope.source.mode === 'EXACT' && grant.scope.source.value === p.real[0]!.label.sourceId)!;
+    f.core.stack.dataLifecycle.revokeGrant(feedback.permissionId);
+    expect(p.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', p.protocol.evaluationId)).toEqual({ state: 'INVALIDATED' });
+    expect(f.requests).toHaveLength(1);
+    expect(JSON.stringify(f.requests)).not.toContain('HIDDEN_LABEL_ONLY');
+  });
   it('sends TRAINING feedback only, runs B from exact real input without its label, and clears the derived method after label deletion', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores),
       p = await prepare(f);
+    expect(new Set(p.repository.capabilityTrainingSourceIds(p.protocol.evaluationId))).toEqual(new Set([p.real[0]!.input.sourceId, p.real[0]!.label.sourceId]));
     await f.generate();
     await f.train();
     expect(JSON.stringify(f.requests[0])).toContain('TRAIN_LABEL_ONLY');

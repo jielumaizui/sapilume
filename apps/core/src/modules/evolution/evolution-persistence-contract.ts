@@ -212,7 +212,7 @@ export interface EvolutionRepository
     readonly evaluationId: string;
     readonly contextQaEvaluationId: string | null;
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
-    readonly approvalId: string;
+    readonly approvalId: string | null;
     readonly authorizationId: string;
     readonly nowMs: number;
   }): number;

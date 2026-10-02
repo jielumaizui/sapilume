@@ -21,8 +21,33 @@ export interface EvolutionAttemptIdentity {
   readonly profileGeneration: number;
   readonly permissionId: string;
   readonly permissionGeneration: number;
+  readonly inputPermissions?: readonly Pick<
+    import('../data-lifecycle/model-input-permission.js').ModelInputPermission,
+    'permissionId' | 'permissionGeneration'
+  >[];
   readonly destinationFingerprint: string;
   readonly budgetRevision: number;
+  readonly reservedTokens?: number;
+}
+
+export class EvolutionBudgetUnavailable extends Error {
+  get code(): string {
+    return `EVOLUTION_${this.kind}_BUDGET_${this.reason === 'WAIT_NEXT_DAY' ? 'WAIT_NEXT_DAY' : 'CONFIGURATION_REQUIRED'}`;
+  }
+  constructor(
+    readonly reason: 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED',
+    readonly kind: 'MODEL' | 'COMPUTE' = 'MODEL',
+  ) {
+    super('The learning budget is unavailable');
+  }
+}
+
+export function evolutionBudgetWaitReason(code: string): 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | null {
+  return ['EVOLUTION_MODEL_BUDGET_WAIT_NEXT_DAY', 'EVOLUTION_COMPUTE_BUDGET_WAIT_NEXT_DAY'].includes(code)
+    ? 'WAIT_NEXT_DAY'
+    : ['EVOLUTION_MODEL_BUDGET_CONFIGURATION_REQUIRED', 'EVOLUTION_COMPUTE_BUDGET_CONFIGURATION_REQUIRED'].includes(code)
+      ? 'BUDGET_CONFIGURATION_REQUIRED'
+      : null;
 }
 
 export interface EvolutionModelAttemptRepository {

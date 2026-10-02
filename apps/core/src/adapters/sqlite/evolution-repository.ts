@@ -200,9 +200,23 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
     if (input.canLearn) {
       this.db.run(
         `UPDATE ev_work SET wait_reason = NULL, next_due_at_ms = ?
-         WHERE evaluation_id IN (SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ?)
+         WHERE (evaluation_id IN (SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ?)
+           OR learning_attempt_id IN (SELECT learning_attempt_id FROM ev_learning_attempts WHERE programme_id = ?))
            AND state = 'PENDING' AND wait_reason IS NOT NULL`,
         input.nowMs,
+        input.programmeId,
+        input.programmeId,
+      );
+      this.db.run(
+        `UPDATE ac_executions SET due_at_ms = ?, failure_code = NULL
+         WHERE purpose IN ('TRAIN','EVALUATE') AND state = 'RUNNING' AND claim_token IS NULL
+           AND failure_code IN ('WAIT_NEXT_DAY','BUDGET_CONFIGURATION_REQUIRED')
+           AND (execution_id IN (SELECT trial.execution_id FROM ev_capability_trial_results AS trial
+             JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id WHERE evaluation.programme_id = ?)
+             OR execution_id IN (SELECT permit.execution_id FROM ev_training_permits AS permit
+               JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = permit.learning_attempt_id WHERE learning.programme_id = ?))`,
+        input.nowMs,
+        input.programmeId,
         input.programmeId,
       );
     }

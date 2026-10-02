@@ -2,14 +2,23 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
-import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
-import { type DataEligibilityPort, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import type { CognitionModelProfile, ModelDestinationPolicy, ModelAdapterKind, LlmStructuredOutputMode } from '../user-control/user-control-contract.js';
-import { type LiveRetrievalTrace, type PackagedContextCandidate, retrievalExecutionReceiptsAreConsistent } from './context-contract.js';
+import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
+import { type DataEligibilityPort, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelInputPermissions, type ModelInputPermission, modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
+import type { CognitionModelProfile, LlmStructuredOutputMode, ModelAdapterKind, ModelDestinationPolicy } from '../user-control/user-control-contract.js';
+import type { ContextRepository } from './context-contract.js';
 import {
-  EVIDENCE_ANSWER_MAX_SPANS,
+  CONTEXT_RENDERER_VERSION,
+  type LiveRetrievalTrace,
+  type PackagedContextCandidate,
+  retrievalExecutionReceiptsAreConsistent,
+} from './context-contract.js';
+import { contextModelCallObserver } from './context-model-call-observer.js';
+import { contextModelPermissionFence } from './context-model-permission-fence.js';
+import { CONTEXT_POLICY_SELECTION_VERSION } from './context-policy-selection.js';
+import { BENCHMARK_CASES, BENCHMARK_DIGEST, benchmarkPasses, providerIdentityMatches } from './evidence-answer-benchmark.js';
+import {
   EVIDENCE_ANSWER_PACKAGING_VERSION,
   EVIDENCE_ANSWER_RENDERER_VERSION,
   EVIDENCE_ANSWER_SERIALIZER_VERSION,
@@ -17,6 +26,10 @@ import {
   EVIDENCE_QA_BENCHMARK_THRESHOLD_PERMILLE,
   EVIDENCE_QA_BENCHMARK_VERSION,
   EVIDENCE_QA_MUTABLE_ALIAS_TTL_MS,
+  type EvaluationQaProfileRef,
+  type EvaluationQaQualificationCaseInput,
+  type EvaluationQaQualificationPlan,
+  type EvaluationQaQualificationSaveInput,
   type EvidenceAnswer,
   type EvidenceAnswerModelIdentityKind,
   type EvidenceAnswerRetrievalMode,
@@ -24,13 +37,10 @@ import {
   type EvidenceQaQualificationReceipt,
   type EvidenceQaQualificationRepository,
   type EvidenceQaQualificationStatus,
-  type EvaluationQaProfileRef,
-  type EvaluationQaQualificationPlan,
-  type EvaluationQaQualificationCaseInput,
-  type EvaluationQaQualificationSaveInput,
   evidenceAnswerRetrievalMode,
   executableEvidenceAnswerRetrievalModes,
 } from './evidence-answer-contract.js';
+import { readEvidenceAnswerInputCut } from './evidence-answer-input-cut.js';
 import {
   EVIDENCE_ANSWER_ADAPTER_VERSION,
   EVIDENCE_ANSWER_MODEL_PURPOSE,
@@ -39,14 +49,9 @@ import {
   type EvidenceAnswerModelPort,
 } from './evidence-answer-model-port.js';
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
-import { CONTEXT_RENDERER_VERSION } from './context-contract.js';
-import { CONTEXT_POLICY_SELECTION_VERSION } from './context-policy-selection.js';
-import { contextModelCallObserver } from './context-model-call-observer.js';
-import { taskRequiresSynthesis, RETRIEVAL_POLICY_VERSION } from './retrieval-shortcut.js';
-import { TASK_QUERY_VERSION } from './task-query.js';
+import { RETRIEVAL_POLICY_VERSION, taskRequiresSynthesis } from './retrieval-shortcut.js';
 import { RETRIEVAL_TERMS_VERSION } from './retrieval-terms.js';
-import type { ContextRepository } from './context-contract.js';
-import { BENCHMARK_CASES, BENCHMARK_DIGEST, benchmarkPasses, providerIdentityMatches } from './evidence-answer-benchmark.js';
+import { TASK_QUERY_VERSION } from './task-query.js';
 
 export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = RETRIEVAL_POLICY_VERSION;
 export const EVIDENCE_ANSWER_RELATION_POLICY_VERSION = 'accepted-relation-expansion-v1';
@@ -75,6 +80,7 @@ interface ActiveLlmProfile extends CognitionModelProfile {
 }
 
 interface AnswerAccess {
+  readonly inputPermissions: readonly ModelInputPermission[];
   readonly profile: ActiveLlmProfile;
   readonly permissionId: string;
   readonly permissionGeneration: number;
@@ -97,6 +103,7 @@ export class EvidenceAnswerStage {
       readonly profiles: () => readonly CognitionModelProfile[];
       readonly allowProductionProfile?: ((profileId: string, generation: number) => boolean) | undefined;
       readonly userId: () => string;
+      readonly sourceAllowed?: (sourceId: string) => boolean;
       readonly dataLifecycle: DataEligibilityPort;
       readonly credentials: SecureCredentialStore;
       readonly credentialService: string;
@@ -150,8 +157,16 @@ export class EvidenceAnswerStage {
     if (answer.kind === 'EVIDENCE_LIST_ONLY') return true;
     const binding = this.bindingSnapshot();
     if (binding === null || this.bindingDigest(binding, answer.retrievalMode, policyPayloadDigest) !== answer.bindingDigest) return false;
-    const access = this.access(binding.llm);
-    if (access === null) return false;
+    const access =
+      answer.inputPermissions === undefined
+        ? this.access(binding.llm)
+        : {
+            profile: binding.llm,
+            permissionId: answer.permissionId,
+            permissionGeneration: answer.permissionGeneration,
+            inputPermissions: answer.inputPermissions,
+          };
+    if (access === null || !this.sameAccess(access, EVIDENCE_ANSWER_MODEL_PURPOSE)) return false;
     const qualification = this.dependencies.repository.latest(answer.bindingDigest, answer.retrievalMode);
     return (
       qualification?.qualificationId === answer.qualificationId &&
@@ -163,11 +178,11 @@ export class EvidenceAnswerStage {
     );
   }
 
-  listOnlyByUserChoice(): boolean {
+  listOnlyByUserChoice(sourceIds: readonly string[] = []): boolean {
     const active = this.dependencies.profiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
     if (active === undefined) return true;
     const binding = this.bindingSnapshot();
-    return binding !== null && this.access(binding.llm, EVIDENCE_ANSWER_MODEL_PURPOSE, false) === null;
+    return binding !== null && this.access(binding.llm, EVIDENCE_ANSWER_MODEL_PURPOSE, false, sourceIds) === null;
   }
 
   async qualify(input: {
@@ -310,6 +325,7 @@ export class EvidenceAnswerStage {
       destinationFingerprint: modelDestinationFingerprint(binding.llm.destination),
       permissionId: access.permissionId,
       permissionGeneration: access.permissionGeneration,
+      inputPermissions: access.inputPermissions,
     });
     const fingerprint = await this.runBenchmarkCase({
       adapter: this.adapter(binding.llm, credential.secret),
@@ -368,6 +384,7 @@ export class EvidenceAnswerStage {
 
   async answer(input: {
     readonly question: string;
+    readonly sourceIds?: readonly string[];
     readonly retrievalTrace: LiveRetrievalTrace;
     readonly candidates: readonly PackagedContextCandidate[];
     readonly deadlineMs: number;
@@ -381,6 +398,7 @@ export class EvidenceAnswerStage {
 
   async previewAnswer(input: {
     readonly question: string;
+    readonly sourceIds?: readonly string[];
     readonly retrievalTrace: LiveRetrievalTrace;
     readonly candidates: readonly PackagedContextCandidate[];
     readonly deadlineMs: number;
@@ -396,6 +414,7 @@ export class EvidenceAnswerStage {
   private async answerWithBinding(
     input: {
       readonly question: string;
+      readonly sourceIds?: readonly string[];
       readonly retrievalTrace: LiveRetrievalTrace;
       readonly candidates: readonly PackagedContextCandidate[];
       readonly deadlineMs: number;
@@ -408,7 +427,7 @@ export class EvidenceAnswerStage {
   ): Promise<EvidenceAnswer> {
     if (input.question.trim().length === 0) return listOnly('QUESTION_UNAVAILABLE');
     if (!taskRequiresSynthesis(input.question)) return listOnly('SYNTHESIS_NOT_REQUESTED');
-    const evidence = modelEvidence(input.candidates);
+    const evidence = readEvidenceAnswerInputCut(input.candidates);
     if (evidence === null) return listOnly('OWNER_STALE');
     if (evidence.length === 0) return listOnly('NO_EVIDENCE');
     const binding = this.bindingSnapshot(evaluation?.profileRef);
@@ -423,7 +442,8 @@ export class EvidenceAnswerStage {
       return listOnly('QUALIFICATION_EXPIRED');
     }
     const purpose = evaluation === undefined ? EVIDENCE_ANSWER_MODEL_PURPOSE : 'EVOLUTION_EVALUATION';
-    const access = this.access(binding.llm, purpose);
+    const sourceIds = [...new Set([...(input.sourceIds ?? []), ...evidence.map((span) => span.sourceId)])];
+    const access = this.access(binding.llm, purpose, true, sourceIds);
     if (access === null) return listOnly('PERMISSION_REQUIRED');
     if (input.deadlineMs - this.dependencies.deadlineNowMs() <= FINAL_RECHECK_RESERVE_MS) {
       return listOnly('MODEL_FAILURE');
@@ -456,6 +476,7 @@ export class EvidenceAnswerStage {
         destinationFingerprint: modelDestinationFingerprint(binding.llm.destination),
         permissionId: access.permissionId,
         permissionGeneration: access.permissionGeneration,
+        inputPermissions: access.inputPermissions,
       });
       const result = await adapter.answer(
         {
@@ -466,7 +487,12 @@ export class EvidenceAnswerStage {
         {
           signal: input.signal,
           deadlineMs: Date.now() + Math.min(binding.llm.limits.timeoutMs, input.deadlineMs - this.dependencies.deadlineNowMs() - FINAL_RECHECK_RESERVE_MS),
-          ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+          attempt: contextModelPermissionFence(
+            input.attempt,
+            () =>
+              this.sameAccess(access, purpose, evaluation?.profileRef) &&
+              this.answerBindingIsCurrent(binding, mode, bindingDigest, evaluation, policyPayloadDigest),
+          ),
         },
       );
       if (!providerIdentityMatches(qualification, result.providerModel, result.providerFingerprint)) {
@@ -484,7 +510,8 @@ export class EvidenceAnswerStage {
         retrievalMode: mode,
         permissionId: access.permissionId,
         permissionGeneration: access.permissionGeneration,
-      } as const;
+        inputPermissions: [...access.inputPermissions],
+      };
       if (result.output.kind === 'ABSTAIN') {
         return { kind: 'ABSTAIN', reasonCode: result.output.reasonCode, ...receipt };
       }
@@ -572,6 +599,7 @@ export class EvidenceAnswerStage {
     profile: ActiveLlmProfile,
     purpose: 'EVIDENCE_ANSWER' | 'EVOLUTION_EVALUATION' = EVIDENCE_ANSWER_MODEL_PURPOSE,
     enforceRoute = true,
+    sourceIds: readonly string[] = [],
   ): AnswerAccess | null {
     if (
       enforceRoute &&
@@ -579,27 +607,21 @@ export class EvidenceAnswerStage {
       this.dependencies.allowProductionProfile?.(profile.profileId, profile.generation) === false
     )
       return null;
-    const grant = exactEligibleDataUseGrant(
-      this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'MODEL_PROCESSING',
-        userId: this.dependencies.userId(),
-        scope: exactDataUseScope({
-          processingLocation: 'REMOTE',
-          provider: profile.profileId,
-          profileGeneration: profile.generation,
-          modelRole: 'LLM',
-          modelPurpose: purpose,
-          destinationFingerprint: modelDestinationFingerprint(profile.destination),
-        }),
+    const permissions = freezeModelInputPermissions(
+      this.dependencies.dataLifecycle,
+      this.dependencies.userId(),
+      exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: profile.profileId,
+        profileGeneration: profile.generation,
+        modelRole: 'LLM',
+        modelPurpose: purpose,
+        destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
+      sourceIds,
     );
-    return grant === null
-      ? null
-      : {
-          profile,
-          permissionId: grant.permissionId,
-          permissionGeneration: grant.generation,
-        };
+    if (permissions === null || !sourceIds.every((id) => this.dependencies.sourceAllowed?.(id) !== false)) return null;
+    return { profile, permissionId: permissions[0]!.permissionId, permissionGeneration: permissions[0]!.permissionGeneration, inputPermissions: permissions };
   }
 
   private sameAccess(
@@ -608,13 +630,16 @@ export class EvidenceAnswerStage {
     profileRef?: EvaluationQaProfileRef,
   ): boolean {
     const binding = this.bindingSnapshot(profileRef);
-    const current = binding === null ? null : this.access(binding.llm, purpose);
+    const current = binding?.llm;
     return (
-      current?.profile.profileId === expected.profile.profileId &&
-      current.profile.generation === expected.profile.generation &&
-      current.profile.capabilityFingerprint === expected.profile.capabilityFingerprint &&
-      current.permissionId === expected.permissionId &&
-      current.permissionGeneration === expected.permissionGeneration
+      current?.profileId === expected.profile.profileId &&
+      current.generation === expected.profile.generation &&
+      current.capabilityFingerprint === expected.profile.capabilityFingerprint &&
+      (purpose !== EVIDENCE_ANSWER_MODEL_PURPOSE || this.dependencies.allowProductionProfile?.(current.profileId, current.generation) !== false) &&
+      modelInputPermissionsCurrent(this.dependencies.dataLifecycle, this.dependencies.userId(), expected.inputPermissions) &&
+      expected.inputPermissions.every(
+        (ref) => ref.permissionScope.source.mode === 'ANY' || this.dependencies.sourceAllowed?.(ref.permissionScope.source.value) !== false,
+      )
     );
   }
 
@@ -730,26 +755,6 @@ export class EvidenceAnswerStage {
       )
       .digest('hex');
   }
-}
-
-function modelEvidence(candidates: readonly PackagedContextCandidate[]) {
-  const receipts = new Map<string, string>();
-  for (const span of candidates.flatMap(({ evidenceSpans }) => evidenceSpans)) {
-    const known = receipts.get(span.evidenceSpanId);
-    if (known !== undefined && known !== span.quoteSha256) return null;
-    receipts.set(span.evidenceSpanId, span.quoteSha256);
-  }
-  const unique = new Map<string, { evidenceSpanId: string; quoteSha256: string; quote: string }>();
-  for (const content of candidates.flatMap(({ evidenceContents }) => evidenceContents)) {
-    if (receipts.get(content.evidenceSpanId) !== content.quoteSha256) return null;
-    const known = unique.get(content.evidenceSpanId);
-    if (known !== undefined && (known.quoteSha256 !== content.quoteSha256 || known.quote !== content.quote)) {
-      return null;
-    }
-    unique.set(content.evidenceSpanId, content);
-  }
-  if (unique.size !== receipts.size) return null;
-  return [...unique.values()].slice(0, EVIDENCE_ANSWER_MAX_SPANS);
 }
 
 function traceMatchesBinding(trace: LiveRetrievalTrace, binding: EvidenceAnswerBindingSnapshot): boolean {

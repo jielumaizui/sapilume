@@ -1,5 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
+import { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
+import { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
+import { COGNITION_INTERPRETATION_MAX_ROUNDS_KEY } from './cognition-configuration.js';
+import { CognitionConsolidationWorker, scheduleConsolidationCuts } from './cognition-consolidation-worker.js';
+import { CognitionContextReadFacade } from './cognition-context-read-facade.js';
 import {
   COGNITION_AUTOMATIC_PROCESSOR_VERSION,
   COGNITION_AUTOMATIC_WINDOW_PRIORITY,
@@ -8,46 +13,43 @@ import {
   COGNITION_PROCESSOR_VERSION,
   COGNITION_TERMINAL_STATES,
   CognitionCommandInvalid,
-  CognitionTargetBusy,
-  CognitionStateCorrupt,
-  CognitionSubmitRequestSchema,
-  CognitionWorkInvariantViolation,
-  distillationSubjectKey,
-  normalizeStatementText,
   type CognitionCommandView,
   type CognitionLexicalProjection,
   type CognitionReadPort,
+  CognitionStateCorrupt,
   type CognitionSubmitReceipt,
+  CognitionSubmitRequestSchema,
+  CognitionTargetBusy,
   type CognitionTargetSpanRef,
+  CognitionWorkInvariantViolation,
   type CurrentCognitionRevision,
   type DistillationSubjectRef,
+  distillationSubjectKey,
+  normalizeStatementText,
 } from './cognition-contract.js';
-import { CognitionContextReadFacade } from './cognition-context-read-facade.js';
-import { freezeCognitionOperationPolicy } from './cognition-policy-port.js';
-import { COGNITION_INTERPRETATION_MAX_ROUNDS_KEY } from './cognition-configuration.js';
-import { CognitionEvaluationPreview, type CognitionEvaluationPreviewInput, type CognitionEvaluationPreviewResult } from './cognition-evaluation-preview.js';
 import type { CognitionDependencies } from './cognition-dependencies.js';
-import { CognitionExplicitCoordinator } from './cognition-explicit-coordinator.js';
 import { CognitionDirectCommandCoordinator } from './cognition-direct-command-coordinator.js';
-import { CognitionAutomaticWorker } from './cognition-automatic-worker.js';
-import { CognitionConsolidationWorker, scheduleConsolidationCuts } from './cognition-consolidation-worker.js';
-import { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
-import { CognitionRelationPolicy } from './cognition-relation-policy.js';
-import { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
-import { exclusiveSourceDeletionSnapshot, recordExclusiveSourceRetractions, type CognitionSourceRetractionInput } from './cognition-source-deletion.js';
+import { CognitionEvaluationPreview, type CognitionEvaluationPreviewInput, type CognitionEvaluationPreviewResult } from './cognition-evaluation-preview.js';
+import { CognitionExplicitCoordinator } from './cognition-explicit-coordinator.js';
+import type { CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
 import { CognitionOrganization } from './cognition-organization.js';
-import { CognitionWorkshop } from './cognition-workshop.js';
-import type { CognitionWorkshopDetail } from './cognition-workshop-contract.js';
 import type {
   CognitionCollection,
   CognitionDeliveryException,
-  CognitionOrganizationView,
-  CognitionTopic,
   CognitionOrganizationCatalogKind,
   CognitionOrganizationCatalogPage,
+  CognitionOrganizationView,
+  CognitionTopic,
 } from './cognition-organization-contract.js';
-import type { CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
+import { freezeCognitionOperationPolicy } from './cognition-policy-port.js';
+import { CognitionRelationPolicy } from './cognition-relation-policy.js';
+import { type CognitionSourceRetractionInput, exclusiveSourceDeletionSnapshot, recordExclusiveSourceRetractions } from './cognition-source-deletion.js';
+import { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
+import { CognitionWorkshop } from './cognition-workshop.js';
+import type { CognitionWorkshopDetail } from './cognition-workshop-contract.js';
+
 export type { CognitionDependencies } from './cognition-dependencies.js';
+
 import type {
   CognitionCommandRecord,
   CognitionExportRevisionPage,
@@ -55,39 +57,9 @@ import type {
   DistillationStateRecord,
   ExclusiveSourceCognitionSnapshot,
 } from './cognition-persistence-contract.js';
-export type {
-  CognitionTriggerInsert,
-  CognitionOperationInsert,
-  CognitionExplicitCommandInsert,
-  CognitionOperationRecord,
-  CognitionCommandRecord,
-  CognitionOperationClaim,
-  CognitionOperationTransition,
-  CognitionCommandFinalization,
-  CognitionModelCallInsert,
-  CognitionInterpretationInsert,
-  CognitionInterpretationRecord,
-  CognitionProposalInsert,
-  CognitionProposalRecord,
-  CognitionCommitInsert,
-  CognitionAdmissionDecisionInsert,
-  DistillationStateRecord,
-  CoverageSegmentChannel,
-  CoverageSegmentKind,
-  CoverageWindowStatus,
-  WindowContentResult,
-  CoverageSegmentInsert,
-  WindowPlanFacts,
-  CognitionSuccessorInsert,
-  CognitionRevisionEvidenceRef,
-  CognitionRevisionHeadRecord,
-  CognitionSemanticRelationInsert,
-  CognitionRepository,
-  CognitionEvidencePort,
-  CognitionEligibilityPort,
-  CognitionModelResolution,
-  CognitionTerminalFailure,
-} from './cognition-persistence-contract.js';
+import type { CognitionReadinessReference, CognitionReadinessSnapshot } from './cognition-readiness-contract.js';
+import { CognitionReadinessRecovery } from './cognition-readiness-recovery.js';
+
 export {
   COGNITION_CONFIGURATION_KEY_LIST,
   COGNITION_INTERPRETATION_MAX_ROUNDS_KEY,
@@ -96,11 +68,44 @@ export {
   COGNITION_MODEL_TOTAL_ATTEMPTS_KEY,
   COGNITION_SEMANTIC_REBASE_MAX_KEY,
   CognitionConfiguration,
-  CognitionConfigurationStoreMissing,
-  cognitionConfigurationKeyBounds,
   type CognitionConfigurationKey,
+  CognitionConfigurationStoreMissing,
   type CognitionConfigurationView,
+  cognitionConfigurationKeyBounds,
 } from './cognition-configuration.js';
+export type {
+  CognitionAdmissionDecisionInsert,
+  CognitionCommandFinalization,
+  CognitionCommandRecord,
+  CognitionCommitInsert,
+  CognitionEligibilityPort,
+  CognitionEvidencePort,
+  CognitionExplicitCommandInsert,
+  CognitionInterpretationInsert,
+  CognitionInterpretationRecord,
+  CognitionModelCallInsert,
+  CognitionModelResolution,
+  CognitionOperationClaim,
+  CognitionOperationInsert,
+  CognitionOperationRecord,
+  CognitionOperationTransition,
+  CognitionProposalInsert,
+  CognitionProposalRecord,
+  CognitionRepository,
+  CognitionRevisionEvidenceRef,
+  CognitionRevisionHeadRecord,
+  CognitionSemanticRelationInsert,
+  CognitionSuccessorInsert,
+  CognitionTerminalFailure,
+  CognitionTriggerInsert,
+  CoverageSegmentChannel,
+  CoverageSegmentInsert,
+  CoverageSegmentKind,
+  CoverageWindowStatus,
+  DistillationStateRecord,
+  WindowContentResult,
+  WindowPlanFacts,
+} from './cognition-persistence-contract.js';
 /** Single cg_* owner; commit re-checks evidence, deletion, permission, proposal identity and head. */
 export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   readonly participantId = 'cognition';
@@ -116,12 +121,18 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   private readonly organization: CognitionOrganization;
   private readonly workshop: CognitionWorkshop;
   private readonly evaluationPreview: CognitionEvaluationPreview;
+  private readonly readiness: CognitionReadinessRecovery;
+  private problemHistory: { accept(episodeId: string): void; recover(): void } | null = null;
 
   constructor(private readonly dependencies: CognitionDependencies) {
+    this.readiness = new CognitionReadinessRecovery(dependencies, (subjectKey, priority, sourceRevisionId, ref) =>
+      this.insertAutomaticOperation(subjectKey, priority, sourceRevisionId, ref),
+    );
     const owner: CognitionOrchestrationOwnerPort = {
       ensureSubject: (ref) => this.ensureSubject(ref),
       insertAutomaticOperation: (subjectKey, priority, sourceRevisionId) => this.insertAutomaticOperation(subjectKey, priority, sourceRevisionId),
       scheduleConsolidation: (episodeId, subjectKey, nowMs) => scheduleConsolidationCuts(dependencies, episodeId, subjectKey, nowMs),
+      conversationEpisodeSettled: (episodeId) => this.problemHistory?.accept(episodeId),
       readLexicalProjection: (revisionId) => this.readLexicalProjection(revisionId),
       renewClaim: (claim, leaseUntilMs) => this.renewClaim(claim, leaseUntilMs),
     };
@@ -570,7 +581,27 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   }
 
   /** Trigger + operation for the next automatic window, in the caller's transaction. */
-  protected insertAutomaticOperation(subjectKey: string, priority: number, sourceRevisionId: string | null): string {
+  attachReadinessProvider(provider: () => CognitionReadinessSnapshot | null): void {
+    this.readiness.attachProvider(provider);
+  }
+  attachProblemHistoryConsumer(consumer: { accept(episodeId: string): void; recover(): void }): void {
+    if (this.problemHistory !== null) throw new Error('COGNITION_PROBLEM_HISTORY_ALREADY_BOUND');
+    this.problemHistory = consumer;
+  }
+  attachModelInputSourcePolicy(policy: (sourceId: string) => boolean): void {
+    if (this.dependencies.modelInputSourceAllowed !== undefined) throw new Error('COGNITION_INPUT_SOURCE_POLICY_ALREADY_BOUND');
+    this.dependencies.modelInputSourceAllowed = policy;
+  }
+  noteReadinessChanged(): void {
+    this.readiness.notify();
+  }
+
+  protected insertAutomaticOperation(
+    subjectKey: string,
+    priority: number,
+    sourceRevisionId: string | null,
+    readinessRef?: CognitionReadinessReference,
+  ): string {
     const now = Date.now();
     const triggerId = randomUUID();
     const operationId = randomUUID();
@@ -583,7 +614,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
       priority,
       createdAtMs: now,
       subjectKey,
-      requestIdFingerprint: createHash('sha256').update(subjectKey, 'utf8').digest('hex'),
+      requestIdFingerprint: readinessRef?.generation ?? createHash('sha256').update(subjectKey, 'utf8').digest('hex'),
+      ...(readinessRef === undefined ? {} : { readinessRef }),
     });
     this.repository.insertOperation({
       operationId,
@@ -649,6 +681,8 @@ export class Cognition implements OwnerWorkParticipant, CognitionReadPort {
   // ---- OwnerWorkParticipant (MODEL lane) ----
 
   claimDue(nowMs: number, limit: number): readonly OwnerWorkClaim[] {
+    this.readiness.drain();
+    this.problemHistory?.recover();
     return this.dependencies.repository.claimDue(nowMs, limit, this.dependencies.claimLeaseMs).map((claimed) => ({
       ownerId: this.participantId,
       workId: claimed.operationId,

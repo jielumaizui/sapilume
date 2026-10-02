@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RunningCore } from '../../composition/root.js';
-import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
+import type { RunningCore } from '../../composition/root.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { AUTONOMY_RECOMMENDED_BUDGET, type AutonomyEnvelope } from '../user-control/autonomy-envelope.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -15,6 +16,45 @@ afterEach(async () => {
 });
 
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02A synthetic provider and actual Action/QuickJS training', () => {
+  it('builds and trains from the exact selected Source without requiring or preserving its old global model grant', async () => {
+    const f = await startCapabilityLearningHttpFixture(roots, cores);
+    const problem = await f.create();
+    const view = f.core.stack.autonomySetup.read();
+    const envelope: AutonomyEnvelope = {
+      version: 'autonomy-envelope-v1',
+      sourceScope: { kind: 'SOURCE_SET', sourceIds: [problem.goalSourceId!] },
+      agentRegistrationIds: [],
+      models: [{ role: 'LLM', profileId: f.active.profileId, generation: f.active.generation, purposes: ['CAPABILITY_BUILD'] }],
+      capabilityLearning: true,
+      useQualifiedCapabilities: true,
+      automaticActivation: false,
+      publicSearchAuthorization: null,
+      ...AUTONOMY_RECOMMENDED_BUDGET,
+    };
+    f.core.stack.autonomySetup.configure({
+      commandId: randomUUID(),
+      expectedRevision: view.revision,
+      expectedProgrammeRevision: view.programmeRevision,
+      mode: 'BOUNDED_AUTO',
+      envelope,
+    });
+    expect(f.core.stack.dataLifecycle.dataUseGrant(f.remoteGrant.permissionId)?.state).toBe('revoked');
+    const { attempt } = await f.learn(problem);
+    await f.generate();
+    await f.train();
+    expect(f.requests).toHaveLength(1);
+    expect(await f.read(attempt.learningAttemptId)).toMatchObject({ state: 'PREVIEW_READY' });
+    const fee = f.core.stack.db.get<{ permission_id: string; permission_generation: number }>(
+      'SELECT model_permission_id AS permission_id,model_permission_generation AS permission_generation FROM ev_learning_attempts',
+    )!;
+    expect(f.core.stack.dataLifecycle.dataUseGrant(fee.permission_id)).toMatchObject({
+      state: 'granted',
+      generation: fee.permission_generation,
+      scope: { source: { mode: 'EXACT', value: problem.goalSourceId } },
+    });
+    expect(JSON.stringify(f.requests[0])).not.toContain('sourceIds');
+  });
+
   it('runs HTTP→typed model→immutable revision→same Action→real child→read-only preview without production effects', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     const problem = await f.create();
@@ -51,7 +91,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02
     });
     expect(() => db.run("UPDATE ev_capability_bodies SET manifest_json = '{}' WHERE content_state = 'AVAILABLE'")).toThrow();
     expect(f.requests[0]).toMatchObject({
-      promptVersion: 'CAPABILITY_BUILD_V2',
+      promptVersion: 'CAPABILITY_BUILD_V3',
       question: problem.question,
       evidence: [{ role: 'USER', quote: problem.question }],
     });

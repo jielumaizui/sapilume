@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
+import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
 import type { RunningCore } from '../../composition/root.js';
 import { startCapabilityLearningHttpFixture } from '../../test-support/capability-learning-http-fixture.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
-import { SqliteConfigurationRepository } from '../../adapters/sqlite/configuration-repository.js';
+import { AUTONOMY_RECOMMENDED_BUDGET, type AutonomyEnvelope } from '../user-control/autonomy-envelope.js';
+import { AutonomyPolicy } from '../user-control/autonomy-policy.js';
 import { EvolutionConfiguration } from './evolution-configuration.js';
 
 const roots: string[] = [],
@@ -44,7 +46,7 @@ async function history(sharedSource = false) {
           });
     firstData ??= data;
     const ref = { sourceId: data.goalSourceId!, sourceRevisionId: data.goalSourceRevisionId!, evidenceSpanId: data.goalEvidenceSpanId! };
-    const problem = await f.create([ref]);
+    const problem = await f.create([ref], 'CHANGE_EXPLANATION_V1');
     const task = commands.acceptTask('WORKSHOP', { requestId: randomUUID(), problemId: problem.problemId, inputRefs: [ref], method: 'BASELINE' });
     for (let quantum = 0; quantum < 6; quantum += 1) await core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE', 'MODEL'] });
     const current = commands.readProblem(problem.problemId)!;
@@ -73,6 +75,58 @@ async function history(sharedSource = false) {
 }
 
 describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('diagnosed gap to the original learning entrance', () => {
+  const selectAutomatic = (f: Awaited<ReturnType<typeof history>>, scope: AutonomyEnvelope['sourceScope'] = { kind: 'ALL_CURRENT_AND_FUTURE' }) => {
+    const policy = new AutonomyPolicy(new SqliteConfigurationRepository(f.core.stack.db));
+    policy.configure({
+      mode: 'BOUNDED_AUTO',
+      expectedRevision: policy.readEffective().revision,
+      envelope: {
+        version: 'autonomy-envelope-v1',
+        sourceScope: scope,
+        agentRegistrationIds: [],
+        models: [{ role: 'LLM', profileId: f.active.profileId, generation: f.active.generation, purposes: ['CAPABILITY_BUILD', 'PROBLEM_ANALYSIS'] }],
+        capabilityLearning: true,
+        useQualifiedCapabilities: true,
+        automaticActivation: false,
+        publicSearchAuthorization: null,
+        ...AUTONOMY_RECOMMENDED_BUDGET,
+      },
+    });
+  };
+  it('starts one attributed automatic attempt from an independently diagnosed gap and uses the same real builder and Action', async () => {
+    const f = await history();
+    selectAutomatic(f);
+    f.core.stack.evolution.scanFeedback(Date.now());
+    const db = f.core.stack.db;
+    expect(db.get('SELECT caller_key,state FROM ev_learning_attempts')).toEqual({ caller_key: 'AUTONOMY', state: 'BUILDING' });
+    expect(f.requests).toHaveLength(0);
+    f.core.stack.evolution.scanFeedback(Date.now());
+    expect(db.get('SELECT COUNT(*) AS count FROM ev_learning_attempts')).toEqual({ count: 1 });
+    await f.generate();
+    await f.train();
+    expect(db.get('SELECT state FROM ev_learning_attempts')).toEqual({ state: 'PREVIEW_READY' });
+    expect(f.requests).toHaveLength(1);
+    expect(db.get('SELECT COUNT(*) AS count FROM uc_behavior_approvals')).toEqual({ count: 0 });
+    expect(db.get('SELECT COUNT(*) AS count FROM uc_behavior_activation_authorizations')).toEqual({ count: 0 });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+  it('intersects selected Sources with existing broader grants and never starts a new attempt while paused', async () => {
+    const f = await history(),
+      gap = f.repository.automaticCapabilityGap(f.core.stack.userControl.getState().userId)!;
+    selectAutomatic(f, { kind: 'SOURCE_SET', sourceIds: [gap.goalEvidenceRefs[0]!.sourceId] });
+    f.core.stack.evolution.scanFeedback(Date.now());
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS count FROM ev_learning_attempts')).toEqual({ count: 0 });
+    selectAutomatic(f);
+    f.core.stack.evolution.configure({
+      commandId: randomUUID(),
+      expectedRevision: f.core.stack.evolution.summary().revision,
+      mode: 'LEARNING_PAUSED',
+      remoteAttemptBudget: 8,
+    });
+    f.core.stack.evolution.scanFeedback(Date.now() + 86400000);
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS count FROM ev_learning_attempts')).toEqual({ count: 0 });
+    expect(f.requests).toHaveLength(0);
+  });
   it('accepts exact GAP_REF, preserves command replay, and rejects stale episode support before fees or partial grants', async () => {
     const f = await history(),
       core = f.core,

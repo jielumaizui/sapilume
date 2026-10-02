@@ -4,8 +4,8 @@ import { SourceKindSchema } from './source-kind-contract.js';
 import type { SourceParseWarning } from './source-parsers.js';
 import type { SourceSpanNativeLocator } from './source-span-locators.js';
 
-export { SourceKindSchema } from './source-kind-contract.js';
 export type { SourceKind } from './source-kind-contract.js';
+export { SourceKindSchema } from './source-kind-contract.js';
 
 export const SourceLifecycleStateSchema = z.enum(['ACTIVE', 'DELETE_PENDING', 'CONTENT_REMOVED']);
 export type SourceLifecycleState = z.infer<typeof SourceLifecycleStateSchema>;
@@ -207,6 +207,7 @@ export interface ConnectorEventIdentity {
 
 export interface SourceConnectorAcceptanceInput extends ConnectorEventIdentity {
   readonly origin: ConversationOrigin;
+  readonly historyRangeId?: string | null;
   readonly bridgeRequestId: string;
   readonly nativeCursor?: string | null;
   readonly continuityGap?: { readonly code: string; readonly afterCursor: string | null } | null;
@@ -226,6 +227,9 @@ export interface SourceConnectorTurnRecord extends ConnectorEventIdentity {
   readonly connectorTurnId: string;
   readonly inboxId: string | null;
   readonly origin: ConversationOrigin;
+  readonly historyRangeId: string | null;
+  readonly historyRangeFidelity: 'ORIGINAL_COMPLETE' | 'ORIGINAL_PARTIAL' | 'COMPRESSED' | null;
+  readonly liveObservedAtMs: number | null;
   readonly nativeCursor: string | null;
   readonly continuityGap: { readonly code: string; readonly afterCursor: string | null } | null;
   readonly agentSessionGeneration: number;

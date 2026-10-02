@@ -2,10 +2,11 @@ import type { CapabilityLearningView } from '@sapilume/core/control-center/capab
 import { useEffect, useMemo, useState } from 'react';
 import { capabilityClient } from '../api/capability-client';
 import { commandErrorText } from '../api/command-error';
+import primitives from '../components/primitives.module.css';
 import { CapabilityResultView } from '../features/cognition-workshop/CapabilityResultView';
 import type { Locale } from '../i18n';
-import primitives from '../components/primitives.module.css';
 import styles from './improvements.module.css';
+import { ProductChangePanel } from './ProductChangePanel';
 
 const states = {
   BUILDING: ['正在生成方法', 'Building a method'],
@@ -105,6 +106,9 @@ export function CapabilityLearningDetail({ id, locale }: { readonly id: string; 
           <p>{detail.preview.changeExplanation}</p>
           <CapabilityResultView view={detail.preview.view} output={detail.preview.output} evidenceRefs={detail.preview.evidenceRefs} locale={locale} />
         </section>
+      )}
+      {detail?.productChange == null ? null : (
+        <ProductChangePanel key={detail.learningAttemptId} detail={detail} locale={locale} onUpdated={(next) => setLoaded({ id, detail: next })} />
       )}
     </section>
   );

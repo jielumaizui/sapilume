@@ -1,16 +1,17 @@
-import { SqliteActionExecutionStore } from '../../adapters/sqlite/action-execution-store.js';
-import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { RunningCore, startCore } from '../../composition/root.js';
-import { startCapabilityLearningHttpFixture } from '../../test-support/capability-learning-http-fixture.js';
-import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
-import { freePort } from '../../test-support/core-start-fixture.js';
 import { CapabilityStatusSchema } from '../../adapters/loopback-http/contracts/capability.js';
+import { SqliteActionExecutionStore } from '../../adapters/sqlite/action-execution-store.js';
+import type { RunningCore, startCore } from '../../composition/root.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { startCapabilityLearningHttpFixture } from '../../test-support/capability-learning-http-fixture.js';
+import { freePort } from '../../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 
 const productionStart = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+const ProductionRuntime = (await import('../../../dist/adapters/capability-runtime/quickjs-runtime.js')).QuickJsCapabilityRuntime;
 const roots: string[] = [],
   cores: RunningCore[] = [];
 afterEach(async () => {
@@ -74,6 +75,14 @@ it('runs the exact activated method on a new TASK and persists only one final SE
   expect(status.output?.text).toBe('Synthetic evidence count');
   expect(db.get('SELECT COUNT(*) AS count FROM ev_model_attempts')).toEqual(modelCalls);
   expect(db.get('SELECT COUNT(*) AS count FROM ac_model_attempts WHERE execution_id = ?', task.executionId)).toEqual({ count: 0 });
+  const usage = db.get<{ compute_elapsed_ms: number }>(
+    'SELECT compute_elapsed_ms FROM ac_execution_steps WHERE execution_id = ? AND node_id = 2',
+    task.executionId,
+  )!;
+  expect(usage.compute_elapsed_ms).toBeGreaterThan(0);
+  expect(f.core.stack.autonomySetup.read().usage.tasks).toEqual({ calls: 0, actualTokens: 0, computeMs: usage.compute_elapsed_ms });
+  db.run('UPDATE ac_execution_steps SET compute_elapsed_ms = NULL WHERE execution_id = ? AND node_id = 2', task.executionId);
+  expect(f.core.stack.autonomySetup.read().usage.tasks.computeMs).toBeNull();
   expect(db.get('SELECT COUNT(*) AS count FROM ac_execution_steps WHERE execution_id = ? AND result_json IS NOT NULL', task.executionId)).toEqual({ count: 0 });
   const output = db.get<{ input_refs_json: string }>('SELECT input_refs_json FROM se_capability_output_receipts WHERE execution_id = ?', task.executionId)!;
   expect(JSON.parse(output.input_refs_json)).toHaveLength(2);
@@ -128,6 +137,36 @@ it('refuses an explicit stale method while AUTO retains the baseline when applic
   expect(f.store.hasOpenProblem(problem.problemId)).toBe(false);
 }, 30_000);
 
+it('uses AUTO within the user-selected problem class and retains qualified use while learning is paused', async () => {
+  const f = await fixture();
+  f.core.stack.evolution.configure({
+    commandId: randomUUID(),
+    expectedRevision: f.core.stack.evolution.summary().revision,
+    mode: 'LEARNING_PAUSED',
+    remoteAttemptBudget: 8,
+  });
+  const created = await f.post('/api/v1/problems', {
+    requestId: randomUUID(),
+    question: 'Why did the count change?',
+    sourceRefs: [],
+    problemClass: 'CHANGE_EXPLANATION_V1',
+  });
+  expect(created.status, created.body).toBe(201);
+  const problem = JSON.parse(created.body) as { problemId: string; problemClass: string };
+  expect(problem.problemClass).toBe('CHANGE_EXPLANATION_V1');
+  const accepted = await f.post('/api/v1/capability-executions', {
+    requestId: randomUUID(),
+    problemId: problem.problemId,
+    inputRefs: [],
+    method: 'AUTO',
+  });
+  expect(accepted.status, accepted.body).toBe(202);
+  const { executionId } = JSON.parse(accepted.body) as { executionId: string };
+  expect(f.store.frozen(executionId)).toMatchObject({ methodKind: 'LEARNED', capabilityRevisionId: f.row.candidate_id });
+  for (let node = 0; node < 3; node += 1) await step(f.core, executionId);
+  expect(f.store.frozen(executionId)?.state).toBe('SUCCEEDED');
+}, 30_000);
+
 it('drains an existing pinned TASK after a regular replacement and uses the new revision for the next TASK', async () => {
   const f = await fixture();
   const second = await f.learn(await f.create());
@@ -160,6 +199,48 @@ it('drains an existing pinned TASK after a regular replacement and uses the new 
   for (let index = 0; index < 3; index += 1) await step(f.core, newTask.executionId);
   expect(f.store.frozen(newTask.executionId)?.state).toBe('SUCCEEDED');
 }, 30_000);
+
+it.each(['MODEL', 'SCHEMA'] as const)(
+  'settles one accepted real compute after an ordinary %s change and refuses its next step',
+  async (dependency) => {
+    const f = await fixture(),
+      task = await f.accept();
+    await step(f.core, task.executionId);
+    const execute = ProductionRuntime.prototype.execute;
+    vi.spyOn(ProductionRuntime.prototype, 'execute').mockImplementation(async function (this: InstanceType<typeof ProductionRuntime>, input) {
+      const result = await execute.call(this, input);
+      expect(result.status).toBe('COMPLETED');
+      if (dependency === 'SCHEMA') f.core.stack.db.run('UPDATE sl_schema_metadata SET schema_version = schema_version + 1 WHERE metadata_id = 1');
+      else {
+        const profile = await f.core.stack.modelProfiles.saveModelProfile({
+          role: 'LLM',
+          endpointUrl: 'https://models.example.test/v1/chat/completions',
+          modelId: 'changed-model',
+          credential: { action: 'clear' },
+          limits: { kind: 'LLM', inputBudgetTokens: 16000, outputBudgetTokens: 8192, timeoutMs: 5000 },
+        });
+        const verified = await f.core.stack.modelProfiles.smokeModelProfile({
+          role: 'LLM',
+          profileId: profile.profileId,
+          expectedGeneration: profile.generation,
+        });
+        await f.core.stack.modelProfiles.activateModelProfile({ role: 'LLM', profileId: profile.profileId, expectedGeneration: verified.generation });
+      }
+      return result;
+    });
+    await step(f.core, task.executionId);
+    expect(f.core.stack.db.get('SELECT state FROM ac_execution_steps WHERE execution_id = ? AND node_id = 2', task.executionId)).toEqual({
+      state: 'RESULT_COMMITTED',
+    });
+    expect(f.store.frozen(task.executionId)?.stepCursor).toBe(3);
+    expect(f.core.stack.evolution.selectTaskCapability({ evidence: [] }, f.capabilityId)).toBeNull();
+    const work = f.core.stack.action.work('MAINTENANCE'),
+      claim = work.claimDue(Date.now(), 1)[0]!;
+    await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('ACTION_METHOD_BINDING_INVALID');
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM se_capability_output_receipts WHERE execution_id = ?', task.executionId)).toEqual({ n: 0 });
+  },
+  30_000,
+);
 
 it('blocks the next TASK step after capability-use revocation and clears intermediate content on cancellation', async () => {
   const f = await fixture();

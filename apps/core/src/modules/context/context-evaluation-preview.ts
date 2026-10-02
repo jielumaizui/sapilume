@@ -56,8 +56,8 @@ export class ContextEvaluationRunner {
     return this.dependencies.repository.listEvaluationQaFrames(this.dependencies.nowMs(), limit);
   }
 
-  listOnlyByUserChoice(): boolean {
-    return this.dependencies.evidenceAnswer.listOnlyByUserChoice();
+  listOnlyByUserChoice(sourceIds?: readonly string[]): boolean {
+    return this.dependencies.evidenceAnswer.listOnlyByUserChoice(sourceIds);
   }
 
   evaluationInputRef(inputRef: ContextEvaluationInputRef): {
@@ -94,6 +94,7 @@ export class ContextEvaluationRunner {
       agentRegistrationId: query.agentRegistrationId,
       contextPermissionGeneration: query.contextPermissionGeneration,
       queryText,
+      sourceIds: [query.sourceId],
       ...(query.taskQuery === undefined ? {} : { taskQuery: query.taskQuery }),
       terms,
       limit: Math.max(query.maxItems * 4, 20),
@@ -185,6 +186,7 @@ export class ContextEvaluationRunner {
       agentRegistrationId: query.agentRegistrationId,
       contextPermissionGeneration: query.contextPermissionGeneration,
       queryText: buildTaskQuery(query.taskText).text,
+      sourceIds: [query.sourceId],
       selection: input.selection,
       route: input.route,
       deadlineMs: input.deadlineMs,
@@ -218,7 +220,7 @@ export class ContextEvaluationRunner {
     if (input.inputRef.kind === 'CONTROLLED_NEW') {
       const query = this.readEvaluationInput(input.inputRef);
       if (query === null) return { state: 'INPUT_UNAVAILABLE' };
-      return !taskRequiresSynthesis((query.taskQuery ?? buildTaskQuery(query.taskText)).text) || this.listOnlyByUserChoice()
+      return !taskRequiresSynthesis((query.taskQuery ?? buildTaskQuery(query.taskText)).text) || this.listOnlyByUserChoice([query.sourceId])
         ? { state: 'NOT_REQUIRED' }
         : this.dependencies.evidenceAnswer.evaluationQualificationPlan({
             mode: evidenceAnswerRetrievalMode(input.selection.retrievalTrace),
@@ -248,9 +250,10 @@ export class ContextEvaluationRunner {
     if (query === null) return false;
     const taskLocal = !taskRequiresSynthesis((query.taskQuery ?? buildTaskQuery(query.taskText)).text);
     return inputRef.kind === 'CONTROLLED_NEW'
-      ? taskLocal || this.listOnlyByUserChoice()
+      ? taskLocal || this.listOnlyByUserChoice([query.sourceId])
       : frame?.evidenceAnswerKind === 'EVIDENCE_LIST_ONLY' &&
-          ((frame.evidenceAnswerReasonCode === 'SYNTHESIS_NOT_REQUESTED' && taskLocal) || (frame.qaListOnlyByUserChoice && this.listOnlyByUserChoice()));
+          ((frame.evidenceAnswerReasonCode === 'SYNTHESIS_NOT_REQUESTED' && taskLocal) ||
+            (frame.qaListOnlyByUserChoice && this.listOnlyByUserChoice([query.sourceId])));
   }
 
   evaluationQaPlanForMode(mode: EvidenceAnswerRetrievalMode, policyPayloadDigest: string, profileRef?: EvaluationQaProfileRef): EvaluationQaQualificationPlan {
@@ -333,6 +336,7 @@ export class ContextEvaluationRunner {
       qa && qaPlan?.state === 'QUALIFIED'
         ? await this.dependencies.evidenceAnswer.previewAnswer({
             question: buildTaskQuery(query.taskText).text,
+            sourceIds: [query.sourceId],
             retrievalTrace: input.selection.retrievalTrace,
             candidates: rendered.includedCandidates,
             deadlineMs: input.deadlineMs,

@@ -32,6 +32,14 @@ export function utcMonth(nowMs: number): string {
 export class SqliteExternalSearchBudgetStore {
   constructor(protected readonly db: SqliteDatabase) {}
 
+  causalRootSendIntents(userId: string, causalRootRef: string): number {
+    return this.db.get<{ count: number }>(
+      'SELECT COALESCE(SUM(send_intent_count), 0) AS count FROM se_external_search_operations WHERE user_id = ? AND causal_root_ref = ?',
+      userId,
+      causalRootRef,
+    )!.count;
+  }
+
   readAllowance(userId: string, profile: ExternalSearchProfile): ExternalSearchProfile['confirmedCreditAllowance'] {
     const rows = this.db.all<{
       quota_pool_ref: string;

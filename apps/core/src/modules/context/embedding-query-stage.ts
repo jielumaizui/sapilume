@@ -6,12 +6,13 @@ import {
   CognitionModelTransientFailure,
   type ModelAttemptObserver,
 } from '../cognition/cognition-model-port.js';
-import { exactEligibleDataUseGrant, type DataEligibilityPort } from '../data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { type DataEligibilityPort, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelInputPermissions, type ModelInputPermission, modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
-import { type EmbeddingAdapterFactory, type VectorQueryAdmission, VectorGenerationStale, VectorGenerationUnavailable } from './cognition-vector-generation.js';
-import { EMBEDDING_QUERY_MODEL_PURPOSE } from './embedding-model-port.js';
+import { type EmbeddingAdapterFactory, VectorGenerationStale, VectorGenerationUnavailable, type VectorQueryAdmission } from './cognition-vector-generation.js';
 import type { LiveRetrievalVectorState } from './context-contract.js';
+import { contextModelPermissionFence } from './context-model-permission-fence.js';
+import { EMBEDDING_QUERY_MODEL_PURPOSE } from './embedding-model-port.js';
 
 export interface PreparedEmbeddingQuery {
   readonly vector: Float32Array;
@@ -19,6 +20,7 @@ export interface PreparedEmbeddingQuery {
   readonly queryPurpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION';
   readonly queryPermissionId: string;
   readonly queryPermissionGeneration: number;
+  readonly inputPermissions?: readonly ModelInputPermission[];
 }
 
 export type EmbeddingQueryPreparation =
@@ -42,11 +44,13 @@ export class EmbeddingQueryStage {
       readonly credentials: SecureCredentialStore;
       readonly credentialService: string;
       readonly adapterFactory: EmbeddingAdapterFactory;
+      readonly sourceAllowed?: (sourceId: string) => boolean;
     },
   ) {}
 
   async prepare(input: {
     readonly queryText: string;
+    readonly sourceIds?: readonly string[];
     readonly deadlineMs: number;
     readonly signal: AbortSignal;
     readonly purpose?: 'EVOLUTION_EVALUATION';
@@ -68,7 +72,7 @@ export class EmbeddingQueryStage {
     const profile = this.profile(admission);
     if (profile === null) return { state: 'DISABLED_STALE', prepared: null };
     const purpose = input.purpose ?? EMBEDDING_QUERY_MODEL_PURPOSE;
-    const access = this.access(profile, purpose);
+    const access = this.access(profile, purpose, input.sourceIds ?? []);
     if (access === null) return { state: 'DISABLED_PERMISSION', prepared: null };
     let secret: string | null;
     try {
@@ -82,7 +86,7 @@ export class EmbeddingQueryStage {
     if (access.profile.credentialRef !== null && secret === null) {
       return { state: 'DISABLED_STALE', prepared: null };
     }
-    if (!this.sameAccess(admission, purpose, access.permissionId, access.permissionGeneration)) {
+    if (!this.sameAccess(admission, access.inputPermissions)) {
       return { state: 'DISABLED_STALE', prepared: null };
     }
     try {
@@ -93,6 +97,7 @@ export class EmbeddingQueryStage {
         destinationFingerprint: modelDestinationFingerprint(access.profile.destination),
         permissionId: access.permissionId,
         permissionGeneration: access.permissionGeneration,
+        inputPermissions: access.inputPermissions,
       });
       const vector = await this.dependencies
         .adapterFactory({
@@ -105,9 +110,9 @@ export class EmbeddingQueryStage {
         .embed(input.queryText, {
           signal: input.signal,
           deadlineMs: Math.min(input.deadlineMs, Date.now() + access.profile.limits.timeoutMs),
-          ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+          attempt: contextModelPermissionFence(input.attempt, () => this.sameAccess(admission, access.inputPermissions)),
         });
-      if (!this.sameAccess(admission, purpose, access.permissionId, access.permissionGeneration)) {
+      if (!this.sameAccess(admission, access.inputPermissions)) {
         return { state: 'DISABLED_STALE', prepared: null };
       }
       return {
@@ -118,6 +123,7 @@ export class EmbeddingQueryStage {
           queryPurpose: purpose,
           queryPermissionId: access.permissionId,
           queryPermissionGeneration: access.permissionGeneration,
+          inputPermissions: access.inputPermissions,
         },
       };
     } catch (error) {
@@ -162,6 +168,7 @@ export class EmbeddingQueryStage {
       readonly capabilityFingerprint: string;
     },
     purpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION',
+    sourceIds: readonly string[],
   ): {
     readonly profile: CognitionModelProfile & {
       readonly limits: { readonly kind: 'EMBEDDING'; readonly dimension: number; readonly timeoutMs: number };
@@ -169,11 +176,12 @@ export class EmbeddingQueryStage {
     };
     readonly permissionId: string;
     readonly permissionGeneration: number;
+    readonly inputPermissions: readonly ModelInputPermission[];
   } | null {
-    const eligibility = this.dependencies.dataLifecycle.checkEligibility({
-      useKind: 'MODEL_PROCESSING',
-      userId: this.dependencies.userId(),
-      scope: exactDataUseScope({
+    const permissions = freezeModelInputPermissions(
+      this.dependencies.dataLifecycle,
+      this.dependencies.userId(),
+      exactDataUseScope({
         processingLocation: 'REMOTE',
         provider: profile.profileId,
         profileGeneration: profile.generation,
@@ -181,27 +189,21 @@ export class EmbeddingQueryStage {
         modelPurpose: purpose,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
-    });
-    const grant = exactEligibleDataUseGrant(eligibility);
-    if (grant === null) return null;
-    return {
-      profile,
-      permissionId: grant.permissionId,
-      permissionGeneration: grant.generation,
-    };
+      sourceIds,
+    );
+    if (permissions === null || !sourceIds.every((id) => this.dependencies.sourceAllowed?.(id) !== false)) return null;
+    return { profile, permissionId: permissions[0]!.permissionId, permissionGeneration: permissions[0]!.permissionGeneration, inputPermissions: permissions };
   }
 
-  private sameAccess(
-    admission: VectorQueryAdmission,
-    purpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION',
-    permissionId: string,
-    permissionGeneration: number,
-  ): boolean {
+  private sameAccess(admission: VectorQueryAdmission, permissions: readonly ModelInputPermission[]): boolean {
     try {
       const current = this.dependencies.vectors.queryAdmission();
-      const profile = this.profile(current);
-      const access = profile === null ? null : this.access(profile, purpose);
-      return sameVectorAdmission(current, admission) && access?.permissionId === permissionId && access.permissionGeneration === permissionGeneration;
+      return (
+        sameVectorAdmission(current, admission) &&
+        this.profile(current) !== null &&
+        modelInputPermissionsCurrent(this.dependencies.dataLifecycle, this.dependencies.userId(), permissions) &&
+        permissions.every((ref) => ref.permissionScope.source.mode === 'ANY' || this.dependencies.sourceAllowed?.(ref.permissionScope.source.value) !== false)
+      );
     } catch (error) {
       if (error instanceof VectorGenerationUnavailable || error instanceof VectorGenerationStale) return false;
       throw error;

@@ -25,7 +25,7 @@ export function capabilityProtocolFixture(repeats: 1 | 3 = 3) {
       destinationFingerprint: 'd'.repeat(64),
       capabilityFingerprint: 'e'.repeat(64),
       modelId: 'explicit-synthetic-model',
-      promptVersion: 'CAPABILITY_BUILD_V2',
+      promptVersion: 'CAPABILITY_BUILD_V3',
     },
     runtimeDigest: 'f'.repeat(64),
     selectorVersion: 'test-selector',

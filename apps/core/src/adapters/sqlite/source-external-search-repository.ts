@@ -82,6 +82,8 @@ export class SqliteSourceExternalSearchRepository extends SqliteExternalSearchCl
           throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_OPERATION_CONFLICT');
         return operation;
       }
+      const remainingSendIntents = input.plan.maxProviderSendIntents - this.causalRootSendIntents(input.userId, input.plan.causalRootRef);
+      if (remainingSendIntents < 1) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_SEND_LIMIT');
       const slot = input.profile.credentialSlots.find((candidate) => candidate.ordinal === input.credentialSlotOrdinal && candidate.status === 'READY');
       const allowance = input.profile.confirmedCreditAllowance;
       const pool = allowance?.pools.find((candidate) => candidate.quotaPoolRef === slot?.quotaPoolRef);
@@ -102,8 +104,8 @@ export class SqliteSourceExternalSearchRepository extends SqliteExternalSearchCl
         profile: input.profile,
         quotaPoolRef: slot.quotaPoolRef,
         limits: externalSearchBudgetLimits(input.profile),
-        searchRequests: input.plan.maxProviderSendIntents,
-        searchCredits: input.plan.maxProviderSendIntents,
+        searchRequests: remainingSendIntents,
+        searchCredits: remainingSendIntents,
         fetchRequests: input.plan.maxFetches,
         fetchBytes: input.maximumFetchBytes,
         nowMs: input.nowMs,
@@ -151,8 +153,8 @@ export class SqliteSourceExternalSearchRepository extends SqliteExternalSearchCl
         input.authorization.dataPermissionGeneration,
         input.authorization.deletionGeneration,
         input.authorization.restoreEpoch,
-        input.plan.maxProviderSendIntents,
-        input.plan.maxProviderSendIntents,
+        remainingSendIntents,
+        remainingSendIntents,
         input.plan.maxFetches,
         input.maximumFetchBytes,
         input.maximumFetchBytes,
@@ -205,7 +207,8 @@ export class SqliteSourceExternalSearchRepository extends SqliteExternalSearchCl
   }): ExternalEvidenceSearchAttempt {
     return this.db.transaction(() => {
       const operation = this.claimed(input.claim);
-      if (input.kind === 'SEARCH' && operation.operation.sendIntentCount >= 2) throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_SEND_LIMIT');
+      if (input.kind === 'SEARCH' && this.causalRootSendIntents(operation.userId, operation.operation.causalRootRef) >= 2)
+        throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_SEND_LIMIT');
       if (input.kind === 'FETCH' && (input.resultId === null || operation.operation.fetchCount >= 5))
         throw new ExternalEvidenceSearchConflict('EXTERNAL_FETCH_LIMIT');
       const attemptId = randomUUID();
@@ -250,6 +253,8 @@ export class SqliteSourceExternalSearchRepository extends SqliteExternalSearchCl
         throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
       let snapshotJson: string;
       if (attempt.attemptKind === 'SEARCH') {
+        if (this.causalRootSendIntents(operation.userId, operation.operation.causalRootRef) >= 2)
+          throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_SEND_LIMIT');
         const snapshot = SearchSendSnapshot.parse(input.inputSnapshot);
         if (snapshot.roundOrdinal !== attempt.roundOrdinal || snapshot.queryDigest !== attempt.requestDigest)
           throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_ATTEMPT_STALE');
@@ -584,7 +589,11 @@ export class SqliteSourceExternalSearchRepository extends SqliteExternalSearchCl
     return this.db.transaction(() => {
       const current = this.claimed(input.claim);
       const operation = current.operation;
-      if (operation.sendIntentCount >= 2 || operation.profileId !== input.profile.profileId || operation.profileGeneration !== input.profile.generation)
+      if (
+        this.causalRootSendIntents(current.userId, operation.causalRootRef) >= 2 ||
+        operation.profileId !== input.profile.profileId ||
+        operation.profileGeneration !== input.profile.generation
+      )
         return false;
       const allowance = input.profile.confirmedCreditAllowance;
       if (allowance === null || input.nowMs - allowance.observedAtMs > 86_400_000) return false;

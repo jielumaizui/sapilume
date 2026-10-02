@@ -1,16 +1,30 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import { exactDataUseScope, dataUseGrantCovers } from '../data-lifecycle/data-lifecycle-contract.js';
-import { CapabilityActivationCommandSchema, type CapabilityActivationCommand, type CapabilityActivationSubject } from './evolution-capability-contract.js';
-import { CAPABILITY_SELECTOR_VERSION, CAPABILITY_PROTOCOL_PROMPT_VERSION } from './capability-evaluation-protocol.js';
-import { matchesJsonSchema, capabilityDigest, type CapabilityDependencyRef } from './capability-revision.js';
-import type { FrozenActionExecution } from '../action/action-persistence-port.js';
-import { EvolutionDecisionSupport } from './evolution-decision-support.js';
-import { EvolutionCommandConflict } from './evolution-comparison.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import type { FrozenActionExecution } from '../action/action-persistence-port.js';
+import { dataUseGrantCovers, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { autonomyModelSelected, autonomySourceSelected } from '../user-control/autonomy-envelope.js';
+import { CAPABILITY_PROTOCOL_PROMPT_VERSION, CAPABILITY_SELECTOR_VERSION } from './capability-evaluation-protocol.js';
+import { type CapabilityDependencyRef, capabilityDigest, matchesJsonSchema } from './capability-revision.js';
+import { type CapabilityActivationCommand, CapabilityActivationCommandSchema, type CapabilityActivationSubject } from './evolution-capability-contract.js';
+import { EvolutionCommandConflict } from './evolution-comparison.js';
+import { EvolutionDecisionSupport } from './evolution-decision-support.js';
 
 /** Capability subjects use the original EV lifecycle and the original UC approval owner. */
 export class EvolutionCapability extends EvolutionDecisionSupport {
+  private automaticLearning: (() => void) | null = null;
+  attachCapabilityLearning(consumer: () => void): void {
+    if (this.automaticLearning !== null) throw new Error('CAPABILITY_LEARNING_ALREADY_BOUND');
+    this.automaticLearning = consumer;
+  }
+  override scanFeedback(nowMs: number, freezeEvaluation = true) {
+    const result = super.scanFeedback(nowMs, freezeEvaluation);
+    if (freezeEvaluation && result.state === 'SCANNED') {
+      this.automaticLearning?.();
+      for (const row of this.repository.listCapabilityEvaluations(this.userId, null, 12, false)) this.activateQualifiedCapability(row.evaluationId);
+    }
+    return result;
+  }
   override recoverExpiredClaims(nowMs: number): number {
     const recovered = super.recoverExpiredClaims(nowMs);
     this.reconcileCapabilitySlots(nowMs);
@@ -65,17 +79,19 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
     });
   }
 
-  private qualificationCurrent(evaluationId: string): CapabilityActivationSubject | null {
+  private qualificationCurrent(evaluationId: string, acceptedStep = false): CapabilityActivationSubject | null {
     const subject = this.repository.capabilityActivationSubject(this.userId, evaluationId);
     const context = this.capabilityPolicy;
     if (
       subject === null ||
       context === undefined ||
-      subject.protocol.runtimeDigest !== context.runtimeDigest() ||
-      subject.protocol.selectorVersion !== CAPABILITY_SELECTOR_VERSION ||
-      subject.protocol.promptVersion !== CAPABILITY_PROTOCOL_PROMPT_VERSION ||
-      canonicalJsonScj1(subject.protocol.model) !== canonicalJsonScj1(context.modelSnapshot()) ||
-      !this.repository.capabilityEpisodeDependenciesCurrent(evaluationId)
+      (!acceptedStep &&
+        (subject.protocol.runtimeDigest !== context.runtimeDigest() ||
+          subject.protocol.schemaVersion !== context.schemaVersion() ||
+          subject.protocol.selectorVersion !== CAPABILITY_SELECTOR_VERSION ||
+          subject.protocol.promptVersion !== CAPABILITY_PROTOCOL_PROMPT_VERSION ||
+          canonicalJsonScj1(subject.protocol.model) !== canonicalJsonScj1(context.modelSnapshot()) ||
+          !this.repository.capabilityEpisodeDependenciesCurrent(evaluationId)))
     )
       return null;
     for (const dependency of this.repository.evaluationDependencies(evaluationId)) {
@@ -89,12 +105,12 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
     return subject;
   }
 
-  protected qualifiedCapability(evaluationId: string): CapabilityActivationSubject | null {
-    const subject = this.qualificationCurrent(evaluationId);
+  protected qualifiedCapability(evaluationId: string, acceptedStep = false): CapabilityActivationSubject | null {
+    const subject = this.qualificationCurrent(evaluationId, acceptedStep);
     if (subject === null) return null;
     for (const ref of subject.revision.specification.dependencies ?? []) {
       const childId = this.repository.capabilityEvaluationForRevision(this.userId, ref.revisionId);
-      const child = childId === null ? null : this.qualificationCurrent(childId);
+      const child = childId === null ? null : this.qualificationCurrent(childId, acceptedStep);
       if (
         child === null ||
         child.revision.revisionId === subject.revision.revisionId ||
@@ -111,7 +127,7 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
     const parent = this.pinnedTaskCapability(execution, acceptedStep);
     if (parent === null || !parent.specification.dependencies?.some((item) => canonicalJsonScj1(item) === canonicalJsonScj1(ref))) return null;
     const evaluationId = this.repository.capabilityEvaluationForRevision(this.userId, ref.revisionId);
-    const child = evaluationId === null ? null : this.qualificationCurrent(evaluationId)?.revision;
+    const child = evaluationId === null ? null : this.qualificationCurrent(evaluationId, acceptedStep)?.revision;
     return child != null &&
       child.capabilityId === ref.capabilityId &&
       capabilityDigest(child) === ref.digest &&
@@ -120,8 +136,9 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
       : null;
   }
 
-  selectTaskCapability(input: unknown, capabilityId?: string) {
-    if (capabilityId === undefined) return null;
+  selectTaskCapability(input: unknown, capabilityId?: string, problemClass?: import('../cognition/problem-thread.js').ProblemClass) {
+    if (capabilityId === undefined && problemClass !== 'CHANGE_EXPLANATION_V1') return null;
+    if (!(this.repository.findProgramme(this.userId)?.canUseValidated ?? false)) return null;
     this.reconcileCapabilitySlots(Date.now());
     const choices = this.capabilityPolicy?.choices.read().choices ?? [];
     const candidates = this.repository.activeCapabilityLibrary(this.userId);
@@ -136,7 +153,7 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
         subject !== null &&
         spec !== undefined &&
         permission !== null &&
-        spec.problemClass === 'CHANGE_EXPLANATION_V1' &&
+        spec.problemClass === (capabilityId === undefined ? problemClass : 'CHANGE_EXPLANATION_V1') &&
         matchesJsonSchema(input, spec.inputSchema)
       )
         return {
@@ -149,6 +166,12 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
   }
 
   private usePermission(authorizationId: string, candidateId: string, evaluationId: string, digest: string) {
+    const envelope = this.capabilityPolicy?.autonomy.readEffective().envelope;
+    if (
+      envelope != null &&
+      (!envelope.useQualifiedCapabilities || this.taskCapabilitySourceRefs(candidateId).some((ref) => !autonomySourceSelected(envelope, ref.sourceId)))
+    )
+      return null;
     const permission = this.repository.capabilityUsePermission(authorizationId, candidateId, evaluationId, digest);
     const grant = permission === null ? null : this.dataLifecycle.dataUseGrant(permission.permissionId);
     if (
@@ -165,7 +188,7 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
   pinnedTaskCapability(execution: FrozenActionExecution, acceptedStep = false) {
     const binding = execution.initialCut.capabilityUse;
     if (execution.purpose !== 'TASK' || binding === undefined || execution.capabilityRevisionId === null) return null;
-    const subject = this.qualifiedCapability(binding.evaluationId);
+    const subject = this.qualifiedCapability(binding.evaluationId, acceptedStep);
     if (subject?.revision.revisionId !== execution.capabilityRevisionId || subject.digest !== execution.methodDigest) return null;
     if (
       !acceptedStep &&
@@ -234,9 +257,57 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
   }
 
   activateCapability(candidateId: string, raw: CapabilityActivationCommand) {
+    return this.activateCapabilityWithChoice(candidateId, raw);
+  }
+
+  activateQualifiedCapability(evaluationId: string): boolean {
+    return this.repository.transact(() => {
+      const context = this.capabilityPolicy,
+        policy = context?.autonomy.readEffective(),
+        subject = this.qualifiedCapability(evaluationId);
+      if (
+        context === undefined ||
+        policy === undefined ||
+        !policy.canLearn ||
+        !policy.envelope?.automaticActivation ||
+        !policy.envelope.capabilityLearning ||
+        !policy.envelope.useQualifiedCapabilities ||
+        subject === null ||
+        !autonomyModelSelected(policy.envelope, subject.protocol.model.profileId, subject.protocol.model.profileGeneration, 'CAPABILITY_BUILD') ||
+        this.taskCapabilitySourceRefs(subject.revision.revisionId).some((ref) => !autonomySourceSelected(policy.envelope!, ref.sourceId))
+      )
+        return false;
+      const slotRevision = this.repository.capabilitySlotRevision(subject.programmeId, subject.revision.capabilityId);
+      const slot = slotRevision === 0 ? null : this.repository.policyState(subject.programmeId, { kind: 'TASK_CAPABILITY', id: subject.revision.capabilityId });
+      if (slot?.state === 'ACTIVE' && slot.activeCandidateId === subject.revision.revisionId) return false;
+      try {
+        this.activateCapabilityWithChoice(
+          subject.revision.revisionId,
+          {
+            commandId: `auto:${evaluationId}:${policy.revision}`,
+            evaluationId,
+            expectedSlotRevision: slotRevision,
+            expectedUcChoiceRevision: context.choices.read().revision,
+          },
+          policy.revision,
+        );
+        return true;
+      } catch (error) {
+        if (
+          error instanceof EvolutionCommandConflict ||
+          (error instanceof Error &&
+            ['CAPABILITY_ACTIVATION_PRIMARY_CONFLICT', 'CAPABILITY_ACTIVATION_CAPACITY', 'AUTONOMY_ACTIVATION_SCOPE_CHANGED'].includes(error.message))
+        )
+          return false;
+        throw error;
+      }
+    });
+  }
+
+  private activateCapabilityWithChoice(candidateId: string, raw: CapabilityActivationCommand, autonomyRevision?: number) {
     const input = CapabilityActivationCommandSchema.parse(raw);
     const fingerprint = createHash('sha256')
-      .update(canonicalJsonScj1({ candidateId, ...input }))
+      .update(canonicalJsonScj1({ candidateId, ...input, ...(autonomyRevision === undefined ? {} : { autonomyRevision }) }))
       .digest('hex');
     return this.repository.transact(() => {
       const previous = this.repository.commandReceipt(input.commandId);
@@ -277,25 +348,38 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
         !eligible.matchedGrants.some((item) => item.permissionId === grant.permissionId)
       )
         throw new EvolutionCommandConflict();
-      const approval = {
-        approvalId: authorizationId,
-        commandId: input.commandId,
-        userId: this.userId,
-        candidateId,
-        evaluationId: input.evaluationId,
-        payloadDigest: subject.digest,
-        expectedRevisionsJson: canonicalJsonScj1({
-          slot: input.expectedSlotRevision,
-          choice: input.expectedUcChoiceRevision,
-          evaluation: subject.evaluationRevision,
+      if (autonomyRevision !== undefined)
+        this.approvals.authorizeAutonomy({
+          authorizationId,
+          candidateId,
+          evaluationId: input.evaluationId,
+          payloadDigest: subject.digest,
+          expectedAutonomyRevision: autonomyRevision,
           permissionId: grant.permissionId,
           permissionGeneration: grant.generation,
-        }),
-        previousRefJson: canonicalJsonScj1({ slotKind: 'TASK_CAPABILITY', slotId: subject.revision.capabilityId }),
-        approvedAtMs: nowMs,
-      };
-      this.approvals.record(approval);
-      this.approvals.authorizeManual(approval, authorizationId);
+          nowMs,
+        });
+      else {
+        const approval = {
+          approvalId: authorizationId,
+          commandId: input.commandId,
+          userId: this.userId,
+          candidateId,
+          evaluationId: input.evaluationId,
+          payloadDigest: subject.digest,
+          expectedRevisionsJson: canonicalJsonScj1({
+            slot: input.expectedSlotRevision,
+            choice: input.expectedUcChoiceRevision,
+            evaluation: subject.evaluationRevision,
+            permissionId: grant.permissionId,
+            permissionGeneration: grant.generation,
+          }),
+          previousRefJson: canonicalJsonScj1({ slotKind: 'TASK_CAPABILITY', slotId: subject.revision.capabilityId }),
+          approvedAtMs: nowMs,
+        };
+        this.approvals.record(approval);
+        this.approvals.authorizeManual(approval, authorizationId);
+      }
       const ucChoiceRevision = context.choices.choose(
         { capabilityId: subject.revision.capabilityId, candidateId, evaluationId: input.evaluationId, authorizationId, purpose: 'TASK' },
         input.expectedUcChoiceRevision,
@@ -308,7 +392,7 @@ export class EvolutionCapability extends EvolutionDecisionSupport {
         candidateId,
         evaluationId: input.evaluationId,
         contextQaEvaluationId: null,
-        approvalId: authorizationId,
+        approvalId: autonomyRevision === undefined ? authorizationId : null,
         authorizationId,
         nowMs,
       });

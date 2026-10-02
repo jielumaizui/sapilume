@@ -49,6 +49,7 @@ export class CapabilityEvaluationWork implements OwnerWorkParticipant {
     private readonly repository: CapabilityEvaluationWorkRepository,
     private readonly trials: CapabilityTrialExecution,
     private readonly learning: { revise(evaluationId: string, failureCode: string): void; holdEvaluation(evaluationId: string): void },
+    private readonly onQualified: (evaluationId: string) => void,
   ) {}
   recoverExpiredClaims(nowMs: number) {
     return this.repository.recoverCapabilityEvaluationClaims(nowMs);
@@ -125,6 +126,7 @@ export class CapabilityEvaluationWork implements OwnerWorkParticipant {
       const state = result.state === 'QUALIFIED' || result.state === 'EFFICIENCY' ? 'PASS' : result.state === 'REJECTED' ? 'FAIL' : 'INSUFFICIENT';
       this.repository.settleCapabilityProtocol(claim, state, { ...result, usage });
       if (state !== 'PASS') this.learning.holdEvaluation(evaluationId);
+      else this.onQualified(evaluationId);
     });
     return Promise.resolve();
   }

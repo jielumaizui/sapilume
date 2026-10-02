@@ -1,5 +1,5 @@
-import { copyFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { copyFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
@@ -15,12 +15,12 @@ const targets = [
   'DECISION_SUPPORT_DELIVERY_V1',
 ];
 
-function version53() {
+function version53(version = 53) {
   const directory = harness.temporaryDirectory();
-  for (const name of readdirSync(defaultMigrationsDir).filter((entry) => /^\d{4}_.+\.sql$/u.test(entry) && Number(entry.slice(0, 4)) <= 53))
+  for (const name of readdirSync(defaultMigrationsDir).filter((entry) => /^\d{4}_.+\.sql$/u.test(entry) && Number(entry.slice(0, 4)) <= version))
     copyFileSync(join(defaultMigrationsDir, name), join(directory, name));
   const db = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
-  expect(runMigrations(db, directory).at(-1)).toBe(53);
+  expect(runMigrations(db, directory).at(-1)).toBe(version);
   db.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");
   db.run("INSERT INTO ev_programme (user_id, programme_id, created_at_ms, updated_at_ms) VALUES ('user-1', 'programme-1', 1, 1)");
   db.run(`INSERT INTO uc_cognition_model_profiles (profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json, limits_json,
@@ -119,7 +119,7 @@ describe('P6-02A migration 0054', () => {
   it('preserves all six historical EV targets, linked work, usage, and baseline execution while enforcing trusted training', () => {
     const db = version53();
     const before = snapshot(db);
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55, 56]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55, 56, 57, 58]);
     for (const [table, rows] of Object.entries(before)) expect(db.all(`SELECT ${Object.keys(rows[0]!).join(',')} FROM ${table} ORDER BY 1`)).toEqual(rows);
     expect(db.get('SELECT purpose, capability_revision_id, training_permit_id FROM ac_executions')).toEqual({
       purpose: 'TASK',
@@ -156,5 +156,128 @@ describe('P6-02A migration 0054', () => {
     expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 53 });
     expect(db.get("SELECT target FROM ev_candidates WHERE candidate_id = 'candidate-0'")).toEqual({ target: 'UNKNOWN_TARGET' });
     expect(db.get("SELECT name FROM sqlite_schema WHERE name = 'ev_capability_bodies'")).toBeUndefined();
+  });
+});
+
+function legacyAutonomyCosts() {
+  const db = version53(57),
+    now = Date.now();
+  db.run('UPDATE ev_programme SET budget_day = ?', new Date(now).toISOString().slice(0, 10));
+  db.run('UPDATE ev_model_attempts SET budget_day = ?', new Date(now).toISOString().slice(0, 10));
+  db.run(
+    `INSERT INTO ev_learning_attempts (
+    learning_attempt_id,programme_id,user_id,problem_id,caller_key,request_id,payload_digest,input_cut_json,input_cut_digest,
+    lineage_refs_json,model_snapshot_json,permission_id,permission_generation,restore_epoch,state,revision,created_at_ms,updated_at_ms,
+    root_learning_attempt_id,authorization_operation_id
+  ) VALUES ('learning','programme-1','user-1','problem','WORKSHOP','learning-request',?,'{}',?,'[]','{}','permission',1,0,'FAILED',1,?,?,
+    'learning','learning')`,
+    'a'.repeat(64),
+    'b'.repeat(64),
+    now,
+    now,
+  );
+  db.run(
+    `INSERT INTO ev_candidates (
+    candidate_id,programme_id,target,bundle_json,payload_digest,learning_attempt_id,prediction_json,rationale_code,binding_json,
+    producer_version,created_at_ms,proposal_expires_at_ms
+  ) VALUES ('generated','programme-1','TASK_CAPABILITY_V1','{}',?,'learning','{}','migration fixture','{}','V1',?,?)`,
+    'a'.repeat(64),
+    now,
+    now + 10000,
+  );
+  db.run(
+    `INSERT INTO ev_capability_bodies (
+    candidate_id,capability_id,revision_id,role,manifest_json,manifest_digest,content_state,created_at_ms
+  ) VALUES ('generated','capability','generated-revision','TASK_METHOD',?,?,'AVAILABLE',?)`,
+    JSON.stringify({
+      specification: {
+        workflow: [
+          { nodeId: 1, kind: 'read_evidence' },
+          { nodeId: 2, kind: 'compute' },
+          { nodeId: 3, kind: 'compute' },
+        ],
+      },
+    }),
+    'c'.repeat(64),
+    now,
+  );
+  db.transaction(() => {
+    db.run(`INSERT INTO ev_training_permits VALUES ('permit','learning','generated-revision',?,'TRAIN','execution',0,?)`, 'b'.repeat(64), now);
+    db.run(
+      `UPDATE ac_executions SET purpose = 'TRAIN',origin_kind = 'EV_TRAINING',method_kind = 'LEARNED',
+      capability_revision_id = 'generated-revision',training_permit_id = 'permit',updated_at_ms = ? WHERE execution_id = 'execution'`,
+      now,
+    );
+  });
+  db.run(
+    `INSERT INTO ac_execution_steps (execution_id,node_id,attempt_no,state,created_at_ms,updated_at_ms)
+    VALUES ('execution',2,1,'FAILED',?,?),('execution',3,1,'FAILED',?,?)`,
+    now,
+    now,
+    now,
+    now,
+  );
+  db.run(
+    `INSERT INTO ev_training_artifacts VALUES ('artifact','learning','execution',2,1,?,NULL,'SYNTHETIC_FAILURE',?,?)`,
+    'c'.repeat(64),
+    JSON.stringify({ kind: 'COMPUTE', elapsedMs: 171.25 }),
+    now,
+  );
+  db.run(
+    `INSERT INTO uc_behavior_approvals (
+    approval_id,command_id,user_id,candidate_id,evaluation_id,payload_digest,expected_revisions_json,previous_ref_json,approved_at_ms
+  ) VALUES ('approval','command','user-1','candidate-0','evaluation-0',?,'{}','{}',?)`,
+    'a'.repeat(64),
+    now,
+  );
+  db.run(
+    `INSERT INTO uc_behavior_activation_authorizations (
+    authorization_id,kind,approval_id,candidate_id,evaluation_id,payload_digest,owner_watermarks_json,created_at_ms
+  ) VALUES ('authorization','USER_APPROVAL','approval','candidate-0','evaluation-0',?,'{}',?)`,
+    'a'.repeat(64),
+    now,
+  );
+  return db;
+}
+
+describe('P6-05 migration 0058', () => {
+  it.each([false, true])('preserves existing authorizations and known/unknown quota facts (unknown tokens: %s)', (unknownTokens) => {
+    const db = legacyAutonomyCosts();
+    if (unknownTokens) db.run(`UPDATE ev_model_attempts SET input_tokens = NULL WHERE attempt_id = 'attempt-0'`);
+    const authorization = db.get<Record<string, unknown>>('SELECT * FROM uc_behavior_activation_authorizations');
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([58]);
+    expect(db.get(`SELECT compute_elapsed_ms,reserved_compute_ms FROM ac_execution_steps WHERE node_id = 2`)).toEqual({
+      compute_elapsed_ms: 171.25,
+      reserved_compute_ms: 172,
+    });
+    expect(db.get(`SELECT compute_elapsed_ms,reserved_compute_ms FROM ac_execution_steps WHERE node_id = 3`)).toEqual({
+      compute_elapsed_ms: null,
+      reserved_compute_ms: 10000,
+    });
+    expect(db.get('SELECT budget_tokens,budget_compute_ms FROM ev_programme')).toEqual({ budget_tokens: unknownTokens ? null : 261, budget_compute_ms: 10172 });
+    expect(db.get('SELECT * FROM uc_behavior_activation_authorizations')).toEqual({
+      ...authorization,
+      autonomy_revision: null,
+      autonomy_envelope_digest: null,
+    });
+    expect(db.get('SELECT problem_class FROM cg_problem_threads')).toEqual({ problem_class: 'GENERAL' });
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+    expect(db.get(`SELECT name FROM sqlite_temp_schema WHERE name = 'p6_legacy_computation'`)).toBeUndefined();
+    expect(() => db.run(`UPDATE uc_behavior_activation_authorizations SET kind = 'AUTONOMY_ENVELOPE_DERIVATION'`)).toThrow();
+  });
+
+  it('rolls back cost facts, authorization rebuild and readiness fields on publication failure', () => {
+    const db = legacyAutonomyCosts(),
+      before = snapshot(db),
+      authorization = db.get('SELECT * FROM uc_behavior_activation_authorizations');
+    db.exec(`CREATE TEMP TRIGGER reject_58 BEFORE UPDATE OF schema_version ON sl_schema_metadata
+      WHEN NEW.schema_version = 58 BEGIN SELECT RAISE(ABORT,'synthetic schema 58 failure'); END`);
+    expect(() => runMigrations(db, defaultMigrationsDir)).toThrow('synthetic schema 58 failure');
+    expect(snapshot(db)).toEqual(before);
+    expect(db.get('SELECT * FROM uc_behavior_activation_authorizations')).toEqual(authorization);
+    expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 57 });
+    expect(db.all<{ name: string }>('PRAGMA table_info(ac_execution_steps)').some((row) => row.name === 'reserved_compute_ms')).toBe(false);
+    expect(db.get(`SELECT name FROM sqlite_schema WHERE name = 'cg_triggers_readiness_generation'`)).toBeUndefined();
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
   });
 });

@@ -1,11 +1,12 @@
-import { capabilityClient } from '../api/capability-client';
 import type { EvolutionEvaluationDetailResponse, EvolutionOverviewResponse } from '@sapilume/core/control-center/evolution-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import type { Dispatch, SetStateAction } from 'react';
+import { capabilityClient } from '../api/capability-client';
 import { evolutionClient } from '../api/evolution-client';
 import primitives from '../components/primitives.module.css';
 import { evolutionPolicyValueText, evolutionReasonText, evolutionText, nudgeRatingKey } from '../i18n/evolution';
 import styles from './improvements.module.css';
+import { ProductChangeProposalLink } from './ProductChangePanel';
 
 type PairedChoice = 'A' | 'B' | 'TIE' | 'BOTH_BAD' | 'UNKNOWN';
 type AcceptabilityChoice = 'ACCEPTABLE' | 'UNACCEPTABLE' | 'HARMFUL' | 'UNKNOWN';
@@ -135,6 +136,7 @@ export function EvaluationDetail({
                 : 'Only cadence or depth changes at once; user settings and the envelope always take precedence.'
             : label(nudge ? 'nudgeSmallSample' : renewalEvaluation ? 'renewalExplanation' : retry ? 'retryExplanation' : 'blindExplanation')}
       </p>
+      <ProductChangeProposalLink state={detail.evaluation.state} result={detail.evaluation.result} locale={locale} />
       {detail.capability !== null ? (
         <div className={primitives.surfaceCard}>
           <h3>{detail.capability.title}</h3>

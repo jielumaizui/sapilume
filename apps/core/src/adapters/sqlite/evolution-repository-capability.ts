@@ -1,17 +1,17 @@
-import { readCapabilityCaseInput } from '../../modules/evolution/capability-case-evidence.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { canonicalJson } from '../../support/canonical-json.js';
-import { CapabilityGapSchema, type CapabilityGap } from '../../modules/evolution/capability-gap.js';
+import { ProblemSourceRefSchema } from '../../modules/cognition/problem-thread.js';
+import { readCapabilityCaseInput } from '../../modules/evolution/capability-case-evidence.js';
 import {
+  type CapabilityArm,
+  type CapabilityCase,
+  type CapabilityProtocol,
   CapabilityProtocolSchema,
   validateCapabilityCaseSplit,
-  type CapabilityProtocol,
-  type CapabilityCase,
-  type CapabilityArm,
 } from '../../modules/evolution/capability-evaluation-protocol.js';
-import { ProblemSourceRefSchema } from '../../modules/cognition/problem-thread.js';
-import { ChangeAnalysisOracleSchema } from '../../modules/evolution/change-analysis-cases.js';
+import { type CapabilityGap, CapabilityGapSchema } from '../../modules/evolution/capability-gap.js';
 import { CapabilityRevisionSchema, capabilityDigest, matchesJsonSchema } from '../../modules/evolution/capability-revision.js';
+import { ChangeAnalysisOracleSchema } from '../../modules/evolution/change-analysis-cases.js';
+import { canonicalJson } from '../../support/canonical-json.js';
 import { SqliteEvolutionRepositoryCapabilityResults } from './evolution-repository-capability-results.js';
 
 function sourceCaseLineageHashes(item: CapabilityCase): readonly string[] {
@@ -23,6 +23,12 @@ function sourceCaseLineageHashes(item: CapabilityCase): readonly string[] {
 
 /** Capability protocols remain detailed subjects of EV's existing evaluation owner. */
 export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionRepositoryCapabilityResults {
+  capabilitySchemaVersion(): number {
+    const version = this.db.get<{ schema_version: number }>('SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1')?.schema_version;
+    if (version === undefined || !Number.isSafeInteger(version) || version < 1) throw new Error('CAPABILITY_SCHEMA_UNAVAILABLE');
+    return version;
+  }
+
   capabilityEvaluationForRevision(userId: string, revisionId: string): string | null {
     return (
       this.db.get<{ evaluation_id: string }>(
@@ -47,19 +53,32 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
   }
 
   capabilityUsePermission(authorizationId: string, candidateId: string, evaluationId: string, digest: string) {
-    const row = this.db.get<{ expected_revisions_json: string }>(
-      `SELECT approval.expected_revisions_json
-      FROM uc_behavior_activation_authorizations AS authorization JOIN uc_behavior_approvals AS approval ON approval.approval_id =
+    const row = this.db.get<{ expected_revisions_json: string; kind: string; autonomy_revision: number | null; autonomy_envelope_digest: string | null }>(
+      `SELECT CASE WHEN authorization.kind='USER_APPROVAL' THEN approval.expected_revisions_json ELSE authorization.owner_watermarks_json END
+        AS expected_revisions_json,authorization.kind,authorization.autonomy_revision,authorization.autonomy_envelope_digest
+      FROM uc_behavior_activation_authorizations AS authorization LEFT JOIN uc_behavior_approvals AS approval ON approval.approval_id =
         authorization.approval_id
-      WHERE authorization.authorization_id = ? AND authorization.kind = 'USER_APPROVAL' AND authorization.candidate_id = ?
-        AND authorization.evaluation_id = ? AND authorization.payload_digest = ? AND approval.candidate_id = authorization.candidate_id
-        AND approval.evaluation_id = authorization.evaluation_id AND approval.payload_digest = authorization.payload_digest`,
+      WHERE authorization.authorization_id = ? AND authorization.candidate_id = ? AND authorization.evaluation_id = ? AND authorization.payload_digest = ?
+        AND ((authorization.kind = 'USER_APPROVAL' AND approval.candidate_id = authorization.candidate_id
+          AND approval.evaluation_id = authorization.evaluation_id AND approval.payload_digest = authorization.payload_digest)
+          OR (authorization.kind='AUTONOMY_ENVELOPE_DERIVATION' AND authorization.target='TASK_CAPABILITY_V1' AND authorization.approval_id IS NULL))`,
       authorizationId,
       candidateId,
       evaluationId,
       digest,
     );
     if (row === undefined) return null;
+    if (row.kind === 'AUTONOMY_ENVELOPE_DERIVATION') {
+      const policy = this.settings.autonomy.readEffective();
+      if (
+        row.autonomy_revision === null ||
+        row.autonomy_revision > policy.revision ||
+        row.autonomy_envelope_digest?.length !== 64 ||
+        !policy.canUseValidated ||
+        !policy.envelope?.useQualifiedCapabilities
+      )
+        return null;
+    }
     const value = JSON.parse(row.expected_revisions_json) as Record<string, unknown>;
     return typeof value.permissionId === 'string' && Number.isSafeInteger(value.permissionGeneration)
       ? { permissionId: value.permissionId, permissionGeneration: value.permissionGeneration as number }
@@ -267,7 +286,7 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
         this.db.get(
           `SELECT 1 FROM cg_problem_episodes AS episode
       JOIN cg_problem_threads AS problem ON problem.problem_id = episode.problem_id
-      WHERE episode.episode_id = ? AND episode.problem_id = ? AND episode.execution_id = ? AND episode.revision = ? AND problem.user_id = ?`,
+      WHERE episode.episode_id = ? AND episode.problem_id = ? AND episode.execution_id IS ? AND episode.revision = ? AND problem.user_id = ?`,
           episode.episodeId,
           episode.problemId,
           episode.executionId,
@@ -592,6 +611,9 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
       learningAttemptId: string;
       validUntilMs: number;
       runtimeDigest: string;
+      schemaVersion: number | null;
+      selectorVersion: string;
+      promptVersion: string;
       referenceTime: number;
     }>(
       `SELECT trial.trial_id AS trialId, trial.evaluation_id AS evaluationId, trial.case_id AS caseId, trial.arm,
@@ -599,7 +621,9 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
         trial.model_snapshot_json AS modelSnapshotJson, cases.input_kind AS inputKind, cases.input_json AS inputJson,
         cases.input_refs_json AS inputRefsJson, cases.lineage_refs_json AS lineageRefsJson, cases.cut_at_ms AS cutAtMs,
         learning.learning_attempt_id AS learningAttemptId, evaluation.valid_until_ms AS validUntilMs,
-        json_extract(protocol.protocol_json,'$.runtimeDigest') AS runtimeDigest, json_extract(protocol.protocol_json,'$.createdAtMs') AS referenceTime
+        json_extract(protocol.protocol_json,'$.runtimeDigest') AS runtimeDigest, json_extract(protocol.protocol_json,'$.schemaVersion') AS schemaVersion,
+        json_extract(protocol.protocol_json,'$.selectorVersion') AS selectorVersion, json_extract(protocol.protocol_json,'$.promptVersion') AS promptVersion,
+        json_extract(protocol.protocol_json,'$.createdAtMs') AS referenceTime
       FROM ev_capability_trial_results AS trial JOIN ac_executions AS execution ON execution.execution_id = trial.execution_id
       JOIN ev_capability_cases AS cases ON cases.case_id = trial.case_id
       JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id

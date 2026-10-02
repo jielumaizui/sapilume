@@ -13,6 +13,7 @@ import {
 } from '../../modules/cognition/cognition-contract.js';
 import type { CognitionCommandRecord, CognitionOperationRecord } from '../../modules/cognition/cognition-persistence-contract.js';
 import { DataUseScopeSchema } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { ModelInputPermissionSchema } from '../../modules/data-lifecycle/model-input-permission.js';
 
 const TargetSpanRefSchema = z
   .object({
@@ -27,7 +28,8 @@ const TargetSpanRefsSchema = z.array(TargetSpanRefSchema);
 const PermissionSnapshotSchema = z.union([
   z
     .object({
-      contractVersion: z.literal(2),
+      contractVersion: z.union([z.literal(2), z.literal(3)]),
+      inputPermissions: z.array(ModelInputPermissionSchema).min(1).max(256).optional(),
       permissionId: z.string().min(1),
       permissionGeneration: z.number().int().min(1),
       permissionScope: DataUseScopeSchema,
@@ -39,7 +41,8 @@ const PermissionSnapshotSchema = z.union([
       destinationFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
       capabilityFingerprint: z.string().regex(/^sha256:[0-9a-f]{64}$/),
     })
-    .strict(),
+    .strict()
+    .refine((snapshot) => (snapshot.contractVersion === 3) === (snapshot.inputPermissions !== undefined)),
   z
     .object({
       generation: z.number().int().min(1),

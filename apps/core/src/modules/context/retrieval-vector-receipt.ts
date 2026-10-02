@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ModelInputPermissionSchema } from '../data-lifecycle/model-input-permission.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import type { RetrievalVectorReceipt } from './context-contract.js';
 
@@ -15,6 +16,7 @@ export const RetrievalVectorReceiptSchema = z
     indexPermissionGeneration: z.number().int().positive(),
     queryPermissionId: z.string().min(1),
     queryPermissionGeneration: z.number().int().positive(),
+    inputPermissions: z.array(ModelInputPermissionSchema).min(1).max(256).optional(),
   })
   .strict();
 

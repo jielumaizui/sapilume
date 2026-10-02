@@ -57,7 +57,7 @@ describe('P6 capability slots and preserved legacy choice', () => {
     const beforeCandidates = db.all('SELECT * FROM ev_candidates ORDER BY candidate_id');
     const beforeEvaluations = db.all<Record<string, unknown>>('SELECT * FROM ev_evaluations ORDER BY evaluation_id');
     const oldPolicy = db.get<Record<string, unknown>>('SELECT * FROM ev_policy_state');
-    expect(runMigrations(db, defaultMigrationsDir).at(-1)).toBe(56);
+    expect(runMigrations(db, defaultMigrationsDir).at(-1)).toBe(58);
     expect(db.all('SELECT * FROM ev_candidates ORDER BY candidate_id')).toEqual(beforeCandidates);
     expect(db.all<Record<string, unknown>>('SELECT * FROM ev_evaluations ORDER BY evaluation_id')).toEqual(
       beforeEvaluations.map((row) => ({ ...row, retention_class: 'MATERIALIZED' })),
@@ -69,6 +69,7 @@ describe('P6 capability slots and preserved legacy choice', () => {
       revision: 4,
       canLearn: value === '1',
       canUseValidated: value === '1',
+      envelope: null,
     });
     expect(db.get("SELECT 1 FROM app_configuration_values WHERE key = 'evolution.enabled'")).toBeUndefined();
     expect(() =>

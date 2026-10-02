@@ -2,11 +2,46 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteP5InterventionBudget } from './p5-intervention-budget.js';
+import { SqliteConfigurationRepository } from './configuration-repository.js';
+import { AutonomyPolicy } from '../../modules/user-control/autonomy-policy.js';
+import { AUTONOMY_RECOMMENDED_BUDGET } from '../../modules/user-control/autonomy-envelope.js';
 
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
 
 describe('UserControl intervention budget', () => {
+  it('intersects the once-setup question choice with the old session/day/week budget', () => {
+    const db = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
+    runMigrations(db, defaultMigrationsDir);
+    db.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");
+    const policy = new AutonomyPolicy(new SqliteConfigurationRepository(db));
+    const envelope = {
+      version: 'autonomy-envelope-v1' as const,
+      sourceScope: { kind: 'ALL_CURRENT_AND_FUTURE' as const },
+      agentRegistrationIds: [],
+      models: [],
+      capabilityLearning: false,
+      useQualifiedCapabilities: false,
+      automaticActivation: false,
+      publicSearchAuthorization: null,
+      ...AUTONOMY_RECOMMENDED_BUDGET,
+      dailyProactiveQuestions: 0,
+    };
+    const revision = policy.configure({ mode: 'BOUNDED_AUTO', expectedRevision: 0, envelope });
+    const budget = new SqliteP5InterventionBudget(db);
+    const question = { userId: 'user-1', sessionId: 'session-a', opportunityId: 'opportunity-a', generation: 1, nowMs: 1000000000 };
+    expect(budget.reserveReview(question).reserved).toBe(false);
+    expect(db.get('SELECT COUNT(*) AS count FROM uc_p5_intervention_reservations')).toEqual({ count: 0 });
+    policy.configure({ mode: 'BOUNDED_AUTO', expectedRevision: revision, envelope: { ...envelope, dailyProactiveQuestions: 1 } });
+    expect(budget.reserveReview(question).reserved).toBe(true);
+    expect(budget.reserveReview({ ...question, sessionId: 'session-b', opportunityId: 'opportunity-b', nowMs: question.nowMs + 86400000 }).reserved).toBe(
+      false,
+    );
+    expect(budget.reserveReview({ ...question, sessionId: 'session-b', opportunityId: 'opportunity-b', nowMs: question.nowMs + 8 * 86400000 }).reserved).toBe(
+      true,
+    );
+  });
+
   it('reserves once per session, rolling day, and rolling week in the Pack transaction', () => {
     const db = harness.databaseAt(join(harness.temporaryDirectory(), 'sapilume.db'));
     runMigrations(db, defaultMigrationsDir);

@@ -1,15 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { ModelAttemptObserver, ModelAttemptProfileIdentity } from '../cognition/cognition-model-port.js';
 import type { ContextCandidateSelection, ContextEvaluationInputRef, PreRerankCandidateSelection } from '../context/context-contract.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
-import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, contextQaDigest } from './behavior-policy.js';
 import { evidenceAnswerRetrievalMode } from '../context/evidence-answer-contract.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
+import { modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
+import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, contextQaDigest } from './behavior-policy.js';
 import { assessContextExecution } from './context-evaluation-gate.js';
-import type { EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
 import { EvolutionGuidanceEvaluationWork } from './evolution-guidance-evaluation-work.js';
-import { z } from 'zod';
+import type { EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
 
 const QualificationProgressSchema = z.object({
   attemptOrdinalOffset: z.number().int().nonnegative().default(0),
@@ -695,23 +695,29 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
         this.dataLifecycle.checkEligibility({
           useKind: 'MODEL_PROCESSING',
           userId: this.userId,
-          scope: exactDataUseScope({
-            processingLocation: 'REMOTE',
-            provider: selectedProfile.profileId,
-            profileGeneration: selectedProfile.profileGeneration,
-            modelRole: selectedProfile.role,
-            modelPurpose: 'EVOLUTION_EVALUATION',
-            destinationFingerprint: selectedProfile.destinationFingerprint,
-          }),
+          scope:
+            selectedProfile.inputPermissions?.[0]?.permissionScope ??
+            exactDataUseScope({
+              processingLocation: 'REMOTE',
+              provider: selectedProfile.profileId,
+              profileGeneration: selectedProfile.profileGeneration,
+              modelRole: selectedProfile.role,
+              modelPurpose: 'EVOLUTION_EVALUATION',
+              destinationFingerprint: selectedProfile.destinationFingerprint,
+            }),
         }),
       );
-      return model?.permissionId === selectedProfile.permissionId && model.generation === selectedProfile.permissionGeneration;
+      return (
+        model?.permissionId === selectedProfile.permissionId &&
+        model.generation === selectedProfile.permissionGeneration &&
+        (selectedProfile.inputPermissions === undefined || modelInputPermissionsCurrent(this.dataLifecycle, this.userId, selectedProfile.inputPermissions))
+      );
     };
     const observer: ModelAttemptObserver = {
       bindProfile: (profile) => {
         selectedProfile = profile;
       },
-      beforeSend: () => {
+      beforeSend: (reservation) => {
         const profile = selectedProfile;
         if (profile === null || profile.permissionId === null || profile.permissionGeneration === null || sentAttemptId !== null)
           throw new Error('EVOLUTION_MODEL_ATTEMPT_INVALID');
@@ -731,8 +737,10 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
             profileGeneration: profile.profileGeneration,
             permissionId: profile.permissionId,
             permissionGeneration: profile.permissionGeneration,
+            ...(profile.inputPermissions === undefined ? {} : { inputPermissions: profile.inputPermissions }),
             destinationFingerprint: profile.destinationFingerprint,
             budgetRevision,
+            ...(reservation === undefined ? {} : { reservedTokens: reservation.estimatedInputTokens + reservation.maxOutputTokens }),
           },
           Date.now(),
           authorized,

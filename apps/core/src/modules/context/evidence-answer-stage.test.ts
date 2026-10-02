@@ -1,6 +1,17 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
+import { openDatabase } from '../../adapters/sqlite/database.js';
+import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
 import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { type CognitionModelCallOptions, CognitionModelPermanentFailure } from '../cognition/cognition-model-port.js';
+import { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import { type DataEligibilityPort, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
 import {
   type EvidenceQaQualificationReceipt,
@@ -163,6 +174,7 @@ function stage(
       readonly capabilityFingerprint: string;
     } | null;
     policyPayloadDigest?: () => string;
+    lifecycle?: DataEligibilityPort;
   } = {},
 ) {
   const repository = input.repository ?? new MemoryQualificationRepository();
@@ -191,7 +203,7 @@ function stage(
       repository,
       profiles: input.profiles ?? (() => [activeProfile]),
       userId: () => 'user-1',
-      dataLifecycle: {
+      dataLifecycle: input.lifecycle ?? {
         checkEligibility: () =>
           (typeof granted === 'function' ? granted() : granted)
             ? {
@@ -231,6 +243,82 @@ function stage(
 }
 
 describe('EvidenceAnswerStage qualification and answer boundary', () => {
+  it('requires all actual Source grants, keeps their references local, and fences a revoked physical send', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-qa-source-cut-'));
+    const database = openDatabase(join(directory, 'sapilume.db'), 1000);
+    try {
+      runMigrations(database, defaultMigrationsDir);
+      database.run("INSERT INTO uc_users VALUES ('user-1','en','done',1,1)");
+      const lifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, new ReadModelStore(database)));
+      const grant = (source: string) =>
+        lifecycle.grantUse({
+          useKind: 'MODEL_PROCESSING',
+          userId: 'user-1',
+          scope: exactDataUseScope({
+            processingLocation: 'REMOTE',
+            provider: profile.profileId,
+            profileGeneration: profile.generation,
+            modelRole: 'LLM',
+            modelPurpose: 'EVIDENCE_ANSWER',
+            destinationFingerprint: modelDestinationFingerprint(profile.destination),
+            source,
+          }),
+        });
+      const evidenceGrant = grant('source-1');
+      const answer = vi.fn(async (request: Parameters<EvidenceAnswerModelPort['answer']>[0], _options: CognitionModelCallOptions) => ({
+        output: request.question.includes('not stated')
+          ? { kind: 'ABSTAIN' as const, reasonCode: 'INSUFFICIENT_EVIDENCE' as const }
+          : {
+              kind: 'ANSWER' as const,
+              claims: [{ text: request.evidence[0]!.quote, citations: [request.evidence[0]!.alias] }],
+            },
+        providerModel: profile.modelId,
+        providerFingerprint: 'artifact-a',
+      }));
+      const { value } = stage({ lifecycle, adapter: model(answer) });
+      await value.qualify({ modelIdentityKind: 'IMMUTABLE_REVISION', signal: callSignal });
+      answer.mockClear();
+      const request = {
+        question: 'How many trees?',
+        sourceIds: ['query-source'],
+        retrievalTrace: trace,
+        candidates,
+        deadlineMs: 5000,
+        signal: callSignal,
+        recheck: async () => true,
+      };
+      expect(await value.answer(request)).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'PERMISSION_REQUIRED' });
+      expect(answer).not.toHaveBeenCalled();
+      const queryGrant = grant('query-source');
+      const result = await value.answer(request);
+      expect(result.kind).toBe('ANSWER');
+      expect(value.isCurrent(result)).toBe(true);
+      if (result.kind === 'EVIDENCE_LIST_ONLY') throw new Error('QA result required');
+      expect(result.inputPermissions).toHaveLength(2);
+      expect(JSON.stringify(answer.mock.calls[0]![0])).not.toContain('source-1');
+      expect(JSON.stringify(answer.mock.calls[0]![0])).not.toContain('query-source');
+      lifecycle.revokeGrant(queryGrant.permissionId);
+      expect(value.isCurrent(result)).toBe(false);
+      grant('query-source');
+      const sent = vi.fn();
+      answer.mockImplementationOnce(async (payload, options) => {
+        lifecycle.revokeGrant(evidenceGrant.permissionId);
+        await options.attempt!.beforeSend();
+        sent();
+        return {
+          output: { kind: 'ANSWER', claims: [{ text: payload.evidence[0]!.quote, citations: [payload.evidence[0]!.alias] }] },
+          providerModel: profile.modelId,
+          providerFingerprint: 'artifact-a',
+        };
+      });
+      expect(await value.answer(request)).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'MODEL_FAILURE' });
+      expect(sent).not.toHaveBeenCalled();
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it('uses one caller cancellation identity for the full qualification matrix and live answer', async () => {
     const signal = new AbortController().signal;
     let deadlineClockMs = 10_000;

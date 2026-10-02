@@ -1,17 +1,18 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { CapabilityGapSchema, type CapabilityGap } from './capability-gap.js';
+import type { ProblemSourceRef } from '../cognition/problem-thread.js';
 import {
-  CAPABILITY_SELECTOR_VERSION,
   CAPABILITY_PROTOCOL_PROMPT_VERSION,
-  CapabilityProtocolSchema,
+  CAPABILITY_SELECTOR_VERSION,
   type CapabilityCase,
   type CapabilityProtocol,
+  CapabilityProtocolSchema,
 } from './capability-evaluation-protocol.js';
-import { generateChangeAnalysisCases } from './change-analysis-cases.js';
+import { type CapabilityGap, CapabilityGapSchema } from './capability-gap.js';
 import type { CapabilityBuildSnapshot } from './capability-learning-contract.js';
-import type { ProblemSourceRef } from '../cognition/problem-thread.js';
+import { generateChangeAnalysisCases } from './change-analysis-cases.js';
 
 interface EvaluationRepository {
+  capabilitySchemaVersion(): number;
   capabilityIdentityForClass(programmeId: string, problemClass: string): string | null;
   saveCapabilityGap(gap: CapabilityGap, expectedRevision: number): void;
   capabilityGap(userId: string, gapId: string): CapabilityGap | null;
@@ -26,6 +27,7 @@ interface EvaluationRepository {
     inputJson: string | null;
     oracleJson: string | null;
   }[];
+  capabilityTrainingSourceIds(evaluationId: string): readonly string[];
 }
 
 /** EV freezes the criterion before its producer receives only the training read port. */
@@ -160,6 +162,7 @@ export class CapabilityEvaluation {
       ablation: 'REMOVE_FIRST_COMPUTE_V1',
       model,
       runtimeDigest: this.dependencies.runtimeDigest,
+      schemaVersion: this.dependencies.repository.capabilitySchemaVersion(),
       selectorVersion: CAPABILITY_SELECTOR_VERSION,
       promptVersion: CAPABILITY_PROTOCOL_PROMPT_VERSION,
       initialLibrary,
@@ -185,5 +188,8 @@ export class CapabilityEvaluation {
       if (item.inputJson === null || item.oracleJson === null) throw new Error('CAPABILITY_TRAINING_MATERIAL_UNAVAILABLE');
       return { inputJson: item.inputJson, expectedJson: item.oracleJson };
     });
+  }
+  trainingSourceIds(evaluationId: string | null): readonly string[] {
+    return evaluationId === null ? [] : this.dependencies.repository.capabilityTrainingSourceIds(evaluationId);
   }
 }

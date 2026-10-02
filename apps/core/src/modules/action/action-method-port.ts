@@ -13,7 +13,6 @@ export interface ActionMethodPort {
   referenceTime(execution: FrozenActionExecution): number;
   evidenceCount(execution: FrozenActionExecution): number;
   output(execution: FrozenActionExecution, nodeId: number): string | null;
-  elapsedMs(executionId: string): number;
   record(input: {
     execution: FrozenActionExecution;
     nodeId: number;

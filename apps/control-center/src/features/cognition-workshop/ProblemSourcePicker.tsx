@@ -1,8 +1,8 @@
 import type { ProblemSourceRef } from '@sapilume/core/control-center/capability-contract';
 import type { SourceDetailResponse, SourceLibraryResponse } from '@sapilume/core/control-center/sources-contract';
 import { useEffect, useState } from 'react';
-import { sourcesClient } from '../../api/sources-client';
 import { commandErrorText } from '../../api/command-error';
+import { sourcesClient } from '../../api/sources-client';
 import type { Locale } from '../../i18n';
 import styles from './problem-analysis.module.css';
 
@@ -11,11 +11,13 @@ export function ProblemSourcePicker({
   selected,
   onChange,
   disabled,
+  purpose = 'ANALYSIS',
 }: {
   readonly locale: Locale;
   readonly selected: readonly ProblemSourceRef[];
   readonly onChange: (refs: ProblemSourceRef[]) => void;
   readonly disabled: boolean;
+  readonly purpose?: 'ANALYSIS' | 'VALIDATION';
 }) {
   const [page, setPage] = useState<SourceLibraryResponse | null>(null);
   const [cursor, setCursor] = useState<string | undefined>();
@@ -124,9 +126,13 @@ export function ProblemSourcePicker({
         </button>
       )}
       <p>
-        {locale === 'zh'
-          ? `已选 ${selected.length} 条证据。未选材料时只分析你的问题描述。`
-          : `${selected.length} evidence spans selected. Without materials, the analysis uses only your question.`}
+        {purpose === 'VALIDATION'
+          ? locale === 'zh'
+            ? `已选 ${selected.length} 条开发验证证据。`
+            : `${selected.length} development validation spans selected.`
+          : locale === 'zh'
+            ? `已选 ${selected.length} 条证据。未选材料时只分析你的问题描述。`
+            : `${selected.length} evidence spans selected. Without materials, the analysis uses only your question.`}
       </p>
       {selected.length === 0 ? null : (
         <button type="button" onClick={() => onChange([])}>

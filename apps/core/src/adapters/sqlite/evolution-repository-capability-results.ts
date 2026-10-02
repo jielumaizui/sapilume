@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../../support/canonical-json.js';
-import { readCapabilityCaseInput, readCapabilityCaseLabel } from '../../modules/evolution/capability-case-evidence.js';
+import { readCapabilityCaseInput, readCapabilityCaseLabel, capabilityCaseSourceIds } from '../../modules/evolution/capability-case-evidence.js';
+import { ProblemSourceRefSchema } from '../../modules/cognition/problem-thread.js';
 import { scoreChangeAnalysisReport } from '../../modules/evolution/change-analysis-cases.js';
 import type { ActionMethodPort } from '../../modules/action/action-method-port.js';
 import { SqliteEvolutionRepositoryDecisionSupport } from './evolution-repository-decision-support.js';
@@ -19,10 +20,10 @@ export class SqliteEvolutionRepositoryCapabilityResults extends SqliteEvolutionR
     );
   }
 
-  capabilityTrialElapsedMs(executionId: string): number {
+  private capabilityTrialElapsedMs(executionId: string): number {
     return this.db.get<{ total: number }>(
-      `SELECT COALESCE(SUM(json_extract(measurements_json,'$.elapsedMs')),0) AS total
-      FROM ev_capability_trial_artifacts WHERE execution_id = ?`,
+      `SELECT COALESCE(SUM(COALESCE(compute_elapsed_ms,reserved_compute_ms,0)),0) AS total
+      FROM ac_execution_steps WHERE execution_id = ?`,
       executionId,
     )!.total;
   }
@@ -135,6 +136,9 @@ export class SqliteEvolutionRepositoryCapabilityResults extends SqliteEvolutionR
   capabilityTrainingMaterials(evaluationId: string) {
     return this.trainingMaterials(evaluationId, false);
   }
+  capabilityTrainingSourceIds(evaluationId: string): readonly string[] {
+    return [...new Set(this.trainingMaterials(evaluationId, true).flatMap((item) => item.sourceIds))];
+  }
 
   capabilityTrainingFeedback(evaluationId: string) {
     const results = new Map(
@@ -189,13 +193,14 @@ export class SqliteEvolutionRepositoryCapabilityResults extends SqliteEvolutionR
       completed ? 1 : 0,
     );
     return rows.map((row) => {
-      if (row.inputKind === 'SYNTHETIC_PAYLOAD') return { caseId: row.caseId, inputJson: row.inputJson, oracleJson: row.oracleJson };
+      if (row.inputKind === 'SYNTHETIC_PAYLOAD') return { caseId: row.caseId, inputJson: row.inputJson, oracleJson: row.oracleJson, sourceIds: [] };
       if (this.capabilityEvidence === null || row.inputRefsJson === null || row.lineageRefsJson === null || row.cutAtMs === null || row.labelRefJson === null)
         throw new Error('CAPABILITY_TRAINING_MATERIAL_UNAVAILABLE');
       return {
         caseId: row.caseId,
         inputJson: readCapabilityCaseInput(this.capabilityEvidence, row.userId, row.inputRefsJson, row.lineageRefsJson, row.cutAtMs),
         oracleJson: readCapabilityCaseLabel(this.capabilityEvidence, row.userId, row.labelRefJson, row.createdAtMs),
+        sourceIds: [...capabilityCaseSourceIds(row.inputRefsJson, row.lineageRefsJson), ProblemSourceRefSchema.parse(JSON.parse(row.labelRefJson)).sourceId],
       };
     });
   }

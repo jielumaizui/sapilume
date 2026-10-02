@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { estimateModelInputTokens } from '../../support/model-token-estimate.js';
 import type { ConversationStreamWindow, EvidenceSpanView, FileDistillationWindow } from '../source-evidence/source-evidence-contract.js';
+import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
+import { COGNITION_SEMANTIC_REBASE_MAX_KEY } from './cognition-configuration.js';
 import {
   COGNITION_AUTOMATIC_WINDOW_PRIORITY,
   COGNITION_MANUAL_FILE_PRIORITY,
@@ -8,24 +10,22 @@ import {
   CognitionStateCorrupt,
   type CognitionTargetSpanRef,
 } from './cognition-contract.js';
+import { clearedOpenTail, streamHasRevisionAfter } from './cognition-coverage-progress.js';
+import type { CognitionDependencies } from './cognition-dependencies.js';
+import { recordStructuralCoverageHole } from './cognition-failure-coverage.js';
+import { CognitionHeadConflict, type CognitionOrchestrationOwnerPort, type ProposalDecisionBatch } from './cognition-orchestration-internals.js';
+import type { CognitionOperationRecord, CognitionRepository, DistillationStateRecord, WindowPlanFacts } from './cognition-persistence-contract.js';
+import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
+import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 import {
+  type CoverageTurnFacts,
+  type CoverageUnitFacts,
   DISTILLATION_WINDOW_MAX_SPANS,
-  STREAM_WINDOW_REVISION_READ_LIMIT,
   packOverlapUnits,
   planFileWindow,
   planStreamWindow,
-  type CoverageTurnFacts,
-  type CoverageUnitFacts,
+  STREAM_WINDOW_REVISION_READ_LIMIT,
 } from './coverage-planning.js';
-import { COGNITION_SEMANTIC_REBASE_MAX_KEY } from './cognition-configuration.js';
-import type { CognitionOperationRecord, CognitionRepository, DistillationStateRecord, WindowPlanFacts } from './cognition-persistence-contract.js';
-import type { CognitionDependencies } from './cognition-dependencies.js';
-import { clearedOpenTail, streamHasRevisionAfter } from './cognition-coverage-progress.js';
-import { recordStructuralCoverageHole } from './cognition-failure-coverage.js';
-import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
-import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
-import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
-import { CognitionHeadConflict, type ProposalDecisionBatch, type CognitionOrchestrationOwnerPort } from './cognition-orchestration-internals.js';
 
 export class CognitionAutomaticWorker {
   constructor(
@@ -38,6 +38,12 @@ export class CognitionAutomaticWorker {
 
   private get repository(): CognitionRepository {
     return this.dependencies.repository;
+  }
+
+  private coverageForOperation(operation: CognitionOperationRecord, subjectKey: string) {
+    const scan = this.repository.coverageScanProgress(subjectKey);
+    const start = this.repository.readinessCoverageStart(operation.operationId);
+    return start === null ? scan : { scanThroughSeq: Math.max(0, start - 1), partialThroughOrdinal: 0 };
   }
 
   planWindowPhase(claimToken: string, operation: CognitionOperationRecord): void {
@@ -63,7 +69,7 @@ export class CognitionAutomaticWorker {
     if (state.agentRegistrationId === null || state.connectorInstallationId === null || state.nativeSessionId === null) {
       throw new CognitionStateCorrupt();
     }
-    const scan = this.repository.coverageScanProgress(state.subjectKey);
+    const scan = this.coverageForOperation(operation, state.subjectKey);
     const window = this.dependencies.sourceEvidence.readConversationStreamWindow({
       agentRegistrationId: state.agentRegistrationId,
       connectorInstallationId: state.connectorInstallationId,
@@ -215,7 +221,7 @@ export class CognitionAutomaticWorker {
       return;
     }
     const units = this.fileUnitsOf(file);
-    const scan = this.repository.coverageScanProgress(state.subjectKey);
+    const scan = this.coverageForOperation(operation, state.subjectKey);
     const plan = planFileWindow({
       units: units.slice(scan.scanThroughSeq),
       targetTokens,
@@ -439,6 +445,7 @@ export class CognitionAutomaticWorker {
           finalResult: 'NO_CHANGE',
           detailCode: null,
         });
+        if (plan.episodeId !== null && boundaryReview?.decision === 'CLOSE') this.owner.conversationEpisodeSettled?.(plan.episodeId);
         return 'DONE';
       });
     } catch (error) {

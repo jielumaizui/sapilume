@@ -1,5 +1,6 @@
 import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import type { AutonomyMode } from '../user-control/autonomy-policy.js';
+import type { AutonomyEnvelope } from '../user-control/autonomy-envelope.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { ContextSelectionPolicy } from '../context/context-contract.js';
@@ -151,6 +152,8 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
     readonly expectedRevision: number;
     readonly mode: AutonomyMode;
     readonly remoteAttemptBudget: number;
+    readonly envelope?: AutonomyEnvelope;
+    readonly expectedAutonomyRevision?: number;
   }): number {
     const canLearn = input.mode === 'BOUNDED_AUTO';
     if (
@@ -169,6 +172,7 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
           expectedRevision: input.expectedRevision,
           mode: input.mode,
           remoteAttemptBudget: input.remoteAttemptBudget,
+          ...(input.envelope === undefined ? {} : { envelope: input.envelope, expectedAutonomyRevision: input.expectedAutonomyRevision }),
         }),
       )
       .digest('hex');
@@ -193,7 +197,12 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
       const nowMs = Date.now();
       const programme = existingProgramme ?? this.repository.createProgramme(this.userId, randomUUID(), nowMs);
       if (programme.revision !== input.expectedRevision) throw new EvolutionCommandConflict();
-      this.configurationCatalog.configureEvolution({ mode: input.mode, remoteAttemptBudget: input.remoteAttemptBudget });
+      this.configurationCatalog.configureEvolution({
+        mode: input.mode,
+        remoteAttemptBudget: input.remoteAttemptBudget,
+        ...(input.envelope === undefined ? {} : { envelope: input.envelope }),
+        ...(input.expectedAutonomyRevision === undefined ? {} : { expectedAutonomyRevision: input.expectedAutonomyRevision }),
+      });
       const revision = this.repository.configureProgramme({
         programmeId: programme.programmeId,
         expectedRevision: input.expectedRevision,

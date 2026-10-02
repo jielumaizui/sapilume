@@ -538,6 +538,7 @@ function wireVectorQuery(query: PreparedEmbeddingQuery | null) {
         queryPurpose: query.queryPurpose,
         queryPermissionId: query.queryPermissionId,
         queryPermissionGeneration: query.queryPermissionGeneration,
+        ...(query.inputPermissions === undefined ? {} : { inputPermissions: [...query.inputPermissions] }),
       };
 }
 

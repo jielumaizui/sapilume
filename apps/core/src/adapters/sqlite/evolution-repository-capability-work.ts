@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import { type CapabilityCaseIdentity, CapabilityCaseIdentitySchema, type CapabilityTrial } from '../../modules/evolution/capability-evaluation-protocol.js';
+import type { CapabilityEpisodeFact, CapabilityRevisionCursor } from '../../modules/evolution/capability-gap-discovery.js';
 import { canonicalJson } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import { CapabilityCaseIdentitySchema, type CapabilityCaseIdentity, type CapabilityTrial } from '../../modules/evolution/capability-evaluation-protocol.js';
 import { SqliteEvolutionRepositoryCapability } from './evolution-repository-capability.js';
-import type { CapabilityEpisodeFact, CapabilityRevisionCursor } from '../../modules/evolution/capability-gap-discovery.js';
 
 /** The existing EV work row dispatches children; it never holds a lane while they execute. */
 export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepositoryCapability {
@@ -60,13 +60,13 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
     ).changes;
     if (changed !== 1) throw new Error('CAPABILITY_REVISION_CURSOR_CONFLICT');
   }
-  capabilityEpisodeFacts(userId: string): readonly CapabilityEpisodeFact[] {
+  capabilityEpisodeFacts(userId: string, problemClass?: 'CHANGE_EXPLANATION_V1'): readonly CapabilityEpisodeFact[] {
     const rows = this.db.all<{
       episodeId: string;
       problemId: string;
-      executionId: string;
+      executionId: string | null;
       problemRevision: number;
-      executionRevision: number;
+      executionRevision: number | null;
       episodeRevision: number;
       goalSourceId: string;
       goalRevisionId: string;
@@ -88,27 +88,32 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
       problem.goal_source_revision_id AS goalRevisionId,problem.goal_evidence_span_id AS goalSpanId,
       COALESCE((SELECT source_refs_json FROM ac_continuation_cuts WHERE execution_id = execution.execution_id ORDER BY sequence DESC
         LIMIT 1),
-        json_extract(execution.input_cut_json,'$.refs')) AS inputRefsJson,
+        json_extract(execution.input_cut_json,'$.refs'),json_extract(episode.history_origin_json,'$.inputRefs')) AS inputRefsJson,
       revision.source_id AS outcomeSourceId,outcome.evidence_source_revision_id AS outcomeRevisionId,outcome.evidence_span_id AS
         outcomeSpanId,
-      CASE WHEN outcome.outcome_state = episode.outcome_state AND outcome.outcome_state = execution.outcome_state THEN
+      CASE WHEN outcome.outcome_state = episode.outcome_state AND (outcome.outcome_state = execution.outcome_state
+        OR episode.origin_kind = 'HISTORY_EVIDENCE') THEN
         outcome.outcome_state ELSE 'UNKNOWN' END AS outcome,
-      execution.state,execution.failure_code AS failureCode,execution.capability_revision_id AS methodRevisionId,
+      COALESCE(execution.state,'SUCCEEDED') AS state,execution.failure_code AS failureCode,execution.capability_revision_id AS methodRevisionId,
       (SELECT gap_id FROM cg_evidence_gaps WHERE user_evidence_span_id = problem.goal_evidence_span_id AND state IN
         ('OPEN','PARTIALLY_ADDRESSED') LIMIT 1) AS evidenceGapId,
-      MAX(problem.updated_at_ms,execution.updated_at_ms) AS updatedAtMs
+      MAX(problem.updated_at_ms,COALESCE(execution.updated_at_ms,episode.updated_at_ms)) AS updatedAtMs
       FROM cg_problem_episodes AS episode JOIN cg_problem_threads AS problem ON problem.problem_id = episode.problem_id
-      JOIN ac_executions AS execution ON execution.execution_id = episode.execution_id
+      LEFT JOIN ac_executions AS execution ON execution.execution_id = episode.execution_id
       LEFT JOIN cg_problem_outcomes AS outcome ON outcome.command_id = (SELECT command_id FROM cg_problem_outcomes WHERE episode_id =
         episode.episode_id ORDER BY accepted_revision DESC LIMIT 1)
       LEFT JOIN se_source_revisions AS revision ON revision.source_revision_id = outcome.evidence_source_revision_id
-      WHERE problem.user_id = ? AND execution.user_id = ? AND execution.purpose = 'TASK' AND problem.status <> 'CLOSED'
+      WHERE problem.user_id = ? AND ((execution.user_id = ? AND execution.purpose = 'TASK')
+        OR (episode.origin_kind = 'HISTORY_EVIDENCE' AND episode.history_origin_json IS NOT NULL)) AND problem.status <> 'CLOSED'
         AND problem.goal_source_id IS NOT NULL AND problem.goal_source_revision_id IS NOT NULL AND problem.goal_evidence_span_id IS
           NOT NULL
         AND problem.latest_episode_id = episode.episode_id
-      ORDER BY MAX(problem.updated_at_ms,execution.updated_at_ms) DESC,episode.episode_id LIMIT 30`,
+        AND (? IS NULL OR problem.problem_class = ?)
+      ORDER BY MAX(problem.updated_at_ms,COALESCE(execution.updated_at_ms,episode.updated_at_ms)) DESC,episode.episode_id LIMIT 30`,
       userId,
       userId,
+      problemClass ?? null,
+      problemClass ?? null,
     );
     return rows.map((row) => ({
       ...row,
@@ -253,12 +258,11 @@ export class SqliteEvolutionRepositoryCapabilityWork extends SqliteEvolutionRepo
       evaluationId,
     );
     const compute = this.db.get<{ elapsed: number }>(
-      `SELECT
-      COALESCE((SELECT SUM(json_extract(artifact.measurements_json,'$.elapsedMs')) FROM ev_capability_trial_artifacts AS artifact
-        JOIN ev_capability_trial_results AS trial ON trial.trial_id = artifact.trial_id WHERE trial.evaluation_id = ?),0) +
-      COALESCE((SELECT SUM(json_extract(artifact.measurements_json,'$.elapsedMs')) FROM ev_training_artifacts AS artifact
-        JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = artifact.learning_attempt_id WHERE
-          learning.evaluation_id = ?),0) AS elapsed`,
+      `SELECT COALESCE(SUM(COALESCE(step.compute_elapsed_ms,step.reserved_compute_ms,0)),0) AS elapsed
+       FROM ac_execution_steps AS step WHERE step.execution_id IN (
+         SELECT execution_id FROM ev_capability_trial_results WHERE evaluation_id = ?
+         UNION SELECT execution_id FROM ev_learning_attempts WHERE evaluation_id = ?
+       )`,
       evaluationId,
       evaluationId,
     )!.elapsed;

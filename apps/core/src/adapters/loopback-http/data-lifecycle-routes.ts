@@ -1,9 +1,9 @@
 import { z } from 'zod';
-import { ModelProfileGenerationConflict, ModelProfileStateInvalid, modelPurposesForProfileRole } from '../../application/model-profiles.js';
+import { ModelProfileGenerationConflict, ModelProfileStateInvalid } from '../../application/model-profiles.js';
+import { assertModelProcessingProfile } from '../../application/model-processing-authorization.js';
 import { DataUseGrantUnknown } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { DATA_USE_DIMENSION_ANY } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { AgentRegistrationUnknown, ModelProfileUnknown } from '../../modules/user-control/user-control.js';
-import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { dataUseGrantView, dataUseOverviews } from './browser-view-mappers.js';
 import {
   DataUseGrantCommandSchema,
@@ -43,32 +43,12 @@ export function registerDataLifecycleRoutes(context: DataLifecycleRouteContext):
           throw new AgentRegistrationUnknown(parsed.data.agent.value);
         }
         if (parsed.data.useKind === 'MODEL_PROCESSING') {
-          // The command schema already proved the full EXACT provider scope.
-          const { processingLocation, provider, profileGeneration, modelRole, modelPurpose, destinationFingerprint } = parsed.data;
-          if (
-            processingLocation.mode !== 'EXACT' ||
-            provider.mode !== 'EXACT' ||
-            profileGeneration.mode !== 'EXACT' ||
-            modelRole.mode !== 'EXACT' ||
-            modelPurpose.mode !== 'EXACT' ||
-            destinationFingerprint.mode !== 'EXACT'
-          ) {
-            throw new Error('model processing grant lost its exact remote scope');
-          }
-          const profile = options.userControl.listCognitionModelProfiles().find((candidate) => candidate.profileId === provider.value);
-          if (profile === undefined) throw new ModelProfileUnknown(provider.value);
-          if (profile.capabilityFingerprint === null || (profile.state !== 'active' && profile.state !== 'verified')) {
-            throw new ModelProfileStateInvalid('model processing grants require a verified or active profile');
-          }
-          const expectedPurposes = modelPurposesForProfileRole(profile.role);
-          if (
-            profile.generation !== profileGeneration.value ||
-            profile.role !== modelRole.value ||
-            !expectedPurposes.some((purpose) => purpose === modelPurpose.value) ||
-            modelDestinationFingerprint(profile.destination) !== destinationFingerprint.value
-          ) {
-            throw new ModelProfileGenerationConflict(profile.profileId);
-          }
+          assertModelProcessingProfile(options.userControl.listCognitionModelProfiles(), {
+            ...parsed.data,
+            source: DATA_USE_DIMENSION_ANY,
+            operation: DATA_USE_DIMENSION_ANY,
+            binding: DATA_USE_DIMENSION_ANY,
+          });
         }
         const created = options.dataLifecycle.grantUse({
           useKind: parsed.data.useKind,

@@ -1,5 +1,6 @@
+import type { DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
+import { type DataEligibility } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { AgentSessionRecord } from './agent-session-store.js';
-import type { DataEligibility, DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
 
 /** Narrow DataLifecycle reads consumed by the local gateway composition. */
 export interface GatewayDataLifecyclePort {

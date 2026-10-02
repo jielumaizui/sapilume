@@ -5,6 +5,9 @@ import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
 import { ChangeAnalysisOracleSchema } from './change-analysis-cases.js';
 
 const refsSchema = z.array(ProblemSourceRefSchema).max(64);
+export function capabilityCaseSourceIds(inputRefsJson: string, lineageRefsJson: string): readonly string[] {
+  return [...new Set([...refsSchema.parse(JSON.parse(inputRefsJson)), ...refsSchema.parse(JSON.parse(lineageRefsJson))].map((ref) => ref.sourceId))];
+}
 function exact(sourceEvidence: SourceEvidence, userId: string, refs: readonly z.infer<typeof ProblemSourceRefSchema>[], cutAtMs: number) {
   if (!Number.isSafeInteger(cutAtMs) || cutAtMs < 0) throw new Error('CAPABILITY_CASE_INPUT_UNAVAILABLE');
   if (refs.length === 0) return [];

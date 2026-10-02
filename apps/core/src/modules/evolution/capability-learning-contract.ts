@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
-import type { FrozenInputCut } from '../action/action-persistence-port.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-persistence-contract.js';
-import type { CapabilityRevision } from './capability-revision.js';
-import { CAPABILITY_BUILD_PROMPT_VERSION, type CapabilityBuildModelPort } from './capability-build-model.js';
 import type { ActionMethodPort } from '../action/action-method-port.js';
+import type { FrozenInputCut } from '../action/action-persistence-port.js';
+import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
+import { CAPABILITY_BUILD_PROMPT_VERSION, type CapabilityBuildModelPort } from './capability-build-model.js';
+import type { CapabilityRevision } from './capability-revision.js';
+import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-persistence-contract.js';
 
 export const CapabilityLearningCommandSchema = z
   .object({
@@ -34,6 +34,7 @@ export interface CapabilityBuildAccess {
   readonly snapshot: CapabilityBuildSnapshot;
   readonly permissionId: string;
   readonly permissionGeneration: number;
+  readonly inputPermissions: readonly import('../data-lifecycle/model-input-permission.js').ModelInputPermission[];
   readonly timeoutMs: number;
   readonly isCurrent: () => boolean;
 }
@@ -78,10 +79,16 @@ export interface LearningPermit {
   readonly digest: string;
 }
 export interface CapabilityLearningRepository {
+  readonly productChanges: {
+    publish(attempt: LearningAttempt, proposal: import('./product-change-proposal.js').ProductChangeProposal): void;
+    read(attempt: LearningAttempt): import('./product-change-proposal.js').ProductChangeView | null;
+    link(attempt: LearningAttempt, input: import('./product-change-proposal.js').ProductChangeContinuation, refs: FrozenInputCut['refs']): void;
+  };
   readonly modelAttempts: EvolutionModelAttemptRepository;
   transact<T>(work: () => T): T;
   restoreEpoch(): number;
   programme(userId: string): string;
+  hasActiveLearning(userId: string): boolean;
   findRequest(userId: string, callerKey: string, requestId: string): LearningAttempt | null;
   find(learningAttemptId: string): LearningAttempt | null;
   findLatest(learningAttemptId: string): LearningAttempt | null;
@@ -112,7 +119,6 @@ export interface CapabilityLearningRepository {
   }): void;
   permit(permitId: string): LearningPermit | null;
   artifactOutput(executionId: string, nodeId: number): string | null;
-  computationElapsedMs(executionId: string): number;
   recordArtifact(input: Parameters<ActionMethodPort['record']>[0]): string;
   finishTraining(executionId: string): void;
   failTraining(executionId: string, code: string): void;

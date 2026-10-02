@@ -24,6 +24,10 @@
       "types": "./src/adapters/loopback-http/contracts/user-control.ts",
       "import": "./dist/adapters/loopback-http/contracts/user-control.js"
     },
+    "./control-center/autonomy-contract": {
+      "types": "./src/adapters/loopback-http/contracts/autonomy.ts",
+      "import": "./dist/adapters/loopback-http/contracts/autonomy.js"
+    },
     "./control-center/data-lifecycle-contract": {
       "types": "./src/adapters/loopback-http/contracts/data-lifecycle.ts",
       "import": "./dist/adapters/loopback-http/contracts/data-lifecycle.js"

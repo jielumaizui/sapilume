@@ -150,16 +150,17 @@ describe('RerankerStage exact-purpose InputCut', () => {
       wallNowMs: () => 100,
     });
 
-  const rerankSelection = (overrides: { deadlineMs?: number; signal?: AbortSignal } = {}) =>
+  const rerankSelection = (overrides: { deadlineMs?: number; signal?: AbortSignal; sourceIds?: readonly string[] } = {}) =>
     stage().rerank({
       selection: selection(),
       queryText: 'which preference applies?',
       deadlineMs: overrides.deadlineMs ?? 1_000,
       signal: overrides.signal ?? new AbortController().signal,
       recheckEligibility,
+      ...(overrides.sourceIds === undefined ? {} : { sourceIds: overrides.sourceIds }),
     });
 
-  const grantRerank = (purpose: 'RERANK' | 'EVOLUTION_EVALUATION' = 'RERANK') =>
+  const grantRerank = (purpose: 'RERANK' | 'EVOLUTION_EVALUATION' = 'RERANK', source?: string) =>
     dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
@@ -170,8 +171,28 @@ describe('RerankerStage exact-purpose InputCut', () => {
         modelRole: 'RERANKER',
         modelPurpose: purpose,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
+        ...(source === undefined ? {} : { source }),
       }),
     });
+
+  it('requires the exact query and candidate Sources and blocks revocation at physical send', async () => {
+    grantRerank('RERANK', 'source-1');
+    expect((await rerankSelection({ sourceIds: ['query-source'] })).retrievalTrace.rerankState).toBe('DISABLED_PERMISSION');
+    expect(rerank).not.toHaveBeenCalled();
+    const query = grantRerank('RERANK', 'query-source');
+    const result = await rerankSelection({ sourceIds: ['query-source'] });
+    expect(result.retrievalTrace.rerankState).toBe('USED');
+    expect(result.retrievalTrace.rerankReceipt!.inputPermissions).toHaveLength(2);
+    const sent = vi.fn();
+    rerank.mockImplementationOnce(async (request, options) => {
+      dataLifecycle.revokeGrant(query.permissionId);
+      await options.attempt!.beforeSend();
+      sent();
+      return request.candidates.map((candidate) => candidate.alias);
+    });
+    expect((await rerankSelection({ sourceIds: ['query-source'] })).retrievalTrace.rerankState).toBe('DISABLED_FAILURE');
+    expect(sent).not.toHaveBeenCalled();
+  });
 
   it('sends zero candidate bytes without the separate exact RERANK grant', async () => {
     const result = await rerankSelection();

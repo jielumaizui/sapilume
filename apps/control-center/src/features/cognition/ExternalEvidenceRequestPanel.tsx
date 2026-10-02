@@ -83,6 +83,8 @@ const copy = {
       FETCH_GRANT_DENIED: '公开网页抓取用途未授权',
       GAP_NOT_OPEN: '缺口或计划已失效',
       CAUSAL_DEPTH_LIMIT: '超过自动搜索因果深度',
+      CAUSAL_ROOT_SEND_LIMIT: '同一求证问题的两次搜索额度已用尽',
+      PUBLIC_QUERY_BASIS_DENIED: '公开依据或持续工作选择已失效，需要检查来源与授权',
       PROVIDER_ALLOWANCE_UNVERIFIED: '提供方余额未核实',
       PROVIDER_ALLOWANCE_EXHAUSTED: '已核实的提供方额度不足',
       PRODUCT_BUDGET_UNAVAILABLE: '产品预算尚未启用',
@@ -180,6 +182,8 @@ const copy = {
       FETCH_GRANT_DENIED: 'Public fetch use is not authorized',
       GAP_NOT_OPEN: 'The gap or plan is stale',
       CAUSAL_DEPTH_LIMIT: 'Automatic search depth exceeded',
+      CAUSAL_ROOT_SEND_LIMIT: 'The two searches for this evidence question have been used',
+      PUBLIC_QUERY_BASIS_DENIED: 'The public basis or continuous-work choice is no longer current',
       PROVIDER_ALLOWANCE_UNVERIFIED: 'Provider allowance is unverified',
       PROVIDER_ALLOWANCE_EXHAUSTED: 'Verified provider allowance is insufficient',
       PRODUCT_BUDGET_UNAVAILABLE: 'Product budget is not active',
@@ -273,6 +277,13 @@ function PlanDetails({
     <div role={prepared ? 'status' : undefined}>
       <p>{prepared && operation === null ? labels.prepared : labels.existing}</p>
       <p>{result.plan.checkpointOrdinal === null ? labels.causeUser : `${labels.causeAutomatic} ${result.plan.checkpointOrdinal}`}</p>
+      {result.plan.acceptance?.mode === 'PUBLIC_ENVELOPE' ? (
+        <p>
+          {locale === 'zh'
+            ? '此查询使用你在持续工作中选择的公开范围；每个术语均来自已准入网页或明确许可公开的原文片段。'
+            : 'This query uses your continuous-work public scope. Its terms come from admitted web content or passages explicitly approved for disclosure.'}
+        </p>
+      ) : null}
       {result.plan.rounds.map((round) => (
         <p key={round.ordinal}>
           {locale === 'zh' ? `第${round.ordinal}轮公开问题` : `Round ${round.ordinal} public question`}: {round.publicQuestion}

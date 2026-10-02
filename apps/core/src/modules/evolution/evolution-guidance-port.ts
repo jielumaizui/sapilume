@@ -9,6 +9,7 @@ export interface EvolutionGuidanceModel {
   readonly permissionGeneration: number;
   readonly timeoutMs: number;
   readonly stillCurrent: () => boolean;
+  readonly inputPermissions?: readonly import('../data-lifecycle/model-input-permission.js').ModelInputPermission[];
 }
 
-export type EvolutionGuidanceModelResolver = () => Promise<EvolutionGuidanceModel | null>;
+export type EvolutionGuidanceModelResolver = (sourceIds: readonly string[]) => Promise<EvolutionGuidanceModel | null>;

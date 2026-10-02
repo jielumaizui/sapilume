@@ -55,7 +55,7 @@ export function applyTaskQueryInterpretation(query: TaskQuery, raw: unknown): Ta
 
 export class TaskQueryInterpreter {
   constructor(
-    private readonly resolve: () => Promise<{
+    private readonly resolve: (sourceIds: readonly string[]) => Promise<{
       readonly adapter: TaskQueryModelPort;
       readonly timeoutMs: number;
       readonly profile: Parameters<NonNullable<ModelAttemptObserver['bindProfile']>>[0];
@@ -65,6 +65,7 @@ export class TaskQueryInterpreter {
 
   async interpret(input: {
     readonly query: TaskQuery;
+    readonly sourceIds?: readonly string[];
     readonly signal: AbortSignal;
     readonly deadlineMs: number;
     readonly canSend: () => boolean;
@@ -72,14 +73,14 @@ export class TaskQueryInterpreter {
     readonly attempt: ModelAttemptObserver;
   }): Promise<TaskQueryInterpretation | null> {
     if (input.query.unresolved.length === 0 || input.query.text.trim().length === 0 || !input.canSend() || !input.sourceCurrent()) return null;
-    const access = await this.resolve();
+    const access = await this.resolve(input.sourceIds ?? []);
     if (access === null || !access.isCurrent() || !input.sourceCurrent() || !input.canSend()) return null;
     input.attempt.bindProfile?.(access.profile);
     const attempt: ModelAttemptObserver = {
       ...input.attempt,
-      beforeSend: () => {
+      beforeSend: (reservation) => {
         if (!access.isCurrent() || !input.sourceCurrent() || !input.canSend()) throw new CognitionModelCallAborted();
-        return input.attempt.beforeSend();
+        return input.attempt.beforeSend(reservation);
       },
     };
     try {

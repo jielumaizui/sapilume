@@ -1,8 +1,6 @@
-import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import type { JudgmentSignalKind } from '../cognition/judgment-signal.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
 import {
   BASELINE_BEHAVIOR_BUNDLE,
   BehaviorPolicyBundleSchema,
@@ -13,8 +11,9 @@ import {
 } from './behavior-policy.js';
 import { selectDeliveryHoldout, selectDeliveryTraining } from './decision-support-delivery.js';
 import { EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
-import { EvolutionRouteLifecycle } from './evolution-route-lifecycle.js';
 import type { EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
+import { EvolutionRouteLifecycle } from './evolution-route-lifecycle.js';
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 
 const HARMFUL_DECISION_SUPPORT_SIGNALS = new Set<JudgmentSignalKind>([
   'REPORTS_TOO_FREQUENT',

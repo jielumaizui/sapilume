@@ -387,6 +387,8 @@ export interface SourceEvidenceRepository extends SourceDirectoryRepository, Sou
   findConnectorTurn(connectorTurnId: string): ConnectorTurnSourceFacts | null;
   findConnectorTurnForRevision(sourceRevisionId: string): ConnectorTurnSourceFacts | null;
   findConnectorTurnByIdentity(identity: ConnectorEventIdentity): SourceConnectorTurnRecord | null;
+  isOriginalHistoryTurn(turn: SourceConnectorTurnRecord): boolean;
+  noteConnectorLiveObservation(connectorTurnId: string, capturedAtMs: number): void;
   findConnectorInboxByIdentity(identity: ConnectorEventIdentity): SourceConnectorInboxRecord | null;
   insertConnectorAcceptance(input: SourceConnectorAcceptanceInput): SourceConnectorInboxRecord;
   getConnectorInbox(inboxId: string): SourceConnectorInboxRecord | null;

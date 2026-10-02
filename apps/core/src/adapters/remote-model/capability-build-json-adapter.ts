@@ -1,17 +1,17 @@
 import { z } from 'zod';
-import { CognitionModelPermanentFailure, type CognitionModelCallOptions } from '../../modules/cognition/cognition-model-port.js';
+import { type CognitionModelCallOptions, CognitionModelPermanentFailure } from '../../modules/cognition/cognition-model-port.js';
 import {
   buildCapabilityBuildRequest,
   CAPABILITY_BUILD_PROMPT,
   CAPABILITY_BUILD_PROMPT_VERSION,
-  CapabilityBuildWireSchema,
-  parseCapabilityBuildResult,
   type CapabilityBuildModelPort,
   type CapabilityBuildRequest,
+  CapabilityBuildWireSchema,
+  parseCapabilityBuildResult,
 } from '../../modules/evolution/capability-build-model.js';
 import type { EvidenceAnswerJsonAdapterConfig } from './evidence-answer-json-adapter.js';
-import { assertRemoteModelTransportConfig } from './remote-model-transport.js';
 import { postLlmJson } from './llm-json-client.js';
+import { assertRemoteModelTransportConfig } from './remote-model-transport.js';
 
 const Envelope = z.object({ result: CapabilityBuildWireSchema }).strict();
 const OUTPUT_SCHEMA = z.toJSONSchema(Envelope, { unrepresentable: 'any' });
@@ -50,6 +50,8 @@ export class CapabilityBuildJsonAdapter implements CapabilityBuildModelPort {
       ) {
         throw new Error('CAPABILITY_PROGRAM_EMBEDS_TRAINING_TEXT');
       }
+      if (result.kind === 'REQUIRES_PRODUCT_CHANGE' && result.proposal.evidenceAliases.some((alias) => !request.evidence.some((item) => item.alias === alias)))
+        throw new Error('CAPABILITY_PRODUCT_CHANGE_EVIDENCE_INVALID');
       return result;
     } catch {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'capability build output does not match its schema or lineage contract');

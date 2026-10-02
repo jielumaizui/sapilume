@@ -1,16 +1,15 @@
-import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
-import type { AutonomyMode } from '../user-control/autonomy-policy.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import type { OwnerWorkClaim, OwnerWorkFailure } from '../../support/durable-work/owner-work-contract.js';
-import type { EvolutionDependency } from './evolution-persistence-contract.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { NudgeFeedbackV1 } from '../source-evidence/nudge-feedback.js';
-import { reliabilityBins } from './evolution-calibration.js';
+import type { AutonomyMode } from '../user-control/autonomy-policy.js';
 import { BASELINE_BEHAVIOR_BUNDLE, BehaviorPolicyBundleSchema, contextQaDigest } from './behavior-policy.js';
+import { reliabilityBins } from './evolution-calibration.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
 import { SCAN_PAGE_LIMIT } from './evolution-discovery.js';
+import type { EvolutionDependency } from './evolution-persistence-contract.js';
 import { EvolutionRequalificationWork } from './evolution-requalification-work.js';
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 
 export class EvolutionWork extends EvolutionRequalificationWork {
   readonly participantId = 'evolution-feedback-scan';

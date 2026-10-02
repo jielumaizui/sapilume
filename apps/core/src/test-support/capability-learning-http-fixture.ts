@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
-import type { RunningCore } from '../composition/root.js';
-import type { CapabilityBuildRequest } from '../modules/evolution/capability-build-model.js';
-import type { ProblemSourceRef } from '../modules/cognition/problem-thread.js';
 import { CapabilityLearningViewSchema, ProblemThreadSchema } from '../adapters/loopback-http/contracts/capability.js';
+import type { RunningCore } from '../composition/root.js';
+import type { ProblemSourceRef } from '../modules/cognition/problem-thread.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import { startJudgmentHttpFixture } from './judgment-http-fixture.js';
-import { loopbackHttp } from './core-start-fixture.js';
+import type { CapabilityBuildRequest } from '../modules/evolution/capability-build-model.js';
 import { readyProblemResult } from './capability-http-fixture.js';
+import { loopbackHttp } from './core-start-fixture.js';
+import { startJudgmentHttpFixture } from './judgment-http-fixture.js';
 
 const object = (properties: Record<string, unknown>) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const string = { type: 'string', maxLength: 4000 };
@@ -100,8 +100,17 @@ export async function startCapabilityLearningHttpFixture(
     remoteAttemptBudget: 8,
   });
   const post = (path: string, body: unknown) => loopbackHttp({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(body) });
-  const create = async (sourceRefs: readonly ProblemSourceRef[] = []) => {
-    const response = await post('/api/v1/problems', { requestId: randomUUID(), question: 'Count the supplied evidence records.', sourceRefs });
+  const create = async (
+    sourceRefs: readonly ProblemSourceRef[] = [],
+    problemClass?: import('../modules/cognition/problem-thread.js').ProblemClass,
+    question = 'Count the supplied evidence records.',
+  ) => {
+    const response = await post('/api/v1/problems', {
+      requestId: randomUUID(),
+      question,
+      sourceRefs,
+      ...(problemClass === undefined ? {} : { problemClass }),
+    });
     if (response.status !== 201) throw new Error(response.body);
     return ProblemThreadSchema.parse(JSON.parse(response.body));
   };

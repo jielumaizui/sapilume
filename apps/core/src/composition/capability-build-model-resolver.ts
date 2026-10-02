@@ -3,7 +3,8 @@ import { modelProfileCredentialService } from '@sapilume/contracts/credential-ac
 import { CapabilityBuildJsonAdapter } from '../adapters/remote-model/capability-build-json-adapter.js';
 import type { CapabilityBuildAccess, CapabilityBuildSnapshot } from '../modules/evolution/capability-learning-contract.js';
 import { CAPABILITY_BUILD_PROMPT_VERSION } from '../modules/evolution/capability-build-model.js';
-import { exactEligibleDataUseGrant, type DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { freezeModelInputPermissions, modelInputPermissionsCurrent } from '../modules/data-lifecycle/model-input-permission.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
@@ -32,32 +33,40 @@ export function buildCapabilityModelResolver(input: {
   readonly credentials: CoreStackDeps['credentials'];
   readonly modelTransport: CoreStackDeps['modelTransport'];
   readonly allowActive: (profileId: string, generation: number) => boolean;
+  readonly sourceAllowed: (sourceId: string) => boolean;
 }) {
   const snapshot = () => capabilityBuildSnapshot(input.userControl, input.allowActive);
-  const resolve = async (expected: CapabilityBuildSnapshot): Promise<CapabilityBuildAccess> => {
+  const permissions = (expected: CapabilityBuildSnapshot, sourceIds: readonly string[]) => {
+    if (canonicalJsonScj1(snapshot()) !== canonicalJsonScj1(expected) || !sourceIds.every(input.sourceAllowed)) return null;
+    return freezeModelInputPermissions(
+      input.dataLifecycle,
+      input.userControl.getState().userId,
+      exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: expected.profileId,
+        profileGeneration: expected.profileGeneration,
+        modelRole: 'LLM',
+        modelPurpose: 'CAPABILITY_BUILD',
+        destinationFingerprint: expected.destinationFingerprint,
+      }),
+      sourceIds,
+    );
+  };
+  const canUseSources = (expected: CapabilityBuildSnapshot, sourceIds: readonly string[]) => permissions(expected, sourceIds) !== null;
+  const resolve = async (expected: CapabilityBuildSnapshot, sourceIds: readonly string[]): Promise<CapabilityBuildAccess> => {
     if (canonicalJsonScj1(snapshot()) !== canonicalJsonScj1(expected)) throw new Error('CAPABILITY_BUILD_PROFILE_CHANGED');
     const profile = input.userControl.listCognitionModelProfiles().find((p) => p.profileId === expected.profileId)!;
     if (profile.limits.kind !== 'LLM') throw new Error('CAPABILITY_BUILD_PROFILE_CHANGED');
-    const scope = exactDataUseScope({
-      processingLocation: 'REMOTE',
-      provider: profile.profileId,
-      profileGeneration: profile.generation,
-      modelRole: 'LLM',
-      modelPurpose: 'CAPABILITY_BUILD',
-      destinationFingerprint: expected.destinationFingerprint,
-    });
-    const access = () =>
-      exactEligibleDataUseGrant(input.dataLifecycle.checkEligibility({ useKind: 'MODEL_PROCESSING', userId: input.userControl.getState().userId, scope }));
-    const grant = access();
-    if (grant === null) throw new Error('CAPABILITY_BUILD_PERMISSION_REQUIRED');
+    const frozenPermissions = permissions(expected, sourceIds);
+    if (frozenPermissions === null) throw new Error('CAPABILITY_BUILD_PERMISSION_REQUIRED');
+    const grant = frozenPermissions[0]!;
     const credentialSecret = profile.credentialRef === null ? null : await input.credentials.read(modelProfileCredentialService('LLM'), profile.credentialRef);
     if (profile.credentialRef !== null && credentialSecret === null) throw new Error('CAPABILITY_BUILD_CREDENTIAL_UNAVAILABLE');
     const isCurrent = () => {
-      const permitted = access();
       return (
         canonicalJsonScj1(snapshot()) === canonicalJsonScj1(expected) &&
-        permitted?.permissionId === grant.permissionId &&
-        permitted.generation === grant.generation
+        sourceIds.every(input.sourceAllowed) &&
+        modelInputPermissionsCurrent(input.dataLifecycle, input.userControl.getState().userId, frozenPermissions)
       );
     };
     if (!isCurrent()) throw new Error('CAPABILITY_BUILD_ACCESS_CHANGED');
@@ -75,10 +84,11 @@ export function buildCapabilityModelResolver(input: {
       }),
       snapshot: expected,
       permissionId: grant.permissionId,
-      permissionGeneration: grant.generation,
+      permissionGeneration: grant.permissionGeneration,
+      inputPermissions: frozenPermissions,
       timeoutMs: profile.limits.timeoutMs,
       isCurrent,
     };
   };
-  return { snapshot, resolve };
+  return { snapshot, resolve, canUseSources };
 }

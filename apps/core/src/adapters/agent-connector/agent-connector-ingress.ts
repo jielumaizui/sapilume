@@ -2,28 +2,28 @@ import { createHash } from 'node:crypto';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
   type AgentConnectorAcceptance,
+  type AgentConnectorContextHandoffRequest,
+  type AgentConnectorContextHandoffResponse,
   type AgentConnectorEventEnvelope,
   type AgentConnectorPreflightRequest,
   type AgentConnectorPreflightResponse,
   type AgentConnectorRunBoundaryRequest,
   type AgentConnectorRunBoundaryResponse,
-  type AgentConnectorContextHandoffRequest,
-  type AgentConnectorContextHandoffResponse,
 } from '@sapilume/contracts/agent-connector-contract';
-import type { SourceConnectorTurnRecord } from '../../modules/source-evidence/source-evidence-contract.js';
-import { SourceEvidenceCaptureBackpressure, SourceEvidenceEventConflict } from '../../modules/source-evidence/source-evidence-values.js';
-import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import type { SqliteDatabase } from '../sqlite/database.js';
-import type { UserControl } from '../../modules/user-control/user-control.js';
-import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
-import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
-import type { AgentConnectorBinding } from './agent-connector-binding.js';
-import { NeedsAttention } from '../../support/needs-attention.js';
-import { canonicalizeCwdIdentity } from '../../platform/cwd-identity.js';
 import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import { AgentRuntimeRunDeleted } from '../../modules/agent-runtime/agent-runtime.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import type { SourceConnectorTurnRecord } from '../../modules/source-evidence/source-evidence-contract.js';
+import { SourceEvidenceCaptureBackpressure, SourceEvidenceEventConflict } from '../../modules/source-evidence/source-evidence-values.js';
+import type { UserControl } from '../../modules/user-control/user-control.js';
+import type { AgentTypeId } from '../../modules/user-control/user-control-contract.js';
+import { canonicalizeCwdIdentity } from '../../platform/cwd-identity.js';
+import { NeedsAttention } from '../../support/needs-attention.js';
+import type { SqliteDatabase } from '../sqlite/database.js';
+import type { AgentConnectorBinding } from './agent-connector-binding.js';
 
 function sha256Hex(value: string): string {
   return `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
@@ -88,7 +88,7 @@ export class AgentConnectorIngress {
             eventKind: request.eventKind,
           })
         : null;
-    if (replay !== null) {
+    if (replay !== null && replay.origin === 'LIVE') {
       return {
         ...base,
         outcome: 'ELIGIBLE',
@@ -154,7 +154,7 @@ export class AgentConnectorIngress {
       nativeTurnId: envelope.nativeTurnId,
       eventKind: envelope.eventKind,
     });
-    if (replay !== null) {
+    if (replay !== null && replay.origin === 'LIVE') {
       return this.acceptEvent(
         envelope,
         connection.agentRegistrationId,

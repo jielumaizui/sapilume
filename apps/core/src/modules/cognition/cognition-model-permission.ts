@@ -1,5 +1,5 @@
-import { exactEligibleDataUseGrant, type DataEligibility } from '../data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { type DataEligibilityPort, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelInputPermissions } from '../data-lifecycle/model-input-permission.js';
 import {
   COGNITION_CONSOLIDATION_MODEL_PURPOSE,
   COGNITION_INTERPRETATION_MODEL_PURPOSE,
@@ -23,19 +23,20 @@ export function cognitionModelPermissionScope(
   });
 }
 
-/** Freezes one unambiguous matching grant; zero or multiple matches fail closed. */
+/** Freezes an unambiguous existing grant for every Source actually entering this request. */
 export function freezeCognitionModelPermission(
   model: CognitionModelResolution,
-  eligibility: DataEligibility,
+  lifecycle: DataEligibilityPort,
+  userId: string,
+  sourceIds: readonly string[],
   modelPurpose: CognitionModelPurpose = COGNITION_INTERPRETATION_MODEL_PURPOSE,
 ): CognitionPermissionSnapshot | null {
-  const grant = exactEligibleDataUseGrant(eligibility);
-  if (grant === null) return null;
+  const inputPermissions = freezeModelInputPermissions(lifecycle, userId, cognitionModelPermissionScope(model, modelPurpose), sourceIds);
+  if (inputPermissions === null) return null;
   return {
-    contractVersion: 2,
-    permissionId: grant.permissionId,
-    permissionGeneration: grant.generation,
-    permissionScope: grant.scope,
+    contractVersion: 3,
+    ...inputPermissions[0]!,
+    inputPermissions,
     modelRole: 'LLM',
     modelPurpose,
     providerId: model.profileId,

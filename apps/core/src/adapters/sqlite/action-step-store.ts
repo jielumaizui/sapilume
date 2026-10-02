@@ -23,7 +23,7 @@ export abstract class SqliteActionStepStore {
 
   computationElapsedMs(executionId: string): number {
     return this.db.get<{ elapsed: number }>(
-      `SELECT COALESCE(SUM(json_extract(measurements_json,'$.elapsedMs')),0) AS elapsed
+      `SELECT COALESCE(SUM(COALESCE(compute_elapsed_ms,reserved_compute_ms,0)),0) AS elapsed
       FROM ac_execution_steps WHERE execution_id = ?`,
       executionId,
     )!.elapsed;
@@ -58,6 +58,24 @@ export abstract class SqliteActionStepStore {
 
   reserveNestedStep(claim: OwnerWorkClaim, nodeId: number): number {
     if (!this.owns(claim) || !Number.isInteger(nodeId) || nodeId < 13 || nodeId > 156) throw new Error('ACTION_NESTED_STEP_INVALID');
+    const ready = this.db.get<{ attempt_no: number }>(
+      `SELECT attempt_no FROM ac_execution_steps WHERE execution_id = ? AND node_id = ? AND state = 'READY' AND effect_ref IS NULL
+       AND reserved_compute_ms IS NULL ORDER BY attempt_no DESC LIMIT 1`,
+      claim.workId,
+      nodeId,
+    );
+    if (ready !== undefined) {
+      this.db.run(
+        `UPDATE ac_execution_steps SET state = 'RESERVED', claim_token = ?, updated_at_ms = ?
+        WHERE execution_id = ? AND node_id = ? AND attempt_no = ? AND state = 'READY'`,
+        claim.claimToken,
+        Date.now(),
+        claim.workId,
+        nodeId,
+        ready.attempt_no,
+      );
+      return ready.attempt_no;
+    }
     const attemptNo = this.db.get<{ count: number }>(
       'SELECT COALESCE(MAX(attempt_no),0)+1 AS count FROM ac_execution_steps WHERE execution_id = ? AND node_id = ?',
       claim.workId,

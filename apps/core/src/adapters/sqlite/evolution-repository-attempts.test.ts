@@ -9,9 +9,133 @@ import { freezeModelDestination } from '../../modules/user-control/user-control-
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
 import { SqliteEvolutionRepository } from './evolution-repository.js';
+import { AutonomyEnvelopeSchema, AUTONOMY_RECOMMENDED_BUDGET } from '../../modules/user-control/autonomy-envelope.js';
+import { EvolutionBudgetUnavailable } from '../../modules/evolution/evolution-model-attempt-persistence-contract.js';
 
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
+
+function tokenBudget(ctx: ReturnType<typeof preparedWork>, limit = 40_000) {
+  const policy = ctx.settings.autonomy;
+  policy.configure({
+    mode: 'BOUNDED_AUTO',
+    expectedRevision: policy.readEffective().revision,
+    envelope: AutonomyEnvelopeSchema.parse({
+      version: 'autonomy-envelope-v1',
+      sourceScope: { kind: 'ALL_CURRENT_AND_FUTURE' },
+      agentRegistrationIds: [],
+      models: [{ role: 'EMBEDDING', profileId: 'embedding', generation: 2, purposes: ['EVOLUTION_EVALUATION'] }],
+      capabilityLearning: true,
+      useQualifiedCapabilities: true,
+      automaticActivation: false,
+      publicSearchAuthorization: null,
+      ...AUTONOMY_RECOMMENDED_BUDGET,
+      dailyTokens: limit,
+    }),
+  });
+}
+
+function tokenAttempt(ctx: ReturnType<typeof preparedWork>, ordinal: number, reservedTokens: number) {
+  return {
+    attemptId: randomUUID(),
+    workId: ctx.workId,
+    claimToken: ctx.claimToken,
+    unitKey: 'unit',
+    arm: 'SHARED' as const,
+    ownerKind: 'EV_WORK' as const,
+    callKind: 'QUERY_EMBEDDING' as const,
+    roundNo: 1,
+    ordinal,
+    profileId: 'embedding',
+    profileGeneration: 2,
+    permissionId: 'evaluation-grant',
+    permissionGeneration: 1,
+    destinationFingerprint: ctx.fingerprint,
+    budgetRevision: ctx.settings.read().budgetRevision,
+    reservedTokens,
+  };
+}
+
+describe('original programme token quota and physical attempt facts', () => {
+  it('reserves before sending, settles actual usage once, and atomically refuses the next effect', () => {
+    const ctx = preparedWork(8);
+    tokenBudget(ctx, 1000);
+    const first = tokenAttempt(ctx, 1, 800);
+    ctx.repository.reserveModelAttempt(first, ctx.nowMs, () => true);
+    expect(ctx.db.get('SELECT budget_tokens, budget_attempts FROM ev_programme')).toEqual({ budget_tokens: 800, budget_attempts: 1 });
+    expect(() => ctx.repository.reserveModelAttempt(tokenAttempt(ctx, 2, 300), ctx.nowMs, () => true)).toThrow(EvolutionBudgetUnavailable);
+    expect(ctx.db.get('SELECT COUNT(*) AS count FROM ev_model_attempts')).toEqual({ count: 1 });
+    ctx.repository.sendModelAttempt(first.attemptId, ctx.claimToken, ctx.nowMs + 1, () => true);
+    const usage = {
+      attemptId: first.attemptId,
+      state: 'COMPLETED' as const,
+      inputTokens: 100,
+      outputTokens: 40,
+      latencyMs: 10,
+      errorCode: null,
+      nowMs: ctx.nowMs + 2,
+    };
+    ctx.repository.settleModelAttempt(usage);
+    expect(() => ctx.repository.settleModelAttempt(usage)).toThrow('EVOLUTION_ATTEMPT_NOT_SENT');
+    expect(ctx.db.get('SELECT budget_tokens FROM ev_programme')).toEqual({ budget_tokens: 140 });
+    ctx.repository.reserveModelAttempt(tokenAttempt(ctx, 2, 800), ctx.nowMs + 3, () => true);
+    expect(ctx.db.get('SELECT budget_tokens, budget_attempts FROM ev_programme')).toEqual({ budget_tokens: 940, budget_attempts: 2 });
+  });
+
+  it('holds unknown usage, cannot evade quota by tightening or moving the clock backwards, and resets only a new day', () => {
+    const ctx = preparedWork(8);
+    tokenBudget(ctx, 1000);
+    const first = tokenAttempt(ctx, 1, 900);
+    ctx.repository.reserveModelAttempt(first, ctx.nowMs, () => true);
+    ctx.repository.sendModelAttempt(first.attemptId, ctx.claimToken, ctx.nowMs + 1, () => true);
+    ctx.repository.settleModelAttempt({
+      attemptId: first.attemptId,
+      state: 'COMPLETED',
+      inputTokens: null,
+      outputTokens: null,
+      latencyMs: 10,
+      errorCode: null,
+      nowMs: ctx.nowMs + 2,
+    });
+    expect(ctx.db.get('SELECT budget_tokens FROM ev_programme')).toEqual({ budget_tokens: 900 });
+    tokenBudget(ctx, 500);
+    expect(ctx.repository.modelCallBudget(ctx.workId, ctx.claimToken, 1, ctx.nowMs - 1)).toBe('WAIT_NEXT_DAY');
+    expect(() => ctx.repository.reserveModelAttempt(tokenAttempt(ctx, 2, 100), ctx.nowMs + 3, () => true)).toThrow(EvolutionBudgetUnavailable);
+    const next = ctx.nowMs + 86400000;
+    ctx.db.run('UPDATE ev_work SET lease_until_ms = ? WHERE work_id = ?', next + 60000, ctx.workId);
+    ctx.repository.reserveModelAttempt(tokenAttempt(ctx, 2, 100), next, () => true);
+    expect(ctx.db.get('SELECT budget_tokens, budget_attempts FROM ev_programme')).toEqual({ budget_tokens: 100, budget_attempts: 1 });
+  });
+
+  it('parks an oversized unsent request until configuration changes without charging a call', () => {
+    const ctx = preparedWork(8);
+    tokenBudget(ctx, 50);
+    let code = '';
+    try {
+      ctx.repository.reserveModelAttempt(tokenAttempt(ctx, 1, 100), ctx.nowMs, () => true);
+    } catch (error) {
+      expect(error).toBeInstanceOf(EvolutionBudgetUnavailable);
+      code = (error as EvolutionBudgetUnavailable).code;
+    }
+    ctx.repository.failEvaluationClaim(ctx.workId, ctx.claimToken, ctx.nowMs, code);
+    expect(ctx.db.get('SELECT state, wait_reason FROM ev_work WHERE work_id = ?', ctx.workId)).toEqual({
+      state: 'PENDING',
+      wait_reason: 'BUDGET_CONFIGURATION_REQUIRED',
+    });
+    expect(ctx.db.get('SELECT budget_attempts FROM ev_programme')).toEqual({ budget_attempts: 0 });
+    expect(ctx.repository.claimDueModelEvaluation(ctx.nowMs + 1, randomUUID(), ctx.nowMs + 60001)).toBeNull();
+    tokenBudget(ctx, 1000);
+    ctx.repository.configureProgramme({
+      programmeId: ctx.programmeId,
+      expectedRevision: ctx.repository.findProgramme('user')!.revision,
+      canLearn: true,
+      safetyCommandId: null,
+      safetyFingerprint: null,
+      nowMs: ctx.nowMs + 2,
+    });
+    expect(ctx.repository.claimDueModelEvaluation(ctx.nowMs + 2, randomUUID(), ctx.nowMs + 60002)).toBe(ctx.workId);
+  });
+});
 
 function migratedDatabase() {
   const db = harness.databaseAt(`${harness.temporaryDirectory()}/sapilume.db`);

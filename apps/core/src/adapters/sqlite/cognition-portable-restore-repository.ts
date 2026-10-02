@@ -300,7 +300,7 @@ export class SqliteCognitionPortableRestoreRepository implements PortableOwnerRe
     this.database.run(
       `
       UPDATE cg_owner_state
-      SET watermark = ?, context_watermark = ?, active_head_count = ?
+      SET watermark = ?, context_watermark = ?, active_head_count = ?, readiness_scan_json = NULL
       WHERE owner_id = 1
     `,
       this.recordCount,

@@ -28,6 +28,7 @@ import { CAPABILITY_COMPUTATION_BUDGET, TEMPORARY_METHOD_VERSION, type ActionMet
 import type { ActionExperimentPort } from './action-experiment-port.js';
 import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
 import type { PureComputationPort, PureJsonExecutionResult } from './pure-computation.js';
+import { evolutionBudgetWaitReason } from '../evolution/evolution-model-attempt-persistence-contract.js';
 
 interface ActionDependencies {
   readonly store: ActionWorkStore;
@@ -37,7 +38,7 @@ interface ActionDependencies {
   readonly context: Context;
   readonly transact: <T>(operation: () => T) => T;
   readonly executionCurrent: (execution: FrozenActionExecution, acceptedStep?: boolean) => boolean;
-  readonly resolveModel: (snapshot: ActionModelSnapshot | null) => Promise<ActionModelAccess>;
+  readonly resolveModel: (snapshot: ActionModelSnapshot | null, sourceIds: readonly string[]) => Promise<ActionModelAccess>;
   readonly claimLeaseMs: number;
   readonly methods?: ActionMethodPort;
   readonly capabilityDependency?: (execution: FrozenActionExecution, ref: CapabilityDependencyRef, acceptedStep?: boolean) => CapabilityRevision | null;
@@ -74,6 +75,11 @@ export class Action {
         if (!owned(claim)) return;
         this.dependencies.transact(() => {
           const execution = this.dependencies.store.frozen(claim.workId);
+          const budgetWait = evolutionBudgetWaitReason(failure.errorCode);
+          if (execution !== null && execution.purpose !== 'TASK' && budgetWait !== null && !this.dependencies.store.sentForClaim(claim)) {
+            this.dependencies.store.parkModel(claim, budgetWait, Date.now());
+            return;
+          }
           this.dependencies.store.settleTerminal(claim, this.dependencies.store.sentForClaim(claim) ? 'INTERRUPTED_UNKNOWN' : 'FAILED', failure.errorCode);
           if (execution !== null && execution.purpose === 'EVALUATE') this.dependencies.experiments?.fail(execution, failure.errorCode);
           else if (execution !== null && execution.methodKind === 'LEARNED') this.dependencies.methods?.fail(execution, failure.errorCode);
@@ -361,6 +367,9 @@ export class Action {
     }
     this.current(claim, signal);
     const result = await this.compute(
+      claim,
+      node.nodeId,
+      stepAttempt,
       execution,
       revision,
       node.programId,
@@ -379,7 +388,7 @@ export class Action {
         inputDigest: createHash('sha256').update(inputJson).digest('hex'),
         result: settled,
       });
-      if (methods.elapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs) {
+      if (this.dependencies.store.computationElapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs) {
         this.dependencies.store.settleTerminal(claim, 'FAILED', 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
         methods.fail(execution, 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
       } else if (settled.status === 'COMPLETED') this.dependencies.store.advance(claim, node.next, artifactRef);
@@ -387,7 +396,7 @@ export class Action {
         stepAttempt < CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts &&
         !this.dependencies.experiments?.omitComputation(execution, node.nodeId) &&
         !['CANCELLED', 'PLATFORM_UNAVAILABLE', 'RESOURCE_LIMIT', 'RESOURCE_OBSERVATION_FAILED', 'TERMINATION_UNCONFIRMED'].includes(settled.code) &&
-        methods.elapsedMs(execution.executionId) < CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs
+        this.dependencies.store.computationElapsedMs(execution.executionId) < CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs
       ) {
         this.dependencies.store.retryPureComputation(claim, settled.code, artifactRef);
       } else {
@@ -412,6 +421,9 @@ export class Action {
   }
 
   private async compute(
+    claim: OwnerWorkClaim,
+    nodeId: number,
+    attemptNo: number,
     execution: FrozenActionExecution,
     revision: CapabilityRevision,
     programId: string,
@@ -424,8 +436,9 @@ export class Action {
       computation = this.dependencies.computation!;
     const program = revision.specification.programs.find((item) => item.programId === programId);
     if (program === undefined) throw new Error('ACTION_COMPUTATION_INPUT_UNAVAILABLE');
-    const remaining = CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs - methods.elapsedMs(execution.executionId);
-    if (remaining <= 0) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+    let remaining = CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs - this.dependencies.store.computationElapsedMs(execution.executionId);
+    if (remaining < 1) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+    if (!omitted) remaining = this.dependencies.store.reserveComputation(claim, nodeId, attemptNo, remaining, Date.now());
     const result: PureJsonExecutionResult = omitted
       ? {
           status: 'COMPLETED',
@@ -442,6 +455,7 @@ export class Action {
           signal,
           deadlineMs: Date.now() + remaining,
         });
+    if (!omitted) this.dependencies.store.settleComputation(claim, nodeId, attemptNo, result.elapsedMs);
     return result.status === 'COMPLETED' && !matchesJsonSchema(JSON.parse(result.outputJson) as unknown, outputSchema)
       ? { status: 'FAILED', code: 'INVALID_OUTPUT', elapsedMs: result.elapsedMs, resources: result.resources }
       : result;
@@ -484,7 +498,7 @@ export class Action {
         });
         const result =
           node.kind === 'compute'
-            ? await this.compute(execution, child, node.programId, node.outputSchema, value, signal)
+            ? await this.compute(claim, globalNodeId, attemptNo, execution, child, node.programId, node.outputSchema, value, signal)
             : { status: 'INPUT_READY' as const, outputJson: value };
         this.dependencies.transact(() => {
           this.current(claim, signal, true);
@@ -512,7 +526,8 @@ export class Action {
         if (['CANCELLED', 'PLATFORM_UNAVAILABLE', 'RESOURCE_LIMIT', 'RESOURCE_OBSERVATION_FAILED', 'TERMINATION_UNCONFIRMED'].includes(result.code)) break;
       }
       if (!completed) throw new Error('ACTION_NESTED_COMPUTATION_FAILED');
-      if (methods.elapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+      if (this.dependencies.store.computationElapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs)
+        throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
     }
     const result = outputs.get(child.specification.workflow.length);
     if (result === undefined) throw new Error('ACTION_DEPENDENCY_OUTPUT_INVALID');
@@ -521,7 +536,6 @@ export class Action {
 
   private async infer(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {
     if (execution.purpose === 'EVALUATE' && !this.dependencies.experiments!.prepareModel(claim, execution)) return;
-    const access = await this.dependencies.resolveModel(execution.modelSnapshot);
     let request: ProblemAnalysisRequest;
     if (execution.purpose === 'EVALUATE') {
       const experiments = this.dependencies.experiments;
@@ -541,6 +555,9 @@ export class Action {
         observationAllowed: execution.stepCursor === 3,
       });
     }
+    const sourceIds =
+      execution.purpose === 'EVALUATE' ? this.dependencies.experiments!.modelSourceIds(execution) : execution.currentRefs.map((ref) => ref.sourceId);
+    const access = await this.dependencies.resolveModel(execution.modelSnapshot, sourceIds);
     const inputDigest = createHash('sha256').update(canonicalJsonScj1(request)).digest('hex');
     const nodeId = execution.stepCursor as 3 | 5;
     let attemptId: string | null = null;

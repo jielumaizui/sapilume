@@ -1,11 +1,12 @@
-import type { DataEligibility, DataEligibilityRequest } from '../data-lifecycle/data-lifecycle.js';
+import type { DataEligibilityRequest } from '../data-lifecycle/data-lifecycle.js';
+import { type DataEligibility } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { CognitionConsolidationJudgment, CognitionConsolidationPersistence } from './cognition-consolidation-contract.js';
 import type {
   CognitionChannel,
   CognitionCommandKind,
   CognitionLexicalProjection,
-  CognitionOperationKind,
   CognitionModelPurpose,
+  CognitionOperationKind,
   CognitionOperationState,
   CognitionPermissionSnapshot,
   CognitionTargetHint,
@@ -23,6 +24,7 @@ import type {
   ProposedCognitionType,
   TemporalValidity,
 } from './cognition-domain-contract.js';
+import type { CognitionReadinessPersistence } from './cognition-readiness-contract.js';
 import type { CognitionMultiHeadMergeInsert, CognitionSuccessorInsert } from './cognition-revision-commit-contract.js';
 
 export type {
@@ -34,8 +36,8 @@ export type {
 import type { CognitionModelPort } from './cognition-model-port.js';
 import type { CognitionModelPreparation } from './cognition-model-preparation.js';
 
-export type { CognitionModelPreparation } from './cognition-model-preparation.js';
 export type { CognitionEvidencePort } from './cognition-evidence-port.js';
+export type { CognitionModelPreparation } from './cognition-model-preparation.js';
 
 export interface CognitionTriggerInsert {
   readonly triggerId: string;
@@ -48,6 +50,7 @@ export interface CognitionTriggerInsert {
   readonly requestIdFingerprint: string | null;
   /** F1-06: the durable subject of an automatic/file trigger (null for explicit). */
   readonly subjectKey?: string | null;
+  readonly readinessRef?: import('./cognition-readiness-contract.js').CognitionReadinessReference;
 }
 
 export interface CognitionOperationInsert {
@@ -573,7 +576,7 @@ export interface CognitionRelationCandidateInsert {
   readonly createdAtMs: number;
 }
 
-export interface CognitionRepository extends CognitionConsolidationPersistence {
+export interface CognitionRepository extends CognitionConsolidationPersistence, CognitionReadinessPersistence {
   /** Runs the callback inside one database transaction. */
   transact<T>(operation: () => T): T;
   /** Complete incrementally maintained identity used for Source cascade CAS. */

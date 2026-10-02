@@ -1,27 +1,27 @@
-import { explicitProblemOutcome } from '../modules/cognition/explicit-problem-outcome.js';
-import { readAnalysisResult } from '../modules/action/analysis-result.js';
-import { readActionEvidence } from '../modules/action/action-evidence.js';
-import { CAPABILITY_COMPUTATION_BUDGET } from '../modules/action/action-method-port.js';
-import { capabilityDigest, type CapabilityRevision } from '../modules/evolution/capability-revision.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { z } from 'zod';
 import type { SqliteActionExecutionStore } from '../adapters/sqlite/action-execution-store.js';
 import type { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
-import { CreateProblemSchema, type CreateProblem, type ProblemSourceRef } from '../modules/cognition/problem-thread.js';
-import { z } from 'zod';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import {
-  ContinueCapabilityTaskSchema,
-  ReportProblemOutcomeSchema,
-  ProblemUserAnswerSchema,
+  type AcceptCapabilityTask,
   AcceptCapabilityTaskSchema,
   BASELINE_BUDGET,
   BASELINE_GRAPH,
   BASELINE_METHOD_DIGEST,
   BASELINE_METHOD_VERSION,
-  type AcceptCapabilityTask,
+  ContinueCapabilityTaskSchema,
+  ProblemUserAnswerSchema,
+  ReportProblemOutcomeSchema,
 } from '../modules/action/action-contract.js';
+import { readActionEvidence } from '../modules/action/action-evidence.js';
+import { CAPABILITY_COMPUTATION_BUDGET } from '../modules/action/action-method-port.js';
+import { readAnalysisResult } from '../modules/action/analysis-result.js';
+import { explicitProblemOutcome } from '../modules/cognition/explicit-problem-outcome.js';
+import { type CreateProblem, CreateProblemSchema, type ProblemSourceRef } from '../modules/cognition/problem-thread.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { type CapabilityRevision, capabilityDigest } from '../modules/evolution/capability-revision.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 
@@ -40,6 +40,7 @@ export class CapabilityCommands {
       readonly selectTaskCapability: (
         frame: unknown,
         capabilityId?: string,
+        problemClass?: import('../modules/cognition/problem-thread.js').ProblemClass,
       ) => {
         readonly revision: CapabilityRevision;
         readonly lineageRefs: readonly ProblemSourceRef[];
@@ -53,6 +54,7 @@ export class CapabilityCommands {
   createProblem(callerKey: string, raw: CreateProblem, acceptedGoal?: ProblemSourceRef) {
     const input = CreateProblemSchema.parse(raw);
     if (callerKey.length < 1 || callerKey.length > 128) throw new Error('PROBLEM_CALLER_INVALID');
+    if (input.problemClass !== undefined && callerKey !== 'WORKSHOP') throw new Error('PROBLEM_CLASS_USER_SELECTION_REQUIRED');
     const fingerprint = createHash('sha256')
       .update(canonicalJsonScj1(acceptedGoal === undefined ? input : { ...input, goal: acceptedGoal }))
       .digest('hex');
@@ -64,7 +66,7 @@ export class CapabilityCommands {
         .digest('hex');
       const previous = sourceEvidence.runFeedback.findCommand(userId, commandId);
       if (previous !== null) {
-        const problem = problems.findByCommand(commandId);
+        const problem = problems.findByCommand(commandId) ?? (acceptedGoal === undefined ? null : problems.findByGoal(userId, previous.record.evidenceSpanId));
         if (
           previous.typedKind !== 'PROBLEM_GOAL_V1' ||
           previous.fingerprint !== fingerprint ||
@@ -139,7 +141,17 @@ export class CapabilityCommands {
       if (exactGoal?.role !== 'USER' || !exactGoal.eligibleForCognition || exactGoal.quote !== input.question) {
         throw new Error('PROBLEM_GOAL_STALE');
       }
-      return problems.create({ userId, commandId, question: input.question, goal, sourceRefs, nowMs: Date.now() });
+      const nativeProblem = acceptedGoal === undefined ? null : problems.findByGoal(userId, goal.evidenceSpanId);
+      if (nativeProblem !== null) return nativeProblem;
+      return problems.create({
+        userId,
+        commandId,
+        question: input.question,
+        goal,
+        sourceRefs,
+        problemClass: input.problemClass ?? 'GENERAL',
+        nowMs: Date.now(),
+      });
     });
   }
 
@@ -222,6 +234,7 @@ export class CapabilityCommands {
           : this.dependencies.selectTaskCapability(
               { evidence: readActionEvidence(sourceEvidence, { userId, currentRefs: frozenRefs }) },
               input.method === 'AUTO' ? undefined : input.method,
+              problem.problemClass,
             );
       if (input.method !== 'AUTO' && input.method !== 'BASELINE' && selected === null) throw new Error('CAPABILITY_METHOD_UNAVAILABLE');
       if (selected !== null && new Set([...selected.lineageRefs, ...frozenRefs].map((ref) => ref.evidenceSpanId)).size > 64)

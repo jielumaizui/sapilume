@@ -14,7 +14,10 @@ export function cognitionModelInputBindingDigest(request: CognitionModelRequest)
 }
 
 export function cognitionModelAttemptObserver(
-  dependencies: Pick<CognitionDependencies, 'repository' | 'modelResolver' | 'dataLifecycle' | 'userId' | 'policy'>,
+  dependencies: Pick<
+    CognitionDependencies,
+    'repository' | 'modelResolver' | 'dataLifecycle' | 'userId' | 'policy' | 'sourceEvidence' | 'modelInputSourceAllowed'
+  >,
   operation: CognitionOperationRecord,
   model: CognitionModelResolution,
   modelCallId: string,

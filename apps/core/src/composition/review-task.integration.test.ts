@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { RunningCore } from './root.js';
-import { startCapabilityHttpFixture } from '../test-support/capability-http-fixture.js';
-import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import type { JudgmentReviewOpportunity } from '../modules/cognition/judgment-review-contract.js';
 import type { ReviewQuestionRequest } from '../modules/cognition/review-question-contract.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { AUTONOMY_RECOMMENDED_BUDGET } from '../modules/user-control/autonomy-envelope.js';
+import { AutonomyPolicy } from '../modules/user-control/autonomy-policy.js';
+import { startCapabilityHttpFixture } from '../test-support/capability-http-fixture.js';
+import type { RunningCore } from './root.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -192,18 +195,25 @@ it('uses the real REVIEW_QUESTION transport only for an overlong conditional fol
     text: '这些条件下结果仍不清楚。',
   });
   await run(1);
-  core.stack.dataLifecycle.grantUse({
-    useKind: 'MODEL_PROCESSING',
-    userId: core.stack.userControl.getState().userId,
-    scope: exactDataUseScope({
-      processingLocation: 'REMOTE',
-      provider: active.profileId,
-      profileGeneration: active.generation,
-      modelRole: 'LLM',
-      modelPurpose: 'REVIEW_QUESTION',
-      destinationFingerprint: active.destinationFingerprint,
+  expect(core.stack.judgmentReviews.listPresentable(Date.now())).toEqual([]);
+  const pendingQuestion = core.stack.judgmentReviews.list().find((item) => item.target.kind === 'EXECUTION')!;
+  const sourceIds = [...new Set(core.stack.sourceEvidence.evidenceProvenance(pendingQuestion.questionIntent!.evidenceRefs).items.map((item) => item.sourceId))];
+  expect(sourceIds).toHaveLength(2);
+  const grants = sourceIds.map((sourceId) =>
+    core.stack.dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({
+        source: sourceId,
+        processingLocation: 'REMOTE',
+        provider: active.profileId,
+        profileGeneration: active.generation,
+        modelRole: 'LLM',
+        modelPurpose: 'REVIEW_QUESTION',
+        destinationFingerprint: active.destinationFingerprint,
+      }),
     }),
-  });
+  );
   expect(core.stack.judgmentReviews.listPresentable(Date.now())).toEqual([]);
   expect(core.stack.judgmentReviews.list().find((item) => item.target.kind === 'EXECUTION')?.state).toBe('QUESTION_PENDING');
   await run(1);
@@ -213,6 +223,15 @@ it('uses the real REVIEW_QUESTION transport only for an overlong conditional fol
   const followup = core.stack.judgmentReviews.listPresentable(Date.now())[0]!;
   expect(followup.question?.zh).toContain('是否已经解决');
   expect(followup.modelAttemptState).toBe('SENT');
+  const stored = core.stack.db.get<{ model_attempt_json: string }>(
+    'SELECT model_attempt_json FROM cg_judgment_review_opportunities WHERE opportunity_id = ?',
+    followup.opportunityId,
+  )!;
+  expect(
+    JSON.parse(stored.model_attempt_json)
+      .inputPermissions.map((permission: { permissionId: string }) => permission.permissionId)
+      .sort(),
+  ).toEqual(grants.map((grant) => grant.permissionId).sort());
   await run(2);
   expect(requests).toHaveLength(1);
 });
@@ -285,4 +304,76 @@ it.each(['REVOKE', 'DELETE'] as const)('does not deliver a late question after %
   )!;
   expect(JSON.parse(fact.model_attempt_json).settlement).toMatchObject({ inputTokens: 100, outputTokens: 40 });
   expect(core.stack.judgmentReviews.listPresentable(Date.now())).toEqual([]);
+});
+
+it.each(['MISSING_GOAL', 'OUTSIDE_GOAL'] as const)('keeps question wording local when its complete Source cut is denied: %s', async (change) => {
+  const requests: ReviewQuestionRequest[] = [];
+  const { core, active, create, accept, run } = await startCapabilityHttpFixture(roots, cores, undefined, undefined, async (request) => {
+    requests.push(request);
+    throw new Error('question transport must be unreachable');
+  });
+  enable(core);
+  const goal = `${'先检查时间条件和原始记录。'.repeat(14)}不要包含取消订单，也不能假设相关就是因果。`;
+  const problem = await create(goal);
+  await accept(problem.problemId);
+  await run();
+  const first = core.stack.judgmentReviews.listPresentable(Date.now())[0]!;
+  const offered = present(core, first);
+  core.stack.judgmentReviewCommands.captureAnswer({
+    opportunityId: first.opportunityId,
+    expectedGeneration: offered.generation,
+    commandId: randomUUID(),
+    text: '这些条件下结果仍不清楚。',
+  });
+  await run(1);
+  expect(core.stack.judgmentReviews.listPresentable(Date.now())).toEqual([]);
+  const question = core.stack.judgmentReviews.list().find((item) => item.target.kind === 'EXECUTION')!;
+  const inputs = core.stack.sourceEvidence.read({
+    mode: 'EXACT_SPANS',
+    purpose: 'USER_INSPECTION',
+    evidenceSpanIds: question.questionIntent!.evidenceRefs,
+  }).spans;
+  const goalSource = inputs.find((span) => span.quote === goal)!.sourceId;
+  const answerSource = inputs.find((span) => span.quote !== goal)!.sourceId;
+  expect(goalSource).not.toBe(answerSource);
+  for (const sourceId of change === 'MISSING_GOAL' ? [answerSource] : [answerSource, goalSource]) {
+    core.stack.dataLifecycle.grantUse({
+      useKind: 'MODEL_PROCESSING',
+      userId: core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({
+        source: sourceId,
+        processingLocation: 'REMOTE',
+        provider: active.profileId,
+        profileGeneration: active.generation,
+        modelRole: 'LLM',
+        modelPurpose: 'REVIEW_QUESTION',
+        destinationFingerprint: active.destinationFingerprint,
+      }),
+    });
+  }
+  if (change === 'OUTSIDE_GOAL') {
+    const autonomy = new AutonomyPolicy(new SqliteConfigurationRepository(core.stack.db));
+    autonomy.configure({
+      mode: 'BOUNDED_AUTO',
+      expectedRevision: autonomy.readEffective().revision,
+      envelope: {
+        version: 'autonomy-envelope-v1',
+        sourceScope: { kind: 'SOURCE_SET', sourceIds: [answerSource] },
+        agentRegistrationIds: [],
+        models: [{ role: 'LLM', profileId: active.profileId, generation: active.generation, purposes: ['REVIEW_QUESTION'] }],
+        capabilityLearning: false,
+        useQualifiedCapabilities: false,
+        automaticActivation: false,
+        publicSearchAuthorization: null,
+        ...AUTONOMY_RECOMMENDED_BUDGET,
+      },
+    });
+  }
+  await run(1);
+  expect(requests).toEqual([]);
+  const current = core.stack.judgmentReviews.require(question.opportunityId);
+  expect(current.modelAttemptState).toBeNull();
+  expect(current.reason).toBe('QUESTION_PERMISSION_UNAVAILABLE');
+  expect(current.state).toBe('DISMISSED');
+  expect(core.stack.capabilityCommands.readProblem(problem.problemId)?.status).toBe('OPEN');
 });

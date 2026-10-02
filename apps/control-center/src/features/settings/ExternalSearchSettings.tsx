@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { commandErrorText } from '../../api/command-error';
 import { judgmentClient } from '../../api/judgment-client';
 import styles from './external-search-settings.module.css';
+import { PublicSearchInputPicker } from './PublicSearchInputPicker';
 
 type Slot = { readonly credentialRef: string | null; readonly secret: string; readonly quotaPoolRef: string };
 type GapKind = 'USER_REQUEST' | 'STANDARD_REQUIREMENT' | 'REVIEW_FINDING_ITEM';
@@ -29,6 +30,11 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
   const [gapKinds, setGapKinds] = useState<readonly GapKind[]>(['USER_REQUEST']);
   const [retention, setRetention] = useState<'METADATA_ONLY' | 'EXCERPT'>('METADATA_ONLY');
   const [approvalText, setApprovalText] = useState('');
+  const [allowPublicWeb, setAllowPublicWeb] = useState(false);
+  const [showPublicPassages, setShowPublicPassages] = useState(false);
+  const [publicSpans, setPublicSpans] = useState<
+    NonNullable<NonNullable<ExternalSearchAuthorizationResponse>['scope']['publicInputPolicy']>['declaredPublicSpans']
+  >([]);
   const [error, setError] = useState<unknown | null>(null);
   const [busy, setBusy] = useState(false);
   const commandId = useRef(crypto.randomUUID());
@@ -140,6 +146,7 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
           allowedGapTargetKinds: [...gapKinds],
           queryPayloadClass: 'PUBLIC_ABSTRACTED_GAP_V1',
           allowRawUserTerms: false,
+          ...(allowPublicWeb || publicSpans.length > 0 ? { publicInputPolicy: { allowAdmittedWeb: allowPublicWeb, declaredPublicSpans: publicSpans } } : {}),
           providerApiDestinationFingerprint: profile.destinationFingerprint,
           resultFetchEgressClass: hostPolicy,
           hostAllowlist: allowlist(),
@@ -355,8 +362,9 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
         <div>
           <p>
             {locale === 'zh'
-              ? '本地授权已记录；只有合资格计划被明确启动后才会发送请求。'
-              : 'Local authorization recorded; no request is sent until an eligible plan is explicitly started.'}
+              ? '本地授权已记录。逐条确认的查询由你启动；在持续工作设置中另选公开求证后，合资格公开查询可自动执行。'
+              : 'Authorization saved. Start exact queries explicitly. ' +
+                'Eligible public queries run automatically after you select public search in continuous work.'}
           </p>
           {profile?.generation !== authorization.profileGeneration || !preconditions?.profileReady ? (
             <p role="status">
@@ -378,6 +386,30 @@ export function ExternalSearchSettings({ locale, settings }: { readonly locale: 
               {gapKindLabels[kind][locale]}
             </label>
           ))}
+          <label>
+            <input
+              type="checkbox"
+              checked={allowPublicWeb}
+              onChange={(event) => {
+                setAllowPublicWeb(event.target.checked);
+                commandId.current = crypto.randomUUID();
+              }}
+            />
+            {locale === 'zh' ? '允许自动查询使用已准入公开网页中的术语' : 'Allow admitted public web content to supply automatic query terms'}
+          </label>
+          <button type="button" onClick={() => setShowPublicPassages((current) => !current)}>
+            {locale === 'zh' ? '选择可公开原文片段' : 'Choose passages for public disclosure'}
+          </button>
+          {showPublicPassages ? (
+            <PublicSearchInputPicker
+              locale={locale}
+              value={publicSpans}
+              onChange={(next) => {
+                setPublicSpans(next);
+                commandId.current = crypto.randomUUID();
+              }}
+            />
+          ) : null}
           <label>
             {locale === 'zh' ? '保留方式' : 'Retention'}
             <select

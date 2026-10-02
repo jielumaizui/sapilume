@@ -1,17 +1,16 @@
-import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { randomUUID } from 'node:crypto';
 import type { CognitionFailureTrace } from '../cognition/cognition-failure-trace.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest, contextQaDigest, type BehaviorPolicyBundle } from './behavior-policy.js';
-import { freezeCognitionGuidanceCut, type CognitionCorrectionSignal } from './cognition-guidance-cut.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
+import { BASELINE_BEHAVIOR_BUNDLE, type BehaviorPolicyBundle, behaviorPolicyDigest, contextQaDigest } from './behavior-policy.js';
 import { freezeCognitionGroupedCut } from './cognition-grouped-cut.js';
-import { cognitionRetryProfileDigest, compareCognitionRetryTrace, cognitionRetryContinuationFact } from './cognition-retry-comparison.js';
+import { type CognitionCorrectionSignal, freezeCognitionGuidanceCut } from './cognition-guidance-cut.js';
+import { cognitionRetryContinuationFact, cognitionRetryProfileDigest, compareCognitionRetryTrace } from './cognition-retry-comparison.js';
 import { assessCognitionRetryBudget, assessCognitionRetryContinuation } from './cognition-retry-gate.js';
-import type { EvolutionProgramme, EvolutionDependency, EvolutionRepository } from './evolution-persistence-contract.js';
-import type { CognitionRenewalEvidence, CognitionRequalificationEvidence } from './evolution-renewal-contract.js';
 import { SIGNAL_RETENTION_MS } from './evolution-comparison.js';
+import type { EvolutionDependency, EvolutionProgramme, EvolutionRepository } from './evolution-persistence-contract.js';
 import { EvolutionPolicyRollback } from './evolution-policy-rollback.js';
+import type { CognitionRenewalEvidence, CognitionRequalificationEvidence } from './evolution-renewal-contract.js';
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 
 export class EvolutionCognitionDiscovery extends EvolutionPolicyRollback {
   protected cognitionRequalificationEvidence(

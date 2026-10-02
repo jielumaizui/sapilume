@@ -10,6 +10,7 @@ import type { UserControl } from '../modules/user-control/user-control.js';
 import { buildTaskQueryInterpreter } from './task-query-composition.js';
 import type { TaskQueryInterpreter } from '../modules/context/task-query-model.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
+import { autonomyModelSourcePolicy } from './autonomy-model-source-policy.js';
 
 export function buildContextModels(input: {
   readonly database: SqliteDatabase;
@@ -26,6 +27,7 @@ export function buildContextModels(input: {
   const evidenceAnswer = new EvidenceAnswerStage({
     repository: new SqliteEvidenceQaQualificationRepository(input.database),
     profiles: () => input.userControl.listCognitionModelProfiles(),
+    sourceAllowed: autonomyModelSourcePolicy(input.database),
     allowProductionProfile: input.allowActiveLlm,
     userId: () => input.userControl.getState().userId,
     dataLifecycle: input.dataLifecycle,
@@ -59,6 +61,6 @@ export function buildContextModels(input: {
     nowMs: () => Date.now(),
     deadlineNowMs: () => performance.now(),
   });
-  const queryInterpreter = buildTaskQueryInterpreter({ ...input, allowActive: input.allowActiveLlm });
+  const queryInterpreter = buildTaskQueryInterpreter({ ...input, allowActive: input.allowActiveLlm, sourceAllowed: autonomyModelSourcePolicy(input.database) });
   return { evidenceAnswer, queryInterpreter };
 }

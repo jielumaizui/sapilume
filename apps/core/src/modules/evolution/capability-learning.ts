@@ -1,23 +1,28 @@
 import { createHash, randomUUID } from 'node:crypto';
-import type { OwnerWorkClaim, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import type { SourceEvidence } from '../source-evidence/source-evidence.js';
-import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
-import { dataUseGrantCovers, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import type { ProblemThread, ProblemSourceRef } from '../cognition/problem-thread.js';
-import {
-  CapabilityLearningCommandSchema,
-  type CapabilityLearningCommand,
-  type CapabilityLearningRepository,
-  type CapabilityBuildSnapshot,
-  type CapabilityBuildAccess,
-  type LearningAttempt,
-} from './capability-learning-contract.js';
-import type { CapabilityEvaluation } from './capability-evaluation.js';
-import { buildCapabilityBuildRequest } from './capability-build-model.js';
-import { capabilityDigest, GeneratedCapabilitySpecSchema, type CapabilityRevision, type CapabilityDependencyRef } from './capability-revision.js';
+import type { OwnerWorkClaim, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { ActionMethodPort } from '../action/action-method-port.js';
 import type { FrozenActionExecution } from '../action/action-persistence-port.js';
+import type { ProblemSourceRef, ProblemThread } from '../cognition/problem-thread.js';
+import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import { dataUseGrantCovers, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import type { SourceEvidence } from '../source-evidence/source-evidence.js';
+import { autonomyModelSelected, autonomySourceSelected } from '../user-control/autonomy-envelope.js';
+import type { AutonomyPolicy } from '../user-control/autonomy-policy.js';
+import { buildCapabilityBuildRequest } from './capability-build-model.js';
+import type { CapabilityEvaluation } from './capability-evaluation.js';
+import type { CapabilityGap } from './capability-gap.js';
+import {
+  type CapabilityBuildAccess,
+  type CapabilityBuildSnapshot,
+  type CapabilityLearningCommand,
+  CapabilityLearningCommandSchema,
+  type CapabilityLearningRepository,
+  type LearningAttempt,
+} from './capability-learning-contract.js';
+import { type CapabilityDependencyRef, type CapabilityRevision, capabilityDigest, GeneratedCapabilitySpecSchema } from './capability-revision.js';
+import { evolutionBudgetWaitReason } from './evolution-model-attempt-persistence-contract.js';
+import { type ProductChangeContinuation, ProductChangeContinuationSchema } from './product-change-proposal.js';
 
 interface CapabilityLearningDependencies {
   readonly repository: CapabilityLearningRepository;
@@ -27,10 +32,12 @@ interface CapabilityLearningDependencies {
   readonly userId: () => string;
   readonly cancelExecution: (executionId: string) => void;
   readonly learningEnabled: () => boolean;
+  readonly autonomy: AutonomyPolicy;
   readonly findProblem: (id: string, userId: string) => ProblemThread | null;
   readonly problemRefs: (id: string) => readonly (ProblemSourceRef & { readonly sourceGeneration: number })[];
   readonly modelSnapshot: () => CapabilityBuildSnapshot | null;
-  readonly resolveModel: (snapshot: CapabilityBuildSnapshot) => Promise<CapabilityBuildAccess>;
+  readonly resolveModel: (snapshot: CapabilityBuildSnapshot, sourceIds: readonly string[]) => Promise<CapabilityBuildAccess>;
+  readonly modelSourcesAllowed: (snapshot: CapabilityBuildSnapshot, sourceIds: readonly string[]) => boolean;
 }
 
 /** Explicit requests build unqualified EV revisions; their training permit never grants production activation. */
@@ -38,6 +45,42 @@ export class CapabilityLearning implements OwnerWorkParticipant {
   readonly participantId = 'evolution-capability-build';
   readonly lane = 'MODEL' as const;
   constructor(private readonly dependencies: CapabilityLearningDependencies) {}
+
+  startAutomatic(gap: CapabilityGap | null): void {
+    const { repository, autonomy } = this.dependencies,
+      policy = autonomy.readEffective();
+    if (
+      gap === null ||
+      gap.state !== 'READY' ||
+      gap.nextStep !== 'BUILD_METHOD' ||
+      gap.candidateCount !== 0 ||
+      !policy.canLearn ||
+      !policy.envelope?.capabilityLearning ||
+      repository.hasActiveLearning(this.dependencies.userId())
+    )
+      return;
+    const refs = [...gap.goalEvidenceRefs, ...gap.episodes.flatMap((episode) => episode.evidenceRefs)];
+    const model = this.dependencies.modelSnapshot();
+    if (
+      model === null ||
+      !autonomyModelSelected(policy.envelope, model.profileId, model.profileGeneration, 'CAPABILITY_BUILD') ||
+      refs.some(
+        (ref) =>
+          !autonomySourceSelected(policy.envelope!, ref.sourceId) ||
+          !this.dependencies.dataLifecycle.checkEligibility({
+            useKind: 'EVOLUTION_ANALYSIS',
+            userId: gap.userId,
+            scope: exactDataUseScope({ operation: gap.programmeId, source: ref.sourceId }),
+          }).eligible,
+      )
+    )
+      return;
+    this.accept('AUTONOMY', {
+      requestId: `gap:${gap.gapId}:${gap.generation}`,
+      evaluationWindowDays: 30,
+      target: { kind: 'GAP_REF', gapId: gap.gapId, expectedRevision: gap.revision },
+    });
+  }
 
   accept(callerKey: string, raw: CapabilityLearningCommand): LearningAttempt {
     const input = CapabilityLearningCommandSchema.parse(raw);
@@ -117,6 +160,14 @@ export class CapabilityLearning implements OwnerWorkParticipant {
       if (lineage.size > 64) throw new Error('CAPABILITY_LEARNING_INPUT_INVALID');
       const modelSnapshot = this.dependencies.modelSnapshot();
       if (modelSnapshot === null) throw new Error('CAPABILITY_BUILD_PROFILE_REQUIRED');
+      const envelope = this.dependencies.autonomy.readEffective().envelope;
+      if (
+        envelope !== null &&
+        (!envelope.capabilityLearning ||
+          !autonomyModelSelected(envelope, modelSnapshot.profileId, modelSnapshot.profileGeneration, 'CAPABILITY_BUILD') ||
+          [...lineage.values()].some((ref) => !autonomySourceSelected(envelope, ref.sourceId)))
+      )
+        throw new Error('CAPABILITY_LEARNING_SCOPE_REQUIRED');
       const learningAttemptId = randomUUID();
       const inputCut = {
         problemId: problem.problemId,
@@ -180,7 +231,7 @@ export class CapabilityLearning implements OwnerWorkParticipant {
 
   read(id: string) {
     const attempt = this.dependencies.repository.findLatest(id);
-    if (attempt === null || attempt.userId !== this.dependencies.userId() || attempt.callerKey !== 'WORKSHOP') return null;
+    if (attempt === null || attempt.userId !== this.dependencies.userId() || !['WORKSHOP', 'AUTONOMY'].includes(attempt.callerKey)) return null;
     let available = true;
     try {
       this.evidence(attempt, true);
@@ -210,8 +261,34 @@ export class CapabilityLearning implements OwnerWorkParticipant {
       createdAtMs: attempt.createdAtMs,
       updatedAtMs: attempt.updatedAtMs,
       preview,
+      productChange: available ? this.dependencies.repository.productChanges.read(attempt) : null,
       qualification: 'UNQUALIFIED' as const,
     };
+  }
+
+  linkProductChange(id: string, raw: ProductChangeContinuation) {
+    const input = ProductChangeContinuationSchema.parse(raw),
+      { repository, sourceEvidence } = this.dependencies;
+    return repository.transact(() => {
+      const attempt = repository.findLatest(id);
+      if (attempt === null || attempt.userId !== this.dependencies.userId() || !['WORKSHOP', 'AUTONOMY'].includes(attempt.callerKey)) return null;
+      this.evidence(attempt, true);
+      const refs = input.validationRefs.map((ref) => {
+        const span = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [ref.evidenceSpanId] }).spans[0];
+        const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+        if (
+          span?.sourceId !== ref.sourceId ||
+          span.sourceRevisionId !== ref.sourceRevisionId ||
+          !span.eligibleForCognition ||
+          source?.userId !== attempt.userId ||
+          source.lifecycleState !== 'ACTIVE'
+        )
+          throw new Error('CAPABILITY_PRODUCT_CHANGE_EVIDENCE_INVALID');
+        return { ...ref, sourceGeneration: source.sourceGeneration };
+      });
+      repository.productChanges.link(attempt, input, refs);
+      return this.read(id);
+    });
   }
 
   private evidence(attempt: LearningAttempt, acceptedStep = false, requireProtocol = true) {
@@ -220,6 +297,14 @@ export class CapabilityLearning implements OwnerWorkParticipant {
     if (repository.restoreEpoch() !== attempt.inputCut.restoreEpoch) throw new Error('CAPABILITY_LEARNING_RESTORED');
     if (!acceptedStep) {
       if (!this.dependencies.learningEnabled()) throw new Error('CAPABILITY_LEARNING_PAUSED');
+      const envelope = this.dependencies.autonomy.readEffective().envelope;
+      if (
+        envelope !== null &&
+        (!envelope.capabilityLearning ||
+          !autonomyModelSelected(envelope, attempt.modelSnapshot.profileId, attempt.modelSnapshot.profileGeneration, 'CAPABILITY_BUILD') ||
+          attempt.lineageRefs.some((ref) => !autonomySourceSelected(envelope, ref.sourceId)))
+      )
+        throw new Error('CAPABILITY_LEARNING_SCOPE_REQUIRED');
       if (this.dependencies.findProblem(attempt.problemId, attempt.userId)?.revision !== attempt.inputCut.problemRevision)
         throw new Error('CAPABILITY_LEARNING_PROBLEM_CHANGED');
       const grant = dataLifecycle.dataUseGrant(attempt.permissionId);
@@ -293,7 +378,7 @@ export class CapabilityLearning implements OwnerWorkParticipant {
     this.dependencies.repository.transact(() => {
       const attempt = this.dependencies.repository.forClaim(claim);
       this.dependencies.repository.failClaim(claim, failure.errorCode);
-      if (attempt?.evaluationId != null) this.revise(attempt.evaluationId, failure.errorCode);
+      if (attempt?.evaluationId != null && evolutionBudgetWaitReason(failure.errorCode) === null) this.revise(attempt.evaluationId, failure.errorCode);
     });
   }
 
@@ -344,22 +429,32 @@ export class CapabilityLearning implements OwnerWorkParticipant {
     if (attempt?.gapId != null) this.dependencies.evaluation.hold(attempt.userId, attempt.gapId, 'EXHAUSTED');
   }
 
-  availableCapabilities(evaluationId: string | null) {
-    return this.dependencies.evaluation.initialLibrary(evaluationId).flatMap((ref) => {
+  availableCapabilities(evaluationId: string | null, snapshot: CapabilityBuildSnapshot) {
+    const sourceIds: string[] = [];
+    const capabilities = this.dependencies.evaluation.initialLibrary(evaluationId).flatMap((ref) => {
       const revision = this.dependencies.repository.storedRevision(ref.revisionId);
-      return revision === null || capabilityDigest(revision) !== ref.digest
-        ? []
-        : [
-            {
-              ...ref,
-              title: revision.specification.title,
-              inputSchema: revision.specification.inputSchema,
-              outputSchema: revision.specification.outputSchema,
-              applicability: revision.specification.applicability,
-              dependencyLayers: (revision.specification.dependencies?.length ?? 0) === 0 ? 1 : 2,
-            },
-          ];
+      if (revision === null || capabilityDigest(revision) !== ref.digest) return [];
+      const attempt = this.dependencies.repository.find(revision.learningAttemptId);
+      const lineage = revision.lineageRefs.map((id) => attempt?.lineageRefs.find((source) => source.sourceRevisionId === id));
+      if (
+        lineage.some((source) => source === undefined || !this.dependencies.sourceEvidence.isSourceRevisionAvailable(source.sourceId, source.sourceRevisionId))
+      )
+        return [];
+      const sources = lineage.map((source) => source!.sourceId);
+      if (!this.dependencies.modelSourcesAllowed(snapshot, sources)) return [];
+      sourceIds.push(...sources);
+      return [
+        {
+          ...ref,
+          title: revision.specification.title,
+          inputSchema: revision.specification.inputSchema,
+          outputSchema: revision.specification.outputSchema,
+          applicability: revision.specification.applicability,
+          dependencyLayers: (revision.specification.dependencies?.length ?? 0) === 0 ? 1 : 2,
+        },
+      ];
     });
+    return { capabilities, sourceIds: [...new Set(sourceIds)] };
   }
 
   trainingDependency(execution: FrozenActionExecution, ref: CapabilityDependencyRef, acceptedStep = false) {
@@ -391,10 +486,15 @@ export class CapabilityLearning implements OwnerWorkParticipant {
     if (attempt === null || claim.ownerId !== this.participantId || signal.aborted) throw new Error('CAPABILITY_BUILD_CLAIM_STALE');
     const evidence = this.evidence(attempt);
     const previous = attempt.retryOfLearningAttemptId === null ? null : repository.find(attempt.retryOfLearningAttemptId);
+    const library = this.availableCapabilities(attempt.evaluationId, attempt.modelSnapshot);
+    const trainingSources = () => [
+      ...this.dependencies.evaluation.trainingSourceIds(attempt.evaluationId),
+      ...this.dependencies.evaluation.trainingSourceIds(previous?.evaluationId ?? null),
+    ];
     const request = buildCapabilityBuildRequest({
       question: evidence[0]!.quote,
       evidence,
-      availableCapabilities: this.availableCapabilities(attempt.evaluationId),
+      availableCapabilities: library.capabilities,
       trainingExamples: attempt.evaluationId === null ? [] : this.dependencies.evaluation.trainingExamples(attempt.evaluationId),
       ...(previous === null
         ? {}
@@ -406,7 +506,8 @@ export class CapabilityLearning implements OwnerWorkParticipant {
             },
           }),
     });
-    const access = await this.dependencies.resolveModel(attempt.modelSnapshot);
+    const sourceIds = [...attempt.lineageRefs.map((ref) => ref.sourceId), ...library.sourceIds, ...trainingSources()];
+    const access = await this.dependencies.resolveModel(attempt.modelSnapshot, sourceIds);
     if (!repository.protocolModelBudget(attempt.evaluationId, access.timeoutMs)) {
       repository.settleBuild(claim, 'FAILED', 'CAPABILITY_PROTOCOL_BUDGET_EXHAUSTED', null);
       if (attempt.gapId !== null) this.dependencies.evaluation.hold(attempt.userId, attempt.gapId, 'BLOCKED');
@@ -417,43 +518,54 @@ export class CapabilityLearning implements OwnerWorkParticipant {
       if (signal.aborted || repository.forClaim(claim) === null || !access.isCurrent()) return false;
       try {
         this.evidence(attempt);
-        return true;
+        trainingSources();
+        return canonicalJsonScj1(this.availableCapabilities(attempt.evaluationId, attempt.modelSnapshot)) === canonicalJsonScj1(library);
       } catch {
         return false;
       }
     };
-    repository.modelAttempts.reserveModelAttempt(
-      {
-        attemptId,
-        workId: claim.workId,
-        claimToken: claim.claimToken,
-        unitKey: attempt.learningAttemptId,
-        arm: 'PROPOSAL',
-        ownerKind: 'EV_WORK' as const,
-        callKind: 'CAPABILITY_BUILD',
-        roundNo: 1,
-        ordinal: repository.nextBuildOrdinal(claim.workId),
-        profileId: access.snapshot.profileId,
-        profileGeneration: access.snapshot.profileGeneration,
-        permissionId: access.permissionId,
-        permissionGeneration: access.permissionGeneration,
-        destinationFingerprint: access.snapshot.destinationFingerprint,
-        budgetRevision: repository.modelAttempts.currentModelBudgetRevision(),
-      },
-      Date.now(),
-      authorized,
-    );
     const result = await access.adapter.build(request, {
       signal,
       deadlineMs: Math.min(claim.deadlineMs, Date.now() + access.timeoutMs),
       attempt: {
-        beforeSend: () => repository.modelAttempts.sendModelAttempt(attemptId, claim.claimToken, Date.now(), authorized),
+        beforeSend: (reservation) => {
+          repository.modelAttempts.reserveModelAttempt(
+            {
+              attemptId,
+              workId: claim.workId,
+              claimToken: claim.claimToken,
+              unitKey: attempt.learningAttemptId,
+              arm: 'PROPOSAL',
+              ownerKind: 'EV_WORK' as const,
+              callKind: 'CAPABILITY_BUILD',
+              roundNo: 1,
+              ordinal: repository.nextBuildOrdinal(claim.workId),
+              profileId: access.snapshot.profileId,
+              profileGeneration: access.snapshot.profileGeneration,
+              permissionId: access.permissionId,
+              permissionGeneration: access.permissionGeneration,
+              inputPermissions: access.inputPermissions,
+              destinationFingerprint: access.snapshot.destinationFingerprint,
+              budgetRevision: repository.modelAttempts.currentModelBudgetRevision(),
+              ...(reservation === undefined ? {} : { reservedTokens: reservation.estimatedInputTokens + reservation.maxOutputTokens }),
+            },
+            Date.now(),
+            authorized,
+          );
+          repository.modelAttempts.sendModelAttempt(attemptId, claim.claimToken, Date.now(), authorized);
+        },
         settle: (usage) => repository.modelAttempts.settleModelAttempt({ attemptId, ...usage, nowMs: Date.now() }),
       },
     });
     repository.transact(() => {
       if (signal.aborted || repository.forClaim(claim) === null) throw new Error('CAPABILITY_BUILD_CLAIM_STALE');
       this.evidence(attempt, true);
+      if (result.kind === 'REQUIRES_PRODUCT_CHANGE') {
+        repository.productChanges.publish(attempt, result.proposal);
+        repository.settleBuild(claim, 'REJECTED', 'REQUIRES_PRODUCT_CHANGE', result.proposal.problemSummary);
+        if (attempt.gapId !== null) this.dependencies.evaluation.hold(attempt.userId, attempt.gapId, 'EXHAUSTED');
+        return;
+      }
       if (result.kind !== 'BUILT') {
         repository.settleBuild(claim, 'REJECTED', result.kind, result.kind === 'INSUFFICIENT_INPUT' ? `${result.reason}\n${result.question}` : result.reason);
         if (attempt.gapId !== null)
@@ -528,7 +640,6 @@ export class CapabilityLearning implements OwnerWorkParticipant {
     evidenceCount: (execution) => execution.currentRefs.length,
     output: (execution, nodeId) =>
       this.currentTraining(execution) === null ? null : this.dependencies.repository.artifactOutput(execution.executionId, nodeId),
-    elapsedMs: (executionId) => this.dependencies.repository.computationElapsedMs(executionId),
     record: (input) => {
       if (this.currentTraining(input.execution, input.result.status !== 'INPUT_READY') === null) throw new Error('ACTION_TRAINING_INPUT_INVALIDATED');
       return this.dependencies.repository.recordArtifact(input);

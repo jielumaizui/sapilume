@@ -1,8 +1,8 @@
+import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import type { GatewayDataLifecyclePort } from './gateway-ports.js';
 import type { LocalAgentGatewayDependencies } from './local-agent-gateway-dependencies.js';
-import type { AgentRuntime } from '../../modules/agent-runtime/agent-runtime.js';
 
 export class ConnectorInboxDrainer {
   constructor(
@@ -108,18 +108,15 @@ export class ConnectorInboxDrainer {
         sourceRevisionId: result.sourceRevisionId,
         evidenceSpanId: result.evidenceSpanId,
       });
-      if (result.outcome === 'COMMITTED' && row.origin === 'LIVE') {
-        // Automatic-coverage wake and Hook explicit-intent submit share this
-        // capture transaction (the owner-work handoff).
-        // HISTORY_BACKFILL commits never re-fire live hooks: a historical
-        // prompt must not re-enter intent detection years later.
+      if (result.outcome === 'COMMITTED') {
+        // Every committed range wakes coverage. Only LIVE USER text can submit a Hook intent.
         this.dependencies.conversationCommitHook?.({
           eventKind: row.eventKind,
           agentRegistrationId: row.agentRegistrationId,
           connectorInstallationId: row.connectorInstallationId,
           nativeSessionId: row.nativeSessionId,
           eventIdentityKey: row.connectorTurnId,
-          promptText: row.eventKind === 'USER_PROMPT_SUBMITTED' ? row.payload : null,
+          promptText: row.origin === 'LIVE' && row.eventKind === 'USER_PROMPT_SUBMITTED' ? row.payload : null,
         });
       }
       this.dependencies.sourceEvidence.connectorCapture.complete(inboxId, claimToken, result.sourceRevisionId);

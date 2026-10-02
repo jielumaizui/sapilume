@@ -1,5 +1,25 @@
 import { z } from 'zod';
 
+export const PublicEvidenceSpanRefSchema = z
+  .object({
+    sourceRevisionId: z.string().min(1),
+    evidenceSpanId: z.string().min(1),
+    quoteSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+  })
+  .strict();
+export type PublicEvidenceSpanRef = z.infer<typeof PublicEvidenceSpanRefSchema>;
+
+export const PublicSearchInputPolicySchema = z
+  .object({
+    allowAdmittedWeb: z.boolean(),
+    declaredPublicSpans: z.array(PublicEvidenceSpanRefSchema).max(128),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (new Set(value.declaredPublicSpans.map((span) => span.evidenceSpanId)).size !== value.declaredPublicSpans.length)
+      context.addIssue({ code: 'custom', path: ['declaredPublicSpans'], message: 'public spans must be unique' });
+  });
+
 export const ExternalSearchScopeSchema = z
   .object({
     allowedGapTargetKinds: z
@@ -8,6 +28,7 @@ export const ExternalSearchScopeSchema = z
       .max(3),
     queryPayloadClass: z.literal('PUBLIC_ABSTRACTED_GAP_V1'),
     allowRawUserTerms: z.literal(false),
+    publicInputPolicy: PublicSearchInputPolicySchema.optional(),
     providerApiDestinationFingerprint: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
     resultFetchEgressClass: z.enum(['PUBLIC_HTTPS_SSRF_GUARDED', 'HOST_ALLOWLIST']),
     hostAllowlist: z.array(z.string().min(1).max(253)).max(10),

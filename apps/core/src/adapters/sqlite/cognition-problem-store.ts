@@ -1,14 +1,16 @@
-import { sourceExactRefAvailable } from './source-capability-lineage.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ProblemSourceRef, ProblemThread } from '../../modules/cognition/problem-thread.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import type { SqliteDatabase } from './database.js';
+import { sourceExactRefAvailable } from './source-capability-lineage.js';
 
 interface ProblemRow {
   problem_id: string;
   user_id: string;
   command_id: string;
   question: string | null;
+  problem_class: ProblemThread['problemClass'];
   goal_source_id: string | null;
   goal_source_revision_id: string | null;
   goal_evidence_span_id: string | null;
@@ -48,6 +50,7 @@ function decode(db: SqliteDatabase, row: ProblemRow): ProblemThread {
     userId: row.user_id,
     commandId: row.command_id,
     question: goalAvailable ? row.question : null,
+    problemClass: row.problem_class,
     goalSourceId: row.goal_source_id,
     goalSourceRevisionId: row.goal_source_revision_id,
     goalEvidenceSpanId: row.goal_evidence_span_id,
@@ -81,6 +84,15 @@ export class SqliteCognitionProblemStore {
 
   findByCommand(commandId: string): ProblemThread | null {
     const row = this.db.get<ProblemRow>('SELECT * FROM cg_problem_threads WHERE command_id = ?', commandId);
+    return row === undefined ? null : decode(this.db, row);
+  }
+
+  findByGoal(userId: string, evidenceSpanId: string): ProblemThread | null {
+    const row = this.db.get<ProblemRow>(
+      'SELECT * FROM cg_problem_threads WHERE user_id = ? AND goal_evidence_span_id = ? ORDER BY created_at_ms,problem_id LIMIT 1',
+      userId,
+      evidenceSpanId,
+    );
     return row === undefined ? null : decode(this.db, row);
   }
 
@@ -130,6 +142,7 @@ export class SqliteCognitionProblemStore {
     userId: string;
     commandId: string;
     question: string;
+    problemClass?: ProblemThread['problemClass'];
     goal: ProblemSourceRef;
     sourceRefs: readonly (ProblemSourceRef & { sourceGeneration: number })[];
     nowMs: number;
@@ -139,8 +152,8 @@ export class SqliteCognitionProblemStore {
       `INSERT INTO cg_problem_threads (
          problem_id, user_id, command_id, question, goal_source_id,
          goal_source_revision_id, goal_evidence_span_id, revision, status,
-         created_at_ms, updated_at_ms, change_seq
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'OPEN', ?, ?, (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads))`,
+         created_at_ms, updated_at_ms, problem_class, change_seq
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'OPEN', ?, ?, ?, (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads))`,
       problemId,
       input.userId,
       input.commandId,
@@ -150,6 +163,7 @@ export class SqliteCognitionProblemStore {
       input.goal.evidenceSpanId,
       input.nowMs,
       input.nowMs,
+      input.problemClass ?? 'GENERAL',
     );
     input.sourceRefs.forEach((ref, ordinal) => {
       this.db.run(
@@ -223,13 +237,17 @@ export class SqliteCognitionProblemStore {
       const affectedRevisions = `SELECT source_revision_id FROM se_capability_output_receipts AS output WHERE output.source_id = ?
         OR EXISTS (SELECT 1 FROM json_each(output.input_refs_json) AS ref WHERE json_extract(ref.value, '$.sourceId') = ?)`;
       const episodes = this.db.all<{ episode_id: string; problem_id: string }>(
-        `SELECT episode_id, problem_id FROM cg_problem_episodes WHERE output_source_revision_id IN (${affectedRevisions}) ORDER BY episode_id LIMIT 25`,
+        `SELECT episode_id, problem_id FROM cg_problem_episodes WHERE output_source_revision_id IN (${affectedRevisions})
+         OR (origin_kind = 'HISTORY_EVIDENCE' AND EXISTS (SELECT 1 FROM json_each(history_origin_json,'$.exactRange') AS ref
+           WHERE json_extract(ref.value,'$.sourceId') = ?)) ORDER BY episode_id LIMIT 25`,
+        operation.sourceId,
         operation.sourceId,
         operation.sourceId,
       );
       for (const episode of episodes) {
         this.db.run(
-          `UPDATE cg_problem_episodes SET revision = revision + 1, output_source_revision_id = NULL, outcome_state = 'UNKNOWN', observability = 'UNKNOWN',
+          `UPDATE cg_problem_episodes SET revision = revision + 1, output_source_revision_id = NULL, history_origin_json = NULL,
+           outcome_state = 'UNKNOWN', observability = 'UNKNOWN',
            updated_at_ms = ? WHERE episode_id = ?`,
           nowMs,
           episode.episode_id,
@@ -337,7 +355,7 @@ export class SqliteCognitionProblemStore {
       this.db.get<{
         episode_id: string;
         problem_id: string;
-        execution_id: string;
+        execution_id: string | null;
         outcome_state: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN';
         output_source_revision_id: string | null;
       }>('SELECT * FROM cg_problem_episodes WHERE episode_id = ? AND problem_id = ?', episodeId, problemId) ?? null
@@ -388,7 +406,7 @@ export class SqliteCognitionProblemStore {
     commandId: string;
     problemId: string;
     episodeId: string;
-    executionId: string;
+    executionId: string | null;
     expectedProblemRevision: number;
     outcomeState: 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN';
     evidence: ProblemSourceRef;
@@ -449,6 +467,46 @@ export class SqliteCognitionProblemStore {
       input.problemId,
     );
     this.publish(input.problemId, input.nowMs);
+  }
+
+  acceptHistoricalEpisode(input: {
+    problemId: string;
+    expectedProblemRevision: number;
+    originKey: string;
+    origin: unknown;
+    outputSourceRevisionId: string;
+    nowMs: number;
+  }): string {
+    const episodeId = randomUUID(),
+      origin = canonicalJsonScj1(input.origin);
+    this.db.run(
+      `INSERT INTO cg_problem_episodes (episode_id,problem_id,origin_kind,origin_key,input_cut_digest,
+       execution_id,independence_group,output_source_revision_id,history_origin_json,created_at_ms,updated_at_ms)
+       VALUES (?,?,'HISTORY_EVIDENCE',?,?,NULL,?,?,?,?,?)`,
+      episodeId,
+      input.problemId,
+      input.originKey,
+      createHash('sha256').update(origin).digest('hex'),
+      input.problemId,
+      input.outputSourceRevisionId,
+      origin,
+      input.nowMs,
+      input.nowMs,
+    );
+    if (
+      this.db.run(
+        `UPDATE cg_problem_threads SET latest_episode_id = ?,revision = revision+1,updated_at_ms = ?,
+       change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads)
+       WHERE problem_id = ? AND revision = ? AND latest_episode_id IS NULL`,
+        episodeId,
+        input.nowMs,
+        input.problemId,
+        input.expectedProblemRevision,
+      ).changes !== 1
+    )
+      throw new Error('CAPABILITY_PROBLEM_REVISION_CONFLICT');
+    this.publish(input.problemId, input.nowMs);
+    return episodeId;
   }
 
   acceptEpisode(input: {

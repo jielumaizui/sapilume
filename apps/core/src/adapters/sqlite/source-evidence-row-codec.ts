@@ -1,23 +1,23 @@
 import {
   ConversationOriginSchema,
-  EvidenceRecordSchema,
-  EvidenceSpanJoinSchema,
-  EvidenceSpanRecordSchema,
-  FileImportReceiptSchema,
-  SourceRecordSchema,
-  SourceFolderRecordSchema,
-  SourceOrganizationRecordSchema,
-  SourceRevisionRecordSchema,
   type EvidenceRecord,
+  EvidenceRecordSchema,
   type EvidenceSpanJoin,
+  EvidenceSpanJoinSchema,
   type EvidenceSpanRecord,
+  EvidenceSpanRecordSchema,
   type FileImportReceipt,
+  FileImportReceiptSchema,
   type SourceConnectorInboxRecord,
   type SourceConnectorTurnRecord,
-  type SourceRecord,
   type SourceFolderRecord,
+  SourceFolderRecordSchema,
   type SourceOrganizationRecord,
+  SourceOrganizationRecordSchema,
+  type SourceRecord,
+  SourceRecordSchema,
   type SourceRevisionRecord,
+  SourceRevisionRecordSchema,
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 
@@ -115,6 +115,9 @@ export interface SourceFolderRow {
 }
 
 export interface ConnectorInboxRow {
+  live_observed_at_ms: number | null;
+  history_range_id: string | null;
+  history_range_fidelity: SourceConnectorTurnRecord['historyRangeFidelity'];
   acceptance_seq: number;
   inbox_id: string;
   connector_turn_id: string;
@@ -150,6 +153,9 @@ export interface ConnectorInboxRow {
 }
 
 export interface ConnectorTurnRow {
+  live_observed_at_ms: number | null;
+  history_range_id: string | null;
+  history_range_fidelity: SourceConnectorTurnRecord['historyRangeFidelity'];
   connector_turn_id: string;
   inbox_id: string | null;
   agent_registration_id: string;
@@ -364,6 +370,9 @@ export function connectorInboxFromRow(row: ConnectorInboxRow | undefined): Sourc
     stopCycle: row.stop_cycle,
     stopHookActive: row.stop_hook_active === null ? null : row.stop_hook_active === 1,
     origin: originFromRow(row.origin),
+    historyRangeId: row.history_range_id,
+    historyRangeFidelity: row.history_range_fidelity,
+    liveObservedAtMs: row.live_observed_at_ms,
     nativeCursor: row.native_cursor,
     continuityGap: row.continuity_gap_code === null ? null : { code: row.continuity_gap_code, afterCursor: row.continuity_gap_after_cursor },
     payloadSha256: `sha256:${row.payload_sha256}`,
@@ -403,6 +412,9 @@ export function connectorTurnFromRow(row: ConnectorTurnRow | undefined): SourceC
     stopCycle: row.stop_cycle,
     stopHookActive: row.stop_hook_active === null ? null : row.stop_hook_active === 1,
     origin: originFromRow(row.origin),
+    historyRangeId: row.history_range_id,
+    historyRangeFidelity: row.history_range_fidelity,
+    liveObservedAtMs: row.live_observed_at_ms,
     nativeCursor: row.native_cursor,
     continuityGap: row.continuity_gap_code === null ? null : { code: row.continuity_gap_code, afterCursor: row.continuity_gap_after_cursor },
     payloadSha256: `sha256:${row.payload_sha256}`,

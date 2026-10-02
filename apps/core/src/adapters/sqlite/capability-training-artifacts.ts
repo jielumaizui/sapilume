@@ -16,14 +16,6 @@ export class SqliteCapabilityTrainingArtifacts {
       )?.output_json ?? null
     );
   }
-  computationElapsedMs(executionId: string): number {
-    return (
-      this.db.get<{ elapsed: number }>(
-        `SELECT COALESCE(SUM(json_extract(measurements_json, '$.elapsedMs')),0) AS elapsed FROM ev_training_artifacts WHERE execution_id = ?`,
-        executionId,
-      )?.elapsed ?? 0
-    );
-  }
   recordArtifact(input: Parameters<ActionMethodPort['record']>[0]): string {
     const attempt = this.db.get<{ learning_attempt_id: string }>(
       'SELECT learning_attempt_id FROM ev_training_permits WHERE permit_id = ? AND execution_id = ?',

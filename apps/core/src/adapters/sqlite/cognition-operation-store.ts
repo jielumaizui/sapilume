@@ -55,9 +55,9 @@ export class CognitionOperationStore {
         `INSERT INTO cg_triggers
            (trigger_id, kind, source_id, source_revision_id, request_id_fingerprint,
             target_span_refs_json, context_span_refs_json, observed_deletion_generation,
-            processor_version, priority, created_at_ms, subject_key)
+            processor_version, priority, created_at_ms, subject_key, readiness_ref_json)
          VALUES (?, ?, (SELECT source_id FROM se_source_revisions WHERE source_revision_id = ?),
-                 ?, ?, '[]', '[]', ?, ?, ?, ?, ?)`,
+                 ?, ?, '[]', '[]', ?, ?, ?, ?, ?, ?)`,
         record.triggerId,
         record.kind,
         record.sourceRevisionId,
@@ -68,6 +68,7 @@ export class CognitionOperationStore {
         record.priority,
         record.createdAtMs,
         record.subjectKey ?? null,
+        record.readinessRef === undefined ? null : JSON.stringify(record.readinessRef),
       ),
     );
   }

@@ -1,39 +1,44 @@
-import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
-import { bindReviewTasks } from './review-task-composition.js';
-import { ActionTaskMethods } from '../modules/action/action-task-methods.js';
-import { SqliteCapabilityLearningStore } from '../adapters/sqlite/capability-learning-store.js';
 import { QuickJsCapabilityRuntime } from '../adapters/capability-runtime/quickjs-runtime.js';
-import { CapabilityEvaluationWork } from '../modules/evolution/capability-evaluation-work.js';
-import { CapabilityTrialExecution } from '../modules/evolution/capability-trial-execution.js';
-import type { ActionMethodPort } from '../modules/action/action-method-port.js';
-import { CapabilityEvaluation } from '../modules/evolution/capability-evaluation.js';
-import { CapabilityLearning } from '../modules/evolution/capability-learning.js';
-import type { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
-import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
-import { buildCapabilityModelResolver } from './capability-build-model-resolver.js';
-import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
 import { SqliteActionExecutionStore } from '../adapters/sqlite/action-execution-store.js';
+import { SqliteCapabilityLearningStore } from '../adapters/sqlite/capability-learning-store.js';
 import { SqliteCapabilityOutputStore } from '../adapters/sqlite/capability-output-store.js';
+import { SqliteCognitionProblemHistoryStore } from '../adapters/sqlite/cognition-problem-history-store.js';
+import { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import type { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
 import { CapabilityCommands } from '../application/capability-commands.js';
+import { HistoricalProblemEpisodes } from '../application/historical-problem-episodes.js';
+import { NativeCapabilityCommands } from '../application/native-capability-commands.js';
+import type { AgentSessionStore } from '../gateway/local-agent-gateway/gateway-ports.js';
 import { Action } from '../modules/action/action.js';
-import { SourceCapabilityOutput } from '../modules/source-evidence/source-capability-output.js';
+import type { ActionMethodPort } from '../modules/action/action-method-port.js';
+import { ActionTaskMethods } from '../modules/action/action-task-methods.js';
+import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import type { Cognition } from '../modules/cognition/cognition.js';
+import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
+import type { Context } from '../modules/context/context.js';
 import { hasCapabilityExecution } from '../modules/context/worker/context-capability-eligibility.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { CapabilityEvaluation } from '../modules/evolution/capability-evaluation.js';
+import { CapabilityEvaluationWork } from '../modules/evolution/capability-evaluation-work.js';
+import { CapabilityLearning } from '../modules/evolution/capability-learning.js';
+import { CapabilityTrialExecution } from '../modules/evolution/capability-trial-execution.js';
+import type { Evolution } from '../modules/evolution/evolution.js';
+import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
+import { SourceCapabilityOutput } from '../modules/source-evidence/source-capability-output.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { SourceEvidenceRepository } from '../modules/source-evidence/source-evidence-persistence-contract.js';
-import type { Context } from '../modules/context/context.js';
+import { autonomySourceSelected } from '../modules/user-control/autonomy-envelope.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
-import type { Evolution } from '../modules/evolution/evolution.js';
 import type { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { buildActionModelResolver } from './action-model-resolver.js';
+import { buildCapabilityModelResolver } from './capability-build-model-resolver.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
-import { NativeCapabilityCommands } from '../application/native-capability-commands.js';
-import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
-import type { AgentSessionStore } from '../gateway/local-agent-gateway/gateway-ports.js';
+import { bindReviewTasks } from './review-task-composition.js';
 
 export function buildCapabilityStack(input: {
   readonly database: SqliteDatabase;
+  readonly cognition: Cognition;
   readonly judgmentReviews: JudgmentReviews;
   readonly readModelStore: ReadModelStore;
   readonly dataLifecycle: DataLifecycle;
@@ -68,13 +73,27 @@ export function buildCapabilityStack(input: {
     input.evolutionRepository.invalidateCapabilityEpisodes(problemId, nowMs);
     wakeCapabilityScan(nowMs);
   });
-  const actionStore = new SqliteActionExecutionStore(database, readModelStore, () => input.evolutionConfiguration.read().canLearn, wakeCapabilityScan);
+  const actionStore = new SqliteActionExecutionStore(
+    database,
+    readModelStore,
+    () => input.evolutionConfiguration.read().canLearn,
+    wakeCapabilityScan,
+    () => input.evolutionConfiguration.autonomy.readEffective().envelope?.dailyComputeMs,
+  );
+  const sourceAllowed = (sourceId: string) => {
+    const envelope = input.evolutionConfiguration.autonomy.readEffective().envelope;
+    return (
+      sourceEvidence.inspectSource(sourceId, { limit: 1 })?.source.lifecycleState === 'ACTIVE' &&
+      (envelope === null || autonomySourceSelected(envelope, sourceId))
+    );
+  };
   const actionModels = buildActionModelResolver({
     userControl,
     dataLifecycle,
     credentials: credentials,
     modelTransport: modelTransport,
     allowActive: (profileId, generation) => evolution.eligibleActiveLlm(profileId, generation),
+    sourceAllowed,
   });
   const capabilityRuntime = new QuickJsCapabilityRuntime();
   const capabilityModels = buildCapabilityModelResolver({
@@ -83,6 +102,7 @@ export function buildCapabilityStack(input: {
     credentials,
     modelTransport,
     allowActive: (profileId, generation) => evolution.eligibleActiveLlm(profileId, generation),
+    sourceAllowed,
   });
   const runtimeDigest = capabilityRuntime.fingerprint();
   const capabilityEvaluation = new CapabilityEvaluation({
@@ -106,12 +126,15 @@ export function buildCapabilityStack(input: {
     dataLifecycle,
     userId: () => userControl.getState().userId,
     learningEnabled: () => input.evolutionConfiguration.read().canLearn && evolution.summary().canLearn,
+    autonomy: input.evolutionConfiguration.autonomy,
     cancelExecution: (executionId) => capabilityRuntime.cancel(executionId),
     findProblem: (id, userId) => problems.find(id, userId),
     problemRefs: (id) => problems.sourceRefs(id),
     modelSnapshot: capabilityModels.snapshot,
     resolveModel: capabilityModels.resolve,
+    modelSourcesAllowed: capabilityModels.canUseSources,
   });
+  evolution.attachCapabilityLearning(() => capabilityLearning.startAutomatic(input.evolutionRepository.automaticCapabilityGap(userControl.getState().userId)));
   const capabilityTrialExecution = new CapabilityTrialExecution({
     repository: input.evolutionRepository,
     sourceEvidence,
@@ -123,7 +146,9 @@ export function buildCapabilityStack(input: {
     runtimeDigest,
     resolveBuildModel: capabilityModels.resolve,
   });
-  const capabilityEvaluationWork = new CapabilityEvaluationWork(input.evolutionRepository, capabilityTrialExecution, capabilityLearning);
+  const capabilityEvaluationWork = new CapabilityEvaluationWork(input.evolutionRepository, capabilityTrialExecution, capabilityLearning, (evaluationId) => {
+    evolution.activateQualifiedCapability(evaluationId);
+  });
   const taskMethods = new ActionTaskMethods({
     current: (execution, accepted) => evolution.pinnedTaskCapability(execution, accepted),
     sourceEvidence,
@@ -142,11 +167,6 @@ export function buildCapabilityStack(input: {
     referenceTime: (execution) => methodPort(execution).referenceTime(execution),
     evidenceCount: (execution) => methodPort(execution).evidenceCount(execution),
     output: (execution, nodeId) => methodPort(execution).output(execution, nodeId),
-    elapsedMs: (executionId) => {
-      const execution = actionStore.frozen(executionId);
-      if (execution === null) throw new Error('ACTION_EXECUTION_UNAVAILABLE');
-      return methodPort(execution).elapsedMs(executionId);
-    },
     record: (record) => methodPort(record.execution).record(record),
     finish: (execution, artifactRef) => methodPort(execution).finish(execution, artifactRef),
     fail: (execution, code) => methodPort(execution).fail(execution, code),
@@ -192,7 +212,7 @@ export function buildCapabilityStack(input: {
     dataLifecycle,
     userId: () => userControl.getState().userId,
     modelSnapshot: actionModels.snapshot,
-    selectTaskCapability: (frame, capabilityId) => evolution.selectTaskCapability(frame, capabilityId),
+    selectTaskCapability: (frame, capabilityId, problemClass) => evolution.selectTaskCapability(frame, capabilityId, problemClass),
     storedCapabilityRevision: (id) => learningStore.storedRevision(id),
     executionCurrent,
     deliveryCurrent: (execution) => hasCapabilityExecution(database, { ...execution, allowWaiting: true, allowCompleted: true }),
@@ -206,6 +226,16 @@ export function buildCapabilityStack(input: {
     dataLifecycle,
     sessions: input.sessions,
   });
+  input.cognition.attachProblemHistoryConsumer(
+    new HistoricalProblemEpisodes({
+      store: new SqliteCognitionProblemHistoryStore(database),
+      problems,
+      commands: capabilityCommands,
+      sources: sourceEvidence,
+      userId: () => userControl.getState().userId,
+      sourceAllowed,
+    }),
+  );
   bindReviewTasks({
     reviews: input.judgmentReviews,
     database,

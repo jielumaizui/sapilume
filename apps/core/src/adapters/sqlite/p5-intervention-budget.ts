@@ -1,10 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { SqliteDatabase } from './database.js';
+import { SqliteConfigurationRepository } from './configuration-repository.js';
+import { AutonomyPolicy } from '../../modules/user-control/autonomy-policy.js';
 
 /** UserControl-owned atomic reservation; callers run this inside the Pack
  * transaction so a failed Pack never consumes an intervention. */
 export class SqliteP5InterventionBudget {
-  constructor(private readonly db: SqliteDatabase) {}
+  private readonly autonomy: AutonomyPolicy;
+  constructor(private readonly db: SqliteDatabase) {
+    this.autonomy = new AutonomyPolicy(new SqliteConfigurationRepository(db));
+  }
 
   private reserveSubject(input: {
     readonly userId: string;
@@ -16,6 +21,8 @@ export class SqliteP5InterventionBudget {
   }): { readonly reserved: boolean; readonly nextEligibleAtMs: number } {
     const existing = this.db.get<{ block_id: string }>('SELECT block_id FROM uc_p5_intervention_reservations WHERE subject_id = ?', input.subjectId);
     if (existing !== undefined) return { reserved: existing.block_id === input.blockId, nextEligibleAtMs: input.nowMs };
+    if (input.target === 'JUDGMENT_REVIEW_V1' && this.autonomy.readEffective().envelope?.dailyProactiveQuestions === 0)
+      return { reserved: false, nextEligibleAtMs: input.nowMs + 5 * 60_000 };
     const counts = this.db.get<{ session_count: number; day_until: number | null; week_until: number | null }>(
       `SELECT COUNT(CASE WHEN session_key = ? THEN 1 END) AS session_count,
               MAX(CASE WHEN reserved_at_ms >= ? THEN reserved_at_ms + 86400000 END) AS day_until,

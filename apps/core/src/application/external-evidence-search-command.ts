@@ -34,6 +34,7 @@ export class ExternalEvidenceSearchCommand implements ExternalEvidenceExecutionA
       readonly dataLifecycle: DataLifecycle;
       readonly admission: ExternalSearchAdmissionPreview;
       readonly userId: () => string;
+      readonly publicQueryCurrent?: (plan: ExternalEvidenceQueryPlan, gap: NonNullable<ReturnType<SqliteCognitionEvidenceGapStore['read']>>) => boolean;
     },
   ) {}
 
@@ -155,6 +156,7 @@ export class ExternalEvidenceSearchCommand implements ExternalEvidenceExecutionA
       execution === null
     )
       throw new Error('EXTERNAL_SEARCH_EXECUTION_STALE');
+    if (plan.acceptance?.mode === 'PUBLIC_ENVELOPE' && !this.dependencies.publicQueryCurrent?.(plan, gap)) throw new Error('PUBLIC_SEARCH_BASIS_STALE');
     if (
       purpose === 'SEARCH' &&
       this.dependencies.repository.circuitBlocked(execution.credentialRef, operation.quotaPoolRef, operation.destinationFingerprint, nowMs)

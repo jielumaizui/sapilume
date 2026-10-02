@@ -273,7 +273,8 @@ export interface CognitionTargetSpanRef {
  */
 export type CognitionPermissionSnapshot =
   | {
-      readonly contractVersion: 2;
+      readonly contractVersion: 2 | 3;
+      readonly inputPermissions?: readonly import('../data-lifecycle/model-input-permission.js').ModelInputPermission[] | undefined;
       readonly permissionId: string;
       readonly permissionGeneration: number;
       readonly permissionScope: DataUseScope;

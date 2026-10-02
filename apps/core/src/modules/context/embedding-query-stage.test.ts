@@ -84,7 +84,7 @@ describe('Embedding Query exact-purpose stage', () => {
     });
   }
 
-  function grantQuery(purpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION' = 'EMBEDDING_QUERY') {
+  function grantQuery(purpose: 'EMBEDDING_QUERY' | 'EVOLUTION_EVALUATION' = 'EMBEDDING_QUERY', source?: string) {
     return dataLifecycle.grantUse({
       useKind: 'MODEL_PROCESSING',
       userId: 'user-1',
@@ -95,9 +95,27 @@ describe('Embedding Query exact-purpose stage', () => {
         modelRole: 'EMBEDDING',
         modelPurpose: purpose,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
+        ...(source === undefined ? {} : { source }),
       }),
     });
   }
+
+  it('uses a Source grant for its exact query and blocks an outside Source and a revoked physical send', async () => {
+    const grant = grantQuery('EMBEDDING_QUERY', 'source-1');
+    const request = { queryText: 'selected exact source query', sourceIds: ['source-1'], deadlineMs: Date.now() + 1000, signal: new AbortController().signal };
+    expect((await stage().prepare(request)).state).toBe('USED');
+    expect((await stage().prepare({ ...request, sourceIds: ['source-2'] })).state).toBe('DISABLED_PERMISSION');
+    expect(embed).toHaveBeenCalledTimes(1);
+    const sent = vi.fn();
+    embed.mockImplementationOnce(async (_text, options) => {
+      dataLifecycle.revokeGrant(grant.permissionId);
+      await options.attempt!.beforeSend();
+      sent();
+      return Float32Array.from([1, 0]);
+    });
+    expect((await stage().prepare(request)).state).toBe('DISABLED_FAILURE');
+    expect(sent).not.toHaveBeenCalled();
+  });
 
   it('sends zero query bytes without the separate exact QUERY grant', async () => {
     await expect(

@@ -18,7 +18,7 @@ test('configures a synthetic Tavily key and separate approval without exposing a
 
   await setup.getByRole('textbox', { name: /In your own words, approve/u }).fill('I approve public evidence queries to Tavily for my exact requests.');
   await setup.getByRole('button', { name: 'Save separate authorization' }).click();
-  await expect(setup.getByText('Local authorization recorded; no request is sent until an eligible plan is explicitly started.')).toBeVisible();
+  await expect(setup.getByText('Authorization saved. Start exact queries explicitly.', { exact: false })).toBeVisible();
   await expect(setup.getByText('Saving this setup does not send a request.', { exact: false })).toBeVisible();
   await expect(setup.getByRole('button', { name: /Search now|Fetch now/u })).toHaveCount(0);
   await expectNoSeriousAccessibilityViolations(page, 'P5 external search local setup');

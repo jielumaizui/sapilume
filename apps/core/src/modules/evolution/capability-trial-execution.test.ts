@@ -212,6 +212,12 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('prote
     expect(f.requests).toHaveLength(1);
     expect(db.get('SELECT count(*) AS count FROM ev_model_attempts WHERE action_execution_id = ?', id)).toEqual({ count: 0 });
     expect(work.claimDue(Date.now(), 1)).toEqual([]);
+    for (let pause = 0; pause < 3; pause += 1) {
+      db.run('UPDATE ac_executions SET due_at_ms = 0 WHERE execution_id = ?', id);
+      await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
+      expect(db.all('SELECT state, attempt_no FROM ac_execution_steps WHERE execution_id = ?', id)).toEqual([{ state: 'READY', attempt_no: 1 }]);
+      expect(f.requests).toHaveLength(1);
+    }
     const previousDay = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
     db.run('UPDATE ev_programme SET budget_day = ?', previousDay);
     db.run('UPDATE ac_executions SET due_at_ms = 0 WHERE execution_id = ?', id);

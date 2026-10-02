@@ -352,8 +352,8 @@ export class SqliteContextRepository implements ContextRepository {
          evaluated_at_ms, created_at_ms, expires_at_ms, evidence_answer_state,
          evidence_answer_reason_code, evidence_qualification_id,
          evidence_binding_digest, evidence_retrieval_mode, evidence_permission_id,
-         evidence_permission_generation
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         evidence_permission_generation, evidence_input_permissions_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       prepared.packId,
       prepared.packIdentity,
       prepared.requestIdentity,
@@ -380,6 +380,7 @@ export class SqliteContextRepository implements ContextRepository {
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.retrievalMode,
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.permissionId,
       evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' ? null : evidenceAnswer.permissionGeneration,
+      evidenceAnswer.kind === 'EVIDENCE_LIST_ONLY' || evidenceAnswer.inputPermissions === undefined ? null : JSON.stringify(evidenceAnswer.inputPermissions),
     );
     persistDecisionSupportFrame(this.db, prepared);
     if (prepared.selectionFrame !== undefined) {

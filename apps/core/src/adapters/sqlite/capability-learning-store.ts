@@ -1,20 +1,23 @@
-import { SqliteCapabilityTrainingArtifacts } from './capability-training-artifacts.js';
-import { decodeCapabilityLearningRow, type CapabilityLearningRow } from './capability-learning-row.js';
-import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
-import { capabilityContentPinnedSql } from './capability-content-pins.js';
 import { createHash, randomUUID } from 'node:crypto';
+import { CAPABILITY_COMPUTATION_BUDGET } from '../../modules/action/action-method-port.js';
+import type { CapabilityLearningRepository, LearningAttempt, LearningPermit } from '../../modules/evolution/capability-learning-contract.js';
+import { type CapabilityRevision, CapabilityRevisionSchema, capabilityDigest } from '../../modules/evolution/capability-revision.js';
+import { evolutionBudgetWaitReason } from '../../modules/evolution/evolution-model-attempt-persistence-contract.js';
+import { canonicalJson, canonicalJsonScj1 } from '../../support/canonical-json.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import type { SqliteActionExecutionStore } from './action-execution-store.js';
+import { capabilityContentPinnedSql } from './capability-content-pins.js';
+import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
+import { type CapabilityLearningRow, decodeCapabilityLearningRow } from './capability-learning-row.js';
+import { SqliteCapabilityProductChanges } from './capability-product-changes.js';
+import { SqliteCapabilityTrainingArtifacts } from './capability-training-artifacts.js';
 import type { SqliteDatabase } from './database.js';
 import type { SqliteEvolutionRepository } from './evolution-repository.js';
-import type { SqliteActionExecutionStore } from './action-execution-store.js';
-import type { CapabilityLearningRepository, LearningAttempt, LearningPermit } from '../../modules/evolution/capability-learning-contract.js';
-import { capabilityDigest, CapabilityRevisionSchema, type CapabilityRevision } from '../../modules/evolution/capability-revision.js';
-import { CAPABILITY_COMPUTATION_BUDGET } from '../../modules/action/action-method-port.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import { canonicalJson, canonicalJsonScj1 } from '../../support/canonical-json.js';
 
 /** EV's capability content and learning subject use its existing programme, work and billing owners. */
 export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtifacts implements CapabilityLearningRepository {
   readonly modelAttempts;
+  readonly productChanges;
   constructor(
     db: SqliteDatabase,
     private readonly evolution: SqliteEvolutionRepository,
@@ -22,6 +25,7 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
   ) {
     super(db);
     this.modelAttempts = evolution;
+    this.productChanges = new SqliteCapabilityProductChanges(db, evolution);
   }
   transact<T>(work: () => T): T {
     return this.db.transaction(work);
@@ -33,6 +37,17 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
   }
   programme(userId: string): string {
     return this.evolution.findProgramme(userId)?.programmeId ?? this.evolution.createProgramme(userId, randomUUID(), Date.now()).programmeId;
+  }
+  hasActiveLearning(userId: string): boolean {
+    return (
+      this.db.get(
+        `SELECT 1 FROM ev_learning_attempts AS learning
+      LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = learning.evaluation_id
+      WHERE learning.user_id = ? AND (learning.state IN ('BUILDING','TRAINING','INTERRUPTED_UNKNOWN')
+        OR (learning.state = 'PREVIEW_READY' AND evaluation.state IN ('PROPOSING','QUEUED','RUNNING'))) LIMIT 1`,
+        userId,
+      ) !== undefined
+    );
   }
   findRequest(userId: string, callerKey: string, requestId: string): LearningAttempt | null {
     const row = this.db.get<CapabilityLearningRow>(
@@ -113,10 +128,7 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
           canonicalJsonScj1(previous.lineageRefs) !== canonicalJsonScj1(input.lineageRefs)
     )
       throw new Error('CAPABILITY_LEARNING_ROOT_INVALID');
-    if (
-      this.db.get("SELECT 1 FROM ev_learning_attempts WHERE user_id = ? AND state IN ('BUILDING','TRAINING','INTERRUPTED_UNKNOWN')", input.userId) !== undefined
-    )
-      throw new Error('CAPABILITY_LEARNING_BUSY');
+    if (this.hasActiveLearning(input.userId)) throw new Error('CAPABILITY_LEARNING_BUSY');
     this.db.run(
       `INSERT INTO ev_learning_attempts (learning_attempt_id, programme_id, user_id, problem_id, caller_key, request_id,
       payload_digest, input_cut_json, input_cut_digest, lineage_refs_json, model_snapshot_json, permission_id, permission_generation,
@@ -191,6 +203,7 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
   }
   protocolCurrent(evaluationId: string | null, nowMs: number): boolean {
     if (evaluationId === null) return true;
+    if (this.evolution.capabilityProtocol(evaluationId)?.schemaVersion !== this.evolution.capabilitySchemaVersion()) return false;
     return (
       this.db.get(
         `SELECT 1 FROM ev_evaluations WHERE evaluation_id = ? AND valid_until_ms > ?
@@ -254,6 +267,7 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
   }
   reclaimExpiredHistory(nowMs: number): number {
     return this.transact(() => {
+      const retiredProductChanges = this.productChanges.retire(nowMs);
       const retired = this.db.get<{ evaluation_id: string; reason_code: string }>(
         `SELECT learning.evaluation_id,
         CASE WHEN learning.state = 'CANCELLED' THEN 'USER_CANCELLED' WHEN evaluation.valid_until_ms <= ?
@@ -310,7 +324,7 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
           row.learning_attempt_id,
         );
       }
-      return rows.length;
+      return rows.length + retiredProductChanges;
     });
   }
   claim(nowMs: number): OwnerWorkClaim | null {
@@ -318,11 +332,15 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
       const expired = this.db.all<{ learning_attempt_id: string; evaluation_id: string; reason_code: string }>(
         `SELECT learning.learning_attempt_id, learning.evaluation_id,
         CASE WHEN evaluation.valid_until_ms <= ? THEN 'CAPABILITY_PROTOCOL_EXPIRED'
+          WHEN json_extract(protocol.protocol_json,'$.schemaVersion') IS NOT
+            (SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1) THEN 'CAPABILITY_SCHEMA_CHANGED'
           ELSE COALESCE(json_extract(evaluation.result_json,'$.reasonCode'),'CAPABILITY_EPISODE_CHANGED') END AS reason_code
         FROM ev_learning_attempts AS learning JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = learning.evaluation_id
+        LEFT JOIN ev_capability_protocols AS protocol ON protocol.evaluation_id = evaluation.evaluation_id
         WHERE learning.state = 'BUILDING' AND NOT EXISTS (SELECT 1 FROM ev_work WHERE learning_attempt_id =
           learning.learning_attempt_id AND state = 'CLAIMED')
-          AND (evaluation.valid_until_ms <= ? OR evaluation.state = 'INVALIDATED' OR EXISTS (
+          AND (evaluation.valid_until_ms <= ? OR evaluation.state = 'INVALIDATED' OR
+            json_extract(protocol.protocol_json,'$.schemaVersion') IS NOT (SELECT schema_version FROM sl_schema_metadata WHERE metadata_id = 1) OR EXISTS (
             SELECT 1 FROM ev_dependencies AS dependency LEFT JOIN cg_problem_episodes AS episode ON episode.episode_id =
               dependency.ref_id
             WHERE dependency.evaluation_id = evaluation.evaluation_id AND dependency.owner = 'CG' AND dependency.ref_kind = 'EPISODE'
@@ -427,6 +445,13 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
       attempt.learningAttemptId,
     );
     this.evolution.endCapabilityEvaluation(attempt.evaluationId, state === 'REJECTED' && code === 'NO_NEW_CAPABILITY' ? 'NO_CANDIDATE' : 'INSUFFICIENT', code);
+    if (code === 'REQUIRES_PRODUCT_CHANGE')
+      this.db.run(
+        `UPDATE ev_evaluations SET
+      result_json = json_set(result_json,'$.learningAttemptId',?) WHERE evaluation_id = ?`,
+        attempt.learningAttemptId,
+        attempt.evaluationId,
+      );
     this.db.run(
       `UPDATE ev_work SET state = ?, claim_token = NULL, lease_until_ms = NULL WHERE work_id = ?`,
       state === 'REJECTED' ? 'COMPLETED' : 'FAILED',
@@ -437,6 +462,11 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
     this.transact(() => {
       const attempt = this.forClaim(claim);
       if (attempt === null) return;
+      const wait = evolutionBudgetWaitReason(code);
+      if (wait !== null) {
+        this.evolution.deferModelStep(claim.workId, claim.claimToken, wait, Date.now());
+        return;
+      }
       this.db.run(
         `UPDATE ev_model_attempts SET state = CASE WHEN state = 'SENT' THEN 'UNKNOWN' ELSE 'FAILED' END, error_code = ?, settled_at_ms = ? WHERE
         work_id = ? AND state IN ('RESERVED','SENT')`,
@@ -461,7 +491,7 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
       `INSERT INTO ev_candidates (candidate_id, programme_id, parent_candidate_id, target, bundle_json, payload_digest,
       training_evaluation_id, learning_attempt_id, prediction_json, rationale_code, binding_json, producer_version, created_at_ms,
         proposal_expires_at_ms)
-      VALUES (?, ?, ?, 'TASK_CAPABILITY_V1', ?, ?, NULL, ?, '{}', 'GENERATED_UNQUALIFIED', ?, 'CAPABILITY_BUILD_V2', ?, ?)`,
+      VALUES (?, ?, ?, 'TASK_CAPABILITY_V1', ?, ?, NULL, ?, '{}', 'GENERATED_UNQUALIFIED', ?, 'CAPABILITY_BUILD_V3', ?, ?)`,
       revision.revisionId,
       attempt.programmeId,
       revision.parentRevisionId,
@@ -701,6 +731,7 @@ export class SqliteCapabilityLearningStore extends SqliteCapabilityTrainingArtif
       );
       const executionIds: string[] = [];
       for (const attempt of attempts) {
+        this.productChanges.clear(attempt.candidate_id);
         executionIds.push(...this.trialExecutionIds(this.find(attempt.learning_attempt_id)?.evaluationId ?? null));
         this.evolution.endCapabilityEvaluation(this.find(attempt.learning_attempt_id)?.evaluationId ?? null, 'INVALIDATED', 'SOURCE_DELETED');
         if (attempt.execution_id !== null) this.actions.invalidateExperimental(attempt.execution_id, 'SOURCE_DELETED');

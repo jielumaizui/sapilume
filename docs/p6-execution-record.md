@@ -1,12 +1,13 @@
 # P6 施工执行记录
 
-> 当前执行投影：`P6_04_IMPLEMENTED / P6_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0057 / CONNECTOR_V16`
+> 当前执行投影：`P6_05_IMPLEMENTED / P6_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0058 / CONNECTOR_V16`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_04_IMPLEMENTED","nextSlice":"P6_05_NOT_STARTED","migrationRange":"0001-0057","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_05_IMPLEMENTED","nextSlice":"P6_06_NOT_STARTED","migrationRange":"0001-0058","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
-状态：`P6_04_IMPLEMENTED / P6_05_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+状态：`P6_05_IMPLEMENTED / P6_06_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+
 
 ## P6-02A 开工边界（2026-10-02）
 
@@ -415,3 +416,160 @@ M08原隔离runner三项再次杀死；无新增mutant集合或证明平台。D1
 本片只读核对当前安装数据generation中的模型profile配置元数据：现役SQLite查询结果为[]；没有读取credential或Source正文，也没有修改当前安装。真实provider token/费用/质量对照为EVIDENCE_UNAVAILABLE，合成usage不能证明节省。工程机制和本地质量/召回/延迟门完成，据计划§18.4继续后继机制；本片IMPLEMENTED不声明优化收益、P6_CAPABILITY_VALIDATED或真实用户帮助。
 
 下一片P6-05补完整AutonomyEnvelope、真实六Agent历史位置核对、readiness/公开求证和维护链；P6-06/07未开始。14自然日/100独立任务、实际模型学习收益和Windows未取得；Windows按用户许可省略。主产品树及P5历史候选不变，未push/cutover/release。
+
+## P6-05 开工边界（2026-10-02）
+
+输入产品`d4ad657af7f6fffd74d5c4e2461028d81f573c78`/tree`1e5e4e918ecff12c47419b508628cd0e75794e5e`；蓝图`b0a0fc02c540f48b5929e0c4cc0cec2d07aacdee`/tree`08a15738edfca671001b0ca2bc8b4a8ea766cc5e`。04跨仓standing46 PASS/1 Windows条件SKIP，335项checksum通过，施工前两仓干净；主产品HEAD仍`64fb3b0d`，未触及其源码。当前实际schema0057/Connector16。
+
+本片按计划§10顺序：在原UC mode/配置owner补完整一次选择包络及DL exact grants、原费用事实上的日额度交集与合格自动激活；核对六Agent多个真实历史来源/保真范围及exact episode回填，空历史baseline保持；原CG terminal通过新generation新未发送operation恢复，不重发旧unknown；PUBLIC_ENVELOPE沿原SE search/fetch与causal-root预算；依赖失效/保护清理/产品变更提案及backup/restore/portable串联。关联T08/T09/T10、P4/P5 EV与既有history/search及M09恢复；完整根门仍留07。D16旧enabled writer已在02B删除，本片复验canLearn/canUseValidated与pause；D17旧terminal复活/无目标反思必须归零。没有consumer前不分配migration，不造新通用scheduler/费用账本或可写用户源码入口。
+
+### 一次设置与实际授权（施工中，非切片出口）
+
+在原`uc.autonomy.policy`中保存完整范围，并通过原EV configure命令的同一事务协调模式、额度、所选模型的exact role/purpose/profile generation/destination/content grants、programme分析授权及Agent选择。首次引导与设置页复用原模型配置、合成smoke和激活卡片；升级用户在明确确认前不获得新用途。旧P5具体关闭选择不变，学习暂停保留独立的已验证使用选择。取消选择的Agent经原gateway处理停用，错误或过期范围整体回滚。
+
+本组实际Core/HTTP与UC/DL/EV关联测试：5文件20 PASS；新设置及既有P5设置界面：2文件10 PASS。Core生产/测试strict类型通过。最终启动静态图142,480 bytes gzip，原门限143,360未改变。关联检查发现旧role-purpose测试清单漏列已有P6 consumer用途，已按现役catalog同步。源码质量按本组27文件检查通过；随后UI依赖lint发现的两个闭包问题已共同修正，新生产文件lint及相关界面重验通过。上述仅覆盖本组，未运行P6全量门禁。
+
+尚无P6-05完成提交或standing推进，仍以C5/B6为最近完成候选。
+
+### 学习额度与包络派生激活（施工中，非切片出口）
+
+0058原位扩展EV programme/物理调用与Action步骤。远程transport把实际序列化请求的输入估算和输出硬限交给原attempt observer，在发送前原子预留，返回后用provider usage结算。缺usage保留预留，旧未知费用不迁成零；重复结算被原owner拒绝，已花调用不退款。学习额度按UC选择与更严EV调用限交集，普通主动任务继续自己的预算，页面分开显示额度占用和实际token，金额未知。纯计算在原Action步骤预留有界deadline并结算实际child耗时，异常未知保留额度；不复制通用费用账本。
+
+预算等待复用同一未发送READY步骤，不消耗实际重试；恢复嵌套步骤也不复制已完成节点。配置不足等待显式配置事件，耗尽等待下一UTC窗口，回拨时钟不重置额度。原configureProgramme唤醒匹配学习/评价等待工作，人工暂停不被日期变化解除。原Action claim和EV model methods按职责移到同一adapter继承链，旧文件里的被替代方法已删除。
+
+相关额度门6文件59项：57项先通过，另两项真实Action纯计算测试因src/dist Error构造器身份不同改为校验真实错误码/理由后2项通过。原model/quota生产及测试strict类型通过；当时54源码质量检查无问题。本地多次等待是机制证明，不是自然日证据。
+
+原EV scanner从三独立episode形成的READY gap进入原CapabilityLearning入口，caller为AUTONOMY、request按gap/generation去重；没有完整明确UC包络、范围不匹配、模型用途不匹配、暂停或已有未结束后台学习时不创建新尝试。既有更宽DL grant不能扩用户选择。实际builder和Action训练沿原work/permit/费用owner完成，自动触发关联Core/HTTP/预算门3文件17项通过；设置用量UI3项通过。
+
+原CapabilityEvaluationWork在全门QUALIFIED结算后调用同一EV激活事务；原UC审批owner保存AUTONOMY_ENVELOPE_DERIVATION及实际包络revision/digest和DL用途引用，不写USER_APPROVAL、不改P5包络。合格使用在学习暂停后保留。首次slot不存在的问题与历史迁移分母清单遗漏已共同修复，自动/人工激活、完整回滚、幂等及P5历史迁移门2文件7项通过。这里使用明确标注的synthetic qualification owner fixture，不代签真实L2或自动学习收益。
+
+可信任务类别/适用范围下的自动调用、readiness恢复、六Agent实际位置核对与历史episode回填、PUBLIC_ENVELOPE求证、单问额度和维护/恢复仍为本片未闭合项。不得凭相同JSON形状把任意问题静默交给某个能力；普通未知类别AUTO仍baseline。当前没有真实P6 provider/收益/连续使用回执。
+
+### 原生适用类别、就绪恢复与物理费用根因修复（施工中）
+
+第35—37次上下文工作沿原owner实施。第36次已全量复读P6设计786行、实施计划734行及CONTEXT773行；当前完成投影仍为C5/B6，0058和本节均未形成P6-05出口。
+
+原ProblemThread保存可信GENERAL/CHANGE_EXPLANATION_V1类别；只有Workshop明确输入能选择已实施变化分析类别，native输入不能伪造。AUTO使用同时检查类别、schema、当前资格、UC选择和Source血缘；未知类别继续baseline。Core/native/HTTP三文件33项和相关界面8项通过，仅覆盖工程合成输入。
+
+原cg_owner_state保存有界、事件驱动的readiness扫描游标，不新增queue。旧blocked_model_setup/blocked_permission保持terminal，在新profile/grant generation上为未处理subject创建一条新未发送operation，引用旧阻塞；未知已发送请求不重发。每页20，扫描完成后无变化静默；pause和restore清除待恢复扫描。FILE/STREAM × MODEL/PERMISSION × ALL/SOURCE_SET八格均通过，重复十次通知只产生一次恢复。旧coverage holes和terminal状态保持。
+
+查出纯计算的协议成本和Action本身预算仍从成功artifact汇总，丢失“child已花费、artifact写入失败”的真实费用。删除ActionMethodPort.elapsedMs及TRAIN/EVALUATE各自artifact求和入口，统一在原Action步骤读取已结算耗时或未知预留。原EV协议成本和使用量沿同一事实读取。0058从原TASK/TRAIN/EVALUATE事实和root/nested manifest补旧计算占用，已知token保留实值、未知不变为零，迁移失败整体回滚；临时表当次删除。相关原owner九文件50项通过；新增迁移/真实child持久化失败与unknown占用两文件10项通过，测试strict类型通过。日志为`/tmp/sapilume-p6-05-cost-cohort-36.log`、`/tmp/sapilume-p6-05-cost-adverse-fixed-36.log`及相应types日志。
+
+### 实际模型输入来源范围（施工中）
+
+首次设置写逐Source的MODEL_PROCESSING grant，原CG和Action解析器却请求Source ANY，导致选定来源不能运行。CG现从实际target/context及召回认知BASIS完整血缘冻结每个原DL grant引用；未许可召回条目不进入请求。发送及写回前重查完整cut、原profile/grant generation与当前UC来源选择；历史v2 preparation仍沿原引用核对，不获得新授权。readiness同时投影实际可用的逐Source许可，范围/Agent选择也进入generation身份。
+
+明确重新设置来源范围时，在原共享事务中撤回同用途/同profile和目的地上被替换的来源许可，保留新范围内原exact grant及未选择的其他用途，避免宽许可与exact许可重叠。旧P5选择不被设置打开。实际Core纵链验证选定Source发送并提交、范围外零发送、旧宽许可重新出现仍受UC范围约束。首轮8文件84 PASS/19既有条件SKIP/3恢复FAIL与两处测试types错误均保留；恢复根因为metadata仍写57，已改原当前分母58并完整复验。新合成响应另因USER类别不接受OperationalLearning导致结构修复，改为精确引用的允许WorldClaim后完整相关5文件51 PASS/18平台条件SKIP、types和15生产文件lint通过。日志`/tmp/sapilume-p6-05-source-scope-closed-tests-37.log`、`source-scope-closed-types-37.log`、`source-scope-closed-lint-37.log`；19源码质量无超限。SKIP不能代签平台。
+
+Action在构造实际请求后按TASK currentRefs或EVALUATE受保护case的真实Source及血缘检查同一DL引用；纯合成case不伪造Source身份。Workshop Context的原输入span限制继续执行。删除原全来源解析路径，保留撤权后的已接受单步有界排空。实际任务、生命周期、保护评价、gap学习与首次设置5文件46项通过、测试strict类型通过，6个生产文件质量通过；日志`/tmp/sapilume-p6-05-action-source-scope-cohort-37.log`及types日志。能力builder及其训练材料/库元数据的完整来源cut仍待同根修复，其他实际模型用途继续纳入关联审核。
+
+已通过原install-layout resolver及本机realpath只读核对六个当前根：Codex `/Users/zhuwei/.codex`，Claude Code `/Users/zhuwei/.claude`，OpenCode配置 `/Users/zhuwei/.config/opencode`，Hermes `/Users/zhuwei/.hermes`，Cline `/Users/zhuwei/.cline`，OpenClaw `/Users/zhuwei/.openclaw`。CLI入口均存在；本机版本Codex0.147.0、Claude2.1.283、OpenClaw2026.8.1、OpenCode1.18.33、Cline3.0.15、Hermes0.20.6(2026.8.27)已输出；Hermes原生安装目录为`/Users/zhuwei/.hermes/hermes-agent`。这只是路径与版本元数据，尚未将配置目录冒充历史正文位置，也未声称六Agent原始范围回填完成；活动/归档及公开export/SDK对象继续核对。
+
+本片仍在施工；历史episode、公开求证、单问额度、维护与产品变更提案、T08总串联及M09恢复反例尚未闭合。未运行完整根门，未push/cutover/release；真实provider与连续使用/20%收益仍未取得。
+
+
+### 第38次上下文：实际输入范围与原生历史路径继续施工
+
+能力builder按目标、实际TRAINING输入及USER训练反馈、获准初始能力库的完整Source cut检查原DL grant；隐藏验证/确认label不进入模型输入。B臂只读当前case及获准相同初始库。完整授权引用进入原ev_dependencies，不建第二账本；发现reserveModelAttempt只从work取evaluation_id、遗漏learning绑定的evaluation_id，已在原查询用COALESCE修复，并保留learning代表授权字段。首轮4文件39 PASS/1 FAIL；根修后2文件23 PASS，训练反馈的独立许可撤销能失效原评价，隐藏Source许可不被pin。此前builder关联6文件38 PASS/1测试列名错误、修正后2文件14 PASS均保留；新查询修复日志为`/tmp/sapilume-p6-05-input-grant-pins-fixed-tests-38.log`。测试strict类型通过。
+
+TaskQuery、查询embedding、rerank、Evidence QA删除原仅Source ANY的授权解析；按实际query及有界业务输入Source取得许可。Source/UC metadata沿原owner读取；每次物理send（含transport repair）重查整个grant cut。Source IDs和许可refs留在本地，不加入远程业务payload。QA只pin实际发送的最多100个精确quote；原device-local Context pack保存完整授权refs，缓存/最终提交重查；restore依原分类丢弃该device-local缓存。原vector worker校验函数移动到context-vector-query-access，删除旧定义，仍核对同profile/purpose的完整许可。未更改全量向量索引分母；缺少原完整INDEX用途授权时，仍明确停用可选向量路径并保留本地检索，不暗授全来源权限。
+
+新增关联反例覆盖query/候选或证据两个不同Source许可、范围外零发送、物理send前撤权、当前QA结果撤权失效、远程payload不泄漏Source/permission identity。关联13文件126 PASS，Core build及测试strict类型通过；25生产文件biome lint通过，scoped源码质量无超限。首轮build的7处同根类型错误（一个漏传metadata port、readonly数组wire/receipt）已完整汇总并修复；eslint调用因工具不存在EXIT254，使用根package指定的biome lint复验EXIT0，未记为产品故障。日志`/tmp/sapilume-p6-05-context-source-cut-cohort-38.log`、`context-source-cut-types-38.log`、`context-source-cut-lint-fixed-38.log`及`context-source-cut-closed-build-38.log`。未跑完整根门。
+
+本机历史位置按现役reader与公开接口核对，不按目录中文件数量猜测：
+
+- Codex活动`/Users/zhuwei/.codex/sessions`有671个JSONL，归档`/Users/zhuwei/.codex/archived_sessions`有3个；原reader同时覆盖这两种native raw range。
+- Claude Code当前`/Users/zhuwei/.claude/projects`，元数据扫描3目录/4 JSONL；读取仍按native session、角色和range。
+- OpenCode公开`session list --format json`返回1个session；公开`db path`指出`/Users/zhuwei/.local/share/opencode/opencode.db`，配置根`.config/opencode`不是历史根；生产reader只调用公开list/export，没有打开私有DB。
+- Hermes在当前HERMES_HOME `.hermes`的公开`sessions export -`返回141个session records；只输出数量/字段metadata，不输出或另存原始正文。生产沿公开export，不读取state.db。
+- Cline公开manifest位置为`.cline/data/sessions/<nativeId>/<nativeId>.json`，15份manifest指向15份现存的精确messages_path，总578657字节，均在sessions根内。先前按manifest.json猜测所得0为错误检查方法，已废弃；实际原reader合同无须变更。
+- OpenClaw公开`sessions --json --all-agents --limit all`返回4个session、hasMore=false；当前公开store metadata指向`.openclaw/agents/main/agent/openclaw-agent.sqlite`。旧`.openclaw/agents/*/sessions`没有JSONL不能推出无历史。生产只走官方session-transcript-runtime公开SDK，未直接打开该DB。
+
+这些是当前native位置与公开输出事实，不等于产品已摄入所有真实历史或已有完整episode；原始缺事实不得补猜，压缩候选仍需逐Agent/range明确确认。本片其余历史episode/readiness总链、PUBLIC_ENVELOPE、提问额度、维护/产品变更出口、T08/M09仍继续施工。当前完成投影仍C5/B6，0058未提交。
+
+
+### 第39—40次上下文：公开求证与原生历史保真度
+
+P6-05仍IN_PROGRESS、未提交；当前完成候选仍C5/B6。第40次已按约定全量重读P6设计786行、实施计划734行及CONTEXT773行。
+
+公开求证在原UC/DL/CG/SE链加入用户明确选择的公开WEB或exact公开span；每个实际query术语绑定原quote字符范围，不用模型去敏判断公开性。v2 query plan带EXACT_USER_QUERY或PUBLIC_ENVELOPE接受事实，历史v1不可变bytes/digest保留。S3/S6/S9检查点与设置/启动补扫复用原计划及search owner；混合私有basis、授权代次变化、预算或Source删除阻止新发送。source delete清除含复制术语的计划及后继，并由原触发器失效搜索。proof最大4096 bytes，沿原8192-byte plan限额，不扩大正文容量。设置页面按原Sources/SourceDetail分页选择exact quote，公开求证默认关闭。
+
+单causal root两次send-intent直接汇总原SE操作事实，换gap/credential/profile不重置；额度竞态在原持久send-intent事务内拒绝第三次。主动问题日上限0/1与原session/24h/7d更严预算取交集。关联6文件98项通过，日志`/tmp/sapilume-p6-05-root-quota-question-fixed-tests-39.log`；4生产文件lint通过，SQL长行修正后第40次scoped源码质量复验无问题。
+
+公开包络关联8文件53项通过，另新增历史v1 digest与超4096-byte proof两反例在同文件6项通过；Core实际链唯一计划/一次合成搜索、撤回前零发送、后继proof一致、删源清术语且FK完整。界面4文件19项、Core测试strict类型、CC strict类型及17生产文件lint通过；第40次生产scoped源码质量无问题。主要日志`/tmp/sapilume-p6-05-public-envelope-cohort-closed-39.log`、`public-envelope-byte-legacy-tests-39.log`、`public-envelope-ui-cohort-final-39.log`、`public-envelope-progress-build-39.log`。首次build6处wiring错误、一次旧空公开span校验错误及新增夹具类型错误均完整收集后根修；没有把首次失败改成PASS。
+
+六Agent位置继续由实际reader/公开接口核验，不打开私有聊天DB、不改安装、不摄入用户正文或另存raw body。OpenCode公开export实际1 session/2正常turn，Cline exact messages_path实际2正常turn。OpenClaw公开四session全分母：main SDK26 events形成12 COMPLETE turn，dashboard仅header形成0 turn；两个cron identity公开SDK未返回可读delta，保持OPENCLAW_TRANSCRIPT_UNAVAILABLE，不能用旧JSONL目录为空推断无历史。Hermes公开export141 records；sampled最新三session缺compacted message及可绑定原turn identity，现役reader诚实保留HERMES_EXPORT_OMITS_COMPACTED_MESSAGES/HERMES_EXPORT_TURN_ID_UNCORRELATED holes，未用压缩候选自动替代。
+
+Codex原reader列674 session（671活动+3归档）；两个稳定sample共54 turn，其中13 COMPLETE，其余因同turn多USER/ASSISTANT正文无法完整映射保持PARTIAL。Claude原projects reader四session；两个sample共53 turn：7 COMPLETE，其余PROMPT_ID_UNAVAILABLE、VISIBLE_TEXT_UNAVAILABLE或ASSISTANT_NOT_TERMINAL。上述只证明具体位置和sample fidelity，不声称全真实历史完整摄入或形成合资格历史episode。原始缺失不补猜，压缩确认边界保留。
+
+第40次完整来源cut审核又确认P5复盘、问句、外部证据相关性及EV preview/proposal还有旧全来源许可假设。先完整收集这一关联问题组，再在原owner逐一替换。公开包络UI bundle/E2E、历史episode/readiness总链、维护/产品变更出口及T08/M09仍未完成。全量根门留P6-07；真实provider配置为空，模型收益及自然14天使用继续EVIDENCE_UNAVAILABLE，未push/cutover/release。
+
+
+### 第41—44次上下文：历史经历、产品变更出口与维护闭合
+
+第44次按约定全量重读P6设计786行、实施计划734行与CONTEXT773行。产品parent仍C5、蓝图输入仍B6；以下为同一P6-05工作树的关联工程事实，不合并为真实能力或平台收益。
+
+P5复盘/问句、外部证据相关性及EV preview/proposal删除旧全来源许可假设，以实际target、回答、normative BASIS及WEB输入完整冻结DL grant。每次物理send重查，已接受单步按原撤权边界结算。关联复盘7项、EV/CT集合105 PASS/18既有平台条件SKIP；第一次53/55的两处夹具期望错误完整保留并在同owner复验。
+
+Source原始历史保存exact range身份和不可变fidelity；只有完整原始范围形成历史episode。CG在其原coverage CLOSE事务后的有界扫描中读取exact USER目标、明确处理与独立USER结果，缺事实继续未结算；无假Run/Action。重复回填与实时native身份去重，无语义自动合并。合成reader显式synthetic-history，不冒充本机真实Agent parser。相关128项通过；readiness相关191 PASS/40过滤SKIP，新增分页20/重启/删除覆盖。
+
+同native事件先由PARTIAL/COMPRESSED历史摄入、随后真实LIVE捕获时，SE原row保存live_observed_at_ms，正文/Source revision和历史fidelity不变。Ingress只继承原LIVE接受资格；历史row升级LIVE观察必须当前NEW_CONVERSATION_CAPTURE grant和exact payload/identity，撤权零升级。重复LIVE事件唤醒原AR pending请求，不新建queue；source cursor冲突只对同origin复查，跨origin transport cursor不改原正文。原生21项、Source capture6项、history10项与生命周期6项通过。初始12文件65项有2处Product adapter/portable边界错误，完整收齐后修复；未把首轮记全绿。
+
+REQUIRES_PRODUCT_CHANGE保存于原ev_candidates，包含exact证据、现役owner/consumer、最小合同、替换路径、样例和effect范围；没有能力body、执行或active资格。构建V3未知alias返回MODEL_OUTPUT_INVALID，原runner允许的有界修订保留。下载重新读原EV/SE事实，结果关联developmentVersion/outcome/summary/exact验证refs，使用原learning_source_refs生命周期；删源立即关闭读取并有界清复制正文，retention沿原维护。三个真实浏览器能力/提案场景PASS，Product/Problem UI7 PASS；Product/private portable/staging19 PASS。Core维护新schema58同时修portable所有现役reader上限；未以旧上限阻断当前合法archive。
+
+DL纯grant helper与DataEligibility类型移至原data-lifecycle-contract，删除服务旧定义并更新23实际import；浏览器不再静态引入Node crypto。Core build后按依赖顺序CC build通过；曾同时build造成Rollup缺Core文件为INVALID_PREREQUISITE，顺序重建通过，不记产品故障。
+
+维护冻结protocol加入actual schema版本，旧不可变protocol缺字段保持历史事实但不能取得当前资格。当前评价同时检查runtime/model/schema/selector/prompt；BUILDING旧schema在claim前INVALIDATED且不发送。已接受TASK/TRIAL单步仅允许普通版本变化排空，Source/delete/restore/取消继续即时拦截；后续步骤与新调用必须重检。实际QuickJS子进程后更换模型（save/smoke/activate）或schema，原步骤RESULT_COMMITTED、cursor推进、后续拒绝且没有最终Source。最初测试误用SUCCEEDED/COMPLETED及仅保存模型草稿均完整记录；最终6文件37 PASS，四套Core strict types PASS。
+
+T08串联8文件63 PASS/8平台条件SKIP：Action删源/撤权/stop、实际Core重启RESERVED/SENT、学习/保护评价真实backup恢复、portable staging/owner codec等；恢复提升epoch并清旧case/protocol/permit，费用及CONSUMED身份保留，旧网络effect不重发。quiescence6 PASS。M09在原隔离mutation runner中把旧blocked terminal改回received，基线通过、mutant被实际行为断言杀死，hash恢复；新增p6-autonomy-adverse入口纳入原root invariant链，不建设第二证明平台。
+
+一次设置真实浏览器选择模型/用途/4次日调用、自动学习/激活、暂停与reload，DL实际grant和UC包络一致；公开片段选择、独立授权及包络pin实际走通，没有搜索send。新设置两项PASS（含320px/200%字号与axe）；布局首次600px溢出由原grid自动最小宽度引起，改原轨道minmax(0,1fr)及select/legend尺寸后通过，未用隐藏溢出绕开。相关UI3文件11 PASS，首次引导/语言/路由3 PASS。P5搜索setup旧期望文案已跟随真实EXACT/PUBLIC选择更新；安装夹具曾加载旧development bundle，重建后验证，失败不当作当前代码成绩。
+
+P4/P5 EV37文件首次145 PASS/5迁移期望FAIL；五项都沿defaultMigrationsDir升级到当前库而仍断言0056，修原期望至0058，5文件17 PASS（含import graph2）。同根静态核对发现其他12文件14个旧升级数组期望，已完整列出后一起同步当前版本，历史定点迁移/失败回滚版本不改。初始本地命令错误用了不存在npm_execpath，未执行产品测试，改为实际锁定node/Vitest入口。
+
+236关联源码质量PASS、185生产lintPASS；新增mutation长行在同文件修正。CC最终初始gzip142494 bytes<=143360门限，未提高限额。相关SQL/metadata58、分类213 table/view及295 index/trigger保持；源文件format与diff检查沿实际切片路径，不运行完整根门。
+
+外部状态不变：实际provider配置为空，L2/L3模型实证、20% token收益、14自然日/100独立任务均EVIDENCE_UNAVAILABLE；六Agent真实位置/sample fidelity已经核清，但未摄入真实用户历史。Windows按用户允许省略；无push/cutover/release。
+
+
+### 第45次上下文：恢复与便携关联门收齐修复
+
+当前schema58的旧升级数组12文件首次24 PASS/2长度FAIL；另三处同类长度期望经完整核对后一起改为58。五个现役迁移文件11 PASS。历史定点升级、发布失败回滚和格式数字保持原语义，未批量替换历史版本。
+
+正式P2 restore首轮17文件152 PASS/3 FAIL/8平台条件SKIP；portable首轮34文件273 PASS/3 FAIL/40平台条件SKIP。收齐两组后确认四个独立失败：两组共用的架构测试读取旧user-control客户端、依赖旧readModelPublication声明文本，另为当前数据generation仍期望56和当前archive preview仍期望53。实际vector signal由现役model-profile-client透传，publication由Core同一deps解构传到原read model builder；未恢复旧路径或放宽行为断言。按实际owner更新测试，并保留publication传递断言。相关三文件56 PASS/10平台条件SKIP；正式关联门继续复验，首轮不能记PASS。
+
+本轮256源码质量零问题、256格式及185生产lint通过；仅覆盖实际05改动路径。完整根test/全量E2E/coverage/性能与平台门留07，遵循用户本轮切片约束。
+
+
+## P6-05 审核与本地工程退出（2026-10-03）
+
+本片在C5 `d4ad657af7f6fffd74d5c4e2461028d81f573c78`、B6 `b0a0fc02c540f48b5929e0c4cc0cec2d07aacdee`输入上完成T08/T09/T10关联机制。0058/Connector16，UC唯一包络、DL exact grants、原EV programme/attempt费用、原Action/CG/SE生命周期保持各自owner。完整根test、全量E2E、coverage、性能与平台门留P6-07，按用户本轮要求覆盖切片关联分母。
+
+### 最终关联退出集合
+
+| 分母 | 最终事实与日志 |
+| --- | --- |
+| P2 restore完整关联入口 | EXIT0；Core17文件155 PASS/8平台条件SKIP、UI23 PASS、浏览器1 PASS、13个实际mutant被杀；`/tmp/sapilume-p6-05-restore-gate-final-45.log` |
+| P2 portable完整关联入口 | EXIT0；Core34文件276 PASS/40平台条件SKIP、UI20 PASS、浏览器5 PASS、8个实际mutant被杀；bridge13 PASS/10平台SKIP、锁定工具链25 PASS/6平台SKIP；`/tmp/sapilume-p6-05-portable-gate-final-45.log` |
+| 新一次设置/公开范围浏览器 | 2 PASS，含320px/200%字号、axe、暂停/reload及exact公开许可；`/tmp/sapilume-p6-05-autonomy-browser-final-44.log`；该日志另一P5用例旧bundle失败，重建后的P5用例1 PASS独立见p5-search-browser-current-bundle日志 |
+| 首次引导/语言/路由、设置UI | 浏览器3 PASS，UI3文件11 PASS；onboarding-regression/settings-ui-final-44日志 |
+| 维护、已接受单步和失效 | 6文件37 PASS；`/tmp/sapilume-p6-05-maintenance-final-44.log` |
+| 删除/撤权/stop/恢复/portable串联 | 8文件63 PASS/8平台条件SKIP，quiescence6 PASS；t08/quiescence-44日志 |
+| 旧P4/P5 EV回归与当前schema消费者 | 首轮失败已收齐，按原owner修复后对应5文件17 PASS、旧升级length五文件11 PASS、restore/portable共用三文件56 PASS/10平台SKIP；不把首轮或重叠分母相加为全绿总数 |
+| M09 readiness恢复 | 原source adverse runner基线绿、旧terminal复活mutant被行为断言杀死，目标hash还原；readiness-m09-44日志 |
+| 最终build/types | 两个正式关联入口按原依赖顺序build/stable runtime；Core四套、Control Center及E2E strict types EXIT0；final-core/ui/browser-types-45日志 |
+| 格式、源码质量、生产lint | 实际259关联源码format与质量零问题、185生产lint PASS，diff无空白错误；final-quality-45/final-lint-45日志 |
+| 活动schema分类与启动体积 | 8分类测试PASS；213 table/view、295所属index/trigger；初始JavaScript gzip142494 bytes<=143360，原门未放宽 |
+
+相关首轮失败和根修保留在前文：旧升级/长度/preview分母、旧客户端位置和声明文本、grid最小宽度、安装测试旧bundle、错误测试状态/未激活模型草稿。没有以删除用例、跳过或提高阈值代替修复；平台条件SKIP不计平台验收。
+
+### 删除旧路径与保持的边界
+
+D16旧evolution.enabled写入口及停学习清active路径已在02B删除，本片按UC canLearn/canUseValidated、原行为策略读取及保护维护复验。D17旧blocked terminal重置、SENT_UNKNOWN重发及无目标反思均不成为生产入口；配置变化保存新generation、新未发送operation，旧终态/费用不改。全来源模型许可假设在CG/CT/EV/Action及相关P5 consumer按实际输入cut替换；服务中旧DataEligibility/grant helper定义已删除，23个真实import改用同一纯合同。拆出的原adapter方法原位置删除，不留双读/双写或fallback。旧协议、历史成绩、原始history fidelity、既有USER意愿按各owner保留。
+
+两类冷启动、pause/resume/revoke/delete不同语义、跨日额度/配置恢复、后台单问更严交集、保护性维护、提案导出及后续开发结果关联已覆盖实际本地consumer。六Agent实际history位置和sample fidelity已确认，只有完整原始范围才能形成历史episode；无真实用户历史摄入声明。公开query由明确公开span形成并保留原causal-root两次send-intent限制，不能由模型自称去敏扩大授权。portable只带候选/历史，exact backup恢复提升epoch；旧child排空、旧已发送未知不重放，复制正文随原内容分类清理。
+
+P6-05只签本地工程IMPLEMENTED，P6-06/07尚未施工。当前安装模型profile元数据为空，真实L2/L3收益、20% token收益及14自然日/100独立任务均EVIDENCE_UNAVAILABLE；Windows按用户允许省略。工程入口完成不代签上述实证。主产品/P5历史树保留，未push/cutover/release。下一片沿原EV/Action实现LEARNING_METHOD、真实学习流程consumer和保护L3比较组织。
+
+
+首次05跨仓standing的47合同测试为46 PASS/1 Windows条件SKIP，但当前投影检查返回两错：本记录页头文本/结构化block仍为04。统一同步本记录原页头三处当前字段，历史段落保持；未改产品行为或重跑无关门。未推送的本片提交更新后重新绑定蓝图精确commit/tree/record SHA，不能沿用旧记录hash。

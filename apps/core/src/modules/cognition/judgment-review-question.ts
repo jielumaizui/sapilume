@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { SqliteCognitionJudgmentReviewStore } from '../../adapters/sqlite/cognition-judgment-review-store.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import { freezeModelInputPermissions, modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
 import type { P5Settings } from '../user-control/p5-settings.js';
-import type { JudgmentReviewOpportunity, JudgmentReviewModelDependencies } from './judgment-review-contract.js';
 import { cognitionModelPermissionScope } from './cognition-model-permission.js';
+import type { JudgmentReviewModelDependencies, JudgmentReviewOpportunity } from './judgment-review-contract.js';
 import { reviewSettingKind } from './judgment-review-setting.js';
 import { REVIEW_QUESTION_VERSION, type ReviewQuestionRequest } from './review-question-contract.js';
 
@@ -37,11 +37,6 @@ export async function generateReviewQuestion(input: {
     return;
   }
   const scope = cognitionModelPermissionScope(resolved, 'REVIEW_QUESTION');
-  const grant = exactEligibleDataUseGrant(model.dataLifecycle.checkEligibility({ useKind: 'MODEL_PROCESSING', userId: model.userId(), scope }));
-  if (grant === null) {
-    store.settleQuestion(claim, null, 'QUESTION_PERMISSION_UNAVAILABLE', Date.now());
-    return;
-  }
   const refs = opportunity.questionIntent.evidenceRefs;
   const spans = input.sources.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: refs }).spans;
   if (spans.length !== refs.length || spans.some((span) => span.role !== 'USER' || !span.eligibleForCognition)) {
@@ -49,6 +44,14 @@ export async function generateReviewQuestion(input: {
     return;
   }
   const provenance = input.sources.evidenceProvenance(refs);
+  const sourceIds = [...new Set(spans.map((span) => span.sourceId))];
+  const permissions = freezeModelInputPermissions(model.dataLifecycle, model.userId(), scope, sourceIds);
+  if (permissions === null || sourceIds.some((sourceId) => model.modelInputSourceAllowed?.(sourceId) === false)) {
+    store.settleQuestion(claim, null, 'QUESTION_PERMISSION_UNAVAILABLE', Date.now());
+    return;
+  }
+  const grant = model.dataLifecycle.dataUseGrant(permissions[0]!.permissionId);
+  if (grant === null) throw new Error('JUDGMENT_REVIEW_MODEL_PERMISSION_MISSING');
   const request: ReviewQuestionRequest = {
     requestId: randomUUID(),
     target: opportunity.target,
@@ -56,15 +59,14 @@ export async function generateReviewQuestion(input: {
     spans: spans.map((span) => ({ evidenceSpanId: span.evidenceSpanId, role: 'USER', quote: span.quote })),
   };
   const stillCurrent = (): boolean => {
-    const eligible = exactEligibleDataUseGrant(model.dataLifecycle.checkEligibility({ useKind: 'MODEL_PROCESSING', userId: model.userId(), scope }));
     const live = input.sources.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: refs }).spans;
     return (
       !signal.aborted &&
       input.current() &&
       input.settings.reviewAllowed(reviewSettingKind(opportunity.reviewKind)) &&
       model.modelProfileCurrent(resolved.profileId, resolved.profileGeneration) &&
-      eligible?.permissionId === grant.permissionId &&
-      eligible.generation === grant.generation &&
+      modelInputPermissionsCurrent(model.dataLifecycle, model.userId(), permissions) &&
+      sourceIds.every((sourceId) => model.modelInputSourceAllowed?.(sourceId) !== false) &&
       live.length === spans.length &&
       live.every((span) => span.role === 'USER' && span.eligibleForCognition) &&
       input.sources.evidenceProvenance(refs).sourceCutDigest === provenance.sourceCutDigest &&
@@ -93,6 +95,7 @@ export async function generateReviewQuestion(input: {
               destinationFingerprint: resolved.destinationFingerprint,
               permissionId: grant.permissionId,
               permissionGeneration: grant.generation,
+              inputPermissions: permissions.map(({ permissionId, permissionGeneration }) => ({ permissionId, permissionGeneration })),
               restoreEpoch: opportunity.restoreEpoch,
               sourceCutDigest: provenance.sourceCutDigest,
               evidenceRefs: refs,

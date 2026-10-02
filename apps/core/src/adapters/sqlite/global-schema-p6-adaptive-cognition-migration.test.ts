@@ -63,9 +63,9 @@ it('preserves completed findings and accepted analysis, while invalidating only 
   const database = beforeMigration();
   const analysis = database.get(`SELECT * FROM cg_judgment_review_opportunities WHERE opportunity_id = 'review-2'`);
   const finding = database.get(`SELECT * FROM cg_judgment_review_findings`);
-  const contextPack = database.get(`SELECT * FROM ct_context_packs WHERE pack_id = 'pack-old'`);
-  expect(runMigrations(database, defaultMigrationsDir)).toEqual([57]);
-  expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 57 });
+  const contextPack = database.get<Record<string, unknown>>(`SELECT * FROM ct_context_packs WHERE pack_id = 'pack-old'`);
+  expect(runMigrations(database, defaultMigrationsDir)).toEqual([57, 58]);
+  expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 58 });
   expect(
     database.all(`SELECT state, reason, generation, next_eligible_at_ms FROM cg_judgment_review_opportunities
     WHERE opportunity_id IN ('review-0', 'review-1') ORDER BY opportunity_id`),
@@ -75,7 +75,7 @@ it('preserves completed findings and accepted analysis, while invalidating only 
   ]);
   expect(database.get(`SELECT * FROM cg_judgment_review_opportunities WHERE opportunity_id = 'review-2'`)).toMatchObject(analysis!);
   expect(database.get(`SELECT * FROM cg_judgment_review_findings`)).toEqual(finding);
-  expect(database.get(`SELECT * FROM ct_context_packs WHERE pack_id = 'pack-old'`)).toEqual(contextPack);
+  expect(database.get(`SELECT * FROM ct_context_packs WHERE pack_id = 'pack-old'`)).toEqual({ ...contextPack, evidence_input_permissions_json: null });
   expect(database.get(`SELECT opportunity_id FROM ct_p5_review_render_receipts WHERE presentation_ref = 'presentation-3'`)).toEqual({
     opportunity_id: 'review-3',
   });

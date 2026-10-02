@@ -5,12 +5,14 @@ import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/
 import { SqliteEvolutionRepositoryPolicy } from './evolution-repository-policy.js';
 
 type BehaviorAuthorizationProof = {
-  kind: 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | null;
+  kind: 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | 'AUTONOMY_ENVELOPE_DERIVATION' | null;
   approval_id: string | null;
   target: string | null;
   candidate_target: string;
   matched_approval: number;
   matched_envelope: number;
+  autonomy_revision?: number | null;
+  autonomy_envelope_digest?: string | null;
 };
 
 export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionRepositoryPolicy {
@@ -23,12 +25,12 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       readonly payloadDigest: string;
     },
     proof?: BehaviorAuthorizationProof,
-  ): 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | null {
+  ): 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | 'AUTONOMY_ENVELOPE_DERIVATION' | null {
     if (input.authorizationId !== null) {
       const row =
         proof ??
         this.db.get<BehaviorAuthorizationProof>(
-          `SELECT authorization.kind, authorization.approval_id, authorization.target,
+          `SELECT authorization.kind, authorization.approval_id, authorization.target, authorization.autonomy_revision,authorization.autonomy_envelope_digest,
                 candidate.target AS candidate_target,
                 EXISTS (SELECT 1 FROM uc_behavior_approvals AS approval
                   WHERE approval.approval_id = authorization.approval_id
@@ -50,6 +52,20 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
         );
       if (row === undefined || row.approval_id !== input.approvalId) return null;
       if (row.kind === 'USER_APPROVAL') return row.target === null && row.matched_approval === 1 ? 'USER_APPROVAL' : null;
+      if (row.kind === 'AUTONOMY_ENVELOPE_DERIVATION') {
+        const policy = this.settings.autonomy.readEffective();
+        return proof === undefined &&
+          row.target === 'TASK_CAPABILITY_V1' &&
+          row.candidate_target === row.target &&
+          row.approval_id === null &&
+          row.autonomy_revision != null &&
+          row.autonomy_revision <= policy.revision &&
+          row.autonomy_envelope_digest?.length === 64 &&
+          policy.canUseValidated &&
+          policy.envelope?.useQualifiedCapabilities
+          ? 'AUTONOMY_ENVELOPE_DERIVATION'
+          : null;
+      }
       return row.kind === 'AUTOMATION_ENVELOPE_DERIVATION' &&
         row.target === 'DECISION_SUPPORT_DELIVERY_V1' &&
         row.candidate_target === row.target &&
@@ -216,10 +232,11 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly evaluationId: string;
     readonly contextQaEvaluationId: string | null;
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
-    readonly approvalId: string;
+    readonly approvalId: string | null;
     readonly authorizationId: string;
     readonly nowMs: number;
   }): number {
+    if (input.approvalId === null && input.slot.kind !== 'TASK_CAPABILITY') throw new Error('EVOLUTION_POLICY_APPROVAL_REQUIRED');
     if (input.slot.kind === 'TASK_CAPABILITY') {
       if (input.problemClass === undefined) throw new Error('CAPABILITY_ACTIVATION_CLASS_REQUIRED');
       const primary = this.db.get<{ slot_id: string }>(

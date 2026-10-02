@@ -109,6 +109,7 @@ export interface CoreStack extends CoreStackLifecycle {
   portableArchive: PortableArchiveExportCoordinator;
   configurationCatalog: ConfigurationCatalog;
   modelProfiles: ModelProfileService;
+  autonomySetup: import('../application/autonomy-setup.js').AutonomySetup;
   cognition: Cognition;
   judgmentStandards: JudgmentStandards;
   judgmentReviews: import('../modules/cognition/judgment-reviews.js').JudgmentReviews;

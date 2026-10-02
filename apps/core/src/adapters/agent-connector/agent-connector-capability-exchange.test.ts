@@ -4,26 +4,27 @@ import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { getDefaultEnvironment, StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { readConnectorRuntimeDescriptor } from '@sapilume/agent-connector-bridge/core-client';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
-  CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
   AGENT_CONNECTOR_CONTRACT_VERSION,
-  agentConnectorCapabilityFingerprint,
-  AgentConnectorCapabilityResponseSchema,
   type AgentConnectorCapabilityRequest,
+  AgentConnectorCapabilityResponseSchema,
+  agentConnectorCapabilityFingerprint,
+  CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE,
 } from '@sapilume/contracts/agent-connector-contract';
-import { startCore, type RunningCore } from '../../composition/root.js';
-import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
-import { captureCurrentSecurityState, reconcileRestoredDatabase } from '../sqlite/backup-restore-support.js';
-import { openDatabase } from '../sqlite/database.js';
-import { freePort } from '../../test-support/core-start-fixture.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { type RunningCore, startCore } from '../../composition/root.js';
 import type { ProblemAnalysisRequest, ProblemAnalysisResult } from '../../modules/action/problem-analysis-model.js';
-import { startCapabilityHttpFixture, readyProblemResult } from '../../test-support/capability-http-fixture.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
-import { codexObservedState, CODEX_COMPATIBILITY_POLICY } from '../codex/codex-observation.js';
-import { loopbackHttp } from '../../test-support/core-start-fixture.js';
+import { readyProblemResult, startCapabilityHttpFixture } from '../../test-support/capability-http-fixture.js';
+import { historyEvent, SyntheticHistoryReader } from '../../test-support/conversation-history-fixture.js';
+import { freePort, loopbackHttp } from '../../test-support/core-start-fixture.js';
+import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
+import { importNativeHistoryFixture } from '../../test-support/native-history-import-fixture.js';
+import { CODEX_COMPATIBILITY_POLICY, codexObservedState } from '../codex/codex-observation.js';
+import { captureCurrentSecurityState, reconcileRestoredDatabase } from '../sqlite/backup-restore-support.js';
+import { openDatabase } from '../sqlite/database.js';
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
@@ -40,7 +41,8 @@ const ID = {
 };
 
 async function fixture(analyze?: (input: ProblemAnalysisRequest) => Promise<ProblemAnalysisResult>) {
-  const f = await startCapabilityHttpFixture(roots, cores, analyze);
+  const historyReader = new SyntheticHistoryReader();
+  const f = await startCapabilityHttpFixture(roots, cores, analyze, undefined, undefined, undefined, [historyReader]);
   const { core } = f;
   const detection = {
     cli: { version: '0.147.0', error: null },
@@ -92,6 +94,7 @@ async function fixture(analyze?: (input: ProblemAnalysisRequest) => Promise<Prob
     nativeTurnId: string,
     text = 'Explain this change',
     eventKind: 'USER_PROMPT_SUBMITTED' | 'ASSISTANT_STOP_OBSERVED' = 'USER_PROMPT_SUBMITTED',
+    cursor: string | null = null,
   ) => {
     const accepted = await connector.exchangeEvent(
       {
@@ -103,7 +106,7 @@ async function fixture(analyze?: (input: ProblemAnalysisRequest) => Promise<Prob
         role: eventKind === 'USER_PROMPT_SUBMITTED' ? 'USER' : 'ASSISTANT',
         finality: eventKind === 'USER_PROMPT_SUBMITTED' ? null : 'CONTINUATION_REQUESTED',
         bridgeRequestId: randomUUID(),
-        cursor: null,
+        cursor,
         gap: null,
         cwdHint: '/synthetic/task',
         payload: text,
@@ -112,8 +115,8 @@ async function fixture(analyze?: (input: ProblemAnalysisRequest) => Promise<Prob
       },
       secret!,
     );
-    expect(accepted.outcome).toBe('ACCEPTED');
-    expect(core.stack.agentGateway.drainInboxEvent(accepted.inboxId!)).toBe('committed');
+    expect(['ACCEPTED', 'NO_CHANGE_IDEMPOTENT']).toContain(accepted.outcome);
+    expect(core.stack.agentGateway.drainInboxEvent(accepted.inboxId!)).toBe(accepted.outcome === 'ACCEPTED' ? 'committed' : 'already-terminal');
     const span = core.stack.sourceEvidence.connectorCapture.nativeTurnEvidence({
       agentRegistrationId: registrationId,
       connectorInstallationId: ID.connectorInstallationId,
@@ -124,7 +127,7 @@ async function fixture(analyze?: (input: ProblemAnalysisRequest) => Promise<Prob
     return { sourceId: span.sourceId, sourceRevisionId: span.sourceRevisionId, evidenceSpanId: span.evidenceSpanId };
   };
   const exchange = (input: AgentConnectorCapabilityRequest) => AgentConnectorCapabilityResponseSchema.parse(connector.exchangeCapability(input, secret!));
-  return { ...f, connector, exchange, turn, capture, secret, registrationId, detection, plugin };
+  return { ...f, connector, exchange, turn, capture, secret, registrationId, detection, plugin, historyReader };
 }
 function runRequest(runId: string) {
   return {
@@ -139,6 +142,144 @@ function runRequest(runId: string) {
 }
 
 describe('native capability request admission', () => {
+  it.each(['ORIGINAL_PARTIAL', 'COMPRESSED'] as const)(
+    'waits for an exact LIVE observation of a %s historical goal without changing its fidelity',
+    async (fidelity) => {
+      const f = await fixture(),
+        runId = f.turn('lossy-history-turn');
+      await importNativeHistoryFixture({
+        stack: f.core.stack,
+        reader: f.historyReader,
+        agentRegistrationId: f.registrationId,
+        connectorInstallationId: ID.connectorInstallationId,
+        nativeSessionId: 'native-session',
+        fidelity,
+        events: [historyEvent('lossy-history-turn', 'USER_PROMPT_SUBMITTED', 'Explain this change.')],
+      });
+      const request = runRequest(runId);
+      expect(f.exchange(request)).toMatchObject({ outcome: 'WAITING_SOURCE' });
+      await f.core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+      expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM ac_executions')).toEqual({ n: 0 });
+      expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM cg_problem_threads')).toEqual({ n: 0 });
+      const before = f.core.stack.db.get('SELECT source_revision_id, history_range_fidelity, live_observed_at_ms FROM se_connector_turns');
+      expect(before).toMatchObject({ history_range_fidelity: fidelity, live_observed_at_ms: null });
+      expect(
+        await f.connector.exchangeEvent(
+          {
+            ...ID,
+            nativeSessionId: 'native-session',
+            nativeTurnId: 'lossy-history-turn',
+            schemaVersion: 2,
+            eventKind: 'USER_PROMPT_SUBMITTED',
+            role: 'USER',
+            finality: null,
+            bridgeRequestId: randomUUID(),
+            cursor: 'live-cursor-1',
+            gap: null,
+            cwdHint: '/synthetic/task',
+            payload: 'A different goal.',
+            occurredAtMs: Date.now(),
+            capturedAtMs: Date.now(),
+          },
+          f.secret!,
+        ),
+      ).toMatchObject({ outcome: 'SOURCE_EVENT_CONFLICT' });
+      expect(f.core.stack.db.get('SELECT live_observed_at_ms FROM se_connector_turns')).toEqual({ live_observed_at_ms: null });
+      const ref = await f.capture('lossy-history-turn', 'Explain this change.', 'USER_PROMPT_SUBMITTED', 'live-cursor-1');
+      expect(before).toMatchObject({ source_revision_id: ref.sourceRevisionId });
+      expect(f.core.stack.db.get('SELECT history_range_fidelity, live_observed_at_ms FROM se_connector_turns')).toEqual({
+        history_range_fidelity: fidelity,
+        live_observed_at_ms: expect.any(Number),
+      });
+      await f.core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
+      const accepted = f.exchange({ ...ID, tool: 'STATUS', runId, target: { kind: 'REQUEST', requestId: request.requestId } });
+      expect(accepted.executionId).toEqual(expect.any(String));
+      expect(f.exchange(request).executionId).toBe(accepted.executionId);
+      expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM se_connector_turns')).toEqual({ n: 1 });
+      expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM se_source_revisions')).toEqual({ n: 1 });
+      expect(f.core.stack.db.get("SELECT COUNT(*) AS n FROM se_sources WHERE source_kind = 'USER_COMMAND'")).toEqual({ n: 0 });
+      expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM ac_executions')).toEqual({ n: 1 });
+      expect(f.core.stack.db.get("SELECT COUNT(*) AS n FROM cg_problem_episodes WHERE origin_kind = 'HISTORY_EVIDENCE'")).toEqual({ n: 0 });
+    },
+  );
+  it('requires current capture permission before observing an imported partial turn LIVE', async () => {
+    const f = await fixture();
+    f.turn('revoked-history-turn');
+    await importNativeHistoryFixture({
+      stack: f.core.stack,
+      reader: f.historyReader,
+      agentRegistrationId: f.registrationId,
+      connectorInstallationId: ID.connectorInstallationId,
+      nativeSessionId: 'native-session',
+      fidelity: 'ORIGINAL_PARTIAL',
+      events: [historyEvent('revoked-history-turn', 'USER_PROMPT_SUBMITTED', 'Explain this change.')],
+    });
+    const grant = f.core.stack.dataLifecycle.checkEligibility({
+      useKind: 'NEW_CONVERSATION_CAPTURE',
+      userId: f.core.stack.userControl.getState().userId,
+      scope: exactDataUseScope({ agent: f.registrationId }),
+    }).matchedGrants[0]!;
+    f.core.stack.dataLifecycle.revokeGrant(grant.permissionId);
+    expect(
+      await f.connector.exchangePreflight(
+        {
+          ...ID,
+          nativeSessionId: 'native-session',
+          nativeTurnId: 'revoked-history-turn',
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          cwdHint: null,
+        },
+        f.secret!,
+      ),
+    ).toMatchObject({ captureEligible: false });
+    expect(
+      await f.connector.exchangeEvent(
+        {
+          ...ID,
+          nativeSessionId: 'native-session',
+          nativeTurnId: 'revoked-history-turn',
+          schemaVersion: 2,
+          eventKind: 'USER_PROMPT_SUBMITTED',
+          role: 'USER',
+          finality: null,
+          bridgeRequestId: randomUUID(),
+          cursor: 'live-cursor-1',
+          gap: null,
+          cwdHint: '/synthetic/task',
+          payload: 'Explain this change.',
+          occurredAtMs: Date.now(),
+          capturedAtMs: Date.now(),
+        },
+        f.secret!,
+      ),
+    ).toMatchObject({ outcome: 'DATA_USE_DENIED' });
+    expect(f.core.stack.db.get('SELECT live_observed_at_ms FROM se_connector_turns')).toEqual({ live_observed_at_ms: null });
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM ac_executions')).toEqual({ n: 0 });
+  });
+  it('uses the complete original historical USER revision for a current proven native Run without recapturing a goal', async () => {
+    const f = await fixture(),
+      runId = f.turn('historical-turn');
+    const payload = 'Explain the original historical goal.';
+    await importNativeHistoryFixture({
+      stack: f.core.stack,
+      reader: f.historyReader,
+      agentRegistrationId: f.registrationId,
+      connectorInstallationId: ID.connectorInstallationId,
+      nativeSessionId: 'native-session',
+      events: [historyEvent('historical-turn', 'USER_PROMPT_SUBMITTED', payload)],
+    });
+    const request = runRequest(runId),
+      response = f.exchange(request);
+    expect(response).toMatchObject({ outcome: 'ACCEPTED', problemId: expect.any(String), executionId: expect.any(String) });
+    expect(f.exchange(request).executionId).toBe(response.executionId);
+    await f.run();
+    expect(f.requests[0]!.question).toBe(payload);
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM cg_problem_threads')).toEqual({ n: 1 });
+    expect(f.core.stack.db.get("SELECT COUNT(*) AS n FROM se_sources WHERE source_kind = 'USER_COMMAND'")).toEqual({ n: 0 });
+    expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM ac_executions')).toEqual({ n: 1 });
+    expect(f.core.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
   it('accepts only the captured exact USER goal, binds one Action and publishes its real generated output', async () => {
     const f = await fixture(),
       runId = f.turn('turn-a');

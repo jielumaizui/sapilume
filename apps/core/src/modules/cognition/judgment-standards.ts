@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import type { SqliteCognitionEvidenceGapStore } from '../../adapters/sqlite/cognition-evidence-gap-store.js';
+import type { SqliteCognitionJudgmentReviewStore } from '../../adapters/sqlite/cognition-judgment-review-store.js';
 import type { SqliteJudgmentStandardStore, StoredJudgmentStandard } from '../../adapters/sqlite/judgment-standard-store.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
@@ -13,11 +15,9 @@ import {
   type CreateJudgmentStandardCommand,
   CreateJudgmentStandardCommandSchema,
 } from './judgment-standard-contract.js';
-import type { JudgmentStandardCommandResult, JudgmentStandardView } from './judgment-standard-view.js';
 import { judgmentStandardPayloadDigest } from './judgment-standard-digest.js';
 import { deriveJudgmentStandardProjectionV1 } from './judgment-standard-maturity.js';
-import type { SqliteCognitionEvidenceGapStore } from '../../adapters/sqlite/cognition-evidence-gap-store.js';
-import type { SqliteCognitionJudgmentReviewStore } from '../../adapters/sqlite/cognition-judgment-review-store.js';
+import type { JudgmentStandardCommandResult, JudgmentStandardView } from './judgment-standard-view.js';
 
 const JUDGMENT_STANDARD_PROCESSOR_VERSION = 'p5-judgment-standard-direct-v1';
 
@@ -381,6 +381,13 @@ export class JudgmentStandards {
   private materialChallengePresent(revisionId: string): boolean {
     if (this.dependencies.store.hasActiveChallenge(revisionId)) return true;
     return this.currentCounterexamples(revisionId).length > 0;
+  }
+
+  reviewBasisRefs(revisionId: string): readonly string[] {
+    const standard = this.activeReviewTarget(revisionId);
+    return standard === null
+      ? []
+      : [...new Set([standard.evidenceSpanId, ...this.dependencies.repository.listRevisionBasisRefs(revisionId).map((ref) => ref.evidenceSpanId)])];
   }
 
   private basisReadable(stored: StoredJudgmentStandard): boolean {

@@ -20,9 +20,9 @@ export const CapabilityGapSchema = z
           .object({
             episodeId: z.string().uuid(),
             problemId: z.string().uuid(),
-            executionId: z.string().uuid(),
+            executionId: z.string().uuid().nullable(),
             problemRevision: z.number().int().positive(),
-            executionRevision: z.number().int().positive(),
+            executionRevision: z.number().int().positive().nullable(),
             episodeRevision: z.number().int().positive(),
             independenceGroup: z.string().min(1).max(128),
             outcome: z.enum(['SATISFIED', 'UNSATISFIED', 'UNKNOWN']),

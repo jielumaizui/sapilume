@@ -1,13 +1,12 @@
-import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, nextBehaviorPolicyBundle } from './behavior-policy.js';
-import type { EvolutionDependency, EvolutionProgramme } from './evolution-persistence-contract.js';
 import { EvolutionCommandConflict, EvolutionInputUnavailable } from './evolution-comparison.js';
-import { EvolutionRouteDiscovery } from './evolution-route-discovery.js';
-import { assessNudgeCandidate, assessNudgeRenewal, nudgeEvaluationValidityMs, type NudgeMode } from './evolution-nudge.js';
+import { assessNudgeCandidate, assessNudgeRenewal, type NudgeMode, nudgeEvaluationValidityMs } from './evolution-nudge.js';
+import type { EvolutionDependency, EvolutionProgramme } from './evolution-persistence-contract.js';
 import type { NudgeRenewalEvidence } from './evolution-renewal-contract.js';
+import { EvolutionRouteDiscovery } from './evolution-route-discovery.js';
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 
 export abstract class EvolutionNudgeDiscovery extends EvolutionRouteDiscovery {
   protected settleNudgeObservations(programmeId: string, nowMs: number): void {

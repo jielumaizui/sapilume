@@ -349,8 +349,8 @@ export class CognitionJsonModelAdapter implements CognitionModelPort {
     const countedOptions: CognitionModelCallOptions = {
       ...options,
       attempt: {
-        async beforeSend() {
-          await options.attempt?.beforeSend();
+        async beforeSend(reservation) {
+          await options.attempt?.beforeSend(reservation);
           actualAttempts += 1;
         },
         settle(result) {

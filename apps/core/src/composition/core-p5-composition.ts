@@ -1,41 +1,46 @@
+import { GuardedPublicWebFetchAdapter } from '../adapters/external-search/guarded-public-web-fetch-adapter.js';
+import type { PublicWebTransport } from '../adapters/external-search/public-web-transport.js';
+import { TavilySearchAdapter } from '../adapters/external-search/tavily-search-adapter.js';
+import { SqliteCognitionEvidenceGapStore } from '../adapters/sqlite/cognition-evidence-gap-store.js';
+import { CognitionExternalEvidencePlanConflict } from '../adapters/sqlite/cognition-external-evidence-plan-conflict.js';
+import { SqliteCognitionExternalEvidencePlanStore } from '../adapters/sqlite/cognition-external-evidence-plan-store.js';
+import { SqliteCognitionJudgmentReviewStore } from '../adapters/sqlite/cognition-judgment-review-store.js';
+import { SqliteCognitionJudgmentSignalStore } from '../adapters/sqlite/cognition-judgment-signal-store.js';
 import type { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
+import { SqliteContextReviewRenderStore } from '../adapters/sqlite/context-review-render-store.js';
+import { SqliteExternalSearchAuthorizationStore } from '../adapters/sqlite/data-lifecycle-external-search-authorization-store.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { SqliteDecisionSupportEnvelopeRepository } from '../adapters/sqlite/decision-support-envelope-repository.js';
+import { SqliteJudgmentStandardStore } from '../adapters/sqlite/judgment-standard-store.js';
+import { SqliteP5InterventionBudget } from '../adapters/sqlite/p5-intervention-budget.js';
+import { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
+import { AutomaticPublicEvidenceQuery } from '../application/automatic-public-evidence-query.js';
 import type { ConfigurationStore } from '../application/configuration-store.js';
-import { ExternalSearchProfileCommand } from '../application/external-search-profile-command.js';
-import { ExternalSearchAuthorizationCommand } from '../application/external-search-authorization-command.js';
+import { DecisionSupportEnvelopeCommand } from '../application/decision-support-envelope-command.js';
 import { ExternalEvidenceRequestCommand } from '../application/external-evidence-request-command.js';
 import { ExternalEvidenceSearchCommand } from '../application/external-evidence-search-command.js';
 import { ExternalSearchAdmissionPreview } from '../application/external-search-admission-preview.js';
-import { SqliteCognitionExternalEvidencePlanStore } from '../adapters/sqlite/cognition-external-evidence-plan-store.js';
-import { SqliteExternalSearchAuthorizationStore } from '../adapters/sqlite/data-lifecycle-external-search-authorization-store.js';
-import { SqliteJudgmentStandardStore } from '../adapters/sqlite/judgment-standard-store.js';
-import { SqliteCognitionEvidenceGapStore } from '../adapters/sqlite/cognition-evidence-gap-store.js';
-import { SqliteCognitionJudgmentSignalStore } from '../adapters/sqlite/cognition-judgment-signal-store.js';
-import { SqliteCognitionJudgmentReviewStore } from '../adapters/sqlite/cognition-judgment-review-store.js';
-import { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
-import { SqliteContextReviewRenderStore } from '../adapters/sqlite/context-review-render-store.js';
-import { SqliteP5InterventionBudget } from '../adapters/sqlite/p5-intervention-budget.js';
-import { SqliteDecisionSupportEnvelopeRepository } from '../adapters/sqlite/decision-support-envelope-repository.js';
+import { ExternalSearchAuthorizationCommand } from '../application/external-search-authorization-command.js';
+import { ExternalSearchProfileCommand } from '../application/external-search-profile-command.js';
 import { JudgmentReviewCommands } from '../application/judgment-review-commands.js';
-import { DecisionSupportEnvelopeCommand } from '../application/decision-support-envelope-command.js';
+import { PublicEvidenceQueryPolicy } from '../application/public-evidence-query-policy.js';
 import type { CognitionLexicalReceiptSink } from '../modules/cognition/cognition-contract.js';
 import type { CognitionModelResolution } from '../modules/cognition/cognition-persistence-contract.js';
-import { JudgmentStandards } from '../modules/cognition/judgment-standards.js';
-import { JudgmentSignals } from '../modules/cognition/judgment-signals.js';
+import { ExternalEvidenceRelevanceAssessor } from '../modules/cognition/external-evidence-relevance-assessor.js';
 import { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
+import { JudgmentSignals } from '../modules/cognition/judgment-signals.js';
+import { JudgmentStandards } from '../modules/cognition/judgment-standards.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { ExternalEvidenceSearchWork } from '../modules/source-evidence/external-evidence-work.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import type { P5Settings } from '../modules/user-control/p5-settings.js';
+import type { OfficeParsePort } from '../modules/source-evidence/source-parsers.js';
+import { AutonomyPolicy } from '../modules/user-control/autonomy-policy.js';
 import { DecisionSupportEnvelope } from '../modules/user-control/decision-support-envelope.js';
 import { ExternalSearchProfileOwner } from '../modules/user-control/external-search-profile.js';
+import type { P5Settings } from '../modules/user-control/p5-settings.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
-import { GuardedPublicWebFetchAdapter } from '../adapters/external-search/guarded-public-web-fetch-adapter.js';
-import { TavilySearchAdapter } from '../adapters/external-search/tavily-search-adapter.js';
-import type { PublicWebTransport } from '../adapters/external-search/public-web-transport.js';
-import type { OfficeParsePort } from '../modules/source-evidence/source-parsers.js';
-import { ExternalEvidenceSearchWork } from '../modules/source-evidence/external-evidence-work.js';
-import { ExternalEvidenceRelevanceAssessor } from '../modules/cognition/external-evidence-relevance-assessor.js';
+import { autonomyModelSourcePolicy } from './autonomy-model-source-policy.js';
 import { currentCognitionModelIdentity } from './cognition-model-resolver.js';
 
 export function buildP5Stack(input: {
@@ -94,6 +99,7 @@ export function buildP5Stack(input: {
         ),
     dataLifecycle: input.dataLifecycle,
     userId: () => input.userControl.getState().userId,
+    modelInputSourceAllowed: autonomyModelSourcePolicy(input.database),
   });
   const tavily = new TavilySearchAdapter(input.publicWebTransport);
   const externalSearchRepository = new SqliteSourceExternalSearchRepository(input.database);
@@ -119,6 +125,22 @@ export function buildP5Stack(input: {
     profile: externalSearchProfile,
     userId: () => input.userControl.getState().userId,
     operations: externalSearchRepository,
+    onConfigurationChanged: () => externalEvidencePlans.reconcilePublicQueries(),
+  });
+  const publicQueryPolicy = new PublicEvidenceQueryPolicy({
+    sourceEvidence: input.sourceEvidence,
+    autonomy: new AutonomyPolicy(input.configurationStore),
+    authorization: () => externalSearchAuthorization.read(),
+    basisRefs: (gap) => {
+      try {
+        const basis = externalEvidencePlans.relations.currentGapSourceCut(gap, Date.now())[0];
+        const refs = [...input.cognitionRepository.listRevisionBasisRefs(gap.target.judgmentRevisionId), ...(basis === undefined ? [] : [basis])];
+        return [...new Map(refs.map((ref) => [ref.evidenceSpanId, ref])).values()];
+      } catch (error) {
+        if (error instanceof CognitionExternalEvidencePlanConflict) return [];
+        throw error;
+      }
+    },
   });
   const admission = new ExternalSearchAdmissionPreview(
     input.p5Settings,
@@ -131,6 +153,7 @@ export function buildP5Stack(input: {
       const identity = currentCognitionModelIdentity(input.userControl.listCognitionModelProfiles());
       return identity !== null && input.allowActiveLlm(identity.profileId, identity.profileGeneration) ? identity : null;
     },
+    (plan, gap) => publicQueryPolicy.current(plan, gap),
   );
   const externalEvidenceRelevance = new ExternalEvidenceRelevanceAssessor({
     plans: externalEvidencePlans,
@@ -150,6 +173,8 @@ export function buildP5Stack(input: {
             input.allowActiveLlm(profileId, generation),
         ),
     userId: () => input.userControl.getState().userId,
+    modelInputSourceAllowed: autonomyModelSourcePolicy(input.database),
+    modelBasisRefs: (gap) => input.cognitionRepository.listRevisionBasisRefs(gap.target.judgmentRevisionId).map((ref) => ref.evidenceSpanId),
   });
   const externalEvidenceSearch = new ExternalEvidenceSearchCommand({
     db: input.database,
@@ -163,7 +188,17 @@ export function buildP5Stack(input: {
     dataLifecycle: input.dataLifecycle,
     admission,
     userId: () => input.userControl.getState().userId,
+    publicQueryCurrent: (plan, gap) => publicQueryPolicy.current(plan, gap),
   });
+  const automaticPublicQuery = new AutomaticPublicEvidenceQuery({
+    db: input.database,
+    plans: externalEvidencePlans,
+    policy: publicQueryPolicy,
+    dataLifecycle: input.dataLifecycle,
+    admission,
+    search: externalEvidenceSearch,
+  });
+  externalEvidencePlans.attachPublicQueryPlanner((checkpointId) => automaticPublicQuery.reconcile(checkpointId));
   const externalEvidenceSearchWork = new ExternalEvidenceSearchWork({
     repository: externalSearchRepository,
     access: externalEvidenceSearch,

@@ -517,6 +517,7 @@ export class SourceConversationHistory implements OwnerWorkParticipant {
             ports,
             stream,
             operation,
+            historyRangeId: range.historyRangeId,
             permissionGeneration: operation.authorizationGeneration,
             event,
           }) === 'imported'

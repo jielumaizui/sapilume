@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ModelInputPermissionSchema } from '../../modules/data-lifecycle/model-input-permission.js';
 import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import type { ContextPackExplanation, ContextPackItem, RetrievalTrace } from '../../modules/context/context-contract.js';
 import { retrievalExecutionReceiptsAreConsistent } from '../../modules/context/context-contract.js';
@@ -82,6 +83,7 @@ export class SqliteContextExplanationReader {
       evidence_retrieval_mode: string | null;
       evidence_permission_id: string | null;
       evidence_permission_generation: number | null;
+      evidence_input_permissions_json: string | null;
       rendered_content: string;
     }>(
       `SELECT pack.pack_id, pack.pack_identity, pack.consumer_kind, pack.command_id, pack.problem_id, pack.execution_id, pack.run_id, pack.native_turn_id,
@@ -98,7 +100,7 @@ export class SqliteContextExplanationReader {
               pack.evidence_answer_state, pack.evidence_answer_reason_code,
               pack.evidence_qualification_id, pack.evidence_binding_digest,
               pack.evidence_retrieval_mode, pack.evidence_permission_id,
-              pack.evidence_permission_generation, pack.rendered_content
+              pack.evidence_permission_generation, pack.evidence_input_permissions_json, pack.rendered_content
        FROM ct_context_packs AS pack
        JOIN ct_context_retrieval_traces AS trace ON trace.pack_id = pack.pack_id
        WHERE pack.pack_id = ? AND pack.invalidated_at_ms IS NULL AND pack.expires_at_ms > ?`,
@@ -370,6 +372,7 @@ export class SqliteContextExplanationReader {
     readonly evidence_retrieval_mode: string | null;
     readonly evidence_permission_id: string | null;
     readonly evidence_permission_generation: number | null;
+    readonly evidence_input_permissions_json: string | null;
   }): ContextPackExplanation['evidenceAnswer'] {
     if (pack.evidence_answer_state === 'UNAVAILABLE_HISTORICAL') {
       if (
@@ -416,6 +419,9 @@ export class SqliteContextExplanationReader {
       retrievalMode: retrievalMode.data,
       permissionId: pack.evidence_permission_id,
       permissionGeneration: pack.evidence_permission_generation,
+      ...(pack.evidence_input_permissions_json === null
+        ? {}
+        : { inputPermissions: ModelInputPermissionSchema.array().min(1).max(256).parse(JSON.parse(pack.evidence_input_permissions_json)) }),
     };
     if (pack.evidence_answer_state === 'ABSTAIN') {
       if (pack.evidence_answer_reason_code !== 'INSUFFICIENT_EVIDENCE') throw new ContextStateCorrupt();

@@ -1,7 +1,8 @@
 import {
-  CaptureConversationCommandSchema,
   type CaptureConversationCommand,
+  CaptureConversationCommandSchema,
   type ConnectorEventIdentity,
+  type EvidenceSpanView,
   type SourceCommitResult,
   type SourceConnectorAcceptance,
   type SourceConnectorAcceptanceInput,
@@ -9,7 +10,6 @@ import {
   type SourceConnectorInboxClaim,
   type SourceConnectorInboxRecord,
   type SourceConnectorTurnRecord,
-  type EvidenceSpanView,
 } from './source-evidence-contract.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import {
@@ -29,12 +29,27 @@ export class SourceConnectorCapture {
     private readonly readSpans: (ids: readonly string[]) => readonly EvidenceSpanView[],
   ) {}
 
+  private originalTurn(identity: ConnectorEventIdentity) {
+    const turn = this.repository.findConnectorTurnByIdentity(identity);
+    if (turn?.sourceRevisionId === null || turn?.sourceRevisionId === undefined) return null;
+    const revision = this.repository.findRevisionById(turn.sourceRevisionId);
+    if (
+      revision?.completeness !== 'COMPLETE' ||
+      revision.origin === 'PORTABLE_RESTORE' ||
+      (revision.origin === 'HISTORY_BACKFILL' && turn.liveObservedAtMs === null && !this.repository.isOriginalHistoryTurn(turn))
+    )
+      return null;
+    return { ...turn, sourceRevisionId: revision.sourceRevisionId };
+  }
+
+  originalNativeTurnRevision(identity: ConnectorEventIdentity): string | null {
+    return this.originalTurn(identity)?.sourceRevisionId ?? null;
+  }
+
   /** Only the committed original turn may establish a native USER goal. */
   nativeTurnEvidence(identity: ConnectorEventIdentity, evidenceSpanId?: string): readonly EvidenceSpanView[] {
-    const turn = this.repository.findConnectorTurnByIdentity(identity);
-    if (turn?.sourceRevisionId === null || turn?.sourceRevisionId === undefined) return [];
-    const revision = this.repository.findRevisionById(turn.sourceRevisionId);
-    if (revision?.completeness !== 'COMPLETE' || revision.origin !== 'LIVE') return [];
+    const turn = this.originalTurn(identity);
+    if (turn === null) return [];
     const joins =
       evidenceSpanId === undefined
         ? this.repository
@@ -100,13 +115,17 @@ export class SourceConnectorCapture {
     return this.repository.transact(() => {
       const existing = this.repository.findConnectorTurnByIdentity(input);
       if (existing !== null) {
+        const observedLive = input.origin === 'LIVE' && existing.origin === 'HISTORY_BACKFILL';
+        const sameOrigin = input.origin === existing.origin;
         if (
           existing.payloadSha256 !== input.payloadSha256 ||
-          existing.nativeCursor !== nativeCursor ||
-          existing.continuityGap?.code !== continuityGap?.code ||
-          existing.continuityGap?.afterCursor !== continuityGap?.afterCursor
+          (sameOrigin &&
+            (existing.nativeCursor !== nativeCursor ||
+              existing.continuityGap?.code !== continuityGap?.code ||
+              existing.continuityGap?.afterCursor !== continuityGap?.afterCursor))
         )
           throw new SourceEvidenceEventConflict();
+        if (observedLive) this.repository.noteConnectorLiveObservation(existing.connectorTurnId, input.capturedAtMs);
         return {
           outcome: 'NO_CHANGE_IDEMPOTENT',
           inboxId: existing.inboxId,

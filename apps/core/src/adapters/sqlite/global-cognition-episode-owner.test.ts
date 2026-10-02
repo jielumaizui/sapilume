@@ -13,17 +13,17 @@ import type { CognitionInterpretationBatch, CognitionModelPort, CognitionModelRe
 import { CognitionModelCallAborted, CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../../modules/cognition/cognition-model-port.js';
 import type { CognitionPolicyPort, CognitionPolicySnapshot } from '../../modules/cognition/cognition-policy-port.js';
 import { DISTILLATION_TARGET_INPUT_TOKENS_KEY, DistillationConfiguration } from '../../modules/cognition/distillation-configuration.js';
-import { DataLifecycle, type DataEligibilityRequest } from '../../modules/data-lifecycle/data-lifecycle.js';
-import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
+import { type DataEligibilityRequest, DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { runAllCleanups } from '../../support/resource-cleanup.js';
 import { createFixtureBoundedDriver } from '../../test-support/fixture-bounded-driver.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { CognitionOrganizationStore } from './cognition-organization-store.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
 import { CognitionWorkshopStore } from './cognition-workshop-store.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
-import { runAllCleanups } from '../../support/resource-cleanup.js';
+import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { SqliteSourceEvidenceRepository } from './source-evidence-repository.js';
@@ -256,6 +256,186 @@ function setup(
 }
 
 describe('P2-03A Cognition episode owner', () => {
+  it.each([
+    ['FILE', 'MODEL', 'ALL'],
+    ['FILE', 'PERMISSION', 'ALL'],
+    ['STREAM', 'MODEL', 'ALL'],
+    ['STREAM', 'PERMISSION', 'ALL'],
+    ['FILE', 'MODEL', 'SOURCE_SET'],
+    ['FILE', 'PERMISSION', 'SOURCE_SET'],
+    ['STREAM', 'MODEL', 'SOURCE_SET'],
+    ['STREAM', 'PERMISSION', 'SOURCE_SET'],
+  ] as const)(
+    'recovers unprocessed %s coverage after new %s readiness in %s scope without reopening the old terminal operation',
+    async (kind, blockedBy, scopeKind) => {
+      const h = setup((request) => (request.windowBoundaryConstraint === undefined ? fileCovered('COVERED') : closed('COMPLETE')));
+      const model = await h.dependencies.modelResolver();
+      let modelReady = blockedBy !== 'MODEL',
+        permissionReady = blockedBy !== 'PERMISSION';
+      let permissionGeneration = 1;
+      let sourceIds: string[] = [];
+      const configurationStore = new SqliteConfigurationRepository(h.database);
+      const owner = new Cognition({
+        ...h.dependencies,
+        modelResolver: async () => (modelReady ? model : null),
+        modelProfileCurrent: (id, generation) => modelReady && id === model.profileId && generation === model.profileGeneration,
+        distillation: new DistillationConfiguration({
+          configurationStore,
+          activeModelBudgets: () => (modelReady ? { inputBudgetTokens: 8192, outputBudgetTokens: 4096 } : null),
+        }),
+        dataLifecycle: {
+          ...h.dependencies.dataLifecycle,
+          checkEligibility: (request) => ({
+            eligible: permissionReady && (scopeKind === 'ALL' || (request.scope.source.mode === 'EXACT' && sourceIds.includes(request.scope.source.value))),
+            generation: permissionGeneration,
+            matchedGrants:
+              permissionReady && (scopeKind === 'ALL' || (request.scope.source.mode === 'EXACT' && sourceIds.includes(request.scope.source.value)))
+                ? h.dependencies.dataLifecycle.checkEligibility(request).matchedGrants.map((grant) => ({
+                    ...grant,
+                    permissionId: `ready-grant-${permissionGeneration}`,
+                    generation: permissionGeneration,
+                  }))
+                : [],
+          }),
+        },
+      });
+      const scopes = () =>
+        scopeKind === 'ALL'
+          ? [cognitionModelPermissionScope(model)]
+          : sourceIds.map((sourceId) => ({ ...cognitionModelPermissionScope(model), source: { mode: 'EXACT' as const, value: sourceId } }));
+      owner.attachModelInputSourcePolicy((sourceId) => scopeKind === 'ALL' || sourceIds.includes(sourceId));
+      owner.attachReadinessProvider(() =>
+        modelReady && permissionReady
+          ? {
+              profileId: model.profileId,
+              profileGeneration: model.profileGeneration,
+              destinationFingerprint: model.destinationFingerprint,
+              capabilityFingerprint: model.capabilityFingerprint,
+              permissionId: `ready-grant-${permissionGeneration}`,
+              permissionGeneration,
+              permissionScope: scopes()[0]!,
+              inputPermissions: scopes().map((permissionScope) => ({
+                permissionId: `ready-grant-${permissionGeneration}`,
+                permissionGeneration,
+                permissionScope,
+              })),
+              sourceScope: scopeKind === 'ALL' ? { kind: 'ALL_CURRENT_AND_FUTURE' } : { kind: 'SOURCE_SET', sourceIds },
+              agentRegistrationIds: ['agent-1'],
+            }
+          : null,
+      );
+      if (kind === 'FILE') {
+        const imported = await commitFileFixture(h.sourceEvidence, {
+          importRequestId: 'readiness-file',
+          fileOriginId: 'readiness-file',
+          userId: 'user-1',
+          mode: 'IMPORT_ONLY',
+          displayName: 'ready.txt',
+          permissionGeneration: 1,
+          originalBytes: Buffer.from('A fact awaiting an authorized model.'),
+          target: null,
+          receivedAtMs: 1,
+        });
+        owner.enqueueFileDistillation({ sourceRevisionId: imported.sourceRevisionId });
+      } else {
+        h.commit('ready-turn', 'USER_PROMPT_SUBMITTED', 'Remember this exact fact.');
+        h.commit('ready-turn', 'ASSISTANT_STOP_OBSERVED', 'Understood.');
+      }
+      sourceIds = h.database.all<{ source_id: string }>('SELECT source_id FROM se_sources').map((source) => source.source_id);
+      await h.drain(owner);
+      const old = h.database.get<{ operation_id: string; state: string }>(
+        "SELECT operation_id,state FROM cg_operations WHERE state IN ('blocked_model_setup','blocked_permission')",
+      )!;
+      expect(old.state).toBe(blockedBy === 'MODEL' ? 'blocked_model_setup' : 'blocked_permission');
+      expect(h.requests).toHaveLength(0);
+      const oldHoles = h.database.get('SELECT COUNT(*) AS count FROM cg_coverage_segments WHERE kind = ?', 'HOLE');
+      modelReady = true;
+      permissionReady = true;
+      permissionGeneration = 2;
+      for (let event = 0; event < 10; event += 1) owner.noteReadinessChanged();
+      await h.drain(owner);
+      expect(h.requests).toHaveLength(1);
+      expect(h.database.get('SELECT state FROM cg_operations WHERE operation_id = ?', old.operation_id)).toEqual({ state: old.state });
+      expect(h.database.get('SELECT COUNT(*) AS count FROM cg_coverage_segments WHERE kind = ?', 'HOLE')).toEqual(oldHoles);
+      expect(h.database.get('SELECT COUNT(*) AS count FROM cg_coverage_segments WHERE kind = ?', 'COVERED')).toEqual({ count: 1 });
+      expect(h.database.get('SELECT COUNT(*) AS count FROM cg_triggers WHERE readiness_ref_json IS NOT NULL')).toEqual({ count: 1 });
+      expect(
+        h.database.get<{ prior: string }>(
+          "SELECT json_extract(readiness_ref_json,'$.blockedOperationId') AS prior FROM cg_triggers WHERE readiness_ref_json IS NOT NULL",
+        )?.prior,
+      ).toBe(old.operation_id);
+      for (let event = 0; event < 10; event += 1) {
+        owner.noteReadinessChanged();
+        expect(owner.claimDue(Date.now() + 60000, 1)).toEqual([]);
+      }
+      expect(h.requests).toHaveLength(1);
+      expect(h.database.all('PRAGMA foreign_key_check')).toEqual([]);
+    },
+  );
+
+  it('pages twenty blocked subjects, resumes after restart, and excludes a deleted final Source without reviving terminal work', async () => {
+    const h = setup(() => fileCovered('COVERED'));
+    const model = await h.dependencies.modelResolver();
+    let ready = false;
+    const dependencies = { ...h.dependencies, modelResolver: async () => (ready ? model : null) };
+    const provider = () =>
+      ready
+        ? {
+            profileId: model.profileId,
+            profileGeneration: model.profileGeneration,
+            destinationFingerprint: model.destinationFingerprint,
+            capabilityFingerprint: model.capabilityFingerprint,
+            permissionId: 'grant-1',
+            permissionGeneration: 1,
+            permissionScope: cognitionModelPermissionScope(model),
+            inputPermissions: [{ permissionId: 'grant-1', permissionGeneration: 1, permissionScope: cognitionModelPermissionScope(model) }],
+            sourceScope: { kind: 'ALL_CURRENT_AND_FUTURE' as const },
+            agentRegistrationIds: [],
+          }
+        : null;
+    const first = new Cognition(dependencies);
+    first.attachReadinessProvider(provider);
+    for (let index = 0; index < 21; index += 1) {
+      const imported = await commitFileFixture(h.sourceEvidence, {
+        importRequestId: `paged-${index}`,
+        fileOriginId: `paged-${index}`,
+        userId: 'user-1',
+        mode: 'IMPORT_ONLY',
+        displayName: `paged-${index}.txt`,
+        permissionGeneration: 1,
+        originalBytes: Buffer.from(`An independently imported fact ${index}.`),
+        target: null,
+        receivedAtMs: 1,
+      });
+      first.enqueueFileDistillation({ sourceRevisionId: imported.sourceRevisionId });
+    }
+    await h.drain(first, 21);
+    const old = h.database.all<{ operation_id: string }>("SELECT operation_id FROM cg_operations WHERE state = 'blocked_model_setup'");
+    expect(old).toHaveLength(21);
+    ready = true;
+    first.noteReadinessChanged();
+    const claim = first.claimDue(Date.now() + 60000, 1)[0]!;
+    expect(h.database.get('SELECT COUNT(*) AS count FROM cg_triggers WHERE readiness_ref_json IS NOT NULL')).toEqual({ count: 20 });
+    expect(h.repository.readReadinessRecovery()?.complete).toBe(false);
+    await first.executeClaim(claim, new AbortController().signal);
+    const last = h.database.get<{ source_id: string; source_generation: number }>(
+      `SELECT source.source_id,source.source_generation FROM cg_distillation_states AS subject
+       JOIN se_source_revisions AS revision ON revision.source_revision_id = subject.source_revision_id
+       JOIN se_sources AS source ON source.source_id = revision.source_id ORDER BY subject.subject_key DESC LIMIT 1`,
+    )!;
+    h.sourceEvidence.markSourceDeletePending(last.source_id, last.source_generation);
+    const restarted = new Cognition(dependencies);
+    restarted.attachReadinessProvider(provider);
+    await h.drain(restarted, 19);
+    expect(h.repository.readReadinessRecovery()?.complete).toBe(true);
+    expect(h.requests).toHaveLength(20);
+    expect(h.database.get('SELECT COUNT(*) AS count FROM cg_triggers WHERE readiness_ref_json IS NOT NULL')).toEqual({ count: 20 });
+    expect(h.database.get("SELECT COUNT(*) AS count FROM cg_operations WHERE state = 'blocked_model_setup'")).toEqual({ count: 21 });
+    restarted.noteReadinessChanged();
+    expect(restarted.claimDue(Date.now() + 60000, 1)).toEqual([]);
+    expect(h.database.all('PRAGMA foreign_key_check')).toEqual([]);
+  });
+
   it('previews the frozen interpretation input without writing a CG operation or coverage', async () => {
     const harness = setup(() => closed('NATIVE_TURN_COMPLETE'));
     harness.commit('preview-turn', 'USER_PROMPT_SUBMITTED', 'Remember this exact statement.');

@@ -14,6 +14,7 @@ const PortableRestoreForm = lazy(async () => {
   const module = await import('../portable-archive/PortableRestoreForm');
   return { default: module.PortableRestoreForm };
 });
+const AutonomySetupPanel = lazy(async () => ({ default: (await import('../settings/AutonomySetupPanel')).AutonomySetupPanel }));
 
 export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }) {
   const { refresh, replaceUserControl } = useSession();
@@ -86,6 +87,9 @@ export function Onboarding(props: { locale: Locale; step: ActiveOnboardingStep }
           <h1>{t('chooseLanguageTitle', locale)}</h1>
           <LanguageSwitch locale={locale} disabled={busy} onSelect={(next) => void runCommand(() => userControlClient.chooseLocale(next))} />
           <p className={primitives.hint}>{t('chooseLanguageHint', locale)}</p>
+          <Suspense fallback={<p aria-busy="true">{t('loading', locale)}</p>}>
+            <AutonomySetupPanel locale={locale} />
+          </Suspense>
           {error}
           <div>
             <button type="button" className="primary" disabled={busy} onClick={() => void runCommand(() => userControlClient.completeOnboarding(locale), true)}>

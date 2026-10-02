@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
 import { CognitionModelPermanentFailure, CognitionModelTransientFailure } from '../cognition/cognition-model-port.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
+import { modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
 import { EvolutionPolicyRollback } from './evolution-policy-rollback.js';
 
 export class EvolutionGuidanceProposalWork extends EvolutionPolicyRollback {
@@ -13,7 +13,7 @@ export class EvolutionGuidanceProposalWork extends EvolutionPolicyRollback {
     if (!this.validEvaluationDependencies(step.evaluationId)) throw new Error('EVOLUTION_PROPOSAL_INPUT_INVALIDATED');
     const frozen = this.repository.trainingGuidanceUnits(step.evaluationId);
     if (frozen.length < 3 || frozen.length > 8 || new Set(frozen.map((unit) => unit.groupId)).size < 2) throw new Error('EVOLUTION_PROPOSAL_TRAINING_INVALID');
-    const model = await this.guidanceModelResolver?.();
+    const model = await this.guidanceModelResolver?.([...new Set(frozen.map((unit) => unit.sourceId))]);
     if (model === undefined || model === null) {
       if (!this.repository.deferModelStep(claim.workId, claim.claimToken, 'PERMISSION_REQUIRED', Date.now())) throw new Error('EVOLUTION_PROPOSAL_CLAIM_STALE');
       return;
@@ -39,22 +39,28 @@ export class EvolutionGuidanceProposalWork extends EvolutionPolicyRollback {
         this.dataLifecycle.checkEligibility({
           useKind: 'MODEL_PROCESSING',
           userId: this.userId,
-          scope: exactDataUseScope({
-            processingLocation: 'REMOTE',
-            provider: model.profileId,
-            profileGeneration: model.profileGeneration,
-            modelRole: 'LLM',
-            modelPurpose: 'EVOLUTION_PROPOSAL',
-            destinationFingerprint: model.destinationFingerprint,
-          }),
+          scope:
+            model.inputPermissions?.[0]?.permissionScope ??
+            exactDataUseScope({
+              processingLocation: 'REMOTE',
+              provider: model.profileId,
+              profileGeneration: model.profileGeneration,
+              modelRole: 'LLM',
+              modelPurpose: 'EVOLUTION_PROPOSAL',
+              destinationFingerprint: model.destinationFingerprint,
+            }),
         }),
       );
-      return grant?.permissionId === model.permissionId && grant.generation === model.permissionGeneration;
+      return (
+        grant?.permissionId === model.permissionId &&
+        grant.generation === model.permissionGeneration &&
+        (model.inputPermissions === undefined || modelInputPermissionsCurrent(this.dataLifecycle, this.userId, model.inputPermissions))
+      );
     };
     let ordinal = 0;
     let pendingAttemptId: string | null = null;
     const attempt: ModelAttemptObserver = {
-      beforeSend: () => {
+      beforeSend: (reservation) => {
         if (pendingAttemptId !== null || ordinal >= 3) throw new Error('EVOLUTION_PROPOSAL_ATTEMPT_INVALID');
         const attemptId = randomUUID();
         this.repository.reserveModelAttempt(
@@ -72,8 +78,10 @@ export class EvolutionGuidanceProposalWork extends EvolutionPolicyRollback {
             profileGeneration: model.profileGeneration,
             permissionId: model.permissionId,
             permissionGeneration: model.permissionGeneration,
+            ...(model.inputPermissions === undefined ? {} : { inputPermissions: model.inputPermissions }),
             destinationFingerprint: model.destinationFingerprint,
             budgetRevision,
+            ...(reservation === undefined ? {} : { reservedTokens: reservation.estimatedInputTokens + reservation.maxOutputTokens }),
           },
           Date.now(),
           authorized,

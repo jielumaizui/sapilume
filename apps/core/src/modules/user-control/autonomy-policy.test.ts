@@ -18,7 +18,7 @@ function fixture() {
 describe('UC autonomy choice and learning pause', () => {
   it('preserves validated use and budget through pause, reopen and a stale revision', () => {
     const f = fixture();
-    expect(f.policy.readEffective()).toEqual({ mode: 'ARRANGE_ONLY', revision: 0, canLearn: false, canUseValidated: false });
+    expect(f.policy.readEffective()).toEqual({ mode: 'ARRANGE_ONLY', revision: 0, canLearn: false, canUseValidated: false, envelope: null });
     f.settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 8 });
     const revision = f.policy.readEffective().revision;
     f.policy.configure({ mode: 'LEARNING_PAUSED', expectedRevision: revision });
@@ -27,6 +27,7 @@ describe('UC autonomy choice and learning pause', () => {
       revision: revision + 1,
       canLearn: false,
       canUseValidated: true,
+      envelope: null,
     });
     expect(f.settings.read()).toMatchObject({ remoteAttemptBudget: 8, canLearn: false, canUseValidated: true });
     expect(() => f.policy.configure({ mode: 'BOUNDED_AUTO', expectedRevision: revision })).toThrow(ConfigurationRevisionConflict);

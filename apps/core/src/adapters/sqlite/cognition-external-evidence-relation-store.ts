@@ -1,9 +1,9 @@
+import type { ExternalEvidenceRelevanceResult, ModelAttemptObserver } from '../../modules/cognition/cognition-model-port.js';
 import type { EvidenceGapRecord } from '../../modules/cognition/evidence-gap-contract.js';
-import type { ModelAttemptObserver, ExternalEvidenceRelevanceResult } from '../../modules/cognition/cognition-model-port.js';
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { ExternalEvidenceRelationCandidate } from '../../modules/cognition/external-evidence-relevance.js';
-import type { SqliteDatabase } from './database.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { CognitionExternalEvidencePlanConflict } from './cognition-external-evidence-plan-conflict.js';
+import type { SqliteDatabase } from './database.js';
 
 /** Cognition-owned relation attempts and current evidence cuts for external search. */
 export class SqliteCognitionExternalEvidenceRelationStore {
@@ -85,6 +85,7 @@ export class SqliteCognitionExternalEvidenceRelationStore {
     sourceCutDigest: string;
     permissionId: string;
     permissionGeneration: number;
+    inputPermissions?: readonly { permissionId: string; permissionGeneration: number }[];
     profileId: string;
     profileGeneration: number;
     destinationFingerprint: string;
@@ -97,8 +98,8 @@ export class SqliteCognitionExternalEvidenceRelationStore {
       this.db.run(
         `INSERT INTO cg_external_evidence_relation_attempts (
            operation_id, round_ordinal, state, input_digest, source_cut_digest, permission_id,
-           permission_generation, profile_id, profile_generation, destination_fingerprint, created_at_ms
-         ) VALUES (?, ?, 'SEND_INTENT_DURABLE', ?, ?, ?, ?, ?, ?, ?, ?)`,
+           permission_generation, profile_id, profile_generation, destination_fingerprint, created_at_ms, input_permissions_json
+         ) VALUES (?, ?, 'SEND_INTENT_DURABLE', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         input.operationId,
         input.roundOrdinal,
         input.inputDigest,
@@ -109,6 +110,7 @@ export class SqliteCognitionExternalEvidenceRelationStore {
         input.profileGeneration,
         input.destinationFingerprint,
         input.nowMs,
+        canonicalJsonScj1(input.inputPermissions ?? [{ permissionId: input.permissionId, permissionGeneration: input.permissionGeneration }]),
       );
     });
   }

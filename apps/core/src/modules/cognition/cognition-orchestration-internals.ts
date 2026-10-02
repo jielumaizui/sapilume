@@ -1,30 +1,35 @@
 import { createHash } from 'node:crypto';
+import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
+import type { CognitionLexicalProjection, DistillationSubjectRef } from './cognition-contract.js';
 import {
   type COGNITION_TERMINAL_STATES,
-  normalizeStatementText,
   type CognitionCommandKind,
   type CognitionOperationState,
   type CognitionTargetSpanRef,
   type ExplicitCommandResult,
+  normalizeStatementText,
 } from './cognition-contract.js';
 import {
-  canonicalTemporalValidity,
   type AllowedInfluence,
   type ApplicabilityProfile,
   type CognitionRelationType,
+  canonicalTemporalValidity,
   type ProposedCognitionType,
   type TemporalValidity,
 } from './cognition-domain-contract.js';
-import type { CognitionInterpretationRecord, CognitionProposalRecord, CognitionRevisionHeadRecord } from './cognition-persistence-contract.js';
-import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-import type { CognitionLexicalProjection, DistillationSubjectRef } from './cognition-contract.js';
-import type { DistillationStateRecord } from './cognition-persistence-contract.js';
+import type {
+  CognitionInterpretationRecord,
+  CognitionProposalRecord,
+  CognitionRevisionHeadRecord,
+  DistillationStateRecord,
+} from './cognition-persistence-contract.js';
 
 /** Narrow callbacks into the sole Cognition owner; orchestration services own no state. */
 export interface CognitionOrchestrationOwnerPort {
   ensureSubject(ref: DistillationSubjectRef): DistillationStateRecord;
   insertAutomaticOperation(subjectKey: string, priority: number, sourceRevisionId: string | null): string;
   scheduleConsolidation(episodeId: string, subjectKey: string, nowMs: number): readonly string[];
+  conversationEpisodeSettled?(episodeId: string): void;
   readLexicalProjection(revisionId: string): CognitionLexicalProjection | null;
   renewClaim(claim: OwnerWorkClaim, leaseUntilMs: number): boolean;
 }

@@ -24,7 +24,7 @@ import { CognitionConsolidationRepository } from './cognition-consolidation-repo
 import { CognitionDistillationStateRepository } from './cognition-distillation-state-repository.js';
 import { CognitionEpisodeRepository } from './cognition-episode-repository.js';
 import { CognitionExportRepository } from './cognition-export-repository.js';
-import { CognitionOperationStore } from './cognition-operation-store.js';
+import { CognitionReadinessStore } from './cognition-readiness-store.js';
 import { advanceCognitionContextWatermark } from './cognition-owner-state.js';
 import { type CognitionRevisionHeadRow, decodeCognitionRevisionHead } from './cognition-row-codec.js';
 import { CognitionSemanticMergeStore } from './cognition-semantic-merge-store.js';
@@ -42,7 +42,7 @@ const REVISION_HEAD_SELECT = `SELECT revision.cognitive_revision_id, revision.co
   FROM cg_revisions AS revision
   JOIN cg_cognitions AS cognition ON cognition.cognition_id = revision.cognition_id`;
 
-export class SqliteCognitionRepository extends CognitionOperationStore implements CognitionRepository {
+export class SqliteCognitionRepository extends CognitionReadinessStore implements CognitionRepository {
   private onHeadChanged: ((cognitionId: string) => void) | null = null;
   private readonly sourceDeletion: CognitionSourceDeletionRepository;
   private readonly exportEnumeration: CognitionExportRepository;

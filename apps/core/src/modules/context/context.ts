@@ -160,7 +160,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       !taskRequiresSynthesis((query.taskQuery ?? buildTaskQuery(query.taskText)).text);
     const userList =
       frame.qaListOnlyByUserChoice &&
-      this.dependencies.evidenceAnswer.listOnlyByUserChoice() &&
+      this.dependencies.evidenceAnswer.listOnlyByUserChoice(query === null ? [] : [query.sourceId]) &&
       ['PROFILE_UNAVAILABLE', 'PERMISSION_REQUIRED', 'QUALIFICATION_REQUIRED', 'QUALIFICATION_EXPIRED'].includes(frame.evidenceAnswerReasonCode ?? '');
     if (frame.evidenceAnswerKind !== 'EVIDENCE_LIST_ONLY' || (!taskLocalList && !userList)) {
       return { state: 'INPUT_UNAVAILABLE', reason: 'QA_REQUIRES_PREVIEW' };
@@ -264,6 +264,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
     if (queryBinding.kind === 'EXACT_SOURCE' && this.dependencies.queryInterpreter !== undefined) {
       const expectedBinding = JSON.stringify(queryBinding);
       const interpretation = await this.dependencies.queryInterpreter.interpret({
+        sourceIds: this.dependencies.querySourceIds?.(queryBinding) ?? [],
         query: taskQuery,
         signal: request.signal,
         deadlineMs: Date.now() + Math.max(0, request.deadlineMs - this.dependencies.deadlineNowMs()),
@@ -292,6 +293,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       agentRegistrationId: request.agentRegistrationId,
       contextPermissionGeneration: request.contextPermissionGeneration,
       queryText: query,
+      sourceIds: this.dependencies.querySourceIds?.(queryBinding) ?? [],
       taskQuery,
       terms,
       evaluatedAtMs: asOfMs,
@@ -515,6 +517,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
     };
     const evidenceAnswer = await this.dependencies.evidenceAnswer.answer({
       question: query,
+      sourceIds: this.dependencies.querySourceIds?.(queryBinding) ?? [],
       retrievalTrace: selection.retrievalTrace,
       candidates: includedCandidates,
       deadlineMs: request.deadlineMs,
@@ -570,7 +573,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       cognitionWatermark: ownerWatermark,
       contextWatermark: selection.contextWatermark,
       rendererVersion: CONTEXT_RENDERER_VERSION,
-      qaListOnlyByUserChoice: !hasBlock && this.dependencies.evidenceAnswer.listOnlyByUserChoice(),
+      qaListOnlyByUserChoice: !hasBlock && this.dependencies.evidenceAnswer.listOnlyByUserChoice(this.dependencies.querySourceIds?.(queryBinding) ?? []),
     });
     const ordinaryProtectedList = ordinarySelection.includedCandidates
       .filter(({ revision }) => isProtectedContextCandidate(revision))

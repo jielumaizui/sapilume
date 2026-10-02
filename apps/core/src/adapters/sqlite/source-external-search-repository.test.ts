@@ -197,10 +197,14 @@ function create(
   repository: SqliteSourceExternalSearchRepository,
   searchProfile: ExternalSearchProfile,
   index: number,
-  input: { automatic?: boolean; role?: 'SUPPORT' | 'CHALLENGE'; slot?: number; atMs?: number } = {},
+  input: { automatic?: boolean; role?: 'SUPPORT' | 'CHALLENGE'; slot?: number; atMs?: number; causalRootRef?: string } = {},
 ) {
   const initial = gap(index);
-  const target = input.role === undefined ? initial : { ...initial, requirement: { ...initial.requirement, role: input.role } };
+  const target = {
+    ...initial,
+    causalRootRef: input.causalRootRef ?? initial.causalRootRef,
+    ...(input.role === undefined ? {} : { requirement: { ...initial.requirement, role: input.role } }),
+  };
   return repository.createOperation({
     userId: 'user-1',
     gap: target,
@@ -237,7 +241,7 @@ it.each(['COMPLETED', 'FAILED'] as const)(
       nowMs,
       validate: () => undefined,
     });
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51, 52]);
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51, 52, 53, 54, 55, 56, 57, 58]);
     expect(database.get('SELECT state, model_settlement_json, model_settled_at_ms FROM cg_external_evidence_relation_attempts')).toEqual({
       state: 'SEND_INTENT_DURABLE',
       model_settlement_json: null,
@@ -301,6 +305,41 @@ function consumeSearchBudget(repository: SqliteSourceExternalSearchRepository, s
 }
 
 describe('SqliteSourceExternalSearchRepository', () => {
+  it('shares two durable send intents across racing operations, gaps and credential slots in one causal root', () => {
+    const { database, repository } = fixture();
+    const searchProfile = profile({ slotCount: 2 });
+    for (const index of [1, 2, 3]) create(repository, searchProfile, index, { causalRootRef: 'episode:same-native-result', slot: index === 2 ? 2 : 1 });
+    const reserved = [];
+    for (const _index of [1, 2, 3]) {
+      const owner = repository.claimDue(nowMs, 1, 10000)[0]!;
+      const claim = { operationId: owner.workId, claimToken: owner.claimToken, leaseUntilMs: owner.leaseUntilMs };
+      const attempt = repository.reserveAttempt({
+        claim,
+        kind: 'SEARCH',
+        roundOrdinal: 1,
+        resultId: null,
+        requestDigest: digest('f'),
+        destination: { provider: 'TAVILY_SEARCH_V1' },
+        reservedBytes: 0,
+        nowMs,
+      });
+      reserved.push({ claim, attempt });
+    }
+    for (const { claim, attempt } of reserved.slice(0, 2))
+      repository.markSendIntentDurable({ claim, attemptId: attempt.attemptId, inputSnapshot: searchSnapshot(attempt), nowMs });
+    const third = reserved[2]!;
+    expect(() =>
+      repository.markSendIntentDurable({ claim: third.claim, attemptId: third.attempt.attemptId, inputSnapshot: searchSnapshot(third.attempt), nowMs }),
+    ).toThrow('EXTERNAL_SEARCH_SEND_LIMIT');
+    expect(database.get('SELECT SUM(send_intent_count) AS count FROM se_external_search_operations')).toEqual({ count: 2 });
+    expect(database.get('SELECT state FROM se_external_search_attempts WHERE attempt_id = ?', third.attempt.attemptId)).toEqual({ state: 'RESERVED' });
+    expect(() => create(repository, { ...searchProfile, profileId: randomUUID() }, 4, { causalRootRef: 'episode:same-native-result' })).toThrow(
+      'EXTERNAL_SEARCH_SEND_LIMIT',
+    );
+    repository.finishOperation({ claim: third.claim, status: 'FAILED', reason: 'EXTERNAL_SEARCH_SEND_LIMIT', resultSetDigest: null, nowMs });
+    expect(database.get('SELECT COUNT(*) AS count FROM se_external_search_attempts WHERE intent_at_ms IS NOT NULL')).toEqual({ count: 2 });
+  });
+
   it('rejects query text in the SourceEvidence send snapshot before any send intent', () => {
     const { repository } = fixture();
     const operation = create(repository, profile(), 1);

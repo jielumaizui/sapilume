@@ -1,12 +1,12 @@
 # Sapilume 代码仓库工作指引
 
-> 当前执行投影：`P6_04_IMPLEMENTED / P6_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0057 / CONNECTOR_V16`
+> 当前执行投影：`P6_05_IMPLEMENTED / P6_06_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0058 / CONNECTOR_V16`
 > 历史P5-09平台轨状态：`IN_PROGRESS`。当前产品行为候选以蓝图`manifest.json`的`current_product_head`为准；P5-01—08已在现役owner内完成本地实现与全分母验收。历史C9产品`2b0ba3ff2264758d7c49151a4b011797d67c3e36`在冻结蓝图输入`e36c892caf20ef72856b756b99abd937fe69ad14`上的Windows 10 x64本机九项R2为9/9 PASS；C8 Mac与模型回执各自绑定历史候选。本次审计整改改变行为树后，新候选的平台九项须独立重验；P5-09整体仍为IN_PROGRESS，真实Tavily/用户内容、push、cutover和release仍是独立边界。精确事实见蓝图manifest、C9回执及`docs/p5-execution-record.md`。P4-09的`SUPERSEDED_BY_USER`入口裁决与历史Windows x64 0/4 billing-blocked回执保持原样。
 
 > P3历史状态：P3-00—P3-06 已完成本地实现和完整验收。P3历史 standing：`P3_LOCAL_IMPLEMENTED / P3_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0036 / CONNECTOR_V15`；P3-07 Windows x64 独立平台验证在产品 `97930b2b0dec1896b819aac5784182a73d60de79` 与蓝图 `72ce073202b901dd96bdac0a13c804bb173200d4` 的完整 R3 中 17/17 cell PASS。该状态只覆盖记录的 Windows 10.0.19045 x64、原生版本、隔离 profile、合成内容与测试授权，不能代签 macOS、当前用户真实 profile/内容或全局 `P3_PLATFORM_VERIFIED`。P2-06I Windows validation 保持独立未闭合：Windows x64 是唯一正式支持目标，唯一 `p2-windows-validation` orchestrator 的分母仍为 1 个 x64 shared preflight + 六个 Agent 与 Core lifecycle 的 7 个 x64 suite，共 8 cells；至少一个 x64 物理机仍保持独立授权硬停止。蓝图 manifest 是跨仓状态 owner，P3 事实由 `docs/p3-execution-record.md` 保存；production trust/signing、actual reset、真实远程内容/真实用户内容 Agent effect、用户视觉签收、当前用户环境 cutover 与 release 仍是独立边界。
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_04_IMPLEMENTED","nextSlice":"P6_05_NOT_STARTED","migrationRange":"0001-0057","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_05_IMPLEMENTED","nextSlice":"P6_06_NOT_STARTED","migrationRange":"0001-0058","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 ## 当前 P6 实施入口

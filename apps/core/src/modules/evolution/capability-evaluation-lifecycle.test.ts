@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { RunningCore } from '../../composition/root.js';
-import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { captureCurrentSecurityState, reconcileRestoredDatabase } from '../../adapters/sqlite/backup-restore-support.js';
 import { openDatabase } from '../../adapters/sqlite/database.js';
+import type { RunningCore } from '../../composition/root.js';
+import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
@@ -49,6 +49,19 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('capab
     expect(f.core.stack.db.get('SELECT count(*) AS count FROM ev_capability_bodies')).toEqual({ count: 0 });
     expect(f.core.stack.db.get('SELECT count(*) AS count FROM ac_executions')).toEqual({ count: 0 });
     expect(f.requests).toHaveLength(1);
+  });
+
+  it('retires a build frozen against an earlier schema before claiming or sending and retains its immutable protocol', async () => {
+    const f = await startCapabilityLearningHttpFixture(roots, cores),
+      db = f.core.stack.db;
+    const { attempt } = await f.learn(await f.create());
+    const frozen = db.get('SELECT protocol_json,protocol_digest FROM ev_capability_protocols');
+    db.run('UPDATE sl_schema_metadata SET schema_version = schema_version + 1 WHERE metadata_id = 1');
+    expect(f.core.stack.capabilityLearning.claimDue(Date.now(), 1)).toEqual([]);
+    expect(await f.read(attempt.learningAttemptId)).toMatchObject({ state: 'INVALIDATED', reasonCode: 'CAPABILITY_SCHEMA_CHANGED' });
+    expect(f.requests).toHaveLength(0);
+    expect(db.get('SELECT COUNT(*) AS n FROM ev_model_attempts')).toEqual({ n: 0 });
+    expect(db.get('SELECT protocol_json,protocol_digest FROM ev_capability_protocols')).toEqual(frozen);
   });
 
   it('clears a real B temporary method, training artifacts and hidden content after source deletion while retaining consumed identities', async () => {

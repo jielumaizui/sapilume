@@ -30,6 +30,7 @@ export const CapabilityProtocolSchema = z
     ablation: z.literal('REMOVE_FIRST_COMPUTE_V1'),
     model: CapabilityBuildSnapshotSchema,
     runtimeDigest: Digest,
+    schemaVersion: z.number().int().positive().optional(),
     selectorVersion: Identity,
     promptVersion: Identity,
     initialLibrary: z.array(z.object({ capabilityId: z.string().uuid(), revisionId: z.string().uuid(), digest: Digest }).strict()).max(12),

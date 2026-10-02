@@ -9,6 +9,7 @@ import { EvolutionConfiguration } from './evolution-configuration.js';
 import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { startCapabilityLearningHttpFixture } from '../../test-support/capability-learning-http-fixture.js';
 import { loopbackHttp } from '../../test-support/core-start-fixture.js';
+import { AUTONOMY_RECOMMENDED_BUDGET } from '../user-control/autonomy-envelope.js';
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
@@ -41,6 +42,69 @@ async function fixture() {
     );
   return { ...f, db, settings, row, command, path, qualified };
 }
+
+function automaticChoice(f: Awaited<ReturnType<typeof fixture>>, automaticActivation = true) {
+  f.settings.autonomy.configure({
+    mode: 'BOUNDED_AUTO',
+    expectedRevision: f.settings.autonomy.readEffective().revision,
+    envelope: {
+      version: 'autonomy-envelope-v1',
+      sourceScope: { kind: 'ALL_CURRENT_AND_FUTURE' },
+      agentRegistrationIds: [],
+      models: [{ role: 'LLM', profileId: f.active.profileId, generation: f.active.generation, purposes: ['CAPABILITY_BUILD', 'PROBLEM_ANALYSIS'] }],
+      capabilityLearning: true,
+      useQualifiedCapabilities: true,
+      automaticActivation,
+      publicSearchAuthorization: null,
+      ...AUTONOMY_RECOMMENDED_BUDGET,
+    },
+  });
+}
+
+it('derives activation from UC and preserves qualified use during a learning pause', async () => {
+  const f = await fixture();
+  automaticChoice(f);
+  expect(f.core.stack.evolution.activateQualifiedCapability(f.row.evaluation_id)).toBe(false);
+  expect(f.db.get('SELECT COUNT(*) AS count FROM uc_behavior_activation_authorizations')).toEqual({ count: 0 });
+  f.qualified();
+  expect(f.core.stack.evolution.activateQualifiedCapability(f.row.evaluation_id)).toBe(true);
+  expect(f.core.stack.evolution.activateQualifiedCapability(f.row.evaluation_id)).toBe(false);
+  expect(f.db.get('SELECT COUNT(*) AS count FROM uc_behavior_approvals')).toEqual({ count: 0 });
+  expect(f.db.get('SELECT kind,approval_id,autonomy_revision FROM uc_behavior_activation_authorizations')).toEqual({
+    kind: 'AUTONOMY_ENVELOPE_DERIVATION',
+    approval_id: null,
+    autonomy_revision: f.settings.autonomy.readEffective().revision,
+  });
+  expect(f.db.get("SELECT active_approval_id FROM ev_policy_state WHERE slot_kind='TASK_CAPABILITY'")).toEqual({ active_approval_id: null });
+  f.core.stack.evolution.configure({
+    commandId: randomUUID(),
+    expectedRevision: f.core.stack.evolution.summary().revision,
+    mode: 'LEARNING_PAUSED',
+    remoteAttemptBudget: 8,
+  });
+  expect(f.core.stack.evolution.capabilityActivationView(f.row.evaluation_id)).toMatchObject({ active: true, usable: true });
+  expect(
+    f.core.stack.evolution.selectTaskCapability({ evidence: [] }, f.core.stack.evolution.capabilityActivationView(f.row.evaluation_id)!.capabilityId),
+  ).toMatchObject({ revision: { revisionId: f.row.candidate_id } });
+  expect(f.db.all('PRAGMA foreign_key_check')).toEqual([]);
+});
+
+it('rolls back all automatic UC/DL changes with the original slot failure and honors a disabled automatic choice', async () => {
+  const f = await fixture();
+  f.qualified();
+  automaticChoice(f, false);
+  expect(f.core.stack.evolution.activateQualifiedCapability(f.row.evaluation_id)).toBe(false);
+  automaticChoice(f);
+  const grants = f.db.get('SELECT COUNT(*) AS count FROM dl_data_use_grants');
+  f.db.exec(`CREATE TRIGGER injected_auto_slot_failure BEFORE UPDATE ON ev_policy_state WHEN NEW.slot_kind='TASK_CAPABILITY'
+    BEGIN SELECT RAISE(ABORT,'AUTO_SLOT_INJECTED'); END;`);
+  expect(() => f.core.stack.evolution.activateQualifiedCapability(f.row.evaluation_id)).toThrow('AUTO_SLOT_INJECTED');
+  expect(f.db.get('SELECT COUNT(*) AS count FROM dl_data_use_grants')).toEqual(grants);
+  expect(f.db.get('SELECT COUNT(*) AS count FROM uc_behavior_activation_authorizations')).toEqual({ count: 0 });
+  expect(f.settings.capabilityUseChoices.read()).toEqual({ revision: 0, choices: [] });
+  f.db.exec('DROP TRIGGER injected_auto_slot_failure');
+  expect(f.core.stack.evolution.activateQualifiedCapability(f.row.evaluation_id)).toBe(true);
+});
 
 it('requires qualification and current runtime/model dependencies before creating a UC choice, approval, grant or slot', async () => {
   const f = await fixture();

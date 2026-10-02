@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import {
   DATA_USE_KINDS,
+  type DataEligibility,
+  type DataEligibilityPort,
   type DataEligibilityRequest,
   DataEligibilityRequestSchema,
   type DataUseGrant,
@@ -16,22 +18,6 @@ import {
 import type { PortableArchiveOperationStore } from './portable-archive-operation-contract.js';
 
 export type { DataEligibilityRequest, DataUseGrant, DataUseKind, DataUseScope } from './data-lifecycle-contract.js';
-
-export interface DataEligibility {
-  readonly eligible: boolean;
-  readonly generation: number;
-  readonly matchedGrants: readonly DataUseGrant[];
-}
-
-export interface DataEligibilityPort {
-  checkEligibility(request: DataEligibilityRequest): DataEligibility;
-}
-
-/** Freezes one unambiguous exact grant. Security consumers must not choose
- * among overlapping grants or substitute the use-wide generation. */
-export function exactEligibleDataUseGrant(eligibility: DataEligibility): DataUseGrant | null {
-  return eligibility.eligible && eligibility.matchedGrants.length === 1 ? (eligibility.matchedGrants[0] ?? null) : null;
-}
 
 export interface DataUseOverview {
   readonly useKind: DataUseKind;

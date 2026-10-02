@@ -23,6 +23,12 @@ export function buildContext(input: {
   readonly retentionDays: ContextDependencies['retentionDays'];
 }): Context {
   const context = new Context({
+    querySourceIds: (binding) =>
+      binding.kind === 'UNAVAILABLE'
+        ? []
+        : input.database
+            .all<{ sourceId: string }>('SELECT source_id AS sourceId FROM se_source_revisions WHERE source_revision_id = ?', binding.sourceRevisionId)
+            .map((ref) => ref.sourceId),
     repository: input.repository,
     interventionBudget: new SqliteP5InterventionBudget(input.database),
     p5Settings: input.p5Settings,

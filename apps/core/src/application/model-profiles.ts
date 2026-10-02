@@ -1,38 +1,38 @@
-import { reviewQuestionIntent } from '../modules/cognition/review-question-selection.js';
-import type { ReviewQuestionResult } from '../modules/cognition/review-question-contract.js';
-import { buildCapabilityBuildSmokeRequest, type CapabilityBuildModelPort, type CapabilityBuildResult } from '../modules/evolution/capability-build-model.js';
-import {
-  TASK_QUERY_PROMPT_VERSION,
-  applyTaskQueryInterpretation,
-  type TaskQueryModelPort,
-  type TaskQueryInterpretation,
-} from '../modules/context/task-query-model.js';
-import { buildTaskQuery } from '../modules/context/task-query.js';
-import { buildProblemAnalysisRequest, type ProblemAnalysisModelPort, type ProblemAnalysisResult } from '../modules/action/problem-analysis-model.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { SecureCredentialStore } from '../platform/platform-adapter.js';
+import { buildProblemAnalysisRequest, type ProblemAnalysisModelPort, type ProblemAnalysisResult } from '../modules/action/problem-analysis-model.js';
 import { buildProfileSmokeRequest, type CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
-import { MIN_EFFECTIVE_INPUT_TOKENS, distillationAutoTargetTokens } from '../modules/cognition/distillation-configuration.js';
-import type { DataLifecycle, DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
+import { distillationAutoTargetTokens, MIN_EFFECTIVE_INPUT_TOKENS } from '../modules/cognition/distillation-configuration.js';
+import type { ReviewQuestionResult } from '../modules/cognition/review-question-contract.js';
+import { reviewQuestionIntent } from '../modules/cognition/review-question-selection.js';
 import { type EmbeddingModelPort } from '../modules/context/embedding-model-port.js';
 import { createOpaqueModelRequestAliases } from '../modules/context/opaque-model-request-alias.js';
 import { type RerankerModelPort } from '../modules/context/reranker-model-port.js';
-import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { buildTaskQuery } from '../modules/context/task-query.js';
+import {
+  applyTaskQueryInterpretation,
+  TASK_QUERY_PROMPT_VERSION,
+  type TaskQueryInterpretation,
+  type TaskQueryModelPort,
+} from '../modules/context/task-query-model.js';
+import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { type DataEligibilityPort, dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { buildCapabilityBuildSmokeRequest, type CapabilityBuildModelPort, type CapabilityBuildResult } from '../modules/evolution/capability-build-model.js';
+import { type ModelProcessingPurpose, modelPurposesForProfileRole } from '../modules/user-control/model-purpose-catalog.js';
+import type { CognitionModelProfile, UserControl } from '../modules/user-control/user-control.js';
+import { ModelProfileUnknown, ModelProfileUpdateConflict } from '../modules/user-control/user-control.js';
 import {
   canonicalModelDestinationJson,
-  type ModelAdapterKind,
   type LlmStructuredOutputMode,
+  type ModelAdapterKind,
   type ModelDestinationPolicy,
   type ModelProfileLimits,
   type ModelRole,
 } from '../modules/user-control/user-control-contract.js';
-import { ModelProfileUnknown, ModelProfileUpdateConflict } from '../modules/user-control/user-control.js';
-import type { CognitionModelProfile, UserControl } from '../modules/user-control/user-control.js';
+import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import { canonicalJson } from '../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 
-import { modelPurposesForProfileRole, type ModelProcessingPurpose } from '../modules/user-control/model-purpose-catalog.js';
-export { modelPurposesForProfileRole, type ModelProcessingPurpose } from '../modules/user-control/model-purpose-catalog.js';
+export { type ModelProcessingPurpose, modelPurposesForProfileRole } from '../modules/user-control/model-purpose-catalog.js';
 
 type PurposePreviewResults = {
   PROBLEM_ANALYSIS: ProblemAnalysisResult;

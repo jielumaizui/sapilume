@@ -9,8 +9,8 @@ import {
   CognitionModelTransientFailure,
   type ModelAttemptObserver,
 } from '../cognition/cognition-model-port.js';
-import { type DataEligibilityPort, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { type DataEligibilityPort, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelInputPermissions, type ModelInputPermission, modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
 import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
 import {
   type ContextCandidateSelection,
@@ -20,6 +20,7 @@ import {
   type RetrievalRerankReceipt,
   type RetrievalRerankState,
 } from './context-contract.js';
+import { contextModelPermissionFence } from './context-model-permission-fence.js';
 import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js';
 import { RERANK_MODEL_PURPOSE, type RerankerModelPort } from './reranker-model-port.js';
 
@@ -42,6 +43,7 @@ type ActiveRerankerProfile = CognitionModelProfile & {
 };
 
 interface RerankAccess {
+  readonly inputPermissions: readonly ModelInputPermission[];
   readonly profile: ActiveRerankerProfile;
   readonly permissionId: string;
   readonly permissionGeneration: number;
@@ -62,6 +64,7 @@ export class RerankerStage {
       readonly adapterFactory: RerankerAdapterFactory;
       readonly deadlineNowMs: () => number;
       readonly wallNowMs: () => number;
+      readonly sourceAllowed?: (sourceId: string) => boolean;
     },
   ) {}
 
@@ -72,6 +75,7 @@ export class RerankerStage {
   async rerank(input: {
     readonly selection: PreRerankCandidateSelection;
     readonly queryText: string;
+    readonly sourceIds?: readonly string[];
     readonly deadlineMs: number;
     readonly signal: AbortSignal;
     readonly purpose?: 'EVOLUTION_EVALUATION';
@@ -91,8 +95,6 @@ export class RerankerStage {
     const profile = this.profile();
     if (profile === null) return this.preserveLocalOrder(input.selection, 'DISABLED_PROFILE');
     const purpose = input.purpose ?? RERANK_MODEL_PURPOSE;
-    const access = this.access(profile, purpose);
-    if (access === null) return this.preserveLocalOrder(input.selection, 'DISABLED_PERMISSION');
     if (input.deadlineMs - this.dependencies.deadlineNowMs() <= FINAL_RECHECK_RESERVE_MS) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_DEADLINE');
     }
@@ -103,6 +105,9 @@ export class RerankerStage {
     if (candidates.some(({ provenanceHealth }) => provenanceHealth !== 'HEALTHY')) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_PROVENANCE');
     }
+    const sourceIds = [...new Set([...(input.sourceIds ?? []), ...candidates.flatMap((candidate) => candidate.sourceIds)])];
+    const access = this.access(profile, purpose, sourceIds);
+    if (access === null) return this.preserveLocalOrder(input.selection, 'DISABLED_PERMISSION');
     const candidateDigest = digestCandidateCut(input.selection, candidates);
     let credentialSecret: string | null;
     try {
@@ -114,12 +119,12 @@ export class RerankerStage {
     if (profile.credentialRef !== null && credentialSecret === null) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
     }
-    if (!this.sameAccess(access, purpose) || !this.sameCut(refs, candidateDigest, input.selection)) {
+    if (!this.sameAccess(access) || !this.sameCut(refs, candidateDigest, input.selection)) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
     }
     const preEgress = await this.recheck(input.recheckEligibility);
     if (preEgress !== 'CURRENT') return this.preserveLocalOrder(input.selection, preEgress);
-    if (!this.sameAccess(access, purpose) || !this.sameCut(refs, candidateDigest, input.selection)) {
+    if (!this.sameAccess(access) || !this.sameCut(refs, candidateDigest, input.selection)) {
       return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
     }
     const remainingMs = input.deadlineMs - this.dependencies.deadlineNowMs();
@@ -134,6 +139,7 @@ export class RerankerStage {
       destinationFingerprint: modelDestinationFingerprint(profile.destination),
       capabilityFingerprint: profile.capabilityFingerprint,
       candidateDigest,
+      inputPermissions: access.inputPermissions,
     };
     let aliases: readonly string[];
     try {
@@ -144,6 +150,7 @@ export class RerankerStage {
         destinationFingerprint: receipt.destinationFingerprint,
         permissionId: access.permissionId,
         permissionGeneration: access.permissionGeneration,
+        inputPermissions: access.inputPermissions,
       });
       aliases = createOpaqueModelRequestAliases(candidates.length);
       const order = await this.dependencies
@@ -164,14 +171,14 @@ export class RerankerStage {
           {
             signal: input.signal,
             deadlineMs: this.dependencies.wallNowMs() + Math.min(profile.limits.timeoutMs, remainingMs - FINAL_RECHECK_RESERVE_MS),
-            ...(input.attempt === undefined ? {} : { attempt: input.attempt }),
+            attempt: contextModelPermissionFence(input.attempt, () => this.sameAccess(access) && this.sameCut(refs, candidateDigest, input.selection)),
           },
         );
       const postEgress = await this.recheck(input.recheckEligibility);
       if (postEgress !== 'CURRENT') {
         return this.preserveLocalOrder(input.selection, postEgress, candidates.length);
       }
-      if (!this.sameAccess(access, purpose) || !this.sameCut(refs, candidateDigest, input.selection)) {
+      if (!this.sameAccess(access) || !this.sameCut(refs, candidateDigest, input.selection)) {
         return this.preserveLocalOrder(input.selection, 'DISABLED_STALE', candidates.length);
       }
       const byAlias = new Map(aliases.map((alias, index) => [alias, refs[index]!]));
@@ -199,11 +206,11 @@ export class RerankerStage {
     return profile?.limits.kind === 'RERANKER' && profile.capabilityFingerprint !== null ? (profile as ActiveRerankerProfile) : null;
   }
 
-  private access(profile: ActiveRerankerProfile, purpose: 'RERANK' | 'EVOLUTION_EVALUATION'): RerankAccess | null {
-    const eligibility = this.dependencies.dataLifecycle.checkEligibility({
-      useKind: 'MODEL_PROCESSING',
-      userId: this.dependencies.userId(),
-      scope: exactDataUseScope({
+  private access(profile: ActiveRerankerProfile, purpose: 'RERANK' | 'EVOLUTION_EVALUATION', sourceIds: readonly string[]): RerankAccess | null {
+    const permissions = freezeModelInputPermissions(
+      this.dependencies.dataLifecycle,
+      this.dependencies.userId(),
+      exactDataUseScope({
         processingLocation: 'REMOTE',
         provider: profile.profileId,
         profileGeneration: profile.generation,
@@ -211,26 +218,23 @@ export class RerankerStage {
         modelPurpose: purpose,
         destinationFingerprint: modelDestinationFingerprint(profile.destination),
       }),
-    });
-    const grant = exactEligibleDataUseGrant(eligibility);
-    return grant === null
-      ? null
-      : {
-          profile,
-          permissionId: grant.permissionId,
-          permissionGeneration: grant.generation,
-        };
+      sourceIds,
+    );
+    if (permissions === null || !sourceIds.every((id) => this.dependencies.sourceAllowed?.(id) !== false)) return null;
+    return { profile, permissionId: permissions[0]!.permissionId, permissionGeneration: permissions[0]!.permissionGeneration, inputPermissions: permissions };
   }
 
-  private sameAccess(expected: RerankAccess, purpose: 'RERANK' | 'EVOLUTION_EVALUATION'): boolean {
+  private sameAccess(expected: RerankAccess): boolean {
     const profile = this.profile();
-    const current = profile === null ? null : this.access(profile, purpose);
+    const current = profile;
     return (
-      current?.profile.profileId === expected.profile.profileId &&
-      current.profile.generation === expected.profile.generation &&
-      current.profile.capabilityFingerprint === expected.profile.capabilityFingerprint &&
-      current.permissionId === expected.permissionId &&
-      current.permissionGeneration === expected.permissionGeneration
+      current?.profileId === expected.profile.profileId &&
+      current.generation === expected.profile.generation &&
+      current.capabilityFingerprint === expected.profile.capabilityFingerprint &&
+      modelInputPermissionsCurrent(this.dependencies.dataLifecycle, this.dependencies.userId(), expected.inputPermissions) &&
+      expected.inputPermissions.every(
+        (ref) => ref.permissionScope.source.mode === 'ANY' || this.dependencies.sourceAllowed?.(ref.permissionScope.source.value) !== false,
+      )
     );
   }
 

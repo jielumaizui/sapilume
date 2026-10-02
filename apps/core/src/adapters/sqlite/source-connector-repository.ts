@@ -9,8 +9,7 @@ import type {
 } from '../../modules/source-evidence/source-evidence-contract.js';
 import type { ConnectorTurnSourceFacts } from '../../modules/source-evidence/source-evidence-persistence-contract.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
-import { SqliteSourceHistoryRepository } from './source-history-repository.js';
-import { connectorInboxFromRow, connectorTurnFromRow, type ConnectorInboxRow, type ConnectorTurnRow } from './source-evidence-row-codec.js';
+import { type ConnectorInboxRow, type ConnectorTurnRow, connectorInboxFromRow, connectorTurnFromRow } from './source-evidence-row-codec.js';
 import {
   COMPLETE_CONNECTOR_INBOX_SQL,
   CONNECTOR_HAS_EARLIER_SUFFIX,
@@ -25,6 +24,7 @@ import {
   RENEW_CONNECTOR_INBOX_SQL,
   RETRY_CONNECTOR_INBOX_SQL,
 } from './source-evidence-sql.js';
+import { SqliteSourceHistoryRepository } from './source-history-repository.js';
 
 /** SQLite SourceEvidence leaf for ConnectorTurn and durable inbox state. */
 export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistoryRepository {
@@ -44,7 +44,8 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
               turn.native_session_id, turn.native_turn_id, turn.event_kind,
               turn.agent_session_generation_observed, turn.permission_generation_observed,
               turn.deletion_generation_observed, turn.stop_cycle, turn.stop_hook_active,
-              turn.origin, turn.native_cursor, turn.continuity_gap_code, turn.continuity_gap_after_cursor,
+              turn.origin, turn.history_range_id, turn.history_range_fidelity, turn.live_observed_at_ms,
+              turn.native_cursor, turn.continuity_gap_code, turn.continuity_gap_after_cursor,
               turn.payload_sha256, turn.cwd_hint, turn.occurred_at_ms,
               turn.captured_at_ms, turn.source_revision_id
        FROM se_connector_turns AS turn
@@ -76,6 +77,21 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
   }
 
   insertConnectorAcceptance(input: SourceConnectorAcceptanceInput): SourceConnectorInboxRecord {
+    const historyRange =
+      input.historyRangeId == null
+        ? null
+        : this.db.get<{ fidelity: SourceConnectorTurnRecord['historyRangeFidelity'] }>(
+            `SELECT range.fidelity FROM se_conversation_history_ranges AS range
+       JOIN se_conversation_history_streams AS stream USING (history_stream_id)
+       WHERE range.history_range_id = ? AND stream.agent_registration_id = ?
+         AND stream.connector_installation_id = ? AND stream.native_session_id = ?
+         AND range.import_operation_id IS NOT NULL AND range.fidelity != 'UNAVAILABLE'`,
+            input.historyRangeId,
+            input.agentRegistrationId,
+            input.connectorInstallationId,
+            input.nativeSessionId,
+          );
+    if (input.historyRangeId != null && (input.origin !== 'HISTORY_BACKFILL' || historyRange == null)) throw new SourceEvidenceStateCorrupt();
     const connectorTurnId = randomUUID();
     const inboxId = randomUUID();
     const now = Date.now();
@@ -86,8 +102,8 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
           agent_session_generation_observed, permission_generation_observed,
           deletion_generation_observed, stop_cycle, origin, native_cursor,
           continuity_gap_code, continuity_gap_after_cursor, payload_sha256, cwd_hint,
-          stop_hook_active, occurred_at_ms, captured_at_ms, accepted_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          stop_hook_active, occurred_at_ms, captured_at_ms, accepted_at_ms, history_range_id, history_range_fidelity)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       connectorTurnId,
       input.agentRegistrationId,
       input.connectorInstallationId,
@@ -108,6 +124,8 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
       input.occurredAtMs,
       input.capturedAtMs,
       now,
+      input.historyRangeId ?? null,
+      historyRange?.fidelity ?? null,
     );
     this.db.run(
       `INSERT INTO se_connector_inbox
@@ -125,6 +143,31 @@ export abstract class SqliteSourceConnectorRepository extends SqliteSourceHistor
     const created = this.getConnectorInbox(inboxId);
     if (created === null) throw new SourceEvidenceStateCorrupt();
     return created;
+  }
+
+  isOriginalHistoryTurn(turn: SourceConnectorTurnRecord): boolean {
+    if (turn.historyRangeId === null || turn.historyRangeFidelity !== 'ORIGINAL_COMPLETE') return false;
+    return (
+      this.db.get(
+        `SELECT 1 FROM se_conversation_history_ranges AS range JOIN se_conversation_history_streams AS stream USING (history_stream_id)
+       WHERE range.history_range_id = ? AND range.fidelity = 'ORIGINAL_COMPLETE' AND range.import_state = 'IMPORTED'
+         AND range.imported_event_count = range.planned_event_count AND stream.agent_registration_id = ?
+         AND stream.connector_installation_id = ? AND stream.native_session_id = ?`,
+        turn.historyRangeId,
+        turn.agentRegistrationId,
+        turn.connectorInstallationId,
+        turn.nativeSessionId,
+      ) !== undefined
+    );
+  }
+
+  noteConnectorLiveObservation(connectorTurnId: string, capturedAtMs: number): void {
+    this.db.run(
+      `UPDATE se_connector_turns SET live_observed_at_ms = ?
+       WHERE connector_turn_id = ? AND origin = 'HISTORY_BACKFILL' AND live_observed_at_ms IS NULL`,
+      capturedAtMs,
+      connectorTurnId,
+    );
   }
 
   getConnectorInbox(inboxId: string): SourceConnectorInboxRecord | null {

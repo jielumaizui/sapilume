@@ -35,7 +35,7 @@ import { cognitionModelCallRecord, resumeSuccessfulModelOutput } from './cogniti
 import { cognitionRemotePermissionStillValid } from './cognition-remote-permission-fence.js';
 import { cognitionModelAttemptObserver, cognitionModelInputBindingDigest } from './cognition-model-attempt-facts.js';
 import { resolveCognitionOperationGuidance } from './cognition-policy-port.js';
-import { cognitionModelPermissionScope, freezeCognitionModelPermission } from './cognition-model-permission.js';
+import { freezeCognitionModelPermission } from './cognition-model-permission.js';
 import { CognitionTargetResolver } from './cognition-target-resolver.js';
 import { applyJudgmentStandardProposal } from './cognition-judgment-standard-proposal.js';
 import {
@@ -156,6 +156,10 @@ export class CognitionExplicitCoordinator {
       });
       return;
     }
+    if ([...refs, ...operation.contextSpanRefs].some((ref) => this.dependencies.modelInputSourceAllowed?.(ref.sourceId) === false)) {
+      this.admission.terminate(operation, claim.claimToken, { state: 'blocked_permission', finalResult: 'MODEL_PERMISSION_REQUIRED', detailCode: null });
+      return;
+    }
     let snapshot = operation.permissionSnapshot;
     let model = await this.dependencies.modelResolver(snapshot);
     if (model === null) {
@@ -168,13 +172,13 @@ export class CognitionExplicitCoordinator {
     }
     if (snapshot === null) {
       const modelPurpose = operation.modelPurpose;
-      const permissionScope = cognitionModelPermissionScope(model, modelPurpose);
-      const eligibility = this.dependencies.dataLifecycle.checkEligibility({
-        useKind: 'MODEL_PROCESSING',
-        userId: this.dependencies.userId(),
-        scope: permissionScope,
-      });
-      snapshot = freezeCognitionModelPermission(model, eligibility, modelPurpose);
+      snapshot = freezeCognitionModelPermission(
+        model,
+        this.dependencies.dataLifecycle,
+        this.dependencies.userId(),
+        [...operation.targetSpanRefs, ...operation.contextSpanRefs].map((ref) => ref.sourceId),
+        modelPurpose,
+      );
       if (snapshot === null) {
         this.admission.terminate(operation, claim.claimToken, {
           state: 'blocked_permission',
@@ -193,7 +197,7 @@ export class CognitionExplicitCoordinator {
         return;
       }
     }
-    const permittedOperation = { ...operation, permissionSnapshot: snapshot };
+    let permittedOperation = { ...operation, permissionSnapshot: snapshot };
     if (!(await cognitionRemotePermissionStillValid(this.dependencies, this.admission, permittedOperation))) return;
     const guidanceText = this.policyGuidance(operation, claim.claimToken);
     if (guidanceText === null) return;
@@ -245,6 +249,42 @@ export class CognitionExplicitCoordinator {
       return;
     }
     if (operation.operationKind === 'CONSOLIDATION' && requestCandidates.length === 0) return;
+    const candidateSources = (candidate: CognitionModelCandidateRevision) =>
+      this.provenance.resolve(this.dependencies.repository.listRevisionBasisRefs(candidate.revisionId));
+    if (frozen === null) {
+      const eligible = requestCandidates.filter((candidate) => {
+        const basis = this.dependencies.repository.listRevisionBasisRefs(candidate.revisionId),
+          sources = candidateSources(candidate);
+        return (
+          sources.length === basis.length &&
+          sources.every((ref) => this.dependencies.modelInputSourceAllowed?.(ref.sourceId) !== false) &&
+          freezeCognitionModelPermission(
+            model!,
+            this.dependencies.dataLifecycle,
+            this.dependencies.userId(),
+            sources.map((ref) => ref.sourceId),
+            operation.modelPurpose,
+          ) !== null
+        );
+      });
+      if (operation.operationKind === 'CONSOLIDATION' && eligible.length !== requestCandidates.length) {
+        this.admission.terminate(operation, claim.claimToken, { state: 'blocked_permission', finalResult: 'MODEL_PERMISSION_REQUIRED', detailCode: null });
+        return;
+      }
+      requestCandidates = eligible;
+      snapshot = freezeCognitionModelPermission(
+        model,
+        this.dependencies.dataLifecycle,
+        this.dependencies.userId(),
+        [...operation.targetSpanRefs, ...operation.contextSpanRefs, ...requestCandidates.flatMap(candidateSources)].map((ref) => ref.sourceId),
+        operation.modelPurpose,
+      );
+      if (snapshot === null) {
+        this.admission.terminate(operation, claim.claimToken, { state: 'blocked_permission', finalResult: 'MODEL_PERMISSION_REQUIRED', detailCode: null });
+        return;
+      }
+    }
+    permittedOperation = { ...operation, permissionSnapshot: snapshot };
     const request = { ...this.admission.buildModelRequest(command, operation, spansBundle, round, requestCandidates), guidanceText };
     const inputBindingDigest = cognitionModelInputBindingDigest(request);
     if (frozen !== null && frozen.inputBindingDigest !== inputBindingDigest) {

@@ -1,17 +1,17 @@
-import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
-import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
-import { exactEligibleDataUseGrant, type DeletionRetryPolicy, type DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
-import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import type { CognitionLexicalProjectionPort } from '../cognition/cognition-contract.js';
-import type { CognitionHeadIdentity } from '../cognition/cognition-persistence-contract.js';
-import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
-import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import {
   CognitionVectorStoreCorrupt,
   type SqliteCognitionVectorStore,
   type VectorGenerationRecord,
   type VectorItemClaim,
 } from '../../adapters/sqlite/cognition-vector-store.js';
+import type { SecureCredentialStore } from '../../platform/platform-adapter.js';
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
+import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+import type { CognitionLexicalProjectionPort } from '../cognition/cognition-contract.js';
+import type { CognitionHeadIdentity } from '../cognition/cognition-persistence-contract.js';
+import { type DataLifecycle, type DeletionRetryPolicy } from '../data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope, exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
+import type { CognitionModelProfile } from '../user-control/user-control-contract.js';
 import type { EmbeddingModelPort } from './embedding-model-port.js';
 import { EMBEDDING_INDEX_MODEL_PURPOSE } from './embedding-model-port.js';
 

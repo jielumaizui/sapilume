@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ExternalEvidenceQueryAcceptanceSchema, publicEvidenceQueryQuestion } from './public-evidence-query.js';
 
 const Digest = z.string().regex(/^[a-f0-9]{64}$/u);
 const PublicQuestion = z.string().trim().min(8).max(240);
@@ -51,7 +52,8 @@ const CommonPlanShape = {
   freshnessRequirement: z.literal('CURRENT_PUBLIC_EVIDENCE'),
   maxFetches: z.literal(5),
   maxProviderSendIntents: z.literal(2),
-  planVersion: z.literal(1),
+  planVersion: z.union([z.literal(1), z.literal(2)]),
+  acceptance: ExternalEvidenceQueryAcceptanceSchema.optional(),
   deleteGeneration: z.number().int().nonnegative(),
   retentionClass: z.literal('LOCAL_PROTECTED_QUERY'),
   createdAtMs: z.number().int().nonnegative(),
@@ -85,11 +87,18 @@ export const ExternalEvidenceQueryPlanSchema = z
     SuccessorPlanPayloadSchema.extend({ canonicalDigest: Digest }),
   ])
   .superRefine((plan, context) => {
+    if ((plan.planVersion === 2) !== (plan.acceptance !== undefined))
+      context.addIssue({ code: 'custom', path: ['acceptance'], message: 'current plans require an explicit acceptance mode' });
     const automatic = plan.checkpointOrdinal !== null;
     if (automatic !== (plan.rollingSummaryRef !== null && plan.rollingSummaryDigest !== null))
       context.addIssue({ code: 'custom', path: ['rollingSummaryRef'], message: 'automatic plans require a matching summary' });
-    if (automatic !== (plan.publicQueryApprovalCommandId !== null))
+    if ((automatic && plan.acceptance?.mode !== 'PUBLIC_ENVELOPE') !== (plan.publicQueryApprovalCommandId !== null))
       context.addIssue({ code: 'custom', path: ['publicQueryApprovalCommandId'], message: 'automatic plans require exact user query approval' });
+    if (plan.acceptance?.mode === 'PUBLIC_ENVELOPE') {
+      const acceptance = plan.acceptance;
+      if (!automatic || plan.rounds.some((round) => round.publicQuestion !== publicEvidenceQueryQuestion(acceptance, round.ordinal)))
+        context.addIssue({ code: 'custom', path: ['rounds'], message: 'public-envelope queries must use their exact public terms' });
+    }
     if (plan.planGeneration === 2 && plan.rounds[0].queryDigest === plan.rounds[1].queryDigest)
       context.addIssue({ code: 'custom', path: ['rounds', 1, 'queryDigest'], message: 'Round 2 must use a distinct query digest' });
   });

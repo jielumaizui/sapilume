@@ -23,6 +23,7 @@ import { SqliteCognitionEvidenceGapStore } from './cognition-evidence-gap-store.
 import { SqliteJudgmentEvidenceSummaryStore } from './cognition-judgment-evidence-summary-store.js';
 import { CognitionExternalEvidencePlanConflict } from './cognition-external-evidence-plan-conflict.js';
 import { SqliteCognitionExternalEvidenceRelationStore } from './cognition-external-evidence-relation-store.js';
+import { publicEvidenceQueryQuestion, type PublicEvidenceQueryAcceptance } from '../../modules/cognition/public-evidence-query.js';
 
 export { CognitionExternalEvidencePlanConflict } from './cognition-external-evidence-plan-conflict.js';
 
@@ -65,11 +66,26 @@ export class SqliteCognitionExternalEvidencePlanStore {
   private readonly gaps: SqliteCognitionEvidenceGapStore;
   private readonly summaries: SqliteJudgmentEvidenceSummaryStore;
   readonly relations: SqliteCognitionExternalEvidenceRelationStore;
+  private publicQueryPlanner: ((checkpointId: string) => void) | null = null;
 
   constructor(private readonly db: SqliteDatabase) {
     this.gaps = new SqliteCognitionEvidenceGapStore(db);
     this.summaries = new SqliteJudgmentEvidenceSummaryStore(db);
     this.relations = new SqliteCognitionExternalEvidenceRelationStore(db);
+  }
+
+  attachPublicQueryPlanner(planner: (checkpointId: string) => void): void {
+    this.publicQueryPlanner = planner;
+  }
+
+  reconcilePublicQueries(): void {
+    if (this.publicQueryPlanner === null) return;
+    const checkpoints = this.db.all<{ checkpoint_id: string }>(
+      `SELECT checkpoint_id FROM cg_judgment_evidence_checkpoints
+       WHERE kind = 'AUTOMATIC_SEARCH_CHECKPOINT' AND result = 'PUBLIC_QUERY_APPROVAL_REQUIRED'
+       ORDER BY created_at_ms, checkpoint_id LIMIT 1000`,
+    );
+    for (const checkpoint of checkpoints) this.publicQueryPlanner(checkpoint.checkpoint_id);
   }
 
   settleAssessedEvidence(input: {
@@ -130,9 +146,17 @@ export class SqliteCognitionExternalEvidencePlanStore {
     });
   }
 
-  /** Remove protected queries when their exact USER request Source is cut. */
+  /** Remove protected queries when an exact request or public basis Source is cut. */
   invalidateForDeletedSource(sourceId: string, nowMs: number): void {
     this.relations.invalidateForDeletedSource(sourceId);
+    this.db.run(
+      `DELETE FROM cg_external_evidence_query_plans
+       WHERE EXISTS (SELECT 1 FROM json_each(cg_external_evidence_query_plans.snapshot_json, '$.acceptance.basis') AS basis
+                     JOIN se_source_revisions AS revision
+                       ON revision.source_revision_id = json_extract(basis.value, '$.sourceRevisionId')
+                     WHERE revision.source_id = ?)`,
+      sourceId,
+    );
     const affectedGaps = this.db.all<{ gap_id: string }>(
       `SELECT DISTINCT operation.gap_id
        FROM se_web_source_receipts AS receipt
@@ -268,7 +292,10 @@ export class SqliteCognitionExternalEvidencePlanStore {
               'SELECT canonical_digest FROM cg_judgment_evidence_summaries WHERE checkpoint_id = ?',
               existing.checkpoint_id,
             );
-      if (existing?.owner_fact_refs_json === ownerFactRefsJson && (summary === null || savedSummary?.canonical_digest === summary.canonicalDigest)) continue;
+      if (existing?.owner_fact_refs_json === ownerFactRefsJson && (summary === null || savedSummary?.canonical_digest === summary.canonicalDigest)) {
+        this.publicQueryPlanner?.(existing.checkpoint_id);
+        continue;
+      }
       if (existing !== undefined) this.db.run('DELETE FROM cg_judgment_evidence_checkpoints WHERE checkpoint_id = ?', existing.checkpoint_id);
       if (summary === null) continue;
       const candidate = this.materialGap(revisionId);
@@ -289,12 +316,13 @@ export class SqliteCognitionExternalEvidencePlanStore {
         nowMs,
       );
       this.summaries.save(checkpointId, summary, nowMs);
+      if (candidate !== null) this.publicQueryPlanner?.(checkpointId);
     }
   }
 
   private materialGap(revisionId: string): EvidenceGapRecord | null {
     for (const gap of this.gaps.listOpenForJudgmentRevision(revisionId)) {
-      if (gap.autoSearchDepth !== 0 || !gap.requirement.requiresObjectiveObservation || !gap.requirement.acceptableSourceKindIds.includes('WEB')) continue;
+      if (gap.autoSearchDepth !== 0 || !gap.requirement.acceptableSourceKindIds.includes('WEB')) continue;
       const searched = this.db.get(
         `SELECT 1 FROM cg_judgment_evidence_checkpoints AS checkpoint
          JOIN cg_evidence_gaps AS previous ON previous.gap_id = checkpoint.target_gap_id
@@ -350,6 +378,8 @@ export class SqliteCognitionExternalEvidencePlanStore {
     const checkpoints = this.db.all<CheckpointProgressRow>(
       `SELECT checkpoint.checkpoint_id, checkpoint.checkpoint_ordinal,
               CASE WHEN settlement.state = 'CLOSED_UNRESOLVED' THEN 'SEARCH_EXHAUSTED_UNRESOLVED'
+                   WHEN EXISTS (SELECT 1 FROM cg_external_evidence_query_plans AS plan
+                                WHERE plan.checkpoint_id = checkpoint.checkpoint_id) THEN 'SEARCH_PLANNED'
                    ELSE checkpoint.result END AS result,
               checkpoint.target_gap_id,
               checkpoint.target_gap_generation,
@@ -476,6 +506,7 @@ export class SqliteCognitionExternalEvidencePlanStore {
     readonly checkpointOrdinal?: 3 | 6 | 9;
     readonly rollingSummaryDigest?: string;
     readonly publicQueryApprovalCommandId?: string;
+    readonly publicEnvelope?: PublicEvidenceQueryAcceptance;
     readonly publicQuestion: string;
     readonly deleteGeneration: number;
     readonly nowMs: number;
@@ -505,14 +536,16 @@ export class SqliteCognitionExternalEvidencePlanStore {
           checkpoint.checkpoint_ordinal !== input.checkpointOrdinal ||
           input.gap.target.kind === 'USER_REQUEST' ||
           input.rollingSummaryDigest === undefined ||
-          input.publicQueryApprovalCommandId === undefined ||
+          (input.publicQueryApprovalCommandId === undefined && input.publicEnvelope === undefined) ||
           this.db.get<{ canonical_digest: string }>('SELECT canonical_digest FROM cg_judgment_evidence_summaries WHERE checkpoint_id = ?', input.checkpointId)
             ?.canonical_digest !== input.rollingSummaryDigest)) ||
       (!automatic &&
         (checkpoint?.kind !== 'USER_REQUEST_ADMISSION' ||
           checkpoint.result !== 'SEARCH_PLANNED' ||
           input.gap.target.kind !== 'USER_REQUEST' ||
-          input.publicQueryApprovalCommandId !== undefined))
+          input.publicQueryApprovalCommandId !== undefined ||
+          input.publicEnvelope !== undefined)) ||
+      (input.publicEnvelope !== undefined && input.publicQueryApprovalCommandId !== undefined)
     )
       throw new CognitionExternalEvidencePlanConflict();
     const existing = this.db.get<PlanRow>(
@@ -525,7 +558,8 @@ export class SqliteCognitionExternalEvidencePlanStore {
       if (
         plan.checkpointId !== input.checkpointId ||
         plan.rounds[0]?.publicQuestion !== publicQuestion ||
-        plan.publicQueryApprovalCommandId !== (input.publicQueryApprovalCommandId ?? null)
+        plan.publicQueryApprovalCommandId !== (input.publicQueryApprovalCommandId ?? null) ||
+        (input.publicEnvelope !== undefined && canonicalJsonScj1(plan.acceptance) !== canonicalJsonScj1(input.publicEnvelope))
       )
         throw new CognitionExternalEvidencePlanConflict();
       return plan;
@@ -558,7 +592,8 @@ export class SqliteCognitionExternalEvidencePlanStore {
       freshnessRequirement: 'CURRENT_PUBLIC_EVIDENCE',
       maxFetches: 5,
       maxProviderSendIntents: 2,
-      planVersion: 1,
+      planVersion: 2,
+      acceptance: input.publicEnvelope ?? { mode: 'EXACT_USER_QUERY' },
       deleteGeneration: input.deleteGeneration,
       retentionClass: 'LOCAL_PROTECTED_QUERY',
       createdAtMs: input.nowMs,
@@ -598,7 +633,11 @@ export class SqliteCognitionExternalEvidencePlanStore {
       if (parent?.planGeneration !== 1) throw new CognitionExternalEvidencePlanConflict();
       const prefix =
         reason === 'SINGLE_PROVENANCE_GROUP' ? 'Which independent public sources directly answer: ' : 'Which readable primary public sources directly answer: ';
-      const publicQuestion = validatePublicEvidenceQuestion(`${prefix}${parent.rounds[0].publicQuestion}`.slice(0, 240));
+      const publicQuestion = validatePublicEvidenceQuestion(
+        parent.acceptance?.mode === 'PUBLIC_ENVELOPE'
+          ? publicEvidenceQueryQuestion(parent.acceptance, 2)
+          : `${prefix}${parent.rounds[0].publicQuestion}`.slice(0, 240),
+      );
       const existing = this.db.get<PlanRow>(
         'SELECT snapshot_json, canonical_digest FROM cg_external_evidence_query_plans WHERE gap_id = ? AND gap_generation = ? AND plan_generation = 2',
         input.gap.gapId,

@@ -338,3 +338,19 @@ export function sourceDeletionBarrierKey(sourceId: string): string {
   if (sourceId.length === 0) throw new Error('source id must not be empty');
   return sourceId;
 }
+
+export interface DataEligibility {
+  readonly eligible: boolean;
+  readonly generation: number;
+  readonly matchedGrants: readonly DataUseGrant[];
+}
+
+export interface DataEligibilityPort {
+  checkEligibility(request: DataEligibilityRequest): DataEligibility;
+}
+
+/** Freezes one unambiguous exact grant. Security consumers must not choose
+ * among overlapping grants or substitute the use-wide generation. */
+export function exactEligibleDataUseGrant(eligibility: DataEligibility): DataUseGrant | null {
+  return eligibility.eligible && eligibility.matchedGrants.length === 1 ? (eligibility.matchedGrants[0] ?? null) : null;
+}

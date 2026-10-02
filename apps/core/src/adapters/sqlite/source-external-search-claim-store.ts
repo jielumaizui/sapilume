@@ -37,7 +37,16 @@ export class SqliteExternalSearchClaimStore extends SqliteExternalSearchBudgetSt
     for (const row of waiting) {
       if (row.send_intent_count >= 2 || row.reserved_search_requests !== 0 || row.maximum_fetch_bytes % 5 !== 0)
         throw new ExternalEvidenceSearchConflict('EXTERNAL_SEARCH_WAIT_CORRUPT');
-      const searchRemaining = 2 - row.send_intent_count;
+      const searchRemaining = 2 - this.causalRootSendIntents(userId, row.causal_root_ref);
+      if (searchRemaining < 1) {
+        this.db.run(
+          `UPDATE se_external_search_operations SET status = 'FAILED', terminal_reason = 'EXTERNAL_SEARCH_SEND_LIMIT',
+             wait_reason = NULL, updated_at_ms = ? WHERE operation_id = ?`,
+          nowMs,
+          row.operation_id,
+        );
+        continue;
+      }
       const fetchRemaining = 5 - row.fetch_count;
       const fetchBytes = (row.maximum_fetch_bytes / 5) * fetchRemaining;
       const slots = profile.credentialSlots.filter(

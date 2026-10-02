@@ -1,21 +1,21 @@
 import type {
-  AgentConnectorCapabilityRequest,
-  AgentConnectorCapabilityResponse,
   AgentConnectorAcceptance,
   AgentConnectorBootstrapRequest,
   AgentConnectorBootstrapResponse,
+  AgentConnectorCapabilityRequest,
+  AgentConnectorCapabilityResponse,
   AgentConnectorContextDeliveryRequest,
   AgentConnectorContextDeliveryResponse,
-  AgentConnectorContextReplayRequest,
-  AgentConnectorRunContextRequest,
-  AgentConnectorRunContextResponse,
   AgentConnectorContextHandoffRequest,
   AgentConnectorContextHandoffResponse,
+  AgentConnectorContextReplayRequest,
   AgentConnectorEventEnvelope,
   AgentConnectorPreflightRequest,
   AgentConnectorPreflightResponse,
   AgentConnectorRunBoundaryRequest,
   AgentConnectorRunBoundaryResponse,
+  AgentConnectorRunContextRequest,
+  AgentConnectorRunContextResponse,
   AgentConnectorSessionEndedRequest,
   AgentConnectorSessionEndedResponse,
   AgentConnectorStatusResponse,
@@ -144,8 +144,10 @@ export class AgentConnectorService implements AgentConnectorPort {
     return this.ingress.preflight(request, presentedSecret);
   }
 
-  exchangeEvent(envelope: AgentConnectorEventEnvelope, presentedSecret: string | undefined): Promise<AgentConnectorAcceptance> {
-    return this.ingress.accept(envelope, presentedSecret);
+  async exchangeEvent(envelope: AgentConnectorEventEnvelope, presentedSecret: string | undefined): Promise<AgentConnectorAcceptance> {
+    const accepted = await this.ingress.accept(envelope, presentedSecret);
+    if (accepted.outcome === 'NO_CHANGE_IDEMPOTENT') this.dependencies.nativeCapabilities?.requests.wake();
+    return accepted;
   }
 
   deliverContext(

@@ -1,9 +1,9 @@
-import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
-import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
-import { capabilityContentPinnedSql } from './capability-content-pins.js';
-import type { EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
-import { BehaviorPolicyBundleSchema, behaviorPolicyDigest, type BehaviorPolicyBundle } from '../../modules/evolution/behavior-policy.js';
+import { type BehaviorPolicyBundle, BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
 import type { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
+import type { EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { capabilityContentPinnedSql } from './capability-content-pins.js';
+import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
 import type { SqliteDatabase } from './database.js';
 
 export class EvolutionCapacityExceeded extends Error {
@@ -23,7 +23,8 @@ export class SqliteEvolutionRepositoryPolicy {
     const count =
       this.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ev_candidates AS candidate
       LEFT JOIN ev_capability_bodies AS body ON body.candidate_id = candidate.candidate_id
-      WHERE candidate.target != 'TASK_CAPABILITY_V1' OR body.content_state = 'AVAILABLE'`)?.count ?? 0;
+      WHERE candidate.target != 'TASK_CAPABILITY_V1' OR body.content_state = 'AVAILABLE'
+        OR json_extract(candidate.bundle_json,'$.kind') = 'PRODUCT_CHANGE_V1'`)?.count ?? 0;
     if (count >= 200) throw new EvolutionCapacityExceeded('EVOLUTION_CANDIDATE_CAPACITY');
   }
 

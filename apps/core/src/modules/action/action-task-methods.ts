@@ -13,7 +13,6 @@ export class ActionTaskMethods implements ActionMethodPort {
       readonly sourceEvidence: SourceEvidence;
       readonly store: {
         computationOutput(executionId: string, nodeId: number): string | null;
-        computationElapsedMs(executionId: string): number;
         recordComputation(input: Parameters<ActionMethodPort['record']>[0]): string;
         clearComputationOutputs(executionId: string): void;
       };
@@ -39,9 +38,6 @@ export class ActionTaskMethods implements ActionMethodPort {
   }
   output(execution: FrozenActionExecution, nodeId: number) {
     return this.dependencies.store.computationOutput(execution.executionId, nodeId);
-  }
-  elapsedMs(executionId: string) {
-    return this.dependencies.store.computationElapsedMs(executionId);
   }
   record(input: Parameters<ActionMethodPort['record']>[0]) {
     return this.dependencies.store.recordComputation(input);

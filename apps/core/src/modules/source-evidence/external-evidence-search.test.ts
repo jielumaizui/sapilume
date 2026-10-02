@@ -40,13 +40,22 @@ function fixture(minIndependentGroups = 1, metadataOnly = false, twoSlots = fals
   const repository = new SqliteSourceExternalSearchRepository(database);
   const sourceRepository = createSourceEvidencePersistenceComposition(database, new ReadModelStore(database)).repository;
   const sourceEvidence = new SourceEvidence(sourceRepository, { deletionBarrierFor: () => null });
+  const commandId = randomUUID();
+  const request = sourceEvidence.runFeedback.record({
+    sourceId: sourceEvidence.runFeedback.allocateSourceId(),
+    userId: 'user-1',
+    commandId,
+    externalSearchRequestId: commandId,
+    text: 'Find independent public evidence for this decision.',
+    permissionGeneration: 1,
+  }).record;
   const gap: EvidenceGapRecord = {
     gapId: randomUUID(),
     target: {
       kind: 'USER_REQUEST',
       judgmentRevisionId: 'revision-1',
       requirementOrdinal: 0,
-      userEvidenceSpanId: 'request-span-1',
+      userEvidenceSpanId: request.evidenceSpanId,
       situationDigest: null,
     },
     requirement: {
@@ -229,110 +238,144 @@ function fixture(minIndependentGroups = 1, metadataOnly = false, twoSlots = fals
 }
 
 describe('ExternalEvidenceSearchWork', () => {
-  it('assesses canonical WEB spans only after the independent exact model grant', async () => {
-    const setup = fixture();
-    setup.assessRound.mockResolvedValue({ state: 'PENDING', reformulationReason: null });
-    const credentials = new InMemorySecureCredentialStore();
-    await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-1', 'synthetic-secret');
-    const work = new ExternalEvidenceSearchWork({
-      repository: setup.repository,
-      access: setup.access,
-      sourceEvidence: setup.sourceEvidence,
-      credentials,
-      search: {
-        search: vi.fn().mockResolvedValue({
-          outcome: 'SUCCEEDED',
-          providerRequestId: null,
-          actualCredits: 1,
-          results: [{ title: 'Relevant report', url: 'https://evidence.example/report', snippet: 'not evidence', score: 0.9, publishedAtMs: null }],
-        }),
-      },
-      fetch: {
-        fetch: vi.fn().mockResolvedValue({
-          outcome: 'READABLE',
-          finalUrl: 'https://evidence.example/report',
-          mediaType: 'text/plain',
-          parserId: 'text',
-          parserVersion: 1,
-          licensingClass: 'DECLARED_CC0',
-          originalBytes: Buffer.from('Exact relevant public report.'),
-          canonicalBytes: Buffer.from('Exact relevant public report.'),
-          warnings: [],
-          redirectCount: 0,
-        }),
-      },
-    });
-    await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
-    const lifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(setup.database, new ReadModelStore(setup.database)));
-    const profileId = randomUUID();
-    const destinationFingerprint = `sha256:${'e'.repeat(64)}`;
-    const modelCall = vi.fn(
-      async (
-        request: { spans: readonly { evidenceSpanId: string; bodyText: string }[] },
-        options: { attempt?: { beforeSend: () => void | Promise<void> } },
-      ) => {
-        await options.attempt?.beforeSend();
-        expect(request.spans).toHaveLength(1);
-        expect(request.spans[0]?.bodyText).toBe('Exact relevant public report.');
-        return { candidates: [{ evidenceSpanId: request.spans[0]!.evidenceSpanId, relation: 'SUPPORTS' as const, coverage: 'COMPLETE' as const }] };
-      },
-    );
-    const assessor = new ExternalEvidenceRelevanceAssessor({
-      plans: new SqliteCognitionExternalEvidencePlanStore(setup.database),
-      searches: setup.repository,
-      sourceEvidence: setup.sourceEvidence,
-      dataLifecycle: lifecycle,
-      modelResolver: async () => ({
-        adapter: { interpret: vi.fn(), reviewExternalEvidence: modelCall },
-        profileId,
-        profileGeneration: 1,
-        destinationFingerprint,
-        capabilityFingerprint: 'synthetic',
-        timeoutMs: 25_000,
-      }),
-      modelProfileCurrent: () => true,
-      userId: () => 'user-1',
-    });
-    const assess = () =>
-      assessor.assessRound({
-        operationId: setup.operation.operationId,
-        roundOrdinal: 1,
-        signal: new AbortController().signal,
-        assertCurrent: () => setup.access.assertCurrent(setup.operation, 'FETCH', Date.now()),
-        assertAcceptedCutCurrent: () => undefined,
+  it.each(['ALLOWED', 'REVOKED_SECOND', 'OUTSIDE_SCOPE'] as const)(
+    'checks the requirement and WEB Source grants before assessment send: %s',
+    async (change) => {
+      const setup = fixture();
+      setup.assessRound.mockResolvedValue({ state: 'PENDING', reformulationReason: null });
+      const credentials = new InMemorySecureCredentialStore();
+      await credentials.create(TAVILY_CREDENTIAL_SERVICE, 'credential-1', 'synthetic-secret');
+      const work = new ExternalEvidenceSearchWork({
+        repository: setup.repository,
+        access: setup.access,
+        sourceEvidence: setup.sourceEvidence,
+        credentials,
+        search: {
+          search: vi.fn().mockResolvedValue({
+            outcome: 'SUCCEEDED',
+            providerRequestId: null,
+            actualCredits: 1,
+            results: [{ title: 'Relevant report', url: 'https://evidence.example/report', snippet: 'not evidence', score: 0.9, publishedAtMs: null }],
+          }),
+        },
+        fetch: {
+          fetch: vi.fn().mockResolvedValue({
+            outcome: 'READABLE',
+            finalUrl: 'https://evidence.example/report',
+            mediaType: 'text/plain',
+            parserId: 'text',
+            parserVersion: 1,
+            licensingClass: 'DECLARED_CC0',
+            originalBytes: Buffer.from('Exact relevant public report.'),
+            canonicalBytes: Buffer.from('Exact relevant public report.'),
+            warnings: [],
+            redirectCount: 0,
+          }),
+        },
       });
-    expect((await assess()).state).toBe('PENDING');
-    lifecycle.grantUse({
-      useKind: 'MODEL_PROCESSING',
-      userId: 'user-1',
-      scope: exactDataUseScope({
-        processingLocation: 'REMOTE',
-        provider: profileId,
-        profileGeneration: 1,
-        modelRole: 'LLM',
-        modelPurpose: 'JUDGMENT_REVIEW',
-        destinationFingerprint,
-      }),
-    });
-    expect((await assess()).state).toBe('PENDING');
-    expect(modelCall).not.toHaveBeenCalled();
-    lifecycle.grantUse({
-      useKind: 'MODEL_PROCESSING',
-      userId: 'user-1',
-      scope: exactDataUseScope({
-        processingLocation: 'REMOTE',
-        provider: profileId,
-        profileGeneration: 1,
-        modelRole: 'LLM',
-        modelPurpose: 'EXTERNAL_EVIDENCE_RELEVANCE',
-        destinationFingerprint,
-      }),
-    });
-    expect((await assess()).state).toBe('ADDRESSED');
-    expect(modelCall).toHaveBeenCalledTimes(1);
-    expect((await assess()).state).toBe('ADDRESSED');
-    expect(modelCall).toHaveBeenCalledTimes(1);
-  });
+      await work.executeClaim(work.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
+      const lifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(setup.database, new ReadModelStore(setup.database)));
+      const profileId = randomUUID();
+      const destinationFingerprint = `sha256:${'e'.repeat(64)}`;
+      const webSource = setup.sourceEvidence.web.sourcesForOperation(setup.operation.operationId)[0]!.sourceId;
+      const basisSource = setup.sourceEvidence.evidenceProvenance([setup.gap.target.kind === 'USER_REQUEST' ? setup.gap.target.userEvidenceSpanId : ''])
+        .items[0]!.sourceId;
+      const sourceIds = [basisSource, webSource].sort();
+      const grants: { permissionId: string; generation: number }[] = [];
+      let physicalCalls = 0;
+      let deniedSource: string | null = null;
+      const modelCall = vi.fn(
+        async (
+          request: { spans: readonly { evidenceSpanId: string; bodyText: string }[] },
+          options: { attempt?: { beforeSend: () => void | Promise<void> } },
+        ) => {
+          if (change === 'REVOKED_SECOND') lifecycle.revokeGrant(grants[1]!.permissionId);
+          await options.attempt?.beforeSend();
+          physicalCalls += 1;
+          expect(request.spans).toHaveLength(1);
+          expect(request.spans[0]?.bodyText).toBe('Exact relevant public report.');
+          return { candidates: [{ evidenceSpanId: request.spans[0]!.evidenceSpanId, relation: 'SUPPORTS' as const, coverage: 'COMPLETE' as const }] };
+        },
+      );
+      const assessor = new ExternalEvidenceRelevanceAssessor({
+        plans: new SqliteCognitionExternalEvidencePlanStore(setup.database),
+        searches: setup.repository,
+        sourceEvidence: setup.sourceEvidence,
+        dataLifecycle: lifecycle,
+        modelResolver: async () => ({
+          adapter: { interpret: vi.fn(), reviewExternalEvidence: modelCall },
+          profileId,
+          profileGeneration: 1,
+          destinationFingerprint,
+          capabilityFingerprint: 'synthetic',
+          timeoutMs: 25_000,
+        }),
+        modelProfileCurrent: () => true,
+        userId: () => 'user-1',
+        modelInputSourceAllowed: (sourceId) => sourceId !== deniedSource,
+      });
+      const assess = () =>
+        assessor.assessRound({
+          operationId: setup.operation.operationId,
+          roundOrdinal: 1,
+          signal: new AbortController().signal,
+          assertCurrent: () => setup.access.assertCurrent(setup.operation, 'FETCH', Date.now()),
+          assertAcceptedCutCurrent: () => undefined,
+        });
+      expect((await assess()).state).toBe('PENDING');
+      lifecycle.grantUse({
+        useKind: 'MODEL_PROCESSING',
+        userId: 'user-1',
+        scope: exactDataUseScope({
+          processingLocation: 'REMOTE',
+          provider: profileId,
+          profileGeneration: 1,
+          modelRole: 'LLM',
+          modelPurpose: 'JUDGMENT_REVIEW',
+          destinationFingerprint,
+        }),
+      });
+      expect((await assess()).state).toBe('PENDING');
+      expect(modelCall).not.toHaveBeenCalled();
+      for (const sourceId of sourceIds) {
+        grants.push(
+          lifecycle.grantUse({
+            useKind: 'MODEL_PROCESSING',
+            userId: 'user-1',
+            scope: exactDataUseScope({
+              source: sourceId,
+              processingLocation: 'REMOTE',
+              provider: profileId,
+              profileGeneration: 1,
+              modelRole: 'LLM',
+              modelPurpose: 'EXTERNAL_EVIDENCE_RELEVANCE',
+              destinationFingerprint,
+            }),
+          }),
+        );
+        if (grants.length === 1) {
+          expect((await assess()).state).toBe('PENDING');
+          expect(modelCall).not.toHaveBeenCalled();
+        }
+      }
+      if (change === 'OUTSIDE_SCOPE') deniedSource = basisSource;
+      if (change !== 'ALLOWED') {
+        expect((await assess()).state).toBe('PENDING');
+        expect(physicalCalls).toBe(0);
+        expect(setup.database.all('SELECT * FROM cg_external_evidence_relation_attempts')).toEqual([]);
+        return;
+      }
+      expect((await assess()).state).toBe('ADDRESSED');
+      expect(modelCall).toHaveBeenCalledTimes(1);
+      expect((await assess()).state).toBe('ADDRESSED');
+      expect(modelCall).toHaveBeenCalledTimes(1);
+      expect(physicalCalls).toBe(1);
+      const stored = setup.database.get<{ input_permissions_json: string }>('SELECT input_permissions_json FROM cg_external_evidence_relation_attempts')!;
+      expect(JSON.parse(stored.input_permissions_json)).toEqual(
+        grants.map((grant) => ({ permissionId: grant.permissionId, permissionGeneration: grant.generation })),
+      );
+    },
+  );
 
   it('does not stop after a readable but unrelated first-round WEB source', async () => {
     const setup = fixture();
@@ -575,9 +618,10 @@ describe('ExternalEvidenceSearchWork', () => {
       },
     });
     const claim = work.claimDue(Date.now(), 1)[0]!;
+    const spanCount = setup.database.get('SELECT count(*) AS count FROM se_evidence_spans');
     await expect(work.executeClaim(claim, new AbortController().signal)).rejects.toThrow('EXTERNAL_SEARCH_ACCEPTED_CUT_INVALIDATED');
     expect(setup.sourceEvidence.web.sourcesForOperation(setup.operation.operationId)).toEqual([]);
-    expect(setup.database.get('SELECT count(*) AS count FROM se_evidence_spans')).toEqual({ count: 0 });
+    expect(setup.database.get('SELECT count(*) AS count FROM se_evidence_spans')).toEqual(spanCount);
     expect(setup.settlements).toEqual([]);
   });
 

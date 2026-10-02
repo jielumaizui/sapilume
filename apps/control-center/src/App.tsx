@@ -1,14 +1,14 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter } from 'react-router';
 import { AppRouter } from './app/AppRouter';
 import { InspectorOutlet } from './app/inspector/InspectorOutlet';
 import { InspectorProvider } from './inspector/InspectorProvider';
-import { Onboarding } from './features/onboarding/Onboarding';
 import { detectInitialLocale, translate as t, type Locale } from './i18n';
 import { UiPreferencesProvider } from './preferences/UiPreferencesProvider';
 import { SessionProvider, useSession } from './session/SessionProvider';
 import { sessionIdentity } from './session/session-state';
 import styles from './app/application-gate.module.css';
+const Onboarding = lazy(async () => ({ default: (await import('./features/onboarding/Onboarding')).Onboarding }));
 
 function Application() {
   const { session, loadState, loadFailure, refresh } = useSession();
@@ -41,7 +41,11 @@ function Application() {
     return <main className={styles.gate}>{t('loading', locale)}</main>;
   }
   if (session.userControl.onboardingStep !== 'done') {
-    return <Onboarding key={sessionIdentity(session)} locale={locale} step={session.userControl.onboardingStep} />;
+    return (
+      <Suspense fallback={<main className={styles.gate}>{t('loading', locale)}</main>}>
+        <Onboarding key={sessionIdentity(session)} locale={locale} step={session.userControl.onboardingStep} />
+      </Suspense>
+    );
   }
   return (
     <BrowserRouter key={sessionIdentity(session)}>

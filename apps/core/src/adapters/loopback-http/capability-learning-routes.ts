@@ -1,7 +1,8 @@
-import { EvolutionCommandConflict } from '../../modules/evolution/evolution.js';
-import { CapabilityActivationCommandSchema } from '../../modules/evolution/evolution-capability-contract.js';
 import { z } from 'zod';
 import { CapabilityLearningCommandSchema } from '../../modules/evolution/capability-learning-contract.js';
+import { EvolutionCommandConflict } from '../../modules/evolution/evolution.js';
+import { CapabilityActivationCommandSchema } from '../../modules/evolution/evolution-capability-contract.js';
+import { ProductChangeContinuationSchema } from '../../modules/evolution/product-change-proposal.js';
 import type { VerticalRouteContext } from './route-context.js';
 
 type LearningRoutes = VerticalRouteContext<'capabilityLearning' | 'evolution', 'requireWebSession'>;
@@ -59,6 +60,19 @@ export function registerCapabilityLearningRoutes({ app, options, requireWebSessi
     const params = paramsSchema.safeParse(request.params);
     if (!params.success) return sendError(reply, 400, 'CAPABILITY_LEARNING_ID_INVALID');
     return options.capabilityLearning.read(params.data.id) ?? sendError(reply, 404, 'CAPABILITY_LEARNING_NOT_FOUND');
+  });
+  app.post(`${base}/:id/product-change-result`, async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = paramsSchema.safeParse(request.params),
+      input = ProductChangeContinuationSchema.safeParse(request.body);
+    if (!params.success || !input.success) return sendError(reply, 400, 'CAPABILITY_PRODUCT_CHANGE_RESULT_INVALID');
+    try {
+      return options.capabilityLearning.linkProductChange(params.data.id, input.data) ?? sendError(reply, 404, 'CAPABILITY_LEARNING_NOT_FOUND');
+    } catch (error) {
+      if (error instanceof Error && /^CAPABILITY_(PRODUCT_CHANGE_|LEARNING_)/u.test(error.message))
+        return sendError(reply, /CONFLICT/u.test(error.message) ? 409 : 422, error.message);
+      throw error;
+    }
   });
   app.post(`${base}/:id/cancel`, async (request, reply) => {
     if (!requireWebSession(request, reply)) return;

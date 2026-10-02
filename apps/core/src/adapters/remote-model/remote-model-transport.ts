@@ -105,6 +105,7 @@ export async function postRemoteModelJson(
   body: unknown,
   options: CognitionModelCallOptions,
   inputBudgetTokens: number | null,
+  maxOutputTokens = 0,
 ): Promise<unknown> {
   assertRemoteModelTransportConfig(config);
   if (options.signal.aborted) throw new CognitionModelCallAborted();
@@ -136,7 +137,7 @@ export async function postRemoteModelJson(
   let startedAtMs = 0;
 
   try {
-    await options.attempt?.beforeSend();
+    await options.attempt?.beforeSend({ estimatedInputTokens: estimateModelInputTokens(Buffer.byteLength(serializedBody, 'utf8')), maxOutputTokens });
     started = true;
     startedAtMs = performance.now();
     const response = await transport(config.endpointUrl, {

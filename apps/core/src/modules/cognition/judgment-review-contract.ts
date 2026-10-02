@@ -1,13 +1,14 @@
 import { z } from 'zod';
-import { ReviewTargetSchema, type ReviewTarget, type QuestionIntent, type ReviewQuestion } from './review-question-contract.js';
-import type { CognitionModelResolution } from './cognition-persistence-contract.js';
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import type { CognitionModelResolution } from './cognition-persistence-contract.js';
+import { type QuestionIntent, type ReviewQuestion, type ReviewTarget, ReviewTargetSchema } from './review-question-contract.js';
 
 export interface JudgmentReviewModelDependencies {
   readonly modelResolver: () => Promise<CognitionModelResolution | null>;
   readonly modelProfileCurrent: (profileId: string, generation: number) => boolean;
   readonly dataLifecycle: DataLifecycle;
   readonly userId: () => string;
+  readonly modelInputSourceAllowed?: (sourceId: string) => boolean;
 }
 
 export const ReviewStateSchema = z.enum([

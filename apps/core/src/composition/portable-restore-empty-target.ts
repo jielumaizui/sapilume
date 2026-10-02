@@ -58,7 +58,7 @@ function registry(path: string): readonly ClassificationEntry[] {
   }
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) reject();
   const root = parsed as Record<string, unknown>;
-  if (root.schema !== 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' || root.schemaVersion !== 57 || !Array.isArray(root.objects)) reject();
+  if (root.schema !== 'P2_RESTORE_SCHEMA_CLASSIFICATION_V1' || root.schemaVersion !== 58 || !Array.isArray(root.objects)) reject();
   const seen = new Set<string>();
   return Object.freeze(
     root.objects.map((value) => {
@@ -98,7 +98,7 @@ function count(database: SqliteDatabase, objectName: string): number {
 
 function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCount: number): void {
   if (entry.objectName === 'sl_schema_migrations') {
-    if (rowCount !== 57 || database.get<{ version: number }>('SELECT MAX(version) AS version FROM sl_schema_migrations')?.version !== 57) reject();
+    if (rowCount !== 58 || database.get<{ version: number }>('SELECT MAX(version) AS version FROM sl_schema_migrations')?.version !== 58) reject();
     return;
   }
   if (entry.objectName === 'sl_schema_metadata') {
@@ -106,7 +106,7 @@ function assertSeed(database: SqliteDatabase, entry: ClassificationEntry, rowCou
       SELECT schema_family AS family, payload_kind AS kind, schema_version AS version
       FROM sl_schema_metadata WHERE metadata_id = 1
     `);
-    if (rowCount !== 1 || JSON.stringify(value) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 57 })) reject();
+    if (rowCount !== 1 || JSON.stringify(value) !== JSON.stringify({ family: 'sapilume-global-v1', kind: 'RUNTIME', version: 58 })) reject();
     return;
   }
   if (entry.objectName === 'dl_data_use_generations') {
@@ -162,8 +162,8 @@ function assertCurrentBuildSingleton(database: SqliteDatabase, entry: Classifica
   if (rowCount !== 1) reject();
   if (entry.objectName === 'cg_owner_state') {
     if (
-      JSON.stringify(database.get(`SELECT watermark, context_watermark, active_head_count FROM cg_owner_state WHERE owner_id = 1`)) !==
-      JSON.stringify({ watermark: 0, context_watermark: 0, active_head_count: 0 })
+      JSON.stringify(database.get(`SELECT watermark, context_watermark, active_head_count, readiness_scan_json FROM cg_owner_state WHERE owner_id = 1`)) !==
+      JSON.stringify({ watermark: 0, context_watermark: 0, active_head_count: 0, readiness_scan_json: null })
     )
       reject();
     return;

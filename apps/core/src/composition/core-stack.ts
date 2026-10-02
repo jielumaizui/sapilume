@@ -1,12 +1,10 @@
-import { buildAgentGateway } from './core-agent-gateway-composition.js';
-import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
-import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
-import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
-import { buildCapabilityStack } from './core-capability-composition.js';
-import type { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
+import { NodePublicWebTransport } from '../adapters/external-search/public-web-transport.js';
 import type { SqliteActionExecutionStore } from '../adapters/sqlite/action-execution-store.js';
+import { CognitionOrganizationStore } from '../adapters/sqlite/cognition-organization-store.js';
+import type { SqliteCognitionProblemStore } from '../adapters/sqlite/cognition-problem-store.js';
+import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import { CognitionWorkshopStore } from '../adapters/sqlite/cognition-workshop-store.js';
 import { SqliteConfigurationRepository } from '../adapters/sqlite/configuration-repository.js';
 import { SqliteContextRepository } from '../adapters/sqlite/context-repository.js';
@@ -29,12 +27,13 @@ import type { CognitionVectorGeneration } from '../modules/context/cognition-vec
 import type { Context } from '../modules/context/context.js';
 import { ContextEvidencePackager } from '../modules/context/context-evidence-packager.js';
 import { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
 import { Evolution } from '../modules/evolution/evolution.js';
+import type { ExternalEvidenceSearchWork } from '../modules/source-evidence/external-evidence-work.js';
 import { SourceConnectorCaptureWork } from '../modules/source-evidence/source-connector-capture-work.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
-import type { ExternalEvidenceSearchWork } from '../modules/source-evidence/external-evidence-work.js';
 import { SUPPORTED_AGENT_CATALOG } from '../modules/user-control/agent-catalog.js';
 import { P5Settings } from '../modules/user-control/p5-settings.js';
 import { UserControl } from '../modules/user-control/user-control.js';
@@ -48,17 +47,18 @@ import { NeedsAttention } from '../support/needs-attention.js';
 import type { ReadModelMaintenance } from '../support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { buildAgentAdapterStack } from './agent-adapter-stack.js';
-import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
 import { buildCognitionFailureReporting } from './cognition-failure-reporting.js';
+import { createCognitionForegroundPublisher } from './cognition-foreground-publisher-composition.js';
 import { createCognitionModelPreviewResolver, createCognitionModelResolver } from './cognition-model-resolver.js';
 import { buildCognitionQuality } from './cognition-quality-composition.js';
 import { buildCognitionVectorGeneration } from './cognition-vector-composition.js';
+import { buildAgentGateway } from './core-agent-gateway-composition.js';
+import { buildAgentRuntime } from './core-agent-runtime-composition.js';
+import { buildCapabilityStack } from './core-capability-composition.js';
+import { buildContext } from './core-context-composition.js';
 import { buildEvolutionStack } from './core-evolution-composition.js';
 import { buildP5Stack } from './core-p5-composition.js';
-import { buildAgentRuntime } from './core-agent-runtime-composition.js';
 import { bindP5DeliveryObservers, buildP5RunFeedback } from './core-p5-delivery-observers.js';
-import { createSourceDeletionCommands } from './source-deletion-command-composition.js';
-import { buildContext } from './core-context-composition.js';
 import { buildConfigurationStack } from './core-stack-configuration.js';
 import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
 import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
@@ -67,12 +67,12 @@ import { buildContextModels } from './evidence-answer-composition.js';
 import { HumanReadableExportCoordinator } from './export-composer.js';
 import { buildFailureProjection } from './failure-projection.js';
 import { createOfficeParseWorkerPool } from './office-parse-worker-pool-composition.js';
-import { NodePublicWebTransport } from '../adapters/external-search/public-web-transport.js';
 import { createPortableArchive } from './portable-archive-stack.js';
 import { buildReadModelStack } from './read-model-stack.js';
-import { buildRetrievalStack } from './retrieval-stack.js';
 import { buildRemoteModelAdapterFactories } from './remote-model-adapter-factories.js';
+import { buildRetrievalStack } from './retrieval-stack.js';
 import { buildConversationHistoryStack } from './source-conversation-history-stack.js';
+import { createSourceDeletionCommands } from './source-deletion-command-composition.js';
 import { buildSourceDirectorySync } from './source-directory-sync-composition.js';
 import { createSourceEvidencePersistenceComposition } from './source-evidence-persistence-composition.js';
 import { createSourceExactQuoteOwner } from './source-exact-quote-index-composition.js';
@@ -81,6 +81,8 @@ import { SupportBundleService } from './support-bundle.js';
 
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
 export type { CoreStack } from './core-stack-contract.js';
+
+const BASELINE_BEHAVIOR_DIGEST = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
 
 function prepareOwnerWork(input: {
   readonly dataLifecycle: DataLifecycle;
@@ -266,8 +268,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const sessions = new SqliteWebSessionRepository(database, config.webSessionTtlMs.value);
   const modelProfileRepository = new SqliteModelProfileRepository(database);
   const readModelStore = new ReadModelStore(database);
-  const agentCatalog = SUPPORTED_AGENT_CATALOG;
-  const userControl = new UserControl(new SqliteUserControlRepository(database), modelProfileRepository, agentCatalog);
+  const userControl = new UserControl(new SqliteUserControlRepository(database), modelProfileRepository, SUPPORTED_AGENT_CATALOG);
   const dataLifecycle = new DataLifecycle(new SqliteDataLifecycleRepository(database, readModelStore));
   const configurationStore = new SqliteConfigurationRepository(database);
   const p5Settings = new P5Settings(configurationStore);
@@ -463,8 +464,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     vectors: cognitionVectorGeneration,
     cognition,
     dataLifecycle,
-    profiles: () => userControl.listCognitionModelProfiles(),
-    userId: () => userControl.getState().userId,
+    database,
+    userControl,
     credentials: deps.credentials,
     embeddingCredentialService: modelProfileCredentialService('EMBEDDING'),
     embeddingAdapterFactory,
@@ -473,7 +474,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const contextEvidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
   const evolutionRepository = new SqliteEvolutionRepository(database, evolutionConfiguration, sourceEvidence);
-  const baselineBehaviorDigest = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
   const { evidenceAnswer, queryInterpreter } = buildContextModels({
     database,
     contextRepository,
@@ -483,7 +483,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     credentials: deps.credentials,
     modelTransport: deps.modelTransport,
     vectorGeneration: cognitionVectorGeneration,
-    policyPayloadDigest: () => baselineBehaviorDigest,
+    policyPayloadDigest: () => BASELINE_BEHAVIOR_DIGEST,
     allowActiveLlm: (profileId, generation) => evolution?.eligibleActiveLlm(profileId, generation) ?? true,
   });
   const context = buildContext({
@@ -515,6 +515,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     dataLifecycle,
     userControl,
     decisionSupportEnvelope,
+    externalSearchAuthorization,
     configurationCatalog,
     cognition,
     judgmentStandards,
@@ -530,7 +531,6 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     rerankerAdapterFactory,
   });
   evolution = evolutionStack.evolution;
-  const modelProfiles = evolutionStack.modelProfiles;
   const runFeedback = buildP5RunFeedback(database, {
     dataLifecycle,
     sourceEvidence,
@@ -543,6 +543,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const capabilities = buildCapabilityStack({
+    cognition,
     judgmentReviews,
     database,
     readModelStore,
@@ -588,7 +589,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const agentGateway = buildAgentGateway({
     database,
-    agentCatalog,
+    agentCatalog: SUPPORTED_AGENT_CATALOG,
     adapters,
     sessions: agentSessions,
     userControl,
@@ -706,8 +707,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     humanReadableExport,
     portableArchive,
     configurationCatalog,
-    modelProfiles,
+    modelProfiles: evolutionStack.modelProfiles,
     agentGateway,
+    autonomySetup: evolutionStack.autonomySetup,
     codexAdapter,
     claudeCodeAdapter,
     openCodeAdapter,

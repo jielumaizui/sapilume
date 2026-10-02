@@ -1,27 +1,27 @@
 export const COGNITION_PROMPT_VERSION = 'cognition-purpose-prompt-v2';
 
 import { z } from 'zod';
-import type { ReviewQuestionRequest, ReviewQuestionResult } from './review-question-contract.js';
+import { CognitionConsolidationJudgmentSchema } from './cognition-consolidation-contract.js';
+import { type CognitionModelPurpose, normalizeStatementText } from './cognition-contract.js';
 import {
   ALLOWED_INFLUENCES,
-  COGNITION_TYPES,
-  CognitionAssertionStatusSchema,
-  CognitionRelationJudgmentSchema,
-  TYPE_ALLOWED_INFLUENCE,
-  UtcEpochMillisecondsSchema,
   AllowedInfluenceSchema,
   ApplicabilityProfileSchema,
-  ProposedCognitionTypeSchema,
-  TemporalValiditySchema,
-  utf8ByteLength,
+  COGNITION_TYPES,
+  CognitionAssertionStatusSchema,
   type CognitionModelAllowedInfluenceCaps,
+  CognitionRelationJudgmentSchema,
   type ProposedCognitionType,
+  ProposedCognitionTypeSchema,
   type TemporalValidity,
+  TemporalValiditySchema,
+  TYPE_ALLOWED_INFLUENCE,
+  UtcEpochMillisecondsSchema,
+  utf8ByteLength,
 } from './cognition-domain-contract.js';
-import { CognitionConsolidationJudgmentSchema } from './cognition-consolidation-contract.js';
 import { COGNITION_ORGANIZATION_NAME_MAX_BYTES } from './cognition-organization-contract.js';
-import { normalizeStatementText, type CognitionModelPurpose } from './cognition-contract.js';
-import { JudgmentStandardPayloadV1Schema, type JudgmentStandardPayloadV1 } from './judgment-standard-contract.js';
+import { type JudgmentStandardPayloadV1, JudgmentStandardPayloadV1Schema } from './judgment-standard-contract.js';
+import type { ReviewQuestionRequest, ReviewQuestionResult } from './review-question-contract.js';
 
 /**
  * CognitionModelPort (detailed design §9.3, implementation plan §9.3): the
@@ -122,12 +122,13 @@ export interface ModelAttemptProfileIdentity {
   readonly destinationFingerprint: string;
   readonly permissionId: string | null;
   readonly permissionGeneration: number | null;
+  readonly inputPermissions?: readonly import('../data-lifecycle/model-input-permission.js').ModelInputPermission[];
 }
 
 export interface ModelAttemptObserver {
   /** The stage freezes its exact model and grant before the transport egress callback. */
   readonly bindProfile?: (identity: ModelAttemptProfileIdentity) => void;
-  readonly beforeSend: () => void | Promise<void>;
+  readonly beforeSend: (reservation?: { readonly estimatedInputTokens: number; readonly maxOutputTokens: number }) => void | Promise<void>;
   readonly settle: (result: {
     readonly state: 'COMPLETED' | 'FAILED';
     readonly inputTokens: number | null;

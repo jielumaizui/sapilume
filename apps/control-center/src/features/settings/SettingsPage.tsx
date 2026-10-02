@@ -11,7 +11,7 @@ import type { ReduceMotionPreference, TextScale, ThemePreference } from '../../p
 import { useSession } from '../../session/SessionProvider';
 import { ConfigurationCatalogPanel } from './ConfigurationCatalogPanel';
 import { P5InterventionSettings } from './P5InterventionSettings';
-import { ModelRolesPanel } from './ModelRolesPanel';
+import { AutonomySetupPanel } from './AutonomySetupPanel';
 import { HelpPanel } from '../help/HelpPanel';
 import styles from './settings.module.css';
 
@@ -123,7 +123,7 @@ export default function SettingsPage({
         <p className={styles.scopeHint}>{t('settingsScopeHint', locale)}</p>
       </section>
 
-      <ModelRolesPanel locale={locale} platform={session.platform} />
+      <AutonomySetupPanel locale={locale} />
       <P5InterventionSettings locale={locale} />
       <ConfigurationCatalogPanel locale={locale} />
       <HelpPanel locale={locale} platform={session.platform.kind} />

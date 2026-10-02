@@ -12,6 +12,10 @@ import { SqliteCognitionJudgmentReviewStore } from './cognition-judgment-review-
 import { SqliteCognitionEvidenceGapStore } from './cognition-evidence-gap-store.js';
 import { JudgmentReviewWork } from '../../modules/cognition/judgment-review-work.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
+import { autonomyModelSourcePolicy } from '../../composition/autonomy-model-source-policy.js';
+import { AutonomyPolicy } from '../../modules/user-control/autonomy-policy.js';
+import { AUTONOMY_RECOMMENDED_BUDGET } from '../../modules/user-control/autonomy-envelope.js';
+import { SqliteConfigurationRepository } from './configuration-repository.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -798,3 +802,109 @@ it('terminally invalidates claimed analysis when its standard basis is deleted',
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_judgment_review_findings')).toEqual({ count: 0 });
   expect(new SqliteCognitionJudgmentReviewStore(core.stack.db).claimDue(Date.now() + 60_000, 1)).toEqual([]);
 });
+
+it.each(['ALLOWED', 'MISSING_BASIS', 'OUTSIDE_SCOPE', 'REVOKED_SECOND'] as const)(
+  'checks both normative and answer Sources before physical review send: %s',
+  async (change) => {
+    const { core, answered, standard } = await answeredChallenge('The evidence is mixed.');
+    const store = new SqliteCognitionJudgmentReviewStore(core.stack.db);
+    const sources = core.stack.sourceEvidence;
+    const answerSource = sources.evidenceProvenance([answered.answerEvidenceSpanId!]).items[0]!.sourceId;
+    const normSource = sources.evidenceProvenance([standard.evidenceSpanId]).items[0]!.sourceId;
+    const sourceIds = [answerSource, normSource].sort();
+    const lifecycle = core.stack.dataLifecycle;
+    const userId = core.stack.userControl.getState().userId;
+    const profile = {
+      profileId: 'review-source-cut-model',
+      profileGeneration: 1,
+      destinationFingerprint: `sha256:${'b'.repeat(64)}`,
+      capabilityFingerprint: `sha256:${'c'.repeat(64)}`,
+      timeoutMs: 10_000,
+    };
+    const grants = sourceIds
+      .filter((sourceId) => change !== 'MISSING_BASIS' || sourceId !== normSource)
+      .map((sourceId) =>
+        lifecycle.grantUse({
+          useKind: 'MODEL_PROCESSING',
+          userId,
+          scope: exactDataUseScope({
+            source: sourceId,
+            processingLocation: 'REMOTE',
+            provider: profile.profileId,
+            profileGeneration: 1,
+            modelRole: 'LLM',
+            modelPurpose: 'JUDGMENT_REVIEW',
+            destinationFingerprint: profile.destinationFingerprint,
+          }),
+        }),
+      );
+    if (change === 'OUTSIDE_SCOPE') {
+      const autonomy = new AutonomyPolicy(new SqliteConfigurationRepository(core.stack.db));
+      autonomy.configure({
+        mode: 'BOUNDED_AUTO',
+        expectedRevision: autonomy.readEffective().revision,
+        envelope: {
+          version: 'autonomy-envelope-v1',
+          sourceScope: { kind: 'SOURCE_SET', sourceIds: [answerSource] },
+          agentRegistrationIds: [],
+          models: [{ role: 'LLM', profileId: profile.profileId, generation: 1, purposes: ['JUDGMENT_REVIEW'] }],
+          capabilityLearning: false,
+          useQualifiedCapabilities: false,
+          automaticActivation: false,
+          publicSearchAuthorization: null,
+          ...AUTONOMY_RECOMMENDED_BUDGET,
+        },
+      });
+    }
+    let physicalCalls = 0;
+    const work = new JudgmentReviewWork(
+      store,
+      new SqliteCognitionEvidenceGapStore(core.stack.db),
+      core.stack.judgmentStandards,
+      sources,
+      core.stack.p5Settings,
+      {
+        modelResolver: async () => ({
+          ...profile,
+          adapter: {
+            async interpret() {
+              throw new Error('wrong purpose');
+            },
+            async review(request, options) {
+              expect(request.normativeText).toBe(standard.normativeText);
+              expect(request.answerText).toBe('The evidence is mixed.');
+              if (change === 'REVOKED_SECOND') lifecycle.revokeGrant(grants[1]!.permissionId);
+              await options.attempt?.beforeSend();
+              physicalCalls += 1;
+              options.attempt?.settle({ state: 'COMPLETED', inputTokens: 10, outputTokens: 5, latencyMs: 1, errorCode: null });
+              return { items: [{ kind: 'CHALLENGE', requirementOrdinal: null }] };
+            },
+          },
+        }),
+        modelProfileCurrent: () => true,
+        dataLifecycle: lifecycle,
+        userId: () => userId,
+        modelInputSourceAllowed: autonomyModelSourcePolicy(core.stack.db),
+      },
+      (opportunityId) => core.stack.judgmentReviews.targetReadable(opportunityId),
+    );
+    await work.executeClaim(store.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
+    expect(physicalCalls).toBe(change === 'ALLOWED' ? 1 : 0);
+    const attempt = core.stack.db.get<{ model_attempt_json: string | null }>(
+      'SELECT model_attempt_json FROM cg_judgment_review_opportunities WHERE opportunity_id = ?',
+      answered.opportunityId,
+    )!.model_attempt_json;
+    if (change === 'ALLOWED') {
+      expect(JSON.parse(attempt!).inputPermissions).toEqual(
+        grants.map((grant) => ({ permissionId: grant.permissionId, permissionGeneration: grant.generation })),
+      );
+      expect(core.stack.judgmentReviews.findingFor(answered.opportunityId)?.items).toMatchObject([{ kind: 'CHALLENGE' }]);
+    } else {
+      expect(attempt).toBeNull();
+      expect(core.stack.judgmentReviews.findingFor(answered.opportunityId)?.items).toMatchObject([{ kind: 'INSUFFICIENT' }]);
+    }
+    expect(sources.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [answered.answerEvidenceSpanId!] }).spans[0]?.quote).toBe(
+      'The evidence is mixed.',
+    );
+  },
+);

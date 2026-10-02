@@ -1,16 +1,18 @@
+import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import { freezeModelInputPermissions, modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
+import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import { COGNITION_TERMINAL_STATES } from './cognition-contract.js';
+import type { CognitionDependencies } from './cognition-dependencies.js';
+import { cognitionModelInputBindingDigest } from './cognition-model-attempt-facts.js';
 import {
   CognitionModelCallAborted,
   CognitionModelPermanentFailure,
-  CognitionModelTransientFailure,
-  validCognitionGuidance,
   type CognitionModelResult,
+  CognitionModelTransientFailure,
   type ModelAttemptObserver,
+  validCognitionGuidance,
 } from './cognition-model-port.js';
-import { cognitionModelInputBindingDigest } from './cognition-model-attempt-facts.js';
 import { resolveCognitionOperationGuidance } from './cognition-policy-port.js';
-import type { CognitionDependencies } from './cognition-dependencies.js';
-import type { CognitionAdmissionPolicy } from './cognition-admission-policy.js';
 import type { CognitionRelationPolicy } from './cognition-relation-policy.js';
 import type { CognitionSourceProvenancePolicy } from './cognition-source-provenance-policy.js';
 
@@ -102,18 +104,54 @@ export class CognitionEvaluationPreview {
     if (cognitionModelInputBindingDigest(originalRequest) !== frozen.inputBindingDigest || originalRequest.referenceTimeMs !== frozen.referenceTimeMs) {
       return { state: 'INPUT_UNAVAILABLE', reason: 'FROZEN_BINDING_CHANGED' };
     }
+    const basisRefs = frozen.candidateRevisionIds.flatMap((id) => this.dependencies.repository.listRevisionBasisRefs(id));
+    const basisSpans =
+      basisRefs.length === 0
+        ? []
+        : this.dependencies.sourceEvidence.read({
+            mode: 'EXACT_SPANS',
+            purpose: 'AUTOMATIC_COVERAGE',
+            evidenceSpanIds: [...new Set(basisRefs.map((ref) => ref.evidenceSpanId))],
+          }).spans;
+    if (basisSpans.length !== new Set(basisRefs.map((ref) => ref.evidenceSpanId)).size)
+      return { state: 'INPUT_UNAVAILABLE', reason: 'FROZEN_INPUT_UNAVAILABLE' };
+    const sourceIds = [...new Set([...bundle.spans, ...basisSpans].map((span) => span.sourceId))];
+    const permissions = freezeModelInputPermissions(
+      this.dependencies.dataLifecycle,
+      this.dependencies.userId(),
+      exactDataUseScope({
+        processingLocation: 'REMOTE',
+        provider: model.profileId,
+        profileGeneration: model.profileGeneration,
+        modelRole: 'LLM',
+        modelPurpose: 'EVOLUTION_EVALUATION',
+        destinationFingerprint: model.destinationFingerprint,
+      }),
+      sourceIds,
+    );
+    if (permissions === null || sourceIds.some((sourceId) => this.dependencies.modelInputSourceAllowed?.(sourceId) === false))
+      return { state: 'INPUT_UNAVAILABLE', reason: 'MODEL_PERMISSION_UNAVAILABLE' };
     input.attempt.bindProfile?.({
       role: 'LLM',
       profileId: model.profileId,
       profileGeneration: model.profileGeneration,
       destinationFingerprint: model.destinationFingerprint,
-      permissionId: null,
-      permissionGeneration: null,
+      permissionId: permissions[0]!.permissionId,
+      permissionGeneration: permissions[0]!.permissionGeneration,
+      inputPermissions: permissions,
     });
+    const dependencies = this.dependencies;
+    const provenance = this.provenance;
     const attempt: ModelAttemptObserver = {
-      async beforeSend() {
-        if (!(await input.canSend())) throw new CognitionModelPermanentFailure('POLICY_INVALIDATED', 'evaluation permission or input became invalid');
-        await input.attempt.beforeSend();
+      async beforeSend(reservation) {
+        if (
+          !(await input.canSend()) ||
+          !modelInputPermissionsCurrent(dependencies.dataLifecycle, dependencies.userId(), permissions) ||
+          sourceIds.some((sourceId) => dependencies.modelInputSourceAllowed?.(sourceId) === false) ||
+          provenance.barrierTripped([...refs, ...basisSpans], operation.observedDeletionGeneration)
+        )
+          throw new CognitionModelPermanentFailure('POLICY_INVALIDATED', 'evaluation permission or input became invalid');
+        await input.attempt.beforeSend(reservation);
       },
       settle: (result) => input.attempt.settle(result),
     };

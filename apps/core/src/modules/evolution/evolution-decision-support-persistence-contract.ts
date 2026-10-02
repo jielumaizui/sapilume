@@ -22,7 +22,7 @@ export interface EvolutionDecisionSupportRepository {
     readonly candidateId: string;
     readonly evaluationId: string;
     readonly payloadDigest: string;
-  }): 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | null;
+  }): 'USER_APPROVAL' | 'AUTOMATION_ENVELOPE_DERIVATION' | 'AUTONOMY_ENVELOPE_DERIVATION' | null;
   freezeDecisionSupportCandidate(input: {
     readonly programmeId: string;
     readonly candidateId: string;

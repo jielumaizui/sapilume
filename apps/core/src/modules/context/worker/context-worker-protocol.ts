@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ModelInputPermissionSchema } from '../../data-lifecycle/model-input-permission.js';
 import { retrievalVectorReceiptMatchesState } from '../context-contract.js';
 import { RETRIEVAL_TERM_MAX_CHARS, RETRIEVAL_TERM_MAX_COUNT } from '../retrieval-terms.js';
 import { RetrievalVectorReceiptSchema } from '../retrieval-vector-receipt.js';
@@ -51,6 +52,7 @@ const SelectionRequestBaseSchema = z.object({
       queryPurpose: z.enum(['EMBEDDING_QUERY', 'EVOLUTION_EVALUATION']).optional(),
       queryPermissionId: WorkerIdSchema,
       queryPermissionGeneration: z.number().int().positive(),
+      inputPermissions: z.array(ModelInputPermissionSchema).min(1).max(256).optional(),
       deletionGeneration: z.number().int().nonnegative(),
       cognitionWatermark: z.number().int().nonnegative(),
       currentHeadDigest: z.string().regex(/^[0-9a-f]{64}$/),

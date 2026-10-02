@@ -1,17 +1,17 @@
-import { generateReviewQuestion } from './judgment-review-question.js';
-import type { ReviewFindingItem, JudgmentReviewOpportunity, JudgmentReviewModelDependencies } from './judgment-review-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type { SqliteCognitionJudgmentReviewStore } from '../../adapters/sqlite/cognition-judgment-review-store.js';
 import type { SqliteCognitionEvidenceGapStore } from '../../adapters/sqlite/cognition-evidence-gap-store.js';
+import type { SqliteCognitionJudgmentReviewStore } from '../../adapters/sqlite/cognition-judgment-review-store.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
+import { freezeModelInputPermissions, modelInputPermissionsCurrent } from '../data-lifecycle/model-input-permission.js';
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
 import type { P5Settings } from '../user-control/p5-settings.js';
-import type { JudgmentStandards } from './judgment-standards.js';
-import type { CognitionReviewRequest } from './cognition-model-port.js';
 import { cognitionModelPermissionScope } from './cognition-model-permission.js';
-import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import type { CognitionReviewRequest } from './cognition-model-port.js';
+import type { JudgmentReviewModelDependencies, JudgmentReviewOpportunity, ReviewFindingItem } from './judgment-review-contract.js';
+import { generateReviewQuestion } from './judgment-review-question.js';
 import { reviewSettingKind } from './judgment-review-setting.js';
+import type { JudgmentStandards } from './judgment-standards.js';
 
 /** Question wording and answered-review analysis share the opportunity row and MODEL participant. */
 export class JudgmentReviewWork implements OwnerWorkParticipant {
@@ -152,13 +152,15 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
     const resolved = await this.model.modelResolver().catch(() => null);
     if (resolved?.adapter.review === undefined) return null;
     const scope = cognitionModelPermissionScope(resolved, 'JUDGMENT_REVIEW');
-    const grant = exactEligibleDataUseGrant(
-      this.model.dataLifecycle.checkEligibility({
-        useKind: 'MODEL_PROCESSING',
-        userId: this.model.userId(),
-        scope,
-      }),
-    );
+    if (opportunity.target.kind !== 'JUDGMENT_REVISION') return null;
+    const refs = [...new Set([opportunity.answerEvidenceSpanId!, ...this.standards.reviewBasisRefs(opportunity.target.judgmentRevisionId)])];
+    const spans = this.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: refs }).spans;
+    if (spans.length !== refs.length || spans.some((span) => !span.eligibleForCognition)) return null;
+    const sourceIds = [...new Set(spans.map((span) => span.sourceId))];
+    const provenance = this.sourceEvidence.evidenceProvenance(refs);
+    const permissions = freezeModelInputPermissions(this.model.dataLifecycle, this.model.userId(), scope, sourceIds);
+    if (permissions === null || sourceIds.some((sourceId) => this.model.modelInputSourceAllowed?.(sourceId) === false)) return null;
+    const grant = this.model.dataLifecycle.dataUseGrant(permissions[0]!.permissionId);
     if (grant === null) return null;
     const request: CognitionReviewRequest = {
       requestId: randomUUID(),
@@ -194,6 +196,9 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
                 inputDigest,
                 permissionId: grant.permissionId,
                 permissionGeneration: grant.generation,
+                inputPermissions: permissions.map(({ permissionId, permissionGeneration }) => ({ permissionId, permissionGeneration })),
+                sourceCutDigest: provenance.sourceCutDigest,
+                evidenceRefs: refs,
                 retentionPolicy: grant.retentionPolicy,
                 profileId: resolved.profileId,
                 profileGeneration: resolved.profileGeneration,
@@ -205,13 +210,6 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
               check: () => {
                 const current = this.store.require(claim.workId);
                 const reviewAllowed = this.settings.reviewAllowed(reviewSettingKind(current.reviewKind));
-                const eligible = exactEligibleDataUseGrant(
-                  this.model.dataLifecycle.checkEligibility({
-                    useKind: 'MODEL_PROCESSING',
-                    userId: this.model.userId(),
-                    scope,
-                  }),
-                );
                 if (
                   !reviewAllowed ||
                   !this.model.modelProfileCurrent(resolved.profileId, resolved.profileGeneration) ||
@@ -223,8 +221,10 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
                     ?.eligibleForCognition !== true ||
                   this.sourceEvidence.evidenceProvenance([request.answerEvidenceSpanId]).items[0]?.sourceGeneration !== answerSource.sourceGeneration ||
                   this.model.dataLifecycle.deletionBarrierFor('source', answerSource.sourceId) !== null ||
-                  eligible?.permissionId !== grant.permissionId ||
-                  eligible.generation !== grant.generation
+                  !modelInputPermissionsCurrent(this.model.dataLifecycle, this.model.userId(), permissions) ||
+                  sourceIds.some((sourceId) => this.model.modelInputSourceAllowed?.(sourceId) === false) ||
+                  provenance.items.some((item) => this.model.dataLifecycle.deletionBarrierFor('source', item.sourceId) !== null) ||
+                  this.sourceEvidence.evidenceProvenance(refs).sourceCutDigest !== provenance.sourceCutDigest
                 )
                   throw new Error('JUDGMENT_REVIEW_MODEL_ADMISSION_STALE');
               },

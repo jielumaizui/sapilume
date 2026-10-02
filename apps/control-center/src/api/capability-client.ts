@@ -1,16 +1,17 @@
 import {
-  CapabilityLearningViewSchema,
-  CapabilityActivationResultSchema,
-  CapabilityLibraryPageSchema,
   ActionExecutionSchema,
+  CapabilityActivationResultSchema,
+  CapabilityLearningViewSchema,
+  CapabilityLibraryPageSchema,
   CapabilityStatusSchema,
-  ProblemThreadSchema,
   ProblemDetailSchema,
-  ProblemPageSchema,
   ProblemOutcomeSchema,
+  ProblemPageSchema,
   type ProblemSourceRef,
+  ProblemThreadSchema,
+  type ProductChangeContinuation,
 } from '@sapilume/core/control-center/capability-contract';
-import { browserSessionTransport as transport, queryOf } from './transport';
+import { queryOf, browserSessionTransport as transport } from './transport';
 
 type UserAnswer = { kind: 'USER_TEXT'; text: string } | { kind: 'USER_SOURCE'; sourceRef: ProblemSourceRef };
 export const capabilityClient = {
@@ -34,6 +35,13 @@ export const capabilityClient = {
   learning(id: string, signal?: AbortSignal) {
     return transport.read(CapabilityLearningViewSchema, `/api/v1/improvements/capability-learning-attempts/${encodeURIComponent(id)}`, undefined, signal);
   },
+  linkProductChange(id: string, input: ProductChangeContinuation) {
+    return transport.enqueueCommand(`capability-learning:${id}`, async () =>
+      CapabilityLearningViewSchema.parse(
+        await transport.command(`/api/v1/improvements/capability-learning-attempts/${encodeURIComponent(id)}/product-change-result`, input),
+      ),
+    );
+  },
   cancelLearning(id: string, expectedRevision: number) {
     return transport.enqueueCommand(`capability-learning:${id}`, async () =>
       CapabilityLearningViewSchema.parse(
@@ -50,7 +58,7 @@ export const capabilityClient = {
   status(executionId: string, signal?: AbortSignal) {
     return transport.read(CapabilityStatusSchema, `/api/v1/capability-executions/${encodeURIComponent(executionId)}`, undefined, signal);
   },
-  create(input: { requestId: string; question: string; sourceRefs: readonly ProblemSourceRef[] }) {
+  create(input: { requestId: string; question: string; sourceRefs: readonly ProblemSourceRef[]; problemClass?: 'GENERAL' | 'CHANGE_EXPLANATION_V1' }) {
     return transport.enqueueCommand(`problem-create:${input.requestId}`, async () =>
       ProblemThreadSchema.parse(await transport.command('/api/v1/problems', input)),
     );

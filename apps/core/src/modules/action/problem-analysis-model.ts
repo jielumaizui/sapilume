@@ -66,6 +66,7 @@ export interface ActionModelAccess {
   readonly snapshot: ActionModelSnapshot;
   readonly permissionId: string;
   readonly permissionGeneration: number;
+  readonly inputPermissions: readonly import('../data-lifecycle/model-input-permission.js').ModelInputPermission[];
   readonly timeoutMs: number;
   readonly isCurrent: () => boolean;
 }

@@ -473,6 +473,7 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     WHERE status IN ('accepted','running','retry_wait')`,
     now,
   );
+  db.run('UPDATE cg_owner_state SET readiness_scan_json = NULL WHERE owner_id = 1');
   db.run(
     `UPDATE cg_operations SET state='discarded_by_restore', terminal_at_ms=?, updated_at_ms=?,
     claim_token=NULL, claimed_at_ms=NULL, lease_until_ms=NULL, last_error_code='DISCARDED_BY_RESTORE'

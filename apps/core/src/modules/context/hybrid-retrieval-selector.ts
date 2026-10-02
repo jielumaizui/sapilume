@@ -61,7 +61,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     const vector =
       input.route === 'LEXICAL_ONLY'
         ? { state: 'DISABLED_POLICY' as const, prepared: null }
-        : await this.prepareVector(input.queryText, input.deadlineMs, input.signal, undefined, input.embeddingAttempt);
+        : await this.prepareVector(input.queryText, input.deadlineMs, input.signal, undefined, input.embeddingAttempt, input.sourceIds);
     const workerInput = {
       consumer: 'CONTEXT',
       userId: input.userId,
@@ -81,7 +81,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     if (input.route === 'LEXICAL_ONLY' || input.route === 'HYBRID_NO_RERANK') {
       return this.checkedSkip(selection);
     }
-    return this.rerank(workerInput, selection, input.queryText, input.signal, undefined, input.rerankAttempt);
+    return this.rerank(workerInput, selection, input.queryText, input.signal, undefined, input.rerankAttempt, input.sourceIds);
   }
 
   async selectWorkshop(input: Parameters<ContextCandidateSelectorPort['selectWorkshop']>[0]): Promise<ContextCandidateSelection> {
@@ -134,7 +134,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     const needsVector = vectorEnabled.some(Boolean);
     if (!needsVector && local !== null) return local;
     const vector = needsVector
-      ? await this.prepareVector(input.queryText, input.deadlineMs, input.signal, input.purpose, input.embeddingAttempt)
+      ? await this.prepareVector(input.queryText, input.deadlineMs, input.signal, input.purpose, input.embeddingAttempt, input.sourceIds)
       : { state: 'DISABLED_POLICY' as const, prepared: null };
     if (local !== null && vector.prepared === null) {
       return [
@@ -192,6 +192,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
       deadlineMs: input.deadlineMs,
       signal: input.signal,
       purpose: 'EVOLUTION_EVALUATION',
+      ...(input.sourceIds === undefined ? {} : { sourceIds: input.sourceIds }),
       attempt: input.attempt,
       recheckEligibility,
     });
@@ -284,6 +285,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     signal: AbortSignal,
     purpose?: 'EVOLUTION_EVALUATION',
     attempt?: Parameters<EmbeddingQueryPort['prepare']>[0]['attempt'],
+    sourceIds?: readonly string[],
   ) {
     const remainingMs = deadlineMs - this.dependencies.deadlineNowMs();
     if (remainingMs <= QUERY_CHILD_RESERVE_MS) {
@@ -298,6 +300,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
       signal,
       ...(purpose === undefined ? {} : { purpose }),
       ...(attempt === undefined ? {} : { attempt }),
+      ...(sourceIds === undefined ? {} : { sourceIds }),
     });
   }
 
@@ -308,6 +311,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
     signal: AbortSignal,
     purpose?: 'EVOLUTION_EVALUATION',
     attempt?: Parameters<RerankerPort['rerank']>[0]['attempt'],
+    sourceIds?: readonly string[],
   ): ReturnType<RerankerPort['rerank']> {
     const reranked = await this.dependencies.reranker.rerank({
       selection,
@@ -316,6 +320,7 @@ export class HybridRetrievalSelector implements ContextCandidateSelectorPort {
       signal,
       ...(purpose === undefined ? {} : { purpose }),
       ...(attempt === undefined ? {} : { attempt }),
+      ...(sourceIds === undefined ? {} : { sourceIds }),
       recheckEligibility: () =>
         workerInput.consumer === 'CONTEXT'
           ? this.dependencies.worker.recheck({

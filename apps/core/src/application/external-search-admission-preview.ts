@@ -1,16 +1,21 @@
 import { createHash } from 'node:crypto';
+import type { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
+import type { EvidenceGapRecord } from '../modules/cognition/evidence-gap-contract.js';
+import { type ExternalEvidenceAdmissionEstimate, ExternalEvidenceAdmissionEstimateSchema } from '../modules/cognition/external-evidence-admission.js';
+import type { ExternalEvidenceQueryPlan } from '../modules/cognition/external-evidence-query-plan.js';
+import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
+import {
+  type DataUseKind,
+  type DataUseScope,
+  dataUseGrantCovers,
+  exactDataUseScope,
+  exactEligibleDataUseGrant,
+} from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { TAVILY_SEARCH_DESTINATION_FINGERPRINT } from '../modules/user-control/external-search-profile-contract.js';
+import type { P5Settings } from '../modules/user-control/p5-settings.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import type { ExternalSearchAuthorizationCommand } from './external-search-authorization-command.js';
 import type { ExternalSearchProfileCommand } from './external-search-profile-command.js';
-import type { P5Settings } from '../modules/user-control/p5-settings.js';
-import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import { exactEligibleDataUseGrant } from '../modules/data-lifecycle/data-lifecycle.js';
-import { dataUseGrantCovers, exactDataUseScope, type DataUseKind, type DataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import type { EvidenceGapRecord } from '../modules/cognition/evidence-gap-contract.js';
-import type { ExternalEvidenceQueryPlan } from '../modules/cognition/external-evidence-query-plan.js';
-import { ExternalEvidenceAdmissionEstimateSchema, type ExternalEvidenceAdmissionEstimate } from '../modules/cognition/external-evidence-admission.js';
-import { TAVILY_SEARCH_DESTINATION_FINGERPRINT } from '../modules/user-control/external-search-profile-contract.js';
-import { canonicalJsonScj1 } from '../support/canonical-json.js';
-import type { SqliteSourceExternalSearchRepository } from '../adapters/sqlite/source-external-search-repository.js';
 
 type Denial = ExternalEvidenceAdmissionEstimate['denialReasons'][number];
 
@@ -28,6 +33,7 @@ export class ExternalSearchAdmissionPreview {
       profileGeneration: number;
       destinationFingerprint: string;
     } | null,
+    private readonly publicQueryCurrent?: (plan: ExternalEvidenceQueryPlan, gap: EvidenceGapRecord) => boolean,
   ) {}
 
   forPlan(gap: EvidenceGapRecord, plan: ExternalEvidenceQueryPlan, nowMs: number): ExternalEvidenceAdmissionEstimate {
@@ -47,6 +53,9 @@ export class ExternalSearchAdmissionPreview {
     if (!gap.requirement.acceptableSourceKindIds.includes('WEB') || gap.requirement.requiresObjectiveObservation)
       reasons.push('REQUIREMENT_NOT_PUBLIC_SEARCHABLE');
     if (gap.autoSearchDepth !== 0 || plan.autoSearchDepth !== 0) reasons.push('CAUSAL_DEPTH_LIMIT');
+    const searchRemaining = 2 - this.repository.causalRootSendIntents(this.userId(), gap.causalRootRef);
+    if (searchRemaining < 1) reasons.push('CAUSAL_ROOT_SEND_LIMIT');
+    if (plan.acceptance?.mode === 'PUBLIC_ENVELOPE' && !this.publicQueryCurrent?.(plan, gap)) reasons.push('PUBLIC_QUERY_BASIS_DENIED');
     if (authorization === null || authorization.state !== 'ACTIVE') reasons.push('AUTHORIZATION_MISSING');
     else if (
       profile === null ||
@@ -103,7 +112,8 @@ export class ExternalSearchAdmissionPreview {
     if (!providerAllowanceVerified) reasons.push('PROVIDER_ALLOWANCE_UNVERIFIED');
     if (budget?.circuitOpen) reasons.push('SEARCH_CIRCUIT_OPEN');
     else if (budget?.credentialSlotOrdinal === null) reasons.push('PROVIDER_ALLOWANCE_EXHAUSTED');
-    if (budget === null || budget.productRequestsRemaining < 2 || budget.productCreditsRemaining < 2) reasons.push('PRODUCT_BUDGET_UNAVAILABLE');
+    if (budget === null || budget.productRequestsRemaining < searchRemaining || budget.productCreditsRemaining < searchRemaining)
+      reasons.push('PRODUCT_BUDGET_UNAVAILABLE');
     const quotePayload = {
       worstCaseBasicRequests: 2 as const,
       worstCaseCredits: 2 as const,
