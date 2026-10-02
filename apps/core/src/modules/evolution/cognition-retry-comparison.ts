@@ -1,5 +1,6 @@
 import type { CognitionFailureTrace } from '../cognition/cognition-failure-trace.js';
 import { createHash } from 'node:crypto';
+import { COGNITION_PROMPT_VERSION } from '../cognition/cognition-model-port.js';
 
 export function cognitionRetryProfileDigest(profile: {
   readonly profileId: string;
@@ -8,7 +9,9 @@ export function cognitionRetryProfileDigest(profile: {
   readonly capabilityFingerprint: string;
 }): string {
   return createHash('sha256')
-    .update(JSON.stringify([profile.profileId, profile.profileGeneration, profile.destinationFingerprint, profile.capabilityFingerprint]))
+    .update(
+      JSON.stringify([profile.profileId, profile.profileGeneration, profile.destinationFingerprint, profile.capabilityFingerprint, COGNITION_PROMPT_VERSION]),
+    )
     .digest('hex');
 }
 

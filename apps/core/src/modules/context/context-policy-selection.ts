@@ -1,5 +1,6 @@
 export const CONTEXT_LIST_HEADER = 'Sapilume cognition:\n';
-export const CONTEXT_POLICY_SELECTION_VERSION = 'protected-optional-v1';
+export const CONTEXT_LIMIT_NOTICE = '\nLIMITED: omitted constraints/evidence; do not assume full coverage.\n';
+export const CONTEXT_POLICY_SELECTION_VERSION = 'protected-optional-v2';
 
 export interface ContextSelectionLine {
   readonly revisionId: string;
@@ -75,7 +76,7 @@ export function isProtectedContextCandidate(candidate: { readonly type: string; 
   return candidate.type === 'UserDirective' || candidate.type === 'UserDecision' || candidate.type === 'UserPreference' || candidate.conflictNotice !== null;
 }
 
-/** One complete-line budget rule for live Context and frozen same-pool evaluation. */
+/** Complete rendered UTF-8 lines share one budget in live delivery and frozen evaluation. */
 export function selectContextLines(input: {
   readonly candidates: readonly ContextSelectionLine[];
   readonly maxItems: number;
@@ -86,7 +87,11 @@ export function selectContextLines(input: {
   const ordinaryLines = input.candidates.filter((candidate) => !candidate.protected);
   const selectedProtected: string[] = [];
   const excludedProtected: string[] = [];
-  let availableChars = input.maxChars - CONTEXT_LIST_HEADER.length;
+  const needsNotice =
+    input.candidates.length > input.maxItems ||
+    input.candidates.reduce((sum, candidate) => sum + candidate.lineChars, CONTEXT_LIST_HEADER.length) > input.maxChars ||
+    (input.optionalBudgetPercent < 100 && ordinaryLines.length > 0);
+  let availableChars = input.maxChars - CONTEXT_LIST_HEADER.length - (needsNotice ? CONTEXT_LIMIT_NOTICE.length : 0);
   for (const candidate of protectedLines) {
     if (selectedProtected.length >= input.maxItems || candidate.lineChars > availableChars) {
       excludedProtected.push(candidate.revisionId);
@@ -99,7 +104,7 @@ export function selectContextLines(input: {
   const fullOrdinary: ContextSelectionLine[] = [];
   const excludedOrdinary: string[] = [];
   for (const candidate of ordinaryLines) {
-    if (selectedProtected.length + fullOrdinary.length >= input.maxItems || candidate.lineChars > availableChars) {
+    if (excludedProtected.length > 0 || selectedProtected.length + fullOrdinary.length >= input.maxItems || candidate.lineChars > availableChars) {
       excludedOrdinary.push(candidate.revisionId);
       continue;
     }

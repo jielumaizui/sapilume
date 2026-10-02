@@ -46,7 +46,7 @@ const waiting = {
   failureCode: null,
   outcomeState: 'UNKNOWN',
   output: null,
-  learnedResult: null,
+  analysisResult: null,
   episodeId: null,
   evidenceRefs: [{ sourceId: 'goal-source', sourceRevisionId: 'goal-revision', evidenceSpanId: 'goal-span' }],
   observation: {
@@ -178,10 +178,18 @@ it('shows applicability before selecting one activated method and renders its de
       state: 'SUCCEEDED',
       observation: null,
       output: { sourceId: 'report', sourceRevisionId: 'report-revision', evidenceSpanId: 'report-span', text: 'Aligned comparison', role: 'AGENT_GENERATED' },
-      learnedResult: {
-        title: 'Aligned comparison',
-        output: { delta: 2 },
-        view: { components: [{ kind: 'card', title: 'Comparison', fields: [{ label: 'Difference', path: '/delta' }] }] },
+      analysisResult: {
+        summary: 'Aligned comparison',
+        methodRef: { kind: 'LEARNED' },
+        claims: [],
+        counterEvidence: [],
+        unresolved: [],
+        limits: [],
+        evidenceRefs: [],
+        methodResult: {
+          output: { delta: 2 },
+          view: { components: [{ kind: 'card', title: 'Comparison', fields: [{ label: 'Difference', path: '/delta' }] }] },
+        },
       },
     });
     return { executionId: 'execution-1' };

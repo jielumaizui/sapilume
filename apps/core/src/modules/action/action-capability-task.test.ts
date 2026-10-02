@@ -69,7 +69,7 @@ it('runs the exact activated method on a new TASK and persists only one final SE
   const modelCalls = db.get('SELECT COUNT(*) AS count FROM ev_model_attempts');
   for (let index = 0; index < 3; index += 1) await step(f.core, task.executionId);
   const status = CapabilityStatusSchema.parse(f.core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId));
-  expect(status).toMatchObject({ state: 'SUCCEEDED', outcomeState: 'UNKNOWN', learnedResult: { output: { count: 1, aliases: ['e0'] } } });
+  expect(status).toMatchObject({ state: 'SUCCEEDED', outcomeState: 'UNKNOWN', analysisResult: { methodResult: { output: { count: 1, aliases: ['e0'] } } } });
   expect(status.steps.map((item) => item.kind)).toEqual(['read_evidence', 'compute', 'emit_result']);
   expect(status.output?.text).toBe('Synthetic evidence count');
   expect(db.get('SELECT COUNT(*) AS count FROM ev_model_attempts')).toEqual(modelCalls);
@@ -106,7 +106,7 @@ it('resumes the pinned method after a Core restart without reconstructing an act
   await step(restarted, task.executionId);
   await step(restarted, task.executionId);
   const status = CapabilityStatusSchema.parse(restarted.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId));
-  expect(status).toMatchObject({ state: 'SUCCEEDED', learnedResult: { output: { count: 1 } } });
+  expect(status).toMatchObject({ state: 'SUCCEEDED', analysisResult: { methodResult: { output: { count: 1 } } } });
   expect(restarted.stack.db.get('SELECT COUNT(*) AS count FROM uc_behavior_approvals')).toEqual(approvals);
   expect(restarted.stack.evolution.capabilityActivationView(f.row.evaluation_id)).toMatchObject({ active: true, usable: true });
 }, 30_000);
@@ -189,7 +189,7 @@ it('closes and removes the sole generated report when a Source used to build its
     f.learningAttemptId,
   )!;
   f.core.stack.sourceDeletionCommands.request({ sourceId: source.source_id, expectedSourceGeneration: 1 });
-  expect(f.core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)).toMatchObject({ output: null, learnedResult: null });
+  expect(f.core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)).toMatchObject({ output: null, analysisResult: null });
   for (let pass = 0; pass < 8; pass += 1) await f.core.stack.durableWorkRunner.runDueNow({ lanes: ['MAINTENANCE'] });
   expect(f.core.stack.db.get('SELECT lifecycle_state FROM se_sources WHERE source_id = ?', status.output!.sourceId)).toEqual({
     lifecycle_state: 'CONTENT_REMOVED',

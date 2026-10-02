@@ -1,9 +1,13 @@
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { ContextPackItem, ContextReasonCode, PackagedContextCandidate } from './context-contract.js';
 import type { EvidenceAnswer } from './evidence-answer-contract.js';
-import { CONTEXT_LIST_HEADER, isProtectedContextCandidate, selectContextLines } from './context-policy-selection.js';
+import { CONTEXT_LIST_HEADER, CONTEXT_LIMIT_NOTICE, isProtectedContextCandidate, selectContextLines } from './context-policy-selection.js';
 
 type EligibilityCandidate = Pick<CurrentCognitionRevision, 'allowedInfluence' | 'type' | 'temporalValidity'>;
+
+export function renderContextList(lines: readonly string[], limited: boolean): string {
+  return (lines.length === 0 ? '' : CONTEXT_LIST_HEADER + lines.join('')) + (limited ? CONTEXT_LIMIT_NOTICE : '');
+}
 
 export function renderContextContent(
   answer: EvidenceAnswer,
@@ -18,11 +22,11 @@ export function renderContextContent(
       : `Sapilume evidence answer:\n${answer.claims
           .map((claim) => `- ${claim.text} [${claim.evidenceSpanIds.map((id) => `evidence:${id}`).join(', ')}]\n`)
           .join('')}`;
-  if (answerContent.length + evidenceList.length <= budget) {
+  if (Buffer.byteLength(answerContent + evidenceList, 'utf8') <= budget) {
     return { answer, content: answerContent + evidenceList, truncated: false, protectedOnly: false };
   }
-  if (protectedList.length > 0 && answerContent.length + protectedList.length <= budget) {
-    return { answer, content: answerContent + protectedList, truncated: true, protectedOnly: true };
+  if (protectedList.length > 0 && Buffer.byteLength(answerContent + protectedList + CONTEXT_LIMIT_NOTICE, 'utf8') <= budget) {
+    return { answer, content: answerContent + protectedList + CONTEXT_LIMIT_NOTICE, truncated: true, protectedOnly: true };
   }
   return {
     answer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OUTPUT_BUDGET' },
@@ -50,7 +54,21 @@ export function contextExclusionReason(candidate: EligibilityCandidate, hasTaskT
 }
 
 export function renderContextLine(candidate: CurrentCognitionRevision): string {
-  return `- [${candidate.type}; ${candidate.applicability.summary}] ${candidate.statement}\n`;
+  const conditions = Object.entries(candidate.applicability)
+    .filter(([key, values]) => key !== 'summary' && Array.isArray(values) && values.length > 0)
+    .map(([key, values]) => `${key}=${JSON.stringify(values)}`);
+  const qualifiers = [
+    candidate.type,
+    candidate.applicability.summary,
+    ...conditions,
+    `time=${JSON.stringify(candidate.temporalValidity)}`,
+    candidate.assertion === 'SOURCE_ASSERTED_UNVERIFIED' ? 'source assertion, unverified' : candidate.assertion,
+    `uncertainty=${candidate.uncertainty}`,
+    `source=${candidate.provenanceHealth}`,
+    ...(candidate.conflictNotice === null ? [] : ['CONFLICT: current cognition disagrees']),
+    `ref=${candidate.revisionId}`,
+  ];
+  return `- [${qualifiers.join('; ')}] ${candidate.statement}\n`;
 }
 
 export function renderContextSelection(input: {
@@ -84,7 +102,7 @@ export function renderContextSelection(input: {
   const lineSelection = selectContextLines({
     candidates: candidates.map(({ revision }) => ({
       revisionId: revision.revisionId,
-      lineChars: renderContextLine(revision).length,
+      lineChars: Buffer.byteLength(renderContextLine(revision), 'utf8'),
       protected: isProtectedContextCandidate(revision),
     })),
     maxItems: input.maxItems,
@@ -96,7 +114,7 @@ export function renderContextSelection(input: {
     ...candidates.filter(({ revision }) => isProtectedContextCandidate(revision)),
     ...candidates.filter(({ revision }) => !isProtectedContextCandidate(revision)),
   ];
-  let evidenceList = CONTEXT_LIST_HEADER;
+  const renderedLines: string[] = [];
   const truncated = lineSelection.excludedProtectedRevisionIds.length + lineSelection.excludedOrdinaryRevisionIds.length > 0;
   const includedCandidates: PackagedContextCandidate[] = [];
   for (const packagedCandidate of orderedCandidates) {
@@ -134,14 +152,14 @@ export function renderContextSelection(input: {
     });
     includedCandidates.push(packagedCandidate);
     decisions.push({ cognitionId: candidate.cognitionId, revisionId: candidate.revisionId, outcome: 'INCLUDED', reasonCodes: inclusionCodes });
-    evidenceList += renderContextLine(candidate);
+    renderedLines.push(renderContextLine(candidate));
   }
   return {
     items,
     decisions,
     candidates,
     includedCandidates,
-    evidenceList: items.length === 0 ? '' : evidenceList,
+    evidenceList: renderContextList(renderedLines, truncated),
     ordinaryChars: lineSelection.selectedOrdinaryChars,
     truncated,
   };

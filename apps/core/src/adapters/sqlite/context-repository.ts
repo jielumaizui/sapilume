@@ -1,3 +1,4 @@
+import type { ContextQueryBinding } from '../../modules/context/context-query-binding-contract.js';
 import { persistContextPackDetails } from './context-repository-pack-persistence.js';
 import { randomUUID } from 'node:crypto';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
@@ -6,7 +7,6 @@ import type {
   ContextExplanationSummary,
   ContextPackExplanation,
   ContextPackSnapshot,
-  ContextQueryBinding,
   ContextRepository,
   ContextSuggestionEvidenceIssue,
   LiveRetrievalTrace,
@@ -64,6 +64,10 @@ export class SqliteContextRepository implements ContextRepository {
 
   transact<T>(operation: () => T): T {
     return this.db.transaction(operation);
+  }
+
+  cacheBinding(): string {
+    return contextCacheBinding(this.db);
   }
 
   recordDecisionRender(input: {
@@ -260,6 +264,7 @@ export class SqliteContextRepository implements ContextRepository {
     );
     const requestScope = exactDataUseScope({ agent: prepared.request.agentRegistrationId });
     if (!grants.some((row) => dataUseGrantCovers('CONTEXT_DELIVERY', parseDataUseScopeJson(row.scope_json), requestScope))) return 'REJECTED';
+    if (readContextRequestIdentity(prepared.requestIdentity)?.dependencyDigest !== this.cacheBinding()) return 'INDEX_STALE';
     const owner = this.db.get<{ watermark: number; context_watermark: number }>(`SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1`);
     if (
       owner === undefined ||
@@ -482,22 +487,7 @@ export class SqliteContextRepository implements ContextRepository {
   }
 
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null {
-    const row = this.db.get<{ pack_identity: string; rendered_content: string; truncated: number }>(
-      `SELECT pack_identity, rendered_content, truncated FROM ct_context_packs
-       WHERE run_id = ? AND native_turn_id = ? AND pack_identity = ?
-         AND invalidated_at_ms IS NULL AND legacy = 0 AND expires_at_ms > ?`,
-      input.runId,
-      input.nativeTurnId,
-      input.packIdentity,
-      Date.now(),
-    );
-    return row === undefined
-      ? null
-      : {
-          packIdentity: row.pack_identity,
-          content: row.rendered_content,
-          truncated: row.truncated === 1,
-        };
+    return this.db.transaction(() => readFrozenContextPack(this.db, input, Date.now()));
   }
 
   explanationSummary(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextExplanationSummary | null {
@@ -744,3 +734,6 @@ export class SqliteContextRepository implements ContextRepository {
     return packsRemoved;
   }
 }
+import { contextCacheBinding } from './context-cache-binding.js';
+import { readContextRequestIdentity } from '../../modules/context/context-request-identity.js';
+import { readFrozenContextPack } from './context-frozen-pack.js';

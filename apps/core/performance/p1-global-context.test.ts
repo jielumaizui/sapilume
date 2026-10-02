@@ -281,6 +281,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   const createContext = (worker: ContextWorkerPool) => {
     const selector = new HybridRetrievalSelector({
       worker,
+      cognition,
       embeddingQuery: new EmbeddingQueryStage({
         vectors: {
           queryAdmission: () => {
@@ -415,7 +416,10 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
       const delivered = requireCommitted(await deliver());
       normalMs.push(performance.now() - started);
       expect(delivered.delivery.outcome).toBe('PREPARED');
-      expect(delivered.content?.length).toBeLessThanOrEqual(2_200);
+      expect(Buffer.byteLength(delivered.content ?? '', 'utf8')).toBeLessThanOrEqual(2_200);
+      expect(delivered.content).toContain('activities=["deployment","review"]');
+      expect(delivered.content).toContain('time={"kind":"STANDING"}');
+      expect(delivered.content).toContain('source=HEALTHY');
     }
   } finally {
     lagP99Ms = lag.stop();
@@ -441,7 +445,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
            LEFT JOIN ct_context_pack_items AS item ON item.pack_id = pack.pack_id
            GROUP BY pack.pack_id)`,
     ),
-  ).toEqual({ maxItems: 20, maxChars: expect.any(Number) });
+  ).toEqual({ maxItems: 9, maxChars: expect.any(Number) });
   expect(
     database.get<{ maxChars: number }>('SELECT COALESCE(MAX(length(rendered_content)), 0) AS maxChars FROM ct_context_packs')!.maxChars,
   ).toBeLessThanOrEqual(2_200);

@@ -30,6 +30,7 @@ const pending = {
   presentationRef: null,
   answerEvidenceSpanId: null,
   normativeText: 'Check maintenance history before choosing a dependency.',
+  question: { zh: '这个条件现在是否仍成立？可以回答不知道。', en: 'Does this condition still hold? You may answer “I do not know”.' },
 } as const;
 
 let container: HTMLDivElement;
@@ -64,6 +65,7 @@ it('prepares before mounting the card, confirms only after render, and saves an 
   expect(client.prepareReview).toHaveBeenCalledWith('review-1', 1, true);
   expect(client.confirmReviewRender).toHaveBeenCalledWith('review-1', 3, 'presentation-1');
   expect(container.textContent).toContain(pending.normativeText);
+  expect(container.querySelector('h2')?.textContent).toBe(pending.question.en);
   const input = container.querySelector('textarea');
   const submit = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Save answer');
   if (input === null || submit === undefined) throw new Error('review answer controls missing');

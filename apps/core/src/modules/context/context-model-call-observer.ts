@@ -6,7 +6,7 @@ export interface ContextModelCallStore {
     readonly factId: string;
     readonly subjectKind: 'EXPOSURE' | 'QUALIFICATION';
     readonly subjectId: string;
-    readonly callKind: 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION';
+    readonly callKind: 'QUERY_INTERPRETATION' | 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION';
     readonly ordinal: number;
     readonly profile: ModelAttemptProfileIdentity;
     readonly sentAtMs: number;
@@ -26,7 +26,7 @@ export interface ContextModelCallStore {
 export function contextModelCallObserver(
   repository: ContextModelCallStore,
   subject: { readonly kind: 'EXPOSURE' | 'QUALIFICATION'; readonly id: string; readonly expiresAtMs: number },
-  callKind: 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION',
+  callKind: 'QUERY_INTERPRETATION' | 'QUERY_EMBEDDING' | 'RERANK' | 'EVIDENCE_QA' | 'QA_QUALIFICATION',
 ): ModelAttemptObserver {
   let profile: ModelAttemptProfileIdentity | null = null;
   let pendingFactId: string | null = null;

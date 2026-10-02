@@ -252,7 +252,7 @@ export function selectDecisionSupport(input: {
         generatedAtMs: input.generatedAtMs,
       };
       const text = render(block, input.expressionDepth);
-      if (text.length <= input.maxChars) return { block, text };
+      if (Buffer.byteLength(text, 'utf8') <= input.maxChars) return { block, text };
     }
     return null;
   };

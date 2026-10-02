@@ -184,7 +184,7 @@ it('uses the same execution and root budget for an exact dependency during TRAIN
   await run(f.core, executionId);
   expect(f.core.stack.db.get('SELECT count(*) AS count FROM ac_executions')).toEqual(count);
   const status = CapabilityStatusSchema.parse(f.core.stack.capabilityCommands.readStatus('WORKSHOP', executionId));
-  expect(status).toMatchObject({ state: 'SUCCEEDED', learnedResult: { output: { count: 1 } } });
+  expect(status).toMatchObject({ state: 'SUCCEEDED', analysisResult: { methodResult: { output: { count: 1 } } } });
   expect(status.steps.map((item) => item.kind)).toEqual(['read_evidence', 'invoke_capability', 'read_evidence', 'compute', 'emit_result', 'emit_result']);
   expect(f.core.stack.db.get('SELECT count(*) AS count FROM ac_execution_steps WHERE execution_id = ? AND result_json IS NOT NULL', executionId)).toEqual({
     count: 0,

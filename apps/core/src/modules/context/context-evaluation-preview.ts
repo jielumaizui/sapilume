@@ -1,3 +1,5 @@
+import { taskRequiresSynthesis } from './retrieval-shortcut.js';
+import { buildTaskQuery } from './task-query.js';
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
 import type {
   ContextCandidateSelection,
@@ -18,7 +20,7 @@ import {
   type EvaluationQaQualificationPlan,
   type EvaluationQaProfileRef,
 } from './evidence-answer-contract.js';
-import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-terms.js';
+import { extractRetrievalTerms } from './retrieval-terms.js';
 import { contextExclusionReason, renderContextContent, renderContextLine, renderContextSelection } from './context-selection-renderer.js';
 
 export type ContextEvaluationCut =
@@ -85,13 +87,14 @@ export class ContextEvaluationRunner {
     this.assertBeforeDeadline(input.deadlineMs);
     const query = this.readEvaluationInput(input.inputRef);
     if (query === null) return { state: 'INPUT_UNAVAILABLE', reason: 'EXACT_SOURCE_UNAVAILABLE' };
-    const queryText = query.taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS);
+    const queryText = buildTaskQuery(query.taskText).text;
     const terms = extractRetrievalTerms(`${queryText} ${query.cwd.slice(0, 512)}`);
     const selections = await this.dependencies.selector.selectPair({
       userId: query.userId,
       agentRegistrationId: query.agentRegistrationId,
       contextPermissionGeneration: query.contextPermissionGeneration,
       queryText,
+      ...(query.taskQuery === undefined ? {} : { taskQuery: query.taskQuery }),
       terms,
       limit: Math.max(query.maxItems * 4, 20),
       deadlineMs: input.deadlineMs,
@@ -181,7 +184,7 @@ export class ContextEvaluationRunner {
       userId: query.userId,
       agentRegistrationId: query.agentRegistrationId,
       contextPermissionGeneration: query.contextPermissionGeneration,
-      queryText: query.taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS),
+      queryText: buildTaskQuery(query.taskText).text,
       selection: input.selection,
       route: input.route,
       deadlineMs: input.deadlineMs,
@@ -213,8 +216,9 @@ export class ContextEvaluationRunner {
     readonly modelIdentityKind?: EvidenceAnswerModelIdentityKind | undefined;
   }): EvaluationQaQualificationPlan | { readonly state: 'NOT_REQUIRED' | 'INPUT_UNAVAILABLE' } {
     if (input.inputRef.kind === 'CONTROLLED_NEW') {
-      if (this.readEvaluationInput(input.inputRef) === null) return { state: 'INPUT_UNAVAILABLE' };
-      return this.listOnlyByUserChoice()
+      const query = this.readEvaluationInput(input.inputRef);
+      if (query === null) return { state: 'INPUT_UNAVAILABLE' };
+      return !taskRequiresSynthesis((query.taskQuery ?? buildTaskQuery(query.taskText)).text) || this.listOnlyByUserChoice()
         ? { state: 'NOT_REQUIRED' }
         : this.dependencies.evidenceAnswer.evaluationQualificationPlan({
             mode: evidenceAnswerRetrievalMode(input.selection.retrievalTrace),
@@ -226,7 +230,7 @@ export class ContextEvaluationRunner {
     const frame = this.dependencies.repository.readSamePoolFrame(input.inputRef.packId, this.dependencies.nowMs());
     if (frame === null) return { state: 'INPUT_UNAVAILABLE' };
     if (frame.evidenceAnswerKind === 'EVIDENCE_LIST_ONLY')
-      return frame.qaListOnlyByUserChoice && this.listOnlyByUserChoice() ? { state: 'NOT_REQUIRED' } : { state: 'INPUT_UNAVAILABLE' };
+      return this.evaluationListOnly(input.inputRef, frame) ? { state: 'NOT_REQUIRED' } : { state: 'INPUT_UNAVAILABLE' };
     if (frame.evidenceAnswerKind !== 'ANSWER' && frame.evidenceAnswerKind !== 'ABSTAIN') return { state: 'INPUT_UNAVAILABLE' };
     return this.dependencies.evidenceAnswer.evaluationQualificationPlan({
       mode: evidenceAnswerRetrievalMode(input.selection.retrievalTrace),
@@ -234,6 +238,19 @@ export class ContextEvaluationRunner {
       ...(input.profileRef === undefined ? {} : { profileRef: input.profileRef }),
       ...(input.modelIdentityKind === undefined ? {} : { modelIdentityKind: input.modelIdentityKind }),
     });
+  }
+
+  private evaluationListOnly(
+    inputRef: ContextEvaluationInputRef,
+    frame: NonNullable<ReturnType<ContextDependencies['repository']['readSamePoolFrame']>> | null,
+  ): boolean {
+    const query = this.readEvaluationInput(inputRef);
+    if (query === null) return false;
+    const taskLocal = !taskRequiresSynthesis((query.taskQuery ?? buildTaskQuery(query.taskText)).text);
+    return inputRef.kind === 'CONTROLLED_NEW'
+      ? taskLocal || this.listOnlyByUserChoice()
+      : frame?.evidenceAnswerKind === 'EVIDENCE_LIST_ONLY' &&
+          ((frame.evidenceAnswerReasonCode === 'SYNTHESIS_NOT_REQUESTED' && taskLocal) || (frame.qaListOnlyByUserChoice && this.listOnlyByUserChoice()));
   }
 
   evaluationQaPlanForMode(mode: EvidenceAnswerRetrievalMode, policyPayloadDigest: string, profileRef?: EvaluationQaProfileRef): EvaluationQaQualificationPlan {
@@ -268,10 +285,7 @@ export class ContextEvaluationRunner {
     const frame =
       input.inputRef.kind === 'EXACT_SOURCE' ? this.dependencies.repository.readSamePoolFrame(input.inputRef.packId, this.dependencies.nowMs()) : null;
     if (query === null || (input.inputRef.kind === 'EXACT_SOURCE' && frame === null)) return { state: 'INPUT_UNAVAILABLE', reason: 'EXACT_SOURCE_UNAVAILABLE' };
-    const listOnly =
-      input.inputRef.kind === 'CONTROLLED_NEW'
-        ? this.listOnlyByUserChoice()
-        : frame?.evidenceAnswerKind === 'EVIDENCE_LIST_ONLY' && frame.qaListOnlyByUserChoice && this.listOnlyByUserChoice();
+    const listOnly = this.evaluationListOnly(input.inputRef, frame);
     const qa = input.inputRef.kind === 'CONTROLLED_NEW' ? !listOnly : frame?.evidenceAnswerKind === 'ANSWER' || frame?.evidenceAnswerKind === 'ABSTAIN';
     if (!listOnly && !qa) {
       return { state: 'INPUT_UNAVAILABLE', reason: 'QA_REQUIRES_PREVIEW' };
@@ -286,7 +300,7 @@ export class ContextEvaluationRunner {
       return { state: 'INPUT_UNAVAILABLE', reason: 'SELECTOR_CUT_STALE' };
     const rendered = renderContextSelection({
       packaged,
-      hasTaskTerms: extractRetrievalTerms(`${query.taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS)} ${query.cwd.slice(0, 512)}`).length > 0,
+      hasTaskTerms: extractRetrievalTerms(`${buildTaskQuery(query.taskText).text} ${query.cwd.slice(0, 512)}`).length > 0,
       asOfMs: input.selection.retrievalTrace.evaluatedAtMs,
       maxItems: query.maxItems,
       maxChars: query.outputBudgetChars,
@@ -318,7 +332,7 @@ export class ContextEvaluationRunner {
     const answer =
       qa && qaPlan?.state === 'QUALIFIED'
         ? await this.dependencies.evidenceAnswer.previewAnswer({
-            question: query.taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS),
+            question: buildTaskQuery(query.taskText).text,
             retrievalTrace: input.selection.retrievalTrace,
             candidates: rendered.includedCandidates,
             deadlineMs: input.deadlineMs,

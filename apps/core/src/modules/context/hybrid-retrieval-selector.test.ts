@@ -1,7 +1,9 @@
+import { buildTaskQuery } from './task-query.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ContextCandidateSelection, PreRerankCandidateSelection } from './context-contract.js';
 import { HybridRetrievalSelector } from './hybrid-retrieval-selector.js';
-import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERM_MAX_CHARS } from './retrieval-terms.js';
+import { extractRetrievalTerms, RETRIEVAL_TERM_MAX_CHARS } from './retrieval-terms.js';
+import { revision } from './global-context-fixtures.js';
 
 const preRerankSelection = (): PreRerankCandidateSelection => ({
   cognitionWatermark: '1',
@@ -38,6 +40,70 @@ const skip = (selection: PreRerankCandidateSelection): ContextCandidateSelection
 const selectPair = async () => [preRerankSelection(), preRerankSelection()] as const;
 
 describe('HybridRetrievalSelector shared Reranker composition', () => {
+  it.each([
+    ['exact entity', 'nebula-7', {}, true],
+    ['covered negation and date', 'nebula-7 not before 2026-09-17', {}, true],
+    ['missing time constraint', 'nebula-7 not before 2026-09-18', {}, false],
+    ['unresolved conflict', 'nebula-7', { conflictNotice: 'CONFLICTING_CURRENT_COGNITION' as const }, false],
+    ['missing provenance', 'nebula-7', { provenanceHealth: 'MISSING' as const }, false],
+  ])('checks %s in the canonical local cut before deciding remote work', async (_name, queryText, overrides, shortcut) => {
+    const local = preRerankSelection();
+    const item = revision('revision-1', {
+      cognitionId: 'cognition-1',
+      type: 'WorldClaim',
+      statement: 'nebula-7 must not deploy before 2026-09-17',
+      ...overrides,
+    });
+    const prepare = vi.fn(async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }));
+    const workerSelect = vi.fn(async () => local);
+    const recheck = vi.fn(async () => true);
+    const selector = new HybridRetrievalSelector({
+      cognition: { readCurrent: () => [item] },
+      worker: { select: workerSelect, selectPair, recheck, close: async () => undefined },
+      embeddingQuery: { prepare },
+      reranker: { skip, rerank: async ({ selection }) => skip(selection) },
+      deadlineNowMs: () => 0,
+      wallNowMs: () => 100,
+    });
+    const result = await selector.select({
+      userId: 'user-1',
+      agentRegistrationId: 'agent-1',
+      contextPermissionGeneration: 1,
+      queryText,
+      terms: extractRetrievalTerms(queryText),
+      evaluatedAtMs: 10,
+      limit: 20,
+      deadlineMs: 1000,
+      signal: new AbortController().signal,
+    });
+    expect(result.candidateRefs).toEqual(local.candidateRefs);
+    expect(prepare).toHaveBeenCalledTimes(shortcut ? 0 : 1);
+    expect(workerSelect).toHaveBeenCalledTimes(1);
+    if (shortcut) expect(recheck).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a lexical shortcut whose final owner cut became stale', async () => {
+    const selector = new HybridRetrievalSelector({
+      cognition: { readCurrent: () => [revision('revision-1', { cognitionId: 'cognition-1', statement: 'nebula-7', type: 'WorldClaim' })] },
+      worker: { select: async () => preRerankSelection(), selectPair, recheck: async () => false, close: async () => undefined },
+      embeddingQuery: {
+        prepare: async () => {
+          throw new Error('unexpected egress');
+        },
+      },
+      reranker: {
+        skip,
+        rerank: async () => {
+          throw new Error('unexpected egress');
+        },
+      },
+      deadlineNowMs: () => 0,
+      wallNowMs: () => 100,
+    });
+    await expect(
+      selector.search({ userId: 'user-1', queryText: 'nebula-7', evaluatedAtMs: 10, limit: 20, deadlineMs: 1000, signal: new AbortController().signal }),
+    ).rejects.toMatchObject({ code: 'CONTEXT_INDEX_STALE' });
+  });
   it('prepares one query embedding and sends both policy arms through one worker snapshot', async () => {
     const prepare = vi.fn(async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }));
     const workerPair = vi.fn(selectPair);
@@ -46,6 +112,7 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
       retrievalTrace: { ...selection.retrievalTrace, rerankCandidateCount: 0, rerankState: 'DISABLED_PROFILE' as const, rerankReceipt: null },
     }));
     const selector = new HybridRetrievalSelector({
+      cognition: { readCurrent: () => [] },
       worker: { select: async () => preRerankSelection(), selectPair: workerPair, recheck: async () => true, close: async () => undefined },
       embeddingQuery: { prepare },
       reranker: { rerank, skip },
@@ -74,8 +141,8 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
     expect(workerPair).toHaveBeenCalledWith(
       expect.objectContaining({
         arms: [
-          { weightMode: 'EQUAL', vectorEnabled: true },
-          { weightMode: 'VECTOR_HEAVY', vectorEnabled: true },
+          { weightMode: 'EQUAL', vectorEnabled: false },
+          { weightMode: 'VECTOR_HEAVY', vectorEnabled: false },
         ],
       }),
     );
@@ -113,6 +180,7 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
     const workerSelect = vi.fn(async () => preRerankSelection());
     const rerank = vi.fn(async ({ selection }: { selection: PreRerankCandidateSelection }) => skip(selection));
     const selector = new HybridRetrievalSelector({
+      cognition: { readCurrent: () => [] },
       worker: { select: workerSelect, selectPair, recheck: async () => true, close: async () => undefined },
       embeddingQuery: { prepare },
       reranker: { rerank, skip },
@@ -149,6 +217,7 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
   it('rejects an unreachable relation-used mode from the selector boundary', async () => {
     const unreachable = preRerankSelection();
     const selector = new HybridRetrievalSelector({
+      cognition: { readCurrent: () => [] },
       worker: {
         select: async () => ({
           ...unreachable,
@@ -194,6 +263,7 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
       return preRerankSelection();
     });
     const selector = new HybridRetrievalSelector({
+      cognition: { readCurrent: () => [] },
       worker: { select: workerSelect, selectPair, recheck: async () => true, close: async () => undefined },
       embeddingQuery: { prepare: async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }) },
       reranker: {
@@ -217,7 +287,7 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
     });
 
     const terms = workerInputs[0]!.terms;
-    expect(terms).toEqual(extractRetrievalTerms(queryText.slice(0, RETRIEVAL_QUERY_MAX_CHARS)));
+    expect(terms).toEqual(extractRetrievalTerms(buildTaskQuery(queryText).text));
     expect(terms.every((term) => term.length <= RETRIEVAL_TERM_MAX_CHARS)).toBe(true);
   });
 
@@ -234,6 +304,7 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
       },
     }));
     const selector = new HybridRetrievalSelector({
+      cognition: { readCurrent: () => [] },
       worker: {
         select: async () => preRerankSelection(),
         selectPair,
@@ -276,6 +347,7 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
         }) satisfies ContextCandidateSelection,
     );
     const selector = new HybridRetrievalSelector({
+      cognition: { readCurrent: () => [] },
       worker: { select: workerSelect, selectPair, recheck: workerRecheck, close: async () => undefined },
       embeddingQuery: {
         prepare: async () => ({ state: 'DISABLED_INDEX' as const, prepared: null }),
@@ -307,9 +379,30 @@ describe('HybridRetrievalSelector shared Reranker composition', () => {
 
     expect(workerSelect).toHaveBeenNthCalledWith(1, expect.objectContaining({ consumer: 'CONTEXT' }));
     expect(workerSelect).toHaveBeenNthCalledWith(2, expect.objectContaining({ consumer: 'GLOBAL_SEARCH' }));
+    expect(workerSelect).toHaveBeenCalledTimes(2);
     expect(rerank).toHaveBeenNthCalledWith(1, expect.objectContaining({ queryText: 'context query' }));
     expect(rerank).toHaveBeenNthCalledWith(2, expect.objectContaining({ queryText: 'search query' }));
     expect(workerRecheck).toHaveBeenNthCalledWith(1, expect.objectContaining({ consumer: 'CONTEXT' }));
-    expect(workerRecheck).toHaveBeenNthCalledWith(2, expect.objectContaining({ consumer: 'GLOBAL_SEARCH' }));
+    expect(workerRecheck).toHaveBeenNthCalledWith(2, expect.objectContaining({ consumer: 'CONTEXT' }));
+    expect(workerRecheck).toHaveBeenNthCalledWith(3, expect.objectContaining({ consumer: 'GLOBAL_SEARCH' }));
+    expect(workerRecheck).toHaveBeenCalledTimes(4);
   });
+});
+
+it('does not repeat the lexical SQL cut when vector admission is unavailable, and refuses stale reuse before reranking', async () => {
+  const select = vi.fn(async () => preRerankSelection());
+  const rerank = vi.fn(async ({ selection }: { selection: PreRerankCandidateSelection }) => skip(selection));
+  const selector = new HybridRetrievalSelector({
+    cognition: { readCurrent: () => [] },
+    worker: { select, selectPair, recheck: async () => false, close: async () => undefined },
+    embeddingQuery: { prepare: async () => ({ state: 'DISABLED_PERMISSION' as const, prepared: null }) },
+    reranker: { skip, rerank },
+    deadlineNowMs: () => 0,
+    wallNowMs: () => 100,
+  });
+  await expect(
+    selector.search({ userId: 'user', queryText: 'nebula-7', evaluatedAtMs: 10, limit: 20, deadlineMs: 1000, signal: new AbortController().signal }),
+  ).rejects.toMatchObject({ code: 'CONTEXT_INDEX_STALE' });
+  expect(select).toHaveBeenCalledOnce();
+  expect(rerank).not.toHaveBeenCalled();
 });

@@ -162,6 +162,7 @@ export type EvidenceQaQualificationStatus = z.infer<typeof EvidenceQaQualificati
 export const EVIDENCE_ANSWER_REASON_CODES = [
   'NO_EVIDENCE',
   'QUESTION_UNAVAILABLE',
+  'SYNTHESIS_NOT_REQUESTED',
   'PROFILE_UNAVAILABLE',
   'PERMISSION_REQUIRED',
   'QUALIFICATION_REQUIRED',

@@ -189,3 +189,4 @@ export const EvidenceAnswerQualificationCommandSchema = z
     modelIdentityKind: EvidenceAnswerModelIdentityKindSchema,
   })
   .strict();
+export { TaskQueryInterpretationSchema } from '../../../modules/context/task-query-model.js';

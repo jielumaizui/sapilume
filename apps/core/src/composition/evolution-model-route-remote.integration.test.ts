@@ -213,7 +213,7 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
     release = resolve;
   });
   holdQa({ entered, release: blocked });
-  const pending = recordNativeUnit(12, 'route-qa-busy', `${core.stack.evolution.summary().programmeId} synthetic deployment policy`);
+  const pending = recordNativeUnit(12, 'route-qa-busy', `Explain ${core.stack.evolution.summary().programmeId} synthetic deployment policy.`);
   let startTimeout: ReturnType<typeof setTimeout> | null = null;
   try {
     await Promise.race([

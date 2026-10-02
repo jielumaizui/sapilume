@@ -181,6 +181,16 @@ describe('readonly Context candidate selection', () => {
     database.run(`UPDATE cg_owner_state SET watermark = ?, context_watermark = ? WHERE owner_id = 1`, watermark, watermark);
   }
 
+  it('resolves an exact revision ref through the same eligibility relation without a text match', () => {
+    grant('agent-1');
+    addRevision({ id: 'revision-exact', statement: 'unrelated body' });
+    addRevision({ id: 'revision-denied', statement: 'unrelated body', influence: [] });
+    markProjectionCurrent(1);
+    const exact = selectContextCandidates(database, request({ terms: ['revision-exact'] }));
+    expect(exact).toMatchObject({ outcome: 'READY', candidateRefs: [{ revisionId: 'revision-exact', cognitionId: 'cognition-revision-exact' }] });
+    expect(selectContextCandidates(database, request({ terms: ['revision-denied'] }))).toMatchObject({ outcome: 'READY', candidateRefs: [] });
+  });
+
   function addRelation(fromRevisionId: string, toRevisionId: string): void {
     database.run(
       `INSERT INTO cg_admission_decisions (

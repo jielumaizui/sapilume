@@ -42,10 +42,13 @@ import { createOpaqueModelRequestAliases } from './opaque-model-request-alias.js
 import { CONTEXT_RENDERER_VERSION } from './context-contract.js';
 import { CONTEXT_POLICY_SELECTION_VERSION } from './context-policy-selection.js';
 import { contextModelCallObserver } from './context-model-call-observer.js';
+import { taskRequiresSynthesis, RETRIEVAL_POLICY_VERSION } from './retrieval-shortcut.js';
+import { TASK_QUERY_VERSION } from './task-query.js';
+import { RETRIEVAL_TERMS_VERSION } from './retrieval-terms.js';
 import type { ContextRepository } from './context-contract.js';
 import { BENCHMARK_CASES, BENCHMARK_DIGEST, benchmarkPasses, providerIdentityMatches } from './evidence-answer-benchmark.js';
 
-export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = 'hybrid-filter-first-v2';
+export const EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION = RETRIEVAL_POLICY_VERSION;
 export const EVIDENCE_ANSWER_RELATION_POLICY_VERSION = 'accepted-relation-expansion-v1';
 const FINAL_RECHECK_RESERVE_MS = 100;
 
@@ -404,6 +407,7 @@ export class EvidenceAnswerStage {
     evaluation?: { readonly profileRef: EvaluationQaProfileRef; readonly policyPayloadDigest: string },
   ): Promise<EvidenceAnswer> {
     if (input.question.trim().length === 0) return listOnly('QUESTION_UNAVAILABLE');
+    if (!taskRequiresSynthesis(input.question)) return listOnly('SYNTHESIS_NOT_REQUESTED');
     const evidence = modelEvidence(input.candidates);
     if (evidence === null) return listOnly('OWNER_STALE');
     if (evidence.length === 0) return listOnly('NO_EVIDENCE');
@@ -712,6 +716,8 @@ export class EvidenceAnswerStage {
           validatorVersion: EVIDENCE_ANSWER_VALIDATOR_VERSION,
           rendererVersion: EVIDENCE_ANSWER_RENDERER_VERSION,
           retrievalPolicyVersion: EVIDENCE_ANSWER_RETRIEVAL_POLICY_VERSION,
+          taskQueryVersion: TASK_QUERY_VERSION,
+          retrievalTermsVersion: RETRIEVAL_TERMS_VERSION,
           relationPolicyVersion: EVIDENCE_ANSWER_RELATION_POLICY_VERSION,
           contextPolicyPayloadDigest: policyPayloadDigest,
           contextSelectorVersion: CONTEXT_POLICY_SELECTION_VERSION,

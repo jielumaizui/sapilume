@@ -1,3 +1,4 @@
+import { AnalysisResultSchema } from '../../../modules/action/analysis-result.js';
 import { z } from 'zod';
 import { ProblemThreadSchema, ProblemSourceRefSchema } from '../../../modules/cognition/problem-thread.js';
 import { ResultViewSpecSchema } from '../../../modules/action/result-view.js';
@@ -24,10 +25,7 @@ export const CapabilityStatusSchema = ActionExecutionSchema.extend({
   episodeId: z.string().uuid().nullable(),
   output: generatedOutputSchema.nullable(),
   observation: generatedOutputSchema.nullable(),
-  learnedResult: z
-    .object({ title: z.string().max(160), view: ResultViewSpecSchema, output: z.unknown() })
-    .strict()
-    .nullable(),
+  analysisResult: AnalysisResultSchema.nullable(),
   evidenceRefs: z.array(ProblemSourceRefSchema).max(22),
   steps: z
     .array(
@@ -124,3 +122,6 @@ export const CapabilityLibraryPageSchema = z
     nextCursor: z.object({ createdAtMs: z.number().int().nonnegative(), evaluationId: z.string().uuid() }).strict().nullable(),
   })
   .strict();
+
+export type { AnalysisResult } from '../../../modules/action/analysis-result.js';
+export { AnalysisResultSchema } from '../../../modules/action/analysis-result.js';

@@ -1,3 +1,5 @@
+import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
+import { bindReviewTasks } from './review-task-composition.js';
 import { ActionTaskMethods } from '../modules/action/action-task-methods.js';
 import { SqliteCapabilityLearningStore } from '../adapters/sqlite/capability-learning-store.js';
 import { QuickJsCapabilityRuntime } from '../adapters/capability-runtime/quickjs-runtime.js';
@@ -32,6 +34,7 @@ import type { AgentSessionStore } from '../gateway/local-agent-gateway/gateway-p
 
 export function buildCapabilityStack(input: {
   readonly database: SqliteDatabase;
+  readonly judgmentReviews: JudgmentReviews;
   readonly readModelStore: ReadModelStore;
   readonly dataLifecycle: DataLifecycle;
   readonly sourceEvidence: SourceEvidence;
@@ -202,6 +205,14 @@ export function buildCapabilityStack(input: {
     agentRuntime: input.agentRuntime,
     dataLifecycle,
     sessions: input.sessions,
+  });
+  bindReviewTasks({
+    reviews: input.judgmentReviews,
+    database,
+    problems,
+    actions: actionStore,
+    sources: sourceEvidence,
+    userId: () => userControl.getState().userId,
   });
   actionStore.recoverExpired(Number.MAX_SAFE_INTEGER);
   capabilityLearning.recoverExpiredClaims(Number.MAX_SAFE_INTEGER);

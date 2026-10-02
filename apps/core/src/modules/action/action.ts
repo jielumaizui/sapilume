@@ -1,3 +1,4 @@
+import { baselineAnalysisResult, methodAnalysisResult, serializeAnalysisResult } from './analysis-result.js';
 import { readActionEvidence } from './action-evidence.js';
 import type { ProblemSourceRef } from '../cognition/problem-thread.js';
 import { resultViewEvidenceValid } from './result-view.js';
@@ -13,7 +14,6 @@ import {
   ProblemAnalysisResultSchema,
   type ActionModelAccess,
   type ActionModelSnapshot,
-  type ProblemAnalysisResult,
   type ProblemAnalysisRequest,
 } from './problem-analysis-model.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
@@ -244,7 +244,7 @@ export class Action {
             executionId: execution.executionId,
             nodeId: 6,
             userId: execution.userId,
-            text: this.renderResult(validated, execution),
+            text: serializeAnalysisResult(baselineAnalysisResult(validated, execution), 16384),
             methodVersion: execution.methodVersion,
             methodDigest: execution.methodDigest,
             inputCutDigest: execution.currentCutDigest,
@@ -294,7 +294,7 @@ export class Action {
             executionId: execution.executionId,
             nodeId: 6,
             userId: execution.userId,
-            text: output,
+            text: serializeAnalysisResult(methodAnalysisResult(JSON.parse(output), revision, execution, node.input.nodeId), 1024 * 1024),
             methodVersion: execution.methodVersion,
             methodDigest: execution.methodDigest,
             inputCutDigest: execution.currentCutDigest,
@@ -587,24 +587,5 @@ export class Action {
         this.dependencies.store.commitModel(claim, attemptId, ProblemAnalysisResultSchema.parse(result));
       }
     });
-  }
-
-  private renderResult(result: ProblemAnalysisResult, execution: FrozenActionExecution): string {
-    const claims = result.claims.map(({ text, evidenceAliases }) => {
-      if (evidenceAliases.some((alias) => execution.currentRefs[Number(alias.slice(1))] === undefined)) throw new Error('ACTION_RESULT_EVIDENCE_INVALID');
-      return `${text} [${evidenceAliases.join(', ')}]`;
-    });
-    const citations = execution.currentRefs.map((ref, index) => `e${index}: evidence:${ref.evidenceSpanId}`);
-    const text = [
-      'Generated analysis — outcome unknown',
-      result.summary,
-      ...claims,
-      ...result.hypotheses.map((text) => `Hypothesis: ${text}`),
-      ...result.unknowns.map((text) => `Unknown: ${text}`),
-      'Evidence references',
-      ...citations,
-    ].join('\n\n');
-    if (Buffer.byteLength(text, 'utf8') > 16384) throw new Error('ACTION_RESULT_BUDGET_EXCEEDED');
-    return text;
   }
 }

@@ -1,3 +1,4 @@
+import type { ReviewQuestionRequest, ReviewQuestionResult } from '../modules/cognition/review-question-contract.js';
 import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -10,9 +11,11 @@ import { loopbackHttp } from './core-start-fixture.js';
 
 export const readyProblemResult: ProblemAnalysisResult = {
   kind: 'READY_RESULT',
+  counterEvidence: [],
+  limits: [],
   summary: 'Only the explicit goal is known.',
   hypotheses: [],
-  claims: [{ text: 'The user asks about a change.', evidenceAliases: ['e0'] }],
+  claims: [{ kind: 'OBSERVED', conditions: [], text: 'The user asks about a change.', evidenceAliases: ['e0'] }],
   unknowns: ['The cause is unknown.'],
 };
 
@@ -21,6 +24,7 @@ export async function startCapabilityHttpFixture(
   cores: RunningCore[],
   analyze: (input: ProblemAnalysisRequest) => Promise<ProblemAnalysisResult> = async () => readyProblemResult,
   builtUiDir?: string,
+  question?: (request: ReviewQuestionRequest) => Promise<ReviewQuestionResult>,
 ) {
   const requests: ProblemAnalysisRequest[] = [];
   const transport: ModelTransport = async (_url, init) => {
@@ -28,11 +32,13 @@ export async function startCapabilityHttpFixture(
     let output: unknown;
     if (body.response_format.json_schema.name === 'sapilume_cognition_interpretation_batch') {
       output = JSON.parse(readFileSync(new URL('../../test-fixtures/cognition-model/valid-batch.json', import.meta.url), 'utf8'));
-    } else {
+    } else if (body.response_format.json_schema.name === 'sapilume_review_question' && question !== undefined) {
+      output = await question(JSON.parse(body.messages[1]!.content) as ReviewQuestionRequest);
+    } else if (body.response_format.json_schema.name === 'sapilume_problem_analysis') {
       const request = JSON.parse(body.messages[1]!.content) as ProblemAnalysisRequest;
       requests.push(request);
       output = { result: await analyze(request) };
-    }
+    } else throw new Error(`Unexpected model purpose: ${body.response_format.json_schema.name}`);
     return Response.json({
       model: body.model,
       usage: { prompt_tokens: 100, completion_tokens: 40 },

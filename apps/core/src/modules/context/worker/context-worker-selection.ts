@@ -421,14 +421,24 @@ function lexicalCandidates(
   const match = request.consumer === 'GLOBAL_SEARCH' ? request.terms.map((term) => `${ftsTerm(term)}*`).join(' AND ') : request.terms.map(ftsTerm).join(' OR ');
   return db
     .all<{ revision_id: string; cognition_id: string }>(
-      `WITH eligible AS (${eligibleRelation.sql})
-     SELECT eligible.revision_id, eligible.cognition_id
+      `WITH eligible AS (${eligibleRelation.sql}),
+     query_refs AS MATERIALIZED (SELECT value FROM json_each(?)), lexical_matches AS MATERIALIZED (
+     SELECT eligible.revision_id, eligible.cognition_id, bm25(app_cognition_fts) AS score
      FROM eligible
      JOIN app_cognition_fts AS lexical ON lexical.revision_id = eligible.revision_id
      WHERE app_cognition_fts MATCH ?
-     ORDER BY bm25(app_cognition_fts), eligible.revision_id LIMIT ?`,
+     ORDER BY score, eligible.revision_id LIMIT ?), matches AS (
+     SELECT revision_id, cognition_id, score FROM lexical_matches
+     UNION ALL
+     SELECT eligible.revision_id, eligible.cognition_id, -1000000 AS score
+     FROM eligible WHERE eligible.revision_id IN (SELECT value FROM query_refs)
+       OR eligible.cognition_id IN (SELECT value FROM query_refs))
+     SELECT revision_id, cognition_id FROM matches
+     GROUP BY revision_id, cognition_id ORDER BY MIN(score), revision_id LIMIT ?`,
       ...eligibleRelation.parameters,
+      JSON.stringify(request.terms),
       match,
+      limit,
       limit,
     )
     .map((row, rank) => ({

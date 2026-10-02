@@ -306,6 +306,7 @@ it('analyzes an ambiguous saved answer once through the exact review grant and a
       userId: () => userId,
       modelProfileCurrent: () => true,
     },
+    (opportunityId) => core.stack.judgmentReviews.targetReadable(opportunityId),
   );
   const claim = store.claimDue(Date.now(), 1)[0]!;
   await work.executeClaim(claim, new AbortController().signal);
@@ -340,6 +341,7 @@ it('finishes with an insufficient finding when model profile resolution fails be
       dataLifecycle: core.stack.dataLifecycle,
       userId: () => core.stack.userControl.getState().userId,
     },
+    (opportunityId) => core.stack.judgmentReviews.targetReadable(opportunityId),
   );
   await work.executeClaim(store.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
   expect(store.require(answered.opportunityId)).toMatchObject({ state: 'COMPLETED', modelAttemptState: null });
@@ -399,6 +401,7 @@ it('rejects a revoked review grant immediately before send without creating an a
       dataLifecycle: core.stack.dataLifecycle,
       userId: () => userId,
     },
+    (opportunityId) => core.stack.judgmentReviews.targetReadable(opportunityId),
   );
   await work.executeClaim(store.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
   expect(transportCalls).toBe(0);
@@ -436,6 +439,7 @@ it('keeps an accepted answer but does not start a model attempt after its review
       dataLifecycle: core.stack.dataLifecycle,
       userId: () => core.stack.userControl.getState().userId,
     },
+    (opportunityId) => core.stack.judgmentReviews.targetReadable(opportunityId),
   );
   await work.executeClaim(store.claimDue(Date.now(), 1)[0]!, new AbortController().signal);
   expect(modelResolutions).toBe(0);
@@ -475,6 +479,7 @@ it('recovers a crashed send intent as unknown and never sends that review a seco
       dataLifecycle: core.stack.dataLifecycle,
       userId: () => core.stack.userControl.getState().userId,
     },
+    (opportunityId) => core.stack.judgmentReviews.targetReadable(opportunityId),
   );
   const recovered = store.claimDue(first.leaseUntilMs + 2, 1)[0]!;
   await work.executeClaim(recovered, new AbortController().signal);
@@ -670,7 +675,7 @@ it('invalidates an opportunity in the same source-deletion transaction', async (
   expect(core.stack.judgmentReviews.targetReadable(opportunity.opportunityId)).toBe(false);
 });
 
-it('opens a separate outcome opportunity only for an explicit user-reported result', async () => {
+it('keeps explicit reported outcomes as Source facts without asking a redundant outcome question', async () => {
   const { core, command } = await challengeFixture();
   const unknown = core.stack.runFeedback.record({
     userId: command.userId,
@@ -704,33 +709,12 @@ it('opens a separate outcome opportunity only for an explicit user-reported resu
     reportedBy: 'USER' as const,
   };
   const saved = core.stack.runFeedback.record({ userId: command.userId, runId: command.runId, commandId: randomUUID(), expectedFeedbackRevision: 0, feedback });
-  const outcome = core.stack.judgmentReviews.list().find((item) => item.target.kind === 'OUTCOME_REF');
-  expect(outcome).toMatchObject({
-    state: 'PENDING',
-    triggerRef: saved.evidenceSpanId,
-    target: { kind: 'OUTCOME_REF', outcomeOwner: 'SOURCE_EVIDENCE', outcomeRef: saved.evidenceSpanId },
-  });
+  expect(core.stack.judgmentReviews.list()).toHaveLength(1);
+  expect(core.stack.judgmentReviews.list().some((item) => item.target.kind === 'OUTCOME_REF')).toBe(false);
   expect(unknown.evidenceSpanId).not.toBe(saved.evidenceSpanId);
-  const prepared = core.stack.judgmentReviewCommands.prepareWorkshop({
-    opportunityId: outcome!.opportunityId,
-    expectedGeneration: outcome!.generation,
-    safeToInterrupt: true,
-    sessionId: 'outcome-session',
+  expect(core.stack.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [saved.evidenceSpanId] }).spans[0]).toMatchObject({
+    role: 'USER',
   });
-  const offered = core.stack.judgmentReviewCommands.confirmWorkshopRender({
-    opportunityId: prepared.opportunityId,
-    expectedGeneration: prepared.generation,
-    presentationRef: prepared.presentationRef!,
-  });
-  const answered = core.stack.judgmentReviewCommands.captureAnswer({
-    opportunityId: offered.opportunityId,
-    expectedGeneration: offered.generation,
-    commandId: randomUUID(),
-    text: 'Next time I will check the remaining tasks earlier.',
-  });
-  expect(answered.state).toBe('ANSWERED');
-  await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
-  expect(core.stack.judgmentReviews.findingFor(outcome!.opportunityId)).toMatchObject({ items: [{ kind: 'OUTCOME_ONLY' }] });
   expect(core.stack.db.get('SELECT COUNT(*) AS count FROM cg_evidence_gaps WHERE target_kind = ?', 'REVIEW_FINDING_ITEM')).toEqual({ count: 0 });
 });
 

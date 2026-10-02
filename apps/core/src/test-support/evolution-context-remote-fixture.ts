@@ -569,7 +569,7 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
       state: 'QUALIFIED',
     });
   }
-  const recordNativeUnit = (index: number, cohort: string, queryText = taskText) =>
+  const recordNativeUnit = (index: number, cohort: string, queryText = qa ? `Explain ${taskText} from the cited evidence.` : taskText) =>
     recordNativeContextUnit(
       {
         core,
@@ -590,7 +590,7 @@ export async function startRemoteContextCore(qa = false, qaIdentityKind: 'IMMUTA
     connection,
     captureGrant,
     contextGrant,
-    taskText,
+    taskText: qa ? `Explain ${taskText} from the cited evidence.` : taskText,
     active,
     embeddingCalls,
     providerRequests,

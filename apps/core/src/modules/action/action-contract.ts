@@ -21,7 +21,7 @@ export const BASELINE_GRAPH = [
   { nodeId: 5, kind: 'INFER_ONCE', next: 6 },
   { nodeId: 6, kind: 'EMIT_RESULT', next: null },
 ] as const;
-export const BASELINE_METHOD_VERSION = 'BUILTIN_BASELINE_V1';
+export const BASELINE_METHOD_VERSION = 'BUILTIN_BASELINE_V2';
 export const BASELINE_METHOD_DIGEST = createHash('sha256')
   .update(
     canonicalJsonScj1({

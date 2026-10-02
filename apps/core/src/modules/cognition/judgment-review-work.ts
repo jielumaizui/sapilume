@@ -1,29 +1,19 @@
+import { generateReviewQuestion } from './judgment-review-question.js';
+import type { ReviewFindingItem, JudgmentReviewOpportunity, JudgmentReviewModelDependencies } from './judgment-review-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
-import type {
-  SqliteCognitionJudgmentReviewStore,
-  ReviewFindingItem,
-  JudgmentReviewOpportunity,
-} from '../../adapters/sqlite/cognition-judgment-review-store.js';
+import type { SqliteCognitionJudgmentReviewStore } from '../../adapters/sqlite/cognition-judgment-review-store.js';
 import type { SqliteCognitionEvidenceGapStore } from '../../adapters/sqlite/cognition-evidence-gap-store.js';
 import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
 import type { P5Settings } from '../user-control/p5-settings.js';
 import type { JudgmentStandards } from './judgment-standards.js';
-import type { CognitionModelResolution } from './cognition-persistence-contract.js';
 import type { CognitionReviewRequest } from './cognition-model-port.js';
 import { cognitionModelPermissionScope } from './cognition-model-permission.js';
-import { exactEligibleDataUseGrant, type DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { reviewSettingKind } from './judgment-review-setting.js';
 
-export interface JudgmentReviewModelDependencies {
-  readonly modelResolver: () => Promise<CognitionModelResolution | null>;
-  readonly modelProfileCurrent: (profileId: string, generation: number) => boolean;
-  readonly dataLifecycle: DataLifecycle;
-  readonly userId: () => string;
-}
-
-/** Claim only real ANSWERED review work; the opportunity row is its sole durable work truth. */
+/** Question wording and answered-review analysis share the opportunity row and MODEL participant. */
 export class JudgmentReviewWork implements OwnerWorkParticipant {
   readonly participantId = 'cognition-judgment-review';
   readonly lane = 'MODEL' as const;
@@ -35,6 +25,7 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
     private readonly sourceEvidence: SourceEvidence,
     private readonly settings: P5Settings,
     private readonly model: JudgmentReviewModelDependencies,
+    private readonly targetCurrent: (opportunityId: string) => boolean,
   ) {}
 
   recoverExpiredClaims(nowMs: number): number {
@@ -53,11 +44,25 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
   async executeClaim(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     if (signal.aborted) throw new Error('JUDGMENT_REVIEW_ABORTED');
     const opportunity = this.store.require(claim.workId);
+    if (opportunity.state === 'QUESTION_PENDING') {
+      await generateReviewQuestion({
+        store: this.store,
+        opportunity,
+        claim,
+        sources: this.sourceEvidence,
+        settings: this.settings,
+        model: this.model,
+        current: () => this.targetCurrent(opportunity.opportunityId),
+        signal,
+      });
+      return;
+    }
     const answerRef = opportunity.answerEvidenceSpanId;
     if (answerRef === null) throw new Error('JUDGMENT_REVIEW_ANSWER_MISSING');
     const answer = this.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [answerRef] }).spans[0];
     const standard = opportunity.target.kind === 'JUDGMENT_REVISION' ? this.standards.activeReviewTarget(opportunity.target.judgmentRevisionId) : null;
     if (
+      !this.targetCurrent(opportunity.opportunityId) ||
       answer?.role !== 'USER' ||
       !answer.eligibleForCognition ||
       opportunity.restoreEpoch !== this.standards.restoreEpoch() ||
@@ -73,10 +78,10 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
     let items: readonly ReviewFindingItem[] =
       missingOrdinal >= 0
         ? [{ target: opportunity.target, kind: 'MISSING', requirementOrdinal: missingOrdinal }]
-        : [{ target: opportunity.target, kind: opportunity.target.kind === 'OUTCOME_REF' ? 'OUTCOME_ONLY' : 'INSUFFICIENT' }];
+        : [{ target: opportunity.target, kind: opportunity.target.kind !== 'JUDGMENT_REVISION' ? 'OUTCOME_ONLY' : 'INSUFFICIENT' }];
     const reviewAllowed = this.settings.reviewAllowed(reviewSettingKind(opportunity.reviewKind));
     let reason =
-      missingOrdinal >= 0 || opportunity.target.kind === 'OUTCOME_REF'
+      missingOrdinal >= 0 || opportunity.target.kind !== 'JUDGMENT_REVISION'
         ? null
         : reviewAllowed
           ? 'LOCAL_ANALYSIS_INSUFFICIENT'
@@ -100,6 +105,7 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
     if (signal.aborted) throw new Error('JUDGMENT_REVIEW_ABORTED');
     const current = this.store.require(claim.workId);
     if (
+      !this.targetCurrent(current.opportunityId) ||
       current.restoreEpoch !== this.standards.restoreEpoch() ||
       (current.target.kind === 'JUDGMENT_REVISION' && this.standards.activeReviewTarget(current.target.judgmentRevisionId) === null) ||
       this.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'USER_INSPECTION', evidenceSpanIds: [answerRef] }).spans[0]?.eligibleForCognition !== true
@@ -158,7 +164,12 @@ export class JudgmentReviewWork implements OwnerWorkParticipant {
       requestId: randomUUID(),
       answerEvidenceSpanId: opportunity.answerEvidenceSpanId!,
       answerText,
-      target: opportunity.target.kind === 'JUDGMENT_REVISION' ? opportunity.target : { kind: 'OUTCOME_REF', outcomeRef: opportunity.target.outcomeRef },
+      target:
+        opportunity.target.kind === 'JUDGMENT_REVISION'
+          ? opportunity.target
+          : (() => {
+              throw new Error('JUDGMENT_REVIEW_TARGET_INVALID');
+            })(),
       normativeText,
       evidenceRequirements,
     };

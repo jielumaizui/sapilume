@@ -1,6 +1,9 @@
+import type { ContextQueryBinding } from '../../modules/context/context-query-binding-contract.js';
+import { buildTaskQuery } from '../../modules/context/task-query.js';
+import { applyTaskQueryInterpretation } from '../../modules/context/task-query-model.js';
 import { createHash } from 'node:crypto';
-import type { ContextEvaluationInputRef, ContextQueryBinding } from '../../modules/context/context-contract.js';
-import { RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERMS_VERSION } from '../../modules/context/retrieval-terms.js';
+import type { ContextEvaluationInputRef } from '../../modules/context/context-contract.js';
+import { RETRIEVAL_TERMS_VERSION } from '../../modules/context/retrieval-terms.js';
 import type { SqliteDatabase } from './database.js';
 
 export function bindLiveQuery(
@@ -19,10 +22,16 @@ export function bindLiveQuery(
               span.start_utf8_byte, span.end_utf8_byte, revision.cwd_hint, content.payload
        FROM ar_run_fact_links AS link
        JOIN se_evidence_spans AS span ON span.evidence_span_id = link.evidence_span_id
+       JOIN se_evidence AS evidence ON evidence.evidence_id = span.evidence_id AND evidence.role = 'USER'
        JOIN se_source_revisions AS revision ON revision.source_revision_id = link.source_revision_id
+         AND revision.revision_kind = 'USER_PROMPT_SUBMITTED' AND revision.completeness = 'COMPLETE'
+       JOIN se_sources AS source ON source.source_id = revision.source_id
+         AND source.source_kind = 'AGENT_CONVERSATION' AND source.lifecycle_state = 'ACTIVE'
        JOIN se_content_objects AS content ON content.content_id = revision.content_id
        WHERE link.run_id = ? AND link.native_turn_id = ? AND link.kind = 'SOURCE_TURN'
          AND content.payload IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM dl_deletion_tombstones AS tombstone
+           WHERE lower(tombstone.target_type) = 'source' AND tombstone.target_key = source.source_id)
        ORDER BY link.created_at_ms DESC, link.link_id DESC LIMIT 21`,
     input.runId,
     input.nativeTurnId,
@@ -48,7 +57,7 @@ export function bindLiveQuery(
     startUtf8Byte: match.start_utf8_byte,
     endUtf8Byte: match.end_utf8_byte,
     cwdRevisionRef: match.source_revision_id,
-    queryTruncated: input.taskText.length > RETRIEVAL_QUERY_MAX_CHARS,
+    queryTruncated: buildTaskQuery(input.taskText).truncated,
     termsVersion: RETRIEVAL_TERMS_VERSION,
   };
 }
@@ -151,11 +160,20 @@ export function readEvaluationQuery(db: SqliteDatabase, packId: string, nowMs: n
   if (
     !Buffer.from(taskText, 'utf8').equals(bytes) ||
     createHash('sha256').update(bytes).digest('hex') !== source.quote_sha256 ||
-    binding.queryTruncated !== taskText.length > RETRIEVAL_QUERY_MAX_CHARS
+    binding.queryTruncated !== buildTaskQuery(taskText).truncated
   )
     return null;
+  let taskQuery = buildTaskQuery(taskText);
+  if (binding.interpretation !== undefined) {
+    try {
+      taskQuery = applyTaskQueryInterpretation(taskQuery, binding.interpretation);
+    } catch {
+      return null;
+    }
+  }
   return {
     taskText,
+    taskQuery,
     cwd: source.cwd_hint,
     sourceId: source.source_id,
     sourceRevisionId: binding.sourceRevisionId,

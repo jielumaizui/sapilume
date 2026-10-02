@@ -9,6 +9,7 @@ describe('retrieval term wire normalization', () => {
     ['unspaced Chinese', '检索'.repeat(600)],
     ['cwd-shaped token', `C:\\${'directory_'.repeat(160)}\\file-name`],
     ['astral letters', '𐐀'.repeat(65)],
+    ['long explicit identifier', `nebula-${'x'.repeat(1500)}`],
   ])('emits only protocol-valid chunks for %s', (_label, query) => {
     const terms = extractRetrievalTerms(query);
 
@@ -18,8 +19,8 @@ describe('retrieval term wire normalization', () => {
     expect(terms.every((term) => !/[\uD800-\uDBFF]$/u.test(term) && !/^[\uDC00-\uDFFF]/u.test(term))).toBe(true);
   });
 
-  it('keeps the exact 128 boundary and safely splits a 129-character token', () => {
-    expect(extractRetrievalTerms('a'.repeat(128))).toEqual(['a'.repeat(128)]);
-    expect(extractRetrievalTerms('b'.repeat(129))).toEqual(['b'.repeat(128), 'b']);
+  it('keeps the exact 64 boundary and safely splits a 65-character token', () => {
+    expect(extractRetrievalTerms('a'.repeat(64))).toEqual(['a'.repeat(64)]);
+    expect(extractRetrievalTerms('b'.repeat(65))).toEqual(['b'.repeat(64), 'b']);
   });
 });

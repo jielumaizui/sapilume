@@ -1,8 +1,9 @@
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { SqliteContextReviewRenderStore } from '../adapters/sqlite/context-review-render-store.js';
 import type { SqliteP5InterventionBudget } from '../adapters/sqlite/p5-intervention-budget.js';
 import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
-import type { JudgmentReviewOpportunity } from '../adapters/sqlite/cognition-judgment-review-store.js';
+import type { JudgmentReviewOpportunity } from '../modules/cognition/judgment-review-contract.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
@@ -109,12 +110,12 @@ export class JudgmentReviewCommands {
     readonly text: string;
   }): JudgmentReviewOpportunity {
     return this.dependencies.transact(() => {
+      const current = this.dependencies.reviews.require(input.opportunityId);
       const fingerprint = createHash('sha256')
-        .update(JSON.stringify([input.opportunityId, input.text]))
+        .update(canonicalJsonScj1(['REVIEW_QUESTION_ANSWER_V1', input.opportunityId, current.target, current.questionIntent, current.question, input.text]))
         .digest('hex');
       const userId = this.dependencies.userId();
       const existing = this.dependencies.sourceEvidence.runFeedback.findCommand(userId, input.commandId);
-      const current = this.dependencies.reviews.require(input.opportunityId);
       if (existing !== null) {
         if (
           existing.typedKind !== 'JUDGMENT_REVIEW_ANSWER_V1' ||
@@ -154,6 +155,7 @@ export class JudgmentReviewCommands {
       const span = this.dependencies.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [source.record.evidenceSpanId] })
         .spans[0];
       if (span?.role !== 'USER' || !span.eligibleForCognition || span.quote !== input.text) throw new Error('JUDGMENT_REVIEW_ANSWER_STALE');
+      this.dependencies.reviews.recordTaskAnswer(input.opportunityId, span.evidenceSpanId, input.commandId, Date.now());
       return this.dependencies.reviews.answer({
         opportunityId: input.opportunityId,
         expectedGeneration: input.expectedGeneration,

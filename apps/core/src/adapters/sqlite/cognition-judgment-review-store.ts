@@ -1,43 +1,24 @@
+import {
+  ReviewTargetSchema,
+  QuestionIntentSchema,
+  ReviewQuestionSchema,
+  type ReviewTarget,
+  type QuestionIntent,
+  type ReviewQuestion,
+} from '../../modules/cognition/review-question-contract.js';
+import { localReviewQuestion, reviewQuestionIntent } from '../../modules/cognition/review-question-selection.js';
+import {
+  ReviewStateSchema,
+  ReviewFindingItemSchema,
+  type JudgmentReviewOpportunity,
+  type JudgmentReviewFinding,
+  type ReviewFindingItem,
+} from '../../modules/cognition/judgment-review-contract.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { SqliteDatabase } from './database.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
-
-const ReviewStateSchema = z.enum([
-  'PENDING',
-  'ELIGIBLE',
-  'DEFERRED',
-  'DELIVERY_UNCONFIRMED',
-  'OFFERED',
-  'ANSWERED',
-  'ANALYSIS_PENDING',
-  'COMPLETED',
-  'DISMISSED',
-  'EXPIRED',
-  'INVALIDATED',
-]);
-
-export type ReviewTarget =
-  | { readonly kind: 'JUDGMENT_REVISION'; readonly judgmentRevisionId: string }
-  | { readonly kind: 'OUTCOME_REF'; readonly outcomeOwner: 'SOURCE_EVIDENCE'; readonly outcomeRef: string };
-
-export interface JudgmentReviewOpportunity {
-  readonly opportunityId: string;
-  readonly target: ReviewTarget;
-  readonly triggerRef: string;
-  readonly reviewKind: 'MATERIAL_CHALLENGE' | 'TASK_OUTCOME' | 'TEMPORAL';
-  readonly state: z.infer<typeof ReviewStateSchema>;
-  readonly reason: string | null;
-  readonly generation: number;
-  readonly notBeforeMs: number;
-  readonly expiresAtMs: number;
-  readonly nextEligibleAtMs: number | null;
-  readonly presentationRef: string | null;
-  readonly answerEvidenceSpanId: string | null;
-  readonly restoreEpoch: number;
-  readonly modelAttemptState: 'SEND_INTENT_DURABLE' | 'SENT' | 'SENT_UNKNOWN' | null;
-}
 
 interface ReviewRow {
   opportunity_id: string;
@@ -45,6 +26,11 @@ interface ReviewRow {
   target_kind: string;
   outcome_owner: string | null;
   outcome_ref: string | null;
+  problem_id: string | null;
+  episode_id: string | null;
+  execution_id: string | null;
+  question_intent_json: string | null;
+  question_json: string | null;
   trigger_ref: string;
   review_kind: 'MATERIAL_CHALLENGE' | 'TASK_OUTCOME' | 'TEMPORAL';
   state: string;
@@ -59,32 +45,13 @@ interface ReviewRow {
   model_attempt_state: 'SEND_INTENT_DURABLE' | 'SENT' | 'SENT_UNKNOWN' | null;
 }
 
-const ReviewFindingItemSchema = z
-  .object({
-    target: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('JUDGMENT_REVISION'), judgmentRevisionId: z.string().min(1) }).strict(),
-      z.object({ kind: z.literal('OUTCOME_REF'), outcomeOwner: z.literal('SOURCE_EVIDENCE'), outcomeRef: z.string().min(1) }).strict(),
-    ]),
-    kind: z.enum(['SUPPORT', 'CHALLENGE', 'MISSING', 'OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT']),
-    requirementOrdinal: z.number().int().nonnegative().optional(),
-  })
-  .strict();
-export type ReviewFindingItem = z.infer<typeof ReviewFindingItemSchema>;
-
-export interface JudgmentReviewFinding {
-  readonly findingId: string;
-  readonly opportunityId: string;
-  readonly answerEvidenceSpanId: string;
-  readonly items: readonly ReviewFindingItem[];
-  readonly reason: string | null;
-}
-
 /** Only Cognition changes review state; Source and renderer facts remain refs. */
 export class SqliteCognitionJudgmentReviewStore {
   constructor(private readonly db: SqliteDatabase) {}
 
   ensureChallenge(input: {
     readonly judgmentRevisionId: string;
+    readonly intent?: QuestionIntent;
     readonly triggerRef: string;
     readonly triggerGeneration: number;
     readonly restoreEpoch: number;
@@ -93,29 +60,12 @@ export class SqliteCognitionJudgmentReviewStore {
   }): JudgmentReviewOpportunity {
     return this.ensure({
       target: { kind: 'JUDGMENT_REVISION', judgmentRevisionId: input.judgmentRevisionId },
+      ...(input.intent === undefined ? {} : { intent: input.intent }),
       triggerRef: input.triggerRef,
       triggerGeneration: input.triggerGeneration,
       restoreEpoch: input.restoreEpoch,
       applicabilityDigest: input.applicabilityDigest,
       reviewKind: 'MATERIAL_CHALLENGE',
-      nowMs: input.nowMs,
-    });
-  }
-
-  ensureOutcome(input: {
-    readonly outcomeRef: string;
-    readonly triggerGeneration: number;
-    readonly restoreEpoch: number;
-    readonly applicabilityDigest: string;
-    readonly nowMs: number;
-  }): JudgmentReviewOpportunity {
-    return this.ensure({
-      target: { kind: 'OUTCOME_REF', outcomeOwner: 'SOURCE_EVIDENCE', outcomeRef: input.outcomeRef },
-      triggerRef: input.outcomeRef,
-      triggerGeneration: input.triggerGeneration,
-      restoreEpoch: input.restoreEpoch,
-      applicabilityDigest: input.applicabilityDigest,
-      reviewKind: 'TASK_OUTCOME',
       nowMs: input.nowMs,
     });
   }
@@ -145,6 +95,7 @@ export class SqliteCognitionJudgmentReviewStore {
 
   ensureTemporal(input: {
     readonly judgmentRevisionId: string;
+    readonly intent?: QuestionIntent;
     readonly revisionNo: number;
     readonly dueAtMs: number;
     readonly restoreEpoch: number;
@@ -153,6 +104,7 @@ export class SqliteCognitionJudgmentReviewStore {
   }): JudgmentReviewOpportunity {
     return this.ensure({
       target: { kind: 'JUDGMENT_REVISION', judgmentRevisionId: input.judgmentRevisionId },
+      ...(input.intent === undefined ? {} : { intent: input.intent }),
       triggerOwner: 'COGNITION',
       triggerRef: input.judgmentRevisionId,
       triggerGeneration: input.revisionNo,
@@ -164,8 +116,27 @@ export class SqliteCognitionJudgmentReviewStore {
     });
   }
 
+  ensureTask(input: {
+    readonly target: Extract<ReviewTarget, { kind: 'EPISODE' | 'EXECUTION' }>;
+    readonly intent: QuestionIntent;
+    readonly triggerRef: string;
+    readonly triggerGeneration: number;
+    readonly restoreEpoch: number;
+    readonly nowMs: number;
+  }): JudgmentReviewOpportunity {
+    const prior = this.db.get<ReviewRow>(
+      'SELECT * FROM cg_judgment_review_opportunities WHERE episode_id = ? AND target_kind = ?',
+      input.target.episodeId,
+      input.target.kind,
+    );
+    return prior === undefined
+      ? this.ensure({ ...input, reviewKind: 'TASK_OUTCOME', applicabilityDigest: createHash('sha256').update(canonicalJsonScj1(input.intent)).digest('hex') })
+      : this.decode(prior);
+  }
+
   private ensure(input: {
     readonly target: ReviewTarget;
+    readonly intent?: QuestionIntent;
     readonly triggerRef: string;
     readonly triggerOwner?: 'SOURCE_EVIDENCE' | 'COGNITION';
     readonly triggerGeneration: number;
@@ -185,21 +156,24 @@ export class SqliteCognitionJudgmentReviewStore {
           triggerGeneration: input.triggerGeneration,
           reviewKind: input.reviewKind,
           applicabilityDigest: input.applicabilityDigest,
-          policyVersion: 1,
+          policyVersion: 2,
         }),
       )
       .digest('hex');
     const prior = this.db.get<ReviewRow>('SELECT * FROM cg_judgment_review_opportunities WHERE identity_digest = ?', identity);
     if (prior !== undefined) return this.decode(prior);
     const opportunityId = randomUUID();
+    const intent = QuestionIntentSchema.parse(input.intent ?? reviewQuestionIntent(input.target, [input.triggerRef]));
+    const question = localReviewQuestion(intent);
+    const task = input.target.kind === 'EPISODE' || input.target.kind === 'EXECUTION' ? input.target : null;
     this.db.run(
       `INSERT INTO cg_judgment_review_opportunities
        (opportunity_id, identity_digest, target_kind, judgment_revision_id, outcome_owner, outcome_ref, trigger_owner, trigger_ref,
         trigger_generation, review_kind, restore_epoch, applicability_digest, policy_version,
         state, reason, generation, not_before_ms, expires_at_ms, next_eligible_at_ms,
-        presentation_ref, answer_evidence_span_id, created_at_ms, updated_at_ms)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1,
-               'PENDING', NULL, 1, ?, ?, NULL, NULL, NULL, ?, ?)`,
+        presentation_ref, answer_evidence_span_id, created_at_ms, updated_at_ms, problem_id, episode_id, execution_id, question_intent_json, question_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 2,
+               ?, NULL, 1, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?, ?)`,
       opportunityId,
       identity,
       input.target.kind,
@@ -212,10 +186,16 @@ export class SqliteCognitionJudgmentReviewStore {
       input.reviewKind,
       input.restoreEpoch,
       input.applicabilityDigest,
+      question === null ? 'QUESTION_PENDING' : 'PENDING',
       input.notBeforeMs ?? input.nowMs,
       (input.notBeforeMs ?? input.nowMs) + 30 * 86_400_000,
       input.nowMs,
       input.nowMs,
+      task?.problemId ?? null,
+      task?.episodeId ?? null,
+      task?.executionId ?? null,
+      canonicalJsonScj1(intent),
+      question === null ? null : canonicalJsonScj1(question),
     );
     return this.require(opportunityId);
   }
@@ -298,13 +278,16 @@ export class SqliteCognitionJudgmentReviewStore {
   expireDue(nowMs: number): number {
     return this.db.run(
       `UPDATE cg_judgment_review_opportunities
-       SET state = 'EXPIRED',
+       SET state = 'EXPIRED', claim_token = NULL, lease_until_ms = NULL,
+           model_attempt_state = CASE WHEN model_attempt_state = 'SEND_INTENT_DURABLE' THEN 'SENT_UNKNOWN' ELSE model_attempt_state END,
+           model_settled_at_ms = CASE WHEN model_attempt_state = 'SEND_INTENT_DURABLE' THEN ? ELSE model_settled_at_ms END,
            reason = CASE state
              WHEN 'DELIVERY_UNCONFIRMED' THEN 'DELIVERY_NO_RESPONSE_UNCONFIRMED'
              WHEN 'OFFERED' THEN 'PRESENTED_NO_RESPONSE_CONFIRMED'
              ELSE 'NOT_PRESENTED_BEFORE_EXPIRY' END,
            next_eligible_at_ms = NULL, generation = generation + 1, updated_at_ms = ?
-       WHERE expires_at_ms <= ? AND state IN ('PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED')`,
+       WHERE expires_at_ms <= ? AND state IN ('QUESTION_PENDING', 'PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED')`,
+      nowMs,
       nowMs,
       nowMs,
     ).changes;
@@ -346,7 +329,7 @@ export class SqliteCognitionJudgmentReviewStore {
          SET state = 'INVALIDATED', reason = 'TARGET_INVALIDATED', next_eligible_at_ms = NULL,
              claim_token = NULL, lease_until_ms = NULL, generation = generation + 1, updated_at_ms = ?
          WHERE opportunity_id = ? AND state IN
-           ('PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED', 'ANSWERED', 'ANALYSIS_PENDING')`,
+           ('QUESTION_PENDING', 'PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED', 'ANSWERED', 'ANALYSIS_PENDING')`,
         nowMs,
         row.opportunity_id,
       ).changes;
@@ -367,7 +350,7 @@ export class SqliteCognitionJudgmentReviewStore {
            claim_token = NULL, lease_until_ms = NULL, analysis_retry_at_ms = NULL,
            generation = generation + 1, updated_at_ms = ?
        WHERE judgment_revision_id = ? AND state IN
-         ('PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED', 'ANSWERED', 'ANALYSIS_PENDING')`,
+         ('QUESTION_PENDING', 'PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED', 'ANSWERED', 'ANALYSIS_PENDING')`,
       nowMs,
       revisionId,
     ).changes;
@@ -407,10 +390,10 @@ export class SqliteCognitionJudgmentReviewStore {
     if (
       this.db.run(
         `UPDATE cg_judgment_review_opportunities
-       SET state = 'DISMISSED', reason = 'DISMISSED_BY_USER', next_eligible_at_ms = NULL,
+       SET state = 'DISMISSED', claim_token = NULL, lease_until_ms = NULL, reason = 'DISMISSED_BY_USER', next_eligible_at_ms = NULL,
            generation = generation + 1, updated_at_ms = ?
        WHERE opportunity_id = ? AND generation = ?
-         AND state IN ('PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED')`,
+         AND state IN ('QUESTION_PENDING', 'PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED')`,
         input.nowMs,
         input.opportunityId,
         input.expectedGeneration,
@@ -423,9 +406,9 @@ export class SqliteCognitionJudgmentReviewStore {
   dismissUnanswered(nowMs: number): number {
     return this.db.run(
       `UPDATE cg_judgment_review_opportunities
-       SET state = 'DISMISSED', reason = 'DISABLED_BY_USER', next_eligible_at_ms = NULL,
+       SET state = 'DISMISSED', claim_token = NULL, lease_until_ms = NULL, reason = 'DISABLED_BY_USER', next_eligible_at_ms = NULL,
            generation = generation + 1, updated_at_ms = ?
-       WHERE state IN ('PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED')`,
+       WHERE state IN ('QUESTION_PENDING', 'PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED')`,
       nowMs,
     ).changes;
   }
@@ -433,9 +416,9 @@ export class SqliteCognitionJudgmentReviewStore {
   dismissKind(kind: 'MATERIAL_CHALLENGE' | 'TASK_OUTCOME' | 'TEMPORAL', nowMs: number): number {
     return this.db.run(
       `UPDATE cg_judgment_review_opportunities
-       SET state = 'DISMISSED', reason = 'DISABLED_BY_USER', next_eligible_at_ms = NULL,
+       SET state = 'DISMISSED', claim_token = NULL, lease_until_ms = NULL, reason = 'DISABLED_BY_USER', next_eligible_at_ms = NULL,
            generation = generation + 1, updated_at_ms = ?
-       WHERE review_kind = ? AND state IN ('PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED')`,
+       WHERE review_kind = ? AND state IN ('QUESTION_PENDING', 'PENDING', 'ELIGIBLE', 'DEFERRED', 'DELIVERY_UNCONFIRMED', 'OFFERED')`,
       nowMs,
       kind,
     ).changes;
@@ -515,7 +498,7 @@ export class SqliteCognitionJudgmentReviewStore {
     const expired = this.expireDue(nowMs);
     this.db.run(
       `UPDATE cg_judgment_review_opportunities SET model_attempt_state = 'SENT_UNKNOWN', model_settled_at_ms = ?
-       WHERE state = 'ANALYSIS_PENDING' AND model_attempt_state = 'SEND_INTENT_DURABLE'
+       WHERE state IN ('QUESTION_PENDING', 'ANALYSIS_PENDING') AND model_attempt_state = 'SEND_INTENT_DURABLE'
          AND claim_token IS NOT NULL AND lease_until_ms <= ?`,
       nowMs,
       nowMs,
@@ -525,7 +508,7 @@ export class SqliteCognitionJudgmentReviewStore {
       this.db.run(
         `UPDATE cg_judgment_review_opportunities
        SET claim_token = NULL, lease_until_ms = NULL, analysis_retry_at_ms = ?, generation = generation + 1, updated_at_ms = ?
-       WHERE state = 'ANALYSIS_PENDING' AND claim_token IS NOT NULL AND lease_until_ms <= ?`,
+       WHERE state IN ('QUESTION_PENDING', 'ANALYSIS_PENDING') AND claim_token IS NOT NULL AND lease_until_ms <= ?`,
         nowMs,
         nowMs,
         nowMs,
@@ -537,7 +520,7 @@ export class SqliteCognitionJudgmentReviewStore {
     return this.db.transaction(() => {
       const rows = this.db.all<{ opportunity_id: string; generation: number }>(
         `SELECT opportunity_id, generation FROM cg_judgment_review_opportunities
-         WHERE (state = 'ANSWERED' OR (state = 'ANALYSIS_PENDING' AND claim_token IS NULL))
+         WHERE (state = 'ANSWERED' OR (state IN ('QUESTION_PENDING', 'ANALYSIS_PENDING') AND claim_token IS NULL))
            AND (analysis_retry_at_ms IS NULL OR analysis_retry_at_ms <= ?)
          ORDER BY updated_at_ms, opportunity_id LIMIT ?`,
         nowMs,
@@ -548,9 +531,9 @@ export class SqliteCognitionJudgmentReviewStore {
         const leaseUntilMs = nowMs + 30_000;
         const changed = this.db.run(
           `UPDATE cg_judgment_review_opportunities
-           SET state = 'ANALYSIS_PENDING', claim_token = ?, lease_until_ms = ?,
+           SET state = CASE WHEN state = 'QUESTION_PENDING' THEN state ELSE 'ANALYSIS_PENDING' END, claim_token = ?, lease_until_ms = ?,
                analysis_retry_at_ms = NULL, generation = generation + 1, updated_at_ms = ?
-           WHERE opportunity_id = ? AND generation = ? AND state IN ('ANSWERED', 'ANALYSIS_PENDING') AND claim_token IS NULL`,
+           WHERE opportunity_id = ? AND generation = ? AND state IN ('QUESTION_PENDING', 'ANSWERED', 'ANALYSIS_PENDING') AND claim_token IS NULL`,
           token,
           leaseUntilMs,
           nowMs,
@@ -568,7 +551,7 @@ export class SqliteCognitionJudgmentReviewStore {
     return (
       this.db.run(
         `UPDATE cg_judgment_review_opportunities SET lease_until_ms = ?
-       WHERE opportunity_id = ? AND claim_token = ? AND state = 'ANALYSIS_PENDING'`,
+       WHERE opportunity_id = ? AND claim_token = ? AND state IN ('QUESTION_PENDING', 'ANALYSIS_PENDING')`,
         leaseUntilMs,
         claim.workId,
         claim.claimToken,
@@ -582,7 +565,7 @@ export class SqliteCognitionJudgmentReviewStore {
        SET claim_token = NULL, lease_until_ms = NULL, analysis_retry_at_ms = ?, generation = generation + 1, updated_at_ms = ?,
            model_attempt_state = CASE WHEN model_attempt_state = 'SEND_INTENT_DURABLE' THEN 'SENT_UNKNOWN' ELSE model_attempt_state END,
            model_settled_at_ms = CASE WHEN model_attempt_state = 'SEND_INTENT_DURABLE' THEN ? ELSE model_settled_at_ms END
-       WHERE opportunity_id = ? AND claim_token = ? AND state = 'ANALYSIS_PENDING'`,
+       WHERE opportunity_id = ? AND claim_token = ? AND state IN ('QUESTION_PENDING', 'ANALYSIS_PENDING')`,
       nowMs + 60_000,
       nowMs,
       nowMs,
@@ -603,9 +586,9 @@ export class SqliteCognitionJudgmentReviewStore {
         this.db.run(
           `UPDATE cg_judgment_review_opportunities
        SET model_attempt_state = 'SEND_INTENT_DURABLE', model_attempt_json = ?, updated_at_ms = ?
-       WHERE opportunity_id = ? AND claim_token = ? AND state = 'ANALYSIS_PENDING'
+       WHERE opportunity_id = ? AND claim_token = ? AND state IN ('QUESTION_PENDING', 'ANALYSIS_PENDING')
          AND model_attempt_state IS NULL AND lease_until_ms > ?`,
-          JSON.stringify(input.snapshot),
+          canonicalJsonScj1({ ...input.snapshot, claimToken: input.claim.claimToken }),
           input.nowMs,
           input.claim.workId,
           input.claim.claimToken,
@@ -633,7 +616,7 @@ export class SqliteCognitionJudgmentReviewStore {
         `UPDATE cg_judgment_review_opportunities
        SET model_attempt_state = ?, model_attempt_json = json_set(model_attempt_json, '$.settlement', json(?)),
            model_settled_at_ms = ?, updated_at_ms = ?
-       WHERE opportunity_id = ? AND claim_token = ? AND model_attempt_state = 'SEND_INTENT_DURABLE'`,
+       WHERE opportunity_id = ? AND json_extract(model_attempt_json, '$.claimToken') = ? AND model_attempt_state IN ('SEND_INTENT_DURABLE', 'SENT_UNKNOWN')`,
         settlement.state,
         canonicalJsonScj1(settlement),
         nowMs,
@@ -645,13 +628,32 @@ export class SqliteCognitionJudgmentReviewStore {
       throw new Error('JUDGMENT_REVIEW_CLAIM_STALE');
   }
 
+  settleQuestion(claim: OwnerWorkClaim, question: ReviewQuestion | null, reason: string | null, nowMs: number): void {
+    const parsed = question === null ? null : ReviewQuestionSchema.parse(question);
+    if (
+      this.db.run(
+        `UPDATE cg_judgment_review_opportunities SET question_json = ?, state = ?, reason = ?,
+        claim_token = NULL, lease_until_ms = NULL, analysis_retry_at_ms = NULL, generation = generation + 1, updated_at_ms = ?
+        WHERE opportunity_id = ? AND claim_token = ? AND state = 'QUESTION_PENDING' AND lease_until_ms > ?`,
+        parsed === null ? null : canonicalJsonScj1(parsed),
+        parsed === null ? 'DISMISSED' : 'PENDING',
+        reason,
+        nowMs,
+        claim.workId,
+        claim.claimToken,
+        nowMs,
+      ).changes !== 1
+    )
+      throw new Error('JUDGMENT_REVIEW_CLAIM_STALE');
+  }
+
   invalidateClaim(claim: OwnerWorkClaim, nowMs: number): boolean {
     return (
       this.db.run(
         `UPDATE cg_judgment_review_opportunities
        SET state = 'INVALIDATED', reason = 'TARGET_INVALIDATED', claim_token = NULL,
            lease_until_ms = NULL, analysis_retry_at_ms = NULL, generation = generation + 1, updated_at_ms = ?
-       WHERE opportunity_id = ? AND claim_token = ? AND state = 'ANALYSIS_PENDING'`,
+       WHERE opportunity_id = ? AND claim_token = ? AND state IN ('QUESTION_PENDING', 'ANALYSIS_PENDING')`,
         nowMs,
         claim.workId,
         claim.claimToken,
@@ -682,7 +684,7 @@ export class SqliteCognitionJudgmentReviewStore {
       const items = z.array(ReviewFindingItemSchema).min(1).max(8).parse(input.items);
       if (
         items.some((item) => canonicalJsonScj1(item.target) !== canonicalJsonScj1(current.target)) ||
-        (current.target.kind === 'OUTCOME_REF' && items.some((item) => !['OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT'].includes(item.kind)))
+        (current.target.kind !== 'JUDGMENT_REVISION' && items.some((item) => !['OUTCOME_ONLY', 'NO_CHANGE', 'INSUFFICIENT'].includes(item.kind)))
       )
         throw new Error('JUDGMENT_REVIEW_FINDING_TARGET_INVALID');
       const findingId = randomUUID();
@@ -703,7 +705,7 @@ export class SqliteCognitionJudgmentReviewStore {
           `UPDATE cg_judgment_review_opportunities
          SET state = 'COMPLETED', claim_token = NULL, lease_until_ms = NULL,
              generation = generation + 1, updated_at_ms = ?
-         WHERE opportunity_id = ? AND claim_token = ? AND state = 'ANALYSIS_PENDING'`,
+         WHERE opportunity_id = ? AND claim_token = ? AND state IN ('QUESTION_PENDING', 'ANALYSIS_PENDING')`,
           input.nowMs,
           current.opportunityId,
           input.claim.claimToken,
@@ -715,10 +717,13 @@ export class SqliteCognitionJudgmentReviewStore {
   }
 
   private decode(row: ReviewRow): JudgmentReviewOpportunity {
-    const target: ReviewTarget =
+    const target = ReviewTargetSchema.parse(
       row.target_kind === 'JUDGMENT_REVISION'
-        ? { kind: 'JUDGMENT_REVISION', judgmentRevisionId: row.judgment_revision_id! }
-        : { kind: 'OUTCOME_REF', outcomeOwner: 'SOURCE_EVIDENCE', outcomeRef: row.outcome_ref! };
+        ? { kind: row.target_kind, judgmentRevisionId: row.judgment_revision_id }
+        : row.target_kind === 'OUTCOME_REF'
+          ? { kind: row.target_kind, outcomeOwner: row.outcome_owner, outcomeRef: row.outcome_ref }
+          : { kind: row.target_kind, problemId: row.problem_id, episodeId: row.episode_id, executionId: row.execution_id },
+    );
     return {
       opportunityId: row.opportunity_id,
       target,
@@ -733,6 +738,8 @@ export class SqliteCognitionJudgmentReviewStore {
       presentationRef: row.presentation_ref,
       answerEvidenceSpanId: row.answer_evidence_span_id,
       restoreEpoch: row.restore_epoch,
+      questionIntent: row.question_intent_json === null ? null : QuestionIntentSchema.parse(JSON.parse(row.question_intent_json)),
+      question: row.question_json === null ? null : ReviewQuestionSchema.parse(JSON.parse(row.question_json)),
       modelAttemptState: row.model_attempt_state,
     };
   }

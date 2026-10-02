@@ -524,35 +524,16 @@ export class CognitionAutomaticWorker {
     if (overlapTokens === 0) {
       return [];
     }
-    const bundle = this.dependencies.sourceEvidence.read({
-      mode: 'AFTER_COVERAGE',
-      purpose: 'AUTOMATIC_COVERAGE',
-      sourceId: state.lastCoveredTurnSourceId,
-      afterRevisionSeq: 0,
-      limit: DISTILLATION_WINDOW_MAX_SPANS,
+    if (state.agentRegistrationId === null || state.connectorInstallationId === null || state.nativeSessionId === null) throw new CognitionStateCorrupt();
+    const window = this.dependencies.sourceEvidence.readConversationStreamWindow({
+      agentRegistrationId: state.agentRegistrationId,
+      connectorInstallationId: state.connectorInstallationId,
+      nativeSessionId: state.nativeSessionId,
+      afterAcceptanceSeq: Math.max(0, state.contiguousCoveredThroughSeq - STREAM_WINDOW_REVISION_READ_LIMIT),
+      limit: STREAM_WINDOW_REVISION_READ_LIMIT,
     });
-    const byRevision = new Map<string, EvidenceSpanView[]>();
-    for (const span of bundle.spans) {
-      const list = byRevision.get(span.sourceRevisionId) ?? [];
-      list.push(span);
-      byRevision.set(span.sourceRevisionId, list);
-    }
-    const units = [...byRevision.entries()]
-      .sort((left, right) => (left[1][0]?.revisionSeq ?? 0) - (right[1][0]?.revisionSeq ?? 0))
-      .map(([sourceRevisionId, spans]) => {
-        const canonical = spans.filter((span) => span.startUtf8Byte === 0).sort((left, right) => right.endUtf8Byte - left.endUtf8Byte)[0];
-        if (canonical === undefined) {
-          throw new CognitionStateCorrupt();
-        }
-        return {
-          spanId: canonical.evidenceSpanId,
-          sourceRevisionId,
-          sourceId: canonical.sourceId,
-          sequence: canonical.revisionSeq,
-          role: canonical.role === 'USER' ? ('USER' as const) : ('AGENT_GENERATED' as const),
-          estimatedTokens: estimateModelInputTokens(Buffer.byteLength(canonical.quote, 'utf8')),
-        };
-      });
+    const previous = window.turns.filter((turn) => turn.integrity === 'COMPLETE' && turn.lastAcceptanceSeq <= state.contiguousCoveredThroughSeq).at(-1);
+    const units = previous?.revisions.map((revision) => this.canonicalUnitOf(revision)) ?? [];
     return packOverlapUnits(units, overlapTokens).map((unit) => this.refOfUnit(unit));
   }
 

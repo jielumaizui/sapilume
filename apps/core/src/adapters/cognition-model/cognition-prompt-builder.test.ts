@@ -42,3 +42,28 @@ it('keeps fixed rules and bounded approved guidance in separate prompt fields', 
     );
   }
 });
+
+it('sends only the real purpose rules while keeping role, temporal and correction constraints', () => {
+  const smoke = buildProfileSmokeRequest('purpose-scope');
+  const text = (request: typeof smoke) => buildCognitionPrompt(request, 4096, 1024)[0]!.content;
+  const explicit = text(smoke);
+  const standard = text({ ...smoke, modelPurpose: 'JUDGMENT_STANDARD_EXTRACTION' });
+  const window = text({ ...smoke, triggerKind: 'AUTOMATIC_WINDOW' });
+  const consolidation = text({ ...smoke, modelPurpose: 'COGNITION_CONSOLIDATION' });
+  for (const content of [explicit, standard, window, consolidation]) {
+    expect(content).toContain('speaker from quoted authors');
+    expect(content).toContain('corrections, withdrawals, conditions');
+    expect(content).toContain('temporalValidity');
+    expect(content).toContain('unsupported conclusions remain unknown');
+  }
+  expect(explicit).not.toContain('authorEvidenceSpanId');
+  expect(explicit).not.toContain('windowBoundaryReview');
+  expect(explicit).not.toContain('consolidationJudgment');
+  expect(standard).toContain('authorEvidenceSpanId');
+  expect(standard).not.toContain('windowBoundaryReview');
+  expect(window).toContain('MUST_KEEP_OPEN');
+  expect(window).not.toContain('authorEvidenceSpanId');
+  expect(consolidation).toContain('consolidationJudgment');
+  expect(consolidation).not.toContain('windowBoundaryReview');
+  expect(JSON.parse(buildCognitionPrompt(smoke, 4096, 1024)[1]!.content).promptVersion).toBe('cognition-purpose-prompt-v2');
+});

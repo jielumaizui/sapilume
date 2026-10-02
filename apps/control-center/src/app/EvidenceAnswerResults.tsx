@@ -13,6 +13,7 @@ type EvidenceListReason = Extract<GlobalSearchResponse['evidenceAnswer'], { kind
 const EVIDENCE_LIST_REASON_KEYS = {
   NO_EVIDENCE: 'searchEvidenceAnswerNoEvidence',
   QUESTION_UNAVAILABLE: 'searchEvidenceAnswerQuestionUnavailable',
+  SYNTHESIS_NOT_REQUESTED: 'searchEvidenceAnswerSynthesisNotRequested',
   PROFILE_UNAVAILABLE: 'searchEvidenceAnswerProfileUnavailable',
   PERMISSION_REQUIRED: 'searchEvidenceAnswerPermissionRequired',
   QUALIFICATION_REQUIRED: 'searchEvidenceAnswerQualificationRequired',

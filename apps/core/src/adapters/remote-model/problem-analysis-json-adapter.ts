@@ -59,6 +59,9 @@ export class ProblemAnalysisJsonAdapter implements ProblemAnalysisModelPort {
     if (
       result.data.result.claims.some(
         ({ evidenceAliases }) => new Set(evidenceAliases).size !== evidenceAliases.length || evidenceAliases.some((alias) => !aliases.has(alias)),
+      ) ||
+      result.data.result.counterEvidence.some(
+        (item) => !aliases.has(item.evidenceAlias) || item.affectsClaimIndexes.some((index) => index >= result.data.result.claims.length),
       )
     ) {
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'problem analysis cited unavailable evidence');

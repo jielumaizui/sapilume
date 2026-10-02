@@ -1,3 +1,4 @@
+import { ReviewQuestionResultSchema, type ReviewQuestionRequest, type ReviewQuestionResult } from '../../modules/cognition/review-question-contract.js';
 import type { ModelDestinationPolicy } from '../../modules/user-control/user-control-contract.js';
 import { postLlmJson, type LlmConnectionOptions } from '../remote-model/llm-json-client.js';
 import {
@@ -19,7 +20,7 @@ import {
   type ExternalEvidenceRelevanceResult,
 } from '../../modules/cognition/cognition-model-port.js';
 import { CognitionInterpretationBatchSchema, createCognitionInterpretationBatchJsonSchema } from './model-output-schema.js';
-import { buildCognitionPrompt, type ChatMessage } from './cognition-prompt-builder.js';
+import { buildCognitionPrompt, buildReviewQuestionPrompt, type ChatMessage } from './cognition-prompt-builder.js';
 import { assertRemoteModelTransportConfig, type ModelTransport } from '../remote-model/remote-model-transport.js';
 
 /**
@@ -180,6 +181,65 @@ export class CognitionJsonModelAdapter implements CognitionModelPort {
       parsed.data.candidates.some((item) => !expected.has(item.evidenceSpanId))
     )
       throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'the relevance response exceeded its exact span window');
+    return parsed.data;
+  }
+
+  async question(request: ReviewQuestionRequest, options: CognitionModelCallOptions): Promise<ReviewQuestionResult> {
+    const envelope = await postLlmJson(
+      this.adapterConfig,
+      {
+        model: this.adapterConfig.modelId,
+        messages: buildReviewQuestionPrompt(request, this.adapterConfig.inputBudgetTokens, this.adapterConfig.outputBudgetTokens),
+        outputTokens: this.adapterConfig.outputBudgetTokens,
+        schema: {
+          name: 'sapilume_review_question',
+          schema: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['targetVariable', 'question', 'evidenceRefs'],
+            properties: {
+              targetVariable: { type: 'string', enum: [request.intent.targetVariable] },
+              question: {
+                anyOf: [
+                  { type: 'null' },
+                  {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['zh', 'en'],
+                    properties: { zh: { type: 'string', minLength: 1, maxLength: 160 }, en: { type: 'string', minLength: 1, maxLength: 240 } },
+                  },
+                ],
+              },
+              evidenceRefs: {
+                type: 'array',
+                minItems: request.intent.evidenceRefs.length,
+                maxItems: request.intent.evidenceRefs.length,
+                uniqueItems: true,
+                items: { type: 'string', enum: request.intent.evidenceRefs },
+              },
+            },
+          },
+        },
+      },
+      options,
+      this.adapterConfig.inputBudgetTokens,
+    );
+    let value: unknown;
+    try {
+      value = JSON.parse(envelope.content);
+    } catch {
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'review question was not JSON');
+    }
+    const parsed = ReviewQuestionResultSchema.safeParse(value);
+    if (
+      !parsed.success ||
+      parsed.data.targetVariable !== request.intent.targetVariable ||
+      parsed.data.evidenceRefs.length !== request.intent.evidenceRefs.length ||
+      new Set(parsed.data.evidenceRefs).size !== request.intent.evidenceRefs.length ||
+      parsed.data.evidenceRefs.some((ref) => !request.intent.evidenceRefs.includes(ref)) ||
+      (parsed.data.question !== null && Object.values(parsed.data.question).some((text) => (text.match(/[?？]/gu)?.length ?? 0) > 1))
+    )
+      throw new CognitionModelPermanentFailure('MODEL_OUTPUT_INVALID', 'review question exceeded its one-variable evidence binding');
     return parsed.data;
   }
 

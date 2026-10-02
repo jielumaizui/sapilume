@@ -346,9 +346,9 @@ export function registerJudgmentRoutes(context: JudgmentRouteContext): void {
         .slice(0, 3)
         .flatMap((opportunity) => {
           const normativeText: string | null =
-            opportunity.target.kind === 'OUTCOME_REF'
-              ? null
-              : (options.judgmentStandards.feedbackTarget(opportunity.target.judgmentRevisionId)?.normativeText ?? null);
+            opportunity.target.kind === 'JUDGMENT_REVISION'
+              ? (options.judgmentStandards.feedbackTarget(opportunity.target.judgmentRevisionId)?.normativeText ?? null)
+              : null;
           return opportunity.target.kind === 'JUDGMENT_REVISION' && normativeText === null ? [] : [{ ...opportunity, normativeText }];
         }),
     );

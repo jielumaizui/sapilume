@@ -1,3 +1,4 @@
+import { buildTaskQuery } from './task-query.js';
 import { createHash } from 'node:crypto';
 import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -33,7 +34,9 @@ import { ContextConfiguration } from './context-configuration.js';
 import type { ContextCandidateSelection, ContextDependencies, ContextRequest } from './context-contract.js';
 import { CONTEXT_MAX_ITEMS_KEY, CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
 import { RerankerStage } from './reranker-stage.js';
-import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERM_MAX_CHARS } from './retrieval-terms.js';
+import { CONTEXT_LIST_HEADER } from './context-policy-selection.js';
+import { renderContextLine } from './context-selection-renderer.js';
+import { extractRetrievalTerms, RETRIEVAL_TERM_MAX_CHARS } from './retrieval-terms.js';
 
 const noEvaluation = {
   previewAnswer: async () => {
@@ -624,20 +627,22 @@ describe('global Context owner', () => {
 
   it('normalizes long task and cwd tokens to the shared worker term contract', async () => {
     const prepared = harness();
-    const taskText = 'abcdefghijklmnopqrstuvwxyz'.repeat(47).slice(0, 1_200);
+    const taskText = `${'背景说明。'.repeat(400)}更正：只看星云-7，不要包含退款。`;
     const currentCwd = `C:\\${'directory_'.repeat(160)}\\file-name`;
 
     await prepared.context.prepare(request({ taskText, currentCwd }));
 
     const terms = prepared.selectorTerms();
-    expect(terms).toEqual(extractRetrievalTerms(`${taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS)} ${currentCwd.slice(0, 512)}`));
+    expect(terms).toEqual(extractRetrievalTerms(`${buildTaskQuery(taskText).text} ${currentCwd.slice(0, 512)}`));
     expect(terms?.every((term) => term.length <= RETRIEVAL_TERM_MAX_CHARS)).toBe(true);
+    expect(terms).toContain('不要');
   });
 
   it('persists and reads a local fallback after a real Reranker transient failure without an adoption receipt', async () => {
     const prepared = harness();
     const candidate = revision('rerank-transient');
-    prepared.setRevisions([candidate]);
+    const candidates = [candidate, revision('rerank-transient-second')];
+    prepared.setRevisions(candidates);
     const destination = freezeModelDestination('https://models.example.test/v1/rerank')!;
     const profile: CognitionModelProfile = {
       profileId: 'reranker-test',
@@ -671,7 +676,7 @@ describe('global Context owner', () => {
     let remoteCalls = 0;
     prepared.setReranker(
       new RerankerStage({
-        cognition: { readCurrent: (revisionIds) => (revisionIds.includes(candidate.revisionId) ? [candidate] : []) },
+        cognition: { readCurrent: (revisionIds) => candidates.filter(({ revisionId }) => revisionIds.includes(revisionId)) },
         dataLifecycle,
         profiles: () => [profile],
         userId: () => 'user-1',
@@ -689,12 +694,12 @@ describe('global Context owner', () => {
     );
 
     const pack = await prepared.context.prepare(request({ deadlineMs: 1_000 }));
-    expect(pack.retrievalTrace).toMatchObject({ rerankCandidateCount: 1, rerankState: 'DISABLED_FAILURE', rerankReceipt: null });
+    expect(pack.retrievalTrace).toMatchObject({ rerankCandidateCount: 2, rerankState: 'DISABLED_FAILURE', rerankReceipt: null });
     expect(remoteCalls).toBe(1);
     prepared.context.commit(pack, () => undefined);
 
     expect(new SqliteContextRepository(prepared.database).readExplanation(pack.packId)?.retrievalTrace).toMatchObject({
-      rerankCandidateCount: 1,
+      rerankCandidateCount: 2,
       rerankState: 'DISABLED_FAILURE',
       rerankReceipt: null,
     });
@@ -756,7 +761,7 @@ describe('global Context owner', () => {
         modelIdentityKind: 'IMMUTABLE_REVISION',
         expiresAtMs: null,
       }),
-      isCurrent: () => current,
+      isCurrent: (value) => value.kind === 'EVIDENCE_LIST_ONLY' || current,
       listOnlyByUserChoice: () => true,
     };
     const persisted = harness(evidenceAnswer);
@@ -769,10 +774,14 @@ describe('global Context owner', () => {
 
     const stale = harness(evidenceAnswer);
     stale.setRevisions([revision('stale-answer', { statement: 'blue policy' })]);
-    const stalePrepared = await stale.context.prepare(request({ outputBudgetChars: 256 }));
-    expect(stalePrepared.truncated).toBe(true);
+    const stalePrepared = await stale.context.prepare(request());
+    expect(stalePrepared.evidenceAnswer).toEqual(answer);
+    const budgetLimited = await stale.context.prepare(request({ outputBudgetChars: 256, exposureId: 'budget-only' }));
+    expect(budgetLimited.evidenceAnswer).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OUTPUT_BUDGET' });
+    expect(budgetLimited.truncated).toBe(true);
     current = false;
     stale.context.commit(stalePrepared, () => undefined);
+    expect(persisted.context.readFrozen({ runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: prepared.packIdentity })).toBeNull();
     expect(stale.context.explain({ packId: stalePrepared.packId })?.evidenceAnswer).toEqual({
       kind: 'EVIDENCE_LIST_ONLY',
       reasonCode: 'OWNER_STALE',
@@ -846,8 +855,10 @@ describe('global Context owner', () => {
       listOnlyByUserChoice: () => true,
     };
     const { context, setRevisions } = harness(answer);
-    setRevisions([revision('keep', { type: 'UserDirective', statement: 'Always verify the canonical owner before changing code.' })]);
-    const prepared = await context.prepare(request({ outputBudgetChars: 125 }));
+    const directive = revision('keep', { type: 'UserDirective', statement: 'Always verify the canonical owner before changing code.' });
+    setRevisions([directive]);
+    const outputBudgetChars = Buffer.byteLength(CONTEXT_LIST_HEADER + renderContextLine(directive), 'utf8');
+    const prepared = await context.prepare(request({ outputBudgetChars }));
     expect(prepared.items.map((item) => item.revisionId)).toEqual(['keep']);
     expect(prepared.evidenceAnswer).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OUTPUT_BUDGET' });
     expect(prepared.renderedContent).toContain('Always verify the canonical owner');

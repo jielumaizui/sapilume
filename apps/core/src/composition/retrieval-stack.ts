@@ -29,6 +29,7 @@ export function buildRetrievalStack(input: {
     worker,
     selector: new HybridRetrievalSelector({
       worker,
+      cognition: input.cognition,
       embeddingQuery: new EmbeddingQueryStage({
         vectors: input.vectors,
         dataLifecycle: input.dataLifecycle,

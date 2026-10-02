@@ -118,10 +118,12 @@ describe('Workshop problem commands', () => {
             : {
                 result: {
                   kind: mode,
+                  counterEvidence: [],
+                  limits: [],
                   ...(mode === 'NEEDS_OBSERVATION' ? { question: 'What changed in the observed result?' } : {}),
                   summary: 'Only the stated goal is available.',
                   hypotheses: [],
-                  claims: [{ text: 'The user asks for a change analysis.', evidenceAliases: ['e0'] }],
+                  claims: [{ kind: 'OBSERVED', conditions: [], text: 'The user asks for a change analysis.', evidenceAliases: ['e0'] }],
                   unknowns:
                     mode === 'NEEDS_OBSERVATION'
                       ? Array.from({ length: 12 }, (_, index) => `Unresolved condition ${index}.`)
@@ -186,7 +188,7 @@ describe('Workshop problem commands', () => {
       const status = core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)!;
       expect(status, JSON.stringify(status)).toMatchObject({ state: 'SUCCEEDED', stepCursor: 6, outcomeState: 'UNKNOWN' });
       if (mode === 'NEEDS_OBSERVATION') {
-        const report = core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)!.output!.text;
+        const report = JSON.stringify(core.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)!.analysisResult!.unresolved);
         expect(report).toContain('Unresolved condition 11.');
         expect(report).toContain('What changed in the observed result?');
       }

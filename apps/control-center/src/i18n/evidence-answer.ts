@@ -91,6 +91,7 @@ export const EVIDENCE_ANSWER_STRINGS = {
   },
   searchEvidenceAnswerNoEvidence: { zh: '没有可用的精确证据。', en: 'No exact evidence is available.' },
   searchEvidenceAnswerQuestionUnavailable: { zh: '查询为空或不可用。', en: 'The query is empty or unavailable.' },
+  searchEvidenceAnswerSynthesisNotRequested: { zh: '当前查询只需检索材料。', en: 'This query only requests matching material.' },
   searchEvidenceAnswerProfileUnavailable: { zh: '当前回答模型不可用。', en: 'The answer model is unavailable.' },
   searchEvidenceAnswerPermissionRequired: {
     zh: '远程证据回答尚未授权。',

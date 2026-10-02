@@ -19,6 +19,7 @@ export function buildContext(input: {
   readonly selector: ContextDependencies['selector'];
   readonly evidencePackager: ContextDependencies['evidencePackager'];
   readonly evidenceAnswer: ContextDependencies['evidenceAnswer'];
+  readonly queryInterpreter: NonNullable<ContextDependencies['queryInterpreter']>;
   readonly retentionDays: ContextDependencies['retentionDays'];
 }): Context {
   const context = new Context({
@@ -35,6 +36,12 @@ export function buildContext(input: {
     selector: input.selector,
     evidencePackager: input.evidencePackager,
     evidenceAnswer: input.evidenceAnswer,
+    queryInterpreter: input.queryInterpreter,
+    queryInterpretationAvailable: (exposureId) =>
+      input.database.get(
+        `SELECT fact_id FROM ct_model_call_facts WHERE subject_kind = 'EXPOSURE' AND subject_id = ? AND call_kind = 'QUERY_INTERPRETATION' LIMIT 1`,
+        exposureId,
+      ) === undefined,
     retentionDays: input.retentionDays,
     nowMs: () => Date.now(),
     deadlineNowMs: () => performance.now(),

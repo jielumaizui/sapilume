@@ -1,3 +1,4 @@
+import type { ContextQueryBinding } from './context-query-binding-contract.js';
 import type { CurrentCognitionRevision } from '../cognition/cognition-contract.js';
 import type { AllowedInfluence, CognitionType } from '../cognition/cognition-domain-contract.js';
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
@@ -17,7 +18,7 @@ import type { DecisionSituation } from './decision-situation.js';
 import type { DecisionSupportBlock, DecisionSupportSelection } from './decision-support-selection.js';
 import type { DecisionSupportExplanation } from './decision-support-receipt.js';
 
-export const CONTEXT_RENDERER_VERSION = 'global-context-v3';
+export const CONTEXT_RENDERER_VERSION = 'global-context-v4';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
 export const CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT = 2200;
 export const CONTEXT_MAX_ITEMS_DEFAULT = 20;
@@ -290,6 +291,7 @@ export interface ContextCandidateSelectorPort {
     /** Transient query content. Outbound embedding or reranking requires the
      * corresponding exact EMBEDDING_QUERY or RERANK grant. Never sent to the readonly child or stored. */
     readonly queryText: string;
+    readonly taskQuery?: import('./task-query.js').TaskQuery;
     readonly terms: readonly string[];
     readonly evaluatedAtMs: number;
     readonly limit: number;
@@ -305,6 +307,7 @@ export interface ContextCandidateSelectorPort {
     readonly agentRegistrationId: string;
     readonly contextPermissionGeneration: number;
     readonly queryText: string;
+    readonly taskQuery?: import('./task-query.js').TaskQuery;
     readonly terms: readonly string[];
     readonly limit: number;
     readonly deadlineMs: number;
@@ -390,7 +393,7 @@ export interface DecisionSupportDeliveryPolicySnapshot {
 export interface PreparedContextPack {
   readonly packId: string;
   readonly packIdentity: string;
-  /** Stable identity of this frozen request; deliberately excludes taskText. */
+  /** Query and dependency digests, with no copied task text or cwd. */
   readonly requestIdentity: string;
   readonly runId: string;
   readonly request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>;
@@ -453,34 +456,11 @@ export interface PreparedContextPack {
   readonly ordinaryFallback?: PreparedContextPack;
 }
 
-export type ContextQueryBinding =
-  | {
-      readonly kind: 'EXACT_SOURCE';
-      readonly sourceRevisionId: string;
-      readonly evidenceSpanId: string;
-      readonly startUtf8Byte: number;
-      readonly endUtf8Byte: number;
-      readonly cwdRevisionRef: string | null;
-      readonly queryTruncated: boolean;
-      readonly termsVersion: string;
-    }
-  | { readonly kind: 'UNAVAILABLE'; readonly reason: 'SOURCE_NOT_READY' | 'SOURCE_MISMATCH' | 'CWD_UNAVAILABLE' | 'AMBIGUOUS_SOURCE' }
-  | {
-      readonly kind: 'WORKSHOP_EXACT_SOURCE';
-      readonly commandId: string;
-      readonly problemId: string;
-      readonly executionId: string;
-      readonly sourceRevisionId: string;
-      readonly evidenceSpanId: string;
-      readonly inputCutDigest: string;
-      readonly queryTruncated: boolean;
-      readonly termsVersion: string;
-    };
-
 export interface ContextPackSnapshot {
   readonly packIdentity: string;
   readonly content: string;
   readonly truncated: boolean;
+  readonly policyPayloadDigest?: string;
 }
 
 export interface ContextExplanationSummary {
@@ -556,6 +536,7 @@ export interface ContextRepository extends ContextModelCallStore {
   beginModelRoutePrepare(exposureId: string, profileId: string, generation: number, nowMs: number): void;
   endModelRoutePrepare(exposureId: string): void;
   transact<T>(operation: () => T): T;
+  cacheBinding(): string;
   listEvaluationQaFrames(
     nowMs: number,
     limit: number,
@@ -598,6 +579,7 @@ export interface ContextRepository extends ContextModelCallStore {
     nowMs: number,
   ): {
     readonly taskText: string;
+    readonly taskQuery?: import('./task-query.js').TaskQuery;
     readonly cwd: string;
     readonly sourceId: string;
     readonly sourceRevisionId: string;
@@ -616,6 +598,7 @@ export interface ContextRepository extends ContextModelCallStore {
     nowMs: number,
   ): {
     readonly taskText: string;
+    readonly taskQuery?: import('./task-query.js').TaskQuery;
     readonly cwd: string;
     readonly sourceId: string;
     readonly sourceRevisionId: string;
@@ -674,6 +657,8 @@ export interface ContextFeedbackItemsPort {
 }
 
 export interface ContextDependencies {
+  readonly queryInterpreter?: import('./task-query-model.js').TaskQueryInterpreter;
+  readonly queryInterpretationAvailable?: (exposureId: string) => boolean;
   readonly repository: ContextRepository;
   readonly interventionBudget: {
     reserve(input: {

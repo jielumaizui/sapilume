@@ -1,4 +1,5 @@
-import type { EvidenceAnswerQualificationStatusResponse } from '@sapilume/core/control-center/context-contract';
+import { ReviewQuestionResultSchema } from '@sapilume/core/control-center/judgment-contract';
+import { TaskQueryInterpretationSchema, type EvidenceAnswerQualificationStatusResponse } from '@sapilume/core/control-center/context-contract';
 import {
   ModelProfileResponseSchema,
   type ModelRoleProfilesView,
@@ -26,6 +27,18 @@ export class ModelProfileClient {
   previewCapabilityBuild(input: { profileId: string; expectedGeneration: number }) {
     return this.transport.enqueueCommand('model-profile:LLM', async () =>
       CapabilityBuildPreviewSchema.parse(await this.transport.command('/api/v1/model-profiles/llm/capability-build-preview', input)),
+    );
+  }
+
+  previewTaskQuery(input: { profileId: string; expectedGeneration: number }) {
+    return this.transport.enqueueCommand('model-profile:LLM', async () =>
+      TaskQueryInterpretationSchema.parse(await this.transport.command('/api/v1/model-profiles/llm/task-query-preview', input)),
+    );
+  }
+
+  previewReviewQuestion(input: { profileId: string; expectedGeneration: number }) {
+    return this.transport.enqueueCommand('model-profile:LLM', async () =>
+      ReviewQuestionResultSchema.parse(await this.transport.command('/api/v1/model-profiles/llm/review-question-preview', input)),
     );
   }
 

@@ -1,3 +1,5 @@
+import { explicitProblemOutcome } from '../modules/cognition/explicit-problem-outcome.js';
+import { readAnalysisResult } from '../modules/action/analysis-result.js';
 import { readActionEvidence } from '../modules/action/action-evidence.js';
 import { CAPABILITY_COMPUTATION_BUDGET } from '../modules/action/action-method-port.js';
 import { capabilityDigest, type CapabilityRevision } from '../modules/evolution/capability-revision.js';
@@ -485,10 +487,16 @@ export class CapabilityCommands {
     };
     const output = execution.state === 'SUCCEEDED' ? generated(view.output) : null;
     const revision = frozen.capabilityRevisionId === null ? null : this.dependencies.storedCapabilityRevision(frozen.capabilityRevisionId);
-    const learnedResult =
-      output === null || revision === null || capabilityDigest(revision) !== frozen.methodDigest
-        ? null
-        : { title: revision.specification.title, view: revision.specification.view, output: JSON.parse(output.text) as unknown };
+    const parsed = output === null ? null : readAnalysisResult(output.text);
+    const analysisResult =
+      parsed !== null &&
+      parsed.executionId === executionId &&
+      parsed.problemId === execution.problemId &&
+      (parsed.methodRef.kind === 'BUILTIN_BASELINE'
+        ? frozen.methodKind === 'BUILTIN_BASELINE' && parsed.methodRef.digest === frozen.methodDigest
+        : revision !== null && capabilityDigest(revision) === frozen.methodDigest && parsed.methodRef.capabilityRevisionId === frozen.capabilityRevisionId)
+        ? parsed
+        : null;
     const stepKind = (nodeId: number) => {
       if (frozen.methodKind === 'BUILTIN_BASELINE') return BASELINE_GRAPH[nodeId - 1]!.kind.toLowerCase();
       if (nodeId <= 12) return revision?.specification.workflow[nodeId - 1]?.kind ?? 'unavailable';
@@ -501,8 +509,8 @@ export class CapabilityCommands {
       ...execution,
       methodVersion: frozen.methodVersion,
       episodeId: episode?.episode_id ?? null,
-      output: output === null || (frozen.methodKind === 'LEARNED' && learnedResult === null) ? null : { ...output, text: learnedResult?.title ?? output.text },
-      learnedResult,
+      output: output === null || analysisResult === null ? null : { ...output, text: analysisResult.summary },
+      analysisResult,
       observation: execution.state === 'WAITING_OBSERVATION' ? generated(view.observation) : null,
       evidenceRefs: (deliver ? frozen.currentRefs : []).map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({
         sourceId,
@@ -527,13 +535,6 @@ export class CapabilityCommands {
       return execution;
     });
   }
-}
-
-function explicitProblemOutcome(text: string): 'SATISFIED' | 'UNSATISFIED' | 'UNKNOWN' {
-  const normalized = text.trim().toLocaleLowerCase();
-  if (/^(?:问题)?(?:没|没有|未)解决[。.!！]?$/u.test(normalized) || /^(?:not solved|unsatisfied)[.!]?$/u.test(normalized)) return 'UNSATISFIED';
-  if (/^(?:问题)?(?:已|已经)?解决(?:了)?[。.!！]?$/u.test(normalized) || /^(?:solved|satisfied)[.!]?$/u.test(normalized)) return 'SATISFIED';
-  return 'UNKNOWN';
 }
 
 function projectOutcome(row: {

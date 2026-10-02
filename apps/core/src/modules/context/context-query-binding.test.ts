@@ -185,6 +185,7 @@ describe('Context live query binding', () => {
     };
     const selectPair = vi.fn(async () => [selection, selection] as const);
     const rerankEvaluationArm = vi.fn(async () => selection);
+    const qualification = vi.fn(() => ({ state: 'PROFILE_UNAVAILABLE' as const }));
     const context = new Context({
       repository,
       interventionBudget: { reserve: () => true },
@@ -212,11 +213,12 @@ describe('Context live query binding', () => {
       evidencePackager: { package: () => [] },
       evidenceAnswer: {
         ...noEvaluation,
+        evaluationQualificationPlan: qualification,
         answer: async () => ({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'NO_EVIDENCE' }),
         qualify: async () => undefined,
         status: () => ({ state: 'UNQUALIFIED', qualifiedModes: 0, executableModes: 0, modelIdentityKind: null, expiresAtMs: null }),
         isCurrent: () => true,
-        listOnlyByUserChoice: () => true,
+        listOnlyByUserChoice: () => false,
       },
       retentionDays: () => 30,
       nowMs: () => 100,
@@ -247,6 +249,27 @@ describe('Context live query binding', () => {
       }),
     ).resolves.toMatchObject({ state: 'READY' });
     expect(rerankEvaluationArm).toHaveBeenCalledWith(expect.objectContaining({ queryText: 'Same task', selection: result.arms[0], attempt }));
+    const controlled = {
+      kind: 'CONTROLLED_NEW' as const,
+      sourceId: 'source-one',
+      sourceRevisionId: 'revision-one',
+      evidenceSpanId: 'span-one',
+      agentRegistrationId: 'agent-1',
+      maxItems: 20,
+      outputBudgetChars: 2200,
+      expiresAtMs: 1000,
+    };
+    expect(context.evaluationQaPlan({ inputRef: controlled, selection, policyPayloadDigest: 'a'.repeat(64) })).toEqual({ state: 'NOT_REQUIRED' });
+    expect(qualification).not.toHaveBeenCalled();
+    addTurn('two', '比较两个方法，说明可能的反例。', '/workspace');
+    expect(
+      context.evaluationQaPlan({
+        inputRef: { ...controlled, sourceId: 'source-two', sourceRevisionId: 'revision-two', evidenceSpanId: 'span-two' },
+        selection,
+        policyPayloadDigest: 'a'.repeat(64),
+      }),
+    ).toEqual({ state: 'PROFILE_UNAVAILABLE' });
+    expect(qualification).toHaveBeenCalledTimes(1);
     database.run(`UPDATE se_sources SET lifecycle_state = 'DELETE_PENDING' WHERE source_id = 'source-one'`);
     await expect(
       context.rerankEvaluationArm({

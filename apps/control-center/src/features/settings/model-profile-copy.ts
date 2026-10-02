@@ -1,4 +1,5 @@
 import type { CapabilityCopyKey } from '../../i18n/capability';
+import type { ModelProfileView } from '@sapilume/core/control-center/user-control-contract';
 import type { ModelRole } from '@sapilume/core/user-control-contract';
 import type { StringKey } from '../../i18n';
 
@@ -31,20 +32,7 @@ export const MODEL_ROLE_COPY = {
   }
 >;
 
-export type GrantPurpose =
-  | 'COGNITION_INTERPRETATION'
-  | 'COGNITION_CONSOLIDATION'
-  | 'JUDGMENT_STANDARD_EXTRACTION'
-  | 'JUDGMENT_REVIEW'
-  | 'EXTERNAL_EVIDENCE_RELEVANCE'
-  | 'EVIDENCE_ANSWER'
-  | 'EMBEDDING_INDEX'
-  | 'EMBEDDING_QUERY'
-  | 'RERANK'
-  | 'EVOLUTION_PROPOSAL'
-  | 'EVOLUTION_EVALUATION'
-  | 'PROBLEM_ANALYSIS'
-  | 'CAPABILITY_BUILD';
+export type GrantPurpose = NonNullable<ModelProfileView['remoteProcessingGrants']>[number];
 
 export const REMOTE_GRANTS = {
   LLM: [
@@ -91,6 +79,24 @@ export const REMOTE_GRANTS = {
       testId: 'problem-analysis-grant-required',
     },
     { purpose: 'CAPABILITY_BUILD', required: 'buildGrantRequired', action: 'buildGrantAction', testId: 'capability-build-grant-required' },
+    {
+      purpose: 'REVIEW_QUESTION',
+      required: {
+        zh: '仅在本地模板无法完整表达复盘变量时，交给模型组织一问。',
+        en: 'Use the model for one review question only when a local template cannot express the variable completely.',
+      },
+      action: { zh: '授权复盘提问', en: 'Grant review question wording' },
+      testId: 'review-question-grant-required',
+    },
+    {
+      purpose: 'TASK_QUERY_INTERPRETATION',
+      required: {
+        zh: '仅在本地任务表示有未解决槽位时，将有界原文交给模型整理。',
+        en: 'Interpret bounded task text only when local slots remain unresolved.',
+      },
+      action: { zh: '授权任务查询整理', en: 'Grant task query interpretation' },
+      testId: 'task-query-grant-required',
+    },
   ],
   EMBEDDING: [
     {
@@ -118,8 +124,8 @@ export const REMOTE_GRANTS = {
   ModelRole,
   readonly {
     purpose: GrantPurpose;
-    required: StringKey | CapabilityCopyKey;
-    action: StringKey | CapabilityCopyKey;
+    required: StringKey | CapabilityCopyKey | Readonly<Record<'zh' | 'en', string>>;
+    action: StringKey | CapabilityCopyKey | Readonly<Record<'zh' | 'en', string>>;
     testId: string;
   }[]
 >;

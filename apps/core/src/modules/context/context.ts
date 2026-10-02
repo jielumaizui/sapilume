@@ -1,3 +1,8 @@
+import { taskRequiresSynthesis } from './retrieval-shortcut.js';
+import { buildTaskQuery } from './task-query.js';
+import { applyTaskQueryInterpretation } from './task-query-model.js';
+import { contextRequestIdentity } from './context-request-identity.js';
+import { readCurrentFrozenContext } from './context-frozen-current.js';
 import { ContextCommitRejected, ContextStateCorrupt } from './context-errors.js';
 import { prepareWorkshopContext } from './workshop-context-consumer.js';
 import { randomUUID } from 'node:crypto';
@@ -17,17 +22,11 @@ import type {
   WorkshopContextPack,
 } from './context-contract.js';
 import { CONTEXT_RENDERER_VERSION, ContextDeadlineExceeded, ContextIndexStale } from './context-contract.js';
-import {
-  CONTEXT_LIST_HEADER,
-  compareContextSamePool,
-  isProtectedContextCandidate,
-  selectContextLines,
-  type ContextSamePoolComparison,
-} from './context-policy-selection.js';
+import { compareContextSamePool, isProtectedContextCandidate, selectContextLines, type ContextSamePoolComparison } from './context-policy-selection.js';
 import { type EvidenceAnswerModelIdentityKind, type EvidenceQaQualificationStatus } from './evidence-answer-contract.js';
-import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS } from './retrieval-terms.js';
+import { extractRetrievalTerms } from './retrieval-terms.js';
 import { contextModelCallObserver } from './context-model-call-observer.js';
-import { renderContextContent, renderContextLine, renderContextSelection } from './context-selection-renderer.js';
+import { renderContextContent, renderContextLine, renderContextList, renderContextSelection } from './context-selection-renderer.js';
 import { ContextEvaluationRunner } from './context-evaluation-preview.js';
 import { interpretDecisionSituation } from './decision-situation.js';
 import { selectDecisionSupport, type DecisionEvidenceRef, type DecisionSupportSelection } from './decision-support-selection.js';
@@ -154,12 +153,16 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
     if (frame === null || !input.runIds.includes(frame.runId)) {
       return { state: 'INPUT_UNAVAILABLE', reason: 'PACK_FRAME_UNAVAILABLE' };
     }
-    if (
-      frame.evidenceAnswerKind !== 'EVIDENCE_LIST_ONLY' ||
-      !frame.qaListOnlyByUserChoice ||
-      !['PROFILE_UNAVAILABLE', 'PERMISSION_REQUIRED', 'QUALIFICATION_REQUIRED', 'QUALIFICATION_EXPIRED'].includes(frame.evidenceAnswerReasonCode ?? '') ||
-      !this.dependencies.evidenceAnswer.listOnlyByUserChoice()
-    ) {
+    const query = this.dependencies.repository.readEvaluationQuery(input.packId, this.dependencies.nowMs());
+    const taskLocalList =
+      frame.evidenceAnswerReasonCode === 'SYNTHESIS_NOT_REQUESTED' &&
+      query !== null &&
+      !taskRequiresSynthesis((query.taskQuery ?? buildTaskQuery(query.taskText)).text);
+    const userList =
+      frame.qaListOnlyByUserChoice &&
+      this.dependencies.evidenceAnswer.listOnlyByUserChoice() &&
+      ['PROFILE_UNAVAILABLE', 'PERMISSION_REQUIRED', 'QUALIFICATION_REQUIRED', 'QUALIFICATION_EXPIRED'].includes(frame.evidenceAnswerReasonCode ?? '');
+    if (frame.evidenceAnswerKind !== 'EVIDENCE_LIST_ONLY' || (!taskLocalList && !userList)) {
       return { state: 'INPUT_UNAVAILABLE', reason: 'QA_REQUIRES_PREVIEW' };
     }
     let current: ReturnType<ContextDependencies['evidencePackager']['package']>;
@@ -191,7 +194,10 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
     if (compared.state !== 'READY') return compared;
     const lines = new Map(current.map(({ revision }) => [revision.revisionId, renderContextLine(revision)]));
     const render = (revisionIds: readonly string[]) =>
-      revisionIds.length === 0 ? '' : CONTEXT_LIST_HEADER + revisionIds.map((revisionId) => lines.get(revisionId)).join('');
+      renderContextList(
+        revisionIds.map((revisionId) => lines.get(revisionId)!),
+        revisionIds.length < frame.candidates.length,
+      );
     const baselineContent = render(compared.baselineRevisionIds);
     if (baselineContent !== frame.renderedContent) {
       return { state: 'INPUT_UNAVAILABLE', reason: 'BASELINE_CONTENT_MISMATCH' };
@@ -240,26 +246,53 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
 
   private async prepareRegistered(request: ContextRequest): Promise<PreparedContextPack> {
     this.assertBeforeDeadline(request.deadlineMs);
+    const dependencyDigest = this.dependencies.repository.cacheBinding();
     const modelSubject = {
       kind: 'EXPOSURE' as const,
       id: request.exposureId,
       expiresAtMs: this.dependencies.nowMs() + this.dependencies.retentionDays() * 86_400_000,
     };
-    const query = request.taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS);
-    const terms = extractRetrievalTerms(`${query} ${(request.currentCwd ?? '').slice(0, 512)}`);
+    let taskQuery = buildTaskQuery(request.taskText);
     const asOfMs = this.dependencies.nowMs();
     this.assertBeforeDeadline(request.deadlineMs);
-    const queryBinding = this.dependencies.repository.bindLiveQuery({
+    let queryBinding = this.dependencies.repository.bindLiveQuery({
       runId: request.runId,
       nativeTurnId: request.nativeTurnId,
       taskText: request.taskText,
       currentCwd: request.currentCwd,
     });
+    if (queryBinding.kind === 'EXACT_SOURCE' && this.dependencies.queryInterpreter !== undefined) {
+      const expectedBinding = JSON.stringify(queryBinding);
+      const interpretation = await this.dependencies.queryInterpreter.interpret({
+        query: taskQuery,
+        signal: request.signal,
+        deadlineMs: Date.now() + Math.max(0, request.deadlineMs - this.dependencies.deadlineNowMs()),
+        canSend: () => this.dependencies.queryInterpretationAvailable?.(request.exposureId) === true,
+        sourceCurrent: () =>
+          JSON.stringify(
+            this.dependencies.repository.bindLiveQuery({
+              runId: request.runId,
+              nativeTurnId: request.nativeTurnId,
+              taskText: request.taskText,
+              currentCwd: request.currentCwd,
+            }),
+          ) === expectedBinding,
+        attempt: contextModelCallObserver(this.dependencies.repository, modelSubject, 'QUERY_INTERPRETATION'),
+      });
+      if (interpretation !== null) {
+        taskQuery = applyTaskQueryInterpretation(taskQuery, interpretation);
+        queryBinding = { ...queryBinding, interpretation };
+      }
+    }
+    const query = taskQuery.text;
+    const terms = extractRetrievalTerms(`${query} ${(request.currentCwd ?? '').slice(0, 512)}`);
+    this.assertBeforeDeadline(request.deadlineMs);
     const selection = await this.dependencies.selector.select({
       userId: request.userId,
       agentRegistrationId: request.agentRegistrationId,
       contextPermissionGeneration: request.contextPermissionGeneration,
       queryText: query,
+      taskQuery,
       terms,
       evaluatedAtMs: asOfMs,
       limit: 40,
@@ -405,7 +438,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
           hasTaskTerms: terms.length > 0,
           asOfMs,
           maxItems: Math.max(0, request.maxItems - decisionBlock.standards.length),
-          maxChars: request.outputBudgetChars - decisionText.length,
+          maxChars: request.outputBudgetChars - Buffer.byteLength(decisionText, 'utf8'),
           optionalBudgetPercent: request.optionalBudgetPercent ?? 100,
           checkDeadline: () => {
             if (this.dependencies.deadlineNowMs() + 100 >= request.deadlineMs) throw new ContextDeadlineExceeded();
@@ -438,9 +471,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
             ? ['INCLUDED_JUDGMENT_SUPPORT' as const]
             : ['EXCLUDED_JUDGMENT_LANE' as const],
       })),
-      ...(query.length < request.taskText.length
-        ? [{ cognitionId: null, revisionId: null, outcome: 'EXCLUDED' as const, reasonCodes: ['QUERY_TRUNCATED' as const] }]
-        : []),
+      ...(taskQuery.truncated ? [{ cognitionId: null, revisionId: null, outcome: 'EXCLUDED' as const, reasonCodes: ['QUERY_TRUNCATED' as const] }] : []),
     ];
     const decisions = decisionsFor(selected, decisionBlock !== null);
     this.assertBeforeDeadline(request.deadlineMs);
@@ -455,7 +486,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
     const base: PreparedContextPack = {
       packId: randomUUID(),
       packIdentity: randomUUID(),
-      requestIdentity: contextRequestIdentity(identity, ownerWatermark),
+      requestIdentity: contextRequestIdentity(request, ownerWatermark, dependencyDigest),
       runId: request.runId,
       request: identity,
       evaluatedAtMs: asOfMs,
@@ -504,7 +535,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       evidenceAnswer,
       evidenceList,
       protectedList.length === 0 ? '' : `Sapilume cognition:\n${protectedList}`,
-      request.outputBudgetChars - decisionText.length,
+      request.outputBudgetChars - Buffer.byteLength(decisionText, 'utf8'),
     );
     const frameFor = (selectionResult: ReturnType<typeof renderContextSelection>, content: ReturnType<typeof renderContextContent>, hasBlock: boolean) => ({
       candidates: candidateRefs.flatMap((ref, rank) => {
@@ -523,7 +554,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
             vectorRank: ranks?.vector ?? null,
             relationRank: ranks?.relation ?? null,
             continuousRank: ranks?.continuous ?? null,
-            lineChars: candidate === undefined ? 0 : renderContextLine(candidate).length,
+            lineChars: candidate === undefined ? 0 : Buffer.byteLength(renderContextLine(candidate), 'utf8'),
             protected: protectedCandidate,
             selected: isSelected,
             renderedLine: isSelected && (!content.protectedOnly || protectedCandidate),
@@ -534,7 +565,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
       }),
       queryBinding,
       maxItems: hasBlock ? request.maxItems - decisionBlock!.standards.length : request.maxItems,
-      outputBudgetChars: hasBlock ? request.outputBudgetChars - decisionText.length : request.outputBudgetChars,
+      outputBudgetChars: hasBlock ? request.outputBudgetChars - Buffer.byteLength(decisionText, 'utf8') : request.outputBudgetChars,
       evaluatedAtMs: asOfMs,
       cognitionWatermark: ownerWatermark,
       contextWatermark: selection.contextWatermark,
@@ -642,7 +673,7 @@ export class Context extends ContextEvaluationRunner implements ContextPort, Own
   }
 
   readFrozen(input: { runId: string; nativeTurnId: string; packIdentity: string }): ContextPackSnapshot | null {
-    return this.dependencies.repository.readFrozen(input);
+    return readCurrentFrozenContext(this.dependencies, input, (items) => this.evidenceStillCurrent(items));
   }
 
   recordDecisionRender(input: {
@@ -747,18 +778,4 @@ function downgradeStaleAnswer(prepared: PreparedContextPack): PreparedContextPac
           },
         }),
   };
-}
-
-function contextRequestIdentity(request: Omit<ContextRequest, 'taskText' | 'currentCwd' | 'deadlineMs' | 'signal'>, cognitionWatermark: string): string {
-  return [
-    request.runId,
-    request.exposureId,
-    request.nativeTurnId,
-    request.contextPermissionGeneration,
-    request.deletionGenerationObserved,
-    request.maxItems,
-    request.outputBudgetChars,
-    cognitionWatermark,
-    CONTEXT_RENDERER_VERSION,
-  ].join(':');
 }

@@ -40,6 +40,7 @@ describe('OpenAI-compatible consolidation contract', () => {
     const request: CognitionModelRequest = {
       ...buildProfileSmokeRequest('consolidation-contract'),
       triggerKind: 'CONSOLIDATION',
+      modelPurpose: 'COGNITION_CONSOLIDATION',
       candidateRevisions: [
         { revisionId: 'cognition-r1', statement: 'first head', temporalValidity: { kind: 'STANDING' } },
         { revisionId: 'cognition-r2', statement: 'second head', temporalValidity: { kind: 'STANDING' } },

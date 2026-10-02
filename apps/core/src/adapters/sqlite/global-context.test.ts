@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import type { PreparedContextPack } from '../../modules/context/context-contract.js';
+import { CONTEXT_RENDERER_VERSION } from '../../modules/context/context-contract.js';
+import { contextRequestIdentity } from '../../modules/context/context-request-identity.js';
+import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { ContextStateCorrupt } from '../../modules/context/context-errors.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
@@ -91,7 +94,12 @@ describe('global Context repository', () => {
       );
     `);
     const repository = new SqliteContextRepository(database);
-    const prepared: PreparedContextPack = {
+    database.run(`UPDATE dl_data_use_generations SET current_generation = 1 WHERE use_kind = 'CONTEXT_DELIVERY'`);
+    database.run(
+      `INSERT INTO dl_data_use_grants VALUES ('delivery-grant', 'CONTEXT_DELIVERY', 'user-1', ?, 'granted', 1, '{}', 1, 1)`,
+      JSON.stringify(exactDataUseScope({ agent: 'agent-1' })),
+    );
+    let prepared: PreparedContextPack = {
       packId: 'pack-1',
       packIdentity: 'pack-identity-1',
       requestIdentity: 'request-identity-1',
@@ -146,8 +154,8 @@ describe('global Context repository', () => {
           candidateDigest: 'c'.repeat(64),
         },
       },
-      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
-      rendererVersion: 'test-v1',
+      evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'SYNTHESIS_NOT_REQUESTED' },
+      rendererVersion: CONTEXT_RENDERER_VERSION,
       items: [
         {
           cognitionId: 'cognition-1',
@@ -184,6 +192,20 @@ describe('global Context repository', () => {
       decisions: [],
       renderedContent: '',
       truncated: false,
+    };
+    prepared = {
+      ...prepared,
+      requestIdentity: contextRequestIdentity(
+        {
+          ...prepared.request,
+          taskText: 'Canonical owner',
+          currentCwd: null,
+          deadlineMs: prepared.deadlineMs,
+          signal: new AbortController().signal,
+        },
+        prepared.cognitionWatermark,
+        repository.cacheBinding(),
+      ),
     };
     expect(() =>
       repository.persist({
@@ -234,6 +256,24 @@ describe('global Context repository', () => {
         packIdentity: 'pack-identity-1',
       }),
     ).toEqual({ packIdentity: 'pack-identity-1', content: '', truncated: false });
+    for (const mutation of [
+      `UPDATE sl_schema_metadata SET restore_epoch = restore_epoch + 1`,
+      `UPDATE dl_data_use_generations SET current_generation = current_generation + 1 WHERE use_kind = 'CONTEXT_DELIVERY'`,
+      `UPDATE dl_data_use_generations SET current_generation = current_generation + 1 WHERE use_kind = 'MODEL_PROCESSING'`,
+      `UPDATE cg_owner_state SET watermark = watermark + 1`,
+      `UPDATE dl_data_use_grants SET state = 'revoked' WHERE permission_id = 'delivery-grant'`,
+      `UPDATE cg_revisions SET temporal_validity = 'EXPIRES_AT', expires_at_ms = 2`,
+      `UPDATE ct_context_packs SET request_identity = 'legacy-unbound-request'`,
+    ]) {
+      database.exec('SAVEPOINT frozen_adverse');
+      try {
+        database.exec(mutation);
+        expect(repository.readFrozen({ runId: 'run-1', nativeTurnId: 'turn-1', packIdentity: 'pack-identity-1' }), mutation).toBeNull();
+      } finally {
+        database.exec('ROLLBACK TO frozen_adverse');
+        database.exec('RELEASE frozen_adverse');
+      }
+    }
     expect(repository.readExplanation('pack-1')?.retrievalTrace).toMatchObject({
       rerankCandidateCount: 2,
       rerankState: 'USED',

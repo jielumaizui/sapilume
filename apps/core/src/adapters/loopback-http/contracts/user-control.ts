@@ -1,3 +1,4 @@
+import { MODEL_PROCESSING_PURPOSES } from '../../../modules/user-control/model-purpose-catalog.js';
 import { z } from 'zod';
 import {
   ModelDestinationPolicySchema,
@@ -104,26 +105,7 @@ export const ModelProfileViewSchema = z
     generation: z.number().int().min(1),
     verifiedAtMs: z.number().int().nonnegative().nullable(),
     /** Exact remote model-processing purposes for this verified or active profile. */
-    remoteProcessingGrants: z
-      .array(
-        z.enum([
-          'COGNITION_INTERPRETATION',
-          'COGNITION_CONSOLIDATION',
-          'JUDGMENT_STANDARD_EXTRACTION',
-          'JUDGMENT_REVIEW',
-          'EXTERNAL_EVIDENCE_RELEVANCE',
-          'EMBEDDING_INDEX',
-          'EMBEDDING_QUERY',
-          'RERANK',
-          'EVIDENCE_ANSWER',
-          'EVOLUTION_PROPOSAL',
-          'EVOLUTION_EVALUATION',
-          'PROBLEM_ANALYSIS',
-          'CAPABILITY_BUILD',
-        ]),
-      )
-      .max(10)
-      .nullable(),
+    remoteProcessingGrants: z.array(z.enum(MODEL_PROCESSING_PURPOSES)).max(MODEL_PROCESSING_PURPOSES.length).nullable(),
     createdAtMs: z.number().int().nonnegative(),
     updatedAtMs: z.number().int().nonnegative(),
   })

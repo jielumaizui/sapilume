@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
 import { CapabilityBuildSnapshotSchema } from './capability-learning-contract.js';
 
-export const CAPABILITY_SELECTOR_VERSION = 'P6_BASELINE_SELECTOR_V1';
+export const CAPABILITY_SELECTOR_VERSION = 'P6_TASK_QUERY_SELECTOR_V2';
 export const CAPABILITY_PROTOCOL_PROMPT_VERSION = 'CAPABILITY_PROTOCOL_METHODS_V2';
 
 export const CapabilityArmSchema = z.enum(['A', 'B', 'C', 'ABLATION']);

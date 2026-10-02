@@ -278,7 +278,7 @@ describe('Action lifecycle on production owners', () => {
       expectedGeneration: fixture.active.generation,
     });
     expect(result.kind).toBe('READY_RESULT');
-    expect(fixture.requests[0]).toMatchObject({ promptVersion: 'problem-analysis-v1', observationAllowed: false });
+    expect(fixture.requests[0]).toMatchObject({ promptVersion: 'problem-analysis-v2', observationAllowed: false });
     expect(fixture.requests[0]!.evidence[0]!.quote).toContain('Synthetic total');
     expect(fixture.core.stack.modelProfiles.modelRoleProfiles('LLM')).toEqual(profiles);
     expect(fixture.core.stack.db.get('SELECT COUNT(*) AS count FROM dl_data_use_grants')).toEqual(beforeGrants);

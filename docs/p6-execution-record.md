@@ -1,12 +1,12 @@
 # P6 施工执行记录
 
-> 当前执行投影：`P6_03_IMPLEMENTED / P6_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0056 / CONNECTOR_V16`
+> 当前执行投影：`P6_04_IMPLEMENTED / P6_05_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0057 / CONNECTOR_V16`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_03_IMPLEMENTED","nextSlice":"P6_04_NOT_STARTED","migrationRange":"0001-0056","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_04_IMPLEMENTED","nextSlice":"P6_05_NOT_STARTED","migrationRange":"0001-0057","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
-状态：`P6_03_IMPLEMENTED / P6_04_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+状态：`P6_04_IMPLEMENTED / P6_05_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
 
 ## P6-02A 开工边界（2026-10-02）
 
@@ -360,3 +360,58 @@ MOCK_SCORER_ENGINEERING_ONLY整链由三个真实BASELINE TASK及USER不足反�
 - M07两项真实生产变异（Agent报告进入USER outcome、移除旧Run终态阻断）使用原隔离mutation runner和上述实际纵链测试，均被测试杀死；加入原根不变量入口，没有新证明系统。
 
 本片工程状态`P6_03_IMPLEMENTED`，下一片P6-04。真实模型生成/能力收益、真实长期使用及Windows未执行；Windows按用户允许省略。当前使用合成内容与隔离native身份，不把MCP ACK、mock评分或平台条件SKIP记为真实用户效果。完整根门保留至P6-07；未push/cutover/release。
+
+
+## P6-04 开工边界（2026-10-02）
+
+输入产品`f9a2ddfa2a6805dd72cc3039b9cf8e0dc50dd50f`/tree`1af15ae999f107e8e3be5a507c7aaf15651e9f1e`；蓝图`cd1aa931057b074eed6ff394001c276f2f6b5996`/tree`9c4fa61e8f0c25c157b9ca741120ec944f805fe5`。03跨仓standing46 PASS/1 Windows条件SKIP、334项checksum通过，产品和蓝图在04开工前干净。
+
+本片沿CT唯一selector/query/renderer、CG唯一purpose prompt/coverage/review owner施工；Action/EV已有purpose保留各自owner。必须删除旧前1200字符、12长词路径和全用途Cognition提示长串；新TaskQuery由Context/Workshop/Search及evaluation共同消费，4096句边界、首尾配额、约束/否定/末尾修正及exact原文offset。分词基于锁定Node24.19.0 / ICU78.3 / Unicode17.0，最多32个64字符terms。后续关联退出仍需短路/远程一次query用途/资格版本、真实双renderer预算、QuestionIntent/原review链、稀有信息coverage及T07同预算质量/调用/实际延迟比较；完整根门只在07。
+
+### P6-04 施工中事实（2026-10-02，未签退出）
+
+真实任务已沿原Problem/episode、Action执行与CG review owner形成EPISODE初问和最多一次EXECUTION必要追问。QuestionIntent绑定同一变量、分支及exact USER refs；本地模板满足表达时不调用模型，超长条件仅可在独立REVIEW_QUESTION用途授权下发送一次。问题与答案保存前复核目标/代际，答案先成Source，再按明确USER原文结算原episode/Action outcome；沉默、不知道、均不符合保持未知。原P5 session/24h/7d更严交集保持，25小时后仍受周门，合成时间推进不计自然日。已删除已报告任务结果后再创建OUTCOME_REF问题的生产入口，历史Source/机会/finding保留。
+
+复盘真实运输的3条主路径、撤权/删除晚到响应2条均PASS；晚到不能交付问题，但原model_attempt记录保留真实已发送事实及合成transport返回的usage。三个模型协议及严格变量/ref/一问/超预算共8项PASS；这些usage是合成计量机制，不能签真实模型token收益。原P5 review18项回归及新选择4项通过。前端设置/复盘39项通过；新增用途文案沿按需设置模块加载，初始gzip143191字节，保持143360原门槛。
+
+Context request_identity改为原查询/cwd的摘要、native consumer/purpose及Run冻结policy、认知head和依赖摘要；模型profile/generation、用途代际、delete/restore及实际prompt/selector/renderer版本从原owner读取，不保存查询正文第二份。重放沿原Context路径复核当前权限、head、自然时效、exact Source query、证据、QA资格及P5标准/策略。旧不透明identity不再交付，但历史解释和成绩保留。七种SQLite重放不利变化、当前合法重放、QA过期时正文关闭及原Context回归已通过相应修复；错误码保留原权限拒绝优先级。原生能力客户端按既有8MiB wire读取能力结果，普通响应保持256KiB；两条运输代码路径的大结果与超限拒绝及原客户端共27项PASS，这不代签Windows平台验收。
+
+0057在原CT model-call和CG review表扩真实consumer，并重建原ct_context_packs原因约束以接受SYNTHESIS_NOT_REQUESTED。33列及原4个显式index/5个owned trigger保留；原CG机会的已答/分析/finding/render历史保留，只失效未答旧政策问题。填充v56升级和发布失败整体回退2项PASS；实际完整schema分类仍需在最终本片候选复验。M08三项真实生产变异已被原隔离runner杀死，分别为旧1200前缀、正文失去否定、Agent失去反证。121个关联源码质量通过。性能对照、最终关联build/typecheck、浏览器/原生/restore回归及本片跨仓退出尚未完成；仍为P6-04 IN_PROGRESS，不运行完整根门。
+
+### P6-04 审核与本地工程退出（2026-10-02）
+
+本片在上述C4/B5输入上完成T07关联纵链，不调用完整根门。第32次上下文压缩后全量复读当前P6设计786行、计划730行（含§20）及CONTEXT736行。读到的设计目标与工程/模型实证边界保持；领域语言遗漏的P6实际名词在本片蓝图原CONTEXT补齐，不增加第二定义文件。
+
+#### 收齐后修复的根因
+
+- CG coverage原overlap以Source而非native turn读取，同一会话Source含多个turn时会把末尾新纠正同时当target和context。删除该整段Source扩读/重分组路径，改用原stream窗口及covered cursor取得最近完整已覆盖turn。新中文稀有纠正真实发送、无重复span、cursor推进6；restart/普通coverage/来源变化关联门35 PASS/18既有平台条件SKIP，末轮稀有纠正与review19 PASS/18 SKIP。SKIP不计平台证据。
+- TaskQuery发送前wrapper丢弃异步beforeSend返回值。修原wrapper使transport真实await原fence；拒绝发送测试确认零网络，最新model/worker/current-schema三文件36 PASS。旧current-schema/upgrade固定分母0056遗漏收齐后改为0057，包括名称/hash ledger；旧历史版本fixture保持原样。
+- 新prompt资格读取已正确拒旧绑定，但renewal/requalification两处原producer漏填cognitionPromptVersion。补原生产记录，不放宽reader；旧PASS成绩保留，旧binding激活拒绝。实际模型路线10项、远程QA与续评6项通过。原QA fixture只有实体词、并未要求综合，按原测试意图明确为Explain请求，普通短任务仍零QA调用。
+- Review model依赖类型在worker与question之间形成import SCC。定义移至已有CG review contract，删除原worker定义并更新真实消费者，无重复re-export；最终import graph2 PASS。复盘回答新增跨问题同command反例：原回答重放仍幂等，另一exact机会拒绝且Source数不增加。
+- exact-ref合并SQL首次逐候选解析JSON并汇总所有FTS命中，实际对照发现延迟退步。原worker查询改为一次materialized refs、先按原排序截取有界FTS候选、再合并少量exact refs；删除前述无界查询。硬eligibility/保护条目/最终重检不变；实际worker与两种hybrid性能关联门通过。
+
+#### 最终关联证据
+
+| 分母 | 结果 / 本地日志 |
+| --- | --- |
+| Core生产build、四套严格types | EXIT0；bounded-lexical-build与final-core-types-32日志 |
+| CT/CG/迁移/EV最后owner集合 | 8 files / 70 PASS；`/tmp/sapilume-p6-04-final-owner-cohort-32.log` |
+| current-schema、真实worker、TaskQuery异步fence | 3 files / 36 PASS；`/tmp/sapilume-p6-04-schema-bounded-final.log` |
+| 之前30文件关联集合 | 237 PASS/1旧ledger FAIL，完整失败保留；ledger及同owner后续分母已在上行闭合，不能把首轮写为全绿 |
+| 原生Core gateway/真实Codex MCP | 17 PASS；final-native-cohort日志；仅隔离native身份与合成内容 |
+| 浏览器P6分析/原P5单问复盘 | 2 PASS；browser-associated日志；实际条件、反证、未知、全部来源、键盘/axe、重载/反馈/stop |
+| Control Center关联四文件、build/types | 45 PASS、EXIT0；初始gzip143191 bytes≤143360原限额 |
+| 原桥客户端及能力响应真实byte限额 | 27 PASS；ordinary256KiB、capability8MiB，不代签Windows平台 |
+| P1 Context与P2 hybrid/QA性能 | 3 files / 4 PASS；current-bounded-latency-idle与final-associated-performance-32日志 |
+| scoped源码质量/格式/生产lint | 131源码文件无超限、131格式/87生产lint PASS；final-source-quality-131日志 |
+| import graph / 原schema分类 | 2 PASS；分类8 PASS、213 table/view、293所属index/trigger；首轮7 PASS/1固定291计数FAIL，收齐后改原当前分母为293并完整复验 |
+
+M08原隔离runner三项再次杀死；无新增mutant集合或证明平台。D12旧1200前缀/12词项生产路径、D13全用途长提示、D14旧statement预算与遗漏反证表达、D15前端问句owner及新已报告结果重复提问入口均在同片删除/替换。可靠本地问句是唯一CG selector的分支；历史OUTCOME_REF、已答Source/finding与旧成绩是历史事实，不是继续新派发的入口。Context frozen replay复核当前权限与事实；普通不可综合短任务SYNTHESIS_NOT_REQUESTED仍使用同selector，非外层fallback。没有第二queue、generic job、正文缓存库或autonomous递归。
+
+#### 效率实测与外部边界
+
+固定锁定runtime、相同canonical5000 corpus、3 warmup/30样本与2200字节预算；C4由git archive隔离物化并独立build，当前同命令在关联测试结束后测量。C4 p50/p95/p99=21.3355/23.177292/25.603167ms；首次新查询=26.493792/27.506625/27.533ms，p95+18.68%，未通过非退步目标。上述SQL根修后=22.413875/23.483334/30.341667ms，p95+1.32%，原本地预算PASS；timeout1507.982083ms、lag p99=4.4345ms。不是减少20%的结果，也不以较低event lag代签端到端提升；这一效率目标仍未验证。未做为凑绿的重复择优。原始比较`/tmp/sapilume-p6-04-paired-local-latency.log`，根修最终`/tmp/sapilume-p6-04-current-bounded-latency-idle.log`。
+
+本片只读核对当前安装数据generation中的模型profile配置元数据：现役SQLite查询结果为[]；没有读取credential或Source正文，也没有修改当前安装。真实provider token/费用/质量对照为EVIDENCE_UNAVAILABLE，合成usage不能证明节省。工程机制和本地质量/召回/延迟门完成，据计划§18.4继续后继机制；本片IMPLEMENTED不声明优化收益、P6_CAPABILITY_VALIDATED或真实用户帮助。
+
+下一片P6-05补完整AutonomyEnvelope、真实六Agent历史位置核对、readiness/公开求证和维护链；P6-06/07未开始。14自然日/100独立任务、实际模型学习收益和Windows未取得；Windows按用户许可省略。主产品树及P5历史候选不变，未push/cutover/release。

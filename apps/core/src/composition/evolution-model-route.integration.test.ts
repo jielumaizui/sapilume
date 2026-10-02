@@ -505,6 +505,21 @@ it.each([
     () => 'ALLOWED',
   );
   expect(oldDelivery.delivery.outcome).not.toBe('REJECTED');
+  if (finish === 'rollback') {
+    core.stack.db.exec('SAVEPOINT old_prompt_binding');
+    try {
+      core.stack.db.run(
+        "UPDATE ev_evaluations SET execution_binding_json = json_set(execution_binding_json, '$.cognitionPromptVersion', 'purpose-v1') WHERE evaluation_id = ?",
+        created.evaluationId,
+      );
+      expect(() => core.stack.evolution.activateContext({ ...activationInput, commandId: randomUUID() })).toThrow();
+      expect(core.stack.db.get('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', created.evaluationId)).toEqual({ state: 'PASS' });
+      expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(a.profileId);
+    } finally {
+      core.stack.db.exec('ROLLBACK TO old_prompt_binding');
+      core.stack.db.exec('RELEASE old_prompt_binding');
+    }
+  }
   const activation = core.stack.evolution.activateContext(activationInput);
   expect(activation.policyRevision).toBe(1);
   expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(b.profileId);

@@ -279,7 +279,7 @@ describe('RerankerStage exact-purpose InputCut', () => {
     expect(rerank).not.toHaveBeenCalled();
   });
 
-  it('enforces the active profile candidate limit and leaves the unsent suffix in local order', async () => {
+  it('keeps the exact cut local when the profile limit cannot compare two candidates', async () => {
     grantRerank();
     profile = {
       ...profile,
@@ -288,11 +288,11 @@ describe('RerankerStage exact-purpose InputCut', () => {
 
     const result = await rerankSelection();
 
-    expect(rerank.mock.calls[0]![0].candidates).toHaveLength(1);
+    expect(rerank).not.toHaveBeenCalled();
     expect(result.candidateRefs).toEqual(selection().candidateRefs);
     expect(result.retrievalTrace).toMatchObject({
-      rerankCandidateCount: 1,
-      rerankState: 'USED',
+      rerankCandidateCount: 0,
+      rerankState: 'DISABLED_POLICY',
     });
   });
 

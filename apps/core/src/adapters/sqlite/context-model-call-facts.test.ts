@@ -65,3 +65,42 @@ it('records one Context fact per actual HTTP attempt with only reported usage', 
   expect(repository.purgeExpired(Date.now() + 2 * 86_400_000)).toBe(0);
   expect(db.get('SELECT COUNT(*) AS count FROM ct_model_call_facts')).toEqual({ count: 0 });
 });
+
+it('enforces the single query interpretation allowance in the existing durable call facts owner', () => {
+  const db = harness.databaseAt(`${harness.temporaryDirectory()}/sapilume.db`);
+  runMigrations(db, defaultMigrationsDir);
+  const url = 'https://models.example.test/query',
+    destination = freezeModelDestination(url)!;
+  db.run(
+    `INSERT INTO uc_cognition_model_profiles (
+    profile_id, model_role, adapter_kind, endpoint_url, model_id, destination_json, credential_ref, credential_fingerprint,
+    limits_json, capability_fingerprint, state, generation, created_at_ms, updated_at_ms
+  ) VALUES ('llm-query','LLM','OPENAI_COMPATIBLE',?,'synthetic-model',?,NULL,NULL,?,NULL,'active',1,1,1)`,
+    url,
+    JSON.stringify(destination),
+    JSON.stringify({ kind: 'LLM', inputBudgetTokens: 8000, outputBudgetTokens: 512, timeoutMs: 1000 }),
+  );
+  const repository = new SqliteContextRepository(db);
+  const sentAtMs = Date.now();
+  const input = {
+    factId: 'query-first',
+    subjectKind: 'EXPOSURE' as const,
+    subjectId: 'query-exposure',
+    callKind: 'QUERY_INTERPRETATION' as const,
+    ordinal: 1,
+    sentAtMs,
+    expiresAtMs: sentAtMs + 1000,
+    profile: {
+      role: 'LLM' as const,
+      profileId: 'llm-query',
+      profileGeneration: 1,
+      destinationFingerprint: modelDestinationFingerprint(destination),
+      permissionId: 'query-grant',
+      permissionGeneration: 1,
+    },
+  };
+  repository.modelCallSent(input);
+  expect(() => repository.modelCallSent({ ...input, factId: 'query-second' })).toThrow();
+  expect(() => repository.modelCallSent({ ...input, factId: 'query-third', ordinal: 2 })).toThrow();
+  expect(db.get('SELECT COUNT(*) AS count FROM ct_model_call_facts')).toEqual({ count: 1 });
+});

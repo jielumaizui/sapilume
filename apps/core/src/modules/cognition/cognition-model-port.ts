@@ -1,4 +1,7 @@
+export const COGNITION_PROMPT_VERSION = 'cognition-purpose-prompt-v2';
+
 import { z } from 'zod';
+import type { ReviewQuestionRequest, ReviewQuestionResult } from './review-question-contract.js';
 import {
   ALLOWED_INFLUENCES,
   COGNITION_TYPES,
@@ -392,6 +395,7 @@ export type ExternalEvidenceRelevanceResult = z.infer<typeof ExternalEvidenceRel
 export interface CognitionModelPort {
   interpret(request: CognitionModelRequest, options: CognitionModelCallOptions): Promise<CognitionModelResult>;
   review?(request: CognitionReviewRequest, options: CognitionModelCallOptions): Promise<CognitionReviewResult>;
+  question?(request: ReviewQuestionRequest, options: CognitionModelCallOptions): Promise<ReviewQuestionResult>;
   reviewExternalEvidence?(request: ExternalEvidenceRelevanceRequest, options: CognitionModelCallOptions): Promise<ExternalEvidenceRelevanceResult>;
 }
 

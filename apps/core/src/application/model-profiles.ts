@@ -1,19 +1,22 @@
-import { buildCapabilityBuildSmokeRequest, type CapabilityBuildModelPort } from '../modules/evolution/capability-build-model.js';
-import { buildProblemAnalysisRequest, type ProblemAnalysisModelPort } from '../modules/action/problem-analysis-model.js';
+import { reviewQuestionIntent } from '../modules/cognition/review-question-selection.js';
+import type { ReviewQuestionResult } from '../modules/cognition/review-question-contract.js';
+import { buildCapabilityBuildSmokeRequest, type CapabilityBuildModelPort, type CapabilityBuildResult } from '../modules/evolution/capability-build-model.js';
+import {
+  TASK_QUERY_PROMPT_VERSION,
+  applyTaskQueryInterpretation,
+  type TaskQueryModelPort,
+  type TaskQueryInterpretation,
+} from '../modules/context/task-query-model.js';
+import { buildTaskQuery } from '../modules/context/task-query.js';
+import { buildProblemAnalysisRequest, type ProblemAnalysisModelPort, type ProblemAnalysisResult } from '../modules/action/problem-analysis-model.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
-import { EVIDENCE_ANSWER_MODEL_PURPOSE } from '../modules/context/evidence-answer-model-port.js';
 import { buildProfileSmokeRequest, type CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
-import {
-  COGNITION_CONSOLIDATION_MODEL_PURPOSE,
-  COGNITION_INTERPRETATION_MODEL_PURPOSE,
-  JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE,
-} from '../modules/cognition/cognition-contract.js';
 import { MIN_EFFECTIVE_INPUT_TOKENS, distillationAutoTargetTokens } from '../modules/cognition/distillation-configuration.js';
 import type { DataLifecycle, DataEligibilityPort } from '../modules/data-lifecycle/data-lifecycle.js';
-import { EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, type EmbeddingModelPort } from '../modules/context/embedding-model-port.js';
+import { type EmbeddingModelPort } from '../modules/context/embedding-model-port.js';
 import { createOpaqueModelRequestAliases } from '../modules/context/opaque-model-request-alias.js';
-import { RERANK_MODEL_PURPOSE, type RerankerModelPort } from '../modules/context/reranker-model-port.js';
+import { type RerankerModelPort } from '../modules/context/reranker-model-port.js';
 import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import {
   canonicalModelDestinationJson,
@@ -28,21 +31,28 @@ import type { CognitionModelProfile, UserControl } from '../modules/user-control
 import { canonicalJson } from '../support/canonical-json.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 
-/** A model profile as the browser Settings role card renders it. */
-export type ModelProcessingPurpose =
-  | 'COGNITION_INTERPRETATION'
-  | 'COGNITION_CONSOLIDATION'
-  | 'JUDGMENT_STANDARD_EXTRACTION'
-  | 'JUDGMENT_REVIEW'
-  | 'EXTERNAL_EVIDENCE_RELEVANCE'
-  | 'EMBEDDING_INDEX'
-  | 'EMBEDDING_QUERY'
-  | 'RERANK'
-  | 'EVIDENCE_ANSWER'
-  | 'EVOLUTION_PROPOSAL'
-  | 'EVOLUTION_EVALUATION'
-  | 'PROBLEM_ANALYSIS'
-  | 'CAPABILITY_BUILD';
+import { modelPurposesForProfileRole, type ModelProcessingPurpose } from '../modules/user-control/model-purpose-catalog.js';
+export { modelPurposesForProfileRole, type ModelProcessingPurpose } from '../modules/user-control/model-purpose-catalog.js';
+
+type PurposePreviewResults = {
+  PROBLEM_ANALYSIS: ProblemAnalysisResult;
+  TASK_QUERY_INTERPRETATION: TaskQueryInterpretation;
+  REVIEW_QUESTION: ReviewQuestionResult;
+  CAPABILITY_BUILD:
+    | Exclude<CapabilityBuildResult, { readonly kind: 'BUILT' }>
+    | {
+        readonly kind: 'BUILT';
+        readonly title: string;
+        readonly changeExplanation: string;
+        readonly nodeCount: number;
+        readonly programCount: number;
+      };
+};
+type PurposePreviewInput<P extends keyof PurposePreviewResults = keyof PurposePreviewResults> = {
+  readonly profileId: string;
+  readonly expectedGeneration: number;
+  readonly purpose: P;
+};
 
 export interface ModelProfileView {
   readonly profileId: string;
@@ -154,27 +164,6 @@ export type RerankerModelAdapterFactory = (input: {
   destination: ModelDestinationPolicy;
 }) => RerankerModelPort;
 
-const MODEL_PURPOSES_BY_ROLE = {
-  LLM: [
-    COGNITION_INTERPRETATION_MODEL_PURPOSE,
-    COGNITION_CONSOLIDATION_MODEL_PURPOSE,
-    JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE,
-    'JUDGMENT_REVIEW',
-    'EXTERNAL_EVIDENCE_RELEVANCE',
-    EVIDENCE_ANSWER_MODEL_PURPOSE,
-    'EVOLUTION_PROPOSAL',
-    'EVOLUTION_EVALUATION',
-    'PROBLEM_ANALYSIS',
-    'CAPABILITY_BUILD',
-  ],
-  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],
-  RERANKER: [RERANK_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],
-} as const satisfies Record<ModelRole, readonly ModelProcessingPurpose[]>;
-
-export function modelPurposesForProfileRole(role: ModelRole): readonly ModelProcessingPurpose[] {
-  return MODEL_PURPOSES_BY_ROLE[role];
-}
-
 function fingerprintOf(secret: string): string {
   return `sha256:${createHash('sha256').update(secret, 'utf8').digest('hex')}`;
 }
@@ -216,6 +205,7 @@ export class ModelProfileService {
       cognitionAdapterFactory: CognitionModelAdapterFactory;
       problemAnalysisAdapterFactory?: ((input: Parameters<CognitionModelAdapterFactory>[0]) => ProblemAnalysisModelPort) | undefined;
       capabilityBuildAdapterFactory?: ((input: Parameters<CognitionModelAdapterFactory>[0]) => CapabilityBuildModelPort) | undefined;
+      taskQueryAdapterFactory?: ((input: Parameters<CognitionModelAdapterFactory>[0]) => TaskQueryModelPort) | undefined;
       embeddingAdapterFactory: EmbeddingModelAdapterFactory;
       rerankerAdapterFactory: RerankerModelAdapterFactory;
       transact: <T>(operation: () => T) => T;
@@ -364,7 +354,12 @@ export class ModelProfileService {
     return this.smokeProfile(input, false);
   }
 
-  async previewModelPurpose(input: { profileId: string; expectedGeneration: number; purpose: 'PROBLEM_ANALYSIS' | 'CAPABILITY_BUILD' }) {
+  previewModelPurpose(input: PurposePreviewInput<'PROBLEM_ANALYSIS'>): Promise<PurposePreviewResults['PROBLEM_ANALYSIS']>;
+  previewModelPurpose(input: PurposePreviewInput<'CAPABILITY_BUILD'>): Promise<PurposePreviewResults['CAPABILITY_BUILD']>;
+  previewModelPurpose(input: PurposePreviewInput<'REVIEW_QUESTION'>): Promise<PurposePreviewResults['REVIEW_QUESTION']>;
+  previewModelPurpose(input: PurposePreviewInput<'TASK_QUERY_INTERPRETATION'>): Promise<PurposePreviewResults['TASK_QUERY_INTERPRETATION']>;
+  previewModelPurpose(input: PurposePreviewInput): Promise<PurposePreviewResults[keyof PurposePreviewResults]>;
+  async previewModelPurpose(input: PurposePreviewInput) {
     const profile = this.requireProfile(input.profileId);
     if (profile.role !== 'LLM' || profile.limits.kind !== 'LLM' || profile.state === 'retired')
       throw new ModelProfileStateInvalid('purpose preview requires a current LLM profile');
@@ -393,6 +388,31 @@ export class ModelProfileService {
       deadlineMs: Date.now() + profile.limits.timeoutMs,
       attempt: { beforeSend: current, settle: () => undefined },
     };
+    if (input.purpose === 'REVIEW_QUESTION') {
+      const adapter = this.dependencies.cognitionAdapterFactory(adapterInput);
+      if (adapter.question === undefined) throw new ModelProfileStateInvalid('review question adapter is unavailable');
+      const target = { kind: 'EPISODE' as const, problemId: randomUUID(), episodeId: randomUUID(), executionId: randomUUID() };
+      const result = await adapter.question(
+        {
+          requestId: randomUUID(),
+          target,
+          intent: reviewQuestionIntent(target, ['synthetic-review-span']),
+          spans: [{ evidenceSpanId: 'synthetic-review-span', role: 'USER', quote: 'The synthetic task result is still unknown.' }],
+        },
+        { ...callOptions, attemptLimit: 1, repairLimit: 0 },
+      );
+      current();
+      return result;
+    }
+    if (input.purpose === 'TASK_QUERY_INTERPRETATION') {
+      const factory = this.dependencies.taskQueryAdapterFactory;
+      if (factory === undefined) throw new ModelProfileStateInvalid('task query adapter is unavailable');
+      const query = buildTaskQuery('Compare synthetic nebula-7 before 2026-09-17. Do not include cancelled orders.');
+      const result = await factory(adapterInput).interpret({ promptVersion: TASK_QUERY_PROMPT_VERSION, fragments: query.spans }, callOptions);
+      applyTaskQueryInterpretation(query, result);
+      current();
+      return result;
+    }
     if (input.purpose === 'CAPABILITY_BUILD') {
       const factory = this.dependencies.capabilityBuildAdapterFactory;
       if (factory === undefined) throw new ModelProfileStateInvalid('capability build adapter is unavailable');

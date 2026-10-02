@@ -9,6 +9,7 @@ import {
 import { SqliteEvolutionRepositoryNudge } from './evolution-repository-nudge.js';
 import { insertModelRouteUnits } from './evolution-repository-route-units.js';
 import { EvolutionCapacityExceeded } from './evolution-repository-policy.js';
+import { COGNITION_PROMPT_VERSION } from '../../modules/cognition/cognition-model-port.js';
 
 export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionRepositoryNudge {
   freezeContextEvaluation(input: {
@@ -96,7 +97,9 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
               guidance: input.cognition.guidance,
               retry: input.cognition.retry,
             }),
-        ...(input.route === undefined ? {} : { candidateProfile: input.route.profile, purposes: input.route.purposes }),
+        ...(input.route === undefined
+          ? {}
+          : { candidateProfile: input.route.profile, purposes: input.route.purposes, cognitionPromptVersion: COGNITION_PROMPT_VERSION }),
       }),
       input.nowMs,
       input.nowMs,
@@ -191,7 +194,9 @@ export class SqliteEvolutionRepositoryEvaluation extends SqliteEvolutionReposito
               userMaxRounds: input.cognition.userMaxRounds,
               retryGate: input.cognition.retryGate,
             }),
-        ...(input.route === undefined ? {} : { candidateProfile: input.route.profile, purposes: input.route.purposes }),
+        ...(input.route === undefined
+          ? {}
+          : { candidateProfile: input.route.profile, purposes: input.route.purposes, cognitionPromptVersion: COGNITION_PROMPT_VERSION }),
       }),
       input.nowMs,
       input.nowMs,

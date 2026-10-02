@@ -352,6 +352,8 @@ export function registerUserControlRoutes(context: UserControlRouteContext): voi
       for (const preview of [
         { path: 'problem-analysis-preview', purpose: 'PROBLEM_ANALYSIS' },
         { path: 'capability-build-preview', purpose: 'CAPABILITY_BUILD' },
+        { path: 'task-query-preview', purpose: 'TASK_QUERY_INTERPRETATION' },
+        { path: 'review-question-preview', purpose: 'REVIEW_QUESTION' },
       ] as const)
         app.post(`${basePath}/${preview.path}`, async (request, reply) => {
           const parsed = ModelProfileSmokeCommandSchema.safeParse(request.body);

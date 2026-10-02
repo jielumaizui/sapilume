@@ -984,6 +984,18 @@ describe('P2-03A Cognition episode owner', () => {
     expect(harness.database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM cg_coverage_segments WHERE contract_version = 'P2_EPISODE_V1'`)?.count).toBe(
       1,
     );
+    const correction = '更正：nebula-7 不要在 2026-09-17 前发布；相关并不代表因果。';
+    const rare = harness.commit('turn-rare', 'USER_PROMPT_SUBMITTED', correction);
+    harness.commit('turn-rare', 'ASSISTANT_STOP_OBSERVED', '已保留原条件与否定。');
+    await harness.drain(restarted);
+    expect(harness.requests).toHaveLength(2);
+    expect(harness.requests[1]!.spans).toEqual(
+      expect.arrayContaining([expect.objectContaining({ sourceRevisionId: rare.sourceRevisionId, role: 'USER', bodyText: correction })]),
+    );
+    expect(new Set(harness.requests[1]!.spans.map((span) => span.spanId)).size).toBe(harness.requests[1]!.spans.length);
+    const lastOperation = harness.repository.getOperation(harness.requests[1]!.requestId.split(':')[0]!)!;
+    expect(lastOperation.contextSpanRefs.map((ref) => ref.sourceRevisionId)).not.toContain(rare.sourceRevisionId);
+    expect(harness.database.get('SELECT contiguous_covered_through_seq AS cursor FROM cg_distillation_states')).toEqual({ cursor: 6 });
   });
 
   it('retains an open claim and reprocesses the exact range when the next complete turn arrives', async () => {

@@ -1,4 +1,4 @@
-import type { NativeCapabilityCommands } from '../application/native-capability-commands.js';
+import { buildAgentGateway } from './core-agent-gateway-composition.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
@@ -18,19 +18,12 @@ import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-r
 import { SqliteUserControlRepository } from '../adapters/sqlite/user-control-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
-import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
 import { config } from '../config.js';
-import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
-import { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
-import { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import type { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import { Cognition } from '../modules/cognition/cognition.js';
-import {
-  COGNITION_COMMAND_TEXT_MAX_CHARS,
-  COGNITION_EVIDENCE_WAIT_MAX_MS,
-  type CognitionLexicalProjectionPort,
-} from '../modules/cognition/cognition-contract.js';
+import { COGNITION_EVIDENCE_WAIT_MAX_MS, type CognitionLexicalProjectionPort } from '../modules/cognition/cognition-contract.js';
 import type { CognitionQuality } from '../modules/cognition/cognition-quality.js';
 import type { CognitionVectorGeneration } from '../modules/context/cognition-vector-generation.js';
 import type { Context } from '../modules/context/context.js';
@@ -70,7 +63,7 @@ import { buildConfigurationStack } from './core-stack-configuration.js';
 import type { CoreStack, CoreStackDeps } from './core-stack-contract.js';
 import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import { buildOwnerWorkRunner } from './core-stack-owner-work.js';
-import { buildEvidenceAnswer } from './evidence-answer-composition.js';
+import { buildContextModels } from './evidence-answer-composition.js';
 import { HumanReadableExportCoordinator } from './export-composer.js';
 import { buildFailureProjection } from './failure-projection.js';
 import { createOfficeParseWorkerPool } from './office-parse-worker-pool-composition.js';
@@ -88,48 +81,6 @@ import { SupportBundleService } from './support-bundle.js';
 
 export { recordActivityWithAttention } from '../support/activity-log-support.js';
 export type { CoreStack } from './core-stack-contract.js';
-
-function buildAgentGateway(input: {
-  readonly database: SqliteDatabase;
-  readonly agentCatalog: typeof SUPPORTED_AGENT_CATALOG;
-  readonly adapters: ReturnType<typeof buildAgentAdapterStack>;
-  readonly sessions: InMemoryAgentSessionStore;
-  readonly userControl: UserControl;
-  readonly sourceEvidence: SourceEvidence;
-  readonly dataLifecycle: DataLifecycle;
-  readonly needsAttention: NeedsAttention;
-  readonly agentRuntime: AgentRuntime;
-  readonly cognition: Cognition;
-  readonly nativeCapabilities: NativeCapabilityCommands;
-}): LocalAgentGateway {
-  const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = input.adapters;
-  return new LocalAgentGateway({
-    userControl: input.userControl,
-    providers: new AgentProviderRegistry([codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter], input.agentCatalog),
-    sessions: input.sessions,
-    sourceEvidence: input.sourceEvidence,
-    dataLifecycle: input.dataLifecycle,
-    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    countOpenConnectorGaps: (objectKeys) => input.needsAttention.countOpen('CONNECTOR_GAP', objectKeys),
-    agentRuntime: input.agentRuntime,
-    database: input.database,
-    conversationCommitHook: (event) => {
-      input.nativeCapabilities.requests.wake();
-      input.cognition.noteStreamEventCommitted(event);
-      if (event.promptText === null) return;
-      const intent = detectExplicitCognitionIntent(event.promptText);
-      if (intent === null) return;
-      input.cognition.submit({
-        kind: intent.kind,
-        channel: 'HOOK',
-        commandText: event.promptText.slice(0, COGNITION_COMMAND_TEXT_MAX_CHARS),
-        callerIdempotencyKey: `hook-intent ${event.eventIdentityKey}`,
-        agentRegistrationId: event.agentRegistrationId,
-        targetHint: null,
-      });
-    },
-  });
-}
 
 function prepareOwnerWork(input: {
   readonly dataLifecycle: DataLifecycle;
@@ -353,8 +304,14 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     contextRepository,
   );
-  const { capabilityBuildAdapterFactory, cognitionAdapterFactory, problemAnalysisAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory } =
-    buildRemoteModelAdapterFactories(deps.modelTransport, configurationCatalog);
+  const {
+    taskQueryAdapterFactory,
+    capabilityBuildAdapterFactory,
+    cognitionAdapterFactory,
+    problemAnalysisAdapterFactory,
+    embeddingAdapterFactory,
+    rerankerAdapterFactory,
+  } = buildRemoteModelAdapterFactories(deps.modelTransport, configurationCatalog);
   const modelCredentialCleanup = createModelCredentialCleanup(modelProfileRepository, deps.credentials, durableRetryPolicy, needsAttention);
   // Rebuildable Support FTS; its late-bound projection source is Cognition.
   const lexicalStore = new SqliteCognitionLexicalStore(database);
@@ -517,7 +474,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const contextEvidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
   const evolutionRepository = new SqliteEvolutionRepository(database, evolutionConfiguration, sourceEvidence);
   const baselineBehaviorDigest = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
-  const evidenceAnswer = buildEvidenceAnswer({
+  const { evidenceAnswer, queryInterpreter } = buildContextModels({
     database,
     contextRepository,
     modelCallRetentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
@@ -543,6 +500,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     selector: retrieval.selector,
     evidencePackager: contextEvidencePackager,
     evidenceAnswer,
+    queryInterpreter,
     retentionDays: () => configurationCatalog.effectiveContextPackReceiptRetentionDays(),
   });
   const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, () => evolution);
@@ -567,6 +525,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognitionAdapterFactory,
     problemAnalysisAdapterFactory,
     capabilityBuildAdapterFactory,
+    taskQueryAdapterFactory,
     embeddingAdapterFactory,
     rerankerAdapterFactory,
   });
@@ -584,6 +543,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const agentSessions = new InMemoryAgentSessionStore();
   const capabilities = buildCapabilityStack({
+    judgmentReviews,
     database,
     readModelStore,
     dataLifecycle,

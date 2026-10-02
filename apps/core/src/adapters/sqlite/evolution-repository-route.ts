@@ -2,6 +2,7 @@ import { behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js
 import type { EvolutionDependency, EvolutionRepository } from '../../modules/evolution/evolution-persistence-contract.js';
 import { SqliteEvolutionRepositoryAttempts } from './evolution-repository-attempts.js';
 import { insertModelRouteUnits } from './evolution-repository-route-units.js';
+import { COGNITION_PROMPT_VERSION } from '../../modules/cognition/cognition-model-port.js';
 
 /** The route uses EV's existing candidate, evaluation, unit and MODEL work owners. */
 export class SqliteEvolutionRepositoryRoute extends SqliteEvolutionRepositoryAttempts {
@@ -52,7 +53,9 @@ export class SqliteEvolutionRepositoryRoute extends SqliteEvolutionRepositoryAtt
     const binding = JSON.parse(row.binding) as {
       candidateProfile: NonNullable<ReturnType<EvolutionRepository['modelRouteActivationBinding']>>['candidateProfile'];
       purposes: ('COGNITION_INTERPRETATION' | 'COGNITION_CONSOLIDATION' | 'EVIDENCE_ANSWER')[];
+      cognitionPromptVersion?: string;
     };
+    if (binding.purposes.some((purpose) => purpose !== 'EVIDENCE_ANSWER') && binding.cognitionPromptVersion !== COGNITION_PROMPT_VERSION) return null;
     return {
       activationRevision: precondition.activationRevision,
       baselineProfile: precondition.baselineProfile,
@@ -243,7 +246,7 @@ export class SqliteEvolutionRepositoryRoute extends SqliteEvolutionRepositoryAtt
         contextPolicy: input.baselineBundle.context,
         budgetPercent: input.baselineBundle.context.optionalBudgetPercent,
       }),
-      JSON.stringify({ candidateProfile: input.candidateProfile, purposes }),
+      JSON.stringify({ candidateProfile: input.candidateProfile, purposes, cognitionPromptVersion: COGNITION_PROMPT_VERSION }),
       JSON.stringify({ purposes }),
       input.nowMs,
       input.nowMs,

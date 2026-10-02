@@ -1,7 +1,19 @@
 import type { ContextDependencies, PreparedContextPack } from './context-contract.js';
+import type { DecisionSupportBlock } from './decision-support-selection.js';
+
+type DecisionCurrentCut = Pick<NonNullable<PreparedContextPack['decisionSupport']>, 'p5Revision' | 'decisionSupportRevision' | 'deliveryPolicy'> & {
+  readonly block:
+    | (Pick<DecisionSupportBlock, 'missingConditions' | 'supportItems' | 'challengeItems'> & {
+        readonly standards: readonly { readonly cognitionId: string; readonly revisionId: string }[];
+      })
+    | null;
+};
 
 /** Recheck the exact rendered judgment cut before the Pack commit. */
-export function decisionStillCurrent(dependencies: ContextDependencies, prepared: PreparedContextPack): 'OK' | 'POLICY_CHANGED' | 'STANDARD_STALE' {
+export function decisionStillCurrent(
+  dependencies: ContextDependencies,
+  prepared: { readonly decisionSupport?: DecisionCurrentCut },
+): 'OK' | 'POLICY_CHANGED' | 'STANDARD_STALE' {
   const decision = prepared.decisionSupport;
   const block = decision?.block;
   if (decision === undefined || block === null || block === undefined) return 'OK';

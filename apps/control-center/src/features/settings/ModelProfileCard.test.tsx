@@ -63,6 +63,8 @@ const GRANTED_PROFILE: ModelProfileView = {
     'EVIDENCE_ANSWER',
     'PROBLEM_ANALYSIS',
     'CAPABILITY_BUILD',
+    'TASK_QUERY_INTERPRETATION',
+    'REVIEW_QUESTION',
   ],
 };
 const EMBEDDING_PROFILE: ModelProfileView = {
@@ -361,12 +363,23 @@ describe('ModelProfileCard', () => {
       })
       .mockResolvedValueOnce({
         ...GRANTED_PROFILE,
-        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter((purpose) => purpose !== 'PROBLEM_ANALYSIS' && purpose !== 'CAPABILITY_BUILD'),
+        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter(
+          (purpose) => !['PROBLEM_ANALYSIS', 'CAPABILITY_BUILD', 'TASK_QUERY_INTERPRETATION', 'REVIEW_QUESTION'].includes(purpose),
+        ),
       })
       .mockResolvedValueOnce({
         ...GRANTED_PROFILE,
-        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter((purpose) => purpose !== 'CAPABILITY_BUILD'),
+        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter(
+          (purpose) => !['CAPABILITY_BUILD', 'TASK_QUERY_INTERPRETATION', 'REVIEW_QUESTION'].includes(purpose),
+        ),
       })
+      .mockResolvedValueOnce({
+        ...GRANTED_PROFILE,
+        remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter(
+          (purpose) => !['TASK_QUERY_INTERPRETATION', 'REVIEW_QUESTION'].includes(purpose),
+        ),
+      })
+      .mockResolvedValueOnce({ ...GRANTED_PROFILE, remoteProcessingGrants: GRANTED_PROFILE.remoteProcessingGrants!.filter((p) => p !== 'REVIEW_QUESTION') })
       .mockResolvedValueOnce(GRANTED_PROFILE);
     await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={CANDIDATE_PROFILE} />));
 
@@ -436,7 +449,13 @@ describe('ModelProfileCard', () => {
     expect(grant).toHaveBeenNthCalledWith(7, 'MODEL_PROCESSING', expect.objectContaining({ modelRole: 'LLM', modelPurpose: 'PROBLEM_ANALYSIS' }));
     await click(button(container, 'Grant capability learning'));
     expect(grant).toHaveBeenNthCalledWith(8, 'MODEL_PROCESSING', expect.objectContaining({ modelRole: 'LLM', modelPurpose: 'CAPABILITY_BUILD' }));
-    expect(reload).toHaveBeenCalledTimes(8);
+    expect(container.querySelector('[data-testid="task-query-grant-required"]')).not.toBeNull();
+    await click(button(container, 'Grant task query interpretation'));
+    expect(grant).toHaveBeenNthCalledWith(9, 'MODEL_PROCESSING', expect.objectContaining({ modelRole: 'LLM', modelPurpose: 'TASK_QUERY_INTERPRETATION' }));
+    expect(container.querySelector('[data-testid="review-question-grant-required"]')).not.toBeNull();
+    await click(button(container, 'Grant review question wording'));
+    expect(grant).toHaveBeenNthCalledWith(10, 'MODEL_PROCESSING', expect.objectContaining({ modelRole: 'LLM', modelPurpose: 'REVIEW_QUESTION' }));
+    expect(reload).toHaveBeenCalledTimes(10);
     expect(container.querySelector('[data-testid="model-remote-granted"]')).not.toBeNull();
   });
 

@@ -1,4 +1,5 @@
 import { CapabilityBuildJsonAdapter } from '../adapters/remote-model/capability-build-json-adapter.js';
+import { TaskQueryJsonAdapter } from '../adapters/remote-model/task-query-json-adapter.js';
 import { ProblemAnalysisJsonAdapter } from '../adapters/remote-model/problem-analysis-json-adapter.js';
 import { CognitionJsonModelAdapter, type ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import { OpenAiCompatibleEmbeddingAdapter } from '../adapters/remote-model/openai-compatible-embedding-adapter.js';
@@ -40,5 +41,14 @@ export function buildRemoteModelAdapterFactories(transport: ModelTransport | und
     new ProblemAnalysisJsonAdapter({ ...input, ...(transport === undefined ? {} : { transport }) });
   const capabilityBuildAdapterFactory = (input: CognitionModelAdapterInput) =>
     new CapabilityBuildJsonAdapter({ ...input, ...(transport === undefined ? {} : { transport }) });
-  return { capabilityBuildAdapterFactory, cognitionAdapterFactory, problemAnalysisAdapterFactory, embeddingAdapterFactory, rerankerAdapterFactory };
+  const taskQueryAdapterFactory = (input: CognitionModelAdapterInput) =>
+    new TaskQueryJsonAdapter({ ...input, ...(transport === undefined ? {} : { transport }) });
+  return {
+    taskQueryAdapterFactory,
+    capabilityBuildAdapterFactory,
+    cognitionAdapterFactory,
+    problemAnalysisAdapterFactory,
+    embeddingAdapterFactory,
+    rerankerAdapterFactory,
+  };
 }

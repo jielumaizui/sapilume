@@ -84,6 +84,7 @@ export class RerankerStage {
     if (ordinaryRefs.length === 0) {
       return this.preserveLocalOrder(input.selection, 'NOT_USED_NO_CANDIDATES');
     }
+    if (ordinaryRefs.length === 1) return this.skip(input.selection);
     if (input.queryText.trim().length === 0) {
       return this.preserveLocalOrder(input.selection, 'NOT_USED_EMPTY_QUERY');
     }
@@ -96,6 +97,7 @@ export class RerankerStage {
       return this.preserveLocalOrder(input.selection, 'DISABLED_DEADLINE');
     }
     const refs = ordinaryRefs.slice(0, profile.limits.candidateLimit);
+    if (refs.length < 2) return this.skip(input.selection);
     const candidates = this.readExactCut(refs);
     if (candidates === null) return this.preserveLocalOrder(input.selection, 'DISABLED_STALE');
     if (candidates.some(({ provenanceHealth }) => provenanceHealth !== 'HEALTHY')) {

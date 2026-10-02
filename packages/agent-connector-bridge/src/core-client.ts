@@ -6,6 +6,7 @@ import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
+  AGENT_CONNECTOR_WIRE_MAX_BYTES,
   AgentConnectorCapabilityResponseSchema,
   type AgentConnectorCapabilityRequest,
   type AgentConnectorCapabilityResponse,
@@ -97,7 +98,7 @@ export type CredentialReader = (service: string, account: string) => Promise<str
 const STATUS_REQUEST_TIMEOUT_MS = 2_000;
 const MAX_CORE_RESPONSE_BYTES = 256 * 1024;
 
-async function readBoundedJsonResponse(response: Response): Promise<unknown> {
+async function readBoundedJsonResponse(response: Response, maxBytes = MAX_CORE_RESPONSE_BYTES): Promise<unknown> {
   if (response.body === null) return null;
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -107,7 +108,7 @@ async function readBoundedJsonResponse(response: Response): Promise<unknown> {
       const next = await reader.read();
       if (next.done) break;
       totalBytes += next.value.byteLength;
-      if (totalBytes > MAX_CORE_RESPONSE_BYTES) {
+      if (totalBytes > maxBytes) {
         await reader.cancel();
         throw new CoreClientError('CORE_RESPONSE_TOO_LARGE', 'core response exceeded byte limit');
       }
@@ -480,7 +481,7 @@ export class AgentConnectorCoreClient {
   }
 
   async exchangeCapability(request: AgentConnectorCapabilityRequest, bindingSecret: string): Promise<AgentConnectorCapabilityResponse> {
-    const response = await this.post('/internal/v2/connector/capability', request, { kind: 'binding', bindingSecret });
+    const response = await this.post('/internal/v2/connector/capability', request, { kind: 'binding', bindingSecret }, AGENT_CONNECTOR_WIRE_MAX_BYTES);
     return parseResponse(AgentConnectorCapabilityResponseSchema, response, 'core capability response failed schema parse');
   }
 
@@ -521,7 +522,12 @@ export class AgentConnectorCoreClient {
     return this.request(path, { method: 'GET' }, { kind: 'bootstrap' });
   }
 
-  private post(path: string, body: unknown, auth: { kind: 'bootstrap' } | { kind: 'binding'; bindingSecret: string }): Promise<unknown> {
+  private post(
+    path: string,
+    body: unknown,
+    auth: { kind: 'bootstrap' } | { kind: 'binding'; bindingSecret: string },
+    maxResponseBytes = MAX_CORE_RESPONSE_BYTES,
+  ): Promise<unknown> {
     return this.request(
       path,
       {
@@ -530,6 +536,8 @@ export class AgentConnectorCoreClient {
         body: JSON.stringify(body),
       },
       auth,
+      undefined,
+      maxResponseBytes,
     );
   }
 
@@ -540,6 +548,7 @@ export class AgentConnectorCoreClient {
     additionalHeaders: Record<string, string> = {
       'x-sapilume-contract-version': String(AGENT_CONNECTOR_CONTRACT_VERSION),
     },
+    maxResponseBytes = MAX_CORE_RESPONSE_BYTES,
   ): Promise<unknown> {
     const headers = {
       ...(init.headers ?? {}),
@@ -550,6 +559,7 @@ export class AgentConnectorCoreClient {
       const win32Response = await windowsVerifiedLoopbackJson({
         port: this.port,
         runtimeId: this.runtimeId,
+        maxResponseBytes,
         prepare: async () => ({
           method: init.method ?? 'GET',
           path,
@@ -574,7 +584,7 @@ export class AgentConnectorCoreClient {
     } catch {
       throw new CoreClientError('CORE_UNREACHABLE', 'Sapilume core is not reachable');
     }
-    const body = await readBoundedJsonResponse(response);
+    const body = await readBoundedJsonResponse(response, maxResponseBytes);
     if (!response.ok) {
       const candidate = body as { error?: { code?: unknown } } | null;
       const code = typeof candidate?.error?.code === 'string' ? candidate.error.code : 'CORE_RESPONSE_INVALID';

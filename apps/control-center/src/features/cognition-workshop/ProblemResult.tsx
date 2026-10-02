@@ -1,4 +1,4 @@
-import { CapabilityResultView } from './CapabilityResultView';
+import { AnalysisResultView } from './AnalysisResultView';
 import type { CapabilityStatus } from '@sapilume/core/control-center/capability-contract';
 import type { Locale } from '../../i18n';
 import { useInspector } from '../../inspector/InspectorProvider';
@@ -23,42 +23,13 @@ export function ProblemResult({ status, locale }: { readonly status: CapabilityS
         <>
           <p className={styles.note}>
             {locale === 'zh'
-              ? `${status.learnedResult === null ? '模型' : '方法'}生成的分析；实际问题是否解决，需要你的反馈。`
-              : `${status.learnedResult === null ? 'Model' : 'Method'}-generated analysis. Your feedback establishes whether the problem was solved.`}
+              ? `${status.analysisResult?.methodRef.kind !== 'LEARNED' ? '模型' : '方法'}生成的分析；实际问题是否解决，需要你的反馈。`
+              : [
+                  `${status.analysisResult?.methodRef.kind !== 'LEARNED' ? 'Model' : 'Method'}-generated analysis.`,
+                  'Your feedback establishes whether the problem was solved.',
+                ].join(' ')}
           </p>
-          {status.learnedResult === null ? (
-            <div className={styles.output}>
-              {status.output.text.split('\n\n').map((block, ordinal) => {
-                if (block === 'Generated analysis — outcome unknown') return null;
-                const referenceIndex = status.evidenceRefs.findIndex((ref, index) => block === `e${index}: evidence:${ref.evidenceSpanId}`);
-                if (referenceIndex >= 0) {
-                  const ref = status.evidenceRefs[referenceIndex]!;
-                  return (
-                    <button
-                      key={ordinal}
-                      type="button"
-                      onClick={(event) => openInspector({ kind: 'source', id: ref.sourceId, evidenceSpanId: ref.evidenceSpanId }, event.currentTarget)}
-                    >
-                      {locale === 'zh' ? `证据 ${referenceIndex + 1}` : `Evidence ${referenceIndex + 1}`} · e{referenceIndex}
-                    </button>
-                  );
-                }
-                const text =
-                  block === 'Evidence references'
-                    ? locale === 'zh'
-                      ? '分析依据'
-                      : 'Analysis evidence'
-                    : locale === 'zh' && block.startsWith('Hypothesis: ')
-                      ? `待验证解释：${block.slice(12)}`
-                      : locale === 'zh' && block.startsWith('Unknown: ')
-                        ? `尚不确定：${block.slice(9)}`
-                        : block;
-                return <p key={ordinal}>{text}</p>;
-              })}
-            </div>
-          ) : (
-            <CapabilityResultView view={status.learnedResult.view} output={status.learnedResult.output} evidenceRefs={status.evidenceRefs} locale={locale} />
-          )}
+          {status.analysisResult === null ? null : <AnalysisResultView result={status.analysisResult} locale={locale} />}
           <button
             type="button"
             onClick={(event) =>

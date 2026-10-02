@@ -344,6 +344,33 @@ export class SqliteCognitionProblemStore {
     );
   }
 
+  reviewCandidates(userId: string) {
+    return this.db.all<{
+      problem_id: string;
+      episode_id: string;
+      execution_id: string;
+      goal_evidence_span_id: string;
+      goal_source_revision_id: string;
+      prior_answer_ref: string | null;
+      goal: string;
+    }>(
+      `SELECT problem.problem_id, episode.episode_id, episode.execution_id,
+        problem.goal_evidence_span_id, problem.goal_source_revision_id, problem.question AS goal,
+        initial.answer_evidence_span_id AS prior_answer_ref
+      FROM cg_problem_threads AS problem
+      JOIN cg_problem_episodes AS episode ON episode.episode_id = problem.latest_episode_id
+      JOIN ac_executions AS execution ON execution.execution_id = episode.execution_id
+      LEFT JOIN cg_judgment_review_opportunities AS initial ON initial.episode_id = episode.episode_id AND initial.target_kind = 'EPISODE'
+      WHERE problem.user_id = ? AND problem.status = 'OPEN' AND episode.outcome_state = 'UNKNOWN'
+        AND execution.state = 'SUCCEEDED' AND execution.purpose = 'TASK'
+        AND (initial.opportunity_id IS NULL OR (initial.state = 'COMPLETED' AND initial.answer_evidence_span_id IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM cg_judgment_review_opportunities AS followup
+            WHERE followup.episode_id = episode.episode_id AND followup.target_kind = 'EXECUTION')))
+      ORDER BY episode.updated_at_ms, episode.episode_id LIMIT 32`,
+      userId,
+    );
+  }
+
   episodeForExecution(executionId: string) {
     return this.db.get<{ episode_id: string }>('SELECT episode_id FROM cg_problem_episodes WHERE execution_id = ?', executionId) ?? null;
   }

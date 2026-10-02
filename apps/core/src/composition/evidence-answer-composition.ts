@@ -7,9 +7,11 @@ import { CognitionVectorGeneration, VectorGenerationStale, VectorGenerationUnava
 import { EvidenceAnswerStage } from '../modules/context/evidence-answer-stage.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { UserControl } from '../modules/user-control/user-control.js';
+import { buildTaskQueryInterpreter } from './task-query-composition.js';
+import type { TaskQueryInterpreter } from '../modules/context/task-query-model.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
 
-export function buildEvidenceAnswer(input: {
+export function buildContextModels(input: {
   readonly database: SqliteDatabase;
   readonly contextRepository: SqliteContextRepository;
   readonly modelCallRetentionDays: () => number;
@@ -20,8 +22,8 @@ export function buildEvidenceAnswer(input: {
   readonly vectorGeneration: CognitionVectorGeneration;
   readonly policyPayloadDigest: () => string;
   readonly allowActiveLlm: (profileId: string, generation: number) => boolean;
-}): EvidenceAnswerStage {
-  return new EvidenceAnswerStage({
+}): { evidenceAnswer: EvidenceAnswerStage; queryInterpreter: TaskQueryInterpreter } {
+  const evidenceAnswer = new EvidenceAnswerStage({
     repository: new SqliteEvidenceQaQualificationRepository(input.database),
     profiles: () => input.userControl.listCognitionModelProfiles(),
     allowProductionProfile: input.allowActiveLlm,
@@ -57,4 +59,6 @@ export function buildEvidenceAnswer(input: {
     nowMs: () => Date.now(),
     deadlineNowMs: () => performance.now(),
   });
+  const queryInterpreter = buildTaskQueryInterpreter({ ...input, allowActive: input.allowActiveLlm });
+  return { evidenceAnswer, queryInterpreter };
 }

@@ -182,7 +182,7 @@ it('MOCK_SCORER_ENGINEERING_ONLY: follows diagnosed gap, generation, all frozen 
   expect(CapabilityStatusSchema.parse(restarted.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId))).toMatchObject({
     state: 'SUCCEEDED',
     outcomeState: 'UNKNOWN',
-    learnedResult: { output: { count: 1 } },
+    analysisResult: { methodResult: { output: { count: 1 } } },
   });
   expect(restarted.stack.db.get('SELECT count(*) AS count FROM ev_model_attempts')).toEqual(calls);
   expect(restarted.stack.db.get('SELECT count(*) AS count FROM se_capability_output_receipts WHERE execution_id = ?', task.executionId)).toEqual({ count: 1 });
@@ -211,6 +211,6 @@ it('MOCK_SCORER_ENGINEERING_ONLY: follows diagnosed gap, generation, all frozen 
   expect.soft(restoredDb.get("SELECT count(*) AS count FROM ev_capability_cases WHERE content_state = 'AVAILABLE'")).toEqual({ count: 0 });
   expect(restoredDb.get("SELECT count(*) AS count FROM ev_capability_cases WHERE consumption_state = 'CONSUMED'")).toEqual({ count: 30 });
   expect(restoredDb.all('SELECT attempt_id,state,input_tokens,output_tokens FROM ev_model_attempts ORDER BY attempt_id')).toEqual(fees);
-  expect(restarted.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)).toMatchObject({ output: null, learnedResult: null });
+  expect(restarted.stack.capabilityCommands.readStatus('WORKSHOP', task.executionId)).toMatchObject({ output: null, analysisResult: null });
   expect(restarted.stack.db.all('PRAGMA foreign_key_check')).toEqual([]);
 }, 60_000);

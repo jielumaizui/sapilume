@@ -44,6 +44,5 @@ export function buildP5RunFeedback(
       input.judgmentReviews,
       input.evolution,
     ),
-    judgmentReviews: input.judgmentReviews,
   });
 }

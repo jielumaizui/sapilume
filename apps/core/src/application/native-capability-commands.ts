@@ -1,3 +1,4 @@
+import { renderAgentAnalysis } from '../modules/action/analysis-result.js';
 import { createHash } from 'node:crypto';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
@@ -259,7 +260,7 @@ export class NativeCapabilityCommands {
         : {
             sourceRef: { sourceId: status.output.sourceId, sourceRevisionId: status.output.sourceRevisionId, evidenceSpanId: status.output.evidenceSpanId },
             role: 'AGENT_GENERATED' as const,
-            text: status.learnedResult === null ? status.output.text : canonicalJsonScj1(status.learnedResult.output),
+            text: canonicalJsonScj1(status.analysisResult),
           };
     return {
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
@@ -277,7 +278,7 @@ export class NativeCapabilityCommands {
         output,
         observation: status.observation === null ? null : { requestRef: status.observation.evidenceSpanId, text: status.observation.text },
       },
-      renderedText: output === null ? null : `Generated analysis; task outcome: ${status.outcomeState}.\n${output.text}`,
+      renderedText: status.analysisResult === null ? null : renderAgentAnalysis(status.analysisResult).text,
     };
   }
 }

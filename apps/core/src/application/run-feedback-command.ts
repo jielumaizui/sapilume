@@ -10,7 +10,6 @@ import type { TaskOutcomeFeedbackV1 } from '../modules/source-evidence/task-outc
 import type { JudgmentFeedbackObserver } from './judgment-feedback-observer.js';
 import type { StoredJudgmentSignal, StoredUserReferenceFact } from '../adapters/sqlite/cognition-judgment-signal-store.js';
 import type { JudgmentFeedbackFacts } from '../modules/cognition/judgment-signals.js';
-import type { JudgmentReviews } from '../modules/cognition/judgment-reviews.js';
 
 export type RunFeedbackCheckpoint = 'GRANT_WRITTEN' | 'SOURCE_WRITTEN' | 'LINK_WRITTEN';
 
@@ -62,7 +61,6 @@ export class RunFeedbackCommand {
         readonly feedback: TaskOutcomeFeedbackV1;
       }) => void;
       readonly judgmentFeedback?: JudgmentFeedbackObserver;
-      readonly judgmentReviews?: JudgmentReviews;
       readonly checkpoint?: (checkpoint: RunFeedbackCheckpoint) => void;
     },
   ) {}
@@ -204,10 +202,6 @@ export class RunFeedbackCommand {
           sourceId: source.record.sourceId,
           sourceRevisionId: source.record.sourceRevisionId,
           feedback: input.feedback,
-        });
-        this.dependencies.judgmentReviews?.observeTaskOutcome({
-          evidenceSpanId: source.record.evidenceSpanId,
-          taskOutcome: input.feedback.taskOutcome ?? 'UNKNOWN',
         });
       }
       const judgmentFeedback = typed

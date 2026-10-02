@@ -107,7 +107,7 @@ describe('bounded judgment lane in the Context selector', () => {
           }),
         ),
       ],
-      maxChars: 550,
+      maxChars: 1_000,
       generatedAtMs: 1,
       ...expanded,
     });
@@ -192,10 +192,12 @@ describe('bounded judgment lane in the Context selector', () => {
     };
     const full = selectDecisionSupport({ ...input, maxChars: 1_000 });
     expect(full.block?.supportItems).toHaveLength(1);
-    const tight = selectDecisionSupport({ ...input, maxChars: full.text.length - 1 });
+    const tightBudget = Buffer.byteLength(full.text, 'utf8') - 1;
+    const tight = selectDecisionSupport({ ...input, maxChars: tightBudget });
     expect(tight.block?.supportItems).toHaveLength(0);
     expect(tight.block?.challengeItems).toHaveLength(1);
     expect(tight.block?.missingConditions).toHaveLength(1);
+    expect(Buffer.byteLength(tight.text, 'utf8')).toBeLessThanOrEqual(tightBudget);
   });
 
   it('counts the block against the existing item cap', () => {
@@ -250,7 +252,7 @@ describe('bounded judgment lane in the Context selector', () => {
         situation,
         standards: [standard('a')],
         relations: [challenge],
-        maxChars: compact.text.length - 1,
+        maxChars: Buffer.byteLength(compact.text, 'utf8') - 1,
         generatedAtMs: 1,
         cadence: 'QUIET',
         expressionDepth: 'COMPACT',

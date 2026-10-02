@@ -1,8 +1,9 @@
+import { buildTaskQuery } from './task-query.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { ContextDependencies, WorkshopContextRequest, WorkshopContextPack } from './context-contract.js';
 import { CONTEXT_RENDERER_VERSION } from './context-contract.js';
 import { ContextCommitRejected } from './context-errors.js';
-import { extractRetrievalTerms, RETRIEVAL_QUERY_MAX_CHARS, RETRIEVAL_TERMS_VERSION } from './retrieval-terms.js';
+import { extractRetrievalTerms, RETRIEVAL_TERMS_VERSION } from './retrieval-terms.js';
 import { renderContextSelection } from './context-selection-renderer.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 
@@ -17,7 +18,8 @@ export async function prepareWorkshopContext(
   guards.assertBeforeDeadline(request.deadlineMs);
   if (request.signal.aborted || request.maxItems < 1 || request.maxItems > 20 || request.outputBudgetChars < 256 || request.outputBudgetChars > 2200)
     throw new ContextCommitRejected();
-  const query = request.taskText.slice(0, RETRIEVAL_QUERY_MAX_CHARS);
+  const taskQuery = buildTaskQuery(request.taskText);
+  const query = taskQuery.text;
   const terms = extractRetrievalTerms(query);
   const evaluatedAtMs = dependencies.nowMs();
   const selection = await dependencies.selector.selectWorkshop({
@@ -80,7 +82,7 @@ export async function prepareWorkshopContext(
       sourceRevisionId: request.goalSourceRevisionId,
       evidenceSpanId: request.goalEvidenceSpanId,
       inputCutDigest: request.inputCutDigest,
-      queryTruncated: query.length < request.taskText.length,
+      queryTruncated: taskQuery.truncated,
       termsVersion: RETRIEVAL_TERMS_VERSION,
     },
   };

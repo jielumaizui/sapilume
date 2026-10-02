@@ -1,3 +1,4 @@
+import { ModelPurposePreviews } from './ModelPurposePreviews';
 import { capabilityText } from '../../i18n/capability';
 import { MODEL_ROLE_COPY, REMOTE_GRANTS, EVALUATION_GRANT, PROPOSAL_GRANT, type GrantPurpose } from './model-profile-copy';
 import type { EvidenceAnswerQualificationStatusResponse } from '@sapilume/core/control-center/context-contract';
@@ -192,25 +193,40 @@ function ModelProfileFacts({ profile, locale }: { readonly profile: ModelProfile
   );
 }
 
-function ModelPurposePreviews({
-  disabled,
+type ModelGrant = (typeof REMOTE_GRANTS)[ModelRole][number] | typeof PROPOSAL_GRANT | typeof EVALUATION_GRANT;
+function ModelProcessingGrants({
+  grants,
   locale,
-  problem,
-  build,
+  disabled,
+  grant,
 }: {
-  readonly disabled: boolean;
+  readonly grants: readonly ModelGrant[];
   readonly locale: Locale;
-  readonly problem: () => Promise<void>;
-  readonly build: () => Promise<void>;
+  readonly disabled: boolean;
+  readonly grant: (purpose: GrantPurpose) => Promise<void>;
 }) {
   return (
     <>
-      <button type="button" disabled={disabled} onClick={() => void problem()}>
-        {locale === 'zh' ? '测试问题分析（合成内容）' : 'Test problem analysis (synthetic)'}
-      </button>
-      <button type="button" disabled={disabled} onClick={() => void build()}>
-        {locale === 'zh' ? '测试能力构建（合成内容）' : 'Test capability build (synthetic)'}
-      </button>
+      {grants.map(({ purpose, required, action, testId }) => (
+        <p className={styles.scopeHint} data-testid={testId} key={purpose}>
+          {typeof required === 'object'
+            ? required[locale]
+            : purpose === 'PROBLEM_ANALYSIS' || purpose === 'CAPABILITY_BUILD'
+              ? capabilityText(required, locale)
+              : purpose === 'EVOLUTION_PROPOSAL'
+                ? evolutionText(required, locale)
+                : t(required, locale)}{' '}
+          <button type="button" disabled={disabled} onClick={() => void grant(purpose)}>
+            {typeof action === 'object'
+              ? action[locale]
+              : purpose === 'PROBLEM_ANALYSIS' || purpose === 'CAPABILITY_BUILD'
+                ? capabilityText(action, locale)
+                : purpose === 'EVOLUTION_PROPOSAL'
+                  ? evolutionText(action, locale)
+                  : t(action, locale)}
+          </button>
+        </p>
+      ))}
     </>
   );
 }
@@ -493,18 +509,27 @@ export function ModelProfileCard({
     });
   };
 
-  const previewModel = (purpose: 'PROBLEM_ANALYSIS' | 'CAPABILITY_BUILD') => {
+  const previewModel = (purpose: 'PROBLEM_ANALYSIS' | 'CAPABILITY_BUILD' | 'TASK_QUERY_INTERPRETATION' | 'REVIEW_QUESTION') => {
     const submitted = editor.profile;
-    return run(purpose === 'PROBLEM_ANALYSIS' ? 'problem-preview' : 'capability-build-preview', 'profile', async (request) => {
+    return run(`purpose-preview-${purpose}`, 'profile', async (request) => {
       if (submitted === null) return;
       const input = { profileId: submitted.profileId, expectedGeneration: submitted.generation };
       let notice: string;
       if (purpose === 'PROBLEM_ANALYSIS') {
         const result = await modelProfileClient.previewProblemAnalysis(input);
         notice = `${locale === 'zh' ? '合成问题分析测试通过：' : 'Synthetic problem analysis passed: '}${result.summary}`;
-      } else {
+      } else if (purpose === 'CAPABILITY_BUILD') {
         const result = await modelProfileClient.previewCapabilityBuild(input);
         notice = `${locale === 'zh' ? '合成能力构建测试：' : 'Synthetic capability build test: '}${result.kind === 'BUILT' ? result.title : result.reason}`;
+      } else if (purpose === 'REVIEW_QUESTION') {
+        const result = await modelProfileClient.previewReviewQuestion(input);
+        notice = result.question?.[locale] ?? (locale === 'zh' ? '合成复盘测试：无需提问。' : 'Synthetic review test: no question is needed.');
+      } else {
+        const result = await modelProfileClient.previewTaskQuery(input);
+        notice =
+          locale === 'zh'
+            ? `合成任务查询测试通过，识别 ${result.refs.length} 个原文引用。`
+            : `Synthetic task query passed with ${result.refs.length} original span references.`;
       }
       if (request.accepts()) setNotice(notice);
     });
@@ -628,6 +653,8 @@ export function ModelProfileCard({
               locale={locale}
               problem={() => previewModel('PROBLEM_ANALYSIS')}
               build={() => previewModel('CAPABILITY_BUILD')}
+              query={() => previewModel('TASK_QUERY_INTERPRETATION')}
+              question={() => previewModel('REVIEW_QUESTION')}
             />
           ) : null}
           <button type="button" disabled={busy !== null || profile === null || profile.state !== 'verified'} onClick={() => void activate()}>
@@ -644,26 +671,14 @@ export function ModelProfileCard({
               {t('settingsModelRemoteGrantNotice', locale)}
             </p>
           ) : null}
-          {profile !== null && (profile.state === 'verified' || profile.state === 'active')
-            ? [...(role === 'LLM' ? [PROPOSAL_GRANT] : []), EVALUATION_GRANT, ...requiredGrants]
-                .filter(({ purpose }) => !grantedPurposes.has(purpose))
-                .map(({ purpose, required, action, testId }) => (
-                  <p className={styles.scopeHint} data-testid={testId} key={purpose}>
-                    {purpose === 'PROBLEM_ANALYSIS' || purpose === 'CAPABILITY_BUILD'
-                      ? capabilityText(required, locale)
-                      : purpose === 'EVOLUTION_PROPOSAL'
-                        ? evolutionText(required, locale)
-                        : t(required, locale)}{' '}
-                    <button type="button" disabled={busy !== null} onClick={() => void grantProcessing(purpose)}>
-                      {purpose === 'PROBLEM_ANALYSIS' || purpose === 'CAPABILITY_BUILD'
-                        ? capabilityText(action, locale)
-                        : purpose === 'EVOLUTION_PROPOSAL'
-                          ? evolutionText(action, locale)
-                          : t(action, locale)}
-                    </button>
-                  </p>
-                ))
-            : null}
+          {profile !== null && (profile.state === 'verified' || profile.state === 'active') ? (
+            <ModelProcessingGrants
+              grants={[...(role === 'LLM' ? [PROPOSAL_GRANT] : []), EVALUATION_GRANT, ...requiredGrants].filter(({ purpose }) => !grantedPurposes.has(purpose))}
+              locale={locale}
+              disabled={busy !== null}
+              grant={grantProcessing}
+            />
+          ) : null}
           {profile !== null && profile.state === 'active' && role === 'LLM' && answerQualification !== null ? (
             <section className={styles.scopeHint} data-testid="evidence-answer-qualification">
               <strong>{t('settingsEvidenceAnswerQualificationTitle', locale)}</strong>{' '}

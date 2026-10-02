@@ -11,7 +11,7 @@ import type { CognitionModelResolution } from './cognition-persistence-contract.
 /** Pure encoding of the exact DataLifecycle question for one LLM resolution. */
 export function cognitionModelPermissionScope(
   model: CognitionModelResolution,
-  modelPurpose: CognitionModelPurpose | 'JUDGMENT_REVIEW' | 'EXTERNAL_EVIDENCE_RELEVANCE' = COGNITION_INTERPRETATION_MODEL_PURPOSE,
+  modelPurpose: CognitionModelPurpose | 'JUDGMENT_REVIEW' | 'REVIEW_QUESTION' | 'EXTERNAL_EVIDENCE_RELEVANCE' = COGNITION_INTERPRETATION_MODEL_PURPOSE,
 ) {
   return exactDataUseScope({
     processingLocation: 'REMOTE',

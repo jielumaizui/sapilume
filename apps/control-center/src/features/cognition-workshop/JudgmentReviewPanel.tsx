@@ -45,7 +45,7 @@ export function JudgmentReviewPanel({ locale, interactionBusy = false }: { reado
       .then(async (cards) => {
         if (controller.signal.aborted) return;
         const first = cards[0];
-        if (first === undefined) return;
+        if (first === undefined || first.question === null) return;
         if (first.state === 'OFFERED') {
           setCard(first);
         } else if (['PENDING', 'ELIGIBLE', 'DEFERRED'].includes(first.state)) {
@@ -146,32 +146,12 @@ export function JudgmentReviewPanel({ locale, interactionBusy = false }: { reado
       {card === null ? null : (
         <>
           <p className={styles.eyebrow}>{locale === 'zh' ? '判断 · 复盘' : 'JUDGMENT / REVIEW'}</p>
-          <h2>
-            {card.target.kind === 'OUTCOME_REF'
-              ? locale === 'zh'
-                ? '这次任务结果，有什么值得下次留意？'
-                : 'What should you remember from this task outcome?'
-              : card.reviewKind === 'TEMPORAL'
-                ? locale === 'zh'
-                  ? '这条判断到了复查时间，还适用吗？'
-                  : 'This judgment is due for review. Does it still hold?'
-                : locale === 'zh'
-                  ? '这条判断还适用吗？'
-                  : 'Does this judgment still hold?'}
-          </h2>
+          <h2>{card.question?.[locale]}</h2>
           {card.normativeText === null ? null : <p>{card.normativeText}</p>}
           <p className={styles.note}>
-            {card.target.kind === 'OUTCOME_REF'
-              ? locale === 'zh'
-                ? '你已明确报告任务结果。可以用自己的话补充，也可以稍后或忽略。'
-                : 'You reported a task outcome. Add a note in your own words, or choose later or dismiss.'
-              : card.reviewKind === 'TEMPORAL'
-                ? locale === 'zh'
-                  ? '这条判断的有效期已到。可以复核、稍后或忽略；到期不代表判断自动失效。'
-                  : 'The review date has arrived. You can respond, defer, or dismiss; this does not automatically reject the judgment.'
-                : locale === 'zh'
-                  ? '你曾提出明确挑战。可用自己的话回答，也可以稍后或忽略。'
-                  : 'You raised a specific challenge. Answer in your own words, or choose later or dismiss.'}
+            {locale === 'zh'
+              ? '可自由回答、不知道或均不符合，也可以稍后或忽略。没有回答会保持未知。'
+              : 'Answer freely, including “I do not know” or “neither”, or choose later or dismiss. No answer leaves the result unknown.'}
           </p>
           <label className={styles.answer}>
             <span>{locale === 'zh' ? '你的回答' : 'Your answer'}</span>

@@ -1,3 +1,5 @@
+export { ReviewQuestionResultSchema } from '../../../modules/cognition/review-question-contract.js';
+import { ReviewTargetSchema, QuestionIntentSchema, ReviewQuestionSchema } from '../../../modules/cognition/review-question-contract.js';
 import { z } from 'zod';
 import {
   CorrectJudgmentStandardCommandSchema,
@@ -154,13 +156,11 @@ export const ExternalEvidenceSearchResultsResponseSchema = z.array(ExternalEvide
 export const JudgmentReviewOpportunitySchema = z
   .object({
     opportunityId: z.string().min(1),
-    target: z.discriminatedUnion('kind', [
-      z.object({ kind: z.literal('JUDGMENT_REVISION'), judgmentRevisionId: z.string().min(1) }).strict(),
-      z.object({ kind: z.literal('OUTCOME_REF'), outcomeOwner: z.literal('SOURCE_EVIDENCE'), outcomeRef: z.string().min(1) }).strict(),
-    ]),
+    target: ReviewTargetSchema,
     triggerRef: z.string().min(1),
     reviewKind: z.enum(['MATERIAL_CHALLENGE', 'TASK_OUTCOME', 'TEMPORAL']),
     state: z.enum([
+      'QUESTION_PENDING',
       'PENDING',
       'ELIGIBLE',
       'DEFERRED',
@@ -181,6 +181,8 @@ export const JudgmentReviewOpportunitySchema = z
     presentationRef: z.string().nullable(),
     answerEvidenceSpanId: z.string().nullable(),
     restoreEpoch: z.number().int().nonnegative(),
+    questionIntent: QuestionIntentSchema.nullable(),
+    question: ReviewQuestionSchema.nullable(),
     modelAttemptState: z.enum(['SEND_INTENT_DURABLE', 'SENT', 'SENT_UNKNOWN']).nullable(),
   })
   .strict();

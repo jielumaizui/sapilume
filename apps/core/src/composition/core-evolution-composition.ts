@@ -49,6 +49,7 @@ export function buildEvolutionStack(input: {
   readonly cognitionAdapterFactory: CognitionModelAdapterFactory;
   readonly problemAnalysisAdapterFactory: NonNullable<ConstructorParameters<typeof ModelProfileService>[0]['problemAnalysisAdapterFactory']>;
   readonly capabilityBuildAdapterFactory: NonNullable<ConstructorParameters<typeof ModelProfileService>[0]['capabilityBuildAdapterFactory']>;
+  readonly taskQueryAdapterFactory: NonNullable<ConstructorParameters<typeof ModelProfileService>[0]['taskQueryAdapterFactory']>;
   readonly embeddingAdapterFactory: EmbeddingModelAdapterFactory;
   readonly rerankerAdapterFactory: RerankerModelAdapterFactory;
 }): { readonly evolution: Evolution; readonly modelProfiles: ModelProfileService } {
@@ -96,6 +97,7 @@ export function buildEvolutionStack(input: {
     cognitionAdapterFactory: input.cognitionAdapterFactory,
     problemAnalysisAdapterFactory: input.problemAnalysisAdapterFactory,
     capabilityBuildAdapterFactory: input.capabilityBuildAdapterFactory,
+    taskQueryAdapterFactory: input.taskQueryAdapterFactory,
     embeddingAdapterFactory: input.embeddingAdapterFactory,
     rerankerAdapterFactory: input.rerankerAdapterFactory,
     transact: <T>(operation: () => T): T => input.database.transaction(operation),
