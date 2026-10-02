@@ -50,6 +50,7 @@ function statusPayload(): AgentConnectorStatusResponse {
 
 function handlers(overrides: Partial<ConnectorMcpHandlers> = {}): ConnectorMcpHandlers {
   return {
+    capability: () => Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
     connectorStatus: () => Promise.resolve(statusPayload()),
     cognitionCommand: () => Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
     cognitionCommandStatus: () => Promise.reject(new CoreClientError('AGENT_BINDING_SECRET_MISSING', 'no binding in this test')),
@@ -109,12 +110,21 @@ describe('connector MCP bridge', () => {
     expect(JSON.parse(text)).toMatchObject({ error: { code: 'CORE_UNREACHABLE', message: 'transport closed' } });
   });
 
-  it('lists exactly the four connector tools and advertises the explicit Run target contract', async () => {
+  it('lists the current connector tools and advertises the explicit Run target contract', async () => {
     const server = buildConnectorMcpServer(handlers());
     const client = await connectClient(server);
 
     const tools = await client.listTools();
-    expect(tools.tools.map((tool) => tool.name)).toEqual(['connector_status', 'request_run_context', 'cognition_command', 'cognition_command_status']);
+    expect(tools.tools.map((tool) => tool.name)).toEqual([
+      'connector_status',
+      'request_run_context',
+      'cognition_command',
+      'cognition_command_status',
+      'run_capability',
+      'capability_execution_status',
+      'cancel_capability_execution',
+      'submit_capability_observation',
+    ]);
     const requestContext = tools.tools.find((tool) => tool.name === 'request_run_context');
     expect(requestContext?.description).toMatch(/exact runId.*baseExposureId/i);
     expect(JSON.stringify(requestContext?.inputSchema ?? {})).toContain('queryText');

@@ -55,6 +55,7 @@ describe('Control Center runtime contract', () => {
           agent.agentType === 'codex'
             ? {
                 adapter: {
+                  capabilityExecution: true,
                   agentType: agent.agentType,
                   surfaceId: 'tui',
                   contractVersion: String(AGENT_CONNECTOR_CONTRACT_VERSION),

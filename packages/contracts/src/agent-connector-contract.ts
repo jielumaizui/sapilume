@@ -6,7 +6,7 @@ import { z } from 'zod';
  * adapter must be able to prove; adapter-private hook/process details stop at
  * the adapter boundary before this contract is entered.
  */
-export const AGENT_CONNECTOR_CONTRACT_VERSION = 15;
+export const AGENT_CONNECTOR_CONTRACT_VERSION = 16;
 
 /** Complete JSON request budget shared by every bridge and the loopback server. */
 export const AGENT_CONNECTOR_WIRE_MAX_BYTES = 8 * 1024 * 1024;
@@ -451,3 +451,103 @@ export const AgentConnectorStatusRequestSchema = z
   })
   .strict();
 export type AgentConnectorStatusRequest = z.infer<typeof AgentConnectorStatusRequestSchema>;
+
+/** Native capability tools carry exact references, never executable code or USER text. */
+export const CapabilityEvidenceRefSchema = z
+  .object({
+    sourceId: z.string().min(1).max(128),
+    sourceRevisionId: z.string().min(1).max(128),
+    evidenceSpanId: z.string().min(1).max(128),
+  })
+  .strict();
+export const CapabilityTargetSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('REQUEST'), requestId: z.string().uuid() }).strict(),
+  z.object({ kind: z.literal('EXECUTION'), executionId: z.string().uuid() }).strict(),
+]);
+const CapabilityCallerShape = { ...AgentConnectorIdentitySchema.shape, runId: z.string().min(1).max(128) };
+export const AgentConnectorRunCapabilityRequestSchema = z
+  .object({
+    ...CapabilityCallerShape,
+    tool: z.literal('RUN'),
+    requestId: z.string().uuid(),
+    problem: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('REFERENCE'), problemId: z.string().uuid() }).strict(),
+      z.object({ kind: z.literal('FROM_CURRENT_USER_TURN') }).strict(),
+    ]),
+    inputRefs: z.array(CapabilityEvidenceRefSchema).max(20),
+    method: z.union([z.enum(['AUTO', 'BASELINE']), z.string().uuid()]),
+  })
+  .strict();
+export const AgentConnectorCapabilityStatusRequestSchema = z
+  .object({
+    ...CapabilityCallerShape,
+    tool: z.literal('STATUS'),
+    target: CapabilityTargetSchema,
+  })
+  .strict();
+export const AgentConnectorCapabilityCancelRequestSchema = z
+  .object({
+    ...CapabilityCallerShape,
+    tool: z.literal('CANCEL'),
+    target: CapabilityTargetSchema,
+    expectedRevision: z.number().int().positive(),
+  })
+  .strict();
+export const AgentConnectorCapabilityObservationRequestSchema = z
+  .object({
+    ...CapabilityCallerShape,
+    tool: z.literal('OBSERVATION'),
+    requestId: z.string().uuid(),
+    problemId: z.string().uuid(),
+    executionId: z.string().uuid(),
+    requestRef: z.string().min(1).max(128),
+    expectedExecutionRevision: z.number().int().positive(),
+    expectedProblemRevision: z.number().int().positive(),
+    evidence: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('USER_EVIDENCE_REF'), sourceRef: CapabilityEvidenceRefSchema }).strict(),
+      z.object({ kind: z.literal('TOOL_OBSERVATION_REF'), sourceRef: CapabilityEvidenceRefSchema }).strict(),
+      z.object({ kind: z.literal('AGENT_REPORT'), sourceRef: CapabilityEvidenceRefSchema }).strict(),
+    ]),
+  })
+  .strict();
+export const AgentConnectorCapabilityRequestSchema = z.discriminatedUnion('tool', [
+  AgentConnectorRunCapabilityRequestSchema,
+  AgentConnectorCapabilityStatusRequestSchema,
+  AgentConnectorCapabilityCancelRequestSchema,
+  AgentConnectorCapabilityObservationRequestSchema,
+]);
+export type AgentConnectorCapabilityRequest = z.infer<typeof AgentConnectorCapabilityRequestSchema>;
+export type AgentConnectorRunCapabilityRequest = z.infer<typeof AgentConnectorRunCapabilityRequestSchema>;
+export const AgentConnectorCapabilityResponseSchema = z
+  .object({
+    contractVersion: z.literal(AGENT_CONNECTOR_CONTRACT_VERSION),
+    outcome: z.enum(['WAITING_SOURCE', 'ACCEPTED', 'STATUS', 'CANCELLED', 'OBSERVATION_ACCEPTED', 'INVALIDATED', 'REJECTED', 'UNSUPPORTED']),
+    detailCode: z.string().min(1).max(128).nullable(),
+    requestId: z.string().uuid().nullable(),
+    executionId: z.string().uuid().nullable(),
+    problemId: z.string().uuid().nullable(),
+    revision: z.number().int().positive().nullable(),
+    result: z
+      .object({
+        state: z.enum(['ACCEPTED', 'RUNNING', 'WAITING_OBSERVATION', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'INVALIDATED', 'INTERRUPTED_UNKNOWN']),
+        methodVersion: z.string().min(1).max(128),
+        outcomeState: z.enum(['SATISFIED', 'UNSATISFIED', 'UNKNOWN']),
+        evidenceRefs: z.array(CapabilityEvidenceRefSchema).max(64),
+        output: z
+          .object({ sourceRef: CapabilityEvidenceRefSchema, role: z.literal('AGENT_GENERATED'), text: z.string().max(1024 * 1024) })
+          .strict()
+          .nullable(),
+        observation: z
+          .object({ requestRef: z.string().min(1).max(128), text: z.string().max(16384) })
+          .strict()
+          .nullable(),
+      })
+      .strict()
+      .nullable(),
+    renderedText: z
+      .string()
+      .max(1024 * 1024 + 128)
+      .nullable(),
+  })
+  .strict();
+export type AgentConnectorCapabilityResponse = z.infer<typeof AgentConnectorCapabilityResponseSchema>;

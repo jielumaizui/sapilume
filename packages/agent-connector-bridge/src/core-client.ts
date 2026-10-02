@@ -6,6 +6,9 @@ import { homedir } from 'node:os';
 import { join, posix, win32 } from 'node:path';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
+  AgentConnectorCapabilityResponseSchema,
+  type AgentConnectorCapabilityRequest,
+  type AgentConnectorCapabilityResponse,
   type AgentConnectorAcceptance,
   AgentConnectorAcceptanceSchema,
   type AgentConnectorBootstrapRequest,
@@ -474,6 +477,11 @@ export class AgentConnectorCoreClient {
       bindingSecret,
     });
     return parseResponse(AgentConnectorRunContextResponseSchema, response, 'core explicit Context response failed schema parse');
+  }
+
+  async exchangeCapability(request: AgentConnectorCapabilityRequest, bindingSecret: string): Promise<AgentConnectorCapabilityResponse> {
+    const response = await this.post('/internal/v2/connector/capability', request, { kind: 'binding', bindingSecret });
+    return parseResponse(AgentConnectorCapabilityResponseSchema, response, 'core capability response failed schema parse');
   }
 
   async observeRunBoundary(request: AgentConnectorRunBoundaryRequest, bindingSecret: string): Promise<AgentConnectorRunBoundaryResponse> {

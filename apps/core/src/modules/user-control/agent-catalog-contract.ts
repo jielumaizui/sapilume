@@ -100,6 +100,7 @@ const AGENT_ADAPTER_IDENTITY_SHAPE = {
   agentType: AgentTypeIdSchema,
   surfaceId: AgentSurfaceIdSchema,
   contractVersion: z.string().min(1),
+  capabilityExecution: z.boolean(),
 } as const;
 
 export const AgentAdapterIdentitySchema = z.object(AGENT_ADAPTER_IDENTITY_SHAPE).strict().readonly();
@@ -116,8 +117,8 @@ export const AgentAdapterDescriptorSchema = z
 export type AgentAdapterDescriptor = z.infer<typeof AgentAdapterDescriptorSchema>;
 
 export function agentAdapterIdentity(descriptor: AgentAdapterDescriptor): AgentAdapterIdentity {
-  const { agentType, surfaceId, contractVersion } = descriptor;
-  return { agentType, surfaceId, contractVersion };
+  const { agentType, surfaceId, contractVersion, capabilityExecution } = descriptor;
+  return { agentType, surfaceId, contractVersion, capabilityExecution };
 }
 
 export interface SupportedAgentCatalog {

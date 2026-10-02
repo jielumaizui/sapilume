@@ -213,6 +213,7 @@ describe('LocalAgentGateway catalog sync', () => {
         surfaceId: 'tui',
         contractVersion: 'future-v1',
         contextRefreshSurface: 'NONE',
+        capabilityExecution: false,
         gapIssueObjectKeys: ['future-gap'],
       }),
       observe: async () => observation,
@@ -248,6 +249,7 @@ describe('LocalAgentGateway catalog sync', () => {
       agentType: futureType,
       surfaceId: 'tui',
       contractVersion: 'future-v1',
+      capabilityExecution: false,
     });
   });
 

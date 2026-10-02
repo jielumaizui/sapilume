@@ -424,14 +424,22 @@ export class SqliteCognitionProblemStore {
     this.publish(input.problemId, input.nowMs);
   }
 
-  acceptEpisode(input: { problemId: string; expectedProblemRevision: number; executionId: string; inputCutDigest: string; nowMs: number }): string {
+  acceptEpisode(input: {
+    origin?: { readonly runId: string; readonly originKey: string };
+    problemId: string;
+    expectedProblemRevision: number;
+    executionId: string;
+    inputCutDigest: string;
+    nowMs: number;
+  }): string {
     const episodeId = randomUUID();
     this.db.run(
       `INSERT INTO cg_problem_episodes (episode_id, problem_id, origin_kind, origin_key, input_cut_digest,
-      execution_id, independence_group, created_at_ms, updated_at_ms) VALUES (?, ?, 'WORKSHOP', ?, ?, ?, ?, ?, ?)`,
+      execution_id, independence_group, created_at_ms, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       episodeId,
       input.problemId,
-      input.executionId,
+      input.origin === undefined ? 'WORKSHOP' : 'AGENT_TURN',
+      input.origin?.originKey ?? input.executionId,
       input.inputCutDigest,
       input.executionId,
       input.problemId,

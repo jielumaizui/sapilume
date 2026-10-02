@@ -58,6 +58,7 @@ import type { ConversationHistoryStack } from './source-conversation-history-sta
 import { managedAgentPaths, type InstallLayout } from './install-layout.js';
 
 export interface AgentAdapterStackDeps {
+  readonly nativeCapabilities: import('../application/native-capability-commands.js').NativeCapabilityCommands;
   readonly managedInstallLayout?: InstallLayout | undefined;
   readonly database: SqliteDatabase;
   readonly requestedDataDir: string;
@@ -118,6 +119,7 @@ export function buildAgentAdapterStack(deps: AgentAdapterStackDeps): {
           codexPlatformPolicy,
         ),
     },
+    nativeCapabilities: deps.nativeCapabilities,
     userControl: deps.userControl,
     sessions: deps.sessions,
     credentials: deps.credentials,

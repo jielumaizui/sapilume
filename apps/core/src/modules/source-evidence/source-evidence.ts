@@ -93,7 +93,10 @@ export class SourceEvidence {
     officeParser: OfficeParsePort | null = null,
   ) {
     this.deletion = new SourceEvidenceDeletion(repository);
-    this.connectorCapture = new SourceConnectorCapture(repository);
+    this.connectorCapture = new SourceConnectorCapture(
+      repository,
+      (evidenceSpanIds) => this.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [...evidenceSpanIds] }).spans,
+    );
     this.runFeedback = new SourceRunFeedback(repository);
     this.fileCommits = new SourceFileCommitService(repository, officeParser);
     this.web = new SourceWebCommitService(repository);

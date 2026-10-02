@@ -125,7 +125,7 @@ describe('Project-free multi-Agent connector wire', () => {
   });
 
   it('uses the shared v2 wire without Project resolution fields', () => {
-    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(15);
+    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(16);
 
     expect(
       AgentConnectorPreflightRequestSchema.parse({
@@ -139,7 +139,7 @@ describe('Project-free multi-Agent connector wire', () => {
 
     expect(
       AgentConnectorPreflightResponseSchema.parse({
-        contractVersion: 15,
+        contractVersion: 16,
         outcome: 'ELIGIBLE',
         captureEligible: true,
         contextEligible: true,
@@ -515,6 +515,10 @@ describe('Project-free multi-Agent connector wire', () => {
     const explanation = {
       packId: 'pack-1',
       packIdentity: 'identity-1',
+      consumerKind: 'AGENT_RUN',
+      commandId: null,
+      problemId: null,
+      executionId: null,
       runId: 'run-1',
       nativeTurnId: 'turn-1',
       evaluatedAtMs: 1,

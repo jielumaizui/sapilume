@@ -61,6 +61,7 @@ export interface CodexAgentAdapterDependencies {
     readonly inboxMaxPendingPayloadBytes: number;
   };
   readonly database: SqliteDatabase;
+  readonly nativeCapabilities?: import('../../application/native-capability-commands.js').NativeCapabilityCommands;
 }
 
 /**
@@ -73,6 +74,7 @@ export class CodexAgentAdapter implements AgentProvider {
     surfaceId: 'tui',
     contractVersion: String(AGENT_CONNECTOR_CONTRACT_VERSION),
     contextRefreshSurface: 'EXPLICIT_MCP_TOOL',
+    capabilityExecution: true,
     gapIssueObjectKeys: CODEX_GAP_ISSUE_OBJECT_KEYS,
   });
   private observation: AgentProviderObservation | null = null;
@@ -92,6 +94,7 @@ export class CodexAgentAdapter implements AgentProvider {
       agentType: CODEX_AGENT_TYPE,
       surfaceId: 'tui',
       contextRefreshSurface: this.adapterDescriptor.contextRefreshSurface,
+      capabilityExecution: this.adapterDescriptor.capabilityExecution,
       userControl: dependencies.userControl,
       sessions: dependencies.sessions,
       credentials: dependencies.credentials,
@@ -102,6 +105,7 @@ export class CodexAgentAdapter implements AgentProvider {
       dataLifecycle: dependencies.dataLifecycle,
       limits: dependencies.limits,
       database: dependencies.database,
+      ...(dependencies.nativeCapabilities === undefined ? {} : { nativeCapabilities: dependencies.nativeCapabilities }),
       integrationDigest: () => this.requireObservation().definitionDigest,
       detachRuntimeObservation,
       status: () => this.vNextStatus(),

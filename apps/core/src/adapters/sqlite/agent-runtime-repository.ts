@@ -465,6 +465,14 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
       factLimit,
     );
     if (this.db.get('SELECT 1 FROM ar_run_fact_links WHERE run_id = ? LIMIT 1', runId) !== undefined) return false;
+    this.db.run(
+      `DELETE FROM ar_capability_tool_requests WHERE (caller_key, request_id) IN (
+        SELECT caller_key, request_id FROM ar_capability_tool_requests WHERE run_id = ? ORDER BY caller_key, request_id LIMIT ?
+      )`,
+      runId,
+      factLimit,
+    );
+    if (this.db.get('SELECT 1 FROM ar_capability_tool_requests WHERE run_id = ? LIMIT 1', runId) !== undefined) return false;
     this.db.run('DELETE FROM ar_context_delivery_results WHERE run_id = ?', runId);
     this.db.run('DELETE FROM ar_run_coordination_records WHERE run_id = ?', runId);
     return true;

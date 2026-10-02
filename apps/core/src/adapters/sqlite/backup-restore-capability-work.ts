@@ -2,6 +2,8 @@ import type { SqliteDatabase } from './database.js';
 
 /** Restoring an older epoch never revives protected trial contents or interrupted learning effects. */
 export function discardRestoredCapabilityWork(db: SqliteDatabase, now: number): void {
+  db.run(`UPDATE ar_capability_tool_requests SET state = 'INVALIDATED', reason_code = 'RESTORED_EPOCH_CHANGED',
+    revision = revision + 1, claim_token = NULL, lease_until_ms = NULL WHERE state = 'WAITING_SOURCE'`);
   db.run(
     `UPDATE ev_model_attempts SET state = CASE WHEN state = 'SENT' THEN 'UNKNOWN' ELSE 'FAILED' END,
     settled_at_ms = coalesce(settled_at_ms, ?), error_code = 'RESTORED_EPOCH_CHANGED'

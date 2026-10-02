@@ -11,6 +11,17 @@ const capabilityFingerprint = agentConnectorCapabilityFingerprint({ agentType, s
 
 function connector(): AgentConnectorPort {
   return {
+    exchangeCapability: () => ({
+      contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+      outcome: 'UNSUPPORTED',
+      detailCode: 'CAPABILITY_EXECUTION_UNSUPPORTED',
+      requestId: null,
+      executionId: null,
+      problemId: null,
+      revision: null,
+      result: null,
+      renderedText: null,
+    }),
     status: () => ({
       contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
       agentType,

@@ -277,7 +277,7 @@ export class SourceRunFeedback {
   bindAcceptedProblemReference(input: {
     readonly userId: string;
     readonly commandId: string;
-    readonly typedKind: 'PROBLEM_OBSERVATION_V1' | 'PROBLEM_OUTCOME_V1';
+    readonly typedKind: 'PROBLEM_GOAL_V1' | 'PROBLEM_OBSERVATION_V1' | 'PROBLEM_OUTCOME_V1';
     readonly sourceId: string;
     readonly sourceRevisionId: string;
     readonly evidenceSpanId: string;

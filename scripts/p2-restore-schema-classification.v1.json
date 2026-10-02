@@ -1,6 +1,6 @@
 {
   "schema": "P2_RESTORE_SCHEMA_CLASSIFICATION_V1",
-  "schemaVersion": 55,
+  "schemaVersion": 56,
   "objects": [
     {
       "objectName": "ac_continuation_cuts",
@@ -442,6 +442,15 @@
       "predicate": "TARGET_CURRENT_BUILD_DEFAULT",
       "action": "REBUILD_FROM_CANONICAL_OWNERS",
       "parentVirtualTable": "app_workshop_fts"
+    },
+    {
+      "objectName": "ar_capability_tool_requests",
+      "type": "table",
+      "category": "DISCARD_AS_DEVICE_LOCAL",
+      "owner": "AgentRuntime",
+      "predicate": "DEVICE_LOCAL",
+      "action": "DISCARD",
+      "parentVirtualTable": null
     },
     {
       "objectName": "ar_context_delivery_results",

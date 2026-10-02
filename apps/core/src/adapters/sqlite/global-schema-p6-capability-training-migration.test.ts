@@ -97,12 +97,18 @@ function version53() {
     VALUES ('execution', 4, 1, 'FAILED', ?, 1, 2)`,
     'c'.repeat(64),
   );
+  db.run(
+    `INSERT INTO cg_problem_episodes (episode_id, problem_id, origin_kind, origin_key, input_cut_digest,
+      execution_id, independence_group, created_at_ms, updated_at_ms)
+     VALUES ('episode', 'problem', 'WORKSHOP', 'execution', ?, 'execution', 'problem', 1, 2)`,
+    'c'.repeat(64),
+  );
   return db;
 }
 
 function snapshot(db: ReturnType<typeof version53>) {
   return Object.fromEntries(
-    ['ev_candidates', 'ev_evaluations', 'ev_work', 'ev_model_attempts', 'ac_executions', 'ac_execution_steps'].map((table) => [
+    ['ev_candidates', 'ev_evaluations', 'ev_work', 'ev_model_attempts', 'ac_executions', 'ac_execution_steps', 'cg_problem_episodes'].map((table) => [
       table,
       db.all(`SELECT * FROM ${table} ORDER BY 1`),
     ]),
@@ -113,7 +119,7 @@ describe('P6-02A migration 0054', () => {
   it('preserves all six historical EV targets, linked work, usage, and baseline execution while enforcing trusted training', () => {
     const db = version53();
     const before = snapshot(db);
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55, 56]);
     for (const [table, rows] of Object.entries(before)) expect(db.all(`SELECT ${Object.keys(rows[0]!).join(',')} FROM ${table} ORDER BY 1`)).toEqual(rows);
     expect(db.get('SELECT purpose, capability_revision_id, training_permit_id FROM ac_executions')).toEqual({
       purpose: 'TASK',

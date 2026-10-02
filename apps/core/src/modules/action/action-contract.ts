@@ -37,6 +37,7 @@ export type { ActionExecution } from './action-execution-contract.js';
 export const ProblemUserAnswerSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('USER_TEXT'), text: z.string().min(1).max(4000) }).strict(),
   z.object({ kind: z.literal('USER_SOURCE'), sourceRef: ProblemSourceRefSchema }).strict(),
+  z.object({ kind: z.literal('ACCEPTED_SOURCE'), sourceRef: ProblemSourceRefSchema, role: z.enum(['USER', 'OBSERVATION', 'AGENT_GENERATED']) }).strict(),
 ]);
 export const ContinueCapabilityTaskSchema = z
   .object({

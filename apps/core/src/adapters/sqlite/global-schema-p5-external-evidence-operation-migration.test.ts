@@ -43,8 +43,8 @@ describe('migration 0049 P5 guarded external evidence operation', () => {
                  NULL, NULL, NULL, 0, 0, NULL, 1, 1, 'LIVE')`,
     );
 
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([49, 50, 51, 52, 53, 54, 55]);
-    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 55 });
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([49, 50, 51, 52, 53, 54, 55, 56]);
+    expect(database.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 56 });
     const profile = database.get<{ value_json: string; revision: number }>(
       "SELECT value_json, revision FROM app_configuration_values WHERE key = 'p5.external_search_profile'",
     );

@@ -1,3 +1,4 @@
+import type { NativeCapabilityCommands } from '../application/native-capability-commands.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { CliProcessRunner } from '../adapters/agent-connector/cli-process-runner.js';
@@ -99,6 +100,7 @@ function buildAgentGateway(input: {
   readonly needsAttention: NeedsAttention;
   readonly agentRuntime: AgentRuntime;
   readonly cognition: Cognition;
+  readonly nativeCapabilities: NativeCapabilityCommands;
 }): LocalAgentGateway {
   const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = input.adapters;
   return new LocalAgentGateway({
@@ -112,6 +114,7 @@ function buildAgentGateway(input: {
     agentRuntime: input.agentRuntime,
     database: input.database,
     conversationCommitHook: (event) => {
+      input.nativeCapabilities.requests.wake();
       input.cognition.noteStreamEventCommitted(event);
       if (event.promptText === null) return;
       const intent = detectExplicitCognitionIntent(event.promptText);
@@ -579,23 +582,24 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     p5Settings,
     judgmentReviews,
   });
-  const { problems, actionStore, action, capabilityCommands, capabilityLearning, capabilityTrialExecution, capabilityEvaluationWork, capabilityRuntime } =
-    buildCapabilityStack({
-      database,
-      readModelStore,
-      dataLifecycle,
-      sourceEvidence,
-      sourceEvidenceRepository,
-      context,
-      userControl,
-      evolution,
-      credentials: deps.credentials,
-      modelTransport: deps.modelTransport,
-      claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-      evolutionRepository,
-      evolutionConfiguration,
-    });
   const agentSessions = new InMemoryAgentSessionStore();
+  const capabilities = buildCapabilityStack({
+    database,
+    readModelStore,
+    dataLifecycle,
+    sourceEvidence,
+    sourceEvidenceRepository,
+    context,
+    userControl,
+    evolution,
+    credentials: deps.credentials,
+    modelTransport: deps.modelTransport,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    agentRuntime,
+    sessions: agentSessions,
+    evolutionRepository,
+    evolutionConfiguration,
+  });
   const adapters = buildAgentAdapterStack({
     managedInstallLayout: deps.managedInstallLayout,
     database,
@@ -605,6 +609,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     sessions: agentSessions,
     history,
+    nativeCapabilities: capabilities.nativeCapabilities,
     sourceEvidence,
     agentRuntime,
     dataLifecycle,
@@ -632,6 +637,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     needsAttention,
     agentRuntime,
     cognition,
+    nativeCapabilities: capabilities.nativeCapabilities,
   });
   const { codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter } = adapters;
   const readModels = buildReadModelStack({
@@ -649,9 +655,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   prepareOwnerWork({
     dataLifecycle,
-    actionStore,
-    capabilityLearning,
-    problems,
+    actionStore: capabilities.actionStore,
+    capabilityLearning: capabilities.capabilityLearning,
+    problems: capabilities.problems,
     context,
     evolution,
     sourceEvidence,
@@ -669,6 +675,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const captureWork = createConnectorCaptureWork(sourceEvidence, agentGateway, durableRetryPolicy, supportProjection, failureProjection.connector);
   const { ownerWorkRegistry, durableWorkRunner } = buildOwnerWorkRunner({
+    nativeCapabilityRequests: capabilities.nativeCapabilities.requests,
     captureWork,
     sourceEvidence,
     sourceExactQuoteIndex,
@@ -677,9 +684,9 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     cognitionQuality,
     cognitionVectorGeneration,
     context,
-    action,
-    capabilityLearning,
-    capabilityEvaluationWork,
+    action: capabilities.action,
+    capabilityLearning: capabilities.capabilityLearning,
+    capabilityEvaluationWork: capabilities.capabilityEvaluationWork,
     evolution,
     dataLifecycle,
     lexicalIndex,
@@ -721,7 +728,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     humanReadableExport,
     context,
     officeParsePool,
-    capabilityRuntime,
+    capabilityRuntime: capabilities.capabilityRuntime,
   });
   const stack: CoreStack = {
     db: database,
@@ -751,11 +758,11 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     agentRuntime,
     evolution,
     runFeedback,
-    capabilityCommands,
-    capabilityLearning,
-    capabilityTrialExecution,
-    capabilityEvaluationWork,
-    action,
+    capabilityCommands: capabilities.capabilityCommands,
+    capabilityLearning: capabilities.capabilityLearning,
+    capabilityTrialExecution: capabilities.capabilityTrialExecution,
+    capabilityEvaluationWork: capabilities.capabilityEvaluationWork,
+    action: capabilities.action,
     cognition,
     judgmentStandards,
     judgmentReviews,

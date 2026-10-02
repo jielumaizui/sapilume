@@ -1,4 +1,6 @@
 import type {
+  AgentConnectorCapabilityRequest,
+  AgentConnectorCapabilityResponse,
   AgentConnectorAcceptance,
   AgentConnectorBootstrapRequest,
   AgentConnectorBootstrapResponse,
@@ -24,6 +26,7 @@ import type {
  * process observations and MCP tools normalize before reaching this port.
  */
 export interface AgentConnectorPort {
+  exchangeCapability(request: AgentConnectorCapabilityRequest, presentedSecret: string | undefined): AgentConnectorCapabilityResponse;
   status(): AgentConnectorStatusResponse;
   bootstrap(request: AgentConnectorBootstrapRequest): Promise<AgentConnectorBootstrapResponse>;
   sessionEnded(request: AgentConnectorSessionEndedRequest): AgentConnectorSessionEndedResponse;

@@ -7,6 +7,12 @@ import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { z } from 'zod';
 import {
   AGENT_BINDING_CREDENTIAL_SERVICE,
+  AgentConnectorRunCapabilityRequestSchema,
+  AgentConnectorCapabilityStatusRequestSchema,
+  AgentConnectorCapabilityCancelRequestSchema,
+  AgentConnectorCapabilityObservationRequestSchema,
+  type AgentConnectorCapabilityRequest,
+  type AgentConnectorCapabilityResponse,
   AgentConnectorRunContextRequestSchema,
   agentConnectorCapabilityFingerprint,
   type AgentConnectorRunContextResponse,
@@ -65,7 +71,16 @@ export const RunContextToolInputSchema = AgentConnectorRunContextRequestSchema.p
 }).strict();
 export type RunContextToolInput = z.infer<typeof RunContextToolInputSchema>;
 
+const NativeToolIdentityOmit = { agentType: true, surfaceId: true, connectorInstallationId: true, capabilityFingerprint: true, tool: true } as const;
+export const RunCapabilityToolInputSchema = AgentConnectorRunCapabilityRequestSchema.omit(NativeToolIdentityOmit);
+export const CapabilityStatusToolInputSchema = AgentConnectorCapabilityStatusRequestSchema.omit(NativeToolIdentityOmit);
+export const CapabilityCancelToolInputSchema = AgentConnectorCapabilityCancelRequestSchema.omit(NativeToolIdentityOmit);
+export const CapabilityObservationToolInputSchema = AgentConnectorCapabilityObservationRequestSchema.omit(NativeToolIdentityOmit);
+type NativeToolInput<T> = T extends unknown ? Omit<T, 'agentType' | 'surfaceId' | 'connectorInstallationId' | 'capabilityFingerprint'> : never;
+export type CapabilityToolRequest = NativeToolInput<AgentConnectorCapabilityRequest>;
+
 export interface ConnectorMcpHandlers {
+  readonly capability: (input: CapabilityToolRequest) => Promise<AgentConnectorCapabilityResponse>;
   readonly connectorStatus: () => Promise<AgentConnectorStatusResponse>;
   readonly cognitionCommand: (input: CognitionCommandToolInput) => Promise<CodexCognitionCommandResponse>;
   readonly cognitionCommandStatus: (operationId: string) => Promise<CodexCognitionCommandStatusResponse>;
@@ -89,13 +104,6 @@ function cognitionResponseText(response: CodexCognitionCommandResponse | CodexCo
   return response.detailCode === 'TARGET_QUOTE_TOO_SHORT' ? `${receipt}\n\nProvide an exact quote containing at least 3 Unicode scalar values.` : receipt;
 }
 
-/**
- * The Codex MCP surface: `connector_status` (content-free) plus the explicit
- * cognition command tools. The cognition tools are a content surface: they
- * only ever use the Binding credential, never the bootstrap credential.
- * Direct actions target a supplied cognition id; they never guess a Source
- * or native session.
- */
 export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServer {
   const server = new McpServer({ name: 'sapilume', version: '0.1.0' });
   server.registerTool(
@@ -190,7 +198,57 @@ export function buildConnectorMcpServer(handlers: ConnectorMcpHandlers): McpServ
       }
     },
   );
+  server.registerTool(
+    'run_capability',
+    {
+      description:
+        'Run a Sapilume analysis using the exact supplied Run and accepted evidence. ' +
+        'FROM_CURRENT_USER_TURN waits for original USER capture. No code, paths or shell are accepted.',
+      inputSchema: RunCapabilityToolInputSchema,
+    },
+    async (input) => nativeToolResult(handlers, { ...input, tool: 'RUN' }),
+  );
+  server.registerTool(
+    'capability_execution_status',
+    {
+      description:
+        'Read a request or execution using a current legal Run. Results are generated analysis; execution success does not prove the user goal was satisfied.',
+      inputSchema: CapabilityStatusToolInputSchema,
+    },
+    async (input) => nativeToolResult(handlers, { ...input, tool: 'STATUS' }),
+  );
+  server.registerTool(
+    'cancel_capability_execution',
+    {
+      description: 'Cancel a waiting request or stop subsequent execution steps, with its exact current revision.',
+      inputSchema: CapabilityCancelToolInputSchema,
+    },
+    async (input) => nativeToolResult(handlers, { ...input, tool: 'CANCEL' }),
+  );
+  server.registerTool(
+    'submit_capability_observation',
+    {
+      description:
+        'Submit accepted evidence for the exact observation request. USER evidence must belong to this native turn. ' +
+        'Tool observations require real Source records; AGENT_REPORT stays unverified and cannot prove user success.',
+      inputSchema: CapabilityObservationToolInputSchema,
+    },
+    async (input) => nativeToolResult(handlers, { ...input, tool: 'OBSERVATION' }),
+  );
   return server;
+}
+
+async function nativeToolResult(handlers: ConnectorMcpHandlers, input: CapabilityToolRequest) {
+  try {
+    const response = await handlers.capability(input);
+    return {
+      content: [{ type: 'text' as const, text: response.renderedText ?? JSON.stringify(response) }],
+      structuredContent: response as unknown as Record<string, unknown>,
+      isError: response.outcome === 'REJECTED' || response.outcome === 'UNSUPPORTED',
+    };
+  } catch (error) {
+    return toolErrorPayload(error);
+  }
 }
 
 export interface McpBridgeEnvironment {
@@ -238,6 +296,20 @@ export async function runMcpMain(environment?: McpBridgeEnvironment): Promise<vo
   };
 
   const server = buildConnectorMcpServer({
+    capability: async (input) => {
+      const client = await connectAgentClient();
+      const bindingSecret = await readBindingSecret();
+      return client.exchangeCapability(
+        {
+          agentType: 'codex',
+          surfaceId: 'tui',
+          connectorInstallationId: requireCodexInstallationId(),
+          capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
+          ...input,
+        },
+        bindingSecret,
+      );
+    },
     connectorStatus: async () => {
       const client = await connectAgentClient();
       return client.status('codex');

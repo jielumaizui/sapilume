@@ -9,6 +9,7 @@ import {
   type SourceConnectorInboxClaim,
   type SourceConnectorInboxRecord,
   type SourceConnectorTurnRecord,
+  type EvidenceSpanView,
 } from './source-evidence-contract.js';
 import type { SourceEvidenceRepository } from './source-evidence-persistence-contract.js';
 import {
@@ -23,7 +24,50 @@ import {
 
 /** Stateless SourceEvidence leaf for Connector acceptance, durable inbox work, and conversation commits. */
 export class SourceConnectorCapture {
-  constructor(private readonly repository: SourceEvidenceRepository) {}
+  constructor(
+    private readonly repository: SourceEvidenceRepository,
+    private readonly readSpans: (ids: readonly string[]) => readonly EvidenceSpanView[],
+  ) {}
+
+  /** Only the committed original turn may establish a native USER goal. */
+  nativeTurnEvidence(identity: ConnectorEventIdentity, evidenceSpanId?: string): readonly EvidenceSpanView[] {
+    const turn = this.repository.findConnectorTurnByIdentity(identity);
+    if (turn?.sourceRevisionId === null || turn?.sourceRevisionId === undefined) return [];
+    const revision = this.repository.findRevisionById(turn.sourceRevisionId);
+    if (revision?.completeness !== 'COMPLETE' || revision.origin !== 'LIVE') return [];
+    const joins =
+      evidenceSpanId === undefined
+        ? this.repository
+            .findSpanJoinsByRevisionIds([turn.sourceRevisionId])
+            .filter((span) => span.startUtf8Byte === 0 && `sha256:${span.quoteSha256}` === turn.payloadSha256)
+        : this.repository.findSpanJoinsByIds([evidenceSpanId]).filter((span) => span.sourceRevisionId === turn.sourceRevisionId);
+    if (joins.length === 0) return [];
+    return this.readSpans(joins.map((span) => span.evidenceSpanId));
+  }
+
+  acceptedToolObservation(
+    identity: Pick<ConnectorEventIdentity, 'agentRegistrationId' | 'connectorInstallationId' | 'nativeSessionId'>,
+    ref: { sourceId: string; sourceRevisionId: string; evidenceSpanId: string },
+  ): boolean {
+    const source = this.repository.findSourceById(ref.sourceId);
+    const revision = this.repository.findRevisionById(ref.sourceRevisionId);
+    const span = this.repository.findSpanJoinsByIds([ref.evidenceSpanId])[0];
+    return (
+      source?.sourceKind === 'VERIFIED_OBSERVATION' &&
+      source.lifecycleState === 'ACTIVE' &&
+      source.originAgentId === identity.agentRegistrationId &&
+      source.connectorInstallationId === identity.connectorInstallationId &&
+      source.nativeSessionId === identity.nativeSessionId &&
+      revision?.sourceId === ref.sourceId &&
+      revision.origin === 'LIVE' &&
+      revision.revisionKind === 'VERIFIED_OBSERVATION_RECORDED' &&
+      revision.completeness === 'COMPLETE' &&
+      span?.sourceRevisionId === ref.sourceRevisionId &&
+      span.sourceId === ref.sourceId &&
+      span.role === 'OBSERVATION' &&
+      this.repository.isSourceRevisionAvailable(ref.sourceId, ref.sourceRevisionId)
+    );
+  }
 
   accept(
     input: SourceConnectorAcceptanceInput,

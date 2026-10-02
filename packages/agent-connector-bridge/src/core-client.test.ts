@@ -488,7 +488,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/status/codex',
         {
-          contractVersion: 15,
+          contractVersion: 16,
           agentType: 'codex',
           registration: null,
           state: null,
@@ -500,7 +500,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/bootstrap',
         {
-          contractVersion: 15,
+          contractVersion: 16,
           outcome: 'CONNECTED',
           reasonCode: null,
           bindingKeychainAccount: 'account',
@@ -508,11 +508,11 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
           preference: 'enabled',
         },
       ],
-      ['/internal/v2/connector/session-ended', { contractVersion: 15, outcome: 'ENDED' }],
+      ['/internal/v2/connector/session-ended', { contractVersion: 16, outcome: 'ENDED' }],
       [
         '/internal/v2/connector/preflight',
         {
-          contractVersion: 15,
+          contractVersion: 16,
           outcome: 'ELIGIBLE',
           captureEligible: true,
           contextEligible: false,
@@ -525,7 +525,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/events',
         {
-          contractVersion: 15,
+          contractVersion: 16,
           outcome: 'ACCEPTED',
           inboxId: 'inbox',
           stopCycle: null,
@@ -534,7 +534,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/context',
         {
-          contractVersion: 15,
+          contractVersion: 16,
           outcome: 'TIMEOUT',
           contextText: null,
           contextPackIdentity: null,
@@ -546,7 +546,7 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
       [
         '/internal/v2/connector/context/replay',
         {
-          contractVersion: 15,
+          contractVersion: 16,
           outcome: 'TIMEOUT',
           contextText: null,
           contextPackIdentity: null,
@@ -555,8 +555,8 @@ describe('AgentConnectorCoreClient runtime descriptor boundary', () => {
           explanationSummary: null,
         },
       ],
-      ['/internal/v2/connector/run-boundary', { contractVersion: 15, outcome: 'RECORDED', runId: 'run-1', state: 'OPEN' }],
-      ['/internal/v2/connector/context/handoff', { contractVersion: 15, outcome: 'RECORDED', handoff: 'REPORTED' }],
+      ['/internal/v2/connector/run-boundary', { contractVersion: 16, outcome: 'RECORDED', runId: 'run-1', state: 'OPEN' }],
+      ['/internal/v2/connector/context/handoff', { contractVersion: 16, outcome: 'RECORDED', handoff: 'REPORTED' }],
       ['/extension', { extension: 'ok' }],
     ]);
     let port = 23_117;

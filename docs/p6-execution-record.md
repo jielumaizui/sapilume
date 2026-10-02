@@ -1,12 +1,12 @@
 # P6 施工执行记录
 
-> 当前执行投影：`P6_02B_IMPLEMENTED / P6_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0055 / CONNECTOR_V15`
+> 当前执行投影：`P6_03_IMPLEMENTED / P6_04_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0056 / CONNECTOR_V16`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_02B_IMPLEMENTED","nextSlice":"P6_03_NOT_STARTED","migrationRange":"0001-0055","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_03_IMPLEMENTED","nextSlice":"P6_04_NOT_STARTED","migrationRange":"0001-0056","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
-状态：`P6_02B_IMPLEMENTED / P6_03_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+状态：`P6_03_IMPLEMENTED / P6_04_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
 
 ## P6-02A 开工边界（2026-10-02）
 
@@ -332,3 +332,31 @@ MOCK_SCORER_ENGINEERING_ONLY整链由三个真实BASELINE TASK及USER不足反�
 - 必须删除的旧路径：action-training-port.ts、activateContextPolicy、rollbackContextPolicy、同文件被迁移的artifact/step/恢复/observer实现。旧文件删除、旧标识全树搜索为0；原SQLite owner的物理文件拆分无重复定义或第二状态机。
 
 本片工程状态P6_02B_IMPLEMENTED；migration0001—0055 / CONNECTOR_V15，下一片P6-03。L1/L2真实模型生成与能力收益NOT_RUN，14自然日/100真实任务、L3及Windows证据未执行；未调高产品日预算、未触及当前用户profile/真实内容、未push/cutover/release。P6整体未闭合，完整根门留在07。
+
+## P6-03 开工边界（2026-10-02）
+
+输入产品`a2abca97cf18ad78ef3fbe533505c81a998edd9b`/tree`2513b38d48deb872296c84a85ffacff001067498`；蓝图`472bd827bbe8d97cf8cda9b6f791ab176ce6b0d1`/tree`64570525d4eb1358075b80f21bbce38e68fcdd99`。02B跨仓standing46 PASS/1 Windows条件SKIP与333项checksum通过，两个仓工作树在03开工前均干净。首次standing指出manifest migration及恢复分类增补遗漏，已在原蓝图字段/计划内同步，无产品行为补丁。
+
+本片只接入四个Codex原生工具及其真实AR请求身份消费者：run/status/cancel/observation。共享contracts、bridge、Core与六adapter同一次v16切换，Codex声明capabilityExecution=true，其余false；不留v15执行兼容路径。原Binding/installation/fingerprint/session/run鉴权归一caller，同CapabilityCommands与唯一Action执行器，不建新执行服务。FROM_CURRENT_USER_TURN只引用该turn已接受的USER Source；迟到capture保存在AR有界WAITING_SOURCE请求，事务绑定执行引用，固定最长5分钟不因重试延长。停止、关闭、删除、撤权、rebind、restore与过期沿原owner阻止迟到接受；新合法turn查询旧执行仍复核用途。
+
+关联T06完整请求/竞态分母及六adapter既有capture/context/stop/repair回归，真实隔离MCP stdio四工具协议；不增加原refresh/exposure额度。观察严格区分原USER/真实工具ref/未验证Agent报告，不把工具ACK或Agent自述记为USER成功。必须删除的旧路径为v15活动wire/descriptor/fingerprint/native资产及测试消费者；不删除历史回执。本片尚未实现或验收，完整根门仍只在07。
+
+
+## P6-03 关联审核与工程退出（2026-10-02）
+
+活动migration为`0056_p6_native_capability_requests.sql`（0001—0056），Connector v16。原Action/CG origin约束只扩实际AGENT_TURN消费者；保留已有行、索引和触发器。AR新表仅保存请求身份/原Source refs与executionRef；观察幂等可引用同一执行，不能用唯一execution索引禁止多次观察。accepted记录不复制执行步骤、正文或outcome。Source通知只唤醒，持久pending索引、Core启动补扫与短事务接受/绑定沿原MAINTENANCE执行。
+
+四个工具实际调用shared bridge/Core鉴权；Codex真实descriptor声明独立capabilityExecution，其余五个false并诚实返回UNSUPPORTED。旧v15活动wire由单一常量原子更新，HTTP明确拒绝15；历史回执不改写。原生USER目标只引用原turn完整LIVE Source与匹配原payload hash；未捕获目标不生成Problem/Action。精确USER观察沿原SE command receipt和CG episode结算，AGENT_REPORT保留未验证Source身份；伪USER、跨turn USER、无真实记录的TOOL观察均拒绝。当前SE没有新增原生工具记录生产入口，因此未把普通Agent tool文本认证为可信工具观察。
+
+审核问题先收齐再按owner处理：原hash带sha256前缀与span裸hash不一致、额外caller字段未进入统一adapter identity投影、observations误设execution唯一约束、删除Run漏清AR新FK、schema发布metadata/升级ledger/portable上限遗漏，以及旧测试fixture的schema/consumer union。分别在原SE捕获读取、catalog identity、AR schema与Run删除、迁移/portable owner及测试输入中修正。恢复pending原epoch失效；新合法turn可查旧结果但复核CAPABILITY_EXECUTION，不解除旧Run终态。原Root组合的新增装配收回现役capability composition；删除重复createProblem路径、未使用participantId和旧MCP说明，没有兼容wrapper或第二执行器。
+
+### 本片最终关联分母
+
+- native四工具纵链17/17 PASS，包含capture先后、status无副作用、请求幂等冲突、固定5分钟、取消/关闭/停止/rebind/撤权/Source delete、合法后续查询、新turn观察续行、原USER成功与ACK未知、Core重启补扫、实际MCP stdio、exact backup与Run tombstone/有界删除。实际stdio使用隔离CODEX_HOME和现役生产MCP实现；未使用当前用户profile或真实远程费用。
+- catalog/HTTP/UC关联cohort先为61 PASS/4 files，其中native16；增加Run删除后最终native17 PASS。六connector原包回归为174 PASS/7平台条件SKIP/18 files；六adapter capture/context/stop/原生安装repair与原stdio刷新回归为217 PASS/125平台条件SKIP/9 files。shared bridge23 PASS，旧MCP12 PASS；原refresh次数与Context exposure不扩。
+- schema/Action/CG/Context/DL/restore关联45 files首次124 PASS/17 FAIL/15平台条件SKIP，完整收集17项后修正。39 files复验92 PASS/3 FAIL/15平台条件SKIP；三项均为current ledger和portable max遗漏，收齐后修正。最终5 files/27 PASS包含native17、current schema7、upgrade1、真实加密portable1和0056全事务rollback1。既有填充Action与CG行的0055后升级保持原内容与FK；失败发布恢复exact v55。
+- 实际schema分类213个table/view与291个所属index/trigger，分类8/8 PASS；AR新身份按DEVICE_LOCAL/DISCARD portable分类，exact backup仍经epoch复核。
+- 相关contracts、bridge、六connector、Core生产build以及Core生产/test/performance类型、CC关联类型均PASS。最终组合整理后Core build/types及native17再次PASS。73个关联源码质量及33个生产lint通过，git diff whitespace通过；没有运行完整根门。
+- M07两项真实生产变异（Agent报告进入USER outcome、移除旧Run终态阻断）使用原隔离mutation runner和上述实际纵链测试，均被测试杀死；加入原根不变量入口，没有新证明系统。
+
+本片工程状态`P6_03_IMPLEMENTED`，下一片P6-04。真实模型生成/能力收益、真实长期使用及Windows未执行；Windows按用户允许省略。当前使用合成内容与隔离native身份，不把MCP ACK、mock评分或平台条件SKIP记为真实用户效果。完整根门保留至P6-07；未push/cutover/release。

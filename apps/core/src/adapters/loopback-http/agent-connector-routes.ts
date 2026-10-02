@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
+  AgentConnectorCapabilityRequestSchema,
+  AgentConnectorCapabilityResponseSchema,
   AgentConnectorAcceptanceSchema,
   AgentConnectorBootstrapRequestSchema,
   AgentConnectorBootstrapResponseSchema,
@@ -179,6 +181,19 @@ export function registerAgentConnectorRoutes({ app, options, requestSignal, send
     if (connector === null) return;
     try {
       return AgentConnectorRunContextResponseSchema.parse(await connector.requestRunContext(parsed.data, bindingSecret(request), requestSignal(request)));
+    } catch (error) {
+      return handleError(error, reply);
+    }
+  });
+
+  app.post('/internal/v2/connector/capability', async (request, reply) => {
+    if (!checkContractVersion(request, reply)) return;
+    const parsed = AgentConnectorCapabilityRequestSchema.safeParse(request.body);
+    if (!parsed.success) return sendError(reply, 400, 'CONNECTOR_REQUEST_INVALID');
+    const connector = connectorFor(parsed.data.agentType, reply);
+    if (connector === null) return;
+    try {
+      return AgentConnectorCapabilityResponseSchema.parse(connector.exchangeCapability(parsed.data, bindingSecret(request)));
     } catch (error) {
       return handleError(error, reply);
     }

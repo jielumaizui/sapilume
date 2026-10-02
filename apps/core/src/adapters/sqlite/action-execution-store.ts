@@ -38,12 +38,13 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
     if (execution?.purpose === 'TASK') this.onTaskRevision(nowMs);
   }
 
-  find(executionId: string, userId: string, callerKey: string): ActionExecution | null {
+  find(executionId: string, userId: string, callerKey?: string): ActionExecution | null {
     const row = this.db.get<ExecutionRow>(
-      'SELECT * FROM ac_executions WHERE execution_id = ? AND user_id = ? AND caller_key = ?',
+      `SELECT * FROM ac_executions WHERE ${callerKey === undefined ? "purpose = 'TASK' AND " : ''}
+       execution_id = ? AND user_id = ? ${callerKey === undefined ? '' : 'AND caller_key = ?'}`,
       executionId,
       userId,
-      callerKey,
+      ...(callerKey === undefined ? [] : [callerKey]),
     );
     return row === undefined ? null : decodeActionExecution(this.db, row);
   }
@@ -60,6 +61,7 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
 
   accept(input: {
     purpose: 'TASK' | 'TRAIN' | 'EVALUATE';
+    originKind?: 'WORKSHOP' | 'AGENT_TURN';
     capabilityRevisionId?: string;
     trainingPermitId?: string;
     experimentPermitId?: string;
@@ -101,7 +103,7 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
       input.callerKey,
       input.requestId,
       input.payloadDigest,
-      input.purpose === 'TASK' ? 'WORKSHOP' : input.purpose === 'TRAIN' ? 'EV_TRAINING' : 'EV_EVALUATION',
+      input.purpose === 'TASK' ? (input.originKind ?? 'WORKSHOP') : input.purpose === 'TRAIN' ? 'EV_TRAINING' : 'EV_EVALUATION',
       input.methodKind ?? (input.capabilityRevisionId === undefined ? 'BUILTIN_BASELINE' : 'LEARNED'),
       input.methodVersion,
       input.methodDigest,
@@ -127,7 +129,7 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
     return this.find(input.executionId, input.userId, input.callerKey)!;
   }
 
-  cancel(executionId: string, userId: string, callerKey: string, expectedRevision: number, nowMs: number): ActionExecution | null {
+  cancel(executionId: string, userId: string, callerKey: string | undefined, expectedRevision: number, nowMs: number): ActionExecution | null {
     const current = this.find(executionId, userId, callerKey);
     if (current === null) return null;
     if (current.state === 'CANCELLED') return current;
@@ -136,13 +138,13 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
     const result = this.db.run(
       `UPDATE ac_executions SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM ac_executions), state = 'CANCELLED', revision = revision + 1,
          observation_request_ref = NULL, claim_token = NULL, lease_until_ms = NULL, terminal_at_ms = ?, updated_at_ms = ?
-       WHERE execution_id = ? AND user_id = ? AND caller_key = ? AND revision = ?
+       WHERE execution_id = ? AND user_id = ? ${callerKey === undefined ? "AND purpose = 'TASK'" : 'AND caller_key = ?'} AND revision = ?
          AND state NOT IN ('SUCCEEDED', 'FAILED', 'CANCELLED', 'INVALIDATED')`,
       nowMs,
       nowMs,
       executionId,
       userId,
-      callerKey,
+      ...(callerKey === undefined ? [] : [callerKey]),
       expectedRevision,
     );
     if (result.changes !== 1) throw new Error('CAPABILITY_EXECUTION_REVISION_CONFLICT');
@@ -262,8 +264,8 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
     >('SELECT * FROM ac_executions WHERE execution_id = ?', executionId);
     if (row === undefined) return null;
     const initialCut = JSON.parse(row.input_cut_json) as FrozenInputCut;
-    const continuation = this.db.get<{ source_refs_json: string; cut_digest: string }>(
-      'SELECT source_refs_json, cut_digest FROM ac_continuation_cuts WHERE execution_id = ? ORDER BY sequence DESC LIMIT 1',
+    const continuation = this.db.get<{ source_refs_json: string; cut_digest: string; native_request_json: string | null }>(
+      'SELECT source_refs_json, cut_digest, native_request_json FROM ac_continuation_cuts WHERE execution_id = ? ORDER BY sequence DESC LIMIT 1',
       executionId,
     );
     return {
@@ -274,6 +276,13 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
       trainingPermitId: row.training_permit_id,
       experimentPermitId: row.experiment_permit_id,
       initialCut,
+      ...(continuation === undefined
+        ? initialCut.nativeRequest === undefined
+          ? {}
+          : { nativeRequest: initialCut.nativeRequest }
+        : continuation.native_request_json === null
+          ? {}
+          : { nativeRequest: JSON.parse(continuation.native_request_json) as NonNullable<FrozenInputCut['nativeRequest']> }),
       inputCutDigest: row.input_cut_digest,
       currentRefs:
         continuation === undefined ? initialCut.refs : [...initialCut.refs, ...(JSON.parse(continuation.source_refs_json) as FrozenInputCut['refs'])],
@@ -543,6 +552,7 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
     sourceRefs: FrozenInputCut['refs'];
     cutDigest: string;
     parentCutDigest: string;
+    nativeRequest?: NonNullable<FrozenInputCut['nativeRequest']>;
     payloadDigest: string;
     permissionId: string;
     permissionGeneration: number;
@@ -550,8 +560,8 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
   }): void {
     this.db.run(
       `INSERT INTO ac_continuation_cuts (cut_id, execution_id, sequence, parent_cut_digest, payload_digest,
-      permission_id, permission_generation, request_id, request_ref, source_refs_json, cut_digest, created_at_ms)
-      VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      permission_id, permission_generation, request_id, request_ref, source_refs_json, cut_digest, created_at_ms, native_request_json)
+      VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       randomUUID(),
       input.executionId,
       input.parentCutDigest,
@@ -563,6 +573,7 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
       JSON.stringify(input.sourceRefs),
       input.cutDigest,
       input.nowMs,
+      input.nativeRequest === undefined ? null : JSON.stringify(input.nativeRequest),
     );
     const changed = this.db.run(
       `UPDATE ac_executions SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM ac_executions), state = 'RUNNING', observation_request_ref = NULL,
@@ -604,15 +615,15 @@ export class SqliteActionExecutionStore extends SqliteActionStepStore implements
     );
   }
 
-  latestForProblem(problemId: string, userId: string, callerKey: string): ActionExecution | null {
+  latestForProblem(problemId: string, userId: string, callerKey?: string): ActionExecution | null {
     const row = this.db.get<ExecutionRow>(
       `SELECT execution.* FROM cg_problem_threads AS problem
       JOIN cg_problem_episodes AS episode ON episode.episode_id = problem.latest_episode_id
       JOIN ac_executions AS execution ON execution.execution_id = episode.execution_id
-      WHERE problem.problem_id = ? AND execution.user_id = ? AND execution.caller_key = ?`,
+      WHERE problem.problem_id = ? AND execution.user_id = ? ${callerKey === undefined ? '' : 'AND execution.caller_key = ?'}`,
       problemId,
       userId,
-      callerKey,
+      ...(callerKey === undefined ? [] : [callerKey]),
     );
     return row === undefined ? null : decodeActionExecution(this.db, row);
   }

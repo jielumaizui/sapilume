@@ -8,7 +8,7 @@ afterEach(harness.cleanup);
 describe('portable archive operation schema', () => {
   it('freezes 0029 as the only durable portable operation and pin owner', () => {
     const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(55);
+    expect(runMigrations(database, defaultMigrationsDir)).toHaveLength(56);
 
     expect(
       database.all<{ name: string; type: string; notnull: number; pk: number }>(

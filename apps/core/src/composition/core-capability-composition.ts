@@ -17,7 +17,6 @@ import { CapabilityCommands } from '../application/capability-commands.js';
 import { Action } from '../modules/action/action.js';
 import { SourceCapabilityOutput } from '../modules/source-evidence/source-capability-output.js';
 import { hasCapabilityExecution } from '../modules/context/worker/context-capability-eligibility.js';
-import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { SourceEvidenceRepository } from '../modules/source-evidence/source-evidence-persistence-contract.js';
@@ -27,6 +26,9 @@ import type { Evolution } from '../modules/evolution/evolution.js';
 import type { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { buildActionModelResolver } from './action-model-resolver.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
+import { NativeCapabilityCommands } from '../application/native-capability-commands.js';
+import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
+import type { AgentSessionStore } from '../gateway/local-agent-gateway/gateway-ports.js';
 
 export function buildCapabilityStack(input: {
   readonly database: SqliteDatabase;
@@ -42,6 +44,8 @@ export function buildCapabilityStack(input: {
   readonly credentials: CoreStackDeps['credentials'];
   readonly modelTransport: CoreStackDeps['modelTransport'];
   readonly claimLeaseMs: number;
+  readonly agentRuntime: AgentRuntime;
+  readonly sessions: AgentSessionStore;
 }) {
   const {
     database,
@@ -145,21 +149,16 @@ export function buildCapabilityStack(input: {
     fail: (execution, code) => methodPort(execution).fail(execution, code),
   };
   const executionCurrent = (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution, acceptedStep = false): boolean => {
+    if (
+      execution.nativeRequest !== undefined &&
+      !nativeCapabilities.requests.executionCurrent(execution.nativeRequest.callerKey, execution.nativeRequest.requestId, acceptedStep, execution.executionId)
+    )
+      return false;
     if (execution.purpose === 'TRAIN') return methods.current(execution, acceptedStep) !== null;
     if (execution.purpose === 'EVALUATE') return capabilityTrialExecution.methods.isCurrent(execution, acceptedStep);
     if (execution.methodKind === 'LEARNED' && taskMethods.current(execution, acceptedStep) === null) return false;
     if (execution.modelSnapshot !== null && JSON.stringify(execution.modelSnapshot) !== JSON.stringify(actionModels.snapshot())) return false;
-    if (!hasCapabilityExecution(database, { ...execution, allowWaiting: execution.state === 'WAITING_OBSERVATION', acceptedStep })) return false;
-    const continuation = actionStore.continuation(execution.executionId);
-    if (continuation === null) return true;
-    const grant = dataLifecycle.dataUseGrant(continuation.permission_id);
-    const scope = exactDataUseScope({ operation: execution.executionId, source: continuation.cut_digest });
-    return (
-      grant?.state === 'granted' &&
-      grant.userId === execution.userId &&
-      grant.generation === continuation.permission_generation &&
-      dataUseGrantCovers('CAPABILITY_EXECUTION', grant.scope, scope)
-    );
+    return hasCapabilityExecution(database, { ...execution, allowWaiting: execution.state === 'WAITING_OBSERVATION', acceptedStep });
   };
   const action = new Action({
     store: actionStore,
@@ -193,8 +192,28 @@ export function buildCapabilityStack(input: {
     selectTaskCapability: (frame, capabilityId) => evolution.selectTaskCapability(frame, capabilityId),
     storedCapabilityRevision: (id) => learningStore.storedRevision(id),
     executionCurrent,
+    deliveryCurrent: (execution) => hasCapabilityExecution(database, { ...execution, allowWaiting: true, allowCompleted: true }),
+  });
+  const nativeCapabilities = new NativeCapabilityCommands({
+    db: database,
+    commands: capabilityCommands,
+    sourceEvidence,
+    userControl,
+    agentRuntime: input.agentRuntime,
+    dataLifecycle,
+    sessions: input.sessions,
   });
   actionStore.recoverExpired(Number.MAX_SAFE_INTEGER);
   capabilityLearning.recoverExpiredClaims(Number.MAX_SAFE_INTEGER);
-  return { problems, actionStore, action, capabilityCommands, capabilityLearning, capabilityTrialExecution, capabilityEvaluationWork, capabilityRuntime };
+  return {
+    problems,
+    actionStore,
+    action,
+    capabilityCommands,
+    nativeCapabilities,
+    capabilityLearning,
+    capabilityTrialExecution,
+    capabilityEvaluationWork,
+    capabilityRuntime,
+  };
 }

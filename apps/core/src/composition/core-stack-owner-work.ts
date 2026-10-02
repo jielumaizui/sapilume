@@ -22,6 +22,7 @@ import type { ReadModelMaintenance } from '../support/read-models/read-model-mai
 import type { CoreStackDeps } from './core-stack-contract.js';
 
 export function buildOwnerWorkRunner(input: {
+  readonly nativeCapabilityRequests: import('../modules/agent-runtime/agent-capability-requests.js').AgentCapabilityRequests;
   readonly captureWork: SourceConnectorCaptureWork;
   readonly sourceEvidence: SourceEvidence;
   readonly sourceExactQuoteIndex: SourceExactQuoteIndexWork;
@@ -47,6 +48,7 @@ export function buildOwnerWorkRunner(input: {
 }): { readonly ownerWorkRegistry: OwnerWorkRegistry; readonly durableWorkRunner: DurableWorkRunner } {
   const ownerWorkRegistry = new OwnerWorkRegistry();
   ownerWorkRegistry.register(input.captureWork);
+  ownerWorkRegistry.register(input.nativeCapabilityRequests);
   ownerWorkRegistry.register(input.sourceEvidence.directorySync);
   ownerWorkRegistry.register(input.sourceEvidence.conversationHistory);
   ownerWorkRegistry.register(input.sourceExactQuoteIndex);

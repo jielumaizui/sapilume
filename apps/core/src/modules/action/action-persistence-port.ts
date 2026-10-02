@@ -4,6 +4,7 @@ import type { ActionModelSnapshot, ProblemAnalysisResult } from './problem-analy
 import type { ProblemSourceRef, ProblemThread } from '../cognition/problem-thread.js';
 
 export interface FrozenInputCut {
+  readonly nativeRequest?: { readonly callerKey: string; readonly requestId: string };
   readonly capabilityLineage?: readonly ProblemSourceRef[];
   readonly capabilityUse?: {
     readonly evaluationId: string;
@@ -18,6 +19,7 @@ export interface FrozenInputCut {
   readonly restoreEpoch: number;
 }
 export interface FrozenActionExecution extends ActionExecution {
+  readonly nativeRequest?: NonNullable<FrozenInputCut['nativeRequest']>;
   readonly purpose: 'TASK' | 'TRAIN' | 'EVALUATE';
   readonly methodKind: 'BUILTIN_BASELINE' | 'LEARNED' | 'TEMPORARY';
   readonly capabilityRevisionId: string | null;

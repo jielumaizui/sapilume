@@ -1,4 +1,6 @@
 import type {
+  AgentConnectorCapabilityRequest,
+  AgentConnectorCapabilityResponse,
   AgentConnectorAcceptance,
   AgentConnectorBootstrapRequest,
   AgentConnectorBootstrapResponse,
@@ -18,6 +20,7 @@ import type {
   AgentConnectorSessionEndedResponse,
   AgentConnectorStatusResponse,
 } from '@sapilume/contracts/agent-connector-contract';
+import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
 import type { AgentConnectorPort } from '../../gateway/local-agent-gateway/agent-connector-port.js';
 import type { AgentSessionStore, GatewayDataLifecyclePort } from '../../gateway/local-agent-gateway/gateway-ports.js';
 import { LocalAgentGatewayNotSynced } from '../../gateway/local-agent-gateway/local-agent-gateway-contract.js';
@@ -46,6 +49,8 @@ export class AgentConnectorService implements AgentConnectorPort {
       readonly agentType: AgentTypeId;
       readonly surfaceId: string;
       readonly contextRefreshSurface: 'NONE' | 'EXPLICIT_MCP_TOOL';
+      readonly capabilityExecution: boolean;
+      readonly nativeCapabilities?: import('../../application/native-capability-commands.js').NativeCapabilityCommands;
       readonly userControl: UserControl;
       readonly sessions: AgentSessionStore;
       readonly credentials: SecureCredentialStore;
@@ -106,6 +111,23 @@ export class AgentConnectorService implements AgentConnectorPort {
     });
   }
 
+  exchangeCapability(request: AgentConnectorCapabilityRequest, presentedSecret: string | undefined): AgentConnectorCapabilityResponse {
+    const connection = this.binding.authenticateCurrentBinding(request, presentedSecret);
+    if (!this.dependencies.capabilityExecution || this.dependencies.nativeCapabilities === undefined)
+      return {
+        contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+        outcome: this.dependencies.capabilityExecution ? 'REJECTED' : 'UNSUPPORTED',
+        detailCode: this.dependencies.capabilityExecution ? 'CAPABILITY_SERVICE_UNAVAILABLE' : 'CAPABILITY_EXECUTION_UNSUPPORTED',
+        requestId: null,
+        executionId: null,
+        problemId: null,
+        revision: null,
+        result: null,
+        renderedText: null,
+      };
+    return this.dependencies.nativeCapabilities.exchange(request, connection.agentRegistrationId);
+  }
+
   status(): AgentConnectorStatusResponse {
     return this.dependencies.status();
   }
@@ -147,7 +169,9 @@ export class AgentConnectorService implements AgentConnectorPort {
   }
 
   observeRunBoundary(request: AgentConnectorRunBoundaryRequest, presentedSecret: string | undefined): AgentConnectorRunBoundaryResponse {
-    return this.ingress.observeRunBoundary(request, presentedSecret);
+    const result = this.ingress.observeRunBoundary(request, presentedSecret);
+    this.dependencies.nativeCapabilities?.requests.wake();
+    return result;
   }
 
   reportContextHandoff(request: AgentConnectorContextHandoffRequest, presentedSecret: string | undefined): AgentConnectorContextHandoffResponse {

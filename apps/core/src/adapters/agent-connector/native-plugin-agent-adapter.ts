@@ -46,11 +46,13 @@ export abstract class NativePluginAgentAdapter implements AgentProvider {
       ...identity,
       contractVersion: String(AGENT_CONNECTOR_CONTRACT_VERSION),
       contextRefreshSurface: 'NONE',
+      capabilityExecution: false,
       gapIssueObjectKeys: [identity.agentType],
     });
     this.connector = new AgentConnectorService({
       ...identity,
       contextRefreshSurface: this.adapterDescriptor.contextRefreshSurface,
+      capabilityExecution: this.adapterDescriptor.capabilityExecution,
       userControl: dependencies.userControl,
       sessions: dependencies.sessions,
       credentials: dependencies.credentials,

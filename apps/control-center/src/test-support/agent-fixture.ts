@@ -47,6 +47,7 @@ export function providerAgentFixture(
     ...catalog,
     provider: {
       adapter: {
+        capabilityExecution: catalog.agentType === 'codex',
         agentType: catalog.agentType,
         surfaceId,
         contractVersion: 'test-v1',

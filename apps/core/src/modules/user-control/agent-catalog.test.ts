@@ -26,6 +26,7 @@ function provider(id: string, surfaceId = 'tui', contractVersion = id === 'codex
       surfaceId,
       contractVersion,
       contextRefreshSurface: 'NONE',
+      capabilityExecution: false,
       gapIssueObjectKeys: [],
     }),
     rebindAgent: async () => {},

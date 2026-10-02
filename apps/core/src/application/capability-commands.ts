@@ -23,7 +23,7 @@ import { dataUseGrantCovers, exactDataUseScope } from '../modules/data-lifecycle
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import { canonicalJsonScj1 } from '../support/canonical-json.js';
 
-/** One atomic command from an explicit Workshop USER goal to a Cognition problem. */
+/** Shared commands from accepted USER goals to Cognition problems and Action. */
 export class CapabilityCommands {
   constructor(
     private readonly dependencies: {
@@ -34,6 +34,7 @@ export class CapabilityCommands {
       readonly dataLifecycle: DataLifecycle;
       readonly userId: () => string;
       readonly executionCurrent: (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution) => boolean;
+      readonly deliveryCurrent: (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution) => boolean;
       readonly selectTaskCapability: (
         frame: unknown,
         capabilityId?: string,
@@ -47,10 +48,12 @@ export class CapabilityCommands {
     },
   ) {}
 
-  createProblem(callerKey: string, raw: CreateProblem) {
+  createProblem(callerKey: string, raw: CreateProblem, acceptedGoal?: ProblemSourceRef) {
     const input = CreateProblemSchema.parse(raw);
     if (callerKey.length < 1 || callerKey.length > 128) throw new Error('PROBLEM_CALLER_INVALID');
-    const fingerprint = createHash('sha256').update(canonicalJsonScj1(input)).digest('hex');
+    const fingerprint = createHash('sha256')
+      .update(canonicalJsonScj1(acceptedGoal === undefined ? input : { ...input, goal: acceptedGoal }))
+      .digest('hex');
     return this.dependencies.db.transaction(() => {
       const { problems, sourceEvidence, dataLifecycle } = this.dependencies;
       const userId = this.dependencies.userId();
@@ -96,34 +99,40 @@ export class CapabilityCommands {
           throw new Error('PROBLEM_SOURCE_UNAVAILABLE');
         return { ...ref, sourceGeneration: source.sourceGeneration };
       });
-      const sourceId = sourceEvidence.runFeedback.allocateSourceId();
-      const scope = exactDataUseScope({ source: sourceId, operation: commandId });
-      const grant = dataLifecycle.grantUse({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
-      const eligibility = dataLifecycle.checkEligibility({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
-      const current = dataLifecycle.dataUseGrant(grant.permissionId);
-      if (
-        current?.state !== 'granted' ||
-        current.generation !== grant.generation ||
-        !dataUseGrantCovers('USER_COMMAND_CAPTURE', current.scope, scope) ||
-        eligibility.generation !== grant.generation ||
-        !eligibility.matchedGrants.some((candidate) => candidate.permissionId === grant.permissionId) ||
-        dataLifecycle.deletionBarrierFor('source', sourceId) !== null
-      )
-        throw new Error('PROBLEM_CAPTURE_DENIED');
-      const captured = sourceEvidence.runFeedback.record({
-        sourceId,
-        userId,
-        commandId,
-        problemGoalCommandId: commandId,
-        text: input.question,
-        permissionGeneration: grant.generation,
-        fingerprint,
-      });
-      const goal = {
-        sourceId: captured.record.sourceId,
-        sourceRevisionId: captured.record.sourceRevisionId,
-        evidenceSpanId: captured.record.evidenceSpanId,
-      } satisfies ProblemSourceRef;
+      let goal: ProblemSourceRef;
+      if (acceptedGoal !== undefined) {
+        goal = acceptedGoal;
+        sourceEvidence.runFeedback.bindAcceptedProblemReference({ userId, commandId, typedKind: 'PROBLEM_GOAL_V1', ...goal, fingerprint });
+      } else {
+        const sourceId = sourceEvidence.runFeedback.allocateSourceId();
+        const scope = exactDataUseScope({ source: sourceId, operation: commandId });
+        const grant = dataLifecycle.grantUse({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
+        const eligibility = dataLifecycle.checkEligibility({ useKind: 'USER_COMMAND_CAPTURE', userId, scope });
+        const current = dataLifecycle.dataUseGrant(grant.permissionId);
+        if (
+          current?.state !== 'granted' ||
+          current.generation !== grant.generation ||
+          !dataUseGrantCovers('USER_COMMAND_CAPTURE', current.scope, scope) ||
+          eligibility.generation !== grant.generation ||
+          !eligibility.matchedGrants.some((candidate) => candidate.permissionId === grant.permissionId) ||
+          dataLifecycle.deletionBarrierFor('source', sourceId) !== null
+        )
+          throw new Error('PROBLEM_CAPTURE_DENIED');
+        const captured = sourceEvidence.runFeedback.record({
+          sourceId,
+          userId,
+          commandId,
+          problemGoalCommandId: commandId,
+          text: input.question,
+          permissionGeneration: grant.generation,
+          fingerprint,
+        });
+        goal = {
+          sourceId: captured.record.sourceId,
+          sourceRevisionId: captured.record.sourceRevisionId,
+          evidenceSpanId: captured.record.evidenceSpanId,
+        } satisfies ProblemSourceRef;
+      }
       const exactGoal = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [goal.evidenceSpanId] }).spans[0];
       if (exactGoal?.role !== 'USER' || !exactGoal.eligibleForCognition || exactGoal.quote !== input.question) {
         throw new Error('PROBLEM_GOAL_STALE');
@@ -139,7 +148,7 @@ export class CapabilityCommands {
     return {
       ...problem,
       sourceRefs: this.dependencies.problems.sourceRefs(problemId),
-      latestExecution: this.dependencies.actions.latestForProblem(problemId, userId, `${userId}:WORKSHOP`),
+      latestExecution: this.dependencies.actions.latestForProblem(problemId, userId),
     };
   }
 
@@ -147,7 +156,7 @@ export class CapabilityCommands {
     return this.dependencies.problems.list(this.dependencies.userId(), after, limit);
   }
 
-  acceptTask(callerKey: string, raw: AcceptCapabilityTask) {
+  acceptTask(callerKey: string, raw: AcceptCapabilityTask, native?: { readonly runId: string; readonly requestId: string }) {
     const input = AcceptCapabilityTaskSchema.parse(raw);
     const userId = this.dependencies.userId();
     const caller = `${userId}:${callerKey}`;
@@ -217,6 +226,7 @@ export class CapabilityCommands {
         throw new Error('CAPABILITY_METHOD_LINEAGE_CAPACITY');
       const inputCut = {
         ...(selected === null ? {} : { capabilityUse: selected.binding, capabilityLineage: selected.lineageRefs }),
+        ...(native === undefined ? {} : { nativeRequest: { callerKey, requestId: native.requestId } }),
         problemId: problem.problemId,
         problemRevision: problem.revision,
         refs: frozenRefs,
@@ -241,6 +251,7 @@ export class CapabilityCommands {
       const acceptedAtMs = Date.now();
       const execution = actions.accept({
         purpose: 'TASK',
+        originKind: native === undefined ? 'WORKSHOP' : 'AGENT_TURN',
         executionId,
         invocationId: randomUUID(),
         userId,
@@ -262,18 +273,30 @@ export class CapabilityCommands {
         deletionGeneration: generations.deletionGeneration,
         nowMs: acceptedAtMs,
       });
-      problems.acceptEpisode({ problemId: problem.problemId, expectedProblemRevision: problem.revision, executionId, inputCutDigest, nowMs: acceptedAtMs });
+      problems.acceptEpisode({
+        ...(native === undefined ? {} : { origin: { runId: native.runId, originKey: canonicalJsonScj1([native.runId, native.requestId]) } }),
+        problemId: problem.problemId,
+        expectedProblemRevision: problem.revision,
+        executionId,
+        inputCutDigest,
+        nowMs: acceptedAtMs,
+      });
       return execution;
     });
   }
 
-  continueTask(callerKey: string, executionId: string, raw: z.infer<typeof ContinueCapabilityTaskSchema>) {
+  continueTask(
+    callerKey: string,
+    executionId: string,
+    raw: z.infer<typeof ContinueCapabilityTaskSchema>,
+    nativeRequest?: NonNullable<import('../modules/action/action-persistence-port.js').FrozenInputCut['nativeRequest']>,
+  ) {
     const input = ContinueCapabilityTaskSchema.parse(raw);
     const fingerprint = createHash('sha256').update(canonicalJsonScj1(input)).digest('hex');
     const userId = this.dependencies.userId();
     return this.dependencies.db.transaction(() => {
       const { actions, problems, sourceEvidence, dataLifecycle } = this.dependencies;
-      const execution = actions.find(executionId, userId, `${userId}:${callerKey}`);
+      const execution = actions.find(executionId, userId, callerKey === 'WORKSHOP' ? undefined : `${userId}:${callerKey}`);
       if (execution === null) return null;
       const prior = actions.continuation(executionId, input.requestId);
       if (prior !== null) {
@@ -294,7 +317,10 @@ export class CapabilityCommands {
       )
         throw new Error('CAPABILITY_CONTINUATION_CONFLICT');
       const frozen = actions.frozen(executionId)!;
-      if (!this.dependencies.executionCurrent(frozen)) throw new Error('CAPABILITY_CONTINUATION_INVALIDATED');
+      const current = { ...frozen };
+      if (nativeRequest !== undefined) current.nativeRequest = nativeRequest;
+      else if (callerKey === 'WORKSHOP') delete current.nativeRequest;
+      if (!this.dependencies.executionCurrent(current)) throw new Error('CAPABILITY_CONTINUATION_INVALIDATED');
       const requestSpan = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [input.requestRef] }).spans[0];
       if (requestSpan?.sourceRevisionId !== request.source_revision_id || !requestSpan.eligibleForCognition)
         throw new Error('CAPABILITY_CONTINUATION_INVALIDATED');
@@ -306,7 +332,14 @@ export class CapabilityCommands {
       const refs = [{ ...captured.ref, sourceGeneration: source.sourceGeneration }];
       const cutDigest = createHash('sha256')
         .update(
-          canonicalJsonScj1({ executionId, parentCutDigest: frozen.currentCutDigest, requestRef: input.requestRef, refs, restoreEpoch: frozen.restoreEpoch }),
+          canonicalJsonScj1({
+            executionId,
+            parentCutDigest: frozen.currentCutDigest,
+            requestRef: input.requestRef,
+            refs,
+            restoreEpoch: frozen.restoreEpoch,
+            ...(nativeRequest === undefined ? {} : { nativeRequest }),
+          }),
         )
         .digest('hex');
       const scope = exactDataUseScope({ operation: executionId, source: cutDigest });
@@ -323,13 +356,14 @@ export class CapabilityCommands {
         sourceRefs: refs,
         cutDigest,
         parentCutDigest: frozen.currentCutDigest,
+        ...(nativeRequest === undefined ? {} : { nativeRequest }),
         payloadDigest: fingerprint,
         permissionId: grant.permissionId,
         permissionGeneration: grant.generation,
         nowMs: Date.now(),
       });
       problems.answerObservation(input.problemId, input.requestRef, input.expectedProblemRevision, Date.now());
-      return actions.find(executionId, userId, `${userId}:${callerKey}`)!;
+      return actions.find(executionId, userId, callerKey === 'WORKSHOP' ? undefined : `${userId}:${callerKey}`)!;
     });
   }
 
@@ -351,7 +385,7 @@ export class CapabilityCommands {
       }
       const problem = problems.find(problemId, userId);
       const episode = problems.episode(input.episodeId, problemId);
-      const execution = actions.find(input.executionId, userId, `${userId}:${callerKey}`);
+      const execution = actions.find(input.executionId, userId, callerKey === 'WORKSHOP' ? undefined : `${userId}:${callerKey}`);
       if (
         problem?.revision !== input.expectedProblemRevision ||
         episode?.execution_id !== input.executionId ||
@@ -384,20 +418,21 @@ export class CapabilityCommands {
     fingerprint: string,
   ) {
     const { sourceEvidence, dataLifecycle } = this.dependencies;
-    if (answer.kind === 'USER_SOURCE') {
+    if (answer.kind === 'ACCEPTED_SOURCE' || answer.kind === 'USER_SOURCE') {
+      const role = answer.kind === 'USER_SOURCE' ? 'USER' : answer.role;
       const span = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [answer.sourceRef.evidenceSpanId] }).spans[0];
       const source = sourceEvidence.inspectSource(answer.sourceRef.sourceId, { limit: 1 })?.source;
       if (
         span?.sourceId !== answer.sourceRef.sourceId ||
         span.sourceRevisionId !== answer.sourceRef.sourceRevisionId ||
-        span.role !== 'USER' ||
+        span.role !== role ||
         !span.eligibleForCognition ||
         source?.userId !== userId ||
         source.lifecycleState !== 'ACTIVE'
-      ) {
+      )
         throw new Error('CAPABILITY_ANSWER_SOURCE_UNAVAILABLE');
-      }
-      sourceEvidence.runFeedback.bindAcceptedProblemReference({ userId, commandId, typedKind: kind, ...answer.sourceRef, fingerprint });
+      if (kind === 'PROBLEM_OUTCOME_V1' && role !== 'USER') throw new Error('CAPABILITY_OUTCOME_USER_REQUIRED');
+      if (role === 'USER') sourceEvidence.runFeedback.bindAcceptedProblemReference({ userId, commandId, typedKind: kind, ...answer.sourceRef, fingerprint });
       return { ref: answer.sourceRef, text: span.quote };
     }
     const previous = sourceEvidence.runFeedback.findCommand(userId, commandId);
@@ -436,12 +471,13 @@ export class CapabilityCommands {
 
   readStatus(callerKey: string, executionId: string) {
     const userId = this.dependencies.userId();
-    const execution = this.dependencies.actions.find(executionId, userId, `${userId}:${callerKey}`);
+    const execution = this.dependencies.actions.find(executionId, userId, callerKey === 'WORKSHOP' ? undefined : `${userId}:${callerKey}`);
     if (execution === null) return null;
     const frozen = this.dependencies.actions.frozen(executionId)!;
     const view = this.dependencies.actions.presentation(executionId);
+    const deliver = this.dependencies.deliveryCurrent(frozen);
     const generated = (ref: ProblemSourceRef | null) => {
-      if (ref === null) return null;
+      if (ref === null || !deliver) return null;
       const span = this.dependencies.sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [ref.evidenceSpanId] }).spans[0];
       if (span?.sourceId !== ref.sourceId || span.sourceRevisionId !== ref.sourceRevisionId || !span.eligibleForCognition || span.role !== 'AGENT_GENERATED')
         return null;
@@ -468,7 +504,11 @@ export class CapabilityCommands {
       output: output === null || (frozen.methodKind === 'LEARNED' && learnedResult === null) ? null : { ...output, text: learnedResult?.title ?? output.text },
       learnedResult,
       observation: execution.state === 'WAITING_OBSERVATION' ? generated(view.observation) : null,
-      evidenceRefs: frozen.currentRefs.map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({ sourceId, sourceRevisionId, evidenceSpanId })),
+      evidenceRefs: (deliver ? frozen.currentRefs : []).map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({
+        sourceId,
+        sourceRevisionId,
+        evidenceSpanId,
+      })),
       steps: view.steps.map((step) => ({ ...step, kind: stepKind(step.nodeId) })),
     };
   }
@@ -476,7 +516,13 @@ export class CapabilityCommands {
   cancelTask(callerKey: string, executionId: string, expectedRevision: number) {
     const userId = this.dependencies.userId();
     return this.dependencies.db.transaction(() => {
-      const execution = this.dependencies.actions.cancel(executionId, userId, `${userId}:${callerKey}`, expectedRevision, Date.now());
+      const execution = this.dependencies.actions.cancel(
+        executionId,
+        userId,
+        callerKey === 'WORKSHOP' ? undefined : `${userId}:${callerKey}`,
+        expectedRevision,
+        Date.now(),
+      );
       if (execution !== null) this.dependencies.problems.invalidateObservation(executionId, Date.now());
       return execution;
     });
