@@ -38,7 +38,7 @@ it('drains a foreground EV MODEL claim over real loopback TLS before Core closes
     captureGeneration: captureGrant.generation,
     taskText: 'Synthetic TLS shutdown policy query',
   });
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 20 });
   const programmeId = core.stack.evolution.summary().programmeId;
   if (programmeId === null) throw new Error('TLS evolution programme missing');
   core.stack.dataLifecycle.grantUse({
@@ -112,7 +112,7 @@ it('replays exact and controlled native Source input and accounts for shared rem
     captureGeneration: captureGrant.generation,
     taskText: controlledText,
   });
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 20 });
   const programmeId = core.stack.evolution.summary().programmeId;
   if (programmeId === null) throw new Error('Evolution programme missing');
   core.stack.dataLifecycle.grantUse({
@@ -509,7 +509,7 @@ it('renews an approved Context and retry bundle with new evidence for both consu
     captureGeneration: captureGrant.generation,
     taskText: 'Mixed Context candidate query',
   });
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 20 });
   const programmeId = core.stack.evolution.summary().programmeId;
   if (programmeId === null) throw new Error('mixed programme missing');
   core.stack.dataLifecycle.grantUse({
@@ -703,7 +703,7 @@ it.each(['renewal', 'requalification'] as const)(
       expect(core.stack.cognitionVectorGeneration.status().readiness).toBe('CURRENT');
     };
     for (let index = 0; index < 12; index += 1) await recordRouteOperation(index, 'route-context-training');
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 20 });
     programmeId = core.stack.evolution.summary().programmeId;
     if (programmeId === null) throw new Error('route Context programme missing');
     for (const sourceId of trainingSources) grantSource(sourceId);
@@ -914,7 +914,7 @@ it.each(['renewal', 'requalification'] as const)(
       core.stack.evolution.configure({
         commandId: randomUUID(),
         expectedRevision: core.stack.evolution.summary().revision,
-        enabled: false,
+        mode: 'ARRANGE_ONLY' as const,
         remoteAttemptBudget: 0,
       });
       expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(c.profileId);
@@ -980,7 +980,7 @@ it.each(['renewal', 'requalification'] as const)(
     core.stack.evolution.configure({
       commandId: randomUUID(),
       expectedRevision: core.stack.evolution.summary().revision,
-      enabled: false,
+      mode: 'ARRANGE_ONLY' as const,
       remoteAttemptBudget: 0,
     });
     expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(a.profileId);
@@ -1008,7 +1008,7 @@ it('qualifies a changed Context policy and previews both QA arms across the dail
   expect(core.stack.context.evidenceAnswerQualificationStatus().state).toBe('QUALIFIED');
   for (let index = 0; index < 12; index += 1) await recordNativeUnit(index, 'qa');
   expect(core.stack.db.get("SELECT COUNT(*) AS count FROM ct_context_packs WHERE evidence_answer_state = 'ANSWER'")).toEqual({ count: 12 });
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 20 });
   const programmeId = core.stack.evolution.summary().programmeId;
   if (programmeId === null) throw new Error('Evolution programme missing');
   core.stack.dataLifecycle.grantUse({
@@ -1131,6 +1131,16 @@ it('qualifies a changed Context policy and previews both QA arms across the dail
     created.evaluationId,
   );
   if (policyIdentity === undefined) throw new Error('active QA policy identity missing');
+  const selectedPolicy = core.stack.evolution.overview().policy;
+  core.stack.evolution.configure({
+    commandId: randomUUID(),
+    expectedRevision: core.stack.evolution.summary().revision,
+    mode: 'LEARNING_PAUSED',
+    remoteAttemptBudget: core.stack.evolution.summary().remoteAttemptBudget,
+  });
+  expect(core.stack.evolution.overview().policy).toEqual(selectedPolicy);
+  expect(core.stack.configurationCatalog.evolutionSettings()).toMatchObject({ canLearn: false, canUseValidated: true });
+  expect(core.stack.evolution.activeContextPolicy(Date.now())).not.toBeNull();
   const sourceRead = vi.spyOn(core.stack.sourceEvidence, 'isSourceRevisionAvailable');
   const packRead = vi.spyOn(core.stack.context, 'samePoolSourceRefs');
   expect(core.stack.evolution.snapshotContextPolicyForRun(Date.now())).toMatchObject({ evaluationId: created.evaluationId });
@@ -1147,6 +1157,12 @@ it('qualifies a changed Context policy and previews both QA arms across the dail
   expect(packRead).not.toHaveBeenCalled();
   sourceRead.mockRestore();
   packRead.mockRestore();
+  core.stack.evolution.configure({
+    commandId: randomUUID(),
+    expectedRevision: core.stack.evolution.summary().revision,
+    mode: 'BOUNDED_AUTO',
+    remoteAttemptBudget: core.stack.evolution.summary().remoteAttemptBudget,
+  });
   const productionRun = core.stack.agentRuntime.ensureNativeRun({
     turnId: 'active-qa-turn-0',
     agentRegistrationId: connection.agentRegistrationId,

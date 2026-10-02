@@ -1,3 +1,4 @@
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
@@ -38,12 +39,12 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
       }
       if (
         programme === null ||
-        !programme.enabled ||
+        !programme.canLearn ||
         programme.commandGeneration !== input.expectedCommandGeneration ||
         this.repository.openOfflineEvaluation(programme.programmeId) !== null
       )
         throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(programme.programmeId);
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (
         policy.state !== 'SUSPENDED' ||
         policy.revision !== input.expectedBaselineRevision ||
@@ -63,26 +64,6 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
         nowMs,
       });
       return result;
-    });
-  }
-
-  override configure(input: Parameters<EvolutionWork['configure']>[0]): number {
-    if (input.enabled) return super.configure(input);
-    return this.repository.transact(() => {
-      const programme = this.repository.findProgramme(this.userId);
-      if (programme !== null) {
-        const policy = this.repository.policyState(programme.programmeId);
-        const activation = this.modelRouteUserControl?.llmRoleActivation();
-        const active = this.modelRouteUserControl?.listCognitionModelProfiles().find((profile) => profile.role === 'LLM' && profile.state === 'active');
-        if (
-          (policy.activeAuthorizationId ?? policy.activeApprovalId) !== null &&
-          activation?.origin === 'EVOLUTION' &&
-          activation.activationId === (policy.activeAuthorizationId ?? policy.activeApprovalId) &&
-          active !== undefined
-        )
-          this.restoreCurrentModelRoute(policy, active.profileId, false, true);
-      }
-      return super.configure(input);
     });
   }
 
@@ -152,7 +133,7 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
   }
 
   protected override rollbackAfterRegression(programmeId: string, evaluationId: string, reasonCode: string): void {
-    const policy = this.repository.policyState(programmeId);
+    const policy = this.repository.policyState(programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.activeEvaluationId === evaluationId && this.modelRouteUserControl?.llmRoleActivation().origin === 'EVOLUTION') {
       this.reconcileInvalidModelRoute(reasonCode, true);
       return;
@@ -164,7 +145,7 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
     this.repository.transact(() => {
       const programme = this.repository.findProgramme(this.userId);
       if (programme === null) return;
-      const policy = this.repository.policyState(programme.programmeId);
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       const activation = this.modelRouteUserControl?.llmRoleActivation();
       if (
         !['ACTIVE', 'SUSPENDED'].includes(policy.state) ||
@@ -182,7 +163,8 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
       const previous = restored.forceBaseline ? null : this.validPreviousPolicy(policy);
       if (this.repository.activationCandidate(this.userId, policy.activeEvaluationId) !== null)
         this.repository.invalidateContextEvaluation(policy.activeEvaluationId, reasonCode, Date.now());
-      this.repository.rollbackContextPolicy({
+      this.repository.rollbackPolicy({
+        slot: BEHAVIOR_POLICY_SLOT,
         programmeId: programme.programmeId,
         expectedEvaluationId: policy.activeEvaluationId,
         previous,
@@ -195,8 +177,8 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
 
   approvedRetiredModelProfile(profileId: string, generation: number, credentialFingerprint: string | null): boolean {
     const programme = this.repository.findProgramme(this.userId);
-    if (programme === null || !programme.enabled) return false;
-    const policy = this.repository.policyState(programme.programmeId);
+    if (programme === null || !programme.canUseValidated) return false;
+    const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.state !== 'SUSPENDED' || policy.activeCandidateId === null || (policy.activeAuthorizationId ?? policy.activeApprovalId) === null) return false;
     const bundle = this.repository.candidateBundle(policy.activeCandidateId);
     const asset = this.repository.modelRouteAsset(policy.activeCandidateId);
@@ -223,7 +205,7 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
     if (activation === undefined || activation.origin === 'MANUAL') return true;
     const programme = this.repository.findProgramme(this.userId);
     if (programme === null) return false;
-    const policy = this.repository.policyState(programme.programmeId);
+    const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
     if (
       policy.state !== 'ACTIVE' ||
       (policy.activeAuthorizationId ?? policy.activeApprovalId) !== activation.activationId ||
@@ -282,8 +264,8 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
         if (safetyReplay.fingerprint !== fingerprint) throw new EvolutionCommandConflict();
         return JSON.parse(safetyReplay.resultJson) as { state: 'PREVIOUS' | 'BASELINE'; policyRevision: number; reasonCode: string };
       }
-      if (!programme.enabled || this.repository.commandReceipt(input.commandId) !== null) throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(programme.programmeId);
+      if (!programme.canUseValidated || this.repository.commandReceipt(input.commandId) !== null) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (!['ACTIVE', 'SUSPENDED'].includes(policy.state) || policy.activeEvaluationId === null || policy.revision !== input.expectedPolicyRevision)
         throw new EvolutionCommandConflict();
       const activeBundle =
@@ -306,7 +288,8 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
           reasonCode: 'BASELINE_CHANGED',
           nowMs,
         });
-      const state = this.repository.rollbackContextPolicy({
+      const state = this.repository.rollbackPolicy({
+        slot: BEHAVIOR_POLICY_SLOT,
         programmeId: programme.programmeId,
         expectedEvaluationId: policy.activeEvaluationId,
         previous,
@@ -459,7 +442,7 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
       }
       const bundle = BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson));
       if (behaviorPolicyDigest(bundle) !== candidate.payloadDigest) throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(candidate.programmeId);
+      const policy = this.repository.policyState(candidate.programmeId, BEHAVIOR_POLICY_SLOT);
       if (
         policy.revision !== input.expectedPolicyRevision ||
         policy.revision !== candidate.baselinePolicyRevision ||
@@ -580,7 +563,8 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
               authorizationId,
               nowMs,
             })
-          : this.repository.activateContextPolicy({
+          : this.repository.activatePolicy({
+              slot: BEHAVIOR_POLICY_SLOT,
               programmeId: candidate.programmeId,
               expectedPolicyRevision: input.expectedPolicyRevision,
               candidateId: candidate.candidateId,
@@ -679,7 +663,7 @@ export class EvolutionRouteLifecycle extends EvolutionWork {
   protected requireInheritedModelRoute(candidateId: string, profileId: string, previousApprovalId: string | null) {
     const control = this.modelRouteUserControl;
     const programme = this.repository.findProgramme(this.userId);
-    const activeEvaluationId = programme === null ? null : this.repository.policyState(programme.programmeId).activeEvaluationId;
+    const activeEvaluationId = programme === null ? null : this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT).activeEvaluationId;
     const routeId =
       activeEvaluationId !== null && this.repository.modelRouteActivationBinding(activeEvaluationId) !== null
         ? activeEvaluationId

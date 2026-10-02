@@ -1,3 +1,5 @@
+import type { EvolutionSlot } from '../../modules/evolution/evolution-slot.js';
+import { BEHAVIOR_POLICY_SLOT } from '../../modules/evolution/evolution-slot.js';
 import type { EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
 import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
 import { SqliteEvolutionRepositoryPolicy } from './evolution-repository-policy.js';
@@ -92,10 +94,10 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly dependencies: readonly EvolutionDependency[];
     readonly nowMs: number;
   }): void {
-    if (!this.settings.read().enabled) return;
+    if (!this.settings.read().canLearn) return;
     const shadow = this.currentShadow(input.programmeId);
     if (shadow === null) return;
-    const policy = this.policyState(input.programmeId);
+    const policy = this.policyState(input.programmeId, BEHAVIOR_POLICY_SLOT);
     if (
       policy.revision !== shadow.baselinePolicyRevision ||
       policy.activeCandidateId !== shadow.baselineCandidateId ||
@@ -162,7 +164,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     );
   }
 
-  policyState(programmeId: string) {
+  policyState(programmeId: string, slot: EvolutionSlot) {
     const row = this.db.get<{
       revision: number;
       state: 'BASELINE' | 'ACTIVE' | 'SUSPENDED';
@@ -182,8 +184,10 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
               (SELECT observation.state FROM ev_observations AS observation
                WHERE observation.evaluation_id = policy.active_evaluation_id
                ORDER BY observation.started_at_ms DESC LIMIT 1) AS observation_state
-         FROM ev_policy_state AS policy WHERE policy.programme_id = ?`,
+         FROM ev_policy_state AS policy WHERE policy.programme_id = ? AND policy.slot_kind = ? AND policy.slot_id = ?`,
       programmeId,
+      slot.kind,
+      slot.id,
     );
     if (row === undefined) throw new Error('EVOLUTION_POLICY_STATE_MISSING');
     return {
@@ -203,7 +207,9 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     };
   }
 
-  activateContextPolicy(input: {
+  activatePolicy(input: {
+    readonly slot: EvolutionSlot;
+    readonly problemClass?: string;
     readonly programmeId: string;
     readonly expectedPolicyRevision: number;
     readonly candidateId: string;
@@ -214,7 +220,31 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly authorizationId: string;
     readonly nowMs: number;
   }): number {
-    const prior = this.policyState(input.programmeId);
+    if (input.slot.kind === 'TASK_CAPABILITY') {
+      if (input.problemClass === undefined) throw new Error('CAPABILITY_ACTIVATION_CLASS_REQUIRED');
+      const primary = this.db.get<{ slot_id: string }>(
+        `SELECT slot_id FROM ev_policy_state WHERE programme_id = ? AND slot_kind = 'TASK_CAPABILITY'
+         AND state = 'ACTIVE' AND json_extract(owner_commit_refs_json,'$.problemClass') = ?`,
+        input.programmeId,
+        input.problemClass,
+      );
+      if (primary !== undefined && primary.slot_id !== input.slot.id) throw new Error('CAPABILITY_ACTIVATION_PRIMARY_CONFLICT');
+      const activeCount = this.db.get<{ count: number }>(
+        `SELECT count(*) AS count FROM ev_policy_state WHERE programme_id = ? AND slot_kind = 'TASK_CAPABILITY'
+         AND state = 'ACTIVE' AND slot_id <> ?`,
+        input.programmeId,
+        input.slot.id,
+      )!.count;
+      if (activeCount >= 12) throw new Error('CAPABILITY_ACTIVATION_CAPACITY');
+      this.db.run(
+        `INSERT OR IGNORE INTO ev_policy_state (programme_id,slot_kind,slot_id,updated_at_ms)
+        VALUES (?, 'TASK_CAPABILITY', ?, ?)`,
+        input.programmeId,
+        input.slot.id,
+        input.nowMs,
+      );
+    }
+    const prior = this.policyState(input.programmeId, input.slot);
     if (prior.revision !== input.expectedPolicyRevision) throw new Error('EVOLUTION_POLICY_CONFLICT');
     const nudge = this.hasNudgeLineage(input.candidateId);
     const changed = this.db.run(
@@ -222,7 +252,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
          active_candidate_id = ?, active_evaluation_id = ?, active_approval_id = ?, active_authorization_id = ?,
          previous_candidate_id = ?, previous_evaluation_id = ?, previous_approval_id = ?, previous_authorization_id = ?,
          owner_commit_refs_json = ?, reason_code = NULL, updated_at_ms = ?
-       WHERE programme_id = ? AND revision = ?`,
+       WHERE slot_kind = ? AND slot_id = ? AND programme_id = ? AND revision = ?`,
       input.candidateId,
       input.evaluationId,
       input.approvalId,
@@ -231,25 +261,32 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       prior.state === 'ACTIVE' ? prior.activeEvaluationId : null,
       prior.state === 'ACTIVE' ? prior.activeApprovalId : null,
       prior.state === 'ACTIVE' ? prior.activeAuthorizationId : null,
-      JSON.stringify({ contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) }),
+      JSON.stringify(
+        input.slot.kind === 'TASK_CAPABILITY'
+          ? { problemClass: input.problemClass }
+          : { contextEvaluationId: input.contextQaEvaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) },
+      ),
       input.nowMs,
+      input.slot.kind,
+      input.slot.id,
       input.programmeId,
       input.expectedPolicyRevision,
     );
     if (changed.changes !== 1) throw new Error('EVOLUTION_POLICY_CONFLICT');
-    this.db.run(
-      `INSERT INTO ev_observations (
+    if (input.slot.kind === 'BEHAVIOR_POLICY')
+      this.db.run(
+        `INSERT INTO ev_observations (
          observation_id, evaluation_id, candidate_id, kind, state, started_at_ms, ends_at_ms, cg_terminal_cursor,
          nudge_state, nudge_ends_at_ms
        ) VALUES (?, ?, ?, 'ACTIVE', 'OBSERVING', ?, ?, (SELECT last_seq FROM cg_terminal_sequence WHERE id = 1), ?, ?)`,
-      input.approvalId,
-      input.evaluationId,
-      input.candidateId,
-      input.nowMs,
-      input.nowMs + 14 * 86_400_000,
-      nudge ? 'OBSERVING' : null,
-      nudge ? input.nowMs + 30 * 86_400_000 : null,
-    );
+        input.approvalId,
+        input.evaluationId,
+        input.candidateId,
+        input.nowMs,
+        input.nowMs + 14 * 86_400_000,
+        nudge ? 'OBSERVING' : null,
+        nudge ? input.nowMs + 30 * 86_400_000 : null,
+      );
     return prior.revision + 1;
   }
 
@@ -263,14 +300,14 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     readonly modelRoute?: { readonly profileId: string; readonly generation: number; readonly activationRevision: number };
     readonly nowMs: number;
   }): number {
-    const prior = this.policyState(input.programmeId);
+    const prior = this.policyState(input.programmeId, BEHAVIOR_POLICY_SLOT);
     if (prior.state === 'SUSPENDED' || prior.revision !== input.expectedPolicyRevision) throw new Error('EVOLUTION_POLICY_CONFLICT');
     const changed = this.db.run(
       `UPDATE ev_policy_state SET revision = revision + 1, state = 'ACTIVE',
          active_candidate_id = ?, active_evaluation_id = ?, active_approval_id = NULL, active_authorization_id = ?,
          previous_candidate_id = ?, previous_evaluation_id = ?, previous_approval_id = ?, previous_authorization_id = ?,
          owner_commit_refs_json = ?, reason_code = NULL, updated_at_ms = ?
-       WHERE programme_id = ? AND revision = ? AND state IN ('BASELINE', 'ACTIVE')`,
+       WHERE slot_kind = 'BEHAVIOR_POLICY' AND slot_id = 'default' AND programme_id = ? AND revision = ? AND state IN ('BASELINE', 'ACTIVE')`,
       input.candidateId,
       input.evaluationId,
       input.authorizationId,
@@ -327,7 +364,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
       `UPDATE ev_policy_state SET revision = revision + 1,
          active_evaluation_id = ?, active_approval_id = ?, active_authorization_id = ?, owner_commit_refs_json = ?,
          reason_code = NULL, updated_at_ms = ?
-       WHERE programme_id = ? AND revision = ? AND state = 'ACTIVE'
+       WHERE slot_kind = 'BEHAVIOR_POLICY' AND slot_id = 'default' AND programme_id = ? AND revision = ? AND state = 'ACTIVE'
          AND active_candidate_id = ? AND active_evaluation_id = ?`,
       input.evaluationId,
       input.approvalId,
@@ -366,7 +403,8 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     const changed = this.db.run(
       `UPDATE ev_policy_state SET state = 'SUSPENDED', revision = revision + 1,
          reason_code = ?, updated_at_ms = ?
-       WHERE programme_id = ? AND active_evaluation_id = ? AND revision = ? AND state = 'ACTIVE'`,
+       WHERE slot_kind = 'BEHAVIOR_POLICY' AND slot_id = 'default' AND programme_id = ? AND active_evaluation_id = ? AND revision = ?
+         AND state = 'ACTIVE'`,
       input.reasonCode,
       input.nowMs,
       input.programmeId,
@@ -395,7 +433,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
     const changed = this.db.run(
       `UPDATE ev_policy_state SET state = 'ACTIVE', revision = revision + 1,
          active_approval_id = ?, active_authorization_id = ?, reason_code = NULL, updated_at_ms = ?
-       WHERE programme_id = ? AND active_evaluation_id = ? AND active_candidate_id = ?
+       WHERE slot_kind = 'BEHAVIOR_POLICY' AND slot_id = 'default' AND programme_id = ? AND active_evaluation_id = ? AND active_candidate_id = ?
          AND revision = ? AND state = 'SUSPENDED' AND reason_code = 'QA_QUALIFICATION_EXPIRED'`,
       input.approvalId,
       input.authorizationId,
@@ -420,7 +458,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
   }
 
   activeBehaviorPolicy(userId: string, nowMs: number) {
-    if (!this.settings.read().enabled) return null;
+    if (!this.settings.read().canUseValidated) return null;
     const row = this.db.get<{
       candidateId: string;
       evaluationId: string;
@@ -464,7 +502,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
            AND authorization.evaluation_id = evaluation.evaluation_id
            AND authorization.payload_digest = candidate.payload_digest
        JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
-       WHERE programme.user_id = ? AND policy.state = 'ACTIVE'
+       WHERE programme.user_id = ? AND policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.state = 'ACTIVE'
          AND evaluation.state = 'PASS' AND evaluation.restore_epoch = schema.restore_epoch
          AND evaluation.valid_until_ms > ?`,
       userId,
@@ -513,7 +551,7 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
   }
 
   frozenBehaviorPolicy(userId: string, candidateId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number) {
-    if (!this.settings.read().enabled) return null;
+    if (!this.settings.read().canUseValidated) return null;
     const row = this.db.get<{ bundleJson: string }>(
       `SELECT candidate.bundle_json AS bundleJson
        FROM ev_evaluations AS evaluation
@@ -537,15 +575,16 @@ export class SqliteEvolutionRepositoryPolicyState extends SqliteEvolutionReposit
   }
 
   contextPolicyTokenValid(userId: string, evaluationId: string, validityGeneration: number, payloadDigest: string, nowMs: number): boolean {
-    if (!this.settings.read().enabled) return false;
+    if (!this.settings.read().canUseValidated) return false;
     return (
       this.db.get<{ count: number }>(
         `SELECT COUNT(*) AS count FROM ev_evaluations AS evaluation
        JOIN ev_candidates AS candidate ON candidate.candidate_id = evaluation.candidate_id
        JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id
-       JOIN ev_policy_state AS policy ON policy.programme_id = programme.programme_id
+       JOIN ev_policy_state AS policy ON policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.programme_id =
+         programme.programme_id
        JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
-       WHERE programme.user_id = ? AND policy.state = 'ACTIVE'
+       WHERE programme.user_id = ? AND policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.state = 'ACTIVE'
          AND evaluation.evaluation_id = ? AND evaluation.state = 'PASS'
          AND evaluation.validity_generation = ? AND candidate.payload_digest = ?
          AND evaluation.restore_epoch = schema.restore_epoch AND evaluation.valid_until_ms > ?`,

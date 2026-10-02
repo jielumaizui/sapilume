@@ -723,6 +723,7 @@ export class EvolutionModelWork extends EvolutionGuidanceEvaluationWork implemen
             claimToken: claim.claimToken,
             unitKey,
             arm,
+            ownerKind: 'EV_WORK',
             callKind,
             roundNo: 1,
             ordinal,

@@ -51,7 +51,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
   }
 
   workClaimCurrent(workId: string, claimToken: string, nowMs: number): boolean {
-    if (!this.settings.read().enabled) return false;
+    if (!this.settings.read().canLearn) return false;
     return (
       this.db.get<{ count: number }>(
         `SELECT COUNT(*) AS count FROM ev_work AS work
@@ -59,15 +59,20 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
        LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = work.learning_attempt_id
        JOIN ev_programme AS programme ON programme.programme_id = COALESCE(evaluation.programme_id, learning.programme_id)
        WHERE work.work_id = ? AND work.state = 'CLAIMED' AND work.claim_token = ?
-         AND work.lease_until_ms > ? AND (work.kind = 'CAPABILITY_BUILD' OR evaluation.valid_until_ms > ?) AND
+         AND work.lease_until_ms > ? AND ((work.kind = 'CAPABILITY_BUILD' AND (learning.evaluation_id IS NULL OR EXISTS (
+           SELECT 1 FROM ev_evaluations AS capability_evaluation WHERE capability_evaluation.evaluation_id = learning.evaluation_id
+             AND capability_evaluation.valid_until_ms > ? AND capability_evaluation.state = 'PROPOSING')))
+           OR (work.kind != 'CAPABILITY_BUILD' AND evaluation.valid_until_ms > ?)) AND
            ((work.kind = 'CAPABILITY_BUILD' AND learning.state = 'BUILDING') OR
             (work.kind = 'PROPOSAL' AND evaluation.mode = 'OFFLINE' AND evaluation.state = 'PROPOSING') OR
             (work.kind = 'EVALUATION' AND evaluation.mode = 'OFFLINE' AND evaluation.state = 'QUEUED') OR
             (evaluation.mode = 'SHADOW' AND evaluation.state = 'AWAITING_JUDGMENT'))
-         AND COALESCE(evaluation.restore_epoch, learning.restore_epoch) = (SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1)
+         AND COALESCE(evaluation.restore_epoch, learning.restore_epoch) = (SELECT restore_epoch FROM sl_schema_metadata WHERE
+           metadata_id = 1)
          AND (work.kind = 'CAPABILITY_BUILD' OR evaluation.mode <> 'SHADOW' OR EXISTS (
            SELECT 1 FROM ev_observations AS observation
-           JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
+           JOIN ev_policy_state AS policy ON policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND
+             policy.programme_id = evaluation.programme_id
            WHERE observation.evaluation_id = evaluation.evaluation_id
              AND observation.kind = 'SHADOW' AND observation.state = 'OBSERVING'
              AND observation.ends_at_ms > ? AND policy.revision = observation.baseline_policy_revision
@@ -75,6 +80,7 @@ export class SqliteEvolutionRepositoryGuidance extends SqliteEvolutionRepository
              AND policy.active_evaluation_id IS observation.baseline_evaluation_id))`,
         workId,
         claimToken,
+        nowMs,
         nowMs,
         nowMs,
         nowMs,

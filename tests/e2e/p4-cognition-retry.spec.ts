@@ -155,7 +155,7 @@ test('approves a retry cap from real CG failures in the browser and uses it on t
       });
       await waitForCommand(key, failure ? 'FAILED' : 'SAVED');
     }
-    running.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    running.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = running.stack.evolution.summary().programmeId;
     if (programmeId === null) throw new Error('improvement programme missing');
     for (const sourceId of sources)

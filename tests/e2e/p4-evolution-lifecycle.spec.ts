@@ -130,7 +130,7 @@ test('judges and approves a real Context candidate in the browser, then the next
       userId,
       scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
     });
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = core.stack.evolution.summary().programmeId;
     if (programmeId === null) throw new Error('Evolution programme missing');
     core.stack.dataLifecycle.grantUse({

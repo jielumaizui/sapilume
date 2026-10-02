@@ -1,3 +1,4 @@
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { randomUUID } from 'node:crypto';
 import type { CognitionFailureTrace } from '../cognition/cognition-failure-trace.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
@@ -325,7 +326,7 @@ export class EvolutionCognitionDiscovery extends EvolutionPolicyRollback {
     const currentProfile = this.currentCognitionModelIdentity?.();
     if (currentProfile === null || currentProfile === undefined) return null;
     const profileBindingDigest = cognitionRetryProfileDigest(currentProfile);
-    const policy = this.repository.policyState(programme.programmeId);
+    const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.state === 'SUSPENDED') return null;
     const active = policy.state === 'ACTIVE' ? this.repository.activeBehaviorPolicy(this.userId, nowMs) : null;
     if (policy.state === 'ACTIVE' && active === null) return null;
@@ -415,7 +416,7 @@ export class EvolutionCognitionDiscovery extends EvolutionPolicyRollback {
     if (this.repository.openOfflineEvaluation(programme.programmeId) !== null) return null;
     const currentProfile = this.currentCognitionModelIdentity?.();
     if (currentProfile === null || currentProfile === undefined || this.cognition === undefined) return null;
-    const policy = this.repository.policyState(programme.programmeId);
+    const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.state === 'SUSPENDED') return null;
     const active = policy.state === 'ACTIVE' ? this.repository.activeBehaviorPolicy(this.userId, nowMs) : null;
     if (policy.state === 'ACTIVE' && active === null) return null;

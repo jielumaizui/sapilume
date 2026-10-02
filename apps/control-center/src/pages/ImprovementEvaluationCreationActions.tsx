@@ -19,7 +19,7 @@ function evaluationCreateCommand(
     | 'SAPILUME_LLM_ROUTE_V1'
     | 'IMPROVEMENT_NUDGE_V1' = 'CONTEXT_SELECTION_V1',
 ): EvolutionEvaluationCreateCommand | null {
-  if (!overview?.enabled || overview.policy === null) return null;
+  if (!overview?.canLearn || overview.policy === null) return null;
   const common = {
     commandId: crypto.randomUUID(),
     inputScope,
@@ -116,7 +116,7 @@ export function EvaluationCreationActions({
   };
 
   const createRouteEvaluation = (profileId: string) => {
-    if (!overview?.enabled || overview.policy === null) return;
+    if (!overview?.canLearn || overview.policy === null) return;
     const requested: EvolutionEvaluationCreateCommand = {
       commandId: crypto.randomUUID(),
       intent: 'NEW_CANDIDATE',
@@ -140,7 +140,7 @@ export function EvaluationCreationActions({
   };
 
   const requalifyRoute = (candidateId: string) => {
-    if (!overview?.enabled || overview.policy === null) return;
+    if (!overview?.canLearn || overview.policy === null) return;
     const requested: EvolutionEvaluationCreateCommand = {
       commandId: crypto.randomUUID(),
       intent: 'REQUALIFY_SUSPENDED',
@@ -159,7 +159,7 @@ export function EvaluationCreationActions({
     });
   };
 
-  if (!overview?.enabled || overview.policy === null) return null;
+  if (!overview?.canLearn || overview.policy === null) return null;
   return (
     <>
       {routeLoadError ? <p role="alert">{label('loadError')}</p> : null}

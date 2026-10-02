@@ -1,3 +1,6 @@
+import type { EvolutionCapabilityRepository } from './evolution-capability-contract.js';
+import type { EvolutionSlot } from './evolution-slot.js';
+import type { AutonomyMode } from '../user-control/autonomy-policy.js';
 import type { ContextSelectionPolicy } from '../context/context-contract.js';
 import type { BehaviorPolicyBundle } from './behavior-policy.js';
 import type { CognitionRetryObservation } from './cognition-retry-comparison.js';
@@ -14,7 +17,9 @@ export type { EvolutionDependency, FrozenContextEvaluationUnit } from './evoluti
 
 export interface EvolutionProgramme {
   readonly programmeId: string;
-  readonly enabled: boolean;
+  readonly canLearn: boolean;
+  readonly canUseValidated: boolean;
+  readonly mode: AutonomyMode;
   readonly revision: number;
   readonly commandGeneration: number;
   readonly dailyRemoteAttemptBudget: number;
@@ -27,7 +32,8 @@ export interface EvolutionProgramme {
 }
 
 export interface EvolutionRepository
-  extends EvolutionRetryRepository,
+  extends EvolutionCapabilityRepository,
+    EvolutionRetryRepository,
     EvolutionGuidanceShadowRepository,
     EvolutionModelRouteRepository,
     EvolutionNudgeRepository,
@@ -179,7 +185,10 @@ export interface EvolutionRepository
   cancelShadow(input: { readonly programmeId: string; readonly shadowId: string; readonly reasonCode: string; readonly nowMs: number }): boolean;
   settleDueShadows(programmeId: string, nowMs: number): number;
   evaluationDependencies(evaluationId: string): readonly EvolutionDependency[];
-  policyState(programmeId: string): {
+  policyState(
+    programmeId: string,
+    slot: EvolutionSlot,
+  ): {
     readonly revision: number;
     readonly state: 'BASELINE' | 'ACTIVE' | 'SUSPENDED';
     readonly activeCandidateId: string | null;
@@ -194,7 +203,9 @@ export interface EvolutionRepository
     readonly reasonCode: string | null;
     readonly updatedAtMs: number;
   };
-  activateContextPolicy(input: {
+  activatePolicy(input: {
+    readonly slot: EvolutionSlot;
+    readonly problemClass?: string;
     readonly programmeId: string;
     readonly expectedPolicyRevision: number;
     readonly candidateId: string;
@@ -307,7 +318,9 @@ export interface EvolutionRepository
     readonly resultJson: string;
   }): void;
   invalidateContextForPolicyChange(programmeId: string, reasonCode: 'QA_POLICY_CHANGED' | 'CONTEXT_CONFIGURATION_CHANGED', nowMs: number): number;
-  rollbackContextPolicy(input: {
+  rollbackPolicy(input: {
+    readonly slot: EvolutionSlot;
+    readonly problemClass?: string;
     readonly programmeId: string;
     readonly expectedEvaluationId: string;
     readonly previous: {
@@ -326,7 +339,7 @@ export interface EvolutionRepository
     unitId: string,
   ): {
     readonly programmeId: string;
-    readonly enabled: boolean;
+    readonly canLearn: boolean;
     readonly evaluationRevision: number;
     readonly validityGeneration: number;
     readonly validUntilMs: number;
@@ -341,7 +354,7 @@ export interface EvolutionRepository
     unitId: string,
   ): {
     readonly programmeId: string;
-    readonly enabled: boolean;
+    readonly canLearn: boolean;
     readonly evaluationRevision: number;
     readonly validityGeneration: number;
     readonly validUntilMs: number;
@@ -710,7 +723,7 @@ export interface EvolutionRepository
   configureProgramme(input: {
     programmeId: string;
     expectedRevision: number;
-    enabled: boolean;
+    canLearn: boolean;
     safetyCommandId: string | null;
     safetyFingerprint: string | null;
     nowMs: number;
@@ -725,6 +738,7 @@ export interface EvolutionRepository
     kind:
       | 'CONFIGURE'
       | 'ACTIVATE'
+      | 'CAPABILITY_ACTIVATE'
       | 'SHADOW_START'
       | 'SHADOW_CANCEL'
       | 'REQUALIFY'

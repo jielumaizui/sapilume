@@ -1,5 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { canonicalJson } from '../../support/canonical-json.js';
 import { runBoundedChildProcess } from '../../composition/bounded-child-process.js';
 import type { PureJsonExecutionInput, PureJsonExecutionResult } from '../../modules/action/pure-computation.js';
 import { capabilityRuntimeEntrypoint } from '../../composition/paths.js';
@@ -27,7 +30,18 @@ export async function readCapabilityChildRss(pid: number, signal: AbortSignal): 
   return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : null;
 }
 
+export function capabilityRuntimeFingerprint(): string {
+  const hash = createHash('sha256').update(canonicalJson(pureJsonLimits));
+  for (const path of [fileURLToPath(import.meta.url), capabilityRuntimeEntrypoint, join(dirname(capabilityRuntimeEntrypoint), 'quickjs.wasm')])
+    hash.update(readFileSync(path));
+  return hash.digest('hex');
+}
+
 export class QuickJsCapabilityRuntime {
+  fingerprint(): string {
+    return capabilityRuntimeFingerprint();
+  }
+
   private active: { executionId: string; controller: AbortController; completion: Promise<PureJsonExecutionResult> } | null = null;
   private closed = false;
   private terminationUnconfirmed = false;

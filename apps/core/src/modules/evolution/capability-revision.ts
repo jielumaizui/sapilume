@@ -180,10 +180,25 @@ function validView(view: ResultViewSpec, schema: JsonSchemaSubset): boolean {
 const NodeId = z.number().int().min(1).max(12);
 const ProgramId = z.string().regex(/^[a-z][a-z0-9_]{0,47}$/u);
 const ComputeInput = z.object({ nodeId: NodeId }).strict();
+export const CapabilityDependencyRefSchema = z
+  .object({ capabilityId: z.string().uuid(), revisionId: z.string().uuid(), digest: z.string().regex(/^[a-f0-9]{64}$/u) })
+  .strict();
+export type CapabilityDependencyRef = z.infer<typeof CapabilityDependencyRefSchema>;
+
 const WorkflowNodeSchema = z.discriminatedUnion('kind', [
   z.object({ nodeId: NodeId, kind: z.literal('read_evidence'), next: NodeId }).strict(),
   z
     .object({ nodeId: NodeId, kind: z.literal('compute'), programId: ProgramId, input: ComputeInput, outputSchema: JsonSchemaSubsetSchema, next: NodeId })
+    .strict(),
+  z
+    .object({
+      nodeId: NodeId,
+      kind: z.literal('invoke_capability'),
+      dependencyRevisionId: z.string().uuid(),
+      input: ComputeInput,
+      outputSchema: JsonSchemaSubsetSchema,
+      next: NodeId,
+    })
     .strict(),
   z.object({ nodeId: NodeId, kind: z.literal('emit_result'), input: ComputeInput, next: z.null() }).strict(),
 ]);
@@ -197,6 +212,7 @@ export const GeneratedCapabilitySpecSchema = z
       .object({ requiredInputs: z.array(Label).max(12), conditions: z.array(z.string().max(400)).max(12), exclusions: z.array(z.string().max(400)).max(12) })
       .strict(),
     workflow: z.array(WorkflowNodeSchema).min(3).max(12),
+    dependencies: z.array(CapabilityDependencyRefSchema).min(1).max(12).optional(),
     programs: z
       .array(
         z
@@ -210,7 +226,6 @@ export const GeneratedCapabilitySpecSchema = z
           })
           .strict(),
       )
-      .min(1)
       .max(4),
     view: ResultViewSpecSchema,
     changeExplanation: z.string().min(1).max(1600),
@@ -219,7 +234,9 @@ export const GeneratedCapabilitySpecSchema = z
   .superRefine((spec, context) => {
     const ids = new Set(spec.programs.map(({ programId }) => programId));
     const used = new Set<string>();
-    let valid = ids.size === spec.programs.length && validView(spec.view, spec.outputSchema);
+    const dependencies = new Map((spec.dependencies ?? []).map((ref) => [ref.revisionId, ref]));
+    const invoked = new Set<string>();
+    let valid = ids.size === spec.programs.length && dependencies.size === (spec.dependencies?.length ?? 0) && validView(spec.view, spec.outputSchema);
     for (let index = 0; index < spec.workflow.length; index += 1) {
       const node = spec.workflow[index]!;
       const last = index === spec.workflow.length - 1;
@@ -236,9 +253,13 @@ export const GeneratedCapabilitySpecSchema = z
         if (!ids.has(node.programId)) valid = false;
         used.add(node.programId);
       }
-      if (node.kind === 'emit_result' && spec.workflow[node.input.nodeId - 1]?.kind !== 'compute') valid = false;
+      if (node.kind === 'invoke_capability') {
+        if (!dependencies.has(node.dependencyRevisionId)) valid = false;
+        invoked.add(node.dependencyRevisionId);
+      }
+      if (node.kind === 'emit_result' && !['compute', 'invoke_capability'].includes(spec.workflow[node.input.nodeId - 1]?.kind ?? '')) valid = false;
     }
-    if (spec.workflow[0]?.kind !== 'read_evidence' || used.size !== ids.size) valid = false;
+    if (spec.workflow[0]?.kind !== 'read_evidence' || used.size !== ids.size || invoked.size !== dependencies.size) valid = false;
     if (!valid || Buffer.byteLength(canonicalJson(spec)) > 256 * 1024)
       context.addIssue({ code: 'custom', message: 'capability graph, schema, programme or view binding invalid' });
   });

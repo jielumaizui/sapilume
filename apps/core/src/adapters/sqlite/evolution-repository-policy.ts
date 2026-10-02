@@ -1,3 +1,6 @@
+import type { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
+import { capabilityContentPinnedSql } from './capability-content-pins.js';
 import type { EvolutionDependency } from '../../modules/evolution/evolution-persistence-contract.js';
 import { BehaviorPolicyBundleSchema, behaviorPolicyDigest, type BehaviorPolicyBundle } from '../../modules/evolution/behavior-policy.js';
 import type { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
@@ -13,6 +16,7 @@ export class SqliteEvolutionRepositoryPolicy {
   constructor(
     protected readonly db: SqliteDatabase,
     protected readonly settings: EvolutionConfiguration,
+    protected readonly capabilityEvidence: SourceEvidence | null = null,
   ) {}
 
   reserveCandidateSlot(): void {
@@ -24,7 +28,7 @@ export class SqliteEvolutionRepositoryPolicy {
   }
 
   protected reserveEvaluationSlot(): void {
-    const count = this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_evaluations')?.count ?? 0;
+    const count = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM ev_evaluations WHERE retention_class = 'MATERIALIZED'")?.count ?? 0;
     if (count >= 100) throw new EvolutionCapacityExceeded('EVOLUTION_EVALUATION_CAPACITY');
   }
 
@@ -34,13 +38,15 @@ export class SqliteEvolutionRepositoryPolicy {
 
   reclaimEvaluationHistoryQuantum(limit: number, userRequested = false): 'SPACE' | 'PROGRESS' | 'BLOCKED' {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new Error('EVOLUTION_CLEANUP_QUANTUM_INVALID');
-    const count = this.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_evaluations')?.count ?? 0;
-    if (count === 0 || (!userRequested && count < 100)) return 'SPACE';
-    const oldest = this.db.get<{ evaluation_id: string; candidate_id: string | null }>(
-      `SELECT evaluation.evaluation_id, evaluation.candidate_id FROM ev_evaluations AS evaluation
-       WHERE evaluation.state IN ('NO_CANDIDATE', 'PASS', 'FAIL', 'INSUFFICIENT', 'INVALIDATED', 'CANCELLED')
+    return this.transact(() => {
+      const count = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM ev_evaluations WHERE retention_class = 'MATERIALIZED'")?.count ?? 0;
+      if (count === 0 || (!userRequested && count < 100)) return 'SPACE';
+      const oldest = this.db.get<{ evaluation_id: string; candidate_id: string | null }>(
+        `SELECT evaluation.evaluation_id, evaluation.candidate_id FROM ev_evaluations AS evaluation
+       WHERE evaluation.retention_class = 'MATERIALIZED' AND evaluation.state IN ('NO_CANDIDATE', 'PASS', 'FAIL', 'INSUFFICIENT', 'INVALIDATED', 'CANCELLED')
          AND NOT EXISTS (SELECT 1 FROM ev_policy_state AS policy
            WHERE policy.active_evaluation_id = evaluation.evaluation_id OR policy.previous_evaluation_id = evaluation.evaluation_id)
+         AND NOT (${capabilityContentPinnedSql('evaluation.candidate_id')})
          AND NOT EXISTS (SELECT 1 FROM ar_run_coordination_records AS run
            WHERE run.state = 'OPEN' AND run.policy_evaluation_id = evaluation.evaluation_id)
          AND NOT EXISTS (SELECT 1 FROM ev_observations AS observation
@@ -56,8 +62,10 @@ export class SqliteEvolutionRepositoryPolicy {
          AND (evaluation.candidate_id IS NULL OR (
            NOT EXISTS (SELECT 1 FROM ev_evaluations AS other
              WHERE other.evaluation_id != evaluation.evaluation_id
-               AND (other.candidate_id = evaluation.candidate_id OR other.baseline_candidate_id = evaluation.candidate_id))
-           AND NOT EXISTS (SELECT 1 FROM ev_candidates AS child WHERE child.parent_candidate_id = evaluation.candidate_id)
+               AND (other.candidate_id = evaluation.candidate_id OR other.baseline_candidate_id = evaluation.candidate_id)
+               AND (evaluation.target != 'TASK_CAPABILITY_V1' OR other.state IN ('PROPOSING','QUEUED','RUNNING','AWAITING_JUDGMENT')))
+           AND NOT EXISTS (SELECT 1 FROM ev_candidates AS child WHERE child.parent_candidate_id = evaluation.candidate_id
+             AND evaluation.target != 'TASK_CAPABILITY_V1')
            AND NOT EXISTS (SELECT 1 FROM ev_policy_state AS policy
              WHERE policy.active_candidate_id = evaluation.candidate_id OR policy.previous_candidate_id = evaluation.candidate_id)
            AND NOT EXISTS (SELECT 1 FROM ar_run_coordination_records AS run
@@ -70,57 +78,83 @@ export class SqliteEvolutionRepositoryPolicy {
                AND (observation.candidate_id = evaluation.candidate_id OR observation.baseline_candidate_id = evaluation.candidate_id))
          ))
        ORDER BY evaluation.created_at_ms, evaluation.evaluation_id LIMIT 1`,
-    );
-    if (oldest === undefined) return 'BLOCKED';
-    const evaluationId = oldest.evaluation_id;
-    this.db.run(
-      `UPDATE ev_evaluations SET state = 'INVALIDATED', validity_generation = validity_generation + 1,
+      );
+      if (oldest === undefined) return 'BLOCKED';
+      const evaluationId = oldest.evaluation_id;
+      this.db.run(
+        `UPDATE ev_evaluations SET state = 'INVALIDATED', validity_generation = validity_generation + 1,
          result_json = '{"reasonCode":"HISTORY_CAPACITY_CLEANUP"}', revision = revision + 1
        WHERE evaluation_id = ? AND state != 'INVALIDATED'`,
-      evaluationId,
-    );
-    let remaining = limit;
-    const deleteBatch = (table: string, where: string, ...parameters: (string | null)[]) => {
-      if (remaining === 0) return false;
-      const deleted = this.db.run(
-        `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} ORDER BY rowid LIMIT ?)`,
-        ...parameters,
-        remaining,
-      ).changes;
-      remaining -= deleted;
-      if (table === 'ev_command_receipts' && deleted > 0) {
-        const programmeId = this.db.get<{ programme_id: string }>(
-          'SELECT programme_id FROM ev_evaluations WHERE evaluation_id = ?',
-          evaluationId,
-        )?.programme_id;
-        if (programmeId !== undefined) this.advanceCommandGeneration(programmeId);
-      }
-      return this.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...parameters)?.count === 0;
-    };
-    if (!deleteBatch('ev_observation_units', 'observation_id IN (SELECT observation_id FROM ev_observations WHERE evaluation_id = ?)', evaluationId))
-      return 'PROGRESS';
-    if (!deleteBatch('ev_observations', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
-    if (
-      !deleteBatch(
-        'ev_command_receipts',
-        `(result_ref IN (?, ?) OR command_id IN (SELECT command_id FROM uc_behavior_approvals WHERE evaluation_id = ?)
+        evaluationId,
+      );
+      let remaining = limit;
+      const deleteBatch = (table: string, where: string, ...parameters: (string | null)[]) => {
+        if (remaining === 0) return false;
+        const deleted = this.db.run(
+          `DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} ORDER BY rowid LIMIT ?)`,
+          ...parameters,
+          remaining,
+        ).changes;
+        remaining -= deleted;
+        if (table === 'ev_command_receipts' && deleted > 0) {
+          const programmeId = this.db.get<{ programme_id: string }>(
+            'SELECT programme_id FROM ev_evaluations WHERE evaluation_id = ?',
+            evaluationId,
+          )?.programme_id;
+          if (programmeId !== undefined) this.advanceCommandGeneration(programmeId);
+        }
+        return this.db.get<{ count: number }>(`SELECT COUNT(*) AS count FROM ${table} WHERE ${where}`, ...parameters)?.count === 0;
+      };
+      if (!deleteBatch('ev_observation_units', 'observation_id IN (SELECT observation_id FROM ev_observations WHERE evaluation_id = ?)', evaluationId))
+        return 'PROGRESS';
+      if (!deleteBatch('ev_observations', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
+      if (
+        !deleteBatch(
+          'ev_command_receipts',
+          `(result_ref IN (?, ?) OR command_id IN (SELECT command_id FROM uc_behavior_approvals WHERE evaluation_id = ?)
           OR CASE WHEN kind = 'EVALUATION_CREATE' THEN json_extract(result_ref, '$.evaluationId') = ? ELSE 0 END)`,
-        evaluationId,
-        oldest.candidate_id,
-        evaluationId,
-        evaluationId,
+          evaluationId,
+          oldest.candidate_id,
+          evaluationId,
+          evaluationId,
+        )
       )
-    )
-      return 'PROGRESS';
-    if (!deleteBatch('uc_behavior_activation_authorizations', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
-    if (!deleteBatch('uc_behavior_approvals', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
-    if (!deleteBatch('ev_work', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
-    if (!deleteBatch('ev_dependencies', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
-    if (!deleteBatch('ev_evaluation_units', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
-    if (remaining < (oldest.candidate_id === null ? 1 : 2)) return 'PROGRESS';
-    this.db.run('DELETE FROM ev_evaluations WHERE evaluation_id = ?', evaluationId);
-    if (oldest.candidate_id !== null) this.db.run('DELETE FROM ev_candidates WHERE candidate_id = ?', oldest.candidate_id);
-    return 'SPACE';
+        return 'PROGRESS';
+      if (!deleteBatch('uc_behavior_activation_authorizations', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
+      if (!deleteBatch('uc_behavior_approvals', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
+      if (!deleteBatch('ev_work', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
+      if (!deleteBatch('ev_dependencies', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
+      if (!deleteBatch('ev_evaluation_units', 'evaluation_id = ?', evaluationId)) return 'PROGRESS';
+      const protocol = this.db.get('SELECT 1 FROM ev_capability_protocols WHERE evaluation_id = ?', evaluationId);
+      if (protocol !== undefined) {
+        if (remaining === 0) return 'PROGRESS';
+        const cleanup = clearCapabilityEvaluationContent(this.db, evaluationId, 'HISTORY_CAPACITY_CLEANUP', remaining);
+        if (!cleanup.done) return 'PROGRESS';
+        remaining = cleanup.remaining;
+        if (remaining < (oldest.candidate_id === null ? 2 : 4)) return 'PROGRESS';
+        if (oldest.candidate_id !== null) {
+          this.db.run(
+            "UPDATE ev_capability_bodies SET manifest_json = NULL, content_state = 'CLEARED' WHERE candidate_id = ? AND content_state = 'AVAILABLE'",
+            oldest.candidate_id,
+          );
+          this.db.run(
+            "UPDATE ev_learning_attempts SET explanation = NULL, state = 'INVALIDATED', reason_code = 'HISTORY_CAPACITY_CLEANUP' WHERE candidate_id = ?",
+            oldest.candidate_id,
+          );
+        }
+        this.db.run(
+          `UPDATE ev_evaluations SET retention_class = 'IDENTITY_ONLY', state = 'INVALIDATED', candidate_id = NULL,
+           baseline_candidate_id = NULL, result_json = NULL, activation_precondition_json = '{}',
+           execution_binding_json = '{}', input_validity_json = '{}' WHERE evaluation_id = ?`,
+          evaluationId,
+        );
+        return 'SPACE';
+      }
+      if (remaining < (oldest.candidate_id === null ? 1 : 2)) return 'PROGRESS';
+      this.db.run('DELETE FROM ev_evaluations WHERE evaluation_id = ?', evaluationId);
+      if (oldest.candidate_id !== null) this.db.run('DELETE FROM ev_candidates WHERE candidate_id = ?', oldest.candidate_id);
+      return 'SPACE';
+    });
   }
 
   transact<T>(operation: () => T): T {
@@ -143,7 +177,7 @@ export class SqliteEvolutionRepositoryPolicy {
       `SELECT evaluation_id AS evaluationId, state, target, mode, intent,
               candidate_id AS candidateId, revision, created_at_ms AS createdAtMs,
               valid_until_ms AS validUntilMs
-       FROM ev_evaluations WHERE programme_id = ?
+       FROM ev_evaluations WHERE programme_id = ? AND retention_class = 'MATERIALIZED'
          AND (? = 0 OR state IN ('NO_CANDIDATE', 'PASS', 'FAIL', 'INSUFFICIENT', 'INVALIDATED', 'CANCELLED'))
          AND (? IS NULL OR created_at_ms < ? OR (created_at_ms = ? AND evaluation_id < ?))
        ORDER BY created_at_ms DESC, evaluation_id DESC LIMIT ?`,
@@ -164,7 +198,7 @@ export class SqliteEvolutionRepositoryPolicy {
               COALESCE(SUM(state IN ('PROPOSING', 'QUEUED', 'RUNNING')), 0) AS inProgress,
               COALESCE(SUM(state = 'AWAITING_JUDGMENT'), 0) AS awaitingJudgment,
               COALESCE(SUM(state = 'PASS'), 0) AS passed
-       FROM ev_evaluations WHERE programme_id = ?`,
+       FROM ev_evaluations WHERE programme_id = ? AND retention_class = 'MATERIALIZED'`,
         programmeId,
       ) ?? { total: 0, inProgress: 0, awaitingJudgment: 0, passed: 0 }
     );
@@ -175,7 +209,7 @@ export class SqliteEvolutionRepositoryPolicy {
       this.db.get<{ evaluationId: string; state: string; revision: number; reasonCode: string | null }>(
         `SELECT evaluation_id AS evaluationId, state, revision,
               json_extract(result_json, '$.reasonCode') AS reasonCode
-       FROM ev_evaluations WHERE programme_id = ? AND mode = 'OFFLINE'
+       FROM ev_evaluations WHERE programme_id = ? AND mode = 'OFFLINE' AND retention_class = 'MATERIALIZED'
        ORDER BY created_at_ms DESC, evaluation_id DESC LIMIT 1`,
         programmeId,
       ) ?? null
@@ -220,20 +254,35 @@ export class SqliteEvolutionRepositoryPolicy {
   }
 
   evaluationUsage(evaluationId: string) {
+    const capability = this.db.get("SELECT 1 FROM ev_evaluations WHERE evaluation_id = ? AND target = 'TASK_CAPABILITY_V1'", evaluationId) !== undefined;
+    const binding = capability
+      ? `work.evaluation_id = ? OR work.learning_attempt_id IN
+           (SELECT learning_attempt_id FROM ev_learning_attempts WHERE evaluation_id = ?)
+           OR attempt.action_execution_id IN (SELECT execution_id FROM ev_capability_trial_results WHERE evaluation_id = ?)`
+      : 'work.evaluation_id = ?';
     return (
       this.db.get<{ attempts: number; knownInputTokens: number; knownOutputTokens: number; unknownUsage: number }>(
         `SELECT COUNT(*) AS attempts,
               COALESCE(SUM(COALESCE(attempt.input_tokens, 0)), 0) AS knownInputTokens,
               COALESCE(SUM(COALESCE(attempt.output_tokens, 0)), 0) AS knownOutputTokens,
               COALESCE(SUM(attempt.input_tokens IS NULL OR attempt.output_tokens IS NULL), 0) AS unknownUsage
-       FROM ev_model_attempts AS attempt JOIN ev_work AS work ON work.work_id = attempt.work_id
-       WHERE work.evaluation_id = ? AND attempt.state != 'RESERVED'`,
-        evaluationId,
+       FROM ev_model_attempts AS attempt LEFT JOIN ev_work AS work ON work.work_id = attempt.work_id
+       WHERE (${binding}) AND attempt.state != 'RESERVED'`,
+        ...(capability ? [evaluationId, evaluationId, evaluationId] : [evaluationId]),
       ) ?? { attempts: 0, knownInputTokens: 0, knownOutputTokens: 0, unknownUsage: 0 }
     );
   }
 
   evaluationUnitCounts(evaluationId: string) {
+    if (this.db.get("SELECT 1 FROM ev_evaluations WHERE evaluation_id = ? AND target = 'TASK_CAPABILITY_V1'", evaluationId) !== undefined) {
+      return this.db.get<{ training: number; verification: number; unavailableOutput: number }>(
+        `SELECT COALESCE(SUM(split = 'TRAINING'),0) AS training,
+          COALESCE(SUM(split = 'VERIFICATION'),0) AS verification,
+          COALESCE(SUM(split = 'VERIFICATION' AND content_state = 'CLEARED'),0) AS unavailableOutput
+         FROM ev_capability_cases WHERE evaluation_id = ?`,
+        evaluationId,
+      )!;
+    }
     return (
       this.db.get<{ training: number; verification: number; unavailableOutput: number }>(
         `SELECT COALESCE(SUM(split = 'TRAINING'), 0) AS training,
@@ -246,7 +295,7 @@ export class SqliteEvolutionRepositoryPolicy {
   }
 
   activationCandidate(userId: string, evaluationId: string) {
-    if (!this.settings.read().enabled) return null;
+    if (!this.settings.read().canUseValidated) return null;
     return (
       this.db.get<{
         programmeId: string;

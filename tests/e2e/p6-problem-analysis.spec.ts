@@ -36,7 +36,7 @@ test('Workshop keeps one bounded observation, exact Source links, unknown outcom
   await page.keyboard.press('Enter');
   const current = panel.getByRole('region', { name: 'Current question', exact: true });
   await expect(current.getByRole('heading', { name: question })).toBeVisible();
-  await current.getByRole('button', { name: 'Analyze · baseline method', exact: true }).click();
+  await current.getByRole('button', { name: 'Analyze', exact: true }).click();
   await expect.poll(() => fixture.core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ac_executions')!.count).toBe(1);
   await fixture.run();
   await current.getByRole('button', { name: 'Refresh status', exact: true }).click();
@@ -64,7 +64,7 @@ test('Workshop keeps one bounded observation, exact Source links, unknown outcom
   await current.getByRole('textbox', { name: 'Was it solved? You can also correct an error or describe the outcome.', exact: true }).fill('not solved');
   await current.getByRole('button', { name: 'Save outcome feedback', exact: true }).click();
   await expect(current).toContainText('User-reported outcome: Unsolved');
-  await current.getByRole('button', { name: 'Analyze · baseline method', exact: true }).click();
+  await current.getByRole('button', { name: 'Analyze', exact: true }).click();
   await expect.poll(() => fixture.core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ac_executions')!.count).toBe(2);
   await current.getByRole('button', { name: 'Stop analysis', exact: true }).click();
   await fixture.run();

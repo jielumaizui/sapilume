@@ -64,6 +64,7 @@ export class EvolutionGuidanceProposalWork extends EvolutionPolicyRollback {
             claimToken: claim.claimToken,
             unitKey: 'proposal',
             arm: 'PROPOSAL',
+            ownerKind: 'EV_WORK' as const,
             callKind: 'GUIDANCE_PROPOSAL',
             roundNo: 1,
             ordinal: ordinal + 1,

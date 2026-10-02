@@ -23,6 +23,7 @@ it('shows a frozen P5 delivery candidate as holdout-blocked rather than a blind 
   document.body.append(container);
   const root = createRoot(container);
   const detail = EvolutionEvaluationDetailResponseSchema.parse({
+    capability: null,
     evaluation: {
       evaluationId: 'delivery-evaluation',
       target: 'DECISION_SUPPORT_DELIVERY_V1',
@@ -100,6 +101,7 @@ it('shows settled shadow counts and an interrupted shadow reason without offerin
     root.render(
       <EvaluationDetail
         detail={EvolutionEvaluationDetailResponseSchema.parse({
+          capability: null,
           evaluation: { ...evaluation, result },
           units: [],
           nextOrdinal: null,
@@ -140,6 +142,7 @@ it('submits a user judgment against the displayed evaluation and unit revisions'
   document.body.append(container);
   const root = createRoot(container);
   const detail = EvolutionEvaluationDetailResponseSchema.parse({
+    capability: null,
     evaluation: {
       evaluationId: 'offline-evaluation',
       target: 'CONTEXT_SELECTION_V1',
@@ -253,7 +256,9 @@ it('offers separate shadow observation and explicit approval for a passing candi
   const startShadow = vi.spyOn(evolutionClient, 'startShadow').mockResolvedValue(undefined as never);
   const overview = EvolutionOverviewResponseSchema.parse({
     programmeId: 'programme',
-    enabled: true,
+    mode: 'BOUNDED_AUTO' as const,
+    canLearn: true,
+    canUseValidated: true,
     revision: 11,
     commandGeneration: 1,
     remoteAttemptBudget: 0,
@@ -310,6 +315,7 @@ it('offers separate shadow observation and explicit approval for a passing candi
     root.render(
       <EvaluationDetail
         detail={EvolutionEvaluationDetailResponseSchema.parse({
+          capability: null,
           evaluation: { ...evaluation, intent, target },
           units: [],
           nextOrdinal: null,
@@ -370,7 +376,9 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
   const startShadow = vi.spyOn(evolutionClient, 'startShadow').mockResolvedValue(undefined as never);
   const overview = EvolutionOverviewResponseSchema.parse({
     programmeId: 'programme',
-    enabled: true,
+    mode: 'BOUNDED_AUTO' as const,
+    canLearn: true,
+    canUseValidated: true,
     revision: 4,
     commandGeneration: 3,
     remoteAttemptBudget: 0,
@@ -402,6 +410,7 @@ it('shows actual retry evidence and lets the user approve the changed retry cap'
     nudgeLimitRevision: 0,
   });
   const detail = EvolutionEvaluationDetailResponseSchema.parse({
+    capability: null,
     evaluation: {
       evaluationId: 'retry-evaluation',
       target: 'COGNITION_RETRY_BUDGET_V1',
@@ -521,7 +530,9 @@ it('shows route consumers and the exact candidate profile in a mixed Context app
   const root = createRoot(container);
   const overview = EvolutionOverviewResponseSchema.parse({
     programmeId: 'programme',
-    enabled: true,
+    mode: 'BOUNDED_AUTO' as const,
+    canLearn: true,
+    canUseValidated: true,
     revision: 4,
     commandGeneration: 3,
     remoteAttemptBudget: 0,
@@ -553,6 +564,7 @@ it('shows route consumers and the exact candidate profile in a mixed Context app
     nudgeLimitRevision: 0,
   });
   const detail = EvolutionEvaluationDetailResponseSchema.parse({
+    capability: null,
     evaluation: {
       evaluationId: 'mixed-requalification',
       target: 'CONTEXT_SELECTION_V1',

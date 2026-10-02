@@ -1,3 +1,4 @@
+import { BEHAVIOR_POLICY_SLOT } from '../../modules/evolution/evolution-slot.js';
 import { copyFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -55,10 +56,11 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
     approval: database.get('SELECT * FROM uc_behavior_approvals'),
     observation: database.get('SELECT * FROM ev_observations'),
   };
-  expect(runMigrations(database, defaultMigrationsDir)).toEqual([50, 51, 52, 53, 54]);
+  expect(runMigrations(database, defaultMigrationsDir)).toEqual([50, 51, 52, 53, 54, 55]);
   expect(database.get(`SELECT ${Object.keys(before.candidate!).join(',')} FROM ev_candidates`)).toEqual(before.candidate);
   expect(database.get('SELECT learning_attempt_id FROM ev_candidates')).toEqual({ learning_attempt_id: null });
-  expect(database.get('SELECT * FROM ev_evaluations')).toEqual(before.evaluation);
+  expect(database.get(`SELECT ${Object.keys(before.evaluation!).join(',')} FROM ev_evaluations`)).toEqual(before.evaluation);
+  expect(database.get('SELECT retention_class FROM ev_evaluations')).toEqual({ retention_class: 'MATERIALIZED' });
   expect(database.get('SELECT * FROM uc_behavior_approvals')).toEqual(before.approval);
   expect(database.get('SELECT * FROM ev_observations')).toEqual(before.observation);
   expect(database.get('SELECT active_candidate_id, active_evaluation_id, active_approval_id, active_authorization_id FROM ev_policy_state')).toEqual({
@@ -69,7 +71,7 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
   });
   expect(database.get('SELECT COUNT(*) AS count FROM uc_behavior_activation_authorizations')).toEqual({ count: 0 });
   const configuration = new EvolutionConfiguration(new SqliteConfigurationRepository(database));
-  configuration.configure({ enabled: true, remoteAttemptBudget: 0 });
+  configuration.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 0 });
   const repository = new SqliteEvolutionRepository(database, configuration);
   const active = repository.activeBehaviorPolicy('user-1', 100);
   expect(active?.payloadDigest).toBe(behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE));
@@ -111,7 +113,8 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
   approvals.insert(approval);
   approvals.authorizeManual(approval, 'authorization-2');
   expect(
-    repository.activateContextPolicy({
+    repository.activatePolicy({
+      slot: BEHAVIOR_POLICY_SLOT,
       programmeId: 'programme-1',
       expectedPolicyRevision: 0,
       candidateId: 'candidate-2',
@@ -122,7 +125,7 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
       nowMs: 101,
     }),
   ).toBe(1);
-  expect(repository.policyState('programme-1')).toMatchObject({
+  expect(repository.policyState('programme-1', BEHAVIOR_POLICY_SLOT)).toMatchObject({
     activeCandidateId: 'candidate-2',
     previousCandidateId: 'candidate-1',
     previousApprovalId: 'approval-1',
@@ -146,7 +149,8 @@ it('adds the real P5 target without rewriting a live V1 candidate, evaluation, a
   expect(() => repository.activeBehaviorPolicy('user-1', 102)).toThrow();
   database.run("UPDATE ev_candidates SET bundle_json = ? WHERE candidate_id = 'candidate-2'", v2Bytes);
   expect(
-    repository.rollbackContextPolicy({
+    repository.rollbackPolicy({
+      slot: BEHAVIOR_POLICY_SLOT,
       programmeId: 'programme-1',
       expectedEvaluationId: 'evaluation-2',
       previous: { candidateId: 'candidate-1', evaluationId: 'evaluation-1', approvalId: 'approval-1', authorizationId: null },

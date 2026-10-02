@@ -61,7 +61,7 @@ describe('Evolution Control Center routes', () => {
       path: '/api/v1/evolution/configure',
       method: 'POST',
       headers: commandHeaders,
-      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 }),
+      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 }),
     });
     expect(configured.status, configured.body).toBe(200);
     const { programmeId } = JSON.parse(configured.body) as { programmeId: string };
@@ -144,7 +144,7 @@ describe('Evolution Control Center routes', () => {
       path: '/api/v1/evolution/configure',
       method: 'POST',
       headers: commandHeaders,
-      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 }),
+      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 }),
     });
     expect(enabled.status, enabled.body).toBe(200);
     const { programmeId } = JSON.parse(enabled.body) as { programmeId: string };
@@ -210,8 +210,16 @@ describe('Evolution Control Center routes', () => {
     expect(withoutSession.status).not.toBe(200);
     const initial = await http({ port: core.port, path: '/api/v1/evolution', headers: readHeaders });
     expect(initial.status, initial.body).toBe(200);
-    expect(JSON.parse(initial.body)).toMatchObject({ enabled: false, revision: 0, programmeId: null, policy: null, nudge: null });
-    const configure = { commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 };
+    expect(JSON.parse(initial.body)).toMatchObject({
+      mode: 'ARRANGE_ONLY',
+      canLearn: false,
+      canUseValidated: false,
+      revision: 0,
+      programmeId: null,
+      policy: null,
+      nudge: null,
+    });
+    const configure = { commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 };
     const noCsrf = await http({
       port: core.port,
       path: '/api/v1/evolution/configure',
@@ -230,12 +238,14 @@ describe('Evolution Control Center routes', () => {
     expect(enabled.status, enabled.body).toBe(200);
     const overview = JSON.parse(enabled.body) as {
       programmeId: string;
-      enabled: boolean;
+      mode: string;
+      canLearn: boolean;
+      canUseValidated: boolean;
       revision: number;
       commandGeneration: number;
       policy: { revision: number };
     };
-    expect(overview).toMatchObject({ enabled: true, revision: 1, commandGeneration: 1 });
+    expect(overview).toMatchObject({ mode: 'BOUNDED_AUTO', canLearn: true, canUseValidated: true, revision: 1, commandGeneration: 1 });
     const replay = await http({
       port: core.port,
       path: '/api/v1/evolution/configure',
@@ -333,9 +343,9 @@ describe('Evolution Control Center routes', () => {
       path: '/api/v1/evolution/configure',
       method: 'POST',
       headers: commandHeaders,
-      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 1, enabled: false, remoteAttemptBudget: 0 }),
+      body: JSON.stringify({ commandId: randomUUID(), expectedRevision: 1, mode: 'ARRANGE_ONLY' as const, remoteAttemptBudget: 0 }),
     });
     expect(stop.status, stop.body).toBe(200);
-    expect(JSON.parse(stop.body)).toMatchObject({ enabled: false, revision: 2, policy: { state: 'BASELINE' } });
+    expect(JSON.parse(stop.body)).toMatchObject({ mode: 'ARRANGE_ONLY', canLearn: false, canUseValidated: false, revision: 2, policy: { state: 'BASELINE' } });
   });
 });

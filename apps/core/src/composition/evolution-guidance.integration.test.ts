@@ -34,7 +34,7 @@ async function verifyGuidanceShadow(
   core.stack.evolution.configure({
     commandId: randomUUID(),
     expectedRevision: beforeShadowBudget.revision,
-    enabled: true,
+    mode: 'BOUNDED_AUTO' as const,
     remoteAttemptBudget: 0,
   });
   expect(() =>
@@ -47,7 +47,7 @@ async function verifyGuidanceShadow(
   core.stack.evolution.configure({
     commandId: randomUUID(),
     expectedRevision: core.stack.evolution.summary().revision,
-    enabled: true,
+    mode: 'BOUNDED_AUTO' as const,
     remoteAttemptBudget: 20,
   });
   const shadow = core.stack.evolution.startShadow({
@@ -444,7 +444,7 @@ it('runs an authorized guidance proposal and both CG preview arms through real C
     cognitionIds.push(cognition.cognition_id);
   }
   expect(new Set(cognitionIds).size).toBe(12);
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 20 });
   const correctionTexts: string[] = [];
   for (const [index, cognitionId] of cognitionIds.entries()) {
     const commandText = `Apply the independent correction for case ${index}.`;

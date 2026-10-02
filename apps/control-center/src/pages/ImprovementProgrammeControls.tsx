@@ -28,12 +28,16 @@ export function ImprovementProgrammeControls({
   locale: Locale;
   mutate: (operation: () => Promise<unknown>) => Promise<boolean>;
 }) {
+  const modeLabels =
+    locale === 'zh'
+      ? { ARRANGE_ONLY: '只整理', BOUNDED_AUTO: '有界自动', LEARNING_PAUSED: '暂停学习' }
+      : { ARRANGE_ONLY: 'Arrange only', BOUNDED_AUTO: 'Bounded automatic', LEARNING_PAUSED: 'Learning paused' };
   return (
     <section className={primitives.surfaceCard} aria-labelledby="improvement-programme">
       <h2 id="improvement-programme">{label('programme')}</h2>
       {overview === null ? null : (
         <p>
-          <StatusBadge tone={overview.enabled ? 'healthy' : 'neutral'}>{overview.enabled ? label('enabled') : label('disabled')}</StatusBadge>
+          <StatusBadge tone={overview.canLearn ? 'healthy' : 'neutral'}>{modeLabels[overview.mode]}</StatusBadge>
         </p>
       )}
       <p className={primitives.hint}>{label('localOnly')}</p>
@@ -71,7 +75,7 @@ export function ImprovementProgrammeControls({
       </label>
       {overview === null ? null : (
         <div className={styles.actions}>
-          {overview.enabled && budget !== overview.remoteAttemptBudget ? (
+          {overview.canLearn && budget !== overview.remoteAttemptBudget ? (
             <button
               type="button"
               disabled={busy || !Number.isInteger(budget) || budget < 0 || budget > 20}
@@ -80,7 +84,7 @@ export function ImprovementProgrammeControls({
                   evolutionClient.configure({
                     commandId: crypto.randomUUID(),
                     expectedRevision: overview.revision,
-                    enabled: true,
+                    mode: overview.mode,
                     remoteAttemptBudget: budget,
                   }),
                 )
@@ -89,22 +93,29 @@ export function ImprovementProgrammeControls({
               {label('saveBudget')}
             </button>
           ) : null}
-          <button
-            type="button"
-            disabled={busy || (!overview.enabled && (!Number.isInteger(budget) || budget < 0 || budget > 20))}
-            onClick={() =>
-              void mutate(() =>
-                evolutionClient.configure({
-                  commandId: crypto.randomUUID(),
-                  expectedRevision: overview.revision,
-                  enabled: !overview.enabled,
-                  remoteAttemptBudget: overview.enabled ? 0 : budget,
-                }),
-              )
-            }
-          >
-            {overview.enabled ? label('stop') : label('enable')}
-          </button>
+
+          <label className={styles.field}>
+            <span>{locale === 'zh' ? '自动程度' : 'Automatic work'}</span>
+            <select
+              value={overview.mode}
+              disabled={busy || !Number.isInteger(budget) || budget < 0 || budget > 20}
+              onChange={(event) => {
+                const mode = event.target.value as EvolutionOverviewResponse['mode'];
+                void mutate(() =>
+                  evolutionClient.configure({
+                    commandId: crypto.randomUUID(),
+                    expectedRevision: overview.revision,
+                    mode,
+                    remoteAttemptBudget: budget,
+                  }),
+                );
+              }}
+            >
+              <option value="ARRANGE_ONLY">{locale === 'zh' ? '只整理' : 'Arrange only'}</option>
+              <option value="BOUNDED_AUTO">{locale === 'zh' ? '有界自动' : 'Bounded automatic'}</option>
+              <option value="LEARNING_PAUSED">{locale === 'zh' ? '暂停学习，保留已有能力' : 'Pause learning, keep existing methods'}</option>
+            </select>
+          </label>
         </div>
       )}
     </section>

@@ -30,7 +30,7 @@ export class SqliteEvolutionRepositoryRoute extends SqliteEvolutionRepositoryAtt
     );
     this.db.run(
       `UPDATE ev_policy_state SET state = 'SUSPENDED', reason_code = ?, revision = revision + 1, updated_at_ms = ?
-       WHERE programme_id = ? AND state = 'ACTIVE'`,
+       WHERE slot_kind = 'BEHAVIOR_POLICY' AND slot_id = 'default' AND programme_id = ? AND state = 'ACTIVE'`,
       reasonCode,
       nowMs,
       programmeId,

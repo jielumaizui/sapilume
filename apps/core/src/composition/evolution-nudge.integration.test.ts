@@ -38,7 +38,7 @@ async function fixture() {
   });
   cores.push(core);
   const userId = core.stack.userControl.getState().userId;
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
   const programmeId = core.stack.evolution.summary().programmeId!;
   const base = Date.now();
   let now = base;

@@ -64,6 +64,7 @@ export class SqliteCognitionProblemStore {
   constructor(
     private readonly db: SqliteDatabase,
     private readonly readModels: ReadModelStore,
+    private readonly onRevision: (problemId: string, nowMs: number) => void = () => undefined,
   ) {}
 
   private publish(problemId: string, nowMs: number): void {
@@ -75,6 +76,7 @@ export class SqliteCognitionProblemStore {
       dueAtMs: nowMs,
       createdAtMs: nowMs,
     });
+    this.onRevision(problemId, nowMs);
   }
 
   findByCommand(commandId: string): ProblemThread | null {
@@ -137,8 +139,8 @@ export class SqliteCognitionProblemStore {
       `INSERT INTO cg_problem_threads (
          problem_id, user_id, command_id, question, goal_source_id,
          goal_source_revision_id, goal_evidence_span_id, revision, status,
-         created_at_ms, updated_at_ms
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'OPEN', ?, ?)`,
+         created_at_ms, updated_at_ms, change_seq
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'OPEN', ?, ?, (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads))`,
       problemId,
       input.userId,
       input.commandId,
@@ -177,7 +179,8 @@ export class SqliteCognitionProblemStore {
       );
       for (const goal of goals) {
         this.db.run(
-          `UPDATE cg_problem_threads SET question = NULL, goal_source_id = NULL, goal_source_revision_id = NULL,
+          `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), question = NULL,
+  goal_source_id = NULL, goal_source_revision_id = NULL,
           goal_evidence_span_id = NULL, status = 'CLOSED' WHERE problem_id = ?`,
           goal.problem_id,
         );
@@ -201,14 +204,15 @@ export class SqliteCognitionProblemStore {
         this.db.run("UPDATE cg_problem_outcomes SET outcome_state = 'UNKNOWN' WHERE command_id = ?", outcome.command_id);
         const latest = this.outcomeForEpisode(outcome.episode_id);
         this.db.run(
-          'UPDATE cg_problem_episodes SET outcome_state = ?, observability = ?, updated_at_ms = ? WHERE episode_id = ?',
+          'UPDATE cg_problem_episodes SET revision = revision + 1, outcome_state = ?, observability = ?, updated_at_ms = ? WHERE episode_id = ?',
           latest,
           latest === 'UNKNOWN' ? 'UNKNOWN' : 'OBSERVED',
           nowMs,
           outcome.episode_id,
         );
         this.db.run(
-          `UPDATE cg_problem_threads SET status = CASE WHEN status = 'RESOLVED' AND latest_episode_id = ? AND ? <> 'SATISFIED' THEN 'OPEN'
+          `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status = CASE WHEN status =
+  'RESOLVED' AND latest_episode_id = ? AND ? <> 'SATISFIED' THEN 'OPEN'
            ELSE status END WHERE problem_id = ?`,
           outcome.episode_id,
           latest,
@@ -225,13 +229,14 @@ export class SqliteCognitionProblemStore {
       );
       for (const episode of episodes) {
         this.db.run(
-          `UPDATE cg_problem_episodes SET output_source_revision_id = NULL, outcome_state = 'UNKNOWN', observability = 'UNKNOWN',
+          `UPDATE cg_problem_episodes SET revision = revision + 1, output_source_revision_id = NULL, outcome_state = 'UNKNOWN', observability = 'UNKNOWN',
            updated_at_ms = ? WHERE episode_id = ?`,
           nowMs,
           episode.episode_id,
         );
         this.db.run(
-          "UPDATE cg_problem_threads SET status = 'OPEN' WHERE problem_id = ? AND latest_episode_id = ? AND status = 'RESOLVED'",
+          `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status = 'OPEN' WHERE
+  problem_id = ? AND latest_episode_id = ? AND status = 'RESOLVED'`,
           episode.problem_id,
           episode.episode_id,
         );
@@ -245,11 +250,20 @@ export class SqliteCognitionProblemStore {
       );
       for (const request of requests) {
         this.db.run("UPDATE cg_problem_observation_requests SET state = 'INVALIDATED', updated_at_ms = ? WHERE request_ref = ?", nowMs, request.request_ref);
-        this.db.run("UPDATE cg_problem_threads SET status = 'OPEN' WHERE problem_id = ? AND status = 'WAITING_EVIDENCE'", request.problem_id);
+        this.db.run(
+          `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status = 'OPEN' WHERE
+  problem_id = ? AND status = 'WAITING_EVIDENCE'`,
+          request.problem_id,
+        );
         changed.add(request.problem_id);
       }
       for (const problemId of changed) {
-        this.db.run('UPDATE cg_problem_threads SET revision = revision + 1, updated_at_ms = ? WHERE problem_id = ?', nowMs, problemId);
+        this.db.run(
+          `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), revision = revision + 1,
+  updated_at_ms = ? WHERE problem_id = ?`,
+          nowMs,
+          problemId,
+        );
         this.publish(problemId, nowMs);
       }
       return [goals, refs, outcomes, episodes, requests].every((batch) => batch.length < 25);
@@ -263,7 +277,8 @@ export class SqliteCognitionProblemStore {
     );
     if (request !== undefined) {
       this.db.run(
-        `UPDATE cg_problem_threads SET status = 'OPEN', revision = revision + 1, updated_at_ms = ? WHERE problem_id = ? AND status = 'WAITING_EVIDENCE'`,
+        `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads),
+        status = 'OPEN', revision = revision + 1, updated_at_ms = ? WHERE problem_id = ? AND status = 'WAITING_EVIDENCE'`,
         nowMs,
         request.problem_id,
       );
@@ -287,7 +302,8 @@ export class SqliteCognitionProblemStore {
 
   answerObservation(problemId: string, requestRef: string, expectedRevision: number, nowMs: number): void {
     const changed = this.db.run(
-      `UPDATE cg_problem_threads SET status = 'OPEN', revision = revision + 1, updated_at_ms = ?
+      `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status = 'OPEN', revision =
+  revision + 1, updated_at_ms = ?
       WHERE problem_id = ? AND status = 'WAITING_EVIDENCE' AND revision = ?`,
       nowMs,
       problemId,
@@ -365,14 +381,15 @@ export class SqliteCognitionProblemStore {
       input.nowMs,
     );
     this.db.run(
-      'UPDATE cg_problem_episodes SET outcome_state = ?, observability = ?, updated_at_ms = ? WHERE episode_id = ?',
+      'UPDATE cg_problem_episodes SET revision = revision + 1, outcome_state = ?, observability = ?, updated_at_ms = ? WHERE episode_id = ?',
       input.outcomeState,
       input.outcomeState === 'UNKNOWN' ? 'UNKNOWN' : 'OBSERVED',
       input.nowMs,
       input.episodeId,
     );
     const changed = this.db.run(
-      `UPDATE cg_problem_threads SET status = CASE WHEN latest_episode_id = ? AND status IN ('OPEN','RESOLVED','PAUSED')
+      `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status = CASE WHEN
+  latest_episode_id = ? AND status IN ('OPEN','RESOLVED','PAUSED')
       AND NOT EXISTS (SELECT 1 FROM ac_executions WHERE problem_id = cg_problem_threads.problem_id AND state IN
       ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN'))
       THEN ? ELSE status END, revision = revision + 1, updated_at_ms = ?
@@ -399,7 +416,8 @@ export class SqliteCognitionProblemStore {
       input.nowMs,
     );
     this.db.run(
-      `UPDATE cg_problem_threads SET status = 'WAITING_EVIDENCE', revision = revision + 1, updated_at_ms = ? WHERE problem_id = ?`,
+      `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status =
+  'WAITING_EVIDENCE', revision = revision + 1, updated_at_ms = ? WHERE problem_id = ?`,
       input.nowMs,
       input.problemId,
     );
@@ -421,7 +439,8 @@ export class SqliteCognitionProblemStore {
       input.nowMs,
     );
     const changed = this.db.run(
-      `UPDATE cg_problem_threads SET latest_episode_id = ?, status = 'OPEN', revision = revision + 1, updated_at_ms = ?
+      `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), latest_episode_id = ?,
+  status = 'OPEN', revision = revision + 1, updated_at_ms = ?
       WHERE problem_id = ? AND revision = ?`,
       episodeId,
       input.nowMs,
@@ -442,13 +461,14 @@ export class SqliteCognitionProblemStore {
     );
     if (episode === undefined) throw new Error('CAPABILITY_EPISODE_BINDING_INVALID');
     this.db.run(
-      'UPDATE cg_problem_episodes SET output_source_revision_id = ?, updated_at_ms = ? WHERE episode_id = ?',
+      'UPDATE cg_problem_episodes SET revision = revision + 1, output_source_revision_id = ?, updated_at_ms = ? WHERE episode_id = ?',
       input.outputSourceRevisionId,
       input.nowMs,
       episode.episode_id,
     );
     const changed = this.db.run(
-      `UPDATE cg_problem_threads SET status = 'OPEN', revision = revision + 1, updated_at_ms = ?
+      `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status = 'OPEN', revision =
+  revision + 1, updated_at_ms = ?
       WHERE problem_id = ? AND latest_episode_id = ?`,
       input.nowMs,
       input.problemId,

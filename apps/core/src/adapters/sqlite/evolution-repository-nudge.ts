@@ -426,7 +426,7 @@ export class SqliteEvolutionRepositoryNudge extends SqliteEvolutionRepositoryRet
          SELECT candidate_id, parent_candidate_id, 0 FROM ev_candidates
          WHERE candidate_id = (SELECT policy.active_candidate_id FROM ev_policy_state AS policy
            JOIN ev_nudge_presentations AS presentation ON presentation.programme_id = policy.programme_id
-           WHERE presentation.presentation_id = ? AND policy.state = 'ACTIVE')
+           WHERE presentation.presentation_id = ? AND policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.state = 'ACTIVE')
          UNION ALL
          SELECT parent.candidate_id, parent.parent_candidate_id, lineage.depth + 1
          FROM ev_candidates AS parent JOIN lineage ON parent.candidate_id = lineage.parent_candidate_id
@@ -435,7 +435,7 @@ export class SqliteEvolutionRepositoryNudge extends SqliteEvolutionRepositoryRet
        SELECT observation.observation_id AS observationId, policy.active_evaluation_id AS evaluationId
        FROM ev_nudge_presentations AS presentation
        JOIN ev_observations AS observation ON observation.evaluation_id = presentation.policy_evaluation_id
-       JOIN ev_policy_state AS policy ON policy.programme_id = presentation.programme_id
+       JOIN ev_policy_state AS policy ON policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.programme_id = presentation.programme_id
        JOIN ev_candidates AS active ON active.candidate_id = policy.active_candidate_id
        WHERE presentation.presentation_id = ? AND presentation.mode = 'QUIET'
          AND observation.kind = 'ACTIVE' AND observation.nudge_state IN ('OBSERVING', 'HELPFUL', 'INCONCLUSIVE')

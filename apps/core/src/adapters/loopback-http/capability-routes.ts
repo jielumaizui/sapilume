@@ -78,7 +78,14 @@ export function registerCapabilityRoutes({ app, options, requireWebSession, send
         return sendError(reply, 409, error.message);
       if (
         error instanceof Error &&
-        ['CAPABILITY_PROBLEM_UNAVAILABLE', 'CAPABILITY_INPUT_DUPLICATE', 'CAPABILITY_INPUT_NOT_SELECTED', 'CAPABILITY_INPUT_STALE'].includes(error.message)
+        [
+          'CAPABILITY_PROBLEM_UNAVAILABLE',
+          'CAPABILITY_INPUT_DUPLICATE',
+          'CAPABILITY_INPUT_NOT_SELECTED',
+          'CAPABILITY_INPUT_STALE',
+          'CAPABILITY_METHOD_UNAVAILABLE',
+          'CAPABILITY_METHOD_LINEAGE_CAPACITY',
+        ].includes(error.message)
       )
         return sendError(reply, 422, error.message);
       throw error;

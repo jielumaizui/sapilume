@@ -37,7 +37,7 @@ it('upgrades populated profiles without changing identity, activation references
   db.run('INSERT INTO ct_model_route_inflight VALUES (?, ?, ?, ?)', 'pending-exposure', profile.profileId, 7, 1);
   const before = db.all('SELECT * FROM uc_cognition_model_profiles');
   const triggers = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name");
-  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53, 54]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([52, 53, 54, 55]);
   expect(repository.findProfileById(profile.profileId)).toEqual(profile);
   expect(db.all('SELECT * FROM uc_cognition_model_profiles')).toEqual(before);
   expect(db.all("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")).toEqual(
@@ -45,10 +45,22 @@ it('upgrades populated profiles without changing identity, activation references
       ...triggers,
       ...[
         'ct_selection_frame_consumer_matches',
-        'ac_training_result_owner',
+        'ac_experimental_result_owner',
         'ev_capability_bodies_content_immutable',
         'ev_capability_bodies_identity_immutable',
         'ev_training_permits_immutable',
+        'ev_learning_root_required',
+        'ev_learning_root_immutable',
+        'ev_capability_protocol_immutable',
+        'ev_capability_case_seen_group',
+        'ev_capability_case_identity_immutable',
+        'ev_capability_case_consumption_monotonic',
+        'ev_capability_case_content_immutable',
+        'ev_capability_trial_case_scope',
+        'ev_capability_trial_identity_immutable',
+        'ev_capability_trial_execution_immutable',
+        'ev_capability_trial_method_immutable',
+        'ev_capability_trial_settlement_immutable',
       ].map((name) => ({ name })),
     ].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)),
   );

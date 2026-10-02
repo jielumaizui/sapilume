@@ -1,3 +1,5 @@
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
+import type { AutonomyMode } from '../user-control/autonomy-policy.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
@@ -16,7 +18,9 @@ export class EvolutionWork extends EvolutionRequalificationWork {
   readonly lane = 'MAINTENANCE' as const;
   summary(): {
     readonly programmeId: string | null;
-    readonly enabled: boolean;
+    readonly canLearn: boolean;
+    readonly canUseValidated: boolean;
+    readonly mode: AutonomyMode;
     readonly revision: number;
     readonly commandGeneration: number;
     readonly remoteAttemptBudget: number;
@@ -27,7 +31,9 @@ export class EvolutionWork extends EvolutionRequalificationWork {
     const programme = this.repository.findProgramme(this.userId);
     return {
       programmeId: programme?.programmeId ?? null,
-      enabled: programme?.enabled ?? false,
+      canLearn: programme?.canLearn ?? false,
+      canUseValidated: programme?.canUseValidated ?? false,
+      mode: programme?.mode ?? 'ARRANGE_ONLY',
       revision: programme?.revision ?? 0,
       commandGeneration: programme?.commandGeneration ?? 0,
       remoteAttemptBudget: programme?.dailyRemoteAttemptBudget ?? 0,
@@ -46,7 +52,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
       nudgeLimitRevision,
       evaluationCounts:
         programme.programmeId === null ? { total: 0, inProgress: 0, awaitingJudgment: 0, passed: 0 } : this.repository.evaluationCounts(programme.programmeId),
-      policy: programme.programmeId === null ? null : this.repository.policyState(programme.programmeId),
+      policy: programme.programmeId === null ? null : this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT),
       shadow: programme.programmeId === null ? null : this.repository.currentShadow(programme.programmeId),
       nudge: this.eligibleNudge(Date.now()),
     };
@@ -63,7 +69,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
       return { ...identity, ...bundle.context, qaPayloadDigest: contextQaDigest(bundle) };
     }
     if (suspendUnavailable) {
-      const state = this.repository.policyState(programme.programmeId);
+      const state = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (
         state.activeEvaluationId === policy.evaluationId &&
         this.repository.suspendBehaviorPolicyForBinding({
@@ -99,7 +105,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
       }
       const nowMs = Date.now();
       const programme = this.repository.findProgramme(this.userId);
-      if (programme === null || !programme.enabled || this.repository.currentShadow(programme.programmeId) !== null) throw new EvolutionCommandConflict();
+      if (programme === null || !programme.canLearn || this.repository.currentShadow(programme.programmeId) !== null) throw new EvolutionCommandConflict();
       const contextSource = this.repository.contextShadowSource(this.userId, input.candidateId);
       const retrySource = contextSource === null ? this.repository.retryShadowSource(this.userId, input.candidateId) : null;
       const guidanceSource = contextSource === null && retrySource === null ? this.repository.guidanceShadowSource(this.userId, input.candidateId) : null;
@@ -144,7 +150,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
             !this.repository.remoteShadowBudgetAvailable(programme.programmeId, nowMs)))
       )
         throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(programme.programmeId);
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (
         policy.revision !== input.expectedBaselineRevision ||
         policy.revision !== source.baselinePolicyRevision ||
@@ -264,13 +270,13 @@ export class EvolutionWork extends EvolutionRequalificationWork {
       const programme = this.repository.findProgramme(this.userId);
       if (
         programme === null ||
-        !programme.enabled ||
+        !programme.canLearn ||
         programme.revision !== input.expectedProgrammeRevision ||
         this.repository.openOfflineEvaluation(programme.programmeId) !== null
       ) {
         throw new EvolutionCommandConflict();
       }
-      const policy = this.repository.policyState(programme.programmeId);
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (
         policy.state !== 'SUSPENDED' ||
         policy.revision !== input.expectedPolicyRevision ||
@@ -298,7 +304,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
     readonly policyEvaluationId: string | null;
   }): void {
     const programme = this.repository.findProgramme(this.userId);
-    if (programme === null || !programme.enabled || this.repository.currentShadow(programme.programmeId) === null) return;
+    if (programme === null || !programme.canLearn || this.repository.currentShadow(programme.programmeId) === null) return;
     const packId = this.context.packIdForIdentity(input.packIdentity, input.runId);
     if (packId === null) throw new Error('EVOLUTION_SHADOW_COMMITTED_PACK_MISSING');
     const frame = this.context.samePoolSourceRefs(packId);
@@ -330,14 +336,14 @@ export class EvolutionWork extends EvolutionRequalificationWork {
     readonly policyEvaluationId: string | null;
   }): void {
     const programme = this.repository.findProgramme(this.userId);
-    if (programme === null || !programme.enabled) return;
+    if (programme === null || !programme.canLearn) return;
     this.repository.captureRetryShadowPrepared({ programmeId: programme.programmeId, ...input, nowMs: Date.now() });
     this.repository.captureGuidanceShadowPrepared({ programmeId: programme.programmeId, ...input, nowMs: Date.now() });
   }
 
   eligibleNudge(nowMs: number) {
     const programme = this.repository.findProgramme(this.userId);
-    if (programme === null || !programme.enabled) return null;
+    if (programme === null || !programme.canLearn) return null;
     const limit = this.configurationCatalog.evolutionSettings().nudgeLimit;
     if (limit === 'OFF') return null;
     const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
@@ -400,7 +406,7 @@ export class EvolutionWork extends EvolutionRequalificationWork {
       }
       const target = this.repository.nudgeFeedbackTarget(this.userId, input.feedback.presentationId);
       const programme = this.repository.findProgramme(this.userId);
-      if (target === null || programme === null || !programme.enabled || target.programmeId !== programme.programmeId) {
+      if (target === null || programme === null || !programme.canLearn || target.programmeId !== programme.programmeId) {
         throw new EvolutionCommandConflict();
       }
       const previous = target.feedbackRef === null ? null : this.sourceEvidence.readNudgeFeedback(target.feedbackRef);
@@ -490,11 +496,14 @@ export class EvolutionWork extends EvolutionRequalificationWork {
         createdAtMs: evaluation.createdAtMs,
         result: evaluation.resultJson === null ? null : (JSON.parse(evaluation.resultJson) as unknown),
         bundle:
-          readable && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state) && evaluation.bundleJson !== null
+          evaluation.target !== 'TASK_CAPABILITY_V1' &&
+          readable &&
+          ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state) &&
+          evaluation.bundleJson !== null
             ? BehaviorPolicyBundleSchema.parse(JSON.parse(evaluation.bundleJson))
             : null,
         baselineBundle:
-          readable && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state)
+          evaluation.target !== 'TASK_CAPABILITY_V1' && readable && ['PASS', 'FAIL', 'INSUFFICIENT'].includes(evaluation.state)
             ? evaluation.baselineBundleJson === null
               ? BASELINE_BEHAVIOR_BUNDLE
               : BehaviorPolicyBundleSchema.parse(JSON.parse(evaluation.baselineBundleJson))
@@ -652,7 +661,10 @@ export class EvolutionWork extends EvolutionRequalificationWork {
       if (!this.repository.scanClaimCurrent(claim.workId, claim.claimToken, nowMs)) throw new Error('EVOLUTION_SCAN_CLAIM_STALE');
       const result = this.scanFeedback(nowMs);
       if (signal.aborted) throw new Error('EVOLUTION_SCAN_ABORTED');
-      const nextDueAtMs = result.state === 'CAPACITY_CLEANUP' || (result.scanned === SCAN_PAGE_LIMIT && result.state === 'SCANNED') ? nowMs : nowMs + 60_000;
+      const nextDueAtMs =
+        result.more === true || result.state === 'CAPACITY_CLEANUP' || (result.scanned === SCAN_PAGE_LIMIT && result.state === 'SCANNED')
+          ? nowMs
+          : nowMs + 60_000;
       if (!this.repository.settleScanClaim(claim.workId, claim.claimToken, nextDueAtMs)) throw new Error('EVOLUTION_SCAN_CLAIM_STALE');
     });
   }

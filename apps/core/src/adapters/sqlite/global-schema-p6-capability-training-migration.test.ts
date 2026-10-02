@@ -113,7 +113,7 @@ describe('P6-02A migration 0054', () => {
   it('preserves all six historical EV targets, linked work, usage, and baseline execution while enforcing trusted training', () => {
     const db = version53();
     const before = snapshot(db);
-    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54]);
+    expect(runMigrations(db, defaultMigrationsDir)).toEqual([54, 55]);
     for (const [table, rows] of Object.entries(before)) expect(db.all(`SELECT ${Object.keys(rows[0]!).join(',')} FROM ${table} ORDER BY 1`)).toEqual(rows);
     expect(db.get('SELECT purpose, capability_revision_id, training_permit_id FROM ac_executions')).toEqual({
       purpose: 'TASK',

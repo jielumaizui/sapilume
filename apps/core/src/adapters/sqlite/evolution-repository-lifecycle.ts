@@ -1,3 +1,4 @@
+import type { EvolutionSlot } from '../../modules/evolution/evolution-slot.js';
 import type { EvolutionProgramme } from '../../modules/evolution/evolution-persistence-contract.js';
 import type { ContextSelectionPolicy } from '../../modules/context/context-contract.js';
 import { BehaviorPolicyBundleSchema, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
@@ -19,7 +20,9 @@ interface ProgrammeRow {
 function programme(row: ProgrammeRow, settings: ReturnType<EvolutionConfiguration['read']>): EvolutionProgramme {
   return {
     programmeId: row.programme_id,
-    enabled: settings.enabled,
+    canLearn: settings.canLearn,
+    canUseValidated: settings.canUseValidated,
+    mode: settings.mode,
     revision: row.revision,
     commandGeneration: row.command_generation,
     dailyRemoteAttemptBudget: settings.remoteAttemptBudget,
@@ -260,7 +263,8 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
        FROM ev_observations AS observation
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
        JOIN ev_candidates AS candidate ON candidate.candidate_id = observation.candidate_id
-       JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
+       JOIN ev_policy_state AS policy ON policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.programme_id =
+         evaluation.programme_id
        WHERE evaluation.programme_id = ? AND evaluation.target = 'COGNITION_RETRY_BUDGET_V1'
          AND observation.kind = 'ACTIVE' AND observation.state IN ('OBSERVING', 'INCONCLUSIVE', 'HELPFUL')
          AND policy.state = 'ACTIVE' AND policy.active_evaluation_id = observation.evaluation_id
@@ -315,7 +319,8 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     const row = this.db.get<{ evaluationId: string }>(
       `SELECT observation.evaluation_id AS evaluationId FROM ev_observations AS observation
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
-       JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
+       JOIN ev_policy_state AS policy ON policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.programme_id =
+         evaluation.programme_id
        WHERE observation.observation_id = ? AND observation.kind = 'ACTIVE'
          AND observation.state IN ('OBSERVING', 'INCONCLUSIVE', 'HELPFUL')
          AND evaluation.target = 'COGNITION_RETRY_BUDGET_V1' AND evaluation.state = 'PASS'
@@ -398,7 +403,9 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     return true;
   }
 
-  rollbackContextPolicy(input: {
+  rollbackPolicy(input: {
+    readonly slot: EvolutionSlot;
+    readonly problemClass?: string;
     readonly programmeId: string;
     readonly expectedEvaluationId: string;
     readonly previous: {
@@ -411,26 +418,31 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
     readonly reasonCode: string;
     readonly nowMs: number;
   }): 'PREVIOUS' | 'BASELINE' | 'STALE' {
-    const prior = this.policyState(input.programmeId);
+    const prior = this.policyState(input.programmeId, input.slot);
     if (!['ACTIVE', 'SUSPENDED'].includes(prior.state) || prior.activeEvaluationId !== input.expectedEvaluationId) return 'STALE';
     const changed = this.db.run(
       `UPDATE ev_policy_state SET state = ?, active_candidate_id = ?, active_evaluation_id = ?,
          active_approval_id = ?, active_authorization_id = ?, previous_candidate_id = NULL, previous_evaluation_id = NULL,
          previous_approval_id = NULL, previous_authorization_id = NULL, owner_commit_refs_json = ?, reason_code = ?,
          revision = revision + 1, updated_at_ms = ?
-       WHERE programme_id = ? AND revision = ? AND active_evaluation_id = ? AND state IN ('ACTIVE', 'SUSPENDED')`,
+       WHERE slot_kind = ? AND slot_id = ? AND programme_id = ? AND revision = ?
+         AND active_evaluation_id = ? AND state IN ('ACTIVE', 'SUSPENDED')`,
       input.previous === null ? 'BASELINE' : 'ACTIVE',
       input.previous?.candidateId ?? null,
       input.previous?.evaluationId ?? null,
       input.previous?.approvalId ?? null,
       input.previous?.authorizationId ?? null,
       JSON.stringify(
-        input.previous === null
-          ? {}
-          : { contextEvaluationId: input.previous.evaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) },
+        input.slot.kind === 'TASK_CAPABILITY'
+          ? { problemClass: input.problemClass, capabilityEvaluationId: input.previous?.evaluationId ?? null }
+          : input.previous === null
+            ? {}
+            : { contextEvaluationId: input.previous.evaluationId, ...(input.modelRoute === undefined ? {} : { modelRoute: input.modelRoute }) },
       ),
       input.reasonCode,
       input.nowMs,
+      input.slot.kind,
+      input.slot.id,
       input.programmeId,
       prior.revision,
       input.expectedEvaluationId,
@@ -502,7 +514,7 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
       ? null
       : {
           programmeId: row.programme_id,
-          enabled: this.settings.read().enabled,
+          canLearn: this.settings.read().canLearn,
           evaluationRevision: row.revision,
           validityGeneration: row.validity_generation,
           validUntilMs: row.valid_until_ms,
@@ -541,7 +553,7 @@ export class SqliteEvolutionRepositoryLifecycle extends SqliteEvolutionRepositor
       ? null
       : {
           programmeId: row.programme_id,
-          enabled: this.settings.read().enabled,
+          canLearn: this.settings.read().canLearn,
           evaluationRevision: row.revision,
           validityGeneration: row.validity_generation,
           validUntilMs: row.valid_until_ms,

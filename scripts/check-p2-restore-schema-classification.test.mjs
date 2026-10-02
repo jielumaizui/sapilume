@@ -11,7 +11,7 @@ import { checkClassification } from './check-p2-restore-schema-classification.mj
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const REGISTRY = join(ROOT, 'scripts/p2-restore-schema-classification.v1.json');
 const MIGRATIONS = join(ROOT, 'db/global-migrations');
-const EXPECTED_SCHEMA_COUNTS = { objectCount: 206, ownedSchemaObjectCount: 257 };
+const EXPECTED_SCHEMA_COUNTS = { objectCount: 212, ownedSchemaObjectCount: 287 };
 const directories = [];
 
 function temporaryDirectory() {

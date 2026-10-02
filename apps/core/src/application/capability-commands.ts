@@ -1,3 +1,6 @@
+import { readActionEvidence } from '../modules/action/action-evidence.js';
+import { CAPABILITY_COMPUTATION_BUDGET } from '../modules/action/action-method-port.js';
+import { capabilityDigest, type CapabilityRevision } from '../modules/evolution/capability-revision.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import type { SqliteActionExecutionStore } from '../adapters/sqlite/action-execution-store.js';
@@ -31,6 +34,15 @@ export class CapabilityCommands {
       readonly dataLifecycle: DataLifecycle;
       readonly userId: () => string;
       readonly executionCurrent: (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution) => boolean;
+      readonly selectTaskCapability: (
+        frame: unknown,
+        capabilityId?: string,
+      ) => {
+        readonly revision: CapabilityRevision;
+        readonly lineageRefs: readonly ProblemSourceRef[];
+        readonly binding: NonNullable<import('../modules/action/action-persistence-port.js').FrozenInputCut['capabilityUse']>;
+      } | null;
+      readonly storedCapabilityRevision: (revisionId: string) => CapabilityRevision | null;
       readonly modelSnapshot: () => import('../modules/action/problem-analysis-model.js').ActionModelSnapshot | null;
     },
   ) {}
@@ -193,7 +205,18 @@ export class CapabilityCommands {
       const generations = dataLifecycle.ownerGenerations();
       const restoreEpoch = db.get<{ restore_epoch: number }>('SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1')?.restore_epoch;
       if (restoreEpoch === undefined) throw new Error('CAPABILITY_RESTORE_EPOCH_UNAVAILABLE');
+      const selected =
+        input.method === 'BASELINE'
+          ? null
+          : this.dependencies.selectTaskCapability(
+              { evidence: readActionEvidence(sourceEvidence, { userId, currentRefs: frozenRefs }) },
+              input.method === 'AUTO' ? undefined : input.method,
+            );
+      if (input.method !== 'AUTO' && input.method !== 'BASELINE' && selected === null) throw new Error('CAPABILITY_METHOD_UNAVAILABLE');
+      if (selected !== null && new Set([...selected.lineageRefs, ...frozenRefs].map((ref) => ref.evidenceSpanId)).size > 64)
+        throw new Error('CAPABILITY_METHOD_LINEAGE_CAPACITY');
       const inputCut = {
+        ...(selected === null ? {} : { capabilityUse: selected.binding, capabilityLineage: selected.lineageRefs }),
         problemId: problem.problemId,
         problemRevision: problem.revision,
         refs: frozenRefs,
@@ -225,13 +248,14 @@ export class CapabilityCommands {
         callerKey: caller,
         requestId: input.requestId,
         payloadDigest,
-        methodVersion: BASELINE_METHOD_VERSION,
-        methodDigest: BASELINE_METHOD_DIGEST,
-        graphJson: canonicalJsonScj1(BASELINE_GRAPH),
-        budgetJson: canonicalJsonScj1(BASELINE_BUDGET),
+        ...(selected === null ? {} : { capabilityRevisionId: selected.revision.revisionId }),
+        methodVersion: selected?.revision.revisionId ?? BASELINE_METHOD_VERSION,
+        methodDigest: selected === null ? BASELINE_METHOD_DIGEST : capabilityDigest(selected.revision),
+        graphJson: selected === null ? canonicalJsonScj1(BASELINE_GRAPH) : '[]',
+        budgetJson: canonicalJsonScj1(selected === null ? BASELINE_BUDGET : CAPABILITY_COMPUTATION_BUDGET),
         inputCutJson,
         inputCutDigest,
-        modelSnapshot: this.dependencies.modelSnapshot(),
+        modelSnapshot: selected === null ? this.dependencies.modelSnapshot() : null,
         restoreEpoch,
         permissionId: grant.permissionId,
         permissionGeneration: grant.generation,
@@ -423,15 +447,29 @@ export class CapabilityCommands {
         return null;
       return { ...ref, text: span.quote, role: 'AGENT_GENERATED' as const };
     };
+    const output = execution.state === 'SUCCEEDED' ? generated(view.output) : null;
+    const revision = frozen.capabilityRevisionId === null ? null : this.dependencies.storedCapabilityRevision(frozen.capabilityRevisionId);
+    const learnedResult =
+      output === null || revision === null || capabilityDigest(revision) !== frozen.methodDigest
+        ? null
+        : { title: revision.specification.title, view: revision.specification.view, output: JSON.parse(output.text) as unknown };
+    const stepKind = (nodeId: number) => {
+      if (frozen.methodKind === 'BUILTIN_BASELINE') return BASELINE_GRAPH[nodeId - 1]!.kind.toLowerCase();
+      if (nodeId <= 12) return revision?.specification.workflow[nodeId - 1]?.kind ?? 'unavailable';
+      const parentNode = revision?.specification.workflow[Math.floor((nodeId - 13) / 12)];
+      const child = parentNode?.kind === 'invoke_capability' ? this.dependencies.storedCapabilityRevision(parentNode.dependencyRevisionId) : null;
+      return child?.specification.workflow[(nodeId - 13) % 12]?.kind ?? 'unavailable';
+    };
     const episode = this.dependencies.problems.episodeForExecution(executionId);
     return {
       ...execution,
       methodVersion: frozen.methodVersion,
       episodeId: episode?.episode_id ?? null,
-      output: execution.state === 'SUCCEEDED' ? generated(view.output) : null,
+      output: output === null || (frozen.methodKind === 'LEARNED' && learnedResult === null) ? null : { ...output, text: learnedResult?.title ?? output.text },
+      learnedResult,
       observation: execution.state === 'WAITING_OBSERVATION' ? generated(view.observation) : null,
       evidenceRefs: frozen.currentRefs.map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({ sourceId, sourceRevisionId, evidenceSpanId })),
-      steps: view.steps,
+      steps: view.steps.map((step) => ({ ...step, kind: stepKind(step.nodeId) })),
     };
   }
 

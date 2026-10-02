@@ -1,4 +1,6 @@
+import { CapabilityActivationViewSchema } from '../../../modules/evolution/evolution-capability-contract.js';
 import { z } from 'zod';
+import { AutonomyModeSchema } from '../../../modules/user-control/autonomy-policy.js';
 import { BehaviorPolicyBundleSchema } from '../../../modules/evolution/behavior-policy-contract.js';
 import { PairedComparisonJudgmentV1Schema } from '../../../modules/source-evidence/paired-comparison-judgment.js';
 import { NudgeFeedbackV1Schema } from '../../../modules/source-evidence/nudge-feedback.js';
@@ -8,7 +10,7 @@ export const EvolutionConfigureCommandSchema = z
   .object({
     commandId: z.string().uuid(),
     expectedRevision: z.number().int().nonnegative(),
-    enabled: z.boolean(),
+    mode: AutonomyModeSchema,
     remoteAttemptBudget: z.number().int().min(0).max(20),
   })
   .strict();
@@ -271,7 +273,9 @@ export const EvolutionOverviewResponseSchema = z
     nudgeLimit: z.enum(['OFF', 'QUIET', 'NORMAL']),
     nudgeLimitRevision: z.number().int().nonnegative(),
     programmeId: z.string().nullable(),
-    enabled: z.boolean(),
+    mode: AutonomyModeSchema,
+    canLearn: z.boolean(),
+    canUseValidated: z.boolean(),
     revision: z.number().int().nonnegative(),
     commandGeneration: z.number().int().nonnegative(),
     remoteAttemptBudget: z.number().int().nonnegative(),
@@ -294,6 +298,7 @@ export const EvolutionOverviewResponseSchema = z
         'SAPILUME_LLM_ROUTE_V1',
         'IMPROVEMENT_NUDGE_V1',
         'DECISION_SUPPORT_DELIVERY_V1',
+        'TASK_CAPABILITY_V1',
       ])
       .nullable(),
     routeRequalification: z
@@ -382,6 +387,7 @@ export type EvolutionEvaluationListResponse = z.infer<typeof EvolutionEvaluation
 
 export const EvolutionEvaluationDetailResponseSchema = z
   .object({
+    capability: CapabilityActivationViewSchema.nullable(),
     evaluation: z
       .object({
         evaluationId: z.string(),
@@ -392,6 +398,7 @@ export const EvolutionEvaluationDetailResponseSchema = z
           'SAPILUME_LLM_ROUTE_V1',
           'IMPROVEMENT_NUDGE_V1',
           'DECISION_SUPPORT_DELIVERY_V1',
+          'TASK_CAPABILITY_V1',
         ]),
         state: z.string(),
         mode: z.enum(['OFFLINE', 'SHADOW']),

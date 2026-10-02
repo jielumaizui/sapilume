@@ -15,7 +15,9 @@ vi.mock('./ImprovementGrantControls', () => ({ ImprovementGrantControls: () => n
 it('keeps the judgment editor mounted and focused while the same evaluation refreshes', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const overview = vi.spyOn(evolutionClient, 'overview').mockResolvedValue({
-    enabled: true,
+    mode: 'BOUNDED_AUTO' as const,
+    canLearn: true,
+    canUseValidated: true,
     programmeId: 'programme',
     evaluationCounts: { total: 1, inProgress: 1, awaitingJudgment: 1, passed: 0 },
     policy: null,
@@ -32,6 +34,7 @@ it('keeps the judgment editor mounted and focused while the same evaluation refr
     nextCursor: null,
   } as never);
   const detailValue = {
+    capability: null,
     evaluation: {
       evaluationId: 'evaluation-1',
       target: 'CONTEXT_SELECTION_V1',
@@ -133,7 +136,9 @@ it('polls unfinished evaluations only while their view is visible', async () => 
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   const overview = vi.spyOn(evolutionClient, 'overview').mockResolvedValue({
-    enabled: true,
+    mode: 'BOUNDED_AUTO' as const,
+    canLearn: true,
+    canUseValidated: true,
     programmeId: 'programme',
     evaluationCounts: { total: 1, inProgress: 1, awaitingJudgment: 0, passed: 0 },
     policy: null,

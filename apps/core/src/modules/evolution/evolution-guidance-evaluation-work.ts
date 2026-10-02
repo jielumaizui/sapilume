@@ -93,6 +93,7 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
             claimToken: claim.claimToken,
             unitKey: step.unitId!,
             arm,
+            ownerKind: 'EV_WORK' as const,
             callKind: step.consumer === 'MODEL_ROUTE_CONSOLIDATION' ? 'CG_CONSOLIDATION' : 'CG_INTERPRETATION',
             roundNo: step.roundNo,
             ordinal: ordinal + 1,

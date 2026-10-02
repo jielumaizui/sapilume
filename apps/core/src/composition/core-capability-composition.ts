@@ -1,5 +1,10 @@
+import { ActionTaskMethods } from '../modules/action/action-task-methods.js';
 import { SqliteCapabilityLearningStore } from '../adapters/sqlite/capability-learning-store.js';
 import { QuickJsCapabilityRuntime } from '../adapters/capability-runtime/quickjs-runtime.js';
+import { CapabilityEvaluationWork } from '../modules/evolution/capability-evaluation-work.js';
+import { CapabilityTrialExecution } from '../modules/evolution/capability-trial-execution.js';
+import type { ActionMethodPort } from '../modules/action/action-method-port.js';
+import { CapabilityEvaluation } from '../modules/evolution/capability-evaluation.js';
 import { CapabilityLearning } from '../modules/evolution/capability-learning.js';
 import type { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-repository.js';
 import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
@@ -51,8 +56,12 @@ export function buildCapabilityStack(input: {
     modelTransport,
     claimLeaseMs,
   } = input;
-  const problems = new SqliteCognitionProblemStore(database, readModelStore);
-  const actionStore = new SqliteActionExecutionStore(database, readModelStore);
+  const wakeCapabilityScan = (nowMs: number) => input.evolutionRepository.requestCapabilityScan(userControl.getState().userId, nowMs);
+  const problems = new SqliteCognitionProblemStore(database, readModelStore, (problemId, nowMs) => {
+    input.evolutionRepository.invalidateCapabilityEpisodes(problemId, nowMs);
+    wakeCapabilityScan(nowMs);
+  });
+  const actionStore = new SqliteActionExecutionStore(database, readModelStore, () => input.evolutionConfiguration.read().canLearn, wakeCapabilityScan);
   const actionModels = buildActionModelResolver({
     userControl,
     dataLifecycle,
@@ -68,22 +77,79 @@ export function buildCapabilityStack(input: {
     modelTransport,
     allowActive: (profileId, generation) => evolution.eligibleActiveLlm(profileId, generation),
   });
+  const runtimeDigest = capabilityRuntime.fingerprint();
+  const capabilityEvaluation = new CapabilityEvaluation({
+    repository: input.evolutionRepository,
+    dailyModelCalls: () => input.evolutionConfiguration.read().remoteAttemptBudget,
+    modelTokenLimit: (snapshot) => {
+      const profile = userControl
+        .listCognitionModelProfiles()
+        .find((item) => item.profileId === snapshot.profileId && item.generation === snapshot.profileGeneration);
+      if (profile?.limits.kind !== 'LLM') throw new Error('CAPABILITY_BUILD_PROFILE_CHANGED');
+      return profile.limits.inputBudgetTokens + profile.limits.outputBudgetTokens;
+    },
+    runtimeDigest,
+    initialLibrary: () => input.evolutionRepository.activeCapabilityLibrary(userControl.getState().userId),
+  });
+  const learningStore = new SqliteCapabilityLearningStore(database, input.evolutionRepository, actionStore);
   const capabilityLearning = new CapabilityLearning({
-    repository: new SqliteCapabilityLearningStore(database, input.evolutionRepository, actionStore),
+    evaluation: capabilityEvaluation,
+    repository: learningStore,
     sourceEvidence,
     dataLifecycle,
     userId: () => userControl.getState().userId,
-    learningEnabled: () => input.evolutionConfiguration.read().enabled && evolution.summary().enabled,
+    learningEnabled: () => input.evolutionConfiguration.read().canLearn && evolution.summary().canLearn,
     cancelExecution: (executionId) => capabilityRuntime.cancel(executionId),
     findProblem: (id, userId) => problems.find(id, userId),
     problemRefs: (id) => problems.sourceRefs(id),
     modelSnapshot: capabilityModels.snapshot,
     resolveModel: capabilityModels.resolve,
   });
+  const capabilityTrialExecution = new CapabilityTrialExecution({
+    repository: input.evolutionRepository,
+    sourceEvidence,
+    learningStore,
+    learning: capabilityLearning,
+    actions: actionStore,
+    dataLifecycle,
+    modelSnapshot: capabilityModels.snapshot,
+    runtimeDigest,
+    resolveBuildModel: capabilityModels.resolve,
+  });
+  const capabilityEvaluationWork = new CapabilityEvaluationWork(input.evolutionRepository, capabilityTrialExecution, capabilityLearning);
+  const taskMethods = new ActionTaskMethods({
+    current: (execution, accepted) => evolution.pinnedTaskCapability(execution, accepted),
+    sourceEvidence,
+    store: actionStore,
+  });
+  const methodPort = (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution) =>
+    execution.purpose === 'TASK'
+      ? taskMethods
+      : execution.purpose === 'TRAIN' && execution.trainingPermitId !== null
+        ? capabilityLearning.training
+        : capabilityTrialExecution.methods;
+  const methods: ActionMethodPort = {
+    current: (execution, accepted) => methodPort(execution).current(execution, accepted),
+    input: (execution) => methodPort(execution).input(execution),
+    inputReference: (execution) => methodPort(execution).inputReference(execution),
+    referenceTime: (execution) => methodPort(execution).referenceTime(execution),
+    evidenceCount: (execution) => methodPort(execution).evidenceCount(execution),
+    output: (execution, nodeId) => methodPort(execution).output(execution, nodeId),
+    elapsedMs: (executionId) => {
+      const execution = actionStore.frozen(executionId);
+      if (execution === null) throw new Error('ACTION_EXECUTION_UNAVAILABLE');
+      return methodPort(execution).elapsedMs(executionId);
+    },
+    record: (record) => methodPort(record.execution).record(record),
+    finish: (execution, artifactRef) => methodPort(execution).finish(execution, artifactRef),
+    fail: (execution, code) => methodPort(execution).fail(execution, code),
+  };
   const executionCurrent = (execution: import('../modules/action/action-persistence-port.js').FrozenActionExecution, acceptedStep = false): boolean => {
-    if (execution.purpose === 'TRAIN') return capabilityLearning.training.current(execution, acceptedStep) !== null;
+    if (execution.purpose === 'TRAIN') return methods.current(execution, acceptedStep) !== null;
+    if (execution.purpose === 'EVALUATE') return capabilityTrialExecution.methods.isCurrent(execution, acceptedStep);
+    if (execution.methodKind === 'LEARNED' && taskMethods.current(execution, acceptedStep) === null) return false;
     if (execution.modelSnapshot !== null && JSON.stringify(execution.modelSnapshot) !== JSON.stringify(actionModels.snapshot())) return false;
-    if (!hasCapabilityExecution(database, { ...execution, allowWaiting: execution.state === 'WAITING_OBSERVATION' })) return false;
+    if (!hasCapabilityExecution(database, { ...execution, allowWaiting: execution.state === 'WAITING_OBSERVATION', acceptedStep })) return false;
     const continuation = actionStore.continuation(execution.executionId);
     if (continuation === null) return true;
     const grant = dataLifecycle.dataUseGrant(continuation.permission_id);
@@ -103,7 +169,15 @@ export function buildCapabilityStack(input: {
     outputs: new SourceCapabilityOutput(sourceEvidenceRepository, new SqliteCapabilityOutputStore(database)),
     transact: <T>(operation: () => T): T => database.transaction(operation),
     executionCurrent,
-    training: capabilityLearning.training,
+    methods,
+    capabilityDependency: (execution, ref, accepted) =>
+      execution.purpose === 'TASK'
+        ? evolution.taskCapabilityDependency(execution, ref, accepted)
+        : execution.purpose === 'TRAIN' && execution.trainingPermitId !== null
+          ? capabilityLearning.trainingDependency(execution, ref, accepted)
+          : capabilityTrialExecution.dependency(execution, ref, accepted),
+    capabilitySourceRefs: (revisionId) => evolution.taskCapabilitySourceRefs(revisionId),
+    experiments: capabilityTrialExecution.methods,
     computation: capabilityRuntime,
     resolveModel: actionModels.resolve,
     claimLeaseMs: Math.max(claimLeaseMs, 120_000),
@@ -116,9 +190,11 @@ export function buildCapabilityStack(input: {
     dataLifecycle,
     userId: () => userControl.getState().userId,
     modelSnapshot: actionModels.snapshot,
+    selectTaskCapability: (frame, capabilityId) => evolution.selectTaskCapability(frame, capabilityId),
+    storedCapabilityRevision: (id) => learningStore.storedRevision(id),
     executionCurrent,
   });
   actionStore.recoverExpired(Number.MAX_SAFE_INTEGER);
   capabilityLearning.recoverExpiredClaims(Number.MAX_SAFE_INTEGER);
-  return { problems, actionStore, action, capabilityCommands, capabilityLearning, capabilityRuntime };
+  return { problems, actionStore, action, capabilityCommands, capabilityLearning, capabilityTrialExecution, capabilityEvaluationWork, capabilityRuntime };
 }

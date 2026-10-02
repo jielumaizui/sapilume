@@ -13,6 +13,9 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
   const navigate = useNavigate();
   const learningRequest = useRef<string | null>(null);
   const [question, setQuestion] = useState('');
+  const [method, setMethod] = useState('AUTO');
+  const [library, setLibrary] = useState<Awaited<ReturnType<typeof capabilityClient.library>>['items']>([]);
+  const [evaluationWindowDays, setEvaluationWindowDays] = useState(30);
   const [sourceRefs, setSourceRefs] = useState<ProblemSourceRef[]>([]);
   const [items, setItems] = useState<ProblemThread[]>([]);
   const [cursor, setCursor] = useState<string | undefined>();
@@ -28,6 +31,7 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
   const latestReadGeneration = useRef(readGeneration);
   latestReadGeneration.current = readGeneration;
   const activeExecution = status !== null && executionIsActive(status.state) ? status.executionId : null;
+  const chosenMethod = library.find((item) => item.capability?.capabilityId === method)?.capability;
   const createRequest = useRef<string | null>(null);
   const answerRequest = useRef<string | null>(null);
   const analyzeRequest = useRef<string | null>(null);
@@ -46,6 +50,18 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
     );
     return () => controller.abort();
   }, [cursor, readGeneration]);
+  useEffect(() => {
+    const controller = new AbortController();
+    void capabilityClient.library(controller.signal).then(
+      (page) => {
+        if (!controller.signal.aborted && latestReadGeneration.current === readGeneration) setLibrary(page.items);
+      },
+      (failure: unknown) => {
+        if (!controller.signal.aborted) setError(failure);
+      },
+    );
+    return () => controller.abort();
+  }, [readGeneration]);
   const readProblem = useCallback(async (id: string, signal?: AbortSignal) => {
     const expectedGeneration = latestReadGeneration.current;
     const detail = await capabilityClient.problem(id, signal);
@@ -58,6 +74,7 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
   const selectProblem = (id: string) => {
     if (id === problemId) return;
     setAnswer('');
+    setMethod('AUTO');
     answerRequest.current = null;
     analyzeRequest.current = null;
     learningRequest.current = null;
@@ -137,7 +154,7 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
         requestId: analyzeRequest.current,
         problemId: problem.problemId,
         inputRefs: problem.sourceRefs.map(({ sourceId, sourceRevisionId, evidenceSpanId }) => ({ sourceId, sourceRevisionId, evidenceSpanId })),
-        method: 'AUTO',
+        method,
       });
       analyzeRequest.current = null;
       answerRequest.current = null;
@@ -177,16 +194,49 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
         <section aria-label={locale === 'zh' ? '当前问题' : 'Current question'}>
           <h3>{problem.question ?? (locale === 'zh' ? '问题内容已删除' : 'Question content removed')}</h3>
           <div className={styles.actions}>
+            <label>
+              {locale === 'zh' ? '分析方法' : 'Analysis method'}
+              <select
+                value={method}
+                disabled={busy || activeExecution !== null}
+                onChange={(event) => {
+                  setMethod(event.target.value);
+                  analyzeRequest.current = null;
+                }}
+              >
+                <option value="AUTO">{locale === 'zh' ? '自动选择' : 'Automatic selection'}</option>
+                <option value="BASELINE">{locale === 'zh' ? '内置基线方法' : 'Built-in baseline'}</option>
+                {library.flatMap(({ capability }) =>
+                  capability?.active
+                    ? [
+                        <option key={capability.capabilityId} value={capability.capabilityId} disabled={!capability.usable}>
+                          {capability.title}
+                        </option>,
+                      ]
+                    : [],
+                )}
+              </select>
+            </label>
             <button
               type="button"
               disabled={busy || !['OPEN', 'PAUSED'].includes(problem.status) || (status !== null && executionIsActive(status.state))}
               onClick={() => void analyze()}
             >
-              {locale === 'zh' ? '分析问题 · 基线方法' : 'Analyze · baseline method'}
+              {locale === 'zh' ? '分析问题' : 'Analyze'}
             </button>
             <button type="button" disabled={busy} onClick={() => void command(() => readProblem(problem.problemId))}>
               {locale === 'zh' ? '刷新状态' : 'Refresh status'}
             </button>
+            <label>
+              {locale === 'zh' ? '新方法评价期限' : 'Method evaluation window'}
+              <select value={evaluationWindowDays} disabled={busy} onChange={(event) => setEvaluationWindowDays(Number(event.target.value))}>
+                {[7, 30, 90].map((days) => (
+                  <option key={days} value={days}>
+                    {locale === 'zh' ? `${days} 天` : `${days} days`}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button
               type="button"
               disabled={busy || problem.status === 'CLOSED' || problem.question === null}
@@ -196,6 +246,7 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
                   learningRequest.current ??= crypto.randomUUID();
                   const attempt = await capabilityClient.learn({
                     requestId: learningRequest.current,
+                    evaluationWindowDays,
                     target: {
                       kind: 'USER_REQUEST',
                       problemId: problem.problemId,
@@ -226,6 +277,19 @@ export function ProblemAnalysisPanel({ locale, revision }: { readonly locale: Lo
               </button>
             )}
           </div>
+          {chosenMethod == null ? null : (
+            <p>
+              {locale === 'zh' ? '选择此方法前，请确认输入和适用条件：' : 'Check the inputs and applicability before choosing this method: '}
+              {[...chosenMethod.applicability.requiredInputs, ...chosenMethod.applicability.conditions].join(' · ')}
+              {chosenMethod.applicability.exclusions.length === 0 ? null : (
+                <span>
+                  {' '}
+                  · {locale === 'zh' ? '不适用：' : 'Excluded: '}
+                  {chosenMethod.applicability.exclusions.join(' · ')}
+                </span>
+              )}
+            </p>
+          )}
           {status === null ? null : <ProblemResult status={status} locale={locale} />}
           {status?.state === 'WAITING_OBSERVATION' && status.observation !== null ? <p>{status.observation.text}</p> : null}
           {(status?.state === 'WAITING_OBSERVATION' && status.observation !== null) || (status?.state === 'SUCCEEDED' && status.output !== null) ? (

@@ -384,7 +384,7 @@ function ImprovementsSessionPage({ eyebrow, title, displayTitle, linkedEvaluatio
               </button>
             ) : null}
           </section>
-          {overview?.enabled && overview.nudgeLimit !== 'OFF' && nudgeDisplay ? (
+          {overview?.canLearn && overview.nudgeLimit !== 'OFF' && nudgeDisplay ? (
             <NudgeCard
               nudge={nudgeDisplay}
               shownNudge={shownNudge}
@@ -633,7 +633,7 @@ function ActiveView({
                 <p className={primitives.hint}>{label('qaResumeExplanation')}</p>
                 <button
                   type="button"
-                  disabled={busy || !overview.enabled}
+                  disabled={busy || !overview.canLearn}
                   onClick={() =>
                     void mutate(() =>
                       evolutionClient.qualifySuspendedQa({
@@ -647,7 +647,7 @@ function ActiveView({
                 </button>
                 <button
                   type="button"
-                  disabled={busy || !overview.enabled}
+                  disabled={busy || !overview.canLearn}
                   onClick={() =>
                     void mutate(() =>
                       evolutionClient.resume({
@@ -662,7 +662,7 @@ function ActiveView({
                 </button>
                 <button
                   type="button"
-                  disabled={busy || !overview.enabled}
+                  disabled={busy || !overview.canLearn}
                   onClick={() =>
                     void mutate(() =>
                       evolutionClient.requalify({
@@ -681,7 +681,7 @@ function ActiveView({
                 <p className={primitives.hint}>{label('requalifyExplanation')}</p>
                 <button
                   type="button"
-                  disabled={busy || !overview.enabled}
+                  disabled={busy || !overview.canLearn}
                   onClick={() =>
                     void mutate(() =>
                       evolutionClient.requalify({

@@ -1,3 +1,4 @@
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
@@ -46,14 +47,14 @@ export abstract class EvolutionRouteDiscovery extends EvolutionCognitionDiscover
       }
       if (
         programme === null ||
-        !programme.enabled ||
+        !programme.canLearn ||
         programme.commandGeneration !== input.expectedCommandGeneration ||
         this.repository.openOfflineEvaluation(programme.programmeId) !== null ||
         this.cognition === undefined ||
         this.modelRouteUserControl === undefined
       )
         throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(programme.programmeId);
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (
         policy.revision !== input.expectedBaselineRevision ||
         (input.intent === 'REQUALIFY_SUSPENDED'

@@ -95,7 +95,7 @@ describe('Cognition correction Evolution boundary', () => {
     };
     await expect(core.stack.commandRouter.submitBrowserCommand(correction)).rejects.toThrow('Enable improvements');
     expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_explicit_commands WHERE use_for_evolution = 1')).toEqual({ count: 0 });
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const bodyRead = vi.spyOn(core.stack.sourceEvidence, 'readEvolutionCorrection');
     const result = await core.stack.commandRouter.submitBrowserCommand(correction);
     expect(result).toMatchObject({ finalResult: 'SAVED', detailCode: 'COGNITION_CORRECTED' });
@@ -130,7 +130,7 @@ describe('Cognition correction Evolution boundary', () => {
     core.stack.dataLifecycle.revokeGrant(correctionGrant!.permissionId);
     expect(core.stack.evolution.scanFeedback(Date.now())).toMatchObject({ state: 'PERMISSION_REQUIRED', inserted: 0 });
     expect(core.stack.evolution.summary().signalCount).toBe(0);
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 1, enabled: false, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 1, mode: 'ARRANGE_ONLY' as const, remoteAttemptBudget: 0 });
     expect(await core.stack.commandRouter.submitBrowserCommand(correction)).toMatchObject({ commandId: result.commandId, finalResult: 'SAVED' });
     const ordinary = await core.stack.commandRouter.submitBrowserCommand({
       ...correction,
@@ -183,7 +183,7 @@ describe('Cognition correction Evolution boundary', () => {
         createdAtMs: 2,
       });
     }
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     for (let group = 0; group < 3; group += 1) {
       for (let index = 0; index < 4; index += 1) {
         expect(

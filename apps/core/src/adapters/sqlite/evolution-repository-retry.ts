@@ -319,7 +319,8 @@ export class SqliteEvolutionRepositoryRetry extends SqliteEvolutionRepositoryGui
               observation.observed_unit_count AS observedCount
        FROM ev_observations AS observation
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
-       JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
+       JOIN ev_policy_state AS policy ON policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.programme_id =
+         evaluation.programme_id
        WHERE evaluation.programme_id = ? AND evaluation.mode = 'SHADOW'
          AND evaluation.target = 'COGNITION_RETRY_BUDGET_V1' AND evaluation.state = 'AWAITING_JUDGMENT'
          AND observation.kind = 'SHADOW' AND observation.state = 'OBSERVING'
@@ -368,7 +369,8 @@ export class SqliteEvolutionRepositoryRetry extends SqliteEvolutionRepositoryGui
        FROM ev_observations AS observation
        JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = observation.evaluation_id
        JOIN ev_candidates AS candidate ON candidate.candidate_id = observation.candidate_id
-       JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
+       JOIN ev_policy_state AS policy ON policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.programme_id =
+         evaluation.programme_id
        WHERE evaluation.programme_id = ? AND evaluation.target = 'COGNITION_RETRY_BUDGET_V1'
          AND evaluation.mode = 'SHADOW' AND evaluation.state = 'AWAITING_JUDGMENT'
          AND observation.kind = 'SHADOW' AND observation.state = 'OBSERVING'

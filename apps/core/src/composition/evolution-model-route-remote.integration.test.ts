@@ -8,7 +8,7 @@ afterEach(cleanupRemoteContextCores);
 
 it('compares A/B interpretation and real QA queries per purpose, qualifies B, then activates B only after both gates pass', async () => {
   const { core, userId, connection, active, recordNativeUnit, holdQa } = await startRemoteContextCore(true);
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 20 });
   const programmeId = core.stack.evolution.summary().programmeId;
   if (programmeId === null) throw new Error('route programme missing');
   const backup = await core.stack.modelProfiles.saveModelProfile({

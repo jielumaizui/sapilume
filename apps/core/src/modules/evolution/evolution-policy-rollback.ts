@@ -1,3 +1,4 @@
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { BehaviorPolicyBundleSchema } from './behavior-policy.js';
 import type { EvolutionRepository } from './evolution-persistence-contract.js';
 import { EvolutionComparison } from './evolution-comparison.js';
@@ -36,10 +37,11 @@ export class EvolutionPolicyRollback extends EvolutionComparison {
   }
 
   protected rollbackAfterRegression(programmeId: string, evaluationId: string, reasonCode: string): void {
-    const policy = this.repository.policyState(programmeId);
+    const policy = this.repository.policyState(programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.activeEvaluationId !== evaluationId || policy.state !== 'ACTIVE') return;
     const previous = this.validPreviousPolicy(policy);
-    this.repository.rollbackContextPolicy({
+    this.repository.rollbackPolicy({
+      slot: BEHAVIOR_POLICY_SLOT,
       programmeId,
       expectedEvaluationId: evaluationId,
       previous,

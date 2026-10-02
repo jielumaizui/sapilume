@@ -20,7 +20,7 @@ export interface FrozenContextEvaluationUnit {
 
 export interface EvolutionDependency {
   readonly owner: 'SE' | 'AR' | 'CT' | 'CG' | 'DL' | 'UC';
-  readonly refKind: 'SOURCE' | 'RUN' | 'PACK' | 'COMMAND' | 'JUDGMENT_STANDARD' | 'GRANT' | 'MODEL_PROFILE';
+  readonly refKind: 'SOURCE' | 'RUN' | 'PACK' | 'COMMAND' | 'JUDGMENT_STANDARD' | 'EPISODE' | 'GRANT' | 'MODEL_PROFILE';
   readonly refId: string;
   readonly refGeneration: string;
 }

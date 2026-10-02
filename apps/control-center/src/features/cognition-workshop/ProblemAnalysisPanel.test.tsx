@@ -6,6 +6,7 @@ import { ProblemAnalysisPanel } from './ProblemAnalysisPanel';
 vi.mock('react-router', () => ({ useNavigate: () => vi.fn() }));
 const client = vi.hoisted(() => ({
   learn: vi.fn(),
+  library: vi.fn(),
   problems: vi.fn(),
   problem: vi.fn(),
   status: vi.fn(),
@@ -45,6 +46,7 @@ const waiting = {
   failureCode: null,
   outcomeState: 'UNKNOWN',
   output: null,
+  learnedResult: null,
   episodeId: null,
   evidenceRefs: [{ sourceId: 'goal-source', sourceRevisionId: 'goal-revision', evidenceSpanId: 'goal-span' }],
   observation: {
@@ -62,6 +64,7 @@ let root: Root;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks();
+  client.library.mockResolvedValue({ items: [], nextCursor: null });
   client.problems.mockResolvedValue({ items: [problem], nextCursor: null });
   client.problem.mockResolvedValue(problem);
   client.status.mockResolvedValue(waiting);
@@ -148,4 +151,53 @@ it('shows actionable missing-model information without exposing internal failure
   await openProblem();
   expect(container.textContent).toContain('请在设置中配置并激活问题分析模型。');
   expect(container.textContent).not.toContain('PROBLEM_ANALYSIS_PROFILE_REQUIRED');
+});
+
+it('shows applicability before selecting one activated method and renders its declarative result', async () => {
+  const capabilityId = crypto.randomUUID();
+  client.library.mockResolvedValue({
+    items: [
+      {
+        evaluationId: crypto.randomUUID(),
+        capability: {
+          capabilityId,
+          title: 'Aligned comparison',
+          active: true,
+          usable: true,
+          applicability: { requiredInputs: ['Two observations'], conditions: ['Same time basis'], exclusions: ['Unmatched units'] },
+        },
+      },
+    ],
+    nextCursor: null,
+  });
+  client.problem.mockResolvedValue({ ...problem, status: 'OPEN', latestExecution: null });
+  client.analyze.mockImplementation(async () => {
+    client.problem.mockResolvedValue({ ...problem, status: 'OPEN' });
+    client.status.mockResolvedValue({
+      ...waiting,
+      state: 'SUCCEEDED',
+      observation: null,
+      output: { sourceId: 'report', sourceRevisionId: 'report-revision', evidenceSpanId: 'report-span', text: 'Aligned comparison', role: 'AGENT_GENERATED' },
+      learnedResult: {
+        title: 'Aligned comparison',
+        output: { delta: 2 },
+        view: { components: [{ kind: 'card', title: 'Comparison', fields: [{ label: 'Difference', path: '/delta' }] }] },
+      },
+    });
+    return { executionId: 'execution-1' };
+  });
+  await openProblem();
+  const select = container.querySelector<HTMLSelectElement>('[aria-label="当前问题"] select')!;
+  await act(async () => {
+    select.value = capabilityId;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(container.textContent).toContain('Same time basis');
+  expect(container.textContent).toContain('不适用：Unmatched units');
+  await act(async () => button('分析问题').click());
+  expect(client.analyze).toHaveBeenCalledOnce();
+  expect(client.analyze).toHaveBeenCalledWith(expect.objectContaining({ method: capabilityId }));
+  expect(container.textContent).toContain('方法生成的分析');
+  expect(container.querySelector('dd')?.textContent).toBe('2');
+  expect(container.textContent).toContain('用户报告的效果：未知');
 });

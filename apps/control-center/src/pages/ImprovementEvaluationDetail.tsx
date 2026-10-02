@@ -1,3 +1,4 @@
+import { capabilityClient } from '../api/capability-client';
 import type { EvolutionEvaluationDetailResponse, EvolutionOverviewResponse } from '@sapilume/core/control-center/evolution-contract';
 import type { Locale } from '@sapilume/core/user-control-contract';
 import type { Dispatch, SetStateAction } from 'react';
@@ -96,6 +97,7 @@ export function EvaluationDetail({
   const candidateRouteProfile = candidate?.llm.profileRef ?? null;
   const candidateNudgeMode = candidate?.nudge.mode ?? null;
   const nudge = detail.evaluation.target === 'IMPROVEMENT_NUDGE_V1';
+  const capability = detail.evaluation.target === 'TASK_CAPABILITY_V1';
   const delivery = detail.evaluation.target === 'DECISION_SUPPORT_DELIVERY_V1';
   const candidateDelivery = candidate !== null && 'decisionSupportDelivery' in candidate ? candidate.decisionSupportDelivery : null;
   const baselineDelivery = baseline !== null && 'decisionSupportDelivery' in baseline ? baseline.decisionSupportDelivery : null;
@@ -107,24 +109,69 @@ export function EvaluationDetail({
   return (
     <section className={primitives.surfaceCard} aria-labelledby="improvement-detail">
       <h2 id="improvement-detail">
-        {delivery
+        {capability
           ? locale === 'zh'
-            ? '判断支持交付评价'
-            : 'Decision-support delivery evaluation'
-          : label(renewalEvaluation ? 'renewalTitle' : nudge ? 'nudgeEvaluation' : retry ? 'retryTitle' : 'blindTitle')}{' '}
+            ? '能力验证'
+            : 'Capability validation'
+          : delivery
+            ? locale === 'zh'
+              ? '判断支持交付评价'
+              : 'Decision-support delivery evaluation'
+            : label(renewalEvaluation ? 'renewalTitle' : nudge ? 'nudgeEvaluation' : retry ? 'retryTitle' : 'blindTitle')}{' '}
         · {stateLabel(selectedState)}
       </h2>
       <p className={primitives.hint}>
-        {delivery
-          ? selectedState === 'INSUFFICIENT'
-            ? locale === 'zh'
-              ? '候选已冻结，等待后续独立会话的明确反馈；尚不能激活。'
-              : 'Candidate frozen; a later independent session with explicit feedback is still required before activation.'
-            : locale === 'zh'
-              ? '一次只改变展示节奏或深度；用户设置和包络始终优先。'
-              : 'Only cadence or depth changes at once; user settings and the envelope always take precedence.'
-          : label(nudge ? 'nudgeSmallSample' : renewalEvaluation ? 'renewalExplanation' : retry ? 'retryExplanation' : 'blindExplanation')}
+        {capability
+          ? locale === 'zh'
+            ? '通过独立验证的版本可用于后续任务；验证结果与真实使用收益分别记录。'
+            : 'Versions passing independent validation can serve later tasks; validation and real-use benefits are recorded separately.'
+          : delivery
+            ? selectedState === 'INSUFFICIENT'
+              ? locale === 'zh'
+                ? '候选已冻结，等待后续独立会话的明确反馈；尚不能激活。'
+                : 'Candidate frozen; a later independent session with explicit feedback is still required before activation.'
+              : locale === 'zh'
+                ? '一次只改变展示节奏或深度；用户设置和包络始终优先。'
+                : 'Only cadence or depth changes at once; user settings and the envelope always take precedence.'
+            : label(nudge ? 'nudgeSmallSample' : renewalEvaluation ? 'renewalExplanation' : retry ? 'retryExplanation' : 'blindExplanation')}
       </p>
+      {detail.capability !== null ? (
+        <div className={primitives.surfaceCard}>
+          <h3>{detail.capability.title}</h3>
+          <p>
+            {locale === 'zh' ? '所需输入' : 'Required inputs'}: {detail.capability.applicability.requiredInputs.join(' · ')}
+          </p>
+          <p>
+            {locale === 'zh' ? '适用条件' : 'Conditions'}:{' '}
+            {detail.capability.applicability.conditions.join(' · ') || (locale === 'zh' ? '按输入契约检查' : 'Checked against the input contract')}
+          </p>
+          <p>
+            {locale === 'zh' ? '不适用情形' : 'Exclusions'}:{' '}
+            {detail.capability.applicability.exclusions.join(' · ') || (locale === 'zh' ? '无额外声明' : 'None declared')}
+          </p>
+          <p>
+            {locale === 'zh'
+              ? '启用本地执行；每次任务按所选来源检查数据用途。远程模型调用需单独授权并计费。'
+              : 'Enable local execution; each task checks data use for selected sources. Remote calls require separate permission and incur costs.'}
+          </p>
+          <button
+            type="button"
+            disabled={busy || !detail.capability.canActivate}
+            onClick={() =>
+              void mutate(() =>
+                capabilityClient.activate(detail.capability!.candidateId, {
+                  commandId: crypto.randomUUID(),
+                  evaluationId: detail.evaluation.evaluationId,
+                  expectedSlotRevision: detail.capability!.slotRevision,
+                  expectedUcChoiceRevision: detail.capability!.ucChoiceRevision,
+                }),
+              )
+            }
+          >
+            {detail.capability.active ? (locale === 'zh' ? '已启用' : 'Enabled') : locale === 'zh' ? '启用此能力' : 'Enable this capability'}
+          </button>
+        </div>
+      ) : null}
       <p>
         {label('sampleDenominator')
           .replace('{training}', String(detail.evaluation.unitCounts.training))
@@ -467,7 +514,7 @@ export function EvaluationDetail({
           ) : null}
           <button
             type="button"
-            disabled={busy || !overview.enabled || overview.policy.activeEvaluationId === detail.evaluation.evaluationId}
+            disabled={busy || !overview.canLearn || overview.policy.activeEvaluationId === detail.evaluation.evaluationId}
             onClick={() =>
               void mutate(() =>
                 evolutionClient.activate({
@@ -495,7 +542,7 @@ export function EvaluationDetail({
       overview.shadow === null ? (
         <button
           type="button"
-          disabled={busy || !overview.enabled}
+          disabled={busy || !overview.canLearn}
           onClick={() =>
             void mutate(() =>
               evolutionClient.startShadow({

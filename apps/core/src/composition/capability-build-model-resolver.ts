@@ -9,6 +9,23 @@ import type { UserControl } from '../modules/user-control/user-control.js';
 import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
 
+export function capabilityBuildSnapshot(
+  userControl: UserControl,
+  allowActive: (profileId: string, generation: number) => boolean,
+): CapabilityBuildSnapshot | null {
+  const profile = userControl.listCognitionModelProfiles().find((p) => p.role === 'LLM' && p.state === 'active');
+  if (profile === undefined || profile.limits.kind !== 'LLM' || profile.capabilityFingerprint === null || !allowActive(profile.profileId, profile.generation))
+    return null;
+  return {
+    profileId: profile.profileId,
+    profileGeneration: profile.generation,
+    destinationFingerprint: modelDestinationFingerprint(profile.destination),
+    capabilityFingerprint: profile.capabilityFingerprint,
+    modelId: profile.modelId,
+    promptVersion: CAPABILITY_BUILD_PROMPT_VERSION,
+  };
+}
+
 export function buildCapabilityModelResolver(input: {
   readonly userControl: UserControl;
   readonly dataLifecycle: DataLifecycle;
@@ -16,24 +33,7 @@ export function buildCapabilityModelResolver(input: {
   readonly modelTransport: CoreStackDeps['modelTransport'];
   readonly allowActive: (profileId: string, generation: number) => boolean;
 }) {
-  const snapshot = (): CapabilityBuildSnapshot | null => {
-    const profile = input.userControl.listCognitionModelProfiles().find((p) => p.role === 'LLM' && p.state === 'active');
-    if (
-      profile === undefined ||
-      profile.limits.kind !== 'LLM' ||
-      profile.capabilityFingerprint === null ||
-      !input.allowActive(profile.profileId, profile.generation)
-    )
-      return null;
-    return {
-      profileId: profile.profileId,
-      profileGeneration: profile.generation,
-      destinationFingerprint: modelDestinationFingerprint(profile.destination),
-      capabilityFingerprint: profile.capabilityFingerprint,
-      modelId: profile.modelId,
-      promptVersion: CAPABILITY_BUILD_PROMPT_VERSION,
-    };
-  };
+  const snapshot = () => capabilityBuildSnapshot(input.userControl, input.allowActive);
   const resolve = async (expected: CapabilityBuildSnapshot): Promise<CapabilityBuildAccess> => {
     if (canonicalJsonScj1(snapshot()) !== canonicalJsonScj1(expected)) throw new Error('CAPABILITY_BUILD_PROFILE_CHANGED');
     const profile = input.userControl.listCognitionModelProfiles().find((p) => p.profileId === expected.profileId)!;

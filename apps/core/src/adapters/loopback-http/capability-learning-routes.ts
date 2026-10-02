@@ -1,13 +1,47 @@
+import { EvolutionCommandConflict } from '../../modules/evolution/evolution.js';
+import { CapabilityActivationCommandSchema } from '../../modules/evolution/evolution-capability-contract.js';
 import { z } from 'zod';
 import { CapabilityLearningCommandSchema } from '../../modules/evolution/capability-learning-contract.js';
 import type { VerticalRouteContext } from './route-context.js';
 
-type LearningRoutes = VerticalRouteContext<'capabilityLearning', 'requireWebSession'>;
+type LearningRoutes = VerticalRouteContext<'capabilityLearning' | 'evolution', 'requireWebSession'>;
 const paramsSchema = z.object({ id: z.string().uuid() }).strict();
 const cancelSchema = z.object({ expectedRevision: z.number().int().positive() }).strict();
 const base = '/api/v1/improvements/capability-learning-attempts';
 
 export function registerCapabilityLearningRoutes({ app, options, requireWebSession, sendError }: LearningRoutes): void {
+  app.get('/api/v1/improvements/capabilities', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const query = z
+      .object({
+        limit: z.coerce.number().int().min(1).max(30).default(20),
+        activeOnly: z.literal('true').optional(),
+        afterCreatedAtMs: z.coerce.number().int().nonnegative().optional(),
+        afterEvaluationId: z.string().uuid().optional(),
+      })
+      .strict()
+      .refine((value) => (value.afterCreatedAtMs === undefined) === (value.afterEvaluationId === undefined))
+      .safeParse(request.query);
+    if (!query.success) return sendError(reply, 400, 'CAPABILITY_LIBRARY_QUERY_INVALID');
+    return options.evolution.listCapabilities(
+      query.data.afterCreatedAtMs === undefined ? null : { createdAtMs: query.data.afterCreatedAtMs, evaluationId: query.data.afterEvaluationId! },
+      query.data.limit,
+      query.data.activeOnly === 'true',
+    );
+  });
+  app.post('/api/v1/improvements/capabilities/:id/activate', async (request, reply) => {
+    if (!requireWebSession(request, reply)) return;
+    const params = paramsSchema.safeParse(request.params),
+      command = CapabilityActivationCommandSchema.safeParse(request.body);
+    if (!params.success || !command.success) return sendError(reply, 400, 'CAPABILITY_ACTIVATION_INVALID');
+    try {
+      return options.evolution.activateCapability(params.data.id, command.data);
+    } catch (error) {
+      if (error instanceof EvolutionCommandConflict || (error instanceof Error && /^CAPABILITY_ACTIVATION_/u.test(error.message)))
+        return sendError(reply, 409, 'CAPABILITY_ACTIVATION_CONFLICT');
+      throw error;
+    }
+  });
   app.post(base, async (request, reply) => {
     if (!requireWebSession(request, reply)) return;
     const command = CapabilityLearningCommandSchema.safeParse(request.body);
@@ -17,7 +51,7 @@ export function registerCapabilityLearningRoutes({ app, options, requireWebSessi
       return reply.code(202).send(options.capabilityLearning.read(attempt.learningAttemptId));
     } catch (error) {
       if (!(error instanceof Error) || !/^(CAPABILITY_LEARNING_|CAPABILITY_BUILD_)/u.test(error.message)) throw error;
-      return sendError(reply, /CONFLICT|BUSY/u.test(error.message) ? 409 : 422, error.message);
+      return sendError(reply, /CONFLICT|BUSY|GAP_REQUIRES_NEW_FACTS/u.test(error.message) ? 409 : 422, error.message);
     }
   });
   app.get(`${base}/:id`, async (request, reply) => {

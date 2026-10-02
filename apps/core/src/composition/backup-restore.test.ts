@@ -107,7 +107,7 @@ function seededDatabase(dataDir: string, installationId: string, grantState: 'gr
 
 function seedRestoredEvolution(db: SqliteDatabase): void {
   const settings = new EvolutionConfiguration(new SqliteConfigurationRepository(db));
-  settings.configure({ enabled: true, remoteAttemptBudget: 3 });
+  settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 3 });
   const bundle = { ...BASELINE_BEHAVIOR_BUNDLE, context: { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: 75 as const } };
   db.run(
     `INSERT INTO ev_programme
@@ -148,8 +148,8 @@ function seedRestoredEvolution(db: SqliteDatabase): void {
   }
   db.run(
     `INSERT INTO ev_policy_state
-       (programme_id,state,active_candidate_id,active_evaluation_id,active_approval_id,updated_at_ms)
-     VALUES ('restore-programme','ACTIVE','restore-candidate','restore-evaluation','old-approval',1)`,
+       (programme_id,slot_kind,slot_id,state,active_candidate_id,active_evaluation_id,active_approval_id,updated_at_ms)
+     VALUES ('restore-programme','BEHAVIOR_POLICY','default','ACTIVE','restore-candidate','restore-evaluation','old-approval',1)`,
   );
   db.run(
     `INSERT INTO ev_work (work_id,evaluation_id,kind,state,next_due_at_ms,created_at_ms)
@@ -481,7 +481,10 @@ describe('global backup restore reconciliation', () => {
     });
     expect(reconciliation.outcome).toBe('merged');
     const restoredEvolution = new SqliteEvolutionRepository(staged.stagingDb, new EvolutionConfiguration(new SqliteConfigurationRepository(staged.stagingDb)));
-    expect(new EvolutionConfiguration(new SqliteConfigurationRepository(staged.stagingDb)).read()).toMatchObject({ enabled: false, remoteAttemptBudget: 0 });
+    expect(new EvolutionConfiguration(new SqliteConfigurationRepository(staged.stagingDb)).read()).toMatchObject({
+      mode: 'ARRANGE_ONLY' as const,
+      remoteAttemptBudget: 0,
+    });
     expect(restoredEvolution.activeContextPolicy('user-1', Date.now())).toBeNull();
     expect(staged.stagingDb.get('SELECT scan_se_seq, scan_claim_token, next_due_at_ms FROM ev_programme')).toEqual({
       scan_se_seq: 0,
@@ -748,7 +751,10 @@ describe('global backup restore reconciliation', () => {
       controlCenterPort: 43119,
     });
     expect(result.outcome).toBe('default-deny');
-    expect(new EvolutionConfiguration(new SqliteConfigurationRepository(staged.stagingDb)).read()).toMatchObject({ enabled: false, remoteAttemptBudget: 0 });
+    expect(new EvolutionConfiguration(new SqliteConfigurationRepository(staged.stagingDb)).read()).toMatchObject({
+      mode: 'ARRANGE_ONLY' as const,
+      remoteAttemptBudget: 0,
+    });
     expect(staged.stagingDb.get('SELECT state, active_candidate_id FROM ev_policy_state')).toEqual({ state: 'BASELINE', active_candidate_id: null });
     expect(staged.stagingDb.get('SELECT state FROM ev_work')).toEqual({ state: 'CANCELLED' });
     expect(staged.stagingDb.get('SELECT count(*) AS count FROM dl_data_use_grants')).toEqual({ count: 0 });

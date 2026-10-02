@@ -11,7 +11,8 @@ export class SqliteEvolutionRepositoryDecisionSupport extends SqliteEvolutionRep
       this.db.get<{ evaluationId: string; state: 'INSUFFICIENT' | 'PASS' }>(
         `SELECT evaluation.evaluation_id AS evaluationId, evaluation.state
        FROM ev_evaluations AS evaluation
-       JOIN ev_policy_state AS policy ON policy.programme_id = evaluation.programme_id
+       JOIN ev_policy_state AS policy ON policy.slot_kind = 'BEHAVIOR_POLICY' AND policy.slot_id = 'default' AND policy.programme_id =
+         evaluation.programme_id
        JOIN sl_schema_metadata AS schema ON schema.metadata_id = 1
        WHERE evaluation.programme_id = ? AND evaluation.target = 'DECISION_SUPPORT_DELIVERY_V1'
          AND evaluation.state IN ('INSUFFICIENT', 'PASS') AND evaluation.valid_until_ms > ?
@@ -239,7 +240,8 @@ export class SqliteEvolutionRepositoryDecisionSupport extends SqliteEvolutionRep
       agent_session_generation: number;
       native_session_id: string;
     }>(
-      'SELECT agent_registration_id, connector_installation_id, agent_session_generation, native_session_id FROM ar_run_coordination_records WHERE run_id = ?',
+      `SELECT agent_registration_id, connector_installation_id, agent_session_generation, native_session_id FROM ar_run_coordination_records
+  WHERE run_id = ?`,
       input.runId,
     );
     if (run === undefined) return false;

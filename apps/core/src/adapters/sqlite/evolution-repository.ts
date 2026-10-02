@@ -1,7 +1,21 @@
+import { createHash } from 'node:crypto';
+import { clearCapabilityEvaluationContent } from './capability-evaluation-content.js';
 import type { EvolutionProgramme, EvolutionRepository } from '../../modules/evolution/evolution-persistence-contract.js';
 import { SqliteEvolutionRepositoryRecovery } from './evolution-repository-recovery.js';
 
 export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery implements EvolutionRepository {
+  requestCapabilityScan(userId: string, nowMs: number): void {
+    if (!this.settings.read().canLearn) return;
+    this.db.run(`UPDATE ev_programme SET next_due_at_ms = MIN(COALESCE(next_due_at_ms,?),?) WHERE user_id = ?`, nowMs, nowMs, userId);
+  }
+  invalidateCapabilityEpisodes(problemId: string, nowMs: number): void {
+    const affected = `SELECT dependency.evaluation_id FROM ev_dependencies AS dependency
+      JOIN cg_problem_episodes AS episode ON episode.episode_id = dependency.ref_id
+      WHERE dependency.owner = 'CG' AND dependency.ref_kind = 'EPISODE' AND episode.problem_id = ?
+        AND CAST(dependency.ref_generation AS INTEGER) <> episode.revision`;
+    this.invalidateByQuery(affected, [problemId], 'CAPABILITY_EPISODE_CHANGED', nowMs);
+  }
+
   invalidateDependencies(input: {
     readonly owner: 'SE' | 'AR' | 'CT' | 'DL' | 'UC';
     readonly refKind: 'SOURCE' | 'RUN' | 'PACK' | 'GRANT' | 'MODEL_PROFILE';
@@ -9,9 +23,15 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
     readonly reasonCode: string;
     readonly nowMs: number;
   }): number {
-    const affected = `SELECT evaluation_id FROM ev_dependencies
-      WHERE owner = ? AND ref_kind = ? AND ref_id = ?`;
-    return this.invalidateByQuery(affected, [input.owner, input.refKind, input.refId], input.reasonCode, input.nowMs);
+    const affected = `SELECT dependency.evaluation_id FROM ev_dependencies AS dependency
+      JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = dependency.evaluation_id
+      WHERE dependency.owner = ? AND dependency.ref_kind = ? AND dependency.ref_id = ?
+        AND NOT (evaluation.target = 'TASK_CAPABILITY_V1' AND evaluation.state = 'PASS'
+          AND json_extract(evaluation.result_json,'$.state') = 'QUALIFIED'
+          AND dependency.owner = 'DL' AND dependency.ref_kind = 'GRANT' AND ? = 'EVOLUTION_USE_REVOKED'
+          AND EXISTS (SELECT 1 FROM dl_data_use_grants AS grant WHERE grant.permission_id = dependency.ref_id
+            AND grant.use_kind = 'EVOLUTION_ANALYSIS'))`;
+    return this.invalidateByQuery(affected, [input.owner, input.refKind, input.refId, input.reasonCode], input.reasonCode, input.nowMs);
   }
 
   expireBehaviorEvaluations(programmeId: string, nowMs: number): number {
@@ -117,7 +137,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
     this.db.run(
       `UPDATE ev_policy_state SET state = 'SUSPENDED', reason_code = ?,
          revision = revision + 1, updated_at_ms = ?
-       WHERE programme_id = ? AND state = 'ACTIVE'`,
+       WHERE slot_kind = 'BEHAVIOR_POLICY' AND slot_id = 'default' AND programme_id = ? AND state = 'ACTIVE'`,
       reasonCode,
       nowMs,
       programmeId,
@@ -134,7 +154,11 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
       nowMs,
       nowMs,
     );
-    this.db.run(`INSERT INTO ev_policy_state (programme_id, updated_at_ms) VALUES (?, ?)`, programmeId, nowMs);
+    this.db.run(
+      `INSERT INTO ev_policy_state (programme_id, slot_kind, slot_id, updated_at_ms) VALUES (?, 'BEHAVIOR_POLICY', 'default', ?)`,
+      programmeId,
+      nowMs,
+    );
     const created = this.findProgramme(userId);
     if (created === null) throw new Error('EVOLUTION_PROGRAMME_MISSING');
     return created;
@@ -143,7 +167,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   configureProgramme(input: {
     programmeId: string;
     expectedRevision: number;
-    enabled: boolean;
+    canLearn: boolean;
     safetyCommandId: string | null;
     safetyFingerprint: string | null;
     nowMs: number;
@@ -161,10 +185,10 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
            last_safety_result_revision = CASE WHEN ? IS NULL THEN last_safety_result_revision ELSE revision + 1 END,
            updated_at_ms = ?
        WHERE programme_id = ? AND revision = ?`,
-      input.enabled ? 1 : 0,
+      input.canLearn ? 1 : 0,
       input.nowMs,
-      input.enabled ? 1 : 0,
-      input.enabled ? 1 : 0,
+      input.canLearn ? 1 : 0,
+      input.canLearn ? 1 : 0,
       input.safetyCommandId,
       input.safetyFingerprint,
       input.safetyCommandId,
@@ -173,42 +197,11 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
       input.expectedRevision,
     );
     if (result.changes !== 1) throw new Error('EVOLUTION_REVISION_CONFLICT');
-    if (input.enabled) {
+    if (input.canLearn) {
       this.db.run(
         `UPDATE ev_work SET wait_reason = NULL, next_due_at_ms = ?
          WHERE evaluation_id IN (SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ?)
            AND state = 'PENDING' AND wait_reason IS NOT NULL`,
-        input.nowMs,
-        input.programmeId,
-      );
-    }
-    if (!input.enabled) {
-      this.db.run(
-        `UPDATE ev_work SET state = 'CANCELLED', claim_token = NULL, lease_until_ms = NULL
-         WHERE evaluation_id IN (SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ?)
-           AND state IN ('PENDING', 'CLAIMED')`,
-        input.programmeId,
-      );
-      this.db.run(
-        `UPDATE ev_evaluations SET state = 'CANCELLED', validity_generation = validity_generation + 1,
-           result_json = '{"reasonCode":"PROGRAMME_STOPPED"}', revision = revision + 1, updated_at_ms = ?
-         WHERE programme_id = ? AND state IN ('PROPOSING', 'QUEUED', 'RUNNING', 'AWAITING_JUDGMENT')`,
-        input.nowMs,
-        input.programmeId,
-      );
-      this.db.run(
-        `UPDATE ev_observations SET state = 'INVALIDATED', revision = revision + 1,
-           result_json = '{"reasonCode":"PROGRAMME_STOPPED"}'
-         WHERE state = 'OBSERVING' AND evaluation_id IN
-           (SELECT evaluation_id FROM ev_evaluations WHERE programme_id = ?)`,
-        input.programmeId,
-      );
-      this.db.run(
-        `UPDATE ev_policy_state SET state = 'BASELINE', active_candidate_id = NULL,
-           active_evaluation_id = NULL, active_approval_id = NULL, active_authorization_id = NULL,
-           previous_candidate_id = NULL, previous_evaluation_id = NULL, previous_approval_id = NULL, previous_authorization_id = NULL,
-           owner_commit_refs_json = '{}', reason_code = 'PROGRAMME_STOPPED',
-           revision = revision + 1, updated_at_ms = ? WHERE programme_id = ?`,
         input.nowMs,
         input.programmeId,
       );
@@ -247,6 +240,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
     kind:
       | 'CONFIGURE'
       | 'ACTIVATE'
+      | 'CAPABILITY_ACTIVATE'
       | 'SHADOW_START'
       | 'SHADOW_CANCEL'
       | 'REQUALIFY'
@@ -278,7 +272,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   rollbackSafetyReceipt(programmeId: string, commandId: string): { fingerprint: string; resultJson: string } | null {
     const row = this.db.get<{ last_safety_fingerprint: string; last_safety_result_json: string }>(
       `SELECT last_safety_fingerprint, last_safety_result_json FROM ev_policy_state
-       WHERE programme_id = ? AND last_safety_command_id = ?`,
+       WHERE slot_kind = 'BEHAVIOR_POLICY' AND slot_id = 'default' AND programme_id = ? AND last_safety_command_id = ?`,
       programmeId,
       commandId,
     );
@@ -288,7 +282,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   recordRollbackSafetyReceipt(input: { programmeId: string; policyRevision: number; commandId: string; fingerprint: string; resultJson: string }): void {
     const changed = this.db.run(
       `UPDATE ev_policy_state SET last_safety_command_id = ?, last_safety_fingerprint = ?, last_safety_result_json = ?
-       WHERE programme_id = ? AND revision = ?`,
+       WHERE slot_kind = 'BEHAVIOR_POLICY' AND slot_id = 'default' AND programme_id = ? AND revision = ?`,
       input.commandId,
       input.fingerprint,
       input.resultJson,
@@ -385,7 +379,12 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   }
 
   resetScanForGrant(programmeId: string, grantDigest: string): void {
-    this.db.run('UPDATE ev_programme SET scan_se_seq = 0, scan_grant_digest = ? WHERE programme_id = ?', grantDigest, programmeId);
+    this.db.run(
+      `UPDATE ev_programme SET scan_se_seq = 0, scan_grant_digest = ?, capability_problem_seq = 0, capability_problem_id = '',
+      capability_action_seq = 0, capability_action_id = '' WHERE programme_id = ?`,
+      grantDigest,
+      programmeId,
+    );
   }
 
   deleteSignalsForFeedback(programmeId: string, feedbackId: string): number {
@@ -393,6 +392,20 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   }
 
   deleteSourceSignals(sourceId: string, limit: number): boolean {
+    const gaps = this.db.all<{ gap_id: string; user_id: string }>(
+      `SELECT gap.gap_id,programme.user_id FROM ev_capability_gap_sources AS dependency
+      JOIN ev_capability_gaps AS gap ON gap.gap_id = dependency.gap_id
+      JOIN ev_programme AS programme ON programme.programme_id = gap.programme_id
+      WHERE gap.state <> 'INVALIDATED' AND dependency.source_hash = ? ORDER BY gap.gap_id LIMIT ?`,
+      createHash('sha256').update(sourceId).digest('hex'),
+      limit,
+    );
+    for (const row of gaps) {
+      const gap = this.capabilityGap(row.user_id, row.gap_id);
+      if (gap !== null)
+        this.saveCapabilityGap({ ...gap, revision: gap.revision + 1, state: 'INVALIDATED', nextStep: 'HOLD', updatedAtMs: Date.now() }, gap.revision);
+    }
+    if (gaps.length === limit) return false;
     if (!this.clearDependentEvaluations('SE', 'SOURCE', sourceId, limit)) return false;
     this.db.run(
       `UPDATE ev_observations SET nudge_state = 'INCONCLUSIVE', nudge_result_json = '{"reasonCode":"NUDGE_FEEDBACK_DELETED"}',
@@ -494,6 +507,29 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
       refKind,
       refId,
     );
+    const capability = this.db.get<{ evaluation_id: string }>(
+      `SELECT evaluation_id FROM ev_capability_protocols
+      WHERE evaluation_id IN (${affected}) AND content_state = 'AVAILABLE' ORDER BY evaluation_id LIMIT 1`,
+      owner,
+      refKind,
+      refId,
+    );
+    if (capability !== undefined) {
+      this.db.run(
+        `UPDATE ev_capability_bodies SET manifest_json = NULL, content_state = 'CLEARED'
+        WHERE content_state = 'AVAILABLE'
+          AND candidate_id IN (SELECT candidate_id FROM ev_evaluations WHERE evaluation_id = ?)`,
+        capability.evaluation_id,
+      );
+      this.db.run(
+        `UPDATE ev_learning_attempts SET state = 'INVALIDATED', reason_code = 'DEPENDENCY_DELETED', explanation = NULL,
+        revision = revision + 1, updated_at_ms = ? WHERE evaluation_id = ? AND state != 'INVALIDATED'`,
+        Date.now(),
+        capability.evaluation_id,
+      );
+      const cleanup = clearCapabilityEvaluationContent(this.db, capability.evaluation_id, 'DEPENDENCY_DELETED', limit);
+      if (!cleanup.done) return false;
+    }
     const emptyRefs = JSON.stringify({ feedbackRefs: [], runIds: [] });
     const scrubbed = this.db.run(
       `UPDATE ev_evaluation_units
@@ -655,20 +691,20 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   }
 
   recoverExpiredScanClaim(nowMs: number): number {
-    const enabled = this.settings.read().enabled;
+    const canLearn = this.settings.read().canLearn;
     return this.db.run(
       `UPDATE ev_programme SET scan_claim_token = NULL, scan_lease_until_ms = NULL,
            scan_failures = MIN(scan_failures + 1, 3), scan_error_code = 'SCAN_LEASE_EXPIRED',
            next_due_at_ms = CASE WHEN scan_failures >= 2 OR ? = 0 THEN NULL ELSE ? END
        WHERE scan_claim_token IS NOT NULL AND scan_lease_until_ms <= ?`,
-      enabled ? 1 : 0,
+      canLearn ? 1 : 0,
       nowMs + 60_000,
       nowMs,
     ).changes;
   }
 
   claimDueScan(nowMs: number, claimToken: string, leaseUntilMs: number): { readonly programmeId: string } | null {
-    if (!this.settings.read().enabled) return null;
+    if (!this.settings.read().canLearn) return null;
     return this.db.transaction(() => {
       const due = this.db.get<{ programme_id: string }>(
         `SELECT programme_id FROM ev_programme WHERE next_due_at_ms <= ?
@@ -702,7 +738,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   }
 
   scanClaimCurrent(programmeId: string, claimToken: string, nowMs: number): boolean {
-    if (!this.settings.read().enabled) return false;
+    if (!this.settings.read().canLearn) return false;
     return (
       this.db.get<{ count: number }>(
         `SELECT COUNT(*) AS count FROM ev_programme
@@ -715,7 +751,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   }
 
   settleScanClaim(programmeId: string, claimToken: string, nextDueAtMs: number | null): boolean {
-    const enabled = this.settings.read().enabled;
+    const canLearn = this.settings.read().canLearn;
     return (
       this.db.run(
         `UPDATE ev_programme SET next_due_at_ms = CASE WHEN ? = 1 THEN ? ELSE NULL END,
@@ -724,7 +760,7 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
            scan_error_code = CASE WHEN scan_error_code = 'EVOLUTION_EVALUATION_CAPACITY'
              THEN scan_error_code ELSE NULL END
        WHERE programme_id = ? AND scan_claim_token = ?`,
-        enabled ? 1 : 0,
+        canLearn ? 1 : 0,
         nextDueAtMs,
         programmeId,
         claimToken,
@@ -733,14 +769,14 @@ export class SqliteEvolutionRepository extends SqliteEvolutionRepositoryRecovery
   }
 
   failScanClaim(programmeId: string, claimToken: string, nowMs: number, errorCode: string): void {
-    const enabled = this.settings.read().enabled;
+    const canLearn = this.settings.read().canLearn;
     this.db.run(
       `UPDATE ev_programme SET scan_claim_token = NULL, scan_lease_until_ms = NULL,
            scan_failures = MIN(scan_failures + 1, 3), scan_error_code = ?,
            next_due_at_ms = CASE WHEN scan_failures >= 2 OR ? = 0 THEN NULL ELSE ? END
        WHERE programme_id = ? AND scan_claim_token = ?`,
       errorCode.slice(0, 128),
-      enabled ? 1 : 0,
+      canLearn ? 1 : 0,
       nowMs + 60_000,
       programmeId,
       claimToken,

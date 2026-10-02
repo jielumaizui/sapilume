@@ -1,3 +1,5 @@
+import type { CapabilityPolicyContext } from './evolution-capability-contract.js';
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash } from 'node:crypto';
 import type { SourceDeletionOperation, AgentRunDeletionOperation } from '../data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope, type DataUseGrant } from '../data-lifecycle/data-lifecycle-contract.js';
@@ -240,6 +242,8 @@ export class EvolutionComparison {
       'listCognitionModelProfiles' | 'llmRoleActivation' | 'activateEvaluatedLlm' | 'rebindEvaluatedLlm' | 'restoreApprovedModelProfile'
     >,
     protected readonly modelCredentialPresent?: (account: string) => boolean,
+    protected readonly scanCapabilityGaps?: (programmeId: string, nowMs: number) => boolean,
+    protected readonly capabilityPolicy?: CapabilityPolicyContext,
   ) {}
 
   protected cognitionBindingCurrent(evaluationId: string): boolean {
@@ -300,7 +304,7 @@ export class EvolutionComparison {
   }
 
   protected suspendChangedCognitionPolicy(programmeId: string, nowMs: number): void {
-    const policy = this.repository.policyState(programmeId);
+    const policy = this.repository.policyState(programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.state !== 'ACTIVE' || policy.activeEvaluationId === null) return;
     const active = this.repository.activeBehaviorPolicy(this.userId, nowMs);
     if (active === null || (active.bundle.cognition.guidanceText === '' && active.bundle.cognition.maxRetryRounds === null)) return;
@@ -331,7 +335,7 @@ export class EvolutionComparison {
         if (frame === null || String(frame.expiresAtMs) !== dependency.refGeneration) {
           const evaluation = this.repository.evaluationSummary(this.userId, evaluationId);
           const programme = this.repository.findProgramme(this.userId);
-          const policy = programme === null ? null : this.repository.policyState(programme.programmeId);
+          const policy = programme === null ? null : this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
           if (
             Number(dependency.refGeneration) > Date.now() ||
             evaluation?.target !== 'DECISION_SUPPORT_DELIVERY_V1' ||
@@ -710,7 +714,7 @@ export class EvolutionComparison {
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw new Error('EVOLUTION_CUT_TIME_INVALID');
     return this.repository.transact(() => {
       const programme = this.repository.findProgramme(this.userId);
-      if (programme === null || !programme.enabled) return { state: 'DISABLED', units: [] };
+      if (programme === null || !programme.canLearn) return { state: 'DISABLED', units: [] };
       const grants = this.dataLifecycle
         .listCurrentGrantedGrants('EVOLUTION_ANALYSIS', this.userId)
         .filter((grant) => grant.scope.operation.mode === 'EXACT' && grant.scope.operation.value === programme.programmeId);

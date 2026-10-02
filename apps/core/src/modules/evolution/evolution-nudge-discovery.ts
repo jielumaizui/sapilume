@@ -1,3 +1,4 @@
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import { exactEligibleDataUseGrant } from '../data-lifecycle/data-lifecycle.js';
@@ -53,9 +54,9 @@ export abstract class EvolutionNudgeDiscovery extends EvolutionRouteDiscovery {
       }
       if (
         programme === null ||
-        !programme.enabled ||
+        !programme.canLearn ||
         programme.commandGeneration !== input.expectedCommandGeneration ||
-        this.repository.policyState(programme.programmeId).revision !== input.expectedBaselineRevision
+        this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT).revision !== input.expectedBaselineRevision
       )
         throw new EvolutionCommandConflict();
       const nowMs = Date.now();
@@ -77,7 +78,7 @@ export abstract class EvolutionNudgeDiscovery extends EvolutionRouteDiscovery {
   protected maybeFreezeNudgeEvaluation(programme: EvolutionProgramme, nowMs: number): string | null {
     if (this.repository.openOfflineEvaluation(programme.programmeId) !== null) return null;
     if (this.configurationCatalog.evolutionSettings().nudgeLimit !== 'NORMAL') return null;
-    const policy = this.repository.policyState(programme.programmeId);
+    const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.state === 'SUSPENDED') return null;
     const active = policy.state === 'ACTIVE' ? this.repository.activeBehaviorPolicy(this.userId, nowMs) : null;
     if (policy.state === 'ACTIVE' && (active === null || !this.validEvaluationDependencies(active.evaluationId))) return null;

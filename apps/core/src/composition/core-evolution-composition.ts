@@ -1,3 +1,6 @@
+import { capabilityBuildSnapshot } from './capability-build-model-resolver.js';
+import { capabilityRuntimeFingerprint } from '../adapters/capability-runtime/quickjs-runtime.js';
+import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 import { modelProfileCredentialAccount, modelProfileCredentialService } from '@sapilume/contracts/credential-account';
 import { SqliteBehaviorApprovalRepository } from '../adapters/sqlite/behavior-approval-repository.js';
 import type { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
@@ -23,11 +26,14 @@ import { currentCognitionModelIdentity } from './cognition-model-resolver.js';
 import type { CoreStackDeps } from './core-stack-contract.js';
 import type { DecisionSupportEnvelopeCommand } from '../application/decision-support-envelope-command.js';
 import { createEvolutionGuidanceResolver } from './evolution-guidance-resolver.js';
+import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { CapabilityGapDiscovery } from '../modules/evolution/capability-gap-discovery.js';
 
 export function buildEvolutionStack(input: {
   readonly database: SqliteDatabase;
   readonly repository: SqliteEvolutionRepository;
-  readonly sourceEvidence: ConstructorParameters<typeof Evolution>[1];
+  readonly evolutionConfiguration: EvolutionConfiguration;
+  readonly sourceEvidence: SourceEvidence;
   readonly agentRuntime: AgentRuntime;
   readonly context: Context;
   readonly dataLifecycle: DataLifecycle;
@@ -46,7 +52,14 @@ export function buildEvolutionStack(input: {
   readonly embeddingAdapterFactory: EmbeddingModelAdapterFactory;
   readonly rerankerAdapterFactory: RerankerModelAdapterFactory;
 }): { readonly evolution: Evolution; readonly modelProfiles: ModelProfileService } {
-  const evolution = new Evolution(
+  const capabilityGaps = new CapabilityGapDiscovery({
+    repository: input.repository,
+    sourceEvidence: input.sourceEvidence,
+    dataLifecycle: input.dataLifecycle,
+    userId: input.userControl.getState().userId,
+    nativeSessions: (sourceId) => input.agentRuntime.sourceNativeSessionKeys(sourceId),
+  });
+  const evolution: Evolution = new Evolution(
     input.repository,
     input.sourceEvidence,
     input.agentRuntime,
@@ -62,6 +75,12 @@ export function buildEvolutionStack(input: {
     () => currentCognitionModelIdentity(input.userControl.listCognitionModelProfiles()),
     input.userControl,
     (account) => input.credentials.isPresent?.(modelProfileCredentialService('LLM'), account) ?? false,
+    (programmeId, nowMs) => capabilityGaps.scan(programmeId, nowMs),
+    {
+      choices: input.evolutionConfiguration.capabilityUseChoices,
+      runtimeDigest: capabilityRuntimeFingerprint,
+      modelSnapshot: () => capabilityBuildSnapshot(input.userControl, (profileId, generation) => evolution.eligibleActiveLlm(profileId, generation)),
+    },
   );
   input.contextConfiguration.attachPackRetentionInvalidation(() => evolution.invalidatePackRetention());
   input.contextConfiguration.attachSelectionConfigurationInvalidation(() => evolution.invalidateForContextConfiguration());

@@ -152,8 +152,8 @@ describe('Run feedback owner transaction', () => {
   it('keeps programme stop available when ordinary EV command receipts are full', async () => {
     const { core } = await fixture();
     const firstCommandId = '12121212-1212-4212-8212-121212121212';
-    expect(core.stack.evolution.configure({ commandId: firstCommandId, expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 })).toBe(1);
-    expect(core.stack.configurationCatalog.evolutionSettings()).toMatchObject({ enabled: true, remoteAttemptBudget: 0 });
+    expect(core.stack.evolution.configure({ commandId: firstCommandId, expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 })).toBe(1);
+    expect(core.stack.configurationCatalog.evolutionSettings()).toMatchObject({ mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     expect(core.stack.db.all<{ name: string }>("PRAGMA table_info('ev_programme')").map((column) => column.name)).not.toContain('enabled');
     expect(core.stack.db.all<{ name: string }>("PRAGMA table_info('ev_programme')").map((column) => column.name)).not.toContain('daily_remote_attempt_budget');
     const programmeId = core.stack.evolution.summary().programmeId!;
@@ -170,28 +170,35 @@ describe('Run feedback owner transaction', () => {
       core.stack.evolution.configure({
         commandId: '13131313-1313-4313-8313-131313131313',
         expectedRevision: 1,
-        enabled: true,
+        mode: 'BOUNDED_AUTO' as const,
         remoteAttemptBudget: 1,
       }),
     ).toThrow('EVOLUTION_COMMAND_CAPACITY');
-    expect(core.stack.evolution.summary()).toMatchObject({ enabled: true, revision: 1, remoteAttemptBudget: 0 });
-    const stop = { commandId: '14141414-1414-4414-8414-141414141414', expectedRevision: 1, enabled: false, remoteAttemptBudget: 0 };
+    expect(core.stack.evolution.summary()).toMatchObject({ mode: 'BOUNDED_AUTO' as const, revision: 1, remoteAttemptBudget: 0 });
+    const stop = { commandId: '14141414-1414-4414-8414-141414141414', expectedRevision: 1, mode: 'ARRANGE_ONLY' as const, remoteAttemptBudget: 0 };
     expect(core.stack.evolution.configure(stop)).toBe(2);
     expect(core.stack.evolution.configure(stop)).toBe(2);
-    expect(core.stack.evolution.summary()).toMatchObject({ enabled: false, revision: 2, remoteAttemptBudget: 0 });
-    expect(core.stack.configurationCatalog.evolutionSettings()).toMatchObject({ enabled: false, remoteAttemptBudget: 0 });
+    expect(core.stack.evolution.summary()).toMatchObject({ mode: 'ARRANGE_ONLY' as const, revision: 2, remoteAttemptBudget: 0 });
+    expect(core.stack.configurationCatalog.evolutionSettings()).toMatchObject({ mode: 'ARRANGE_ONLY' as const, remoteAttemptBudget: 0 });
     expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ev_command_receipts')?.count).toBe(1_000);
   });
 
   it('scans only authorised typed feedback metadata and retracts a revised Context issue', async () => {
     const { core, run, connection } = await fixture();
     const userId = core.stack.userControl.getState().userId;
-    expect(core.stack.evolution.summary()).toMatchObject({ enabled: false, revision: 0, remoteAttemptBudget: 0, signalCount: 0 });
+    expect(core.stack.evolution.summary()).toMatchObject({
+      mode: 'ARRANGE_ONLY' as const,
+      canLearn: false,
+      canUseValidated: false,
+      revision: 0,
+      remoteAttemptBudget: 0,
+      signalCount: 0,
+    });
     expect(
       core.stack.evolution.configure({
         commandId: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
         expectedRevision: 0,
-        enabled: true,
+        mode: 'BOUNDED_AUTO' as const,
         remoteAttemptBudget: 0,
       }),
     ).toBe(1);
@@ -250,7 +257,7 @@ describe('Run feedback owner transaction', () => {
   it('clears Evolution signals before deleting their Run and keeps the feedback Source', async () => {
     const { core, run, connection } = await fixture();
     const userId = core.stack.userControl.getState().userId;
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = core.stack.evolution.summary().programmeId!;
     core.stack.dataLifecycle.grantUse({
       useKind: 'EVOLUTION_ANALYSIS',
@@ -305,7 +312,7 @@ describe('Run feedback owner transaction', () => {
   it('clears Evolution signals before physically deleting the feedback Source', async () => {
     const { core, run, connection } = await fixture();
     const userId = core.stack.userControl.getState().userId;
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = core.stack.evolution.summary().programmeId!;
     core.stack.dataLifecycle.grantUse({
       useKind: 'EVOLUTION_ANALYSIS',
@@ -358,7 +365,7 @@ describe('Run feedback owner transaction', () => {
   it('keeps Source content until more than one bounded Evolution cleanup quantum completes', async () => {
     const { core, run, connection } = await fixture();
     const userId = core.stack.userControl.getState().userId;
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = core.stack.evolution.summary().programmeId!;
     core.stack.dataLifecycle.grantUse({
       useKind: 'EVOLUTION_ANALYSIS',
@@ -474,7 +481,7 @@ describe('Run feedback owner transaction', () => {
       userId,
       scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
     });
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = core.stack.evolution.summary().programmeId!;
     core.stack.dataLifecycle.grantUse({
       useKind: 'EVOLUTION_ANALYSIS',
@@ -768,7 +775,7 @@ describe('Run feedback owner transaction', () => {
   it('forms a frozen Context cut from actual owner refs without reading held-out bodies', async () => {
     const { core, connection } = await fixture();
     const userId = core.stack.userControl.getState().userId;
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = core.stack.evolution.summary().programmeId!;
     const grant = core.stack.dataLifecycle.grantUse({
       useKind: 'EVOLUTION_ANALYSIS',
@@ -831,7 +838,7 @@ describe('Run feedback owner transaction', () => {
   it('scans one bounded feedback page through the existing maintenance owner lane', async () => {
     const { core, run, connection } = await fixture();
     const userId = core.stack.userControl.getState().userId;
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = core.stack.evolution.summary().programmeId!;
     core.stack.dataLifecycle.grantUse({
       useKind: 'EVOLUTION_ANALYSIS',
@@ -860,13 +867,13 @@ describe('Run feedback owner transaction', () => {
     expect(core.stack.evolution.summary()).toMatchObject({ signalCount: 1, scanFailures: 0, scanErrorCode: null });
     const firstCursor = core.stack.db.get<{ scan_se_seq: number }>('SELECT scan_se_seq FROM ev_programme')?.scan_se_seq;
     expect(firstCursor).toBeGreaterThan(0);
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 1, enabled: false, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 1, mode: 'ARRANGE_ONLY' as const, remoteAttemptBudget: 0 });
     expect(core.stack.evolution.claimDue(Date.now(), 1)).toEqual([]);
   });
 
   it('stops claiming a repeatedly failed EV scan and keeps programme stop available', async () => {
     const { core } = await fixture();
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const claim = core.stack.evolution.claimDue(Date.now() + attempt * 61_000, 1)[0];
       if (claim === undefined) throw new Error('EV scan retry was not claimable');
@@ -874,7 +881,7 @@ describe('Run feedback owner transaction', () => {
     }
     expect(core.stack.evolution.summary()).toMatchObject({ scanFailures: 3, scanErrorCode: 'SYNTHETIC_SCAN_FAILURE' });
     expect(core.stack.evolution.claimDue(Date.now() + 1_000_000, 1)).toEqual([]);
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 1, enabled: false, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 1, mode: 'ARRANGE_ONLY' as const, remoteAttemptBudget: 0 });
     expect(core.stack.evolution.summary()).toMatchObject({ enabled: false, scanFailures: 0 });
   });
 

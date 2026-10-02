@@ -1,3 +1,4 @@
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
 import { createHash, randomUUID } from 'node:crypto';
 import type { OwnerWorkParticipant } from '../../support/durable-work/owner-work-contract.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
@@ -10,17 +11,17 @@ import { assessGuidanceJudgments } from './cognition-guidance-gate.js';
 import { assessContextAcceptability } from './context-acceptability-gate.js';
 import { pairedCalibration } from './evolution-calibration.js';
 import { EvolutionCommandConflict } from './evolution-comparison.js';
-import { EvolutionDecisionSupport } from './evolution-decision-support.js';
+import { EvolutionCapability } from './evolution-capability.js';
 import type { CognitionPolicySnapshot } from '../cognition/cognition-policy-port.js';
 import type { EvolutionRepository } from './evolution-persistence-contract.js';
 
 export { EvolutionCommandConflict, ModelRouteBusy } from './evolution-comparison.js';
 
-export class Evolution extends EvolutionDecisionSupport implements OwnerWorkParticipant {
+export class Evolution extends EvolutionCapability implements OwnerWorkParticipant {
   attentionFacts() {
     const programme = this.repository.findProgramme(this.userId);
     if (programme === null) return { policy: null, input: null };
-    const policy = this.repository.policyState(programme.programmeId);
+    const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
     const latest = this.repository.latestEvaluationState(programme.programmeId);
     const nonInputReasons = new Set([
       'HISTORY_CAPACITY_CLEANUP',
@@ -35,7 +36,7 @@ export class Evolution extends EvolutionDecisionSupport implements OwnerWorkPart
           ? `${policy.activeEvaluationId}:${policy.revision}:${policy.reasonCode ?? 'UNKNOWN'}`
           : null,
       input:
-        programme.enabled && latest?.state === 'INVALIDATED' && !nonInputReasons.has(latest.reasonCode ?? '')
+        programme.canLearn && latest?.state === 'INVALIDATED' && !nonInputReasons.has(latest.reasonCode ?? '')
           ? `${latest.evaluationId}:${latest.revision}:${latest.reasonCode ?? 'INPUT_INVALIDATED'}`
           : null,
     };
@@ -94,7 +95,7 @@ export class Evolution extends EvolutionDecisionSupport implements OwnerWorkPart
 
   currentProgrammeForCorrection(): string | null {
     const programme = this.repository.findProgramme(this.userId);
-    return programme?.enabled ? programme.programmeId : null;
+    return programme?.canLearn ? programme.programmeId : null;
   }
 
   activeContextPolicy(nowMs: number) {
@@ -174,10 +175,10 @@ export class Evolution extends EvolutionDecisionSupport implements OwnerWorkPart
     readonly signal: AbortSignal;
   }): Promise<{ readonly qualified: true }> {
     const policy = this.repository.findProgramme(this.userId);
-    const state = policy === null ? null : this.repository.policyState(policy.programmeId);
+    const state = policy === null ? null : this.repository.policyState(policy.programmeId, BEHAVIOR_POLICY_SLOT);
     if (
       policy === null ||
-      !policy.enabled ||
+      !policy.canLearn ||
       state?.state !== 'SUSPENDED' ||
       state.reasonCode !== 'QA_QUALIFICATION_EXPIRED' ||
       state.revision !== input.expectedPolicyRevision ||
@@ -200,7 +201,7 @@ export class Evolution extends EvolutionDecisionSupport implements OwnerWorkPart
       policyPayloadDigest: contextQaDigest(BehaviorPolicyBundleSchema.parse(JSON.parse(candidate.bundleJson))),
       signal: input.signal,
     });
-    const current = this.repository.policyState(policy.programmeId);
+    const current = this.repository.policyState(policy.programmeId, BEHAVIOR_POLICY_SLOT);
     if (
       current.state !== 'SUSPENDED' ||
       current.revision !== input.expectedPolicyRevision ||
@@ -226,8 +227,8 @@ export class Evolution extends EvolutionDecisionSupport implements OwnerWorkPart
       }
       const nowMs = Date.now();
       const programme = this.repository.findProgramme(this.userId);
-      if (programme === null || !programme.enabled) throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(programme.programmeId);
+      if (programme === null || !programme.canLearn) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (
         policy.state !== 'SUSPENDED' ||
         policy.reasonCode !== 'QA_QUALIFICATION_EXPIRED' ||
@@ -346,7 +347,7 @@ export class Evolution extends EvolutionDecisionSupport implements OwnerWorkPart
       const exposure = input.feedback.primaryExposureId === null ? null : this.agentRuntime.findExposure(input.feedback.primaryExposureId);
       if (exposure === null || !input.feedback.runIds.includes(exposure.runId) || (exposure.outcome !== 'PREPARED' && exposure.outcome !== 'EMPTY')) return;
       const programme = this.repository.findProgramme(this.userId);
-      if (programme === null || !programme.enabled) return;
+      if (programme === null || !programme.canLearn) return;
       if (
         !runs.every(
           (run) =>
@@ -420,7 +421,7 @@ export class Evolution extends EvolutionDecisionSupport implements OwnerWorkPart
       }
       if (
         target === null ||
-        !target.enabled ||
+        !target.canLearn ||
         target.evaluationRevision !== input.expectedEvaluationRevision ||
         target.validityGeneration !== input.judgment.validityGeneration ||
         target.restoreEpoch !== this.repository.currentRestoreEpoch() ||
@@ -627,7 +628,7 @@ export class Evolution extends EvolutionDecisionSupport implements OwnerWorkPart
       const target = this.repository.acceptabilityJudgmentTarget(this.userId, input.judgment.evaluationId, input.judgment.unitId);
       if (
         target === null ||
-        !target.enabled ||
+        !target.canLearn ||
         target.evaluationRevision !== input.expectedEvaluationRevision ||
         target.validityGeneration !== input.judgment.validityGeneration ||
         target.restoreEpoch !== this.repository.currentRestoreEpoch() ||

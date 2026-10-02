@@ -1,15 +1,21 @@
 import { type ConfigurationStore, ConfigurationValueInvalid } from '../../application/configuration-store.js';
+import { AutonomyPolicy, type AutonomyMode } from '../user-control/autonomy-policy.js';
+import { CapabilityUseChoices } from '../user-control/capability-use-choice.js';
 
-const ENABLED_KEY = 'evolution.enabled';
 const REMOTE_BUDGET_KEY = 'evolution.remote_attempt_budget';
 const NUDGE_LIMIT_KEY = 'evolution.nudge_limit';
 export type NudgeLimit = 'OFF' | 'QUIET' | 'NORMAL';
 
 export class EvolutionConfiguration {
-  constructor(private readonly store: ConfigurationStore) {}
+  readonly autonomy: AutonomyPolicy;
+  readonly capabilityUseChoices: CapabilityUseChoices;
+  constructor(private readonly store: ConfigurationStore) {
+    this.autonomy = new AutonomyPolicy(store);
+    this.capabilityUseChoices = new CapabilityUseChoices(store);
+  }
 
   read() {
-    const enabled = this.store.readValue(ENABLED_KEY);
+    const autonomy = this.autonomy.readEffective();
     const budget = this.store.readValue(REMOTE_BUDGET_KEY);
     const limit = this.store.readValue(NUDGE_LIMIT_KEY);
     const parsedLimit: unknown = limit?.valueJson == null ? 'NORMAL' : JSON.parse(limit.valueJson);
@@ -24,32 +30,24 @@ export class EvolutionConfiguration {
       return value as number;
     };
     return {
-      enabled: readNumber(ENABLED_KEY, enabled?.valueJson, 0, 1) === 1,
+      mode: autonomy.mode,
+      canLearn: autonomy.canLearn,
+      canUseValidated: autonomy.canUseValidated,
       remoteAttemptBudget: readNumber(REMOTE_BUDGET_KEY, budget?.valueJson, 0, 20),
-      enabledRevision: enabled?.revision ?? 0,
+      modeRevision: autonomy.revision,
       budgetRevision: budget?.revision ?? 0,
       nudgeLimit: parsedLimit as NudgeLimit,
       nudgeLimitRevision: limit?.revision ?? 0,
     };
   }
 
-  configure(input: { readonly enabled: boolean; readonly remoteAttemptBudget: number }): void {
-    if (
-      !Number.isSafeInteger(input.remoteAttemptBudget) ||
-      input.remoteAttemptBudget < 0 ||
-      input.remoteAttemptBudget > 20 ||
-      (!input.enabled && input.remoteAttemptBudget !== 0)
-    ) {
-      throw new ConfigurationValueInvalid(REMOTE_BUDGET_KEY, 'integer 0-20 required; disabled uses zero');
+  configure(input: { readonly mode: AutonomyMode; readonly remoteAttemptBudget: number }): void {
+    if (!Number.isSafeInteger(input.remoteAttemptBudget) || input.remoteAttemptBudget < 0 || input.remoteAttemptBudget > 20) {
+      throw new ConfigurationValueInvalid(REMOTE_BUDGET_KEY, 'integer 0-20 required');
     }
     this.store.transact(() => {
       const current = this.read();
-      this.store.saveValue({
-        key: ENABLED_KEY,
-        valueJson: input.enabled ? '1' : '0',
-        expectedRevision: current.enabledRevision,
-        applyMode: 'HOT',
-      });
+      this.autonomy.configure({ mode: input.mode, expectedRevision: current.modeRevision });
       this.store.saveValue({
         key: REMOTE_BUDGET_KEY,
         valueJson: JSON.stringify(input.remoteAttemptBudget),

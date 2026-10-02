@@ -151,7 +151,7 @@ describe('P5 exact judgment feedback through the Run transaction', () => {
       userId,
       scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
     });
-    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+    core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
     const programmeId = core.stack.evolution.summary().programmeId!;
     core.stack.dataLifecycle.grantUse({
       useKind: 'EVOLUTION_ANALYSIS',

@@ -33,6 +33,7 @@ import {
   CONTEXT_PACK_RECEIPT_RETENTION_DAYS_KEY,
 } from '../modules/context/context-contract.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import type { AutonomyMode } from '../modules/user-control/autonomy-policy.js';
 import type { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 import type { NudgeLimit } from '../modules/evolution/evolution-configuration.js';
 import { STORAGE_WARNING_BUDGET_GIB_KEY, type StorageWarningConfiguration } from '../modules/data-lifecycle/storage-warning-configuration.js';
@@ -260,7 +261,7 @@ export class ConfigurationCatalog {
     return this.evolutionConfiguration.configureNudgeLimit(input);
   }
 
-  configureEvolution(input: { readonly enabled: boolean; readonly remoteAttemptBudget: number }): void {
+  configureEvolution(input: { readonly mode: AutonomyMode; readonly remoteAttemptBudget: number }): void {
     this.evolutionConfiguration.configure(input);
   }
 

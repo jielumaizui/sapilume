@@ -1,3 +1,4 @@
+import { BEHAVIOR_POLICY_SLOT } from '../../modules/evolution/evolution-slot.js';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
@@ -27,7 +28,7 @@ function preparedWork(
   db.run(`INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
           VALUES ('user', 'en', 'done', 1, 1)`);
   const settings = new EvolutionConfiguration(new SqliteConfigurationRepository(db));
-  settings.configure({ enabled: true, remoteAttemptBudget: budget });
+  settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: budget });
   const repository = new SqliteEvolutionRepository(db, settings);
   const programmeId = randomUUID();
   const evaluationId = randomUUID();
@@ -107,6 +108,7 @@ it('charges each physical send once and does not refund interrupted or duplicate
     claimToken: ctx.claimToken,
     unitKey: 'unit',
     arm: 'SHARED' as const,
+    ownerKind: 'EV_WORK' as const,
     callKind: 'QUERY_EMBEDDING' as const,
     roundNo: 1,
     ordinal,
@@ -160,6 +162,7 @@ it('cancels an offline evaluation by revision without losing a sent attempt or a
     claimToken: ctx.claimToken,
     unitKey: 'unit',
     arm: 'SHARED' as const,
+    ownerKind: 'EV_WORK' as const,
     callKind: 'QUERY_EMBEDDING' as const,
     roundNo: 1,
     ordinal: 1,
@@ -213,6 +216,7 @@ it('holds the UTC budget highwater on clock rollback and respects a lowered cap'
     claimToken: ctx.claimToken,
     unitKey: 'unit',
     arm: 'SHARED' as const,
+    ownerKind: 'EV_WORK' as const,
     callKind: 'QUERY_EMBEDDING' as const,
     roundNo: 1,
     profileId: 'embedding',
@@ -229,7 +233,7 @@ it('holds the UTC budget highwater on clock rollback and respects a lowered cap'
   expect(ctx.db.get('SELECT budget_day, budget_attempts FROM ev_programme')).toEqual({ budget_day: '2026-09-18', budget_attempts: 1 });
   ctx.repository.reserveModelAttempt({ ...base, attemptId: randomUUID(), ordinal: 2 }, ctx.nowMs, () => true);
   expect(ctx.db.get('SELECT budget_day, budget_attempts FROM ev_programme')).toEqual({ budget_day: '2026-09-18', budget_attempts: 2 });
-  ctx.settings.configure({ enabled: true, remoteAttemptBudget: 1 });
+  ctx.settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 1 });
   expect(ctx.repository.modelCallBudget(ctx.workId, ctx.claimToken, 1, nextDay)).toBe('WAIT_NEXT_DAY');
   expect(() => ctx.repository.sendModelAttempt(first.attemptId, ctx.claimToken, nextDay + 1, () => false)).toThrow('EVOLUTION_ATTEMPT_PERMISSION_STALE');
   expect(() => ctx.repository.sendModelAttempt(first.attemptId, ctx.claimToken, nextDay + 1, () => true)).toThrow('EVOLUTION_ATTEMPT_BUDGET_CHANGED');
@@ -246,11 +250,11 @@ it('parks a zero-budget step until configuration changes without occupying a cla
     wait_reason: 'BUDGET_CONFIGURATION_REQUIRED',
   });
   expect(ctx.repository.claimDueModelEvaluation(ctx.nowMs + 1, randomUUID(), ctx.nowMs + 30_001)).toBeNull();
-  ctx.settings.configure({ enabled: true, remoteAttemptBudget: 1 });
+  ctx.settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 1 });
   ctx.repository.configureProgramme({
     programmeId: ctx.programmeId,
     expectedRevision: ctx.repository.findProgramme('user')!.revision,
-    enabled: true,
+    canLearn: true,
     safetyCommandId: null,
     safetyFingerprint: null,
     nowMs: ctx.nowMs + 2,
@@ -270,6 +274,7 @@ it('defers an exhausted budget to the next UTC day and keeps the claim free', ()
       claimToken: ctx.claimToken,
       unitKey: 'unit',
       arm: 'SHARED',
+      ownerKind: 'EV_WORK' as const,
       callKind: 'QUERY_EMBEDDING',
       roundNo: 1,
       ordinal: 1,
@@ -333,6 +338,7 @@ it('closes an expired sent claim as unknown without putting it back on the due q
       claimToken: ctx.claimToken,
       unitKey: 'unit',
       arm: 'SHARED',
+      ownerKind: 'EV_WORK' as const,
       callKind: 'QUERY_EMBEDDING',
       roundNo: 1,
       ordinal: 1,
@@ -370,6 +376,7 @@ it('does not send again when a completed model response is lost before the stage
       claimToken: ctx.claimToken,
       unitKey: 'unit',
       arm: 'SHARED',
+      ownerKind: 'EV_WORK' as const,
       callKind: 'QUERY_EMBEDDING',
       roundNo: 1,
       ordinal: 1,
@@ -410,6 +417,7 @@ it('closes a failed claimed step after a send while allowing a later step to rec
       claimToken: ctx.claimToken,
       unitKey: 'unit',
       arm: 'SHARED',
+      ownerKind: 'EV_WORK' as const,
       callKind: 'QUERY_EMBEDDING',
       roundNo: 1,
       ordinal: 1,
@@ -437,6 +445,7 @@ it('closes a failed claimed step after a send while allowing a later step to rec
       claimToken: next.claimToken,
       unitKey: 'unit',
       arm: 'SHARED',
+      ownerKind: 'EV_WORK' as const,
       callKind: 'QUERY_EMBEDDING',
       roundNo: 1,
       ordinal: 1,
@@ -487,6 +496,7 @@ it('resumes the next QA qualification case without replaying a completed earlier
     claimToken,
     unitKey: 'unit',
     arm: 'QUALIFICATION' as const,
+    ownerKind: 'EV_WORK' as const,
     callKind: 'QA_QUALIFICATION' as const,
     roundNo: 1,
     ordinal,
@@ -714,7 +724,7 @@ it('queues remote shadow frames in the same model work row and reopens it for th
     sourceEvaluationId: ctx.evaluationId,
     baselineCandidateId: null,
     baselineEvaluationId: null,
-    baselinePolicyRevision: ctx.repository.policyState(ctx.programmeId).revision,
+    baselinePolicyRevision: ctx.repository.policyState(ctx.programmeId, BEHAVIOR_POLICY_SLOT).revision,
     baselineBudgetPercent: 100,
     baselineContextPolicy: BASELINE_BEHAVIOR_BUNDLE.context,
     remote: true,
@@ -761,6 +771,7 @@ it('queues remote shadow frames in the same model work row and reopens it for th
       claimToken: secondClaim,
       unitKey: 'run-3',
       arm: 'SHARED',
+      ownerKind: 'EV_WORK' as const,
       callKind: 'QUERY_EMBEDDING',
       roundNo: 1,
       ordinal: 1,
@@ -824,6 +835,7 @@ it.each(['PENDING', 'CLAIMED'] as const)('settles an expired remote shadow with 
         claimToken,
         unitKey: 'expiring-run',
         arm: 'SHARED',
+        ownerKind: 'EV_WORK' as const,
         callKind: 'QUERY_EMBEDDING',
         roundNo: 1,
         ordinal: 1,

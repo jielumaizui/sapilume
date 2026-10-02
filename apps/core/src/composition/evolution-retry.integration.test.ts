@@ -233,7 +233,7 @@ async function activatedRetryCandidate(withLateRecovery = false, activate = true
     lateTransportReleases.push(releaseLateSend);
     lateOperation = { key, operationId: receipt.operationId, complete, release: releaseLateSend };
   }
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 0 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 0 });
   const programme = core.stack.evolution.summary();
   if (programme.programmeId === null) throw new Error('Evolution programme unavailable');
   for (const sourceId of sources)

@@ -19,8 +19,6 @@ import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repos
 import { ApplicationCommandRouter } from '../application/application-command-router.js';
 import { detectExplicitCognitionIntent } from '../application/explicit-intent.js';
 import { ModelCredentialCleanup } from '../application/model-credential-cleanup.js';
-import { RunFeedbackCommand } from '../application/run-feedback-command.js';
-import { JudgmentFeedbackObserver } from '../application/judgment-feedback-observer.js';
 import { config } from '../config.js';
 import { AgentProviderRegistry } from '../gateway/local-agent-gateway/agent-provider-registry.js';
 import { InMemoryAgentSessionStore } from '../gateway/local-agent-gateway/agent-session-store.js';
@@ -64,7 +62,7 @@ import { buildCognitionVectorGeneration } from './cognition-vector-composition.j
 import { buildEvolutionStack } from './core-evolution-composition.js';
 import { buildP5Stack } from './core-p5-composition.js';
 import { buildAgentRuntime } from './core-agent-runtime-composition.js';
-import { bindP5DeliveryObservers } from './core-p5-delivery-observers.js';
+import { bindP5DeliveryObservers, buildP5RunFeedback } from './core-p5-delivery-observers.js';
 import { createSourceDeletionCommands } from './source-deletion-command-composition.js';
 import { buildContext } from './core-context-composition.js';
 import { buildConfigurationStack } from './core-stack-configuration.js';
@@ -278,6 +276,33 @@ function createModelCredentialCleanup(
   });
 }
 
+function createConnectorCaptureWork(
+  sourceEvidence: SourceEvidence,
+  agentGateway: LocalAgentGateway,
+  durableRetryPolicy: BoundedRetryPolicy,
+  supportProjection: ActivitySupportProjection,
+  onFailure: () => void,
+): SourceConnectorCaptureWork {
+  return new SourceConnectorCaptureWork({
+    capture: sourceEvidence.connectorCapture,
+    drain: (input) => agentGateway.drainClaimedInboxEvent(input),
+    retryPolicy: durableRetryPolicy,
+    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+    terminalReceiptRetentionMs: config.inboxTerminalReceiptRetentionMs.value,
+    onTerminalFailure: (failure) => {
+      recordActivityWithAttention(
+        supportProjection,
+        'CONNECTOR_EVENT_FAILED',
+        'connector-inbox',
+        failure.inboxId,
+        `${failure.eventKind} exhausted ${failure.attempts} attempts (${failure.errorCode})`,
+      );
+      onFailure();
+    },
+    onTerminalPurge: onFailure,
+  });
+}
+
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const { database, readModelPublication } = deps;
   const contextRepository = new SqliteContextRepository(database);
@@ -487,7 +512,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     rerankerAdapterFactory,
   });
   const contextEvidencePackager = new ContextEvidencePackager({ cognition, sourceEvidence });
-  const evolutionRepository = new SqliteEvolutionRepository(database, evolutionConfiguration);
+  const evolutionRepository = new SqliteEvolutionRepository(database, evolutionConfiguration, sourceEvidence);
   const baselineBehaviorDigest = behaviorPolicyDigest(BASELINE_BEHAVIOR_BUNDLE);
   const evidenceAnswer = buildEvidenceAnswer({
     database,
@@ -520,6 +545,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const agentRuntime = buildAgentRuntime(database, context, configurationCatalog, dataLifecycle, sourceEvidence, userControl, () => evolution);
   bindP5DeliveryObservers(database, externalEvidencePlans, context, agentRuntime);
   const evolutionStack = buildEvolutionStack({
+    evolutionConfiguration,
     database,
     repository: evolutionRepository,
     sourceEvidence,
@@ -543,32 +569,32 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   evolution = evolutionStack.evolution;
   const modelProfiles = evolutionStack.modelProfiles;
-  const runFeedback = new RunFeedbackCommand({
-    transact: <T>(operation: () => T): T => database.transaction(operation),
+  const runFeedback = buildP5RunFeedback(database, {
     dataLifecycle,
     sourceEvidence,
     agentRuntime,
     context,
-    invalidateEvolutionCut: (sourceId, runIds) => evolution.invalidateForFeedbackChange(sourceId, runIds),
-    observeEvolutionFeedback: (input) => evolution.observeFeedback(input),
-    judgmentFeedback: new JudgmentFeedbackObserver(agentRuntime, context, judgmentSignals, p5Settings, judgmentReviews, evolution),
+    evolution,
+    judgmentSignals,
+    p5Settings,
     judgmentReviews,
   });
-  const { problems, actionStore, action, capabilityCommands, capabilityLearning, capabilityRuntime } = buildCapabilityStack({
-    database,
-    readModelStore,
-    dataLifecycle,
-    sourceEvidence,
-    sourceEvidenceRepository,
-    context,
-    userControl,
-    evolution,
-    credentials: deps.credentials,
-    modelTransport: deps.modelTransport,
-    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    evolutionRepository,
-    evolutionConfiguration,
-  });
+  const { problems, actionStore, action, capabilityCommands, capabilityLearning, capabilityTrialExecution, capabilityEvaluationWork, capabilityRuntime } =
+    buildCapabilityStack({
+      database,
+      readModelStore,
+      dataLifecycle,
+      sourceEvidence,
+      sourceEvidenceRepository,
+      context,
+      userControl,
+      evolution,
+      credentials: deps.credentials,
+      modelTransport: deps.modelTransport,
+      claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
+      evolutionRepository,
+      evolutionConfiguration,
+    });
   const agentSessions = new InMemoryAgentSessionStore();
   const adapters = buildAgentAdapterStack({
     managedInstallLayout: deps.managedInstallLayout,
@@ -641,24 +667,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     externalEvidenceSearchWork,
     cognitionVectorGeneration,
   });
-  const captureWork = new SourceConnectorCaptureWork({
-    capture: sourceEvidence.connectorCapture,
-    drain: (input) => agentGateway.drainClaimedInboxEvent(input),
-    retryPolicy: durableRetryPolicy,
-    claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
-    terminalReceiptRetentionMs: config.inboxTerminalReceiptRetentionMs.value,
-    onTerminalFailure: (failure) => {
-      recordActivityWithAttention(
-        supportProjection,
-        'CONNECTOR_EVENT_FAILED',
-        'connector-inbox',
-        failure.inboxId,
-        `${failure.eventKind} exhausted ${failure.attempts} attempts (${failure.errorCode})`,
-      );
-      failureProjection.connector();
-    },
-    onTerminalPurge: failureProjection.connector,
-  });
+  const captureWork = createConnectorCaptureWork(sourceEvidence, agentGateway, durableRetryPolicy, supportProjection, failureProjection.connector);
   const { ownerWorkRegistry, durableWorkRunner } = buildOwnerWorkRunner({
     captureWork,
     sourceEvidence,
@@ -670,6 +679,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     context,
     action,
     capabilityLearning,
+    capabilityEvaluationWork,
     evolution,
     dataLifecycle,
     lexicalIndex,
@@ -743,6 +753,8 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     runFeedback,
     capabilityCommands,
     capabilityLearning,
+    capabilityTrialExecution,
+    capabilityEvaluationWork,
     action,
     cognition,
     judgmentStandards,

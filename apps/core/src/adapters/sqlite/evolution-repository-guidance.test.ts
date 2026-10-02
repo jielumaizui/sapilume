@@ -16,7 +16,7 @@ function proposedGuidance() {
   runMigrations(db, defaultMigrationsDir);
   db.run("INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms) VALUES ('user', 'en', 'done', 1, 1)");
   const settings = new EvolutionConfiguration(new SqliteConfigurationRepository(db));
-  settings.configure({ enabled: true, remoteAttemptBudget: 3 });
+  settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 3 });
   const repository = new SqliteEvolutionRepository(db, settings);
   const programmeId = randomUUID();
   const evaluationId = randomUUID();
@@ -75,6 +75,7 @@ function proposedGuidance() {
     claimToken,
     unitKey: 'proposal',
     arm: 'PROPOSAL' as const,
+    ownerKind: 'EV_WORK' as const,
     callKind: 'GUIDANCE_PROPOSAL' as const,
     roundNo: 1,
     ordinal: 1,

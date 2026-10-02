@@ -1,5 +1,6 @@
 export interface EvolutionAttemptIdentity {
   readonly attemptId: string;
+  readonly ownerKind: 'EV_WORK' | 'ACTION_EVALUATION';
   readonly workId: string;
   readonly claimToken: string;
   readonly unitKey: string;
@@ -12,7 +13,8 @@ export interface EvolutionAttemptIdentity {
     | 'GUIDANCE_PROPOSAL'
     | 'CG_INTERPRETATION'
     | 'CG_CONSOLIDATION'
-    | 'CAPABILITY_BUILD';
+    | 'CAPABILITY_BUILD'
+    | 'PROBLEM_ANALYSIS';
   readonly roundNo: number;
   readonly ordinal: number;
   readonly profileId: string;
@@ -30,6 +32,7 @@ export interface EvolutionModelAttemptRepository {
     claimToken: string,
     maxAttempts: number,
     nowMs: number,
+    ownerKind?: EvolutionAttemptIdentity['ownerKind'],
   ): 'READY' | 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | 'CLAIM_STALE';
   reserveModelAttempt(input: EvolutionAttemptIdentity, nowMs: number, authorized: () => boolean): void;
   sendModelAttempt(attemptId: string, claimToken: string, nowMs: number, authorized: () => boolean): void;

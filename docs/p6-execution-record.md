@@ -1,12 +1,12 @@
 # P6 施工执行记录
 
-> 当前执行投影：`P6_02A_IMPLEMENTED / P6_02B_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0054 / CONNECTOR_V15`
+> 当前执行投影：`P6_02B_IMPLEMENTED / P6_03_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0055 / CONNECTOR_V15`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_02A_IMPLEMENTED","nextSlice":"P6_02B_NOT_STARTED","migrationRange":"0001-0054","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"NOT_STARTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_02B_IMPLEMENTED","nextSlice":"P6_03_NOT_STARTED","migrationRange":"0001-0055","connectorContract":"CONNECTOR_V15","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"NOT_STARTED","04":"NOT_STARTED","05":"NOT_STARTED","06":"NOT_STARTED","07":"NOT_STARTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
-状态：`P6_02A_IMPLEMENTED / P6_02B_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+状态：`P6_02B_IMPLEMENTED / P6_03_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
 
 ## P6-02A 开工边界（2026-10-02）
 
@@ -215,3 +215,120 @@ D05/D06归零：生成程序仅由 QuickJS guest 执行；adapter没有 Node eva
 - `sapilume-p6-02a-final-e2e-typecheck.log`：`e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`
 - `sapilume-p6-02a-final-core-build.log`：`814df75cf1379e7f485d854b6d9a3e54de71e34c0e353139ac3209ab90e31901`
 - `sapilume-p6-02a-final-ui-build.log`：`4217ecfe5193ef762fb5055128fe1717de169dcb8563694c116158a5c0830cb0`
+
+## P6-02B 开工与关联问题冻结（2026-10-02）
+
+产品输入C2 `3f8ab090fcf8ddd00bd795ee189fb0f5e451c79a` / tree `4d75a65ee3b1a87854c43e6556d8472846eb05ca`；蓝图输入B3 `23986cd329f26e7fffec4eedf153f77a9b519400`。两仓开片干净。已重读设计§4.2/§7/§13.1，计划§3.2/§7/§11.2—11.3及§14—16；本片T03/T04/T05/T08、D07—D09/D16，不进入Connector16、TaskQuery或完整自动包络。
+
+施工前冻结现役问题：EV单programme主键/所有旧join在多slot下歧义；旧configureProgramme停止事务清active/previous且route override撤回模型路由；active/frozen/token同enabled短路；evolution.enabled唯一writer须转交UC mode且保留legacy-only选择。旧units两臂和ordinal<100不能承担A/B/C/消融/确认；旧COUNT(*)与删除100条evaluation会丢group已见边界；当前学习只有显式USER目标，尚无持久CG/Action revision补扫、保护协议或资格。按共同owner分别迁移，关联测试逐步验证，不建第二active/evaluator/计费真值；本节不是本片完成回执。
+
+
+### P6-02B 生成前协议接入与关联验证（进行中）
+
+- 现役 `CapabilityLearning.accept` 在同一 SQLite 事务内先冻结 EV gap/protocol/38 个分组案例，再保存学习尝试；生成请求只读取 8 个 TRAINING 输入/反馈，不携带 protocol seed、隐藏 case identity 或隐藏正文。原 `ev_evaluations` 绑定 candidate 并投影 QUEUED；未新增结论 owner。
+- 用户学习入口提供 7/30/90 天评价窗口，命令记录该选择；协议记录实际 profile token 上限、固定 runtime 资源指纹、当下库快照及每日额度下界。当前纯 compute C 的机制预算上界是 181 次模型调用、每日 8 次至少 23 天；此记录不是实际 L2 实证结果。全比较实际执行预算仍须在 Action EVALUATE consumer 完成后核验。
+- 构建 NO_NEW/不足/失败、取消、SENT 重启未知及 source 删除沿原 owner 结算评价；暂停且零预算的 restore 模式条件在原 recovery owner 修正。缺失/损坏独立标签为 UNKNOWN，不暴露标签错误正文。
+- 首轮关联测试 16 PASS/10 FAIL；9 项为误写旧 TASK candidate 的 `training_evaluation_id` NULL 合同，1 项为其重启表象。恢复原训练关系，由 learning attempt 的 evaluation id 和原评价 candidate 指针绑定协议，未增加兼容路径。另修复迁移测试泛型类型错误。
+- 复验 `/tmp/sapilume-p6-02b-producer-owner-tests-r2.log`：5 文件 31 PASS，覆盖真实 HTTP→typed builder→同一 Action→实际 QuickJS、训练隔离、失败、取消、删除、Core reopen/restore、协议评分与 111 份清理容量。Core production build PASS；test typecheck 与 UI 的新增窗口关联验证继续。
+- 尚未实现的 exit：实际 A/B/C/消融 EVALUATE 派发与 opaque permit、原费用 owner 的 Action effect、CG/Action revision 自动诊断、合格激活与 TASK 再调用、嵌套有限依赖及删除/便携分类。02B 保持进行中，不提交切片完成或 L2 PASS。
+
+### P6-02B 同 Action 比较与原评价编排（进行中）
+
+第16次上下文压缩后已重新完整阅读当前P6详细设计（786行）、施工计划（725行）与CONTEXT（736行），分块核对并补读工具截断部分。本轮为第17次压缩，下一次强制全量重读在第20次；目标、C2/B3输入和02B边界保持不变。
+
+A沿现役PROBLEM_ANALYSIS路径；B只从当前案例生成暂时方法，以同一个Action和QuickJS执行，方法仅在受保护trial内；C调用候选，消融按冻结规则移除首个compute，输出合同失败仍入分母。EVALUATE不能发布Source、Workshop、episode或Context。原EV physical model attempt和原Action step在同一事务reserve/send；没有第二计费账本。每日额度耗尽由Action释放claim并等待原programme下一个UTC额度窗口，同一个CONSUMED组与permit续行，不换身份。
+
+原ev_work的LOCAL evaluation步骤逐项派发，子执行未结束时不占claim；原ev_evaluations统一保存最终结论。验证组按ABC/BCA/CAB轮换，随后10组新确认。实际工程反例完整执行170个trial、30个隐藏分组、121次模型调用（16940 tokens），按原评分诚实FAIL/CONFIRMATION_FAILED；训练工程counter没有通用求解器，不构成真实L2收益。实际纯compute路径121次、每日8次至少16天；生成前协议仍冻结181次保守机制上界、至少23天，不混同两者。
+
+关联分母：B/消融/额度与原Action、EV计费、0055迁移cohort为52 PASS/6 files；完整编排、protocol、TRAIN与试验纵链为27 PASS/4 files。Core生产build/typecheck及test typecheck通过。首次B类型错误为缺CapabilityBuildAccess import及其三处连带implicit-any，已同批修复。尚未执行根全量门禁。
+
+本轮审核又冻结同一生命周期组问题：BUILD到期前缺准入检查；删除训练来源未覆盖私有评价执行/临时方法/标签；恢复仅清TRAIN工件；协议总调用/token/时间额度缺发送前检查；UNKNOWN根费用可能漏入最终资格；暂停等待理由成功后未归零；普通生成方法缺冻结问题类别一致性检查。正在原Action、EV、Learning、restore owner内统一修复及验证，不将52/27项PASS当成02B退出。
+
+### P6-02B 删除、恢复与协议费用边界复验（进行中）
+
+在原Action SQL invalidation中抽出一次实现，原EV容量清理和学习删除共用它：RESERVED失败，SENT成为UNKNOWN，Action步骤成为SENT_RESULT_UNKNOWN；已结算费用不退款、不重放。EV受保护内容清理按剩余quantum处理，保留permit、case/group消费身份与费用，清除TRAIN/EVALUATE工件、临时方法、结果、输入、标签和protocol正文。学习取消扩展至仍进行评价的PREVIEW_READY；原学习维护步骤负责取消后的内容清理。成功推进原Action步骤同时清除等待理由。
+
+BUILD在claim前有界退休过期协议，发送前再核验；生成类别必须等于冻结类别。协议记录单次token上限，原EV费用事实汇总未知/未结算用量时按该上限保守预留；A/B物理effect reserve前核验总调用/token/时间预算。根费用UNKNOWN或不可执行的试验结算为INCONCLUSIVE，保持20验证/10确认的计划分母，不将未执行A/B解释为能力失败。
+
+首次生命周期cohort为27 PASS/1 FAIL，失败是新增DL依赖使撤权后的已发送BUILD无法绑定。原EV允许已接受的BUILD body绑定但保留INVALIDATED，后续TRAIN准入仍拒绝。第二轮30 PASS/1 FAIL是将该失效误报为到期；原evidence检查改为先核验用途授权再核验protocol准入。最终生命周期/完整编排/原学习/容量与三个发送前预算边界为26 PASS/4 files；7项真实Core生命周期包含发送中删除与迟到费用、用户取消、真实备份恢复和UNKNOWN停止，不恢复已发送动作。原TRAIN两轮恢复/reopen6项及原migration4项在首轮另通过。类型检查误用tsconfig.tests.json的环境错误已改为仓库实际tsconfig.test.json；正式test types通过。
+
+真实SE case读口已接入原冻结/训练反馈/Action输入/EV评分：输入不复制到EV正文列，USER标签只由EV读取；输入时间cut、用户、exact span、原始生成来源血缘均由SE现役接口核对。相同Source事件/同源派生case在原case身份中保留不可变无正文哈希，清理之后仍不能换UUID再次藏题。删除真实输入或独立标签要清除其支持的能力body及私有实验；这是机制实现，尚无当前用户历史或真实provider实证。
+
+真实case首轮为28 PASS/2 FAIL，两个新case失败共因是空lineage误调用SE要求非空的exact read；另test types两处readonly fixture赋值错误。已在原读取函数允许合法空lineage，并将测试生成数组显式复制为可修改fixture；复验进行中。容量/0055分类、显式合格激活、普通TASK复用、有限嵌套、持久revision gap补扫和三候选真训练修订仍未闭合，02B继续施工。另已确认当前TRAIN预览执行使用目标cut，生成请求的8项TRAIN反馈不能代签8项实际训练case执行；后续真实训练/结构修订必须在同Action内补齐，不以counter预览冒充训练分母。
+
+### P6-02B 八例真实TRAINING执行接入（进行中）
+
+原EV case permit按split冻结实际用途：TRAINING只签C/一次，Action为TRAIN且experiment permit单一路径；隐藏比较为EVALUATE。两个用途的私有工件都由原EV保存，Action不发布这些私有执行到Workshop。原目标cut的TRAIN预览继续只承担用户预览；8个保护TRAINING case各自经同Action/实际QuickJS执行、按独立oracle评分。
+
+生成前协议现明确冻结训练质量下限0.8，与首域验证质量下限一致；收完8个训练结果后统一判断训练错误和质量。工程counter实际0/8，原评价FAIL/TRAINING_FAILED，停止在隐藏输入消费之前，LearningAttempt如实FAILED；不能拿结构合法或预览有输出代替训练通过。这一修正使此前完整170个隐藏trial工程反例只成为历史机制回执，不能代签当前完整链。当前完整有限计划另验证：8 TRAINING、20组ABC轮换/消融、10新确认；全部arm为三次时278个唯一trial，纯compute C/消融一次时178个。通过训练后的实际完整隐藏比较尚未在当前候选上取得工程闭环，真实L2仍NOT_RUN。
+
+关联cohort为21 PASS/6 files：8个真实TRAINING反例与期满、有限计划、7个生命周期、2个真实SE case、5个A/B/C/消融/额度consumer及4个0055迁移。Core build、production types和test types通过；新增冻结训练阈值字段的最终复验继续。本片仍未退出；后续有限真正结构/训练错误修订、同gap三候选上限与新事实重启、原revision gap补扫、显式合格激活/TASK复用、有限嵌套和分类收口都需要完成。
+
+### P6-02B 同缺口有界修订与根授权（进行中）
+
+真实SE case补验19 PASS/4 files，test types PASS；冻结训练阈值补验13 PASS/3 files。根身份首轮26项为25 PASS/1 FAIL：重复目标入口被提前的缺口检查返回422，原HTTP合同要求状态冲突409；已在原路由映射同缺口状态冲突，未削弱重复目标限制。
+
+学习尝试保留root/generation/authorization operation与唯一前驱；后继只由原EV工作在短事务中创建，随后原CAPABILITY_BUILD步骤执行。每缺口同代最多三个候选，复用原local grant、exact cut、model及截止时间，不续授权、不扩窗口。builder只可读取前候选结构失败或八例TRAINING输入/expected/actual；隐藏题、seed、逐例标签不可进入修订。已消费隐藏评价拒绝/未知则保持HOLD，不再用隐藏结果调参。原请求GET与取消投影实际后继，修订不会成为UI孤岛。
+
+关联cohort29 PASS/6 files；实际三候选合计24个TRAINING反例、3个物理构建费用事实，EXHAUSTED且零隐藏消费；三次确定schema错误同缺口停止；actual QuickJS输出合同失败后builder获得原失败程序，并由根请求取消实际后继；撤销原授权后不重签grant、不创建后继。Core build、production types及test types PASS。此为工程机制与反例，不构成真实模型L2收益。本片仍在补持久revision扫描、合格激活/TASK复用、有限嵌套和分类/容量收口。
+
+### P6-02B 持久经历扫描与 GAP_REF（进行中）
+
+CG/Action原持久owner在实际业务revision变化时推进change_seq，EV原programme保存两路seq/id游标；通知只负责提前唤醒原扫描工作。每量最多消费每owner25行，事务失败同时回滚诊断与游标，真实Core重开后可以补扫。独立性按问题、原始Source血缘和native session连通归并，同问题重跑或共享底层观察不增加独立经历。仅明确实际结果/故障进入重复不足门，不从Source数量推导经历。
+
+首轮扫描关联23项为21 PASS/2 FAIL，原因是原Action Source ref含sourceGeneration而CapabilityGap只接受exact三字段；在原边界显式映射后23 PASS/4 files。GAP_REF首轮46项为43 PASS/3 FAIL及1处test types错误，三失败共同原因是新夹具创建问题绑定后仍以空inputRefs接受TASK；修正实际任务输入及显式fixture类型后三项通过。没有改判据或把缺资料诊断当方法缺口。
+
+GAP_REF沿原Workshop学习入口复核gap revision/READY/BUILD_METHOD及实际支持episode revision；其支持Source及派生祖先进入原lineage，CG EPISODE依赖由原EV原子冻结。改变非主问题的USER结果会失效评价，未发送BUILD在claim前退休且零费用；删除另一诊断episode的Source会清能力body、私有TRAIN/隐藏case，同时保留消费身份。诊断Source反向索引保存在EV明细中，不以全JSON扫描代替删除索引。
+
+诊断只冻结满足门槛的三条独立支持经历，同时记录当前独立组总数和事实cut；首次构建冻结cut，同代后继不刷新cut，重开仍需要该cut后的独立证据。超出有界诊断容量明确BLOCKED/HOLD，不丢掉复杂经历后冒充可学习。已有方法仅在当前有效库、真实输入schema及可判断的适用条件都满足时才标适用；自由文本条件保持待判断。用户修正消除重复不足时撤回未构建诊断。
+
+上述收口关联21 PASS/5 files，Core build、production types、test types PASS，涵盖真实Core重开、游标回滚、共享观察、GAP_REF重放、非主支持变更/删除、支持不足失效、超量native lineage和Source反向索引查询。上下文压缩19；上次全量P6设计/计划/CONTEXT复读在16，下次必读在20。本片仍未退出；合格激活、普通TASK持久复用、有限嵌套、真实候选容量与生命周期/分类收口继续施工，全量门禁留在P6-07。
+
+### P6-02B 正文容量、过期私有内容与0055分类（进行中）
+
+同一EV保护谓词用于历史容量和过期清理：active/previous、未结束Action、仍有有效生成Source的CG结果、实际未结束修订、未结算比较与冻结初始库都保留所需正文。TASK修订parent只保留身份关系，已结束的child不永久占据父版本正文容量；旧BEHAVIOR_POLICY清理语义保持原合同。容量量子自身为短事务，清正文/降IDENTITY_ONLY的最终写入原子，已消费身份和物理费用不删。列表/计数只投影MATERIALIZED，shell没有可复用资格。
+
+过期/CANCELLED协议经原Learning维护量子清实际Action引用、TRAIN/trial artifact、临时B方法、评分、case正文/标签与protocol正文；结算内容不可被改分或清理后重新写入。首次关联24项为23 PASS/1 FAIL，暴露过期候选被其自身未结算评价错误保护；保护谓词明确排除被清理自身评价，保留其他真实consumer。新增三个真实Core测试首轮21项为20 PASS/1 FAIL：超过100条实际生成历史揭示历史owner会重复清已CLEARED manifest，触发原不可变约束；在原清理写入加AVAILABLE条件，未放松不可变合同。两处test types缺少应用命令的evaluationWindowDays，在实际fixture显式冻结30日。
+
+最终复验21 PASS/3 files，含111个实际合成provider生成的body、111个Action预览和111个私有trial接受/消费，达到100条时拒绝并验证零部分grant，量子清理后继续建立新评价；最终111个IDENTITY_ONLY与111个CONSUMED身份、111个物理BUILD费用事实保持，正文清空且FK零错误。模拟UTC额度日只证明维护和预算机制，不是真实自然日/provider效益回执。实际B完成后的TTL清理保留结算费用；真实结构错误后后继BUILDING保护前驱，后继已生成才回收前驱正文。
+
+0055恢复分类按实际迁移schema扩到212个table/view、286个所属index/trigger；6个新EV受保护明细沿原DEVICE_LOCAL/DISCARD portable分类，exact SQLite backup保留合法身份和原恢复屏障。分类8项检查PASS；Core build、production/test types PASS。持久row解码移到唯一SQLite序列化文件并删除旧同文件定义，原store保持800行以内。本片仍未退出，显式激活/普通TASK持久复用、有限嵌套、当前完整TRAIN→隐藏比较机制及关联性能/最终审核仍待完成。
+
+本轮7个生产owner文件的关联source-quality静态检查已将全部长SQL行一次列清并折行修正，最终7/7无问题；关联Biome lint无问题。激活前置已接入UC唯一有界use_choices codec（按capabilityId最多12项，ConfigStore原CAS），EV现役active library只有同时对应用户显式candidate/authorization选择才可列入。尚未提供激活写入口，本段不代表候选已激活或普通TASK已复用。
+
+### P6-02B 显式合格激活、普通 TASK 与重启复用（进行中）
+
+第20次上下文压缩后已完整复读当前P6详细设计786行、施工计划725行、CONTEXT736行，分块核对截断部分。本轮第21次，下一次必读在24。C2/B3未推进；02B仍在施工。
+
+扩展原EV activation生命周期为显式slot参数，删除旧无slot `activateContextPolicy` 入口。用户命令用同一短事务保存UC use choice、UC approval/manual authorization、exact CAPABILITY_EXECUTION grant和EV TASK_CAPABILITY指针CAS，幂等回执沿原EV command owner。0055只在实际首个TASK消费者到来时建slot，并以同问题类唯一ACTIVE索引限制主版本；逻辑capabilityId冻结在协议，来自同类新gap的替代版本复用原slot，旧BEHAVIOR_POLICY/default及观察分母保持原合同。明确资格不等于使用授权；来源、runtime/model/selector/prompt、epoch失效阻止激活。
+
+关联激活4项测试通过，覆盖不合格拒绝、slot失败的UC/DL/EV完整回滚、原命令重放、双命令CAS竞争、稳定capabilityId、暂停学习保留有效active。此处用显式标注的owner-level synthetic qualification fixture，未代签L2或真实完整学习收益。P5旧schema迁移/协议合计14项通过，评价详情页面8项通过。TASK详情不再用BehaviorPolicyBundle误解析能力manifest，HTTP只投影有界描述、适用范围、指针及可用性，不投影程序、seed、oracle或隐藏正文。
+
+普通TASK显式接受已活跃capabilityId，冻结原版本/digest、UC authorization与local-use grant；复用唯一Action claim/运行器/计算预算。当前Workshop纯文本没有可信任务类别时，AUTO保留明确baseline，不以相同JSON输入形状臆测适用。Workshop显示真实已活跃库、所需输入/条件/排除范围；其首个真实GET consumer只请求activeOnly有界分页。确定性TASK不新增模型effect；Action的step只保存中间计算，最终唯一正文进入SE CAPABILITY_OUTPUT，并把方法训练来源和本次输入合并为exact lineage。CG与Action保存最终引用，结果组件读取这份SE正文和冻结的ResultViewSpec。取消、失败、SourceDelete、恢复沿原owner清step正文；正常升级时旧任务pin旧有效版本有限排空，新的接受读新pointer。
+
+新SQL初次查询误用了不存在的body.learning_attempt_id；关联测试一次列出此问题及测试误引用未公开actionStore、结果文案误把计算称作模型。修复原查询为ev_candidates的实际learning_attempt_id，并以原Action adapter读取测试事实。后两次测试指出测试将CONTENT_REMOVED及NULL payload误写为DELETED/无身份行；按现役SE合同核对，保留身份、正文为NULL。
+
+最终普通TASK 7 PASS：实际QuickJS计算/一份最终SE正文及方法lineage；实际Core关闭重开后的未结束TASK恢复；未知显式方法零部分grant；普通升级旧运行排空/新任务采用新revision；撤使用grant阻下一步及取消清中间正文；删除方法来源即时关闭派生正文、量子清最终payload；撤未来EVOLUTION_ANALYSIS仍保留已合格方法的独立TASK使用授权。撤未来学习分析的原EV dependency invalidation现在区分TASK的已结算QUALIFIED与未结算评价，未放松Source/Delete/runtime/profile安全失效。Core production build、test types、CC types通过；页面相关12 PASS，含显式选择/适用条件及声明式真实结果展示。
+
+实际0055迁移schema复核212个table/view、287个所属index/trigger、无分类缺项/FK错误；新增1项为TASK主类唯一索引。分类测试更新实际分母后8/8 PASS。全量根门仍留在P6-07；02B有限嵌套、完整工程学习链、相关性能/审核与提交退出尚未完成。
+
+### P6-02B 有限依赖、完整工程链与本地退出
+
+上下文整理22、23继续原02B；全量治理文档上次复读20，下次24。原三独立经历scanner改为依实际WAITING_OBSERVATION/EvidenceGap诊断资料不足，删除Source数量启发式；一个Source中完整输入不被误当缺资料。有限invoke在同一Action执行内保存真实子step，继承opaque目的/arm/case/repeat/epoch、原权限与累计root预算；exact依赖来自冻结库，最多两层，无递归、无child新grant或预算池。实际父提交中断后关闭/重开Core复用已提交子步骤；执行因累计预算到达上限而停止。依赖Source血缘加入原EV反向索引并沿原Delete清理。九项嵌套验证包括冻结库外引用、错误digest、第三层拒绝、active父正文保护已完成依赖、EVALUATE零生产Source、真实restart及root预算。
+
+原EV rollback生命周期扩为显式slot，删除旧rollbackContextPolicy入口；previous仅在资格、依赖及原使用授权仍有效时恢复，否则原slot回baseline，不重授grant。实际TASK三种previous有效/过期/撤权反例通过；暂停学习与撤未来学习分析继续保留独立的合法TASK使用。
+
+MOCK_SCORER_ENGINEERING_ONLY整链由三个真实BASELINE TASK及USER不足反馈触发GAP_REF，经typed合成provider生成程序、真实QuickJS TRAIN、固定A60/B60/C38/ABL20共178次Action试验，结算QUALIFIED，显式HTTP激活，新TASK及真实Core重开成功。只修改合成评分边界，不手工补完整change-analysis solver，也不读取隐藏oracle构造答案；模型port/跨额度日均明确工程模拟。旧被重复清空的EV body在SourceDelete后续量子触发immutable约束；修复原clearDependentEvaluations写入的AVAILABLE条件。最终所有私有正文、trial artifacts及反向refs清空；30个CONSUMED隐藏身份和物理费用保留，FK无错误。
+
+实际加密便携导出/staging restore保留合法SE正文；38个case、真实B程序及其私有产物、EV授权和Action执行均不导入。修复两处生产portable schema54校验及所有当前迁移预期为55，历史失败场景保留旧版本。schema当前212个table/view、287个所属index/trigger，8项恢复分类验证通过；没有第二export owner。改进页原详情读口修正TASK case统计，并以LEFT JOIN及实际learning/trial绑定包含BUILD和A/B费用，不改变旧行为策略选择语义。新完整链断言121物理模型调用、12100 input/4840 output tokens，未知用量不被归零。
+
+关联验证事实：
+- Action/Evolution/Context/恢复/旧路由/HTTP共50 files、277 tests的最终收集批次为270 PASS/1费用汇总FAIL/6既有平台条件SKIP；费用根因修复后的完整工程链、激活与原费用/旧路由4 files共32 PASS。先前两项恢复fixture失败已在原fixture声明BEHAVIOR_POLICY/default并复验。确认问题归零，重复测试不相加制造分母。
+- 当前schema关联首次37 files为102 PASS/4 FAIL/6旧平台条件SKIP；四项分别为当前迁移名称、触发器清单、两个测试学习并发前提，全部原位修正，相关16项及最终嵌套9项通过。便携与staging共29 PASS/1旧分类数量FAIL，原分类61项核对修正后13项通过。
+- CC关联14 PASS；真实浏览器P6三个路径通过（训练预览、问题分析、合成资格fixture的改进页显式激活→Workshop选用→结果/刷新），实际axe/layout及截图检查通过。浏览器合成资格不证明L2。startup455819 raw/142920 gzip，原门槛不变。
+- 1000真实owner问题/episode/execution、3warmup/30采样的关联性能PASS：accept p95 10.606ms、read 0.202ms、cancel 0.227ms。有限嵌套预算反例独立通过。
+- M05两个隔离/发布、M06 slot、M09 pause四个实际生产变异均被实际测试杀死；已纳入原根不变量入口，未在本片运行完整根门。
+- 改动175个源文件尺寸/AST/函数质量检查归零；104个关联生产lint文件通过；Core build与production/stable/test/performance types、CC build/types通过。全量构建会清dist，因此一次误并行验证已终止作废，正式复验使用完成后的构建。
+- 必须删除的旧路径：action-training-port.ts、activateContextPolicy、rollbackContextPolicy、同文件被迁移的artifact/step/恢复/observer实现。旧文件删除、旧标识全树搜索为0；原SQLite owner的物理文件拆分无重复定义或第二状态机。
+
+本片工程状态P6_02B_IMPLEMENTED；migration0001—0055 / CONNECTOR_V15，下一片P6-03。L1/L2真实模型生成与能力收益NOT_RUN，14自然日/100真实任务、L3及Windows证据未执行；未调高产品日预算、未触及当前用户profile/真实内容、未push/cutover/release。P6整体未闭合，完整根门留在07。

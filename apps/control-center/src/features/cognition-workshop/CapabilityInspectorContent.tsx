@@ -33,12 +33,12 @@ export function CapabilityInspectorContent({ executionId, locale }: { readonly e
         <>
           <p>{executionStateLabel(status.state, locale)}</p>
           <p>
-            {locale === 'zh' ? '内置基线方法' : 'Built-in baseline method'} · {status.methodVersion}
+            {locale === 'zh' ? '本次方法' : 'Method used'} · {status.methodVersion}
           </p>
           <ol>
             {status.steps.map((step) => (
               <li key={`${step.nodeId}:${step.attemptNo}`}>
-                {problemNodeLabels[step.nodeId - 1]?.[locale]} · {locale === 'zh' ? '尝试' : 'Attempt'} {step.attemptNo} · {step.state}
+                {problemNodeLabels[step.kind][locale]} · {locale === 'zh' ? '尝试' : 'Attempt'} {step.attemptNo} · {step.state}
               </li>
             ))}
           </ol>

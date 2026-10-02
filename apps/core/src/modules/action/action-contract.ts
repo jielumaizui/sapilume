@@ -8,7 +8,7 @@ export const AcceptCapabilityTaskSchema = z
     requestId: z.string().min(1).max(128),
     problemId: z.string().uuid(),
     inputRefs: z.array(ProblemSourceRefSchema).max(20),
-    method: z.enum(['AUTO', 'BASELINE']),
+    method: z.union([z.enum(['AUTO', 'BASELINE']), z.string().uuid()]),
   })
   .strict();
 export type AcceptCapabilityTask = z.infer<typeof AcceptCapabilityTaskSchema>;

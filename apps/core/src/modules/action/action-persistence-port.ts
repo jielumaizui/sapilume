@@ -4,6 +4,13 @@ import type { ActionModelSnapshot, ProblemAnalysisResult } from './problem-analy
 import type { ProblemSourceRef, ProblemThread } from '../cognition/problem-thread.js';
 
 export interface FrozenInputCut {
+  readonly capabilityLineage?: readonly ProblemSourceRef[];
+  readonly capabilityUse?: {
+    readonly evaluationId: string;
+    readonly authorizationId: string;
+    readonly permissionId: string;
+    readonly permissionGeneration: number;
+  };
   readonly problemId: string;
   readonly problemRevision: number;
   readonly refs: readonly (ProblemSourceRef & { readonly sourceGeneration: number })[];
@@ -11,10 +18,11 @@ export interface FrozenInputCut {
   readonly restoreEpoch: number;
 }
 export interface FrozenActionExecution extends ActionExecution {
-  readonly purpose: 'TASK' | 'TRAIN';
-  readonly methodKind: 'BUILTIN_BASELINE' | 'LEARNED';
+  readonly purpose: 'TASK' | 'TRAIN' | 'EVALUATE';
+  readonly methodKind: 'BUILTIN_BASELINE' | 'LEARNED' | 'TEMPORARY';
   readonly capabilityRevisionId: string | null;
   readonly trainingPermitId: string | null;
+  readonly experimentPermitId: string | null;
   readonly initialCut: FrozenInputCut;
   readonly currentRefs: FrozenInputCut['refs'];
   readonly inputCutDigest: string;
@@ -44,9 +52,11 @@ export interface ActionWorkStore {
   stepRef(executionId: string, nodeId: number): string | null;
   waitForObservation(claim: OwnerWorkClaim, requestRef: string): void;
   succeed(claim: OwnerWorkClaim, output: ProblemSourceRef): void;
-  succeedTraining(claim: OwnerWorkClaim, artifactRef: string): void;
+  succeedExperimental(claim: OwnerWorkClaim, artifactRef: string): void;
   retryPureComputation(claim: OwnerWorkClaim, failureCode: string, artifactRef: string): void;
   stepAttempt(claim: OwnerWorkClaim): number;
+  reserveNestedStep(claim: OwnerWorkClaim, nodeId: number): number;
+  commitNestedStep(claim: OwnerWorkClaim, nodeId: number, attemptNo: number, resultRef: string, success: boolean): void;
   reserveModel(
     claim: OwnerWorkClaim,
     input: { nodeId: 3 | 5; inputDigest: string; profileId: string; profileGeneration: number; permissionId: string; permissionGeneration: number },

@@ -35,7 +35,7 @@ export class SourceCapabilityOutput {
     const previous = this.receipts.find(input.executionId, input.nodeId);
     if (previous !== null) return previous;
     const payload = Buffer.from(input.text, 'utf8');
-    if (payload.length < 1 || payload.length > 16384 || input.inputRefs.length < 1 || input.inputRefs.length > 22) {
+    if (payload.length < 1 || payload.length > 1024 * 1024 || input.inputRefs.length < 1 || input.inputRefs.length > 64) {
       throw new SourceEvidenceStateCorrupt();
     }
     const nowMs = Date.now();

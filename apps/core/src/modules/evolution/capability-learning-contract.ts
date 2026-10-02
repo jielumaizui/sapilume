@@ -4,26 +4,31 @@ import type { FrozenInputCut } from '../action/action-persistence-port.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-persistence-contract.js';
 import type { CapabilityRevision } from './capability-revision.js';
-import type { CapabilityBuildModelPort } from './capability-build-model.js';
-import type { ActionTrainingPort } from '../action/action-training-port.js';
+import { CAPABILITY_BUILD_PROMPT_VERSION, type CapabilityBuildModelPort } from './capability-build-model.js';
+import type { ActionMethodPort } from '../action/action-method-port.js';
 
 export const CapabilityLearningCommandSchema = z
   .object({
     requestId: z.string().min(1).max(128),
-    target: z
-      .object({ kind: z.literal('USER_REQUEST'), problemId: z.string().uuid(), goalEvidenceRefs: z.array(ProblemSourceRefSchema).min(1).max(20) })
-      .strict(),
+    evaluationWindowDays: z.number().int().min(1).max(90).default(30),
+    target: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('USER_REQUEST'), problemId: z.string().uuid(), goalEvidenceRefs: z.array(ProblemSourceRefSchema).min(1).max(20) }).strict(),
+      z.object({ kind: z.literal('GAP_REF'), gapId: z.string().uuid(), expectedRevision: z.number().int().positive() }).strict(),
+    ]),
   })
   .strict();
 export type CapabilityLearningCommand = z.infer<typeof CapabilityLearningCommandSchema>;
-export interface CapabilityBuildSnapshot {
-  readonly profileId: string;
-  readonly profileGeneration: number;
-  readonly destinationFingerprint: string;
-  readonly capabilityFingerprint: string;
-  readonly modelId: string;
-  readonly promptVersion: 'CAPABILITY_BUILD_V1';
-}
+export const CapabilityBuildSnapshotSchema = z
+  .object({
+    profileId: z.string().min(1).max(128),
+    profileGeneration: z.number().int().positive(),
+    destinationFingerprint: z.string().min(1).max(256),
+    capabilityFingerprint: z.string().min(1).max(256),
+    modelId: z.string().min(1).max(256),
+    promptVersion: z.literal(CAPABILITY_BUILD_PROMPT_VERSION),
+  })
+  .strict();
+export type CapabilityBuildSnapshot = z.infer<typeof CapabilityBuildSnapshotSchema>;
 export interface CapabilityBuildAccess {
   readonly adapter: CapabilityBuildModelPort;
   readonly snapshot: CapabilityBuildSnapshot;
@@ -35,7 +40,13 @@ export interface CapabilityBuildAccess {
 export type LearningState = 'BUILDING' | 'TRAINING' | 'PREVIEW_READY' | 'REJECTED' | 'FAILED' | 'INVALIDATED' | 'CANCELLED' | 'INTERRUPTED_UNKNOWN';
 export interface LearningAttempt {
   readonly learningAttemptId: string;
+  readonly rootLearningAttemptId: string;
+  readonly authorizationOperationId: string;
+  readonly retryOfLearningAttemptId: string | null;
+  readonly gapGeneration: number;
   readonly programmeId: string;
+  readonly gapId: string | null;
+  readonly evaluationId: string | null;
   readonly userId: string;
   readonly problemId: string;
   readonly callerKey: string;
@@ -73,7 +84,15 @@ export interface CapabilityLearningRepository {
   programme(userId: string): string;
   findRequest(userId: string, callerKey: string, requestId: string): LearningAttempt | null;
   find(learningAttemptId: string): LearningAttempt | null;
+  findLatest(learningAttemptId: string): LearningAttempt | null;
+  findForEvaluation(evaluationId: string): LearningAttempt | null;
+  storedRevision(candidateId: string | null): CapabilityRevision | null;
+  buildUsageKnown(learningAttemptId: string): boolean;
   accept(input: Omit<LearningAttempt, 'state' | 'revision' | 'candidateId' | 'executionId' | 'reasonCode' | 'explanation' | 'updatedAtMs'>): LearningAttempt;
+  protocolCurrent(evaluationId: string | null, nowMs: number): boolean;
+  protocolCapabilityId(evaluationId: string | null): string | null;
+  protocolProblemClass(evaluationId: string | null): string | null;
+  protocolModelBudget(evaluationId: string | null, timeoutMs: number): boolean;
   nextBuildOrdinal(workId: string): number;
   recoverExpired(nowMs: number): number;
   reclaimExpiredHistory(nowMs: number): number;
@@ -94,10 +113,14 @@ export interface CapabilityLearningRepository {
   permit(permitId: string): LearningPermit | null;
   artifactOutput(executionId: string, nodeId: number): string | null;
   computationElapsedMs(executionId: string): number;
-  recordArtifact(input: Parameters<ActionTrainingPort['record']>[0]): string;
+  recordArtifact(input: Parameters<ActionMethodPort['record']>[0]): string;
   finishTraining(executionId: string): void;
   failTraining(executionId: string, code: string): void;
-  cancel(learningAttemptId: string, userId: string, expectedRevision: number): LearningAttempt | null;
+  cancel(
+    learningAttemptId: string,
+    userId: string,
+    expectedRevision: number,
+  ): { readonly attempt: LearningAttempt; readonly executionIds: readonly string[] } | null;
   applySourceDeletion(operation: { readonly sourceId: string }): { readonly done: boolean; readonly executionIds: readonly string[] };
   preview(learningAttemptId: string): { readonly revision: CapabilityRevision; readonly outputJson: string } | null;
 }

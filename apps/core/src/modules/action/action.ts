@@ -1,3 +1,5 @@
+import { readActionEvidence } from './action-evidence.js';
+import type { ProblemSourceRef } from '../cognition/problem-thread.js';
 import { resultViewEvidenceValid } from './result-view.js';
 import { createHash } from 'node:crypto';
 import type { ActionWorkStore, FrozenActionExecution, ProblemExecutionPort } from './action-persistence-port.js';
@@ -15,8 +17,16 @@ import {
   type ProblemAnalysisRequest,
 } from './problem-analysis-model.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import { capabilityDigest, matchesJsonSchema } from '../evolution/capability-revision.js';
-import { TRAINING_COMPUTATION_BUDGET, type ActionTrainingPort } from './action-training-port.js';
+import {
+  capabilityDigest,
+  matchesJsonSchema,
+  type CapabilityRevision,
+  type CapabilityDependencyRef,
+  type JsonSchemaSubset,
+} from '../evolution/capability-revision.js';
+import { CAPABILITY_COMPUTATION_BUDGET, TEMPORARY_METHOD_VERSION, type ActionMethodPort } from './action-method-port.js';
+import type { ActionExperimentPort } from './action-experiment-port.js';
+import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
 import type { PureComputationPort, PureJsonExecutionResult } from './pure-computation.js';
 
 interface ActionDependencies {
@@ -29,7 +39,10 @@ interface ActionDependencies {
   readonly executionCurrent: (execution: FrozenActionExecution, acceptedStep?: boolean) => boolean;
   readonly resolveModel: (snapshot: ActionModelSnapshot | null) => Promise<ActionModelAccess>;
   readonly claimLeaseMs: number;
-  readonly training?: ActionTrainingPort;
+  readonly methods?: ActionMethodPort;
+  readonly capabilityDependency?: (execution: FrozenActionExecution, ref: CapabilityDependencyRef, acceptedStep?: boolean) => CapabilityRevision | null;
+  readonly capabilitySourceRefs?: (revisionId: string) => readonly ProblemSourceRef[];
+  readonly experiments?: ActionExperimentPort;
   readonly computation?: PureComputationPort;
 }
 
@@ -62,7 +75,8 @@ export class Action {
         this.dependencies.transact(() => {
           const execution = this.dependencies.store.frozen(claim.workId);
           this.dependencies.store.settleTerminal(claim, this.dependencies.store.sentForClaim(claim) ? 'INTERRUPTED_UNKNOWN' : 'FAILED', failure.errorCode);
-          if (execution?.purpose === 'TRAIN') this.dependencies.training?.fail(execution, failure.errorCode);
+          if (execution !== null && execution.purpose === 'EVALUATE') this.dependencies.experiments?.fail(execution, failure.errorCode);
+          else if (execution !== null && execution.methodKind === 'LEARNED') this.dependencies.methods?.fail(execution, failure.errorCode);
         });
       },
     };
@@ -71,8 +85,26 @@ export class Action {
   private current(claim: OwnerWorkClaim, signal: AbortSignal, acceptedStep = false): FrozenActionExecution {
     const execution = this.dependencies.store.frozen(claim.workId);
     if (signal.aborted || execution === null || !this.dependencies.store.owns(claim)) throw new Error('ACTION_CLAIM_STALE');
-    if (execution.purpose === 'TRAIN') {
-      const revision = this.dependencies.training?.current(execution, acceptedStep);
+    if (execution.methodKind === 'TEMPORARY') {
+      if (
+        execution.purpose !== 'EVALUATE' ||
+        execution.capabilityRevisionId !== null ||
+        execution.methodVersion !== TEMPORARY_METHOD_VERSION ||
+        execution.methodDigest !==
+          createHash('sha256')
+            .update(TEMPORARY_METHOD_VERSION + execution.inputCutDigest)
+            .digest('hex') ||
+        execution.graphJson !== '[]' ||
+        execution.budgetJson !== canonicalJsonScj1(CAPABILITY_COMPUTATION_BUDGET) ||
+        (execution.stepCursor > 0 && this.dependencies.methods?.current(execution, acceptedStep) == null)
+      )
+        throw new Error('ACTION_METHOD_BINDING_INVALID');
+      if (execution.stepCursor > 0) {
+        const revision = this.dependencies.methods!.current(execution, acceptedStep)!;
+        for (const ref of revision.specification.dependencies ?? []) this.dependency(execution, revision, ref, acceptedStep);
+      }
+    } else if (execution.methodKind === 'LEARNED') {
+      const revision = this.dependencies.methods?.current(execution, acceptedStep);
       if (
         execution.methodKind !== 'LEARNED' ||
         revision === undefined ||
@@ -81,9 +113,10 @@ export class Action {
         execution.methodVersion !== revision.revisionId ||
         execution.methodDigest !== capabilityDigest(revision) ||
         execution.graphJson !== '[]' ||
-        execution.budgetJson !== canonicalJsonScj1(TRAINING_COMPUTATION_BUDGET)
+        execution.budgetJson !== canonicalJsonScj1(CAPABILITY_COMPUTATION_BUDGET)
       )
-        throw new Error('ACTION_TRAINING_BINDING_INVALID');
+        throw new Error('ACTION_METHOD_BINDING_INVALID');
+      for (const ref of revision.specification.dependencies ?? []) this.dependency(execution, revision, ref, acceptedStep);
     } else if (
       execution.methodKind !== 'BUILTIN_BASELINE' ||
       execution.methodVersion !== BASELINE_METHOD_VERSION ||
@@ -94,43 +127,29 @@ export class Action {
       throw new Error('ACTION_METHOD_BINDING_INVALID');
     }
     if (!this.dependencies.executionCurrent(execution, acceptedStep)) throw new Error('ACTION_INPUT_OR_PERMISSION_INVALIDATED');
-    this.readEvidence(execution);
+    if (execution.experimentPermitId === null) this.readEvidence(execution);
     return execution;
   }
 
   private readEvidence(execution: FrozenActionExecution) {
-    const spans = this.dependencies.sourceEvidence.read({
-      mode: 'EXACT_SPANS',
-      purpose: 'EXPLICIT_COMMAND',
-      evidenceSpanIds: execution.currentRefs.map(({ evidenceSpanId }) => evidenceSpanId),
-    }).spans;
-    const byId = new Map(spans.map((span) => [span.evidenceSpanId, span]));
-    return execution.currentRefs.map((ref, index) => {
-      const span = byId.get(ref.evidenceSpanId);
-      const source = this.dependencies.sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
-      if (
-        span?.sourceId !== ref.sourceId ||
-        span.sourceRevisionId !== ref.sourceRevisionId ||
-        !span.eligibleForCognition ||
-        source?.userId !== execution.userId ||
-        source.sourceGeneration !== ref.sourceGeneration ||
-        source.lifecycleState !== 'ACTIVE'
-      ) {
-        throw new Error('ACTION_INPUT_INVALIDATED');
-      }
-      return { alias: `e${index}`, role: span.role, quote: span.quote };
-    });
+    return readActionEvidence(this.dependencies.sourceEvidence, execution);
   }
 
   private async execute(claim: OwnerWorkClaim, signal: AbortSignal): Promise<void> {
     const execution = this.current(claim, signal);
-    if (execution.purpose === 'TRAIN') {
-      await this.executeTraining(claim, execution, signal);
+    if (execution.methodKind === 'TEMPORARY' && execution.stepCursor === 0) {
+      if (this.dependencies.experiments === undefined) throw new Error('ACTION_EXPERIMENT_UNAVAILABLE');
+      await this.dependencies.experiments.buildTemporary(claim, execution, signal);
+      return;
+    }
+    if (execution.methodKind !== 'BUILTIN_BASELINE') {
+      await this.executeMethod(claim, execution, signal);
       return;
     }
     switch (execution.stepCursor) {
       case 1: {
-        this.readEvidence(execution);
+        if (execution.purpose === 'EVALUATE') this.dependencies.experiments?.input(execution);
+        else this.readEvidence(execution);
         this.dependencies.transact(() => {
           this.current(claim, signal);
           this.dependencies.store.advance(claim, 2, execution.currentCutDigest);
@@ -138,6 +157,14 @@ export class Action {
         return;
       }
       case 2: {
+        if (execution.purpose === 'EVALUATE') {
+          if (this.dependencies.experiments === undefined) throw new Error('ACTION_EXPERIMENT_UNAVAILABLE');
+          this.dependencies.transact(() => {
+            this.current(claim, signal);
+            this.dependencies.store.advance(claim, 3, null);
+          });
+          return;
+        }
         const problem = this.dependencies.problems.find(execution.problemId, execution.userId);
         if (problem?.question === null || problem === null || problem.goalSourceRevisionId === null || problem.goalEvidenceSpanId === null)
           throw new Error('ACTION_PROBLEM_UNAVAILABLE');
@@ -197,6 +224,17 @@ export class Action {
         return;
       }
       case 6: {
+        if (execution.purpose === 'EVALUATE') {
+          const experiments = this.dependencies.experiments;
+          const artifactRef = this.dependencies.store.stepRef(execution.executionId, 3);
+          if (experiments === undefined || artifactRef === null || experiments.modelResult(execution, 3) === null) throw new Error('ACTION_RESULT_MISSING');
+          this.dependencies.transact(() => {
+            this.current(claim, signal);
+            experiments.finish(execution, artifactRef);
+            this.dependencies.store.succeedExperimental(claim, artifactRef);
+          });
+          return;
+        }
         const result = this.dependencies.store.modelResult(execution.executionId, 5) ?? this.dependencies.store.modelResult(execution.executionId, 3);
         if (result === null) throw new Error('ACTION_RESULT_MISSING');
         const validated = ProblemAnalysisResultSchema.parse(result);
@@ -230,139 +268,324 @@ export class Action {
     }
   }
 
-  private async executeTraining(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {
-    const training = this.dependencies.training;
+  private async executeMethod(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {
+    const methods = this.dependencies.methods;
     const computation = this.dependencies.computation;
-    const revision = training?.current(execution);
-    if (training === undefined || computation === undefined || revision === null || revision === undefined) throw new Error('ACTION_TRAINING_UNAVAILABLE');
+    const revision = methods?.current(execution);
+    if (methods === undefined || computation === undefined || revision === null || revision === undefined) throw new Error('ACTION_METHOD_UNAVAILABLE');
     const node = revision.specification.workflow[execution.stepCursor - 1];
     if (node?.nodeId !== execution.stepCursor) throw new Error('ACTION_NODE_INVALID');
     if (node.kind === 'emit_result') {
       const artifactRef = this.dependencies.store.stepRef(execution.executionId, node.input.nodeId);
-      const output = training.output(execution, node.input.nodeId);
+      const output = methods.output(execution, node.input.nodeId);
       if (
         artifactRef === null ||
         output === null ||
         !matchesJsonSchema(JSON.parse(output) as unknown, revision.specification.outputSchema) ||
-        !resultViewEvidenceValid(JSON.parse(output) as unknown, revision.specification.view, execution.currentRefs.length)
+        !resultViewEvidenceValid(JSON.parse(output) as unknown, revision.specification.view, methods.evidenceCount(execution))
       )
-        throw new Error('ACTION_TRAINING_OUTPUT_INVALID');
+        throw new Error('ACTION_METHOD_OUTPUT_INVALID');
       this.dependencies.transact(() => {
         this.current(claim, signal);
-        training.finish(execution, artifactRef);
-        this.dependencies.store.succeedTraining(claim, artifactRef);
+        if (execution.purpose === 'TASK') {
+          const sourceRefs = this.dependencies.capabilitySourceRefs;
+          if (sourceRefs === undefined) throw new Error('ACTION_METHOD_LINEAGE_UNAVAILABLE');
+          const outputRef = this.dependencies.outputs.record({
+            executionId: execution.executionId,
+            nodeId: 6,
+            userId: execution.userId,
+            text: output,
+            methodVersion: execution.methodVersion,
+            methodDigest: execution.methodDigest,
+            inputCutDigest: execution.currentCutDigest,
+            inputRefs: [...execution.currentRefs, ...sourceRefs(revision.revisionId)],
+            permissionGeneration: execution.permissionGeneration,
+            deletionGeneration: execution.deletionGeneration,
+          });
+          this.dependencies.problems.commitEpisodeResult({
+            problemId: execution.problemId,
+            executionId: execution.executionId,
+            inputCutDigest: execution.inputCutDigest,
+            outputSourceRevisionId: outputRef.sourceRevisionId,
+            nowMs: Date.now(),
+          });
+          methods.finish(execution, artifactRef);
+          this.dependencies.store.succeed(claim, outputRef);
+        } else {
+          methods.finish(execution, artifactRef);
+          this.dependencies.store.succeedExperimental(claim, artifactRef);
+        }
       });
       return;
     }
     const stepAttempt = this.dependencies.store.stepAttempt(claim);
-    if (stepAttempt < 1 || stepAttempt > TRAINING_COMPUTATION_BUDGET.maxComputeAttempts) throw new Error('ACTION_COMPUTATION_ATTEMPTS_EXHAUSTED');
+    if (stepAttempt < 1 || stepAttempt > CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts) throw new Error('ACTION_COMPUTATION_ATTEMPTS_EXHAUSTED');
     if (node.kind === 'read_evidence') {
-      const outputJson = canonicalJsonScj1({ evidence: this.readEvidence(execution) });
-      if (!matchesJsonSchema(JSON.parse(outputJson) as unknown, revision.specification.inputSchema)) throw new Error('ACTION_TRAINING_INPUT_INVALID');
+      const outputJson = methods.input(execution);
+      if (!matchesJsonSchema(JSON.parse(outputJson) as unknown, revision.specification.inputSchema)) throw new Error('ACTION_METHOD_INPUT_INVALID');
       this.dependencies.transact(() => {
         this.current(claim, signal);
-        const artifactRef = training.record({
+        const artifactRef = methods.record({
           execution,
           nodeId: node.nodeId,
           stepAttempt,
           inputDigest: execution.inputCutDigest,
           result: {
             status: 'INPUT_READY',
-            outputJson: canonicalJsonScj1({ kind: 'SOURCE_EVIDENCE_REF', inputCutDigest: execution.inputCutDigest, refs: execution.currentRefs }),
+            outputJson: methods.inputReference(execution),
           },
         });
         this.dependencies.store.advance(claim, node.next, artifactRef);
       });
       return;
     }
-    const inputJson = node.input.nodeId === 1 ? canonicalJsonScj1({ evidence: this.readEvidence(execution) }) : training.output(execution, node.input.nodeId);
-    const program = revision.specification.programs.find(({ programId }) => programId === node.programId);
-    if (inputJson === null || program === undefined) throw new Error('ACTION_COMPUTATION_INPUT_UNAVAILABLE');
-    if (training.elapsedMs(execution.executionId) >= TRAINING_COMPUTATION_BUDGET.maxComputeTotalMs) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
-    this.current(claim, signal);
-    let result: PureJsonExecutionResult = await computation.execute({
-      executionId: execution.executionId,
-      sourceUtf8: program.sourceUtf8,
-      inputJson,
-      referenceTime: execution.createdAtMs,
-      seed: Number.parseInt(execution.inputCutDigest.slice(0, 8), 16),
-      signal,
-      deadlineMs: Date.now() + TRAINING_COMPUTATION_BUDGET.maxComputeTotalMs - training.elapsedMs(execution.executionId),
-    });
-    if (result.status === 'COMPLETED' && !matchesJsonSchema(JSON.parse(result.outputJson) as unknown, node.outputSchema)) {
-      result = { status: 'FAILED', code: 'INVALID_OUTPUT', elapsedMs: result.elapsedMs, resources: result.resources };
+    const inputJson = node.input.nodeId === 1 ? methods.input(execution) : methods.output(execution, node.input.nodeId);
+    if (inputJson === null) throw new Error('ACTION_COMPUTATION_INPUT_UNAVAILABLE');
+    if (node.kind === 'invoke_capability') {
+      const ref = revision.specification.dependencies!.find((item) => item.revisionId === node.dependencyRevisionId)!;
+      const child = this.dependency(execution, revision, ref);
+      if (canonicalJsonScj1(node.outputSchema) !== canonicalJsonScj1(child.specification.outputSchema)) throw new Error('ACTION_DEPENDENCY_OUTPUT_INVALID');
+      const outputJson = await this.invoke(claim, execution, revision, child, inputJson, signal);
+      this.dependencies.transact(() => {
+        this.current(claim, signal);
+        const artifactRef = methods.record({
+          execution,
+          nodeId: node.nodeId,
+          stepAttempt,
+          inputDigest: createHash('sha256').update(inputJson).digest('hex'),
+          result: { status: 'INPUT_READY', outputJson },
+        });
+        this.dependencies.store.advance(claim, node.next, artifactRef);
+      });
+      return;
     }
+    this.current(claim, signal);
+    const result = await this.compute(
+      execution,
+      revision,
+      node.programId,
+      node.outputSchema,
+      inputJson,
+      signal,
+      this.dependencies.experiments?.omitComputation(execution, node.nodeId) ?? false,
+    );
     const settled = result;
     this.dependencies.transact(() => {
       this.current(claim, signal, true);
-      const artifactRef = training.record({
+      const artifactRef = methods.record({
         execution,
         nodeId: node.nodeId,
         stepAttempt,
         inputDigest: createHash('sha256').update(inputJson).digest('hex'),
         result: settled,
       });
-      if (training.elapsedMs(execution.executionId) >= TRAINING_COMPUTATION_BUDGET.maxComputeTotalMs) {
+      if (methods.elapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs) {
         this.dependencies.store.settleTerminal(claim, 'FAILED', 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
-        training.fail(execution, 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+        methods.fail(execution, 'ACTION_COMPUTATION_BUDGET_EXHAUSTED');
       } else if (settled.status === 'COMPLETED') this.dependencies.store.advance(claim, node.next, artifactRef);
       else if (
-        stepAttempt < TRAINING_COMPUTATION_BUDGET.maxComputeAttempts &&
+        stepAttempt < CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts &&
+        !this.dependencies.experiments?.omitComputation(execution, node.nodeId) &&
         !['CANCELLED', 'PLATFORM_UNAVAILABLE', 'RESOURCE_LIMIT', 'RESOURCE_OBSERVATION_FAILED', 'TERMINATION_UNCONFIRMED'].includes(settled.code) &&
-        training.elapsedMs(execution.executionId) < TRAINING_COMPUTATION_BUDGET.maxComputeTotalMs
+        methods.elapsedMs(execution.executionId) < CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs
       ) {
         this.dependencies.store.retryPureComputation(claim, settled.code, artifactRef);
       } else {
         this.dependencies.store.settleTerminal(claim, 'FAILED', settled.code);
-        training.fail(execution, settled.code);
+        methods.fail(execution, settled.code);
       }
     });
   }
 
+  private dependency(execution: FrozenActionExecution, parent: CapabilityRevision, ref: CapabilityDependencyRef, acceptedStep = false): CapabilityRevision {
+    const child = this.dependencies.capabilityDependency?.(execution, ref, acceptedStep);
+    if (
+      child == null ||
+      child.revisionId === parent.revisionId ||
+      child.capabilityId !== ref.capabilityId ||
+      child.revisionId !== ref.revisionId ||
+      capabilityDigest(child) !== ref.digest ||
+      (child.specification.dependencies?.length ?? 0) !== 0
+    )
+      throw new Error('ACTION_DEPENDENCY_BINDING_INVALID');
+    return child;
+  }
+
+  private async compute(
+    execution: FrozenActionExecution,
+    revision: CapabilityRevision,
+    programId: string,
+    outputSchema: JsonSchemaSubset,
+    inputJson: string,
+    signal: AbortSignal,
+    omitted = false,
+  ): Promise<PureJsonExecutionResult> {
+    const methods = this.dependencies.methods!,
+      computation = this.dependencies.computation!;
+    const program = revision.specification.programs.find((item) => item.programId === programId);
+    if (program === undefined) throw new Error('ACTION_COMPUTATION_INPUT_UNAVAILABLE');
+    const remaining = CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs - methods.elapsedMs(execution.executionId);
+    if (remaining <= 0) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+    const result: PureJsonExecutionResult = omitted
+      ? {
+          status: 'COMPLETED',
+          outputJson: inputJson,
+          elapsedMs: 0,
+          resources: { sampleIntervalMs: 100, peakRssBytes: 0, samples: 0, terminationLatencyMs: null },
+        }
+      : await computation.execute({
+          executionId: execution.executionId,
+          sourceUtf8: program.sourceUtf8,
+          inputJson,
+          referenceTime: methods.referenceTime(execution),
+          seed: Number.parseInt(createHash('sha256').update(inputJson).digest('hex').slice(0, 8), 16),
+          signal,
+          deadlineMs: Date.now() + remaining,
+        });
+    return result.status === 'COMPLETED' && !matchesJsonSchema(JSON.parse(result.outputJson) as unknown, outputSchema)
+      ? { status: 'FAILED', code: 'INVALID_OUTPUT', elapsedMs: result.elapsedMs, resources: result.resources }
+      : result;
+  }
+
+  private async invoke(
+    claim: OwnerWorkClaim,
+    execution: FrozenActionExecution,
+    parent: CapabilityRevision,
+    child: CapabilityRevision,
+    inputJson: string,
+    signal: AbortSignal,
+  ): Promise<string> {
+    const methods = this.dependencies.methods!;
+    if (!matchesJsonSchema(JSON.parse(inputJson) as unknown, child.specification.inputSchema)) throw new Error('ACTION_DEPENDENCY_INPUT_INVALID');
+    const outputs = new Map<number, string>();
+    for (const node of child.specification.workflow) {
+      this.current(claim, signal);
+      const ref = parent.specification.dependencies!.find((item) => item.revisionId === child.revisionId)!;
+      this.dependency(execution, parent, ref);
+      const globalNodeId = 12 + (execution.stepCursor - 1) * 12 + node.nodeId;
+      const saved = methods.output(execution, globalNodeId);
+      if (saved !== null && this.dependencies.store.stepRef(execution.executionId, globalNodeId) !== null) {
+        outputs.set(node.nodeId, saved);
+        continue;
+      }
+      const value = node.kind === 'read_evidence' ? inputJson : outputs.get(node.input.nodeId);
+      if (value === undefined || node.kind === 'invoke_capability') throw new Error('ACTION_DEPENDENCY_GRAPH_INVALID');
+      if (
+        node.kind === 'emit_result' &&
+        (!matchesJsonSchema(JSON.parse(value) as unknown, child.specification.outputSchema) ||
+          !resultViewEvidenceValid(JSON.parse(value) as unknown, child.specification.view, methods.evidenceCount(execution)))
+      )
+        throw new Error('ACTION_DEPENDENCY_OUTPUT_INVALID');
+      let completed = false;
+      for (let retry = 0; retry < CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts; retry += 1) {
+        const attemptNo = this.dependencies.transact(() => {
+          this.current(claim, signal);
+          return this.dependencies.store.reserveNestedStep(claim, globalNodeId);
+        });
+        const result =
+          node.kind === 'compute'
+            ? await this.compute(execution, child, node.programId, node.outputSchema, value, signal)
+            : { status: 'INPUT_READY' as const, outputJson: value };
+        this.dependencies.transact(() => {
+          this.current(claim, signal, true);
+          this.dependency(execution, parent, ref, true);
+          const artifactRef = methods.record({
+            execution,
+            nodeId: globalNodeId,
+            stepAttempt: attemptNo,
+            inputDigest: createHash('sha256').update(value).digest('hex'),
+            result,
+          });
+          this.dependencies.store.commitNestedStep(
+            claim,
+            globalNodeId,
+            attemptNo,
+            artifactRef,
+            result.status === 'COMPLETED' || result.status === 'INPUT_READY',
+          );
+        });
+        if (result.status === 'COMPLETED' || result.status === 'INPUT_READY') {
+          outputs.set(node.nodeId, result.outputJson);
+          completed = true;
+          break;
+        }
+        if (['CANCELLED', 'PLATFORM_UNAVAILABLE', 'RESOURCE_LIMIT', 'RESOURCE_OBSERVATION_FAILED', 'TERMINATION_UNCONFIRMED'].includes(result.code)) break;
+      }
+      if (!completed) throw new Error('ACTION_NESTED_COMPUTATION_FAILED');
+      if (methods.elapsedMs(execution.executionId) >= CAPABILITY_COMPUTATION_BUDGET.maxComputeTotalMs) throw new Error('ACTION_COMPUTATION_BUDGET_EXHAUSTED');
+    }
+    const result = outputs.get(child.specification.workflow.length);
+    if (result === undefined) throw new Error('ACTION_DEPENDENCY_OUTPUT_INVALID');
+    return result;
+  }
+
   private async infer(claim: OwnerWorkClaim, execution: FrozenActionExecution, signal: AbortSignal): Promise<void> {
+    if (execution.purpose === 'EVALUATE' && !this.dependencies.experiments!.prepareModel(claim, execution)) return;
     const access = await this.dependencies.resolveModel(execution.modelSnapshot);
-    const evidence = this.readEvidence(execution);
-    const problem = this.dependencies.problems.find(execution.problemId, execution.userId);
-    if (problem?.question === null || problem === null) throw new Error('ACTION_PROBLEM_UNAVAILABLE');
-    const packId = this.dependencies.store.stepRef(execution.executionId, 2);
-    const context = packId === null ? null : this.dependencies.context.workshopContent(packId, execution.executionId);
-    if (context === null) throw new Error('ACTION_CONTEXT_UNAVAILABLE');
-    const request: ProblemAnalysisRequest = buildProblemAnalysisRequest({
-      question: problem.question,
-      context,
-      evidence,
-      observationAllowed: execution.stepCursor === 3,
-    });
+    let request: ProblemAnalysisRequest;
+    if (execution.purpose === 'EVALUATE') {
+      const experiments = this.dependencies.experiments;
+      if (experiments === undefined) throw new Error('ACTION_EXPERIMENT_UNAVAILABLE');
+      request = buildProblemAnalysisRequest(experiments.baselineRequest(execution));
+    } else {
+      const evidence = this.readEvidence(execution);
+      const problem = this.dependencies.problems.find(execution.problemId, execution.userId);
+      if (problem?.question === null || problem === null) throw new Error('ACTION_PROBLEM_UNAVAILABLE');
+      const packId = this.dependencies.store.stepRef(execution.executionId, 2);
+      const context = packId === null ? null : this.dependencies.context.workshopContent(packId, execution.executionId);
+      if (context === null) throw new Error('ACTION_CONTEXT_UNAVAILABLE');
+      request = buildProblemAnalysisRequest({
+        question: problem.question,
+        context,
+        evidence,
+        observationAllowed: execution.stepCursor === 3,
+      });
+    }
     const inputDigest = createHash('sha256').update(canonicalJsonScj1(request)).digest('hex');
     const nodeId = execution.stepCursor as 3 | 5;
-    const attemptId = this.dependencies.transact(() => {
-      this.current(claim, signal);
-      return this.dependencies.store.reserveModel(claim, {
-        nodeId,
-        inputDigest,
-        profileId: access.snapshot.profileId,
-        profileGeneration: access.snapshot.profileGeneration,
-        permissionId: access.permissionId,
-        permissionGeneration: access.permissionGeneration,
+    let attemptId: string | null = null;
+    let options: CognitionModelCallOptions;
+    if (execution.purpose === 'EVALUATE') {
+      options = this.dependencies.experiments!.modelOptions(claim, execution, access, signal, inputDigest);
+    } else {
+      attemptId = this.dependencies.transact(() => {
+        this.current(claim, signal);
+        return this.dependencies.store.reserveModel(claim, {
+          nodeId,
+          inputDigest,
+          profileId: access.snapshot.profileId,
+          profileGeneration: access.snapshot.profileGeneration,
+          permissionId: access.permissionId,
+          permissionGeneration: access.permissionGeneration,
+        });
       });
-    });
-    const result = await access.adapter.analyze(request, {
-      signal,
-      deadlineMs: Math.min(claim.deadlineMs, Date.now() + access.timeoutMs),
-      attempt: {
-        beforeSend: () =>
-          this.dependencies.transact(() => {
-            this.current(claim, signal);
-            if (!access.isCurrent()) throw new Error('PROBLEM_ANALYSIS_ACCESS_CHANGED');
-            this.dependencies.store.sent(claim, attemptId);
-          }),
-        settle: (usage) => this.dependencies.store.recordUsage(attemptId, usage),
-      },
-    });
+      options = {
+        signal,
+        deadlineMs: Math.min(claim.deadlineMs, Date.now() + access.timeoutMs),
+        attempt: {
+          beforeSend: () =>
+            this.dependencies.transact(() => {
+              this.current(claim, signal);
+              if (!access.isCurrent()) throw new Error('PROBLEM_ANALYSIS_ACCESS_CHANGED');
+              if (attemptId === null) throw new Error('ACTION_MODEL_ATTEMPT_MISSING');
+              this.dependencies.store.sent(claim, attemptId);
+            }),
+          settle: (usage) => {
+            if (attemptId === null) throw new Error('ACTION_MODEL_ATTEMPT_MISSING');
+            this.dependencies.store.recordUsage(attemptId, usage);
+          },
+        },
+      };
+    }
+    const result = await access.adapter.analyze(request, options);
     this.dependencies.transact(() => {
-      this.current(claim, signal);
-      this.readEvidence(execution);
-      this.dependencies.store.commitModel(claim, attemptId, ProblemAnalysisResultSchema.parse(result));
+      this.current(claim, signal, true);
+      if (execution.purpose === 'EVALUATE') this.dependencies.experiments!.commitModel(claim, execution, ProblemAnalysisResultSchema.parse(result));
+      else {
+        this.readEvidence(execution);
+        if (attemptId === null) throw new Error('ACTION_MODEL_ATTEMPT_MISSING');
+        this.dependencies.store.commitModel(claim, attemptId, ProblemAnalysisResultSchema.parse(result));
+      }
     });
   }
 

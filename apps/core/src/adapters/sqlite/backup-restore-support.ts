@@ -1,3 +1,4 @@
+import { discardRestoredCapabilityWork } from './backup-restore-capability-work.js';
 import { reconcileModelProfiles } from './backup-restore-model-profiles.js';
 import { randomUUID } from 'node:crypto';
 import type { BackupInventory } from '../../composition/backup-archive.js';
@@ -377,21 +378,24 @@ function reconcileDeletionState(db: SqliteDatabase, current: CurrentSecuritySnap
       UNION ALL SELECT source_id, input_refs_json FROM se_portable_capability_outputs) AS output, json_each(output.input_refs_json) AS ref
     JOIN se_sources AS input ON input.source_id = json_extract(ref.value, '$.sourceId') WHERE input.lifecycle_state <> 'ACTIVE')`);
   db.run(
-    `UPDATE cg_problem_threads SET question = NULL, goal_source_id = NULL, goal_source_revision_id = NULL,
+    `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), question = NULL,
+  goal_source_id = NULL, goal_source_revision_id = NULL,
     goal_evidence_span_id = NULL, status = 'CLOSED', revision = revision + 1, updated_at_ms = ?
     WHERE goal_source_id IN (SELECT source_id FROM se_sources WHERE lifecycle_state <> 'ACTIVE')`,
     now,
   );
   db.run(`DELETE FROM cg_problem_source_refs WHERE source_id IN (SELECT source_id FROM se_sources WHERE lifecycle_state <> 'ACTIVE')`);
   db.run(
-    `UPDATE cg_problem_episodes SET output_source_revision_id = NULL, outcome_state = 'UNKNOWN', observability = 'UNKNOWN', updated_at_ms = ?
+    `UPDATE cg_problem_episodes SET revision = revision + 1, output_source_revision_id = NULL, outcome_state = 'UNKNOWN', observability =
+  'UNKNOWN', updated_at_ms = ?
     WHERE output_source_revision_id IN (
       SELECT source_revision_id FROM se_source_revisions AS revision
       JOIN se_sources AS source ON source.source_id = revision.source_id WHERE source.lifecycle_state <> 'ACTIVE')`,
     now,
   );
   db.run(
-    `UPDATE ac_executions SET state = 'INVALIDATED', failure_code = 'SOURCE_DELETED', output_source_id = NULL, output_source_revision_id = NULL,
+    `UPDATE ac_executions SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM ac_executions),
+    state = 'INVALIDATED', failure_code = 'SOURCE_DELETED', output_source_id = NULL, output_source_revision_id = NULL,
     observation_request_ref = NULL, claim_token = NULL, lease_until_ms = NULL, revision = revision + 1,
     outcome_state = 'UNKNOWN', terminal_at_ms = coalesce(terminal_at_ms, ?), updated_at_ms = ?
     WHERE output_source_id IN (SELECT source_id FROM se_sources WHERE lifecycle_state <> 'ACTIVE')`,
@@ -438,39 +442,28 @@ function discardRestoredWorkAndProjections(db: SqliteDatabase, now: number): voi
     now,
   );
   db.run('UPDATE ac_model_attempts SET result_json = NULL');
+  db.run('UPDATE ac_execution_steps SET result_json = NULL');
   db.run(
     `UPDATE ac_execution_steps SET state = CASE WHEN state = 'SENT' THEN 'SENT_RESULT_UNKNOWN' ELSE 'FAILED' END,
     claim_token = NULL, updated_at_ms = ? WHERE state IN ('RESERVED','SENT')`,
     now,
   );
   db.run(
-    `UPDATE ac_executions SET state = 'INVALIDATED', failure_code = 'RESTORED_EPOCH_CHANGED',
+    `UPDATE ac_executions SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM ac_executions), state = 'INVALIDATED', failure_code =
+  'RESTORED_EPOCH_CHANGED',
     claim_token = NULL, lease_until_ms = NULL, observation_request_ref = NULL, terminal_at_ms = ?,
     updated_at_ms = ?, revision = revision + 1 WHERE state IN ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN')`,
     now,
     now,
   );
   db.run(
-    `UPDATE cg_problem_threads SET status = 'PAUSED', revision = revision + 1, updated_at_ms = ?
+    `UPDATE cg_problem_threads SET change_seq = (SELECT COALESCE(MAX(change_seq),0)+1 FROM cg_problem_threads), status = 'PAUSED', revision
+  = revision + 1, updated_at_ms = ?
     WHERE status = 'WAITING_EVIDENCE'`,
     now,
   );
   db.run(`UPDATE cg_problem_observation_requests SET state = 'INVALIDATED', updated_at_ms = ? WHERE state = 'OPEN'`, now);
-  db.run(
-    `UPDATE ev_model_attempts SET state = CASE WHEN state = 'SENT' THEN 'UNKNOWN' ELSE 'FAILED' END,
-    settled_at_ms = coalesce(settled_at_ms, ?), error_code = 'RESTORED_EPOCH_CHANGED'
-    WHERE work_id IN (SELECT work_id FROM ev_work WHERE kind = 'CAPABILITY_BUILD') AND state IN ('RESERVED','SENT')`,
-    now,
-  );
-  db.run(`UPDATE ev_work SET state = 'FAILED', claim_token = NULL, lease_until_ms = NULL WHERE kind = 'CAPABILITY_BUILD' AND state IN ('PENDING','CLAIMED')`);
-  db.run(
-    `UPDATE ev_learning_attempts SET state = 'INVALIDATED', reason_code = 'RESTORED_EPOCH_CHANGED',
-    revision = revision + 1, updated_at_ms = ? WHERE state IN ('BUILDING','TRAINING','PREVIEW_READY','INTERRUPTED_UNKNOWN')`,
-    now,
-  );
-  db.run(`UPDATE ac_executions SET output_artifact_ref = NULL WHERE purpose = 'TRAIN'`);
-  db.run(`UPDATE ac_execution_steps SET result_ref = NULL WHERE execution_id IN (SELECT execution_id FROM ac_executions WHERE purpose = 'TRAIN')`);
-  db.run('DELETE FROM ev_training_artifacts');
+  discardRestoredCapabilityWork(db, now);
   // SAPBK02 carries SQLite owner truth, not the external plaintext scratch
   // files bound to portable operations. Such rows cannot survive a restore.
   discardRestoredPortableArchiveOperations(db);

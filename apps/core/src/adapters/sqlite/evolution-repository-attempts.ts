@@ -9,7 +9,7 @@ function utcDay(nowMs: number): string {
 
 export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepositoryEvaluation {
   claimDueModelEvaluation(nowMs: number, claimToken: string, leaseUntilMs: number): string | null {
-    if (!this.settings.read().enabled) return null;
+    if (!this.settings.read().canLearn) return null;
     return this.db.transaction(() => {
       const work = this.db.get<{ work_id: string }>(
         `SELECT work.work_id FROM ev_work AS work
@@ -484,15 +484,21 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
     claimToken: string,
     maxAttempts: number,
     nowMs: number,
+    ownerKind: EvolutionAttemptIdentity['ownerKind'] = 'EV_WORK',
   ): 'READY' | 'WAIT_NEXT_DAY' | 'BUDGET_CONFIGURATION_REQUIRED' | 'CLAIM_STALE' {
     if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 20) throw new Error('EVOLUTION_ATTEMPT_LIMIT_INVALID');
-    if (!this.workClaimCurrent(workId, claimToken, nowMs)) return 'CLAIM_STALE';
+    if (!this.modelClaimCurrent(ownerKind, workId, claimToken, nowMs)) return 'CLAIM_STALE';
     const limit = this.settings.read().remoteAttemptBudget;
     if (limit < maxAttempts) return 'BUDGET_CONFIGURATION_REQUIRED';
     const programme = this.db.get<{ budget_day: string | null; budget_attempts: number }>(
-      `SELECT programme.budget_day, programme.budget_attempts FROM ev_programme AS programme
-       JOIN ev_evaluations AS evaluation ON evaluation.programme_id = programme.programme_id
-       JOIN ev_work AS work ON work.evaluation_id = evaluation.evaluation_id
+      ownerKind === 'ACTION_EVALUATION'
+        ? `SELECT programme.budget_day, programme.budget_attempts FROM ev_capability_trial_results AS trial
+         JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
+         JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id WHERE trial.execution_id = ?`
+        : `SELECT programme.budget_day, programme.budget_attempts FROM ev_work AS work
+       LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
+       LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = work.learning_attempt_id
+       JOIN ev_programme AS programme ON programme.programme_id = COALESCE(evaluation.programme_id, learning.programme_id)
        WHERE work.work_id = ?`,
       workId,
     );
@@ -502,9 +508,29 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
     return used + maxAttempts <= limit ? 'READY' : 'WAIT_NEXT_DAY';
   }
 
+  private modelClaimCurrent(ownerKind: EvolutionAttemptIdentity['ownerKind'], id: string, claimToken: string, nowMs: number): boolean {
+    if (!this.settings.read().canLearn) return false;
+    if (ownerKind === 'EV_WORK') return this.workClaimCurrent(id, claimToken, nowMs);
+    return (
+      this.db.get(
+        `SELECT 1 FROM ac_executions AS execution
+      JOIN ev_capability_trial_results AS trial ON trial.execution_id = execution.execution_id AND trial.permit_id = execution.experiment_permit_id
+      JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
+      WHERE execution.execution_id = ? AND execution.purpose = 'EVALUATE' AND execution.state = 'RUNNING'
+        AND execution.claim_token = ? AND execution.lease_until_ms > ? AND trial.score_json IS NULL
+        AND evaluation.state = 'RUNNING' AND evaluation.valid_until_ms > ?
+        AND evaluation.restore_epoch = (SELECT restore_epoch FROM sl_schema_metadata WHERE metadata_id = 1)`,
+        id,
+        claimToken,
+        nowMs,
+        nowMs,
+      ) !== undefined
+    );
+  }
+
   reserveModelAttempt(input: EvolutionAttemptIdentity, nowMs: number, authorized: () => boolean): void {
     this.db.transaction(() => {
-      if (!this.workClaimCurrent(input.workId, input.claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
+      if (!this.modelClaimCurrent(input.ownerKind, input.workId, input.claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
       if (!authorized()) throw new Error('EVOLUTION_ATTEMPT_PERMISSION_STALE');
       const profile = this.db.get<{ state: string; model_role: string; generation: number; destination_json: string }>(
         `SELECT state, model_role, generation, destination_json FROM uc_cognition_model_profiles WHERE profile_id = ?`,
@@ -529,7 +555,11 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
         budget_day: string | null;
         budget_attempts: number;
       }>(
-        `SELECT programme.programme_id, evaluation.evaluation_id, learning.learning_attempt_id, programme.budget_day, programme.budget_attempts
+        input.ownerKind === 'ACTION_EVALUATION'
+          ? `SELECT programme.programme_id, evaluation.evaluation_id, NULL AS learning_attempt_id, programme.budget_day, programme.budget_attempts
+           FROM ev_capability_trial_results AS trial JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = trial.evaluation_id
+           JOIN ev_programme AS programme ON programme.programme_id = evaluation.programme_id WHERE trial.execution_id = ?`
+          : `SELECT programme.programme_id, evaluation.evaluation_id, learning.learning_attempt_id, programme.budget_day, programme.budget_attempts
          FROM ev_work AS work
          LEFT JOIN ev_evaluations AS evaluation ON evaluation.evaluation_id = work.evaluation_id
          LEFT JOIN ev_learning_attempts AS learning ON learning.learning_attempt_id = work.learning_attempt_id
@@ -552,12 +582,13 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
       );
       this.db.run(
         `INSERT INTO ev_model_attempts (
-           attempt_id, work_id, unit_key, arm, call_kind, round_no, ordinal,
+           attempt_id, work_id, action_execution_id, unit_key, arm, call_kind, round_no, ordinal,
            profile_id, profile_generation, destination_fingerprint, budget_revision, budget_day,
            state, reserved_at_ms
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'RESERVED', ?)`,
         input.attemptId,
-        input.workId,
+        input.ownerKind === 'EV_WORK' ? input.workId : null,
+        input.ownerKind === 'ACTION_EVALUATION' ? input.workId : null,
         input.unitKey,
         input.arm,
         input.callKind,
@@ -591,17 +622,27 @@ export class SqliteEvolutionRepositoryAttempts extends SqliteEvolutionRepository
   sendModelAttempt(attemptId: string, claimToken: string, nowMs: number, authorized: () => boolean): void {
     this.db.transaction(() => {
       const attempt = this.db.get<{
-        work_id: string;
+        work_id: string | null;
+        action_execution_id: string | null;
         profile_id: string;
         profile_generation: number;
         destination_fingerprint: string;
         budget_revision: number;
       }>(
-        `SELECT work_id, profile_id, profile_generation, destination_fingerprint, budget_revision
+        `SELECT work_id, action_execution_id, profile_id, profile_generation, destination_fingerprint, budget_revision
          FROM ev_model_attempts WHERE attempt_id = ? AND state = 'RESERVED'`,
         attemptId,
       );
-      if (attempt === undefined || !this.workClaimCurrent(attempt.work_id, claimToken, nowMs)) throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
+      if (
+        attempt === undefined ||
+        !this.modelClaimCurrent(
+          attempt.action_execution_id === null ? 'EV_WORK' : 'ACTION_EVALUATION',
+          (attempt.work_id ?? attempt.action_execution_id)!,
+          claimToken,
+          nowMs,
+        )
+      )
+        throw new Error('EVOLUTION_ATTEMPT_CLAIM_STALE');
       if (!authorized()) throw new Error('EVOLUTION_ATTEMPT_PERMISSION_STALE');
       const configuration = this.settings.read();
       if (configuration.budgetRevision !== attempt.budget_revision) throw new Error('EVOLUTION_ATTEMPT_BUDGET_CHANGED');

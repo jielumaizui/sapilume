@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ProblemThreadSchema, ProblemSourceRefSchema } from '../../../modules/cognition/problem-thread.js';
+import { ResultViewSpecSchema } from '../../../modules/action/result-view.js';
 import { ActionExecutionSchema } from '../../../modules/action/action-execution-contract.js';
 
 export { ProblemThreadSchema, ProblemSourceRefSchema, ActionExecutionSchema };
@@ -23,18 +24,33 @@ export const CapabilityStatusSchema = ActionExecutionSchema.extend({
   episodeId: z.string().uuid().nullable(),
   output: generatedOutputSchema.nullable(),
   observation: generatedOutputSchema.nullable(),
+  learnedResult: z
+    .object({ title: z.string().max(160), view: ResultViewSpecSchema, output: z.unknown() })
+    .strict()
+    .nullable(),
   evidenceRefs: z.array(ProblemSourceRefSchema).max(22),
   steps: z
     .array(
       z
         .object({
-          nodeId: z.number().int().min(1).max(6),
+          kind: z.enum([
+            'read_evidence',
+            'select_context',
+            'infer',
+            'request_observation',
+            'infer_once',
+            'compute',
+            'invoke_capability',
+            'emit_result',
+            'unavailable',
+          ]),
+          nodeId: z.number().int().min(1).max(156),
           attemptNo: z.number().int().positive(),
           state: z.enum(['READY', 'RESERVED', 'SENT', 'RESULT_COMMITTED', 'FAILED', 'SENT_RESULT_UNKNOWN', 'SKIPPED']),
         })
         .strict(),
     )
-    .max(12),
+    .max(312),
 }).strict();
 export const ProblemOutcomeSchema = z
   .object({
@@ -52,7 +68,6 @@ export { ProblemAnalysisResultSchema } from '../../../modules/action/problem-ana
 
 export { ResultViewSpecSchema, resultValueAtPointer } from '../../../modules/action/result-view.js';
 export type { ResultViewSpec } from '../../../modules/action/result-view.js';
-import { ResultViewSpecSchema } from '../../../modules/action/result-view.js';
 export const CapabilityLearningViewSchema = z
   .object({
     learningAttemptId: z.string().uuid(),
@@ -85,9 +100,27 @@ export const CapabilityBuildPreviewSchema = z.discriminatedUnion('kind', [
       title: z.string().max(160),
       changeExplanation: z.string().max(1600),
       nodeCount: z.number().int().min(3).max(12),
-      programCount: z.number().int().min(1).max(4),
+      programCount: z.number().int().min(0).max(4),
     })
     .strict(),
   z.object({ kind: z.literal('INSUFFICIENT_INPUT'), reason: z.string().max(1600), question: z.string().max(800) }).strict(),
   z.object({ kind: z.literal('NO_NEW_CAPABILITY'), reason: z.string().max(1600) }).strict(),
 ]);
+
+export { CapabilityActivationCommandSchema, CapabilityActivationViewSchema } from '../../../modules/evolution/evolution-capability-contract.js';
+import { CapabilityActivationViewSchema } from '../../../modules/evolution/evolution-capability-contract.js';
+export const CapabilityActivationResultSchema = z
+  .object({
+    candidateId: z.string().uuid(),
+    capabilityId: z.string().uuid(),
+    evaluationId: z.string().uuid(),
+    slotRevision: z.number().int().positive(),
+    ucChoiceRevision: z.number().int().positive(),
+  })
+  .strict();
+export const CapabilityLibraryPageSchema = z
+  .object({
+    items: z.array(z.object({ evaluationId: z.string().uuid(), capability: CapabilityActivationViewSchema.nullable() }).strict()).max(30),
+    nextCursor: z.object({ createdAtMs: z.number().int().nonnegative(), evaluationId: z.string().uuid() }).strict().nullable(),
+  })
+  .strict();

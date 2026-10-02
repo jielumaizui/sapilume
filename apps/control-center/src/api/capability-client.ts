@@ -1,5 +1,7 @@
 import {
   CapabilityLearningViewSchema,
+  CapabilityActivationResultSchema,
+  CapabilityLibraryPageSchema,
   ActionExecutionSchema,
   CapabilityStatusSchema,
   ProblemThreadSchema,
@@ -12,7 +14,19 @@ import { browserSessionTransport as transport, queryOf } from './transport';
 
 type UserAnswer = { kind: 'USER_TEXT'; text: string } | { kind: 'USER_SOURCE'; sourceRef: ProblemSourceRef };
 export const capabilityClient = {
-  learn(input: { requestId: string; target: { kind: 'USER_REQUEST'; problemId: string; goalEvidenceRefs: readonly ProblemSourceRef[] } }) {
+  library(signal?: AbortSignal) {
+    return transport.read(CapabilityLibraryPageSchema, '/api/v1/improvements/capabilities', queryOf({ limit: 30, activeOnly: 'true' }), signal);
+  },
+  activate(candidateId: string, input: { commandId: string; evaluationId: string; expectedSlotRevision: number; expectedUcChoiceRevision: number }) {
+    return transport.enqueueCommand(`capability-activate:${candidateId}`, async () =>
+      CapabilityActivationResultSchema.parse(await transport.command(`/api/v1/improvements/capabilities/${encodeURIComponent(candidateId)}/activate`, input)),
+    );
+  },
+  learn(input: {
+    requestId: string;
+    evaluationWindowDays?: number;
+    target: { kind: 'USER_REQUEST'; problemId: string; goalEvidenceRefs: readonly ProblemSourceRef[] };
+  }) {
     return transport.enqueueCommand(`capability-learning:${input.requestId}`, async () =>
       CapabilityLearningViewSchema.parse(await transport.command('/api/v1/improvements/capability-learning-attempts', input)),
     );
@@ -41,7 +55,7 @@ export const capabilityClient = {
       ProblemThreadSchema.parse(await transport.command('/api/v1/problems', input)),
     );
   },
-  analyze(input: { requestId: string; problemId: string; inputRefs: readonly ProblemSourceRef[]; method: 'AUTO' | 'BASELINE' }) {
+  analyze(input: { requestId: string; problemId: string; inputRefs: readonly ProblemSourceRef[]; method: string }) {
     return transport.enqueueCommand(`problem:${input.problemId}`, async () =>
       ActionExecutionSchema.parse(await transport.command('/api/v1/capability-executions', input)),
     );

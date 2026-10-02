@@ -1,3 +1,5 @@
+import { BEHAVIOR_POLICY_SLOT } from './evolution-slot.js';
+import type { AutonomyMode } from '../user-control/autonomy-policy.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { ContextSelectionPolicy } from '../context/context-contract.js';
@@ -32,8 +34,8 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
           throw new EvolutionCommandConflict();
         return JSON.parse(receipt.resultRef) as { evaluationId: string; state: string; workId: null };
       }
-      if (programme === null || !programme.enabled || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(programme.programmeId);
+      if (programme === null || !programme.canLearn || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (policy.revision !== input.expectedBaselineRevision) throw new EvolutionCommandConflict();
       const nowMs = Date.now();
       if (this.scanFeedback(nowMs, false).state !== 'SCANNED') throw new EvolutionInputUnavailable();
@@ -74,8 +76,8 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
           throw new EvolutionCommandConflict();
         return JSON.parse(receipt.resultRef) as { evaluationId: string; state: string; workId: string };
       }
-      if (programme === null || !programme.enabled || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(programme.programmeId);
+      if (programme === null || !programme.canLearn || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (policy.revision !== input.expectedBaselineRevision) throw new EvolutionCommandConflict();
       const nowMs = Date.now();
       if (this.scanFeedback(nowMs, false).state !== 'SCANNED') throw new EvolutionInputUnavailable();
@@ -122,8 +124,8 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
           throw new EvolutionCommandConflict();
         return JSON.parse(receipt.resultRef) as { evaluationId: string; state: string; workId: string | null };
       }
-      if (programme === null || !programme.enabled || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
-      const policy = this.repository.policyState(programme.programmeId);
+      if (programme === null || !programme.canLearn || programme.commandGeneration !== input.expectedCommandGeneration) throw new EvolutionCommandConflict();
+      const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
       if (policy.revision !== input.expectedBaselineRevision) throw new EvolutionCommandConflict();
       const nowMs = Date.now();
       if (this.scanFeedback(nowMs, false).state !== 'SCANNED') throw new EvolutionInputUnavailable();
@@ -144,22 +146,28 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
     });
   }
 
-  configure(input: { readonly commandId: string; readonly expectedRevision: number; readonly enabled: boolean; readonly remoteAttemptBudget: number }): number {
+  configure(input: {
+    readonly commandId: string;
+    readonly expectedRevision: number;
+    readonly mode: AutonomyMode;
+    readonly remoteAttemptBudget: number;
+  }): number {
+    const canLearn = input.mode === 'BOUNDED_AUTO';
     if (
+      !['ARRANGE_ONLY', 'BOUNDED_AUTO', 'LEARNING_PAUSED'].includes(input.mode) ||
       !Number.isSafeInteger(input.expectedRevision) ||
       input.expectedRevision < 0 ||
       !Number.isSafeInteger(input.remoteAttemptBudget) ||
       input.remoteAttemptBudget < 0 ||
       input.remoteAttemptBudget > 20 ||
-      input.commandId.length === 0 ||
-      (!input.enabled && input.remoteAttemptBudget !== 0)
+      input.commandId.length === 0
     )
       throw new EvolutionCommandConflict();
     const fingerprint = createHash('sha256')
       .update(
         JSON.stringify({
           expectedRevision: input.expectedRevision,
-          enabled: input.enabled,
+          mode: input.mode,
           remoteAttemptBudget: input.remoteAttemptBudget,
         }),
       )
@@ -179,22 +187,22 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
       const existingProgramme = this.repository.findProgramme(this.userId);
       const safetyReplay = existingProgramme === null ? null : this.repository.safetyReceipt(existingProgramme.programmeId, input.commandId);
       if (safetyReplay !== null) {
-        if (input.enabled || safetyReplay.fingerprint !== fingerprint) throw new EvolutionCommandConflict();
+        if (canLearn || safetyReplay.fingerprint !== fingerprint) throw new EvolutionCommandConflict();
         return safetyReplay.revision;
       }
       const nowMs = Date.now();
       const programme = existingProgramme ?? this.repository.createProgramme(this.userId, randomUUID(), nowMs);
       if (programme.revision !== input.expectedRevision) throw new EvolutionCommandConflict();
-      this.configurationCatalog.configureEvolution({ enabled: input.enabled, remoteAttemptBudget: input.remoteAttemptBudget });
+      this.configurationCatalog.configureEvolution({ mode: input.mode, remoteAttemptBudget: input.remoteAttemptBudget });
       const revision = this.repository.configureProgramme({
         programmeId: programme.programmeId,
         expectedRevision: input.expectedRevision,
-        enabled: input.enabled,
-        safetyCommandId: input.enabled ? null : input.commandId,
-        safetyFingerprint: input.enabled ? null : fingerprint,
+        canLearn,
+        safetyCommandId: canLearn ? null : input.commandId,
+        safetyFingerprint: canLearn ? null : fingerprint,
         nowMs,
       });
-      if (input.enabled) {
+      if (canLearn) {
         this.repository.recordCommand({
           commandId: input.commandId,
           programmeId: programme.programmeId,
@@ -216,11 +224,12 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
     readonly inserted: number;
     readonly cursor: number;
     readonly state: 'DISABLED' | 'PERMISSION_REQUIRED' | 'SCANNED' | 'SIGNAL_LIMIT' | 'CAPACITY_CLEANUP' | 'CAPACITY_BLOCKED';
+    readonly more?: boolean;
   } {
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw new Error('EVOLUTION_SCAN_TIME_INVALID');
     return this.repository.transact(() => {
       const programme = this.repository.findProgramme(this.userId);
-      if (programme === null || !programme.enabled) return { scanned: 0, inserted: 0, cursor: programme?.scanSeSeq ?? 0, state: 'DISABLED' };
+      if (programme === null || !programme.canLearn) return { scanned: 0, inserted: 0, cursor: programme?.scanSeSeq ?? 0, state: 'DISABLED' };
       this.repository.expireBehaviorEvaluations(programme.programmeId, nowMs);
       this.suspendChangedCognitionPolicy(programme.programmeId, nowMs);
       this.observeCognitionRetryLoss(programme.programmeId, nowMs);
@@ -242,6 +251,7 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
         return { scanned: 0, inserted: 0, cursor: programme.scanGrantDigest === grantDigest ? programme.scanSeSeq : 0, state: 'PERMISSION_REQUIRED' };
       }
       const cursor = this.prepareScan(programme, grantDigest);
+      const capabilityMore = this.scanCapabilityGaps?.(programme.programmeId, nowMs) ?? false;
       const facts = this.sourceEvidence.readEvolutionFeedbackHeaders(cursor, SCAN_PAGE_LIMIT);
       let scanned = 0;
       let inserted = 0;
@@ -369,7 +379,7 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
         )
           this.maybeFreezeContextEvaluation(programme, nowMs);
       }
-      return { scanned, inserted, cursor: nextCursor, state: 'SCANNED' };
+      return { scanned, inserted, cursor: nextCursor, state: 'SCANNED', more: capabilityMore };
     });
   }
 
@@ -387,7 +397,7 @@ export class EvolutionDiscovery extends EvolutionNudgeDiscovery {
   ): string | null {
     const day = new Date(nowMs).toISOString().slice(0, 10);
     if (this.repository.openOfflineEvaluation(programme.programmeId) !== null) return null;
-    const policy = this.repository.policyState(programme.programmeId);
+    const policy = this.repository.policyState(programme.programmeId, BEHAVIOR_POLICY_SLOT);
     if (policy.state === 'SUSPENDED') return null;
     const active = policy.state === 'ACTIVE' ? this.repository.activeContextPolicy(this.userId, nowMs) : null;
     if (policy.state === 'ACTIVE' && active === null) return null;

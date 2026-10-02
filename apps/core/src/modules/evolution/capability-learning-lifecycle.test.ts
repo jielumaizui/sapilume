@@ -35,6 +35,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6 ca
         claimToken: claim.claimToken,
         unitKey: attempt.learningAttemptId,
         arm: 'PROPOSAL',
+        ownerKind: 'EV_WORK' as const,
         callKind: 'CAPABILITY_BUILD',
         roundNo: 1,
         ordinal: 1,
@@ -86,6 +87,12 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6 ca
       const { attempt } = await f.learn(await f.create());
       await f.generate();
       await f.train();
+      f.core.stack.evolution.configure({
+        commandId: randomUUID(),
+        expectedRevision: f.core.stack.evolution.summary().revision,
+        mode: 'LEARNING_PAUSED',
+        remoteAttemptBudget: 0,
+      });
       const path = join(roots.at(-1)!, 'training-backup.sqlite');
       await f.core.stack.db.backup(path);
       if (route === 'deleted-source') {
@@ -127,6 +134,11 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6 ca
         if (route === 'deleted-source')
           expect(staging.get('SELECT manifest_json, content_state FROM ev_capability_bodies')).toEqual({ manifest_json: null, content_state: 'CLEARED' });
         expect(staging.get('SELECT output_artifact_ref FROM ac_executions')).toEqual({ output_artifact_ref: null });
+        expect(new EvolutionConfiguration(new SqliteConfigurationRepository(staging)).read()).toMatchObject({
+          mode: 'ARRANGE_ONLY',
+          canUseValidated: false,
+          remoteAttemptBudget: 0,
+        });
         expect(staging.all('PRAGMA foreign_key_check')).toEqual([]);
         expect(f.requests).toHaveLength(1);
       } finally {
@@ -145,7 +157,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6 ca
     expect(preview).toMatchObject({ kind: 'BUILT', title: 'Synthetic evidence count', nodeCount: 3, programCount: 1 });
     expect(f.requests).toHaveLength(1);
     expect(f.requests[0]).toMatchObject({
-      promptVersion: 'CAPABILITY_BUILD_V1',
+      promptVersion: 'CAPABILITY_BUILD_V2',
       evidence: [{ quote: 'Synthetic training observation: values 3 and 5. No real user content.' }],
     });
     await expect(

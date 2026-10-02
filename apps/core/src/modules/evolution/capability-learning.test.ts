@@ -25,8 +25,22 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02
       400,
     );
     expect((await f.post('/api/v1/improvements/capability-learning-attempts', { ...command, purpose: 'TRAIN' })).status).toBe(400);
-    await f.generate();
     const db = f.core.stack.db;
+    const protocol = db.get<{ evaluation_id: string; protocol_json: string }>('SELECT evaluation_id, protocol_json FROM ev_capability_protocols')!;
+    expect(db.get('SELECT state, candidate_id FROM ev_evaluations')).toEqual({ state: 'PROPOSING', candidate_id: null });
+    expect(db.get('SELECT gap_id, evaluation_id FROM ev_learning_attempts')).toMatchObject({ evaluation_id: protocol.evaluation_id });
+    expect(db.get('SELECT count(*) AS count FROM ev_capability_cases')).toEqual({ count: 38 });
+    expect(JSON.parse(protocol.protocol_json).budget).toMatchObject({ maxModelCalls: 181, dailyModelCalls: 8, minimumDays: 23 });
+    await f.generate();
+    expect(db.get('SELECT state, candidate_id FROM ev_evaluations')).toMatchObject({ state: 'QUEUED', candidate_id: expect.any(String) });
+    const request = JSON.stringify(f.requests[0]);
+    expect(f.requests[0]!.trainingExamples).toHaveLength(8);
+    for (const hidden of db.all<{ case_id: string; input_json: string }>("SELECT case_id, input_json FROM ev_capability_cases WHERE split != 'TRAINING'")) {
+      expect(request).not.toContain(hidden.case_id);
+      expect(f.requests[0]!.trainingExamples.some((example) => example.inputJson === hidden.input_json)).toBe(false);
+    }
+    expect(request).not.toContain('generatorSeed');
+    expect(request).not.toContain('bootstrapSeed');
     const action = db.get<{ execution_id: string }>("SELECT execution_id FROM ac_executions WHERE purpose = 'TRAIN'")!;
     expect(db.get('SELECT budget_attempts FROM ev_programme')).toEqual({ budget_attempts: 1 });
     expect(db.get('SELECT state, call_kind, input_tokens, output_tokens FROM ev_model_attempts')).toMatchObject({
@@ -37,7 +51,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02
     });
     expect(() => db.run("UPDATE ev_capability_bodies SET manifest_json = '{}' WHERE content_state = 'AVAILABLE'")).toThrow();
     expect(f.requests[0]).toMatchObject({
-      promptVersion: 'CAPABILITY_BUILD_V1',
+      promptVersion: 'CAPABILITY_BUILD_V2',
       question: problem.question,
       evidence: [{ role: 'USER', quote: problem.question }],
     });
@@ -72,6 +86,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02
     const { attempt } = await f.learn(await f.create());
     await f.generate();
     expect(await f.read(attempt.learningAttemptId)).toMatchObject({ state: 'REJECTED', reasonCode: kind });
+    expect(f.core.stack.db.get('SELECT state FROM ev_evaluations')).toEqual({ state: kind === 'NO_NEW_CAPABILITY' ? 'NO_CANDIDATE' : 'INSUFFICIENT' });
     expect(f.core.stack.db.get('SELECT count(*) AS count FROM ac_executions')).toEqual({ count: 0 });
   });
 
@@ -108,6 +123,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02
     resolve(syntheticCapabilityBuild());
     await building;
     expect(await f.read(attempt.learningAttemptId)).toMatchObject({ state: 'FAILED', reasonCode: 'CAPABILITY_LEARNING_PERMISSION_REQUIRED' });
+    expect(f.core.stack.db.get('SELECT state FROM ev_evaluations')).toEqual({ state: 'INVALIDATED' });
     expect(f.core.stack.db.get('SELECT count(*) AS count FROM ev_capability_bodies')).toEqual({ count: 1 });
     expect(f.core.stack.db.get('SELECT count(*) AS count FROM ac_executions')).toEqual({ count: 0 });
   });
@@ -160,6 +176,7 @@ describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02
     const repository = new SqliteSourceEvidenceRepository(f.core.stack.db, new ReadModelStore(f.core.stack.db));
     expect(repository.markSourceDeletePending(problem.goalSourceId!, 1)).toBe(true);
     expect(await f.read(attempt.learningAttemptId)).toMatchObject({ preview: null, explanation: null });
+    expect(f.core.stack.capabilityLearning.applySourceDeletion({ sourceId: problem.goalSourceId! })).toBe(false);
     expect(f.core.stack.capabilityLearning.applySourceDeletion({ sourceId: problem.goalSourceId! })).toBe(true);
     expect(await f.read(attempt.learningAttemptId)).toMatchObject({ state: 'INVALIDATED', preview: null });
     expect(f.core.stack.db.get('SELECT manifest_json, content_state FROM ev_capability_bodies')).toEqual({ manifest_json: null, content_state: 'CLEARED' });

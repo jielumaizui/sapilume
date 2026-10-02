@@ -73,8 +73,11 @@ export function CapabilityLearningDetail({ id, locale }: { readonly id: string; 
       <h2>{locale === 'zh' ? '能力学习预览' : 'Capability learning preview'}</h2>
       <p>
         {locale === 'zh'
-          ? '这是选定资料上的训练预览，尚未通过独立验证。任务继续使用基线方法。'
-          : 'This preview uses selected training evidence and has not passed independent validation. Tasks continue using the baseline method.'}
+          ? '这是选定资料上的训练预览，尚未通过独立验证。通过独立验证并启用后，才能用于普通任务。'
+          : [
+              'This preview uses selected training evidence and has not passed independent validation.',
+              'Independent validation and activation are required before ordinary task use.',
+            ].join(' ')}
       </p>
       {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
       <p role="status">{detail === null ? (locale === 'zh' ? '正在读取' : 'Loading') : states[detail.state][locale === 'zh' ? 0 : 1]}</p>

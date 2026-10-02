@@ -58,7 +58,7 @@ const databases: SqliteDatabase[] = [];
 
 function seedActiveContextEvaluation(database: SqliteDatabase, packId: string, createdAtMs: number, validUntilMs: number) {
   const settings = new EvolutionConfiguration(new SqliteConfigurationRepository(database));
-  settings.configure({ enabled: true, remoteAttemptBudget: 0 });
+  settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 0 });
   const evolution = new SqliteEvolutionRepository(database, settings);
   evolution.createProgramme('user-1', 'programme-1', createdAtMs);
   const bundle = { ...BASELINE_BEHAVIOR_BUNDLE, context: { ...BASELINE_BEHAVIOR_BUNDLE.context, optionalBudgetPercent: 75 as const } };

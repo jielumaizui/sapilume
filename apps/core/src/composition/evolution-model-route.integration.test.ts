@@ -183,35 +183,14 @@ async function assertBusyRollbackOnB(input: {
   expect(await pending).toMatchObject({ finalResult: 'SAVED' });
 }
 
-it.each([
-  'rollback',
-  'rollback B busy',
-  'delete training source',
-  'manual C',
-  'manual C reverify',
-  'missing B credential',
-  'missing A credential',
-  'renew',
-  'consolidation without evidence',
-] as const)('compares exact A/B interpretation and resolves %s after approved activation', async (finish) => {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-model-route-'));
-  roots.push(root);
-  const dataDir = join(root, 'data');
-  const uiDir = join(root, 'ui');
-  mkdirSync(uiDir);
-  writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
-  const modelCalls: string[] = [];
-  const busyGate: { release?: () => void } = {};
-  const busyGateB: { release?: () => void } = {};
-  let busyStarted!: () => void;
-  const busyEntered = new Promise<void>((resolve) => {
-    busyStarted = resolve;
-  });
-  let busyStartedB!: () => void;
-  const busyEnteredB = new Promise<void>((resolve) => {
-    busyStartedB = resolve;
-  });
-  const transport: ModelTransport = async (_url, init) => {
+function createRouteTransport(
+  modelCalls: string[],
+  busyGate: { release?: () => void },
+  busyGateB: { release?: () => void },
+  busyStarted: () => void,
+  busyStartedB: () => void,
+): ModelTransport {
+  return async (_url, init) => {
     const body = JSON.parse(init.body) as { model: string; messages: Array<{ content: string }> };
     modelCalls.push(body.model);
     const request = JSON.parse(body.messages[1]!.content) as {
@@ -266,6 +245,38 @@ it.each([
       { status: 200, headers: { 'content-type': 'application/json' } },
     );
   };
+}
+
+it.each([
+  'rollback',
+  'pause learning',
+  'rollback B busy',
+  'delete training source',
+  'manual C',
+  'manual C reverify',
+  'missing B credential',
+  'missing A credential',
+  'renew',
+  'consolidation without evidence',
+] as const)('compares exact A/B interpretation and resolves %s after approved activation', async (finish) => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-model-route-'));
+  roots.push(root);
+  const dataDir = join(root, 'data');
+  const uiDir = join(root, 'ui');
+  mkdirSync(uiDir);
+  writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+  const modelCalls: string[] = [];
+  const busyGate: { release?: () => void } = {};
+  const busyGateB: { release?: () => void } = {};
+  let busyStarted!: () => void;
+  const busyEntered = new Promise<void>((resolve) => {
+    busyStarted = resolve;
+  });
+  let busyStartedB!: () => void;
+  const busyEnteredB = new Promise<void>((resolve) => {
+    busyStartedB = resolve;
+  });
+  const transport = createRouteTransport(modelCalls, busyGate, busyGateB, busyStarted, busyStartedB);
   const platform = new FakePlatformAdapter(dataDir);
   const core = await startCore({ dataDir, uiDir, platform, port: await freePort(), autoOpen: false, modelTransport: transport, ...ISOLATED_AGENT_PROBES });
   cores.push(core);
@@ -301,7 +312,7 @@ it.each([
       });
     }
   }
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, enabled: true, remoteAttemptBudget: 20 });
+  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 0, mode: 'BOUNDED_AUTO' as const, remoteAttemptBudget: 20 });
   const programmeId = core.stack.evolution.summary().programmeId;
   if (programmeId === null) throw new Error('programme missing');
   const drainMaintenance = async () => {
@@ -519,6 +530,39 @@ it.each([
     () => 'ALLOWED',
   );
   expect(staleRefresh.delivery).toMatchObject({ outcome: 'REJECTED', detailCode: 'POLICY_CHANGED' });
+  if (finish === 'pause learning') {
+    const beforePolicy = core.stack.evolution.overview().policy;
+    const beforeRoute = core.stack.userControl.llmRoleActivation();
+    const beforeCalls = modelCalls.length;
+    core.stack.evolution.configure({
+      commandId: randomUUID(),
+      expectedRevision: core.stack.evolution.summary().revision,
+      mode: 'LEARNING_PAUSED',
+      remoteAttemptBudget: core.stack.evolution.summary().remoteAttemptBudget,
+    });
+    expect(core.stack.evolution.summary()).toMatchObject({ mode: 'LEARNING_PAUSED', canLearn: false, canUseValidated: true });
+    expect(core.stack.evolution.overview().policy).toEqual(beforePolicy);
+    expect(core.stack.userControl.llmRoleActivation()).toEqual(beforeRoute);
+    expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(b.profileId);
+    expect(core.stack.evolution.eligibleActiveLlm(b.profileId, b.generation)).toBe(true);
+    expect(core.stack.evolution.scanFeedback(Date.now()).state).toBe('DISABLED');
+    expect(() =>
+      core.stack.evolution.createModelRouteEvaluation({
+        commandId: randomUUID(),
+        intent: 'RENEW_ACTIVE',
+        candidateId: activation.candidateId,
+        expectedCommandGeneration: core.stack.evolution.summary().commandGeneration,
+        expectedBaselineRevision: activation.policyRevision,
+      }),
+    ).toThrow();
+    await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL', 'MAINTENANCE'] });
+    expect(modelCalls).toHaveLength(beforeCalls);
+    expect(core.stack.evolution.rollbackContext({ commandId: randomUUID(), expectedPolicyRevision: activation.policyRevision })).toMatchObject({
+      state: 'BASELINE',
+    });
+    expect(core.stack.modelProfiles.modelRoleProfiles('LLM').active?.profileId).toBe(a.profileId);
+    return;
+  }
   if (finish === 'rollback B busy')
     await assertBusyRollbackOnB({
       core,

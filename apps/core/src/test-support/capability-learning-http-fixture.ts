@@ -23,7 +23,7 @@ export function syntheticCapabilityBuild(
     kind: 'BUILT',
     specification: {
       title: 'Synthetic evidence count',
-      problemClass: 'engineering mechanism test',
+      problemClass: 'CHANGE_EXPLANATION_V1',
       inputSchemaJson: JSON.stringify(object({ evidence })),
       outputSchemaJson: JSON.stringify(output),
       applicability: { requiredInputs: ['Evidence records'], conditions: ['Synthetic mechanism validation'], exclusions: ['Production qualification'] },
@@ -93,7 +93,12 @@ export async function startCapabilityLearningHttpFixture(
       destinationFingerprint: active.destinationFingerprint,
     }),
   });
-  core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: core.stack.evolution.summary().revision, enabled: true, remoteAttemptBudget: 8 });
+  core.stack.evolution.configure({
+    commandId: randomUUID(),
+    expectedRevision: core.stack.evolution.summary().revision,
+    mode: 'BOUNDED_AUTO' as const,
+    remoteAttemptBudget: 8,
+  });
   const post = (path: string, body: unknown) => loopbackHttp({ port: core.port, path, method: 'POST', headers: commandHeaders, body: JSON.stringify(body) });
   const create = async (sourceRefs: readonly ProblemSourceRef[] = []) => {
     const response = await post('/api/v1/problems', { requestId: randomUUID(), question: 'Count the supplied evidence records.', sourceRefs });

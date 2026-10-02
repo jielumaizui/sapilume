@@ -11,6 +11,7 @@ export function hasCapabilityExecution(
     readonly permissionId: string;
     readonly permissionGeneration: number;
     readonly allowWaiting?: boolean;
+    readonly acceptedStep?: boolean;
   },
 ): boolean {
   const row = db.get<{
@@ -46,8 +47,7 @@ export function hasCapabilityExecution(
     grant === undefined ||
     grant.user_id !== request.userId ||
     grant.use_kind !== 'CAPABILITY_EXECUTION' ||
-    grant.state !== 'granted' ||
-    grant.generation !== request.permissionGeneration ||
+    (request.acceptedStep !== true && (grant.state !== 'granted' || grant.generation !== request.permissionGeneration)) ||
     !dataUseGrantCovers('CAPABILITY_EXECUTION', parseDataUseScopeJson(grant.scope_json), scope)
   )
     return false;

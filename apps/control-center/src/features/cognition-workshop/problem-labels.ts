@@ -1,4 +1,4 @@
-import type { ActionExecution } from '@sapilume/core/control-center/capability-contract';
+import type { ActionExecution, CapabilityStatus } from '@sapilume/core/control-center/capability-contract';
 import type { Locale } from '../../i18n';
 const states: Record<ActionExecution['state'], { zh: string; en: string }> = {
   ACCEPTED: { zh: '已接受', en: 'Accepted' },
@@ -12,14 +12,17 @@ const states: Record<ActionExecution['state'], { zh: string; en: string }> = {
 };
 export const executionStateLabel = (state: ActionExecution['state'], locale: Locale) => states[state][locale];
 export const executionIsActive = (state: ActionExecution['state']) => ['ACCEPTED', 'RUNNING'].includes(state);
-export const problemNodeLabels = [
-  { zh: '读取证据', en: 'Read evidence' },
-  { zh: '选择认知', en: 'Select context' },
-  { zh: '生成分析', en: 'Analyze' },
-  { zh: '请求观察', en: 'Request observation' },
-  { zh: '结合补充观察', en: 'Use the observation' },
-  { zh: '保存结果', en: 'Save result' },
-] as const;
+export const problemNodeLabels: Record<CapabilityStatus['steps'][number]['kind'], { zh: string; en: string }> = {
+  read_evidence: { zh: '读取证据', en: 'Read evidence' },
+  select_context: { zh: '选择认知', en: 'Select context' },
+  infer: { zh: '生成分析', en: 'Analyze' },
+  request_observation: { zh: '请求观察', en: 'Request observation' },
+  infer_once: { zh: '结合补充观察', en: 'Use the observation' },
+  compute: { zh: '执行计算', en: 'Compute' },
+  invoke_capability: { zh: '调用方法', en: 'Invoke method' },
+  emit_result: { zh: '保存结果', en: 'Save result' },
+  unavailable: { zh: '步骤定义不可用', en: 'Step definition unavailable' },
+};
 
 const failureLabels: Record<string, { zh: string; en: string }> = {
   PROBLEM_ANALYSIS_PROFILE_REQUIRED: { zh: '请在设置中配置并激活问题分析模型。', en: 'Configure and activate a problem analysis model in Settings.' },
