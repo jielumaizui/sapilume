@@ -6,7 +6,8 @@ import type { SourceEvidencePortableExportReadPort } from '../modules/source-evi
 import type { UserControlPortableExportReadPort } from '../modules/user-control/portable-export-contract.js';
 import { freezePortableExportOrigins } from './portable-export-origins.js';
 import { collectPortableOriginFacts } from './portable-owner-registry.js';
-import { createPortableOwnerCodecs } from './portable-owner-records.js';
+import { createPortableOwnerCodecs, portableRoundTripRecordBytes } from './portable-owner-records.js';
+import { canonicalJsonScj1 } from '../support/canonical-json.js';
 
 const userControl: UserControlPortableExportReadPort = {
   user: () => ({ userId: 'user-1', locale: 'en', onboardingStep: 'done', createdAtMs: 1, updatedAtMs: 2 }),
@@ -220,6 +221,14 @@ const cognition: CognitionPortableExportReadPort = {
 };
 
 describe('portable owner records', () => {
+  it('counts the fixed envelope toward the canonical nesting bound', () => {
+    let value: unknown = 0;
+    for (let depth = 0; depth < 254; depth += 1) value = [value];
+    const record = { body: { value }, ordinal: 0, ownerId: 'source-evidence' as const, recordId: 'a'.repeat(43), recordType: 'SOURCE' };
+    expect(() => portableRoundTripRecordBytes(record)).not.toThrow();
+    expect(() => portableRoundTripRecordBytes({ ...record, body: { value: [value] } })).toThrow('PORTABLE_OWNER_RECORD_INVALID');
+  });
+
   it('has one deterministic four-owner registry and materializes exact owner envelopes', async () => {
     const sources = { userControl, dataLifecycle, sourceEvidence, cognition };
     const codecs = createPortableOwnerCodecs();
@@ -259,6 +268,17 @@ describe('portable owner records', () => {
       let contentRefCount = 0;
       const ownerRecords = [...codec.records(sources, origins)];
       for (const record of ownerRecords) {
+        expect(record.bytes.toString('utf8')).toBe(
+          canonicalJsonScj1({
+            body: record.body,
+            ordinal: record.ordinal,
+            ownerId: record.ownerId,
+            recordId: record.recordId,
+            recordType: record.recordType,
+            schema: 'OWNER_RECORD_V1',
+            segmentVersion: 1,
+          }),
+        );
         const length = Buffer.allocUnsafe(4);
         length.writeUInt32BE(record.bytes.length);
         hash.update(length);

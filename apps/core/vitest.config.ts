@@ -16,8 +16,9 @@ export default defineConfig({
     setupFiles: ['src/test-support/isolated-agent-config.ts'],
     coverage: {
       provider: 'v8',
-      include: ['src/**/*.ts'],
-      exclude: ['src/**/*.test.ts', 'src/test-support/**', 'src/test-fixtures/**'],
+      include: ['src/**/*.ts', 'dist/**/*.js'],
+      exclude: ['src/**/*.test.ts', 'src/test-support/**', 'src/test-fixtures/**', 'dist/development-executable/**'],
+      excludeAfterRemap: true,
       reporter: ['text', 'json-summary'],
       reportsDirectory: '../../coverage/core',
       thresholds: { statements: 70, branches: 66.6, functions: 70, lines: 70 },

@@ -750,10 +750,6 @@ export function openWindowsDatabase(
       }
     }
     initializeSqliteWriterDriver(driver, busyTimeoutMs);
-    driver.pragma('temp_store = MEMORY');
-    if (driver.pragma('temp_store', { simple: true }) !== 2) {
-      throw new Error('SQLITE_TEMP_STORE_POLICY_REJECTED');
-    }
     return new WindowsSqliteDatabase(driver, { ...dependencies, inheritedWriteAheadLog });
   } catch (error) {
     closeFailedInitializer(driver, error);

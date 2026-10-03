@@ -26,6 +26,10 @@ export function analyzeModelOwnerRules(sources) {
     lifecycleContract,
     coreStack,
   } = sources;
+  const modelClient = files['apps/control-center/src/api/model-profile-client.ts'] ?? '';
+  const modelPurposes = files['apps/core/src/modules/user-control/model-purpose-catalog.ts'] ?? '';
+  const inputPermission = files['apps/core/src/modules/data-lifecycle/model-input-permission.ts'] ?? '';
+  const modelAuthorization = files['apps/core/src/application/model-processing-authorization.ts'] ?? '';
   return {
     modelRoleContract: {
       migration:
@@ -84,7 +88,7 @@ export function analyzeModelOwnerRules(sources) {
           webSurface:
             /ModelRolesPanel/.test(settingsPage) &&
             !/ModelRoleUnavailableCard/.test(settingsPage) &&
-            /modelProfilesOverview/.test(files['apps/control-center/src/api/user-control-client.ts'] ?? '') &&
+            /modelProfilesOverview/.test(modelClient) &&
             /app\.get\('\/api\/v1\/model-profiles'/.test(userControlRoutes) &&
             /role="EMBEDDING"/.test(settingsPage) &&
             /role="RERANKER"/.test(settingsPage) &&
@@ -113,29 +117,40 @@ export function analyzeModelOwnerRules(sources) {
         /dimensionCovers\(grantScope\.destinationFingerprint/.test(lifecycleContract),
       ownerWiring:
         /const modelPurpose = operation\.modelPurpose/.test(cognitionCoordinator) &&
-        /cognitionModelPermissionScope\(model, modelPurpose\)/.test(cognitionCoordinator) &&
-        /freezeCognitionModelPermission\(model, eligibility, modelPurpose\)/.test(cognitionCoordinator) &&
-        /contractVersion: 2/.test(cognitionModelPermission) &&
-        /permissionId: grant\.permissionId/.test(cognitionModelPermission) &&
-        /permissionGeneration: grant\.generation/.test(cognitionModelPermission) &&
-        /permissionScope: grant\.scope/.test(cognitionModelPermission) &&
+        /freezeCognitionModelPermission\([\s\S]{0,500}modelPurpose/.test(cognitionCoordinator) &&
+        /cognitionModelPermissionScope\(model, modelPurpose\)/.test(cognitionModelPermission) &&
+        /contractVersion: 3/.test(cognitionModelPermission) &&
+        /freezeModelInputPermissions/.test(cognitionModelPermission) &&
+        /\.\.\.inputPermissions\[0\]!/.test(cognitionModelPermission) &&
+        /permissionId: grant\.permissionId/.test(inputPermission) &&
+        /permissionGeneration: grant\.generation/.test(inputPermission) &&
+        /const permissionScope: DataUseScope = sourceId === null \? scope : \{ \.\.\.scope, source: \{ mode: 'EXACT', value: sourceId \} \}/.test(
+          inputPermission,
+        ) &&
+        /scope: permissionScope/.test(inputPermission) &&
+        /permissionGeneration: grant\.generation, permissionScope/.test(inputPermission) &&
         /modelPurpose: CognitionModelPurpose/.test(cognitionModelPermission) &&
         /modelPurpose,/.test(cognitionModelPermission) &&
         /scope: snapshot\.permissionScope/.test(cognitionRemotePermissionFence) &&
         /grant\?\.permissionId === snapshot\.permissionId/.test(cognitionRemotePermissionFence) &&
         /grant\.generation === snapshot\.permissionGeneration/.test(cognitionRemotePermissionFence) &&
-        /contractVersion: z\.literal\(2\)/.test(cognitionSnapshotCodec),
+        /modelInputPermissionsCurrent/.test(cognitionRemotePermissionFence) &&
+        /permission\.permissionScope\.source\.value === sourceId/.test(cognitionRemotePermissionFence) &&
+        /snapshot\.contractVersion === 3/.test(cognitionSnapshotCodec) &&
+        /snapshot\.inputPermissions !== undefined/.test(cognitionSnapshotCodec),
       httpWeb:
-        /modelDestinationFingerprint\(profile\.destination\)/.test(dataLifecycleRoutes) &&
-        /modelPurposesForProfileRole\(profile\.role\)/.test(dataLifecycleRoutes) &&
-        /JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE/.test(modelProfileService) &&
-        /EMBEDDING_INDEX_MODEL_PURPOSE/.test(modelProfileService) &&
-        /RERANKER: \[RERANK_MODEL_PURPOSE(?:, 'EVOLUTION_EVALUATION')?\]/.test(modelProfileService) &&
+        /assertModelProcessingProfile\(options\.userControl\.listCognitionModelProfiles\(\)/.test(dataLifecycleRoutes) &&
+        /modelDestinationFingerprint\(profile\.destination\)/.test(modelAuthorization) &&
+        /modelPurposesForProfileRole\(profile\.role\)/.test(modelAuthorization) &&
+        /modelPurposesForProfileRole\(profile\.role\)/.test(modelProfileService) &&
+        /JUDGMENT_STANDARD_EXTRACTION: \{ owner: 'CG', roles: \['LLM'\]/.test(modelPurposes) &&
+        /EMBEDDING_INDEX: \{ owner: 'CT', roles: \['EMBEDDING'\]/.test(modelPurposes) &&
+        /RERANK: \{ owner: 'CT', roles: \['RERANKER'\]/.test(modelPurposes) &&
         /REMOTE_GRANTS\[role\]\.some/.test(modelCard) &&
         /modelRole: role/.test(modelCard) &&
-        /\| 'EMBEDDING_INDEX'/.test(modelCard) &&
-        /\| 'EMBEDDING_QUERY'/.test(modelCard) &&
-        /\| 'JUDGMENT_STANDARD_EXTRACTION'/.test(modelCard) &&
+        /purpose: 'EMBEDDING_INDEX'/.test(modelCard) &&
+        /purpose: 'EMBEDDING_QUERY'/.test(modelCard) &&
+        /purpose: 'JUDGMENT_STANDARD_EXTRACTION'/.test(modelCard) &&
         /modelPurpose: purpose/.test(modelCard) &&
         /destinationFingerprint: submitted\.profile\.destinationFingerprint/.test(modelCard),
       modelIdentity: /model: z\.string\(\)\.min\(1\)/.test(llmJsonClient) && /MODEL_IDENTITY_DRIFT/.test(llmJsonClient),
@@ -173,7 +188,7 @@ export function analyzeModelOwnerRules(sources) {
         /MODEL_PROFILE_ROUTES/.test(userControlRoutes) &&
         /segment: 'embedding'/.test(userControlRoutes) &&
         /vector-index\/rebuild/.test(userControlRoutes) &&
-        /saveModelProfile/.test(files['apps/control-center/src/api/user-control-client.ts'] ?? '') &&
+        /saveModelProfile/.test(modelClient) &&
         /role="EMBEDDING"/.test(settingsPage) &&
         /rebuildVectorIndex/.test(modelCard) &&
         /vectorStatus\?\.readiness !== 'BUILDING'/.test(modelCard) &&
@@ -210,7 +225,6 @@ export function analyzeRetrievalRules(sources) {
     retrievalTraceWire,
     globalDiscovery,
     hybridPerformance,
-    modelProfileService,
     userControlRoutes,
     settingsPage,
   } = sources;
@@ -230,7 +244,10 @@ export function analyzeRetrievalRules(sources) {
         /EMBEDDING_QUERY_MODEL_PURPOSE/.test(embeddingQueryStage) &&
         (embeddingQueryStage.match(/this\.sameAccess\(/g)?.length ?? 0) >= 2 &&
         /sameVectorAdmission\(current, admission\)/.test(embeddingQueryStage) &&
-        /EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE/.test(modelProfileService),
+        /EMBEDDING_INDEX: \{ owner: 'CT', roles: \['EMBEDDING'\]/.test(files['apps/core/src/modules/user-control/model-purpose-catalog.ts'] ?? '') &&
+        /EMBEDDING_QUERY: \{ owner: 'CT', roles: \['EMBEDDING'\]/.test(files['apps/core/src/modules/user-control/model-purpose-catalog.ts'] ?? '') &&
+        /freezeModelInputPermissions/.test(embeddingQueryStage) &&
+        /modelInputPermissionsCurrent/.test(embeddingQueryStage),
       filterFirstSelector:
         /consumer: z\.literal\('CONTEXT'\)/.test(retrievalProtocol) &&
         /consumer: z\.literal\('GLOBAL_SEARCH'\)/.test(retrievalProtocol) &&
@@ -281,7 +298,9 @@ export function analyzeRetrievalRules(sources) {
         /UNAVAILABLE_HISTORICAL/.test(rerankerMigration) &&
         /schema_version = 24/.test(rerankerMigration),
       exactGrantAndEligibilityFence:
-        /exactEligibleDataUseGrant\(eligibility\)/.test(rerankerStage) &&
+        /freezeModelInputPermissions/.test(rerankerStage) &&
+        /modelInputPermissionsCurrent/.test(rerankerStage) &&
+        /expected\.inputPermissions\.every/.test(rerankerStage) &&
         (rerankerStage.match(/this\.recheck\(input\.recheckEligibility\)/g)?.length ?? 0) === 2 &&
         /kind: z\.literal\('RECHECK'\)/.test(retrievalProtocol) &&
         /recheckContextCandidateSelection/.test(retrievalWorker) &&

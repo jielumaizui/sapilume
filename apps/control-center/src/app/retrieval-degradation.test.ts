@@ -43,6 +43,19 @@ const trace = (overrides: Partial<Trace> = {}): Trace => ({
 });
 
 describe('retrieval degradation explanation', () => {
+  it('keeps an intentional local retrieval policy quiet in both languages', () => {
+    const local = trace({
+      vectorState: 'DISABLED_POLICY',
+      vectorCandidateCount: 0,
+      vectorReceipt: null,
+      rerankState: 'DISABLED_POLICY',
+      rerankCandidateCount: 0,
+      rerankReceipt: null,
+    });
+    expect(retrievalDegradationMessage(local, 'en')).toBeNull();
+    expect(retrievalDegradationMessage(local, 'zh')).toBeNull();
+  });
+
   it('stays silent when every used stage completed', () => {
     expect(retrievalDegradationMessage(trace(), 'en')).toBeNull();
   });

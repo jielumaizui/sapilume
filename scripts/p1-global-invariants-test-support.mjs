@@ -195,7 +195,9 @@ export function p1r06Fixture() {
     '  executed = true;',
     '  expect(corpus).toBe(CONTEXT_CORPUS_SIZE);',
     "  const pool = new ContextWorkerPool({ workerEntryPath: '../dist/modules/context/worker/context-worker-entry.js' });",
-    '  expect(rows).toEqual({ maxItems: 20, maxChars: expect.any(Number) });',
+    '  expect(rows).toEqual({ maxItems: 10, maxChars: expect.any(Number) });',
+    "  expect(Buffer.byteLength(delivered.content ?? '', 'utf8')).toBeLessThanOrEqual(2_200);",
+    "  expect(delivered.content).toContain('source=HEALTHY');",
     '  expect(maxChars).toBeLessThanOrEqual(2_200);',
     '  expect(normal.p95).toBeLessThanOrEqual(350);',
     '  expect(normal.p99).toBeLessThanOrEqual(1_000);',
@@ -482,7 +484,7 @@ export function p1r07Fixture() {
     "child.off('message', onMessage);",
   ].join('\n');
   files['apps/core/performance/hive-performance-fixture.ts'] =
-    "const ownerDigest = await canonicalHiveOwnerDigest(database);\nif (qualityState === 'CURRENT') await convergeQualityOwner(database);\nreturn ownerDigest;\n";
+    "if (qualityState === 'CURRENT') await convergeQualityOwner(database);\nhistory.advance(page.after, page.rows);\nreturn await canonicalHiveOwnerDigest(database);\n";
   return files;
 }
 

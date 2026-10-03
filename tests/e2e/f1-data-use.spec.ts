@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Browser, expect, type Page, test } from '@playwright/test';
+import { openModelConfiguration } from './control-center-fixture';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
   runE2EWithCleanup,
@@ -259,7 +260,7 @@ test('a real docx file imports through the bounded office worker with parsed fac
   );
 });
 
-test('the ten data uses stay independent and grant/revoke persists across reload', async ({ browser }: { browser: Browser }) => {
+test('the eleven data uses stay independent and grant/revoke persists across reload', async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ locale: 'en-US' });
   await runE2EWithCleanup(
     'browser context',
@@ -279,12 +280,13 @@ test('the ten data uses stay independent and grant/revoke persists across reload
       const externalSearchCard = page
         .getByRole('listitem')
         .filter({ has: page.getByRole('heading', { name: 'External evidence search requests', exact: true }) });
+      const capabilityCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Capability execution', exact: true }) });
       const publicFetchCard = page.getByRole('listitem').filter({ has: page.getByRole('heading', { name: 'Public web fetching', exact: true }) });
 
-      await expect(page.getByText('Off', { exact: true })).toHaveCount(10);
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(11);
       // Capture has one standing toggle; Context and history are Agent-scoped.
       // The other uses are operation-, profile- or command-scoped and never acquire a broad toggle here.
-      for (const boundedCard of [manualCard, modelCard, directoryCard, feedbackCard, improvementCard, externalSearchCard, publicFetchCard]) {
+      for (const boundedCard of [manualCard, modelCard, directoryCard, feedbackCard, improvementCard, externalSearchCard, publicFetchCard, capabilityCard]) {
         await expect(boundedCard.getByRole('button', { name: 'Turn on', exact: true })).toHaveCount(0);
       }
 
@@ -292,14 +294,14 @@ test('the ten data uses stay independent and grant/revoke persists across reload
       await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
       await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
       await expect(historyCard.getByText('Off', { exact: true })).toBeVisible();
-      await expect(page.getByText('Off', { exact: true })).toHaveCount(9);
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(10);
 
       await page.reload();
       await expect(captureCard.getByText('On', { exact: true })).toBeVisible();
       await expect(contextCard.getByText('Off', { exact: true })).toBeVisible();
 
       await captureCard.getByRole('button', { name: 'Turn off', exact: true }).click();
-      await expect(page.getByText('Off', { exact: true })).toHaveCount(10);
+      await expect(page.getByText('Off', { exact: true })).toHaveCount(11);
 
       const contextToggle = contextCard.getByRole('button', { name: 'Codex · Turn on', exact: true });
       await contextToggle.click();
@@ -407,6 +409,7 @@ test('Settings saves the LLM candidate and never echoes the secret', async ({ br
       const page = await context.newPage();
       await openReadyControlCenter(page);
       await navigateTo(page, '/settings');
+      await openModelConfiguration(page);
       const card = page.getByTestId('model-profile-llm');
 
       await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill('https://models.example.com/v1/chat/completions');
@@ -425,6 +428,7 @@ test('Settings saves the LLM candidate and never echoes the secret', async ({ br
       await expect(card.getByText(/Set \(fingerprint sha256:/)).toBeVisible();
 
       await page.reload();
+      await openModelConfiguration(page);
       await expect(page.getByTestId('model-profile-llm').getByText(/Set \(fingerprint sha256:/)).toBeVisible();
       await expect(page.getByText(secret)).toHaveCount(0);
       if (process.platform !== 'win32') await context.close();

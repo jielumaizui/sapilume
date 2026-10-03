@@ -40,7 +40,7 @@ test('P4 through P6 performance use the existing root and browser gates without 
     'pnpm test:performance:p3-run',
     'pnpm test:performance:p4-evolution',
     'pnpm test:performance:p5-judgment-evidence',
-    'pnpm test:performance:p6-problem-action',
+    'pnpm test:performance:p6-capability',
     'pnpm test:performance:p2-platform-reliability',
   ]);
   assert.match(webPerformanceConfig, /testDir: '\.\/tests\/performance'/u);

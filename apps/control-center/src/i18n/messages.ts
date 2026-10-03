@@ -646,8 +646,8 @@ export const STRINGS = {
   settingsLocalEyebrow: { zh: '本机', en: 'Local' },
   settingsSetupEyebrow: { zh: '首次设置', en: 'Setup' },
   settingsDescription: {
-    zh: '只配置当前已经真实生效的界面行为；模型与认知参数会在其 owner 到位后再出现。',
-    en: 'Configure only interface behavior that works today. Model and cognition settings appear only after their owners exist.',
+    zh: '设置界面外观、远程模型、工作范围与自动程度。',
+    en: 'Configure appearance, remote models, work scope and autonomy.',
   },
   settingsThemeLabel: { zh: '主题', en: 'Theme' },
   settingsThemeSystem: { zh: '跟随系统', en: 'Follow system' },

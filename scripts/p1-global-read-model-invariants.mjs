@@ -139,11 +139,11 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
   const displayCache = files['apps/control-center/src/display-cache/indexed-display-cache.ts'] ?? '';
   const readModelCache = files['apps/control-center/src/display-cache/read-model-cache.ts'] ?? '';
   const sessionState = files['apps/control-center/src/session/session-state.ts'] ?? '';
-  const digestBeforeQuality = new RegExp(
+  const ownersSettledBeforeDigest = new RegExp(
     [
-      String.raw`const ownerDigest = await canonicalHiveOwnerDigest\(database\);`,
       String.raw`if \(qualityState === 'CURRENT'\) await convergeQualityOwner\(database\);`,
-      String.raw`return ownerDigest;`,
+      String.raw`[\s\S]*?history\.advance\(page\.after, page\.rows\);`,
+      String.raw`[\s\S]*?return await canonicalHiveOwnerDigest\(database\);`,
     ].join(String.raw`\s*`),
     'u',
   );
@@ -244,7 +244,8 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       bindSocketSettlement.test(performanceRuntime) &&
       /if \(settled\) return;\s*if \(signal\.aborted\)/.test(performanceRuntime) &&
       /child\.off\('message', onMessage\)/.test(performanceRuntime) &&
-      digestBeforeQuality.test(hiveFixture) &&
+      ownersSettledBeforeDigest.test(hiveFixture) &&
+      hiveFixture.match(/await convergeQualityOwner\(database\)/gu)?.length === 1 &&
       /if \(!executed\)/.test(hivePerformance),
     budgets:
       /exactIndex:\s*\{\s*p95:\s*45_000/.test(sourcePerformance) &&

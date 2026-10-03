@@ -8,11 +8,12 @@ import {
   CapabilityProtocolSchema,
 } from './capability-evaluation-protocol.js';
 import { type CapabilityGap, CapabilityGapSchema } from './capability-gap.js';
-import type { CapabilityBuildSnapshot } from './capability-learning-contract.js';
+import type { CapabilityBuildSnapshot } from './capability-build-model.js';
 import { generateChangeAnalysisCases } from './change-analysis-cases.js';
 
 interface EvaluationRepository {
   capabilitySchemaVersion(): number;
+  capabilityCaseGroupSeen(datasetId: string, rootGroupId: string): boolean;
   capabilityIdentityForClass(programmeId: string, problemClass: string): string | null;
   saveCapabilityGap(gap: CapabilityGap, expectedRevision: number): void;
   capabilityGap(userId: string, gapId: string): CapabilityGap | null;
@@ -176,7 +177,7 @@ export class CapabilityEvaluation {
       candidateOrdinal: gap.candidateCount + 1,
       problemClass: gap.problemClass,
       datasetId: 'CHANGE_ANALYSIS_DATASET_V1',
-      generatorVersion: comparison === undefined ? 'CHANGE_ANALYSIS_CASES_V1' : 'CHANGE_ANALYSIS_COMPARISON_CASES_V1',
+      generatorVersion: comparison === undefined ? 'CHANGE_ANALYSIS_CASES_V2' : 'CHANGE_ANALYSIS_COMPARISON_CASES_V2',
       generatorSeed: comparison?.generatorSeed ?? randomInt(1, 0x100000000),
       bootstrapSeed: randomInt(1, 0x100000000),
       criterion: gap.improvementCriterion,
@@ -212,7 +213,11 @@ export class CapabilityEvaluation {
       createdAtMs: nowMs,
       validUntilMs,
     });
-    this.dependencies.repository.freezeCapabilityProtocol({ programmeId, protocol, cases: generateChangeAnalysisCases(protocol) });
+    this.dependencies.repository.freezeCapabilityProtocol({
+      programmeId,
+      protocol,
+      cases: generateChangeAnalysisCases(protocol, (root) => this.dependencies.repository.capabilityCaseGroupSeen(protocol.datasetId, root)),
+    });
     return { gapId: gap.gapId, evaluationId, gapGeneration: gap.generation };
   }
 

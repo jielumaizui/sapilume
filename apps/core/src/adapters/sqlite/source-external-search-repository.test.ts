@@ -227,21 +227,22 @@ it.each(['COMPLETED', 'FAILED'] as const)(
     }
     const { database, repository } = fixture(v50);
     const operation = create(repository, profile(), 1);
-    const relations = new SqliteCognitionExternalEvidenceRelationStore(database);
-    relations.beginAssessment({
-      operationId: operation.operationId,
-      roundOrdinal: 1,
-      inputDigest: digest('1'),
-      sourceCutDigest: digest('2'),
-      permissionId: 'permission',
-      permissionGeneration: 1,
-      profileId: 'profile',
-      profileGeneration: 1,
-      destinationFingerprint: digest('3'),
+    database.run(
+      `INSERT INTO cg_external_evidence_relation_attempts (
+         operation_id, round_ordinal, state, input_digest, source_cut_digest, permission_id, permission_generation,
+         profile_id, profile_generation, destination_fingerprint, created_at_ms
+       ) VALUES (?,1,'SEND_INTENT_DURABLE',?,?,?,?,?,?,?,?)`,
+      operation.operationId,
+      digest('1'),
+      digest('2'),
+      'permission',
+      1,
+      'profile',
+      1,
+      digest('3'),
       nowMs,
-      validate: () => undefined,
-    });
-    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51, 52, 53, 54, 55, 56, 57, 58]);
+    );
+    expect(runMigrations(database, defaultMigrationsDir)).toEqual([51, 52, 53, 54, 55, 56, 57, 58, 59]);
     expect(database.get('SELECT state, model_settlement_json, model_settled_at_ms FROM cg_external_evidence_relation_attempts')).toEqual({
       state: 'SEND_INTENT_DURABLE',
       model_settlement_json: null,
@@ -254,6 +255,7 @@ it.each(['COMPLETED', 'FAILED'] as const)(
       latencyMs: 12.75,
       errorCode: state === 'FAILED' ? 'MODEL_REQUEST_TIMEOUT' : null,
     };
+    const relations = new SqliteCognitionExternalEvidenceRelationStore(database);
     relations.settleModelAttempt(operation.operationId, 1, settlement, nowMs + 20);
     relations.settleModelAttempt(operation.operationId, 1, { ...settlement, inputTokens: 999 }, nowMs + 21);
     const saved = database.get<{ model_settlement_json: string; model_settled_at_ms: number }>(

@@ -121,6 +121,16 @@ function definition(
   return { recordType, primaryKey, body, contentRefs };
 }
 
+function ownerRecordJson(record: Pick<PortableOwnerRecord, 'body' | 'ordinal' | 'ownerId' | 'recordId' | 'recordType'>): string {
+  // The envelope has one fixed SCJ1 key order; only the arbitrary body needs key sorting.
+  const body = canonicalJsonScj1({ body: record.body });
+  return (
+    `${body.slice(0, -1)},"ordinal":${canonicalJsonScj1(record.ordinal)},` +
+    `"ownerId":${canonicalJsonScj1(record.ownerId)},"recordId":${canonicalJsonScj1(record.recordId)},` +
+    `"recordType":${canonicalJsonScj1(record.recordType)},"schema":"OWNER_RECORD_V1","segmentVersion":1}`
+  );
+}
+
 function serializeRecord(
   ownerId: PortableOwnerId,
   ordinal: number,
@@ -132,15 +142,7 @@ function serializeRecord(
 } {
   try {
     const recordId = digestRecordId(ownerId, value.recordType, primaryKeyScj1);
-    const json = canonicalJsonScj1({
-      body: value.body,
-      ordinal,
-      ownerId,
-      recordId,
-      recordType: value.recordType,
-      schema: 'OWNER_RECORD_V1',
-      segmentVersion: 1,
-    });
+    const json = ownerRecordJson({ body: value.body, ordinal, ownerId, recordId, recordType: value.recordType });
     if (recordId.length !== 43) invalid();
     return { recordId, json };
   } catch (error) {
@@ -615,15 +617,7 @@ export function portableRoundTripRecordBytes(record: Pick<PortableOwnerRecord, '
   const body = record.ownerId === 'data-lifecycle' && record.recordType === 'RESTORE_EPOCH' ? Object.freeze({ ...record.body, restoreEpoch: 0 }) : record.body;
   try {
     return Buffer.from(
-      canonicalJsonScj1({
-        body,
-        ordinal: record.ordinal,
-        ownerId: record.ownerId,
-        recordId: record.recordId,
-        recordType: record.recordType,
-        schema: 'OWNER_RECORD_V1',
-        segmentVersion: 1,
-      }),
+      ownerRecordJson({ body, ordinal: record.ordinal, ownerId: record.ownerId, recordId: record.recordId, recordType: record.recordType }),
       'utf8',
     );
   } catch {

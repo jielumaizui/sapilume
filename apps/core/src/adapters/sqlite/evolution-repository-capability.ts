@@ -380,6 +380,10 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
     });
   }
 
+  capabilityCaseGroupSeen(datasetId: string, rootGroupId: string): boolean {
+    return this.db.get('SELECT 1 FROM ev_capability_cases WHERE dataset_id = ? AND root_group_id = ? LIMIT 1', datasetId, rootGroupId) !== undefined;
+  }
+
   freezeCapabilityProtocol(input: { readonly programmeId: string; readonly protocol: CapabilityProtocol; readonly cases: readonly CapabilityCase[] }): void {
     const protocol = CapabilityProtocolSchema.parse(input.protocol);
     const cases = input.cases.map((item) =>
@@ -529,7 +533,8 @@ export class SqliteEvolutionRepositoryCapability extends SqliteEvolutionReposito
     );
     if (row === undefined) return null;
     if (createHash('sha256').update(row.protocol_json).digest('hex') !== row.protocol_digest) throw new Error('CAPABILITY_PROTOCOL_CORRUPT');
-    return CapabilityProtocolSchema.parse(JSON.parse(row.protocol_json));
+    const protocol = CapabilityProtocolSchema.safeParse(JSON.parse(row.protocol_json));
+    return protocol.success ? protocol.data : null;
   }
 
   capabilityEvaluationCandidate(evaluationId: string) {

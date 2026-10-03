@@ -396,7 +396,7 @@ export class CapabilityCommands {
         if (sourceEvidence.runFeedback.findCommand(userId, commandId)?.fingerprint !== fingerprint || previous.problem_id !== problemId) {
           throw new Error('CAPABILITY_OUTCOME_REQUEST_CONFLICT');
         }
-        return projectOutcome(previous);
+        return outcomeView(previous);
       }
       const problem = problems.find(problemId, userId);
       const episode = problems.episode(input.episodeId, problemId);
@@ -421,7 +421,7 @@ export class CapabilityCommands {
         nowMs: Date.now(),
       });
       actions.recordOutcome(input.executionId, outcomeState, Date.now(), answer.ref);
-      return projectOutcome(problems.outcome(commandId)!);
+      return outcomeView(problems.outcome(commandId)!);
     });
   }
 
@@ -550,7 +550,7 @@ export class CapabilityCommands {
   }
 }
 
-function projectOutcome(row: {
+function outcomeView(row: {
   command_id: string;
   problem_id: string;
   episode_id: string;

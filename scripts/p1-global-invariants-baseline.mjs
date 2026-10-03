@@ -2,6 +2,13 @@ export const INVARIANT_COMMAND = [
   'node --test scripts/check-p1-global-invariants.test.mjs',
   'node scripts/check-p2-adverse-behavior.mjs',
   'node scripts/check-p2-adverse-mutations.mjs',
+  'node scripts/p6-problem-action-adverse.mjs',
+  'node scripts/p6-capability-runtime-adverse.mjs',
+  'node scripts/p6-capability-validation-adverse.mjs',
+  'node scripts/p6-native-capability-adverse.mjs',
+  'node scripts/p6-adaptive-cognition-adverse.mjs',
+  'node scripts/p6-autonomy-adverse.mjs',
+  'node scripts/p6-learning-method-adverse.mjs',
   'node scripts/check-p1-global-invariants.mjs',
 ].join(' && ');
 

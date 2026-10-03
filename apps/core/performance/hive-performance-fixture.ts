@@ -7,6 +7,7 @@ import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { SqliteCognitionQualityStore } from '../src/adapters/sqlite/cognition-quality-store.js';
 import { CognitionQuality } from '../src/modules/cognition/cognition-quality.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
+import { SqliteCognitionProblemHistoryStore } from '../src/adapters/sqlite/cognition-problem-history-store.js';
 
 const INSERT_BATCH_SIZE = 1_000;
 const APPLICABILITY = JSON.stringify({
@@ -228,9 +229,13 @@ export async function buildCanonicalHiveCorpus(
     if (database.get<{ count: number }>('SELECT COUNT(*) AS count FROM cg_relations')?.count !== expectedRelations) {
       throw new Error('canonical Hive relation performance corpus is incomplete');
     }
-    const ownerDigest = await canonicalHiveOwnerDigest(database);
-    if (qualityState === 'CURRENT') await convergeQualityOwner(database);
-    return ownerDigest;
+    const history = new SqliteCognitionProblemHistoryStore(database);
+    const page = history.page();
+    if (page !== null) {
+      if (page.rows.length !== 0) throw new Error('Hive corpus unexpectedly contains historical episodes');
+      history.advance(page.after, page.rows);
+    }
+    return await canonicalHiveOwnerDigest(database);
   } finally {
     database.close();
   }

@@ -6,7 +6,7 @@ const P5_MIGRATIONS = ['P5-M1', 'P5-M2', 'P5-M3', 'P5-M4', 'P5-M5', 'P5-M6', 'P5
 const P5_REQUIRED_MIGRATIONS = new Set(['P5-M1', 'P5-M2', 'P5-M8', 'P5-M9', 'P5-M10']);
 const P5_TRACKS = ['platform', 'synthetic_remote', 'real_remote', 'real_user'];
 const P5_TRACK_STATUSES = ['NOT_AUTHORIZED', NOT_STARTED, IN_PROGRESS, 'PASSED', 'FAILED', 'BLOCKED'];
-const P5_DOCUMENTATION_PATHS = new Set(['docs/p5-execution-record.md', 'README.md', 'AGENTS.md']);
+const EXECUTION_RECORD_PATHS = new Set(['docs/p5-execution-record.md', 'docs/p6-execution-record.md']);
 
 function withoutCurrentStanding(text) {
   if (typeof text !== 'string') return null;
@@ -32,20 +32,22 @@ function firstParentCommits(snapshot, ancestor, descendant) {
   }
 }
 
-export function p5DocumentationDescendant(snapshot, candidate) {
+export function productDocumentationDescendant(snapshot, candidate, executionRecordPath) {
+  if (!EXECUTION_RECORD_PATHS.has(executionRecordPath)) return false;
   if (snapshot.productHead === candidate) return true;
   if (typeof snapshot.productFileText !== 'function') return false;
   const commits = firstParentCommits(snapshot, candidate, snapshot.productHead);
   if (commits === null) return false;
+  const documentationPaths = new Set([executionRecordPath, 'README.md', 'AGENTS.md']);
   let previous = candidate;
   try {
     for (const { commit, paths } of commits) {
       if (!Array.isArray(paths) || paths.length === 0) return false;
       for (const path of paths) {
-        if (!P5_DOCUMENTATION_PATHS.has(path)) return false;
+        if (!documentationPaths.has(path)) return false;
         const before = snapshot.productFileText(previous, path);
         const after = snapshot.productFileText(commit, path);
-        if (path === 'docs/p5-execution-record.md') {
+        if (path === executionRecordPath) {
           if (typeof before !== 'string' || typeof after !== 'string' || !after.startsWith(before) || after.length === before.length) return false;
         } else {
           const original = withoutCurrentStanding(before);

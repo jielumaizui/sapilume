@@ -22,7 +22,7 @@ describe('databaseFileIntegrityOk', () => {
     try {
       db = openDatabase(path, 1_000);
       expect(db.pragmaValue<number>('cache_size')).toBe(-64 * 1024);
-      expect(db.pragmaValue<number>('temp_store')).toBe(0);
+      expect(db.pragmaValue<number>('temp_store')).toBe(2);
       db.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
       expect(await databaseFileIntegrityOk(path, options())).toBe(true);
     } finally {
@@ -119,7 +119,16 @@ describe('SQLite writer policy', () => {
       const activeDatabase = db;
       activeDatabase.enableWriteAheadLog();
       activeDatabase.exec('CREATE TABLE sample (id INTEGER PRIMARY KEY)');
-      activeDatabase.transaction(() => activeDatabase.run('INSERT INTO sample VALUES (1)'));
+      activeDatabase.transaction(() => {
+        activeDatabase.run('INSERT INTO sample VALUES (1)');
+        expect(() =>
+          activeDatabase.transaction(() => {
+            activeDatabase.run('INSERT INTO sample VALUES (2)');
+            throw new Error('ROLL_BACK_INNER');
+          }),
+        ).toThrow('ROLL_BACK_INNER');
+        expect(activeDatabase.all('SELECT id FROM sample')).toEqual([{ id: 1 }]);
+      });
       expectPolicy();
       expect(statSync(`${path}-wal`).size).toBeGreaterThan(0);
       db.checkpointWriteAheadLog();
@@ -129,6 +138,7 @@ describe('SQLite writer policy', () => {
       db = openDatabase(path, 1_000);
       db.enableWriteAheadLog();
       expectPolicy();
+      expect(db.all('SELECT id FROM sample')).toEqual([{ id: 1 }]);
     } finally {
       runAllCleanups('writer policy fixture cleanup failed', [() => closeOpenDatabase(db), () => rmSync(directory, { recursive: true, force: true })]);
     }

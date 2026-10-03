@@ -109,7 +109,7 @@ export const mutations = [
   },
   {
     name: 'Root composition retains every evidenced Agent adapter',
-    target: 'apps/core/src/composition/core-stack.ts',
+    target: 'apps/core/src/composition/core-agent-gateway-composition.ts',
     search: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter]',
     replacement: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, openClawAdapter]',
     suite: 'src/composition/root-agent-adapter-composition.test.ts',

@@ -3,7 +3,7 @@ import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contr
 import type { ActionMethodPort } from '../action/action-method-port.js';
 import type { FrozenInputCut, FrozenActionExecution } from '../action/action-persistence-port.js';
 import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
-import { CAPABILITY_BUILD_PROMPT_VERSION, type CapabilityBuildModelPort } from './capability-build-model.js';
+import type { CapabilityBuildSnapshot } from './capability-build-model.js';
 import type { CapabilityRevision } from './capability-revision.js';
 import type { LearningMethodRef } from './learning-method-contract.js';
 import type { EvolutionModelAttemptRepository } from './evolution-model-attempt-persistence-contract.js';
@@ -24,26 +24,6 @@ export const CapabilityLearningCommandSchema = z
       context.addIssue({ code: 'custom', message: 'task evaluation window exceeds 90 days' });
   });
 export type CapabilityLearningCommand = z.infer<typeof CapabilityLearningCommandSchema>;
-export const CapabilityBuildSnapshotSchema = z
-  .object({
-    profileId: z.string().min(1).max(128),
-    profileGeneration: z.number().int().positive(),
-    destinationFingerprint: z.string().min(1).max(256),
-    capabilityFingerprint: z.string().min(1).max(256),
-    modelId: z.string().min(1).max(256),
-    promptVersion: z.literal(CAPABILITY_BUILD_PROMPT_VERSION),
-  })
-  .strict();
-export type CapabilityBuildSnapshot = z.infer<typeof CapabilityBuildSnapshotSchema>;
-export interface CapabilityBuildAccess {
-  readonly adapter: CapabilityBuildModelPort;
-  readonly snapshot: CapabilityBuildSnapshot;
-  readonly permissionId: string;
-  readonly permissionGeneration: number;
-  readonly inputPermissions: readonly import('../data-lifecycle/model-input-permission.js').ModelInputPermission[];
-  readonly timeoutMs: number;
-  readonly isCurrent: () => boolean;
-}
 export type LearningState = 'BUILDING' | 'TRAINING' | 'PREVIEW_READY' | 'REJECTED' | 'FAILED' | 'INVALIDATED' | 'CANCELLED' | 'INTERRUPTED_UNKNOWN';
 export function capabilityLearningFailureCode(value: string): string {
   return /^[A-Z][A-Z0-9_]{0,63}$/u.test(value) ? value : 'CAPABILITY_BUILD_FAILED';

@@ -67,4 +67,23 @@ describe('actual Context body golden and UTF-8 budget', () => {
     expect(renderContextList([], true)).toBe(CONTEXT_LIMIT_NOTICE);
     expect(renderContextList([], false)).toBe('');
   });
+
+  it('keeps a compact stable UUID citation while the Pack item retains the exact revision identity', () => {
+    const id = '12345678-1234-4567-890a-1234567890ab';
+    const candidate = revision(id);
+    const line = renderContextLine(candidate);
+    expect(line).toContain('ref=12345678');
+    expect(line).toContain('time=STANDING');
+    expect(line).not.toContain(`ref=${id}`);
+    const output = renderContextSelection({
+      packaged: [{ revision: candidate, evidenceSpans: [], evidenceContents: [] }],
+      hasTaskTerms: true,
+      asOfMs: 150,
+      maxItems: 1,
+      maxChars: 2200,
+      optionalBudgetPercent: 100,
+      checkDeadline: () => undefined,
+    });
+    expect(output.items[0]?.revisionId).toBe(id);
+  });
 });

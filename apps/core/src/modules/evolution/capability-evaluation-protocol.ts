@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ProblemSourceRefSchema } from '../cognition/problem-thread.js';
-import { CapabilityBuildSnapshotSchema } from './capability-learning-contract.js';
+import { CapabilityBuildSnapshotSchema } from './capability-build-model.js';
 
 export const CAPABILITY_SELECTOR_VERSION = 'P6_TASK_QUERY_SELECTOR_V2';
 export const CAPABILITY_PROTOCOL_PROMPT_VERSION = 'CAPABILITY_PROTOCOL_METHODS_V2';
@@ -22,7 +22,7 @@ export const CapabilityProtocolSchema = z
     candidateOrdinal: z.number().int().min(1).max(3),
     problemClass: z.string().min(1).max(240),
     datasetId: z.literal('CHANGE_ANALYSIS_DATASET_V1'),
-    generatorVersion: z.enum(['CHANGE_ANALYSIS_CASES_V1', 'CHANGE_ANALYSIS_COMPARISON_CASES_V1']),
+    generatorVersion: z.enum(['CHANGE_ANALYSIS_CASES_V2', 'CHANGE_ANALYSIS_COMPARISON_CASES_V2']),
     generatorSeed: z.number().int().min(1).max(0xffffffff),
     bootstrapSeed: z.number().int().min(1).max(0xffffffff),
     criterion: z.literal('CHANGE_ANALYSIS_ORACLE_V1'),

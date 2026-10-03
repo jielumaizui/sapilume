@@ -105,15 +105,16 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(performanceCore).toContain("coreRuntimePlatformPolicyFor(process.platform === 'win32' ? 'windows' : process.platform)");
     expect(performanceCore).toContain('startCore({ dataDir, port, platform, runtimePlatformPolicy, autoOpen: false');
     expect(performanceCore).not.toContain('dist/development-executable/core/main.mjs');
-    const digestBeforeQuality = new RegExp(
+    const ownersSettledBeforeDigest = new RegExp(
       [
-        String.raw`const ownerDigest = await canonicalHiveOwnerDigest\(database\);`,
         String.raw`if \(qualityState === 'CURRENT'\) await convergeQualityOwner\(database\);`,
-        String.raw`return ownerDigest;`,
+        String.raw`[\s\S]*?history\.advance\(page\.after, page\.rows\);`,
+        String.raw`[\s\S]*?return await canonicalHiveOwnerDigest\(database\);`,
       ].join(String.raw`\s*`),
       'u',
     );
-    expect(hiveFixture).toMatch(digestBeforeQuality);
+    expect(hiveFixture).toMatch(ownersSettledBeforeDigest);
+    expect(hiveFixture.match(/await convergeQualityOwner\(database\)/gu)).toHaveLength(1);
   });
 
   it('keeps Agent history discovery incremental, bounded and cancellation-aware at each owner', () => {
@@ -725,9 +726,10 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(windowsDatabase).toContain('async drainWriteAheadLogCheckpoint(): Promise<void>');
     expect(windowsDatabase).toContain('initializeTransientScratchDatabaseDriver(driver, input)');
     expect(windowsDatabase).toContain("driver.pragma('synchronous = OFF')");
-    expect(windowsDatabase).toContain("driver.pragma('temp_store = MEMORY')");
-    expect(windowsDatabase).toContain("driver.pragma('temp_store', { simple: true }) !== 2");
-    expect(baselineWriterOpen).not.toContain('temp_store');
+    expect(database).toContain("driver.pragma('temp_store = MEMORY')");
+    expect(database).toContain("driver.pragma('temp_store', { simple: true }) !== 2");
+    expect(baselineWriterOpen).toContain('initializeSqliteWriterDriver(driver, busyTimeoutMs)');
+    expect(windowsDatabase).not.toContain("driver.pragma('temp_store = MEMORY')");
     expect(windowsDatabase).toContain('backupPageBatch(pageSizeBytes, BACKUP_COPY_BATCH_BYTES)');
     expect(windowsDatabase).toContain('const burst = new WindowsCheckpointBurst(generation);');
     expect(windowsDatabase).toContain('prepareWindowsSqliteBackupTarget({');

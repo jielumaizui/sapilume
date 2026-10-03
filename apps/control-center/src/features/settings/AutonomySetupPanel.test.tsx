@@ -130,4 +130,32 @@ describe('one explicit continuous-work setup', () => {
     expect(container.textContent).not.toContain('Choices and actual permissions were saved together.');
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
+
+  it('shows an initial scope failure without permitting a save and reports missing active models', async () => {
+    mocks.read.mockRejectedValue(new Error('Scope unavailable'));
+    mocks.modelProfilesOverview.mockResolvedValue({ llm: { active: null }, embedding: { active: null }, reranker: { active: null } });
+    await render();
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.textContent).toContain('Waiting for an active model');
+    expect(saveButton()).toHaveProperty('disabled', true);
+    expect(mocks.configure).not.toHaveBeenCalled();
+  });
+
+  it('clears automatic activation when learning or validated use is withdrawn and removes a deselected model', async () => {
+    await render();
+    await act(async () => checkbox('LLM ·').click());
+    await act(async () => checkbox('Learn and validate').click());
+    await act(async () => checkbox('Use qualified').click());
+    await act(async () => checkbox('Automatically activate').click());
+    await act(async () => checkbox('Learn and validate').click());
+    expect(checkbox('Automatically activate')).toHaveProperty('checked', false);
+    await act(async () => checkbox('Learn and validate').click());
+    await act(async () => checkbox('Automatically activate').click());
+    await act(async () => checkbox('Use qualified').click());
+    expect(checkbox('Automatically activate')).toHaveProperty('checked', false);
+    await act(async () => checkbox('LLM ·').click());
+    await act(async () => checkbox('I confirm').click());
+    await act(async () => saveButton().click());
+    expect(mocks.configure).toHaveBeenCalledWith(expect.objectContaining({ envelope: expect.objectContaining({ models: [], automaticActivation: false }) }));
+  });
 });

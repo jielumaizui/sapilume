@@ -18,7 +18,7 @@ import type { DecisionSituation } from './decision-situation.js';
 import type { DecisionSupportBlock, DecisionSupportSelection } from './decision-support-selection.js';
 import type { DecisionSupportExplanation } from './decision-support-receipt.js';
 
-export const CONTEXT_RENDERER_VERSION = 'global-context-v4';
+export const CONTEXT_RENDERER_VERSION = 'global-context-v5';
 export const CONTEXT_HARD_TIMEOUT_MS_DEFAULT = 1500;
 export const CONTEXT_OUTPUT_BUDGET_CHARS_DEFAULT = 2200;
 export const CONTEXT_MAX_ITEMS_DEFAULT = 20;

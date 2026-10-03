@@ -61,12 +61,12 @@ export function renderContextLine(candidate: CurrentCognitionRevision): string {
     candidate.type,
     candidate.applicability.summary,
     ...conditions,
-    `time=${JSON.stringify(candidate.temporalValidity)}`,
-    candidate.assertion === 'SOURCE_ASSERTED_UNVERIFIED' ? 'source assertion, unverified' : candidate.assertion,
-    `uncertainty=${candidate.uncertainty}`,
+    `time=${candidate.temporalValidity.kind === 'STANDING' ? 'STANDING' : JSON.stringify(candidate.temporalValidity)}`,
+    candidate.assertion === 'SOURCE_ASSERTED_UNVERIFIED' ? 'source unverified' : candidate.assertion,
+    `uncertainty=${Number(candidate.uncertainty.toPrecision(3))}`,
     `source=${candidate.provenanceHealth}`,
     ...(candidate.conflictNotice === null ? [] : ['CONFLICT: current cognition disagrees']),
-    `ref=${candidate.revisionId}`,
+    `ref=${candidate.revisionId.replace(/^([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu, '$1')}`,
   ];
   return `- [${qualifiers.join('; ')}] ${candidate.statement}\n`;
 }

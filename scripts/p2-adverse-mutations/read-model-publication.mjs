@@ -17,8 +17,8 @@ export const mutations = [
   {
     name: 'read-model performance Hive quality freshness',
     target: 'apps/core/performance/hive-performance-fixture.ts',
-    search: "    if (qualityState === 'CURRENT') await convergeQualityOwner(database);\n    return ownerDigest;",
-    replacement: '    return ownerDigest;',
+    search: "    if (qualityState === 'CURRENT') await convergeQualityOwner(database);",
+    replacement: '',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
     testNamePattern: 'keeps performance startup on the canonical composition root',
   },

@@ -159,12 +159,12 @@ export const mutations = [
     testNamePattern: 'keeps the Windows checkpoint child policy at its canonical owner',
   },
   {
-    name: 'Windows writer keeps temporary projection state in memory',
-    target: 'apps/core/src/adapters/sqlite/windows-sqlite-database.ts',
-    search: "    driver.pragma('temp_store = MEMORY');",
-    replacement: "    driver.pragma('temp_store = FILE');",
-    suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
-    testNamePattern: 'keeps the explicit non-Windows branches at their canonical owners',
+    name: 'SQLite writer keeps temporary projection state in memory',
+    target: 'apps/core/src/adapters/sqlite/database.ts',
+    search: "  driver.pragma('temp_store = MEMORY');\n  if (driver.pragma('temp_store', { simple: true }) !== 2) {",
+    replacement: "  driver.pragma('temp_store = FILE');\n  if (driver.pragma('temp_store', { simple: true }) !== 2) {",
+    suite: 'src/adapters/sqlite/database-integrity.test.ts',
+    testNamePattern: 'validates a SQLite file outside the Core event loop',
   },
   {
     name: 'non-Windows pragma retains direct baseline driver behavior',

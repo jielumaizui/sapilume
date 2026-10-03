@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Browser, type BrowserContext, expect, type Locator, type Page, test } from '@playwright/test';
+import { openModelConfiguration } from './control-center-fixture';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
   closeLoopbackServer,
@@ -298,6 +299,7 @@ for (const [protocol, endpointPath] of [
         const page = await context.newPage();
         await openReadyControlCenter(page);
         await navigateTo(page, '/settings');
+        await openModelConfiguration(page);
         const card = page.getByTestId('model-profile-llm');
 
         const endpointUrl = `${contract.baseUrl}/v1/${endpointPath}`;
@@ -316,6 +318,7 @@ for (const [protocol, endpointPath] of [
         await expect(card.getByTestId('model-profile-state')).toContainText('Active');
 
         await page.reload();
+        await openModelConfiguration(page);
         const reloadedCard = page.getByTestId('model-profile-llm');
         await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
         await expect(reloadedCard.getByRole('combobox', { name: 'API protocol', exact: true })).toHaveValue(protocol);
@@ -348,6 +351,7 @@ test('adds a verified LLM backup without changing the active model', async ({ br
     const page = await context.newPage();
     await openReadyControlCenter(page);
     await navigateTo(page, '/settings');
+    await openModelConfiguration(page);
     const endpointUrl = `${contract.baseUrl}/v1/chat/completions`;
     const active = page.getByTestId('model-profile-llm');
     await saveCandidate(active, endpointUrl);
@@ -374,6 +378,7 @@ test('adds a verified LLM backup without changing the active model', async ({ br
     expect(contract.requestCount).toBe(2);
 
     await page.reload();
+    await openModelConfiguration(page);
     await expect(page.getByTestId('model-profile-llm').getByTestId('model-profile-state')).toContainText('Active');
     await expect(page.getByTestId('model-profile-llm-backup-0').getByTestId('model-profile-state')).toContainText('Verified');
   }, [() => context?.close(), () => contract.stop()]);
@@ -388,6 +393,7 @@ test('the Embedding card verifies, grants, and activates a zero-content vector g
     const page = await context.newPage();
     await openReadyControlCenter(page);
     await navigateTo(page, '/settings');
+    await openModelConfiguration(page);
     const card = page.getByTestId('model-profile-embedding');
     const endpointUrl = `${contract.baseUrl}/v1/embeddings`;
 
@@ -412,6 +418,7 @@ test('the Embedding card verifies, grants, and activates a zero-content vector g
     await expect(card.getByTestId('vector-index-status')).toContainText('CURRENT');
 
     await page.reload();
+    await openModelConfiguration(page);
     const reloadedCard = page.getByTestId('model-profile-embedding');
     await expect(reloadedCard.getByTestId('model-profile-state')).toContainText('Active');
     await expect(reloadedCard.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
@@ -429,6 +436,7 @@ test('the Reranker card verifies, activates and grants only remote reranking', a
     const page = await context.newPage();
     await openReadyControlCenter(page);
     await navigateTo(page, '/settings');
+    await openModelConfiguration(page);
     const card = page.getByTestId('model-profile-reranker');
     const endpointUrl = `${contract.baseUrl}/v1/rerank`;
 
@@ -449,6 +457,7 @@ test('the Reranker card verifies, activates and grants only remote reranking', a
     await expect(card.getByTestId('model-remote-granted')).toBeVisible();
 
     await page.reload();
+    await openModelConfiguration(page);
     const reloaded = page.getByTestId('model-profile-reranker');
     await expect(reloaded.getByTestId('model-profile-state')).toContainText('Active');
     await expect(reloaded.getByRole('textbox', { name: 'Endpoint URL', exact: true })).toHaveValue(endpointUrl);
@@ -467,6 +476,7 @@ test('a failing smoke renders its code in place and never activates', async ({ b
     const page = await context.newPage();
     await openReadyControlCenter(page);
     await navigateTo(page, '/settings');
+    await openModelConfiguration(page);
     const card = page.getByTestId('model-profile-llm');
 
     await saveCandidate(card, `${contract.baseUrl}/v1/chat/completions`);
@@ -487,6 +497,7 @@ test('a remote candidate explains its exact grant requirement before any real pr
       const page = await context.newPage();
       await openReadyControlCenter(page);
       await navigateTo(page, '/settings');
+      await openModelConfiguration(page);
       const card = page.getByTestId('model-profile-llm');
 
       await saveCandidate(card, 'https://models.example.com/v1/chat/completions');
@@ -507,6 +518,7 @@ test('a non-HTTPS endpoint is refused before any wire call', async ({ browser }:
     const page = await context.newPage();
     await openReadyControlCenter(page);
     await navigateTo(page, '/settings');
+    await openModelConfiguration(page);
     const card = page.getByTestId('model-profile-llm');
 
     await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(`${contract.baseUrl.replace('https://', 'http://')}/v1/chat/completions`);

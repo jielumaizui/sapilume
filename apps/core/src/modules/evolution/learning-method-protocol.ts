@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CapabilityBuildSnapshotSchema } from './capability-learning-contract.js';
+import { CapabilityBuildSnapshotSchema } from './capability-build-model.js';
 import { LearningMethodFactSchema, LEARNER_TRAINING_FAMILIES, validateLearningMethodFacts } from './learning-method-facts.js';
 import { LearningMethodRefSchema } from './learning-method-contract.js';
 import { LEARNING_METHOD_BUILD_VERSION } from './learning-method-model.js';
@@ -27,7 +27,7 @@ export const LearningMethodProtocolSchema = z
     trainingGapIds: z.array(z.string().uuid()).length(3),
     gaps: z.array(Gap).length(6),
     oldMethod: LearningMethodRefSchema,
-    generatorVersion: z.literal('CHANGE_ANALYSIS_COMPARISON_CASES_V1'),
+    generatorVersion: z.literal('CHANGE_ANALYSIS_COMPARISON_CASES_V2'),
     selectorVersion: z.string().min(1).max(128),
     promptVersion: z.string().min(1).max(128),
     learnerPromptVersion: z.string().min(1).max(128),
@@ -182,7 +182,7 @@ export function assessLearningMethodProtocol(protocol: LearningMethodProtocol, t
 
 export function learningMethodContractCurrent(protocol: LearningMethodProtocol): boolean {
   return (
-    protocol.generatorVersion === 'CHANGE_ANALYSIS_COMPARISON_CASES_V1' &&
+    protocol.generatorVersion === 'CHANGE_ANALYSIS_COMPARISON_CASES_V2' &&
     protocol.selectorVersion === CAPABILITY_SELECTOR_VERSION &&
     protocol.promptVersion === CAPABILITY_PROTOCOL_PROMPT_VERSION &&
     protocol.learnerPromptVersion === LEARNING_METHOD_BUILD_VERSION

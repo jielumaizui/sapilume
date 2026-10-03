@@ -5,6 +5,7 @@ import { SqliteEvolutionRepository } from '../adapters/sqlite/evolution-reposito
 import type { RunningCore } from '../composition/root.js';
 import type { DataUseGrant } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { droppedContextRevision, requestSourceBoundContext } from './source-bound-context-fixture.js';
 import { EvolutionConfiguration } from '../modules/evolution/evolution-configuration.js';
 
 type AgentConnection = NonNullable<ReturnType<RunningCore['stack']['userControl']['getPrimaryAgentConnection']>>;
@@ -87,12 +88,12 @@ export async function verifyContextEvolutionContinuation(input: {
   readonly programmeId: string;
   readonly firstEvaluationId: string;
   readonly activatedCandidateId: string;
-  readonly droppedContextRevision: (core: RunningCore, packId: string, baseline: 100 | 75, candidate: 75 | 50) => string;
 }): Promise<void> {
-  const { core, connection, userId, claimText, contextGrant, programmeId, firstEvaluationId, activatedCandidateId, droppedContextRevision } = input;
+  const { core, connection, userId, claimText, contextGrant, programmeId, firstEvaluationId, activatedCandidateId } = input;
   for (let index = 0; index < 12; index += 1) {
     const nativeTurnId = `p4-context-second-turn-${index}`;
-    const delivery = await core.stack.agentRuntime.requestContextForRun(
+    const delivery = await requestSourceBoundContext(
+      core,
       {
         turnId: nativeTurnId,
         nativeTurnId,
@@ -196,7 +197,8 @@ export async function verifyContextEvolutionContinuation(input: {
       programmeId,
     ),
   ).toEqual({ previous_candidate_id: activatedCandidateId, active_candidate_id: secondActivation.candidateId });
-  const nextB = await core.stack.agentRuntime.requestContextForRun(
+  const nextB = await requestSourceBoundContext(
+    core,
     {
       turnId: 'p4-context-second-learned-turn',
       nativeTurnId: 'p4-context-second-learned-turn',
@@ -277,7 +279,8 @@ export async function verifyContextEvolutionContinuation(input: {
     () => 'ALLOWED',
   );
   expect(staleRefresh.delivery).toMatchObject({ outcome: 'REJECTED', detailCode: 'POLICY_CHANGED' });
-  const resumed = await core.stack.agentRuntime.requestContextForRun(
+  const resumed = await requestSourceBoundContext(
+    core,
     {
       turnId: 'p4-context-previous-restored-turn',
       nativeTurnId: 'p4-context-previous-restored-turn',
@@ -298,7 +301,8 @@ export async function verifyContextEvolutionContinuation(input: {
   expect(resumed.delivery.outcome).toBe('PREPARED');
   for (let index = 0; index < 12; index += 1) {
     const nativeTurnId = `p4-context-renewal-turn-${index}`;
-    const delivery = await core.stack.agentRuntime.requestContextForRun(
+    const delivery = await requestSourceBoundContext(
+      core,
       {
         turnId: nativeTurnId,
         nativeTurnId,
@@ -414,7 +418,8 @@ export async function verifyContextEvolutionContinuation(input: {
       programmeId,
     ),
   ).toEqual({ active_evaluation_id: renewal.evaluation_id, previous_candidate_id: null });
-  const afterRenewal = await core.stack.agentRuntime.requestContextForRun(
+  const afterRenewal = await requestSourceBoundContext(
+    core,
     {
       turnId: 'p4-context-after-renewal',
       nativeTurnId: 'p4-context-after-renewal',
@@ -444,7 +449,8 @@ export async function verifyContextEvolutionContinuation(input: {
   completeRenewalSourceDeletion(core, renewalHeader.sourceId);
   for (let index = 0; index < 12; index += 1) {
     const nativeTurnId = `p4-context-requalify-turn-${index}`;
-    const delivery = await core.stack.agentRuntime.requestContextForRun(
+    const delivery = await requestSourceBoundContext(
+      core,
       {
         turnId: nativeTurnId,
         nativeTurnId,
@@ -543,7 +549,8 @@ export async function verifyContextEvolutionContinuation(input: {
     expectedEvaluationRevision: requalificationRevision!.revision,
     expectedPolicyRevision: requalifyCommand.expectedPolicyRevision,
   });
-  const afterRequalification = await core.stack.agentRuntime.requestContextForRun(
+  const afterRequalification = await requestSourceBoundContext(
+    core,
     {
       turnId: 'p4-context-after-requalification',
       nativeTurnId: 'p4-context-after-requalification',

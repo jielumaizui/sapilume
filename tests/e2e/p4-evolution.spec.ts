@@ -1,12 +1,14 @@
 import { expect, expectNoSeriousAccessibilityViolations, navigateTo, openReadyControlCenter, test } from './control-center-fixture';
 
-test('opens the real improvement page, enables scoped analysis, and stops it', async ({ page }) => {
+test('opens the real improvement page, enables scoped analysis, and pauses learning', async ({ page }) => {
   await openReadyControlCenter(page, 'en');
+  const modeBadge = page.locator('[aria-labelledby="improvement-programme"] [data-status-tone]');
   await navigateTo(page, '/improvements');
   await expect(page.getByRole('heading', { name: 'Improvement programme' })).toBeVisible();
-  await expect(page.getByText('Off', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Enable local analysis' }).click();
-  await expect(page.getByText('On', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Automatic work' }).selectOption('ARRANGE_ONLY');
+  await expect(modeBadge).toHaveText('Arrange only');
+  await page.getByRole('combobox', { name: 'Automatic work' }).selectOption('BOUNDED_AUTO');
+  await expect(modeBadge).toHaveText('Bounded automatic');
   await page.getByRole('combobox', { name: 'Improvement prompt limit' }).selectOption('QUIET');
   await page.getByRole('button', { name: 'Save prompt limit' }).click();
   await page.reload();
@@ -19,13 +21,13 @@ test('opens the real improvement page, enables scoped analysis, and stops it', a
   await page.getByRole('button', { name: 'Grant local improvement analysis' }).click();
   await expect(page.getByRole('alert')).toHaveCount(0);
   await expectNoSeriousAccessibilityViolations(page, 'Improvement programme');
-  await page.getByRole('button', { name: 'Stop improvements' }).click();
-  await expect(page.getByText('Off', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Automatic work' }).selectOption('LEARNING_PAUSED');
+  await expect(modeBadge).toHaveText('Learning paused');
   await page.getByRole('button', { name: 'Language' }).click();
   await expect(page.getByRole('heading', { name: '改进计划' })).toBeVisible();
-  await expect(page.getByText('已关闭', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '启用本机分析' }).click();
-  await expect(page.getByText('已启用', { exact: true })).toBeVisible();
+  await expect(modeBadge).toHaveText('暂停学习');
+  await page.getByRole('combobox', { name: '自动程度' }).selectOption('BOUNDED_AUTO');
+  await expect(modeBadge).toHaveText('有界自动');
   await page.reload();
-  await expect(page.getByText('已启用', { exact: true })).toBeVisible();
+  await expect(modeBadge).toHaveText('有界自动');
 });

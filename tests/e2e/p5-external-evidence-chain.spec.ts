@@ -69,7 +69,7 @@ test('first use, Agent capture, model-backed public evidence, abrupt restart and
   await setup.getByRole('combobox', { name: 'Retention' }).selectOption('EXCERPT');
   await setup.getByRole('textbox', { name: /In your own words, approve/u }).fill('I approve public maintenance evidence search and readable excerpts.');
   await setup.getByRole('button', { name: 'Save separate authorization' }).click();
-  await expect(setup).toContainText('Local authorization recorded');
+  await expect(setup).toContainText('Authorization saved. Start exact queries explicitly.');
 
   await navigateTo(page, '/hive');
   await page.getByRole('button', { name: /Check public maintenance evidence before choosing a production dependency/u }).click();
@@ -186,5 +186,5 @@ test('first use, Agent capture, model-backed public evidence, abrupt restart and
   await expect(restoredSetup.getByRole('status')).toContainText('Verified balance: default 1000 credits');
   await restoredSetup.getByRole('textbox', { name: /In your own words, approve/u }).fill('I approve a new search authorization after this restore.');
   await restoredSetup.getByRole('button', { name: 'Save separate authorization' }).click();
-  await expect(restoredSetup).toContainText('Local authorization recorded');
+  await expect(restoredSetup).toContainText('Authorization saved. Start exact queries explicitly.');
 });

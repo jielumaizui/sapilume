@@ -97,7 +97,12 @@ function serializeScj1(value: unknown, invalid: Invalid, ancestors: Set<object>,
     if (ancestors.has(value)) throw invalid('SCJ1 contains a cycle');
     ancestors.add(value);
     try {
-      return `[${value.map((entry) => serializeScj1(entry, invalid, ancestors, depth + 1)).join(',')}]`;
+      let json = '[';
+      for (let index = 0; index < value.length; index += 1) {
+        if (index > 0) json += ',';
+        json += serializeScj1(value[index], invalid, ancestors, depth + 1);
+      }
+      return `${json}]`;
     } finally {
       ancestors.delete(value);
     }
@@ -109,17 +114,28 @@ function serializeScj1(value: unknown, invalid: Invalid, ancestors: Set<object>,
     try {
       const keys = Object.keys(object);
       let allAscii = true;
-      for (const key of keys) {
+      let ordered = true;
+      for (let index = 0; index < keys.length; index += 1) {
+        const key = keys[index]!;
         assertUnicodeScalars(key, invalid);
         if (!isAscii(key)) allAscii = false;
+        if (index > 0 && keys[index - 1]! > key) ordered = false;
       }
       const sortedKeys = allAscii
-        ? keys.sort()
+        ? ordered
+          ? keys
+          : keys.sort()
         : keys
             .map((key) => ({ key, ascii: isAscii(key), utf8: null }))
             .sort(compareScj1Keys)
             .map(({ key }) => key);
-      return `{${sortedKeys.map((key) => `${JSON.stringify(key)}:${serializeScj1(object[key], invalid, ancestors, depth + 1)}`).join(',')}}`;
+      let json = '{';
+      for (let index = 0; index < sortedKeys.length; index += 1) {
+        const key = sortedKeys[index]!;
+        if (index > 0) json += ',';
+        json += `${JSON.stringify(key)}:${serializeScj1(object[key], invalid, ancestors, depth + 1)}`;
+      }
+      return `${json}}`;
     } finally {
       ancestors.delete(object);
     }

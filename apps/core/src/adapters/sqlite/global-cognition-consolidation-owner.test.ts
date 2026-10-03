@@ -305,6 +305,7 @@ async function setup(respond: (request: CognitionModelRequest, call: number) => 
   let calls = 0;
   let profileActive = true;
   let grantGeneration = 1;
+  const inputGrantChanges = new Map<string, number>();
   let deletionGeneration = 0;
   let afterResponse: (() => void) | null = null;
   const requests: CognitionModelRequest[] = [];
@@ -325,23 +326,27 @@ async function setup(respond: (request: CognitionModelRequest, call: number) => 
     timeoutMs: 30_000,
   };
   const dataLifecycle = {
-    checkEligibility: (request: DataEligibilityRequest) => ({
-      eligible: true,
-      generation: grantGeneration,
-      matchedGrants: [
-        {
-          permissionId: 'grant-1',
-          useKind: 'MODEL_PROCESSING' as const,
-          userId: request.userId,
-          scope: request.scope,
-          state: 'granted' as const,
-          generation: grantGeneration,
-          retentionPolicy: 'KEEP_UNTIL_USER_DELETES' as const,
-          createdAtMs: 1,
-          updatedAtMs: grantGeneration,
-        },
-      ],
-    }),
+    checkEligibility: (request: DataEligibilityRequest) => {
+      const sourceId = request.scope.source.mode === 'EXACT' ? request.scope.source.value : null;
+      const generation = grantGeneration + (sourceId === null ? 0 : (inputGrantChanges.get(sourceId) ?? 0));
+      return {
+        eligible: true,
+        generation,
+        matchedGrants: [
+          {
+            permissionId: sourceId === null ? 'grant-1' : `grant-${sourceId}`,
+            useKind: 'MODEL_PROCESSING' as const,
+            userId: request.userId,
+            scope: request.scope,
+            state: 'granted' as const,
+            generation,
+            retentionPolicy: 'KEEP_UNTIL_USER_DELETES' as const,
+            createdAtMs: 1,
+            updatedAtMs: generation,
+          },
+        ],
+      };
+    },
     deletionBarrierFor: () => (deletionGeneration === 0 ? null : { generation: deletionGeneration, sourceGeneration: 1 }),
   };
   const configurationStore = new SqliteConfigurationRepository(database);
@@ -392,6 +397,14 @@ async function setup(respond: (request: CognitionModelRequest, call: number) => 
     },
     driftGrant: () => {
       grantGeneration += 1;
+    },
+    driftInputGrant: (operationId: string) => {
+      const snapshot = repository.getOperation(operationId)?.permissionSnapshot;
+      if (snapshot === null || snapshot === undefined || !('inputPermissions' in snapshot)) throw new Error('frozen input permissions missing');
+      const second = snapshot.inputPermissions?.[1];
+      if (second?.permissionScope.source.mode !== 'EXACT') throw new Error('independent second Source grant missing');
+      const sourceId = second.permissionScope.source.value;
+      inputGrantChanges.set(sourceId, (inputGrantChanges.get(sourceId) ?? 0) + 1);
     },
     driftProfile: () => {
       profileActive = false;
@@ -707,6 +720,7 @@ describe('P2-03B Cognition consolidation owner', () => {
     ['evidence cut', 'CONSOLIDATION_EVIDENCE_CUT_STALE'],
     ['deletion barrier', 'DISCARDED_DELETED_GENERATION'],
     ['grant', 'MODEL_PERMISSION_SNAPSHOT_STALE'],
+    ['input grant', 'MODEL_PERMISSION_SNAPSHOT_STALE'],
     ['profile', 'MODEL_PROFILE_SNAPSHOT_STALE'],
   ] as const)('commits zero business facts when the frozen %s drifts after model I/O', async (kind, code) => {
     const harness = await setup((request) => mergeProposal(request));
@@ -741,13 +755,15 @@ describe('P2-03B Cognition consolidation owner', () => {
       } else if (kind === 'evidence cut') {
         harness.database.run(`UPDATE se_sources SET lifecycle_state = 'CONTENT_REMOVED' WHERE source_id = ?`, harness.files[0]!.sourceId);
       } else if (kind === 'grant') harness.driftGrant();
+      else if (kind === 'input grant') harness.driftInputGrant(operationId!);
       else if (kind === 'deletion barrier') harness.driftDeletion();
       else harness.driftProfile();
     });
     const [operationId] = harness.schedule();
     await harness.drain();
     expect(operationState(harness.database, operationId!)).toMatchObject({
-      state: kind === 'grant' || kind === 'profile' ? 'failed' : kind === 'deletion barrier' ? 'discarded_deleted_generation' : 'conflict',
+      state:
+        kind === 'grant' || kind === 'input grant' || kind === 'profile' ? 'failed' : kind === 'deletion barrier' ? 'discarded_deleted_generation' : 'conflict',
       failure: code,
       result: null,
     });

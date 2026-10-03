@@ -33,7 +33,7 @@ it('creates a feedback evaluation and selects only a verified backup for a route
     await act(async () =>
       root.render(
         <EvaluationCreationActions
-          overview={{ enabled: true, commandGeneration: 3, policy: { revision: 2, state: 'ACTIVE', activeCandidateId: null }, nudgeLimit: 'NORMAL' } as never}
+          overview={{ canLearn: true, commandGeneration: 3, policy: { revision: 2, state: 'ACTIVE', activeCandidateId: null }, nudgeLimit: 'NORMAL' } as never}
           busy={false}
           label={(key) => evolutionText(key, 'en')}
           mutate={mutate}

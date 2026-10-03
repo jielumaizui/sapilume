@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { posix as macosPath } from 'node:path';
 import test from 'node:test';
 
-import { authorizeMacosRealExecution, buildMacosRealPlan, verifyMacosAgentVersion } from './macos-real-scope.mjs';
+import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, verifyMacosAgentVersion } from './macos-real-scope.mjs';
 
 const input = {
   platform: 'darwin',
@@ -79,6 +79,14 @@ test('binds the exact product SHA, every macOS-real object and child executable 
         'src/adapters/sqlite/judgment-feedback.integration.test.ts',
         'src/modules/source-evidence/external-evidence-search.test.ts',
         'src/adapters/external-search/public-web-transport.test.ts',
+        'src/adapters/capability-runtime/quickjs-runtime.test.ts',
+        'src/adapters/capability-runtime/quickjs-child.integration.test.ts',
+        'src/adapters/capability-runtime/quickjs-packaged-runtime.test.ts',
+        'src/adapters/capability-runtime/quickjs-bootstrap.test.ts',
+        'src/modules/action/action-lifecycle.test.ts',
+        'src/support/request-quiescence.test.ts',
+        'src/composition/backup-restore.test.ts',
+        'src/modules/evolution/capability-learning-lifecycle.test.ts',
       ),
     },
     {
@@ -116,9 +124,29 @@ test('binds the exact product SHA, every macOS-real object and child executable 
     assert.ok(command.arguments.includes(`src/platform/macos-native-${command.cell}.integration.test.ts`));
     assert.ok(command.arguments.some((argument) => argument.endsWith(installerByAgent[command.cell])));
     assert.ok(command.arguments.includes('src/adapters/agent-connector/agent-connector-binding.integration.test.ts'));
+    assert.equal(command.arguments.includes('src/adapters/agent-connector/agent-connector-capability-exchange.test.ts'), command.cell === 'codex');
     assert.ok(command.arguments.includes('src/adapters/sqlite/judgment-feedback.integration.test.ts'));
   }
   assert.equal(new Set(first.childProcesses.map(({ arguments: args }) => JSON.stringify(args))).size, first.childProcesses.length);
+});
+
+test('binds P6 platform execution to the completed local candidate and never borrows the historical P5 candidate', () => {
+  const tree = 'c'.repeat(40);
+  const manifest = {
+    status: {
+      current_product_head: input.productCommit,
+      p6_execution: {
+        local_slice_status: { '07': 'IMPLEMENTED' },
+        local_slice_receipts: { '07': { resulting_product_commit: input.productCommit, tested_product_tree: tree } },
+      },
+      p5_execution: { p5_09_tracks: { platform: { tested_product_commit: 'd'.repeat(40), tested_product_tree: 'e'.repeat(40) } } },
+    },
+  };
+  assert.doesNotThrow(() => assertMacosPlatformCandidate(manifest, input.productCommit, tree));
+  assert.throws(() => assertMacosPlatformCandidate(manifest, 'd'.repeat(40), 'e'.repeat(40)), /exact current platform candidate/u);
+  assert.throws(() => assertMacosPlatformCandidate(manifest, input.productCommit, 'f'.repeat(40)), /exact current platform candidate/u);
+  manifest.status.p6_execution.local_slice_status['07'] = 'IN_PROGRESS';
+  assert.throws(() => assertMacosPlatformCandidate(manifest, input.productCommit, tree), /exact current platform candidate/u);
 });
 
 test('native Agent cell fails closed when its real CLI is absent, wrong, or unparseable', () => {

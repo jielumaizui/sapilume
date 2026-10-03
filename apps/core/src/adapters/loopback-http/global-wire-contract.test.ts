@@ -530,6 +530,12 @@ describe('Project-free multi-Agent connector wire', () => {
       decisions: [],
     } as const;
     expect(ContextPackExplanationResponseSchema.safeParse(explanation).success).toBe(true);
+    expect(
+      ContextPackExplanationResponseSchema.safeParse({
+        ...explanation,
+        retrievalTrace: { ...retrievalTrace, vectorState: 'DISABLED_POLICY', rerankState: 'DISABLED_POLICY' },
+      }).success,
+    ).toBe(true);
     expect(ContextPackExplanationResponseSchema.safeParse({ ...explanation, projectId: 'legacy' }).success).toBe(false);
     const evidenceExplanation = {
       ...explanation,
@@ -720,6 +726,15 @@ describe('Project-free multi-Agent connector wire', () => {
       evidenceAnswer: { kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'QUALIFICATION_REQUIRED' },
     } as const;
     expect(GlobalSearchResponseSchema.safeParse(search).success).toBe(true);
+    expect(
+      GlobalSearchResponseSchema.safeParse({
+        ...search,
+        cognitionRetrieval: {
+          state: 'CURRENT',
+          trace: { ...retrievalTrace, vectorState: 'DISABLED_POLICY', rerankState: 'DISABLED_POLICY' },
+        },
+      }).success,
+    ).toBe(true);
     const citedAnswer = {
       kind: 'ANSWER',
       claims: [{ text: 'Canonical owner', evidenceSpanIds: ['span-1'] }],

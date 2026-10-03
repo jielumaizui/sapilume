@@ -83,28 +83,28 @@ const inlineMutations = [
   },
   {
     name: 'embedding role purpose binding',
-    target: 'apps/core/src/application/model-profiles.ts',
-    search: "  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],",
-    replacement: "  EMBEDDING: [EMBEDDING_INDEX_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],",
+    target: 'apps/core/src/modules/user-control/model-purpose-catalog.ts',
+    search: "EMBEDDING_QUERY: { owner: 'CT', roles: ['EMBEDDING'] },",
+    replacement: "EMBEDDING_QUERY: { owner: 'CT', roles: [] },",
     suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
   },
   {
     name: 'reranker role purpose binding',
-    target: 'apps/core/src/application/model-profiles.ts',
-    search: "  RERANKER: [RERANK_MODEL_PURPOSE, 'EVOLUTION_EVALUATION'],",
-    replacement: "  RERANKER: ['EVOLUTION_EVALUATION'],",
+    target: 'apps/core/src/modules/user-control/model-purpose-catalog.ts',
+    search: "RERANK: { owner: 'CT', roles: ['RERANKER'] },",
+    replacement: "RERANK: { owner: 'CT', roles: [] },",
     suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
   },
   {
     name: 'exact model grant ambiguity rejection',
-    target: 'apps/core/src/modules/data-lifecycle/data-lifecycle.ts',
+    target: 'apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts',
     search: 'eligibility.eligible && eligibility.matchedGrants.length === 1',
     replacement: 'eligibility.eligible && eligibility.matchedGrants.length > 0',
     suite: 'src/modules/cognition/cognition-model-permission.test.ts',
   },
   {
     name: 'exact model grant creation generation',
-    target: 'apps/core/src/modules/data-lifecycle/data-lifecycle.ts',
+    target: 'apps/core/src/modules/data-lifecycle/data-lifecycle-contract.ts',
     search: '? (eligibility.matchedGrants[0] ?? null)',
     replacement: '? ({ ...eligibility.matchedGrants[0]!, generation: eligibility.generation })',
     suite: 'src/modules/context/embedding-query-stage.test.ts',
@@ -226,7 +226,7 @@ const inlineMutations = [
   {
     name: 'embedding query post-egress grant fence',
     target: 'apps/core/src/modules/context/embedding-query-stage.ts',
-    search: `if (!this.sameAccess(admission, purpose, access.permissionId, access.permissionGeneration)) {
+    search: `if (!this.sameAccess(admission, access.inputPermissions)) {
         return { state: 'DISABLED_STALE', prepared: null };
       }
       return {
@@ -309,14 +309,14 @@ const inlineMutations = [
   },
   {
     name: 'vector exact grant generation fence',
-    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
-    search: '    matching[0]!.generation === generation;',
+    target: 'apps/core/src/modules/context/worker/context-vector-query-access.ts',
+    search: 'matching[0]!.generation === generation;',
     replacement: '    true;',
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
   },
   {
     name: 'vector exact grant ambiguity rejection',
-    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
+    target: 'apps/core/src/modules/context/worker/context-vector-query-access.ts',
     search: '  return matching.length === 1 &&',
     replacement: '  return matching.length > 0 &&',
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
@@ -363,8 +363,8 @@ const inlineMutations = [
   },
   {
     name: 'consolidation post-egress grant generation fence',
-    target: 'apps/core/src/modules/cognition/cognition-remote-permission-fence.ts',
-    search: 'grant.generation === snapshot.permissionGeneration',
+    target: 'apps/core/src/modules/data-lifecycle/model-input-permission.ts',
+    search: 'grant.generation === permission.permissionGeneration',
     replacement: 'true',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
   },

@@ -26,7 +26,8 @@ test('P4 Improvements loads within budget and stops reading after navigation awa
             if (Reflect.get(window, '__sapilumeImprovementsReadyAt') !== undefined) return;
             const programme = document.querySelector('#improvement-programme');
             const summary = document.querySelector('#improvement-current-summary');
-            if (programme === null || summary === null || !programme.parentElement?.textContent?.includes('Off')) return;
+            const mode = document.querySelector('[aria-labelledby="improvement-programme"] [data-status-tone]');
+            if (programme === null || summary === null || mode?.textContent !== 'Arrange only') return;
             observer.disconnect();
             requestAnimationFrame(() => Reflect.set(window, '__sapilumeImprovementsReadyAt', performance.now()));
           };
@@ -64,7 +65,7 @@ test('P4 Improvements loads within budget and stops reading after navigation awa
       const started = performance.now();
       await page.goto(url, { waitUntil: 'domcontentloaded' });
       await expect(page.getByRole('heading', { name: 'Improvement programme' })).toBeVisible();
-      await expect(page.getByText('Off', { exact: true })).toBeVisible();
+      await expect(page.locator('[aria-labelledby="improvement-programme"] [data-status-tone]')).toHaveText('Arrange only');
       await expect.poll(() => page.evaluate(() => Reflect.get(window, '__sapilumeImprovementsReadyAt'))).toBeTruthy();
       const readyAt = await page.evaluate(() => Reflect.get(window, '__sapilumeImprovementsReadyAt') as number | undefined);
       if (readyAt === undefined) throw new Error('browser did not mark the usable Improvements screen');

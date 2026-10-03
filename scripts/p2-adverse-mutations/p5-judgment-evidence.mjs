@@ -58,9 +58,9 @@ export const mutations = [
     compiled: true,
     target: 'apps/core/src/modules/source-evidence/source-evidence.ts',
     search:
-      "    return evidenceSpanView(join, join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, barrier);",
+      "    return evidenceSpanView(\n      join,\n      !available || (join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now())) ? null : content,\n      barrier,\n    );",
     replacement:
-      "    return evidenceSpanView(join, join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now()) ? null : content, (void barrier, null));",
+      "    return evidenceSpanView(\n      join,\n      !available || (join.sourceKind === 'WEB' && this.repository.webSourceExpired(join.sourceId, Date.now())) ? null : content,\n      (void barrier, null),\n    );",
     suite: 'src/adapters/sqlite/global-source-evidence.test.ts',
     testNamePattern: 'hides a still-present exact quote at the deletion barrier and after index work resumes',
   },

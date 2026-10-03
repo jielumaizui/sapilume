@@ -477,7 +477,8 @@ export function freezePortableExportOrigins(input: {
   }
 
   const frozenDescriptors = [...descriptorsByAlias.values()]
-    .sort((left, right) => Buffer.compare(Buffer.from(left.originAlias), Buffer.from(right.originAlias)))
+    // Aliases are base64url ASCII, whose code-unit and UTF-8 byte orders are identical.
+    .sort((left, right) => (left.originAlias < right.originAlias ? -1 : left.originAlias > right.originAlias ? 1 : 0))
     .map((descriptor) => Object.freeze({ ...descriptor }));
   const sourceAliasById = new Map(sourceAliases);
   const cognitionAliasByKey = new Map(cognitionAliases);

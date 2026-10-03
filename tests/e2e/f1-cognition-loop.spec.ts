@@ -10,6 +10,7 @@ import type { CognitionDetailResponse } from '../../apps/core/src/adapters/loopb
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
 import { SOURCE_DELETE_STATUS_ROUTE } from '../../apps/control-center/src/api/sources-client';
 import { routeFetchViaPage } from './browser-fetch';
+import { openModelConfiguration } from './control-center-fixture';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
   closeLoopbackServer,
@@ -238,6 +239,7 @@ class ModelContractServer {
 
 async function activateSyntheticModel(page: Page, contract: ModelContractServer, grantInterpretation = true): Promise<void> {
   await navigateTo(page, '/settings');
+  await openModelConfiguration(page);
   const card = page.getByTestId('model-profile-llm');
   await card.getByRole('textbox', { name: 'Endpoint URL', exact: true }).fill(`${contract.baseUrl}/v1/chat/completions`);
   await card.getByRole('textbox', { name: 'Model ID', exact: true }).fill('qwen3-synthetic');
@@ -269,7 +271,7 @@ test.beforeEach(async () => {
   await startCoreInstance(await freePort());
 });
 
-test('two stateless v15 bridge processes compose through Core, SQLite and Context across restart', async ({ browser }: { browser: Browser }) => {
+test('two stateless v16 bridge processes compose through Core, SQLite and Context across restart', async ({ browser }: { browser: Browser }) => {
   test.setTimeout(90_000);
   const contract = new ModelContractServer();
   let context: BrowserContext | null = null;
@@ -328,7 +330,7 @@ test('two stateless v15 bridge processes compose through Core, SQLite and Contex
         try {
           await mcp.connect(mcpTransport);
           const status = await mcp.callTool({ name: 'connector_status', arguments: {} });
-          expect(status.structuredContent).toMatchObject({ contractVersion: 15, binding: 'active' });
+          expect(status.structuredContent).toMatchObject({ contractVersion: 16, binding: 'active' });
           const submitted = await mcp.callTool({
             name: 'cognition_command',
             arguments: {
@@ -578,7 +580,13 @@ test('direct cognition actions keep Source evidence, avoid a model call and show
     const globalSearch = page.getByRole('search').getByRole('searchbox', { name: 'Global search' });
     await globalSearch.fill('direct');
     await expect(page.getByRole('region', { name: 'Sources', exact: true })).toContainText('direct-actions.md');
+    const searchResponse = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/v1/search' && url.searchParams.get('q') === 'Synthetic E2E';
+    });
     await globalSearch.fill('Synthetic E2E');
+    const searched = await searchResponse;
+    expect(searched.status(), await searched.text()).toBe(200);
     await expect(page.getByRole('region', { name: 'Formation', exact: true })).toBeVisible();
     const cognitionResults = page.getByRole('region', { name: 'Cognition', exact: true });
     await expect(cognitionResults).toContainText('Synthetic E2E distill statement.');

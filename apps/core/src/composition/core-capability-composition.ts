@@ -107,7 +107,7 @@ export function buildCapabilityStack(input: {
     sourceAllowed,
   });
   const runtimeDigest = capabilityRuntime.fingerprint();
-  const modelTokenLimit = (snapshot: import('../modules/evolution/capability-learning-contract.js').CapabilityBuildSnapshot) => {
+  const modelTokenLimit = (snapshot: import('../modules/evolution/capability-build-model.js').CapabilityBuildSnapshot) => {
     const profile = userControl
       .listCognitionModelProfiles()
       .find((item) => item.profileId === snapshot.profileId && item.generation === snapshot.profileGeneration);

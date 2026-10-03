@@ -271,6 +271,12 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
   ].replace("if (qualityState === 'CURRENT') await convergeQualityOwner(database);\n", '');
   assert.match(failures(staleHiveQualityFixture).join('\n'), /denominator/);
 
+  const staleHiveHistoryFixture = p1r07Fixture();
+  staleHiveHistoryFixture['apps/core/performance/hive-performance-fixture.ts'] = staleHiveHistoryFixture[
+    'apps/core/performance/hive-performance-fixture.ts'
+  ].replace('history.advance(page.after, page.rows);\n', '');
+  assert.match(failures(staleHiveHistoryFixture).join('\n'), /denominator/);
+
   const secondWindowsHiveWriter = p1r07Fixture();
   secondWindowsHiveWriter['apps/core/src/composition/windows-read-model-publication.ts'] +=
     '\nconst duplicate = `INSERT INTO app_cognition_hive_cells VALUES (?)`;\n';

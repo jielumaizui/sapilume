@@ -226,36 +226,43 @@ function runMutationGate(mutations, buildPackages) {
 
     validateExecutableBaselines(scratch, mutations);
     const baselineCoreDist = resolve(scratch, '.mutation-baseline-core-dist');
+    const mutationFailures = [];
     if (mutations.some((mutation) => mutation.compiled === true)) cpSync(resolve(scratch, 'apps/core/dist'), baselineCoreDist, { recursive: true });
     for (const mutation of mutations) {
       const target = resolve(scratch, mutation.target);
       const original = readFileSync(target, 'utf8');
       const patched = replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name);
       const patchDigest = createHash('sha256').update(patched).digest('hex');
-      writeFileSync(target, patched);
-      if (mutation.compiled === true) buildPackage(scratch, '@sapilume/core');
-      const mutated = runSuite(scratch, mutation);
-      writeFileSync(target, original);
-      if (mutation.compiled === true) {
-        rmSync(resolve(scratch, 'apps/core/dist'), { recursive: true, force: true });
-        cpSync(baselineCoreDist, resolve(scratch, 'apps/core/dist'), { recursive: true });
-      }
-      if (mutated.error !== undefined) throw mutated.error;
-      const output = normalizeMutationTestOutput(`${mutated.stdout}\n${mutated.stderr}`);
       const failurePattern = mutation.failurePattern ?? /Tests\s+\d+ failed/u;
-      if (isWindowsProcessStartupFailure(mutated)) {
-        throw new Error(`${mutation.name}: mutation test process failed to initialize with Windows status 0xC0000142`);
-      }
-      if (mutated.status === 0) {
-        throw new Error(`${mutation.name}: mutation survived without an executable test failure\n${output}`);
-      }
-      if (!Number.isInteger(mutated.status) || mutated.status < 0) {
-        throw new Error(`${mutation.name}: mutation test did not exit normally\n${output}`);
-      }
-      if (!failurePattern.test(output)) {
-        throw new Error(`${mutation.name}: mutation test exited ${mutated.status ?? 'without status'} without expected failure evidence\n${output}`);
+      let mutated;
+      let failure;
+      try {
+        writeFileSync(target, patched);
+        if (mutation.compiled === true) buildPackage(scratch, '@sapilume/core');
+        mutated = runSuite(scratch, mutation);
+        const output = normalizeMutationTestOutput(`${mutated.stdout}\n${mutated.stderr}`);
+        if (mutated.error !== undefined) {
+          failure = new Error(`${mutation.name}: mutation launcher failed: ${mutated.error.message}`);
+        } else if (isWindowsProcessStartupFailure(mutated)) {
+          failure = new Error(`${mutation.name}: mutation test process failed to initialize with Windows status 0xC0000142`);
+        } else if (mutated.status === 0) {
+          failure = new Error(`${mutation.name}: mutation survived without an executable test failure\n${output}`);
+        } else if (!Number.isInteger(mutated.status) || mutated.status < 0) {
+          failure = new Error(`${mutation.name}: mutation test did not exit normally\n${output}`);
+        } else if (!failurePattern.test(output)) {
+          failure = new Error(`${mutation.name}: mutation test exited ${mutated.status} without expected failure evidence\n${output}`);
+        }
+      } catch (error) {
+        failure = new Error(`${mutation.name}: mutation execution failed`, { cause: error });
+      } finally {
+        writeFileSync(target, original);
+        if (mutation.compiled === true) {
+          rmSync(resolve(scratch, 'apps/core/dist'), { recursive: true, force: true });
+          cpSync(baselineCoreDist, resolve(scratch, 'apps/core/dist'), { recursive: true });
+        }
       }
       if (readFileSync(target, 'utf8') !== original) throw new Error(`${mutation.name}: mutation target cleanup failed`);
+      if (failure !== undefined) mutationFailures.push(failure);
       console.log(
         JSON.stringify({
           mutation: mutation.name,
@@ -273,11 +280,14 @@ function runMutationGate(mutations, buildPackages) {
             ...(mutation.testNamePattern === undefined ? [] : ['--testNamePattern', mutation.testNamePattern]),
           ].filter(Boolean),
           expectedFailure: String(failurePattern),
-          actualExitCode: mutated.status,
+          actualExitCode: mutated?.status ?? null,
+          outcome: failure === undefined ? 'KILLED' : 'FAILED',
           targetRestored: true,
         }),
       );
     }
+    if (mutationFailures.length > 0)
+      throw new AggregateError(mutationFailures, `P2 mutation execution failed (${mutationFailures.length} of ${mutations.length})`);
   } catch (error) {
     primaryFailure = error;
   }

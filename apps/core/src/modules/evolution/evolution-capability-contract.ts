@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { AutonomyPolicy } from '../user-control/autonomy-policy.js';
 import type { CapabilityUseChoices } from '../user-control/capability-use-choice.js';
 import type { CapabilityProtocol } from './capability-evaluation-protocol.js';
-import type { CapabilityBuildSnapshot } from './capability-learning-contract.js';
+import type { CapabilityBuildSnapshot } from './capability-build-model.js';
 import type { CapabilityRevision } from './capability-revision.js';
 
 export const CapabilityActivationCommandSchema = z

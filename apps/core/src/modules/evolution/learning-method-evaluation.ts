@@ -5,7 +5,8 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import type { CapabilityBuildSnapshot, CapabilityLearningRepository } from './capability-learning-contract.js';
+import type { CapabilityBuildSnapshot } from './capability-build-model.js';
+import type { CapabilityLearningRepository } from './capability-learning-contract.js';
 import { LEARNER_TRAINING_FAMILIES, validateLearningMethodFacts, type LearningMethodFact } from './learning-method-facts.js';
 import {
   assessLearningMethodProtocol,
@@ -107,7 +108,7 @@ export class LearningMethodEvaluation {
       GROUP_MIXTURE: 'Compare group changes separately and the aggregate; preserve distinct cohorts and do not infer causality.',
     };
     const protocol = LearningMethodProtocolSchema.parse({
-      generatorVersion: 'CHANGE_ANALYSIS_COMPARISON_CASES_V1',
+      generatorVersion: 'CHANGE_ANALYSIS_COMPARISON_CASES_V2',
       selectorVersion: CAPABILITY_SELECTOR_VERSION,
       promptVersion: CAPABILITY_PROTOCOL_PROMPT_VERSION,
       learnerPromptVersion: LEARNING_METHOD_BUILD_VERSION,

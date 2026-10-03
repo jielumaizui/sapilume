@@ -9,7 +9,7 @@ import { LearningMethodProtocolSchema } from '../modules/evolution/learning-meth
 export function learningMethodProtocolFixture() {
   const model = capabilityProtocolFixture().protocol.model;
   return LearningMethodProtocolSchema.parse({
-    generatorVersion: 'CHANGE_ANALYSIS_COMPARISON_CASES_V1',
+    generatorVersion: 'CHANGE_ANALYSIS_COMPARISON_CASES_V2',
     selectorVersion: CAPABILITY_SELECTOR_VERSION,
     promptVersion: CAPABILITY_PROTOCOL_PROMPT_VERSION,
     learnerPromptVersion: LEARNING_METHOD_BUILD_VERSION,

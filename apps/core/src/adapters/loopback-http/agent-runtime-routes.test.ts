@@ -23,7 +23,7 @@ afterEach(async () => {
   while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true });
 });
 
-async function fixture() {
+async function fixture(compiled = false) {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-agent-runtime-http-'));
   roots.push(root);
   const dataDir = join(root, 'data');
@@ -31,7 +31,8 @@ async function fixture() {
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
   const platform = new FakePlatformAdapter(dataDir);
-  const core = await startCore({ dataDir, uiDir, platform, port: await freePort(), autoOpen: false, ...ISOLATED_AGENT_PROBES });
+  const start = compiled ? ((await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore) : startCore;
+  const core = await start({ dataDir, uiDir, platform, port: await freePort(), autoOpen: false, ...ISOLATED_AGENT_PROBES });
   cores.push(core);
   const canonical = new URL(core.url);
   const opened = await openControlCenter({ runtimeRoot: dataDir }, platform);
@@ -311,7 +312,7 @@ describe('AgentRuntime Control Center routes', () => {
   });
 
   it('exposes the exact Context Pack id while retained and marks only its content unavailable after expiry', async () => {
-    const { core, readHeaders } = await fixture();
+    const { core, readHeaders } = await fixture(true);
     const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);
     if (connection === null) throw new Error('Codex test registration missing');
     core.stack.userControl.setAgentConnectionPreference(connection.agentRegistrationId, 'enabled');
@@ -320,43 +321,7 @@ describe('AgentRuntime Control Center routes', () => {
       userId: core.stack.userControl.getState().userId,
       scope: exactDataUseScope({ agent: connection.agentRegistrationId }),
     });
-    const deterministic = new DeterministicContextPort();
-    const context: ContextPort = {
-      prepare: async (request) => {
-        const prepared = await deterministic.prepare(request);
-        const owner = core.stack.db.get<{ watermark: number; context_watermark: number }>(
-          'SELECT watermark, context_watermark FROM cg_owner_state WHERE owner_id = 1',
-        );
-        if (owner === undefined) throw new Error('Cognition owner state missing');
-        const deletionGeneration = core.stack.dataLifecycle.ownerGenerations().deletionGeneration;
-        return {
-          ...prepared,
-          cognitionWatermark: String(owner.watermark),
-          contextWatermark: owner.context_watermark,
-          retrievalTrace: {
-            ...prepared.retrievalTrace,
-            evaluatedAtMs: prepared.evaluatedAtMs,
-            cognitionWatermark: String(owner.watermark),
-            contextWatermark: owner.context_watermark,
-            deletionGeneration,
-          },
-        };
-      },
-      commit: (prepared, committer) => core.stack.context.commit(prepared, committer),
-      readFrozen: (input) => core.stack.context.readFrozen(input),
-      explanationSummary: (input) => core.stack.context.explanationSummary(input),
-      explain: (input) => core.stack.context.explain(input),
-      latestPackForCognition: (cognitionId) => core.stack.context.latestPackForCognition(cognitionId),
-      qualifyEvidenceAnswer: (input) => deterministic.qualifyEvidenceAnswer(input),
-      evidenceAnswerQualificationStatus: () => deterministic.evidenceAnswerQualificationStatus(),
-      close: () => Promise.resolve(),
-    };
-    const runtime = new AgentRuntime(new SqliteAgentRuntimeRepository(core.stack.db), context, 1_500, () => ({
-      eligible: true,
-      contextPermissionGeneration: grant.generation,
-      deletionGenerationObserved: core.stack.dataLifecycle.ownerGenerations().deletionGeneration,
-    }));
-    const delivered = await runtime.requestContextForRun(
+    const delivered = await core.stack.agentRuntime.requestContextForRun(
       {
         turnId: 'route-pack-history-turn',
         userId: core.stack.userControl.getState().userId,

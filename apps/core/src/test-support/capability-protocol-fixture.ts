@@ -13,7 +13,7 @@ export function capabilityProtocolFixture(repeats: 1 | 3 = 3) {
     candidateOrdinal: 1,
     problemClass: 'CHANGE_EXPLANATION_V1',
     datasetId: 'CHANGE_ANALYSIS_DATASET_V1',
-    generatorVersion: 'CHANGE_ANALYSIS_CASES_V1',
+    generatorVersion: 'CHANGE_ANALYSIS_CASES_V2',
     generatorSeed: 17421,
     bootstrapSeed: 986314,
     criterion: 'CHANGE_ANALYSIS_ORACLE_V1',

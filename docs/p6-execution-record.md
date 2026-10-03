@@ -1,12 +1,12 @@
 # P6 施工执行记录
 
-> 当前执行投影：`P6_06_IMPLEMENTED / P6_07_NOT_STARTED / SAPILUME_GLOBAL_V1_0001_TO_0059 / CONNECTOR_V16`
+> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0059 / CONNECTOR_V16`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_06_IMPLEMENTED","nextSlice":"P6_07_NOT_STARTED","migrationRange":"0001-0059","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"NOT_STARTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0059","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
-状态：`P6_06_IMPLEMENTED / P6_07_NOT_STARTED`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
+状态：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
 
 
 ## P6-02A 开工边界（2026-10-02）
@@ -646,3 +646,253 @@ LEARNING_METHOD role、typed内部节点、L3外层/leaf组织与M10尚未落地
 删除原不读取methodRef的构建派发、只认TASK的默认slot假设及特殊learner body writer；新consumer统一经过原publishRevision和Action方法端口。普通TASK不能调用内部submit/training。初始库按outer/leaf绑定读取，前group资产不能成为后group输入；没有双读、兼容writer或默认全局资产fallback。数据库immutable绑定与typed端口共同保护外层oracle，Source删除/撤权/restore沿原owner清正文而保留已消费身份和费用。
 
 本片06签IMPLEMENTED，下一片07执行完整工程、性能与精确Mac平台分母。初始T12大数据/完整runtime/UI性能及P6现役平台runner扩展将在07完成并验证，不用本片局部门代签。真实模型、真实用户内容及14自然日/100任务仍EVIDENCE_UNAVAILABLE，Windows按用户本机豁免。主产品仍64fb3b0d，未push/cutover/release。
+
+
+## P6-07 开工与分母核对（2026-10-03）
+
+输入C7 181e442ff5f5c95e4b9424fe1454187ba7528133/tree b7b6786d12b147e7b822c8b78385eeb90aa48674、B8 63acc07bdad6d767bf02ec9cf1f20301e738b09c/tree bea70d2cfbd95515be864b93bf2a8cecd0e01878。两仓干净、standing与337完整性项通过。沿计划§13/15补全T12实际性能与现役Mac runner，随后按完整根门冻结当前工程分母，不用旧阶段绿格签P6。
+
+核对发现：原root performance只有p6-problem-action的1000问题/episode/execution命令；缺完整P6 capability/浏览器性能。Mac exact candidate断言仍只认P5-09，Core/Codex cells尚未纳入P6 runtime/lifecycle/四工具。当前首域只开放CHANGE_EXPLANATION_V1且一类一个主能力，计划12个活跃能力与当前可达产品路径存在冲突；已向用户请求选择实际域未验证轨或独立合成域夹具，继续其余施工，未将一个域冒充12域或关闭原primary guard。
+
+
+### 07首组核对与有界性能（施工中）
+
+锁定frozen/offline install通过。原p6-problem-action性能consumer扩为p6-capability，删除旧文件/命令并同步原root command/deadline合同；新Core/浏览器共享实际owner corpus，不seed最终投影。合成provider手工程序经过真实生成/训练、全8/20/10保护oracle和实际Action步骤，再走HTTP原UC/EV激活；完整1000问题/episode/TASK均从原命令和物理合成transport形成。一活跃方法首轮Core3warmup/30sample：create9.857ms、accept11.526ms、read0.460ms、cancel0.393ms，各p95达门；simulatedQuotaDays15只证明预算机制。日志capability-performance-first-51。12活跃分母未代签。
+
+全仓首轮质量：2044格式文件、23native格式、1253lint、9质量合同及实际质量门PASS；strict typecheck十包/E2E PASS；平台候选绑定/Windows命令/Mac ninecell/性能command合同24 PASS。直接Node执行root prerequisite因没有run-locked-pnpm注入的已校验环境被拒绝，属于INVALID_PREREQUISITE，后续正式门只用锁定入口。
+
+浏览器第一轮把400%字号误当400%页面缩放，属于错误夹具；更正为独立Chrome profile实际设置页200%/400%页面缩放，保留320px/200%字号关联门。加入实际长JSON问题及生成表格后，第二轮在200%字号收齐网格扩宽/裁切：原implicit auto列和h3缺换行导致列最小宽度930px。原panel改minmax(0,1fr)/min-width0，原全局标题包括h3换行，无overflow隐藏补丁。修复后一次Chrome场景等待超过预期，已中断该隔离测试EXIT130并加入30秒action上限/trace继续定位；不能签该次PASS。首轮两份FAIL及后续真实状态见capability-browser-{first,second,grid,zoom}-51日志。
+
+现役Mac runner按精确07本地candidate/树选择平台对象，不借P5历史候选；Core cell加入真实QuickJS/IPC/RSS/kill/打包/Action lifecycle/恢复/quiescence，Codex cell加入四真实stdio MCP工具，browser沿原全套test:e2e覆盖全部P6；其他五Agent保留原native合同和明确unsupported。Windows x64原suite映射同步相同runtime/生命周期/Codex MCP入口，只签本机合同，不签Windows执行。
+
+### 07 全量失败收齐与原位修复
+
+上下文51原根test在共享合同15断言停止；独立no-bail工作区批次52把分母跑完，收齐共享合同1、Core13、Control Center6，共20个失败、12个文件。Core489文件中3162 PASS/13 FAIL/436平台条件SKIP；界面566 PASS/6 FAIL。该批次EXIT1保持为失败。
+
+两组真实import SCC分别是producer→learning→learner execution→producer，以及evaluation protocol→learning contract→learner protocol→evaluation protocol。模型冻结快照/访问合同移动到原capability-build-model owner，全部consumer同步；producer改为只依赖实际窄端口。原定义与主学习类反向依赖删除，无兼容reexport。实际全图包含type import检查通过。
+
+迁移、便携元数据、打包候选fixture按实际59更新；历史v50迁移用当时物理schema保存旧record，再升级后由当前owner结算，不在生产加入旧schema fallback。SourceDelete六参与方保持实际排序，RunDelete原三参与方不混入Source分母；scan停止采用UC唯一mode/canLearn。
+
+Reranker授权检查沿实际HTTP→application authorization→UC purpose catalog；页面旧分页测试隔离新ProblemAnalysisPanel，改进测试使用实际canLearn。界面两文件6测试全部PASS。
+
+Context Pack路由原测试混用假prepare身份和真commit，新recheck拒绝；改为刚构建的真实Core完整prepare/commit/read生命周期，删除混合context port。Source入口无法启动真实child不是产品错误，测试运行编译入口后完整十测试通过。P4 Context反馈fixture没有原始USER query/CWD，现按原SE accept/capture/complete及AR source link保存真实输入，保持原精确权限/资格/同池检查；独立留出、激活、shadow、停止/伤害回退/续期/再资格原断言全部通过。共同同池选择helper归原P4 test-support，删除原测试文件重复实现。
+
+首次关联11文件批次115 PASS/4 FAIL/12条件SKIP，四项包括过期授权断言、缺完整development-executable构建产物、真实child未构建测试入口、缺Source绑定。修正后打包、路由、权限三完整文件PASS；最终真实反馈大链单项PASS。筛选单项的17个未选用case不称平台SKIP，其余17case前批次已通过，最终根test将独立完整重验。
+
+完整根test正式锁定入口EXIT0，Core460文件PASS/29条件SKIP（489文件），3175测试PASS/436平台条件SKIP，含实际全6+24比较；Control Center97文件572测试PASS。workspace合计4026测试PASS/486条件SKIP，日志`/tmp/sapilume-p6-07-root-test-53.log`。完整source quality及strict十包/测试/performance/E2E类型通过。该事实只覆盖当次实现树；后续新增验证跟随最终覆盖率/界面门。
+
+### 07 覆盖率采集与界面缺口根修（施工中）
+
+完整no-bail coverage分母已收齐：Codex四指标、Core全局branches、Control Center全局branches及ModelProfileCard四指标，原关键覆盖门13问题。全部功能测试通过，阈值保持原值。部分P6集成真实运行编译Core，而旧src-only采集在源码映射之前丢弃dist脚本。原Core Vitest coverage加入编译模块后映射回同一src，排除包含其他package/第三方实现的development-executable打包副本；focused核验868个源码文件、零dist条目，不把重复副本加入业务分母。完整Core覆盖正在运行。
+
+Codex原MCP测试直接验证四工具真实生产client/TCP派发、服务端身份补全、opaque输入不变、REJECTED/UNSUPPORTED typed error与伪造身份/程序入参拒绝。70 PASS/3原条件SKIP，coverage statements70.41/branches62.13/functions78.26/lines71.73，原四门通过，日志codex-coverage-repair-54。
+
+界面补四用途合成预览与精确profile/CAS、无真实grant、拒绝/无需提问/旧响应丢弃；材料scope保留跨页选择、删除项不选、128上限可撤、取消/迟到/失败重试；execution inspector精确方法和步骤、不把分析完成签问题解决；首次引导按原两步骤显式完成且保留scope入口。撤回学习/已验证使用会关闭自动激活，初始scope失败不保存。101文件598 PASS，coverage statements68.27/branches64.83/functions62.74/lines71.04；ModelProfileCard四原门均通过，日志cc-coverage-closure-54。真实WASM/bootstrap与进程child的V8外执行证据只登记在原critical coverage owners，不建立第二验证系统。
+
+Mac/Windows/性能命令合同24 PASS，restore分类213对象/306所属index或trigger PASS；未签实际平台或12活跃性能。
+
+### 07 静态合同与完整编译执行覆盖率收口（2026-10-03）
+
+首轮完整静态检查收齐11项：根命令未纳入已有P6 adverse门、private projection命名误触旧Project残留规则、两个P6 Web合同缺focused源码alias、模型用途/授权已移入UC catalog与共享input permission owner、Web模型client/copy/settings拆分、Context trace persist已移入原repository helper、旧Context性能夹具假设20项正文可塞入2200字节。统一追随真实调用归属修正原检查器和历史合成夹具；private `projectOutcome`及全部调用原位更名`outcomeView`。未加Project白名单、未恢复v2授权fallback、未放宽Context硬maxItems20或UTF8字节/延迟预算。新增负例继续拒绝遗漏Source fence、Reranker输入scope及HTTP当前profile用途检查。
+
+锁定Node24.19.0运行静态合同28 PASS，当前全局静态检查PASS：1069生产文件、5180边、SCC零、Project/legacy/GET写/large files/focused dist依赖零。日志`/tmp/sapilume-p6-07-static-contracts-55.log`及`/tmp/sapilume-p6-07-static-current-55.log`；此前system Node26首轮只作诊断，未作正式PASS证据。
+
+Core完整覆盖率运行EXIT0：460文件3175测试PASS，29文件/436平台条件SKIP；statements81.60、branches73.81、functions79.39、lines85.02，保留原70/66.6/70/70阈值。采集同时包含src及dist并在source map后排除测试支持与独立development executable bundle，最终只报告source owner；QuickJS实际WASM/child外执行仍由原可执行证据登记。采集补全后decision-support及external-search-scope-digest已有直接覆盖，删除两项旧alternate owner；原critical coverage门PASS。完整根coverage重新运行，最终事实以该根入口为准。
+
+静态合同关联复验补齐Source前/后fence、Reranker input scope与HTTP当前profile purpose缺失反例后，原28case全通过。完整质量门首轮查到原检查器拆分后遗留的一个unused解构变量，删除该旧引用后完整source quality EXIT0；strict workspace/E2E类型EXIT0。
+
+原变异定义全落点只读核对收齐14个失效锚点（589项采样定义，含P6 variants）：EMBEDDING/RERANKER用途→UC catalog、exact grant→DL纯合同、Vector Query fence→原worker访问helper、Agent registry→原gateway composition、模型UI→model-profile-client、历史EV invalidation及unknown→原模型attempt仓储、Source deletion barrier→原span view。统一更新原metadata，不删旧behavior反例、不增fallback、不缩小现役mutation分母；正式根invariant入口正在重新执行全部原adverse行为与变异。该只读锚点核对不称mutation被杀证据。
+
+界面恢复审核确认材料列表首次读失败时没有直接重试，只能切换到全部材料再切回才重读；原位在AutonomySourceScope统一分页/重试请求状态和双语Retry按钮。旧请求继续Abort保护，重读保留原sourceScope/selection/cursor，不扩大材料许可。先改原失败反例，修复前6 PASS/1 FAIL（按钮缺失）；修复后原文件含中英文反例8 PASS，日志material-retry-before/after-55及material-retry-final-56。首版重读revision被原lint指出冗余Hook依赖，最终用同一请求对象触发并删除该独立revision状态；全源码质量和strict types EXIT0。该改动发生在根coverage的Core运行期间，Core源码/build未变，Control Center阶段尚未开始；后续正式E2E重新build。
+
+上下文56完成本轮P6设计1—786行、计划1—746行全量复读。根coverage正式入口EXIT0，workspace合计4057 PASS/486原平台条件SKIP；Core四指标81.60/73.81/79.39/85.02，Control Center68.29/64.84/62.77/71.05，全部原阈值及33个原critical alternate owner通过。日志`/tmp/sapilume-p6-07-root-coverage-55.log`。最终材料请求状态变更限于Control Center，关联8测试及完整界面coverage单独重验；Core及其他九包源码未变，后续以最终界面结果补齐当前树事实。
+
+最终Control Center完整coverage EXIT0，101文件599测试PASS，statements68.28/branches64.84/functions62.75/lines71.05；原阈值未变，最终critical coverage检查33个owner PASS。日志`/tmp/sapilume-p6-07-cc-coverage-final-56.log`、`/tmp/sapilume-p6-07-critical-final-56.log`。完整source quality和strict typecheck均EXIT0，日志quality-final-56、types-final-56。
+
+根invariants首轮正式全入口在原P2 mutation处EXIT1：28静态合同及145 adverse行为文件先通过，22个mutation被实际反例杀死；retrieval deletion generation final fence存活。该失败未作PASS。原runner原先首个存活即停止，现于原owner改为每个mutant恢复源码/dist后收集失败集合，最后统一拒绝；launcher/构建错误仍不是被杀证据，清理失败立即停止避免污染后继。原runner合同8 PASS，包括两个存活依次报告并统一EXIT1、产品源码未变的真实隔离执行反例，日志mutation-runner-contracts-56。完整反例集合将收齐后统一根修，不先把这一项改绿。浏览器完整根E2E已开始，原mutation分母继续核对。
+
+P6七个原adverse入口独立EXIT0，共17个mutant实际被指定行为反例杀死并恢复源码/dist，覆盖M01—M10及M04/M06/M08/M09变体；日志`/tmp/sapilume-p6-07-p6-*-adverse-56.log`。原P2完整变异分母继续收集，不能将这七项局部PASS写成根invariants PASS。
+
+12活跃容量与首域同类一个主能力的矛盾，按计划§18.3采用不扩大产品域/权限的最小范围澄清，已同步设计§19.2/计划§13.3。本轮性能完整执行实际1000问题/episode、1000历史execution和一个首域合格活跃能力；12活跃容量目标仍单列UNVERIFIED，不删目标、不冒充已测。原阈值、P1—P5根性能与真实owner构造保持；未来多域consumer可达后由同一入口补齐容量证据。此项范围澄清不把真实模型收益或自然使用结果改为本地工程PASS。
+
+### 07 交付映射（最终根门尚在执行）
+
+计划测试落点按真实现役文件映射，未另建测试世界。以下Core/connector/组件行为均已被完整根test/coverage执行；浏览器、性能和平台的当前结果分别待各自完整入口结算。
+
+| 组 | 实际主要入口 | 证明范围 |
+|---|---|---|
+| T01 | `modules/action/action-acceptance.test.ts`、`adapters/loopback-http/capability-routes.test.ts`、原Context tests | 问题/真实consumer/20并发幂等、来源与权限 |
+| T02 | `modules/action/action-continuation.test.ts`、`action-lifecycle.test.ts`、`action-capability-task.test.ts` | step/观察cut/unknown/取消、费用与恢复 |
+| T03 | `adapters/capability-runtime/quickjs-{runtime,bootstrap,child.integration,packaged-runtime}.test.ts` | 真实guest/IPC/资源/打包，不用mock冒充平台 |
+| T04 | `modules/evolution/capability-{evaluation,trial-execution,case-evidence,engineering-chain}.test.ts` | 合成A/B/C/8+20+10/消融、保护cut与oracle |
+| T05 | `modules/evolution/capability-activation.test.ts`、`capability-retention.test.ts`、原policy/schema tests | UC/DL/EV原子激活、slot CAS/previous/保护清理 |
+| T06 | Codex `src/mcp-main.test.ts`、Core `adapters/agent-connector/agent-connector-capability-exchange.test.ts`、六native合同 | 四工具真实派发、身份/反馈、其他五明确unsupported |
+| T07 | `modules/context/task-query.test.ts`、原prompt/retrieval/renderer、`modules/cognition/review-question-selection.test.ts` | 实际正文/末尾否定/纠正/一次必要问句、计量边界 |
+| T08 | `modules/action/action-lifecycle.test.ts`、`modules/evolution/capability-learning-lifecycle.test.ts`、原backup/portable/delete/quiescence | accepted单步与后续、删除迟到、恢复epoch、无重放 |
+| T09 | `modules/user-control/autonomy-{policy,envelope}.test.ts`、`application/autonomy-setup.test.ts`、原history/readiness/公开search tests | 唯一mode/范围/额度、空历史/原始history、配置恢复 |
+| T10 | `tests/e2e/p6-{problem-analysis,capability-learning,autonomy,learning-method}.spec.ts`、新原组件/client tests及原全UI suite | 实际用户流程、只读结果view、误绑定拒绝与首设置 |
+| T11 | `modules/evolution/learning-method-{work,generation,comparison,protocol,spec}.test.ts` | 实际learner节点/下一构建pin、24独立leaf、失败回退 |
+| T12 | `apps/core/performance/p6-capability.test.ts`、`tests/performance/p6-capability.spec.ts`及原runner合同 | 1000 canonical corpus、真实首域活跃能力、原阈值；12活跃容量UNVERIFIED |
+
+V01—V04对应T04/T05/T11：具体gap、真实生成程序/持久复用和learner流程均可运行，正式模型L1/L2/L3收益仍EVIDENCE_UNAVAILABLE。V05/V12/V13/V16对应T07/T09/T10：typed用途、TaskQuery/双renderer/一问实际路径；20%真实token/延迟收益未获证明。V06—V10/V17/V18对应T02/T03/T05/T08/T09：费用、guest、删除/撤权/stop/restore、cut隔离、slot依赖及总预算；平台RSS/进程收口由精确平台轨结算。V11对应T01/T06的真Workshop/原生Codex身份；V14/V15对应T09的双冷启动和公开包络。V19由T10/T12与原P1—P5 UI/性能总回归结算。V20的机制在T09，真实14自然日/100任务/跨3日5次复用及人工负担保持EVIDENCE_UNAVAILABLE，合成时钟不能代签。
+
+D01—D04/13在01归零，D05—D06在02A，D07—D09/16在02B，D10—D11在03，D12—D15在04，D16复验/D17在05，D18在06；具体唯一owner、删除路径和反例见各片收口段。07又删除旧p6-problem-action性能入口、两组type-import SCC的反向依赖、旧v15/v50/v51测试假设、两个已有直接覆盖的alternate owner登记及原静态检查器unused引用；无兼容reexport、Project白名单、第二runtime/调度器/权限writer。
+
+
+### 07 浏览器回归与检索说明根修（上下文57）
+
+完整原根E2E首轮EXIT1，127项收齐为94 PASS/24 FAIL/9原Windows条件SKIP，日志`/tmp/sapilume-p6-07-e2e-full-56.log`。24项按共同原因修复八个现役测试文件：通过真实summary展开模型配置（含reload后重开）；11用途独立开关与CAPABILITY_EXECUTION有界入口；Connector16；三态自动程度与暂停保留已验证策略；当前公开求证授权文案。删除已无consumer的四个旧改进启停翻译及Settings里“模型owner未到位”的旧说明。未恢复被替换控件，也未缩小权限/效果断言。
+
+P4真实Context回归共享同一原始USER采集、inbox完成、Run Source绑定与同池预算对照夹具；从原Vitest专用continuation提取最小无Vitest依赖fixture，原Core消费者和浏览器共同使用，原定义及重复selector删除，无兼容reexport。原Core反馈链18 PASS；关联界面3 PASS；E2E/界面类型及源码质量EXIT0。八文件44项复验收齐为41 PASS/3 FAIL，日志`/tmp/sapilume-p6-07-e2e-ui-batch-57.log`。两项状态标签定位同时匹配隐藏option，统一收紧至真实状态badge后P4浏览器2 PASS（含批准、后续Run、暂停/恢复保留策略），日志`/tmp/sapilume-p6-07-p4-browser-final-57.log`。
+
+剩余真实全局搜索失败沿原浏览器反例增加实际HTTP状态/body核对，确认500来自原检索说明合同拒绝现役owner的DISABLED_POLICY；同时审核发现界面两张穷尽映射也缺该状态，直接渲染会TypeError。修复前原wire反例2 FAIL/5 PASS/9原条件SKIP，界面反例1 FAIL/4 PASS，真实HTTP反例500；日志policy-wire-before-57、policy-ui-before-57、search-http-before-57。原位补齐历史/当前wire enum和vector/rerank界面映射，合法本地策略不冒充降级；不加fallback、不绕过响应校验。修复后原wire7 PASS/9原条件SKIP，原说明与搜索并发10 PASS，日志policy-wire-after-57、policy-ui-after-57。实际浏览器与完整根E2E须在最新build后重验。
+
+原P2 mutation完整分母持续收集，尚未结算；已报告的存活项保持失败，未将局部P6/覆盖率结果拼成根PASS。未经完整门和平台验证，本阶段仍未形成07完成提交。
+
+
+原P2本轮完整572项已全部结算为570 KILLED/2 FAILED，全部targetRestored=true，最终AggregateError 2/572、EXIT1，日志`/tmp/sapilume-p6-07-p2-mutations-complete-56.log`。收齐后统一处理两项重叠fence掩盖：原删除cut case先验证真实仓储正向OK，再保持当前请求/owner/cache identity而单独令冻结trace cut过期，最后保留原public commit拒绝与零Pack断言；原consolidation夹具用真实独立Source grant身份/代次，新增非首个InputCut授权单独漂移、零提案/解释/结果的原post-I/O反例。旧header反例仍保留，原授权mutation迁至现役DL model-input-permission代次owner，不生产v2 snapshot、不改变产品授权规则、不减572分母。关联完整两文件52 PASS；原runner有界复验两项均由实际行为失败KILLED且恢复，日志fence-fixtures-57、fence-mutations-57。完整源码质量及Core类型EXIT0（quality-fences-57、core-types-policy-57）；最终根coverage已重新从fresh build开始，完整根invariants、浏览器和性能须分别取得最新完整入口结果，不能合并历史570与局部2为根PASS。
+
+### 07 平台记录继承协议补齐（上下文58）
+
+按计划§16.2审核平台结果追加时，确认原候选继承协议仅接受P5记录，P6 docs-only结果既不被standing接受，也会被Mac runner拒绝。两个现役consumer一起沿同一原检查器收口为productDocumentationDescendant，显式绑定当前P5/P6 execution record；删除旧函数名/常量与全部引用，无兼容export。P6只在07本地完成后接受该候选的first-parent文档后继，当前行为候选/树仍由07回执约束。记录仅允许严格追加，另一阶段记录、任意路径、源码修改、merge及历史改写仍被拒绝；README/AGENTS仅允许原standing投影变化。
+
+修复前原测试完整收齐4 PASS/2 FAIL（P6合法追加被拒绝、当前记录身份未绑定），日志`/tmp/sapilume-p6-07-doc-successor-before-58.log`；修复后P5/P6继承、standing/baseline及Mac scope五文件48 PASS，日志`/tmp/sapilume-p6-07-doc-successor-after-58.log`。此改动只在脚本协议层，当前正在运行的workspace coverage源码及dist未改；完整根test将在此修复后重新运行脚本合同。P6真实平台执行尚未开始。
+
+最终fresh-build根coverage EXIT0：工作区4059 PASS/486原平台条件SKIP；Core460文件3176测试PASS、29文件/436条件SKIP，四指标81.59/73.81/79.37/85.01；Control Center101文件600 PASS，四指标68.28/64.84/62.75/71.05。原阈值和33个原critical alternate owner全部通过，日志`/tmp/sapilume-p6-07-root-coverage-final-57.log`。本次完整入口独立覆盖检索policy修复和两处fence反例，不拼接前次结果。平台继承脚本修复不改变此workspace采集树；完整根test将从fresh build重新验证当前脚本合同。最后完整源码质量EXIT0，日志`/tmp/sapilume-p6-07-quality-doc-successor-58.log`。
+
+按计划完整根test和五个原P2功能入口已在当前工作树串行启动；每项保存其原始exit和完整日志，独立门失败也保留，并收齐其余可独立运行的门，避免同机重建共享dist干扰。尚未将07标完成。
+
+当前完整根test从fresh build独立EXIT0，33个原build合同PASS、development executable 1 PASS/1原Windows条件SKIP；workspace4059 PASS/486原平台条件SKIP（Core3176、Control Center600），日志`/tmp/sapilume-p6-07-test-final-58.log`。随后原test:p2-portable、test:p2-lifecycle、test:p2-restore均EXIT0，日志`/tmp/sapilume-p6-07-test-p2-{portable,lifecycle,restore}-final-58.log`；恢复入口包含13/13 mutation KILLED并恢复target，未代签Windows实际执行。打包升级与诊断入口继续串行结算；最终根浏览器、invariants和performance尚须完整执行。
+
+当前五个原P2功能入口全部EXIT0；最后打包升级18/18、诊断42/42 mutation均KILLED并恢复target，日志`/tmp/sapilume-p6-07-test-p2-{package,diagnostics}-final-58.log`。全部串行原exit收据为`/tmp/sapilume-p6-07-functional-sequence-58.json`，未替换原入口或制造成功alias。完整根E2E已重新fresh-build启动，日志`/tmp/sapilume-p6-07-e2e-final-58.log`；待该build结束后并行运行只读/隔离scratch的完整根invariants，期间不再重建共享dist。
+
+最新原根test:e2e完整EXIT0，127项为118 PASS/9原Windows条件SKIP、零失败，16.0分钟；日志`/tmp/sapilume-p6-07-e2e-final-58.log`。fresh build独立验证模型展开、11用途、三态自动程度、真实Source绑定、全局搜索DISABLED_POLICY HTTP/界面链及P1—P6全部原UI回归，不拼接八文件复验。完整原根invariants正在执行，28静态合同及145原adverse行为文件已通过；当前仍待原572 mutation、七个P6 adverse入口及最终源码图完整结算。期间共享dist保持不重建，性能门在当前功能/变异门全部结束后单独执行。
+
+
+上下文59完成原根check:p1-global-invariants完整入口，EXIT0；28静态合同、145原adverse行为文件、572/572原P2变异与17/17 P6变异均通过，全部targetRestored=true，最后全局源码图检查通过。完整日志`/tmp/sapilume-p6-07-invariants-final-58.log`，SHA-256 `eab6ce09a6bf88d4e6f4424b1d80b2cf2db5ad9fd7476ac54a0feaac78332059`。该入口独立验证最新源码及两处fence反例，不拼接历史570和有界2。
+
+最终生产差异复核确认type/schema归原build-model owner、producer只依赖其真实所需端口，删除反向依赖与旧reexport；检索wire和界面穷尽映射统一当前policy状态；材料分页/重试只有同一请求与Abort guard。完整diff --check通过。原根test:performance现已在变异门结束后单独启动，日志`/tmp/sapilume-p6-07-performance-final-59.log`；P6-07仍待完整性能、候选提交与独立精确Mac平台结果，不提前标完成。
+
+## P6-07 最终完整工程门汇总（性能与平台另行结算）
+
+以下各项均为当前07工作树的完整原入口，日志SHA-256用于定位原始输出；不把平台条件SKIP或合成transport写成实际平台/真实模型结果。代码变更及首轮故障在上方保留，输入parent为C7、蓝图输入B8。
+
+| 入口 | 当前结果（EXIT0） | 完整日志SHA-256 |
+|---|---|---|
+| `P test` | 4059 PASS /486 原平台条件SKIP；33 build合同；1 development executable PASS /1原条件SKIP | `8bde1d1d80d15fff59b9af8294834f17a75935d826dee6c3b4185c56636d9f49` |
+| `P test:coverage` | 4059 PASS /486 原条件SKIP；全部原阈值和33 critical owner通过 | `076a04ac96ebda98061960d1a1092e282d71bffef443b1a9e3c8c614e6503a4e` |
+| `P test:e2e` | 118 PASS /9 原Windows条件SKIP /0 FAIL | `73193b5857b2ee9827855d0c864d11720c004b5156222d4540291b5b824ee3c0` |
+| `P check:source-quality` | 完整原format/lint/质量阈值通过 | `e14099df93f4ffebc8a0a3e7cad58d740463fa99e0fee463670104b944bc446e` |
+| `P typecheck` | 十包strict workspace及E2E类型通过 | `41827ee3b952405e45618190dba85a165a85d8902d8ad517ae58773dffe28040` |
+| `P test:p2-portable` | 原完整入口EXIT0；独立原exit收据functional-sequence-58.json | `5f4e977464232179ea964542da8f082eeb66521224bf681fbafcb68a27e2adc1` |
+| `P test:p2-lifecycle` | 原完整入口EXIT0；独立原exit收据functional-sequence-58.json | `e326ba5b0d2913fbbf9246c4a5fc7673b78e49280cb4427bc8d18fad5cdd78e9` |
+| `P test:p2-restore` | 原完整入口EXIT0；独立原exit收据functional-sequence-58.json | `632c9a13430d59971422e90ad4c75e19f85665aeda2d71d78b5a5945830de09f` |
+| `P test:p2-package` | 原完整入口EXIT0；独立原exit收据functional-sequence-58.json | `2e70c1ea48b314b9b0e07e748c1576b0e1dba799d674f7b8f941d1d169842a53` |
+| `P test:p2-diagnostics` | 原完整入口EXIT0；独立原exit收据functional-sequence-58.json | `5a02f4a14cd91ccd344630d5359287e67a22754bdf33d3dc2fdcaac2105a9809` |
+| `P check:p1-global-invariants` | 28静态合同、145 adverse文件、572+17实际mutant全部KILLED且恢复；1069生产文件/5180边/SCC0 | `eab6ce09a6bf88d4e6f4424b1d80b2cf2db5ad9fd7476ac54a0feaac78332059` |
+
+Core coverage为81.59/73.81/79.37/85.01；Control Center为68.28/64.84/62.75/71.05（statements/branches/functions/lines）。restore分类当前0001—0059、213表或view、306所属index/trigger，与分类SHA-256 `be7eefb279bb633e60320694c261becac8abf8accfcc521bf11977a35e411aa7`一致。P6记录继承与standing/Mac scope关联48合同PASS。
+
+完整性能入口仍在运行，随后才提交07并同步manifest/standing，再执行精确候选Mac九单元。12活跃容量为UNVERIFIED；真实L1/L2/L3、20%效率收益及14自然日/100独立任务EVIDENCE_UNAVAILABLE，Windows本机按用户许可省略。
+
+
+上下文59按§16.2/16.3补齐最终治理输入冻结：07最初开片蓝图为B8 `63acc07bdad6d767bf02ec9cf1f20301e738b09c`；此前已记录的性能范围澄清现在先独立提交为`2b131a6b37258def7edf5ebc1ae3cf7ab96a8c71`（parent B8）。最终07回执的blueprint_input_commit绑定该已提交澄清输入，产品parent仍是C7。此文档commit只同步设计§19.2/计划§13.3、12容量UNVERIFIED和三处当前入口由05更正06；活动slice/schema/Connector及P5历史不变。337完整checksum及diff --check均EXIT0，蓝图工作树干净，日志`/tmp/sapilume-p6-07-blueprint-clarification-integrity-59.log`。原测试行为源码未变，完整性能入口仍在持续运行；没有用新文档代签任何性能或平台结果。
+
+
+原根test:performance首轮EXIT1，日志performance-final-59：大数据备份、Source完整3+1分支、Context、三空间投影均通过；Hive冷/热/高扇出延迟/RSS/lag/响应字节全部达标，原canonical owner digest前后对账失败（6个观察摘要变化）。该入口保持FAIL，不把既通过叶拼成根PASS。按用户“先查齐再修”要求，当前串行执行跳过的Hive incremental和其余11个原性能入口；原独立exit和日志收据为`/tmp/sapilume-p6-07-performance-remaining-59.json`。未改产品源码/阈值/夹具，收齐后再归因批修并重新完整根入口。
+
+
+性能剩余分母收集中：Hive incremental完整通过；原P1-global:web七项收齐6PASS/1FAIL，P6真实1000问题/执行UI、键盘、axe和Chrome200%/400%全部通过（list p95 865.51ms/detail50.29ms/最大响应12288 bytes/longtask0），P4旧Off文案在当前Arrange only badge中不存在。P2 consolidation/hybrid/quality/evidence-answer/agents完整入口均通过。P3七项为6PASS/1FAIL（首个Context UNAVAILABLE），P4两项均FAIL（evaluation work缺失、facts21000而非60000），P5标准性能FAIL（review opportunities0而非500）；这些原失败和被硬断言阻止的后续子入口均保留，未缩分母、未改阈值。P6与P2平台可靠性仍在串行执行；待所有可独立子入口收齐后统一诊断批修。Hive夹具在摘要后继续收敛仅是待验证线索，未认定根因。
+
+上下文60完整重读P6当前设计与施工（冻结输入2b131a6），相关全文复核计数重新起算。原剩余12个性能入口已全部结算为8 PASS/4 FAIL；加首轮Hive为5类故障、6个断言，所有原exit保存在performance-remaining-59.json。原P6 Core/browser和原P2平台可靠性完整通过；被P5首断言挡住的原Web corpus另完整执行EXIT0，不将这些叶结果拼为根PASS。
+
+Hive的3节点实际Core启动复现确认：冻结前digest一致，启动后仅cg_owner_state.history_episode_after_rowid从0变null，canonical内容未变；临时诊断日志performance-diagnostics-59保存前后真实行，该临时测试已删除。夹具改为通过原CG历史store完成空历史扫描后冻结，摘要仍对账全部12 canonical表，不排除游标或改断言。
+
+P3的真实commit诊断为ContextIndexStale：旧p3-performance字符串无法满足已上线context-request-v2依赖绑定；夹具改用唯一contextRequestIdentity和实际repository.cacheBinding，不放松owner重检。P4训练缺exact USER查询Source，复用已在实际owner测试通过的source-bound原生capture/helper；界面性能改断言当前可见Arrange only badge。P5原反馈为counterexample/affirmation及已知任务结果，当前合同不会仅据这些事实生成500待问机会；容量夹具通过SE保存500真实合成条件变化挑战，再由CG observeMaterialChallenge创建500机会，保留原1000标准/500信号/成熟度分母，不直接seed复盘投影。
+
+P4大规模关联仍要求1000 Run/3000交付/60000 exact认知关联及2200输出预算。原renderer重复JSON STANDING和完整UUID造成必要正文预算不足；同一renderer改为紧凑STANDING和UUID短引用，typed Pack/持久化仍保留完整revision。版本升至global-context-v5，原cache/evaluation依赖自动失效，不继承旧正文资格。真实模型夹具使用20条简短独立Blue事实，原模型/REMEMBER/selector/renderer链及预算保持。全部根因收齐后集中修复，当前执行完整相关Context和三个受影响Core性能文件，未先记PASS。
+
+
+### 上下文61：完整性能失败收齐与关联复验
+
+P4大规模fixture保留独立`Blue`查询词，短summary为`B`；原P4完整两项EXIT0，日志`p4-performance-final-61`，原1000 Run/3000交付/60000认知关联、2200输出预算保持。原P3完整七项也在本轮独立入口全部通过。
+
+普通根性能入口`/tmp/sapilume-p6-07-performance-final-61.log`为EXIT1：Source完整3+1分支收齐，32并发精确引用p95为108.818417ms超过100ms；其余quote指标、导入、索引、投影及cascade通过。原门槛未改。随后14个完整原入口收齐为12 PASS/2 FAIL，收据`performance-remaining-61.json`：Context旧STANDING文本断言及P2 portable archive RSS 569016320 bytes超标。Hive全部owner digest与增量、七项浏览器、P2五Core、P3/P4/P5/P6完整入口均通过。
+
+Context旧文本改为当前`time=STANDING`，后继硬编码9项也更新为当前同一语料实际可容纳10项；硬maxItems20/2200字节、concurrency/deadline/atomic commit/RSS原分母不变。原完整文件最终EXIT0，日志`context-performance-repair-final-61`。前两次FAIL保持。
+
+Source诊断用真实300000 owner corpus及原32并发、3 warmup/30 group，在实际Core子进程采集CPU profile；热点为现役认知状态转换与投影持久化，目前未确认新增Source源码缺陷。CPU证据`/tmp/sapilume-p6-07-source-quote-cpu-61.cpuprofile`，诊断日志`source-quote-diagnostic-61`，临时测试已删除；诊断不代签普通根性能。
+
+Archive分段观测使用同一现役coordinator及原1000 Source/64KiB、一次真实archive往返、3 warmup/30 preview-cancel，保持原阈值和整个生命周期RSS采样。加载owner后RSS221331456，archive前244219904，完成archive363200512，样本25后467009536，整个诊断peak489652224；全部原断言通过，日志`portable-rss-diagnostic-61`。此前同代码普通入口PASS的peak为510427136，本轮普通FAIL的569016320仍保持FAIL，未把资源差异认定为已确认产品缺陷。临时脚本已删除。
+
+被portable首错挡住的四个原平台性能子门另完整执行，lifecycle/restore/package/diagnostics全部EXIT0，收据`performance-remaining-platform-61.json`。这些叶结果不拼为根PASS；下一步普通原根性能完整复验，之后才做当前renderer覆盖率/相关adverse复验及候选、精确Mac平台冻结。07仍未签完成。
+
+### 恢复闭合：Source 并发性能根因与相关门禁同步
+
+用户暂停前，普通完整性能复验 `performance-final-recheck-61` 的 Source 并发引用 p95 为101.571208ms，超过原100ms；Source前三项为2 PASS/1 FAIL，随后cascade因用户暂停被中断，根入口EXIT130。该结果不记PASS。用户随后授权继续P6-07闭合并明确Windows验证暂缓。
+
+使用真实300000 Source、同一Core HTTP链、3 warmup/30组/32并发建立可复用诊断语料。补回原四条边界请求后p95约88.5—92.4ms；SQL计时、缓存命中、同连接集中写入和临时工作区单变量对照定位到SQLite默认磁盘临时工作区成本。JSON插入改直接参数插入无收益，实验已撤销；缓存未失效，也没有临时触发器。仅改临时工作区为MEMORY后，三次p95为54.168750/53.590667/54.666375ms，RSS增量约28—32MiB。诊断日志分别为`quote-probes-63`、`quote-sql-63`、`quote-direct-insert-63`、`quote-statement-63`、`quote-live-63`、`quote-groups-63`和`quote-temp-store-63`，均位于`/tmp/sapilume-p6-07-`前缀下；诊断不代签完整根入口。
+
+正式修正位于唯一SQLite writer初始化：设置并验证MEMORY临时工作区，删除Windows writer重复设置。WAL/FULL同步与原事务owner保持，嵌套事务失败回滚及重启持久化由现役完整性测试验证。正式代码上同一诊断请求链p95为54.424916/54.686791/53.873583ms，原延迟/RSS/lag/字节门槛均通过，日志`quote-owner-fix-63`。临时测试与source-core-process计时改动已删除，未新增生产旁路。
+
+关联七文件首次99 PASS/1 FAIL/14条件skip；唯一失败是旧静态门仍要求在冻结Hive摘要后收敛质量。已收齐该规则的架构测试、P1 invariant、fixture及adverse引用，统一要求质量和历史游标先收敛、再冻结摘要，防止恢复此前owner digest漂移。两文件复验45 PASS/3条件skip，日志`sqlite-focused-recheck-63`；P1完整静态合同28 PASS；两个受影响P2 adverse及三个P6 M08 adverse均KILLED且恢复，日志`related-adverse-63`。当前开始整仓覆盖率、类型/质量及原完整性能退出，尚未签P6-07完成或Mac平台通过。
+
+本轮全局静态检查另检出旧Context夹具的9项计数投影；已在原invariant及其测试输入处同步为当前2200预算实际容纳的10项，20项硬上限、2200字节及原延迟/RSS阈值均未改。多余空行格式问题同时修正。`static-final-recheck-63`、`static-contracts-final-63`（28项）、`types-final-63`、`quality-final-recheck-63`全部EXIT0；初次失败日志保留。Windows仍按用户最新要求暂缓。
+
+
+### 当前完整覆盖门发现的案例独立性缺陷
+
+`/tmp/sapilume-p6-07-coverage-final-63.log` 原入口 EXIT1，Core为3176 PASS/1 FAIL/436条件skip；唯一失败是训练反馈中存在与隐藏case完全相同的输入，不能记成全量通过。独立最小复现固定seed41的CONFIRMATION与seed53的TRAINING产生同一个INCOMPARABLE输入，旧root_group_id只用seed/序号，不能识别内容重合。
+
+修复原EV案例生成器：以底层输入规范内容的SHA256作为root group，同内容跨seed/比较变形保持固定split；每例最多128次有界抽样，失败明确报错，不递归或无限重试。仍保持8训练/20验证/10确认、四family和两个未见条件，不改oracle/统计阈值。现役EV repository按已有dataset/root索引检查已登记身份，生成前排除；不新增表、第二身份账本或生产内容副本。普通及比较生成器版本升级V2，旧生成路径删除。
+
+首次相关门25 PASS/1 FAIL揭示旧111协议清理fixture默认不同seed必然不同group；按现役repository身份读口生成真正新组后，四文件26 PASS，包含跨seed固定反例、完整三候选真实反馈及111协议清理/保留3330已消费身份。日志`/tmp/sapilume-p6-07-case-split-64.log`与`case-split-recheck-64.log`保留失败和复验。完整coverage已从原根入口重新开始，结果尚待结算。当前完整P6设计788行和实施计划748行已再次全部阅读，相关全文复核计数重新起算。
+
+
+生成器升级后，现役protocol reader对已冻结但不再支持的生成器返回不可执行，而不抛出schema解析异常或重写历史正文；独立repository七测试通过（`protocol-history-64`），旧V1仅保留在历史输入反例，不保留生产生成分支。此reader收口发生在完整coverage运行期间；后续以该owner的最终覆盖率复验补齐，不能将旧dist的结果冒充新分支已测。源码质量、类型与静态门本轮初次均EXIT0（`quality-final-64`、`types-final-64`、`static-final-64`）。
+
+
+本轮相关adverse原入口全部通过：`capability-adverse-64`四项（M05两变体、M06、M09）及`learning-adverse-64`的M10均由指定行为断言KILLED，全部targetRestored=true。原全589项完整结果保持在`invariants-final-58`，没有扩大mutant集合或把编译错误记成检出。
+
+
+`coverage-final-64`完整Core为3178 PASS/1 FAIL/436条件skip、根EXIT1：唯一失败是运行中加入的旧生成器历史反例仍命中开始时已构建/缓存的parse reader，源码位置已是safeParse；单独最新源码七测试PASS不能覆盖本次根失败。全部其余Core场景含原三候选反馈隔离均通过。停止在全量门期间修改行为；先完成fresh build与尚未解决的性能分母，最后再完整覆盖率退出，不拼接此失败根为PASS。
+
+
+### 便携归档内存分配根修
+
+fresh build后的原`test:performance:p2-portable`仍EXIT1：peak RSS540262400超过536870912，日志`portable-final-64`。锁定语料仍为1000 Source/64KiB、一次完整writer/独立reader往返、3 warmup/30 preview-cancel；prewire的原30次scrypt及1GiB/8GiB流式门通过。临时分段内存与V8分配采样定位到重复preview的SCJ1排序/中间数组字符串及ASCII别名排序Buffer分配；没有将诊断PASS冒充普通入口，也没有调GC、降低密码学参数或放宽512MiB。
+
+原SCJ1序列化删除map/join中间数组，保留原Unicode/数字/深度/循环校验；原别名排序直接比较其base64url ASCII，不为每个比较创建Buffer。采样分配由1971391144降至1681018208字节，首轮普通门仍546095104、EXIT1（`portable-owner-fix-64`）。进一步在原portable-owner-records将两个重复的固定7字段envelope序列化收为唯一固定SCJ1顺序函数，任意正文和每个动态字段仍经原SCJ1校验；删除重复外层排序，不建缓存/第二格式writer。四个关联文件19测试通过，包含独立SAPPA01向量双向字节一致及错误口令、变异、乱序、拼接、截断与尾随数据拒绝。
+
+最终原便携性能入口EXIT0（`/tmp/sapilume-p6-07-portable-envelope-final-64.log`）：peak RSS528482304，archive往返1070.585917ms，cut preparation p95 50.757250ms，drain p95 0.003375ms；全部原阈值保持。临时性能脚本/采样instrumentation已恢复，原脚本git diff零。性能根入口及最终全量覆盖率尚待完成；不将该叶PASS写作根PASS。
+
+
+固定envelope复核补齐外层深度反例：body单独序列化会把总深度少计一层，先以254/255层的边界反例取得FAIL，再让body连同其一层envelope由原SCJ1序列化；所有动态字段仍用原函数，深度上限不扩大。最终相关四文件20 PASS，且逐条将owner记录字节与原完整canonicalJsonScj1 envelope比较。日志`portable-envelope-depth-before-64`、`portable-envelope-final-focused-64`。同时间仍在执行的便携功能门读到修复前版本，276 PASS/1 FAIL/40条件skip，唯一失败正是该新深度反例，原失败记录保留；最终代码现在冻结，完整便携功能门fresh build复验后才进入全性能/全覆盖率。
+
+最终便携功能原入口 `portable-functional-recheck-64` EXIT0：34文件277 PASS/40条件skip，八个原adverse全部KILLED且恢复。并行类型检查碰到构建正在重建dist，源码质量检出固定envelope一行275字符超过160；整理该行后停止并行构建与类型检查。顺序原入口 `types-recheck-65`、`quality-recheck-65`、锁定运行时 `static-recheck-65` 全部EXIT0，`git diff --check`通过。随后冻结生产代码和测试，启动完整原性能入口 `performance-final-65`；本段不预先签该运行结果。
+
+`performance-final-65` 最终EXIT1：此前的备份、Source（冷/热导入、300k引用/投影、级联）、Context、projection、Hive及增量、全部七项Web、P2认知/检索/质量/证据/Agent、P3七项、P4两项、P5完整Core/Web、P6 Core/Web均通过；末段portable RSS为573276160，超过536870912。失败根保持FAIL，后面的平台子门未被该次根执行。
+
+分配采样中的SCJ1排序仍占显著成本，现役序列化器对已按SCJ1顺序构造的ASCII键直接遍历；未排序ASCII与非ASCII仍按原规则排序，删除已排序对象的冗余sort。四文件20项关联测试通过，原`test:performance:p2-portable`入口 `scj1-order-performance-65` EXIT0，peak530628608，preparation p95 49.855958ms。为核验前次波动，预先固定三次独立进程原便携性能脚本，`portable-stability-65-1/2/3`全部EXIT0，peak488292352/521863168/472956928；阈值、语料、密码学参数与GC均未改。该三次为稳定性补证，不拼接为根PASS。生产代码和测试再次冻结，顺序启动完整coverage、types、quality、static和原完整performance复验。
+
+最终整仓 `coverage-final-65` 原入口EXIT0：十包共4063 PASS/486条件skip；Core460文件3180 PASS/436条件skip，Control Center101文件600 PASS；33个关键可执行owner覆盖门通过。运行期间生产代码和测试保持不变，旧生成器历史与新SCJ1分支均纳入同一完整退出。后续 `types-final-65`、`quality-final-65`、锁定运行时 `static-final-65` 均EXIT0。原完整性能已以 `performance-final-recheck-65` 开始，尚未结算。
+
+## P6-07 本地工程闭合（2026-10-03）
+
+最终原始完整 `test:performance` 入口 `performance-final-recheck-65` EXIT0。它从备份大语料开始，顺序覆盖全部P1—P6 Core/Web及P2平台可靠性性能子门，不拼接前次失败根。便携归档peak RSS529547264 bytes、准备p95 49.629125ms、完整往返1069.954875ms，均通过未修改的原阈值。此后只整理事实和当前投影，生产源码与测试保持该通过版本。
+
+输入产品parent `181e442ff5f5c95e4b9424fe1454187ba7528133`，最终蓝图输入 `2b131a6b37258def7edf5ebc1ae3cf7ab96a8c71`。P6-00—07本地工程现已完成，活动migration0001—0059、Connector16。以下最新完整退出替代前文对应进行中状态，前次失败和修复过程保留。
+
+| 最终入口 | 结果 | 日志SHA-256 |
+|---|---|---|
+| `P test:coverage` | 十包4063 PASS/486条件skip；33关键owner覆盖门PASS | `a6d112bba543f98d80d6406567156ea2a6f1f30faf57c6db97a9476e050aa1d8` |
+| `P test:performance` | 完整原根EXIT0，所有原Core/Web/平台可靠性性能子门通过 | `5e08f1d8c1a2de81becacb159b7515ce3c8b13103e61fdf165bc17a8c86f4a11` |
+| `P typecheck` | 十包及E2E严格类型EXIT0 | `38b6faa9805763fed9fb49d1a918fafeca21b07999feb38cf1823c8fb0259c9d` |
+| `P check:source-quality` | format/lint/源码质量原阈值EXIT0 | `8ae17476b3e47e9a9844117f1b11d33c0ba690447a8d0821ff945803b2a581a0` |
+| 锁定运行时全局静态检查 | 现役源码/Schema/import graph EXIT0 | `46323a49adcd6615748246fbfe1164b4c19f5e8767fb4274aff6ee58fc691bbc` |
+
+完整根test、E2E、五个P2功能门和589项变异门的独立通过回执见前文最终工程门表；其后受影响的便携功能/八变异、SQLite/Context静态合同、M05/M06/M08/M09/M10均按上文复验，最终完整coverage覆盖全部最新workspace测试。没有复用旧失败根或以条件skip冒充实际平台。后续精确Mac入口再次执行完整127项浏览器分母及其余八单元。
+
+删除清单D01—D18与T01—T12/V01—V20映射见本记录各片及07交付映射；新增的案例生成器V2替代旧生产V1，旧版本仅作历史拒绝反例；Windows重复SQLite设置、重复便携envelope序列化及多余排序已在原owner删除。临时采样/诊断脚本不进入源码，差异检查通过。
+
+本地工程闭合不改变独立证据状态：Mac精确平台待执行；Windows x64按用户2026-10-03最新要求暂缓；12活跃容量UNVERIFIED；真实模型L1/L2/L3、20%实际效率收益与14自然日/100任务持续使用EVIDENCE_UNAVAILABLE。当前声明的性能语料只有首域一个实际合格活跃能力。未执行push、用户环境cutover、release或实际reset。

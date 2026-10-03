@@ -3,9 +3,9 @@ import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync } fr
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
-import { authorizeMacosRealExecution, buildMacosRealPlan, verifyMacosAgentVersion } from './macos-real-scope.mjs';
+import { assertMacosPlatformCandidate, authorizeMacosRealExecution, buildMacosRealPlan, verifyMacosAgentVersion } from './macos-real-scope.mjs';
 import { inspectBlueprintRoot } from './p2-standing-blueprint-root.mjs';
-import { p5DocumentationDescendant } from './p5-standing-consistency-lib.mjs';
+import { productDocumentationDescendant } from './p5-standing-consistency-lib.mjs';
 import { approvedRegularArtifact } from './node-toolchain-archive.mjs';
 import { NODE_HEADERS_ARTIFACT, nodeArtifactFor } from './node-toolchain-contract.mjs';
 
@@ -58,7 +58,9 @@ function productCheckout(root) {
 }
 
 function assertExactRepositories(plan, blueprintRoot) {
-  if (!p5DocumentationDescendant(productCheckout(plan.repositoryRoot), plan.productCommit)) {
+  const manifest = JSON.parse(readFileSync(resolve(blueprintRoot, 'manifest.json'), 'utf8'));
+  const executionRecordPath = manifest.status?.p6_execution === undefined ? 'docs/p5-execution-record.md' : manifest.status.p6_execution.productExecutionRecord;
+  if (!productDocumentationDescendant(productCheckout(plan.repositoryRoot), plan.productCommit, executionRecordPath)) {
     throw new Error('MACOS_REAL_SCOPE_INVALID: repository HEAD is not the reviewed candidate or its append-only documentation successor');
   }
   if (gitOutput(plan.repositoryRoot, ['status', '--porcelain=v1', '--untracked-files=all']) !== '') {
@@ -70,15 +72,7 @@ function assertExactRepositories(plan, blueprintRoot) {
   ) {
     throw new Error('MACOS_REAL_SCOPE_INVALID: blueprint input is not an exact clean checkout');
   }
-  const manifest = JSON.parse(readFileSync(resolve(blueprintRoot, 'manifest.json'), 'utf8'));
-  const candidate = manifest.status?.p5_execution?.p5_09_tracks?.platform;
-  if (
-    manifest.status?.current_product_head !== plan.productCommit ||
-    candidate?.tested_product_commit !== plan.productCommit ||
-    candidate?.tested_product_tree !== gitOutput(plan.repositoryRoot, ['rev-parse', `${plan.productCommit}^{tree}`])
-  ) {
-    throw new Error('MACOS_REAL_SCOPE_INVALID: product SHA is not the P5-09 platform candidate in the blueprint');
-  }
+  assertMacosPlatformCandidate(manifest, plan.productCommit, gitOutput(plan.repositoryRoot, ['rev-parse', `${plan.productCommit}^{tree}`]));
 }
 
 function assertNativeInstallations(plan) {

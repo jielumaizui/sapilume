@@ -36,7 +36,7 @@ describe('shared connector contracts', () => {
     expect(first).toMatch(/^[0-9a-f]{64}$/u);
     expect(first).toBe(agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'hook' }));
     expect(first).not.toBe(agentConnectorCapabilityFingerprint({ agentType: 'cline', surfaceId: 'hook' }));
-    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(15);
+    expect(AGENT_CONNECTOR_CONTRACT_VERSION).toBe(16);
   });
 
   it('owns the exact two successful connector event acceptance outcomes', () => {

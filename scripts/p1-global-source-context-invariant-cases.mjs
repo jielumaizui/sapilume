@@ -543,9 +543,11 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
       'UPDATE sl_schema_metadata SET schema_version = 23;',
     ].join('\n'),
     'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts': 'modelPurposesForProfileRole(profile.role);',
-    'apps/core/src/application/model-profiles.ts': 'EMBEDDING_INDEX_MODEL_PURPOSE, EMBEDDING_QUERY_MODEL_PURPOSE;',
+    'apps/core/src/modules/user-control/model-purpose-catalog.ts':
+      "EMBEDDING_INDEX: { owner: 'CT', roles: ['EMBEDDING'] }; EMBEDDING_QUERY: { owner: 'CT', roles: ['EMBEDDING'] };",
     'apps/core/src/modules/context/embedding-query-stage.ts': [
       'const purpose = EMBEDDING_QUERY_MODEL_PURPOSE;',
+      'freezeModelInputPermissions(); modelInputPermissionsCurrent();',
       'this.sameAccess(admission);',
       'this.sameAccess(admission);',
       'sameVectorAdmission(current, admission);',
@@ -615,6 +617,15 @@ test('P2-02D hybrid mutations fail for eligibility, Query fence, trace and scale
   ].replace('this.sameAccess(admission);\n', '');
   assert.equal(hybrid(noPostEgressFence).exactQueryGrant, false);
 
+  for (const marker of ['freezeModelInputPermissions', 'modelInputPermissionsCurrent']) {
+    const noSourceFence = fixture();
+    noSourceFence['apps/core/src/modules/context/embedding-query-stage.ts'] = noSourceFence['apps/core/src/modules/context/embedding-query-stage.ts'].replace(
+      marker,
+      'removed',
+    );
+    assert.equal(hybrid(noSourceFence).exactQueryGrant, false);
+  }
+
   const noTraceOwner = fixture();
   noTraceOwner['apps/core/src/adapters/sqlite/context-repository.ts'] = 'retrievalEligibilityPredicate(true);';
   assert.equal(hybrid(noTraceOwner).traceAndDegradation, false);
@@ -640,7 +651,7 @@ test('P2-04B reranker mutations fail for exact grant, eligibility fences, canoni
       'UPDATE sl_schema_metadata SET schema_version = 24;',
     ].join('\n'),
     'apps/core/src/modules/context/reranker-stage.ts': [
-      'exactEligibleDataUseGrant(eligibility);',
+      'freezeModelInputPermissions(); modelInputPermissionsCurrent(); expected.inputPermissions.every();',
       'this.recheck(input.recheckEligibility);',
       'this.recheck(input.recheckEligibility);',
       'canonicalJson({ candidateDigest });',
@@ -679,6 +690,13 @@ test('P2-04B reranker mutations fail for exact grant, eligibility fences, canoni
     '',
   );
   assert.equal(reranker(noSecondFence).exactGrantAndEligibilityFence, false);
+
+  const noInputScope = fixture();
+  noInputScope['apps/core/src/modules/context/reranker-stage.ts'] = noInputScope['apps/core/src/modules/context/reranker-stage.ts'].replace(
+    'expected.inputPermissions.every()',
+    '',
+  );
+  assert.equal(reranker(noInputScope).exactGrantAndEligibilityFence, false);
 
   const fullSnapshotRecheck = fixture();
   fullSnapshotRecheck['apps/core/src/modules/context/worker/context-worker-protocol.ts'] += '\nselectedAtMs: z.number();';
@@ -722,7 +740,7 @@ function completedModelFixture() {
       'UPDATE sl_schema_metadata SET schema_version = 24;',
     ].join('\n'),
     'apps/core/src/modules/context/reranker-stage.ts': [
-      'exactEligibleDataUseGrant(eligibility);',
+      'freezeModelInputPermissions(); modelInputPermissionsCurrent(); expected.inputPermissions.every();',
       'this.recheck(input.recheckEligibility);',
       'this.recheck(input.recheckEligibility);',
       'canonicalJson({ candidateDigest });',
@@ -763,18 +781,20 @@ test('model settings analysis follows the split copy owner and submitted profile
       "app.get('/api/v1/model-profiles'",
       'vector-index/rebuild',
     ].join('\n'),
-    'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts':
+    'apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts': 'assertModelProcessingProfile(options.userControl.listCognitionModelProfiles(), scope);',
+    'apps/core/src/application/model-processing-authorization.ts':
       'modelDestinationFingerprint(profile.destination); modelPurposesForProfileRole(profile.role);',
-    'apps/core/src/application/model-profiles.ts':
-      'EMBEDDING_INDEX_MODEL_PURPOSE; JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE; RERANKER: [RERANK_MODEL_PURPOSE];',
-    'apps/control-center/src/api/user-control-client.ts': 'modelProfilesOverview(); saveModelProfile();',
+    'apps/core/src/application/model-profiles.ts': 'modelPurposesForProfileRole(profile.role);',
+    'apps/core/src/modules/user-control/model-purpose-catalog.ts':
+      "JUDGMENT_STANDARD_EXTRACTION: { owner: 'CG', roles: ['LLM'] }; EMBEDDING_INDEX: { owner: 'CT', roles: ['EMBEDDING'] }; RERANK: { owner: 'CT', roles: ['RERANKER'] };",
+    'apps/control-center/src/api/model-profile-client.ts': 'modelProfilesOverview(); saveModelProfile();',
     'apps/control-center/src/features/settings/SettingsPage.tsx': '<ModelRolesPanel />',
     'apps/control-center/src/features/settings/ModelRolesPanel.tsx': '<ModelProfileCard role="EMBEDDING" /><ModelProfileCard role="RERANKER" />',
     'apps/control-center/src/features/settings/ModelProfileCard.tsx': [
       'destination.host',
       'REMOTE_GRANTS[role].some',
       'modelRole: role',
-      "type Purpose = 'EVIDENCE_ANSWER' | 'JUDGMENT_STANDARD_EXTRACTION' | 'EMBEDDING_INDEX' | 'EMBEDDING_QUERY';",
+      "purpose: 'JUDGMENT_STANDARD_EXTRACTION'; purpose: 'EMBEDDING_INDEX'; purpose: 'EMBEDDING_QUERY';",
       'modelPurpose: purpose',
       'destinationFingerprint: submitted.profile.destinationFingerprint',
       "rebuildVectorIndex(); vectorStatus?.readiness !== 'BUILDING'; settingsEmbeddingVectorFailure;",
@@ -802,11 +822,18 @@ test('model settings analysis follows the split copy owner and submitted profile
   assert.equal(contract(mixedProfileSnapshot).modelDataUseContract.httpWeb, false);
 
   const missingJudgmentPurpose = fixture();
-  missingJudgmentPurpose['apps/core/src/application/model-profiles.ts'] = missingJudgmentPurpose['apps/core/src/application/model-profiles.ts'].replace(
-    'JUDGMENT_STANDARD_EXTRACTION_MODEL_PURPOSE; ',
-    '',
-  );
+  missingJudgmentPurpose['apps/core/src/modules/user-control/model-purpose-catalog.ts'] = missingJudgmentPurpose[
+    'apps/core/src/modules/user-control/model-purpose-catalog.ts'
+  ].replace("JUDGMENT_STANDARD_EXTRACTION: { owner: 'CG', roles: ['LLM'] }; ", '');
   assert.equal(contract(missingJudgmentPurpose).modelDataUseContract.httpWeb, false);
+
+  const noHttpAuthorization = fixture();
+  noHttpAuthorization['apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts'] = '';
+  assert.equal(contract(noHttpAuthorization).modelDataUseContract.httpWeb, false);
+
+  const noCurrentProfilePurpose = fixture();
+  noCurrentProfilePurpose['apps/core/src/application/model-processing-authorization.ts'] = 'modelDestinationFingerprint(profile.destination);';
+  assert.equal(contract(noCurrentProfilePurpose).modelDataUseContract.httpWeb, false);
 });
 
 function modelContractFailures(files, maximumMigrationVersion = 32) {

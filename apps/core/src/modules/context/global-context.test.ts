@@ -1018,6 +1018,17 @@ describe('global Context owner', () => {
     const { database, context, setRevisions } = harness();
     setRevisions([revision('deletion-cut')]);
     const prepared = await context.prepare(request({ deletionGenerationObserved: 7 }));
+    const repository = new SqliteContextRepository(database);
+    expect(repository.finalRecheck(prepared, prepared.evaluatedAtMs)).toBe('OK');
+    expect(
+      repository.finalRecheck(
+        {
+          ...prepared,
+          retrievalTrace: { ...prepared.retrievalTrace, deletionGeneration: prepared.retrievalTrace.deletionGeneration + 1 },
+        },
+        prepared.evaluatedAtMs,
+      ),
+    ).toBe('INDEX_STALE');
     database.run(
       `UPDATE dl_owner_generation_watermarks SET deletion_generation = 1
        WHERE metadata_id = 1`,

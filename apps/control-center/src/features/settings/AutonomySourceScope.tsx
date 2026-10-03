@@ -17,15 +17,17 @@ export function AutonomySourceScope({
   readonly disabled: boolean;
 }) {
   const [page, setPage] = useState<SourceLibraryResponse | null>(null);
-  const [cursor, setCursor] = useState<string | undefined>();
+  const [request, setRequest] = useState<{ readonly cursor: string | undefined }>({ cursor: undefined });
   const [error, setError] = useState<unknown>(null);
+  const cursor = request.cursor;
   const selected = value.kind === 'SOURCE_SET' ? value.sourceIds : [];
   const all = value.kind === 'ALL_CURRENT_AND_FUTURE';
   useEffect(() => {
     if (all) return;
     const controller = new AbortController();
     setPage(null);
-    void sourcesClient.sources({ limit: 20, cursor }, controller.signal).then(
+    setError(null);
+    void sourcesClient.sources({ limit: 20, cursor: request.cursor }, controller.signal).then(
       (next) => {
         if (!controller.signal.aborted) {
           setPage(next);
@@ -37,7 +39,7 @@ export function AutonomySourceScope({
       },
     );
     return () => controller.abort();
-  }, [all, cursor]);
+  }, [all, request]);
   return (
     <fieldset disabled={disabled}>
       <legend>{locale === 'zh' ? '可处理的材料' : 'Materials to process'}</legend>
@@ -71,13 +73,20 @@ export function AutonomySourceScope({
               </label>
             ))}
           <p>{locale === 'zh' ? `已选 ${selected.length} 个来源` : `${selected.length} Sources selected`}</p>
-          <button type="button" disabled={cursor === undefined} onClick={() => setCursor(undefined)}>
+          <button type="button" disabled={cursor === undefined} onClick={() => setRequest({ cursor: undefined })}>
             {locale === 'zh' ? '首页' : 'First page'}
           </button>
-          <button type="button" disabled={page?.nextCursor == null} onClick={() => setCursor(page!.nextCursor!)}>
+          <button type="button" disabled={page?.nextCursor == null} onClick={() => setRequest({ cursor: page!.nextCursor! })}>
             {locale === 'zh' ? '下一页' : 'Next page'}
           </button>
-          {error === null ? null : <p role="alert">{commandErrorText(error, locale)}</p>}
+          {error === null ? null : (
+            <>
+              <p role="alert">{commandErrorText(error, locale)}</p>
+              <button type="button" onClick={() => setRequest({ cursor })}>
+                {locale === 'zh' ? '重试材料列表' : 'Retry materials'}
+              </button>
+            </>
+          )}
         </>
       )}
     </fieldset>

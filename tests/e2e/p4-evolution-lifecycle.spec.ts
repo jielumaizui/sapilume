@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { openControlCenter } from '../../apps/core/dist/composition/control-center-launcher.js';
 import { startCore } from '../../apps/core/dist/composition/root.js';
-import { selectContextLines } from '../../apps/core/dist/modules/context/context-policy-selection.js';
+import { droppedContextRevision, requestSourceBoundContext } from '../../apps/core/src/test-support/source-bound-context-fixture.js';
 import { exactDataUseScope } from '../../apps/core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../../apps/core/dist/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../../apps/core/dist/platform/platform-adapter.js';
@@ -140,7 +140,8 @@ test('judges and approves a real Context candidate in the browser, then the next
     });
     for (let index = 0; index < 12; index += 1) {
       const turnId = `p4-browser-turn-${index}`;
-      const delivery = await core.stack.agentRuntime.requestContextForRun(
+      const delivery = await requestSourceBoundContext(
+        core,
         {
           turnId,
           nativeTurnId: turnId,
@@ -158,32 +159,12 @@ test('judges and approves a real Context candidate in the browser, then the next
         () => 'ALLOWED',
       );
       if ('transient' in delivery || delivery.delivery.outcome !== 'PREPARED') throw new Error('real Context delivery failed');
-      const pack = core.stack.db.get<{ pack_id: string; metadata_json: string }>(
-        `SELECT pack.pack_id, frame.metadata_json FROM ct_context_packs AS pack
-         JOIN ct_context_selection_frames AS frame ON frame.pack_id = pack.pack_id
-         WHERE pack.run_id = ? ORDER BY pack.created_at_ms DESC LIMIT 1`,
+      const pack = core.stack.db.get<{ pack_id: string }>(
+        'SELECT pack_id FROM ct_context_packs WHERE run_id = ? ORDER BY created_at_ms DESC LIMIT 1',
         delivery.record.runId,
       );
       if (pack === undefined) throw new Error('real Context frame missing');
-      const frame = JSON.parse(pack.metadata_json) as {
-        candidates: Array<{ revisionId: string; lineChars: number; protected: boolean; selected: boolean }>;
-        maxItems: number;
-        outputBudgetChars: number;
-      };
-      const baseline = selectContextLines({
-        candidates: frame.candidates,
-        maxItems: frame.maxItems,
-        maxChars: frame.outputBudgetChars,
-        optionalBudgetPercent: 100,
-      });
-      const candidate = selectContextLines({
-        candidates: frame.candidates,
-        maxItems: frame.maxItems,
-        maxChars: frame.outputBudgetChars,
-        optionalBudgetPercent: 75,
-      });
-      const irrelevant = baseline.selectedRevisionIds.find((id) => !candidate.selectedRevisionIds.includes(id));
-      if (irrelevant === undefined) throw new Error('real Context frame has no budget contrast');
+      const irrelevant = droppedContextRevision(core, pack.pack_id, 100, 75);
       core.stack.runFeedback.record({
         userId,
         runId: delivery.record.runId,
@@ -348,7 +329,8 @@ test('judges and approves a real Context candidate in the browser, then the next
           )?.active_candidate_id,
       )
       .toBe(evaluation.candidate_id);
-    const next = await core.stack.agentRuntime.requestContextForRun(
+    const next = await requestSourceBoundContext(
+      core,
       {
         turnId: 'p4-browser-learned-turn',
         nativeTurnId: 'p4-browser-learned-turn',
@@ -368,20 +350,22 @@ test('judges and approves a real Context candidate in the browser, then the next
     expect(next.record.policyCandidateId).toBe(evaluation.candidate_id);
     expect(next.delivery.outcome).toBe('PREPARED');
     await page.getByRole('button', { name: 'Findings' }).click();
-    await page.getByRole('button', { name: 'Stop improvements' }).click();
-    await expect(page.getByText('Off', { exact: true })).toBeVisible();
-    expect(core.stack.evolution.activeContextPolicy(Date.now())).toBeNull();
-    await page.getByRole('button', { name: 'Enable local analysis' }).click();
-    await expect(page.getByText('On', { exact: true })).toBeVisible();
-    expect(core.stack.evolution.overview().policy?.state).toBe('BASELINE');
-    const resumedProgrammeRun = await core.stack.agentRuntime.requestContextForRun(
+    const modeBadge = page.locator('[aria-labelledby="improvement-programme"] [data-status-tone]');
+    await page.getByRole('combobox', { name: 'Automatic work' }).selectOption('LEARNING_PAUSED');
+    await expect(modeBadge).toHaveText('Learning paused');
+    expect(core.stack.evolution.activeContextPolicy(Date.now())?.candidateId).toBe(evaluation.candidate_id);
+    await page.getByRole('combobox', { name: 'Automatic work' }).selectOption('BOUNDED_AUTO');
+    await expect(modeBadge).toHaveText('Bounded automatic');
+    expect(core.stack.evolution.overview().policy?.state).toBe('ACTIVE');
+    const resumedProgrammeRun = await requestSourceBoundContext(
+      core,
       {
-        turnId: 'p4-browser-after-programme-restart',
-        nativeTurnId: 'p4-browser-after-programme-restart',
+        turnId: 'p4-browser-after-learning-resume',
+        nativeTurnId: 'p4-browser-after-learning-resume',
         agentRegistrationId: connection.agentRegistrationId,
         connectorInstallationId: 'p4-browser',
         agentSessionGeneration: 1,
-        nativeSessionId: 'p4-browser-after-programme-restart',
+        nativeSessionId: 'p4-browser-after-learning-resume',
         userId,
         contextPermissionGeneration: contextGrant.generation,
         deletionGenerationObserved: 0,
@@ -391,7 +375,8 @@ test('judges and approves a real Context candidate in the browser, then the next
       },
       () => 'ALLOWED',
     );
-    expect(resumedProgrammeRun.record.policyCandidateId).toBeNull();
+    expect(resumedProgrammeRun.record.policyCandidateId).toBe(evaluation.candidate_id);
+    expect(resumedProgrammeRun.delivery.outcome).toBe('PREPARED');
   } finally {
     await core.close();
     rmSync(root, { recursive: true, force: true });

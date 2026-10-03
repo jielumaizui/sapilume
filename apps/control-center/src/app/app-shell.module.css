@@ -400,3 +400,7 @@
   .search { order: 3; flex-basis: 100%; }
   .main { padding: 22px 14px 40px; }
 }
+
+@media (max-height: 480px) {
+  .topbar { position: static; }
+}

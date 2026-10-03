@@ -10,12 +10,12 @@ import { baselineReadModelPublication } from '../../composition/read-model-publi
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
-import { selectContextLines, type ContextSelectionLine } from '../../modules/context/context-policy-selection.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { freePort } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
 import { MemoryPortableInventoryJournal, MemoryPortableRelationshipIndex } from '../../test-support/portable-archive-test-support.js';
+import { droppedContextRevision, requestSourceBoundContext } from '../../test-support/source-bound-context-fixture.js';
 import { openDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { verifyBoundedEvolutionHistoryCleanup, verifyContextEvolutionContinuation } from '../../test-support/p4-context-evolution-continuation.js';
@@ -120,32 +120,6 @@ async function drainMaintenance(core: RunningCore): Promise<void> {
     },
     { timeout: 2_000, interval: 1 },
   );
-}
-
-function droppedContextRevision(core: RunningCore, packId: string, baseline: 100 | 75, candidate: 75 | 50): string {
-  const row = core.stack.db.get<{ metadata_json: string }>('SELECT metadata_json FROM ct_context_selection_frames WHERE pack_id = ?', packId);
-  if (row === undefined) throw new Error('Context frame missing from real Pack');
-  const frame = JSON.parse(row.metadata_json) as {
-    candidates: (ContextSelectionLine & { selected: boolean })[];
-    maxItems: number;
-    outputBudgetChars: number;
-  };
-  const first = selectContextLines({
-    candidates: frame.candidates,
-    maxItems: frame.maxItems,
-    maxChars: frame.outputBudgetChars,
-    optionalBudgetPercent: baseline,
-  });
-  const next = selectContextLines({
-    candidates: frame.candidates,
-    maxItems: frame.maxItems,
-    maxChars: frame.outputBudgetChars,
-    optionalBudgetPercent: candidate,
-  });
-  expect(frame.candidates.filter((item) => item.selected).map((item) => item.revisionId)).toEqual(first.selectedRevisionIds);
-  const dropped = first.selectedRevisionIds.find((revisionId) => !next.selectedRevisionIds.includes(revisionId));
-  if (dropped === undefined) throw new Error('synthetic corpus did not produce an adjacent-budget contrast');
-  return dropped;
 }
 
 describe('Run feedback owner transaction', () => {
@@ -352,7 +326,10 @@ describe('Run feedback owner transaction', () => {
       ),
     ).toEqual([
       { participant_name: 'EVOLUTION', status: 'completed', attempts: 0 },
+      { participant_name: 'EVOLUTION_CAPABILITY', status: 'completed', attempts: 0 },
       { participant_name: 'CONTEXT_PACKS', status: 'completed', attempts: 0 },
+      { participant_name: 'ACTION_EXECUTIONS', status: 'completed', attempts: 0 },
+      { participant_name: 'COGNITION_PROBLEMS', status: 'completed', attempts: 0 },
       { participant_name: 'SOURCE_CONTENT', status: 'completed', attempts: 0 },
     ]);
     expect(core.stack.evolution.summary().signalCount).toBe(0);
@@ -490,7 +467,8 @@ describe('Run feedback owner transaction', () => {
     });
     for (let index = 0; index < 12; index += 1) {
       const nativeTurnId = `p4-context-turn-${index}`;
-      const delivery = await core.stack.agentRuntime.requestContextForRun(
+      const delivery = await requestSourceBoundContext(
+        core,
         {
           turnId: nativeTurnId,
           nativeTurnId,
@@ -538,9 +516,9 @@ describe('Run feedback owner transaction', () => {
     expect(core.stack.evolution.scanFeedback(Date.now()).state).toBe('SCANNED');
     expect(core.stack.evolution.summary().signalCount).toBe(12);
     const evaluation = core.stack.db.get<{ evaluation_id: string; state: string; candidate_id: string }>(
-      'SELECT evaluation_id, state, candidate_id FROM ev_evaluations',
+      'SELECT evaluation_id, state, candidate_id, result_json FROM ev_evaluations',
     );
-    expect(evaluation).toMatchObject({ state: 'QUEUED', candidate_id: expect.any(String) });
+    expect(evaluation, JSON.stringify(evaluation)).toMatchObject({ state: 'QUEUED', candidate_id: expect.any(String) });
     const frozen = core.stack.db.all<{ split: string }>(
       'SELECT split FROM ev_evaluation_units WHERE evaluation_id = ? ORDER BY ordinal',
       evaluation!.evaluation_id,
@@ -601,7 +579,8 @@ describe('Run feedback owner transaction', () => {
     const shadowStart = { commandId: randomUUID(), candidateId: evaluation!.candidate_id, expectedBaselineRevision: 0 };
     const shadow = core.stack.evolution.startShadow(shadowStart);
     expect(core.stack.evolution.startShadow(shadowStart)).toEqual(shadow);
-    const shadowDelivery = await core.stack.agentRuntime.requestContextForRun(
+    const shadowDelivery = await requestSourceBoundContext(
+      core,
       {
         turnId: 'p4-shadow-turn',
         nativeTurnId: 'p4-shadow-turn',
@@ -730,7 +709,8 @@ describe('Run feedback owner transaction', () => {
       ),
     ).toEqual({ state: 'ACTIVE', active_evaluation_id: evaluation!.evaluation_id, active_approval_id: activated.approvalId });
     expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM uc_behavior_approvals WHERE command_id = ?', approval.commandId)?.count).toBe(1);
-    const next = await core.stack.agentRuntime.requestContextForRun(
+    const next = await requestSourceBoundContext(
+      core,
       {
         turnId: 'p4-context-learned-turn',
         nativeTurnId: 'p4-context-learned-turn',
@@ -768,7 +748,6 @@ describe('Run feedback owner transaction', () => {
       programmeId,
       firstEvaluationId: evaluation!.evaluation_id,
       activatedCandidateId: activated.candidateId,
-      droppedContextRevision,
     });
   });
 
@@ -882,7 +861,7 @@ describe('Run feedback owner transaction', () => {
     expect(core.stack.evolution.summary()).toMatchObject({ scanFailures: 3, scanErrorCode: 'SYNTHETIC_SCAN_FAILURE' });
     expect(core.stack.evolution.claimDue(Date.now() + 1_000_000, 1)).toEqual([]);
     core.stack.evolution.configure({ commandId: randomUUID(), expectedRevision: 1, mode: 'ARRANGE_ONLY' as const, remoteAttemptBudget: 0 });
-    expect(core.stack.evolution.summary()).toMatchObject({ enabled: false, scanFailures: 0 });
+    expect(core.stack.evolution.summary()).toMatchObject({ mode: 'ARRANGE_ONLY', canLearn: false, scanFailures: 0 });
   });
 
   it.each<RunFeedbackCheckpoint>(['GRANT_WRITTEN', 'SOURCE_WRITTEN', 'LINK_WRITTEN'])('rolls back every owner when %s fails', async (checkpoint) => {

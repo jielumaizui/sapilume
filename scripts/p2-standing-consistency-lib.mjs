@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { validateP206IClosurePredicateV3, validateP206IReleaseBoundary } from './p2-standing-closure-predicate-v3.mjs';
-import { p5DocumentationDescendant, p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
+import { productDocumentationDescendant, p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
 import { p6Summary, validateP6Execution } from './p6-standing-consistency-lib.mjs';
 
 export { p5Summary } from './p5-standing-consistency-lib.mjs';
@@ -561,10 +561,13 @@ export function validateP2Standing(snapshot) {
   addError(
     errors,
     snapshot.productHead.startsWith(manifest.current_product_head) ||
+      (p6 !== null &&
+        manifest.p6_execution?.local_slice_status?.['07'] === 'IMPLEMENTED' &&
+        productDocumentationDescendant(snapshot, manifest.current_product_head, 'docs/p6-execution-record.md')) ||
       (!p6Active &&
         p5 !== null &&
         manifest.p5_execution?.local_slice_status?.['08'] === 'IMPLEMENTED' &&
-        p5DocumentationDescendant(snapshot, manifest.current_product_head)) ||
+        productDocumentationDescendant(snapshot, manifest.current_product_head, 'docs/p5-execution-record.md')) ||
       p6BaselineMatches(snapshot, manifest),
     'manifest current_product_head does not match the product repository',
   );

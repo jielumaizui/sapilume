@@ -2,22 +2,31 @@ import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import type { OwnerWorkClaim } from '../../support/durable-work/owner-work-contract.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { buildCapabilityBuildRequest } from './capability-build-model.js';
-import type { CapabilityLearningDependencies } from './capability-learning.js';
-import type { CapabilityBuildSnapshot, LearningAttempt } from './capability-learning-contract.js';
-import { type CapabilityRevision, GeneratedCapabilitySpecSchema } from './capability-revision.js';
+import {
+  buildCapabilityBuildRequest,
+  type CapabilityBuildAccess,
+  type CapabilityBuildModelPort,
+  type CapabilityBuildRequest,
+  type CapabilityBuildSnapshot,
+} from './capability-build-model.js';
+import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
+import type { CapabilityEvaluation } from './capability-evaluation.js';
+import type { CapabilityLearningRepository, LearningAttempt } from './capability-learning-contract.js';
+import { type CapabilityRevision, GeneratedCapabilitySpecSchema, GeneratedLearningMethodSpecSchema } from './capability-revision.js';
 import type { EvolutionAttemptIdentity } from './evolution-model-attempt-persistence-contract.js';
 import { buildLearningMethodRequest } from './learning-method-model.js';
-import { GeneratedLearningMethodSpecSchema } from './capability-revision.js';
 import type { CognitionModelCallOptions } from '../cognition/cognition-model-port.js';
-import type { CapabilityBuildModelPort } from './capability-build-model.js';
 
-interface ProducerDependencies extends CapabilityLearningDependencies {
+interface ProducerDependencies {
+  readonly repository: CapabilityLearningRepository;
+  readonly evaluation: CapabilityEvaluation;
+  readonly dataLifecycle: DataLifecycle;
+  readonly resolveModel: (snapshot: CapabilityBuildSnapshot, sourceIds: readonly string[]) => Promise<CapabilityBuildAccess>;
   evidence(attempt: LearningAttempt, acceptedStep?: boolean): { alias: string; role: string; quote: string }[];
   availableCapabilities(
     evaluationId: string | null,
     snapshot: CapabilityBuildSnapshot,
-  ): { capabilities: NonNullable<import('./capability-build-model.js').CapabilityBuildRequest['availableCapabilities']>; sourceIds: string[] };
+  ): { capabilities: NonNullable<CapabilityBuildRequest['availableCapabilities']>; sourceIds: string[] };
   revise(evaluationId: string, code: string): void;
 }
 /** All learner variants share the exact builder cuts, model transport and physical fee owner. */

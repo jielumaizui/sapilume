@@ -18,6 +18,7 @@ import { CODEX_AGENT_TYPE } from '../src/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../src/platform/platform-adapter.js';
 import { freePort, loopbackHttp } from '../src/test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
+import { requestSourceBoundContext } from '../src/test-support/source-bound-context-fixture.js';
 
 const WARMUPS = 3;
 const SAMPLES = 30;
@@ -83,8 +84,8 @@ const modelTransport: ModelTransport = async (_url, init) => {
                   targetSpanIds: [span.spanId],
                   sourceRevisionIds: [span.sourceRevisionId],
                   applicability: {
-                    summary: 'task collaboration',
-                    activities: ['task collaboration'],
+                    summary: 'B',
+                    activities: [],
                     objects: [],
                     toolsTechnologies: [],
                     environments: [],
@@ -169,7 +170,7 @@ async function fixture(cognitionCount = 4) {
       runId: seedRun.runId,
       exposureId: null,
       commandId: randomUUID(),
-      text: `Blue deployment policy ${name} uses a fixed rollback window.`,
+      text: cognitionCount === 20 ? `Blue ${index}` : `Blue deployment policy ${name} uses a fixed rollback window.`,
     });
     const result = await core.stack.commandRouter.submitBrowserCommand({
       kind: 'REMEMBER',
@@ -222,7 +223,8 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
   const packIds: string[] = [];
   for (let index = 0; index < 12; index += 1) {
     const turnId = `p4-performance-turn-${index}`;
-    const delivery = await core.stack.agentRuntime.requestContextForRun(
+    const delivery = await requestSourceBoundContext(
+      core,
       {
         turnId,
         nativeTurnId: turnId,
@@ -297,7 +299,9 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
   );
   if (evaluation === undefined) throw new Error('real frozen evaluation missing');
   const claim = core.stack.evolution.claimDue(Date.now(), 1)[0];
-  if (claim?.workId !== `evaluation:${evaluation.evaluation_id}`) throw new Error('real evaluation work missing');
+  if (claim?.workId !== `evaluation:${evaluation.evaluation_id}`) {
+    throw new Error(`real evaluation work missing: ${claim?.workId ?? 'NO_CLAIM'}`);
+  }
   const evaluateStarted = performance.now();
   await core.stack.evolution.executeClaim(claim, new AbortController().signal);
   const evaluateMs = performance.now() - evaluateStarted;
@@ -310,7 +314,8 @@ it('measures the first real Context loop, policy lookup, shadow, scan and bounde
     expectedBaselineRevision: 0,
   });
   const callsBeforeShadow = modelCalls;
-  const shadowDelivery = await core.stack.agentRuntime.requestContextForRun(
+  const shadowDelivery = await requestSourceBoundContext(
+    core,
     {
       turnId: 'p4-performance-shadow-turn',
       nativeTurnId: 'p4-performance-shadow-turn',

@@ -70,10 +70,9 @@ export const mutations = [
   {
     name: 'P4 source invalidation reaches all historical evaluation tokens',
     target: 'apps/core/src/adapters/sqlite/evolution-repository.ts',
-    search:
-      'const affected = `SELECT evaluation_id FROM ev_dependencies\n      WHERE owner = ? AND ref_kind = ? AND ref_id = ?`;\n    return this.invalidateByQuery(affected, [input.owner, input.refKind, input.refId], input.reasonCode, input.nowMs);',
+    search: 'WHERE dependency.owner = ? AND dependency.ref_kind = ? AND dependency.ref_id = ?',
     replacement:
-      'const affected = `SELECT evaluation_id FROM ev_dependencies\n      WHERE owner = ? AND ref_kind = ? AND ref_id = ?\n        AND evaluation_id IN (SELECT active_evaluation_id FROM ev_policy_state)`;\n    return this.invalidateByQuery(affected, [input.owner, input.refKind, input.refId], input.reasonCode, input.nowMs);',
+      'WHERE dependency.owner = ? AND dependency.ref_kind = ? AND dependency.ref_id = ?\n        AND dependency.evaluation_id IN (SELECT active_evaluation_id FROM ev_policy_state)',
     suite: 'src/adapters/sqlite/evolution-repository-cleanup.test.ts',
     testNamePattern: 'scrubs 10,000 historical unit refs in exact 100-item deletion quanta',
   },
@@ -96,7 +95,7 @@ export const mutations = [
   },
   {
     name: 'P4 unknown sent attempt cannot automatically requeue',
-    target: 'apps/core/src/adapters/sqlite/evolution-repository-attempts.ts',
+    target: 'apps/core/src/adapters/sqlite/evolution-repository-model-attempts.ts',
     search:
       "UPDATE ev_work SET state = 'FAILED', claim_token = NULL, lease_until_ms = NULL,\n         attempts = attempts + 1 WHERE work_id = ? AND state = 'CLAIMED'",
     replacement:

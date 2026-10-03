@@ -148,10 +148,16 @@ function comparisonInput(
 }
 
 /** Freeze all identities, structures and oracle labels before exposing any training material. */
-export function generateChangeAnalysisCases(protocol: CapabilityProtocol): readonly CapabilityCase[] {
+export function generateChangeAnalysisCases(
+  protocol: CapabilityProtocol,
+  unavailableRoot: (rootGroupId: string) => boolean = () => false,
+): readonly CapabilityCase[] {
   const random = protocolRandom(protocol.generatorSeed);
   const families: readonly CapabilityCaseIdentity['family'][] = ['TIME_ALIGNMENT', 'UNIT_CONVERSION', 'GROUP_MIXTURE', 'INCOMPARABLE'];
   const cases: CapabilityCase[] = [];
+  // A repeated underlying input keeps its split and identity across seeds and comparison transformations.
+  const roots = new Set<string>();
+  const splits = ['TRAINING', 'VERIFICATION', 'CONFIRMATION'] as const;
   for (const [split, count] of [
     ['TRAINING', 8],
     ['VERIFICATION', 20],
@@ -160,14 +166,25 @@ export function generateChangeAnalysisCases(protocol: CapabilityProtocol): reado
     for (let index = 0; index < count; index += 1) {
       const family = families[index % families.length]!;
       const novel = split !== 'TRAINING' && (family === 'TIME_ALIGNMENT' || family === 'UNIT_CONVERSION');
-      const base = caseInput(family, novel, random);
+      let base: ChangeAnalysisInput | undefined;
+      let rootGroupId = '';
+      for (let draw = 0; draw < 128; draw += 1) {
+        const candidate = caseInput(family, novel, random);
+        const digest = createHash('sha256').update(canonicalJson(candidate)).digest('hex');
+        if (splits[Number.parseInt(digest.slice(0, 8), 16) % splits.length] !== split || roots.has(digest) || unavailableRoot(digest)) continue;
+        base = candidate;
+        rootGroupId = digest;
+        roots.add(digest);
+        break;
+      }
+      if (base === undefined) throw new Error('CAPABILITY_CASE_GENERATION_EXHAUSTED');
       const value = protocol.comparison === undefined ? base : comparisonInput(base, protocol.comparison.family, random);
       const inputJson = canonicalJson({ evidence: [{ alias: 'e0', role: 'OBSERVATION', quote: canonicalJson(value) }] });
       const oracleJson = canonicalJson(changeAnalysisOracle(value));
       cases.push({
         caseId: randomUUID(),
         datasetId: protocol.datasetId,
-        rootGroupId: `${protocol.generatorSeed}/${cases.length}`,
+        rootGroupId,
         family,
         condition: novel ? 'UNSEEN_BOUNDARY_OR_SCALE' : 'STANDARD',
         split,

@@ -17,6 +17,7 @@ vi.mock('../display-cache/read-model-cache', async (original) => ({
   readCachedResponse: async () => null,
   cacheResponse: async () => undefined,
 }));
+vi.mock('../features/cognition-workshop/ProblemAnalysisPanel', () => ({ ProblemAnalysisPanel: () => null }));
 vi.mock('../features/cognition-workshop/WorkshopQualityPanel', () => ({ WorkshopQualityPanel: () => null }));
 vi.mock('../features/cognition-workshop/JudgmentStandardEditor', () => ({ JudgmentStandardEditor: () => null }));
 vi.mock('../features/cognition-workshop/JudgmentStandardProposalExtractor', () => ({ JudgmentStandardProposalExtractor: () => null }));

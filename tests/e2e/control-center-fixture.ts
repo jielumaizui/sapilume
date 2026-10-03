@@ -170,6 +170,15 @@ export async function navigateTo(
   await expect(page).toHaveURL(new URL(path, canonicalUrl).href);
 }
 
+export async function openModelConfiguration(page: Page, locale: 'en' | 'zh' = 'en'): Promise<void> {
+  const summary = page.locator('summary').filter({
+    hasText: locale === 'zh' ? '配置远程模型并进行合成验证' : 'Configure remote models and verify with synthetic data',
+  });
+  await expect(summary).toBeVisible();
+  if ((await summary.locator('..').getAttribute('open')) === null) await summary.click();
+  await expect(page.getByTestId('model-profile-llm')).toBeVisible();
+}
+
 export const LAYOUT_ROUTES = [
   { path: '/', heading: { en: 'Lumen Garden', zh: '晨光花园' } },
   { path: '/agents', heading: { en: 'Agents', zh: 'Agent 接入' } },

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import test from 'node:test';
@@ -85,6 +86,44 @@ test('mutation baseline evidence requires at least one executable passing test',
   assert.equal(executableMutationBaselinePassCount('Tests  7 skipped (7)'), 0);
   assert.equal(executableMutationBaselinePassCount('Test Files  1 passed (1)'), 0);
   assert.match(normalizeMutationTestOutput('\u001b[31mTests  1 failed\u001b[39m'), /Tests\s+\d+ failed/u);
+});
+
+test('collects both surviving mutations before failing and preserves the product source', () => {
+  const target = 'apps/core/src/adapters/sqlite/context-repository.ts';
+  const original = readFileSync(new URL(`../${target}`, import.meta.url), 'utf8');
+  const search = "if (deletionGeneration !== prepared.retrievalTrace.deletionGeneration) return 'INDEX_STALE';";
+  const mutations = ['first survivor', 'second survivor'].map((name) => ({
+    name,
+    target,
+    search,
+    replacement: search,
+    suite: 'src/modules/context/global-context.test.ts',
+    testNamePattern: 'binds the eligibility snapshot global deletion watermark through commit',
+  }));
+  const runner = new URL('./p2-adverse-mutation-runner.mjs', import.meta.url).href;
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '--eval',
+      `import { runP2SourceAdverseMutationGate } from ${JSON.stringify(runner)}; runP2SourceAdverseMutationGate(${JSON.stringify(mutations)});`,
+    ],
+    { encoding: 'utf8', timeout: 60_000, maxBuffer: 1024 * 1024 },
+  );
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 1);
+  const receipts = result.stdout
+    .split('\n')
+    .filter((line) => line.startsWith('{'))
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    receipts.map(({ mutation, outcome, targetRestored }) => ({ mutation, outcome, targetRestored })),
+    mutations.map(({ name }) => ({ mutation: name, outcome: 'FAILED', targetRestored: true })),
+  );
+  assert.match(result.stderr, /P2 mutation execution failed \(2 of 2\)/u);
+  assert.match(result.stderr, /first survivor/u);
+  assert.match(result.stderr, /second survivor/u);
+  assert.equal(readFileSync(new URL(`../${target}`, import.meta.url), 'utf8'), original);
 });
 
 test('recognizes Windows DLL initialization failure without treating ordinary test failures as startup failures', () => {

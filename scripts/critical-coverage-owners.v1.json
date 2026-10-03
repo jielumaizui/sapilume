@@ -150,7 +150,7 @@
     ]
   },
   "apps/control-center/src/features/settings/SettingsPage.tsx": {
-    "sourceSha256": "ed1f94a99e2570b724781d51bd8281e84788989923a2a72a26c4ebd11104bf5f",
+    "sourceSha256": "8a48c7dce348ce37b7d1e45534b73973a9282af26f41e267d0c42520f90581b4",
     "evidence": [
       {
         "path": "tests/e2e/p5-judgment-review.spec.ts",
@@ -176,7 +176,14 @@
         "path": "tests/e2e/p4-product-maturity.spec.ts",
         "assertionMarkers": [
           "await expect(warning.getByRole('spinbutton', { name: 'Storage warning threshold' })).toBeVisible();",
-          "await expect(page.getByRole('heading', { name: '离线帮助' })).toBeVisible();"
+          "await expect(page.getByRole('heading', { name: '\u79bb\u7ebf\u5e2e\u52a9' })).toBeVisible();"
+        ]
+      },
+      {
+        "path": "tests/e2e/p6-autonomy.spec.ts",
+        "assertionMarkers": [
+          "await expect(panel.getByRole('status')).toHaveText('Choices and actual permissions were saved together.');",
+          "expect(saved).toMatchObject({"
         ]
       }
     ]
@@ -293,17 +300,6 @@
       }
     ]
   },
-  "apps/core/src/adapters/sqlite/evolution-repository-decision-support.ts": {
-    "sourceSha256": "5a42a84d73c260b154da6f509c9a074c28e0da5a06d2d5fbd847468a917878d4",
-    "evidence": [
-      {
-        "path": "apps/core/src/adapters/sqlite/judgment-feedback.integration.test.ts",
-        "assertionMarkers": [
-          "expect(core.stack.evolution.activeDecisionSupportDelivery(nowMs)).toMatchObject({"
-        ]
-      }
-    ]
-  },
   "apps/core/src/candidate-attestation-main.ts": {
     "sourceSha256": "b9ca14b9e26f9b07e31c956ae9555b6c332c8cf82092d8355f51a61559cd7703",
     "evidence": [
@@ -362,19 +358,8 @@
       {
         "path": "apps/core/src/modules/source-evidence/office-file-import.test.ts",
         "assertionMarkers": [
-            "expect(committed.outcome).toBe('COMMITTED');",
-            "expect(locatorRows(database)).toHaveLength(5);"
-        ]
-      }
-    ]
-  },
-  "apps/core/src/support/external-search-scope-digest.ts": {
-    "sourceSha256": "5e698a33f63a4f00845228704a56f8f55d819c4c1c76bb5b716d8bf03c89b42d",
-    "evidence": [
-      {
-        "path": "apps/core/src/adapters/loopback-http/judgment-routes.test.ts",
-        "assertionMarkers": [
-          "expect(() => core.stack.externalSearchAuthorization.read()).toThrow('EXTERNAL_SEARCH_AUTHORIZATION_CORRUPT');"
+          "expect(committed.outcome).toBe('COMMITTED');",
+          "expect(locatorRows(database)).toHaveLength(5);"
         ]
       }
     ]
@@ -388,6 +373,43 @@
           "await expect(store.read(service, 'acceptance')).resolves.toBe(secret);",
           "await expect(coreOnly.inspect(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, connectorAccount)).resolves.toEqual({",
           "await expect(coreOnly.inspect('com.sapilume.model.test', modelAccount)).resolves.toEqual({"
+        ]
+      }
+    ]
+  },
+  "apps/core/src/adapters/capability-runtime/quickjs-bootstrap.ts": {
+    "sourceSha256": "4f1ecd513b984a7fabcff5a6039affc15aafe6355622c3e819a72aaa5247ed42",
+    "evidence": [
+      {
+        "path": "apps/core/src/adapters/capability-runtime/quickjs-bootstrap.test.ts",
+        "assertionMarkers": [
+          "expect(JSON.parse(context.getString(reply.value))).toEqual({ code: 'INVALID_OUTPUT' });"
+        ]
+      }
+    ]
+  },
+  "apps/core/src/adapters/capability-runtime/quickjs-guest.ts": {
+    "sourceSha256": "6e794985bcbfd90132d0f004062ebeaa6414730779e0290d40dc86052aacdcdc",
+    "evidence": [
+      {
+        "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
+        "assertionMarkers": [
+          "expect(first.outputJson).toBe(second.outputJson);",
+          "expect(result).toMatchObject({ status: 'COMPLETED', outputJson: JSON.stringify(Array(8).fill('undefined')) });",
+          "expect(boundedChildProcessUnconfirmedPids()).toEqual([]);"
+        ]
+      }
+    ]
+  },
+  "apps/core/src/adapters/capability-runtime/quickjs-child-entry.ts": {
+    "sourceSha256": "76961e8a214098b67cef8d05e55acd10caa2b6aaf1e4e1bd9062c302f209365d",
+    "evidence": [
+      {
+        "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
+        "assertionMarkers": [
+          "expect(first.status).toBe('COMPLETED');",
+          "expect(await pending).toMatchObject({ status: 'FAILED', code: 'CANCELLED' });",
+          "expect(boundedChildProcessUnconfirmedPids()).toEqual([]);"
         ]
       }
     ]

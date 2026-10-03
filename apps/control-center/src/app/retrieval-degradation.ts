@@ -6,6 +6,7 @@ type Message = readonly [zh: string, en: string];
 
 const VECTOR_MESSAGES: Record<NonNullable<RetrievalTrace>['vectorState'], Message | null> = {
   USED: null,
+  DISABLED_POLICY: null,
   DISABLED_EMPTY_QUERY: ['查询没有可检索词；未使用向量阶段。', 'The query had no retrieval terms; the vector stage was not used.'],
   DISABLED_PERMISSION: [
     '未授权远程查询向量；当前使用本地词法与关系检索。',
@@ -25,6 +26,7 @@ const VECTOR_MESSAGES: Record<NonNullable<RetrievalTrace>['vectorState'], Messag
 
 const RERANK_MESSAGES: Record<NonNullable<RetrievalTrace>['rerankState'], Message | null> = {
   USED: null,
+  DISABLED_POLICY: null,
   NOT_USED_NO_CANDIDATES: null,
   NOT_USED_EMPTY_QUERY: ['查询为空；未使用远程重排。', 'The query was empty; remote reranking was not used.'],
   DISABLED_PROFILE: ['没有已激活的远程重排配置；保留本地排序。', 'No remote reranker is active; the local order is preserved.'],

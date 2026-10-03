@@ -7,6 +7,9 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import {
   AGENT_CONNECTOR_CONTRACT_VERSION,
+  AgentConnectorCapabilityRequestSchema,
+  agentConnectorCapabilityFingerprint,
+  type AgentConnectorCapabilityResponse,
   type AgentConnectorRunContextResponse,
   type AgentConnectorStatusResponse,
 } from '@sapilume/contracts/agent-connector-contract';
@@ -20,6 +23,41 @@ import { CoreClientError } from '@sapilume/agent-connector-bridge/core-client';
 import { buildConnectorMcpServer, RunContextToolInputSchema, runMcpMain, type ConnectorMcpHandlers } from './mcp-main.js';
 
 const connections: Array<{ close(): Promise<void> }> = [];
+const capabilityRequestId = '21212121-2121-4212-8212-212121212121';
+const capabilityExecutionId = '22222222-2222-4222-8222-222222222222';
+const capabilityProblemId = '23232323-2323-4232-8232-232323232323';
+const capabilityCalls = [
+  {
+    name: 'run_capability',
+    arguments: { runId: 'run-main-1', requestId: capabilityRequestId, problem: { kind: 'FROM_CURRENT_USER_TURN' }, inputRefs: [], method: 'AUTO' },
+  },
+  { name: 'capability_execution_status', arguments: { runId: 'run-main-1', target: { kind: 'EXECUTION', executionId: capabilityExecutionId } } },
+  { name: 'cancel_capability_execution', arguments: { runId: 'run-main-1', target: { kind: 'REQUEST', requestId: capabilityRequestId }, expectedRevision: 1 } },
+  {
+    name: 'submit_capability_observation',
+    arguments: {
+      runId: 'run-main-1',
+      requestId: capabilityRequestId,
+      problemId: capabilityProblemId,
+      executionId: capabilityExecutionId,
+      requestRef: 'observation-1',
+      expectedExecutionRevision: 1,
+      expectedProblemRevision: 1,
+      evidence: { kind: 'USER_EVIDENCE_REF', sourceRef: { sourceId: 'source-1', sourceRevisionId: 'revision-1', evidenceSpanId: 'span-1' } },
+    },
+  },
+] as const;
+const capabilityResponse = (outcome: AgentConnectorCapabilityResponse['outcome'], renderedText: string | null = null): AgentConnectorCapabilityResponse => ({
+  contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+  outcome,
+  detailCode: null,
+  requestId: capabilityRequestId,
+  executionId: capabilityExecutionId,
+  problemId: capabilityProblemId,
+  revision: 1,
+  result: null,
+  renderedText,
+});
 
 afterEach(async () => {
   const results = await Promise.allSettled(
@@ -70,6 +108,44 @@ async function connectClient(server: ReturnType<typeof buildConnectorMcpServer>)
 }
 
 describe('connector MCP bridge', () => {
+  it.each(['REJECTED', 'UNSUPPORTED'] as const)('reports a %s capability response as an MCP error while preserving its typed receipt', async (outcome) => {
+    const response = capabilityResponse(outcome);
+    const client = await connectClient(buildConnectorMcpServer(handlers({ capability: async () => response })));
+    const result = await client.callTool(capabilityCalls[1]);
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toEqual(response);
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toEqual(response);
+  });
+
+  it('rejects forged native identity and executable input before any capability handler runs', async () => {
+    let calls = 0;
+    const client = await connectClient(
+      buildConnectorMcpServer(
+        handlers({
+          capability: async () => {
+            calls++;
+            return capabilityResponse('ACCEPTED');
+          },
+        }),
+      ),
+    );
+    for (const extra of [
+      { agentType: 'claude-code' },
+      { connectorInstallationId: 'foreign-installation' },
+      { capabilityFingerprint: 'forged' },
+      { programSource: 'process.exit()' },
+    ]) {
+      expect(await client.callTool({ ...capabilityCalls[0], arguments: { ...capabilityCalls[0].arguments, ...extra } })).toMatchObject({ isError: true });
+    }
+    expect(calls).toBe(0);
+  });
+
+  it('preserves a capability transport failure as a typed MCP error', async () => {
+    const client = await connectClient(buildConnectorMcpServer(handlers()));
+    const result = await client.callTool(capabilityCalls[0]);
+    expect(result.isError).toBe(true);
+    expect(JSON.parse((result.content as Array<{ text: string }>)[0]!.text)).toMatchObject({ error: { code: 'AGENT_BINDING_SECRET_MISSING' } });
+  });
   it('exposes connector_status and returns the parsed status', async () => {
     const server = buildConnectorMcpServer(handlers());
     const client = await connectClient(server);
@@ -379,6 +455,12 @@ describe('connector MCP bridge', () => {
         const body = chunks.length === 0 ? null : (JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown);
         requests.push({ path, body });
         response.writeHead(200, { 'content-type': 'application/json' });
+        if (path === '/internal/v2/connector/capability') {
+          const input = AgentConnectorCapabilityRequestSchema.parse(body);
+          const outcome = { RUN: 'WAITING_SOURCE', STATUS: 'STATUS', CANCEL: 'CANCELLED', OBSERVATION: 'OBSERVATION_ACCEPTED' } as const;
+          response.end(JSON.stringify(capabilityResponse(outcome[input.tool], 'Synthetic native receipt')));
+          return;
+        }
         if (path === '/internal/v2/connector/status/codex') {
           response.end(JSON.stringify(statusPayload()));
           return;
@@ -502,6 +584,9 @@ describe('connector MCP bridge', () => {
       await expect(client.callTool({ name: 'cognition_command_status', arguments: { operationId: 'operation-main-1' } })).resolves.toMatchObject({
         structuredContent: { finalResult: 'SAVED' },
       });
+      for (const call of capabilityCalls) {
+        expect(await client.callTool(call)).toMatchObject({ content: [{ type: 'text', text: 'Synthetic native receipt' }], isError: false });
+      }
 
       expect(requests.map((request) => request.path)).toEqual([
         '/internal/v2/connector/status/codex',
@@ -510,7 +595,18 @@ describe('connector MCP bridge', () => {
         '/internal/v2/agents/codex/cognition/command',
         '/internal/v2/agents/codex/cognition/command',
         '/internal/v2/agents/codex/cognition/status',
+        ...capabilityCalls.map(() => '/internal/v2/connector/capability'),
       ]);
+      expect(requests.slice(6).map(({ body }) => body)).toEqual(
+        capabilityCalls.map((call, index) => ({
+          ...call.arguments,
+          agentType: 'codex',
+          surfaceId: 'tui',
+          connectorInstallationId: 'codex-installation-1',
+          capabilityFingerprint: agentConnectorCapabilityFingerprint({ agentType: 'codex', surfaceId: 'tui' }),
+          tool: ['RUN', 'STATUS', 'CANCEL', 'OBSERVATION'][index],
+        })),
+      );
       expect(requests[1]?.body).toMatchObject({
         agentType: 'codex',
         connectorInstallationId: 'codex-installation-1',

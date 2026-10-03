@@ -8,7 +8,7 @@ const digestPattern = /^sha256:[0-9a-f]{64}$/u;
 const productCommitPattern = /^[0-9a-f]{40}$/u;
 const labelPattern = /^com\.sapilume\.core\.test\.[a-z0-9][a-z0-9-]{7,63}$/u;
 const leafPattern = /^sapilume-macos-real-[a-z0-9][a-z0-9-]{7,63}$/u;
-const p5AgentTests = Object.freeze([
+const nativeAgentTests = Object.freeze([
   [
     'claude-code',
     'src/adapters/claude-code/claude-code-native-history-source.test.ts',
@@ -139,6 +139,14 @@ export function buildMacosRealPlan(input) {
           'src/adapters/sqlite/judgment-feedback.integration.test.ts',
           'src/modules/source-evidence/external-evidence-search.test.ts',
           'src/adapters/external-search/public-web-transport.test.ts',
+          'src/adapters/capability-runtime/quickjs-runtime.test.ts',
+          'src/adapters/capability-runtime/quickjs-child.integration.test.ts',
+          'src/adapters/capability-runtime/quickjs-packaged-runtime.test.ts',
+          'src/adapters/capability-runtime/quickjs-bootstrap.test.ts',
+          'src/modules/action/action-lifecycle.test.ts',
+          'src/support/request-quiescence.test.ts',
+          'src/composition/backup-restore.test.ts',
+          'src/modules/evolution/capability-learning-lifecycle.test.ts',
         ),
       },
       {
@@ -146,7 +154,7 @@ export function buildMacosRealPlan(input) {
         executable: nodeExecutable,
         arguments: lockedPnpm('test:e2e'),
       },
-      ...p5AgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativeVersion]) => ({
+      ...nativeAgentTests.map(([cell, nativeTest, installerTest, nativeExecutable, nativeVersion]) => ({
         cell,
         nativeExecutable: join(nativeAgentRoot, cell, 'bin', nativeExecutable),
         nativeVersion,
@@ -162,6 +170,7 @@ export function buildMacosRealPlan(input) {
           installerTest,
           'src/adapters/agent-connector/agent-connector-binding.integration.test.ts',
           'src/adapters/sqlite/judgment-feedback.integration.test.ts',
+          ...(cell === 'codex' ? ['src/adapters/agent-connector/agent-connector-capability-exchange.test.ts'] : []),
         ),
       })),
     ],
@@ -170,6 +179,21 @@ export function buildMacosRealPlan(input) {
     .update(Buffer.from(JSON.stringify(withoutDigest), 'utf8'))
     .digest('hex')}`;
   return Object.freeze({ ...withoutDigest, planDigest });
+}
+
+export function assertMacosPlatformCandidate(manifest, productCommit, productTree) {
+  const execution = manifest.status?.p6_execution;
+  const candidate =
+    execution === undefined
+      ? manifest.status?.p5_execution?.p5_09_tracks?.platform
+      : execution.local_slice_status?.['07'] === 'IMPLEMENTED'
+        ? execution.local_slice_receipts?.['07']
+        : undefined;
+  const testedCommit = execution === undefined ? candidate?.tested_product_commit : candidate?.resulting_product_commit;
+  const testedTree = candidate?.tested_product_tree;
+  if (manifest.status?.current_product_head !== productCommit || testedCommit !== productCommit || testedTree !== productTree) {
+    invalid('product SHA/tree is not the exact current platform candidate in the blueprint');
+  }
 }
 
 export function verifyMacosAgentVersion(command, result) {

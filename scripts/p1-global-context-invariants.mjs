@@ -114,7 +114,9 @@ export function analyzeContextContract(files, isProductionPath) {
       /expect\(timeoutMs\)\.toBeLessThanOrEqual\(1_750\)/.test(contextPerformance) &&
       /rssBytes <= 256 \* 1024 \* 1024/.test(contextPerformance) &&
       /const CONTEXT_DEADLINE_MS = 1_500;/.test(contextPerformance) &&
-      /toEqual\(\{ maxItems: 20, maxChars: expect\.any\(Number\) \}\)/.test(contextPerformance) &&
+      /toEqual\(\{ maxItems: 10, maxChars: expect\.any\(Number\) \}\)/.test(contextPerformance) &&
+      /Buffer\.byteLength\(delivered\.content \?\? '', 'utf8'\)/.test(contextPerformance) &&
+      /source=HEALTHY/.test(contextPerformance) &&
       /toBeLessThanOrEqual\(2_200\)/.test(contextPerformance) &&
       /\[CONTEXT_HARD_TIMEOUT_MS_KEY\]: \{[\s\S]{0,180}?hardMaximum: 1500,[\s\S]{0,80}?applyMode: 'NEXT_RUN'/.test(contextConfiguration) &&
       /\[CONTEXT_OUTPUT_BUDGET_CHARS_KEY\]: \{[\s\S]{0,180}?hardMaximum: 2200,[\s\S]{0,80}?applyMode: 'NEXT_RUN'/.test(contextConfiguration) &&

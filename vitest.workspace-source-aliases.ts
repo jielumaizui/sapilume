@@ -50,6 +50,8 @@ export function workspaceSourceAliases(repositoryRoot: URL) {
     ['@sapilume/core/control-center/portable-archive-contract', 'apps/core/src/adapters/loopback-http/contracts/portable-archive.ts'],
     ['@sapilume/core/control-center/portable-restore-contract', 'apps/core/src/adapters/loopback-http/contracts/portable-restore.ts'],
     ['@sapilume/core/control-center/evolution-contract', 'apps/core/src/adapters/loopback-http/contracts/evolution.ts'],
+    ['@sapilume/core/control-center/capability-contract', 'apps/core/src/adapters/loopback-http/contracts/capability.ts'],
+    ['@sapilume/core/control-center/autonomy-contract', 'apps/core/src/adapters/loopback-http/contracts/autonomy.ts'],
   ];
   return aliases.map(([find, path]) => ({ find, replacement: source(path) }));
 }

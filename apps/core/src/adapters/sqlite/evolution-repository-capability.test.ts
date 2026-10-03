@@ -1,10 +1,10 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, expect, it } from 'vitest';
+import type { CapabilityGap } from '../../modules/evolution/capability-gap.js';
+import { generateChangeAnalysisCases } from '../../modules/evolution/change-analysis-cases.js';
+import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
 import { capabilityProtocolFixture } from '../../test-support/capability-protocol-fixture.js';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
-import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
-import { generateChangeAnalysisCases } from '../../modules/evolution/change-analysis-cases.js';
-import type { CapabilityGap } from '../../modules/evolution/capability-gap.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
 import { SqliteEvolutionRepository } from './evolution-repository.js';
 
@@ -18,7 +18,7 @@ function fixture() {
   settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 8 });
   const repository = new SqliteEvolutionRepository(db, settings);
   repository.createProgramme('user', 'programme', 1);
-  const prepare = (seed = 17421) => {
+  const prepare = (seed = 17421, fresh = false) => {
     const { protocol: raw } = capabilityProtocolFixture();
     const protocol = { ...raw, generatorSeed: seed };
     const gap: CapabilityGap = {
@@ -46,7 +46,7 @@ function fixture() {
       updatedAtMs: 1,
     };
     repository.saveCapabilityGap(gap, 0);
-    const cases = generateChangeAnalysisCases(protocol);
+    const cases = generateChangeAnalysisCases(protocol, fresh ? (root) => repository.capabilityCaseGroupSeen(protocol.datasetId, root) : undefined);
     return { gap, protocol, cases };
   };
   return { db, repository, prepare };
@@ -70,6 +70,18 @@ it('freezes parent evaluation and protected cases before a producer exists, expo
   );
   expect(() => db.run("UPDATE ev_capability_cases SET oracle_json = '{}' WHERE case_id = ?", hiddenIds[0]!)).toThrow('CAPABILITY_CASE_CONTENT_IMMUTABLE');
   expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+});
+
+it('leaves a frozen retired generator readable as history but unavailable for current execution', () => {
+  const { db, repository, prepare } = fixture();
+  const prepared = prepare();
+  repository.freezeCapabilityProtocol({ programmeId: 'programme', ...prepared });
+  // Reconstruct the persisted input from the previous product generation in this isolated database.
+  const historical = JSON.stringify({ ...prepared.protocol, generatorVersion: 'CHANGE_ANALYSIS_CASES_V1' });
+  db.run('DROP TRIGGER ev_capability_protocol_immutable');
+  db.run('UPDATE ev_capability_protocols SET protocol_json = ?, protocol_digest = ?', historical, createHash('sha256').update(historical).digest('hex'));
+  expect(repository.capabilityProtocol(prepared.protocol.evaluationId)).toBeNull();
+  expect(db.get('SELECT protocol_json FROM ev_capability_protocols')).toEqual({ protocol_json: historical });
 });
 
 it('rejects a reused group under new case/protocol UUIDs and rolls back the complete new parent and gap attempt', () => {
@@ -107,7 +119,7 @@ it.each(['CALLS', 'TOKENS', 'TIME'] as const)('checks the frozen %s budget befor
 it('clears more than 100 protocols in bounded quanta without forgetting consumed group identities or occupying materialized capacity', () => {
   const { db, repository, prepare } = fixture();
   for (let index = 0; index < 111; index += 1) {
-    const prepared = prepare(10_000 + index);
+    const prepared = prepare(10_000 + index, true);
     repository.freezeCapabilityProtocol({ programmeId: 'programme', ...prepared });
     db.run(
       "UPDATE ev_capability_cases SET consumption_state = 'CONSUMED', first_consumed_at_ms = 2 WHERE evaluation_id = ? AND split != 'TRAINING'",
@@ -127,7 +139,7 @@ it('clears more than 100 protocols in bounded quanta without forgetting consumed
   expect(db.get('SELECT count(*) AS count FROM ev_capability_protocols WHERE protocol_json IS NOT NULL')).toEqual({ count: 0 });
   const reused = prepare(10_000);
   expect(() => repository.freezeCapabilityProtocol({ programmeId: 'programme', ...reused })).toThrow('CAPABILITY_CASE_GROUP_ALREADY_SEEN');
-  const fresh = prepare(12_345);
+  const fresh = prepare(12_345, true);
   expect(() => repository.freezeCapabilityProtocol({ programmeId: 'programme', ...fresh })).not.toThrow();
   expect(db.get("SELECT count(*) AS count FROM ev_evaluations WHERE retention_class = 'MATERIALIZED'")).toEqual({ count: 1 });
   expect(() => db.run("UPDATE ev_capability_cases SET consumption_state = 'UNSEEN', first_consumed_at_ms = NULL WHERE consumption_state = 'CONSUMED'")).toThrow(

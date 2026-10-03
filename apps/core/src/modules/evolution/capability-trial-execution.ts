@@ -10,12 +10,16 @@ import { type ActionModelSnapshot, PROBLEM_ANALYSIS_PROMPT_VERSION, ProblemAnaly
 import type { DataLifecycle } from '../data-lifecycle/data-lifecycle.js';
 import { dataUseGrantCovers, exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
 import type { SourceEvidence } from '../source-evidence/source-evidence.js';
-import { buildCapabilityBuildRequest } from './capability-build-model.js';
+import {
+  buildCapabilityBuildRequest,
+  type CapabilityBuildAccess,
+  type CapabilityBuildSnapshot,
+  CapabilityBuildSnapshotSchema,
+} from './capability-build-model.js';
 import { capabilityCaseSourceIds, readCapabilityCaseInput } from './capability-case-evidence.js';
 import { CAPABILITY_PROTOCOL_PROMPT_VERSION, CAPABILITY_SELECTOR_VERSION, type CapabilityArm } from './capability-evaluation-protocol.js';
 import type { CapabilityLearning } from './capability-learning.js';
-import type { CapabilityBuildAccess, CapabilityBuildSnapshot, CapabilityLearningRepository } from './capability-learning-contract.js';
-import { CapabilityBuildSnapshotSchema } from './capability-learning-contract.js';
+import type { CapabilityLearningRepository } from './capability-learning-contract.js';
 import { type CapabilityDependencyRef, CapabilityRevisionSchema, capabilityDigest } from './capability-revision.js';
 import type { CapabilityTrialBinding, CapabilityTrialRepository } from './capability-trial-contract.js';
 

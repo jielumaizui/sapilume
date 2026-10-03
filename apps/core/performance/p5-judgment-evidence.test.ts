@@ -157,6 +157,27 @@ it('keeps the canonical top-40 selector inside the P5 standard corpus budget', a
   expect(projections.filter((projection) => projection?.contested)).toHaveLength(200);
   expect(projections.filter((projection) => projection?.reviewDue)).toHaveLength(200);
   expect(core.stack.db.get('SELECT count(*) AS count FROM cg_judgment_signals')).toEqual({ count: 500 });
+  for (const [index, judgmentRevisionId] of currentRevisions.slice(0, 500).entries()) {
+    const sourceId = randomUUID();
+    const commandId = randomUUID();
+    const userId = core.stack.userControl.getState().userId;
+    core.stack.sourceEvidence.transact(() => {
+      const grant = core.stack.dataLifecycle.grantUse({
+        useKind: 'USER_COMMAND_CAPTURE',
+        userId,
+        scope: exactDataUseScope({ source: sourceId, operation: commandId }),
+      });
+      const accepted = core.stack.sourceEvidence.runFeedback.record({
+        sourceId,
+        userId,
+        commandId,
+        permissionGeneration: grant.generation,
+        text: `Review this standard's applicability for synthetic task ${index}; the task conditions changed.`,
+      });
+      const opportunity = core.stack.judgmentReviews.observeMaterialChallenge({ judgmentRevisionId, evidenceSpanId: accepted.record.evidenceSpanId });
+      expect(opportunity?.target).toEqual({ kind: 'JUDGMENT_REVISION', judgmentRevisionId });
+    });
+  }
   expect(core.stack.judgmentReviews.list()).toHaveLength(500);
   expect(core.stack.db.get("SELECT count(*) AS count FROM ar_run_coordination_records WHERE state = 'ENDED'")).toEqual({ count: 250 });
   const connection = core.stack.userControl.getPrimaryAgentConnection(CODEX_AGENT_TYPE);

@@ -88,7 +88,10 @@ export function analyzeSourceContract(files, isProductionPath) {
   const retrievalEligibility = files['apps/core/src/modules/context/retrieval-eligibility-sql.ts'] ?? '';
   const retrievalWorker = files['apps/core/src/modules/context/worker/context-worker-selection.ts'] ?? '';
   const retrievalProtocol = files['apps/core/src/modules/context/worker/context-worker-protocol.ts'] ?? '';
-  const contextRepository = files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '';
+  const contextRepository = [
+    files['apps/core/src/adapters/sqlite/context-repository.ts'] ?? '',
+    files['apps/core/src/adapters/sqlite/context-repository-pack-persistence.ts'] ?? '',
+  ].join('\n');
   const contextExplanation = files['apps/core/src/adapters/sqlite/context-repository-explanation.ts'] ?? '';
   const retrievalTraceWire = files['apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts'] ?? '';
   const globalDiscovery = files['apps/core/src/support/read-models/global-discovery-read-model.ts'] ?? '';
@@ -97,10 +100,15 @@ export function analyzeSourceContract(files, isProductionPath) {
   const retainedUninstallRepository = files['apps/core/src/adapters/sqlite/retained-uninstall-repository.ts'] ?? '';
   const modelProfileService = files['apps/core/src/application/model-profiles.ts'] ?? '';
   const userControlRoutes = files['apps/core/src/adapters/loopback-http/user-control-routes.ts'] ?? '';
-  const settingsPage = `${files['apps/control-center/src/features/settings/SettingsPage.tsx'] ?? ''}\n${
-    files['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] ?? ''
-  }`;
-  const modelCard = files['apps/control-center/src/features/settings/ModelProfileCard.tsx'] ?? '';
+  const settingsPage = [
+    files['apps/control-center/src/features/settings/SettingsPage.tsx'] ?? '',
+    files['apps/control-center/src/features/settings/AutonomySetupPanel.tsx'] ?? '',
+    files['apps/control-center/src/features/settings/ModelRolesPanel.tsx'] ?? '',
+  ].join('\n');
+  const modelCard = [
+    files['apps/control-center/src/features/settings/ModelProfileCard.tsx'] ?? '',
+    files['apps/control-center/src/features/settings/model-profile-copy.ts'] ?? '',
+  ].join('\n');
   const dataLifecycleRoutes = files['apps/core/src/adapters/loopback-http/data-lifecycle-routes.ts'] ?? '';
   const cognitionCoordinator = files['apps/core/src/modules/cognition/cognition-explicit-coordinator.ts'] ?? '';
   const cognitionModelPermission = files['apps/core/src/modules/cognition/cognition-model-permission.ts'] ?? '';

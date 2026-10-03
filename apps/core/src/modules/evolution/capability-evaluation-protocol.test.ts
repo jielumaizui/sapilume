@@ -15,6 +15,22 @@ it('freezes four structural families, eight training groups and fresh twenty/ten
   expect(() => validateCapabilityCaseSplit(cases.map((item) => ({ ...item, condition: 'same' })))).toThrow('CAPABILITY_CASE_SPLIT_INVALID');
 });
 
+it('never moves identical underlying inputs between training and hidden splits across generator seeds', () => {
+  const { protocol } = capabilityProtocolFixture();
+  expect(() => generateChangeAnalysisCases(protocol, () => true)).toThrow('CAPABILITY_CASE_GENERATION_EXHAUSTED');
+  const seen = new Map<string, { rootGroupId: string; split: string }>();
+  for (const generatorSeed of [41, 53, 17421, 986314]) {
+    const cases = generateChangeAnalysisCases({ ...protocol, generatorSeed });
+    expect(() => validateCapabilityCaseSplit(cases)).not.toThrow();
+    for (const item of cases) {
+      if (item.input.kind !== 'SYNTHETIC_PAYLOAD') throw new Error('Expected synthetic case');
+      const previous = seen.get(item.input.inputJson);
+      if (previous !== undefined) expect({ rootGroupId: item.rootGroupId, split: item.split }).toEqual(previous);
+      seen.set(item.input.inputJson, { rootGroupId: item.rootGroupId, split: item.split });
+    }
+  }
+});
+
 it('uses independent arithmetic for exclusive time boundaries, units and cohort changes', () => {
   const input = {
     before: { start: '2026-01-01T00:00:00.000Z', end: '2026-01-02T00:00:00.000Z' },
@@ -148,7 +164,7 @@ it.each(['TIME_ALIGNMENT', 'UNIT_CONVERSION', 'GROUP_MIXTURE'] as const)('change
   const { protocol } = capabilityProtocolFixture(1),
     cases = generateChangeAnalysisCases({
       ...protocol,
-      generatorVersion: 'CHANGE_ANALYSIS_COMPARISON_CASES_V1',
+      generatorVersion: 'CHANGE_ANALYSIS_COMPARISON_CASES_V2',
       comparison: { outerEvaluationId: randomUUID(), phase: 'VERIFICATION', ordinal: 0, family, goal: 'Synthetic comparison structural condition.' },
     });
   expect(cases.filter((row) => row.split === 'TRAINING')).toHaveLength(8);

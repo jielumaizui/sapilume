@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runtime-repository.js';
+import { SqliteContextRepository } from '../src/adapters/sqlite/context-repository.js';
+import { contextRequestIdentity } from '../src/modules/context/context-request-identity.js';
 import { requireWindowsSqliteCheckpointPort } from '../src/adapters/sqlite/windows-sqlite-database.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
 import { openControlCenter } from '../src/composition/control-center-launcher.js';
@@ -21,6 +23,7 @@ import { FakePlatformAdapter } from '../src/platform/platform-adapter.js';
 import { freePort, loopbackHttp } from '../src/test-support/core-start-fixture.js';
 import { DeterministicContextPort } from '../src/test-support/deterministic-context.js';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
+import { requestSourceBoundContext } from '../src/test-support/source-bound-context-fixture.js';
 import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { createJudgmentStandardCorpus } from './p5-judgment-corpus.js';
 
@@ -322,7 +325,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
       if (owner === undefined) throw new Error('Cognition owner state missing');
       return {
         ...prepared,
-        requestIdentity: `p3-performance:${request.runId}:${request.exposureId}`,
+        requestIdentity: contextRequestIdentity(request, String(owner.watermark), new SqliteContextRepository(core.stack.db).cacheBinding()),
         cognitionWatermark: String(owner.watermark),
         contextWatermark: owner.context_watermark,
         retrievalTrace: {
@@ -371,7 +374,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
     const initial = requireCommitted(
       await runtime.requestContextForRun({ ...common, turnId: `p3-performance-turn-${runIndex}`, taskText: 'Measure bounded Run history.' }, () => 'ALLOWED'),
     );
-    expect(initial.delivery.outcome).toBe('PREPARED');
+    expect(initial.delivery.outcome, JSON.stringify(initial.delivery)).toBe('PREPARED');
     let exposureId = initial.delivery.exposureId;
     for (let attempt = 1; attempt < EXPOSURES_PER_RUN; attempt += 1) {
       const refresh = requireCommitted(
@@ -518,6 +521,19 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
   expect(core.stack.db.get<{ count: number }>("SELECT count(*) AS count FROM ar_run_fact_links WHERE kind = 'CONTEXT_COGNITION'")?.count).toBe(
     RUN_COUNT * EXPOSURES_PER_RUN * INCLUDED_REVISIONS_PER_EXPOSURE,
   );
+  for (let index = 1; index < INCLUDED_REVISIONS_PER_EXPOSURE - 2; index += 1) {
+    const retired = await core.stack.commandRouter.submitBrowserCommand({
+      kind: 'FORGET',
+      commandText: 'Retire the synthetic directive before the separate mixed judgment corpus.',
+      callerIdempotencyKey: randomUUID(),
+      targetHint: { kind: 'COGNITION_ID', cognitionId: `p3-performance-cognition-${index}` },
+      useForEvolution: false,
+    });
+    expect(retired).toMatchObject({ finalResult: 'SAVED', detailCode: 'COGNITION_WITHDRAWN' });
+  }
+  expect(core.stack.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE kind = 'CONTEXT_COGNITION'")?.count).toBe(
+    RUN_COUNT * EXPOSURES_PER_RUN * INCLUDED_REVISIONS_PER_EXPOSURE,
+  );
   core.stack.userControl.acknowledgeBookmark();
   core.stack.userControl.completeOnboarding('en');
   core.stack.p5Settings.configure({
@@ -564,6 +580,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
   expect(core.stack.cognitionLexicalIndex.projectionStatus().readiness).toBe('CURRENT');
   let p5Blocks = 0;
   let budgetOmitted = 0;
+  const mixedReasons: string[] = [];
   const mixedRunIds: string[] = [];
   for (let runIndex = 0; runIndex < 3; runIndex += 1) {
     const turnId = `p5-mixed-run-${runIndex}`;
@@ -579,12 +596,13 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
       currentCwd: '/synthetic/p5-mixed-run',
       signal: new AbortController().signal,
     } as const;
-    const result = requireCommitted(await core.stack.agentRuntime.requestContextForRun({ ...common, turnId, taskText: mixedTaskText }, () => 'ALLOWED'));
+    const result = requireCommitted(await requestSourceBoundContext(core, { ...common, turnId, taskText: mixedTaskText }, () => 'ALLOWED'));
     expect(result.delivery.outcome, JSON.stringify(result.delivery)).toBe('PREPARED');
     mixedRunIds.push(result.record.runId);
     const pack = core.stack.db.get<{ pack_id: string }>('SELECT pack_id FROM ct_context_packs WHERE exposure_id = ?', result.delivery.exposureId);
     if (pack === undefined) throw new Error('P5 mixed Run Pack missing');
     const support = core.stack.context.explain({ packId: pack.pack_id })?.decisionSupport;
+    mixedReasons.push(support?.frame.reason ?? 'NO_FRAME');
     if (support?.frame.reason === 'INCLUDED' && support.block !== null) p5Blocks += 1;
     if (support?.frame.reason === 'BUDGET_EXHAUSTED' && support.block === null) budgetOmitted += 1;
     let exposureId = result.delivery.exposureId;
@@ -599,7 +617,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
       exposureId = next.delivery.exposureId;
     }
   }
-  expect(p5Blocks).toBe(1);
+  expect(p5Blocks, JSON.stringify(mixedReasons)).toBe(1);
   expect(budgetOmitted).toBe(2);
   expect(core.stack.db.get<{ count: number }>('SELECT count(*) AS count FROM ar_run_coordination_records')?.count).toBeGreaterThanOrEqual(
     RUN_COUNT + mixedRunIds.length,

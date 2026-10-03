@@ -162,6 +162,84 @@ describe('ModelProfileCard', () => {
     vi.restoreAllMocks();
   });
 
+  it.each(['en', 'zh'] as const)('tests all four P6 model purposes on the exact profile without granting real data (%s)', async (locale) => {
+    const problem = vi.spyOn(modelProfileClient, 'previewProblemAnalysis').mockResolvedValue({
+      kind: 'READY_RESULT',
+      summary: 'Synthetic summary',
+      hypotheses: [],
+      claims: [],
+      unknowns: [],
+      counterEvidence: [],
+      limits: [],
+    });
+    const build = vi.spyOn(modelProfileClient, 'previewCapabilityBuild').mockResolvedValue({
+      kind: 'BUILT',
+      title: 'Synthetic method',
+      changeExplanation: 'Synthetic computation',
+      nodeCount: 3,
+      programCount: 1,
+    });
+    const query = vi.spyOn(modelProfileClient, 'previewTaskQuery').mockResolvedValue({
+      promptVersion: 'task-query-interpretation-v1',
+      state: 'RESOLVED',
+      refs: [{ startChar: 0, endChar: 4, slot: 'TARGET' }],
+    });
+    const question = vi.spyOn(modelProfileClient, 'previewReviewQuestion').mockResolvedValue({
+      targetVariable: 'observed outcome',
+      question: { en: 'What did you observe?', zh: '你观察到了什么？' },
+      evidenceRefs: ['synthetic-span'],
+    });
+    const grant = vi.spyOn(dataLifecycleClient, 'grantDataUse');
+    await act(async () => root.render(<ModelProfileCard locale={locale} platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />));
+    const labels =
+      locale === 'en'
+        ? ['Test problem analysis (synthetic)', 'Test capability build (synthetic)', 'Test task query (synthetic)', 'Test review question (synthetic)']
+        : ['测试问题分析（合成内容）', '测试能力构建（合成内容）', '测试任务查询（合成内容）', '测试复盘提问（合成内容）'];
+    const notices = [
+      'Synthetic summary',
+      'Synthetic method',
+      locale === 'en' ? '1 original span references' : '1 个原文引用',
+      locale === 'en' ? 'What did you observe?' : '你观察到了什么？',
+    ];
+    for (const [index, label] of labels.entries()) {
+      await click(button(container, label));
+      expect(container.textContent).toContain(notices[index]);
+    }
+    for (const preview of [problem, build, query, question]) {
+      expect(preview).toHaveBeenCalledExactlyOnceWith({ profileId: 'llm-primary', expectedGeneration: 4 });
+    }
+    expect(grant).not.toHaveBeenCalled();
+  });
+
+  it.each(['en', 'zh'] as const)('shows a declined build and a review with no useful question (%s)', async (locale) => {
+    vi.spyOn(modelProfileClient, 'previewCapabilityBuild').mockResolvedValue({ kind: 'NO_NEW_CAPABILITY', reason: 'No independent improvement' });
+    vi.spyOn(modelProfileClient, 'previewReviewQuestion').mockResolvedValue({ targetVariable: 'outcome', question: null, evidenceRefs: ['synthetic-span'] });
+    await act(async () => root.render(<ModelProfileCard locale={locale} platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />));
+    await click(button(container, locale === 'en' ? 'Test capability build (synthetic)' : '测试能力构建（合成内容）'));
+    expect(container.textContent).toContain('No independent improvement');
+    await click(button(container, locale === 'en' ? 'Test review question (synthetic)' : '测试复盘提问（合成内容）'));
+    expect(container.textContent).toContain(locale === 'en' ? 'no question is needed' : '无需提问');
+  });
+
+  it('discards a preview after the profile generation changes and reports a current failure', async () => {
+    const old = deferred<Awaited<ReturnType<typeof modelProfileClient.previewReviewQuestion>>>();
+    const preview = vi
+      .spyOn(modelProfileClient, 'previewReviewQuestion')
+      .mockReturnValueOnce(old.promise)
+      .mockRejectedValueOnce(new Error('Preview unavailable'));
+    await act(async () => root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />));
+    await click(button(container, 'Test review question (synthetic)'));
+    await act(async () =>
+      root.render(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={{ ...ACTIVE_PROFILE, generation: 5 }} />),
+    );
+    await act(async () => old.resolve({ targetVariable: 'outcome', question: { en: 'Obsolete question', zh: '过期问题' }, evidenceRefs: ['synthetic-span'] }));
+    expect(container.textContent).not.toContain('Obsolete question');
+    await click(button(container, 'Test review question (synthetic)'));
+    expect(preview).toHaveBeenLastCalledWith({ profileId: 'llm-primary', expectedGeneration: 5 });
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('Obsolete question');
+  });
+
   it('renders every persisted non-secret field from the initial profile', () => {
     const markup = renderToStaticMarkup(<ModelProfileCard locale="en" platform={WINDOWS_PLATFORM} role="LLM" initialProfile={ACTIVE_PROFILE} />);
 

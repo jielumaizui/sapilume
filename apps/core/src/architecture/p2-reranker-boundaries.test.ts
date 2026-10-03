@@ -24,9 +24,13 @@ describe('P2-04B Reranker ownership boundaries', () => {
     expect(codexPluginProbe).not.toContain('function canonicalJson(');
     expect(codexPluginProbe).not.toContain('function canonicalize(');
 
-    expect(modelProfiles).toContain('const MODEL_PURPOSES_BY_ROLE = {');
-    expect(modelProfiles).toContain("RERANKER: [RERANK_MODEL_PURPOSE, 'EVOLUTION_EVALUATION']");
-    expect(dataLifecycleRoutes).toContain('modelPurposesForProfileRole(profile.role)');
+    const purposeCatalog = read('apps/core/src/modules/user-control/model-purpose-catalog.ts');
+    expect(modelProfiles).toContain("from '../modules/user-control/model-purpose-catalog.js'");
+    expect(modelProfiles).not.toContain('const MODEL_PURPOSES_BY_ROLE');
+    expect(purposeCatalog).toContain("RERANK: { owner: 'CT', roles: ['RERANKER'] }");
+    expect(purposeCatalog).toContain("EVOLUTION_EVALUATION: { owner: 'EV', roles: ['LLM', 'EMBEDDING', 'RERANKER'] }");
+    expect(dataLifecycleRoutes).toContain('assertModelProcessingProfile(options.userControl.listCognitionModelProfiles()');
+    expect(read('apps/core/src/application/model-processing-authorization.ts')).toContain('modelPurposesForProfileRole(profile.role)');
     expect(dataLifecycleRoutes).not.toContain('RERANK_MODEL_PURPOSE');
 
     expect(userControlContract).toContain('export const RERANKER_CANDIDATE_LIMIT_MAX = 100;');

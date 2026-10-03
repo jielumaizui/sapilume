@@ -13,9 +13,8 @@ import { CapabilityCandidateProducer } from './capability-candidate-producer.js'
 import { LearningMethodExecution } from './learning-method-execution.js';
 import type { CapabilityEvaluation } from './capability-evaluation.js';
 import type { CapabilityGap } from './capability-gap.js';
+import type { CapabilityBuildAccess, CapabilityBuildSnapshot } from './capability-build-model.js';
 import {
-  type CapabilityBuildAccess,
-  type CapabilityBuildSnapshot,
   type CapabilityLearningCommand,
   CapabilityLearningCommandSchema,
   capabilityLearningFailureCode,

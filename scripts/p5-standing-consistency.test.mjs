@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { p5DocumentationDescendant, p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
+import { productDocumentationDescendant, p5Summary, validateP5Execution } from './p5-standing-consistency-lib.mjs';
 
 test('current P5 document headers project the platform track and blueprint candidate', () => {
   const { manifest, snapshot, errors } = p506aFixture();
@@ -199,45 +199,49 @@ test('P5-08 repair candidate keeps actual first-parent provenance and rejects a 
   assert.match(validateP5Execution(snapshot, manifest, p5Summary(execution), 52, 15, () => []).join('\n'), /P5-M10 applied migration slice is invalid/u);
 });
 
-test('docs-only P5 run and result commits cannot rewrite the candidate or hide source changes', () => {
-  const candidate = 'a'.repeat(40);
-  const header = 'b'.repeat(40);
-  const result = 'c'.repeat(40);
-  const path = 'docs/p5-execution-record.md';
-  const commits = [
-    { commit: header, parentCount: 1, paths: [path] },
-    { commit: result, parentCount: 1, paths: [path] },
-  ];
-  const records = new Map([
-    [candidate, 'candidate\n'],
-    [header, 'candidate\nrun header\n'],
-    [result, 'candidate\nrun header\nresult\n'],
-  ]);
-  const snapshot = {
-    productHead: result,
-    productCommitsSinceTested: () => commits,
-    productFirstParent: (commit) => (commit === header ? candidate : commit === result ? header : null),
-    productFileText: (commit) => records.get(commit),
-  };
-  assert.equal(p5DocumentationDescendant(snapshot, candidate), true);
-  commits[1].paths = ['apps/core/src/main.ts'];
-  assert.equal(p5DocumentationDescendant(snapshot, candidate), false);
-  commits[1].paths = [path];
-  records.set(result, 'rewritten\n');
-  assert.equal(p5DocumentationDescendant(snapshot, candidate), false);
-  records.set(result, 'candidate\nrun header\nresult\n');
-  commits[1].parentCount = 2;
-  assert.equal(p5DocumentationDescendant(snapshot, candidate), false);
+for (const path of ['docs/p5-execution-record.md', 'docs/p6-execution-record.md']) {
+  test(`docs-only ${path} run and result commits cannot rewrite the candidate or hide source changes`, () => {
+    const candidate = 'a'.repeat(40);
+    const header = 'b'.repeat(40);
+    const result = 'c'.repeat(40);
+    const commits = [
+      { commit: header, parentCount: 1, paths: [path] },
+      { commit: result, parentCount: 1, paths: [path] },
+    ];
+    const records = new Map([
+      [candidate, 'candidate\n'],
+      [header, 'candidate\nrun header\n'],
+      [result, 'candidate\nrun header\nresult\n'],
+    ]);
+    const snapshot = {
+      productHead: result,
+      productCommitsSinceTested: () => commits,
+      productFirstParent: (commit) => (commit === header ? candidate : commit === result ? header : null),
+      productFileText: (commit) => records.get(commit),
+    };
+    assert.equal(productDocumentationDescendant(snapshot, candidate, path), true);
+    const otherRecord = path === 'docs/p5-execution-record.md' ? 'docs/p6-execution-record.md' : 'docs/p5-execution-record.md';
+    assert.equal(productDocumentationDescendant(snapshot, candidate, otherRecord), false);
+    assert.equal(productDocumentationDescendant({ ...snapshot, productHead: candidate }, candidate, 'docs/unknown.md'), false);
+    commits[1].paths = ['apps/core/src/main.ts'];
+    assert.equal(productDocumentationDescendant(snapshot, candidate, path), false);
+    commits[1].paths = [path];
+    records.set(result, 'rewritten\n');
+    assert.equal(productDocumentationDescendant(snapshot, candidate, path), false);
+    records.set(result, 'candidate\nrun header\nresult\n');
+    commits[1].parentCount = 2;
+    assert.equal(productDocumentationDescendant(snapshot, candidate, path), false);
 
-  snapshot.productHead = header;
-  commits.pop();
-  commits[0].paths = ['README.md'];
-  const standing = '> 当前执行投影：`A`\n<!-- SAPILUME_CURRENT_STANDING_BEGIN -->\n{}\n<!-- SAPILUME_CURRENT_STANDING_END -->\nunchanged guidance\n';
-  snapshot.productFileText = (commit) => (commit === candidate ? standing : standing.replace('`A`', '`B`'));
-  assert.equal(p5DocumentationDescendant(snapshot, candidate), true);
-  snapshot.productFileText = (commit) => (commit === candidate ? standing : `${standing}extra guidance\n`);
-  assert.equal(p5DocumentationDescendant(snapshot, candidate), false);
-});
+    snapshot.productHead = header;
+    commits.pop();
+    commits[0].paths = ['README.md'];
+    const standing = '> 当前执行投影：`A`\n<!-- SAPILUME_CURRENT_STANDING_BEGIN -->\n{}\n<!-- SAPILUME_CURRENT_STANDING_END -->\nunchanged guidance\n';
+    snapshot.productFileText = (commit) => (commit === candidate ? standing : standing.replace('`A`', '`B`'));
+    assert.equal(productDocumentationDescendant(snapshot, candidate, path), true);
+    snapshot.productFileText = (commit) => (commit === candidate ? standing : `${standing}extra guidance\n`);
+    assert.equal(productDocumentationDescendant(snapshot, candidate, path), false);
+  });
+}
 
 test('P5-06A records migration 0048 and its direct product commit without closing parent P5-06', () => {
   const { execution, manifest, parents, errors } = p506aFixture();

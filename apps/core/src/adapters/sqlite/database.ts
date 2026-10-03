@@ -29,6 +29,11 @@ export function initializeSqliteWriterDriver(driver: Database.Database, busyTime
   // sets; keep a fixed memory-bounded cache instead of moving the work into
   // another connection or weakening the maintenance responsiveness gates.
   driver.pragma(`cache_size = -${WRITER_PAGE_CACHE_KIB}`);
+  // Keep temporary work used by bounded owner transactions off the filesystem.
+  driver.pragma('temp_store = MEMORY');
+  if (driver.pragma('temp_store', { simple: true }) !== 2) {
+    throw new Error('SQLITE_TEMP_STORE_POLICY_REJECTED');
+  }
   loadVectorExtension(driver);
 }
 
