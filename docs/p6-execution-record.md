@@ -896,3 +896,25 @@ fresh build后的原`test:performance:p2-portable`仍EXIT1：peak RSS540262400�
 删除清单D01—D18与T01—T12/V01—V20映射见本记录各片及07交付映射；新增的案例生成器V2替代旧生产V1，旧版本仅作历史拒绝反例；Windows重复SQLite设置、重复便携envelope序列化及多余排序已在原owner删除。临时采样/诊断脚本不进入源码，差异检查通过。
 
 本地工程闭合不改变独立证据状态：Mac精确平台待执行；Windows x64按用户2026-10-03最新要求暂缓；12活跃容量UNVERIFIED；真实模型L1/L2/L3、20%实际效率收益与14自然日/100任务持续使用EVIDENCE_UNAVAILABLE。当前声明的性能语料只有首域一个实际合格活跃能力。未执行push、用户环境cutover、release或实际reset。
+
+## P6-07 精确 Mac ARM64 平台闭合（2026-10-03）
+
+产品行为候选 `461f9f361544f6c11ebc26ca58ad9cbc2910b206` / tree `1720a2b50a3349b982742734ac620c42dd312cf0`，蓝图冻结输入 `a3f3c8b6eaee8ef9ed13cd4e0e711d52832e04dd`。macOS15.7.4 build24G517、ARM64，锁定Node24.19.0/pnpm10.30.3。原 `P test:macos-real plan` 后按用户本轮全部必要本机权限执行 `P test:macos-real execute --plan-digest ...`，同次原runner EXIT0，9/9 cell PASS；没有拼接旧平台候选。
+
+计划digest `sha256:9f63129f2efb2297bb0e3495cbe8c9ff8d0e6bf2400d10236b98b15a88837c0f`；计划JSON SHA-256 `fc75833b7fa2d96108484fe96b7c92bff8f034b13cc5374b0e85179e46518a44`，完整执行日志SHA-256 `66d8b9bf66f05ce2fce034a7a3dc29493108b0784ae14226acb2c54b90f777ee`。原始计划、日志、清理结果保存在蓝图 `04-P6执行证据/P6-07/`，产品事实仍由本记录持有。
+
+| 平台单元 | 实际结果 |
+|---|---|
+| shared-preflight | PASS；5测试通过 |
+| core-lifecycle-search-safety | PASS；123通过/6条件skip，含真实Keychain/launchd及P6运行器、Action/恢复边界 |
+| control-center-render-a11y | PASS；完整127项，118通过/9 Windows条件skip；含P6流程、a11y、真实Chrome缩放 |
+| Claude Code 2.1.231 | PASS；42通过/12条件skip |
+| Codex 0.147.0 | PASS；85通过/87条件skip，含现役P6能力交换 |
+| OpenClaw 2026.9.4 | PASS；166通过 |
+| Hermes 0.20.0 | PASS；28通过/32条件skip |
+| OpenCode 1.18.18 | PASS；34通过 |
+| Cline 3.0.61 | PASS；43通过 |
+
+专用临时root `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p6-07-af886b5dd9e0` 及其中 `isolated-test.keychain-db` 均已不存在；`launchctl print gui/501/com.sapilume.core.test.p6-07-af886b5dd9e0` EXIT113且明确service不存在。原六Agent隔离安装供复验保留，未将其视为用户profile。当前用户产品主树仍为`64fb3b0d6e31c73ded94cb271b5f1c5abe114d19`，本次没有主树迁移或cutover。
+
+此后提交仅严格追加本段平台事实，行为候选与受测树仍为上述C8；蓝图current_product_head继续绑定C8。P6-07可在本机完成的工程和精确Mac验证已闭合；Windows按用户要求暂缓。真实模型收益、12活跃容量、20%效率目标及14自然日/100任务实证仍按各自状态未验证，不声明整体实证完成。
