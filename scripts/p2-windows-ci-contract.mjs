@@ -13,7 +13,7 @@ const CORE_AGENT_BOUNDARIES = Object.freeze([
   'src/architecture/import-cycles.test.ts',
   'src/modules/context/global-context.test.ts',
 ]);
-const P5_CONTROL_CENTER_COMMANDS = freezeCommands([
+const CONTROL_CENTER_COMMANDS = freezeCommands([
   [
     '--filter',
     '@sapilume/control-center',
@@ -39,6 +39,10 @@ const P5_CONTROL_CENTER_COMMANDS = freezeCommands([
     'tests/e2e/p5-external-search-setup.spec.ts',
     'tests/e2e/p5-external-evidence-chain.spec.ts',
     'tests/e2e/control-center-reading.spec.ts',
+    'tests/e2e/p6-problem-analysis.spec.ts',
+    'tests/e2e/p6-learning-method.spec.ts',
+    'tests/e2e/p6-capability-learning.spec.ts',
+    'tests/e2e/p6-autonomy.spec.ts',
   ],
 ]);
 const VITEST_TEST_FILTER = /(?:^|[\\/])[^\\/]+\.(?:test|spec)\.[cm]?[jt]sx?$/u;
@@ -153,7 +157,7 @@ export const WINDOWS_CI_SUITE_COMMANDS = Object.freeze({
       'src/modules/evolution/capability-learning-lifecycle.test.ts',
       'src/main.test.ts',
     ],
-    ...P5_CONTROL_CENTER_COMMANDS,
+    ...CONTROL_CENTER_COMMANDS,
     ['test:p2-portable'],
     ['test:p2-lifecycle'],
     ['test:p2-restore'],
@@ -172,7 +176,7 @@ export const WINDOWS_CI_CELLS = Object.freeze([WINDOWS_SHARED_PREFLIGHT_SUITE, .
 export const P5_WINDOWS_PLATFORM_CELLS = Object.freeze([
   { cell: 'shared-preflight', suite: WINDOWS_SHARED_PREFLIGHT_SUITE, commands: freezeCommands([['check:p2-windows-shared-preflight']]) },
   { cell: 'core-lifecycle-search-safety', suite: 'core-lifecycle', commands: freezeCommands([WINDOWS_CI_SUITE_COMMANDS['core-lifecycle'][1]]) },
-  { cell: 'control-center-render-a11y', suite: 'core-lifecycle', commands: P5_CONTROL_CENTER_COMMANDS },
+  { cell: 'control-center-render-a11y', suite: 'core-lifecycle', commands: CONTROL_CENTER_COMMANDS },
   ...WINDOWS_AGENT_SUITES.map((suite) => ({ cell: suite, suite, commands: WINDOWS_CI_SUITE_COMMANDS[suite] })),
 ]);
 export const WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS = Object.freeze({

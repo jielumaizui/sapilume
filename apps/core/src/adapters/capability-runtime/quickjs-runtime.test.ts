@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { boundedChildProcessUnconfirmedPids } from '../../composition/bounded-child-process.js';
 import { pureJsonLimits, validPureJsonInput } from './quickjs-contract.js';
-import { QuickJsCapabilityRuntime } from './quickjs-runtime.js';
+import { capabilityRuntimePlatformSupported, QuickJsCapabilityRuntime } from './quickjs-runtime.js';
 
 function input(sourceUtf8: string, inputJson = '{}') {
   return { executionId: randomUUID(), sourceUtf8, inputJson, referenceTime: 1_700_000_000_000, seed: 41 };
 }
 const runtime = new QuickJsCapabilityRuntime();
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('JSON_PURE_V1 real QuickJS child', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('JSON_PURE_V1 real QuickJS child', () => {
   it('computes nested typed JSON and repeats fixed clock/random deterministically', async () => {
     const programme = input(
       `function transform(input) { return {total:input.values.reduce((a,b)=>a+b,0), clock:[Date.now(),+new Date(),new

@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,7 +59,7 @@ async function history(
   return { ...f, programmeId, repository };
 }
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('durable CG/Action revision discovery', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('durable CG/Action revision discovery', () => {
   it('keeps three independent GENERAL failures outside the supported change-analysis learning denominator', async () => {
     const f = await history(3, false, undefined, 'GENERAL');
     expect(f.repository.capabilityEpisodeFacts(f.core.stack.userControl.getState().userId)).toHaveLength(3);

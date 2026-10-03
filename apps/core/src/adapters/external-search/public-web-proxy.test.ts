@@ -166,7 +166,7 @@ describe('pinned public Web proxy tunnel', () => {
         async () => route,
       );
       await expect(fakeTransport.request(input())).resolves.toMatchObject({ statusCode: 200, body: Buffer.from('public result') });
-      expect(queries).toEqual(['A', 'AAAA']);
+      expect([...queries].sort()).toEqual(['A', 'AAAA']);
       expect(connections).toEqual(['1.1.1.1:443', '1.1.1.1:443', '93.184.216.34:443']);
       expect(targetRequests).toBe(1);
 

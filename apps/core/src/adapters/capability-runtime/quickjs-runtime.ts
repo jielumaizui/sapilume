@@ -2,14 +2,20 @@ import { createHash, randomBytes } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 import { canonicalJson } from '../../support/canonical-json.js';
 import { runBoundedChildProcess } from '../../composition/bounded-child-process.js';
 import type { PureJsonExecutionInput, PureJsonExecutionResult } from '../../modules/action/pure-computation.js';
 import { capabilityRuntimeEntrypoint } from '../../composition/paths.js';
 import { pureJsonLimits, quickJsResponseSchema, validPureJsonInput, type PureJsonFailure, type QuickJsRequest } from './quickjs-contract.js';
 
-/** The fixed platform reader consumes no guest text and uses the same process supervisor. */
+export const capabilityRuntimePlatformSupported =
+  (process.platform === 'darwin' && process.arch === 'arm64') || (process.platform === 'win32' && process.arch === 'x64');
+
+/** The fixed platform reader consumes only the supervised child's PID. */
 export async function readCapabilityChildRss(pid: number, signal: AbortSignal): Promise<number | null> {
+  if (signal.aborted) return null;
+  if (process.platform === 'win32') return secureNativeFiles.windowsProcessWorkingSet(pid);
   if (process.platform !== 'darwin' || !Number.isSafeInteger(pid) || pid < 1) return null;
   const result = await runBoundedChildProcess({
     command: '/bin/ps',
@@ -48,7 +54,7 @@ export class QuickJsCapabilityRuntime {
 
   async execute(input: PureJsonExecutionInput): Promise<PureJsonExecutionResult> {
     if (this.closed || input.signal?.aborted) return { status: 'FAILED', code: 'CANCELLED', elapsedMs: 0 };
-    if (process.platform !== 'darwin' || process.arch !== 'arm64') return { status: 'FAILED', code: 'PLATFORM_UNAVAILABLE', elapsedMs: 0 };
+    if (!capabilityRuntimePlatformSupported) return { status: 'FAILED', code: 'PLATFORM_UNAVAILABLE', elapsedMs: 0 };
     if (this.active !== null) return { status: 'FAILED', code: 'RUNTIME_BUSY', elapsedMs: 0 };
     if (!validPureJsonInput(input.inputJson)) return { status: 'FAILED', code: 'INVALID_INPUT', elapsedMs: 0 };
     if (Buffer.byteLength(input.sourceUtf8) > pureJsonLimits.codeBytes) return { status: 'FAILED', code: 'INVALID_PROGRAM', elapsedMs: 0 };

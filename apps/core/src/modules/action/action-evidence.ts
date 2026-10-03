@@ -10,7 +10,7 @@ export function readActionEvidence(sourceEvidence: SourceEvidence, execution: Pi
   const byId = new Map(spans.map((span) => [span.evidenceSpanId, span]));
   return execution.currentRefs.map((ref, index) => {
     const span = byId.get(ref.evidenceSpanId);
-    const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+    const source = sourceEvidence.readSourceRecord(ref.sourceId);
     if (
       span?.sourceId !== ref.sourceId ||
       span.sourceRevisionId !== ref.sourceRevisionId ||

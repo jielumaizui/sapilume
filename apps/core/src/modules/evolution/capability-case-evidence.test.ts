@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomInt, randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -100,7 +101,7 @@ async function prepare(f: Fixture, corruptHiddenLabel = false) {
   return { db, repository, protocol, cases, real, id, lineageRefs: previous.lineageRefs };
 }
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('protected native SE case reads', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('protected native SE case reads', () => {
   it('pins every actual Source grant and invalidates on training-feedback revocation without exposing heldout sources', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores),
       p = await prepare(f);

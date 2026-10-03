@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +21,7 @@ afterEach(async () => {
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6 capability training lifecycle', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('P6 capability training lifecycle', () => {
   it.each(['RESERVED', 'SENT'] as const)('reopens actual Core at %s, counts the interrupted attempt and never replays possibly sent work', async (phase) => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     const { attempt } = await f.learn(await f.create());

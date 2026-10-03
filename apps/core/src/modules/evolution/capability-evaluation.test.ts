@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RunningCore } from '../../composition/root.js';
@@ -11,7 +12,7 @@ afterEach(async () => {
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('fixed capability evaluation through real EV and Action owners', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('fixed capability evaluation through real EV and Action owners', () => {
   it('collects all eight TRAINING results per candidate, revises at most three times in one gap, and never consumes hidden verification', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     const problem = await f.create();

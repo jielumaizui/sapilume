@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -16,7 +17,7 @@ afterEach(async () => {
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('protected C experiment through the real Action executor', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('protected C experiment through the real Action executor', () => {
   it('durably consumes the hidden group before dispatch and keeps inputs, artifacts and failed scores out of Source and Workshop', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     await f.learn(await f.create());

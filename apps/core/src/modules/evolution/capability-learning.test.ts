@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,7 +16,7 @@ afterEach(async () => {
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('P6-02A synthetic provider and actual Action/QuickJS training', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('P6-02A synthetic provider and actual Action/QuickJS training', () => {
   it('builds and trains from the exact selected Source without requiring or preserving its old global model grant', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     const problem = await f.create();

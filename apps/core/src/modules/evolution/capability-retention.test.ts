@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,7 @@ function hiddenTrial(core: RunningCore) {
   return core.stack.capabilityTrialExecution.issueTrial({ evaluationId: item.evaluation_id, caseId: item.case_id, arm: 'B', repeatIndex: 0 });
 }
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('capability content retention at the original owners', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('capability content retention at the original owners', () => {
   it('clears an expired real private method and trial without changing settled fees or consumed identity', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores),
       core = f.core,

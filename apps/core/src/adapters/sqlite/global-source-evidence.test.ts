@@ -85,6 +85,24 @@ afterEach(() => {
 });
 
 describe('global SourceEvidence owner', () => {
+  it('reads current Source identity without loading evidence bodies or retaining pre-deletion state', async () => {
+    const { repository, sourceEvidence } = harness();
+    const committed = await commitFileFixture(sourceEvidence, fileCommand('Private body.'));
+    const content = vi.spyOn(repository, 'readContentObject');
+    const spans = vi.spyOn(repository, 'findSpanJoinsForSource');
+    expect(sourceEvidence.readSourceRecord(committed.sourceId)).toMatchObject({
+      sourceId: committed.sourceId,
+      userId: 'user-1',
+      sourceGeneration: 1,
+      lifecycleState: 'ACTIVE',
+    });
+    sourceEvidence.markSourceDeletePending(committed.sourceId, 1);
+    expect(sourceEvidence.readSourceRecord(committed.sourceId)).toMatchObject({ lifecycleState: 'DELETE_PENDING', sourceGeneration: 2 });
+    expect(sourceEvidence.readSourceRecord('missing-source')).toBeNull();
+    expect(content).not.toHaveBeenCalled();
+    expect(spans).not.toHaveBeenCalled();
+  });
+
   it('reads exact-quote index readiness with one SQLite round trip', () => {
     const { database, repository } = harness();
     const get = vi.spyOn(database, 'get');

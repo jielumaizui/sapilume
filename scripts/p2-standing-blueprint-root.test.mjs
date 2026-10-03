@@ -37,9 +37,9 @@ function withBlueprintFixture(run) {
   }
 }
 
-// The path-selection integration needs a complete synthetic P5 history, using
+// The path-selection integration needs complete synthetic phase histories, using
 // real local Git objects so the checker still exercises its provenance checks.
-function currentP5ExecutionFixture(repositoryRoot, blueprintRoot, localSliceStatus, classificationDigest) {
+function historicalP5ExecutionFixture(repositoryRoot, blueprintRoot, localSliceStatus, classificationDigest) {
   const text = (root, ...args) => {
     const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
     assert.equal(result.status, 0, result.stderr);
@@ -105,6 +105,48 @@ function currentP5ExecutionFixture(repositoryRoot, blueprintRoot, localSliceStat
             }
           : { status: 'NOT_STARTED', tested_product_commit: null, tested_product_tree: null, blueprint_input_commit: null, evidence_refs: [] },
       ]),
+    ),
+  };
+}
+
+function currentP6ExecutionFixture(repositoryRoot, blueprintRoot, localSliceStatus, classificationDigest, historicalP5Candidate) {
+  const text = (...args) => {
+    const result = spawnSync('git', args, { cwd: repositoryRoot, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const order = ['00', '01', '02A', '02B', '03', '04', '05', '06', '07'];
+  const commits = text('rev-list', '--first-parent', '--max-count=9', 'HEAD').split(/\r?\n/u).reverse();
+  assert.equal(commits.length, order.length);
+  const blueprint = inspectBlueprintRoot(blueprintRoot).gitHead;
+  return {
+    schemaVersion: 'sapilume.p6-execution.v2',
+    baseline: { status: 'P6_00_BASELINE_FROZEN', product_commit: commits[0] },
+    historical_p5_candidate: historicalP5Candidate,
+    productExecutionRecord: 'docs/p6-execution-record.md',
+    local_slice_status: localSliceStatus,
+    migration_after_slice: Object.fromEntries(order.map((slice, index) => [slice, Math.min(52 + index, 59)])),
+    restoreSchemaClassificationSha256: classificationDigest,
+    local_slice_receipts: Object.fromEntries(
+      order.slice(1).map((slice, index) => {
+        const commit = commits[index + 1];
+        const record = spawnSync('git', ['show', `${commit}:docs/p6-execution-record.md`], {
+          cwd: repositoryRoot,
+          windowsHide: true,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+        assert.equal(record.status, 0, record.stderr.toString());
+        return [
+          slice,
+          {
+            product_parent_commit: commits[index],
+            resulting_product_commit: commit,
+            tested_product_tree: text('rev-parse', `${commit}^{tree}`),
+            blueprint_input_commit: blueprint,
+            product_execution_record_sha256: createHash('sha256').update(record.stdout).digest('hex'),
+          },
+        ];
+      }),
     ),
   };
 }
@@ -190,6 +232,9 @@ test('Windows standing entry reads the current support decision and cannot subst
       receiptDigest: null,
     });
     const p3LocalSliceStatus = Object.fromEntries(['00', '01', '02', '03', '04', '05', '06'].map((slice) => [slice, 'IMPLEMENTED']));
+    const historicalLocalSliceStatus = Object.fromEntries(
+      Array.from({ length: 10 }, (_, index) => [String(index).padStart(2, '0'), index === 9 ? 'IN_PROGRESS' : 'IMPLEMENTED']),
+    );
     const classificationDigest = createHash('sha256').update(classificationBytes).digest('hex');
     const status = {
       phase: currentSlice,
@@ -204,11 +249,12 @@ test('Windows standing entry reads the current support decision and cannot subst
         restoreSchemaClassificationSha256: classificationDigest,
       },
       p4_execution: {
-        local_slice_status: structuredStanding.localSliceStatus,
+        local_slice_status: historicalLocalSliceStatus,
         restoreSchemaClassificationSha256: classificationDigest,
         productExecutionRecord: 'docs/p4-execution-record.md',
       },
-      p5_execution: currentP5ExecutionFixture(repositoryRoot, root, structuredStanding.localSliceStatus, classificationDigest),
+      p5_execution: historicalP5ExecutionFixture(repositoryRoot, root, historicalLocalSliceStatus, classificationDigest),
+      p6_execution: currentP6ExecutionFixture(repositoryRoot, root, structuredStanding.localSliceStatus, classificationDigest, head.stdout.trim()),
       p2_06_reliability: {
         local_slice_status: {
           A: 'CLOSED',
@@ -304,6 +350,10 @@ test('Windows standing entry reads the current support decision and cannot subst
     write('03-P4实施计划/2026-09-16-Sapilume-P4受控Evolution与产品成熟度实施计划-v1.md', `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`);
     write(
       '03-P5实施计划/2026-09-20-Sapilume-P5判断标准主动复盘与外部证据闭环实施计划-v1.md',
+      `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`,
+    );
+    write(
+      '03-P6实施计划/2026-09-26-Sapilume-P6持续能力学习自适应与自主运行实施计划-v1.md',
       `${currentText}\n${classificationDesign}\n\n当前最终schema没有view\n`,
     );
     for (const path of [

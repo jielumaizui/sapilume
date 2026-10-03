@@ -113,7 +113,7 @@ export class CapabilityGapDiscovery {
       if (
         unique.some((ref) => {
           const span = byId.get(ref.evidenceSpanId),
-            source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+            source = sourceEvidence.readSourceRecord(ref.sourceId);
           return (
             span?.sourceId !== ref.sourceId ||
             span.sourceRevisionId !== ref.sourceRevisionId ||
@@ -126,7 +126,7 @@ export class CapabilityGapDiscovery {
         (fact.outcomeRef !== null && byId.get(fact.outcomeRef.evidenceSpanId)?.role !== 'USER') ||
         roots.some(
           (ref) =>
-            sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source.lifecycleState !== 'ACTIVE' ||
+            sourceEvidence.readSourceRecord(ref.sourceId)?.lifecycleState !== 'ACTIVE' ||
             !sourceEvidence.isSourceRevisionAvailable(ref.sourceId, ref.sourceRevisionId),
         )
       )

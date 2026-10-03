@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RunningCore } from '../../composition/root.js';
@@ -10,7 +11,7 @@ afterEach(async () => {
   for (const root of roots.splice(0).reverse()) rmSync(root, { recursive: true, force: true });
 });
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('bounded revisions through the original learning owner', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('bounded revisions through the original learning owner', () => {
   it('stops three definite schema failures in one gap without creating an execution or extending authority', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores, async () => ({ kind: 'BUILT', specification: {} }));
     const { attempt } = await f.learn(await f.create());

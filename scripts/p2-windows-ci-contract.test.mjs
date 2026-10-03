@@ -111,6 +111,9 @@ test('maps nine P5 logical cells onto the unchanged P2 Windows job denominator',
   assert.ok(controlCenter.commands[0].includes('src/features/agents/RunInspectorContent.test.tsx'));
   assert.ok(controlCenter.commands[1].includes('tests/e2e/control-center-reading.spec.ts'));
   assert.ok(controlCenter.commands[1].includes('tests/e2e/p5-decision-support.spec.ts'));
+  for (const name of ['p6-problem-analysis', 'p6-learning-method', 'p6-capability-learning', 'p6-autonomy']) {
+    assert.equal(controlCenter.commands[1].filter((argument) => argument === `tests/e2e/${name}.spec.ts`).length, 1);
+  }
   const filtered = resolveWindowsCiSuiteTestFiles('core-lifecycle', WINDOWS_CI_SUITE_COMMANDS['core-lifecycle'], assert.fail);
   assert.ok(filtered.includes('apps/control-center/src/pages/CognitionWorkshopPage.test.tsx'));
   for (const cell of P5_WINDOWS_PLATFORM_CELLS.slice(3)) {

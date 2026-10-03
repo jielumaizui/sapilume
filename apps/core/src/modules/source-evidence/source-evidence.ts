@@ -299,6 +299,14 @@ export class SourceEvidence {
     bindFileImportTerminalResult(this.repository, importRequestId, operationId, terminalResult);
   }
 
+  readSourceRecord(sourceId: string): SourceRecord | null {
+    const source = this.repository.findSourceById(sourceId);
+    if (source === null) return null;
+    if (source.sourceKind === 'CAPABILITY_OUTPUT' && !this.repository.capabilityOutputAvailable(sourceId)) return null;
+    if (source.sourceKind === 'WEB' && this.repository.findWebSourceReceiptBySourceId(sourceId, Date.now()) === null) return null;
+    return source;
+  }
+
   inspectSource(
     sourceId: string,
     input: {
@@ -314,10 +322,8 @@ export class SourceEvidence {
     nextSpanCursor: SourceSpanCursor | null;
     focusEvidenceSpanId: string | null;
   } | null {
-    const source = this.repository.findSourceById(sourceId);
+    const source = this.readSourceRecord(sourceId);
     if (source === null) return null;
-    if (source.sourceKind === 'CAPABILITY_OUTPUT' && !this.repository.capabilityOutputAvailable(sourceId)) return null;
-    if (source.sourceKind === 'WEB' && this.repository.findWebSourceReceiptBySourceId(sourceId, Date.now()) === null) return null;
     const latestRevision = this.repository.findLatestRevision(sourceId);
     const limit = input.limit ?? 100;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {

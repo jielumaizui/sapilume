@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -40,7 +41,7 @@ function configure(f: Awaited<ReturnType<typeof startCapabilityLearningHttpFixtu
   });
 }
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('background learning computation quota through Action', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('background learning computation quota through Action', () => {
   it('retains actual computation when the subsequent private artifact transaction fails', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     await f.learn(await f.create());

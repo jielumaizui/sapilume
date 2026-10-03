@@ -1,4 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { Socket } from 'node:net';
 import { dirname, join } from 'node:path';
 import { defaultClinePluginDir } from '@sapilume/agent-connector-bridge/cline-profile-paths';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -23,10 +26,11 @@ if (formal && cellCommand === null) throw new Error('Missing exact Windows nativ
 let core: RunningCore | null = null;
 let root: string | null = null;
 let resources: TestProcessResourceOwner | null = null;
+let closeProxy: (() => Promise<void>) | null = null;
 
 afterEach(async () => {
   const failures: unknown[] = [];
-  for (const cleanup of [() => resources?.close(), () => core?.close()]) {
+  for (const cleanup of [() => resources?.close(), () => core?.close(), () => closeProxy?.()]) {
     try {
       await cleanup();
     } catch (error) {
@@ -35,6 +39,7 @@ afterEach(async () => {
   }
   resources = null;
   core = null;
+  closeProxy = null;
 
   if (failures.length > 0) throw new AggregateError(failures, 'Native Windows fixture cleanup failed');
   if (root !== null) rmSync(root, { recursive: true, force: true });
@@ -58,6 +63,28 @@ describe.skipIf(!formal)('Cline native Windows Context handoff', () => {
     mkdirSync(uiDir);
     mkdirSync(workDir);
     writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+    // Reject outbound update/telemetry requests immediately; an unbound proxy
+    // port makes the native CLI wait for connection retries even for --version.
+    const proxy = createServer((_request, response) => {
+      response.writeHead(403, { Connection: 'close' });
+      response.end();
+    });
+    const sockets = new Set<Socket>();
+    proxy.on('connection', (socket) => {
+      sockets.add(socket);
+      socket.once('close', () => sockets.delete(socket));
+    });
+    proxy.on('connect', (_request, socket) => {
+      socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');
+    });
+    closeProxy = async () => {
+      for (const socket of sockets) socket.destroy();
+      await new Promise<void>((resolve, reject) => proxy.close((error) => (error ? reject(error) : resolve())));
+    };
+    await once(proxy.listen(0, '127.0.0.1'), 'listening');
+    const address = proxy.address();
+    if (address === null || typeof address === 'string') throw new Error('Cline outbound proxy address unavailable');
+    const proxyUrl = `http://127.0.0.1:${address.port}`;
     const nativeEnvironment: NodeJS.ProcessEnv = {
       ...process.env,
       PATH: `${dirname(executable)};${dirname(process.execPath)};${process.env['PATH'] ?? ''}`,
@@ -68,9 +95,9 @@ describe.skipIf(!formal)('Cline native Windows Context handoff', () => {
       CLINE_LOG_LEVEL: 'debug',
       SAPILUME_DATA_DIR: dataDir,
 
-      HTTP_PROXY: 'http://127.0.0.1:9',
-      HTTPS_PROXY: 'http://127.0.0.1:9',
-      ALL_PROXY: 'http://127.0.0.1:9',
+      HTTP_PROXY: proxyUrl,
+      HTTPS_PROXY: proxyUrl,
+      ALL_PROXY: proxyUrl,
       NO_PROXY: '127.0.0.1,localhost',
     };
     {
@@ -104,7 +131,7 @@ describe.skipIf(!formal)('Cline native Windows Context handoff', () => {
       );
       const probe = new ClineInstallationProbe(10_000, { executable, pluginDir, environment: nativeEnvironment });
       const pluginProbe = new FileClinePluginProbe(pluginDir, expectation);
-      expect((await probe.probeCline()).cli.version).toBe('3.0.61');
+      expect((await probe.probeCline()).cli).toEqual({ version: '3.0.61', error: null });
       expect((await pluginProbe.probeClinePlugin()).configured).toBe(true);
       const fixture = await startWindowsNativeDecisionCore({
         dataDir,

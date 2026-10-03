@@ -175,7 +175,7 @@ export class CapabilityLearning implements OwnerWorkParticipant {
       if (byId.get(goal.evidenceSpanId)?.role !== 'USER') throw new Error('CAPABILITY_LEARNING_USER_GOAL_REQUIRED');
       const refs = exactRefs.map((ref) => {
         const span = byId.get(ref.evidenceSpanId);
-        const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+        const source = sourceEvidence.readSourceRecord(ref.sourceId);
         if (
           span?.sourceId !== ref.sourceId ||
           span.sourceRevisionId !== ref.sourceRevisionId ||
@@ -197,7 +197,7 @@ export class CapabilityLearning implements OwnerWorkParticipant {
       const lineage = new Map(refs.map((ref) => [ref.evidenceSpanId, ref]));
       for (const ref of [...refs, ...(diagnosed?.supportRefs ?? [])])
         for (const ancestor of sourceEvidence.capabilityOutputInputRefs(ref.sourceId)) {
-          const source = sourceEvidence.inspectSource(ancestor.sourceId, { limit: 1 })?.source;
+          const source = sourceEvidence.readSourceRecord(ancestor.sourceId);
           if (
             source?.userId !== userId ||
             source.lifecycleState !== 'ACTIVE' ||
@@ -207,13 +207,13 @@ export class CapabilityLearning implements OwnerWorkParticipant {
           lineage.set(ancestor.evidenceSpanId, { ...ancestor, sourceGeneration: source.sourceGeneration });
         }
       for (const ref of diagnosed?.supportRefs ?? []) {
-        const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+        const source = sourceEvidence.readSourceRecord(ref.sourceId);
         if (source?.userId !== userId || source.lifecycleState !== 'ACTIVE' || !sourceEvidence.isSourceRevisionAvailable(ref.sourceId, ref.sourceRevisionId))
           throw new Error('CAPABILITY_LEARNING_INPUT_INVALID');
         lineage.set(ref.evidenceSpanId, { ...ref, sourceGeneration: source.sourceGeneration });
       }
       for (const ref of facts?.flatMap((fact) => fact.sourceRefs) ?? []) {
-        const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+        const source = sourceEvidence.readSourceRecord(ref.sourceId);
         if (
           source?.userId !== userId ||
           source.lifecycleState !== 'ACTIVE' ||
@@ -230,7 +230,7 @@ export class CapabilityLearning implements OwnerWorkParticipant {
         if (method?.role !== 'LEARNING_METHOD' || capabilityDigest(method) !== methodRef.digest || origin === null)
           throw new Error('CAPABILITY_LEARNER_BINDING_INVALID');
         for (const ref of origin.lineageRefs) {
-          const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+          const source = sourceEvidence.readSourceRecord(ref.sourceId);
           if (
             source?.userId !== userId ||
             source.lifecycleState !== 'ACTIVE' ||
@@ -441,7 +441,7 @@ export class CapabilityLearning implements OwnerWorkParticipant {
       this.evidence(attempt, true);
       const refs = input.validationRefs.map((ref) => {
         const span = sourceEvidence.read({ mode: 'EXACT_SPANS', purpose: 'EXPLICIT_COMMAND', evidenceSpanIds: [ref.evidenceSpanId] }).spans[0];
-        const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+        const source = sourceEvidence.readSourceRecord(ref.sourceId);
         if (
           span?.sourceId !== ref.sourceId ||
           span.sourceRevisionId !== ref.sourceRevisionId ||
@@ -496,7 +496,7 @@ export class CapabilityLearning implements OwnerWorkParticipant {
     const evidence = new Map(
       attempt.lineageRefs.map((ref) => {
         const span = byId.get(ref.evidenceSpanId);
-        const source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+        const source = sourceEvidence.readSourceRecord(ref.sourceId);
         if (
           span?.sourceId !== ref.sourceId ||
           span.sourceRevisionId !== ref.sourceRevisionId ||

@@ -918,3 +918,34 @@ fresh build后的原`test:performance:p2-portable`仍EXIT1：peak RSS540262400�
 专用临时root `/var/folders/8x/yx74ydg91v7dkxdc0hv7g59h0000gn/T/sapilume-macos-real-p6-07-af886b5dd9e0` 及其中 `isolated-test.keychain-db` 均已不存在；`launchctl print gui/501/com.sapilume.core.test.p6-07-af886b5dd9e0` EXIT113且明确service不存在。原六Agent隔离安装供复验保留，未将其视为用户profile。当前用户产品主树仍为`64fb3b0d6e31c73ded94cb271b5f1c5abe114d19`，本次没有主树迁移或cutover。
 
 此后提交仅严格追加本段平台事实，行为候选与受测树仍为上述C8；蓝图current_product_head继续绑定C8。P6-07可在本机完成的工程和精确Mac验证已闭合；Windows按用户要求暂缓。真实模型收益、12活跃容量、20%效率目标及14自然日/100任务实证仍按各自状态未验证，不声明整体实证完成。
+
+## P6 Windows x64 首轮失败与修复候选（2026-10-04）
+
+用户已重新授权 Windows 全部必要验证与定点修复。输入产品 parent `73783ff7c07a59c123795b040a8c3037df05d02a`，蓝图输入 `5a5dff9f4dcd0fec8b79cba98ca6565da0d26d6c`；Windows 10 Pro 10.0.19045 x64 物理机，Node24.19.0/pnpm10.30.3。完整阅读 P1—P6、架构与 Web 设计/施工后，原 Windows 1 shared＋7 suites 的 R1 为 2 PASS、4 RED、2 安装前提 BLOCKED；八单元清理通过且 activeProcessCount=0。R1 原始失败保留，不拼接为新候选通过。
+
+本批在现役 owner 修复：Windows QuickJS 平台准入及原生进程工作集观测；Windows 浏览器命令纳入四个 P6 spec；schema53 之前回滚备份不查询尚未存在的 Action 表；迁移测试追到0059；并发 DNS 测试不假设请求到达次序。Cline 原生测试的网络隔离设施从死端口替换为立即拒绝 HTTP/CONNECT 的本地代理，生产探测和原期限不变。QuickJS child 由原构建脚本统一打包，development generation 复用该入口；SourceEvidence 提供原有 SourceRecord 检查的窄读取，11处只需元数据的消费者不再加载详情正文；DataUseGrant 解码复用仍逐次查询 SQLite 并比较完整行，同次评价依赖检查只读一次模型列表。
+
+清理审核确认旧 Mac-only 条件、重复 child 打包调用、11处过量详情读取和旧 JSON 缓存键在原位置替换，无第二执行/权限/Source owner，无删除整文件。保留所有运行时限额、固定学习分支、权限与删除代际检查、Mac 实现和历史回执。所有相关测试随接口更新，未增 skip 或放宽阈值。P6 standing 的原“候选只能等于最后切片”假设由同 owner 的有序 repair_candidates 校验替换：历史切片回执不改，逐候选核对直接非合并父提交、tree、蓝图祖先及执行记录摘要；间隔提交只允许既有严格文档后继规则，不据此宣布完整测试通过。
+
+局部证据（日志根为本机任务 `C:/Users/41480/Documents/Codex/2026-10-03/zh/work`）：
+
+| 范围 | 结果 / 日志 |
+|---|---|
+| 真实 QuickJS/IPC/RSS/打包 | 4文件45 PASS；`w01-runtime-scoped.log` |
+| 受影响上层 P6 | 14文件79 PASS；`w01-upper-scoped.log` |
+| Source 窄读取及关联 Action/学习 | 9文件86 PASS；`source-record-scoped.log` |
+| 权限解码、模型路由及 Context | 5文件40 PASS；`w09-cache-scoped.log` |
+| 同负载模型路由＋完整L3 | 2文件5用例PASS，L3主用例555665ms<600000ms，模型路由原2000ms通过；`w09-w11-cache-coverage.log`。命令exit1仅因局部文件不满足全局coverage阈值，不记全局coverage PASS |
+| 四个P6浏览器spec | 7 PASS；`p6-browser-scoped.log` |
+| Cline固定原生安装及交付 | 1 PASS；`w05-cline-fixed.log` |
+| Claude固定原生安装及交付 | 1 PASS；`w04-claude-native-scoped.log` |
+| 旧0036→0042回滚与当前备份 | 分别1 PASS、19 PASS；`w06-packaged-scoped.log`、`w06-current-backup-scoped.log` |
+| 迁移/DNS | 2文件16 PASS；`w06-w07-w10-scoped.log` |
+| 构建合同及移位启动 | 6 PASS；`w11-build-contract-scoped.log` |
+| P6修复追溯及P2/P5兼容合同 | 44 PASS；`w12-standing-scoped.log` |
+
+冻结前的真实standing入口另外发现Windows路径选择测试夹具仍把当前P6矩阵填入P5。仅在原测试更新合成P5历史和当前P6记录，继续读取真实Git父链/tree/记录摘要，保留现行裁决、移除历史仍通过、伪造历史不能代替现行及缺现行即失败的全部反例；旧currentP5夹具名字原位替换。该文件5/5 PASS，原standing入口49/49且实际候选绑定PASS（`w13-candidate-standing.log`）；随后将测试和本段事实纳入同一本地修复候选，再同步最终绑定。
+
+官方 Chrome154.0.8037.98 已按用户授权安装到当前用户，签名与真实 channel 启动通过；隔离 profile 仅映射 Application 程序目录，不映射 User Data。Claude 下载前提经原安装入口通过，未复制诊断产物绕过安装合同。
+
+当前仅为修复候选，完整 Windows 平台及 `check:p2-06-local --blueprint-root <absolute-path>` 尚须在本提交冻结后重跑。旧 Mac PASS 仍仅绑定 C8，未代签本修复。真实模型收益、12活跃容量、持续使用、远程CI及发布继续按独立事实记录；本批未 push、cutover、release 或 reset 当前用户数据。

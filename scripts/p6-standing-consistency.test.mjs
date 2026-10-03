@@ -89,6 +89,82 @@ test('keeps closure engineering separate from external evidence', () => {
   });
 });
 
+test('binds post-implementation repairs without rewriting historical slice receipts or borrowing evidence', () => {
+  const { execution, manifest, snapshot } = fixture();
+  const parents = new Map();
+  const changes = new Map();
+  let previous = execution.baseline.product_commit;
+  for (const [index, slice] of Object.keys(execution.local_slice_status).entries()) {
+    if (slice === '00') continue;
+    const commit = String(index).repeat(40);
+    parents.set(commit, previous);
+    execution.local_slice_status[slice] = 'IMPLEMENTED';
+    execution.migration_after_slice[slice] = 53;
+    execution.local_slice_receipts[slice] = {
+      ...execution.local_slice_receipts['01'],
+      product_parent_commit: previous,
+      resulting_product_commit: commit,
+    };
+    previous = commit;
+  }
+  const historical = JSON.stringify(execution.local_slice_receipts);
+  const documentation = '9'.repeat(40);
+  const repaired = 'b'.repeat(40);
+  const receipt = execution.local_slice_receipts['07'];
+  parents.set(documentation, previous);
+  parents.set(repaired, documentation);
+  changes.set(`${previous}:${documentation}`, [{ commit: documentation, parentCount: 1, paths: [execution.productExecutionRecord] }]);
+  changes.set(`${documentation}:${repaired}`, [{ commit: repaired, parentCount: 1, paths: ['src/owner.ts', execution.productExecutionRecord] }]);
+  Object.assign(snapshot, {
+    productFirstParent: (commit) => parents.get(commit) ?? null,
+    productTree: () => receipt.tested_product_tree,
+    productFileSha256: () => receipt.product_execution_record_sha256,
+    productFileText: (commit) => (commit === documentation ? 'Historical record\nPlatform result\n' : 'Historical record\n'),
+    productCommitsSinceTested: (ancestor, descendant) => changes.get(`${ancestor}:${descendant}`) ?? [],
+  });
+  Object.assign(manifest, { current_product_head: repaired, current_slice: 'P6_LOCAL_IMPLEMENTED', next_slice: 'P6_EXTERNAL_EVIDENCE_IN_PROGRESS' });
+  const repair = {
+    product_parent_commit: documentation,
+    resulting_product_commit: repaired,
+    product_tree: receipt.tested_product_tree,
+    blueprint_input_commit: receipt.blueprint_input_commit,
+    product_execution_record_sha256: receipt.product_execution_record_sha256,
+  };
+  const validate = (input = snapshot) => validateP6Execution(input, manifest, p6Summary(execution), 53, 16, () => []);
+  assert.match(validate().join('\n'), /current product candidate/u);
+  execution.repair_candidates = [repair];
+  assert.deepEqual(validate(), []);
+  assert.equal(JSON.stringify(execution.local_slice_receipts), historical);
+  const nextRepair = 'c'.repeat(40);
+  parents.set(nextRepair, repaired);
+  changes.set(`${repaired}:${nextRepair}`, [{ commit: nextRepair, parentCount: 1, paths: ['src/owner.ts'] }]);
+  execution.repair_candidates.push({ ...repair, product_parent_commit: repaired, resulting_product_commit: nextRepair });
+  manifest.current_product_head = nextRepair;
+  assert.deepEqual(validate(), []);
+  execution.repair_candidates.reverse();
+  assert.ok(validate().length > 0);
+  manifest.current_product_head = repaired;
+  for (const changed of [
+    { product_parent_commit: previous },
+    { product_tree: '0'.repeat(40) },
+    { blueprint_input_commit: '0'.repeat(40) },
+    { product_execution_record_sha256: '0'.repeat(64) },
+    { resulting_product_commit: documentation },
+  ]) {
+    execution.repair_candidates = [{ ...repair, ...changed }];
+    assert.ok(validate().length > 0);
+  }
+  execution.repair_candidates = [repair];
+  assert.ok(validate({ ...snapshot, productFileText: () => 'rewritten history' }).length > 0);
+  changes.set(`${previous}:${documentation}`, [{ commit: documentation, parentCount: 1, paths: ['src/owner.ts'] }]);
+  assert.ok(validate().length > 0);
+  changes.set(`${previous}:${documentation}`, [{ commit: documentation, parentCount: 1, paths: [execution.productExecutionRecord] }]);
+  changes.set(`${documentation}:${repaired}`, [{ commit: repaired, parentCount: 2, paths: ['src/owner.ts'] }]);
+  assert.ok(validate().length > 0);
+  execution.repair_candidates = {};
+  assert.ok(validate().length > 0);
+});
+
 test('checks inherited schema and the P6 addendum in their actual categories', () => {
   const inherited = [
     '`SEED_FROM_CURRENT_BUILD` exact objects：',

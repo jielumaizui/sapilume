@@ -253,10 +253,9 @@ try {
   };
   writeFileSync(join(stagingRoot, 'candidate', 'migration-plan.scj1'), canonicalModule.canonicalJsonScj1(candidateMigrationPlan), { mode: 0o600, flag: 'wx' });
   await bundle(join(coreRoot, 'src', 'main.ts'), join(stagingRoot, 'core', 'main.mjs'), '../native', [generationPathsPlugin], true);
-  await bundle(
-    join(coreRoot, 'src', 'adapters', 'capability-runtime', 'quickjs-child-entry.ts'),
+  copyRegular(
+    join(coreRoot, 'dist', 'adapters', 'capability-runtime', 'quickjs-child-entry.js'),
     join(stagingRoot, 'core', 'capability-runtime', 'quickjs-child-entry.js'),
-    '../../native',
   );
   copyRegular(requireFromCore.resolve('@jitl/quickjs-wasmfile-release-sync/wasm'), join(stagingRoot, 'core', 'capability-runtime', 'quickjs.wasm'));
   await bundle(

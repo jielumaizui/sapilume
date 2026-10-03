@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { rmSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -151,7 +152,7 @@ it.each([false, true])(
   30000,
 );
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('pinned learning method through the actual EV owner', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('pinned learning method through the actual EV owner', () => {
   it('settles three independent synthetic-provider attempts with immutable producer pins and no client-selected learner', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores, async () => ({
       kind: 'INSUFFICIENT_INPUT',

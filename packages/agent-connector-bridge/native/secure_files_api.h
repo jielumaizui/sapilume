@@ -103,6 +103,7 @@ napi_value windows_stop_core_task(napi_env, napi_callback_info);
 napi_value windows_remove_core_task_if_exact(napi_env, napi_callback_info);
 napi_value windows_process_identity(napi_env, napi_callback_info);
 napi_value windows_process_record(napi_env, napi_callback_info);
+napi_value windows_process_working_set(napi_env, napi_callback_info);
 napi_value windows_create_office_sandbox_profile(napi_env, napi_callback_info);
 napi_value windows_assert_office_sandbox_workspace(napi_env, napi_callback_info);
 napi_value windows_pin_office_sandbox_process(napi_env, napi_callback_info);

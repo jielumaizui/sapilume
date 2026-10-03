@@ -27,7 +27,7 @@ const GRANT_SELECT = `SELECT permission_id, use_kind, user_id, scope_json,
 
 /** DataLifecycle-owned permission leaf; it never reads Source deletion state. */
 export abstract class SqliteDataUseGrantRepository {
-  private readonly decodedGrantRows = new Map<string, DataUseGrant>();
+  private readonly decodedGrantRows = new Map<string, { row: GrantRow; grant: DataUseGrant }>();
 
   constructor(
     protected readonly db: SqliteDatabase,
@@ -186,13 +186,25 @@ export abstract class SqliteDataUseGrantRepository {
   private toGrant(row: GrantRow): DataUseGrant {
     // Every caller first reads SQLite. Reuse only the decoding of an identical
     // complete row; permission decisions, generations and availability stay live.
-    const key = JSON.stringify(row);
-    let grant = this.decodedGrantRows.get(key);
+    const cached = this.decodedGrantRows.get(row.permission_id);
+    let grant =
+      cached !== undefined &&
+      cached.row.use_kind === row.use_kind &&
+      cached.row.user_id === row.user_id &&
+      cached.row.scope_json === row.scope_json &&
+      cached.row.state === row.state &&
+      cached.row.generation === row.generation &&
+      cached.row.retention_policy === row.retention_policy &&
+      cached.row.created_at_ms === row.created_at_ms &&
+      cached.row.updated_at_ms === row.updated_at_ms
+        ? cached.grant
+        : undefined;
     if (grant === undefined) {
       grant = toGrant(row);
-      if (key.length <= 16_384) {
-        if (this.decodedGrantRows.size >= 128) this.decodedGrantRows.delete(this.decodedGrantRows.keys().next().value!);
-        this.decodedGrantRows.set(key, grant);
+      if (JSON.stringify(row).length <= 16_384) {
+        if (this.decodedGrantRows.size >= 128 && !this.decodedGrantRows.has(row.permission_id))
+          this.decodedGrantRows.delete(this.decodedGrantRows.keys().next().value!);
+        this.decodedGrantRows.set(row.permission_id, { row, grant });
       }
     }
     // Callers own their returned values and cannot poison later reads.

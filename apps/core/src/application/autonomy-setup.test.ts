@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -51,7 +52,7 @@ async function fixture(cognition?: (request: CognitionModelRequest) => Cognition
   return { ...f, problem, envelope, setup, post };
 }
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('once setup on the actual UC/DL/EV owners', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('once setup on the actual UC/DL/EV owners', () => {
   it('runs an explicit Action with Source grants and rejects an outside goal even when an old global purpose grant exists', async () => {
     const f = await fixture();
     const outside = await f.create('Outside the confirmed source set.');

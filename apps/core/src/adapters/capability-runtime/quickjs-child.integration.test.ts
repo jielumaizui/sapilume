@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { boundedChildProcessUnconfirmedPids, runBoundedChildProcess, type NodeIpcTransport } from '../../composition/bounded-child-process.js';
-import { readCapabilityChildRss } from './quickjs-runtime.js';
+import { capabilityRuntimePlatformSupported, readCapabilityChildRss } from './quickjs-runtime.js';
 
 const base = {
   command: process.execPath,
@@ -71,7 +71,16 @@ describe('bounded NODE_IPC transport', () => {
   });
 });
 
-describe.runIf(process.platform === 'darwin')('Mac resource observation on real child', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('platform resource observation on real child', () => {
+  it.runIf(process.platform === 'win32')('reads native working-set bytes and rejects invalid Windows PIDs without truncation', async () => {
+    const signal = new AbortController().signal;
+    expect(await readCapabilityChildRss(process.pid, signal)).toBeGreaterThan(0);
+    for (const pid of [0, -1, 1.5, NaN, Infinity, 0x1_0000_0000]) {
+      await expect(readCapabilityChildRss(pid, signal)).rejects.toMatchObject({ code: 'CONNECTOR_PATH_INVALID' });
+    }
+    expect(await readCapabilityChildRss(process.pid, AbortSignal.abort())).toBeNull();
+  });
+
   it('samples actual RSS, kills after crossing 256MiB within 500ms and leaves no live child', async () => {
     let observedPid: number | undefined;
     const result = await runBoundedChildProcess({
@@ -96,6 +105,7 @@ describe.runIf(process.platform === 'darwin')('Mac resource observation on real 
     expect(result.resources.samples).toBeGreaterThan(0);
     expect(observedPid).toBeDefined();
     expect(() => process.kill(observedPid!, 0)).toThrow();
+    expect(await readCapabilityChildRss(observedPid!, new AbortController().signal)).toBeNull();
     expect(boundedChildProcessUnconfirmedPids()).toEqual([]);
   }, 10_000);
 

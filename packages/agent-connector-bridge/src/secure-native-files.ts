@@ -151,6 +151,7 @@ interface SecureNativeFiles {
   removeWindowsCoreTaskIfExact(definitionRef: string, program: string, argumentLine: string, workingDirectory: string, metadata: string): void;
   windowsProcessIdentity(pid: number): string | null;
   windowsProcessRecord(pid: number): WindowsProcessRecord | null;
+  windowsProcessWorkingSet(pid: number): number | null;
   /** Creates an AppContainer profile and atomically seals its dedicated Core-owned workspace. */
   createWindowsOfficeSandboxProfile(profileName: string, workspacePath: string): string;
   /** Re-verifies the supplied profile/workspace binding without repairing drift. */

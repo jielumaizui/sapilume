@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +22,7 @@ function trial(f: Fixture) {
   return f.core.stack.capabilityTrialExecution.issueTrial({ evaluationId: item.evaluation_id, caseId: item.case_id, arm: 'B', repeatIndex: 0 });
 }
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('capability experiment invalidation at original owners', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('capability experiment invalidation at original owners', () => {
   it('retires an expired build before claiming, reserving or sending a model effect', async () => {
     const f = await startCapabilityLearningHttpFixture(roots, cores);
     const { attempt } = await f.learn(await f.create());

@@ -6,8 +6,9 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { runBoundedChildProcess } from '../../composition/bounded-child-process.js';
 import { corePackageDir, repoRootDir } from '../../composition/paths.js';
 import { quickJsResponseSchema, type QuickJsRequest } from './quickjs-contract.js';
+import { capabilityRuntimePlatformSupported } from './quickjs-runtime.js';
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('offline packaged QuickJS resources', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('offline packaged QuickJS resources', () => {
   beforeAll(async () => {
     const build = await runBoundedChildProcess({
       command: process.execPath,

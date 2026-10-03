@@ -1,3 +1,5 @@
+import { productDocumentationDescendant } from './p5-standing-consistency-lib.mjs';
+
 const ORDER = ['00', '01', '02A', '02B', '03', '04', '05', '06', '07'];
 const STATUSES = ['NOT_STARTED', 'IN_PROGRESS', 'IMPLEMENTED'];
 const commitId = (value) => typeof value === 'string' && /^[a-f0-9]{40}$/u.test(value);
@@ -78,7 +80,44 @@ export function validateP6Execution(snapshot, manifest, summary, migrationMax, c
     );
     parent = receipt.resulting_product_commit;
   }
-  check(parent === manifest.current_product_head, 'current product candidate does not match the latest P6 slice');
+  const repairs = execution?.repair_candidates ?? [];
+  check(Array.isArray(repairs), 'P6 repair candidates must be an ordered array');
+  if (Array.isArray(repairs)) {
+    for (const receipt of repairs) {
+      check(execution.local_slice_status?.['07'] === 'IMPLEMENTED', 'P6 repair candidate precedes local implementation');
+      if (
+        !commitId(receipt?.product_parent_commit) ||
+        !commitId(receipt?.resulting_product_commit) ||
+        !commitId(receipt?.product_tree) ||
+        !commitId(receipt?.blueprint_input_commit) ||
+        !/^[a-f0-9]{64}$/u.test(receipt?.product_execution_record_sha256 ?? '')
+      ) {
+        check(false, 'P6 repair candidate identity is invalid');
+        continue;
+      }
+      check(
+        productDocumentationDescendant({ ...snapshot, productHead: receipt.product_parent_commit }, parent, execution.productExecutionRecord),
+        'P6 repair candidate does not continue the previous candidate through documentation only',
+      );
+      const commits = snapshot.productCommitsSinceTested?.(receipt.product_parent_commit, receipt.resulting_product_commit);
+      check(
+        Array.isArray(commits) &&
+          commits.length === 1 &&
+          commits[0].commit === receipt.resulting_product_commit &&
+          commits[0].parentCount === 1 &&
+          snapshot.productFirstParent?.(receipt.resulting_product_commit) === receipt.product_parent_commit,
+        'P6 repair candidate is not one direct non-merge commit',
+      );
+      check(snapshot.productTree?.(receipt.resulting_product_commit) === receipt.product_tree, 'P6 repair candidate tree is invalid');
+      check(snapshot.isBlueprintAncestor?.(receipt.blueprint_input_commit) === true, 'P6 repair candidate blueprint input is invalid');
+      check(
+        snapshot.productFileSha256?.(receipt.resulting_product_commit, execution.productExecutionRecord) === receipt.product_execution_record_sha256,
+        'P6 repair execution record does not match its commit',
+      );
+      parent = receipt.resulting_product_commit;
+    }
+  }
+  check(parent === manifest.current_product_head, 'current product candidate does not match the latest P6 slice or repair candidate');
   if (summary !== null) {
     check(manifest.current_slice === summary.currentSlice && manifest.next_slice === summary.nextSlice, 'current standing does not project the P6 matrix');
     check(migrationMax === summary.restoreSchemaVersion, 'active migrations do not match the P6 milestone');

@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -160,7 +161,7 @@ async function fixture() {
   return { core, searches, configure, gap, span, checkpointId, plans: new SqliteCognitionExternalEvidencePlanStore(core.stack.db) };
 }
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('automatic public query through actual Core owners', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('automatic public query through actual Core owners', () => {
   it('creates one protected plan and one SE operation from an explicitly chosen scope and sends once', async () => {
     const f = await fixture();
     expect(f.core.stack.db.get('SELECT COUNT(*) AS n FROM cg_external_evidence_query_plans')).toEqual({ n: 0 });

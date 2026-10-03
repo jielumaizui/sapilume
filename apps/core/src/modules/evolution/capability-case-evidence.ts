@@ -16,7 +16,7 @@ function exact(sourceEvidence: SourceEvidence, userId: string, refs: readonly z.
   let bytes = 0;
   return refs.map((ref) => {
     const span = byId.get(ref.evidenceSpanId),
-      source = sourceEvidence.inspectSource(ref.sourceId, { limit: 1 })?.source;
+      source = sourceEvidence.readSourceRecord(ref.sourceId);
     if (
       span?.sourceId !== ref.sourceId ||
       span.sourceRevisionId !== ref.sourceRevisionId ||

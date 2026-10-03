@@ -324,6 +324,7 @@ export class EvolutionComparison {
   }
 
   protected validEvaluationDependencies(evaluationId: string, previousPolicy = false): boolean {
+    let profiles: ReturnType<UserControl['listCognitionModelProfiles']> | undefined;
     for (const dependency of this.repository.evaluationDependencies(evaluationId)) {
       if (dependency.owner === 'SE' && dependency.refKind === 'SOURCE') {
         if (!this.sourceEvidence.isSourceRevisionAvailable(dependency.refId, dependency.refGeneration)) return false;
@@ -353,7 +354,8 @@ export class EvolutionComparison {
         const grant = this.dataLifecycle.dataUseGrant(dependency.refId);
         if (grant?.state !== 'granted' || String(grant.generation) !== dependency.refGeneration) return false;
       } else if (dependency.owner === 'UC' && dependency.refKind === 'MODEL_PROFILE') {
-        const profile = this.modelRouteUserControl?.listCognitionModelProfiles().find((entry) => entry.profileId === dependency.refId);
+        profiles ??= this.modelRouteUserControl?.listCognitionModelProfiles() ?? [];
+        const profile = profiles.find((entry) => entry.profileId === dependency.refId);
         if (
           profile === undefined ||
           profile.role !== 'LLM' ||

@@ -1,3 +1,4 @@
+import { capabilityRuntimePlatformSupported } from '../../adapters/capability-runtime/quickjs-runtime.js';
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -74,7 +75,7 @@ async function history(sharedSource = false) {
   return { ...f, repository, items, programmeId };
 }
 
-describe.runIf(process.platform === 'darwin' && process.arch === 'arm64')('diagnosed gap to the original learning entrance', () => {
+describe.runIf(capabilityRuntimePlatformSupported)('diagnosed gap to the original learning entrance', () => {
   const selectAutomatic = (f: Awaited<ReturnType<typeof history>>, scope: AutonomyEnvelope['sourceScope'] = { kind: 'ALL_CURRENT_AND_FUTURE' }) => {
     const policy = new AutonomyPolicy(new SqliteConfigurationRepository(f.core.stack.db));
     policy.configure({

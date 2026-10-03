@@ -71,6 +71,11 @@ export function maxAppliedMigrationVersion(db: SqliteDatabase): number {
 export function readBackupInventory(db: SqliteDatabase): BackupInventory {
   const count = (sql: string, ...parameters: SqliteValue[]): number => db.get<{ count: number }>(sql, ...parameters)?.count ?? 0;
   const cognitionStates = NON_TERMINAL_COGNITION_STATES.map(() => '?').join(',');
+  // Upgrade rollback snapshots can predate the Action execution owner introduced in schema 53.
+  const pendingActionWork =
+    maxAppliedMigrationVersion(db) < 53
+      ? 0
+      : count(`SELECT count(*) AS count FROM ac_executions WHERE state IN ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN')`);
   return {
     sources: count('SELECT count(*) AS count FROM se_sources'),
     sourceRevisions: count('SELECT count(*) AS count FROM se_source_revisions'),
@@ -80,7 +85,7 @@ export function readBackupInventory(db: SqliteDatabase): BackupInventory {
       count(`SELECT count(*) AS count FROM cg_operations WHERE state IN (${cognitionStates})`, ...NON_TERMINAL_COGNITION_STATES) +
       count(`SELECT count(*) AS count FROM dl_lifecycle_operations WHERE status IN ('WAITING','PARTIAL')`) +
       count(`SELECT count(*) AS count FROM ct_work_receipts WHERE state = 'pending'`) +
-      count(`SELECT count(*) AS count FROM ac_executions WHERE state IN ('ACCEPTED','RUNNING','WAITING_OBSERVATION','INTERRUPTED_UNKNOWN')`) +
+      pendingActionWork +
       count(`SELECT count(*) AS count FROM uc_credential_cleanup_operations WHERE status IN ('PENDING','CLAIMED')`),
     deletionTombstones: count('SELECT count(*) AS count FROM dl_deletion_tombstones'),
     dataUseGrants: count('SELECT count(*) AS count FROM dl_data_use_grants'),

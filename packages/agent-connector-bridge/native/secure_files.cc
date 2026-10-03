@@ -262,6 +262,13 @@ napi_value init(napi_env env, napi_value exports) {
        windows_process_record,
 #endif
        nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"windowsProcessWorkingSet", nullptr,
+#ifndef _WIN32
+       windows_desktop_unavailable,
+#else
+       windows_process_working_set,
+#endif
+       nullptr, nullptr, nullptr, napi_default, nullptr},
       {"createWindowsOfficeSandboxProfile", nullptr,
 #ifndef _WIN32
        windows_desktop_unavailable,

@@ -3,6 +3,7 @@
 #ifdef _WIN32
 
 #include <cmath>
+#include <psapi.h>
 #include <tlhelp32.h>
 
 namespace sapilume::secure_files {
@@ -122,6 +123,27 @@ napi_value absent_value(napi_env env) {
 }
 
 } // namespace
+
+napi_value windows_process_working_set(napi_env env, napi_callback_info info) {
+  DWORD pid = 0;
+  if (!process_id_argument(env, info, &pid))
+    return nullptr;
+  WindowsHandle process;
+  const ProcessOpenResult opened = open_live_process(env, pid, &process);
+  if (opened == ProcessOpenResult::absent)
+    return absent_value(env);
+  if (opened == ProcessOpenResult::failed)
+    return nullptr;
+  PROCESS_MEMORY_COUNTERS memory{};
+  memory.cb = sizeof(memory);
+  if (!K32GetProcessMemoryInfo(process.get(), &memory, sizeof(memory))) {
+    throw_windows_error(env, "WINDOWS_PROCESS_MEMORY_UNAVAILABLE", std::to_string(pid), GetLastError());
+    return nullptr;
+  }
+  napi_value result;
+  napi_create_double(env, static_cast<double>(memory.WorkingSetSize), &result);
+  return result;
+}
 
 napi_value windows_process_identity(napi_env env, napi_callback_info info) {
   // Only an exact DWORD process id is accepted; napi_get_value_uint32 would
