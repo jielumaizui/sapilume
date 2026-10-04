@@ -1,19 +1,22 @@
-import { createServer, type Server } from 'node:http';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import type { AddressInfo } from 'node:net';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AGENT_CONNECTOR_CONTRACT_VERSION } from '@sapilume/contracts/agent-connector-contract';
-import {
-  RUN_CONTEXT_CONTROL_METADATA_MAX_CHARS,
-  evaluateUserPrompt,
-  handleUserPromptEvent,
-  runContextControlMetadata,
-  type HookBridgeEnvironment,
-} from './hook-main.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferCodexHookContent, parseCodexHookMetadata } from './codex-codec.js';
+import {
+  evaluateUserPrompt,
+  HOOK_PAYLOAD_MAX_BYTES,
+  type HookBridgeEnvironment,
+  handleUserPromptEvent,
+  RUN_CONTEXT_CONTROL_METADATA_MAX_CHARS,
+  runContextControlMetadata,
+  runHookMain,
+} from './hook-main.js';
 
 const fixturesDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'test-fixtures');
 
@@ -50,6 +53,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
   let contextFails: boolean;
   let contextOutcome: 'PREPARED' | 'EMPTY' | 'TIMEOUT';
   let eventFails: boolean;
+  let handoffFails: boolean;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'sapilume-preflight-bridge-'));
@@ -65,6 +69,7 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
     contextFails = false;
     contextOutcome = 'PREPARED';
     eventFails = false;
+    handoffFails = false;
 
     server = createServer((request, response) => {
       if (request.url === '/health/live') {
@@ -85,6 +90,21 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
         const credHeader = request.headers['x-sapilume-connector-bootstrap'];
         if (isBootstrap && credHeader !== BINDING_CREDENTIAL) {
           response.writeHead(401).end(JSON.stringify({ error: { code: 'INVALID' } }));
+          return;
+        }
+        if (request.url === '/internal/v2/connector/context/handoff') {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(
+            JSON.stringify(
+              handoffFails
+                ? {}
+                : {
+                    contractVersion: AGENT_CONNECTOR_CONTRACT_VERSION,
+                    outcome: 'RECORDED',
+                    handoff: (body as { handoff: string }).handoff,
+                  },
+            ),
+          );
           return;
         }
         if (request.url === '/internal/v2/connector/context') {
@@ -240,6 +260,105 @@ describe('evaluateUserPrompt (default-deny boundary, bridge side)', () => {
       bridgeRequestId: 'bridge-request-test',
     };
   }
+
+  async function runEntry(raw: string, failOutput = false) {
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    let output = '';
+    let diagnostic = '';
+    stdout.on('data', (chunk: Buffer) => {
+      output += chunk.toString();
+    });
+    stderr.on('data', (chunk: Buffer) => {
+      diagnostic += chunk.toString();
+    });
+    // The entry uses pipe operations only; these isolated streams deliberately have no terminal interface.
+    const inputSpy = vi.spyOn(process, 'stdin', 'get').mockReturnValue(stdin as unknown as typeof process.stdin);
+    const outputSpy = vi.spyOn(process, 'stdout', 'get').mockReturnValue(stdout as unknown as typeof process.stdout);
+    const errorSpy = vi.spyOn(process, 'stderr', 'get').mockReturnValue(stderr as unknown as typeof process.stderr);
+    if (failOutput) stdout.destroy(new Error('synthetic output pipe closed'));
+    try {
+      const completed = runHookMain({ ...environment(), hostProcessIdentityReader: () => null });
+      stdin.end(Buffer.from(raw));
+      await completed;
+      return { output, diagnostic };
+    } finally {
+      inputSpy.mockRestore();
+      outputSpy.mockRestore();
+      errorSpy.mockRestore();
+      stdin.destroy();
+      stdout.destroy();
+      stderr.destroy();
+    }
+  }
+
+  it.each(['PREPARED', 'TIMEOUT'] as const)('writes %s context through the entry and reports only delivered packs', async (outcome) => {
+    preflightOutcome = 'ELIGIBLE';
+    contextEligible = true;
+    contextOutcome = outcome;
+    const result = await runEntry(readFileSync(join(fixturesDir, 'user-prompt-submit.json'), 'utf8'));
+    const metadata = '[Sapilume control] runId=run-1; baseExposureId=exposure-1; tool=request_run_context';
+    expect(JSON.parse(result.output)).toEqual({
+      hookSpecificOutput: {
+        hookEventName: 'UserPromptSubmit',
+        additionalContext: outcome === 'PREPARED' ? `${metadata}\n\nbounded synthetic context` : metadata,
+      },
+    });
+    expect(result.diagnostic).toBe('');
+    const reports = calls.filter((call) => call.path.endsWith('/context/handoff'));
+    expect(reports).toHaveLength(outcome === 'PREPARED' ? 1 : 0);
+    if (outcome === 'PREPARED')
+      expect(reports[0]).toMatchObject({
+        bindingHeader: BINDING_SECRET,
+        body: {
+          handoff: 'REPORTED',
+          runId: 'run-1',
+          exposureId: 'exposure-1',
+          nativeTurnId: promptEvent().turnId,
+        },
+      });
+  });
+
+  it.each([false, true])('reports output failure and preserves fail-open behavior (report failure: %s)', async (reportFails) => {
+    preflightOutcome = 'ELIGIBLE';
+    contextEligible = true;
+    handoffFails = reportFails;
+    const result = await runEntry(readFileSync(join(fixturesDir, 'user-prompt-submit.json'), 'utf8'), true);
+    expect(result.output).toBe('');
+    expect(result.diagnostic).toMatch(/destroyed|closed/);
+    const reports = calls.filter((call) => call.path.endsWith('/context/handoff'));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]?.body).toMatchObject({ handoff: 'FAILED', runId: 'run-1', exposureId: 'exposure-1' });
+    const gaps = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(gaps.includes('CONTEXT_HANDOFF')).toBe(reportFails);
+    expect(gaps).not.toContain('bounded synthetic context');
+  });
+
+  it('keeps the delivered response and records a gap if its handoff report fails', async () => {
+    preflightOutcome = 'ELIGIBLE';
+    contextEligible = true;
+    handoffFails = true;
+    const result = await runEntry(readFileSync(join(fixturesDir, 'user-prompt-submit.json'), 'utf8'));
+    expect(JSON.parse(result.output).hookSpecificOutput.additionalContext).toContain('bounded synthetic context');
+    expect(result.diagnostic).toBe('');
+    const gaps = readFileSync(join(dataDir, 'platform-diagnostics.jsonl'), 'utf8');
+    expect(gaps).toContain('CONTEXT_HANDOFF');
+    expect(gaps).not.toContain('bounded synthetic context');
+  });
+
+  it('surfaces denied-use guidance without sending content', async () => {
+    const result = await runEntry(readFileSync(join(fixturesDir, 'user-prompt-submit.json'), 'utf8'));
+    expect(JSON.parse(result.output)).toEqual({ systemMessage: '未授权捕获 / Capture not authorized' });
+    expect(calls.map((call) => call.path)).toEqual(['/internal/v2/connector/bootstrap', '/internal/v2/connector/preflight']);
+  });
+
+  it.each(['invalid JSON', 'x'.repeat(HOOK_PAYLOAD_MAX_BYTES + 1)])('fails open before HTTP for rejected stdin (%#)', async (raw) => {
+    const result = await runEntry(raw);
+    expect(JSON.parse(result.output)).toEqual({});
+    expect(result.diagnostic).toMatch(/invalid|bounded size/);
+    expect(calls).toEqual([]);
+  });
 
   function promptEvent(payload?: string) {
     const fixture = readFileSync(join(fixturesDir, 'user-prompt-submit.json'), 'utf8');

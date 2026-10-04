@@ -21,6 +21,8 @@ export const runtimeProducts = [
         ? ['apps/core/dist/adapters/sqlite/database-backup-entry.js', 'apps/core/dist/adapters/sqlite/database-checkpoint-entry.js']
         : []),
       'apps/core/dist/modules/context/worker/context-worker-entry.js',
+      'apps/core/dist/adapters/capability-runtime/quickjs-child-entry.js.map',
+      ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js.map'] : []),
       ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),
     ],
   },

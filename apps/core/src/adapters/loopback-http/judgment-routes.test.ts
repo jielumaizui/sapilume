@@ -809,6 +809,8 @@ describe('external evidence search execution routes', () => {
       );
     };
     const { core, readHeaders, commandHeaders } = await fixture(transport, modelTransport);
+    // This scenario advances maintenance explicitly and inspects intermediate queued states.
+    await core.stack.durableWorkRunner.stop();
     const modelProfile = await core.stack.modelProfiles.saveModelProfile({
       role: 'LLM',
       endpointUrl: 'https://models.example.test/v1/chat/completions',

@@ -215,7 +215,8 @@ export class PortableArchiveRestoreCoordinator {
   }): Promise<PortableRestoreAccepted> {
     let operation = this.requireOperation(input);
     const confirmation = await this.authenticate(input, operation);
-    validateArchive(confirmation, highestAvailableMigrationVersion(this.dependencies.migrationsDir));
+    const schemaVersion = highestAvailableMigrationVersion(this.dependencies.migrationsDir);
+    validateArchive(confirmation, schemaVersion);
     if (Math.max(operation.targetRestoreEpoch, confirmation.restoreEpoch) + 1 !== operation.nextRestoreEpoch) {
       throw invalid('authenticated archive restore epoch differs from preview');
     }
@@ -235,25 +236,27 @@ export class PortableArchiveRestoreCoordinator {
         throw invalid('preview confirmation binding changed');
       operation = this.requireOperation(input);
     }
-    const pair = await this.ensureValidatedTarget(operation, input, confirmation);
+    const { pair, freshAttestation } = await this.ensureValidatedTarget(operation, input, confirmation, schemaVersion);
     operation = this.dependencies.operations.find(operation.operationId)!;
-    const staging = attestPortableStagingGeneration({
-      pair,
-      installationId: this.dependencies.installationId,
-      controlCenterPort: this.dependencies.controlCenterPort,
-      restore: {
-        archive: confirmation,
-        restoreEpoch: operation.nextRestoreEpoch,
-        checks: {
-          quickCheck: 'PASSED',
-          foreignKeyCheck: 'PASSED',
-          ownerReferentialCheck: 'PASSED',
-          portableRoundTripCheck: 'PASSED',
-          dbBindingCheck: 'PASSED',
+    const staging =
+      freshAttestation ??
+      attestPortableStagingGeneration({
+        pair,
+        installationId: this.dependencies.installationId,
+        controlCenterPort: this.dependencies.controlCenterPort,
+        restore: {
+          archive: confirmation,
+          restoreEpoch: operation.nextRestoreEpoch,
+          checks: {
+            quickCheck: 'PASSED',
+            foreignKeyCheck: 'PASSED',
+            ownerReferentialCheck: 'PASSED',
+            portableRoundTripCheck: 'PASSED',
+            dbBindingCheck: 'PASSED',
+          },
         },
-      },
-      validatedAtMs: operation.confirmedAtMs!,
-    });
+        validatedAtMs: operation.confirmedAtMs!,
+      });
     const handoff = portableRestoreHandoffDigest({
       operation,
       previousPair: this.dependencies.lifecyclePair,
@@ -451,7 +454,8 @@ export class PortableArchiveRestoreCoordinator {
       readonly nowMs: number;
     },
     confirmation: PortableArchiveSemanticReadReceipt,
-  ): Promise<ActivePair> {
+    schemaVersion: number,
+  ): Promise<{ readonly pair: ActivePair; readonly freshAttestation: ReturnType<typeof attestPortableStagingGeneration> | null }> {
     const staging = portableRestoreStagingIdentity(operation.operationId);
     const { dataGenerationId, activePairBindingId, generationPathToken: pathToken } = staging;
     if (operation.state === 'CONFIRMED') {
@@ -480,13 +484,14 @@ export class PortableArchiveRestoreCoordinator {
         controlCenterPort: this.dependencies.controlCenterPort,
         platform: this.dependencies.lifecyclePair.platform,
       });
-      return targetPair({
+      const pair = targetPair({
         previous: this.dependencies.lifecyclePair,
         operationId: operation.operationId,
         ...root,
         restoreEpoch: operation.nextRestoreEpoch,
-        schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
+        schemaVersion,
       });
+      return { pair, freshAttestation: null };
     }
     if (operation.state !== 'STAGING') throw invalid('staging state is invalid');
     const expectedDataDir = join(this.dependencies.layout.generationsRoot, 'data', dataGenerationId);
@@ -505,7 +510,7 @@ export class PortableArchiveRestoreCoordinator {
           operationId: operation.operationId,
           ...existingRoot,
           restoreEpoch: operation.nextRestoreEpoch,
-          schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
+          schemaVersion,
         }),
         this.dependencies.layout,
       );
@@ -523,7 +528,7 @@ export class PortableArchiveRestoreCoordinator {
       operationId: operation.operationId,
       ...root,
       restoreEpoch: operation.nextRestoreEpoch,
-      schemaVersion: highestAvailableMigrationVersion(this.dependencies.migrationsDir),
+      schemaVersion,
     });
     let database: ReturnType<typeof openDatabase> | null = null;
     try {
@@ -576,7 +581,7 @@ export class PortableArchiveRestoreCoordinator {
       if (operation.state === 'STAGING' && !this.dependencies.operations.markValidated(operation.operationId, input.nowMs)) {
         throw invalid('validated transition changed');
       }
-      return pair;
+      return { pair, freshAttestation: attested };
     } catch (error) {
       if (database?.isOpen) database.close();
       const live = this.dependencies.operations.find(operation.operationId);

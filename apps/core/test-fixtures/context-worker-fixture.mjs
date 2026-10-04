@@ -1,5 +1,5 @@
 process.on('message', (request) => {
-  const mode = request.terms[0];
+  const mode = request.terms.find((term) => ['crash', 'slow', 'malformed', 'oversize', 'used-without-receipt', 'stale-first'].includes(term));
   if (mode === 'crash') process.exit(42);
   if (mode === 'slow') {
     const stopAt = performance.now() + 10_000;

@@ -17,7 +17,7 @@ const result = await build({
   banner: {
     js: "import { createRequire as __sapilumeCreateRequire } from 'node:module'; const require = __sapilumeCreateRequire(import.meta.url);",
   },
-  sourcemap: false,
+  sourcemap: 'linked',
   legalComments: process.platform === 'win32' ? 'inline' : 'none',
   charset: 'utf8',
   metafile: true,

@@ -185,7 +185,8 @@ function heapPop(heap: HeapNode[]): HeapNode {
 /**
  * A bounded scratch-only index, not a product-state owner. Physical frame
  * order places content after all owner records; these five fixed streams emit
- * the one required inventory order without materializing it in memory.
+ * the one required inventory order. Bounded groups stay in memory; larger
+ * groups spill sorted runs under the same fixed memory cap.
  */
 export class PortableArchiveFileInventoryJournal implements PortableArchiveInventoryJournal {
   private readonly writers: OwnerOnlyRegularFileWriter[];
@@ -197,8 +198,11 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
     private readonly scratch: PortableScratchLeaf,
     private readonly invalid: (detail: string) => Error,
     private readonly prefix = 'inventory',
+    private readonly sortBufferMaxBytes = SORT_BUFFER_MAX_BYTES,
   ) {
     if (!/^[a-z0-9-]{1,32}$/u.test(prefix)) throw invalid('portable inventory prefix is invalid');
+    if (!Number.isSafeInteger(sortBufferMaxBytes) || sortBufferMaxBytes < PORTABLE_INVENTORY_ENTRY_MAX_BYTES + 4 || sortBufferMaxBytes > SORT_BUFFER_MAX_BYTES)
+      throw invalid('portable inventory sort buffer is invalid');
     const writers: OwnerOnlyRegularFileWriter[] = [];
     try {
       for (const leafName of portableArchiveInventoryLeafNames(prefix)) {
@@ -254,7 +258,7 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
   }
 
   private async *sortedEntries(source: RegularFileIdentity, groupIndex: number): AsyncIterable<PortableArchiveInventoryEntry> {
-    const requiredScratchBytes = source.size + SORT_BUFFER_MAX_BYTES;
+    const requiredScratchBytes = source.size + this.sortBufferMaxBytes;
     if (!Number.isSafeInteger(requiredScratchBytes)) throw this.invalid('portable inventory sort space estimate is invalid');
     ensureFreeSpace(this.scratch.path, requiredScratchBytes, this.invalid);
     const runs: RegularFileIdentity[] = [];
@@ -286,12 +290,24 @@ export class PortableArchiveFileInventoryJournal implements PortableArchiveInven
         bufferedBytes = 0;
       }
     };
-    for await (const value of decodedEntries({ identity: source, invalid: this.invalid })) {
-      if (bufferedBytes > 0 && bufferedBytes + value.bytes.length > SORT_BUFFER_MAX_BYTES) await flush();
-      values.push(value);
-      bufferedBytes += value.bytes.length;
+    try {
+      for await (const value of decodedEntries({ identity: source, invalid: this.invalid })) {
+        if (bufferedBytes > 0 && bufferedBytes + value.bytes.length > this.sortBufferMaxBytes) await flush();
+        values.push(value);
+        bufferedBytes += value.bytes.length;
+      }
+      if (runs.length === 0) {
+        values.sort((left, right) => compareOrder(left.order, right.order));
+        for (const value of values) yield value.entry;
+        return;
+      }
+      await flush();
+    } finally {
+      for (const value of values) {
+        value.bytes.fill(0);
+        value.order.id.fill(0);
+      }
     }
-    await flush();
     const heap: HeapNode[] = [];
     const iterators: AsyncIterator<EncodedInventoryEntry>[] = [];
     const primaryFailures: unknown[] = [];

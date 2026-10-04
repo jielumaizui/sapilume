@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runCompleteGatePlan } from './p2-complete-gate-plan.mjs';
+import { localAggregateCommandTimeoutMs, runCompleteGatePlan } from './p2-complete-gate-plan.mjs';
+
+test('complete local commands cover preparation and serial suites without widening individual commands', () => {
+  const minute = 60_000;
+  assert.ok(localAggregateCommandTimeoutMs(['test']) >= (15 + 15 + 15 + 35 + 15) * minute);
+  assert.ok(localAggregateCommandTimeoutMs(['test:coverage']) >= (15 + 35 + 15 + 15) * minute);
+  assert.ok(localAggregateCommandTimeoutMs(['test:e2e']) >= (15 + 15 + 89.5 + 15) * minute);
+  for (const command of [['build'], ['test', '--filter', '@sapilume/core'], ['test:performance'], ['check:p1-global-invariants'], ['toString'], []]) {
+    assert.equal(localAggregateCommandTimeoutMs(command), undefined);
+  }
+});
 
 const plan = Object.freeze([
   Object.freeze({ label: 'stage-a', command: Object.freeze(['a']) }),

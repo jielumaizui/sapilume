@@ -257,6 +257,10 @@ try {
     join(coreRoot, 'dist', 'adapters', 'capability-runtime', 'quickjs-child-entry.js'),
     join(stagingRoot, 'core', 'capability-runtime', 'quickjs-child-entry.js'),
   );
+  copyRegular(
+    join(coreRoot, 'dist', 'adapters', 'capability-runtime', 'quickjs-child-entry.js.map'),
+    join(stagingRoot, 'core', 'capability-runtime', 'quickjs-child-entry.js.map'),
+  );
   copyRegular(requireFromCore.resolve('@jitl/quickjs-wasmfile-release-sync/wasm'), join(stagingRoot, 'core', 'capability-runtime', 'quickjs.wasm'));
   await bundle(
     join(coreRoot, 'src', 'modules', 'context', 'worker', 'context-worker-entry.ts'),
@@ -281,6 +285,10 @@ try {
     copyRegular(
       join(coreRoot, 'dist', 'modules', 'source-evidence', 'worker', 'office-worker-entry.js'),
       join(stagingRoot, 'core', 'worker', 'office-worker-entry.js'),
+    );
+    copyRegular(
+      join(coreRoot, 'dist', 'modules', 'source-evidence', 'worker', 'office-worker-entry.js.map'),
+      join(stagingRoot, 'core', 'worker', 'office-worker-entry.js.map'),
     );
   } else {
     await bundle(

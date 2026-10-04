@@ -37,8 +37,8 @@ afterEach(() => {
   ]);
 });
 
-function journalFor(scratch: ReturnType<typeof createPortableScratchLeaf>): PortableArchiveFileInventoryJournal {
-  const journal = new PortableArchiveFileInventoryJournal(scratch, invalid);
+function journalFor(scratch: ReturnType<typeof createPortableScratchLeaf>, sortBufferMaxBytes?: number): PortableArchiveFileInventoryJournal {
+  const journal = new PortableArchiveFileInventoryJournal(scratch, invalid, 'inventory', sortBufferMaxBytes);
   journals.push(journal);
   return journal;
 }
@@ -50,18 +50,52 @@ function discardJournal(journal: PortableArchiveFileInventoryJournal): void {
 }
 
 describe('portable archive inventory scratch journal', () => {
-  it.each(['complete', 'early-return', 'read-failure'] as const)('settles every sort run and preserves failures on %s', async (outcome) => {
+  it.each([0, 4096, 64 * 1024 * 1024 + 1, Number.NaN])('rejects an unsafe sort buffer budget %s before creating files', (budget) => {
+    const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
+    const create = vi.spyOn(files, 'createOwnerOnlyRegularFileWriter');
+    expect(() => journalFor(scratch, budget)).toThrow('sort buffer is invalid');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('does not publish buffered entries when the source journal fails final verification', async () => {
     const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
     const journal = journalFor(scratch);
+    await journal.append({
+      kind: 'OWNER_RECORD',
+      ownerId: 'user-control',
+      id: 'user',
+      totalBytes: 1,
+      fullDigest: 'a'.repeat(64),
+      firstGlobalSequence: 0,
+      partCount: 1,
+    });
+    const read = files.readOwnerOnlyRegularFileChunks;
+    const failure = new Error('injected journal verification failure');
+    vi.spyOn(files, 'readOwnerOnlyRegularFileChunks').mockImplementation(async function* (input) {
+      yield* read(input);
+      throw failure;
+    });
+    await expect(journal.entries()[Symbol.asyncIterator]().next()).rejects.toBe(failure);
+    expect(() => discardJournal(journal)).not.toThrow();
+  });
+
+  it.each(['complete', 'early-return', 'read-failure'] as const)('settles every sort run and preserves failures on %s', async (outcome) => {
+    const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
+    const journal = journalFor(scratch, 4 * 1024 + 4);
+    const expected: string[] = [];
     for (const ownerId of ['user-control', 'data-lifecycle'] as const) {
-      await journal.append({ kind: 'OWNER_RECORD', ownerId, id: ownerId, totalBytes: 1, fullDigest: 'a'.repeat(64), firstGlobalSequence: 0, partCount: 1 });
+      for (let index = 0; index < 20; index += 1) {
+        const id = `${ownerId}-${String(index).padStart(2, '0')}`;
+        expected.push(id);
+        await journal.append({ kind: 'OWNER_RECORD', ownerId, id, totalBytes: 1, fullDigest: 'a'.repeat(64), firstGlobalSequence: 0, partCount: 1 });
+      }
     }
     const read = files.readOwnerOnlyRegularFileChunks;
     const primary = new Error('injected sort read failure');
     if (outcome === 'read-failure') {
       vi.spyOn(files, 'readOwnerOnlyRegularFileChunks').mockImplementation(async function* (input) {
         yield* read(input);
-        if (input.expected.path.endsWith('inventory-sort-1-0.bin')) throw primary;
+        if (input.expected.path.endsWith('inventory-sort-1-1.bin')) throw primary;
       });
     }
     const unlink = files.unlinkRegularFileNoFollow;
@@ -79,13 +113,13 @@ describe('portable archive inventory scratch journal', () => {
     try {
       for await (const entry of journal.entries()) {
         observed.push(entry.id);
-        if (outcome === 'early-return' && observed.length === 2) break;
+        if (outcome === 'early-return' && observed.length === expected.length) break;
       }
     } catch (error) {
       failure = error;
     }
-    expect(observed).toEqual(['user-control', 'data-lifecycle']);
-    expect(attempted).toEqual([join(scratch.path, 'inventory-sort-1-0.bin'), join(scratch.path, 'inventory-sort-0-0.bin')]);
+    expect(observed).toEqual(expected);
+    expect(attempted).toEqual([1, 0].flatMap((group) => [1, 0].map((run) => join(scratch.path, `inventory-sort-${group}-${run}.bin`))));
     expect(attempted.every((path) => !existsSync(path))).toBe(true);
     expect(failure).toBeInstanceOf(AggregateError);
     const errors = (failure as AggregateError).errors;
@@ -93,9 +127,9 @@ describe('portable archive inventory scratch journal', () => {
     if (outcome === 'read-failure') expect(errors[0]).toBe(primary);
     expect(errors.at(-1)).toBeInstanceOf(AggregateError);
     expect((errors.at(-1) as AggregateError).errors).toEqual(cleanupFailures);
-    expect(cleanupFailures).toHaveLength(2);
+    expect(cleanupFailures).toHaveLength(4);
     discardJournal(journal);
-    expect(attempted).toHaveLength(2);
+    expect(attempted).toHaveLength(4);
   });
 
   it.each([0, 2])('discards all five actual writers when writer %i reports a cleanup failure', async (failedIndex) => {
@@ -188,7 +222,7 @@ describe('portable archive inventory scratch journal', () => {
     for (const writer of writers) await expect(writer.write(Buffer.from('x'))).rejects.toThrow();
   });
 
-  it('externally sorts each owner stream into the protocol inventory order without retaining all physical entries in memory', async () => {
+  it('sorts bounded owner streams in memory without writing a redundant sort run', async () => {
     const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
     const journal = journalFor(scratch);
     const digest = 'a'.repeat(64);
@@ -205,8 +239,10 @@ describe('portable archive inventory scratch journal', () => {
     await append('cognition', 'cognition');
     await append('source-evidence', 'content', 'CONTENT');
 
+    const create = vi.spyOn(files, 'createOwnerOnlyRegularFileWriter');
     const entries = [];
     for await (const entry of journal.entries()) entries.push(`${entry.ownerId}:${entry.kind}:${entry.id}`);
+    expect(create).not.toHaveBeenCalled();
     expect(entries).toEqual([
       'user-control:OWNER_RECORD:a-user',
       'user-control:OWNER_RECORD:z-user',
@@ -217,18 +253,20 @@ describe('portable archive inventory scratch journal', () => {
     ]);
   });
 
-  it('settles the active sort-run iterator when its consumer stops after the first entry', async () => {
+  it.each([undefined, 4 * 1024 + 4])('settles the iterator with buffer budget %s when its consumer stops after the first entry', async (budget) => {
     const scratch = createPortableScratchLeaf(root(), randomUUID(), invalid);
-    const journal = journalFor(scratch);
-    await journal.append({
-      kind: 'OWNER_RECORD',
-      ownerId: 'user-control',
-      id: 'first',
-      totalBytes: 1,
-      fullDigest: 'a'.repeat(64),
-      firstGlobalSequence: 0,
-      partCount: 1,
-    });
+    const journal = journalFor(scratch, budget);
+    for (let index = 19; index >= 0; index -= 1) {
+      await journal.append({
+        kind: 'OWNER_RECORD',
+        ownerId: 'user-control',
+        id: `entry-${String(index).padStart(2, '0')}`,
+        totalBytes: 1,
+        fullDigest: 'a'.repeat(64),
+        firstGlobalSequence: 0,
+        partCount: 1,
+      });
+    }
 
     const observed = [];
     for await (const entry of journal.entries()) {
@@ -236,7 +274,7 @@ describe('portable archive inventory scratch journal', () => {
       break;
     }
 
-    expect(observed).toEqual(['first']);
+    expect(observed).toEqual(['entry-00']);
     expect(() => discardJournal(journal)).not.toThrow();
   });
 });

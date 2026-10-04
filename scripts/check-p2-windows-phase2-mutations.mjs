@@ -6,6 +6,7 @@ export const WINDOWS_PHASE2_MUTATIONS = [
       'const win32Response = await windowsVerifiedLoopbackJson({',
       '        port: this.port,',
       '        runtimeId: this.runtimeId,',
+      '        maxResponseBytes,',
       '        prepare: async () => ({',
       "          method: init.method ?? 'GET',",
       '          path,',
@@ -17,6 +18,7 @@ export const WINDOWS_PHASE2_MUTATIONS = [
     [
       'const win32Response = await windowsLoopbackJson({',
       '        port: this.port,',
+      '        maxResponseBytes,',
       "        method: init.method ?? 'GET',",
       '        path,',
       '        headers,',

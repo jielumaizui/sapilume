@@ -949,3 +949,36 @@ fresh build后的原`test:performance:p2-portable`仍EXIT1：peak RSS540262400�
 官方 Chrome154.0.8037.98 已按用户授权安装到当前用户，签名与真实 channel 启动通过；隔离 profile 仅映射 Application 程序目录，不映射 User Data。Claude 下载前提经原安装入口通过，未复制诊断产物绕过安装合同。
 
 当前仅为修复候选，完整 Windows 平台及 `check:p2-06-local --blueprint-root <absolute-path>` 尚须在本提交冻结后重跑。旧 Mac PASS 仍仅绑定 C8，未代签本修复。真实模型收益、12活跃容量、持续使用、远程CI及发布继续按独立事实记录；本批未 push、cutover、release 或 reset 当前用户数据。
+
+### 2026-10-04 Windows R2 结果及后续修复候选
+
+固定产品 `0e5a0e9f4e72d90e669ea4fb58e3a54cdf7a752a`、蓝图输入 `7e3a920678f915362e74d8d7edddc7e196b933b7` 的 R2 已完整结束：Windows 平台 8 单元为 3 PASS、5 RED；本地完整门 17 阶段为 11 PASS、6 RED。失败结果保留，以下局部证据不替代新的完整轮次。
+
+本批在原 owner 完成下列修复：
+
+- 手动驱动 maintenance 的 HTTP 测试先停止自动 runner，消除中间 QUEUED 状态与后台领取之间的竞争；原断言保留。
+- QuickJS、Windows Office 原构建入口输出并交付关联 source map，构建回执绑定 map 字节，修复生成依赖代码被算作第一方未覆盖代码的问题。共享 QuickJS 构建输出也增加 source map；没有修改 Mac 平台实现，也未代签 Mac 验证。
+- 本地 Windows 根 test、coverage、E2E 使用覆盖构建和完整串行工作量的聚合 watchdog；分别为 95、80、135 分钟。单用例期限、性能阈值、并发数及测试分母不变。
+- 原 Codex HTTP 测试夹具补齐入口 stdin/stdout、交付回执及失败路径；原真实子进程用例保留。Context 故障夹具从全部 retrieval terms 识别故障模式，覆盖工作目录词排在首位的实际输入。
+- 便携恢复复用同一次确认中新生成的 staging 校验回执及 schema 版本；崩溃恢复仍完整校验，最终激活前的数据库字节证明保留。清单排序对固定缓冲内的组直接输出已验证、排序的条目；大组仍使用原有界外部归并。默认 64 MiB、64 runs 上限不变，测试用较小且不能扩大生产上限的预算覆盖真实溢出及清理失败。
+- Windows 变异测试模板同步现役 `maxResponseBytes` 参数。任务外部 Windows 启动脚本改为真正删除环境变量；下一轮要求显式产品/蓝图 SHA、新隔离目录及已完成的局部审核，拒绝提前运行。
+
+删除审核逐处核对调用、替换范围与反例：本批未删除整文件；旧重复调用、旧排序文件假设及首项词假设原位替换，无并行兼容路径。测试保留恢复后篡改、最终激活校验、排序提前退出、源文件最终校验失败与外部归并清理失败。磁盘清理另外核对了 15 个过期工具对象的绝对路径、进程与证据哈希，保留 R2 原始日志和回执。
+
+局部结果与任务工作目录日志：
+
+| 范围 | 结果 / 日志 |
+|---|---|
+| 手动调度 HTTP 场景 | 7 PASS；`r2-repair-judgment-routes.log` |
+| source map、回执及实际 worker | 构建回执 5 PASS、移位交付 3 PASS、相关 worker 通过；`r2-repair-map-receipt.log`、`r2-repair-map-package-tests.log`、`r2-repair-map-workers.log`。实际 V8 remap 已验证，完整 Core coverage 仍待新轮次 |
+| 聚合 watchdog | 10 PASS，平台静态合同及 lint 通过；`r2-repair-local-deadlines.log` |
+| Codex 入口 | 77 PASS、4 既有条件 skip；coverage statements 83.43%、branches 67.07%、functions 94.2%、lines 84.47%，类型及 lint 通过 |
+| SSD 大备份 | 原 20×2 GiB 加 1×8 GiB 门通过，724 秒；`r2-repair-backup-large.log`。新工具安装后仍须再次核对可用空间 |
+| Context 故障与性能 | 10 PASS及原 1750ms 性能门通过；`r2-repair-context-worker.log` |
+| 便携恢复与排序 | 恢复/激活 22 PASS；清单/语义 27 PASS；补齐两种首次返回清理后清单 15 PASS，后者不与前者重复累计；类型、owner lint 通过 |
+| 便携性能 | 原 20 样本恢复门通过，92.90 秒；归档原入口通过，RSS 430592000 bytes、往返 1389.9077ms、准备 p95 78.666ms；`r2-repair-restore-performance.log`、`r2-repair-portable-performance.log` |
+| 变异门 | 303 项平台变异及 3、7 项行为变异检出，原目标恢复；`r2-repair-platform-mutations.log` |
+
+R2 的 Hive 最大 bind 2031.4555ms 超过原 2000ms、认知组织首用例超过原 5000ms，均未在后续局部诊断复现。原 Hive 用例保留 20 次冷启动、星形语料和视口断言，在外部 CPU 采样下 1/1 PASS、274.66 秒（`r2-diagnose-hive-series.log`）；其 21 次进程启动仅保留 20 份 CPU 采样，因 Windows PID 复用覆盖一份，不将采样文件集合冒充完整回执。认知组织原文件 11 PASS，随后与 relations 同时运行 17 PASS；夹具迁移约 1.44–1.51 秒，未确认业务操作根因。没有为这两项提高期限、移出首样本、缓存测试结果或加入无证据的生产改动；本次只记录未复现，最终候选原完整门仍必须独立通过。
+
+本候选仍为完整验证待执行状态。正式结果必须来自冻结后的同一产品 SHA、蓝图输入和完整分母；不拼接旧 R2 或局部 PASS。本地当前首领域工程验证不代替 12 活跃领域容量、真实模型收益与持续使用；远程 CI、Mac、真实用户内容、push、cutover、release、reset 未在本批执行。

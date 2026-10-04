@@ -243,7 +243,12 @@ describe('portable archive restore coordinator', () => {
     value.database.close();
   });
 
-  it.each(['VALIDATED', 'HANDOFF_PREPARED'] as const)('reattests the %s crash state before accepting the same baton', async (crashState) => {
+  it.each([
+    ['VALIDATED', false],
+    ['HANDOFF_PREPARED', false],
+    ['VALIDATED', true],
+    ['HANDOFF_PREPARED', true],
+  ] as const)('reattests the %s crash state with corrupted staging=%s before accepting the same baton', async (crashState, corruptStaging) => {
     const value = fixture();
     const result = await preview(value);
     const crash = new Error(`simulated hard crash at ${crashState}`);
@@ -256,6 +261,14 @@ describe('portable archive restore coordinator', () => {
     });
     await expect(value.makeCoordinator({ operations: crashingStore }).confirm(confirmInput(value, result))).rejects.toBe(crash);
     expect(value.operations.find(result.operationId)?.state).toBe(crashState);
+    if (corruptStaging) {
+      const stagingId = value.operations.find(result.operationId)!.stagingDataGenerationId!;
+      writeFileSync(join(value.pair.dataDir, '..', stagingId, 'sapilume.db'), 'corrupted-during-crash');
+      await expect(value.makeCoordinator().confirm(confirmInput(value, result))).rejects.toThrow();
+      expect(value.operations.find(result.operationId)?.state).toBe(crashState);
+      expect(value.lifecycleStore.read()!.coordinatorPayload.currentOperation).toBeNull();
+      return;
+    }
     await expect(value.makeCoordinator().confirm(confirmInput(value, result))).resolves.toMatchObject({
       state: 'ACCEPTED_FOR_RESTART',
       reconnect: true,

@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -17,6 +17,33 @@ test('packaged Windows Office worker is the canonical Core bundle', { skip: proc
     readFileSync(join(sourceRoot, 'core', 'worker', 'office-worker-entry.js')),
     readFileSync(join(repoRoot, 'apps', 'core', 'dist', 'modules', 'source-evidence', 'worker', 'office-worker-entry.js')),
   );
+});
+
+test('packaged worker maps preserve canonical first-party sources after relocation', () => {
+  const workers = [
+    ['adapters/capability-runtime', 'capability-runtime', 'quickjs-child-entry.js'],
+    ...(process.platform === 'win32' ? [['modules/source-evidence/worker', 'worker', 'office-worker-entry.js']] : []),
+  ];
+  for (const [canonicalDirectory, packagedDirectory, name] of workers) {
+    const canonical = join(repoRoot, 'apps', 'core', 'dist', canonicalDirectory, name);
+    const packaged = join(sourceRoot, 'core', packagedDirectory, name);
+    assert.deepEqual(readFileSync(packaged), readFileSync(canonical));
+    assert.deepEqual(readFileSync(`${packaged}.map`), readFileSync(`${canonical}.map`));
+    assert.ok(readFileSync(packaged, 'utf8').endsWith(`//# sourceMappingURL=${name}.map\n`));
+    const map = JSON.parse(readFileSync(`${packaged}.map`, 'utf8'));
+    assert.equal(map.version, 3);
+    assert.ok(map.mappings.length > 0);
+    assert.equal(map.sourcesContent.length, map.sources.length);
+    let firstPartySources = 0;
+    for (const [index, source] of map.sources.entries()) {
+      if (/^[a-z][a-z\d+.-]*:/iu.test(source)) continue;
+      const sourcePath = resolve(dirname(canonical), source);
+      if (!/^(?:apps|packages)\/[^/]+\/src\//u.test(relative(repoRoot, sourcePath).split(sep).join('/'))) continue;
+      assert.equal(map.sourcesContent[index], readFileSync(sourcePath, 'utf8'));
+      firstPartySources += 1;
+    }
+    assert.ok(firstPartySources > 0);
+  }
 });
 
 async function unusedLoopbackPort() {

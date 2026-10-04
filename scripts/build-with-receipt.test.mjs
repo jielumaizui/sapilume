@@ -89,6 +89,28 @@ test('build receipt binds UI chunks, Core dependencies and the complete executab
   }
 });
 
+test('build receipt rejects missing or changed canonical worker source maps', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-build-maps-'));
+  try {
+    writeRuntimeProducts(root);
+    const receipt = { schema: 'SAPILUME_BUILD_RECEIPT_V2', inputDigest: 'inputs', outputs: outputReceipts(root) };
+    for (const map of [
+      'apps/core/dist/adapters/capability-runtime/quickjs-child-entry.js.map',
+      ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js.map'] : []),
+    ]) {
+      const path = join(root, map);
+      assert.equal(canReuseReceipt(receipt, 'inputs', root), true);
+      rmSync(path);
+      assert.equal(canReuseReceipt(receipt, 'inputs', root), false);
+      writeFileSync(path, 'changed source map\n');
+      assert.equal(canReuseReceipt(receipt, 'inputs', root), false);
+      writeFileSync(path, `built:${map}\n`);
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('build output closure parses executable JavaScript syntax without treating comments or strings as dependencies', () => {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-build-js-closure-'));
   try {

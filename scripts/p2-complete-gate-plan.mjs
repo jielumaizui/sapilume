@@ -1,3 +1,19 @@
+// Root commands include preparation and whole suites. Keep their watchdogs
+// separate from the 15-minute default for individual gate commands.
+const LOCAL_AGGREGATE_COMMAND_DEADLINES_MS = Object.freeze({
+  // Build, build contracts, development executable, Core, remaining packages.
+  test: (15 + 15 + 15 + 35 + 15) * 60_000,
+  // Build, Core coverage, remaining packages, critical-coverage checks.
+  'test:coverage': (15 + 35 + 15 + 15) * 60_000,
+  // Two builds, serial browser cases (127 currently total 89.5 minutes at
+  // their unchanged deadlines), plus browser setup and teardown.
+  'test:e2e': (15 + 15 + 90 + 15) * 60_000,
+});
+
+export function localAggregateCommandTimeoutMs(command) {
+  return command.length === 1 && Object.hasOwn(LOCAL_AGGREGATE_COMMAND_DEADLINES_MS, command[0]) ? LOCAL_AGGREGATE_COMMAND_DEADLINES_MS[command[0]] : undefined;
+}
+
 function fail(message) {
   throw new Error(`P2_COMPLETE_GATE_PLAN_INVALID: ${message}`);
 }

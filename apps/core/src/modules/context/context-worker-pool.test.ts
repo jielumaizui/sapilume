@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { ContextDeadlineExceeded, ContextSelectionUnavailable } from './context-contract.js';
 import { ContextWorkerPool } from './context-worker-pool.js';
+import { extractRetrievalTerms } from './retrieval-terms.js';
 
 const workerEntryPath = fileURLToPath(new URL('../../../test-fixtures/context-worker-fixture.mjs', import.meta.url));
 const pools: ContextWorkerPool[] = [];
@@ -21,13 +22,13 @@ function createPool(): ContextWorkerPool {
   return pool;
 }
 
-function request(pool: ContextWorkerPool, mode: string, remainingMs = 1_000) {
+function request(pool: ContextWorkerPool, mode: string | readonly string[], remainingMs = 1_000) {
   return pool.select({
     consumer: 'CONTEXT',
     userId: 'user-1',
     agentRegistrationId: 'agent-1',
     contextPermissionGeneration: 1,
-    terms: [mode],
+    terms: typeof mode === 'string' ? [mode] : mode,
     evaluatedAtMs: Date.now(),
     limit: 20,
     deadlineMs: performance.now() + remainingMs,
@@ -37,6 +38,14 @@ function request(pool: ContextWorkerPool, mode: string, remainingMs = 1_000) {
 }
 
 describe('Context worker pool', () => {
+  it('terminates fixture work when retrieval also includes working-directory terms', async () => {
+    const pool = createPool();
+    await expect(request(pool, 'ready')).resolves.toMatchObject({ cognitionWatermark: '7' });
+    const terms = extractRetrievalTerms('slow /synthetic/performance');
+    await expect(request(pool, terms, 100)).rejects.toBeInstanceOf(ContextDeadlineExceeded);
+    await expect(request(pool, 'ready')).resolves.toMatchObject({ cognitionWatermark: '7' });
+  });
+
   it('terminates CPU-bound work at the absolute deadline', async () => {
     const pool = createPool();
     await expect(request(pool, 'slow', 100)).rejects.toBeInstanceOf(ContextDeadlineExceeded);

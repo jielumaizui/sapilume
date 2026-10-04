@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { runCompleteGatePlan } from './p2-complete-gate-plan.mjs';
+import { localAggregateCommandTimeoutMs, runCompleteGatePlan } from './p2-complete-gate-plan.mjs';
 import { createP2GateRuntime, isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
 import { P2_WINDOWS_PERFORMANCE_LEAF_PLAN, runSerialGatePlan } from './p2-performance-command-plan.mjs';
 import { requireBlueprintRootArgument } from './p2-standing-blueprint-root.mjs';
@@ -70,7 +70,8 @@ function runTotalGateCommand(runtime, command) {
     const result = runtime.pnpmResult(command, { timeoutMs: P1_GLOBAL_INVARIANTS_DEADLINE_MS });
     return processOutcome(result);
   }
-  return processOutcome(runtime.pnpmResult(command));
+  const timeoutMs = process.platform === 'win32' ? localAggregateCommandTimeoutMs(command) : undefined;
+  return processOutcome(runtime.pnpmResult(command, { timeoutMs }));
 }
 
 try {
