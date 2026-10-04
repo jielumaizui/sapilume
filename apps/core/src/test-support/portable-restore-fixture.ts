@@ -1,7 +1,6 @@
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openDatabase as openBaselineDatabase } from '../adapters/sqlite/database.js';
 import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { SqlitePortableRestoreOperationRepository } from '../adapters/sqlite/portable-restore-operation-repository.js';
 import { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
@@ -20,7 +19,8 @@ import type { WebSessions } from '../composition/web-sessions.js';
 import type { PortableRestoreOperationStore } from '../modules/data-lifecycle/portable-restore-operation-contract.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { cleanupAndRethrow, runAllCleanups } from '../support/resource-cleanup.js';
-import { defaultMigrationsDir, runMigrations } from './global-schema-test-support.js';
+import { defaultMigrationsDir } from '../composition/paths.js';
+import { openMigratedFixtureDatabase } from './migrated-database-fixture.js';
 import { lifecyclePayloadFixture } from './installation-lifecycle-fixture.js';
 
 export interface PortableRestoreFixtureOptions {
@@ -35,40 +35,6 @@ export interface PortableRestoreFixtureOptions {
 const hostPlatform = process.platform === 'win32' ? ('win32' as const) : ('darwin' as const);
 
 type DatabaseOpen = DatabasePlatformPolicy['openDatabase'];
-
-const schemaTemplates = new Map<DatabaseOpen, Buffer>();
-
-function openFixtureDatabase(path: string, openDatabase: DatabaseOpen) {
-  const schemaTemplate = schemaTemplates.get(openDatabase);
-  if (schemaTemplate === undefined) {
-    const database = openDatabase(path, 5_000);
-    try {
-      runMigrations(database, defaultMigrationsDir);
-      database.disableWriteAheadLog();
-    } catch (error) {
-      cleanupAndRethrow(error, 'portable restore schema template initialization and cleanup failed', [() => database.close()]);
-    }
-    try {
-      database.close();
-    } catch (error) {
-      cleanupAndRethrow(error, 'portable restore schema template close failed', [
-        () => {
-          if (database.isOpen) database.close();
-        },
-      ]);
-    }
-    schemaTemplates.set(openDatabase, readFileSync(path));
-  } else {
-    writeFileSync(path, schemaTemplate, { mode: 0o600 });
-  }
-  const database = openDatabase(path, 5_000);
-  try {
-    runMigrations(database, defaultMigrationsDir);
-    return database;
-  } catch (error) {
-    cleanupAndRethrow(error, 'portable restore database initialization and cleanup failed', [() => database.close()]);
-  }
-}
 
 /**
  * Windows maps owner-only POSIX modes onto the read-only attribute and sealed
@@ -139,7 +105,7 @@ export function createPortableRestoreFixture(options: PortableRestoreFixtureOpti
     const lifecycleStore = new InstallationLifecycleStore(storePath);
     lifecycleStore.create(payload, baton);
 
-    const database = openFixtureDatabase(dataGenerationDatabasePath(pair.dataDir), options.databasePolicy?.openDatabase ?? openBaselineDatabase);
+    const database = openMigratedFixtureDatabase(dataGenerationDatabasePath(pair.dataDir), 5_000, options.databasePolicy?.openDatabase);
     acquiredDatabase = database;
     const userId = '10000000-0000-4000-8000-000000000001';
     database.run('INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms) VALUES (?, NULL, ?, 1, 1)', userId, 'bookmark');

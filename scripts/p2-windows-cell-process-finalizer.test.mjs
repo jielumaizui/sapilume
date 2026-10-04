@@ -32,7 +32,7 @@ function stageEvidence(root, suite, stage, overrides = {}) {
     stage,
     commit,
     ownerKind: 'WINDOWS_JOB_OBJECT',
-    deadlineMilliseconds: WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[stage],
+    deadlineMilliseconds: WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[suite][stage],
     cleanupDeadlineMilliseconds: 30_000,
     commandIdentitySha256: sha256(Buffer.from(`${suite}:${stage}`)),
     ...sources,
@@ -57,6 +57,24 @@ function stageEvidence(root, suite, stage, overrides = {}) {
 function completeEvidence(root, suite) {
   for (const stage of WINDOWS_CI_PROCESS_STAGE_MANIFEST[suite]) stageEvidence(root, suite, stage);
 }
+
+test('requires the lifecycle aggregate deadline without extending Agent suite receipts', () => {
+  for (const [suite, wrongDeadline] of [
+    ['core-lifecycle', 2_700_000],
+    ['codex', 3_600_000],
+  ]) {
+    const root = evidenceRoot();
+    completeEvidence(root, suite);
+    assert.equal(inspectWindowsCellProcessOwners(suite, commit, root, repositoryRoot).requiredStagesComplete, true);
+    for (const name of ['suite.intent.json', 'suite.json']) {
+      const path = join(root, 'process-owner', name);
+      const value = JSON.parse(readFileSync(path, 'utf8'));
+      value.deadlineMilliseconds = wrongDeadline;
+      writeFileSync(path, JSON.stringify(value));
+    }
+    assert.throws(() => inspectWindowsCellProcessOwners(suite, commit, root, repositoryRoot), /process-owner identity mismatch/u);
+  }
+});
 
 afterEach(() => {
   if (process.platform === 'win32') {

@@ -75,7 +75,7 @@ function assertIdentity(value, suite, stage, commit, sources) {
     value.stage !== stage ||
     value.commit !== commit ||
     value.ownerKind !== 'WINDOWS_JOB_OBJECT' ||
-    value.deadlineMilliseconds !== WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[stage] ||
+    value.deadlineMilliseconds !== WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[suite][stage] ||
     value.cleanupDeadlineMilliseconds !== 30_000 ||
     !/^[a-f0-9]{64}$/u.test(value.commandIdentitySha256 ?? '') ||
     value.ownerScriptSha256 !== sources.ownerScriptSha256 ||

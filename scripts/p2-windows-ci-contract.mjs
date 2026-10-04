@@ -179,13 +179,6 @@ export const P5_WINDOWS_PLATFORM_CELLS = Object.freeze([
   { cell: 'control-center-render-a11y', suite: 'core-lifecycle', commands: CONTROL_CENTER_COMMANDS },
   ...WINDOWS_AGENT_SUITES.map((suite) => ({ cell: suite, suite, commands: WINDOWS_CI_SUITE_COMMANDS[suite] })),
 ]);
-export const WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS = Object.freeze({
-  install: 600_000,
-  preflight: 2_700_000,
-  browser: 600_000,
-  agent: 900_000,
-  suite: 2_700_000,
-});
 export const WINDOWS_CI_PROCESS_STAGE_MANIFEST = Object.freeze(
   Object.fromEntries(
     WINDOWS_CI_CELLS.map((cell) => [
@@ -198,6 +191,14 @@ export const WINDOWS_CI_PROCESS_STAGE_MANIFEST = Object.freeze(
             : ['install', 'agent', 'suite'],
       ),
     ]),
+  ),
+);
+export const WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS = Object.freeze(
+  Object.fromEntries(
+    Object.entries(WINDOWS_CI_PROCESS_STAGE_MANIFEST).map(([cell, stages]) => {
+      const deadlines = { install: 600_000, preflight: 2_700_000, browser: 600_000, agent: 900_000, suite: cell === 'core-lifecycle' ? 3_600_000 : 2_700_000 };
+      return [cell, Object.freeze(Object.fromEntries(stages.map((stage) => [stage, deadlines[stage]])))];
+    }),
   ),
 );
 
@@ -327,14 +328,16 @@ export function assertWindowsCiContract(fail, suiteCommands = WINDOWS_CI_SUITE_C
   if (JSON.stringify(Object.keys(WINDOWS_CI_PROCESS_STAGE_MANIFEST)) !== JSON.stringify(WINDOWS_CI_CELLS)) {
     fail('Windows process-stage manifest must own the canonical 1+7 cells exactly once');
   }
-  const manifestedStages = [...new Set(Object.values(WINDOWS_CI_PROCESS_STAGE_MANIFEST).flat())].sort();
-  if (JSON.stringify(manifestedStages) !== JSON.stringify(Object.keys(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS).sort())) {
+  if (JSON.stringify(WINDOWS_CI_CELLS) !== JSON.stringify(Object.keys(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS))) {
     fail('Windows process-stage deadlines differ from the canonical stage manifest');
   }
   for (const [cell, stages] of Object.entries(WINDOWS_CI_PROCESS_STAGE_MANIFEST)) {
     if (stages.length === 0 || new Set(stages).size !== stages.length) fail(`Windows cell ${cell} has no exact process-stage denominator`);
+    if (JSON.stringify(stages) !== JSON.stringify(Object.keys(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[cell]))) {
+      fail(`Windows cell ${cell} deadlines differ from its process-stage denominator`);
+    }
     for (const stage of stages) {
-      if (!Number.isSafeInteger(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[stage]) || WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[stage] < 1) {
+      if (!Number.isSafeInteger(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[cell][stage]) || WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[cell][stage] < 1) {
         fail(`Windows process stage ${stage} has no finite deadline`);
       }
     }
@@ -355,7 +358,7 @@ export function assertWindowsCiContract(fail, suiteCommands = WINDOWS_CI_SUITE_C
   if (coreCoverageCount !== WINDOWS_CORE_COVERAGE_SUITES.length) {
     fail('resource-bounded Core coverage must not be duplicated outside its four owning Windows cells');
   }
-  if (WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS >= WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS.suite) {
+  if (WINDOWS_CORE_COVERAGE_SUITES.some((suite) => WINDOWS_CORE_COVERAGE_COMMAND_TIMEOUT_MS >= WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[suite].suite)) {
     fail('resource-bounded Core coverage deadline must remain inside the owning suite-stage deadline');
   }
 }

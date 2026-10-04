@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { copyFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { CapabilityGap } from '../../modules/evolution/capability-gap.js';
 import { generateChangeAnalysisCases } from '../../modules/evolution/change-analysis-cases.js';
@@ -10,9 +12,14 @@ import { SqliteEvolutionRepository } from './evolution-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
-function fixture() {
+function fixture(version?: 59) {
   const db = harness.databaseAt(`${harness.temporaryDirectory()}/sapilume.db`);
-  runMigrations(db, defaultMigrationsDir);
+  const migrationsDir = version === undefined ? defaultMigrationsDir : harness.temporaryDirectory();
+  if (version !== undefined) {
+    for (const name of readdirSync(defaultMigrationsDir).filter((entry) => /^\d{4}_.+\.sql$/u.test(entry) && Number(entry.slice(0, 4)) <= version))
+      copyFileSync(join(defaultMigrationsDir, name), join(migrationsDir, name));
+  }
+  runMigrations(db, migrationsDir);
   db.run("INSERT INTO uc_users VALUES ('user', 'en', 'done', 1, 1)");
   const settings = new EvolutionConfiguration(new SqliteConfigurationRepository(db));
   settings.configure({ mode: 'BOUNDED_AUTO', remoteAttemptBudget: 8 });
@@ -49,8 +56,70 @@ function fixture() {
     const cases = generateChangeAnalysisCases(protocol, fresh ? (root) => repository.capabilityCaseGroupSeen(protocol.datasetId, root) : undefined);
     return { gap, protocol, cases };
   };
-  return { db, repository, prepare };
+  return { db, repository, prepare, migrationsDir };
 }
+
+it('upgrades the lineage trigger atomically while preserving protected cases and the existing migration ledger', () => {
+  const { db, repository, prepare, migrationsDir } = fixture(59);
+  repository.freezeCapabilityProtocol({ programmeId: 'programme', ...prepare() });
+  const cases = db.all('SELECT * FROM ev_capability_cases ORDER BY case_id');
+  const ledger = db.all('SELECT * FROM sl_schema_migrations ORDER BY version');
+  const trigger = db.get("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'ev_capability_case_seen_group'");
+  db.exec(`CREATE TRIGGER reject_lineage_migration BEFORE UPDATE ON sl_schema_metadata
+    WHEN NEW.schema_version = 60 BEGIN SELECT RAISE(ABORT, 'publication rejected'); END`);
+  expect(() => runMigrations(db, defaultMigrationsDir)).toThrow('publication rejected');
+  expect(db.get("SELECT sql FROM sqlite_schema WHERE type = 'trigger' AND name = 'ev_capability_case_seen_group'")).toEqual(trigger);
+  expect(db.all('SELECT * FROM sl_schema_migrations ORDER BY version')).toEqual(ledger);
+  expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 59 });
+  db.exec('DROP TRIGGER reject_lineage_migration');
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([60]);
+  expect(db.all('SELECT * FROM sl_schema_migrations WHERE version <= 59 ORDER BY version')).toEqual(ledger);
+  expect(db.all('SELECT * FROM ev_capability_cases ORDER BY case_id')).toEqual(cases);
+  expect(db.get('SELECT schema_version FROM sl_schema_metadata')).toEqual({ schema_version: 60 });
+  expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  expect(runMigrations(db, defaultMigrationsDir)).toEqual([]);
+  expect(() => runMigrations(db, migrationsDir)).toThrow();
+});
+
+it('preserves same-group and shared-lineage rejection across every training and hidden split', () => {
+  const { db, repository, prepare } = fixture();
+  const prepared = prepare();
+  repository.freezeCapabilityProtocol({ programmeId: 'programme', ...prepared });
+  const insert = (id: string, split: string, dataset: string, group: string, roots: string[]) =>
+    db.run(
+      `INSERT INTO ev_capability_cases (case_id, evaluation_id, dataset_id, root_group_id, root_lineage_hashes_json,
+        family, condition_key, split, input_kind, content_state)
+       VALUES (?, ?, ?, ?, ?, 'TIME_ALIGNMENT', 'lineage-check', ?, 'SYNTHETIC_PAYLOAD', 'CLEARED')`,
+      id,
+      prepared.protocol.evaluationId,
+      dataset,
+      group,
+      JSON.stringify(roots),
+      split,
+    );
+  for (const priorSplit of ['TRAINING', 'VERIFICATION', 'CONFIRMATION']) {
+    for (const nextSplit of ['TRAINING', 'VERIFICATION', 'CONFIRMATION']) {
+      for (const sameDataset of [false, true]) {
+        for (const sameGroup of [false, true]) {
+          for (const roots of [[], ['other'], ['shared'], ['other', 'shared']]) {
+            db.exec('SAVEPOINT lineage_pair');
+            try {
+              insert('lineage-prior', priorSplit, 'lineage-dataset', 'lineage-group', ['shared']);
+              const next = () =>
+                insert('lineage-next', nextSplit, sameDataset ? 'lineage-dataset' : 'other-dataset', sameGroup ? 'lineage-group' : 'other-group', roots);
+              const rejected = (priorSplit !== 'TRAINING' || nextSplit !== 'TRAINING') && ((sameDataset && sameGroup) || roots.includes('shared'));
+              if (rejected) expect(next).toThrow('CAPABILITY_CASE_GROUP_ALREADY_SEEN');
+              else expect(next).not.toThrow();
+            } finally {
+              db.exec('ROLLBACK TO lineage_pair; RELEASE lineage_pair');
+            }
+          }
+        }
+      }
+    }
+  }
+  expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+});
 
 it('freezes parent evaluation and protected cases before a producer exists, exposing only training materials', () => {
   const { db, repository, prepare } = fixture();

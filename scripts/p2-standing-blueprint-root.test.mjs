@@ -109,7 +109,7 @@ function historicalP5ExecutionFixture(repositoryRoot, blueprintRoot, localSliceS
   };
 }
 
-function currentP6ExecutionFixture(repositoryRoot, blueprintRoot, localSliceStatus, classificationDigest, historicalP5Candidate) {
+function currentP6ExecutionFixture(repositoryRoot, blueprintRoot, localSliceStatus, classificationDigest, historicalP5Candidate, schemaVersion) {
   const text = (...args) => {
     const result = spawnSync('git', args, { cwd: repositoryRoot, encoding: 'utf8', windowsHide: true, timeout: 30_000 });
     assert.equal(result.status, 0, result.stderr);
@@ -125,7 +125,7 @@ function currentP6ExecutionFixture(repositoryRoot, blueprintRoot, localSliceStat
     historical_p5_candidate: historicalP5Candidate,
     productExecutionRecord: 'docs/p6-execution-record.md',
     local_slice_status: localSliceStatus,
-    migration_after_slice: Object.fromEntries(order.map((slice, index) => [slice, Math.min(52 + index, 59)])),
+    migration_after_slice: Object.fromEntries(order.map((slice, index) => [slice, slice === '07' ? schemaVersion : 52 + index])),
     restoreSchemaClassificationSha256: classificationDigest,
     local_slice_receipts: Object.fromEntries(
       order.slice(1).map((slice, index) => {
@@ -254,7 +254,14 @@ test('Windows standing entry reads the current support decision and cannot subst
         productExecutionRecord: 'docs/p4-execution-record.md',
       },
       p5_execution: historicalP5ExecutionFixture(repositoryRoot, root, historicalLocalSliceStatus, classificationDigest),
-      p6_execution: currentP6ExecutionFixture(repositoryRoot, root, structuredStanding.localSliceStatus, classificationDigest, head.stdout.trim()),
+      p6_execution: currentP6ExecutionFixture(
+        repositoryRoot,
+        root,
+        structuredStanding.localSliceStatus,
+        classificationDigest,
+        head.stdout.trim(),
+        classification.schemaVersion,
+      ),
       p2_06_reliability: {
         local_slice_status: {
           A: 'CLOSED',

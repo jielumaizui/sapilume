@@ -1,9 +1,9 @@
 # P6 施工执行记录
 
-> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0059 / CONNECTOR_V16`
+> 当前执行投影：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS / SAPILUME_GLOBAL_V1_0001_TO_0060 / CONNECTOR_V16`
 
 <!-- SAPILUME_CURRENT_STANDING_BEGIN -->
-{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0059","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
+{"schemaVersion":"sapilume.current-standing.v9","currentSlice":"P6_LOCAL_IMPLEMENTED","nextSlice":"P6_EXTERNAL_EVIDENCE_IN_PROGRESS","migrationRange":"0001-0060","connectorContract":"CONNECTOR_V16","localSliceStatus":{"00":"IMPLEMENTED","01":"IMPLEMENTED","02A":"IMPLEMENTED","02B":"IMPLEMENTED","03":"IMPLEMENTED","04":"IMPLEMENTED","05":"IMPLEMENTED","06":"IMPLEMENTED","07":"IMPLEMENTED"}}
 <!-- SAPILUME_CURRENT_STANDING_END -->
 
 状态：`P6_LOCAL_IMPLEMENTED / P6_EXTERNAL_EVIDENCE_IN_PROGRESS`。本文件记录产品施工事实；跨仓当前状态以蓝图 `manifest.json` 为准。P5-09 的各证据轨保持原身份，本记录不继承其平台回执。
@@ -982,3 +982,36 @@ fresh build后的原`test:performance:p2-portable`仍EXIT1：peak RSS540262400�
 R2 的 Hive 最大 bind 2031.4555ms 超过原 2000ms、认知组织首用例超过原 5000ms，均未在后续局部诊断复现。原 Hive 用例保留 20 次冷启动、星形语料和视口断言，在外部 CPU 采样下 1/1 PASS、274.66 秒（`r2-diagnose-hive-series.log`）；其 21 次进程启动仅保留 20 份 CPU 采样，因 Windows PID 复用覆盖一份，不将采样文件集合冒充完整回执。认知组织原文件 11 PASS，随后与 relations 同时运行 17 PASS；夹具迁移约 1.44–1.51 秒，未确认业务操作根因。没有为这两项提高期限、移出首样本、缓存测试结果或加入无证据的生产改动；本次只记录未复现，最终候选原完整门仍必须独立通过。
 
 本候选仍为完整验证待执行状态。正式结果必须来自冻结后的同一产品 SHA、蓝图输入和完整分母；不拼接旧 R2 或局部 PASS。本地当前首领域工程验证不代替 12 活跃领域容量、真实模型收益与持续使用；远程 CI、Mac、真实用户内容、push、cutover、release、reset 未在本批执行。
+
+### 2026-10-04 Windows R3 结果与 schema 60 修复候选
+
+固定产品 `d3e17f30d7c1cc9b03af64efe9898230c157db22`、蓝图 `8dfaaf7c350d2745d7ed5e09a4c95c2787620123` 的完整 R3 已结束：平台 8 单元为 6 PASS、2 RED，本地 17 阶段为 15 PASS、2 RED。平台八单元及本地 103 个受管进程阶段清理全部通过，剩余进程为零。原失败保持，不将本节局部结果拼接成完整通过。
+
+本批只处理已收齐的 R3 根因和直接受影响的 schema 消费者：
+
+- `0060_p6_capability_lineage_lookup.sql` 在迁移事务内替换原 `ev_capability_case_seen_group`。新案例 lineage 为空时跳过不可能命中的历史 lineage 扫描；同 dataset/group 的拒绝谓词始终执行，非空 lineage 的原比较不变。旧 0001—0059 字节不改，表及分类仍为 213 个 table/view、306 个所属 index/trigger。
+- 当前 schema 断言、恢复 staging/空目标接受边界、导出预览及分类登记同步到 60；历史迁移测试与合成协议的历史版本保留。迁移失败回滚旧 trigger/账本、现有案例不变、重复执行及旧 build 拒绝均已验证，144 组 split/dataset/group/lineage 组合保持原判定。
+- core-lifecycle 的九条串行命令在 R3 最终 diagnostics 变异期间触及 45 分钟聚合期限；该套件总预算改为 60 分钟，其他 Agent 仍 45 分钟。原进程 owner、回执、工作流与预算校验同步，job 总预算 160 分钟包含有界下载和清理余量；各业务测试和性能阈值不变。
+- 备份路由、Context、全局检索用例重复重放全部迁移占据主要耗时。将现有 portable restore 的空 schema 夹具原位提取为唯一共享测试 owner，原实现删除。每个调用仍使用独立磁盘数据库、真实 driver、逐次迁移账本校验及各自数据与清理；不缓存业务结果。业务断言、5 秒用例时限及 Context 注入的 10ms 协作期限不变。
+- 当前 standing 从后续修复记录的 `migration_version` 推导 schema 60；历史 `migration_after_slice`、切片回执、Mac 证据及旧修复记录不重写。缺失新版本时仍使用历史版本，非法值、回退及实际迁移不匹配均拒绝。
+
+局部结果（任务日志根 `C:/Users/41480/Documents/Codex/2026-10-03/zh/work`）：
+
+| 范围 | 结果 / 日志 |
+|---|---|
+| lineage 与迁移 | 38 文件 108 PASS；`r3-lineage-schema-scoped.log` |
+| 恢复分类 | 8 PASS，213/306 实际分类通过 |
+| 当前恢复消费者 | 4 文件 65 PASS；`r3-lineage-portable-scoped.log`。此前 54 PASS/1 RED 暴露旧 schema59 常量，修复后此轮通过 |
+| 生命周期预算及真实进程清理 | 25 PASS；`r3-lifecycle-budget-scoped.log`；工作流 owner 通过且 mutation197 被检出 |
+| 共享夹具、备份恢复及架构边界 | 4 文件 61 PASS；`r3-fixture-scoped.log` |
+| Context 与检索 | 2 文件 44 PASS；`r3-fixture-context-discovery.log` |
+| 六个原失败用例的覆盖率诊断 | 6 PASS；`r3-fixture-coverage-profile-corrected.log`。保持原 5 秒与 2 workers，不作为完整 coverage 结果 |
+| 类型与局部 lint | Core 类型、测试类型及相关 owner 的 Biome 检查通过 |
+
+插入 4265 个 capability case 的诊断耗时由 1868ms 降至 113ms；原 111 协议/3330 消费身份清理用例覆盖率诊断约 3.0 秒。空 schema 夹具首次完整迁移约 1.4 秒，后续独立数据库的账本校验约 8ms。均为局部诊断；完整分母必须在最终候选上重跑。分类登记 SHA-256 为 `781cfcc63aefb9c18e6cd59648250e34572006fe5c9388012834181c9b8053fe`。
+
+清理审计确认只移除已被共享夹具接管的旧函数/缓存块及三处旧初始化调用与 imports；未删除生产文件或历史迁移。失败诊断命令意外生成的未跟踪 `apps/core/C/coverage-summary.json` 仅 333 字节、全零计数，经路径/唯一文件/无链接/未跟踪及哈希复制核验后清除；原始文件保留在任务 work，生产数据未触及。
+
+当前为新修复候选准备阶段，完整 Windows 平台和本地门禁仍未通过；此前 R3 的 E2E127/127 与性能16/16只证明原候选。本批无远程 CI、Mac 重验、真实用户内容、付费模型、push、cutover、release 或 reset。
+
+冻结前 standing 关联合同 49/49 PASS（r4-standing-contracts-corrected.log）；初次48 PASS/1 RED由当前支持裁决路径测试的合成schema仍固定59导致，已改为读取当前分类版本，仅测试夹具变化，四种路径选择反例保留。历史实际切片矩阵保持59，由修复记录声明60。

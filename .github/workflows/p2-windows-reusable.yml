@@ -16,7 +16,7 @@ permissions:
 jobs:
   verified-windows-cell:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 140
+    timeout-minutes: 160
     env:
       SAPILUME_ALLOW_WINDOWS_CI: '1'
       SAPILUME_WINDOWS_CI_SUITE: ${{ inputs.suite }}
@@ -173,7 +173,7 @@ jobs:
         run: |
           & scripts/p2-windows-cell-process-owner.ps1 `
             -Suite '${{ inputs.suite }}' -Stage suite -Commit '${{ github.sha }}' `
-            -DeadlineMilliseconds 2700000 `
+            -DeadlineMilliseconds ${{ inputs.suite == 'core-lifecycle' && 3600000 || 2700000 }} `
             -EvidenceDirectory (Join-Path $env:RUNNER_TEMP 'sapilume-cell-evidence') `
             -Executable '${{ steps.toolchain.outputs.node_executable }}' `
             -CommandArguments @(

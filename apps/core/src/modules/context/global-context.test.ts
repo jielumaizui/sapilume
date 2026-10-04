@@ -11,9 +11,8 @@ import { SqliteContextRepository } from '../../adapters/sqlite/context-repositor
 import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
 import { SqliteDataLifecycleRepository } from '../../adapters/sqlite/data-lifecycle-repository.js';
 import { SqliteEvolutionRepository } from '../../adapters/sqlite/evolution-repository.js';
-import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
-import { runMigrations } from '../../adapters/sqlite/migrations.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
+import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
+import { openMigratedFixtureDatabase } from '../../test-support/migrated-database-fixture.js';
 import { InMemorySecureCredentialStore } from '../../platform/platform-adapter.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
@@ -122,9 +121,8 @@ const request = (overrides: Partial<ContextRequest> = {}): ContextRequest => ({
 function harness(evidenceAnswer?: ContextDependencies['evidenceAnswer']) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-context-owner-'));
   directories.push(directory);
-  const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+  const database = openMigratedFixtureDatabase(join(directory, 'sapilume.db'), 1_000);
   databases.push(database);
-  runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
   database.run(

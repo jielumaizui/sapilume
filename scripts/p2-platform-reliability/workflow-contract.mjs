@@ -51,7 +51,9 @@ export function checkPlatformWorkflowContract(context) {
   requireText(reusable, 'persist-credentials: false', 'checkout credentials must not persist');
   const jobTimeoutMinutes = Number(reusable.match(/^\s*timeout-minutes:\s*(\d+)\s*$/mu)?.[1]);
   const longestManagedStages = Math.max(
-    ...Object.values(WINDOWS_CI_PROCESS_STAGE_MANIFEST).map((stages) => stages.reduce((sum, stage) => sum + WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[stage], 0)),
+    ...Object.entries(WINDOWS_CI_PROCESS_STAGE_MANIFEST).map(([cell, stages]) =>
+      stages.reduce((sum, stage) => sum + WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[cell][stage], 0),
+    ),
   );
   const downloadOperationTimeoutSeconds = 300;
   const bootstrapAndCheckoutAllowanceMilliseconds = 15 * 60_000;

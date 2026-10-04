@@ -307,6 +307,29 @@ windowsTest('cleans a real descendant after suite failure before exposing the fa
   await waitForGone(Number(readFileSync(pidPath, 'utf8')));
 });
 
+windowsTest('enforces the lifecycle-specific suite budget before launching a workload', () => {
+  const base = root();
+  const workloads = writeWorkloads(base);
+  for (const [suite, deadline, valid] of [
+    ['core-lifecycle', 3_600_000, true],
+    ['core-lifecycle', 2_700_000, false],
+    ['codex', 3_600_000, false],
+  ]) {
+    const evidence = join(base, `${suite}-${deadline}`);
+    const result = invokeOwner({ root: base, evidence, suite, stage: 'suite', deadline, args: [workloads.success] });
+    if (valid) {
+      assert.equal(result.status, 0, result.stderr);
+      const receipt = JSON.parse(readFileSync(join(evidence, 'process-owner', 'suite.json'), 'utf8'));
+      assert.equal(receipt.deadlineMilliseconds, deadline);
+      assert.equal(receipt.activeAfterCleanup, 0);
+    } else {
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /stage deadline differs from the canonical manifest/u);
+      assert.equal(existsSync(join(evidence, 'process-owner', 'suite.intent.json')), false);
+    }
+  }
+});
+
 windowsTest('bounds a hung workload and writes a receipt only after exact cleanup', async () => {
   const base = root();
   const workloads = writeWorkloads(base);

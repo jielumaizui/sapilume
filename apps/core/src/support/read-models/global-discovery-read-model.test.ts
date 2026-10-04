@@ -5,10 +5,9 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { GlobalSearchResponseSchema } from '../../adapters/loopback-http/contracts/discovery.js';
 import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
-import { openDatabase, type SqliteDatabase } from '../../adapters/sqlite/database.js';
-import { runMigrations } from '../../adapters/sqlite/migrations.js';
+import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
+import { openMigratedFixtureDatabase } from '../../test-support/migrated-database-fixture.js';
 import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
 import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
 import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';
@@ -46,9 +45,8 @@ function setup(
 } {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-discovery-'));
   directories.push(directory);
-  const db = openDatabase(join(directory, 'sapilume.db'), 1_000);
+  const db = openMigratedFixtureDatabase(join(directory, 'sapilume.db'), 1_000);
   databases.push(db);
-  runMigrations(db, defaultMigrationsDir);
   db.exec(`
     INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
     INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1);

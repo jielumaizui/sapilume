@@ -135,12 +135,33 @@ test('binds post-implementation repairs without rewriting historical slice recei
   execution.repair_candidates = [repair];
   assert.deepEqual(validate(), []);
   assert.equal(JSON.stringify(execution.local_slice_receipts), historical);
+  const historicalMigrations = JSON.stringify(execution.migration_after_slice);
+  repair.migration_version = 54;
+  assert.equal(p6Summary(execution).restoreSchemaVersion, 54);
+  assert.match(validate().join('\n'), /active migrations do not match/u);
+  assert.deepEqual(
+    validateP6Execution(snapshot, manifest, p6Summary(execution), 54, 16, () => []),
+    [],
+  );
+  assert.equal(JSON.stringify(execution.migration_after_slice), historicalMigrations);
+  assert.equal(JSON.stringify(execution.local_slice_receipts), historical);
+  for (const invalid of [52, 53.5, null, '54']) {
+    repair.migration_version = invalid;
+    assert.equal(p6Summary(execution), null);
+    assert.ok(validate().length > 0);
+  }
+  delete repair.migration_version;
   const nextRepair = 'c'.repeat(40);
   parents.set(nextRepair, repaired);
   changes.set(`${repaired}:${nextRepair}`, [{ commit: nextRepair, parentCount: 1, paths: ['src/owner.ts'] }]);
   execution.repair_candidates.push({ ...repair, product_parent_commit: repaired, resulting_product_commit: nextRepair });
   manifest.current_product_head = nextRepair;
   assert.deepEqual(validate(), []);
+  repair.migration_version = 55;
+  execution.repair_candidates[1].migration_version = 54;
+  assert.equal(p6Summary(execution), null);
+  delete repair.migration_version;
+  delete execution.repair_candidates[1].migration_version;
   execution.repair_candidates.reverse();
   assert.ok(validate().length > 0);
   manifest.current_product_head = repaired;

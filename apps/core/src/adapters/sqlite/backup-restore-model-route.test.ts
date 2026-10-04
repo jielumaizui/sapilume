@@ -3,11 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { captureCurrentSecurityState, reconcileRestoredDatabase } from './backup-restore-support.js';
-import { openDatabase, type SqliteDatabase } from './database.js';
-import { runMigrations } from './migrations.js';
+import type { SqliteDatabase } from './database.js';
+import { openMigratedFixtureDatabase } from '../../test-support/migrated-database-fixture.js';
 import { SqliteModelProfileRepository } from './model-profile-repository.js';
 import { SqliteUserControlRepository } from './user-control-repository.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { DataLifecycle } from '../../modules/data-lifecycle/data-lifecycle.js';
 import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
@@ -28,9 +27,8 @@ afterEach(() => {
 function database(): SqliteDatabase {
   const root = mkdtempSync(join(tmpdir(), 'sapilume-p405-restore-'));
   roots.push(root);
-  const db = openDatabase(join(root, 'sapilume.db'), 5_000);
+  const db = openMigratedFixtureDatabase(join(root, 'sapilume.db'), 5_000);
   databases.push(db);
-  runMigrations(db, defaultMigrationsDir);
   db.run('INSERT INTO app_installations VALUES (?, 43119, 1, NULL, NULL)', 'installation');
   new UserControl(new SqliteUserControlRepository(db), new SqliteModelProfileRepository(db)).getState();
   return db;

@@ -34,6 +34,13 @@ export function p6Summary(execution) {
     }
   }
   if (current === '00' || schema < 53) return null;
+  const repairs = execution.repair_candidates ?? [];
+  if (!Array.isArray(repairs) || (repairs.length > 0 && slices['07'] !== 'IMPLEMENTED')) return null;
+  for (const repair of repairs) {
+    if (repair?.migration_version === undefined) continue;
+    if (!Number.isSafeInteger(repair.migration_version) || repair.migration_version < schema) return null;
+    schema = repair.migration_version;
+  }
   return {
     currentSlice: current === '07' && slices['07'] === 'IMPLEMENTED' ? 'P6_LOCAL_IMPLEMENTED' : `P6_${current}_${slices[current]}`,
     nextSlice: current === '07' ? 'P6_EXTERNAL_EVIDENCE_IN_PROGRESS' : `P6_${ORDER[ORDER.indexOf(current) + 1]}_NOT_STARTED`,

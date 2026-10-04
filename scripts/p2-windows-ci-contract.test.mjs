@@ -89,13 +89,12 @@ test('owns the exact Windows 1+7 denominator and every suite has real commands',
   assert.deepEqual(WINDOWS_CI_PROCESS_STAGE_MANIFEST['shared-preflight'], ['install', 'preflight']);
   assert.deepEqual(WINDOWS_CI_PROCESS_STAGE_MANIFEST['core-lifecycle'], ['install', 'browser', 'agent', 'suite']);
   for (const suite of WINDOWS_AGENT_SUITES) assert.deepEqual(WINDOWS_CI_PROCESS_STAGE_MANIFEST[suite], ['install', 'agent', 'suite']);
-  assert.deepEqual(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS, {
-    install: 600_000,
-    preflight: 2_700_000,
-    browser: 600_000,
-    agent: 900_000,
-    suite: 2_700_000,
-  });
+  assert.deepEqual(Object.keys(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS), WINDOWS_CI_CELLS);
+  assert.deepEqual(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS['shared-preflight'], { install: 600_000, preflight: 2_700_000 });
+  assert.deepEqual(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS['core-lifecycle'], { install: 600_000, browser: 600_000, agent: 900_000, suite: 3_600_000 });
+  for (const suite of WINDOWS_AGENT_SUITES) {
+    assert.deepEqual(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[suite], { install: 600_000, agent: 900_000, suite: 2_700_000 });
+  }
 });
 
 test('maps nine P5 logical cells onto the unchanged P2 Windows job denominator', () => {
@@ -260,12 +259,16 @@ test('uses one atomic Job Object owner and gates the formal receipt behind alway
   assert.doesNotMatch(`${owner}\n${finalizer}`, /Get-CimInstance|Win32_Process|ExecutablePath|CommandLine/u);
 
   assert.equal(workflow.match(/scripts\/p2-windows-cell-process-owner\.ps1/gu)?.length, 5);
-  for (const [stage, deadline] of Object.entries(WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS)) {
+  for (const [stage, deadline] of Object.entries({ ...WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS['shared-preflight'], browser: 600_000, agent: 900_000 })) {
     assert.match(workflow, new RegExp(`-Stage ${stage}[^]*?-DeadlineMilliseconds ${deadline}`, 'u'));
   }
+  assert.ok(workflow.includes("-DeadlineMilliseconds ${{ inputs.suite == 'core-lifecycle' && 3600000 || 2700000 }}"));
+  assert.ok(owner.includes("suite = if ($Suite -eq 'core-lifecycle') { 3600000 } else { 2700000 }"));
   const jobTimeoutMinutes = Number(workflow.match(/^\s*timeout-minutes:\s*(\d+)\s*$/mu)?.[1]);
   const longestManagedStages = Math.max(
-    ...Object.values(WINDOWS_CI_PROCESS_STAGE_MANIFEST).map((stages) => stages.reduce((sum, stage) => sum + WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[stage], 0)),
+    ...Object.entries(WINDOWS_CI_PROCESS_STAGE_MANIFEST).map(([cell, stages]) =>
+      stages.reduce((sum, stage) => sum + WINDOWS_CI_PROCESS_STAGE_DEADLINES_MS[cell][stage], 0),
+    ),
   );
   const bootstrapAndCheckoutAllowanceMilliseconds = 15 * 60_000;
   const finalizationAllowanceMilliseconds = 20 * 60_000;

@@ -323,7 +323,7 @@ export const WORKFLOW_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'Windows cell job envelope regresses below its bounded stage denominator',
       '.github/workflows/p2-windows-reusable.yml',
-      '    timeout-minutes: 140',
+      '    timeout-minutes: 160',
       '    timeout-minutes: 120',
     ],
   },

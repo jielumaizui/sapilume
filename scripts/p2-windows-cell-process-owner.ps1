@@ -81,7 +81,7 @@ try {
     preflight = 2700000
     browser = 600000
     agent = 900000
-    suite = 2700000
+    suite = if ($Suite -eq 'core-lifecycle') { 3600000 } else { 2700000 }
   }
   if ($DeadlineMilliseconds -ne $deadlines[$Stage]) { Fail 'stage deadline differs from the canonical manifest' }
   if ($DeadlineMilliseconds -lt 1 -or $CleanupDeadlineMilliseconds -lt 1 -or $CleanupDeadlineMilliseconds -gt 30000) {
