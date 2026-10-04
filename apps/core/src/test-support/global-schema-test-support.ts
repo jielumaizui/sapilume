@@ -22,8 +22,8 @@ export function createGlobalSchemaTestHarness() {
     directories.push(directory);
     return directory;
   };
-  const databaseAt = (path: string): SqliteDatabase => {
-    const database = openDatabase(path, 1_000);
+  const databaseAt = (path: string, open: typeof openDatabase = openDatabase): SqliteDatabase => {
+    const database = open(path, 1_000);
     databases.push(database);
     return database;
   };

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ModelTransport } from '../adapters/remote-model/remote-model-transport.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../modules/evolution/behavior-policy.js';
@@ -10,11 +10,24 @@ import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
+import { openMigratedFixtureDatabase } from '../test-support/migrated-database-fixture.js';
 import { type RunningCore, startCore } from './root.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
 const lateTransportReleases: Array<() => void> = [];
+let fixture: { dataDir: string; uiDir: string };
+beforeEach(() => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-retry-integration-'));
+  roots.push(root);
+  const dataDir = join(root, 'data');
+  const uiDir = join(root, 'ui');
+  mkdirSync(dataDir);
+  mkdirSync(uiDir);
+  writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+  openMigratedFixtureDatabase(join(dataDir, 'sapilume.db'), 1_000).close();
+  fixture = { dataDir, uiDir };
+});
 afterEach(async () => {
   vi.useRealTimers();
   while (lateTransportReleases.length > 0) lateTransportReleases.pop()!();
@@ -23,12 +36,7 @@ afterEach(async () => {
 });
 
 async function activatedRetryCandidate(withLateRecovery = false, activate = true) {
-  const root = mkdtempSync(join(tmpdir(), 'sapilume-retry-integration-'));
-  roots.push(root);
-  const dataDir = join(root, 'data');
-  const uiDir = join(root, 'ui');
-  mkdirSync(uiDir);
-  writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
+  const { dataDir, uiDir } = fixture;
   let sends = 0;
   let lateRecoverySends = 0;
   let notifyLateSend: (() => void) | undefined;

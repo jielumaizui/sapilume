@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { defaultCredentialReader, readConnectorRuntimeDescriptor } from '@sapilume/agent-connector-bridge/core-client';
 import { CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE } from '@sapilume/contracts/agent-connector-contract';
 import { expect } from 'vitest';
+import { startCore as startCompiledCore } from '../../dist/composition/root.js';
 import { ControlCenterRuntimeFiles } from '../composition/control-center-runtime.js';
-import { type RunningCore, type StartCoreOptions, startCore } from '../composition/root.js';
+import type { RunningCore, StartCoreOptions, startCore } from '../composition/root.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { WindowsPlatformAdapter } from '../platform/windows-platform.js';
 import { freePort, requireAgentProvider } from './core-start-fixture.js';
@@ -15,7 +16,7 @@ export async function startWindowsNativeDecisionCore(input: {
   readonly agentType: string;
   readonly probes: Partial<StartCoreOptions>;
 }): Promise<{ readonly core: RunningCore; readonly standardRevisionId: string }> {
-  const start = (await import('../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+  const start = startCompiledCore as unknown as typeof startCore;
   const platform = new WindowsPlatformAdapter();
   const running = await start({
     ...ISOLATED_AGENT_PROBES,

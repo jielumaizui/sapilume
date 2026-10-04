@@ -18,6 +18,7 @@ import { ActivityLog } from '../../support/activity-log.js';
 import { NeedsAttention } from '../../support/needs-attention.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
+import { openMigratedFixtureDatabase } from '../../test-support/migrated-database-fixture.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
 import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
@@ -47,9 +48,8 @@ function harness(
 ) {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-global-lifecycle-'));
   directories.push(directory);
-  const database = openDatabase(join(directory, 'sapilume.db'), 1_000);
+  const database = openMigratedFixtureDatabase(join(directory, 'sapilume.db'), 1_000);
   databases.push(database);
-  runMigrations(database, defaultMigrationsDir);
   database.run(`INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)`);
   database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
   const dataLifecycleRepository = new SqliteDataLifecycleRepository(database, new ReadModelStore(database));

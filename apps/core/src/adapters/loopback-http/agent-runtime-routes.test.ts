@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
+import { startCore as startCompiledCore } from '../../../dist/composition/root.js';
 import { openControlCenter } from '../../composition/control-center-launcher.js';
 import { startCore, type RunningCore } from '../../composition/root.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
@@ -31,7 +32,7 @@ async function fixture(compiled = false) {
   mkdirSync(uiDir, { recursive: true });
   writeFileSync(join(uiDir, 'index.html'), '<title>Sapilume</title>');
   const platform = new FakePlatformAdapter(dataDir);
-  const start = compiled ? ((await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore) : startCore;
+  const start = compiled ? (startCompiledCore as unknown as typeof startCore) : startCore;
   const core = await start({ dataDir, uiDir, platform, port: await freePort(), autoOpen: false, ...ISOLATED_AGENT_PROBES });
   cores.push(core);
   const canonical = new URL(core.url);
@@ -187,7 +188,7 @@ describe('AgentRuntime Control Center routes', () => {
     } as const;
     const run = core.stack.agentRuntime.ensureNativeRun(runInput).record;
     core.stack.db.transaction(() => {
-      for (let index = 0; index < 1_201; index += 1) {
+      for (let index = 1_200; index >= 0; index -= 1) {
         core.stack.db.run(
           `INSERT INTO ar_run_fact_links (
              link_id, run_id, exposure_id, kind, source_id, source_revision_id, evidence_span_id,
@@ -218,6 +219,9 @@ describe('AgentRuntime Control Center routes', () => {
     expect(core.stack.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM app_activity_log WHERE kind='AGENT_RUN_DELETED'")?.count).toBe(0);
     expect(core.stack.agentRuntime.findRun(run.runId)).not.toBeNull();
     expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_fact_links WHERE run_id = ?', run.runId)?.count).toBe(701);
+    expect(core.stack.db.get<{ earliest: number }>('SELECT MIN(created_at_ms) AS earliest FROM ar_run_fact_links WHERE run_id = ?', run.runId)?.earliest).toBe(
+      500,
+    );
     expect(
       core.stack.db.all(
         `SELECT participant_name, status FROM dl_lifecycle_participant_results

@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
-import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../test-support/global-schema-test-support.js';
+import { createGlobalSchemaTestHarness, join } from '../test-support/global-schema-test-support.js';
+import { openMigratedFixtureDatabase } from '../test-support/migrated-database-fixture.js';
 import { defaultRestoreSchemaClassificationPath } from './paths.js';
 import { inspectPortableRestoreTarget } from './portable-restore-empty-target.js';
 
@@ -55,8 +56,7 @@ function insertStructuralRow(database: SqliteDatabase, table: string): void {
 }
 
 function target() {
-  const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
-  runMigrations(database, defaultMigrationsDir);
+  const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'), openMigratedFixtureDatabase);
   database.run(`
     INSERT INTO uc_users (user_id, locale, onboarding_step, created_at_ms, updated_at_ms)
     VALUES ('01234567-89ab-4cde-8fab-0123456789ab', NULL, 'bookmark', 7, 7)

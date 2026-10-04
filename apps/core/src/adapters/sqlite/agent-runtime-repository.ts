@@ -457,8 +457,8 @@ export class SqliteAgentRuntimeRepository implements AgentRuntimeRepository {
   deleteRunBatch(runId: string, factLimit: number): boolean {
     if (!Number.isSafeInteger(factLimit) || factLimit < 1) throw new AgentRuntimeStateCorrupt();
     this.db.run(
-      `DELETE FROM ar_run_fact_links WHERE link_id IN (
-         SELECT link_id FROM ar_run_fact_links
+      `DELETE FROM ar_run_fact_links WHERE rowid IN (
+         SELECT rowid FROM ar_run_fact_links
          WHERE run_id = ? ORDER BY created_at_ms, link_id LIMIT ?
        )`,
       runId,

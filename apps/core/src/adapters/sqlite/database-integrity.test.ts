@@ -155,6 +155,7 @@ describe('SQLite writer policy', () => {
       db = openWindowsDatabase(path, 1_000);
       db.enableWriteAheadLog();
       expect(db.pragmaValue<number>('page_size')).toBe(8 * 1024);
+      expect(db.pragmaValue<number>('cache_size')).toBe(-128 * 1024);
       expect(db.pragmaValue<number>('synchronous')).toBe(2);
       expect(db.pragmaValue<number>('wal_autocheckpoint')).toBe(0);
       expect(db.pragmaValue<number>('temp_store')).toBe(2);

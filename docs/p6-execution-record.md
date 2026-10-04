@@ -1015,3 +1015,38 @@ R2 的 Hive 最大 bind 2031.4555ms 超过原 2000ms、认知组织首用例超�
 当前为新修复候选准备阶段，完整 Windows 平台和本地门禁仍未通过；此前 R3 的 E2E127/127 与性能16/16只证明原候选。本批无远程 CI、Mac 重验、真实用户内容、付费模型、push、cutover、release 或 reset。
 
 冻结前 standing 关联合同 49/49 PASS（r4-standing-contracts-corrected.log）；初次48 PASS/1 RED由当前支持裁决路径测试的合成schema仍固定59导致，已改为读取当前分类版本，仅测试夹具变化，四种路径选择反例保留。历史实际切片矩阵保持59，由修复记录声明60。
+
+### 2026-10-05 Windows R4 结果与后续修复候选
+
+固定产品 `41e9ae511d5fb07a0cd2dddf1d0ec4c62ed6f4cc`、蓝图 `8f2621b56228d0f17baf996d9ff455d554994725` 的完整 R4 已结束：Windows 平台 8 单元为 3 PASS、5 RED，本地完整门 17 阶段为 11 PASS、6 RED、0 BLOCKED。受管进程清理均通过，清理后剩余进程为零。以下是后续工作树的关联验证，不能拼接为原候选或新候选的完整通过。
+
+本批修复范围：
+
+- 两个当前 schema 消费测试从 59 同步为 60，保留历史迁移测试的版本断言。
+- DataLifecycle、便携恢复空目标及 Evolution 重试测试复用现有空 schema 夹具。每个用例仍有独立磁盘数据库、迁移账本检查和清理；业务断言及原用例期限不变。Evolution 的空库准备放入 beforeEach，真实 Core 启动和 CG 行为仍在测试主体执行。
+- 自主运行设置页面夹具等待现有页面区域完成加载，消除 bootstrap 尚未完成时继续操作的竞争。延迟真实 bootstrap 响应的反例已验证；未改变认证、CSRF 或生产 UI 行为。
+- Run 删除仍按原 run、created_at_ms、link_id 顺序选择最多 500 条，只将删除定位从文本主键改为 SQLite rowid。逆序插入的测试确认删除成员按原时间顺序选择。Windows writer 使用固定 128 MiB 页缓存，保留 8 KiB 页、FULL 持久性及原检查点 owner；其他平台共享初始化器不变。4 KiB 页候选因 Hive 冷启动 P95 超标已完整撤回，限制 WAL 保留大小的诊断也未进入产品代码。
+- HTTP 编译产物用例及六个 Windows 原生 Agent 夹具在模块初始化阶段导入同一个编译后的 Core，清除测试主体内约 8.7 秒的首次模块导入开销。真实 Core 启动、授权、原生进程及 handoff 仍按原断言和时限执行。未添加预热调用、vendor 补丁或放宽时限。
+
+清理审查：本批未删除整文件；旧 SQL 定位、重复夹具初始化及被替换 imports 原位移除。DataLifecycle 的历史 v7 迁移仍由原迁移 owner 执行。Evolution 九个用例各调用一次独立夹具。生产改动只有 Run 删除及 Windows SQLite 初始化，未新增第二状态 owner、并行兼容路径或历史 SQL 修改。
+
+局部证据（任务工作目录 outputs）：
+
+| 范围 | 结果 |
+|---|---|
+| 当前 schema 投影 | 2 文件 3 PASS |
+| DataLifecycle 夹具 | 2 文件 18 PASS；原文件 16 项诊断通过 |
+| 空恢复目标及共享夹具 | 3 文件 16 PASS；13 项覆盖率诊断通过 |
+| Evolution 重试 | 2 文件 11 PASS；9 项覆盖率诊断通过 |
+| bootstrap 竞争 | 延迟响应反例及原 2 个 E2E 用例通过 |
+| Run HTTP 与 capability exchange | 2 文件 31 PASS |
+| Windows SQLite 完整性、备份及检查点 | 6 文件 71 PASS |
+| 原 Run 性能 / Hive 性能 | 7 PASS / 2 PASS，原时间及 RSS 门槛不变 |
+| 六 Agent 原生夹具 | 6 文件 7 PASS |
+| OpenClaw 新配置与缓存目录、原 shim、V8 采集 | 1 PASS；配置校验 2441.7ms，测试主体 88697ms，原 15 秒 / 120 秒时限保留 |
+| 测试类型与定点质量 | Core tsconfig.test.json 通过；格式检查 12 文件通过，lint 按现役仓库配置检查的 4 文件通过，git diff --check 通过 |
+| 128 MiB 缓存下的大备份 | 20×2 GiB 与 8 GiB 原始回归通过，695.49 秒；2 GiB 备份/恢复 P95 为 15972.9/9886.6ms，最大 RSS 增量 230842368 bytes；8 GiB 备份/恢复为 58651.1/54502.7ms。原时间、256 MiB RSS 增量及进度门槛不变 |
+
+OpenClaw 在 R4 的首次 CLI 15 秒超时根因仍未确认；上述新配置、新缓存及原覆盖率采集条件下未复现，不将其描述为已证明的 CLI 源码修复。完整新候选轮次仍需独立验证。R4 大备份曾受磁盘空间不足阻断，原容量保护未修改；下一轮仍须检查容量。
+
+完整 Windows 平台与本地门禁尚未在本修复候选执行。历史 R4 失败、schema 切片矩阵和 Mac 回执保持原样。本批未执行远程 CI、Mac 重验、真实用户内容、付费模型、push、cutover、release 或 reset。

@@ -31,6 +31,7 @@ import { windowsSqliteFileSetPaths } from './windows-sqlite-physical-files.js';
 const BACKUP_COPY_BATCH_BYTES = 1 * 1024 * 1024;
 const BACKUP_PROCESS_THRESHOLD_BYTES = 16 * 1024 * 1024;
 const WRITER_PAGE_BYTES = 8 * 1024;
+const WRITER_PAGE_CACHE_KIB = 128 * 1024;
 const SQLITE_WAL_HEADER_BYTES = 32;
 interface WindowsTransactionFrame {
   readonly generationBefore: bigint;
@@ -750,6 +751,10 @@ export function openWindowsDatabase(
       }
     }
     initializeSqliteWriterDriver(driver, busyTimeoutMs);
+    driver.pragma(`cache_size = -${WRITER_PAGE_CACHE_KIB}`);
+    if (driver.pragma('cache_size', { simple: true }) !== -WRITER_PAGE_CACHE_KIB) {
+      throw new Error('SQLITE_CACHE_SIZE_POLICY_REJECTED');
+    }
     return new WindowsSqliteDatabase(driver, { ...dependencies, inheritedWriteAheadLog });
   } catch (error) {
     closeFailedInitializer(driver, error);

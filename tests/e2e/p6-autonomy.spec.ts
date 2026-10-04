@@ -21,6 +21,7 @@ async function settingsFixture(page: import('@playwright/test').Page) {
   const url = new URL(opened.openUrl);
   url.pathname = '/settings';
   await page.goto(url.href);
+  await expect(page.getByRole('region', { name: 'Start continuous work', exact: true })).toBeVisible();
   return f;
 }
 
