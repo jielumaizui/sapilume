@@ -223,7 +223,7 @@ export const DENOMINATOR_PLATFORM_MUTATIONS = Object.freeze([
     mutation: [
       'P1 global invariant aggregate contracts to one serial child deadline',
       'scripts/p2-06-local-gate.mjs',
-      'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 90 * 60_000;',
+      'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = (35 + 360 + 7 * 15 + 15) * 60_000;',
       'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 15 * 60_000;',
     ],
   },

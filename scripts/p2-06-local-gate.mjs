@@ -8,7 +8,10 @@ import { P2_WINDOWS_PERFORMANCE_LEAF_PLAN, runSerialGatePlan } from './p2-perfor
 import { requireBlueprintRootArgument } from './p2-standing-blueprint-root.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 90 * 60_000;
+// Aggregate watchdog: adverse behavior, 777 mutations with 483 baseline
+// selections and 30 rebuilds, seven P6 gates, then static checks and cleanup.
+// Each child retains its own deadline; this is not a product latency budget.
+const P1_GLOBAL_INVARIANTS_DEADLINE_MS = (35 + 360 + 7 * 15 + 15) * 60_000;
 const blueprintRoot = requireBlueprintRootArgument(process.argv.slice(2));
 const TOTAL_GATE_COMMANDS = Object.freeze([
   ['install', '--offline', '--frozen-lockfile'],

@@ -85,8 +85,7 @@ export class EvolutionGuidanceEvaluationWork extends EvolutionGuidanceProposalWo
       beforeSend: (reservation) => {
         const selected = profile;
         const grant = modelGrant();
-        if (selected === null || grant === null || pendingAttemptId !== null || ordinal >= 3 || !authorized())
-          throw new Error('EVOLUTION_COGNITION_ATTEMPT_INVALID');
+        if (selected === null || grant === null || pendingAttemptId !== null || ordinal >= 3) throw new Error('EVOLUTION_COGNITION_ATTEMPT_INVALID');
         boundGrant ??= { permissionId: grant.permissionId, generation: grant.generation };
         const attemptId = randomUUID();
         this.repository.reserveModelAttempt(

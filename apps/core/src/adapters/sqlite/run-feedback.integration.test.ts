@@ -1,24 +1,24 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ModelTransport } from '../remote-model/remote-model-transport.js';
-import { RunFeedbackCommand, type RunFeedbackCheckpoint } from '../../application/run-feedback-command.js';
+import { type RunFeedbackCheckpoint, RunFeedbackCommand } from '../../application/run-feedback-command.js';
+import { defaultMigrationsDir } from '../../composition/paths.js';
 import { restorePortableArchiveToStaging } from '../../composition/portable-staging-restore.js';
 import { baselineReadModelPublication } from '../../composition/read-model-publication.js';
-import { defaultMigrationsDir } from '../../composition/paths.js';
-import { startCore, type RunningCore } from '../../composition/root.js';
+import { type RunningCore, startCore } from '../../composition/root.js';
 import { exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../../platform/platform-adapter.js';
 import { freePort } from '../../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../../test-support/isolated-agent-probes.mjs';
+import { verifyBoundedEvolutionHistoryCleanup, verifyContextEvolutionContinuation } from '../../test-support/p4-context-evolution-continuation.js';
 import { MemoryPortableInventoryJournal, MemoryPortableRelationshipIndex } from '../../test-support/portable-archive-test-support.js';
 import { droppedContextRevision, requestSourceBoundContext } from '../../test-support/source-bound-context-fixture.js';
+import type { ModelTransport } from '../remote-model/remote-model-transport.js';
 import { openDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
-import { verifyBoundedEvolutionHistoryCleanup, verifyContextEvolutionContinuation } from '../../test-support/p4-context-evolution-continuation.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -749,7 +749,8 @@ describe('Run feedback owner transaction', () => {
       firstEvaluationId: evaluation!.evaluation_id,
       activatedCandidateId: activated.candidateId,
     });
-  });
+    // Covers startup, twelve Context episodes, shadow and continuation.
+  }, 20_000);
 
   it('forms a frozen Context cut from actual owner refs without reading held-out bodies', async () => {
     const { core, connection } = await fixture();

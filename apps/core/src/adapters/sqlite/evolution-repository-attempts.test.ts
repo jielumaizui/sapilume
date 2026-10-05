@@ -1,16 +1,16 @@
-import { BEHAVIOR_POLICY_SLOT } from '../../modules/evolution/evolution-slot.js';
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
-import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
-import { EvolutionModelWork } from '../../modules/evolution/evolution-model-work.js';
 import { BASELINE_BEHAVIOR_BUNDLE, behaviorPolicyDigest } from '../../modules/evolution/behavior-policy.js';
+import { EvolutionConfiguration } from '../../modules/evolution/evolution-configuration.js';
+import { EvolutionBudgetUnavailable } from '../../modules/evolution/evolution-model-attempt-persistence-contract.js';
+import { EvolutionModelWork } from '../../modules/evolution/evolution-model-work.js';
+import { BEHAVIOR_POLICY_SLOT } from '../../modules/evolution/evolution-slot.js';
+import { AUTONOMY_RECOMMENDED_BUDGET, AutonomyEnvelopeSchema } from '../../modules/user-control/autonomy-envelope.js';
 import { freezeModelDestination } from '../../modules/user-control/user-control-contract.js';
 import { modelDestinationFingerprint } from '../../support/model-destination-fingerprint.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteConfigurationRepository } from './configuration-repository.js';
 import { SqliteEvolutionRepository } from './evolution-repository.js';
-import { AutonomyEnvelopeSchema, AUTONOMY_RECOMMENDED_BUDGET } from '../../modules/user-control/autonomy-envelope.js';
-import { EvolutionBudgetUnavailable } from '../../modules/evolution/evolution-model-attempt-persistence-contract.js';
 
 const harness = createGlobalSchemaTestHarness();
 afterEach(harness.cleanup);
@@ -245,6 +245,9 @@ it('charges each physical send once and does not refund interrupted or duplicate
   });
   expect(ctx.repository.modelCallBudget(ctx.workId, ctx.claimToken, 2, ctx.nowMs)).toBe('READY');
   const first = identity(1);
+  expect(() => ctx.repository.reserveModelAttempt(first, ctx.nowMs, () => false)).toThrow('EVOLUTION_ATTEMPT_PERMISSION_STALE');
+  expect(ctx.db.get('SELECT attempt_id FROM ev_model_attempts WHERE attempt_id = ?', first.attemptId)).toBeUndefined();
+  expect(ctx.db.get('SELECT budget_attempts FROM ev_programme')).toEqual({ budget_attempts: 0 });
   ctx.repository.reserveModelAttempt(first, ctx.nowMs, () => true);
   expect(ctx.db.get('SELECT owner, ref_kind, ref_id, ref_generation FROM ev_dependencies WHERE owner = ?', 'DL')).toEqual({
     owner: 'DL',

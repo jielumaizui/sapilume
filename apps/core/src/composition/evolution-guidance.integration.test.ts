@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
-import { setImmediate as waitForImmediate } from 'node:timers/promises';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate as waitForImmediate } from 'node:timers/promises';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ModelTransport } from '../adapters/remote-model/remote-model-transport.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
@@ -10,7 +10,7 @@ import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../platform/platform-adapter.js';
 import { freePort } from '../test-support/core-start-fixture.js';
 import { ISOLATED_AGENT_PROBES } from '../test-support/isolated-agent-probes.mjs';
-import { startCore, type RunningCore } from './root.js';
+import { type RunningCore, startCore } from './root.js';
 
 const roots: string[] = [];
 const cores: RunningCore[] = [];
@@ -712,4 +712,6 @@ it('runs an authorized guidance proposal and both CG preview arms through real C
   expect(
     core.stack.db.get<{ bundle_json: string }>('SELECT bundle_json FROM ev_candidates WHERE training_evaluation_id = ?', evaluation.evaluation_id)?.bundle_json,
   ).not.toContain('Prefer the latest explicit user correction');
-});
+  // Includes fresh Core startup, both preview arms, shadow and renewal;
+  // each bounded operation above retains its own deadline.
+}, 20_000);

@@ -3,28 +3,29 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { SqliteAgentRuntimeRepository } from '../src/adapters/sqlite/agent-runtime-repository.js';
-import { SqliteContextRepository } from '../src/adapters/sqlite/context-repository.js';
-import { contextRequestIdentity } from '../src/modules/context/context-request-identity.js';
-import { requireWindowsSqliteCheckpointPort } from '../src/adapters/sqlite/windows-sqlite-database.js';
 import { SqliteCognitionRepository } from '../src/adapters/sqlite/cognition-repository.js';
-import { openControlCenter } from '../src/composition/control-center-launcher.js';
-import { startCore, type RunningCore } from '../src/composition/root.js';
-import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
+import { SqliteContextRepository } from '../src/adapters/sqlite/context-repository.js';
+import { requireWindowsSqliteCheckpointPort } from '../src/adapters/sqlite/windows-sqlite-database.js';
 import { decisionSupportEnvelopeApprovalText } from '../src/application/decision-support-envelope-command.js';
+import { openControlCenter } from '../src/composition/control-center-launcher.js';
+import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
+import { type RunningCore, startCore } from '../src/composition/root.js';
 import { AgentRuntime, type TransientContextTimeout, type TurnDelivery } from '../src/modules/agent-runtime/agent-runtime.js';
 import { CognitionContextReadFacade } from '../src/modules/cognition/cognition-context-read-facade.js';
 import { ContextDeadlineExceeded, type ContextPackItem, type ContextPort } from '../src/modules/context/context-contract.js';
 import { ContextEvidencePackager } from '../src/modules/context/context-evidence-packager.js';
+import { contextRequestIdentity } from '../src/modules/context/context-request-identity.js';
 import { exactDataUseScope } from '../src/modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../src/modules/user-control/agent-catalog.js';
 import { FakePlatformAdapter } from '../src/platform/platform-adapter.js';
+import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { freePort, loopbackHttp } from '../src/test-support/core-start-fixture.js';
 import { DeterministicContextPort } from '../src/test-support/deterministic-context.js';
 import { ISOLATED_AGENT_PROBES } from '../src/test-support/isolated-agent-probes.mjs';
 import { requestSourceBoundContext } from '../src/test-support/source-bound-context-fixture.js';
-import { SqliteCognitionLexicalStore } from '../src/support/lexical-index/cognition-lexical-store.js';
 import { createJudgmentStandardCorpus } from './p5-judgment-corpus.js';
 
 const RUN_COUNT = 1_000;
@@ -232,6 +233,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
         });
       }
     }
+    await yieldTurn();
   }
 
   const cognitionRepository = new SqliteCognitionRepository(core.stack.db, core.stack.readModelStore);
@@ -386,6 +388,7 @@ it('meets the bounded Run history, metadata and Context timeout budgets', async 
       expect(refresh.delivery.outcome, JSON.stringify(refresh.delivery)).toBe('PREPARED');
       exposureId = refresh.delivery.exposureId;
     }
+    await yieldTurn();
   }
 
   expect(core.stack.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM ar_run_coordination_records')?.count).toBe(RUN_COUNT);

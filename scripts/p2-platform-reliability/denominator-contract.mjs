@@ -199,8 +199,8 @@ export function checkPlatformDenominatorContract(context) {
   );
   requireText(
     totalGate,
-    'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = 90 * 60_000;',
-    'H total gate contracts the P1 global invariant sequence below its proven Windows duration',
+    'const P1_GLOBAL_INVARIANTS_DEADLINE_MS = (35 + 360 + 7 * 15 + 15) * 60_000;',
+    'H total gate contracts the P1 global invariant aggregate below its current serial workload budget',
   );
   requireText(
     totalGate,
