@@ -3,8 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { openDatabase, type SqliteDatabase } from '../../../adapters/sqlite/database.js';
+import type { SqliteDatabase } from '../../../adapters/sqlite/database.js';
 import { runMigrations } from '../../../adapters/sqlite/migrations.js';
+import { requireWindowsSqliteCheckpointPort } from '../../../adapters/sqlite/windows-sqlite-database.js';
+import { openDatabase } from '../../../composition/database-platform-policy.js';
 import { defaultMigrationsDir } from '../../../composition/paths.js';
 import { modelDestinationFingerprint } from '../../../support/model-destination-fingerprint.js';
 import { canonicalDataUseScopeJson, dataUseScopeAllAny, exactDataUseScope } from '../../data-lifecycle/data-lifecycle-contract.js';
@@ -30,15 +32,22 @@ describe('readonly Context candidate selection', () => {
     database.run(`INSERT INTO uc_agent_registrations VALUES ('agent-1', 'codex', 'primary', 1, 1)`);
     database.run(`UPDATE dl_data_use_generations SET current_generation = 1, updated_at_ms = 1
                   WHERE use_kind = 'CONTEXT_DELIVERY'`);
+    if (process.platform === 'win32') requireWindowsSqliteCheckpointPort(database).enableAutomaticWriteAheadLogCheckpoints();
   });
 
   afterEach(async () => {
     if (process.platform === 'win32') {
       const results = await Promise.allSettled(pools.splice(0).map(async (pool) => pool.close()));
       const failures: unknown[] = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
-      for (const cleanup of [() => database?.close(), () => rmSync(directory, { recursive: true, force: true })]) {
+      for (const cleanup of [
+        async () => {
+          if (database?.isOpen) await requireWindowsSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();
+        },
+        () => database?.close(),
+        () => rmSync(directory, { recursive: true, force: true }),
+      ]) {
         try {
-          cleanup();
+          await cleanup();
         } catch (error) {
           failures.push(error);
         }

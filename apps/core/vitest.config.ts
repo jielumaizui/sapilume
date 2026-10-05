@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config';
 import { workspaceSourceAliases } from '../../vitest.workspace-source-aliases.js';
 
+const claudeHistoryTests = 'src/adapters/claude-code/claude-code-native-history-source.test.ts';
+
 export default defineConfig({
   resolve: {
     alias: workspaceSourceAliases(new URL('../../', import.meta.url)),
@@ -12,8 +14,17 @@ export default defineConfig({
     // the test denominator, per-test deadlines, retries, or assertions.
     maxWorkers: 2,
     reporters: process.platform === 'win32' ? ['dot'] : ['default'],
-    include: ['src/**/*.test.ts'],
     setupFiles: ['src/test-support/isolated-agent-config.ts'],
+    // Creating 20,000 native history files saturates Windows antivirus scanning.
+    // Run that boundary suite separately so it cannot starve unrelated deadlines.
+    ...(process.platform === 'win32'
+      ? {
+          projects: [
+            { extends: true, test: { name: 'core', include: ['src/**/*.test.ts'], exclude: [claudeHistoryTests] } },
+            { extends: true, test: { name: 'claude-history', include: [claudeHistoryTests], sequence: { groupOrder: 1 } } },
+          ],
+        }
+      : { include: ['src/**/*.test.ts'] }),
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts', 'dist/**/*.js'],
