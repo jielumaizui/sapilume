@@ -1,4 +1,4 @@
-import { type Stats } from 'node:fs';
+import { type BigIntStats } from 'node:fs';
 import { lstat, opendir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -29,13 +29,13 @@ interface RolloutFile {
   readonly path: string;
   readonly archived: boolean;
   readonly updatedAtMs: number;
-  readonly identity: Stats;
+  readonly identity: BigIntStats;
 }
 
 interface RolloutDirectory {
   readonly path: string;
   readonly archived: boolean;
-  readonly identity: Stats;
+  readonly identity: BigIntStats;
 }
 
 function checkBoundary(input: { signal: AbortSignal; deadlineAtMs: number }): void {
@@ -50,7 +50,7 @@ async function rolloutRoots(codexHome: string): Promise<readonly RolloutDirector
     ['archived_sessions', true],
   ] as const) {
     const path = join(codexHome, name);
-    const stat = await lstat(path).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+    const stat = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
     if (stat === null) continue;
     if (stat.isSymbolicLink() || !stat.isDirectory()) throw new Error('CODEX_ROLLOUT_ROOT_INVALID');
     roots.push({ path, archived, identity: stat });
@@ -65,7 +65,7 @@ async function rolloutFiles(roots: readonly RolloutDirectory[], input: { signal:
   while (pending.length > 0) {
     checkBoundary(input);
     const directory = pending.pop()!;
-    const before = await lstat(directory.path);
+    const before = await lstat(directory.path, { bigint: true });
     if (before.isSymbolicLink() || !before.isDirectory() || !sameFile(before, directory.identity)) {
       throw new Error('CODEX_ROLLOUT_DIRECTORY_CHANGED');
     }
@@ -79,7 +79,7 @@ async function rolloutFiles(roots: readonly RolloutDirectory[], input: { signal:
         if (visitedEntries > ROLLOUT_MAX_ENTRIES) throw new Error('CODEX_ROLLOUT_ENTRY_LIMIT');
         const path = join(directory.path, entry.name);
         if (entry.isSymbolicLink()) continue;
-        const stat = await lstat(path);
+        const stat = await lstat(path, { bigint: true });
         if (stat.isSymbolicLink()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
         if (entry.isDirectory()) {
           if (!stat.isDirectory()) throw new Error('CODEX_ROLLOUT_ENTRY_CHANGED');
@@ -89,7 +89,7 @@ async function rolloutFiles(roots: readonly RolloutDirectory[], input: { signal:
           files.push({
             path,
             archived: directory.archived,
-            updatedAtMs: stat.mtimeMs,
+            updatedAtMs: Number(stat.mtimeNs) / 1_000_000,
             identity: stat,
           });
         } else if (entry.isDirectory() !== stat.isDirectory() || entry.isFile() !== stat.isFile()) {
@@ -99,7 +99,7 @@ async function rolloutFiles(roots: readonly RolloutDirectory[], input: { signal:
     } finally {
       await entries.close();
     }
-    const settled = await lstat(directory.path);
+    const settled = await lstat(directory.path, { bigint: true });
     if (!settled.isDirectory() || !sameFile(before, settled)) {
       throw new Error('CODEX_ROLLOUT_DIRECTORY_CHANGED');
     }
@@ -111,7 +111,7 @@ async function sessionIdentity(file: RolloutFile, input: { signal: AbortSignal; 
   checkBoundary(input);
   const handle = openRegularFileNoFollow(file.path);
   try {
-    const before = await handle.stat();
+    const before = await handle.statBigInt();
     if (!before.isFile() || !sameFile(before, file.identity)) {
       throw new Error('CODEX_ROLLOUT_FILE_CHANGED');
     }
@@ -128,7 +128,7 @@ async function sessionIdentity(file: RolloutFile, input: { signal: AbortSignal; 
     const envelope = envelopeSchema.safeParse(raw);
     const id = envelope.success && envelope.data.type === 'session_meta' ? envelope.data.payload.id : null;
     if (typeof id !== 'string' || id.length === 0) throw new Error('CODEX_ROLLOUT_IDENTITY_MISSING');
-    const after = await handle.stat();
+    const after = await handle.statBigInt();
     if (!sameFile(before, after)) throw new Error('CODEX_ROLLOUT_CHANGED_DURING_READ');
     return id;
   } finally {
@@ -136,8 +136,8 @@ async function sessionIdentity(file: RolloutFile, input: { signal: AbortSignal; 
   }
 }
 
-function sameFile(left: Stats, right: Stats): boolean {
-  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeMs === right.mtimeMs;
+function sameFile(left: BigIntStats, right: BigIntStats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size && left.mtimeNs === right.mtimeNs;
 }
 
 async function* readUtf8Lines(file: NoFollowFileHandle, input: { readonly signal: AbortSignal; readonly deadlineAtMs: number }): AsyncGenerator<string> {
@@ -216,7 +216,7 @@ export class CodexRolloutHistorySource implements CodexRolloutSource {
     let current: MutableTurn | null = null;
     let sessionId: string | null = null;
     try {
-      const before = await handle.stat();
+      const before = await handle.statBigInt();
       if (!before.isFile()) throw new Error('CODEX_ROLLOUT_FILE_INVALID');
       if (!sameFile(before, file.identity)) throw new Error('CODEX_ROLLOUT_FILE_CHANGED');
       if (before.size > ROLLOUT_MAX_BYTES) throw new Error('CODEX_ROLLOUT_TOO_LARGE');
@@ -290,7 +290,7 @@ export class CodexRolloutHistorySource implements CodexRolloutSource {
           current.assistantText = text || null;
         }
       }
-      const after = await handle.stat();
+      const after = await handle.statBigInt();
       if (!sameFile(before, after)) throw new Error('CODEX_ROLLOUT_CHANGED_DURING_READ');
     } finally {
       await handle.close();

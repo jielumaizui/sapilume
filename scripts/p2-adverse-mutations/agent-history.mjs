@@ -4,8 +4,9 @@ export const mutations = [
         {
           name: 'Windows OpenClaw public session list retains the admitted deadline',
           target: 'apps/core/src/adapters/openclaw/openclaw-native-history-source.ts',
-          search: "    assertOpenClawHistoryLive(input);\n    if (Buffer.byteLength(raw, 'utf8') > MAX_OUTPUT_BYTES)",
-          replacement: "    if (Buffer.byteLength(raw, 'utf8') > MAX_OUTPUT_BYTES)",
+          search:
+            "    assertOpenClawHistoryLive(input);\n    if (Buffer.byteLength(raw, 'utf8') > MAX_OUTPUT_BYTES) throw new Error('OPENCLAW_SESSION_LIST_TOO_LARGE');",
+          replacement: "    if (Buffer.byteLength(raw, 'utf8') > MAX_OUTPUT_BYTES) throw new Error('OPENCLAW_SESSION_LIST_TOO_LARGE');",
           suite: 'src/adapters/openclaw/openclaw-native-history-source.test.ts',
           testNamePattern: 'passes the caller deadline through both native reads',
         },
@@ -136,8 +137,8 @@ export const mutations = [
         {
           name: 'Windows Claude transcript rejects non-adjacent duplicate turns',
           target: 'apps/core/src/adapters/claude-code/claude-code-native-history-source.ts',
-          search: '      duplicate = ids.has(parsed.turn.turnId);',
-          replacement: '      duplicate = false;',
+          search: "    if (ids.has(key)) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');",
+          replacement: "    if (false) throw new Error('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');",
           suite: 'src/adapters/claude-code/claude-code-native-history-source.test.ts',
           testNamePattern: 'rejects a repeated turn from position',
         },

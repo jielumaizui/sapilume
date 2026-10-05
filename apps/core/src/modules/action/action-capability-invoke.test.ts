@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { RunningCore, startCore } from '../../composition/root.js';
 import { SqliteActionExecutionStore } from '../../adapters/sqlite/action-execution-store.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
@@ -15,6 +15,7 @@ import { SqliteConfigurationRepository } from '../../adapters/sqlite/configurati
 import { EvolutionConfiguration } from '../evolution/evolution-configuration.js';
 
 const productionStart = (await import('../../../dist/composition/root.js')).startCore as unknown as typeof startCore;
+const { QuickJsCapabilityRuntime: ProductionRuntime } = await import('../../../dist/adapters/capability-runtime/quickjs-runtime.js');
 
 const roots: string[] = [],
   cores: RunningCore[] = [];
@@ -103,6 +104,35 @@ async function run(core: RunningCore, executionId: string) {
     await work.executeClaim(claim, new AbortController().signal);
   }
 }
+
+it('finishes fixture training after one permitted pure computation retry', async () => {
+  const f = await startCapabilityLearningHttpFixture(roots, cores);
+  const learned = await f.learn(await f.create());
+  await f.generate();
+  const compute = vi.spyOn(ProductionRuntime.prototype, 'execute');
+  compute.mockResolvedValueOnce({ status: 'FAILED', code: 'CHILD_FAILED', elapsedMs: 1 });
+  try {
+    await f.train();
+    expect((await f.read(learned.attempt.learningAttemptId)).state).toBe('PREVIEW_READY');
+    expect(compute).toHaveBeenCalledTimes(2);
+  } finally {
+    compute.mockRestore();
+  }
+}, 30_000);
+
+it('rejects fixture training when both permitted pure computation attempts fail', async () => {
+  const f = await startCapabilityLearningHttpFixture(roots, cores);
+  const learned = await f.learn(await f.create());
+  await f.generate();
+  const compute = vi.spyOn(ProductionRuntime.prototype, 'execute').mockResolvedValue({ status: 'FAILED', code: 'CHILD_FAILED', elapsedMs: 1 });
+  try {
+    await expect(f.train()).rejects.toThrow('Training execution did not succeed');
+    expect((await f.read(learned.attempt.learningAttemptId)).state).toBe('FAILED');
+    expect(compute).toHaveBeenCalledTimes(2);
+  } finally {
+    compute.mockRestore();
+  }
+}, 30_000);
 
 it('retains an exact completed dependency while an active parent needs its body, without a previous-slot pin', async () => {
   const f = await fixture(),

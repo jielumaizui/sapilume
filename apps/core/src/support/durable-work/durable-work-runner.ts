@@ -306,7 +306,7 @@ export class DurableWorkRunner {
       // their boundary so HTTP remains responsive without switching owners.
       await new Promise<void>((resolveYield) => setImmediate(resolveYield));
       attempted += await this.executeClaims(participant, claims, signal, 1, inheritedExclusive);
-      if (attempted < quantum && !signal.aborted) {
+      if (!signal.aborted) {
         await new Promise<void>((resolveYield) => setImmediate(resolveYield));
       }
     }

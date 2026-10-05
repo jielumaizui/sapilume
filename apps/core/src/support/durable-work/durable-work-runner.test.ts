@@ -375,6 +375,29 @@ describe('DurableWorkRunner scheduling only', () => {
     expect(trace).toEqual(['loopback', 'apply']);
   });
 
+  it('serves loopback work after a full maintenance quantum before recovering the next owner', async () => {
+    const trace: string[] = [];
+    const first = participant({
+      id: 'first',
+      lane: 'MAINTENANCE',
+      work: Array.from({ length: lanes.MAINTENANCE.claimLimit }, (_, index) => String(index)),
+      execute: async (held) => {
+        if (held.workId === String(lanes.MAINTENANCE.claimLimit - 1)) {
+          trace.push('last-apply');
+          setImmediate(() => trace.push('loopback'));
+        }
+      },
+    });
+    const next = participant({ id: 'next', lane: 'MAINTENANCE', work: [] });
+    next.recoverExpiredClaims = () => {
+      trace.push('next-recover');
+      return 0;
+    };
+    expect(await runner([first, next]).runDueNow({ lanes: ['MAINTENANCE'] })).toBe(lanes.MAINTENANCE.claimLimit);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(trace).toEqual(['last-apply', 'loopback', 'next-recover']);
+  });
+
   it('drains each maintenance owner in a local quantum without preclaiming its backlog', async () => {
     const trace: string[] = [];
     const maximumClaimedAhead = new Map<string, number>();

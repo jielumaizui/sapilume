@@ -10,6 +10,7 @@ const directorySwap = vi.hoisted(() => ({
   replacementDirectory: null as string | null,
   replacementSessionId: null as string | null,
   swapped: false,
+  roundedIdentityCollision: false,
 }));
 
 vi.mock('node:fs/promises', async (importOriginal) => {
@@ -36,7 +37,18 @@ vi.mock('node:fs/promises', async (importOriginal) => {
           })}\n`,
         );
       }
-      return actual.lstat(path, ...(args as []));
+      const stat = await actual.lstat(path, ...(args as []));
+      if (directorySwap.roundedIdentityCollision && path === directorySwap.originalDirectory) {
+        const ino = (1n << 60n) + (directorySwap.swapped ? 1n : 0n);
+        const bigint = (args[0] as { bigint?: boolean } | undefined)?.bigint === true;
+        Object.assign(stat, {
+          ino: bigint ? ino : Number(ino),
+          size: bigint ? 0n : 0,
+          mtimeMs: bigint ? 0n : 0,
+          ...(bigint ? { mtimeNs: 0n } : {}),
+        });
+      }
+      return stat;
     }),
   };
 });
@@ -52,6 +64,7 @@ afterEach(() => {
   directorySwap.replacementDirectory = null;
   directorySwap.replacementSessionId = null;
   directorySwap.swapped = false;
+  directorySwap.roundedIdentityCollision = false;
   productionResourceCleanupPolicy.run(
     'Codex rollout fixture cleanup failed',
     directories.map(() => () => rmSync(directories.pop()!, { recursive: true, force: true })),
@@ -295,25 +308,30 @@ describe('CodexRolloutHistorySource', () => {
     ).rejects.toThrow('CODEX_HISTORY_CANCELLED');
   });
 
-  it('rejects a rollout root replaced while its enumerated entries are being pinned', async () => {
-    const home = mkdtempSync(join(tmpdir(), 'sapilume-codex-rollout-swap-'));
-    directories.push(home);
-    const sessions = join(home, 'sessions');
-    const original = join(home, 'sessions-original');
-    const file = join(sessions, 'rollout-session.jsonl');
-    mkdirSync(sessions, { recursive: true });
-    writeFileSync(file, `${JSON.stringify({ type: 'session_meta', payload: { id: 'session-original' } })}\n`);
-    directorySwap.entryPath = file;
-    directorySwap.originalDirectory = sessions;
-    directorySwap.replacementDirectory = original;
-    directorySwap.replacementSessionId = 'session-replacement';
+  it.each([false, true])(
+    'rejects a rollout root replaced while its enumerated entries are being pinned (rounded identity collision: %s)',
+    async (collision) => {
+      const home = mkdtempSync(join(tmpdir(), 'sapilume-codex-rollout-swap-'));
+      directories.push(home);
+      const sessions = join(home, 'sessions');
+      const original = join(home, 'sessions-original');
+      const file = join(sessions, 'rollout-session.jsonl');
+      mkdirSync(sessions, { recursive: true });
+      writeFileSync(file, `${JSON.stringify({ type: 'session_meta', payload: { id: 'session-original' } })}\n`);
+      directorySwap.entryPath = file;
+      directorySwap.originalDirectory = sessions;
+      directorySwap.replacementDirectory = original;
+      directorySwap.replacementSessionId = 'session-replacement';
+      directorySwap.roundedIdentityCollision = collision;
+      if (collision) expect(Number(1n << 60n)).toBe(Number((1n << 60n) + 1n));
 
-    await expect(
-      new CodexRolloutHistorySource(home).listSessions({
-        signal: new AbortController().signal,
-        deadlineAtMs: Date.now() + 5_000,
-      }),
-    ).rejects.toThrow('CODEX_ROLLOUT_DIRECTORY_CHANGED');
-    expect(directorySwap.swapped).toBe(true);
-  });
+      await expect(
+        new CodexRolloutHistorySource(home).listSessions({
+          signal: new AbortController().signal,
+          deadlineAtMs: Date.now() + 5_000,
+        }),
+      ).rejects.toThrow('CODEX_ROLLOUT_DIRECTORY_CHANGED');
+      expect(directorySwap.swapped).toBe(true);
+    },
+  );
 });

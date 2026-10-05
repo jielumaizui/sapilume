@@ -4,6 +4,7 @@ import type { ModelTransport } from '../adapters/cognition-model/cognition-json-
 import { CapabilityLearningViewSchema, ProblemThreadSchema } from '../adapters/loopback-http/contracts/capability.js';
 import type { RunningCore } from '../composition/root.js';
 import type { ProblemSourceRef } from '../modules/cognition/problem-thread.js';
+import { CAPABILITY_COMPUTATION_BUDGET } from '../modules/action/action-method-port.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import type { CapabilityBuildRequest } from '../modules/evolution/capability-build-model.js';
 import type { LearningMethodBuildRequest } from '../modules/evolution/learning-method-model.js';
@@ -146,16 +147,27 @@ export async function startCapabilityLearningHttpFixture(
   };
   const train = async () => {
     const work = core.stack.action.work('MAINTENANCE');
-    for (let step = 0; step < 3; step += 1) {
+    let executionId: string | undefined;
+    // The fixture has read/compute/emit nodes; computation retains the production attempt bound.
+    for (let step = 0; step < 2 + CAPABILITY_COMPUTATION_BUDGET.maxComputeAttempts; step += 1) {
       const claim = work.claimDue(Date.now(), 1)[0];
       if (claim === undefined) throw new Error('Missing training claim');
+      executionId ??= claim.workId;
+      if (claim.workId !== executionId) throw new Error('Unexpected training execution');
       try {
         await work.executeClaim(claim, new AbortController().signal);
       } catch (error) {
         work.failClaim(claim, { errorCode: error instanceof Error ? error.message : 'TEST_FAILURE' });
         throw error;
       }
+      const result = core.stack.db.get<{ state: string; failure_code: string | null }>(
+        'SELECT state,failure_code FROM ac_executions WHERE execution_id = ?',
+        executionId,
+      );
+      if (result?.state === 'SUCCEEDED') return;
+      if (result?.state !== 'RUNNING') throw new Error(`Training execution did not succeed: ${JSON.stringify(result)}`);
     }
+    throw new Error('Training execution exceeded the bounded fixture workflow');
   };
   return { ...fixture, transport, active, remoteGrant, requests, learnerRequests, post, create, learn, read, generate, train };
 }

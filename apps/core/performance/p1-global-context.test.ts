@@ -10,7 +10,10 @@ import { SqliteContextRepository } from '../src/adapters/sqlite/context-reposito
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
 import { SqliteJudgmentStandardStore } from '../src/adapters/sqlite/judgment-standard-store.js';
 import { SqliteSourceEvidenceRepository } from '../src/adapters/sqlite/source-evidence-repository.js';
-import { openDatabase, type SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import type { SqliteDatabase } from '../src/adapters/sqlite/database.js';
+import { requireWindowsSqliteCheckpointPort } from '../src/adapters/sqlite/windows-sqlite-database.js';
+import { openDatabase } from '../src/composition/database-platform-policy.js';
+import { coreRuntimePlatformPolicyFor } from '../src/composition/core-runtime-platform-policy.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
 import { AgentRuntime, type TransientContextTimeout, type TurnDelivery } from '../src/modules/agent-runtime/agent-runtime.js';
@@ -50,7 +53,10 @@ afterAll(async () => {
     failures.push(error);
   }
   try {
-    if (database?.isOpen) database.close();
+    if (database?.isOpen) {
+      if (process.platform === 'win32') await requireWindowsSqliteCheckpointPort(database).drainWriteAheadLogCheckpoint();
+      database.close();
+    }
   } catch (error) {
     failures.push(error);
   }
@@ -263,6 +269,7 @@ it('meets the production readonly Context pool, deadline and atomic commit budge
   });
   await lexicalIndex.drainRebuild(Date.now(), new AbortController().signal);
   expect(lexicalIndex.projectionStatus().isCurrent).toBe(true);
+  if (process.platform === 'win32') coreRuntimePlatformPolicyFor('windows').startDatabasePublication(database);
 
   const contextReads = new CognitionContextReadFacade({
     repository: cognitionRepository,
