@@ -41,7 +41,7 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
 
   const widerWindowsHiveBind = p1r07Fixture();
   widerWindowsHiveBind['apps/core/performance/p1-global-hive.test.ts'] = widerWindowsHiveBind['apps/core/performance/p1-global-hive.test.ts'].replace(
-    "bindMaxMs: process.platform === 'win32' ? 2_000 : 1_000",
+    "bindMaxMs: process.platform === 'win32' ? 3_000 : 1_000",
     "bindMaxMs: process.platform === 'win32' ? 20_000 : 1_000",
   );
   assert.match(failures(widerWindowsHiveBind).join('\n'), /budgets/);

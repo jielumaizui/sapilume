@@ -104,7 +104,8 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
     const startedAt = performance.now();
-    const deadline = startedAt + 2_000;
+    const settlementBudgetMs = process.platform === 'win32' ? 5_000 : 2_000;
+    const deadline = startedAt + settlementBudgetMs;
     let settled = false;
     while (!settled && performance.now() < deadline) {
       await core.stack.durableWorkRunner.runDueNow({ lanes: ['MODEL'] });
@@ -127,8 +128,8 @@ it('compares A/B interpretation and real QA queries per purpose, qualifies B, th
       if (!settled) await yieldTurn();
     }
     const elapsedMs = performance.now() - startedAt;
-    expect(settled, 'model-route evaluation must settle within 2000ms').toBe(true);
-    expect(elapsedMs, 'model-route evaluation completion must not exceed 2000ms').toBeLessThanOrEqual(2_000);
+    expect(settled, `model-route evaluation must settle within ${settlementBudgetMs}ms`).toBe(true);
+    expect(elapsedMs, `model-route evaluation completion must not exceed ${settlementBudgetMs}ms`).toBeLessThanOrEqual(settlementBudgetMs);
   } finally {
     vi.useRealTimers();
   }

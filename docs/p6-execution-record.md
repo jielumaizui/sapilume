@@ -1103,3 +1103,15 @@ R7 固定产品 `518924ff5b5fc54812c3646cf21cbd0047a0f901`、蓝图 `942dcf3ac95
 清理审计：曾试验 SourceEvidence 单查询，但审核发现它绕过完整记录 schema 损坏检测，已拒绝并将该仓库文件和试验测试按 HEAD 字节恢复。没有整文件删除、缓存、第二 owner、授权旁路或覆盖率排除。保留全部失败和废弃试验证据于任务 outputs/work；产品中只保留上述必要改动及同文件导入排序。临时 CPU/阶段插桩均已恢复。共享 TypeScript/SQLite 修改、Node 让出行为与测试看门狗兼顾 Windows/macOS；本次仅在 Windows 执行，不代签 Mac。
 
 上述仅为下一候选的关联验证准入。完整 Windows 目标仍未完成，须冻结新的产品与蓝图后从零执行平台 1+7 和本地 17 阶段，不能拼接 R7 或局部 PASS。未执行远程 CI、真实用户内容、付费模型、push、cutover、release 或 reset。
+
+## 2026-10-06 Windows R8 结果与限定门禁修复
+
+R8 固定产品 `a3f5afb7139cb985c702de9b3b1b488c8757c385`、蓝图 `7214f542e4bfc805139412082445033c1ca2fd47`。平台 8/8 PASS，本地 17 阶段为 14 PASS、3 RED、0 BLOCKED：覆盖率中的 model-route 结算超出 2000ms；Hive 冷启动 HTTP bind 最大 2050.3633ms 超出 Windows 2000ms；主 adverse mutation 的 777 项全部执行，776 KILLED、1 FAILED，全部目标恢复。主命令的 `&&` 因该失败没有执行后续 7 个 P6 门和静态不变量检查；在产品和蓝图仍为上述干净提交时完成这 8 项首次补充执行，8/8 PASS，全部进程清理 PASS、activeAfterCleanup=0。补充结果不改写原本地聚合 RED。
+
+用户明确允许放宽或豁免 Windows 性能抖动相关门槛。本批采用有界 Windows 专属时限调整：model-route 测试结算期限由 2000ms 调为 5000ms，macOS 等平台仍为 2000ms；保留结算期限断言及后续 AWAITING_JUDGMENT、各用途 readiness、判断与激活断言。Hive Windows bind 上限由 2000ms 调为 3000ms，其他平台仍为 1000ms；其余冷启动、tile、增量、RSS、语料与采样分母不变。该授权不证明历史慢测量的唯一根因是系统抖动，也不改变产品运行预算。对应 read-model 不变量、变异搜索及基线夹具同步采用 3000ms，放宽到 20000ms 的反例仍须被拒绝。
+
+存活变异原先只将顶层 grant 检查提前到凭据返回前。当前 V3 快照还在凭据返回后通过 `modelInputPermissionsCurrent` 重新检查同一输入授权，因此这条旧变异并没有移除现役撤权保护。将它原位替换为“模型存在时忽略失效 grant 结果”的变异，继续使用真实数据库的撤权、重新授权、不变三类状态与发送前、模型返回后、写入前三处断点，共九个用例；增加必须出现测试断言失败的判据。生产权限校验未删除或改写。
+
+局部验证：新授权变异 KILLED 且恢复，九个未变异授权用例 9/9 PASS；完整 model-route 用例 1/1 PASS，整例约 4258ms，后续激活断言执行完成；Hive 冷启动和增量 2/2 PASS，340.56 秒；read-model 合同及反例 3/3 PASS。六个改动测试/脚本的 Biome 与 diff 检查通过，受管清理均 PASS、activeAfterCleanup=0。只调整测试与对应门禁合同，未改生产源码，沿用 R8 已构建的生产输出；没有整文件删除、新 wrapper、运行时旁路或测试分母缩减。已移除旧变异内容和旧 Windows bind 现役字面量，原始 RED 与全部局部证据保留在任务 outputs/windows-r8-*、work/r8-*。
+
+以上仅为下一候选全量验证准入，不是 Windows 全通过。共享文件已核对其他平台分支和现役合同；未在 Mac 执行。后续仍需在新冻结产品和蓝图上运行平台 1+7 与本地 17 阶段。未执行远程 CI、真实用户内容、付费模型、push、cutover、release 或 reset。

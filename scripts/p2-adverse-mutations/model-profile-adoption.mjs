@@ -2,20 +2,13 @@ export const mutations = [
   ...(process.platform === 'win32'
     ? [
         {
-          name: 'cognition checks the grant after credential resolution',
+          name: 'cognition rejects stale grants after credential resolution even when the model remains available',
           target: 'apps/core/src/modules/cognition/cognition-remote-permission-fence.ts',
-          search: `  const model = await dependencies.modelResolver(snapshot);
-  const eligibility = dependencies.dataLifecycle.checkEligibility({
-    useKind: 'MODEL_PROCESSING',
-    userId: dependencies.userId(),
-    scope: snapshot.permissionScope,
-  });`,
-          replacement: `  const [model, eligibility] = await Promise.all([
-    dependencies.modelResolver(snapshot),
-    dependencies.dataLifecycle.checkEligibility({ useKind: 'MODEL_PROCESSING', userId: dependencies.userId(), scope: snapshot.permissionScope }),
-  ]);`,
+          search: '  if (status.valid) return true;',
+          replacement: '  if (!status.modelMissing) return true;',
           suite: 'src/adapters/sqlite/global-cognition-episode-owner.test.ts',
           testNamePattern: 'persisted grant after credential resolution',
+          failurePattern: /Tests\s+[1-9]\d* failed/u,
         },
         {
           name: 'credential settlement rechecks the exact current model profile',

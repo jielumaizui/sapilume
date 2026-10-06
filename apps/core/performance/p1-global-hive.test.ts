@@ -26,14 +26,14 @@ const HIVE_COLD_BUDGETS = Object.freeze({
   maxMs: 10_000,
   peakRssBytes: 512 * 1024 * 1024,
   lagP99Ms: process.platform === 'win32' ? 200 : 50,
-  bindMaxMs: process.platform === 'win32' ? 2_000 : 1_000,
+  bindMaxMs: process.platform === 'win32' ? 3_000 : 1_000,
 });
 const HIVE_COLD_BUDGET_RATIONALE =
   process.platform === 'win32'
     ? [
         'Windows cold p95 allows 6000 ms and lag p99 allows 200 ms; every other platform retains the 5000/50 ms baseline.',
-        'The Windows-only bind ceiling uses the existing 2000 ms platform budget after ten same-corpus diagnostic starts',
-        'measured bind p95/max at 1074.982 ms. The cold allowances cover the observed 4433.1996/124.873087 ms idle-host result',
+        'The user-authorized Windows-only bind ceiling is 3000 ms after R8 measured a 2050.3633 ms maximum against 2000 ms.',
+        'This timing allowance does not establish a jitter root cause. Cold allowances cover the observed 4433.1996/124.873087 ms idle-host result',
         'plus one lower-spec Windows tier; p99/max, RSS, bind, and the exact 2000-receipt batch remain independent ceilings.',
       ].join(' ')
     : 'The original cold p95 5000 ms, event-loop lag p99 50 ms, and bind 1000 ms ratchets remain unchanged.';
