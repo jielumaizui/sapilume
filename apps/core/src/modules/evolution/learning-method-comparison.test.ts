@@ -5,7 +5,7 @@ import type { RunningCore } from '../../composition/root.js';
 import { startCapabilityLearningHttpFixture, syntheticCapabilityBuild } from '../../test-support/capability-learning-http-fixture.js';
 import { syntheticLearningMethodBuild } from '../../test-support/learning-method-fixture.js';
 import { exactDataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
-import { learningMethodSequence, LearningMethodProtocolSchema } from './learning-method-protocol.js';
+import { LearningMethodProtocolSchema, learningMethodSequence } from './learning-method-protocol.js';
 
 // The synthetic scorer tests orchestration and consumer transitions, never L2/L3 benefit.
 vi.mock('../../../dist/modules/evolution/change-analysis-cases.js', async (original) => {
@@ -122,87 +122,91 @@ async function tick(f: Fixture) {
   }
 }
 
-it('MOCK_SCORER_ENGINEERING_ONLY: completes six training leaves and the fixed 24 independent L2 comparisons through EV and Action', async () => {
-  const { f, id, outer, protocol } = await comparison(true),
-    db = f.core.stack.db;
-  const sourceCount = db.get('SELECT count(*) AS count FROM se_sources');
-  let lastCount = 0;
-  for (let quantum = 0; quantum < 18000; quantum++) {
-    await tick(f);
-    const count = db.get<{ count: number }>(
-      `SELECT count(DISTINCT root_learning_attempt_id) AS count
+it(
+  'MOCK_SCORER_ENGINEERING_ONLY: completes six training leaves and the fixed 24 independent L2 comparisons through EV and Action',
+  async () => {
+    const { f, id, outer, protocol } = await comparison(true),
+      db = f.core.stack.db;
+    const sourceCount = db.get('SELECT count(*) AS count FROM se_sources');
+    let lastCount = 0;
+    for (let quantum = 0; quantum < 18000; quantum++) {
+      await tick(f);
+      const count = db.get<{ count: number }>(
+        `SELECT count(DISTINCT root_learning_attempt_id) AS count
         FROM ev_learning_attempts WHERE orchestrator_evaluation_id = ?`,
-      outer.evaluation_id,
-    )!.count;
-    if (count !== lastCount) {
-      console.info('SYNTHETIC_L3_ROOT_PROGRESS', count);
-      lastCount = count;
+        outer.evaluation_id,
+      )!.count;
+      if (count !== lastCount) {
+        console.info('SYNTHETIC_L3_ROOT_PROGRESS', count);
+        lastCount = count;
+      }
+      const state = db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!.state;
+      if (!['QUEUED', 'RUNNING'].includes(state)) break;
     }
-    const state = db.get<{ state: string }>('SELECT state FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!.state;
-    if (!['QUEUED', 'RUNNING'].includes(state)) break;
-  }
-  const result = db.get<{ state: string; result_json: string }>('SELECT state,result_json FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!;
-  expect(result.state, result.result_json).toBe('PASS');
-  expect(JSON.parse(result.result_json)).toMatchObject({
-    state: 'QUALIFIED',
-    metrics: { completedAttempts: 24, independentGaps: 6, successGain: 0, reworkReduction: 1 },
-  });
-  const leaves = db.all<{ evaluationId: string; rootId: string; phase: 'TRAINING' | 'VERIFICATION'; ordinal: number; methodRef: string }>(
-    `SELECT evaluation_id AS evaluationId,root_learning_attempt_id AS rootId,comparison_phase AS phase,comparison_ordinal AS ordinal,
+    const result = db.get<{ state: string; result_json: string }>('SELECT state,result_json FROM ev_evaluations WHERE evaluation_id = ?', outer.evaluation_id)!;
+    expect(result.state, result.result_json).toBe('PASS');
+    expect(JSON.parse(result.result_json)).toMatchObject({
+      state: 'QUALIFIED',
+      metrics: { completedAttempts: 24, independentGaps: 6, successGain: 0, reworkReduction: 1 },
+    });
+    const leaves = db.all<{ evaluationId: string; rootId: string; phase: 'TRAINING' | 'VERIFICATION'; ordinal: number; methodRef: string }>(
+      `SELECT evaluation_id AS evaluationId,root_learning_attempt_id AS rootId,comparison_phase AS phase,comparison_ordinal AS ordinal,
       method_ref_json AS methodRef FROM ev_learning_attempts WHERE orchestrator_evaluation_id = ?
       AND NOT EXISTS (SELECT 1 FROM ev_learning_attempts AS next WHERE next.retry_of_learning_attempt_id = ev_learning_attempts.learning_attempt_id)
       ORDER BY comparison_phase,comparison_ordinal`,
-    outer.evaluation_id,
-  );
-  expect(leaves.filter((row) => row.phase === 'TRAINING')).toHaveLength(6);
-  expect(leaves.filter((row) => row.phase === 'VERIFICATION')).toHaveLength(24);
-  expect(new Set(leaves.map((row) => row.rootId)).size).toBe(30);
-  for (const leaf of leaves) {
-    const step = learningMethodSequence(protocol, leaf.phase)[leaf.ordinal]!;
-    expect(JSON.parse(leaf.methodRef).kind).toBe(step.arm === 'OLD' ? 'BUILTIN_LEARNER' : 'LEARNED');
-    const cases = db.all<{ split: string; count: number }>(
-      'SELECT split,count(*) AS count FROM ev_capability_cases WHERE evaluation_id = ? GROUP BY split ORDER BY split',
-      leaf.evaluationId,
+      outer.evaluation_id,
     );
-    expect(cases).toEqual([
-      { split: 'CONFIRMATION', count: 10 },
-      { split: 'TRAINING', count: 8 },
-      { split: 'VERIFICATION', count: 20 },
-    ]);
-    expect(db.get<{ result_json: string }>('SELECT result_json FROM ev_evaluations WHERE evaluation_id = ?', leaf.evaluationId)!.result_json).toContain(
-      leaf.phase === 'TRAINING' ? 'TRAINING_ONLY' : 'QUALIFIED',
-    );
-    const library = db.get<{ protocol_json: string }>(
-      'SELECT protocol_json FROM ev_capability_protocols WHERE evaluation_id = ?',
-      leaf.evaluationId,
-    )!.protocol_json;
-    expect(JSON.parse(library).initialLibrary).toEqual([]);
-  }
-  expect(db.get('SELECT count(*) AS count FROM se_sources')).toEqual(sourceCount);
-  expect(db.get('SELECT count(*) AS count FROM cg_problem_episodes')).toEqual({ count: 0 });
-  expect(db.get("SELECT count(*) AS count FROM ev_work WHERE state = 'CLAIMED'")).toEqual({ count: 0 });
-  expect((await f.read(id)).learningMethod).toMatchObject({
-    state: 'QUALIFIED',
-    completedTrainingAttempts: 6,
-    completedAttempts: 24,
-    activation: { active: false, candidateId: outer.candidate_id },
-  });
-  const activated = await f.post(`/api/v1/improvements/learning-methods/${outer.candidate_id}/activate`, {
-    commandId: randomUUID(),
-    evaluationId: outer.evaluation_id,
-    expectedSlotRevision: 0,
-  });
-  expect(activated.status, activated.body).toBe(200);
-  const next = await f.learn(await f.create());
-  expect(next.attempt.methodRef).toMatchObject({ kind: 'LEARNED', capabilityRevisionId: outer.candidate_id });
-  const rollback = { commandId: randomUUID(), expectedSlotRevision: 1 },
-    rolled = await f.post('/api/v1/improvements/learning-methods/rollback', rollback);
-  expect(rolled.status, rolled.body).toBe(200);
-  expect(JSON.parse(rolled.body)).toMatchObject({ slotRevision: 2, currentMethod: { kind: 'BUILTIN_LEARNER' } });
-  expect((await f.post('/api/v1/improvements/learning-methods/rollback', rollback)).body).toBe(rolled.body);
-  expect((await f.read(next.attempt.learningAttemptId)).methodRef).toEqual(next.attempt.methodRef);
-  expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
-}, 600000);
+    expect(leaves.filter((row) => row.phase === 'TRAINING')).toHaveLength(6);
+    expect(leaves.filter((row) => row.phase === 'VERIFICATION')).toHaveLength(24);
+    expect(new Set(leaves.map((row) => row.rootId)).size).toBe(30);
+    for (const leaf of leaves) {
+      const step = learningMethodSequence(protocol, leaf.phase)[leaf.ordinal]!;
+      expect(JSON.parse(leaf.methodRef).kind).toBe(step.arm === 'OLD' ? 'BUILTIN_LEARNER' : 'LEARNED');
+      const cases = db.all<{ split: string; count: number }>(
+        'SELECT split,count(*) AS count FROM ev_capability_cases WHERE evaluation_id = ? GROUP BY split ORDER BY split',
+        leaf.evaluationId,
+      );
+      expect(cases).toEqual([
+        { split: 'CONFIRMATION', count: 10 },
+        { split: 'TRAINING', count: 8 },
+        { split: 'VERIFICATION', count: 20 },
+      ]);
+      expect(db.get<{ result_json: string }>('SELECT result_json FROM ev_evaluations WHERE evaluation_id = ?', leaf.evaluationId)!.result_json).toContain(
+        leaf.phase === 'TRAINING' ? 'TRAINING_ONLY' : 'QUALIFIED',
+      );
+      const library = db.get<{ protocol_json: string }>(
+        'SELECT protocol_json FROM ev_capability_protocols WHERE evaluation_id = ?',
+        leaf.evaluationId,
+      )!.protocol_json;
+      expect(JSON.parse(library).initialLibrary).toEqual([]);
+    }
+    expect(db.get('SELECT count(*) AS count FROM se_sources')).toEqual(sourceCount);
+    expect(db.get('SELECT count(*) AS count FROM cg_problem_episodes')).toEqual({ count: 0 });
+    expect(db.get("SELECT count(*) AS count FROM ev_work WHERE state = 'CLAIMED'")).toEqual({ count: 0 });
+    expect((await f.read(id)).learningMethod).toMatchObject({
+      state: 'QUALIFIED',
+      completedTrainingAttempts: 6,
+      completedAttempts: 24,
+      activation: { active: false, candidateId: outer.candidate_id },
+    });
+    const activated = await f.post(`/api/v1/improvements/learning-methods/${outer.candidate_id}/activate`, {
+      commandId: randomUUID(),
+      evaluationId: outer.evaluation_id,
+      expectedSlotRevision: 0,
+    });
+    expect(activated.status, activated.body).toBe(200);
+    const next = await f.learn(await f.create());
+    expect(next.attempt.methodRef).toMatchObject({ kind: 'LEARNED', capabilityRevisionId: outer.candidate_id });
+    const rollback = { commandId: randomUUID(), expectedSlotRevision: 1 },
+      rolled = await f.post('/api/v1/improvements/learning-methods/rollback', rollback);
+    expect(rolled.status, rolled.body).toBe(200);
+    expect(JSON.parse(rolled.body)).toMatchObject({ slotRevision: 2, currentMethod: { kind: 'BUILTIN_LEARNER' } });
+    expect((await f.post('/api/v1/improvements/learning-methods/rollback', rollback)).body).toBe(rolled.body);
+    expect((await f.read(next.attempt.learningAttemptId)).methodRef).toEqual(next.attempt.methodRef);
+    expect(db.all('PRAGMA foreign_key_check')).toEqual([]);
+  },
+  process.platform === 'win32' ? 900000 : 600000,
+);
 
 it('M10: excludes an actual earlier comparison asset from the next leaf producer despite a hostile current slot', async () => {
   const { f, outer } = await comparison(),

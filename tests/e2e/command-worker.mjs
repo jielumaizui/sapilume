@@ -8,9 +8,9 @@ import { executeOpenCommand, toStartCoreOptions } from '../../apps/core/dist/mai
 import { exactDataUseScope } from '../../apps/core/dist/modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../../apps/core/dist/modules/user-control/agent-catalog.js';
 import { ReadModelStore } from '../../apps/core/dist/support/read-models/read-model-store.js';
-import { loopbackHttpsTransport } from '../../apps/core/src/test-support/loopback-https.ts';
 import { seedCognitionFixtures } from '../../apps/core/src/test-support/cognition-fixture.mjs';
 import { ISOLATED_AGENT_PROBES } from '../../apps/core/src/test-support/isolated-agent-probes.mjs';
+import { loopbackHttpsTransport } from '../../apps/core/src/test-support/loopback-https.ts';
 import { BrokerSecureCredentialStore } from './credential-broker-client.mjs';
 import { acquireE2EInstalledCore, E2ECoreService, resolveE2EInstallLayout } from './installed-core-lifecycle.mjs';
 
@@ -603,7 +603,16 @@ async function runCore(platform) {
 
 async function runLauncher(platform) {
   const opened = await executeOpenCommand({ dataDir: installationRoot, noOpen: false }, platform);
-  send({ type: 'launcher-done', canonicalUrl: opened.canonicalUrl });
+  await new Promise((resolveSent, rejectSend) => {
+    if (process.send === undefined) {
+      rejectSend(new Error('command worker IPC is unavailable'));
+      return;
+    }
+    process.send({ type: 'launcher-done', canonicalUrl: opened.canonicalUrl }, (error) => {
+      if (error) rejectSend(error);
+      else resolveSent();
+    });
+  });
   setImmediate(() => process.exit(0));
 }
 
