@@ -426,7 +426,7 @@
     "evidence": [
       {
         "path": "apps/core/src/modules/source-evidence/office-file-import.test.ts",
-        "testSourceSha256": "22b73285c9d61097e5b765dbcfc4e02173c5d6d6d9b8dc1bdb81917b02875381",
+        "testSourceSha256": "fb8e65624da877ebece914e1192e0a4d607d0bf481d2aa14e395f2ea506fe35e",
         "testNamePatterns": [
           "parses through the real worker child and its staged temp files$"
         ]
