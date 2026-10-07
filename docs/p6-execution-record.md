@@ -1205,3 +1205,17 @@ global-source-evidence.test.ts 增加 24 个自环/二节点环/长环/悬挂父
 相邻路径复核：Cognition collectionEdgeWouldCycle 已使用递归 UNION；portable semantic 的 folder/collection 图使用 VISITING/VISITED 检查并拒绝缺失父节点，无此处无限重复缺陷，保持原样。原文件中的 darwin strategy 参数用例仍只是 Windows 上的共享策略回归，不计 Mac 实测。
 
 本任务 outputs：f02-watchdog-before-r2.log、f02-owner-r1.log/json、f02-associated-r2.log/json、f02-core-build-r2.log、f02-typecheck-r2.log、f02-biome-r2.log、f02-spawn-format.log、f02-final-source-quality.json。F02 已修复、Windows 关联验证通过；正式全量、性能与 Mac 保留最终待验边界。
+
+## 2026-10-08 全仓审核 F03：文件夹迭代遍历与大树选择
+
+现役 source-folder-state 增加显式栈前序遍历，沿用原 localeCompare 及相等名称的稳定顺序；所选节点只遍历一次后代集合后线性过滤父目标。删除 SourcesPage 内递归 visit、逐候选祖先循环和全树路径字符串 Map；Source 路径仅由实际可见行请求，保留完整路径。重复身份/断链有限步收敛；损坏文件夹仍可筛选并显示诊断，禁作修改目标，不自动断边修复。深度不设上限；深标签只限制缩进展示并显示真实 Level，不截断数据。
+
+旧页面在 100/1k 对照通过、10k 深链 RangeError。初版迭代实现通过 43 项组件/页面测试，但真实浏览器 10k 深树 End 约678ms、最长任务494ms；缓存 option 渲染后仍约660ms/487ms，未产生实质收益，该 memo 实验已删除。因此只在超过1,000个候选时用现役 Dialog + VirtualWindow 组合搜索选择，小树保留原生下拉；不新建树状态、通用缓存或虚拟化框架。大树保留 Home/End/方向键、完整搜索、禁选后代、Esc与焦点返回；每次仅挂载可见行，两个字段共用同一组件。会话代次清空搜索/弹窗而不为此重建正常控件，大小模式切换保留焦点。删除后仅在原操作仍占焦点或因禁用而退到 body 时返回筛选控件，不抢用户的新焦点。
+
+最终 Windows 关联 R3：4文件51 PASS / 0 FAIL / 0 SKIP；含原会话/权限/删除/缓存失效、CAS、取消及错误回归，新增10k深链、广树、坏图、可见路径、1,001→1,000控件切换和焦点不抢占。E2E R7：9 PASS / 0 FAIL / 0 SKIP / 0 RETRY，真实 Core 工作流验证创建/移动/删除/重挂/焦点及文件更新；独立受控 folder-read 规模用例覆盖两种树形×100/1k/10k、搜索、End/Home/方向键/Back、父目标、自身禁选、Esc和两种10k对话框完整axe。后一组是浏览器渲染输入 seam，不冒充10k SQLite创建成本或Mac实测。
+
+最终单样本浏览器10k deep/broad End约23.1/13.8ms，这两项所测阶段无长任务；1k deep仍记录52ms长任务，未筛除样本。全量axe在有界DOM下约0.40秒，原10k原生选项约35秒；工具扫描从交互预算独立计时，不变更现役性能门阈值。31次交替纯计算样本：1k深树P50约10.13→0.42ms；10k旧实现栈溢出，新约4.63ms；有效旧输出逐项一致。CPU/调用后堆及浏览器指标保留；它们是开发诊断，不是正式双平台P95/P99/峰值内存无退化结论。
+
+失败原样保留：focused R1中删除夹具在删除后重读仍返回旧parentId，改为模拟真实Core结果后原断言通过；build R1使用超出ES2022的测试数组方法，改为标准复制反转；E2E R1焦点失败及混合axe总时限超时，R2归档路径拼写前置失败，R3遗漏stable-runtime构建导致全部启动失败，R6为刷新重挂焦点与Back错误清空预期。各轮均完成可执行小范围分母后修正，未将这些失败当作PASS或拼接为完整轮。
+
+当前workspace清洁构建R5、stable-runtime R5、E2E类型检查R3、Biome与source-quality通过；边界核验确认loadToIndex正文与前提交一致，F11留给下一独立修复。证据为本任务outputs下f03-page-before.log、f03-associated-r3.log/json、f03-e2e-r7.log/json、f03-e2e-r7-execution.json、f03-browser-final-measurements.json、f03-browser-measurements.json、f03-browser-memo-measurements.json、f03-calculation-benchmark.json/mjs、f03-boundary.json、f03-workspace-build-r5.log、f03-e2e-typecheck-r3.log、f03-final2-source-quality.json。F03代码已修复，Windows关联验证通过；全量、正式性能与Mac均待最终统一验收。

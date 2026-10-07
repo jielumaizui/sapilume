@@ -8,7 +8,6 @@ import primitives from '../components/primitives.module.css';
 import { type VirtualLoadToIndexResult, VirtualWindow } from '../components/VirtualWindow';
 import { globalReadState } from '../display-cache/global-read-state';
 import { cacheResponse, purgeSessionCacheSpace, readCachedResponse } from '../display-cache/read-model-cache';
-import { sessionCacheRevision } from '../session/session-state';
 import { useReadModelConvergence } from '../display-cache/use-read-model-convergence';
 import space from '../features/cognition-space/cognition-space.module.css';
 import { SpaceDeliveryBanner } from '../features/cognition-space/SpaceDeliveryBanner';
@@ -17,8 +16,10 @@ import { DirectorySyncPanel } from '../features/directory-sync/DirectorySyncPane
 import { translate as t } from '../i18n';
 import { useInspector } from '../inspector/InspectorProvider';
 import { useSession } from '../session/SessionProvider';
+import { sessionCacheRevision } from '../session/session-state';
 import type { PageEntryProps } from './page-entry';
-import { mergeDeletedSourceFolder } from './source-folder-state';
+import { SourceFolderSelect } from './SourceFolderSelect';
+import { buildSourceFolderTree, mergeDeletedSourceFolder, sourceFolderPath, validSourceFolderParents } from './source-folder-state';
 
 export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryProps) {
   const { refresh, session } = useSession();
@@ -43,6 +44,13 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   const [commandBusy, setCommandBusy] = useState(false);
   const folderCommand = useRef<AbortController | null>(null);
   const selectedFolderId = useRef('');
+  const folderSelector = useRef<HTMLSelectElement | HTMLButtonElement>(null);
+  const deletedFolderFocus = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const trigger = deletedFolderFocus.current;
+    deletedFolderFocus.current = null;
+    if (trigger !== null && (document.activeElement === trigger || document.activeElement === document.body)) folderSelector.current?.focus();
+  });
   const readRequest = useRef<AbortController | null>(null);
   const cacheRevision = sessionCacheRevision(session, 'sources');
   const queryKey = [kind || 'all', coverage || 'all', folderId || 'all', originAgentId || 'all', receivedAfter || 'start', receivedBefore || 'end'].join(':');
@@ -162,47 +170,14 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
       .catch((failure) => !controller.signal.aborted && setFolderError({ revision: cacheRevision, value: failure }));
     return () => controller.abort();
   }, [cacheRevision]);
-  const folderOptions = useMemo(() => {
-    const children = new Map<string | null, SourceFolder[]>();
-    for (const folder of folders) {
-      const siblings = children.get(folder.parentFolderId) ?? [];
-      siblings.push(folder);
-      children.set(folder.parentFolderId, siblings);
-    }
-    const result: Array<{ folder: SourceFolder; depth: number }> = [];
-    const visit = (parent: string | null, depth: number) => {
-      for (const folder of (children.get(parent) ?? []).sort((left, right) => left.displayName.localeCompare(right.displayName))) {
-        result.push({ folder, depth });
-        visit(folder.folderId, depth + 1);
-      }
-    };
-    visit(null, 0);
-    return result;
-  }, [folders]);
-  const folderPaths = useMemo(() => {
-    const paths = new Map<string, string>();
-    for (const { folder } of folderOptions) {
-      const parentPath = folder.parentFolderId === null ? null : paths.get(folder.parentFolderId);
-      paths.set(folder.folderId, parentPath === undefined || parentPath === null ? folder.displayName : `${parentPath} / ${folder.displayName}`);
-    }
-    return paths;
-  }, [folderOptions]);
-  const selectedFolder = folders.find((folder) => folder.folderId === folderId);
-  const validParentFolders = useMemo(() => {
-    if (selectedFolder === undefined) return folderOptions;
-    const byId = new Map(folders.map((folder) => [folder.folderId, folder]));
-    return folderOptions.filter(({ folder }) => {
-      let cursor: SourceFolder | undefined = folder;
-      while (cursor !== undefined) {
-        if (cursor.folderId === selectedFolder.folderId) return false;
-        cursor = cursor.parentFolderId === null ? undefined : byId.get(cursor.parentFolderId);
-      }
-      return true;
-    });
-  }, [folderOptions, folders, selectedFolder]);
+  const folderTree = useMemo(() => buildSourceFolderTree(folders), [folders]);
+  const folderOptions = folderTree.options;
+  const selectedFolder = folderTree.byId.get(folderId);
+  const selectedFolderInvalid = folderTree.invalidIds.has(folderId);
+  const validParentFolders = useMemo(() => validSourceFolderParents(folderTree, selectedFolder?.folderId ?? null), [folderTree, selectedFolder]);
   const selectFolder = (nextFolderId: string) => {
     selectedFolderId.current = nextFolderId;
-    const selected = folders.find((folder) => folder.folderId === nextFolderId);
+    const selected = folderTree.byId.get(nextFolderId);
     setFolderId(nextFolderId);
     setEditFolderName(selected?.displayName ?? '');
     setFolderParentId(selected?.parentFolderId ?? '');
@@ -264,6 +239,7 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
   };
   const deleteFolder = async () => {
     if (selectedFolder === undefined || folderCommand.current !== null) return;
+    const trigger = document.activeElement;
     const controller = new AbortController();
     folderCommand.current = controller;
     setCommandBusy(true);
@@ -294,7 +270,11 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
               },
             },
       );
-      if (selectedFolderId.current === selectedFolder.folderId) selectFolder(parentFolderId ?? '');
+      if (selectedFolderId.current === selectedFolder.folderId) {
+        selectFolder(parentFolderId ?? '');
+        const disabledTriggerLostFocus = document.activeElement === document.body && trigger instanceof HTMLButtonElement && trigger.disabled;
+        if (document.activeElement === trigger || disabledTriggerLostFocus) deletedFolderFocus.current = trigger;
+      }
       await invalidateSourcesCache(controller.signal);
     } catch (failure) {
       if (!controller.signal.aborted) setCommandError(failure);
@@ -344,18 +324,16 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                 <option value="FAILED">{t('sourceFailed', locale)}</option>
               </select>
             </label>
-            <label>
-              <span className={space.muted}>{locale === 'zh' ? '文件夹' : 'Folder'}</span>
-              <select value={folderId} onChange={(event) => selectFolder(event.target.value)}>
-                <option value="">{locale === 'zh' ? '全部来源' : 'All Sources'}</option>
-                {folderOptions.map(({ folder, depth }) => (
-                  <option key={folder.folderId} value={folder.folderId}>
-                    {'— '.repeat(depth)}
-                    {folder.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <SourceFolderSelect
+              resetKey={cacheRevision}
+              controlRef={folderSelector}
+              options={folderOptions}
+              value={folderId}
+              label={locale === 'zh' ? '文件夹' : 'Folder'}
+              emptyLabel={locale === 'zh' ? '全部来源' : 'All Sources'}
+              locale={locale}
+              onChange={selectFolder}
+            />
             <label>
               <span className={space.muted}>Agent</span>
               <select value={originAgentId} onChange={(event) => setOriginAgentId(event.target.value)}>
@@ -379,7 +357,11 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
               <span className={space.muted}>{locale === 'zh' ? '新文件夹名称' : 'New folder name'}</span>
               <input value={newFolderName} maxLength={512} onChange={(event) => setNewFolderName(event.target.value)} />
             </label>
-            <button type="button" disabled={busy || commandBusy || newFolderName.trim().length === 0} onClick={() => void createFolder()}>
+            <button
+              type="button"
+              disabled={busy || commandBusy || selectedFolderInvalid || newFolderName.trim().length === 0}
+              onClick={() => void createFolder()}
+            >
               {locale === 'zh' ? (folderId ? '新建子文件夹' : '新建文件夹') : folderId ? 'New child' : 'New folder'}
             </button>
             {selectedFolder === undefined ? null : (
@@ -388,22 +370,23 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                   <span className={space.muted}>{locale === 'zh' ? '名称' : 'Name'}</span>
                   <input value={editFolderName} maxLength={512} onChange={(event) => setEditFolderName(event.target.value)} />
                 </label>
-                <label>
-                  <span className={space.muted}>{locale === 'zh' ? '上级文件夹' : 'Parent folder'}</span>
-                  <select value={folderParentId} onChange={(event) => setFolderParentId(event.target.value)}>
-                    <option value="">{locale === 'zh' ? '顶层' : 'Top level'}</option>
-                    {validParentFolders.map(({ folder, depth }) => (
-                      <option key={folder.folderId} value={folder.folderId}>
-                        {'— '.repeat(depth)}
-                        {folder.displayName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button type="button" disabled={busy || commandBusy || editFolderName.trim().length === 0} onClick={() => void updateFolder()}>
+                <SourceFolderSelect
+                  resetKey={cacheRevision}
+                  options={validParentFolders}
+                  value={folderParentId}
+                  label={locale === 'zh' ? '上级文件夹' : 'Parent folder'}
+                  emptyLabel={locale === 'zh' ? '顶层' : 'Top level'}
+                  locale={locale}
+                  onChange={setFolderParentId}
+                />
+                <button
+                  type="button"
+                  disabled={busy || commandBusy || selectedFolderInvalid || editFolderName.trim().length === 0}
+                  onClick={() => void updateFolder()}
+                >
                   {locale === 'zh' ? '保存名称和位置' : 'Save name and location'}
                 </button>
-                <button type="button" disabled={busy || commandBusy} onClick={() => void deleteFolder()}>
+                <button type="button" disabled={busy || commandBusy || selectedFolderInvalid} onClick={() => void deleteFolder()}>
                   {locale === 'zh' ? '删除文件夹' : 'Delete folder'}
                 </button>
               </>
@@ -411,6 +394,13 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
           </div>
         </aside>
         <div className={space.stage}>
+          {folderTree.invalidIds.size > 0 ? (
+            <p role="alert">
+              {locale === 'zh'
+                ? `${folderTree.invalidIds.size} 个文件夹的层级数据异常。这些文件夹仍可筛选，但暂不可修改。`
+                : `${folderTree.invalidIds.size} folders have invalid hierarchy data. They remain available for filtering, but cannot be modified.`}
+            </p>
+          ) : null}
           {readState.kind === 'failed' ? (
             <p role="alert">{typeof readState.error === 'string' ? readState.error : commandErrorText(readState.error, locale)}</p>
           ) : null}
@@ -445,8 +435,12 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
                     {new Date(row.receivedAtMs).toLocaleString(locale)} · {row.latestRevisionKind}
                   </span>
                   <span className={space.rowMeta}>
-                    {(row.folderId === null ? null : folderPaths.get(row.folderId)) ?? (locale === 'zh' ? '未归档' : 'Unfiled')} · {row.lifecycleState} ·{' '}
-                    {row.coverageState} · {row.evidenceSpanCount} spans
+                    {row.folderId === null
+                      ? locale === 'zh'
+                        ? '未归档'
+                        : 'Unfiled'
+                      : (sourceFolderPath(folderTree, row.folderId) ?? (locale === 'zh' ? '文件夹路径不可用' : 'Folder path unavailable'))}{' '}
+                    · {row.lifecycleState} · {row.coverageState} · {row.evidenceSpanCount} spans
                   </span>
                 </button>
               )}

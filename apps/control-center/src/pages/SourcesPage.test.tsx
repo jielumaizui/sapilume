@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 
+import type { SourceFoldersResponse, SourceLibraryResponse } from '@sapilume/core/control-center/sources-contract';
 import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { SourceLibraryResponse, SourceFoldersResponse } from '@sapilume/core/control-center/sources-contract';
+import { ApiCommandError } from '../api/transport';
 import { sessionFixture } from '../test-support/session-fixture';
 import SourcesPage from './SourcesPage';
-import { ApiCommandError } from '../api/transport';
 
 const mocks = vi.hoisted(() => ({
   sources: vi.fn(),
@@ -149,6 +149,59 @@ describe('SourcesPage read revision', () => {
     mocks.sources.mockResolvedValue({ ...sourcePage(2, null), rows: [], totalCount: 0 });
     mocks.sourceFolders.mockResolvedValue({ folders: [folder, { ...folder, folderId: 'folder-2', displayName: 'Second folder' }] });
   };
+
+  it.each([100, 1_000, 10_000])(
+    'renders and selects a %i-level folder tree without a stack or descendant-scan failure',
+    async (depth) => {
+      const folders = Array.from({ length: depth }, (_, index) => ({
+        folderId: `deep-${index}`,
+        parentFolderId: index === 0 ? null : `deep-${index - 1}`,
+        displayName: `Folder ${String(index).padStart(5, '0')}`,
+        folderRevision: 1,
+      }));
+      mocks.sourceFolders.mockResolvedValue({ folders });
+      mocks.sources.mockResolvedValue({ ...sourcePage(0, null), rows: [], totalCount: 0 });
+      await act(async () => renderPage());
+      if (depth <= 1_000) {
+        const selector = field('Folder') as HTMLSelectElement;
+        expect(selector.options).toHaveLength(depth + 1);
+        expect(selector.options[1]?.value).toBe('deep-0');
+        expect(selector.options[depth]?.value).toBe(`deep-${depth - 1}`);
+        await act(async () => changeField('Folder', 'deep-0'));
+      } else {
+        const selector = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+        expect(selector.textContent).toBe('All Sources');
+        const press = (key: string) => selector.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+        await act(async () => press('End'));
+        expect(field('Name').value).toBe('Folder 09999');
+        await act(async () => press('Home'));
+        await act(async () => press('ArrowDown'));
+        expect(container.querySelectorAll('option').length).toBeLessThan(30);
+      }
+      expect((field('Parent folder') as HTMLSelectElement).options).toHaveLength(1);
+      expect(field('Name').value).toBe('Folder 00000');
+    },
+    20_000,
+  );
+
+  it('reports invalid hierarchy data while keeping affected Sources filterable and healthy folders editable', async () => {
+    const invalid = { ...folder, folderId: 'cycle', parentFolderId: 'cycle', displayName: 'Cyclic folder' };
+    mocks.sourceFolders.mockResolvedValue({ folders: [folder, invalid] });
+    const page = sourcePage(0, null);
+    mocks.sources.mockResolvedValue({ ...page, rows: [{ ...page.rows[0]!, folderId: invalid.folderId }] });
+    await act(async () => renderPage());
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('1 folders have invalid hierarchy data');
+    expect(container.textContent).toContain('Folder path unavailable');
+    await act(async () => changeField('Folder', invalid.folderId));
+    expect(mocks.sources.mock.calls.at(-1)?.[0]).toMatchObject({ folderId: invalid.folderId });
+    await act(async () => changeField('New folder name', 'Child'));
+    for (const name of ['New child', 'Save name and location', 'Delete folder']) {
+      expect([...container.querySelectorAll('button')].find((button) => button.textContent === name)?.disabled).toBe(true);
+    }
+    await act(async () => changeField('Folder', folder.folderId));
+    expect((field('Parent folder') as HTMLSelectElement).options).toHaveLength(1);
+    expect([...container.querySelectorAll('button')].find((button) => button.textContent === 'Save name and location')?.disabled).toBe(false);
+  });
 
   it.each(
     ['create', 'update', 'delete'].flatMap((action) =>
@@ -309,9 +362,15 @@ describe('SourcesPage read revision', () => {
       ],
     });
     mocks.sourceFolders.mockResolvedValue({ folders: [parent, child, other] });
-    mocks.deleteSourceFolder.mockResolvedValue({
-      deleted: true,
-      reparentedFolders: [{ ...child, parentFolderId: null, folderRevision: 2 }],
+    mocks.deleteSourceFolder.mockImplementation(async () => {
+      mocks.sources.mockResolvedValue({
+        ...page,
+        rows: [
+          { ...page.rows[0]!, folderId: null },
+          { ...page.rows[0]!, sourceId: 'source-other', folderId: other.folderId },
+        ],
+      });
+      return { deleted: true, reparentedFolders: [{ ...child, parentFolderId: null, folderRevision: 2 }] };
     });
     mocks.updateSourceFolder.mockResolvedValue({ ...child, parentFolderId: null, displayName: 'Renamed child', folderRevision: 3 });
 
@@ -336,6 +395,42 @@ describe('SourcesPage read revision', () => {
     });
     expect(field('Name').value).toBe('Renamed child');
     expect(mocks.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns delete focus after the folder count crosses from the large picker to a native selector', async () => {
+    mocks.sourceFolders.mockResolvedValue({
+      folders: Array.from({ length: 1_001 }, (_, index) => ({
+        ...folder,
+        folderId: `f-${index}`,
+        displayName: `Folder ${String(index).padStart(5, '0')}`,
+      })),
+    });
+    mocks.sources.mockResolvedValue({ ...sourcePage(0, null), rows: [], totalCount: 0 });
+    mocks.deleteSourceFolder.mockResolvedValue({ deleted: true, reparentedFolders: [] });
+    await act(async () => renderPage());
+    const picker = container.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+    await act(async () => picker.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+    const remove = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Delete folder')!;
+    remove.focus();
+    await act(async () => remove.click());
+    expect(field('Folder')).toBeInstanceOf(HTMLSelectElement);
+    expect(document.activeElement).toBe(field('Folder'));
+    expect((field('Folder') as HTMLSelectElement).options).toHaveLength(1_001);
+  });
+
+  it.each([false, true])('restores delete focus without stealing a newer focus choice: %s', async (moveFocus) => {
+    prepareFolders();
+    const pending = deferred<unknown>();
+    mocks.deleteSourceFolder.mockReturnValue(pending.promise);
+    await act(async () => renderPage());
+    await act(async () => changeField('Folder', folder.folderId));
+    const button = [...container.querySelectorAll('button')].find((item) => item.textContent === 'Delete folder')!;
+    button.focus();
+    await act(async () => button.click());
+    const other = field('New folder name');
+    if (moveFocus) other.focus();
+    await act(async () => pending.resolve({ deleted: true, reparentedFolders: [] }));
+    expect(document.activeElement).toBe(moveFocus ? other : field('Folder'));
   });
 
   it.each(['create', 'update', 'delete'] as const)('publishes a current %s failure and releases the folder command owner', async (action) => {

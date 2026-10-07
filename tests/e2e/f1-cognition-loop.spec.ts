@@ -6,9 +6,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import type { CognitionDetailResponse } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
 import { type Browser, type BrowserContext, expect, type Page, test } from '@playwright/test';
 import { SOURCE_DELETE_STATUS_ROUTE } from '../../apps/control-center/src/api/sources-client';
+import type { CognitionDetailResponse } from '../../apps/core/src/adapters/loopback-http/contracts/hive.js';
 import { routeFetchViaPage } from './browser-fetch';
 import { openModelConfiguration } from './control-center-fixture';
 import { credentialSocketPathFor } from './credential-socket-path';
@@ -1059,12 +1059,22 @@ test('Source folders, organization, file update and empty explicit cascade survi
       await expect(inspector.getByText('final revision evidence', { exact: true })).toBeVisible();
 
       await inspector.getByRole('button', { name: 'Close details', exact: true }).click();
+      await page.getByLabel('New folder name', { exact: true }).fill('Archive');
+      await page.getByRole('button', { name: 'New folder', exact: true }).click();
+      await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toContainText('Archive');
       await page.getByRole('combobox', { name: 'Folder', exact: true }).selectOption({ label: 'Research' });
       await page.getByLabel('Name', { exact: true }).fill('Research renamed');
+      await page.getByRole('combobox', { name: 'Parent folder', exact: true }).selectOption({ label: 'Archive' });
       await page.getByRole('button', { name: 'Save name and location', exact: true }).click();
       await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toContainText('Research renamed');
+      await expect(page.getByRole('combobox', { name: 'Parent folder', exact: true }).locator('option:checked')).toHaveText('Archive');
       await page.getByRole('button', { name: 'Delete folder', exact: true }).click();
       await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).not.toContainText('Research renamed');
+      await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toBeFocused();
+      await expect(page.getByRole('combobox', { name: 'Folder', exact: true }).locator('option:checked')).toHaveText('Archive');
+      await page.getByRole('button', { name: 'Delete folder', exact: true }).click();
+      await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toHaveValue('');
+      await expect(page.getByRole('combobox', { name: 'Folder', exact: true })).toBeFocused();
 
       await page.getByRole('combobox', { name: 'Folder', exact: true }).selectOption('');
       const statusReadsBeforeReopen = deleteStatusReads;

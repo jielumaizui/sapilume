@@ -1,0 +1,13 @@
+.field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.choice {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: start;
+}
