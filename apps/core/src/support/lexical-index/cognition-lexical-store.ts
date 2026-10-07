@@ -362,57 +362,61 @@ export class SqliteCognitionLexicalStore implements CognitionLexicalReceiptSink 
   }
 
   rebuild(revisions: Iterable<{ readonly revisionId: string; readonly cognitionId: string }>, startedAtMs: number): number {
-    return this.rebuildPages(() => [revisions], startedAtMs);
+    return this.db.transaction(() => {
+      let count = 0;
+      for (const rebuilt of this.rebuildPages(() => [revisions], startedAtMs)) count = rebuilt;
+      return count;
+    });
   }
 
-  rebuildPages(pages: () => Iterable<Iterable<{ readonly revisionId: string; readonly cognitionId: string }>>, startedAtMs: number): number {
-    return this.db.transaction(() => {
-      const owner = this.db.get<{ watermark: number; active_head_count: number }>('SELECT watermark, active_head_count FROM cg_owner_state WHERE owner_id = 1');
-      if (owner === undefined || owner.watermark < owner.active_head_count) throw new CognitionLexicalStoreCorrupt();
-      const baseWatermark = owner.watermark - owner.active_head_count;
-      this.db.run('DELETE FROM app_cognition_fts');
-      this.db.run('DELETE FROM app_cognition_fts_work_receipts');
-      this.db.run(
-        `UPDATE app_cognition_fts_watermark
+  /** The caller owns the transaction, including rollback if it stops consuming pages. */
+  *rebuildPages(pages: () => Iterable<Iterable<{ readonly revisionId: string; readonly cognitionId: string }>>, startedAtMs: number): IterableIterator<number> {
+    if (!this.db.inTransaction) throw new Error('LEXICAL_REBUILD_TRANSACTION_REQUIRED');
+    const owner = this.db.get<{ watermark: number; active_head_count: number }>('SELECT watermark, active_head_count FROM cg_owner_state WHERE owner_id = 1');
+    if (owner === undefined || owner.watermark < owner.active_head_count) throw new CognitionLexicalStoreCorrupt();
+    const baseWatermark = owner.watermark - owner.active_head_count;
+    this.db.run('DELETE FROM app_cognition_fts');
+    this.db.run('DELETE FROM app_cognition_fts_work_receipts');
+    this.db.run(
+      `UPDATE app_cognition_fts_watermark
          SET owner_watermark = ?, readiness = 'CURRENT', backlog_count = 0,
              pending_count = 0, processing_count = 0, failed_count = 0,
              latest_written_owner_watermark = ?, updated_at_ms = ?
          WHERE metadata_id = 1`,
-        baseWatermark,
-        baseWatermark,
-        startedAtMs,
+      baseWatermark,
+      baseWatermark,
+      startedAtMs,
+    );
+    let count = 0;
+    for (const page of pages()) {
+      const rows = Array.from(
+        page,
+        (revision, index) =>
+          [`cognition-revision:${revision.revisionId}`, revision.revisionId, baseWatermark + count + index + 1, startedAtMs, startedAtMs] as const,
       );
-      let count = 0;
-      for (const page of pages()) {
-        const rows = Array.from(
-          page,
-          (revision, index) =>
-            [`cognition-revision:${revision.revisionId}`, revision.revisionId, baseWatermark + count + index + 1, startedAtMs, startedAtMs] as const,
-        );
-        this.db.runMany(
-          `INSERT INTO app_cognition_fts_work_receipts (
+      this.db.runMany(
+        `INSERT INTO app_cognition_fts_work_receipts (
              receipt_id, owner_kind, owner_object_id, owner_watermark,
              supersedes_revision_id, status, due_at_ms, created_at_ms
            ) VALUES (?, 'COGNITION_REVISION', ?, ?, NULL, 'pending', ?, ?)`,
-          rows,
-        );
-        count += rows.length;
-      }
-      if (count !== owner.active_head_count) throw new CognitionLexicalStoreCorrupt();
-      this.db.run(
-        `UPDATE app_cognition_fts_watermark
+        rows,
+      );
+      count += rows.length;
+      yield count;
+    }
+    if (count !== owner.active_head_count) throw new CognitionLexicalStoreCorrupt();
+    this.db.run(
+      `UPDATE app_cognition_fts_watermark
          SET owner_watermark = ?, readiness = ?, backlog_count = ?, pending_count = ?,
              latest_written_owner_watermark = ?, updated_at_ms = ?
          WHERE metadata_id = 1`,
-        count === 0 ? owner.watermark : baseWatermark,
-        count === 0 ? 'CURRENT' : 'UPDATING',
-        count,
-        count,
-        owner.watermark,
-        startedAtMs,
-      );
-      return count;
-    });
+      count === 0 ? owner.watermark : baseWatermark,
+      count === 0 ? 'CURRENT' : 'UPDATING',
+      count,
+      count,
+      owner.watermark,
+      startedAtMs,
+    );
   }
 
   private readCandidates(conditions: readonly string[], parameters: readonly (string | number)[], limit: number): readonly CognitionLexicalCandidateRef[] {

@@ -1,3 +1,5 @@
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+
 import { SqliteCognitionRepository } from '../adapters/sqlite/cognition-repository.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { SqliteSourceExactQuoteIndexRepository } from '../adapters/sqlite/source-exact-quote-index-repository.js';
@@ -34,10 +36,10 @@ function retryPolicy(): BoundedRetryPolicy {
   return new BoundedRetryPolicy({ maxAttempts: 3, baseDelayMs: 1, jitterRatio: 0 });
 }
 
-async function drain(participant: OwnerWorkParticipant, nowMs: number): Promise<number> {
-  const signal = new AbortController().signal;
+async function drain(participant: OwnerWorkParticipant, nowMs: number, signal: AbortSignal): Promise<number> {
   let claims = 0;
   while (claims < MAX_DRAIN_CLAIMS) {
+    signal.throwIfAborted();
     const wallClockMs = Date.now();
     if (!Number.isSafeInteger(nowMs) || nowMs < 0 || !Number.isSafeInteger(wallClockMs) || wallClockMs < 0) {
       throw new Error('PORTABLE_DERIVED_REBUILD_TIME_INVALID');
@@ -47,22 +49,27 @@ async function drain(participant: OwnerWorkParticipant, nowMs: number): Promise<
     if (next.length === 0) return claims;
     if (next.length !== 1) throw new Error('PORTABLE_DERIVED_REBUILD_CLAIM_INVALID');
     await participant.executeClaim(next[0]!, signal);
+    signal.throwIfAborted();
     claims += 1;
+    await yieldToEventLoop();
+    signal.throwIfAborted();
   }
   throw new Error('PORTABLE_DERIVED_REBUILD_DID_NOT_CONVERGE');
 }
 
-function recordTable(
+async function recordTable(
   database: SqliteDatabase,
   store: ReadModelStore,
   table: string,
   idColumn: string,
   createdAtColumn: string,
+  signal: AbortSignal,
   mapRow: (row: { readonly id: string; readonly createdAtMs: number }) => ReadModelOwnerChangeInput,
-): number {
+): Promise<number> {
   let after = '';
   let count = 0;
   while (true) {
+    signal.throwIfAborted();
     const rows = database.all<{ id: string; createdAtMs: number }>(
       `
       SELECT ${idColumn} AS id, ${createdAtColumn} AS createdAtMs
@@ -76,6 +83,8 @@ function recordTable(
     store.recordOwnerChanges(rows.map(mapRow));
     count += rows.length;
     after = rows.at(-1)!.id;
+    await yieldToEventLoop();
+    signal.throwIfAborted();
   }
 }
 
@@ -107,14 +116,16 @@ export async function rebuildPortableDerivedState(
   database: SqliteDatabase,
   rebuiltAtMs: number,
   publication: ReadModelPublicationStrategy,
+  signal: AbortSignal,
 ): Promise<PortableDerivedRebuildReceipt> {
+  signal.throwIfAborted();
   const readModels = new ReadModelStore(database);
   const cognition = new SqliteCognitionRepository(database, readModels);
   const exactQuoteIndex = createSourceExactQuoteIndexComposition(database);
   const exactQuotes = exactQuoteIndex.repository;
   const lexical = new SqliteCognitionLexicalStore(database);
   const policy = retryPolicy();
-  const sourceRows = recordTable(database, readModels, 'se_sources', 'source_id', 'created_at_ms', ({ id, createdAtMs }) => ({
+  const sourceRows = await recordTable(database, readModels, 'se_sources', 'source_id', 'created_at_ms', signal, ({ id, createdAtMs }) => ({
     space: 'sources',
     ownerKind: 'SOURCE',
     ownerObjectId: id,
@@ -122,7 +133,7 @@ export async function rebuildPortableDerivedState(
     createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
     summaryDelta: 1,
   }));
-  const cognitionRows = recordTable(database, readModels, 'cg_cognitions', 'cognition_id', 'created_at_ms', ({ id, createdAtMs }) => ({
+  const cognitionRows = await recordTable(database, readModels, 'cg_cognitions', 'cognition_id', 'created_at_ms', signal, ({ id, createdAtMs }) => ({
     space: 'hive',
     ownerKind: 'COGNITION',
     ownerObjectId: id,
@@ -130,7 +141,7 @@ export async function rebuildPortableDerivedState(
     createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
     summaryDelta: 0,
   }));
-  const relationRows = recordTable(database, readModels, 'cg_relations', 'relation_id', 'created_at_ms', ({ id, createdAtMs }) => ({
+  const relationRows = await recordTable(database, readModels, 'cg_relations', 'relation_id', 'created_at_ms', signal, ({ id, createdAtMs }) => ({
     space: 'hive',
     ownerKind: 'RELATION',
     ownerObjectId: id,
@@ -138,7 +149,7 @@ export async function rebuildPortableDerivedState(
     createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
     summaryDelta: 0,
   }));
-  const topicRows = recordTable(database, readModels, 'cg_topics', 'topic_id', 'created_at_ms', ({ id, createdAtMs }) => ({
+  const topicRows = await recordTable(database, readModels, 'cg_topics', 'topic_id', 'created_at_ms', signal, ({ id, createdAtMs }) => ({
     space: 'hive',
     ownerKind: 'MOC_TOPIC',
     ownerObjectId: id,
@@ -146,7 +157,7 @@ export async function rebuildPortableDerivedState(
     createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
     summaryDelta: 0,
   }));
-  const collectionRows = recordTable(database, readModels, 'cg_collections', 'collection_id', 'created_at_ms', ({ id, createdAtMs }) => ({
+  const collectionRows = await recordTable(database, readModels, 'cg_collections', 'collection_id', 'created_at_ms', signal, ({ id, createdAtMs }) => ({
     space: 'hive',
     ownerKind: 'MOC_COLLECTION',
     ownerObjectId: id,
@@ -154,7 +165,7 @@ export async function rebuildPortableDerivedState(
     createdAtMs: Math.max(createdAtMs, rebuiltAtMs),
     summaryDelta: 0,
   }));
-  recordTable(database, readModels, 'cg_cognitions', 'cognition_id', 'created_at_ms', ({ id, createdAtMs }) => ({
+  await recordTable(database, readModels, 'cg_cognitions', 'cognition_id', 'created_at_ms', signal, ({ id, createdAtMs }) => ({
     space: 'garden',
     ownerKind: 'COGNITION',
     ownerObjectId: id,
@@ -166,6 +177,7 @@ export async function rebuildPortableDerivedState(
   let exactQuoteReceipts = 0;
   let afterEvidenceId = '';
   while (true) {
+    signal.throwIfAborted();
     const evidenceBatch = database.all<{ evidenceId: string; sourceRevisionId: string; createdAtMs: number }>(
       `
       SELECT evidence_id AS evidenceId, source_revision_id AS sourceRevisionId,
@@ -186,11 +198,15 @@ export async function rebuildPortableDerivedState(
     });
     exactQuoteReceipts += evidenceBatch.length;
     afterEvidenceId = evidenceBatch.at(-1)!.evidenceId;
+    await yieldToEventLoop();
+    signal.throwIfAborted();
   }
 
-  const lexicalReceipts = lexical.rebuildPages(function* () {
+  let lexicalReceipts = 0;
+  for (const count of lexical.rebuildPages(function* () {
     let afterRevisionId = '';
     while (true) {
+      signal.throwIfAborted();
       const page = database.all<{ revisionId: string; cognitionId: string }>(
         `
         SELECT cognition.current_revision_id AS revisionId, cognition.cognition_id AS cognitionId
@@ -207,7 +223,11 @@ export async function rebuildPortableDerivedState(
       yield page;
       afterRevisionId = page.at(-1)!.revisionId;
     }
-  }, rebuiltAtMs);
+  }, rebuiltAtMs)) {
+    lexicalReceipts = count;
+    await yieldToEventLoop();
+    signal.throwIfAborted();
+  }
 
   const exactWork = new SourceExactQuoteIndexWork({
     repository: exactQuotes,
@@ -233,9 +253,12 @@ export async function rebuildPortableDerivedState(
     claimLeaseMs: CLAIM_LEASE_MS,
     receiptBatchLimits: publication.receiptBatchLimits,
   });
-  await drain(exactWork, rebuiltAtMs);
-  await lexicalWork.drainRebuild(rebuiltAtMs, new AbortController().signal);
-  await drain(readModelWork, rebuiltAtMs);
+  await drain(exactWork, rebuiltAtMs, signal);
+  signal.throwIfAborted();
+  await lexicalWork.drainRebuild(rebuiltAtMs, signal);
+  signal.throwIfAborted();
+  await drain(readModelWork, rebuiltAtMs, signal);
+  signal.throwIfAborted();
   verifyPortableDerivedState(database);
   return Object.freeze({
     sourceRows,

@@ -1,22 +1,27 @@
 import { readFileSync } from 'node:fs';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cognition-portable-export-repository.js';
+import { SqliteInstallationRepository } from '../adapters/sqlite/installation-repository.js';
 import { SqliteModelProfileRepository } from '../adapters/sqlite/model-profile-repository.js';
-import { freezeModelDestination } from '../modules/user-control/user-control-contract.js';
 import { SqlitePortableArchiveOperationRepository } from '../adapters/sqlite/portable-archive-operation-repository.js';
 import { SqliteSourceEvidencePortableExportRepository } from '../adapters/sqlite/source-evidence-portable-export-repository.js';
 import { portableSourceStableOriginKey } from '../adapters/sqlite/source-evidence-portable-restore-repository.js';
 import { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import { SourceExactQuoteIndexWork } from '../modules/source-evidence/source-exact-quote-index-work.js';
 import { SourceWebCommitService } from '../modules/source-evidence/source-web-commit-service.js';
+import { freezeModelDestination } from '../modules/user-control/user-control-contract.js';
 import { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
+import { SqliteCognitionLexicalStore } from '../support/lexical-index/cognition-lexical-store.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
 import { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../test-support/global-schema-test-support.js';
 import { MemoryPortableInventoryJournal, MemoryPortableRelationshipIndex, portableTestArchive } from '../test-support/portable-archive-test-support.js';
 import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
+import { openDatabase as openPlatformDatabase } from './database-platform-policy.js';
 import { PortableArchiveExportCoordinator } from './portable-archive-export.js';
+import * as portableArchiveReader from './portable-archive-reader.js';
 import { restorePortableArchiveToStaging, verifyPortableOwnerReferences } from './portable-staging-restore.js';
 import { baselineReadModelPublication } from './read-model-publication.js';
 import { createSourceEvidencePersistenceComposition } from './source-evidence-persistence-composition.js';
@@ -24,6 +29,12 @@ import { createSourceEvidencePersistenceComposition } from './source-evidence-pe
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
+
+async function restoreSuccessfully(input: Parameters<typeof restorePortableArchiveToStaging>[0]) {
+  const restoring = restorePortableArchiveToStaging(input);
+  await expect(restoring).resolves.toMatchObject({ checks: { portableRoundTripCheck: 'PASSED' } });
+  return restoring;
+}
 
 function exportRunner(admissionGate: ApplicationAdmissionGate): DurableWorkRunner {
   return new DurableWorkRunner({
@@ -84,7 +95,7 @@ describe('portable staging restore', () => {
       await exporter.export({ operationId: preview.operationId, passphrase: 'protocol portable passphrase', destinationPath: archivePath, nowMs: 11 });
       const restored = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
       runMigrations(restored, defaultMigrationsDir);
-      await restorePortableArchiveToStaging({
+      await restoreSuccessfully({
         database: restored,
         readModelPublication: baselineReadModelPublication,
         chunks: [readFileSync(archivePath)],
@@ -211,7 +222,7 @@ describe('portable staging restore', () => {
     const restoredDataDir = temporaryDirectory();
     const restored = databaseAt(join(restoredDataDir, 'sapilume.db'));
     runMigrations(restored, defaultMigrationsDir);
-    await restorePortableArchiveToStaging({
+    await restoreSuccessfully({
       database: restored,
       readModelPublication: baselineReadModelPublication,
       chunks: [readFileSync(archivePath)],
@@ -333,7 +344,7 @@ describe('portable staging restore', () => {
       const restoredDataDir = temporaryDirectory();
       const restored = databaseAt(join(restoredDataDir, 'sapilume.db'));
       runMigrations(restored, defaultMigrationsDir);
-      await restorePortableArchiveToStaging({
+      await restoreSuccessfully({
         database: restored,
         readModelPublication: baselineReadModelPublication,
         chunks: [readFileSync(firstArchivePath)],
@@ -424,7 +435,7 @@ describe('portable staging restore', () => {
 
       const final = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
       runMigrations(final, defaultMigrationsDir);
-      await restorePortableArchiveToStaging({
+      await restoreSuccessfully({
         database: final,
         readModelPublication: baselineReadModelPublication,
         chunks: [readFileSync(secondArchivePath)],
@@ -470,7 +481,7 @@ describe('portable staging restore', () => {
     const database = databaseAt(join(dataDir, 'sapilume.db'));
     runMigrations(database, defaultMigrationsDir);
 
-    const receipt = await restorePortableArchiveToStaging({
+    const receipt = await restoreSuccessfully({
       database,
       readModelPublication: baselineReadModelPublication,
       chunks: [await portableTestArchive('portable restore passphrase', { relationExplanation: explanation })],
@@ -498,7 +509,7 @@ describe('portable staging restore', () => {
     const dataDir = temporaryDirectory();
     const database = databaseAt(join(dataDir, 'sapilume.db'));
     runMigrations(database, defaultMigrationsDir);
-    const receipt = await restorePortableArchiveToStaging({
+    const receipt = await restoreSuccessfully({
       database,
       readModelPublication: baselineReadModelPublication,
       chunks: [await portableTestArchive()],
@@ -600,7 +611,7 @@ describe('portable staging restore', () => {
 
     const second = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
     runMigrations(second, defaultMigrationsDir);
-    await restorePortableArchiveToStaging({
+    await restoreSuccessfully({
       database: second,
       readModelPublication: baselineReadModelPublication,
       chunks: [readFileSync(reexportPath)],
@@ -645,7 +656,7 @@ describe('portable staging restore', () => {
     async ({ archiveEpoch, targetRestoreEpoch, expectedRestoreEpoch }) => {
       const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'));
       runMigrations(database, defaultMigrationsDir);
-      const receipt = await restorePortableArchiveToStaging({
+      const receipt = await restoreSuccessfully({
         database,
         readModelPublication: baselineReadModelPublication,
         chunks: [await portableTestArchive('portable restore passphrase', { restoreEpoch: archiveEpoch })],
@@ -692,4 +703,116 @@ describe('portable staging restore', () => {
     expect(database.get<{ count: number }>(`SELECT COUNT(*) AS count FROM uc_users`)?.count).toBe(0);
     expect(database.get(`SELECT restore_epoch FROM sl_schema_metadata`)).toEqual({ restore_epoch: 0 });
   });
+  it.each(['archive', 'owner-receipts', 'owner-receipts-timer', 'exact-quote', 'lexical-receipts', 'lexical-index', 'read-model', 'commit'] as const)(
+    'rolls back every staging table when cancelled at %s and permits a fresh restore',
+    async (phase) => {
+      const database = databaseAt(join(temporaryDirectory(), 'sapilume.db'), openPlatformDatabase);
+      runMigrations(database, defaultMigrationsDir);
+      const tables = database.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name");
+      const snapshot = () => tables.map(({ name }) => [name, database.all(`SELECT * FROM "${name.replaceAll('"', '""')}"`)]);
+      const before = snapshot();
+      const controller = new AbortController();
+      const reason = new Error(`cancel at ${phase}`);
+      const abort = () => controller.abort(reason);
+      let scheduled: ReturnType<typeof setImmediate> | undefined;
+      let recordedBatches = 0;
+      let observedSignal: AbortSignal | undefined;
+      const chunks = [await portableTestArchive('portable restore passphrase', { sourceCount: phase === 'owner-receipts-timer' ? 1_000 : 1 })];
+      const input = {
+        database,
+        readModelPublication: {
+          ...baselineReadModelPublication,
+          sourceSelection: {
+            ...baselineReadModelPublication.sourceSelection,
+            cte: (...args: Parameters<typeof baselineReadModelPublication.sourceSelection.cte>) => {
+              if (phase === 'read-model') abort();
+              return baselineReadModelPublication.sourceSelection.cte(...args);
+            },
+          },
+        },
+        chunks,
+        passphrase: 'portable restore passphrase',
+        restoredAtMs: 10,
+        targetRestoreEpoch: 0,
+        installation: {
+          installationId: 'cancel-installation',
+          controlCenterPort: 43119,
+          dataGenerationId: 'cancel-data',
+          activePairBindingId: 'cancel-binding',
+        },
+      };
+      if (phase === 'archive') {
+        const read = portableArchiveReader.readPortableArchive;
+        vi.spyOn(portableArchiveReader, 'readPortableArchive').mockImplementation(async (options) => {
+          const receipt = await read(options);
+          abort();
+          return receipt;
+        });
+      } else if (phase === 'owner-receipts' || phase === 'owner-receipts-timer') {
+        const record = ReadModelStore.prototype.recordOwnerChanges;
+        vi.spyOn(ReadModelStore.prototype, 'recordOwnerChanges').mockImplementation(function (this: ReadModelStore, changes) {
+          const result = record.call(this, changes);
+          recordedBatches += 1;
+          if (phase === 'owner-receipts') abort();
+          else if (scheduled === undefined) scheduled = setImmediate(abort);
+          return result;
+        });
+      } else if (phase === 'exact-quote') {
+        const execute = SourceExactQuoteIndexWork.prototype.executeClaim;
+        vi.spyOn(SourceExactQuoteIndexWork.prototype, 'executeClaim').mockImplementation(async function (this: SourceExactQuoteIndexWork, claim, signal) {
+          observedSignal = signal;
+          const result = await execute.call(this, claim, signal);
+          abort();
+          return result;
+        });
+      } else if (phase === 'lexical-receipts') {
+        const run = database.runMany.bind(database);
+        vi.spyOn(database, 'runMany').mockImplementation((sql, rows) => {
+          const result = run(sql, rows);
+          if (sql.includes('INSERT INTO app_cognition_fts_work_receipts')) abort();
+          return result;
+        });
+      } else if (phase === 'lexical-index') {
+        const complete = SqliteCognitionLexicalStore.prototype.completeClaims;
+        vi.spyOn(SqliteCognitionLexicalStore.prototype, 'completeClaims').mockImplementation(function (this: SqliteCognitionLexicalStore, claims, nowMs) {
+          const result = complete.call(this, claims, nowMs);
+          abort();
+          return result;
+        });
+      } else if (phase === 'commit') {
+        const assertBinding = SqliteInstallationRepository.prototype.assertActivePairBinding;
+        vi.spyOn(SqliteInstallationRepository.prototype, 'assertActivePairBinding').mockImplementation(function (this: SqliteInstallationRepository, binding) {
+          assertBinding.call(this, binding);
+          abort();
+        });
+      }
+      try {
+        await expect(
+          restorePortableArchiveToStaging({
+            ...input,
+            inventory: new MemoryPortableInventoryJournal(),
+            relationships: new MemoryPortableRelationshipIndex(),
+            signal: controller.signal,
+          }),
+        ).rejects.toBe(reason);
+        expect(controller.signal.aborted).toBe(true);
+        if (phase === 'owner-receipts-timer') expect(recordedBatches).toBe(1);
+        if (phase === 'exact-quote') expect(observedSignal).toBe(controller.signal);
+        expect(database.inTransaction).toBe(false);
+        expect(snapshot()).toEqual(before);
+        expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+      } finally {
+        if (scheduled !== undefined) clearImmediate(scheduled);
+        vi.restoreAllMocks();
+      }
+      const receipt = await restoreSuccessfully({
+        ...input,
+        readModelPublication: baselineReadModelPublication,
+        inventory: new MemoryPortableInventoryJournal(),
+        relationships: new MemoryPortableRelationshipIndex(),
+      });
+      expect(receipt.checks.dbBindingCheck).toBe('PASSED');
+      expect(database.get('SELECT COUNT(*) AS count FROM se_sources')).toEqual({ count: phase === 'owner-receipts-timer' ? 1_000 : 1 });
+    },
+  );
 });

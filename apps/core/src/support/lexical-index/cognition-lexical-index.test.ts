@@ -10,9 +10,9 @@ import {
   type CognitionLexicalProjection,
   type CognitionLexicalProjectionPort,
 } from '../../modules/cognition/cognition-contract.js';
+import { productionResourceCleanupPolicy } from '../resource-cleanup.js';
 import { CognitionLexicalIndex } from './cognition-lexical-index.js';
 import { SqliteCognitionLexicalStore } from './cognition-lexical-store.js';
-import { productionResourceCleanupPolicy } from '../resource-cleanup.js';
 
 const applicability = {
   summary: 'global software work',
@@ -242,5 +242,29 @@ describe('global Cognition lexical projection', () => {
     expect(index.recoverExpiredClaims(claim!.leaseUntilMs + 1)).toBe(1);
     await drain(index, claim!.leaseUntilMs + 2);
     expect(database.get<{ count: number }>('SELECT count(*) AS count FROM app_cognition_fts')?.count).toBe(1);
+  });
+  it('yields between offline batches, releases held claims and resumes after cancellation', async () => {
+    database.transaction(() => {
+      for (let ordinal = 0; ordinal < 2_501; ordinal += 1) {
+        store.recordProjectionWork({
+          revisionId: `offline-${ordinal}`,
+          cognitionId: `cognition-${ordinal}`,
+          supersedesRevisionId: null,
+          createdAtMs: 1,
+        });
+      }
+    });
+    const controller = new AbortController();
+    const reason = new Error('cancel offline batch');
+    const scheduled = setImmediate(() => controller.abort(reason));
+    const index = worker();
+    try {
+      await expect(index.drainRebuild(Date.now(), controller.signal)).rejects.toBe(reason);
+    } finally {
+      clearImmediate(scheduled);
+    }
+    expect(store.projectionStatus()).toMatchObject({ pendingReceipts: 1_501, processingReceipts: 0, failedReceipts: 0 });
+    expect(await index.drainRebuild(Date.now(), new AbortController().signal)).toBe(1_501);
+    expect(store.projectionStatus()).toMatchObject({ isCurrent: true, pendingReceipts: 0, processingReceipts: 0, failedReceipts: 0 });
   });
 });

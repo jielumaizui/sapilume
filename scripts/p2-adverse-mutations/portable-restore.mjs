@@ -15,7 +15,8 @@ export const mutations = [
           search: ' || (hadCurrent && !currentMoved)',
           replacement: '',
           suite: 'src/composition/windows-database-switch.test.ts',
-          expectedFailureTestPattern: 'preserves the original database when the first file-set move fails',
+          expectedFailureTestPattern:
+            'preserves the original database when the first file-set move fails|preserves actual file bytes after a member rename fails',
         },
         {
           name: 'Windows move publishes its main file after sidecars',
@@ -83,7 +84,7 @@ export const mutations = [
     replacement: '      FROM cg_cognitions cognition\n      WHERE 0 AND NOT EXISTS (',
     suite: 'src/composition/portable-staging-restore.test.ts',
     expectedFailureTestPattern:
-      'continues canonical Source provenance and re-exports the updated revision chain|restores and re-exports the canonical relation explanation value|restores canonical owners transactionally and rebuilds local owner watermarks|compares the canonical round-trip projection',
+      'continues canonical Source provenance and re-exports the updated revision chain|restores and re-exports the canonical relation explanation value|restores canonical owners transactionally and rebuilds local owner watermarks|compares the canonical round-trip projection|rolls back every staging table when cancelled',
   },
   {
     name: 'portable restore cancellation removes the sole durable preview',
@@ -142,7 +143,7 @@ export const mutations = [
     replacement: '      "objectName": "se_sources",\n      "type": "table",\n      "category": "REBUILD",',
     suite: 'src/composition/portable-restore-empty-target.test.ts',
     expectedFailureTestPattern:
-      'rejects a nonempty row in every target-empty RESTORE and BLOCK owner|accepts and counts nonempty rows in every REBUILD and DISCARD owner',
+      'accepts only the ephemeral bootstrap plus current-build seeds and the current restore operation|rejects a nonempty row in every target-empty RESTORE and BLOCK owner|accepts and counts nonempty rows in every REBUILD and DISCARD owner',
   },
   {
     name: 'portable restore performance gate cannot fall back to PATH Node',

@@ -1243,3 +1243,14 @@ SourcesPage 的 loadToIndex 在一次调用内只复制初始 rows 一次，以�
 代表性单次全链墙钟74.24→72.11秒，不宣称统计提速；最终分段为materialize约18.28秒（2329文件/22,953,789字节）、bridge/Core初始build约20.31/12.60秒、mutation build约12.78秒、baseline/mutation test约2.36/2.58秒、baseline/restore copy约1.14/1.16秒、清理约0.60秒。它仅说明此例成本，不沿用历史777变异总耗时，也不外推四个远端coverage cell。
 
 本任务outputs：f12-associated-r2.log、f12-compiled-before.log、f12-compiled-after-r1.log、f12-compiled-after-r2.log、f12-boundary-r2.json/log、f12-copy-benchmark-r1.json/log、f12-copy-benchmark-r2.log、f12-copy-benchmark-r3.json/log、f12-copy-benchmark-final.json/log、f12-biome-r3.log、f12-final-source-quality.json。正式完整变异、Windows远端/原生cell、Mac与最终同候选全量仍待验；这里只完成本项日志核算与Windows关联验证。
+## 2026-10-08 全仓审核 F04：底层取消修复检查点，性能尚未闭合
+
+现役 staging 将同一个 signal 贯穿归档读取、owner receipts、exact/lexical/read-model 重建，在批次及 await 后检查，并在 COMMIT 前让出及检查。取消沿原事务 ROLLBACK；公开协调器仍只允许 preview 取消，未新增 durable job、激活路径或 UI。词法分页由现役外层事务消费迭代器，正常同步 rebuild 仍在原事务内消费；所有消费者已核验。旧局部 AbortController 和不让出的批处理路径移除，不留第二实现。既有 SQL、immutable migrations 与协调器保持，边界核验见 f04-boundary.json。
+
+旧实现九个反例失败；修复后最初两文件30/30通过。最终真实平台数据库覆盖八个取消阶段，逐表（含 shadow/sequence）快照证明回滚，无活动事务/FK异常，同一 fresh 库取消后正常恢复成功；2501条词法任务在1000条批后允许 timer 取消，剩余1501可正常收敛。Windows 关联完整恢复专项 R2：schema CLI 8测试及213对象/306索引触发器通过，Core17文件174 PASS/1既有平台SKIP，Web23 PASS，恢复E2E1 PASS。18变异完整执行为15 KILLED/3 INCONCLUSIVE，因此该轮整门保持RED，未拼接成PASS。
+
+三个变异的测试判据随后补正：Windows 文件移动失败先显式断言文件存在再读字节；恢复正例在同一次Promise上显式断言PASSED，不增加调用或重试；schema计数和新增取消场景的实际断言补入目标绑定。分类器、变异替换内容、suite及执行分母不变。R3重新完整执行18变异，18 KILLED/0 INCONCLUSIVE，每个目标原/恢复SHA相同。最终Core测试类型检查、Biome与现役源码质量通过。
+
+性能未闭合：原恢复门3 warmup/20样本，修改前确认/重建交接P95=3333.70ms，修改后3410.99ms，均超过原3000ms；修改后总P95=4303.87ms超过4200ms。中位3177.94→3174.85ms不能消除RED。诊断显示derived约20ms、新库迁移约1447ms；三次迁移SQL本身1338–1368ms，不据此跳过历史迁移/校验、复制schema或放宽阈值。便携性能原入口另完整执行通过（含prewire及30样本），只证明其各自分母，不替代恢复性能。健康HTTP尾延迟、Mac和最终候选全量仍待验。
+
+证据位于本任务outputs：f04-cancellation-before-r2.log、f04-associated-r1.log、f04-restore-associated-r2.log、f04-restore-mutations-r2.json、f04-restore-mutations-r3.log、f04-boundary.json/log、f04-typecheck-r2.log、f04-biome-r3.log、f04-final-source-quality.json、f04-restore-performance-before.json、f04-restore-performance-after-r2.json、f04-profile-summary.json、f04-migrations-profile.json、f04-portable-performance-r1.log。F04状态为取消缺陷已修复、Windows关联功能通过、恢复性能RED，整项未闭合；这是可回退实现检查点，不是全目标完成。

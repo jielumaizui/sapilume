@@ -6,8 +6,8 @@ import {
   adoptStagedDatabaseOnWindows,
   recoverInterruptedWindowsSwitch,
   type WindowsDatabaseSwitchFileSystem,
-  windowsDatabaseSwitchFileSystem,
   windowsDatabaseFileRollbackBlocked,
+  windowsDatabaseSwitchFileSystem,
 } from './windows-database-switch.js';
 
 const renameFault = vi.hoisted(() => ({ before: undefined as ((source: unknown, target: unknown) => void) | undefined }));
@@ -77,6 +77,7 @@ it('preserves the original database when the first file-set move fails', async (
       ),
     ).rejects.toBe(failure);
     expect(validate).not.toHaveBeenCalled();
+    expect(existsSync(databasePath)).toBe(true);
     expect(readFileSync(databasePath, 'utf8')).toBe('old');
     expect(readFileSync(`${databasePath}-wal`, 'utf8')).toBe('old-wal');
     expect(readFileSync(stagingPath, 'utf8')).toBe('candidate');
@@ -113,6 +114,7 @@ it.each([false, true])('preserves actual file bytes after a member rename fails 
     if (rollbackFails) expect(failure).toMatchObject({ errors: [primary, rollbackFailure] });
     else expect(failure).toBe(primary);
     renameFault.before = undefined;
+    expect(existsSync(databasePath)).toBe(true);
     expect(readFileSync(databasePath, 'utf8')).toBe('old');
     expect(readFileSync(`${databasePath}-shm`, 'utf8')).toBe('old-shm');
     expect(readFileSync(`${databasePath}-journal`, 'utf8')).toBe('old-journal');

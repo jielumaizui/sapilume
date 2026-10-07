@@ -1,13 +1,15 @@
-import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../durable-work/owner-work-contract.js';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import {
-  CognitionLexicalIndexStale,
-  type CognitionLexicalProjectionPort,
-  type CognitionLexicalCandidateRef,
   type CognitionLexicalCandidatePort,
   type CognitionLexicalCandidateQuery,
+  type CognitionLexicalCandidateRef,
+  CognitionLexicalIndexStale,
+  type CognitionLexicalProjectionPort,
 } from '../../modules/cognition/cognition-contract.js';
 import type { DeletionRetryPolicy } from '../../modules/data-lifecycle/data-lifecycle.js';
-import type { SqliteCognitionLexicalStore, LexicalProjectionStatus, LexicalReceiptClaim } from './cognition-lexical-store.js';
+
+import type { OwnerWorkClaim, OwnerWorkFailure, OwnerWorkParticipant } from '../durable-work/owner-work-contract.js';
+import type { LexicalProjectionStatus, LexicalReceiptClaim, SqliteCognitionLexicalStore } from './cognition-lexical-store.js';
 
 const OFFLINE_REBUILD_BATCH = 1_000;
 
@@ -106,7 +108,10 @@ export class CognitionLexicalIndex implements OwnerWorkParticipant, CognitionLex
       const claims = this.claimDue(nowMs, OFFLINE_REBUILD_BATCH);
       if (claims.length === 0) return drained;
       await this.applyClaims(claims, signal);
+      signal.throwIfAborted();
       drained += claims.length;
+      await yieldToEventLoop();
+      signal.throwIfAborted();
     }
     throw signal.reason ?? new Error('LEXICAL_PROJECTION_ABORTED');
   }

@@ -1,3 +1,5 @@
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+
 import { SqliteCognitionPortableExportRepository } from '../adapters/sqlite/cognition-portable-export-repository.js';
 import { SqliteCognitionPortableRestoreRepository } from '../adapters/sqlite/cognition-portable-restore-repository.js';
 import { SqliteDataLifecyclePortableExportRepository } from '../adapters/sqlite/data-lifecycle-portable-export-repository.js';
@@ -207,6 +209,8 @@ export async function restorePortableArchiveToStaging(input: {
   };
   readonly signal?: AbortSignal | undefined;
 }): Promise<PortableStagingRestoreReceipt> {
+  const signal = input.signal ?? new AbortController().signal;
+  signal.throwIfAborted();
   assertFreshStagingDatabase(input.database);
   const userControl = new SqliteUserControlPortableRestoreRepository(input.database);
   const dataLifecycle = new SqliteDataLifecyclePortableRestoreRepository(input.database, input.restoredAtMs, input.targetRestoreEpoch);
@@ -226,8 +230,9 @@ export async function restorePortableArchiveToStaging(input: {
         targets: [userControl, dataLifecycle, sourceEvidence, cognition],
         contentTarget: sourceEvidence,
       },
-      signal: input.signal,
+      signal,
     });
+    signal.throwIfAborted();
     if (archive.databaseSchemaVersion < 29 || archive.databaseSchemaVersion > 60) {
       throw new Error('PORTABLE_ARCHIVE_SCHEMA_UNSUPPORTED');
     }
@@ -237,7 +242,8 @@ export async function restorePortableArchiveToStaging(input: {
     const installations = new SqliteInstallationRepository(input.database);
     installations.create(input.installation.controlCenterPort, input.installation.installationId, input.restoredAtMs);
     installations.bindActivePair(input.installation);
-    await rebuildPortableDerivedState(input.database, input.restoredAtMs, input.readModelPublication);
+    await rebuildPortableDerivedState(input.database, input.restoredAtMs, input.readModelPublication, signal);
+    signal.throwIfAborted();
     if (input.database.all(`PRAGMA foreign_key_check`).length !== 0) throw new Error('PORTABLE_STAGING_FOREIGN_KEY_INVALID');
     if (input.database.get<{ quick_check: string }>('PRAGMA quick_check')?.quick_check !== 'ok') {
       throw new Error('PORTABLE_STAGING_QUICK_CHECK_INVALID');
@@ -246,6 +252,8 @@ export async function restorePortableArchiveToStaging(input: {
     assertPortableRoundTrip(input.database, archive, input.cryptoPolicy);
     verifyPortableAutoincrementSeeds(input.database);
     installations.assertActivePairBinding(input.installation);
+    await yieldToEventLoop();
+    signal.throwIfAborted();
     input.database.exec('COMMIT');
     return Object.freeze({
       archive,
