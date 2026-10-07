@@ -1,7 +1,9 @@
-import { SourceEvidenceDeletion } from './source-evidence-deletion.js';
 import { scheduler } from 'node:timers/promises';
 import { type ConfigurationHistoryPageRequest, type ConfigurationStore, ConfigurationValueInvalid } from '../../application/configuration-store.js';
+import { type AcceptabilityJudgmentV1, AcceptabilityJudgmentV1Schema } from './acceptability-judgment.js';
 import { conversationStreamWindow } from './conversation-stream-window.js';
+import { type NudgeFeedbackV1, NudgeFeedbackV1Schema } from './nudge-feedback.js';
+import { type PairedComparisonJudgmentV1, PairedComparisonJudgmentV1Schema } from './paired-comparison-judgment.js';
 import { SourceConnectorCapture } from './source-connector-capture.js';
 import { SourceConversationHistory } from './source-conversation-history.js';
 import { SourceDirectorySync } from './source-directory-bindings.js';
@@ -23,11 +25,11 @@ import {
   FILE_MAX_SIZE_MIB_MAX,
   FILE_MAX_SIZE_MIB_MIN,
   type FileDistillationWindow,
-  type FileMaxSizeMiBView,
-  type SourceDeletionIdentity,
   type FileImportReceipt,
+  type FileMaxSizeMiBView,
   type IngestFileCommand,
   type PreparedFileIngestion,
+  type SourceDeletionIdentity,
   type SourceDistillationContext,
   type SourceFileImportCommit,
   type SourceFolderRecord,
@@ -35,6 +37,7 @@ import {
   type SourceRecord,
   type SourceRevisionRecord,
 } from './source-evidence-contract.js';
+import { SourceEvidenceDeletion } from './source-evidence-deletion.js';
 import type {
   ExactQuoteCandidate,
   ExactQuoteResolution,
@@ -43,7 +46,10 @@ import type {
   SourceSpanCursor,
   UserCommandTypedKind,
 } from './source-evidence-persistence-contract.js';
+import { deriveEvidenceProvenance } from './source-evidence-provenance.js';
+import { evidenceSpanView } from './source-evidence-span-view.js';
 import {
+  assertSourceFolderAncestry,
   ConfigurationStoreMissing,
   sourceDigest as digest,
   ExactQuoteIndexUnavailable,
@@ -57,17 +63,12 @@ import {
   unicodeScalarLength,
 } from './source-evidence-values.js';
 import { SourceFileCommitService } from './source-file-commit-service.js';
-import { SourceWebCommitService } from './source-web-commit-service.js';
-import { deriveEvidenceProvenance } from './source-evidence-provenance.js';
-import { evidenceSpanView } from './source-evidence-span-view.js';
 import { bindFileImportTerminalResult } from './source-file-import-receipt.js';
 import type { OfficeParsePort } from './source-parsers.js';
 import { SourceRunFeedback } from './source-run-feedback.js';
 import { type SourceSpanNativeLocator, SourceSpanNativeLocatorSchema } from './source-span-locators.js';
+import { SourceWebCommitService } from './source-web-commit-service.js';
 import type { TaskOutcomeFeedbackV1 } from './task-outcome-feedback.js';
-import { PairedComparisonJudgmentV1Schema, type PairedComparisonJudgmentV1 } from './paired-comparison-judgment.js';
-import { NudgeFeedbackV1Schema, type NudgeFeedbackV1 } from './nudge-feedback.js';
-import { AcceptabilityJudgmentV1Schema, type AcceptabilityJudgmentV1 } from './acceptability-judgment.js';
 
 const EXACT_QUOTE_TIMER_TURN_BUDGET_MS = 8;
 
@@ -222,16 +223,10 @@ export class SourceEvidence {
     return this.repository.transact(() => {
       const current = this.repository.findSourceFolder(input.folderId);
       if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();
-      if (input.parentFolderId !== null) {
-        const folders = new Map(this.repository.listSourceFolders().map((folder) => [folder.folderId, folder]));
-        let cursor: string | null = input.parentFolderId;
-        while (cursor !== null) {
-          if (cursor === input.folderId) throw new SourceFolderConflict('SourceFolder hierarchy cannot cycle');
-          const parent: SourceFolderRecord | undefined = folders.get(cursor);
-          if (parent === undefined) throw new SourceFolderConflict('The parent SourceFolder does not exist');
-          cursor = parent.parentFolderId;
-        }
-      }
+      const folders = input.parentFolderId === null ? null : new Map(this.repository.listSourceFolders().map((folder) => [folder.folderId, folder]));
+      const findFolder = (id: string) => (folders === null ? (id === current.folderId ? current : this.repository.findSourceFolder(id)) : folders.get(id));
+      assertSourceFolderAncestry(input.folderId, findFolder);
+      assertSourceFolderAncestry(input.parentFolderId, findFolder, input.folderId);
       const updated = this.repository.updateSourceFolder({ ...input, displayName, updatedAtMs: Date.now() });
       if (updated === null) throw new SourceFolderConflict();
       return updated;
@@ -242,6 +237,7 @@ export class SourceEvidence {
     return this.repository.transact(() => {
       const current = this.repository.findSourceFolder(input.folderId);
       if (current?.folderRevision !== input.expectedFolderRevision) throw new SourceFolderConflict();
+      assertSourceFolderAncestry(input.folderId, (id) => (id === current.folderId ? current : this.repository.findSourceFolder(id)));
       const reparentedFolders = this.repository.deleteSourceFolder({
         ...input,
         parentFolderId: current.parentFolderId,

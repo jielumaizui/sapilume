@@ -1,18 +1,21 @@
-import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
+import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scheduler } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
-import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { SourceEvidenceEventConflict, SourceFileImportDeleted, unicodeScalarLength } from '../../modules/source-evidence/source-evidence-values.js';
 import { BASELINE_EXACT_QUOTE_SMALL_BATCH_RECEIPTS, SourceExactQuoteIndexWork } from '../../modules/source-evidence/source-exact-quote-index-work.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 import { commitFileFixture } from '../../test-support/source-evidence-fixture.js';
+import { TestProcessResourceOwner } from '../../test-support/test-process-resource-owner.js';
+import { SqliteDataLifecycleRepository } from './data-lifecycle-repository.js';
 import { openDatabase, type SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 import { BASELINE_EVIDENCE_SPAN_INSERT_BATCH_SIZE } from './source-evidence-span-writer.js';
@@ -58,11 +61,56 @@ function harness(platform: NodeJS.Platform = 'darwin') {
     claimLeaseMs: 1_000,
   });
   return {
+    databasePath: join(directory, 'sapilume.db'),
     database,
     repository,
     sourceEvidence: new SourceEvidence(repository, { deletionBarrierFor: () => null }),
     exactQuoteIndex,
   };
+}
+
+async function folderMutationChild(
+  databasePath: string,
+  action: 'update' | 'delete' | 'descendants' | 'http-delete',
+  folderId: string,
+  parentFolderId: string | null,
+): Promise<unknown> {
+  const resources = new TestProcessResourceOwner();
+  const child = resources.trackChild(
+    spawn(
+      process.execPath,
+      [fileURLToPath(new URL('../../test-support/source-folder-corruption-child.mjs', import.meta.url)), databasePath, action, folderId, parentFolderId ?? ''],
+      {
+        stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+        windowsHide: true,
+      },
+    ),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stderr = '';
+  child.stderr?.on('data', (chunk) => {
+    stderr += String(chunk);
+  });
+  try {
+    const result = await new Promise<unknown>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error(`folder child did not start: ${stderr}`)), 10_000);
+      child.on('error', reject);
+      child.on('close', (code) => reject(new Error(`folder child exited ${code}: ${stderr}`)));
+      child.on('message', (message) => {
+        const received = message as { type?: string };
+        if (received.type === 'ready') {
+          clearTimeout(timer);
+          timer = setTimeout(() => reject(new Error('SOURCE_FOLDER_OWNER_WATCHDOG: owner did not settle within 1500ms')), 1_500);
+        } else if (received.type === 'result') resolve(message);
+      });
+    });
+    expect(await resources.waitForChildClose(child, 2_000)).toBe(true);
+    expect(child.exitCode).toBe(0);
+    return result;
+  } finally {
+    clearTimeout(timer);
+    await resources.close();
+  }
 }
 
 async function convergeExactQuoteIndex(work: SourceExactQuoteIndexWork): Promise<void> {
@@ -85,6 +133,90 @@ afterEach(() => {
 });
 
 describe('global SourceEvidence owner', () => {
+  it.each(
+    (['self', 'pair', 'long', 'dangling'] as const).flatMap((corruption) =>
+      (['move-into', 'move-out', 'delete'] as const).flatMap((action) => [false, true].map((organized) => ({ corruption, action, organized }))),
+    ),
+  )(
+    'rejects damaged folder ancestry without writes under a child watchdog ($corruption, $action, source $organized)',
+    async ({ corruption, action, organized }) => {
+      const { database, databasePath, sourceEvidence } = harness(process.platform);
+      const root = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'A' });
+      const child = sourceEvidence.createSourceFolder({ parentFolderId: root.folderId, displayName: 'B' });
+      const moving = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'C' });
+      let tail = child;
+      if (corruption === 'long') {
+        for (let index = 0; index < 100; index++) tail = sourceEvidence.createSourceFolder({ parentFolderId: tail.folderId, displayName: `L${index}` });
+      }
+      if (organized) {
+        const imported = await commitFileFixture(sourceEvidence, fileCommand('unchanged folder content'));
+        sourceEvidence.organizeSource({ sourceId: imported.sourceId, displayName: null, folderId: root.folderId, expectedOrganizationRevision: 1 });
+      }
+      database.exec('PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON;');
+      database.run(
+        'UPDATE se_source_folders SET parent_folder_id = ? WHERE folder_id = ?',
+        corruption === 'dangling' ? 'missing' : corruption === 'self' ? root.folderId : tail.folderId,
+        root.folderId,
+      );
+      database.exec('PRAGMA ignore_check_constraints = OFF; PRAGMA foreign_keys = ON;');
+      const snapshot = () =>
+        database
+          .all<{ name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+          .map(({ name }) => ({ name, rows: database.all(`SELECT * FROM "${name.replaceAll('"', '""')}"`) }));
+      const before = snapshot();
+      const result = await folderMutationChild(
+        databasePath,
+        action === 'delete' ? 'delete' : 'update',
+        action === 'move-into' ? moving.folderId : root.folderId,
+        action === 'move-into' ? root.folderId : null,
+      );
+      expect(result).toMatchObject({ errorCode: 'SOURCE_FOLDER_CONFLICT', eventLoopResumed: true });
+      if (corruption === 'pair' && action === 'delete' && organized) {
+        await expect(folderMutationChild(databasePath, 'descendants', root.folderId, null)).resolves.toMatchObject({
+          errorCode: null,
+          sourceIds: database.all<{ source_id: string }>('SELECT source_id FROM se_sources ORDER BY source_id').map((row) => row.source_id),
+          eventLoopResumed: true,
+        });
+        await expect(folderMutationChild(databasePath, 'http-delete', root.folderId, null)).resolves.toMatchObject({
+          errorCode: 'SOURCE_FOLDER_CONFLICT',
+          statusCode: 409,
+          subsequentReadStatusCode: 200,
+          eventLoopResumed: true,
+        });
+      }
+      expect(snapshot()).toEqual(before);
+    },
+    20_000,
+  );
+
+  it('moves and reparents a 10000-level valid folder tree without a depth cap', async () => {
+    const { database, sourceEvidence } = harness(process.platform);
+    const root = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'Root' });
+    const destination = sourceEvidence.createSourceFolder({ parentFolderId: null, displayName: 'Destination' });
+    database.transaction(() => {
+      for (let index = 0; index < 10_000; index++) {
+        database.run(
+          'INSERT INTO se_source_folders VALUES (?, ?, ?, 1, 1, 1)',
+          `deep-${index}`,
+          index === 0 ? root.folderId : `deep-${index - 1}`,
+          `Level ${index}`,
+        );
+      }
+    });
+    const imported = await commitFileFixture(sourceEvidence, fileCommand('deep folder content'));
+    sourceEvidence.organizeSource({ sourceId: imported.sourceId, displayName: null, folderId: 'deep-5000', expectedOrganizationRevision: 1 });
+    expect(
+      sourceEvidence.updateSourceFolder({ folderId: 'deep-9999', parentFolderId: destination.folderId, displayName: 'Moved', expectedFolderRevision: 1 }),
+    ).toMatchObject({ parentFolderId: destination.folderId, folderRevision: 2 });
+    expect(sourceEvidence.deleteSourceFolder({ folderId: root.folderId, expectedFolderRevision: 1 })).toEqual([
+      expect.objectContaining({ folderId: 'deep-0', parentFolderId: null, folderRevision: 2 }),
+    ]);
+    expect(sourceEvidence.listSourceFolders()).toHaveLength(10_001);
+    expect(sourceEvidence.sourceOrganization(imported.sourceId)).toMatchObject({ folderId: 'deep-5000', organizationRevision: 2 });
+    expect(sourceEvidence.inspectSource(imported.sourceId)?.latestRevision?.revisionSeq).toBe(1);
+    expect(database.all('PRAGMA foreign_key_check')).toEqual([]);
+  }, 20_000);
+
   it('reads current Source identity without loading evidence bodies or retaining pre-deletion state', async () => {
     const { repository, sourceEvidence } = harness();
     const committed = await commitFileFixture(sourceEvidence, fileCommand('Private body.'));

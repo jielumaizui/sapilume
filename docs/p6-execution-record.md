@@ -1193,3 +1193,15 @@ Windows 关联验证：8 文件 131 PASS / 0 FAIL / 0 SKIP，包含运行 Core �
 固定语料 Windows 微基准保留原始 R1/R2。R2 将 UTF-8 materialization 纳入两实现计时，30 warmup/101 samples：宽对象 P95 约 0.56→0.55ms；depth-1,000 P50 约 0.13→0.16ms、P95 约 0.21→0.19ms；depth-10,000 原栈溢出，修复后 P50 约 2.12ms、P95 约 3.95ms。合法旧输出摘要相同。该开发微基准不是正式交替候选性能门，内存是调用后采样而非真实峰值，不能据此宣称全部无退化或 Mac 性能通过；完整性能验收留待最终冻结候选。
 
 本任务 outputs：f15-regression-before.log、f15-deep-repair-before.log、f15-regression-r2.log、f15-associated-r1.log/json、f15-final-four-files.log/json、f15-typecheck.log、f15-biome-r2.log、f15-boundary.json、f15-benchmark-r1.json、f15-benchmark-r2.json。F15 代码已修复、Windows 关联功能验证通过；全量、正式性能及 Mac 待验。
+
+## 2026-10-07 全仓审核 F02：损坏文件夹层级有限步拒绝
+
+在现役 SourceEvidence values 中增加祖先链校验，当前链和拟移入父链均通过后才允许更新；删除在任何业务写入前检查当前链。visited 拒绝重复身份，缺失父记录返回原 SOURCE_FOLDER_CONFLICT，不自动断边、删除或把移出损坏环当作隐式修复。正常顶层更新复用已读取记录，不额外扫描整张文件夹表；非空父路径沿原 Map lookup，删除只按祖先查询。repository 后代 CTE 使用 UNION 去重，独立查询本身也有限步收敛；损坏判定仍由同一个 SourceEvidence owner 在 mutation 前完成。未加层级上限或新持久状态。
+
+global-source-evidence.test.ts 增加 24 个自环/二节点环/长环/悬挂父节点 × 移入/移出/删除 × 有无 Source organization 场景，全部通过现役 TestProcessResourceOwner 管理的子进程执行真实编译 owner。watchdog 从 ready（即将调用 owner）开始计 1,500ms，超时在外部终止并回收；不能由被同步循环锁住的 Vitest timer 代替。旧代码二节点环的更新和删除各明确超时，日志保留。初次标题过滤未匹配任何测试，51 SKIP 不算通过；改为匹配实际带引号的参数化身份后得到两项真实 RED。
+
+修复后核验全部业务表快照不变、事件循环重新运行；同子进程直接调用实际后代查询得到唯一 Source，真实 Fastify Source folder DELETE 返回 409/SOURCE_FOLDER_CONFLICT，随后 GET 仍为 200。10,000 层合法树的移动、删除重挂、Source/revision 身份和外键完整性通过。原文件 R1 52 PASS；最终包括投影和 HTTP 合同的 3 文件 R2 77 PASS / 0 FAIL / 0 SKIP。第一轮类型检查发现 fork 的声明不支持 windowsHide，改用现役 spawn + IPC + windowsHide 并保留相同资源 owner 后 R2 通过。Core 清洁构建、5 文件 Biome/source-quality、diff 检查通过，结束时无该 fixture 子进程残留。
+
+相邻路径复核：Cognition collectionEdgeWouldCycle 已使用递归 UNION；portable semantic 的 folder/collection 图使用 VISITING/VISITED 检查并拒绝缺失父节点，无此处无限重复缺陷，保持原样。原文件中的 darwin strategy 参数用例仍只是 Windows 上的共享策略回归，不计 Mac 实测。
+
+本任务 outputs：f02-watchdog-before-r2.log、f02-owner-r1.log/json、f02-associated-r2.log/json、f02-core-build-r2.log、f02-typecheck-r2.log、f02-biome-r2.log、f02-spawn-format.log、f02-final-source-quality.json。F02 已修复、Windows 关联验证通过；正式全量、性能与 Mac 保留最终待验边界。

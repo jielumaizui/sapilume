@@ -228,7 +228,7 @@ export abstract class SqliteSourceOrganizationRepository {
     return this.db
       .all<{ source_id: string }>(
         `WITH RECURSIVE descendants(folder_id) AS (
-         SELECT ? UNION ALL
+         SELECT ? UNION
          SELECT folder.folder_id FROM se_source_folders AS folder
          JOIN descendants AS parent ON folder.parent_folder_id = parent.folder_id
        )

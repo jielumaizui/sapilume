@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { SourceFolderRecord } from './source-evidence-contract.js';
 
 export class SourceEvidenceStateCorrupt extends Error {
   readonly code = 'SOURCE_EVIDENCE_STATE_CORRUPT';
@@ -132,6 +133,22 @@ export class SourceFolderConflict extends Error {
   constructor(detail = 'The SourceFolder changed or the requested hierarchy is invalid') {
     super(detail);
     this.name = 'SourceFolderConflict';
+  }
+}
+
+export function assertSourceFolderAncestry(
+  folderId: string | null,
+  findFolder: (id: string) => Pick<SourceFolderRecord, 'parentFolderId'> | null | undefined,
+  forbiddenFolderId: string | null = null,
+): void {
+  const visited = new Set<string>();
+  let cursor = folderId;
+  while (cursor !== null) {
+    if (cursor === forbiddenFolderId || visited.has(cursor)) throw new SourceFolderConflict('SourceFolder hierarchy cannot cycle');
+    visited.add(cursor);
+    const folder = findFolder(cursor);
+    if (folder == null) throw new SourceFolderConflict('The parent SourceFolder does not exist');
+    cursor = folder.parentFolderId;
   }
 }
 
