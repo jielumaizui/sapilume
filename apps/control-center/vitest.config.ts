@@ -8,6 +8,7 @@ export default defineConfig({
     alias: workspaceSourceAliases(new URL('../../', import.meta.url)),
   },
   test: {
+    reporters: ['default', '../../scripts/vitest-execution-reporter.mjs'],
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     coverage: {
       provider: 'v8',

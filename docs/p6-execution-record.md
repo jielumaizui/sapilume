@@ -1149,3 +1149,17 @@ Windows 关联验证：runner R6 11 PASS / 0 FAIL / 0 SKIP；真实 Vitest 超�
 Windows 关联验证：现役 Core clean build 通过，旧 fixture、Mac 测试的 JS/声明输出均不存在；生产、stable-launcher、测试、性能四个 TypeScript 配置检查通过。真实 fixture 消费测试 6/6 PASS，构建边界与 Mac 计划合同 10/10 PASS。生产 TypeScript 依赖图无 Vitest import；现役 outputClosureManifest 收集 Core 835 个输出闭包文件，无测试框架 import。新增构建合同检查防止排除文件通过其他生产 import 再进入编译图。迁移前后正文、Mac 入口/配置/执行计划的源码身份一致。格式首轮发现 import 排序，按工具修正后检查通过。
 
 证据：本任务 outputs/f08-core-build-r2.log、f08-core-typecheck.log、f08-renewal-test.log、f08-build-mac-contract.log、f08-boundary-check.json、f08-biome-r2.log。首次构建因未传锁定工具链归档被前置拒绝，补齐现役验证参数后成功，原日志保留。Mac Vitest list 被原授权保护拒绝，未绕过；此处仅静态核验 Mac 分母保持，不声称 Mac 执行通过。F08 标为已修复、关联验证通过、全量待验；全部审核项修复后再跑完整门。
+
+## 2026-10-07 全仓审核 F06：生产覆盖分母与真实执行结果
+
+现役 critical coverage 检查器从各包 TypeScript 与 coverage 配置导出运行文件，使用实际类型擦除结果区分纯类型，不另维护生产文件清单。当前清单为 1,026 个运行文件、42 个纯类型文件；首轮孤立 NodeNext 转译引入的 CommonJS 包装误计数已纠正。summary 缺项、只有 total、非生产条目、运行文件零行分母与过期执行结果均拒收，未扩大 coverage 排除范围。
+
+32 个替代归属不再以 assertionMarkers 文本放行，而是绑定测试源码摘要和具体测试身份。Vitest 复用 F05 reporter，记录真实结果、hook/加载错误与本轮 coverage 对象的摘要；Playwright 记录实际用例身份、状态、重试和错误。结果同时绑定产品 HEAD、完整源码输入摘要、平台/架构/Node、实际受测构建摘要，并确认执行期间候选未变。构建仍由原 build-with-receipt owner 核验源码与输出闭包；增加当前回执的本地副本供执行前后校验，不新增业务证明账本或调度器。不同次有效构建可保留各自输出摘要，但源码候选和平台必须一致。本地总门仅将 E2E 前移到 coverage 之前，既有分母不变，README 同步该前置关系。
+
+调用链核验发现原 Claude main 归属仅执行 bridge 函数，现增加实际启动编译后 CLI 的 usage/fail-open 用例。checkpoint test-support 的归属改为真正注册它的测试入口，并绑定 helper 摘要。两个仅由 Windows SQLite 平台策略消费的 backup/checkpoint 入口仍在生产分母内，平台选择器源码须保持经审核摘要；其他主机输出 NOT_APPLICABLE、未执行，不计为执行通过，Windows 仍必须取得真实结果。直接覆盖率与子进程覆盖方式可因平台不同而变化，因此已直接覆盖的生产文件可保留另一平台仍需的替代归属；缺失或不生成运行代码的陈旧归属仍失败。共享测试不能以 skip 充当替代执行。
+
+Windows 开发关联验证：R7 检查器/变异 runner/构建合同/总门计划 37/37 PASS；随后补入跨平台归属用例的最终 checker R8 为 11/11 PASS。Claude 包 coverage R3 42/42 PASS，真实 CLI 执行后，main.ts 的普通 0% 由实际同候选替代结果获准；真实浏览器导出用例 1/1 PASS；平台选择器 8/8 PASS；Core 四配置与 Claude 两配置 typecheck 通过。32 归属、38 证据、67 个目标在 202 个收集用例中均匹配，收集不等同执行。22 变动代码文件源码质量和 Biome 检查通过，后续 checker 变动另作关联检查。F05 的一条过长日志在原 owner 内简化，判据与输出含义不变；旧 p2-mutation-reporter 路径和 assertionMarkers 判据归零。
+
+原始 RED 保留：Claude coverage R1 的 42 项用例通过，但 reporter 在 Vitest 写 summary 之前读取文件而失败；改为从实际 coverage 对象计算摘要后 R2/R3 通过。组合小门 R5 为 36 PASS / 1 FAIL，存活变异测试未得到预期两条结果；构建结束后的单项 R6 及完整关联小门 R7 均通过，不据此断言原失败的具体原因。另保留 source-quality 首次长行失败及 stable-runtime 首次归档参数前置拒绝。没有修改正式失败历史或拼接成完整候选验收。
+
+证据仍位于本任务 outputs：f06-focused-tests-r7.log、f06-cross-platform-coverage-r8.log、f06-claude-coverage-r3.log、f06-claude-execution.json、f06-claude-summary.json、f06-e2e-reporter-r1.log、f06-e2e-execution.json、f06-real-evidence-r3.json、f06-target-match.json、f06-platform-selector.log、f06-typecheck.log、f06-source-quality-r2.log、f06-biome-final.log 及对应原始失败日志。报告带提交前 HEAD 和当时源码摘要，是开发关联证据；全部问题修复后才冻结最终产品/蓝图并执行完整 coverage、E2E、变异与其他全量门。Mac 原生未执行，F06 不据此宣称全量或跨平台验收完成。

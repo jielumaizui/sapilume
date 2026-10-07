@@ -45,6 +45,8 @@ HOME="$COLD_ROOT/home" XDG_CACHE_HOME="$COLD_ROOT/cache" "$LOCKED_NODE" scripts/
 - 修复：`node apps/core/dist/main.js repair`；卸载：`node apps/core/dist/main.js uninstall`（保留用户数据目录）。
 - 本机验收基线与 F1 输入见 `docs/f0-local-acceptance-2026-08-05.md`。
 
+覆盖率验收使用同一锁定 runner，先执行 `test:e2e`，再执行 `test:coverage`。覆盖率检查核对生产文件分母、同候选源码/平台和具体测试执行结果；被引用的浏览器测试未执行、跳过或结果过期都会失败，不能用测试文件中的断言文字代替。两步内部均走现役构建 owner，实际受测构建摘要保存在执行结果中。本地总门已按此依赖顺序执行，分母不减。
+
 本目录是 Sapilume 产品代码的独立本地 Git 仓库。架构、完整系统设计、路线图、P1-F0 Connector 详细设计和实施计划不复制到这里，其权威版本位于：
 
 `/Users/zhuwei/Desktop/sapilume系统蓝图`

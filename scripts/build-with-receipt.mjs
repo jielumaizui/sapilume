@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { outputClosureManifest } from './build-output-closure.mjs';
 
 const repositoryRoot = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const receiptPath = process.env.SAPILUME_BUILD_RECEIPT_PATH;
+export const currentBuildReceiptPath = join(repositoryRoot, 'node_modules', '.cache', 'sapilume', 'build-receipt.json');
 export const runtimeProducts = [
   { product: 'claude-code-connector', kind: 'GRAPH', entries: ['apps/claude-code-connector/dist/main.js'] },
   { product: 'cline-connector', kind: 'GRAPH', entries: ['apps/cline-connector/dist/plugin.js'] },
@@ -48,19 +49,19 @@ function digestBytes(parts) {
   return digest.digest('hex');
 }
 
-function repositoryInputsDigest() {
-  const listed = spawnSync('git', ['-C', repositoryRoot, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
+export function repositoryInputsDigest(root = repositoryRoot) {
+  const listed = spawnSync('git', ['-C', root, '-c', 'core.quotepath=false', 'ls-files', '--cached', '--others', '--exclude-standard', '-z'], {
     encoding: 'buffer',
   });
   if (listed.status !== 0) throw new Error('BUILD_RECEIPT_INPUT_ENUMERATION_FAILED');
   const paths = listed.stdout.toString('utf8').split('\0').filter(Boolean).sort();
   const parts = [];
   for (const relativePath of paths) {
-    const path = resolve(repositoryRoot, relativePath);
+    const path = resolve(root, relativePath);
     if (!existsSync(path)) continue;
     const metadata = lstatSync(path);
     const real = realpathSync(path);
-    const repositoryRelative = relative(repositoryRoot, real);
+    const repositoryRelative = relative(root, real);
     if (
       !metadata.isFile() ||
       metadata.isSymbolicLink() ||
@@ -98,6 +99,8 @@ function run() {
   if (typeof receiptPath === 'string' && existsSync(receiptPath)) {
     const receipt = JSON.parse(readFileSync(receiptPath, 'utf8'));
     if (canReuseReceipt(receipt, inputDigest)) {
+      mkdirSync(dirname(currentBuildReceiptPath), { recursive: true });
+      writeFileSync(currentBuildReceiptPath, JSON.stringify(receipt));
       process.stdout.write('SAPILUME_BUILD_RECEIPT_REUSED\n');
       return;
     }
@@ -116,20 +119,15 @@ function run() {
     if (result.status !== 0) process.exit(result.status ?? 1);
   }
 
+  const currentReceipt = { schema: 'SAPILUME_BUILD_RECEIPT_V2', inputDigest, outputs: outputReceipts() };
+  mkdirSync(dirname(currentBuildReceiptPath), { recursive: true });
+  writeFileSync(currentBuildReceiptPath, JSON.stringify(currentReceipt));
   if (typeof receiptPath === 'string') {
     if (!isAbsolute(receiptPath)) throw new Error('BUILD_RECEIPT_PATH_NOT_ABSOLUTE');
     const parent = realpathSync(dirname(receiptPath));
     if (!lstatSync(parent).isDirectory()) throw new Error('BUILD_RECEIPT_PARENT_INVALID');
     const temporary = join(parent, `.sapilume-build-receipt-${randomUUID()}`);
-    writeFileSync(
-      temporary,
-      `${JSON.stringify({
-        schema: 'SAPILUME_BUILD_RECEIPT_V2',
-        inputDigest,
-        outputs: outputReceipts(),
-      })}\n`,
-      { flag: 'wx', mode: 0o600 },
-    );
+    writeFileSync(temporary, `${JSON.stringify(currentReceipt)}\n`, { flag: 'wx', mode: 0o600 });
     renameSync(temporary, receiptPath);
   }
 }

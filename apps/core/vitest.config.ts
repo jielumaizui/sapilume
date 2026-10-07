@@ -13,7 +13,7 @@ export default defineConfig({
     // bounds shared child-process and native-addon contention without changing
     // the test denominator, per-test deadlines, retries, or assertions.
     maxWorkers: 2,
-    reporters: process.platform === 'win32' ? ['dot'] : ['default'],
+    reporters: [process.platform === 'win32' ? 'dot' : 'default', '../../scripts/vitest-execution-reporter.mjs'],
     setupFiles: ['src/test-support/isolated-agent-config.ts'],
     // Creating 20,000 native history files saturates Windows antivirus scanning.
     // Run that boundary suite separately so it cannot starve unrelated deadlines.

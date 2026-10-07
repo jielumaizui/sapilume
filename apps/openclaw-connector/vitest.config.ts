@@ -4,6 +4,7 @@ import { workspaceSourceAliases } from '../../vitest.workspace-source-aliases.js
 export default defineConfig({
   resolve: { alias: workspaceSourceAliases(new URL('../../', import.meta.url)) },
   test: {
+    reporters: ['default', '../../scripts/vitest-execution-reporter.mjs'],
     include: ['src/**/*.test.ts'],
     coverage: {
       provider: 'v8',

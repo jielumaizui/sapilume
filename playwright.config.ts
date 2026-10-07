@@ -5,7 +5,7 @@ export default defineConfig({
   testDir: './tests/e2e',
   timeout: 30_000,
   workers: 1,
-  reporter: [['list']],
+  reporter: [['list'], ['./scripts/playwright-execution-reporter.mjs']],
   use: {
     headless: true,
   },

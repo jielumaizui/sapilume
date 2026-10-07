@@ -127,7 +127,7 @@ test('preserves actual Vitest assertion, timeout and hook failure categories', (
       '--config',
       join(root, 'vitest.config.mjs'),
       '--reporter=default',
-      `--reporter=${resolve('scripts/p2-mutation-reporter.mjs')}`,
+      `--reporter=${resolve('scripts/vitest-execution-reporter.mjs')}`,
     ],
     { cwd: root, env: { ...process.env, SAPILUME_MUTATION_REPORT: reportPath }, encoding: 'utf8', timeout: 30_000, windowsHide: true },
   );

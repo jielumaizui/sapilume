@@ -3,9 +3,10 @@
     "sourceSha256": "05173d3e6c756fec504f9653d0e9bf2c9a14522747403cd456ccfc2732340647",
     "evidence": [
       {
-        "path": "apps/claude-code-connector/src/hook-main.test.ts",
-        "assertionMarkers": [
-          "expect(calls.map((call) => call.path)).toEqual(["
+        "path": "apps/claude-code-connector/src/main.test.ts",
+        "testSourceSha256": "5f0cafe4d8786d78c8cd5fe93e9325b96bdcb34357f6fb790ca48e2113916729",
+        "testNamePatterns": [
+          "executes the compiled Claude CLI and preserves usage and fail-open hook responses$"
         ]
       }
     ]
@@ -15,8 +16,12 @@
     "evidence": [
       {
         "path": "apps/codex-connector/src/hook-main.test.ts",
-        "assertionMarkers": [
-          "expect(JSON.parse(run.stdout)).toEqual({});"
+        "testSourceSha256": "40d606285f15d83e2c93da23cd99c540be0ad0e551c557e4a7e649a363fae300",
+        "testNamePatterns": [
+          "answers a valid SessionStart payload with an empty object and exit 0$",
+          "answers a valid Stop payload with an empty object and exit 0$",
+          "fails open on garbage input: empty object, exit 0, diagnostic on stderr$",
+          "fails open on an oversized payload$"
         ]
       }
     ]
@@ -26,8 +31,9 @@
     "evidence": [
       {
         "path": "tests/e2e/f2-conversation-history.spec.ts",
-        "assertionMarkers": [
-          "await expect(originalRange).toContainText('Imported', { timeout: 30_000 });"
+        "testSourceSha256": "520d89edaf3d612c02e19af7f4e56acc847c3012e7af581d5a0de0de9ffea333",
+        "testNamePatterns": [
+          "conversation history fidelity and the compressed gate are honest in the browser$"
         ]
       }
     ]
@@ -37,15 +43,16 @@
     "evidence": [
       {
         "path": "tests/e2e/p2-diagnostics.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('heading', { name: 'Check results', exact: true })).toBeVisible();"
+        "testSourceSha256": "b3ae74f3fa8d86f56c13925dc2b6846ab9b76e4f92be34152c8b432db26d619d",
+        "testNamePatterns": [
+          "runs explicit full diagnostics and previews before creating a redacted local support bundle$"
         ]
       },
       {
         "path": "tests/e2e/p4-product-maturity.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByText('Database / WAL:', { exact: false })).toBeVisible();",
-          "await expect(page.getByRole('status').filter({ hasText: 'Removed 0 expired Pack items' })).toBeVisible();"
+        "testSourceSha256": "e9da36cc2d143bf8e1ed8bfabbbd43a194b2247cc656528a06b4216b30adcb9f",
+        "testNamePatterns": [
+          "bundled help, on-demand storage, settings and neutral import work through the real Core$"
         ]
       }
     ]
@@ -55,8 +62,9 @@
     "evidence": [
       {
         "path": "tests/e2e/f2-exports.spec.ts",
-        "assertionMarkers": [
-          "await expect(result).toContainText('Export completed');"
+        "testSourceSha256": "c599620435d33df71f11ce30d07501b1c7dcc6dae511ccc64578c42b4daf695d",
+        "testNamePatterns": [
+          "preview, confirm and publish run through the browser and land on disk$"
         ]
       }
     ]
@@ -66,8 +74,9 @@
     "evidence": [
       {
         "path": "tests/e2e/p2-portable-archive.spec.ts",
-        "assertionMarkers": [
-          "await expect(panel.getByRole('heading', { name: 'Encrypted portable archive', exact: true })).toBeVisible();"
+        "testSourceSha256": "9f7941e188b1d5c34e912c2cafcecb2770c1dcd06fb3e2f0ca1d8d50a908585a",
+        "testNamePatterns": [
+          "creates one encrypted portable archive through Data & Privacy$"
         ]
       }
     ]
@@ -77,8 +86,10 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
+        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testNamePatterns": [
+          "first visit exposes and persists language choices from the bookmark step$",
+          "a fresh browser uses persisted locale, and confirmed language changes survive reload$"
         ]
       }
     ]
@@ -88,8 +99,9 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-operations.spec.ts",
-        "assertionMarkers": [
-          "await expect(activityInspector.getByText('NEEDS_ATTENTION_DISMISSED', { exact: true })).toBeVisible();"
+        "testSourceSha256": "ab3ba8a4e30d5fd422a6cfc24988830617b5ae6b06c1bc6b6566c84223a50f21",
+        "testNamePatterns": [
+          "a real connector gap flows through Core dismiss, refresh, Activity and Inspector$"
         ]
       }
     ]
@@ -99,8 +111,9 @@
     "evidence": [
       {
         "path": "tests/e2e/p2-diagnostics.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('heading', { name: 'Check results', exact: true })).toBeVisible();"
+        "testSourceSha256": "b3ae74f3fa8d86f56c13925dc2b6846ab9b76e4f92be34152c8b432db26d619d",
+        "testNamePatterns": [
+          "runs explicit full diagnostics and previews before creating a redacted local support bundle$"
         ]
       }
     ]
@@ -110,8 +123,12 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
+        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testNamePatterns": [
+          "a rejected language command does not create an optimistic local state$",
+          "rerun state, stable address and language survive a core restart$",
+          "the detected Codex is enabled by default and the toggle persists$",
+          "needs attention, diagnostics and re-detect render and work$"
         ]
       }
     ]
@@ -121,8 +138,12 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
+        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testNamePatterns": [
+          "a rejected language command does not create an optimistic local state$",
+          "rerun state, stable address and language survive a core restart$",
+          "the detected Codex is enabled by default and the toggle persists$",
+          "needs attention, diagnostics and re-detect render and work$"
         ]
       }
     ]
@@ -132,8 +153,12 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
+        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testNamePatterns": [
+          "a rejected language command does not create an optimistic local state$",
+          "rerun state, stable address and language survive a core restart$",
+          "the detected Codex is enabled by default and the toggle persists$",
+          "needs attention, diagnostics and re-detect render and work$"
         ]
       }
     ]
@@ -143,8 +168,12 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
+        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testNamePatterns": [
+          "a rejected language command does not create an optimistic local state$",
+          "rerun state, stable address and language survive a core restart$",
+          "the detected Codex is enabled by default and the toggle persists$",
+          "needs attention, diagnostics and re-detect render and work$"
         ]
       }
     ]
@@ -154,36 +183,38 @@
     "evidence": [
       {
         "path": "tests/e2e/p5-judgment-review.spec.ts",
-        "assertionMarkers": [
-          "await page.getByRole('button', { name: 'Enable proactive review' }).click();",
-          "await expect(page.getByRole('button', { name: 'Disable proactive review' })).toBeVisible();"
+        "testSourceSha256": "07738941875e339d01048f4e64d763bb1fbd370eea69d8e4849e4a5e1a3fb77f",
+        "testNamePatterns": [
+          "an exact challenge reaches a safe Workshop card, then saves an answer before finding work$"
         ]
       },
       {
         "path": "tests/e2e/p5-decision-support.spec.ts",
-        "assertionMarkers": [
-          "await page.getByRole('button', { name: 'Enable decision support', exact: true }).click();",
-          "await expect(page.getByRole('button', { name: 'Disable decision support', exact: true })).toBeVisible();"
+        "testSourceSha256": "a323ffe62baf87ff4dfc5baf9a559acb7ec16a6251ebddd8569e2b2f8da9fed9",
+        "testNamePatterns": [
+          "a real Context Pack reaches Agent handoff, then only the mounted Run Inspector confirms rendering$"
         ]
       },
       {
         "path": "tests/e2e/f1-model-profile.spec.ts",
-        "assertionMarkers": [
-          "await expect(card.getByTestId('model-profile-state')).toContainText('Active');"
+        "testSourceSha256": "7aa0c425682245ca68f78e7d825eeeb4504e2959829c2b1e83b69463a27de501",
+        "testNamePatterns": [
+          "the Embedding card verifies, grants, and activates a zero-content vector generation$"
         ]
       },
       {
         "path": "tests/e2e/p4-product-maturity.spec.ts",
-        "assertionMarkers": [
-          "await expect(warning.getByRole('spinbutton', { name: 'Storage warning threshold' })).toBeVisible();",
-          "await expect(page.getByRole('heading', { name: '\u79bb\u7ebf\u5e2e\u52a9' })).toBeVisible();"
+        "testSourceSha256": "e9da36cc2d143bf8e1ed8bfabbbd43a194b2247cc656528a06b4216b30adcb9f",
+        "testNamePatterns": [
+          "bundled help, on-demand storage, settings and neutral import work through the real Core$"
         ]
       },
       {
         "path": "tests/e2e/p6-autonomy.spec.ts",
-        "assertionMarkers": [
-          "await expect(panel.getByRole('status')).toHaveText('Choices and actual permissions were saved together.');",
-          "expect(saved).toMatchObject({"
+        "testSourceSha256": "9222df09d2c75cf973afe5b847fbddc351ba08647d4d6e5b3885ea67817ee5ab",
+        "testNamePatterns": [
+          "one explicit setup saves actual model grants and budgets, then pause retains selected validated use across reload$",
+          "public disclosure requires selecting an exact Source passage and pins its separate approval in the autonomy envelope$"
         ]
       }
     ]
@@ -193,8 +224,10 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
+        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testNamePatterns": [
+          "first visit exposes and persists language choices from the bookmark step$",
+          "a fresh browser uses persisted locale, and confirmed language changes survive reload$"
         ]
       }
     ]
@@ -204,8 +237,9 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('heading', { name: 'Agents', exact: true })).toBeVisible();"
+        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testNamePatterns": [
+          "formal routes support deep links, refresh and browser history$"
         ]
       }
     ]
@@ -215,8 +249,9 @@
     "evidence": [
       {
         "path": "tests/e2e/p2-portable-archive.spec.ts",
-        "assertionMarkers": [
-          "await expect(panel.getByRole('heading', { name: 'Encrypted portable archive', exact: true })).toBeVisible();"
+        "testSourceSha256": "9f7941e188b1d5c34e912c2cafcecb2770c1dcd06fb3e2f0ca1d8d50a908585a",
+        "testNamePatterns": [
+          "creates one encrypted portable archive through Data & Privacy$"
         ]
       }
     ]
@@ -226,8 +261,12 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-reading.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
+        "testSourceSha256": "2d8f10782ddb08f7d97dc9fb5d78709cb7dda856edf7ef0d559aa2f775674979",
+        "testNamePatterns": [
+          "a rejected language command does not create an optimistic local state$",
+          "rerun state, stable address and language survive a core restart$",
+          "the detected Codex is enabled by default and the toggle persists$",
+          "needs attention, diagnostics and re-detect render and work$"
         ]
       }
     ]
@@ -237,8 +276,9 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "assertionMarkers": [
-          "await expect(page.getByRole('heading', { name: 'Page not found', exact: true })).toBeVisible();"
+        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testNamePatterns": [
+          "formal routes support deep links, refresh and browser history$"
         ]
       }
     ]
@@ -248,8 +288,9 @@
     "evidence": [
       {
         "path": "tests/e2e/f1-model-profile.spec.ts",
-        "assertionMarkers": [
-          "await expect(card.getByTestId('model-profile-state')).toContainText('Active');"
+        "testSourceSha256": "7aa0c425682245ca68f78e7d825eeeb4504e2959829c2b1e83b69463a27de501",
+        "testNamePatterns": [
+          "the Embedding card verifies, grants, and activates a zero-content vector generation$"
         ]
       }
     ]
@@ -259,8 +300,10 @@
     "evidence": [
       {
         "path": "tests/e2e/control-center-onboarding.spec.ts",
-        "assertionMarkers": [
-          "await expectGardenHealthy(page);"
+        "testSourceSha256": "b1ddac9991209865f5313a080008da09c1aca86c1705b5dbbc67b7546aa13d5c",
+        "testNamePatterns": [
+          "first visit exposes and persists language choices from the bookmark step$",
+          "a fresh browser uses persisted locale, and confirmed language changes survive reload$"
         ]
       }
     ]
@@ -270,32 +313,55 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/sqlite/database-backup.test.ts",
-        "assertionMarkers": [
-          "expect(snapshot.get<{ bytes: number }>('SELECT length(value) AS bytes FROM sample WHERE id = 1')).toEqual({ bytes: 64 * 1024 * 1024 });",
-          "expect(workerResidentBytes.length).toBeGreaterThan(0);"
+        "testSourceSha256": "97e96b4130e9eae3dcc0e3fd6b235feac5796bcbe6c66e8d52f19f6c32e5db2b",
+        "testNamePatterns": [
+          "snapshots a live large WAL through the isolated backup owner$"
         ]
       }
-    ]
+    ],
+    "runtimePlatforms": [
+      "win32"
+    ],
+    "platformSelector": {
+      "path": "apps/core/src/composition/database-platform-policy.ts",
+      "sourceSha256": "2dbc3c61b570b50068b3768cf0f0d9b22bb0fc6a5322428e77789e2ac17996e0"
+    }
   },
   "apps/core/src/adapters/sqlite/database-checkpoint-entry.ts": {
     "sourceSha256": "20dadd750fb5c50c68e16728d5806f23fcb3cbe00bc37a17477a16f58363682b",
     "evidence": [
       {
-        "path": "apps/core/src/test-support/database-checkpoint-process-drain-cases.ts",
-        "assertionMarkers": [
-          "expect(statSync(`${path}-wal`).size).toBe(0);",
-          "expect(database.get('SELECT COUNT(*) AS count FROM payload')).toEqual({ count: 20 });"
+        "path": "apps/core/src/adapters/sqlite/database-checkpoint-process.test.ts",
+        "supportingSources": [
+          {
+            "path": "apps/core/src/test-support/database-checkpoint-process-drain-cases.ts",
+            "sourceSha256": "ad045de844c02ce9fa2f65f3bd9f3c984e06c8476a63a365c85bddd64b060f37"
+          }
+        ],
+        "testSourceSha256": "a3a7295f417c8b840efa22467d627939d51bdc1fa19404d44f91f3773b18752d",
+        "testNamePatterns": [
+          "drain settles a deferred small write before authorizing close$",
+          "keeps writes fenced after a failed drain and permits an idempotent retry$",
+          "does not respawn a child from retained WAL file size without a new write generation$"
         ]
       }
-    ]
+    ],
+    "runtimePlatforms": [
+      "win32"
+    ],
+    "platformSelector": {
+      "path": "apps/core/src/composition/database-platform-policy.ts",
+      "sourceSha256": "2dbc3c61b570b50068b3768cf0f0d9b22bb0fc6a5322428e77789e2ac17996e0"
+    }
   },
   "apps/core/src/adapters/sqlite/database-integrity-entry.ts": {
     "sourceSha256": "c82ed31af6d1acc2d87cdc8d15e6fcec3d71acc386f52b01d7f1af668e7a706f",
     "evidence": [
       {
         "path": "apps/core/src/adapters/sqlite/database-integrity.test.ts",
-        "assertionMarkers": [
-          "expect(await databaseFileIntegrityOk(path, options())).toBe(true);"
+        "testSourceSha256": "08794e82f5959aaca7af79dc44c49849a6dce6b29ccdf06ad6db28b00d9e4e0c",
+        "testNamePatterns": [
+          "validates a SQLite file outside the Core event loop$"
         ]
       }
     ]
@@ -305,14 +371,16 @@
     "evidence": [
       {
         "path": "apps/core/src/composition/package-candidate-attestation.test.ts",
-        "assertionMarkers": [
-          "expect(attested).toMatchObject({ phase: 'ATTEST', restoreEpoch: 5, migration: null, uiSmoke: { health: 'PASSED', ui: 'PASSED' } });"
+        "testSourceSha256": "a5bce3285eafbd532023ac442552161d0f12914f79a4cb31591a1a5830e2ff80",
+        "testNamePatterns": [
+          "runs the package new-build process exactly once for MIGRATE and once for read-only ATTEST$"
         ]
       },
       {
         "path": "apps/core/src/composition/package-candidate-permission-adverse.test.ts",
-        "assertionMarkers": [
-          "addon: 'ERR_DLOPEN_DISABLED',"
+        "testSourceSha256": "c86cdc19e4217744b0fb1240ee34a89f51132b4ec7008672fd1a9333dfa56eec",
+        "testNamePatterns": [
+          "actually denies profile/service reads, root-external writes, spawn, worker, addon, links, inherited secrets and extra FDs$"
         ]
       }
     ]
@@ -322,8 +390,9 @@
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
-        "assertionMarkers": [
-          "expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });"
+        "testSourceSha256": "e48285c931de4e76df1b39a7cfde1c9791402025ab9516359c81fa2005f6c89d",
+        "testNamePatterns": [
+          "holds the lifecycle baton while importing the active Core and releases it on exit$"
         ]
       }
     ]
@@ -333,8 +402,9 @@
     "evidence": [
       {
         "path": "apps/core/src/composition/stable-launcher-bundle.integration.test.ts",
-        "assertionMarkers": [
-          "expect({ status: result.status, stderr: result.stderr }).toEqual({ status: 0, stderr: '' });"
+        "testSourceSha256": "e48285c931de4e76df1b39a7cfde1c9791402025ab9516359c81fa2005f6c89d",
+        "testNamePatterns": [
+          "holds the lifecycle baton while importing the active Core and releases it on exit$"
         ]
       }
     ]
@@ -344,10 +414,9 @@
     "evidence": [
       {
         "path": "apps/core/src/modules/context/worker/context-worker-selection.test.ts",
-        "assertionMarkers": [
-          "expect(selection).toMatchObject({",
-          "expect(baseline.candidateRefs).toEqual(selection.candidateRefs);",
-          "expect(candidate.candidateRefs).toEqual(selection.candidateRefs);"
+        "testSourceSha256": "f676b00238b6e382c3e355a1ec4242f379e46c15319ab4e63e52a9bea6a86ec2",
+        "testNamePatterns": [
+          "runs the compiled production entry against the same WAL database in readonly mode$"
         ]
       }
     ]
@@ -357,9 +426,9 @@
     "evidence": [
       {
         "path": "apps/core/src/modules/source-evidence/office-file-import.test.ts",
-        "assertionMarkers": [
-          "expect(committed.outcome).toBe('COMMITTED');",
-          "expect(locatorRows(database)).toHaveLength(5);"
+        "testSourceSha256": "22b73285c9d61097e5b765dbcfc4e02173c5d6d6d9b8dc1bdb81917b02875381",
+        "testNamePatterns": [
+          "parses through the real worker child and its staged temp files$"
         ]
       }
     ]
@@ -369,8 +438,9 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-bootstrap.test.ts",
-        "assertionMarkers": [
-          "expect(JSON.parse(context.getString(reply.value))).toEqual({ code: 'INVALID_OUTPUT' });"
+        "testSourceSha256": "8d74010d9d1b262fde57e77e5b3d08a5c79eae9276806081d74e4279924a72f3",
+        "testNamePatterns": [
+          "rejects an oversized serialization inside the actual guest before returning it to the host$"
         ]
       }
     ]
@@ -380,10 +450,12 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
-        "assertionMarkers": [
-          "expect(first.outputJson).toBe(second.outputJson);",
-          "expect(result).toMatchObject({ status: 'COMPLETED', outputJson: JSON.stringify(Array(8).fill('undefined')) });",
-          "expect(boundedChildProcessUnconfirmedPids()).toEqual([]);"
+        "testSourceSha256": "b0f3b763ba2752297e90be415dc9ce1df834ed1d8de6ee8670f192c742184523",
+        "testNamePatterns": [
+          "computes nested typed JSON and repeats fixed clock/random deterministically$",
+          "exposes no process, IO, module loader, callback or network capability$",
+          "interrupts guest work within its two-second deadline before the parent hard stop$",
+          "owns one child, cancels in flight and quiesces before admitting any further work$"
         ]
       }
     ]
@@ -393,10 +465,11 @@
     "evidence": [
       {
         "path": "apps/core/src/adapters/capability-runtime/quickjs-runtime.test.ts",
-        "assertionMarkers": [
-          "expect(first.status).toBe('COMPLETED');",
-          "expect(await pending).toMatchObject({ status: 'FAILED', code: 'CANCELLED' });",
-          "expect(boundedChildProcessUnconfirmedPids()).toEqual([]);"
+        "testSourceSha256": "b0f3b763ba2752297e90be415dc9ce1df834ed1d8de6ee8670f192c742184523",
+        "testNamePatterns": [
+          "computes nested typed JSON and repeats fixed clock/random deterministically$",
+          "owns one child, cancels in flight and quiesces before admitting any further work$",
+          "interrupts guest work within its two-second deadline before the parent hard stop$"
         ]
       }
     ]

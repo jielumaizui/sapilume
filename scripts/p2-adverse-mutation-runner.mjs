@@ -82,7 +82,7 @@ function runSuite(root, mutation) {
       'vitest',
       'run',
       '--reporter=default',
-      `--reporter=${resolve(root, 'scripts/p2-mutation-reporter.mjs')}`,
+      `--reporter=${resolve(root, 'scripts/vitest-execution-reporter.mjs')}`,
       ...(mutation.coverage === true ? ['--coverage'] : []),
       ...(mutation.suite === null ? [] : [mutation.suite]),
       ...(mutation.testNamePattern === undefined ? [] : ['--testNamePattern', mutation.testNamePattern]),
@@ -416,9 +416,8 @@ function runMutationGate(mutations, buildPackages) {
   }
   if (primaryFailure !== undefined) throw primaryFailure;
 
-  console.log(
-    `P2 adverse mutation gate: PASS (${mutations.filter((mutation) => mutation.expectedFailureKind !== 'COVERAGE_THRESHOLD').length} behavior mutations killed, ${mutations.filter((mutation) => mutation.expectedFailureKind === 'COVERAGE_THRESHOLD').length} coverage policies rejected)`,
-  );
+  const policyCount = mutations.filter((mutation) => mutation.expectedFailureKind === 'COVERAGE_THRESHOLD').length;
+  console.log(`P2 adverse mutation gate: PASS (${mutations.length - policyCount} behavior mutations killed, ${policyCount} coverage policies rejected)`);
 }
 
 export function runP2AdverseMutationGate(mutations) {
