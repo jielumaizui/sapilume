@@ -235,14 +235,14 @@ function createModelCredentialCleanup(
 function createConnectorCaptureWork(
   sourceEvidence: SourceEvidence,
   agentGateway: LocalAgentGateway,
-  durableRetryPolicy: BoundedRetryPolicy,
+  retryPolicy: BoundedRetryPolicy,
   supportProjection: ActivitySupportProjection,
   onFailure: () => void,
 ): SourceConnectorCaptureWork {
   return new SourceConnectorCaptureWork({
     capture: sourceEvidence.connectorCapture,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
-    retryPolicy: durableRetryPolicy,
+    retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     terminalReceiptRetentionMs: config.inboxTerminalReceiptRetentionMs.value,
     onTerminalFailure: (failure) => {
@@ -260,7 +260,7 @@ function createConnectorCaptureWork(
 }
 
 export function buildCoreStack(deps: CoreStackDeps): CoreStack {
-  const { database, readModelPublication } = deps;
+  const { database, readModelPublication, directoryFileRead: fileRead } = deps;
   const contextRepository = new SqliteContextRepository(database);
   contextRepository.recoverInterruptedModelCalls(Date.now());
   const installations = new SqliteInstallationRepository(database);
@@ -279,7 +279,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   const officeParsePool = createOfficeParseWorkerPool(deps.requestedDataDir);
   const sourceEvidence = new SourceEvidence(sourceEvidenceRepository, dataLifecycle, configurationStore, officeParsePool);
   const sourceIngestion = buildSourceIngestion({ database, sourceEvidence, dataLifecycle, cognition: () => cognition });
-  const durableRetryPolicy = new BoundedRetryPolicy({
+  const retryPolicy = new BoundedRetryPolicy({
     maxAttempts: config.durableWorkMaxAttempts.value,
     baseDelayMs: config.durableWorkBaseDelayMs.value,
     jitterRatio: config.durableWorkJitterRatio.value,
@@ -294,7 +294,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
   });
   const sourceExactQuoteIndex = createSourceExactQuoteOwner({
     composition: sourcePersistence.exactQuoteIndex,
-    retryPolicy: durableRetryPolicy,
+    retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     supportProjection,
     onTerminalFailure: failureProjection.exactQuote,
@@ -313,13 +313,13 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     embeddingAdapterFactory,
     rerankerAdapterFactory,
   } = buildRemoteModelAdapterFactories(deps.modelTransport, configurationCatalog);
-  const modelCredentialCleanup = createModelCredentialCleanup(modelProfileRepository, deps.credentials, durableRetryPolicy, needsAttention);
+  const modelCredentialCleanup = createModelCredentialCleanup(modelProfileRepository, deps.credentials, retryPolicy, needsAttention);
   // Rebuildable Support FTS; its late-bound projection source is Cognition.
   const lexicalStore = new SqliteCognitionLexicalStore(database);
   const lexicalIndex: CognitionLexicalIndex = new CognitionLexicalIndex({
     store: lexicalStore,
     projectionSource: (): CognitionLexicalProjectionPort => cognition,
-    retryPolicy: durableRetryPolicy,
+    retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     onTerminalFailure: cognitionFailures.lexical,
   });
@@ -386,7 +386,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userId: () => userControl.getState().userId,
     judgmentStandardFormation: () => p5Settings.read(),
     evidenceWaitMaxMs: () => COGNITION_EVIDENCE_WAIT_MAX_MS,
-    retryPolicy: durableRetryPolicy,
+    retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     onTerminalFailure: cognitionFailures.operation,
   });
@@ -398,7 +398,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userControl,
     credentials: deps.credentials,
     adapterFactory: embeddingAdapterFactory,
-    retryPolicy: durableRetryPolicy,
+    retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     supportProjection,
   });
@@ -426,7 +426,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     sourceEvidence,
     activitySupport: supportProjection,
   });
-  const sourceDirectorySync = buildSourceDirectorySync({ database, dataLifecycle, sourceEvidence, sourceDeletionCommands, retryPolicy: durableRetryPolicy });
+  const sourceDirectorySync = buildSourceDirectorySync({ database, dataLifecycle, sourceEvidence, sourceDeletionCommands, retryPolicy, fileRead });
   const cliProcesses = new CliProcessRunner();
   const history = buildConversationHistoryStack({
     readerCancellationSettlementMs: deps.readerCancellationSettlementMs,
@@ -442,7 +442,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     clineHistorySource: deps.clineHistorySource,
     openClawHistorySource: deps.openClawHistorySource,
     drain: (input) => agentGateway.drainClaimedInboxEvent(input),
-    retryPolicy: durableRetryPolicy,
+    retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
     inboxLimits: {
       maxPendingEvents: config.inboxMaxPendingEvents.value,
@@ -611,7 +611,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     userId: () => userControl.getState().userId,
     ownerGenerations: () => dataLifecycle.ownerGenerations(),
     needsAttention,
-    retryPolicy: durableRetryPolicy,
+    retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,
   });
   prepareOwnerWork({
@@ -622,7 +622,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     context,
     evolution,
     sourceEvidence,
-    retryPolicy: durableRetryPolicy,
+    retryPolicy,
     supportProjection,
     failureProjection,
     sourceExactQuoteIndex,
@@ -634,7 +634,7 @@ export function buildCoreStack(deps: CoreStackDeps): CoreStack {
     externalEvidenceSearchWork,
     cognitionVectorGeneration,
   });
-  const captureWork = createConnectorCaptureWork(sourceEvidence, agentGateway, durableRetryPolicy, supportProjection, failureProjection.connector);
+  const captureWork = createConnectorCaptureWork(sourceEvidence, agentGateway, retryPolicy, supportProjection, failureProjection.connector);
   const { ownerWorkRegistry, durableWorkRunner } = buildOwnerWorkRunner({
     nativeCapabilityRequests: capabilities.nativeCapabilities.requests,
     captureWork,

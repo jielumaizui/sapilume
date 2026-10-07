@@ -38,7 +38,7 @@ import { coreStackServerOptions } from './control-center-stack-binding.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import { rotateCoreLogs } from './core-log-rotation.js';
 import { type CoreRuntimePlatformPolicy, coreRuntimePlatformPolicyFor } from './core-runtime-platform-policy.js';
-import { buildCoreStack, CoreStackStartupFailure, type CoreStack } from './core-stack.js';
+import { buildCoreStack, type CoreStack, CoreStackStartupFailure } from './core-stack.js';
 import { ensureOwnedBootstrapCredential, requireOwnedBootstrapCredential } from './credential-ownership.js';
 import { sweepExportStagingDirectories } from './export-composer.js';
 import { enforceOwnerOnlyUmask } from './fs-target-discipline.js';
@@ -126,6 +126,7 @@ function createCoreStackBuilder(input: {
     buildCoreStack({
       database,
       portableArchivePlatformPolicy: input.runtimePlatformPolicy.portableArchive,
+      directoryFileRead: input.runtimePlatformPolicy.createDirectoryFileRead(database),
       readModelPublication: input.runtimePlatformPolicy.readModelPublication,
       createLifecycle: input.runtimePlatformPolicy.createStackLifecycle,
       readerCancellationSettlementMs: input.runtimePlatformPolicy.readerCancellationSettlementMs,

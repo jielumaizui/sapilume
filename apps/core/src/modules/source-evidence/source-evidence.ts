@@ -182,8 +182,8 @@ export class SourceEvidence {
   async prepareFileIngestion(rawCommand: IngestFileCommand): Promise<PreparedFileIngestion> {
     const prepared = await this.fileCommits.prepare(rawCommand);
     // Boundary/hash preparation is intentionally outside the owner commit;
-    // enter a timer turn before the bounded SQLite transaction begins.
-    await scheduler.wait(0);
+    // yield to the event loop before the bounded SQLite transaction begins.
+    await scheduler.yield();
     return prepared;
   }
 

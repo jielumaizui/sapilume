@@ -1,15 +1,17 @@
-import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { WINDOWS_CLI_CANCELLATION_SETTLEMENT_MAX_MS } from '../adapters/agent-connector/cli-process-runner.js';
+import type { SqliteDatabase } from '../adapters/sqlite/database.js';
 import { requireWindowsSqliteCheckpointPort } from '../adapters/sqlite/windows-sqlite-database.js';
+import type { DirectoryFileReadPort } from '../modules/source-evidence/source-directory-contract.js';
+import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
+import type { CoreStack } from './core-stack.js';
+import type { CoreStackLifecycleFactory, CoreStackLifecycleFactoryInput } from './core-stack-contract.js';
+import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import { baselineDatabasePlatformPolicy, type DatabasePlatformPolicy, windowsDatabasePlatformPolicy } from './database-platform-policy.js';
 import {
   baselineDatabaseSwitchPlatformPolicy,
   type DatabaseSwitchPlatformPolicy,
   windowsDatabaseSwitchPlatformPolicy,
 } from './database-switch-platform-policy.js';
-import type { CoreStack } from './core-stack.js';
-import type { CoreStackLifecycleFactory, CoreStackLifecycleFactoryInput } from './core-stack-contract.js';
-import { createCoreStackLifecycle } from './core-stack-lifecycle.js';
 import {
   baselinePortableArchivePlatformPolicy,
   type PortableArchivePlatformPolicy,
@@ -34,6 +36,7 @@ export interface CoreRuntimePlatformPolicy {
   readonly portableArchive: PortableArchivePlatformPolicy;
   readonly readModelPublication: ReadModelPublicationStrategy;
   readonly createStackLifecycle: CoreStackLifecycleFactory;
+  createDirectoryFileRead(database: SqliteDatabase): DirectoryFileReadPort;
   readonly readerCancellationSettlementMs?: number | undefined;
   startDatabasePublication(database: SqliteDatabase): void;
   createComposition(input: CoreRuntimeCompositionInput): CoreRuntimeComposition;
@@ -89,6 +92,7 @@ export const baselineCoreRuntimePlatformPolicy: CoreRuntimePlatformPolicy = Obje
   portableArchive: baselinePortableArchivePlatformPolicy,
   readModelPublication: baselineReadModelPublication,
   createStackLifecycle: createCoreStackLifecycle,
+  createDirectoryFileRead: () => ({ read: readDirectoryFileAtCut }),
   startDatabasePublication: (database: SqliteDatabase) => database.checkpointWriteAheadLog(),
   createComposition: (input: CoreRuntimeCompositionInput) => new BaselineCoreRuntimeComposition(input),
   retireUncomposedStartup: retireBaselineUncomposedStartup,
@@ -103,6 +107,15 @@ export const windowsCoreRuntimePlatformPolicy: CoreRuntimePlatformPolicy = Objec
   readModelPublication: windowsReadModelPublication,
   createStackLifecycle: (input: CoreStackLifecycleFactoryInput) =>
     createWindowsCoreStackLifecycle({ ...input, database: requireWindowsSqliteCheckpointPort(input.database) }),
+  createDirectoryFileRead: (database: SqliteDatabase): DirectoryFileReadPort => {
+    const checkpoint = requireWindowsSqliteCheckpointPort(database);
+    return {
+      read: async (request) => {
+        await checkpoint.waitForActiveWriteAheadLogCheckpoint(request.signal);
+        return readDirectoryFileAtCut(request);
+      },
+    };
+  },
   startDatabasePublication: (database: SqliteDatabase) => requireWindowsSqliteCheckpointPort(database).enableAutomaticWriteAheadLogCheckpoints(),
   createComposition: (input: CoreRuntimeCompositionInput) => new WindowsCoreRuntimeComposition(input),
   retireUncomposedStartup: (database: SqliteDatabase, serialization: SerializationOwner, stack: CoreStack | null) =>

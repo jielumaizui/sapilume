@@ -722,7 +722,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(database).not.toContain('synchronous = OFF');
     expect(windowsDatabase).toContain('export class WindowsSqliteDatabase extends SqliteDatabase');
     expect(windowsDatabase).toContain('enableAutomaticWriteAheadLogCheckpoints(): void');
-    expect(windowsDatabase).toContain('async waitForWriteAheadLogCheckpoint(): Promise<void>');
+    expect(windowsDatabase).toContain('async waitForWriteAheadLogCheckpoint(signal?: AbortSignal): Promise<void>');
     expect(windowsDatabase).toContain('async drainWriteAheadLogCheckpoint(): Promise<void>');
     expect(windowsDatabase).toContain('initializeTransientScratchDatabaseDriver(driver, input)');
     expect(windowsDatabase).toContain("driver.pragma('synchronous = OFF')");
@@ -787,7 +787,7 @@ describe('P2-06 platform-service ownership boundary', () => {
     expect(readModelStack).toContain('new CognitionHiveReadModel(input.database, input.publication.hiveCellWrite)');
     expect(readModelStack).toContain('maintenance: new ReadModelMaintenance({');
     expect(readModelStack).toContain('receiptBatchLimits: input.publication.receiptBatchLimits');
-    expect(coreStack).toContain('const { database, readModelPublication } = deps;');
+    expect(coreStack).toContain('const { database, readModelPublication, directoryFileRead: fileRead } = deps;');
     expect(coreStack).toContain('publication: readModelPublication,');
     expect(coreStack).toContain('const readModelStore = new ReadModelStore(database);');
     expect(coreStack).toContain('processes: cliProcesses,');

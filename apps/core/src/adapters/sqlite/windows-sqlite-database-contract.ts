@@ -3,7 +3,8 @@ import type { WindowsSqliteReservedBackupTarget } from './windows-sqlite-backup-
 export interface WindowsSqliteCheckpointPort {
   readonly isOpen: boolean;
   enableAutomaticWriteAheadLogCheckpoints(): void;
-  waitForWriteAheadLogCheckpoint(): Promise<void>;
+  waitForWriteAheadLogCheckpoint(signal?: AbortSignal): Promise<void>;
+  waitForActiveWriteAheadLogCheckpoint(signal: AbortSignal): Promise<void>;
   drainWriteAheadLogCheckpoint(): Promise<void>;
   close(): void;
   closeRetiredWriteAheadLog(): WindowsClosedWriteAheadLogReceipt;

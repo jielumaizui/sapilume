@@ -1,12 +1,16 @@
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, toNamespacedPath } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, expect, it, vi } from 'vitest';
-import { type DatabaseCheckpointResult, parseDatabaseCheckpointResult } from '../adapters/sqlite/database-checkpoint-process.js';
+import {
+  checkpointDatabaseFileOnWindows,
+  type DatabaseCheckpointResult,
+  parseDatabaseCheckpointResult,
+} from '../adapters/sqlite/database-checkpoint-process.js';
 import { WindowsDatabaseChildUnreapedError } from '../adapters/sqlite/database-child-process-supervisor.js';
 import { WindowsSqliteDatabase } from '../adapters/sqlite/windows-sqlite-database.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 const fixtureDirectories = new Set<string>();
 const fixtureDatabases = new Set<{ close(): void; readonly open?: boolean; readonly isOpen?: boolean }>();
@@ -57,6 +61,88 @@ async function expectCheckpointBurstFailure(operation: Promise<void>, expectedFa
   expect((failure as AggregateError).message).toContain('SQLITE_CHECKPOINT_BURST_EXHAUSTED:');
   expect((failure as AggregateError).errors).toEqual(expectedFailures);
 }
+
+it.runIf(process.platform === 'win32').each(['complete', 'cancel'] as const)(
+  'lets a directory writer %s an active checkpoint wait without losing the child or late writes',
+  async (mode) => {
+    const directory = mkdtempSync(join(tmpdir(), 'sapilume-directory-checkpoint-wait-'));
+    fixtureDirectories.add(directory);
+    const path = join(directory, 'writer.db');
+    const driver = new Database(toNamespacedPath(path));
+    fixtureDatabases.add(driver);
+    const started = deferred<void>();
+    const release = deferred<void>();
+    let passiveCalls = 0;
+    const checkpoint = vi.fn(async (source: string, timeout: number, kind: 'PASSIVE' | 'TRUNCATE') => {
+      const result = await checkpointDatabaseFileOnWindows(source, timeout, kind);
+      if (kind === 'PASSIVE' && ++passiveCalls === 1) {
+        started.resolve();
+        await release.promise;
+      }
+      return result;
+    });
+    const database = new WindowsSqliteDatabase(driver, { checkpointFile: checkpoint });
+    fixtureDatabases.delete(driver);
+    fixtureDatabases.add(database);
+    const controller = new AbortController();
+    const failures: unknown[] = [];
+    let forcedOutcome: Promise<unknown> = Promise.resolve(null);
+    try {
+      database.enableWriteAheadLog();
+      database.exec('CREATE TABLE payload (id INTEGER PRIMARY KEY)');
+      database.checkpointWriteAheadLog();
+      database.enableAutomaticWriteAheadLogCheckpoints();
+      database.run('INSERT INTO payload VALUES (1)');
+      await database.waitForActiveWriteAheadLogCheckpoint(controller.signal);
+      expect(checkpoint).not.toHaveBeenCalled();
+      forcedOutcome = database.waitForWriteAheadLogCheckpoint().then(
+        () => null,
+        (error: unknown) => error,
+      );
+      await started.promise;
+      database.run('INSERT INTO payload VALUES (2)');
+      let settled = false;
+      const waiting = database.waitForActiveWriteAheadLogCheckpoint(controller.signal);
+      void waiting.then(
+        () => {
+          settled = true;
+        },
+        () => {
+          settled = true;
+        },
+      );
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(settled).toBe(false);
+      if (mode === 'cancel') {
+        controller.abort();
+        await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+        expect(passiveCalls).toBe(1);
+        expect(database.get('SELECT COUNT(*) AS count FROM payload')).toEqual({ count: 2 });
+      }
+      release.resolve();
+      if (mode === 'complete') await waiting;
+      await database.waitForWriteAheadLogCheckpoint();
+      expect(passiveCalls).toBe(2);
+      const snapshotPath = join(directory, 'checkpointed.db');
+      copyFileSync(path, snapshotPath);
+      const snapshot = new Database(toNamespacedPath(snapshotPath), { readonly: true, fileMustExist: true });
+      fixtureDatabases.add(snapshot);
+      expect(snapshot.prepare('SELECT id FROM payload ORDER BY id').all()).toEqual([{ id: 1 }, { id: 2 }]);
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      release.resolve();
+      const forcedFailure = await forcedOutcome;
+      if (forcedFailure !== null) failures.push(forcedFailure);
+      try {
+        await database.drainWriteAheadLogCheckpoint();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length !== 0) throw new AggregateError(failures, 'directory checkpoint wait and cleanup failed');
+  },
+);
 
 it.runIf(process.platform === 'win32')('rolls back an explicit async transaction and fences its continuation until settlement', async () => {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-wal-checkpoint-async-transaction-'));

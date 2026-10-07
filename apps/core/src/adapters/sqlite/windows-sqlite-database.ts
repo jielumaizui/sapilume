@@ -15,8 +15,8 @@ import {
   validateTransientScratchDatabaseInput,
 } from './database.js';
 import { backupDatabaseFileOnWindows } from './database-backup-process.js';
-import { checkpointDatabaseFileOnWindows, databaseCheckpointComplete } from './database-checkpoint-process.js';
 import { WindowsCheckpointBurst } from './database-checkpoint-burst.js';
+import { checkpointDatabaseFileOnWindows, databaseCheckpointComplete } from './database-checkpoint-process.js';
 import { WindowsCheckpointPublication } from './database-checkpoint-publication.js';
 import { WindowsDatabaseChildUnreapedError } from './database-child-process-supervisor.js';
 import {
@@ -231,11 +231,20 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
     if (this.writeGeneration > this.checkpointedWriteGeneration) this.registerCheckpointPublication(this.writeGeneration);
   }
 
-  async waitForWriteAheadLogCheckpoint(): Promise<void> {
+  /** A sustained importer leaves the active child a quiet cut without blocking the event loop. */
+  async waitForActiveWriteAheadLogCheckpoint(signal: AbortSignal): Promise<void> {
     this.assertNoTransactionBarrier();
+    signal.throwIfAborted();
+    if (this.checkpointBurstGeneration !== undefined) await this.waitForWriteAheadLogCheckpoint(signal);
+  }
+
+  async waitForWriteAheadLogCheckpoint(signal?: AbortSignal): Promise<void> {
+    this.assertNoTransactionBarrier();
+    signal?.throwIfAborted();
     const targetGeneration = this.writeGeneration;
     if (this.checkpointedWriteGeneration < targetGeneration) this.forceCheckpointThrough(targetGeneration);
     for (;;) {
+      signal?.throwIfAborted();
       const failure = this.checkpointFailure;
       if (failure !== undefined && !this.checkpointRecoveryActive) {
         if (!failure.observed) {
@@ -249,7 +258,7 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
       if (this.checkpointedWriteGeneration >= targetGeneration && this.checkpointFailure === undefined) return;
       const checkpoint = this.checkpoint;
       if (checkpoint !== undefined) {
-        await this.waitForCheckpointProgress(checkpoint);
+        await this.waitForCheckpointProgress(checkpoint, signal);
         continue;
       }
       this.ensureCheckpointPublication();
@@ -697,16 +706,21 @@ export class WindowsSqliteDatabase extends SqliteDatabase implements WindowsSqli
     this.ensureCheckpointPublication();
   }
 
-  private waitForCheckpointProgress(checkpoint: Promise<void>): Promise<void> {
-    return new Promise((resolve) => {
+  private waitForCheckpointProgress(checkpoint: Promise<void>, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
       let settled = false;
-      const finish = (): void => {
+      const finish = (error?: unknown): void => {
         if (settled) return;
         settled = true;
         this.checkpointProgressWaiters.delete(finish);
-        resolve();
+        signal?.removeEventListener('abort', abort);
+        if (error === undefined) resolve();
+        else reject(error);
       };
+      const abort = (): void => finish(signal?.reason);
+      if (signal?.aborted) return abort();
       this.checkpointProgressWaiters.add(finish);
+      signal?.addEventListener('abort', abort, { once: true });
       void checkpoint.then(finish);
     });
   }
@@ -721,6 +735,7 @@ export function requireWindowsSqliteCheckpointPort(database: SqliteDatabase): Wi
   if (
     typeof candidate.enableAutomaticWriteAheadLogCheckpoints !== 'function' ||
     typeof candidate.waitForWriteAheadLogCheckpoint !== 'function' ||
+    typeof candidate.waitForActiveWriteAheadLogCheckpoint !== 'function' ||
     typeof candidate.drainWriteAheadLogCheckpoint !== 'function' ||
     typeof candidate.closeRetiredWriteAheadLog !== 'function'
   ) {

@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { SqliteDataLifecycleRepository } from '../src/adapters/sqlite/data-lifecycle-repository.js';
-import { openDatabase } from '../src/composition/database-platform-policy.js';
 import { runMigrations } from '../src/adapters/sqlite/migrations.js';
-import { SourceExactQuoteIndexWork } from '../src/modules/source-evidence/source-exact-quote-index-work.js';
+import { openDatabase } from '../src/composition/database-platform-policy.js';
 import { defaultMigrationsDir } from '../src/composition/paths.js';
-import { createSourceExactQuoteIndexComposition } from '../src/composition/source-exact-quote-index-composition.js';
 import { createSourceEvidencePersistenceComposition } from '../src/composition/source-evidence-persistence-composition.js';
+import { createSourceExactQuoteIndexComposition } from '../src/composition/source-exact-quote-index-composition.js';
 import { DataLifecycle } from '../src/modules/data-lifecycle/data-lifecycle.js';
 import { SourceEvidence } from '../src/modules/source-evidence/source-evidence.js';
 import type { SourceFileImportCommit } from '../src/modules/source-evidence/source-evidence-contract.js';
+import { SourceExactQuoteIndexWork } from '../src/modules/source-evidence/source-exact-quote-index-work.js';
+import { NeedsAttention } from '../src/support/needs-attention.js';
 import { CognitionHiveReadModel } from '../src/support/read-models/cognition-hive-read-model.js';
 import { CognitionMocReadModel } from '../src/support/read-models/cognition-moc-read-model.js';
 import { CognitionWorkshopReadModel } from '../src/support/read-models/cognition-workshop-read-model.js';
@@ -17,7 +18,6 @@ import { GardenSummaryReadModel } from '../src/support/read-models/garden-summar
 import { ReadModelMaintenance } from '../src/support/read-models/read-model-maintenance.js';
 import { ReadModelStore } from '../src/support/read-models/read-model-store.js';
 import { SourceLibraryReadModel } from '../src/support/read-models/source-library-read-model.js';
-import { NeedsAttention } from '../src/support/needs-attention.js';
 
 const SOURCE_OWNER_TABLES = [
   ['se_sources', 'source_id'],
@@ -87,6 +87,9 @@ export async function buildCanonicalSourceCorpus(
           if (batchStart + offset === 0) quoteSource = committed;
         }
       });
+      // Fixture preparation has no running Core publication owner. Settle its
+      // WAL at the existing batch cut, outside every measured performance stage.
+      database.checkpointWriteAheadLog();
     }
     if (database.get<{ count: number }>('SELECT COUNT(*) AS count FROM se_sources')?.count !== count) {
       throw new Error('canonical Source performance corpus is incomplete');
@@ -132,6 +135,7 @@ export async function convergeCanonicalSourceDerivation(dataDir: string, target:
       const claim = owner.claimDue(Date.now(), 1)[0];
       if (claim === undefined) return;
       await owner.executeClaim(claim, signal);
+      database.checkpointWriteAheadLog();
     }
     throw new Error('SOURCE_PERFORMANCE_DERIVATION_DID_NOT_CONVERGE');
   } finally {

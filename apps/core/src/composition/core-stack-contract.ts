@@ -1,21 +1,21 @@
 import type { ClaudeCodeAgentAdapter } from '../adapters/claude-code/claude-code-agent-adapter.js';
-import type { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
-import type { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
-import type { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
-import type { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
-import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
 import type { ClaudeCodeHistorySource } from '../adapters/claude-code/claude-code-conversation-history-reader.js';
 import type { ClaudeCodeHookProbe, ClaudeCodeInstallationProbe } from '../adapters/claude-code/claude-code-observation.js';
+import type { ClineAgentAdapter } from '../adapters/cline/cline-agent-adapter.js';
 import type { ClineHistorySource } from '../adapters/cline/cline-conversation-history-reader.js';
 import type { ClineInstallationProbe, ClinePluginProbe } from '../adapters/cline/cline-observation.js';
+import type { CodexAgentAdapter } from '../adapters/codex/codex-agent-adapter.js';
 import type { CodexHistorySource } from '../adapters/codex/codex-conversation-history-reader.js';
 import type { CodexInstallationProbe, CodexPluginProbe } from '../adapters/codex/codex-observation.js';
 import type { ModelTransport } from '../adapters/cognition-model/cognition-json-adapter.js';
 import type { PublicWebTransport } from '../adapters/external-search/public-web-transport.js';
+import type { HermesAgentAdapter } from '../adapters/hermes/hermes-agent-adapter.js';
 import type { HermesHistorySource } from '../adapters/hermes/hermes-conversation-history-reader.js';
 import type { HermesInstallationProbe, HermesPluginProbe } from '../adapters/hermes/hermes-observation.js';
+import type { OpenClawAgentAdapter } from '../adapters/openclaw/openclaw-agent-adapter.js';
 import type { OpenClawHistorySource } from '../adapters/openclaw/openclaw-conversation-history-reader.js';
 import type { OpenClawInstallationProbe, OpenClawPluginProbe } from '../adapters/openclaw/openclaw-observation.js';
+import type { OpenCodeAgentAdapter } from '../adapters/opencode/opencode-agent-adapter.js';
 import type { OpenCodeHistorySource } from '../adapters/opencode/opencode-conversation-history-reader.js';
 import type { OpenCodeInstallationProbe, OpenCodePluginProbe } from '../adapters/opencode/opencode-observation.js';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
@@ -23,12 +23,12 @@ import type { SqliteInstallationRepository, SqliteSettingsRepository } from '../
 import type { SqliteWebSessionRepository } from '../adapters/sqlite/web-session-repository.js';
 import type { ApplicationCommandRouter } from '../application/application-command-router.js';
 import type { ConfigurationCatalog } from '../application/configuration-catalog.js';
+import type { DecisionSupportEnvelopeCommand } from '../application/decision-support-envelope-command.js';
 import type { ModelProfileService } from '../application/model-profiles.js';
+import type { RunFeedbackCommand } from '../application/run-feedback-command.js';
 import type { SourceDeletionCommandCoordinator } from '../application/source-deletion-command.js';
 import type { SourceDirectorySyncService } from '../application/source-directory-sync.js';
 import type { SourceIngestion } from '../application/source-ingestion.js';
-import type { RunFeedbackCommand } from '../application/run-feedback-command.js';
-import type { Evolution } from '../modules/evolution/evolution.js';
 import type { LocalAgentGateway } from '../gateway/local-agent-gateway/local-agent-gateway.js';
 import type { AgentRuntime } from '../modules/agent-runtime/agent-runtime.js';
 import type { Cognition } from '../modules/cognition/cognition.js';
@@ -39,15 +39,15 @@ import type { CognitionVectorGeneration } from '../modules/context/cognition-vec
 import type { Context } from '../modules/context/context.js';
 import type { ContextConfiguration } from '../modules/context/context-configuration.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
-import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
-import type { UserControl } from '../modules/user-control/user-control.js';
-import type { P5Settings } from '../modules/user-control/p5-settings.js';
-import type { DecisionSupportEnvelopeCommand } from '../application/decision-support-envelope-command.js';
+import type { Evolution } from '../modules/evolution/evolution.js';
 import type { ConversationHistoryReader } from '../modules/source-evidence/source-conversation-history-contract.js';
+import type { DirectoryFileReadPort } from '../modules/source-evidence/source-directory-contract.js';
+import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
+import type { P5Settings } from '../modules/user-control/p5-settings.js';
+import type { UserControl } from '../modules/user-control/user-control.js';
 import type { SecureCredentialStore } from '../platform/platform-adapter.js';
 import type { ActivityLog } from '../support/activity-log.js';
-import type { OnlineDiagnosticLifecycle } from '../support/diagnostics-read-model.js';
-import type { DiagnosticsReadModel } from '../support/diagnostics-read-model.js';
+import type { DiagnosticsReadModel, OnlineDiagnosticLifecycle } from '../support/diagnostics-read-model.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import type { OwnerWorkRegistry } from '../support/durable-work/owner-work-registry.js';
 import type { CognitionLexicalIndex } from '../support/lexical-index/cognition-lexical-index.js';
@@ -63,11 +63,11 @@ import type { SourceLibraryReadModel } from '../support/read-models/source-libra
 import type { ApplicationAdmissionGate } from '../support/request-quiescence.js';
 import type { CoreStackLifecycle } from './core-stack-lifecycle.js';
 import type { HumanReadableExportCoordinator } from './export-composer.js';
-import type { SupportBundleService } from './support-bundle.js';
-import type { ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
 import type { PortableArchiveExportCoordinator } from './portable-archive-export.js';
 import type { PortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
 import type { ReadModelPublicationStrategy } from './read-model-publication.js';
+import type { ConversationHistoryDiscovery } from './source-conversation-history-stack.js';
+import type { SupportBundleService } from './support-bundle.js';
 
 interface AsyncClosable {
   close(): Promise<void>;
@@ -162,6 +162,7 @@ export interface CoreStack extends CoreStackLifecycle {
 
 /** Explicit construction inputs for the one rebuildable database-bound stack. */
 export interface CoreStackDeps {
+  readonly directoryFileRead: DirectoryFileReadPort;
   readonly managedInstallLayout?: import('./install-layout.js').InstallLayout | undefined;
   readonly database: SqliteDatabase;
   readonly portableArchivePlatformPolicy: PortableArchivePlatformPolicy;

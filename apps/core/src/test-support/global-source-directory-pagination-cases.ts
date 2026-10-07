@@ -117,6 +117,44 @@ describe('global SourceEvidence directory pagination', () => {
     expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(600);
   });
 
+  it('lets queued cancellation stop history cleanup between bounded pages', async () => {
+    const root = temporaryDirectory('sapilume-directory-root-');
+    const controller = new AbortController();
+    let cancellation: NodeJS.Immediate | undefined;
+    const { database, sourceEvidence, service, reconcilePageReads } = harness({
+      countReconcileReads: true,
+      reconcilePageHook: (page) => {
+        if (page === 1) cancellation = setImmediate(() => controller.abort());
+      },
+    });
+    const { binding } = service.authorizeAndBindDirectory({ userId: 'user-1', rootPath: root });
+    database.transaction(() => {
+      for (let index = 0; index < 600; index += 1) {
+        database.run(
+          `INSERT INTO se_directory_entries (
+             binding_id, relative_path, identity_quality, entry_dev, entry_ino,
+             byte_length, mtime_ns, content_sha256, source_id, last_outcome,
+             last_scan_generation, updated_at_ms
+           ) VALUES (?, ?, 'UNAVAILABLE', NULL, NULL, NULL, NULL, NULL, NULL,
+             'TERMINAL_UNSUPPORTED', 0, 1)`,
+          binding.bindingId,
+          `stale/${String(index).padStart(4, '0')}.exe`,
+        );
+      }
+    });
+    service.requestDirectoryScan({ bindingId: binding.bindingId });
+    const claim = sourceEvidence.directorySync.claimDue(Date.now(), 1)[0]!;
+    try {
+      await expect(sourceEvidence.directorySync.executeClaim(claim, controller.signal)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(reconcilePageReads()).toBe(1);
+      // Only the first page was legitimately settled before the cancellation.
+      expect(sourceEvidence.directorySync.directoryEntryCount(binding.bindingId)).toBe(344);
+      expect(database.get('SELECT COUNT(*) AS count FROM se_sources')).toEqual({ count: 0 });
+    } finally {
+      if (cancellation !== undefined) clearImmediate(cancellation);
+    }
+  });
+
   it('pages ACTIVE bindings first and traverses 500 retired rows without omissions or duplicates', () => {
     const { database, sourceEvidence } = harness();
     for (let index = 0; index < 500; index += 1) {

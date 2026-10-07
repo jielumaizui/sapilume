@@ -1,4 +1,5 @@
 import { join } from 'node:path';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import {
   DIRECTORY_SCAN_ERROR_DEADLINE,
   DIRECTORY_SCAN_ERROR_ENTRY_DRIFT,
@@ -147,7 +148,8 @@ export async function runDirectoryReconcile(
 
   const observed = await enumerateDirectory(binding.rootPath, operation.deadlineAtMs, rootStats.dev, rootStats.ino, signal);
   const observedFileByPath = new Map(observed.files.map((file) => [file.relativePath, file] as const));
-  const observedPaths = new Set([...observedFileByPath.keys(), ...observed.unsupported, ...observed.gaps]);
+  // Non-file observations also occupy their receipt key; they are never MISSING.
+  const observedNonFilePaths = new Set([...observed.unsupported, ...observed.gaps]);
   const priorByPath = new Map<string, DirectoryReconcileEntry>();
   const priorByInode = new Map<string, DirectoryReconcileEntry>();
   const activeMissingPriors: DirectoryReconcileEntry[] = [];
@@ -171,7 +173,7 @@ export async function runDirectoryReconcile(
     }
     afterRelativePath = last.relativePath;
     for (const prior of page) {
-      if (observedPaths.has(prior.relativePath)) {
+      if (observedFileByPath.has(prior.relativePath) || observedNonFilePaths.has(prior.relativePath)) {
         priorByPath.set(prior.relativePath, prior);
       } else if (prior.sourceId === null) {
         // Source-less unsupported/gap history has no durable Source semantics.
@@ -185,12 +187,10 @@ export async function runDirectoryReconcile(
     }
     context.renew(claimToken);
     if (page.length < DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE) break;
+    await yieldToEventLoop();
   }
   const consumedPriors = new Set<string>();
   const maxBytes = fileCommits.fileMaxSizeBytes();
-  // Non-file observations (symlinks, sockets, unreadable paths) still occupy
-  // their receipt key: their prior rows are neither stale nor MISSING.
-  const observedNonFilePaths = new Set([...observed.unsupported, ...observed.gaps]);
 
   interface ChangePlan {
     readonly file: ObservedFile;

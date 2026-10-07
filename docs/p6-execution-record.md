@@ -1265,3 +1265,23 @@ SourcesPage 的 loadToIndex 在一次调用内只复制初始 rows 一次，以�
 Windows直接parser微基准3 warmup/31交替样本，所有旧实现可接受语料输出SHA相同。最终浅层1k P50 12.30→11.75ms、混合广树1k 23.38→22.32ms、inline1k 6.25→5.97ms、block1k 6.81→6.57ms；其P95均下降，混合广树P99单个尖峰30.04→32.21ms保留、不归因为系统。inline10k旧RangeError，新P50 38.93ms/P95 44.29ms。RSS/heap为同进程快照，不是独立峰值或真实worker总链路性能证明；Mac和最终正式性能待验。首次仓外benchmark因banner命名与esbuild内部符号冲突失败，只修测量脚本，保留原日志。
 
 证据在本任务outputs：f14-parser-before.log、f14-parser-after-r1.log、f14-associated-r1.log、f14-associated-r2.log、f14-core-build-r2.log、f14-workspace-build-r1.log、f14-stable-build-r1.log、f14-e2e-r1.log、f14-typecheck-r2.log、f14-e2e-typecheck.log、f14-boundary.json/log、f14-benchmark-r2.json/log、f14-benchmark.json、f14-benchmark-r3.log、f14-biome-r3.log、f14-final-source-quality.json。初次source-quality两条测试长行与Biome排序/格式失败保留，已修正。F14实现已修复、Windows关联验证通过；Mac/最终同候选全量及性能仍待验。
+
+## 2026-10-08 全仓审核 F10：目录扫描让出与 Windows 检查点协作（实现检查点，联合验收未闭合）
+
+当前实现基于产品1173e866f66a541bd3f43b1413e25499394033be的17文件工作树候选。F10尚未整项闭合：原Source性能完整入口R1为3 PASS/1 RED，F01根/祖先身份修复后的同语料联合验收仍待完成。
+
+原SourceEvidence每文件prepare的timer等待改为事件循环让出，保留prepareSpans批次计时与其他timer政策。历史目录记录每256项分页后让出，排队取消在下一页之前生效。删除重复observedPaths Set及其临时spread，复用现有文件Map和唯一非文件Set，保留unsupported/gap占用receipt key与MISSING判定。
+
+大目录实测发现持续写入时Windows PASSIVE检查点完成的cut之后仍有尾部写入，WAL无法及时复用。修复沿WindowsSqliteDatabase原owner增加只等待已启动检查点的可取消入口，复用原fixed-generation等待与子进程回收。取消仅移除调用方waiter，不抛弃检查点子进程。生产平台策略注入目录读取端，包含恢复后新DB重新绑定；Mac基础策略直接使用原readDirectoryFileAtCut。原子事务、检查点child协议、burst限制、调度间隔、SQL、migration及原Source性能分母/阈值未改。同步尾checkpoint实验有事件循环长停顿，未进入产品，无第二检查点owner。
+
+必须删除及归零：旧每文件scheduler.wait(0)片段、重复全路径Set、原组合层多余fileRead转发已移除；保留原逐span等待及所有其他业务入口。outputs/f10-boundary.json绑定16文件hash并核验这些边界；gitdiff--check通过。此处不是运行时闭环或Mac证明。
+
+关联验证：f10-checkpoint-associated-r1.log七文件108PASS，含实际SQLite检查点子进程、late write、取消后回收/后续可用、运行时平台/恢复换库绑定；f10-directory-associated-r2.log四文件89PASS，含目录、Office、HTTP和在线恢复；f10-associated-r3.log原样保留136PASS/1静态字符串断言FAIL，更新受影响精确断言后f10-architecture-r4.log完整39PASS。Core typecheck R4、16文件Biome R4、source-quality R4通过。较早TS7006及源码行数检查失败保留并已修复，未改检查阈值。
+
+实际生产平台策略规模诊断R11两项PASS，10k首次22023.73ms/复扫581.50ms；100k首次227275.81ms/复扫6689.46ms，初次全部接纳、零gap，复扫零读取、完整摘要一致。100k WAL峰值1,528,471,808bytes，事件循环P99约15.999/14.459ms。源码只插观察点，生产读策略没有行为替身。单次样本不代表统计性能；完整runtime-policy导入图比早期夹具大，RSS不能作不等条件下的无退化比较。f10-production-profile-evidence.json说明准确范围。
+
+保留原失败：首轮平台DB夹具漏启自动检查点，不算正式Core基线；补齐后R2至34245项/WAL约13.3GB主动终止保护系统盘。R3yield和R4原timer都触发2GiB诊断保护线，因此不将问题只归因于yield或漏接。R8/R9为隔离机制原型；R10误用win32选择器参数而绕过Windows策略，诊断失败保留；R11参数纠正后使用实际策略通过。原Source性能门的300k语料准备发生磁盘满，冷/热导入和cascade通过，整轮RED保留。所有原始日志、代码及样本在本任务outputs。
+
+后续修复同类夹具生命周期缺口：source-performance-fixture在既有1000条批次及准备claim完成后调用原同步checkpoint，仅用于独立夹具准备，不进入生产Core或测量区间。2001条三个检查点前后完整owner digest相同；300k实际语料216041.731ms准备完成，300次检查点后WAL均归零，检查点前最高127627376bytes。两个定向验证通过，Core四配置typecheck R5及fixture Biome R2通过；首次Biome import顺序失败保留，已排序。完整Source门尚未重跑，F01联合验证、Mac和最终全量待验。证据索引outputs/f10-fixture-repair-index.json。
+
+用户新增D盘存储要求已落实为后续进程TEMP/TMP、缓存与产物路径；真实SQLite主库/WAL与子进程tmpdir预检通过。当前300k准备测试启动早于要求，允许原地结束。预检脚本曾因Windows file URL/namespace路径与未显式启用WAL失败，修正后才取得路径证明，不将这些预检失败当成产品故障。

@@ -4,12 +4,14 @@ import { SourceDirectorySyncService } from '../application/source-directory-sync
 import { config } from '../config.js';
 import type { DataLifecycle } from '../modules/data-lifecycle/data-lifecycle.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import { readDirectoryFileAtCut, readDirectoryRootAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
+import type { DirectoryFileReadPort } from '../modules/source-evidence/source-directory-contract.js';
+import { readDirectoryRootAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import type { SourceEvidence } from '../modules/source-evidence/source-evidence.js';
 import type { BoundedRetryPolicy } from '../support/durable-work/bounded-retry-policy.js';
 
 export function buildSourceDirectorySync(input: {
   readonly database: SqliteDatabase;
+  readonly fileRead: DirectoryFileReadPort;
   readonly dataLifecycle: DataLifecycle;
   readonly sourceEvidence: SourceEvidence;
   readonly sourceDeletionCommands: SourceDeletionCommandCoordinator;
@@ -33,7 +35,7 @@ export function buildSourceDirectorySync(input: {
       },
     },
     deletion: { deleteMissingSource: (request) => sourceDeletionCommands.request(request) },
-    fileRead: { read: (request) => readDirectoryFileAtCut(request) },
+    fileRead: input.fileRead,
     rootRead: { read: (rootPath) => readDirectoryRootAtCut(rootPath) },
     retryPolicy,
     claimLeaseMs: config.ownerWorkClaimLeaseMs.value,

@@ -1,22 +1,23 @@
 import { expect, it, vi } from 'vitest';
 import type { SqliteDatabase } from '../adapters/sqlite/database.js';
+import { readDirectoryFileAtCut } from '../modules/source-evidence/source-directory-scan-fs.js';
 import type { DurableWorkRunner } from '../support/durable-work/durable-work-runner.js';
 import { baselineDatabasePhysicalFiles } from './backup-restore.js';
 import { baselineCoreRuntimePlatformPolicy, coreRuntimePlatformPolicyFor, windowsCoreRuntimePlatformPolicy } from './core-runtime-platform-policy.js';
+import type { CoreStack } from './core-stack.js';
 import {
   baselineDatabaseSwitchPlatformPolicy,
   databaseSwitchPlatformPolicyFor,
   windowsDatabasePhysicalFiles,
   windowsDatabaseSwitchPlatformPolicy,
 } from './database-switch-platform-policy.js';
-import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
-import type { CoreStack } from './core-stack.js';
 import { baselinePortableArchivePlatformPolicy, windowsPortableArchivePlatformPolicy } from './portable-archive-platform-policy.js';
+import type { ProcessDirectoryLockDurability } from './process-directory-lock.js';
 import {
   baselineStableLauncherPlatformPolicy,
+  type StableLauncherPlatformPolicy,
   stableLauncherPlatformPolicyForPair,
   stableLauncherPlatformPolicyForService,
-  type StableLauncherPlatformPolicy,
   windowsStableLauncherPlatformPolicy,
 } from './stable-launcher-platform-policy.js';
 
@@ -41,6 +42,40 @@ it('keeps database publication baseline by default and requires the typed Window
   baselineCoreRuntimePlatformPolicy.startDatabasePublication(generic);
   expect(checkpointWriteAheadLog).toHaveBeenCalledOnce();
   expect(() => windowsCoreRuntimePlatformPolicy.startDatabasePublication(generic)).toThrow('WINDOWS_SQLITE_CHECKPOINT_PORT_REQUIRED');
+});
+
+it('binds directory reads to the selected database checkpoint owner and propagates its failure before reading', async () => {
+  const generic = {} as SqliteDatabase;
+  expect(baselineCoreRuntimePlatformPolicy.createDirectoryFileRead(generic).read).toBe(readDirectoryFileAtCut);
+  expect(() => windowsCoreRuntimePlatformPolicy.createDirectoryFileRead(generic)).toThrow('WINDOWS_SQLITE_CHECKPOINT_PORT_REQUIRED');
+  const signal = new AbortController().signal;
+  for (const generation of ['before-restore', 'after-restore']) {
+    const failure = new Error(generation);
+    const waitForActiveWriteAheadLogCheckpoint = vi.fn(async () => {
+      throw failure;
+    });
+    const database = {
+      enableAutomaticWriteAheadLogCheckpoints: vi.fn(),
+      waitForWriteAheadLogCheckpoint: vi.fn(),
+      waitForActiveWriteAheadLogCheckpoint,
+      drainWriteAheadLogCheckpoint: vi.fn(),
+      closeRetiredWriteAheadLog: vi.fn(),
+    } as unknown as SqliteDatabase;
+    const read = windowsCoreRuntimePlatformPolicy.createDirectoryFileRead(database);
+    await expect(
+      read.read({
+        absolutePath: '',
+        dev: '0',
+        ino: '0',
+        byteLength: 0,
+        mtimeNs: '0',
+        ctimeNs: '0',
+        deadlineAtMs: Date.now() + 1000,
+        signal,
+      }),
+    ).rejects.toBe(failure);
+    expect(waitForActiveWriteAheadLogCheckpoint).toHaveBeenCalledExactlyOnceWith(signal);
+  }
 });
 
 it('binds the portable snapshot owner to the same runtime platform identity and typed Windows backup port', async () => {
@@ -97,6 +132,7 @@ it('routes pre-composition Windows startup retirement through the canonical unat
     isOpen: true,
     enableAutomaticWriteAheadLogCheckpoints: vi.fn(),
     waitForWriteAheadLogCheckpoint: vi.fn(async () => undefined),
+    waitForActiveWriteAheadLogCheckpoint: vi.fn(async () => undefined),
     drainWriteAheadLogCheckpoint,
     closeRetiredWriteAheadLog,
   } as unknown as SqliteDatabase;

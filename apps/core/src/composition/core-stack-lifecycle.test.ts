@@ -34,6 +34,7 @@ function databaseOwner(drainImplementation: () => Promise<void> = async () => un
     isOpen: true,
     enableAutomaticWriteAheadLogCheckpoints: vi.fn(),
     waitForWriteAheadLogCheckpoint: vi.fn(async () => undefined),
+    waitForActiveWriteAheadLogCheckpoint: vi.fn(async () => undefined),
     drainWriteAheadLogCheckpoint,
     close: vi.fn(function (this: { isOpen: boolean }) {
       this.isOpen = false;
