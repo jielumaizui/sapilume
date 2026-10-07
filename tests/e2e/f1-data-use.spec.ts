@@ -7,9 +7,9 @@ import { type Browser, expect, type Page, test } from '@playwright/test';
 import { openModelConfiguration } from './control-center-fixture';
 import { credentialSocketPathFor } from './credential-socket-path';
 import {
-  runE2EWithCleanup,
   freePort,
   runE2ECleanup,
+  runE2EWithCleanup,
   shutdownCoreProcess,
   shutdownCredentialBroker,
   spawnOwnedE2EProcess,
@@ -258,6 +258,29 @@ test('a real docx file imports through the bounded office worker with parsed fac
     },
     process.platform === 'win32' ? [() => context.close()] : [],
   );
+});
+
+test('a deeply nested HTML file imports through the real worker and remains readable after reload', async ({ browser }: { browser: Browser }) => {
+  const context = await browser.newContext({ locale: 'en-US' });
+  await runE2EWithCleanup('deep HTML browser context', async () => {
+    const page = await context.newPage();
+    await openReadyControlCenter(page);
+    await navigateTo(page, '/data-privacy');
+    const filePath = join(dataDir, 'nested-10000.html');
+    const text = 'Deep HTML remains readable';
+    writeFileSync(filePath, `<html><body><p>${'<span>'.repeat(10_000)}${text}${'</span>'.repeat(10_000)}</p></body></html>`);
+    await page.getByLabel('File (.txt / .md / .pdf / .docx / .xlsx / .pptx / .html)', { exact: true }).setInputFiles(filePath);
+    await page.getByRole('button', { name: 'Import this file', exact: true }).click();
+    const result = page.getByTestId('file-import-result');
+    await expect(result.getByText('Imported as a source', { exact: true })).toBeVisible();
+    await expect(result.getByText('Parsed text extraction', { exact: true })).toBeVisible();
+    await navigateTo(page, '/sources');
+    await page.reload();
+    await page.getByRole('button', { name: /nested-10000\.html/u }).click();
+    const inspector = page.getByRole('dialog', { name: 'Sources' });
+    await expect(inspector.getByText('html v1', { exact: true })).toBeVisible();
+    await expect(inspector.getByText(text, { exact: true })).toBeVisible();
+  }, [() => context.close()]);
 });
 
 test('the eleven data uses stay independent and grant/revoke persists across reload', async ({ browser }: { browser: Browser }) => {

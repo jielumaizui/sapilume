@@ -175,3 +175,25 @@ export function buildPdf(lines: readonly string[]): Buffer {
 export function buildPdfWithoutTextLayer(): Buffer {
   return assemblePdf('0 0 612 792 re S');
 }
+
+/** Extra wrapper depth is separate from the format's existing XML ancestors. */
+export async function buildNestedOfficeFixture(format: 'html' | 'docx' | 'xlsx' | 'pptx', depth: number): Promise<Buffer> {
+  if (format === 'html') {
+    return Buffer.from(`<html><body><p>Before ${'<span>'.repeat(depth)}NESTED_TEXT${'</span>'.repeat(depth)} after</p></body></html>`);
+  }
+  const specification = {
+    docx: { archive: () => buildDocx(['NESTED_TEXT']), part: 'word/document.xml', tag: 'w:t' },
+    xlsx: { archive: () => buildXlsx([{ name: 'Sheet', cells: [['A1', 'NESTED_TEXT']] }]), part: 'xl/sharedStrings.xml', tag: 't' },
+    pptx: { archive: () => buildPptx([{ shapes: [['Shape', 'NESTED_TEXT']] }]), part: 'ppt/slides/slide1.xml', tag: 'a:t' },
+  }[format];
+  const zip = await JSZip.loadAsync(await specification.archive());
+  const xml = await zip.file(specification.part)!.async('string');
+  zip.file(
+    specification.part,
+    xml.replace(
+      `<${specification.tag}>NESTED_TEXT</${specification.tag}>`,
+      `${'<wrapper>'.repeat(depth)}<${specification.tag}>NESTED_TEXT</${specification.tag}>${'</wrapper>'.repeat(depth)}`,
+    ),
+  );
+  return Buffer.from(await zip.generateAsync({ type: 'uint8array' }));
+}

@@ -1,16 +1,77 @@
 import { describe, expect, it, vi } from 'vitest';
-import { buildDocx, buildPdf, buildPdfWithoutTextLayer, buildPptx, buildXlsx, withExternalRelationship } from '../../../test-support/office-import-fixture.js';
-import { OFFICE_ZIP_MAX_DECOMPRESSED_BYTES } from './office-worker-protocol.js';
+import {
+  buildDocx,
+  buildNestedOfficeFixture,
+  buildPdf,
+  buildPdfWithoutTextLayer,
+  buildPptx,
+  buildXlsx,
+  withExternalRelationship,
+} from '../../../test-support/office-import-fixture.js';
 import {
   extractPdfLoadingTask,
   OfficeParseInvalid,
   OfficeParseNoTextLayer,
+  type OfficePdfLoadingTask,
   OfficeZipEntryChunkAccumulator,
   parseOfficeBlocks,
-  type OfficePdfLoadingTask,
 } from './office-worker-parsers.js';
+import { OFFICE_ZIP_MAX_DECOMPRESSED_BYTES } from './office-worker-protocol.js';
 
 describe('office worker parsers', () => {
+  it.each([0, 64, 100, 1_000, 10_000])('preserves HTML text and locators with %i nested inline elements', async (depth) => {
+    expect(await parseOfficeBlocks('html', await buildNestedOfficeFixture('html', depth))).toEqual({
+      warnings: [],
+      blocks: [{ text: 'Before NESTED_TEXT after', locator: { format: 'html', elementPath: 'html/body/p[1]' } }],
+    });
+  });
+
+  it.each([64, 1_000, 10_000])('traverses %i nested blocks without a call stack or ancestor rescan', async (depth) => {
+    const parsed = await parseOfficeBlocks('html', Buffer.from(`<html><body>${'<div>'.repeat(depth)}<p>Leaf</p>${'</div>'.repeat(depth)}</body></html>`));
+    expect(parsed.blocks).toEqual([{ text: 'Leaf', locator: { format: 'html', elementPath: `html/body/${'div[1]/'.repeat(depth)}p[1]` } }]);
+  });
+
+  it('preserves wide mixed block, inline, skipped-tag and sibling ordinal behavior', async () => {
+    const fragment =
+      ' inline <section>inside <p>one <b>bold</b></p><!--ignore--><p>two</p> tail</section>' +
+      '<span>flat<div>block</div>end</span><div><script><div>hidden</div></script>visible</div>';
+    const parsed = await parseOfficeBlocks('html', Buffer.from(`<html><body>${fragment.repeat(1_000)}</body></html>`));
+    const expected = Array.from({ length: 1_000 }, (_, index) => [
+      { text: 'inline', locator: { format: 'html', elementPath: 'html/body' } },
+      { text: 'inside', locator: { format: 'html', elementPath: `html/body/section[${index + 1}]` } },
+      { text: 'one bold', locator: { format: 'html', elementPath: `html/body/section[${index + 1}]/p[1]` } },
+      { text: 'two', locator: { format: 'html', elementPath: `html/body/section[${index + 1}]/p[2]` } },
+      { text: 'tail', locator: { format: 'html', elementPath: `html/body/section[${index + 1}]` } },
+      { text: 'flatblockend', locator: { format: 'html', elementPath: 'html/body' } },
+      { text: 'visible', locator: { format: 'html', elementPath: `html/body/div[${index + 1}]` } },
+    ]).flat();
+    expect(parsed.blocks).toEqual(expected);
+  });
+
+  describe.each([
+    { format: 'docx', baseDepth: 5 },
+    { format: 'xlsx', baseDepth: 3 },
+    { format: 'pptx', baseDepth: 8 },
+  ] as const)('$format XML nesting policy', ({ format, baseDepth }) => {
+    it.each([0, 64, 100, 1_000, 10_000])('classifies %i extra wrappers without losing the depth rejection', async (depth) => {
+      const parsing = parseOfficeBlocks(format, await buildNestedOfficeFixture(format, depth));
+      if (baseDepth + depth <= 101) {
+        expect(await parsing).toEqual(await parseOfficeBlocks(format, await buildNestedOfficeFixture(format, 0)));
+      } else {
+        await expect(parsing).rejects.toMatchObject({ detail: expect.stringContaining('exceeds the XML nesting limit') });
+      }
+    });
+
+    it('preserves the locked parser boundary at 101 accepted versus 102 rejected total XML elements', async () => {
+      expect(await parseOfficeBlocks(format, await buildNestedOfficeFixture(format, 101 - baseDepth))).toEqual(
+        await parseOfficeBlocks(format, await buildNestedOfficeFixture(format, 0)),
+      );
+      await expect(parseOfficeBlocks(format, await buildNestedOfficeFixture(format, 102 - baseDepth))).rejects.toMatchObject({
+        detail: expect.stringContaining('exceeds the XML nesting limit'),
+      });
+    });
+  });
+
   it('extracts one canonical block per non-empty DOCX paragraph with paragraph locators', async () => {
     const bytes = await buildDocx(['First paragraph', '', 'Second  paragraph']);
     const parsed = await parseOfficeBlocks('docx', bytes);

@@ -1254,3 +1254,14 @@ SourcesPage 的 loadToIndex 在一次调用内只复制初始 rows 一次，以�
 性能未闭合：原恢复门3 warmup/20样本，修改前确认/重建交接P95=3333.70ms，修改后3410.99ms，均超过原3000ms；修改后总P95=4303.87ms超过4200ms。中位3177.94→3174.85ms不能消除RED。诊断显示derived约20ms、新库迁移约1447ms；三次迁移SQL本身1338–1368ms，不据此跳过历史迁移/校验、复制schema或放宽阈值。便携性能原入口另完整执行通过（含prewire及30样本），只证明其各自分母，不替代恢复性能。健康HTTP尾延迟、Mac和最终候选全量仍待验。
 
 证据位于本任务outputs：f04-cancellation-before-r2.log、f04-associated-r1.log、f04-restore-associated-r2.log、f04-restore-mutations-r2.json、f04-restore-mutations-r3.log、f04-boundary.json/log、f04-typecheck-r2.log、f04-biome-r3.log、f04-final-source-quality.json、f04-restore-performance-before.json、f04-restore-performance-after-r2.json、f04-profile-summary.json、f04-migrations-profile.json、f04-portable-performance-r1.log。F04状态为取消缺陷已修复、Windows关联功能通过、恢复性能RED，整项未闭合；这是可回退实现检查点，不是全目标完成。
+## 2026-10-08 全仓审核 F14：HTML 栈安全与 XML 深度诊断
+
+现役 office-worker-parsers 原位替换三处 HTML 递归为显式栈；保留 block/inline、隐藏标签、空白、顺序与 sibling ordinal。路径用父链接，仅在产生 block 时串联，避免沿深度反复复制。旧递归正文删除，没有备用解析器或新的 HTML 深度上限。首版全树预扫描/WeakSet在混合广树实测中位增加约10%，已完整删除，回到原找到 block 即停止的判定，仅消除递归。XML显式 maxNestedTags=100，保持锁定库实际总深度101接受/102拒绝边界；超限沿原typed INVALID返回准确原因，其余XML转换递归受既有边界约束，不扩大重构。
+
+原实现新增44项parser分母为30 PASS/14 FAIL（2个HTML栈溢出、12个XML诊断），原日志保留。最终7文件133 PASS/0 FAIL/0 SKIP，含四格式×0/64/100/1000/10000的直接入口与真实平台worker→SourceEvidence→SQLite链路、XML边界两侧、广树/跳过规则、ZIP预算、pool deadline/close/错误回收。实际worker矩阵放在现有office-file-import.test消费者中，复用真实pool和持久化harness，未复制第二套pool搭建。超限无业务写入，随后正常HTML成功，staging无输入/输出/locator残留，原afterEach关闭并回收专属资源。1万层block的库级测试只证明遍历有限，其超长locator仍受原1024字符协议限制；没有提高或截断该限制。
+
+真实Chromium上传两项均PASS/零重试：原DOCX对照及一万层HTML上传、导入、刷新后正文和html v1可见。工作区和stable-runtime构建通过，Core测试配置/E2E类型检查通过。E2E后仅格式化新用例与整理旧import顺序；正式同候选全量尚未开始。边界核验确认除五个目标函数外全部原parser函数原文相同，protocol、locator schema、worker入口、两平台pool与lockfile原始字节不变，三处HTML自递归调用归零。
+
+Windows直接parser微基准3 warmup/31交替样本，所有旧实现可接受语料输出SHA相同。最终浅层1k P50 12.30→11.75ms、混合广树1k 23.38→22.32ms、inline1k 6.25→5.97ms、block1k 6.81→6.57ms；其P95均下降，混合广树P99单个尖峰30.04→32.21ms保留、不归因为系统。inline10k旧RangeError，新P50 38.93ms/P95 44.29ms。RSS/heap为同进程快照，不是独立峰值或真实worker总链路性能证明；Mac和最终正式性能待验。首次仓外benchmark因banner命名与esbuild内部符号冲突失败，只修测量脚本，保留原日志。
+
+证据在本任务outputs：f14-parser-before.log、f14-parser-after-r1.log、f14-associated-r1.log、f14-associated-r2.log、f14-core-build-r2.log、f14-workspace-build-r1.log、f14-stable-build-r1.log、f14-e2e-r1.log、f14-typecheck-r2.log、f14-e2e-typecheck.log、f14-boundary.json/log、f14-benchmark-r2.json/log、f14-benchmark.json、f14-benchmark-r3.log、f14-biome-r3.log、f14-final-source-quality.json。初次source-quality两条测试长行与Biome排序/格式失败保留，已修正。F14实现已修复、Windows关联验证通过；Mac/最终同候选全量及性能仍待验。

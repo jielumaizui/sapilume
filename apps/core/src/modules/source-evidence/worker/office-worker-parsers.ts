@@ -255,10 +255,15 @@ function parseXml(xml: string, entryName: string): XmlNode[] {
     parseTagValue: false,
     parseAttributeValue: false,
     processEntities: true,
+    // Preserve the locked parser policy; its stack check accepts 101 total tags.
+    maxNestedTags: 100,
   });
   try {
     return toXmlNodes(parser.parse(xml));
-  } catch {
+  } catch (error) {
+    if (error instanceof Error && error.message === 'Maximum nested tags exceeded') {
+      throw new OfficeParseInvalid(`entry ${entryName} exceeds the XML nesting limit`);
+    }
     throw new OfficeParseInvalid(`entry ${entryName} is not well-formed XML`);
   }
 }
@@ -511,63 +516,94 @@ interface HtmlLikeElement {
 }
 
 function hasBlockDescendant(element: HtmlLikeElement): boolean {
-  for (const child of Array.from(element.children)) {
-    if (HTML_SKIP_TAGS.has(child.tagName)) continue;
-    if (HTML_BLOCK_TAGS.has(child.tagName) || hasBlockDescendant(child)) return true;
+  const stack = [{ children: element.children, next: 0 }];
+  while (stack.length > 0) {
+    const frame = stack.at(-1)!;
+    const child = frame.children[frame.next++];
+    if (child === undefined) {
+      stack.pop();
+    } else {
+      if (HTML_SKIP_TAGS.has(child.tagName)) continue;
+      if (HTML_BLOCK_TAGS.has(child.tagName)) return true;
+      stack.push({ children: child.children, next: 0 });
+    }
   }
   return false;
 }
 
-function htmlElementPath(parentPath: string, element: HtmlLikeElement, index: number): string {
-  return `${parentPath}/${element.tagName.toLowerCase()}[${index}]`;
+interface HtmlElementPath {
+  readonly parent: HtmlElementPath | null;
+  readonly segment: string;
+}
+
+function htmlElementPath(path: HtmlElementPath): string {
+  const segments: string[] = [];
+  for (let current: HtmlElementPath | null = path; current !== null; current = current.parent) segments.push(current.segment);
+  return segments.reverse().join('/');
 }
 
 function visibleHtmlText(element: HtmlLikeElement): string {
-  let text = '';
-  for (const node of Array.from(element.childNodes)) {
-    if (node.nodeType === 3) {
-      text += node.textContent ?? '';
-      continue;
+  const pieces: string[] = [];
+  const stack = [{ nodes: element.childNodes, next: 0 }];
+  while (stack.length > 0) {
+    const frame = stack.at(-1)!;
+    const node = frame.nodes[frame.next++];
+    if (node === undefined) {
+      stack.pop();
+    } else if (node.nodeType === 3) {
+      pieces.push(node.textContent ?? '');
+    } else if (node.nodeType === 1) {
+      const child = node as unknown as HtmlLikeElement;
+      if (!HTML_SKIP_TAGS.has(child.tagName)) stack.push({ nodes: child.childNodes, next: 0 });
     }
-    if (node.nodeType !== 1) continue;
-    const child = node as unknown as HtmlLikeElement;
-    if (!HTML_SKIP_TAGS.has(child.tagName)) text += visibleHtmlText(child);
   }
-  return text;
+  return pieces.join('');
 }
 
 function walkHtml(element: HtmlLikeElement, path: string, blocks: OfficeTextBlock[]): void {
-  let inlineBuffer = '';
-  const flushInline = (): void => {
-    const text = normalizeBlockText(inlineBuffer);
-    inlineBuffer = '';
-    if (text.length > 0) blocks.push({ text, locator: { format: 'html', elementPath: path } });
+  const frame = (element: HtmlLikeElement, path: HtmlElementPath) => ({
+    nodes: element.childNodes,
+    path,
+    next: 0,
+    inline: [] as string[],
+    tagCounts: new Map<string, number>(),
+  });
+  const stack = [frame(element, { parent: null, segment: path })];
+  const flushInline = (current: ReturnType<typeof frame>): void => {
+    const text = normalizeBlockText(current.inline.join(''));
+    current.inline.length = 0;
+    if (text.length > 0) blocks.push({ text, locator: { format: 'html', elementPath: htmlElementPath(current.path) } });
   };
-  const tagCounts = new Map<string, number>();
-  for (const node of Array.from(element.childNodes)) {
+  while (stack.length > 0) {
+    const current = stack.at(-1)!;
+    const node = current.nodes[current.next++];
+    if (node === undefined) {
+      flushInline(current);
+      stack.pop();
+      continue;
+    }
     if (node.nodeType === 3) {
-      inlineBuffer += node.textContent ?? '';
+      current.inline.push(node.textContent ?? '');
       continue;
     }
     if (node.nodeType !== 1) continue;
     const child = node as unknown as HtmlLikeElement;
     if (HTML_SKIP_TAGS.has(child.tagName)) continue;
     if (!HTML_BLOCK_TAGS.has(child.tagName)) {
-      inlineBuffer += visibleHtmlText(child);
+      current.inline.push(visibleHtmlText(child));
       continue;
     }
-    flushInline();
-    const ordinal = (tagCounts.get(child.tagName) ?? 0) + 1;
-    tagCounts.set(child.tagName, ordinal);
-    const childPath = htmlElementPath(path, child, ordinal);
+    flushInline(current);
+    const ordinal = (current.tagCounts.get(child.tagName) ?? 0) + 1;
+    current.tagCounts.set(child.tagName, ordinal);
+    const childPath = { parent: current.path, segment: `${child.tagName.toLowerCase()}[${ordinal}]` };
     if (hasBlockDescendant(child)) {
-      walkHtml(child, childPath, blocks);
+      stack.push(frame(child, childPath));
     } else {
       const text = normalizeBlockText(visibleHtmlText(child));
-      if (text.length > 0) blocks.push({ text, locator: { format: 'html', elementPath: childPath } });
+      if (text.length > 0) blocks.push({ text, locator: { format: 'html', elementPath: htmlElementPath(childPath) } });
     }
   }
-  flushInline();
 }
 
 async function parseHtmlDocument(bytes: Buffer): Promise<OfficeParseBlocks> {

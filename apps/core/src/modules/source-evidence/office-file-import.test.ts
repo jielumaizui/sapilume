@@ -11,6 +11,7 @@ import { defaultMigrationsDir, defaultWindowsOfficeSandboxLauncherPath } from '.
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import {
   buildDocx,
+  buildNestedOfficeFixture,
   buildPdf,
   buildPdfWithoutTextLayer,
   buildPptx,
@@ -130,6 +131,65 @@ function realWorkerPool(): OfficeParseWorkerPool | WindowsOfficeParseWorkerPool 
 }
 
 describe('office file import owner chain', () => {
+  it.each((['html', 'docx', 'xlsx', 'pptx'] as const).flatMap((format) => [0, 64, 100, 1_000, 10_000].map((depth) => ({ format, depth }))))(
+    'imports or explicitly rejects $format depth $depth through the real worker and remains usable',
+    async ({ format, depth }) => {
+      const pool = realWorkerPool();
+      const { database, sourceEvidence } = harness(pool);
+      const formats = {
+        html: { mime: 'text/html', text: 'Before NESTED_TEXT after', locator: { format: 'html', elementPath: 'html/body/p[1]' } },
+        docx: {
+          mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          text: 'NESTED_TEXT',
+          locator: { format: 'docx', paragraph: 1 },
+        },
+        xlsx: {
+          mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          text: 'NESTED_TEXT',
+          locator: { format: 'xlsx', sheet: 'Sheet', cell: 'A1' },
+        },
+        pptx: {
+          mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+          text: 'NESTED_TEXT',
+          locator: { format: 'pptx', slide: 1, shape: 'Shape' },
+        },
+      };
+      const expected = formats[format];
+      const preparing = sourceEvidence.prepareFileIngestion(command(`nested.${format}`, expected.mime, await buildNestedOfficeFixture(format, depth)));
+      if (format !== 'html' && depth >= 100) {
+        await expect(preparing).rejects.toMatchObject({
+          code: 'SOURCE_FILE_IMPORT_INVALID',
+          message: expect.stringContaining('exceeds the XML nesting limit'),
+        });
+        for (const table of ['se_sources', 'se_import_receipts', 'se_span_native_locators'])
+          expect(database.get(`SELECT COUNT(*) AS count FROM ${table}`)).toEqual({ count: 0 });
+      } else {
+        const result = sourceEvidence.commitPreparedFile(await preparing);
+        expect(result.outcome).toBe('COMMITTED');
+        const detail = sourceEvidence.inspectSource(result.sourceId)!;
+        expect(detail.spans.map((span) => span.quote)).toEqual([expected.text]);
+        expect(
+          locatorRowsForSpans(
+            sourceEvidence,
+            detail.spans.map((span) => span.evidenceSpanId),
+          ),
+        ).toEqual([expected.locator]);
+      }
+      const recovery = sourceEvidence.commitPreparedFile(
+        await sourceEvidence.prepareFileIngestion(
+          command('recovery.html', 'text/html', Buffer.from('<html><body><p>After nested input</p></body></html>'), 'recovery'),
+        ),
+      );
+      expect(sourceEvidence.inspectSource(recovery.sourceId)?.spans.map((span) => span.quote)).toEqual(['After nested input']);
+      expect(
+        readdirSync(pool.stagingDir(), { recursive: true })
+          .map(String)
+          .filter((name) => /(?:^|[\\/])(?:in|out|loc)-/.test(name)),
+      ).toEqual([]);
+    },
+    30_000,
+  );
+
   it('imports DOCX into representation, paragraph spans, locators and exact quote', async () => {
     const { sourceEvidence, exactQuoteIndex } = harness();
     const bytes = await buildDocx(['Quarterly revenue grew', 'Outlook stays positive']);
