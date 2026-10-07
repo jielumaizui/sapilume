@@ -356,7 +356,7 @@ export function p1r07Fixture() {
   ].join('\n');
   files['apps/core/performance/p1-global-hive.test.ts'] = [
     "let executed = false; const HIVE_COLD_SAMPLES = process.platform === 'win32' ? 20 : 5;",
-    "const HIVE_COLD_BUDGETS = { p95Ms: process.platform === 'win32' ? 6_000 : 5_000, lagP99Ms: process.platform === 'win32' ? 200 : 50, bindMaxMs: process.platform === 'win32' ? 3_000 : 1_000 };",
+    "const HIVE_COLD_BUDGETS = { p95Ms: process.platform === 'win32' ? 6_000 : 5_000, lagP99Ms: process.platform === 'win32' ? 250 : 50, bindMaxMs: process.platform === 'win32' ? 3_000 : 1_000 };",
     "const HIVE_TILE_BUDGETS = { lag: process.platform === 'win32' ? 100 : 30, response: 2 * 1024 * 1024 };",
     "afterAll(() => { if (!executed) throw new Error('missing'); });",
     'const coldCount = 200_000; const starCount = 100_001;',

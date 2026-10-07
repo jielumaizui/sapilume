@@ -62,15 +62,15 @@ test('P1R-07 mutations fail for runner drift, weakened budgets, missing owner pr
 
   const widerWindowsHiveColdLag = p1r07Fixture();
   widerWindowsHiveColdLag['apps/core/performance/p1-global-hive.test.ts'] = widerWindowsHiveColdLag['apps/core/performance/p1-global-hive.test.ts'].replace(
-    "lagP99Ms: process.platform === 'win32' ? 200 : 50",
+    "lagP99Ms: process.platform === 'win32' ? 250 : 50",
     "lagP99Ms: process.platform === 'win32' ? 2_000 : 50",
   );
   assert.match(failures(widerWindowsHiveColdLag).join('\n'), /budgets/);
 
   const widerBaselineHiveColdLag = p1r07Fixture();
   widerBaselineHiveColdLag['apps/core/performance/p1-global-hive.test.ts'] = widerBaselineHiveColdLag['apps/core/performance/p1-global-hive.test.ts'].replace(
-    "lagP99Ms: process.platform === 'win32' ? 200 : 50",
-    "lagP99Ms: process.platform === 'win32' ? 200 : 500",
+    "lagP99Ms: process.platform === 'win32' ? 250 : 50",
+    "lagP99Ms: process.platform === 'win32' ? 250 : 500",
   );
   assert.match(failures(widerBaselineHiveColdLag).join('\n'), /budgets/);
 

@@ -13,6 +13,63 @@ vi.mock('./ImprovementEvaluationCreationActions', () => ({ EvaluationCreationAct
 vi.mock('./ImprovementGrantControls', () => ({ ImprovementGrantControls: () => null }));
 vi.mock('./LearningMethodPanel', () => ({ LearningMethodPanel: () => null }));
 
+it('keeps programme commands disabled until the post-command overview revision arrives', async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const initial = {
+    mode: 'ARRANGE_ONLY',
+    canLearn: false,
+    canUseValidated: true,
+    programmeId: 'programme',
+    revision: 9,
+    evaluationCounts: { total: 0, inProgress: 0, awaitingJudgment: 0, passed: 0 },
+    policy: null,
+    nudge: null,
+    nudgeLimit: 'NORMAL',
+    remoteAttemptBudget: 0,
+    scanErrorCode: null,
+  };
+  let finishRefresh: ((value: unknown) => void) | undefined;
+  vi.spyOn(evolutionClient, 'overview')
+    .mockResolvedValueOnce(initial as never)
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finishRefresh = resolve as (value: unknown) => void;
+        }) as never,
+    )
+    .mockResolvedValue({ ...initial, mode: 'LEARNING_PAUSED', revision: 11 } as never);
+  const configure = vi.spyOn(evolutionClient, 'configure').mockResolvedValue({ ...initial, mode: 'BOUNDED_AUTO', revision: 10 } as never);
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(<ImprovementsPage eyebrow="Improve" title="Improvements" displayTitle="Improvements" gardenPath="/" dataPrivacyPath="/data-privacy" />),
+    );
+    const mode = container.querySelector<HTMLSelectElement>('section[aria-labelledby="improvement-programme"] select:has(option[value="BOUNDED_AUTO"])');
+    if (mode === null) throw new Error('programme mode control missing');
+    await act(async () => {
+      mode.value = 'BOUNDED_AUTO';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(configure).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'BOUNDED_AUTO', expectedRevision: 9 }));
+    expect(finishRefresh).toBeDefined();
+    expect(mode.disabled).toBe(true);
+    await act(async () => finishRefresh?.({ ...initial, mode: 'BOUNDED_AUTO', revision: 10 }));
+    expect(mode.disabled).toBe(false);
+    expect(mode.value).toBe('BOUNDED_AUTO');
+    await act(async () => {
+      mode.value = 'LEARNING_PAUSED';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(configure).toHaveBeenLastCalledWith(expect.objectContaining({ mode: 'LEARNING_PAUSED', expectedRevision: 10 }));
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.restoreAllMocks();
+  }
+});
+
 it('keeps the judgment editor mounted and focused while the same evaluation refreshes', async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const overview = vi.spyOn(evolutionClient, 'overview').mockResolvedValue({

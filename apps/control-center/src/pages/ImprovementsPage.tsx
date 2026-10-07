@@ -1,27 +1,27 @@
-import { CapabilityLearningDetail } from './CapabilityLearningDetail';
-import { LearningMethodPanel } from './LearningMethodPanel';
 import type {
   EvolutionEvaluationCreateCommand,
   EvolutionEvaluationDetailResponse,
   EvolutionEvaluationListResponse,
   EvolutionOverviewResponse,
 } from '@sapilume/core/control-center/evolution-contract';
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { commandErrorText } from '../api/command-error';
-import { ApiCommandError } from '../api/transport';
 import { evolutionClient } from '../api/evolution-client';
+import { ApiCommandError } from '../api/transport';
 import { PageHeader } from '../components/PageHeader';
 import primitives from '../components/primitives.module.css';
 import { evolutionObservationText, evolutionReasonText, evolutionText, nudgeRatingKey } from '../i18n/evolution';
 import { useSession } from '../session/SessionProvider';
 import { sessionIdentity as browserSessionIdentity } from '../session/session-state';
-import type { PageEntryProps } from './page-entry';
-import styles from './improvements.module.css';
-import { EvaluationDetail, type Draft } from './ImprovementEvaluationDetail';
+import { CapabilityLearningDetail } from './CapabilityLearningDetail';
 import { EvaluationCreationActions } from './ImprovementEvaluationCreationActions';
+import { type Draft, EvaluationDetail } from './ImprovementEvaluationDetail';
 import { ImprovementGrantControls } from './ImprovementGrantControls';
 import { ImprovementProgrammeControls } from './ImprovementProgrammeControls';
+import styles from './improvements.module.css';
+import { LearningMethodPanel } from './LearningMethodPanel';
+import type { PageEntryProps } from './page-entry';
 
 type View = 'DISCOVERY' | 'EVALUATIONS' | 'ACTIVE' | 'HISTORY';
 
@@ -275,6 +275,7 @@ function ImprovementsSessionPage({ eyebrow, title, displayTitle, linkedEvaluatio
     try {
       await operation();
       await refresh().catch(() => undefined);
+      setLoading(true);
       setRefreshEpoch((value) => value + 1);
       return true;
     } catch (failure) {
@@ -408,7 +409,7 @@ function ImprovementsSessionPage({ eyebrow, title, displayTitle, linkedEvaluatio
             setBudget={setBudget}
             nudgeLimit={nudgeLimit}
             setNudgeLimit={setNudgeLimit}
-            busy={busy}
+            busy={busy || loading || loadError}
             label={label}
             locale={locale}
             mutate={mutate}

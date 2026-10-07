@@ -83,6 +83,49 @@ describe('Windows process-tree termination state machine', () => {
     expect(readProcessIdentity).not.toHaveBeenCalled();
   });
 
+  it.each(['root', 'descendant'])('waits within the existing deadline for a terminating %s to become absent', async (liveProcess) => {
+    vi.useFakeTimers();
+    const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
+    taskkill.kill = vi.fn(() => true);
+    const descendantPid = process.pid + 10_000;
+    let absent = false;
+    let outcome = 'pending';
+    let complete = (_error: Error | null, _stderr?: string): void => undefined;
+    const launchTaskkill = vi.fn((_args: readonly string[], callback: typeof complete) => {
+      complete = callback;
+      return taskkill;
+    });
+    try {
+      const termination = terminateWindowsProcessTree(process.pid, true, {
+        deadlineMs: 500,
+        launchTaskkill,
+        readProcessIdentity: (pid) => (!absent && pid === (liveProcess === 'root' ? process.pid : descendantPid) ? 'terminating' : null),
+      }).then(
+        () => {
+          outcome = 'closed';
+        },
+        () => {
+          outcome = 'failed';
+        },
+      );
+      complete(new Error('synthetic descendant exit race'), `ERROR: PID ${descendantPid} child of PID ${process.pid} is not running.`);
+      taskkill.emit('close');
+      await vi.advanceTimersByTimeAsync(100);
+      expect(outcome).toBe('pending');
+      absent = true;
+      await vi.advanceTimersByTimeAsync(100);
+      expect(outcome).toBe('closed');
+      await termination;
+      expect(launchTaskkill).toHaveBeenCalledTimes(1);
+      expect(taskkill.kill).not.toHaveBeenCalled();
+      expect(taskkill.listenerCount('close')).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
   it('fails closed when any taskkill-referenced descendant is still live', async () => {
     const taskkill = new EventEmitter() as EventEmitter & WindowsTaskkillProcess;
     taskkill.kill = vi.fn(() => true);

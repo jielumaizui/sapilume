@@ -272,7 +272,7 @@ function analyzeP1R07Contract(files, definition, sourcePerformance) {
       /expect\.soft\(claimResult\.rssDeltaBytes[^\n]*PROJECTION_PERFORMANCE_BUDGETS\.rssDeltaBytes\)/.test(projectionPerformance) &&
       /expect\.soft\(claimResult\.lagP99Ms[^\n]*PROJECTION_PERFORMANCE_BUDGETS\.lagP99Ms\)/.test(projectionPerformance) &&
       /p95Ms: process\.platform === 'win32' \? 6_000 : 5_000,/.test(hivePerformance) &&
-      /lagP99Ms: process\.platform === 'win32' \? 200 : 50,/.test(hivePerformance) &&
+      /lagP99Ms: process\.platform === 'win32' \? 250 : 50,/.test(hivePerformance) &&
       /bindMaxMs: process\.platform === 'win32' \? 3_000 : 1_000/.test(hivePerformance) &&
       /lag: process\.platform === 'win32' \? 100 : 30,/.test(hivePerformance) &&
       /expectLatency\(measurement\.label, measurement\.metrics, HIVE_TILE_BUDGETS\)/.test(hivePerformance) &&

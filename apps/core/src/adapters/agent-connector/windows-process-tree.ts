@@ -22,12 +22,6 @@ function launchTaskkill(args: readonly string[], complete: (error: Error | null,
   return execFile('taskkill.exe', [...args], { windowsHide: true }, (error, _stdout, stderr) => complete(error, stderr)) as WindowsTaskkillProcess;
 }
 
-function taskkillFailureDescribesOnlyExitedTree(pid: number, stderr: string, readProcessIdentity: (pid: number) => string | null): boolean {
-  const referencedPids = [...stderr.matchAll(/\bPID\s+(\d+)\b/gu)].map((match) => Number(match[1]));
-  if (!referencedPids.some((referencedPid) => referencedPid !== pid)) return false;
-  return [...new Set([pid, ...referencedPids])].every((referencedPid) => readProcessIdentity(referencedPid) === null);
-}
-
 /** The one bounded Windows process-tree termination primitive. */
 export function terminateWindowsProcessTree(pid: number, force: boolean, options: WindowsProcessTreeTerminationOptions = {}): Promise<void> {
   if (!Number.isInteger(pid) || pid < 2 || pid > WINDOWS_PID_MAX) {
@@ -44,6 +38,8 @@ export function terminateWindowsProcessTree(pid: number, force: boolean, options
     let taskkillResult: Error | null | undefined;
     let deadlineFailure: Error | null = null;
     let helperCloseDeadline: NodeJS.Timeout | undefined;
+    let absenceCheck: NodeJS.Timeout | undefined;
+    let referencedPids: number[] = [];
     const helperClosed = (): void => {
       taskkillClosed = true;
       settleCompletedHelper();
@@ -51,6 +47,7 @@ export function terminateWindowsProcessTree(pid: number, force: boolean, options
     const cleanup = (): void => {
       clearTimeout(deadline);
       if (helperCloseDeadline !== undefined) clearTimeout(helperCloseDeadline);
+      if (absenceCheck !== undefined) clearTimeout(absenceCheck);
       taskkill?.off('close', helperClosed);
     };
     const finish = (error: Error | null, failureCode = 'WINDOWS_PROCESS_TREE_TERMINATION_FAILED'): void => {
@@ -64,14 +61,33 @@ export function terminateWindowsProcessTree(pid: number, force: boolean, options
       reject(new Error(failureCode, { cause: error }));
     };
     const settleCompletedHelper = (): void => {
-      if (!taskkillClosed) return;
+      if (settled || !taskkillClosed) return;
       if (deadlineFailure !== null) {
         finish(deadlineFailure, deadlineFailure.message);
         return;
       }
-      if (taskkillResult !== undefined) finish(taskkillResult);
+      if (taskkillResult === undefined) return;
+      if (taskkillResult !== null && referencedPids.length > 1) {
+        try {
+          const readIdentity = options.readProcessIdentity ?? ((referencedPid: number) => secureNativeFiles.windowsProcessIdentity(referencedPid));
+          if (!referencedPids.every((referencedPid) => readIdentity(referencedPid) === null)) {
+            absenceCheck = setTimeout(settleCompletedHelper, 20);
+            return;
+          }
+        } catch (verificationError) {
+          finish(new AggregateError([taskkillResult, verificationError], 'WINDOWS_PROCESS_TREE_TERMINATION_VERIFICATION_FAILED'));
+          return;
+        }
+        finish(null);
+        return;
+      }
+      finish(taskkillResult);
     };
     const deadline = setTimeout(() => {
+      if (taskkillClosed && taskkillResult instanceof Error) {
+        finish(taskkillResult);
+        return;
+      }
       let killError: unknown;
       try {
         taskkill?.kill('SIGKILL');
@@ -93,20 +109,9 @@ export function terminateWindowsProcessTree(pid: number, force: boolean, options
     }, deadlineMs);
     try {
       taskkill = (options.launchTaskkill ?? launchTaskkill)(['/PID', String(pid), '/T', ...(force ? ['/F'] : [])], (error, stderr = '') => {
-        if (error === null) {
-          taskkillResult = null;
-        } else {
-          try {
-            taskkillResult = taskkillFailureDescribesOnlyExitedTree(
-              pid,
-              stderr,
-              options.readProcessIdentity ?? ((referencedPid) => secureNativeFiles.windowsProcessIdentity(referencedPid)),
-            )
-              ? null
-              : error;
-          } catch (verificationError) {
-            taskkillResult = new AggregateError([error, verificationError], 'WINDOWS_PROCESS_TREE_TERMINATION_VERIFICATION_FAILED');
-          }
+        taskkillResult = error;
+        if (error !== null) {
+          referencedPids = [...new Set([pid, ...[...stderr.matchAll(/\bPID\s+(\d+)\b/gu)].map((match) => Number(match[1]))])];
         }
         settleCompletedHelper();
       });

@@ -22,10 +22,18 @@ export const mutations = [
   {
     name: 'Windows taskkill race accepts a missing root without descendant evidence',
     target: 'apps/core/src/adapters/agent-connector/windows-process-tree.ts',
-    search: '  if (!referencedPids.some((referencedPid) => referencedPid !== pid)) return false;',
-    replacement: '  if (referencedPids.length === 0) return false;',
+    search: '      if (taskkillResult !== null && referencedPids.length > 1) {',
+    replacement: '      if (taskkillResult !== null && referencedPids.length > 0) {',
     suite: 'src/adapters/agent-connector/windows-process-tree.test.ts',
     testNamePattern: 'fails closed when taskkill reports only the missing root without descendant evidence',
+  },
+  {
+    name: 'Windows taskkill exit race waits for native absence inside the original deadline',
+    target: 'apps/core/src/adapters/agent-connector/windows-process-tree.ts',
+    search: '            absenceCheck = setTimeout(settleCompletedHelper, 20);',
+    replacement: '            finish(taskkillResult);',
+    suite: 'src/adapters/agent-connector/windows-process-tree.test.ts',
+    testNamePattern: 'waits within the existing deadline',
   },
   {
     name: 'Bounded Codex decodes UTF-8 across stdout chunks',
@@ -78,8 +86,8 @@ export const mutations = [
   {
     name: 'Windows taskkill callback cannot settle before exact helper close',
     target: 'apps/core/src/adapters/agent-connector/windows-process-tree.ts',
-    search: '      if (!taskkillClosed) return;',
-    replacement: '      if (false) return;',
+    search: '      if (settled || !taskkillClosed) return;',
+    replacement: '      if (settled) return;',
     suite: 'src/adapters/agent-connector/windows-process-tree.test.ts',
     testNamePattern: 'does not settle a successful taskkill callback before the helper close event',
   },

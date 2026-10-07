@@ -25,16 +25,18 @@ const HIVE_COLD_BUDGETS = Object.freeze({
   p99Ms: 8_000,
   maxMs: 10_000,
   peakRssBytes: 512 * 1024 * 1024,
-  lagP99Ms: process.platform === 'win32' ? 200 : 50,
+  lagP99Ms: process.platform === 'win32' ? 250 : 50,
   bindMaxMs: process.platform === 'win32' ? 3_000 : 1_000,
 });
 const HIVE_COLD_BUDGET_RATIONALE =
   process.platform === 'win32'
     ? [
-        'Windows cold p95 allows 6000 ms and lag p99 allows 200 ms; every other platform retains the 5000/50 ms baseline.',
+        'Windows cold p95 allows 6000 ms and lag p99 allows 250 ms; every other platform retains the 5000/50 ms baseline.',
         'The user-authorized Windows-only bind ceiling is 3000 ms after R8 measured a 2050.3633 ms maximum against 2000 ms.',
-        'This timing allowance does not establish a jitter root cause. Cold allowances cover the observed 4433.1996/124.873087 ms idle-host result',
-        'plus one lower-spec Windows tier; p99/max, RSS, bind, and the exact 2000-receipt batch remain independent ceilings.',
+        'The user-authorized cold lag allowance covers the R11 first-sample 215.443839 ms tail; its other 19 samples stayed below 46 ms.',
+        'Two R12 profiles did not reproduce that tail or establish its root cause; this allowance is not a measured optimization.',
+        'Cold p95 retains the allowance for the observed 4433.1996 ms idle-host result and one lower-spec Windows tier;',
+        'p99/max, RSS, bind, all 20 cold samples, and the exact 2000-receipt batch remain independent checks.',
       ].join(' ')
     : 'The original cold p95 5000 ms, event-loop lag p99 50 ms, and bind 1000 ms ratchets remain unchanged.';
 const HIVE_TILE_BUDGETS = Object.freeze({
