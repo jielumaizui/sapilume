@@ -1,3 +1,4 @@
+#include "secure_files_directory_scan.h"
 #include "secure_files_posix_internal.h"
 
 #ifndef _WIN32
@@ -242,18 +243,32 @@ napi_value read_file(napi_env env, napi_callback_info info) {
 }
 
 napi_value open_regular_file_no_follow(napi_env env, napi_callback_info info) {
-  napi_value args[7];
-  size_t count = 7;
+  napi_value args[8];
+  size_t count = 8;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   bool require_single_link = false;
-  if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &require_single_link))
+  if ((count != 7 && count != 8) || !string_argument(env, args[0], &path) ||
+      !bool_argument(env, args[6], &require_single_link))
     return nullptr;
   FileDescriptor parent;
   std::string leaf;
-  if (!open_parent(env, path, &parent, &leaf))
+  DirectoryScanHandle* scan = nullptr;
+  if (count == 8) {
+    scan = directory_scan_handle(env, args[7]);
+    if (scan == nullptr)
+      return nullptr;
+    if (!leaf_name(path)) {
+      throw_error(env, "CONNECTOR_PATH_INVALID", "path has an invalid leaf");
+      return nullptr;
+    }
+    leaf = path;
+    path = scan->path + "/" + path;
+  } else if (!open_parent(env, path, &parent, &leaf)) {
     return nullptr;
-  FileDescriptor file(openat(parent.get(), leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  }
+  FileDescriptor file(openat(scan == nullptr ? parent.get() : scan->directory.get(), leaf.c_str(),
+                             O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
   if (file.get() < 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_REGULAR_FILE", path);
     return nullptr;

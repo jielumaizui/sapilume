@@ -1,3 +1,4 @@
+#include "secure_files_directory_scan.h"
 #include "secure_files_windows_internal.h"
 
 #include <climits>
@@ -328,20 +329,29 @@ napi_value windows_read_file(napi_env env, napi_callback_info info) {
 }
 
 napi_value windows_open_regular_file_no_follow(napi_env env, napi_callback_info info) {
-  napi_value args[7];
-  size_t count = 7;
+  napi_value args[8];
+  size_t count = 8;
   napi_get_cb_info(env, info, &count, args, nullptr, nullptr);
   std::string path;
   bool require_single_link = false;
-  if (count != 7 || !string_argument(env, args[0], &path) || !bool_argument(env, args[6], &require_single_link))
+  if ((count != 7 && count != 8) || !string_argument(env, args[0], &path) ||
+      !bool_argument(env, args[6], &require_single_link))
     return nullptr;
   WindowsHandle parent;
   std::wstring leaf;
-  if (!open_windows_parent(env, path, &parent, &leaf))
+  DirectoryScanHandle* scan = nullptr;
+  if (count == 8) {
+    scan = directory_scan_handle(env, args[7]);
+    if (scan == nullptr || !directory_scan_windows_leaf(env, args[0], &leaf))
+      return nullptr;
+    path = scan->path + "/" + path;
+  } else if (!open_windows_parent(env, path, &parent, &leaf)) {
     return nullptr;
+  }
   WindowsHandle file;
-  if (!nt_open(env, nt_create_file(), parent.get(), leaf, FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-               kFileOpen, kFileNonDirectoryFile, path, "CONNECTOR_PATH_NOT_REGULAR_FILE", &file) ||
+  if (!nt_open(env, nt_create_file(), scan == nullptr ? parent.get() : scan->directory.get(), leaf,
+               FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, kFileOpen, kFileNonDirectoryFile, path,
+               "CONNECTOR_PATH_NOT_REGULAR_FILE", &file) ||
       !reparse_free(env, file.get(), path, "CONNECTOR_PATH_NO_FOLLOW_INVALID"))
     return nullptr;
   WindowsFileSnapshot snapshot{};

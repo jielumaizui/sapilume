@@ -19,8 +19,8 @@ const inlineMutations = [
   {
     name: 'directory post-close path identity',
     target: 'apps/core/src/modules/source-evidence/source-directory-scan-fs.ts',
-    search: 'const after = await lstat(input.absolutePath, { bigint: true }).catch(() => null);',
-    replacement: 'const after = before;',
+    search: 'const after = directoryScan.stat(input.parent, input.leaf);',
+    replacement: "const after = { ...before, kind: 'FILE' };",
     suite: 'src/adapters/sqlite/global-source-directory.test.ts',
     testNamePattern: 'rejects a path replacement after the first fd read chunk with zero Source revision',
   },
@@ -121,22 +121,6 @@ const inlineMutations = [
     expectedFailureTestPattern: 'returns a generation-bound vector only while profile and QUERY grant remain exact',
   },
   {
-    name: 'vector head watermark fence',
-    target: 'apps/core/src/modules/context/cognition-vector-generation.ts',
-    search: '      heads.watermark !== generation.cognitionWatermark ||',
-    replacement: '      false ||',
-    suite: 'src/modules/context/cognition-vector-generation.test.ts',
-    expectedFailureTestPattern: 'keeps the old active generation when a new build drifts before egress',
-  },
-  {
-    name: 'vector exact eligible set',
-    target: 'apps/core/src/adapters/sqlite/cognition-vector-store.ts',
-    search: 'AND item.revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))',
-    replacement: 'AND json_valid(?)',
-    suite: 'src/modules/context/cognition-vector-generation.test.ts',
-    expectedFailureTestPattern: 'scores only the exact revision relation supplied by the Context owner',
-  },
-  {
     name: 'vector restore discard',
     target: 'apps/core/src/adapters/sqlite/backup-restore-support.ts',
     search: "  db.run('DELETE FROM app_cognition_vector_generations');",
@@ -145,77 +129,12 @@ const inlineMutations = [
     expectedFailureTestPattern: 'keeps current authorization, unions tombstones, discards archive work, and switches atomically',
   },
   {
-    name: 'vector terminal generation cleanup',
-    target: 'apps/core/src/adapters/sqlite/cognition-vector-store.ts',
-    search: "`DELETE FROM app_cognition_vector_generations WHERE status IN ('FAILED', 'RETIRED')`",
-    replacement: '`DELETE FROM app_cognition_vector_generations WHERE 0`',
-    suite: 'src/modules/context/cognition-vector-generation.test.ts',
-    expectedFailureTestPattern:
-      'bounds terminal generations to the latest failure and clears it on success|replaces the old active only after a second complete generation validates',
-  },
-  {
     name: 'retained uninstall model credential ownership',
     target: 'apps/core/src/adapters/sqlite/retained-uninstall-repository.ts',
     search: '.filter((row): row is ModelCredentialRow & { credential_ref: string } => row.credential_ref !== null)',
     replacement: '.filter((_row): _row is ModelCredentialRow & { credential_ref: string } => false)',
     suite: 'src/adapters/sqlite/retained-uninstall-repository.test.ts',
     expectedFailureTestPattern: 'revokes every model and active binding and enqueues each owned credential atomically',
-  },
-  {
-    name: 'retrieval influence eligibility',
-    target: 'apps/core/src/modules/context/retrieval-eligibility-sql.ts',
-    search: `WHEN NOT EXISTS (
-      SELECT 1 FROM json_each(revision.allowed_influence_json) WHERE value = 'RETRIEVAL'
-    ) THEN 'INFLUENCE_NOT_RETRIEVAL'`,
-    replacement: "WHEN 0 THEN 'INFLUENCE_NOT_RETRIEVAL'",
-    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
-    expectedFailureTestPattern:
-      'keeps standing directives while filtering DENY, influence and TemporalValidity|applies hard eligibility before the candidate limit',
-  },
-  {
-    name: 'retrieval snapshot digest membership',
-    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
-    search: '    .update(eligibleRelationJson)\n',
-    replacement: "    .update('')\n",
-    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
-    expectedFailureTestPattern: 'freezes one eligibility digest and expands only through accepted eligible relations',
-  },
-  {
-    name: 'retrieval relation final eligible identity',
-    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
-    search: '     FROM bounded JOIN eligible USING (revision_id)\n',
-    replacement: '     FROM bounded JOIN eligible ON 1 = 1\n',
-    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
-    expectedFailureTestPattern: 'freezes one eligibility digest and expands only through accepted eligible relations',
-  },
-  {
-    name: 'retrieval accepted relation lifecycle',
-    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
-    search: "         ON relation.from_revision_id = seeds.revision_id AND relation.lifecycle_state = 'ACTIVE'\n",
-    replacement: '         ON relation.from_revision_id = seeds.revision_id\n',
-    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
-    expectedFailureTestPattern: 'freezes one eligibility digest and expands only through accepted eligible relations',
-  },
-  {
-    name: 'retrieval deletion generation final fence',
-    target: 'apps/core/src/adapters/sqlite/context-repository.ts',
-    search: "    if (deletionGeneration !== prepared.retrievalTrace.deletionGeneration) return 'INDEX_STALE';",
-    replacement: "    if (false) return 'INDEX_STALE';",
-    suite: 'src/modules/context/global-context.test.ts',
-    expectedFailureTestPattern: 'binds the eligibility snapshot global deletion watermark through commit',
-  },
-  {
-    name: 'context grant-set generation is not a grant creation generation',
-    target: 'apps/core/src/adapters/sqlite/context-repository.ts',
-    search: `         AND user_id = ?\`,
-      prepared.request.userId,
-    );`,
-    replacement: `         AND user_id = ? AND generation = ?\`,
-      prepared.request.userId,
-      prepared.request.contextPermissionGeneration,
-    );`,
-    suite: 'src/modules/context/global-context.test.ts',
-    expectedFailureTestPattern: 'keeps an exact Agent grant valid across unrelated grant-set generations',
   },
   {
     name: 'global search context watermark final fence',
@@ -234,14 +153,6 @@ const inlineMutations = [
     expectedFailureTestPattern: 'drops cognition results when the global deletion watermark drifts',
   },
   {
-    name: 'vector eligible-set capacity classification',
-    target: 'apps/core/src/adapters/sqlite/cognition-vector-store.ts',
-    search: "throw new CognitionVectorQueryCapacityExceeded('eligible revision set exceeds its byte bound');",
-    replacement: "throw new CognitionVectorStoreCorrupt('eligible revision set exceeds its byte bound');",
-    suite: 'src/modules/context/cognition-vector-generation.test.ts',
-    expectedFailureTestPattern: 'reports the exact eligible-set byte bound as capacity, not owner corruption',
-  },
-  {
     name: 'live search retrieval trace cannot claim historical snapshot',
     target: 'apps/core/src/adapters/loopback-http/contracts/retrieval-trace.ts',
     search: `export const LiveRetrievalTraceResponseSchema = RetrievalTraceResponseSchema.extend({
@@ -250,45 +161,6 @@ const inlineMutations = [
   eligibilityDigest: z.string().regex(/^[0-9a-f]{64}$/).nullable(),`,
     suite: 'src/adapters/loopback-http/global-wire-contract.test.ts',
     expectedFailureTestPattern: 'freezes global search and qualified evidence answer surfaces',
-  },
-  {
-    name: 'embedding query post-egress grant fence',
-    target: 'apps/core/src/modules/context/embedding-query-stage.ts',
-    search: `if (!this.sameAccess(admission, access.inputPermissions)) {
-        return { state: 'DISABLED_STALE', prepared: null };
-      }
-      return {
-        state: 'USED',`,
-    replacement: `if (false) {
-        return { state: 'DISABLED_STALE', prepared: null };
-      }
-      return {
-        state: 'USED',`,
-    suite: 'src/modules/context/embedding-query-stage.test.ts',
-    expectedFailureTestPattern: 'discards a remote result when the exact QUERY grant drifts in flight',
-  },
-  {
-    name: 'reranker pre-egress owner eligibility fence',
-    target: 'apps/core/src/modules/context/reranker-stage.ts',
-    search: `    const preEgress = await this.recheck(input.recheckEligibility);
-    if (preEgress !== 'CURRENT') return this.preserveLocalOrder(input.selection, preEgress);`,
-    replacement: `    const preEgress = 'CURRENT' as const;
-    void input.recheckEligibility;`,
-    suite: 'src/modules/context/reranker-stage.test.ts',
-    expectedFailureTestPattern:
-      'reorders only the exact local candidate cut under an exact RERANK grant|recomputes the deadline after the pre-egress fence|sends zero candidate bytes when the .* pre-egress recheck|sends zero candidate bytes when the owner eligibility cut drifts before egress',
-  },
-  {
-    name: 'reranker post-egress owner eligibility fence',
-    target: 'apps/core/src/modules/context/reranker-stage.ts',
-    search: `      const postEgress = await this.recheck(input.recheckEligibility);
-      if (postEgress !== 'CURRENT') {
-        return this.preserveLocalOrder(input.selection, postEgress, candidates.length);
-      }`,
-    replacement: `      const postEgress = 'CURRENT' as const;`,
-    suite: 'src/modules/context/reranker-stage.test.ts',
-    expectedFailureTestPattern:
-      'reorders only the exact local candidate cut under an exact RERANK grant|discards the remote order when owner eligibility drifts in flight',
   },
   {
     name: 'reranker score is the order owner',
@@ -307,14 +179,6 @@ const inlineMutations = [
     expectedFailureTestPattern: 'rejects missing, duplicate and foreign response aliases as one invalid result',
   },
   {
-    name: 'reranker canonical receipt owner',
-    target: 'apps/core/src/modules/context/retrieval-rerank-receipt.ts',
-    search: '  return canonicalJson(value);',
-    replacement: '  return JSON.stringify(value);',
-    suite: 'src/modules/context/retrieval-rerank-receipt.test.ts',
-    expectedFailureTestPattern: 'uses the shared code-unit canonical key order and round-trips one strict receipt',
-  },
-  {
     name: 'model capability canonical JSON owner',
     target: 'apps/core/src/application/model-profiles.ts',
     search: '.update(canonicalJson({',
@@ -331,15 +195,6 @@ const inlineMutations = [
     expectedFailureTestPattern: 'keeps the definition digest stable across semantically irrelevant JSON key order',
   },
   {
-    name: 'reranker current candidate eligibility',
-    target: 'apps/core/src/modules/context/worker/context-worker-selection.ts',
-    search: '      !exactCandidateRefsEligible(db, request, request.recheckedAtMs)',
-    replacement: '      false',
-    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
-    expectedFailureTestPattern:
-      'rejects the frozen candidate cut when delivery eligibility drifts before remote egress|keeps an exact evaluation cut across unrelated owner writes but rejects a changed selected ref',
-  },
-  {
     name: 'Reranker degradation remains visible in Search UI',
     target: 'apps/control-center/src/app/retrieval-degradation.ts',
     search: 'RERANK_MESSAGES[trace.rerankState]',
@@ -348,22 +203,6 @@ const inlineMutations = [
     expectedFailureTestPattern:
       'explains a disabled Reranker even when vector retrieval succeeded|combines independent vector and Reranker degradation without hiding either cause',
     package: '@sapilume/control-center',
-  },
-  {
-    name: 'vector exact grant generation fence',
-    target: 'apps/core/src/modules/context/worker/context-vector-query-access.ts',
-    search: 'matching[0]!.generation === generation;',
-    replacement: '    true;',
-    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
-    expectedFailureTestPattern: 'rejects a vector query whose exact Query grant generation does not match its proof',
-  },
-  {
-    name: 'vector exact grant ambiguity rejection',
-    target: 'apps/core/src/modules/context/worker/context-vector-query-access.ts',
-    search: '  return matching.length === 1 &&',
-    replacement: '  return matching.length > 0 &&',
-    suite: 'src/modules/context/worker/context-worker-selection.test.ts',
-    expectedFailureTestPattern: 'rejects a vector query when its exact Query grant becomes ambiguous before selection',
   },
   {
     name: 'reranker migration keeps revoked vector proof stale',
@@ -426,7 +265,8 @@ const inlineMutations = [
     replacement: "heads.every((head) => true && head.lifecycle === 'ACTIVE' && !head.deleted)",
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
     expectedFailureTestPattern:
-      'commits zero business facts when the frozen head cut drifts after model I/O|stales a prepared cut whose head moves before any model request leaves Core',
+      'commits zero business facts when the frozen head cut drifts after model I/O|stales a prepared cut wh' +
+      'ose head moves before any model request leaves Core',
   },
   {
     name: 'consolidation final evidence eligibility fence',
@@ -459,7 +299,8 @@ const inlineMutations = [
     replacement: '...[]',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
     expectedFailureTestPattern:
-      'routes PROPOSE through Proposal/Admission and preserves influence intersection plus DENY union|stales the whole cut when the post-model DENY union grows beyond its bound',
+      'routes PROPOSE through Proposal/Admission and preserves influence intersection plus DENY union|stale' +
+      's the whole cut when the post-model DENY union grows beyond its bound',
   },
   {
     name: 'consolidation persisted deny bound',
@@ -592,7 +433,9 @@ const inlineMutations = [
     replacement: 'WHERE 0 AND finding.finding_key > ? AND NOT EXISTS (',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
     expectedFailureTestPattern:
-      'versions every typed finding, schedules future attention, and rebuilds consumers|resolves a coverage gap only with a same-channel covering segment at the exact boundary|opens and resolves a consolidation failure after only real operation transitions change',
+      'versions every typed finding, schedules future attention, and rebuilds consumers|resolves a coverage' +
+      ' gap only with a same-channel covering segment at the exact boundary|opens and resolves a consolidat' +
+      'ion failure after only real operation transitions change',
   },
   {
     name: 'future quality attention visibility',
@@ -682,7 +525,9 @@ const inlineMutations = [
     replacement: 'ON CONFLICT(finding_key) DO NOTHING',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
     expectedFailureTestPattern:
-      'versions every typed finding, schedules future attention, and rebuilds consumers|opens and resolves a consolidation failure after only real operation transitions change|resolves a coverage gap only with a same-channel covering segment at the exact boundary',
+      'versions every typed finding, schedules future attention, and rebuilds consumers|opens and resolves ' +
+      'a consolidation failure after only real operation transitions change|resolves a coverage gap only wi' +
+      'th a same-channel covering segment at the exact boundary',
   },
   {
     name: 'quality current membership immutable fact match',

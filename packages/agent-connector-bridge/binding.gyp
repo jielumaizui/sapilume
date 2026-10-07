@@ -4,6 +4,7 @@
       "target_name": "secure_files",
       "sources": [
         "native/secure_files.cc",
+        "native/secure_files_directory_scan.cc",
         "native/secure_files_posix_base.cc",
         "native/secure_files_posix_owner.cc",
         "native/secure_files_macos_credentials.cc",

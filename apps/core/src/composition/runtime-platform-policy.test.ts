@@ -65,6 +65,10 @@ it('binds directory reads to the selected database checkpoint owner and propagat
     await expect(
       read.read({
         absolutePath: '',
+        get parent(): import('../platform/directory-scan.js').DirectoryScanHandle {
+          throw new Error('directory I/O started before checkpoint failure');
+        },
+        leaf: 'unread.md',
         dev: '0',
         ino: '0',
         byteLength: 0,

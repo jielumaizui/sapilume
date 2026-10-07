@@ -1,9 +1,11 @@
 import { defineConfig } from 'vitest/config';
+import { workspaceTestCache } from '../../vitest.workspace-cache.js';
 import { workspaceSourceAliases } from '../../vitest.workspace-source-aliases.js';
 
 const claudeHistoryTests = 'src/adapters/claude-code/claude-code-native-history-source.test.ts';
 
 export default defineConfig({
+  ...workspaceTestCache(import.meta.url),
   resolve: {
     alias: workspaceSourceAliases(new URL('../../', import.meta.url)),
   },

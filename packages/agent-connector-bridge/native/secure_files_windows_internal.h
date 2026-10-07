@@ -116,6 +116,7 @@ struct WindowsDaclEntry {
 };
 
 bool utf8_to_wide(napi_env env, const std::string& input, std::wstring* output);
+bool windows_leaf_name(napi_env env, const std::string& leaf, std::wstring* output);
 NtCreateFileFunction nt_create_file();
 NtSetInformationFileFunction nt_set_information_file();
 DWORD nt_status_to_windows_error(NTSTATUS status);
@@ -135,6 +136,9 @@ bool open_windows_parent(napi_env env, const std::string& path, WindowsHandle* p
 bool windows_leaf_is_absent(napi_env env, HANDLE parent, const std::wstring& leaf, const std::string& path,
                             bool* output);
 bool windows_snapshot(napi_env env, HANDLE file, const std::string& path, WindowsFileSnapshot* output);
+bool append_windows_directory_page(napi_env env, napi_value result, HANDLE directory, bool restart,
+                                   std::vector<BYTE>* storage, const std::string& path, uint32_t max_entries,
+                                   uint32_t* index, bool strict_utf8, bool* complete);
 bool bool_argument(napi_env env, napi_value value, bool* output);
 bool bigint_argument(napi_env env, napi_value value, uint64_t* output);
 bool windows_directory_snapshot(napi_env env, HANDLE directory, const std::string& path, WindowsFileSnapshot* output);

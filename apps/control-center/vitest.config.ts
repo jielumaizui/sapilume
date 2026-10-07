@@ -1,8 +1,10 @@
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { workspaceTestCache } from '../../vitest.workspace-cache.js';
 import { workspaceSourceAliases } from '../../vitest.workspace-source-aliases.js';
 
 export default defineConfig({
+  ...workspaceTestCache(import.meta.url),
   plugins: [react()],
   resolve: {
     alias: workspaceSourceAliases(new URL('../../', import.meta.url)),

@@ -33,7 +33,7 @@ bool directory_entry_leaf(napi_env env, const FILE_ID_BOTH_DIR_INFO& entry, cons
 }
 
 bool append_directory_entry(napi_env env, napi_value result, const FILE_ID_BOTH_DIR_INFO& entry,
-                            const std::string& path, uint32_t max_entries, uint32_t* index) {
+                            const std::string& path, uint32_t max_entries, uint32_t* index, bool strict_utf8) {
   const size_t name_length = entry.FileNameLength / sizeof(wchar_t);
   const bool dot = name_length == 1 && entry.FileName[0] == L'.';
   const bool dot_dot = name_length == 2 && entry.FileName[0] == L'.' && entry.FileName[1] == L'.';
@@ -43,12 +43,17 @@ bool append_directory_entry(napi_env env, napi_value result, const FILE_ID_BOTH_
     throw_error(env, "CONNECTOR_PATH_LIMIT_EXCEEDED", "directory entry limit exceeded: " + path);
     return false;
   }
-  std::string utf8;
-  if (!directory_entry_leaf(env, entry, path, &utf8))
-    return false;
   napi_value value;
-  if (napi_create_string_utf8(env, utf8.data(), utf8.size(), &value) != napi_ok ||
-      napi_set_element(env, result, *index, value) != napi_ok) {
+  napi_status status;
+  if (strict_utf8) {
+    std::string utf8;
+    if (!directory_entry_leaf(env, entry, path, &utf8))
+      return false;
+    status = napi_create_string_utf8(env, utf8.data(), utf8.size(), &value);
+  } else {
+    status = napi_create_string_utf16(env, reinterpret_cast<const char16_t*>(entry.FileName), name_length, &value);
+  }
+  if (status != napi_ok || napi_set_element(env, result, *index, value) != napi_ok) {
     throw_error(env, "CONNECTOR_PATH_INVALID", "directory entry result allocation failed: " + path);
     return false;
   }
@@ -57,17 +62,18 @@ bool append_directory_entry(napi_env env, napi_value result, const FILE_ID_BOTH_
 }
 
 bool append_directory_page(napi_env env, napi_value result, const std::vector<BYTE>& storage, const std::string& path,
-                           uint32_t max_entries, uint32_t* index) {
+                           uint32_t max_entries, uint32_t* index, bool strict_utf8) {
   size_t offset = 0;
   while (offset < storage.size()) {
     const auto* entry = reinterpret_cast<const FILE_ID_BOTH_DIR_INFO*>(storage.data() + offset);
     const size_t header = offsetof(FILE_ID_BOTH_DIR_INFO, FileName);
     const size_t remaining = storage.size() - offset;
-    if ((entry->FileNameLength % sizeof(wchar_t)) != 0 || header + entry->FileNameLength > remaining) {
+    if (remaining < header || (entry->FileNameLength % sizeof(wchar_t)) != 0 ||
+        header + entry->FileNameLength > remaining) {
       throw_error(env, "CONNECTOR_PATH_INVALID", "directory enumeration returned an invalid entry: " + path);
       return false;
     }
-    if (!append_directory_entry(env, result, *entry, path, max_entries, index))
+    if (!append_directory_entry(env, result, *entry, path, max_entries, index, strict_utf8))
       return false;
     if (entry->NextEntryOffset == 0)
       return true;
@@ -85,23 +91,39 @@ bool append_directory_entries(napi_env env, napi_value result, HANDLE directory,
                               uint32_t max_entries) {
   std::vector<BYTE> storage(kDirectoryEnumerationBufferBytes);
   uint32_t index = 0;
-  FILE_INFO_BY_HANDLE_CLASS information_class = FileIdBothDirectoryRestartInfo;
+  bool restart = true;
+  bool complete = false;
   while (true) {
-    if (!GetFileInformationByHandleEx(directory, information_class, storage.data(),
-                                      static_cast<DWORD>(storage.size()))) {
-      const DWORD error = GetLastError();
-      if (error == ERROR_NO_MORE_FILES)
-        return true;
-      throw_windows_error(env, "CONNECTOR_PATH_NOT_DIRECTORY", path, error);
+    if (!append_windows_directory_page(env, result, directory, restart, &storage, path, max_entries, &index, true,
+                                       &complete))
       return false;
-    }
-    if (!append_directory_page(env, result, storage, path, max_entries, &index))
-      return false;
-    information_class = FileIdBothDirectoryInfo;
+    if (complete)
+      return true;
+    restart = false;
   }
 }
 
 } // namespace
+
+bool append_windows_directory_page(napi_env env, napi_value result, HANDLE directory, bool restart,
+                                   std::vector<BYTE>* storage, const std::string& path, uint32_t max_entries,
+                                   uint32_t* index, bool strict_utf8, bool* complete) {
+  if (storage->empty())
+    storage->resize(kDirectoryEnumerationBufferBytes);
+  const auto information_class = restart ? FileIdBothDirectoryRestartInfo : FileIdBothDirectoryInfo;
+  if (!GetFileInformationByHandleEx(directory, information_class, storage->data(),
+                                    static_cast<DWORD>(storage->size()))) {
+    const DWORD error = GetLastError();
+    if (error == ERROR_NO_MORE_FILES) {
+      *complete = true;
+      return true;
+    }
+    throw_windows_error(env, "CONNECTOR_PATH_NOT_DIRECTORY", path, error);
+    return false;
+  }
+  *complete = false;
+  return append_directory_page(env, result, *storage, path, max_entries, index, strict_utf8);
+}
 
 napi_value windows_owner_only_directory_entries_profile(napi_env env, napi_callback_info info, bool scratch) {
   napi_value args[2];

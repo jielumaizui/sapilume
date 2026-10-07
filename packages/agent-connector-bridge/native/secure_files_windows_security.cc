@@ -38,8 +38,6 @@ bool utf8_to_wide(napi_env env, const std::string& input, std::wstring* output) 
   return true;
 }
 
-bool windows_leaf_name(napi_env env, const std::string& leaf, std::wstring* output);
-
 bool windows_segments(napi_env env, const std::string& path, std::wstring* root, std::vector<std::wstring>* output) {
   std::wstring wide;
   if (!utf8_to_wide(env, path, &wide))

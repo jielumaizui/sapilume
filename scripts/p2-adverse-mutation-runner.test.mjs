@@ -190,6 +190,9 @@ test('keeps the mutation checkout prefix short enough for native Windows build o
   const repositoryRoot = 'C:\\runner\\checkout\\Sapilume';
   assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'win32'), win32.join('C:\\runner\\checkout', 's2m-'));
   assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'darwin'), join(temporaryDirectory, 's2m-'));
+  assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'win32', 'D:\\audit\\temp'), 'D:\\audit\\temp\\s2m-');
+  assert.equal(mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'darwin', '/audit/temp'), join('/audit/temp', 's2m-'));
+  assert.throws(() => mutationScratchTemplate(temporaryDirectory, repositoryRoot, 'win32', 'relative'), /must be absolute/);
 });
 
 test('mutation targets survive formatter-only whitespace changes', () => {

@@ -1,8 +1,11 @@
 import { type BigIntStats } from 'node:fs';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { type NoFollowFileHandle, openRegularFileNoFollow } from '../../platform/open-regular-file-no-follow.js';
-import type { DirectoryFileReadResult, DirectoryRootReadResult } from './source-directory-contract.js';
+import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import { directoryScan } from '../../platform/directory-scan.js';
+import { type NoFollowFileHandle, openDirectoryRegularFile } from '../../platform/open-regular-file-no-follow.js';
+import type { DirectoryFileReadPort, DirectoryFileReadResult, DirectoryRootReadResult } from './source-directory-contract.js';
+import { DirectoryScanAnchor, type ObservedDirectory } from './source-directory-scan-anchor.js';
 
 const DIRECTORY_READ_CHUNK_BYTES = 64 * 1024;
 
@@ -22,27 +25,14 @@ function matchesObservedFile(stats: BigIntStats, observed: { dev: string; ino: s
   );
 }
 
-function matchesObservedPath(stats: BigIntStats, observed: { dev: string; ino: string; byteLength: number }): boolean {
-  return stats.isFile() && String(stats.dev) === observed.dev && String(stats.ino) === observed.ino && Number(stats.size) === observed.byteLength;
-}
-
 /**
  * Reads exactly the enumerated byte length from one no-follow file descriptor.
- * The opened identity and post-close path identity must equal the enumeration.
+ * The opened identity and post-close parent-relative identity must equal the enumeration.
  * Windows also replays the bounded content from the same descriptor because
  * its path timestamps may remain stale after another writer closes.
  */
 export async function readDirectoryFileAtCut(
-  input: {
-    readonly absolutePath: string;
-    readonly dev: string;
-    readonly ino: string;
-    readonly byteLength: number;
-    readonly mtimeNs: string;
-    readonly ctimeNs: string;
-    readonly deadlineAtMs: number;
-    readonly signal: AbortSignal;
-  },
+  input: Parameters<DirectoryFileReadPort['read']>[0],
   afterChunk: (chunkIndex: number) => void = () => undefined,
   platform: NodeJS.Platform = process.platform,
 ): Promise<DirectoryFileReadResult> {
@@ -50,8 +40,9 @@ export async function readDirectoryFileAtCut(
   try {
     // Hard-link multiplicity is classified by the Source scan owner so the
     // second path becomes TERMINAL_UNSUPPORTED rather than an unreadable gap.
-    handle = openRegularFileNoFollow(input.absolutePath, false);
-  } catch {
+    handle = openDirectoryRegularFile(input.parent.native, input.leaf, input);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'CONNECTOR_PATH_CHANGED') return { kind: 'ENTRY_DRIFT' };
     return { kind: 'UNREADABLE' };
   }
   try {
@@ -86,8 +77,14 @@ export async function readDirectoryFileAtCut(
       }
     }
     await handle.close();
-    const after = await lstat(input.absolutePath, { bigint: true }).catch(() => null);
-    if (after === null || !(platform === 'win32' ? matchesObservedPath(after, input) : matchesObservedFile(after, input))) {
+    const after = directoryScan.stat(input.parent, input.leaf);
+    if (
+      after.kind !== 'FILE' ||
+      String(after.dev) !== input.dev ||
+      String(after.ino) !== input.ino ||
+      Number(after.size) !== input.byteLength ||
+      (platform !== 'win32' && (String(after.mtimeNs) !== input.mtimeNs || String(after.ctimeNs) !== input.ctimeNs))
+    ) {
       return { kind: 'ENTRY_DRIFT' };
     }
     return { kind: 'STABLE', bytes };
@@ -103,8 +100,8 @@ export async function readDirectoryFileAtCut(
 export interface ObservedFile {
   /** NFC-normalized '/'-joined receipt key; every se_directory_entries row uses it. */
   readonly relativePath: string;
-  /** Raw filesystem name segments (never normalized); every fs call joins these. */
-  readonly rawSegments: readonly string[];
+  readonly parent: ObservedDirectory;
+  readonly leaf: string;
   readonly dev: string;
   readonly ino: string;
   readonly byteLength: number;
@@ -113,6 +110,7 @@ export interface ObservedFile {
 }
 
 export interface DirectoryEnumeration {
+  readonly anchor: DirectoryScanAnchor | null;
   readonly files: ObservedFile[];
   /** NFC receipt keys that could not be listed or statted ('.' marks the root). */
   readonly gaps: readonly string[];
@@ -127,18 +125,12 @@ export interface DirectoryEnumeration {
   readonly foldDuplicates: number;
 }
 
-/**
- * Recursively observes one bound root. Every filesystem touch uses raw name
- * segments; only receipt keys are NFC-normalized. A directory is re-lstated
- * after its listing so a mid-scan swap (e.g. replaced by a symlink out of the
- * tree) discards the listing as a blocking gap instead of importing foreign
- * content. Enumeration stops at the frozen scan deadline as a gap.
- */
+/** Enumerates from pinned identities; keeps only the current ancestry open. */
 export async function enumerateDirectory(
   rootPath: string,
   deadlineAtMs: number,
-  rootDev: string | null,
-  rootIno: string | null,
+  rootDev: string,
+  rootIno: string,
   signal: AbortSignal,
 ): Promise<DirectoryEnumeration> {
   const files: ObservedFile[] = [];
@@ -147,92 +139,129 @@ export async function enumerateDirectory(
   let foldDuplicates = 0;
   const seenKeys = new Set<string>();
   const seenInodes = new Set<string>();
-
-  const walk = async (
-    absoluteDirectory: string,
-    rawPrefix: readonly string[],
-    nfcPrefix: string,
-    directoryDev: string | null,
-    directoryIno: string | null,
-  ): Promise<void> => {
-    const receiptKey = nfcPrefix === '' ? '.' : nfcPrefix;
-    const canContinue = (): boolean => {
-      signal.throwIfAborted();
-      if (Date.now() <= deadlineAtMs) return true;
-      gaps.push(receiptKey);
-      return false;
-    };
-    if (!canContinue()) return;
-    let dirents: import('node:fs').Dirent[];
+  const root: ObservedDirectory = { parent: null, name: rootPath, relativePath: '', dev: rootDev, ino: rootIno };
+  let anchor: DirectoryScanAnchor;
+  try {
+    signal.throwIfAborted();
+    anchor = new DirectoryScanAnchor(root);
+  } catch {
+    signal.throwIfAborted();
+    return { anchor: null, files, gaps: ['.'], unsupported, foldDuplicates };
+  }
+  const canContinue = (node: ObservedDirectory): boolean => {
+    signal.throwIfAborted();
+    if (Date.now() <= deadlineAtMs) return true;
+    gaps.push(node.relativePath || '.');
+    return false;
+  };
+  const names = async (node: ObservedDirectory): Promise<string[] | null> => {
     try {
-      dirents = await readdir(absoluteDirectory, { withFileTypes: true });
+      if (!canContinue(node)) return null;
+      const handle = anchor.parent(node);
+      const entries: Array<string | Buffer> = [];
+      for (;;) {
+        const page = directoryScan.page(handle);
+        if (!canContinue(node)) return null;
+        if (page === null) break;
+        for (const name of page) entries.push(name);
+        await yieldToEventLoop();
+        if (!canContinue(node)) return null;
+      }
+      if (!anchor.valid()) throw new Error('DIRECTORY_SCAN_ANCESTOR_CHANGED');
+      if (!canContinue(node)) return null;
+      // libuv sorts POSIX scandir entries by their raw bytes. Windows retains
+      // native order. Sorting decoded UTF-16 names would change the winner of
+      // hardlink and NFC collisions on POSIX.
+      if (process.platform !== 'win32') entries.sort((a, b) => Buffer.compare(a as Buffer, b as Buffer));
+      const decoded: string[] = [];
+      let invalidName = false;
+      for (const name of entries) {
+        const text = typeof name === 'string' ? name : name.toString('utf8');
+        if (/[\uD800-\uDFFF]/u.test(text) || (Buffer.isBuffer(name) && !Buffer.from(text).equals(name))) {
+          // Receipt keys are Unicode text. Lossy encoding must never alias a
+          // different U+FFFD name in SQLite or in a filesystem operation.
+          invalidName = true;
+        } else decoded.push(text);
+      }
+      if (invalidName) gaps.push(node.relativePath || '.');
+      return decoded;
     } catch {
       signal.throwIfAborted();
-      // Permission loss or an interrupted enumeration is a blocking gap:
-      // the ScanCut is incomplete, so nothing observed through it may delete.
-      gaps.push(receiptKey);
-      return;
+      gaps.push(node.relativePath || '.');
+      return null;
     }
-    if (!canContinue()) return;
-    const after = await lstat(absoluteDirectory, { bigint: true }).catch(() => null);
-    if (!canContinue()) return;
-    if (
-      after === null ||
-      !after.isDirectory() ||
-      (directoryDev !== null && String(after.dev) !== directoryDev) ||
-      (directoryIno !== null && String(after.ino) !== directoryIno)
-    ) {
-      gaps.push(receiptKey);
-      return;
-    }
-    for (const dirent of dirents) {
-      if (!canContinue()) return;
-      const rawName = dirent.name;
+  };
+  type Frame = { node: ObservedDirectory; names: string[]; index: number };
+  const stack: Frame[] = [];
+  try {
+    const rootNames = await names(root);
+    if (rootNames !== null) stack.push({ node: root, names: rootNames, index: 0 });
+    let sinceYield = 0;
+    while (stack.length > 0) {
+      const frame = stack.at(-1)!;
+      if (!canContinue(frame.node)) break;
+      const rawName = frame.names[frame.index++];
+      if (rawName === undefined) {
+        stack.pop();
+        continue;
+      }
       const nfcName = rawName.normalize('NFC');
-      const relativePath = nfcPrefix === '' ? nfcName : `${nfcPrefix}/${nfcName}`;
-      const stats = await lstat(join(absoluteDirectory, rawName), { bigint: true }).catch(() => null);
-      if (!canContinue()) return;
-      if (stats === null) {
+      const relativePath = frame.node.relativePath === '' ? nfcName : `${frame.node.relativePath}/${nfcName}`;
+      let stats: ReturnType<typeof directoryScan.stat>;
+      try {
+        stats = directoryScan.stat(anchor.parent(frame.node), rawName);
+      } catch {
         gaps.push(relativePath);
         continue;
       }
-      if (stats.isDirectory()) {
+      if (!canContinue(frame.node)) break;
+      if (stats.kind === 'DIRECTORY' || stats.kind === 'FILE') {
         if (seenKeys.has(relativePath)) {
           foldDuplicates += 1;
           continue;
         }
         seenKeys.add(relativePath);
-        await walk(join(absoluteDirectory, rawName), [...rawPrefix, rawName], relativePath, String(stats.dev), String(stats.ino));
-      } else if (stats.isFile()) {
-        if (seenKeys.has(relativePath)) {
-          foldDuplicates += 1;
-          continue;
-        }
-        seenKeys.add(relativePath);
-        const inodeKey = `${stats.dev}:${stats.ino}`;
-        if (seenInodes.has(inodeKey)) {
-          unsupported.push(relativePath);
-          continue;
-        }
-        seenInodes.add(inodeKey);
-        files.push({
+      }
+      if (stats.kind === 'DIRECTORY') {
+        const node: ObservedDirectory = {
+          parent: frame.node,
+          name: rawName,
           relativePath,
-          rawSegments: [...rawPrefix, rawName],
           dev: String(stats.dev),
           ino: String(stats.ino),
-          byteLength: Number(stats.size),
-          mtimeNs: stats.mtimeNs.toString(),
-          ctimeNs: stats.ctimeNs.toString(),
-        });
-      } else {
-        unsupported.push(relativePath);
+        };
+        anchor.directories.set(relativePath, node);
+        const childNames = await names(node);
+        if (childNames !== null) stack.push({ node, names: childNames, index: 0 });
+      } else if (stats.kind === 'FILE') {
+        const inodeKey = `${stats.dev}:${stats.ino}`;
+        if (seenInodes.has(inodeKey)) unsupported.push(relativePath);
+        else {
+          seenInodes.add(inodeKey);
+          files.push({
+            relativePath,
+            parent: frame.node,
+            leaf: rawName,
+            dev: String(stats.dev),
+            ino: String(stats.ino),
+            byteLength: Number(stats.size),
+            mtimeNs: String(stats.mtimeNs),
+            ctimeNs: String(stats.ctimeNs),
+          });
+        }
+      } else unsupported.push(relativePath);
+      sinceYield += 1;
+      if (sinceYield === 256) {
+        sinceYield = 0;
+        await yieldToEventLoop();
       }
     }
-  };
-  await walk(rootPath, [], '', rootDev, rootIno);
-  return { files, gaps, unsupported, foldDuplicates };
+    return { anchor, files, gaps, unsupported, foldDuplicates };
+  } catch (error) {
+    anchor.close();
+    throw error;
+  }
 }
-
 export interface DirectoryTreePreview {
   readonly totalFiles: number;
   readonly totalDirectories: number;

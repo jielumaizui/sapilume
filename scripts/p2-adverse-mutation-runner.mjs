@@ -15,7 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve, win32 } from 'node:path';
+import { dirname, isAbsolute, join, resolve, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import ts from 'typescript';
@@ -23,7 +23,13 @@ import { createP2GateRuntime, isWindowsProcessStartupFailure } from './p2-gate-r
 
 const REPOSITORY_ROOT = realpathSync(resolve(fileURLToPath(new URL('..', import.meta.url))));
 
-export function mutationScratchTemplate(temporaryDirectory = tmpdir(), repositoryRoot = REPOSITORY_ROOT, platform = process.platform) {
+export function mutationScratchTemplate(temporaryDirectory = tmpdir(), repositoryRoot = REPOSITORY_ROOT, platform = process.platform, explicitRoot) {
+  if (explicitRoot !== undefined) {
+    if (!(platform === 'win32' ? win32.isAbsolute(explicitRoot) : isAbsolute(explicitRoot))) {
+      throw new Error('SAPILUME_MUTATION_TEMP_ROOT must be absolute');
+    }
+    return platform === 'win32' ? win32.join(explicitRoot, 's2m-') : join(explicitRoot, 's2m-');
+  }
   return platform === 'win32' ? win32.join(win32.dirname(repositoryRoot), 's2m-') : join(temporaryDirectory, 's2m-');
 }
 
@@ -342,7 +348,7 @@ function runMutationGate(mutations, buildPackages) {
     measure('artifact-copy', { purpose }, () => cpSync(source, destination, { recursive: true }));
   };
   measure('target-selection', { mutations: mutations.length }, () => validateMutationTargets(mutations));
-  const scratch = mkdtempSync(mutationScratchTemplate());
+  const scratch = mkdtempSync(mutationScratchTemplate(tmpdir(), REPOSITORY_ROOT, process.platform, process.env.SAPILUME_MUTATION_TEMP_ROOT));
   let primaryFailure;
   let execution = null;
   try {

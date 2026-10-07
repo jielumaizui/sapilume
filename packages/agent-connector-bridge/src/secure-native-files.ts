@@ -45,7 +45,27 @@ export async function deleteWindowsOfficeSandboxProfileWithReleaseWait(deletePro
   }
 }
 
+/** Native type-tagged lifetime; callers cannot fabricate a valid handle. */
+export interface NativeDirectoryScanHandle {
+  readonly directoryScanHandle: unique symbol;
+}
+
+export interface NativeDirectoryEntrySnapshot {
+  readonly kind: 'DIRECTORY' | 'FILE' | 'OTHER';
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+}
+
 interface SecureNativeFiles {
+  /** With a parent, name is one relative leaf; otherwise it is an absolute directory path. */
+  openDirectoryScan(name: string, dev: bigint, ino: bigint, ...parent: [] | [NativeDirectoryScanHandle]): NativeDirectoryScanHandle;
+  closeDirectoryScan(handle: NativeDirectoryScanHandle): void;
+  /** POSIX keeps raw byte names for scandir ordering; Windows preserves UTF-16 names in native order. */
+  readDirectoryScanPage(handle: NativeDirectoryScanHandle): readonly (string | Buffer)[] | null;
+  statDirectoryScanEntry(handle: NativeDirectoryScanHandle, leaf: string): NativeDirectoryEntrySnapshot;
   assertDirectory(path: string): void;
   ensureDirectory(path: string): void;
   readFile(
@@ -60,7 +80,17 @@ interface SecureNativeFiles {
   };
   /** Holds one non-blocking exclusive OS lock until the returned descriptor is closed. */
   lockRegularFile(path: string, expectedContent: string): number;
-  openRegularFileNoFollow(path: string, dev: bigint, ino: bigint, size: number, mtimeNs: bigint, changeNs: bigint, requireSingleLink: boolean): number;
+  /** With a parent, path is one relative leaf, retaining the same regular-file identity checks. */
+  openRegularFileNoFollow(
+    path: string,
+    dev: bigint,
+    ino: bigint,
+    size: number,
+    mtimeNs: bigint,
+    changeNs: bigint,
+    requireSingleLink: boolean,
+    ...parent: [] | [NativeDirectoryScanHandle]
+  ): number;
   appendBoundedFile(path: string, content: string, maxBytes: number, retainedBytes: number): void;
   replaceFile(path: string, content: string): void;
   replaceFileIfExact(path: string, expectedContent: string, content: string): void;

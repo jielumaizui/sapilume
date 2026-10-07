@@ -150,6 +150,8 @@ export type DirectoryFileReadResult =
 export interface DirectoryFileReadPort {
   read(input: {
     readonly absolutePath: string;
+    readonly parent: import('../../platform/directory-scan.js').DirectoryScanHandle;
+    readonly leaf: string;
     readonly dev: string;
     readonly ino: string;
     readonly byteLength: number;

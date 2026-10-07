@@ -1,5 +1,5 @@
-import { close, fstat, lstatSync, read, type BigIntStats, type Stats } from 'node:fs';
-import { secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
+import { type BigIntStats, close, fstat, lstatSync, read, type Stats } from 'node:fs';
+import { type NativeDirectoryScanHandle, secureNativeFiles } from '@sapilume/agent-connector-bridge/secure-native-files';
 
 function observedIdentity(path: string, requireSingleLink: boolean): BigIntStats {
   const observed = lstatSync(path, { bigint: true });
@@ -35,7 +35,30 @@ export interface NoFollowFileHandle {
 }
 
 export function openRegularFileNoFollow(path: string, requireSingleLink = true): NoFollowFileHandle {
-  const descriptor = nativeOpen(path, requireSingleLink);
+  return wrapDescriptor(nativeOpen(path, requireSingleLink));
+}
+
+/** Opens the enumerated identity relative to the still-held parent directory. */
+export function openDirectoryRegularFile(
+  parent: NativeDirectoryScanHandle,
+  leaf: string,
+  observed: { readonly dev: string; readonly ino: string; readonly byteLength: number; readonly mtimeNs: string; readonly ctimeNs: string },
+): NoFollowFileHandle {
+  return wrapDescriptor(
+    secureNativeFiles.openRegularFileNoFollow(
+      leaf,
+      BigInt(observed.dev),
+      BigInt(observed.ino),
+      observed.byteLength,
+      BigInt(observed.mtimeNs),
+      BigInt(observed.ctimeNs),
+      false,
+      parent,
+    ),
+  );
+}
+
+function wrapDescriptor(descriptor: number): NoFollowFileHandle {
   let closed = false;
   const held = (): number => {
     if (closed) throw new Error('NO_FOLLOW_REGULAR_FILE_CLOSED');

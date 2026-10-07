@@ -4,6 +4,10 @@ namespace sapilume::secure_files {
 
 napi_value init(napi_env env, napi_value exports) {
   napi_property_descriptor properties[] = {
+      {"openDirectoryScan", nullptr, open_directory_scan, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"closeDirectoryScan", nullptr, close_directory_scan, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"readDirectoryScanPage", nullptr, read_directory_scan_page, nullptr, nullptr, nullptr, napi_default, nullptr},
+      {"statDirectoryScanEntry", nullptr, stat_directory_scan_entry, nullptr, nullptr, nullptr, napi_default, nullptr},
 #ifndef _WIN32
       {"assertDirectory", nullptr, assert_directory, nullptr, nullptr, nullptr, napi_default, nullptr},
       {"ensureDirectory", nullptr, ensure_directory, nullptr, nullptr, nullptr, napi_default, nullptr},

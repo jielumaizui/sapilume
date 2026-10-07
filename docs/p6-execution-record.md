@@ -1285,3 +1285,19 @@ Windows直接parser微基准3 warmup/31交替样本，所有旧实现可接受�
 后续修复同类夹具生命周期缺口：source-performance-fixture在既有1000条批次及准备claim完成后调用原同步checkpoint，仅用于独立夹具准备，不进入生产Core或测量区间。2001条三个检查点前后完整owner digest相同；300k实际语料216041.731ms准备完成，300次检查点后WAL均归零，检查点前最高127627376bytes。两个定向验证通过，Core四配置typecheck R5及fixture Biome R2通过；首次Biome import顺序失败保留，已排序。完整Source门尚未重跑，F01联合验证、Mac和最终全量待验。证据索引outputs/f10-fixture-repair-index.json。
 
 用户新增D盘存储要求已落实为后续进程TEMP/TMP、缓存与产物路径；真实SQLite主库/WAL与子进程tmpdir预检通过。当前300k准备测试启动早于要求，允许原地结束。预检脚本曾因Windows file URL/namespace路径与未显式启用WAL失败，修正后才取得路径证明，不将这些预检失败当成产品故障。
+
+## 2026-10-08 全仓审核 F01：目录句柄绑定、接纳/删除身份围栏与关联验证
+
+在现役 bridge 中增加最小目录扫描句柄能力：按 dev/ino 固定根与子目录，复用 Windows 64KiB/POSIX 256项分页枚举，基于父句柄 stat/open，不新增文件访问框架。常规文件打开复用原身份校验与 fd owner；原7参数消费者保留，目录读取传入已观察身份和父句柄。POSIX 使用非阻塞打开避免 FIFO 替换挂起；Windows 原始 UTF-16 名称在原生层保留。Core 以显式栈遍历，共享父链接元数据，只保留当前祖先链句柄；根与祖先身份在读取后、prepare 后及 MOVED/MISSING 效果前复核，异常/取消/期限退出均 finally 关闭。旧递归枚举、按绝对子路径读取和每文件 rawSegments 数组已删除；授权前只读 preview 保留其原有独立合同。
+
+目录 receipt 必须是无损 Unicode 文本。无效 UTF-8/孤立 UTF-16 单元只形成目录 gap，不能通过替换字符与另一合法文件名混成同一 SQLite key；合法替换字符文件仍可正常导入。绑定根或祖先更换不接受新 Source、不移动旧 receipt、不误删原 Source。读取前原生身份不符保持原 ENTRY_DRIFT 错误分类，没有把它降为普通不可读。
+
+原 owner 的17项确定性反例为7 FAIL/10 PASS；新实现同分母17 PASS。最终5文件关联130 PASS/0 FAIL/0 SKIP，包含 root/ancestor × 普通目录/链接 × stat/read/prepare断点，临时空目录恢复、MOVED/MISSING、合法 Unicode 对照、原文件导入/HTTP以及每例零未关闭扫描句柄断言。Windows 原生构建通过，桥接层130 PASS/15 SKIP；其中新增 POSIX FIFO watchdog 在 Windows 明确跳过，不能代签 Mac。Core四类型配置及后续全工作区类型检查通过。11条精确目录变异完整重跑R3为11 KILLED，原/恢复SHA逐项相同，源码目标与本候选一致；非全量变异验收。
+
+F01/F10联合规模诊断两项通过：10k首次21046.97ms/复扫317.19ms；100k首次211814.99ms/复扫4037.78ms，全部接纳、零gap、复扫零文件读取，与F10基线同规模语料的receipt digest完全相同。100k采样RSS峰值629551104bytes，WAL峰值1614871264bytes；初扫/复扫事件循环P99约16.007/16.171ms。每规模只有一次初扫与复扫，且本轮临时存储改为D盘，不宣称统计性能/内存无退化，不替代最终正式样本。
+
+测试存储补齐：变异runner支持显式绝对SAPILUME_MUTATION_TEMP_ROOT，保留原默认短路径；12个Vitest配置通过唯一测试缓存helper支持SAPILUME_TEST_CACHE_ROOT，按checkout/config分开，未指定时保留默认。实测D盘缓存生成、C盘原结果缓存mtime不变；相关单测挂入现役test:build-contract，不留孤立测试。此项仅改变测试存储，不代替F10生产WAL修复。旧Context变异元数据17项移到现有context-evidence组并从旧位置删除，113条合并元数据按名称排序摘要前后相同；长pattern仅字符串等值换行，源码质量阈值不变。最终Biome、原生格式、现役源码质量、diff检查通过。
+
+失败记录均保留：原生R1根/子句柄同持有时Windows不允许根重命名，测试改为根先移动后通过已固定根打开子目录，未改share权限；R3特殊文件名夹具经Node被替换字符改写，改用Windows UTF-16 API真实创建并核验。Core关联R3为128PASS/1错误分类FAIL，修复后R4完整130PASS。变异R1因参数化名称引号导致目标未执行，被基线拒收；修正匹配式后R2/R3完整11条均KILLED。缓存类型检查首次因显式undefined不满足exactOptionalPropertyTypes失败，改为未配置时不设置属性，R3全工作区通过。早期函数长度/元数据行长与工具链归档前置失败均保留，未放宽门槛或删除断言。
+
+小型索引与候选文件hash在本任务outputs/f01-integration-evidence.json、f01-candidate-boundary.json；本轮原日志、原生/Core JSON、11条变异、缓存落点和规模样本在D:/sapilume-audit-20261008/evidence/f01-*。F01实现已修复、Windows关联验证通过；Mac与最终冻结候选的完整功能/性能仍待验。F10的旧Source完整性能RED仍须重跑，不用本项规模诊断代替；F04恢复性能按用户顺序最后处理，F13随后绑定真实候选与分平台结果。

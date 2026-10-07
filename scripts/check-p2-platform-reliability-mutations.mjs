@@ -156,7 +156,8 @@ if (process.platform === 'win32') {
       package: '@sapilume/agent-connector-bridge',
       suite: 'src/core-client.test.ts',
       expectedFailureTestPattern:
-        'sends the sensitive body on exactly the health-verified connection|isolates concurrent verified exchanges|does not replace a connection when health explicitly closes it',
+        'sends the sensitive body on exactly the health-verified connection|isolates concurrent verified exchanges|' +
+        'does not replace a connection when health explicitly closes it',
     },
     {
       name: 'Windows exchange accepts the wrong runtime identity',

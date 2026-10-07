@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config';
+import { workspaceTestCache } from '../../vitest.workspace-cache.js';
 
 export default defineConfig({
+  ...workspaceTestCache(import.meta.url),
   test: {
     reporters: ['default', '../../scripts/vitest-execution-reporter.mjs'],
     include: ['src/**/*.test.ts'],

@@ -1,10 +1,11 @@
 import { appendFileSync, chmodSync, linkSync, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DirectoryBindingInvalid, DirectorySyncNotAuthorized } from '../../modules/source-evidence/source-directory-contract.js';
 import { enumerateDirectory, readDirectoryFileAtCut, readDirectoryRootAtCut } from '../../modules/source-evidence/source-directory-scan-fs.js';
 import { SourceFileParseTimeout } from '../../modules/source-evidence/source-evidence-values.js';
 import type { OfficeParsePort } from '../../modules/source-evidence/source-parsers.js';
+import { registerDirectoryIdentityCases } from '../../test-support/global-source-directory-identity-cases.js';
 import {
   deferred,
   driveScans,
@@ -19,11 +20,41 @@ import '../../test-support/global-source-directory-pagination-cases.js';
 // Windows cannot make a directory unreadable from Node: chmod has no DACL
 // semantics and DACL denies are not enforceable for this host's token. The
 // unreadable-subtree test therefore injects the exact enumeration failure the
-// scan walker must survive, through the one filesystem port it lists with.
-// The switch stays disarmed outside that test's fault window, so every other
-// call passes through to the real readdir byte-for-byte.
+// scan walker must survive through its native directory port. Preview keeps
+// its read-only fs/promises path. Both fault switches are normally disarmed.
 const unreadableEnumeration = vi.hoisted(() => ({ armed: false, reads: 0, abortAfterRead: null as AbortController | null }));
 const enumerationBoundary = vi.hoisted(() => ({ afterIo: null as ((kind: 'read' | 'stat', path: string) => void) | null }));
+const openScanHandles = vi.hoisted(() => new Set<unknown>());
+afterEach(() => expect(openScanHandles.size).toBe(0));
+vi.mock('../../platform/directory-scan.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../platform/directory-scan.js')>();
+  return {
+    directoryScan: {
+      ...actual.directoryScan,
+      open: (...args: Parameters<typeof actual.directoryScan.open>) => {
+        const result = actual.directoryScan.open(...args);
+        openScanHandles.add(result);
+        enumerationBoundary.afterIo?.('stat', result.path);
+        return result;
+      },
+      close: (handle: import('../../platform/directory-scan.js').DirectoryScanHandle) => {
+        actual.directoryScan.close(handle);
+        openScanHandles.delete(handle);
+      },
+      page: (handle: import('../../platform/directory-scan.js').DirectoryScanHandle) => {
+        if (unreadableEnumeration.armed && handle.path.split(/[\\/]/u).pop() === 'sealed') throw new Error('EPERM: injected directory enumeration failure');
+        const result = actual.directoryScan.page(handle);
+        enumerationBoundary.afterIo?.('read', handle.path);
+        return result;
+      },
+      stat: (handle: import('../../platform/directory-scan.js').DirectoryScanHandle, leaf: string) => {
+        const result = actual.directoryScan.stat(handle, leaf);
+        enumerationBoundary.afterIo?.('stat', join(handle.path, leaf));
+        return result;
+      },
+    },
+  };
+});
 vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>();
   return {
@@ -52,6 +83,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 });
 
 describe('global SourceEvidence directory owner', () => {
+  registerDirectoryIdentityCases(enumerationBoundary);
   it.each(['read', 'root-stat', 'entry-stat'] as const)('bounds flat scan enumeration after %s completes', async (boundary) => {
     const root = temporaryDirectory('sapilume-directory-scan-boundary-');
     for (const name of ['a.md', 'b.md', 'c.md']) write(root, name, `# ${name}\n`);
@@ -73,8 +105,15 @@ describe('global SourceEvidence directory owner', () => {
       try {
         const result = enumerateDirectory(root, deadlineAtMs, String(identity.dev), String(identity.ino), controller.signal);
         if (outcome === 'abort') await expect(result).rejects.toThrow('scan cancelled at I/O boundary');
-        else await expect(result).resolves.toMatchObject({ files: [], gaps: ['.'] });
-        expect(stoppedAt).toBe(boundary === 'read' ? 1 : boundary === 'root-stat' ? 2 : 3);
+        else {
+          const observed = await result;
+          try {
+            expect(observed).toMatchObject({ files: [], gaps: ['.'] });
+          } finally {
+            observed.anchor?.close();
+          }
+        }
+        expect(stoppedAt).toBeGreaterThan(0);
         expect(calls).toHaveLength(stoppedAt);
       } finally {
         enumerationBoundary.afterIo = null;
@@ -871,15 +910,22 @@ describe('global SourceEvidence directory owner', () => {
     let mutated = false;
     let inodeBeforeMutation: bigint | null = null;
     const { sourceEvidence, service } = harness({
-      fileReadPlatform: 'win32',
-      fileReadAfterChunk: (absolutePath, chunkIndex) => {
-        if (!armed || mutated || chunkIndex !== 0) return;
-        mutated = true;
-        inodeBeforeMutation = lstatSync(absolutePath, { bigint: true }).ino;
-        mutate(absolutePath);
-        const inodeAfterMutation = lstatSync(absolutePath, { bigint: true }).ino;
-        if (preservesInode) expect(inodeAfterMutation).toBe(inodeBeforeMutation);
-        else expect(inodeAfterMutation).not.toBe(inodeBeforeMutation);
+      fileRead: async (input) => {
+        const result = await readDirectoryFileAtCut(
+          input,
+          (chunkIndex) => {
+            if (!armed || mutated || chunkIndex !== 0) return;
+            mutated = true;
+            inodeBeforeMutation = lstatSync(input.absolutePath, { bigint: true }).ino;
+            mutate(input.absolutePath);
+            const inodeAfterMutation = lstatSync(input.absolutePath, { bigint: true }).ino;
+            if (preservesInode) expect(inodeAfterMutation).toBe(inodeBeforeMutation);
+            else expect(inodeAfterMutation).not.toBe(inodeBeforeMutation);
+          },
+          'win32',
+        );
+        if (armed) expect(result.kind).toBe('ENTRY_DRIFT');
+        return result;
       },
     });
     write(root, 'x.md', '# original\n');

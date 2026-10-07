@@ -1,5 +1,6 @@
 import { join } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
+import { type DirectoryScanHandle, directoryScan } from '../../platform/directory-scan.js';
 import {
   DIRECTORY_SCAN_ERROR_DEADLINE,
   DIRECTORY_SCAN_ERROR_ENTRY_DRIFT,
@@ -72,6 +73,58 @@ function createDirectoryReceiptRecorder(repository: SourceEvidenceRepository, bi
       updatedAtMs: Date.now(),
     });
   };
+}
+
+async function loadDirectoryPriors(input: {
+  readonly context: DirectoryReconcileContext;
+  readonly bindingId: string;
+  readonly claimToken: string;
+  readonly deadlineAtMs: number;
+  readonly signal: AbortSignal;
+  readonly observedFileByPath: ReadonlyMap<string, ObservedFile>;
+  readonly observedNonFilePaths: ReadonlySet<string>;
+}) {
+  const { context, signal, observedFileByPath, observedNonFilePaths } = input;
+  const { repository } = context;
+  const priorByPath = new Map<string, DirectoryReconcileEntry>();
+  const priorByInode = new Map<string, DirectoryReconcileEntry>();
+  const activeMissingPriors: DirectoryReconcileEntry[] = [];
+  let afterRelativePath: string | null = null;
+  for (;;) {
+    signal.throwIfAborted();
+    if (Date.now() > input.deadlineAtMs) {
+      return null;
+    }
+    const page = repository.listDirectoryReconcileEntriesPage({
+      bindingId: input.bindingId,
+      afterRelativePath,
+      limit: DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE,
+    });
+    signal.throwIfAborted();
+    if (page.length === 0) break;
+    const last = page.at(-1)!;
+    if (afterRelativePath !== null && Buffer.compare(Buffer.from(last.relativePath), Buffer.from(afterRelativePath)) <= 0) {
+      throw new SourceEvidenceStateCorrupt();
+    }
+    afterRelativePath = last.relativePath;
+    for (const prior of page) {
+      if (observedFileByPath.has(prior.relativePath) || observedNonFilePaths.has(prior.relativePath)) {
+        priorByPath.set(prior.relativePath, prior);
+      } else if (prior.sourceId === null) {
+        // Source-less unsupported/gap history has no durable Source semantics.
+        repository.deleteDirectoryEntry(input.bindingId, prior.relativePath);
+      } else if (prior.activeSourceGeneration !== null) {
+        activeMissingPriors.push(prior);
+        if (prior.entryDev !== null && prior.entryIno !== null) {
+          priorByInode.set(`${prior.entryDev}:${prior.entryIno}`, prior);
+        }
+      }
+    }
+    context.renew(input.claimToken);
+    if (page.length < DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE) break;
+    await yieldToEventLoop();
+  }
+  return { priorByPath, priorByInode, activeMissingPriors };
 }
 
 /**
@@ -147,427 +200,423 @@ export async function runDirectoryReconcile(
   }
 
   const observed = await enumerateDirectory(binding.rootPath, operation.deadlineAtMs, rootStats.dev, rootStats.ino, signal);
-  const observedFileByPath = new Map(observed.files.map((file) => [file.relativePath, file] as const));
-  // Non-file observations also occupy their receipt key; they are never MISSING.
-  const observedNonFilePaths = new Set([...observed.unsupported, ...observed.gaps]);
-  const priorByPath = new Map<string, DirectoryReconcileEntry>();
-  const priorByInode = new Map<string, DirectoryReconcileEntry>();
-  const activeMissingPriors: DirectoryReconcileEntry[] = [];
-  let afterRelativePath: string | null = null;
-  for (;;) {
-    signal.throwIfAborted();
-    if (Date.now() > operation.deadlineAtMs) {
+  const anchor = observed.anchor;
+  if (anchor === null) {
+    finishGap(DIRECTORY_SCAN_ERROR_ENUMERATION);
+    return;
+  }
+  try {
+    const stableFile = (file: ObservedFile): boolean => {
+      try {
+        const parent = anchor.parent(file.parent);
+        const current = directoryScan.stat(parent, file.leaf);
+        return (
+          current.kind === 'FILE' &&
+          String(current.dev) === file.dev &&
+          String(current.ino) === file.ino &&
+          Number(current.size) === file.byteLength &&
+          String(current.mtimeNs) === file.mtimeNs &&
+          anchor.valid()
+        );
+      } catch {
+        return false;
+      }
+    };
+    const observedFileByPath = new Map(observed.files.map((file) => [file.relativePath, file] as const));
+    // Non-file observations also occupy their receipt key; they are never MISSING.
+    const observedNonFilePaths = new Set([...observed.unsupported, ...observed.gaps]);
+    const priors = await loadDirectoryPriors({
+      context,
+      bindingId: binding.bindingId,
+      claimToken,
+      deadlineAtMs: operation.deadlineAtMs,
+      signal,
+      observedFileByPath,
+      observedNonFilePaths,
+    });
+    if (priors === null) {
       finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
       return;
     }
-    const page = repository.listDirectoryReconcileEntriesPage({
-      bindingId: binding.bindingId,
-      afterRelativePath,
-      limit: DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE,
-    });
-    signal.throwIfAborted();
-    if (page.length === 0) break;
-    const last = page.at(-1)!;
-    if (afterRelativePath !== null && Buffer.compare(Buffer.from(last.relativePath), Buffer.from(afterRelativePath)) <= 0) {
-      throw new SourceEvidenceStateCorrupt();
+    const { priorByPath, priorByInode, activeMissingPriors } = priors;
+    const consumedPriors = new Set<string>();
+    const maxBytes = fileCommits.fileMaxSizeBytes();
+
+    interface ChangePlan {
+      readonly file: ObservedFile;
+      readonly sourceId: string | null;
+      readonly quality: DirectoryEntryIdentityQuality;
+      readonly movedFrom: DirectoryEntryRecord | null;
     }
-    afterRelativePath = last.relativePath;
-    for (const prior of page) {
-      if (observedFileByPath.has(prior.relativePath) || observedNonFilePaths.has(prior.relativePath)) {
-        priorByPath.set(prior.relativePath, prior);
-      } else if (prior.sourceId === null) {
-        // Source-less unsupported/gap history has no durable Source semantics.
-        repository.deleteDirectoryEntry(binding.bindingId, prior.relativePath);
-      } else if (prior.activeSourceGeneration !== null) {
-        activeMissingPriors.push(prior);
-        if (prior.entryDev !== null && prior.entryIno !== null) {
-          priorByInode.set(`${prior.entryDev}:${prior.entryIno}`, prior);
+    const creations: ChangePlan[] = [];
+    const moves: Array<{ file: ObservedFile; prior: DirectoryEntryRecord }> = [];
+    const unsupportedPaths: string[] = [...observed.unsupported];
+    const missingCandidates: DirectoryReconcileEntry[] = [];
+
+    for (const file of observed.files) {
+      const format = formatForPath(file.relativePath);
+      const tooLarge = file.byteLength > maxBytes;
+      const prior = priorByPath.get(file.relativePath);
+      if (prior !== undefined && prior.sourceId !== null) {
+        if (prior.activeSourceGeneration !== null) {
+          const identityMatch = prior.entryIno !== null && file.ino === prior.entryIno && file.dev === prior.entryDev;
+          const metadataSame = prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs;
+          if (format === undefined || tooLarge) {
+            unsupportedPaths.push(file.relativePath);
+          } else if (identityMatch && metadataSame) {
+            // UNCHANGED: identity, length and mtime_ns all match, so no byte is
+            // re-read and no hash is recomputed (the hash boundary is the
+            // metadata match; content_sha256 is only written at commit time).
+          } else {
+            creations.push({
+              file,
+              sourceId: prior.sourceId,
+              quality: identityMatch ? prior.identityQuality : 'PATH_SCOPED',
+              movedFrom: null,
+            });
+          }
+          continue;
         }
+        // A prior whose Source already left ACTIVE keeps its receipt untouched;
+        // the observed file is classified below as a fresh observation.
+        creations.push({ file, sourceId: null, quality: 'STABLE', movedFrom: null });
+        continue;
       }
-    }
-    context.renew(claimToken);
-    if (page.length < DIRECTORY_RECONCILE_ENTRY_PAGE_SIZE) break;
-    await yieldToEventLoop();
-  }
-  const consumedPriors = new Set<string>();
-  const maxBytes = fileCommits.fileMaxSizeBytes();
-
-  interface ChangePlan {
-    readonly file: ObservedFile;
-    readonly sourceId: string | null;
-    readonly quality: DirectoryEntryIdentityQuality;
-    readonly movedFrom: DirectoryEntryRecord | null;
-  }
-  const creations: ChangePlan[] = [];
-  const moves: Array<{ file: ObservedFile; prior: DirectoryEntryRecord }> = [];
-  const unsupportedPaths: string[] = [...observed.unsupported];
-  const missingCandidates: DirectoryReconcileEntry[] = [];
-
-  for (const file of observed.files) {
-    const format = formatForPath(file.relativePath);
-    const tooLarge = file.byteLength > maxBytes;
-    const prior = priorByPath.get(file.relativePath);
-    if (prior !== undefined && prior.sourceId !== null) {
-      if (prior.activeSourceGeneration !== null) {
-        const identityMatch = prior.entryIno !== null && file.ino === prior.entryIno && file.dev === prior.entryDev;
-        const metadataSame = prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs;
-        if (format === undefined || tooLarge) {
-          unsupportedPaths.push(file.relativePath);
-        } else if (identityMatch && metadataSame) {
-          // UNCHANGED: identity, length and mtime_ns all match, so no byte is
-          // re-read and no hash is recomputed (the hash boundary is the
-          // metadata match; content_sha256 is only written at commit time).
+      if (
+        prior !== undefined &&
+        prior.sourceId === null &&
+        prior.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
+        (format === undefined || tooLarge) &&
+        prior.byteLength === file.byteLength &&
+        prior.mtimeNs === file.mtimeNs
+      ) {
+        // Still terminally unsupported with identical metadata: counted, not rewritten.
+        counts.unsupported += 1;
+        continue;
+      }
+      const moveSource = priorByInode.get(`${file.dev}:${file.ino}`);
+      if (moveSource !== undefined && !consumedPriors.has(moveSource.relativePath) && format !== undefined && !tooLarge) {
+        consumedPriors.add(moveSource.relativePath);
+        const metadataSame = moveSource.byteLength === file.byteLength && moveSource.mtimeNs === file.mtimeNs;
+        if (metadataSame) {
+          moves.push({ file, prior: moveSource });
         } else {
-          creations.push({
-            file,
-            sourceId: prior.sourceId,
-            quality: identityMatch ? prior.identityQuality : 'PATH_SCOPED',
-            movedFrom: null,
-          });
+          // Rename plus modification: the inode alone binds the identity (size
+          // and mtime_ns differ by definition here, which is exactly why this
+          // is CHANGED and not MOVED); the commit CAS on
+          // expectedSourceRevisionId and the fresh receipt metadata are the
+          // written defense line.
+          creations.push({ file, sourceId: moveSource.sourceId, quality: 'STABLE', movedFrom: moveSource });
         }
         continue;
       }
-      // A prior whose Source already left ACTIVE keeps its receipt untouched;
-      // the observed file is classified below as a fresh observation.
+      if (format === undefined || tooLarge) {
+        unsupportedPaths.push(file.relativePath);
+        continue;
+      }
       creations.push({ file, sourceId: null, quality: 'STABLE', movedFrom: null });
-      continue;
     }
-    if (
-      prior !== undefined &&
-      prior.sourceId === null &&
-      prior.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
-      (format === undefined || tooLarge) &&
-      prior.byteLength === file.byteLength &&
-      prior.mtimeNs === file.mtimeNs
-    ) {
-      // Still terminally unsupported with identical metadata: counted, not rewritten.
-      counts.unsupported += 1;
-      continue;
-    }
-    const moveSource = priorByInode.get(`${file.dev}:${file.ino}`);
-    if (moveSource !== undefined && !consumedPriors.has(moveSource.relativePath) && format !== undefined && !tooLarge) {
-      consumedPriors.add(moveSource.relativePath);
-      const metadataSame = moveSource.byteLength === file.byteLength && moveSource.mtimeNs === file.mtimeNs;
-      if (metadataSame) {
-        moves.push({ file, prior: moveSource });
-      } else {
-        // Rename plus modification: the inode alone binds the identity (size
-        // and mtime_ns differ by definition here, which is exactly why this
-        // is CHANGED and not MOVED); the commit CAS on
-        // expectedSourceRevisionId and the fresh receipt metadata are the
-        // written defense line.
-        creations.push({ file, sourceId: moveSource.sourceId, quality: 'STABLE', movedFrom: moveSource });
-      }
-      continue;
-    }
-    if (format === undefined || tooLarge) {
-      unsupportedPaths.push(file.relativePath);
-      continue;
-    }
-    creations.push({ file, sourceId: null, quality: 'STABLE', movedFrom: null });
-  }
 
-  for (const prior of activeMissingPriors) {
-    if (!consumedPriors.has(prior.relativePath) && !observedNonFilePaths.has(prior.relativePath)) missingCandidates.push(prior);
-  }
+    for (const prior of activeMissingPriors) {
+      if (!consumedPriors.has(prior.relativePath) && !observedNonFilePaths.has(prior.relativePath)) missingCandidates.push(prior);
+    }
 
-  const recordReceipt = createDirectoryReceiptRecorder(repository, binding.bindingId, operation.scanGeneration);
-
-  for (const gapPath of observed.gaps) {
-    recordReceipt({
-      relativePath: gapPath,
-      outcome: 'BLOCKING_GAP',
-      sourceId: priorByPath.get(gapPath)?.sourceId ?? null,
-      quality: 'UNAVAILABLE',
-      file: null,
-      contentSha256: null,
-    });
-  }
-  counts.gap += observed.gaps.length;
-  if (observed.gaps.length > 0) lastErrorCode = DIRECTORY_SCAN_ERROR_ENUMERATION;
-
-  counts.unsupported += observed.foldDuplicates;
-  for (const unsupportedPath of unsupportedPaths) {
-    const prior = priorByPath.get(unsupportedPath);
-    const file = observedFileByPath.get(unsupportedPath);
-    if (
-      prior?.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
-      (file === undefined ? prior.byteLength === null && prior.mtimeNs === null : prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs)
-    ) {
-      // Identical unsupported observation: counted, not rewritten.
-      counts.unsupported += 1;
-      continue;
-    }
-    recordReceipt({
-      relativePath: unsupportedPath,
-      outcome: 'TERMINAL_UNSUPPORTED',
-      sourceId: prior?.sourceId ?? null,
-      quality: 'UNAVAILABLE',
-      file: file ?? null,
-      contentSha256: null,
-    });
-    counts.unsupported += 1;
-  }
-
-  for (const move of moves) {
-    signal.throwIfAborted();
-    if (Date.now() > operation.deadlineAtMs) {
-      finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
-      return;
-    }
-    // Every entry commit rechecks the frozen authorization generation;
-    // revocation ends the whole operation as REVOKED with zero further writes.
-    if (revoked()) {
-      finish('REVOKED');
-      return;
-    }
-    repository.transact(() => {
-      const organization = repository.findSourceOrganization(move.prior.sourceId!);
-      if (organization !== null) {
-        // MOVED changes only organization/path facts; Source, SourceRevision
-        // and EvidenceSpan identities are untouched.
-        repository.saveSourceOrganization({
-          sourceId: move.prior.sourceId!,
-          displayName: organization.displayName,
-          folderId: organization.folderId,
-          observedPathHint: move.file.relativePath,
-          expectedOrganizationRevision: organization.organizationRevision,
-        });
-      }
-      repository.deleteDirectoryEntry(binding.bindingId, move.prior.relativePath);
-      recordReceipt({
-        relativePath: move.file.relativePath,
-        outcome: 'MOVED_COMMITTED',
-        sourceId: move.prior.sourceId,
-        quality: 'STABLE',
-        file: move.file,
-        contentSha256: move.prior.contentSha256,
-      });
-    });
-    counts.moved += 1;
-    context.renew(claimToken);
-  }
-
-  for (const plan of creations) {
-    signal.throwIfAborted();
-    if (Date.now() > operation.deadlineAtMs) {
-      finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
-      return;
-    }
-    // Revocation is prospective: entries already committed stay committed,
-    // but no new entry commit starts once the frozen generation moved.
-    if (revoked()) {
-      finish('REVOKED');
-      return;
-    }
-    const absolutePath = join(binding.rootPath, ...plan.file.rawSegments);
-    const read = await ports.fileRead.read({
-      absolutePath,
-      dev: plan.file.dev,
-      ino: plan.file.ino,
-      byteLength: plan.file.byteLength,
-      mtimeNs: plan.file.mtimeNs,
-      ctimeNs: plan.file.ctimeNs,
-      deadlineAtMs: operation.deadlineAtMs,
-      signal,
-    });
-    if (!authorizeNextEffect()) return;
-    if (read.kind === 'DEADLINE') {
-      finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
-      return;
-    }
-    if (read.kind === 'ENTRY_DRIFT') {
-      recordReceipt({
-        relativePath: plan.file.relativePath,
-        outcome: 'BLOCKING_GAP',
-        sourceId: plan.sourceId,
-        quality: plan.quality,
-        file: plan.file,
-        contentSha256: null,
-      });
+    const recordReceipt = createDirectoryReceiptRecorder(repository, binding.bindingId, operation.scanGeneration);
+    const recordFileGap = (file: ObservedFile, sourceId: string | null, quality: DirectoryEntryIdentityQuality, code: string): void => {
+      recordReceipt({ relativePath: file.relativePath, outcome: 'BLOCKING_GAP', sourceId, quality, file, contentSha256: null });
       counts.gap += 1;
-      lastErrorCode = DIRECTORY_SCAN_ERROR_ENTRY_DRIFT;
-      continue;
-    }
-    if (read.kind === 'UNREADABLE') {
+      lastErrorCode = code;
+    };
+
+    for (const gapPath of observed.gaps) {
       recordReceipt({
-        relativePath: plan.file.relativePath,
+        relativePath: gapPath,
         outcome: 'BLOCKING_GAP',
-        sourceId: plan.sourceId,
-        quality: plan.quality,
-        file: plan.file,
-        contentSha256: null,
-      });
-      counts.gap += 1;
-      lastErrorCode = DIRECTORY_SCAN_ERROR_ENUMERATION;
-      continue;
-    }
-    const bytes = read.bytes;
-    if (bytes.byteLength > maxBytes) {
-      recordReceipt({
-        relativePath: plan.file.relativePath,
-        outcome: 'TERMINAL_UNSUPPORTED',
-        sourceId: plan.sourceId,
+        sourceId: priorByPath.get(gapPath)?.sourceId ?? null,
         quality: 'UNAVAILABLE',
-        file: plan.file,
+        file: null,
+        contentSha256: null,
+      });
+    }
+    counts.gap += observed.gaps.length;
+    if (observed.gaps.length > 0) lastErrorCode = DIRECTORY_SCAN_ERROR_ENUMERATION;
+
+    counts.unsupported += observed.foldDuplicates;
+    for (const unsupportedPath of unsupportedPaths) {
+      const prior = priorByPath.get(unsupportedPath);
+      const file = observedFileByPath.get(unsupportedPath);
+      if (
+        prior?.lastOutcome === 'TERMINAL_UNSUPPORTED' &&
+        (file === undefined ? prior.byteLength === null && prior.mtimeNs === null : prior.byteLength === file.byteLength && prior.mtimeNs === file.mtimeNs)
+      ) {
+        // Identical unsupported observation: counted, not rewritten.
+        counts.unsupported += 1;
+        continue;
+      }
+      recordReceipt({
+        relativePath: unsupportedPath,
+        outcome: 'TERMINAL_UNSUPPORTED',
+        sourceId: prior?.sourceId ?? null,
+        quality: 'UNAVAILABLE',
+        file: file ?? null,
         contentSha256: null,
       });
       counts.unsupported += 1;
-      continue;
     }
-    const format = formatForPath(plan.file.relativePath);
-    if (format === undefined) throw new SourceEvidenceStateCorrupt();
-    const baseEntryKey = `inode ${plan.file.dev}:${plan.file.ino}`;
-    const leafName = plan.file.relativePath.split('/').pop() ?? plan.file.relativePath;
-    let entryKey = baseEntryKey;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const prepared = await fileCommits.prepareFile({
-          importRequestId: `directory-scan ${operation.operationId} ${plan.file.relativePath}`,
-          fileOriginId: plan.sourceId === null ? `${binding.bindingId}/${entryKey}` : null,
-          userId: binding.userId,
-          mode: 'IMPORT_ONLY',
-          displayName: leafName,
-          permissionGeneration: operation.authorizationGeneration,
-          fileName: leafName,
-          declaredMimeType: format.mediaTypes[0]!,
-          originalBytes: bytes,
-          target:
-            plan.sourceId === null
-              ? null
-              : {
-                  sourceId: plan.sourceId,
-                  expectedSourceRevisionId: repository.findLatestRevision(plan.sourceId)?.sourceRevisionId ?? '',
-                },
-          receivedAtMs: Date.now(),
-        });
-        if (!authorizeNextEffect()) return;
-        const contentSha256 = sourceDigest(bytes);
-        repository.transact(() => {
-          const committed = fileCommits.commitFile(prepared);
-          if (plan.movedFrom !== null) {
-            repository.deleteDirectoryEntry(binding.bindingId, plan.movedFrom.relativePath);
-          }
-          recordReceipt({
-            relativePath: plan.file.relativePath,
-            outcome: plan.sourceId === null ? 'NEW_COMMITTED' : 'CHANGED_COMMITTED',
-            sourceId: committed.sourceId,
-            quality: plan.quality,
-            file: plan.file,
-            contentSha256,
-          });
-        });
-        if (plan.sourceId === null) counts.new += 1;
-        else counts.changed += 1;
-        break;
-      } catch (error) {
-        // A deterministic origin can collide with a Source that was already
-        // deleted (e.g. a file restored with its old inode after a MISSING
-        // deletion). The deletion stands; the reappeared file is a genuine
-        // new observation and earns a fresh Source under a revived origin key.
-        if (error instanceof SourceFileImportConflict && plan.sourceId === null && attempt === 0) {
-          const originOwner = repository.findSourceByStableOrigin({
-            userId: binding.userId,
-            sourceKind: 'FILE',
-            stableOriginKey: stableOriginKey('FILE', [`${binding.bindingId}/${entryKey}`]),
-          });
-          if (originOwner !== null && originOwner.lifecycleState !== 'ACTIVE') {
-            entryKey = `${baseEntryKey} revived ${operation.scanGeneration}`;
-            continue;
-          }
-        }
-        if (error instanceof SourceFileImportInvalid || error instanceof SourceFileImportUnsupported) {
-          recordReceipt({
-            relativePath: plan.file.relativePath,
-            outcome: 'TERMINAL_UNSUPPORTED',
-            sourceId: plan.sourceId,
-            quality: 'UNAVAILABLE',
-            file: plan.file,
-            contentSha256: null,
-          });
-          counts.unsupported += 1;
-          break;
-        }
-        if (
-          error instanceof SourceFileImportConflict ||
-          error instanceof SourceFileRevisionConflict ||
-          error instanceof SourceFileParserUnavailable ||
-          error instanceof SourceFileParseTimeout ||
-          error instanceof SourceFileImportDeleted
-        ) {
-          recordReceipt({
-            relativePath: plan.file.relativePath,
-            outcome: 'BLOCKING_GAP',
-            sourceId: plan.sourceId,
-            quality: plan.quality,
-            file: plan.file,
-            contentSha256: null,
-          });
-          counts.gap += 1;
-          lastErrorCode = error.code;
-          break;
-        }
-        throw error;
-      }
-    }
-    context.renew(claimToken);
-  }
 
-  if (counts.gap === 0 && missingCandidates.length > 0) {
-    for (const missing of missingCandidates) {
-      signal.throwIfAborted();
-      if (Date.now() > operation.deadlineAtMs) {
+    for (const move of moves) {
+      if (!authorizeNextEffect()) return;
+      if (!stableFile(move.file)) {
+        recordFileGap(move.file, move.prior.sourceId, move.prior.identityQuality, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+        continue;
+      }
+      repository.transact(() => {
+        const organization = repository.findSourceOrganization(move.prior.sourceId!);
+        if (organization !== null) {
+          // MOVED changes only organization/path facts; Source, SourceRevision
+          // and EvidenceSpan identities are untouched.
+          repository.saveSourceOrganization({
+            sourceId: move.prior.sourceId!,
+            displayName: organization.displayName,
+            folderId: organization.folderId,
+            observedPathHint: move.file.relativePath,
+            expectedOrganizationRevision: organization.organizationRevision,
+          });
+        }
+        repository.deleteDirectoryEntry(binding.bindingId, move.prior.relativePath);
+        recordReceipt({
+          relativePath: move.file.relativePath,
+          outcome: 'MOVED_COMMITTED',
+          sourceId: move.prior.sourceId,
+          quality: 'STABLE',
+          file: move.file,
+          contentSha256: move.prior.contentSha256,
+        });
+      });
+      counts.moved += 1;
+      context.renew(claimToken);
+    }
+
+    for (const plan of creations) {
+      if (!authorizeNextEffect()) return;
+      let parent: DirectoryScanHandle;
+      try {
+        parent = anchor.parent(plan.file.parent);
+      } catch {
+        recordFileGap(plan.file, plan.sourceId, plan.quality, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+        continue;
+      }
+      const absolutePath = join(parent.path, plan.file.leaf);
+      const read = await ports.fileRead.read({
+        absolutePath,
+        parent,
+        leaf: plan.file.leaf,
+        dev: plan.file.dev,
+        ino: plan.file.ino,
+        byteLength: plan.file.byteLength,
+        mtimeNs: plan.file.mtimeNs,
+        ctimeNs: plan.file.ctimeNs,
+        deadlineAtMs: operation.deadlineAtMs,
+        signal,
+      });
+      if (!authorizeNextEffect()) return;
+      if (read.kind === 'DEADLINE') {
         finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
         return;
       }
-      // The same frozen authorization gates every deletion commit.
-      if (revoked()) {
-        finish('REVOKED');
-        return;
+      if (read.kind === 'STABLE' && !anchor.valid()) {
+        recordFileGap(plan.file, plan.sourceId, plan.quality, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+        continue;
       }
-      // The ScanCut's frozen root identity must hold at every deletion; a
-      // mid-scan swapped root invalidates each MISSING observation, so the
-      // whole operation degrades without deleting further.
-      const rootNow = await ports.rootRead.read(binding.rootPath);
-      if (!authorizeNextEffect()) return;
-      if (
-        rootNow.kind !== 'DIRECTORY' ||
-        (operation.rootDev !== null && rootNow.dev !== operation.rootDev) ||
-        (operation.rootIno !== null && rootNow.ino !== operation.rootIno)
-      ) {
-        repository.updateDirectoryBindingState(binding.bindingId, 'SUSPENDED', Date.now());
-        finishGap(DIRECTORY_SCAN_ERROR_ROOT_UNAVAILABLE);
-        return;
+      if (read.kind === 'ENTRY_DRIFT' || read.kind === 'UNREADABLE') {
+        recordFileGap(
+          plan.file,
+          plan.sourceId,
+          plan.quality,
+          read.kind === 'ENTRY_DRIFT' ? DIRECTORY_SCAN_ERROR_ENTRY_DRIFT : DIRECTORY_SCAN_ERROR_ENUMERATION,
+        );
+        continue;
       }
-      try {
-        ports.deletion.deleteMissingSource({
-          sourceId: missing.sourceId!,
-          expectedSourceGeneration: missing.activeSourceGeneration!,
-        });
+      const bytes = read.bytes;
+      if (bytes.byteLength > maxBytes) {
         recordReceipt({
-          relativePath: missing.relativePath,
-          outcome: 'MISSING_OBSERVED',
-          sourceId: missing.sourceId,
-          quality: missing.identityQuality,
-          file: null,
-          contentSha256: missing.contentSha256,
+          relativePath: plan.file.relativePath,
+          outcome: 'TERMINAL_UNSUPPORTED',
+          sourceId: plan.sourceId,
+          quality: 'UNAVAILABLE',
+          file: plan.file,
+          contentSha256: null,
         });
-        counts.missing += 1;
-      } catch (error) {
-        recordReceipt({
-          relativePath: missing.relativePath,
-          outcome: 'BLOCKING_GAP',
-          sourceId: missing.sourceId,
-          quality: missing.identityQuality,
-          file: null,
-          contentSha256: missing.contentSha256,
-        });
-        counts.gap += 1;
-        lastErrorCode = error instanceof Error ? error.name : 'DIRECTORY_DELETE_FAILED';
+        counts.unsupported += 1;
+        continue;
+      }
+      const format = formatForPath(plan.file.relativePath);
+      if (format === undefined) throw new SourceEvidenceStateCorrupt();
+      const baseEntryKey = `inode ${plan.file.dev}:${plan.file.ino}`;
+      const leafName = plan.file.relativePath.split('/').pop() ?? plan.file.relativePath;
+      let entryKey = baseEntryKey;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const prepared = await fileCommits.prepareFile({
+            importRequestId: `directory-scan ${operation.operationId} ${plan.file.relativePath}`,
+            fileOriginId: plan.sourceId === null ? `${binding.bindingId}/${entryKey}` : null,
+            userId: binding.userId,
+            mode: 'IMPORT_ONLY',
+            displayName: leafName,
+            permissionGeneration: operation.authorizationGeneration,
+            fileName: leafName,
+            declaredMimeType: format.mediaTypes[0]!,
+            originalBytes: bytes,
+            target:
+              plan.sourceId === null
+                ? null
+                : {
+                    sourceId: plan.sourceId,
+                    expectedSourceRevisionId: repository.findLatestRevision(plan.sourceId)?.sourceRevisionId ?? '',
+                  },
+            receivedAtMs: Date.now(),
+          });
+          if (!authorizeNextEffect()) return;
+          if (!stableFile(plan.file)) {
+            recordFileGap(plan.file, plan.sourceId, plan.quality, DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+            break;
+          }
+          const contentSha256 = sourceDigest(bytes);
+          repository.transact(() => {
+            const committed = fileCommits.commitFile(prepared);
+            if (plan.movedFrom !== null) {
+              repository.deleteDirectoryEntry(binding.bindingId, plan.movedFrom.relativePath);
+            }
+            recordReceipt({
+              relativePath: plan.file.relativePath,
+              outcome: plan.sourceId === null ? 'NEW_COMMITTED' : 'CHANGED_COMMITTED',
+              sourceId: committed.sourceId,
+              quality: plan.quality,
+              file: plan.file,
+              contentSha256,
+            });
+          });
+          if (plan.sourceId === null) counts.new += 1;
+          else counts.changed += 1;
+          break;
+        } catch (error) {
+          // A deterministic origin can collide with a Source that was already
+          // deleted (e.g. a file restored with its old inode after a MISSING
+          // deletion). The deletion stands; the reappeared file is a genuine
+          // new observation and earns a fresh Source under a revived origin key.
+          if (error instanceof SourceFileImportConflict && plan.sourceId === null && attempt === 0) {
+            const originOwner = repository.findSourceByStableOrigin({
+              userId: binding.userId,
+              sourceKind: 'FILE',
+              stableOriginKey: stableOriginKey('FILE', [`${binding.bindingId}/${entryKey}`]),
+            });
+            if (originOwner !== null && originOwner.lifecycleState !== 'ACTIVE') {
+              entryKey = `${baseEntryKey} revived ${operation.scanGeneration}`;
+              continue;
+            }
+          }
+          if (error instanceof SourceFileImportInvalid || error instanceof SourceFileImportUnsupported) {
+            recordReceipt({
+              relativePath: plan.file.relativePath,
+              outcome: 'TERMINAL_UNSUPPORTED',
+              sourceId: plan.sourceId,
+              quality: 'UNAVAILABLE',
+              file: plan.file,
+              contentSha256: null,
+            });
+            counts.unsupported += 1;
+            break;
+          }
+          if (
+            error instanceof SourceFileImportConflict ||
+            error instanceof SourceFileRevisionConflict ||
+            error instanceof SourceFileParserUnavailable ||
+            error instanceof SourceFileParseTimeout ||
+            error instanceof SourceFileImportDeleted
+          ) {
+            recordReceipt({
+              relativePath: plan.file.relativePath,
+              outcome: 'BLOCKING_GAP',
+              sourceId: plan.sourceId,
+              quality: plan.quality,
+              file: plan.file,
+              contentSha256: null,
+            });
+            counts.gap += 1;
+            lastErrorCode = error.code;
+            break;
+          }
+          throw error;
+        }
       }
       context.renew(claimToken);
     }
-  }
 
-  finish(counts.gap > 0 ? 'COMPLETED_WITH_GAPS' : 'COMPLETED');
+    if (counts.gap === 0 && missingCandidates.length > 0) {
+      for (const missing of missingCandidates) {
+        signal.throwIfAborted();
+        if (Date.now() > operation.deadlineAtMs) {
+          finishGap(DIRECTORY_SCAN_ERROR_DEADLINE);
+          return;
+        }
+        // The same frozen authorization gates every deletion commit.
+        if (revoked()) {
+          finish('REVOKED');
+          return;
+        }
+        // The ScanCut's frozen root identity must hold at every deletion; a
+        // mid-scan swapped root invalidates each MISSING observation, so the
+        // whole operation degrades without deleting further.
+        const rootNow = await ports.rootRead.read(binding.rootPath);
+        if (!authorizeNextEffect()) return;
+        if (
+          rootNow.kind !== 'DIRECTORY' ||
+          (operation.rootDev !== null && rootNow.dev !== operation.rootDev) ||
+          (operation.rootIno !== null && rootNow.ino !== operation.rootIno)
+        ) {
+          repository.updateDirectoryBindingState(binding.bindingId, 'SUSPENDED', Date.now());
+          finishGap(DIRECTORY_SCAN_ERROR_ROOT_UNAVAILABLE);
+          return;
+        }
+        try {
+          anchor.parent(anchor.nearestParent(missing.relativePath));
+          if (!anchor.valid()) throw new Error(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+        } catch {
+          finishGap(DIRECTORY_SCAN_ERROR_ENTRY_DRIFT);
+          return;
+        }
+        try {
+          ports.deletion.deleteMissingSource({
+            sourceId: missing.sourceId!,
+            expectedSourceGeneration: missing.activeSourceGeneration!,
+          });
+          recordReceipt({
+            relativePath: missing.relativePath,
+            outcome: 'MISSING_OBSERVED',
+            sourceId: missing.sourceId,
+            quality: missing.identityQuality,
+            file: null,
+            contentSha256: missing.contentSha256,
+          });
+          counts.missing += 1;
+        } catch (error) {
+          recordReceipt({
+            relativePath: missing.relativePath,
+            outcome: 'BLOCKING_GAP',
+            sourceId: missing.sourceId,
+            quality: missing.identityQuality,
+            file: null,
+            contentSha256: missing.contentSha256,
+          });
+          counts.gap += 1;
+          lastErrorCode = error instanceof Error ? error.name : 'DIRECTORY_DELETE_FAILED';
+        }
+        context.renew(claimToken);
+      }
+    }
+
+    finish(counts.gap > 0 ? 'COMPLETED_WITH_GAPS' : 'COMPLETED');
+  } finally {
+    anchor.close();
+  }
 }

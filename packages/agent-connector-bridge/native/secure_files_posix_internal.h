@@ -43,6 +43,8 @@ bool open_directory(napi_env env, const std::string& path, bool create, FileDesc
 bool open_parent(napi_env env, const std::string& path, FileDescriptor* parent, std::string* leaf);
 bool bigint_argument(napi_env env, napi_value value, uint64_t* output);
 bool bool_argument(napi_env env, napi_value value, bool* output);
+bool append_posix_directory_page(napi_env env, napi_value result, DIR* stream, const std::string& path,
+                                 uint32_t max_entries, uint32_t* index, bool owner_only, bool* complete);
 bool expected_regular_identity(napi_env env, const struct stat& status, napi_value dev, napi_value ino, napi_value size,
                                napi_value mtime, napi_value change, const std::string& path);
 

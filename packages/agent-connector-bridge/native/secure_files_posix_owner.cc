@@ -654,28 +654,14 @@ napi_value owner_only_directory_entries(napi_env env, napi_callback_info info) {
   napi_value result;
   napi_create_array(env, &result);
   uint32_t index = 0;
-  errno = 0;
-  while (dirent* entry = readdir(stream)) {
-    const std::string leaf(entry->d_name);
-    if (leaf == "." || leaf == "..")
-      continue;
-    if (!leaf_name(leaf)) {
+  bool complete = false;
+  while (!complete) {
+    if (!append_posix_directory_page(env, result, stream, path, max_entries, &index, true, &complete)) {
       closedir(stream);
-      throw_error(env, "CONNECTOR_PATH_INVALID", "directory contains a non-canonical leaf: " + path);
       return nullptr;
     }
-    if (index >= max_entries) {
-      closedir(stream);
-      throw_error(env, "CONNECTOR_PATH_LIMIT_EXCEEDED", "directory entry limit exceeded: " + path);
-      return nullptr;
-    }
-    napi_value value;
-    napi_create_string_utf8(env, leaf.data(), leaf.size(), &value);
-    napi_set_element(env, result, index, value);
-    index += 1;
   }
-  const int read_error = errno;
-  if (closedir(stream) != 0 || read_error != 0) {
+  if (closedir(stream) != 0) {
     throw_errno(env, "CONNECTOR_PATH_NOT_DIRECTORY", path);
     return nullptr;
   }
