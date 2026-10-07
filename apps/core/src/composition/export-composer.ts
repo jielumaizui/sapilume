@@ -545,11 +545,11 @@ export class HumanReadableExportCoordinator {
     } catch {
       throw new ExportIntegrityViolation('manifest is not valid JSON');
     }
+    const result = ExportManifestSchema.safeParse(parsed);
+    if (!result.success) throw new ExportIntegrityViolation('manifest failed validation');
     if (canonicalJson(parsed) !== rawManifest.toString('utf8')) {
       throw new ExportIntegrityViolation('manifest is not canonical JCS JSON');
     }
-    const result = ExportManifestSchema.safeParse(parsed);
-    if (!result.success) throw new ExportIntegrityViolation('manifest failed validation');
     const reopened = result.data;
     if (
       reopened.cutDigest !== manifest.cutDigest ||

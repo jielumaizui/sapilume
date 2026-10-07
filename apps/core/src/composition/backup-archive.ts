@@ -508,11 +508,11 @@ async function consumeBackupArchive(input: {
       } catch {
         throw new BackupArchiveInvalid('manifest is not valid JSON');
       }
+      const result = BackupManifestSchema.safeParse(parsed);
+      if (!result.success) throw new BackupArchiveInvalid('manifest failed validation');
       if (canonicalJson(parsed) !== rawManifest) {
         throw new BackupArchiveInvalid('manifest is not canonical JCS JSON');
       }
-      const result = BackupManifestSchema.safeParse(parsed);
-      if (!result.success) throw new BackupArchiveInvalid('manifest failed validation');
       const manifest = result.data;
       if (manifest.schemaFamily !== GLOBAL_SCHEMA_FAMILY || manifest.payloadKind !== GLOBAL_SCHEMA_PAYLOAD_KIND) {
         throw new BackupArchiveIncompatible('BACKUP_SCHEMA_FAMILY_UNSUPPORTED', `${manifest.schemaFamily}/${manifest.payloadKind} is not runtime-restorable`);

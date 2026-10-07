@@ -1,5 +1,4 @@
 import { createHash } from 'node:crypto';
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -15,6 +14,7 @@ import type { SourceFileImportCommit } from '../modules/source-evidence/source-e
 import { ActivityLog } from '../support/activity-log.js';
 import { NeedsAttention } from '../support/needs-attention.js';
 import { ReadModelStore } from '../support/read-models/read-model-store.js';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { seedCognitionFixture } from '../test-support/cognition-fixture.mjs';
 import { commitFileFixture } from '../test-support/source-evidence-fixture.js';
 import {
@@ -35,6 +35,7 @@ import { defaultMigrationsDir } from './paths.js';
 
 const fsFaults = vi.hoisted(() => ({
   tamperExportReads: false,
+  deepManifestField: false,
   lowDisk: false,
   enospcOnStagingWrite: false,
   strayStagingDirectory: false,
@@ -60,6 +61,9 @@ vi.mock('node:fs', async (importOriginal) => {
         original.mkdirSync(join(dirname(target), 'stray-empty'), { recursive: true });
       }
       const result = (original.readFileSync as (...inner: unknown[]) => unknown)(...(args as unknown[]));
+      if (fsFaults.deepManifestField && target.includes('.sapilume-export-') && target.endsWith('manifest.json') && Buffer.isBuffer(result)) {
+        return Buffer.concat([result.subarray(0, -1), Buffer.from(`,"unknown":${'['.repeat(10_000)}0${']'.repeat(10_000)}}`)]);
+      }
       if (fsFaults.abortAfterVerifyRead !== null && target.includes('.sapilume-export-') && target.endsWith('manifest.json')) {
         fsFaults.verifyReadSeen = true;
         fsFaults.abortAfterVerifyRead();
@@ -213,6 +217,7 @@ function harness() {
 
 afterEach(() => {
   fsFaults.tamperExportReads = false;
+  fsFaults.deepManifestField = false;
   fsFaults.lowDisk = false;
   fsFaults.enospcOnStagingWrite = false;
   fsFaults.strayStagingDirectory = false;
@@ -527,6 +532,20 @@ describe('human-readable export publication', () => {
         code: 'EXPORT_INTEGRITY_VIOLATION',
       }),
     );
+    expect(existsSync(destination)).toBe(false);
+    expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
+  });
+
+  it('rejects an unknown deep manifest field before publishing an export', async () => {
+    const fixture = harness();
+    fixture.seedCognition({ cognitionId: 'cognition-1', revisionId: 'revision-1', statement: 'one' });
+    const preview = fixture.coordinator.createPreview({ requestId: 'request-1', userId: 'user-1', includeEvidence: false });
+    const destination = join(temporaryDirectory(), 'export-out');
+    fsFaults.deepManifestField = true;
+    await expect(fixture.coordinator.run({ previewId: preview.previewId, userId: 'user-1', destinationPath: destination })).rejects.toMatchObject({
+      code: 'EXPORT_INTEGRITY_VIOLATION',
+      message: expect.stringContaining('manifest failed validation'),
+    });
     expect(existsSync(destination)).toBe(false);
     expect(readdirSync(fixture.dataDir).filter((name) => name.startsWith('.sapilume-export-'))).toEqual([]);
   });

@@ -1181,3 +1181,15 @@ Windows 关联验证完整执行上述 14 个文件：180 PASS / 0 FAIL / 0 SKIP
 14 个关联测试文件完整执行：224 PASS / 0 FAIL / 4 SKIP。四项均为既有 Windows 条件：OpenClaw 安装包公共 SDK 多页夹具、POSIX path casing，以及 Claude/OpenCode symlink identity；原测试文件和条件未改，SKIP 不计 PASS。15 文件 Biome、source-quality 和 diff 检查通过。
 
 本任务 outputs 证据：f09-before-audit-r2.json、f09-build-before.log、f09-build-after-r2.log、f09-typecheck-before.log、f09-typecheck-after.log、f09-boundary-check-r2.json、f09-build-closure-before.json、f09-build-closure-after.json、f09-tests.log/json、f09-biome-r2.log、f09-source-quality.json。F09 已修复、Windows 关联验证通过；最终全量与 Mac 原生仍待验，不将纯类型清理宣称为运行时性能收益。
+
+## 2026-10-07 全仓审核 F15：深层 JSON 与业务错误边界
+
+在现役 legacy JSON encoder 内改用显式容器栈和当前祖先集合；保留 UTF-16 key 排序、有限数值、转义及旧数组空槽处理，允许共享无环子对象，内部环经原错误工厂有限步拒绝。SCJ1 编码/解析实现正文摘要保持不变，不迁移持久化协议。Claude exact 比较仅检查已识别的 owned entry；foreign prestate digest 仍完整覆盖全部第三方字段。backup 与 export 的独立 reopen 先执行原 strict schema，再检查原 canonical 字节，不 strip 后接纳未知字段。
+
+新增反例先在旧代码得到 45 PASS / 5 FAIL：10k 深树编码、内部环、真实 settings 探测/捕获和 60,001 字节认证清单均复现失败。修复后继续验证实际 repair/restore，发现三个现役 settings 写入口仍使用递归 JSON.stringify，10k 外来字段会在 applyHooks 写前溢出；保留该失败日志，同片全部替换为共享迭代 encoder 的格式化入口。普通 JSON 保持原有两空格布局和字段顺序；仅超过 32 层的子树紧凑输出，限制的是缩进膨胀而非支持深度，不截断字段，不留旧递归写入分支。Windows capture/restore 条件不外溢到 Mac；共享 install/remove 仍覆盖两平台代码路径。
+
+Windows 关联验证：8 文件 131 PASS / 0 FAIL / 0 SKIP，包含运行 Core 的真实 Source/SQLite 备份恢复和 lifecycle 集成。随后增加共享深层 install/remove 与 strict backup unknown-field 用例，最终 4 个直接变动测试文件完整 80 PASS / 0 FAIL / 0 SKIP；不拼接为另一个虚构同轮总数。真实文件测试覆盖 0/100/1,000/10,000 层、只读字节不变、repair/restore、foreign 篡改拒绝、移除 owned 后外来内容完整保留。认证归档包括 shallow-invalid、60,001 字节 deep-root、合法 manifest 加深层未知字段，均返回 BACKUP_ARCHIVE_INVALID；export 未发布目标且 staging 已清理。TypeScript 测试配置、9 文件 Biome/source-quality/diff 检查通过。
+
+固定语料 Windows 微基准保留原始 R1/R2。R2 将 UTF-8 materialization 纳入两实现计时，30 warmup/101 samples：宽对象 P95 约 0.56→0.55ms；depth-1,000 P50 约 0.13→0.16ms、P95 约 0.21→0.19ms；depth-10,000 原栈溢出，修复后 P50 约 2.12ms、P95 约 3.95ms。合法旧输出摘要相同。该开发微基准不是正式交替候选性能门，内存是调用后采样而非真实峰值，不能据此宣称全部无退化或 Mac 性能通过；完整性能验收留待最终冻结候选。
+
+本任务 outputs：f15-regression-before.log、f15-deep-repair-before.log、f15-regression-r2.log、f15-associated-r1.log/json、f15-final-four-files.log/json、f15-typecheck.log、f15-biome-r2.log、f15-boundary.json、f15-benchmark-r1.json、f15-benchmark-r2.json。F15 代码已修复、Windows 关联功能验证通过；全量、正式性能及 Mac 待验。

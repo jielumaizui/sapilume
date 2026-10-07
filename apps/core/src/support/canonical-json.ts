@@ -1,21 +1,66 @@
 /** Code-unit key ordering for legacy canonical JSON contracts; SCJ1 has its own byte contract below. */
 export function canonicalJson(value: unknown, invalid: (detail: string) => Error = (detail) => new TypeError(detail)): string {
-  if (value === null || typeof value === 'boolean' || typeof value === 'string') {
-    return JSON.stringify(value);
+  return serializeJson(value, invalid, false);
+}
+
+/** Keep ordinary settings readable, with compact deep subtrees instead of quadratic indentation. */
+export function formatJson(value: unknown, invalid: (detail: string) => Error = (detail) => new TypeError(detail)): string {
+  return serializeJson(value, invalid, true);
+}
+
+function serializeJson(value: unknown, invalid: (detail: string) => Error, formatted: boolean): string {
+  const chunks: string[] = [];
+  const ancestors = new Set<object>();
+  const stack: Array<{ value: object; keys: string[] | null; length: number; index: number }> = [];
+  let current = value;
+  for (;;) {
+    if (current === null || typeof current === 'boolean' || typeof current === 'string') {
+      chunks.push(JSON.stringify(current));
+    } else if (typeof current === 'number') {
+      if (!Number.isFinite(current)) throw invalid('canonical JSON contains a non-finite number');
+      chunks.push(JSON.stringify(current));
+    } else if (typeof current === 'object') {
+      if (ancestors.has(current)) throw invalid('canonical JSON contains a cycle');
+      const keys = Array.isArray(current) ? null : Object.keys(current);
+      if (!formatted) keys?.sort();
+      ancestors.add(current);
+      stack.push({ value: current, keys, length: keys?.length ?? (current as unknown[]).length, index: 0 });
+      chunks.push(keys === null ? '[' : '{');
+    } else {
+      throw invalid('canonical JSON contains an unsupported value');
+    }
+
+    let pending = false;
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      const indent = formatted && stack.length <= 32;
+      if (frame.index === frame.length) {
+        if (indent && frame.length > 0) chunks.push('\n', '  '.repeat(stack.length - 1));
+        chunks.push(frame.keys === null ? ']' : '}');
+        ancestors.delete(frame.value);
+        stack.pop();
+        continue;
+      }
+      const index = frame.index++;
+      if (index > 0) chunks.push(',');
+      if (indent) chunks.push('\n', '  '.repeat(stack.length));
+      if (frame.keys === null) {
+        // Preserve legacy Array.map handling of holes, including inherited entries.
+        if (!(index in frame.value)) {
+          if (formatted) chunks.push('null');
+          continue;
+        }
+        current = (frame.value as unknown[])[index];
+      } else {
+        const key = frame.keys[index]!;
+        chunks.push(JSON.stringify(key), indent ? ': ' : ':');
+        current = (frame.value as Record<string, unknown>)[key];
+      }
+      pending = true;
+      break;
+    }
+    if (!pending) return chunks.join('');
   }
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) throw invalid('canonical JSON contains a non-finite number');
-    return JSON.stringify(value);
-  }
-  if (Array.isArray(value)) return `[${value.map((entry) => canonicalJson(entry, invalid)).join(',')}]`;
-  if (typeof value === 'object') {
-    const object = value as Record<string, unknown>;
-    return `{${Object.keys(object)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key], invalid)}`)
-      .join(',')}}`;
-  }
-  throw invalid('canonical JSON contains an unsupported value');
 }
 
 const SCJ1_MAX_BYTES = 1024 * 1024;

@@ -1,7 +1,37 @@
 import { describe, expect, it } from 'vitest';
-import { canonicalJson, canonicalJsonScj1, parseCanonicalJsonScj1 } from './canonical-json.js';
+import { canonicalJson, canonicalJsonScj1, formatJson, parseCanonicalJsonScj1 } from './canonical-json.js';
 
 describe('canonical JSON versions', () => {
+  it('preserves normal settings formatting and bounds indentation without limiting depth', () => {
+    const ordinary = { z: [1, { b: true, a: null }, [], {}], a: 'line\nquote"', empty: {} };
+    expect(formatJson(ordinary)).toBe(JSON.stringify(ordinary, null, 2));
+    const deep = `${'{"child":'.repeat(10_000)}1.5${'}'.repeat(10_000)}`;
+    const formatted = formatJson(JSON.parse(deep));
+    expect(canonicalJson(JSON.parse(formatted))).toBe(deep);
+    expect(formatted.length - deep.length).toBeLessThan(5_000);
+  });
+
+  it.each([0, 100, 1_000, 10_000])('encodes deep legacy JSON without changing its bytes (depth %i)', (depth) => {
+    const bytes = `${'{"child":'.repeat(depth)}1.5${'}'.repeat(depth)}`;
+    expect(canonicalJson(JSON.parse(bytes))).toBe(bytes);
+  });
+
+  it('rejects ancestor cycles through the supplied error factory while allowing shared subobjects', () => {
+    const failure = new Error('domain-invalid');
+    const direct: { self?: unknown } = {};
+    direct.self = direct;
+    const indirect: unknown[] = [];
+    indirect.push({ parent: indirect });
+    for (const cyclic of [direct, indirect]) {
+      expect(() => canonicalJson(cyclic, () => failure)).toThrow(failure);
+    }
+    const shared = { fraction: -0.25, zero: -0 };
+    expect(canonicalJson([shared, shared])).toBe('[{"fraction":-0.25,"zero":0},{"fraction":-0.25,"zero":0}]');
+    for (const invalid of [undefined, NaN, Infinity, -Infinity, 1n]) {
+      expect(() => canonicalJson(invalid, () => failure)).toThrow(failure);
+    }
+  });
+
   it('preserves the legacy UTF-16 key ordering and number semantics byte-for-byte', () => {
     expect(canonicalJson({ '\uE000': 1, 𐀀: 2, fraction: 1.5 })).toBe('{"fraction":1.5,"𐀀":2,"":1}');
   });

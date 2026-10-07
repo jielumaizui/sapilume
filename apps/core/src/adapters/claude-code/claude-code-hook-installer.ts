@@ -9,19 +9,19 @@ import {
   replaceUtf8RegularFileIfExact,
   replaceUtf8RegularFileNoFollow,
 } from '@sapilume/agent-connector-bridge/safe-files';
+import { canonicalJson, canonicalJsonScj1, formatJson } from '../../support/canonical-json.js';
 import {
   CLAUDE_CODE_HOOK_EVENTS,
   type ClaudeCodeHookExpectation,
-  claudeCodeHookCommand,
-  claudeCodeHookOwnership,
   claudeCodeExpectedHook,
+  claudeCodeHookCommand,
   claudeCodeHookDefinitionDigest,
+  claudeCodeHookOwnership,
   isClaudeCodeSapilumeHookEntry,
   withoutClaudeCodeSapilumeHookCommand,
 } from './claude-code-hook-definition.js';
 import { FileClaudeCodeHookProbe } from './claude-code-hook-probe.js';
 import { CLAUDE_CODE_INSTALLATION_ID_FILENAME, CLAUDE_CODE_INSTALLATION_ID_PATTERN } from './claude-code-installation-identity.js';
-import { canonicalJson, canonicalJsonScj1 } from '../../support/canonical-json.js';
 
 const SETTINGS_FILENAME = 'settings.json';
 
@@ -233,7 +233,7 @@ export class ClaudeCodeHookInstaller {
     const settingsPath = this.hookDefinition().path;
     const content = this.settingsFiles.read(settingsPath, 4 * 1024 * 1024);
     const next = updatedSettings(content === null ? {} : parseSettings(content), this.expectation, true);
-    this.settingsFiles.replace(settingsPath, content, `${JSON.stringify(next.settings, null, 2)}\n`);
+    this.settingsFiles.replace(settingsPath, content, `${formatJson(next.settings, (detail) => new ClaudeCodeHookInstallFailed(detail))}\n`);
     const observed = await new FileClaudeCodeHookProbe(this.claudeDir, this.expectation).probeClaudeCodeHooks();
     if (!observed.configured || observed.definitionDigest !== this.hookDefinition().definitionDigest || observed.error !== null) {
       throw new ClaudeCodeHookInstallFailed(observed.error ?? 'the written Hook entries could not be verified');
@@ -334,7 +334,7 @@ export class ClaudeCodeHookInstaller {
     next['hooks'] = hooks;
     // Re-encoding checks every persisted field and the exact owned command before publication.
     if (captureHookState(next, this.expectation) !== beforeState) throw new ClaudeCodeHookInstallFailed('hook prestate cannot be reconstructed exactly');
-    this.settingsFiles.replace(settingsPath, content, `${JSON.stringify(next, null, 2)}\n`);
+    this.settingsFiles.replace(settingsPath, content, `${formatJson(next, (detail) => new ClaudeCodeHookInstallFailed(detail))}\n`);
     if ((await this.captureHooksState()) !== beforeState) throw new ClaudeCodeHookInstallFailed('restored hook prestate differs');
   }
 
@@ -353,7 +353,7 @@ export class ClaudeCodeHookInstaller {
     const content = this.settingsFiles.read(settingsPath, 4 * 1024 * 1024);
     if (content === null) return;
     const next = updatedSettings(parseSettings(content), this.expectation, false);
-    if (next.changed) this.settingsFiles.replace(settingsPath, content, `${JSON.stringify(next.settings, null, 2)}\n`);
+    if (next.changed) this.settingsFiles.replace(settingsPath, content, `${formatJson(next.settings, (detail) => new ClaudeCodeHookInstallFailed(detail))}\n`);
   }
 
   removeInstallationIdentity(installationId: string): void {

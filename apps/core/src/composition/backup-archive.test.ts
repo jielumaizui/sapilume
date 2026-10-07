@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,6 +60,35 @@ function manifest() {
 const BACKUP_ARCHIVE_MULTIPHASE_TEST_OPTIONS = process.platform === 'win32' ? { timeout: 3 * 5_000 } : {};
 
 describe('SAPBK02 chunked archive', () => {
+  it.each(['empty', 'deep-root', 'unknown-field'] as const)('classifies an authenticated invalid manifest as a domain error (%s)', async (invalidKind) => {
+    const root = temporaryDirectory();
+    const databasePath = join(root, 'source.db');
+    const archivePath = join(root, 'invalid-manifest.sapbk');
+    const key = randomBytes(32);
+    writeFileSync(databasePath, Buffer.from('archive framing fixture'));
+    const written = await writeBackupArchive({ key, databasePath, archivePath, manifest: manifest() });
+    const deep = `${'['.repeat(30_000)}0${']'.repeat(30_000)}`;
+    const rawManifest = invalidKind === 'empty' ? '{}' : invalidKind === 'deep-root' ? deep : `${JSON.stringify(written).slice(0, -1)},"unknown":${deep}}`;
+    const archive = readFileSync(archivePath);
+    const header = archive.subarray(0, 40);
+    const finalOffset = 40 + 44 + archive.readUInt32BE(40 + 12);
+    expect(archive[finalOffset]).toBe(0x7f);
+    const metadata = Buffer.from(archive.subarray(finalOffset, finalOffset + 16));
+    metadata.writeUInt32BE(Buffer.byteLength(rawManifest), 12);
+    const nonce = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', key, nonce);
+    cipher.setAAD(Buffer.concat([header, metadata]));
+    const ciphertext = Buffer.concat([cipher.update(rawManifest, 'utf8'), cipher.final()]);
+    const invalid = Buffer.concat([archive.subarray(0, finalOffset), metadata, nonce, cipher.getAuthTag(), ciphertext]);
+    writeFileSync(archivePath, invalid);
+    await expect(inspectBackupArchive({ key, archivePath, maxSchemaVersion: 1 })).rejects.toMatchObject({
+      code: 'BACKUP_ARCHIVE_INVALID',
+      message: expect.stringContaining('manifest failed validation'),
+    });
+    expect(readFileSync(archivePath)).toEqual(invalid);
+    expect(readFileSync(databasePath, 'utf8')).toBe('archive framing fixture');
+  });
+
   it('preserves Windows sealing and close failures in order', async () => {
     const primary = new Error('seal failed');
     const cleanup = new Error('close failed');

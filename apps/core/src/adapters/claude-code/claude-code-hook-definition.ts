@@ -62,7 +62,7 @@ export function claudeCodeHookOwnership(hooks: unknown, expectation: ClaudeCodeH
     const ownedEntries = Array.isArray(entries) ? entries.filter((entry) => isClaudeCodeSapilumeHookEntry(entry, expectation)) : [];
     return {
       ownedEntryCount: ownedEntries.length,
-      exact: Array.isArray(entries) && ownedEntries.length === 1 && entries.filter((entry) => isExpectedClaudeCodeHook(entry, expectation, event)).length === 1,
+      exact: ownedEntries.length === 1 && isExpectedClaudeCodeHook(ownedEntries[0], expectation, event),
     };
   });
   if (eventStates.every((event) => event.exact)) return 'EXACT';

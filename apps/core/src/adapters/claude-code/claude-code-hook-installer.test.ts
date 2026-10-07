@@ -3,10 +3,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createUtf8RegularFileIfMissingOrExact, readUtf8RegularFileNoFollow, replaceUtf8RegularFileIfExact } from '@sapilume/agent-connector-bridge/safe-files';
 import { afterEach, describe, expect, it } from 'vitest';
+import { canonicalJson, canonicalJsonScj1 } from '../../support/canonical-json.js';
+import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
+import { CLAUDE_CODE_HOOK_EVENTS, claudeCodeExpectedHook } from './claude-code-hook-definition.js';
 import { ClaudeCodeHookInstaller, ClaudeCodeHookInstallFailed, type ClaudeCodeSettingsFiles } from './claude-code-hook-installer.js';
 import { FileClaudeCodeHookProbe } from './claude-code-hook-probe.js';
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import { productionResourceCleanupPolicy } from '../../support/resource-cleanup.js';
 
 const expectation = {
   nodePath: '/opt/Sapilume/node',
@@ -19,6 +20,18 @@ function directory(): string {
   const value = mkdtempSync(join(tmpdir(), 'sapilume-claude-hook-'));
   directories.push(value);
   return value;
+}
+
+function deepForeignSettings(depth: number): { path: string; claudeDir: string; bytes: string } {
+  const claudeDir = directory();
+  const path = join(claudeDir, 'settings.json');
+  const foreign = `{"hooks":[{"type":"command","command":"foreign-hook"}],"extra":${'{"child":'.repeat(depth)}"unchanged"${'}'.repeat(depth)}}`;
+  const events = CLAUDE_CODE_HOOK_EVENTS.map(
+    (event) => `${JSON.stringify(event)}:[${JSON.stringify(claudeCodeExpectedHook(expectation, event))}${event === 'SessionStart' ? `,${foreign}` : ''}]`,
+  );
+  const bytes = `{"hooks":{${events.join(',')}}}`;
+  writeFileSync(path, bytes);
+  return { path, claudeDir, bytes };
 }
 
 function settingsFilesWithConcurrentMutation(mutate: (path: string) => void): ClaudeCodeSettingsFiles {
@@ -50,6 +63,64 @@ afterEach(() => {
 });
 
 describe('ClaudeCodeHookInstaller', () => {
+  it('preserves deep third-party settings through shared install and removal', async () => {
+    const fixture = deepForeignSettings(10_000);
+    const foreignBefore = canonicalJson(JSON.parse(fixture.bytes).hooks.SessionStart[1]);
+    const installer = new ClaudeCodeHookInstaller(fixture.claudeDir, expectation);
+    await installer.applyHooks();
+    await expect(installer.queryHooks()).resolves.toBe('EXACT');
+    installer.removeHooks();
+    await expect(installer.queryHooks()).resolves.toBe('ABSENT');
+    const remaining = JSON.parse(readFileSync(fixture.path, 'utf8'));
+    expect(Object.keys(remaining.hooks)).toEqual(['SessionStart']);
+    expect(remaining.hooks.SessionStart).toHaveLength(1);
+    expect(canonicalJson(remaining.hooks.SessionStart[0])).toBe(foreignBefore);
+  });
+
+  it.each([0, 100, 1_000, 10_000])('keeps exact owned hooks readable beside deep foreign fields (depth %i)', async (depth) => {
+    const fixture = deepForeignSettings(depth);
+    await expect(new FileClaudeCodeHookProbe(fixture.claudeDir, expectation).probeClaudeCodeHooks()).resolves.toMatchObject({
+      configured: true,
+      ownership: 'EXACT',
+      error: null,
+    });
+    expect(readFileSync(fixture.path, 'utf8')).toBe(fixture.bytes);
+  });
+
+  it.runIf(process.platform === 'win32').each([0, 100, 1_000, 10_000])(
+    'captures deep foreign hook content and rejects its tampering on restore (depth %i)',
+    async (depth) => {
+      const fixture = deepForeignSettings(depth);
+      const installer = new ClaudeCodeHookInstaller(fixture.claudeDir, expectation);
+      const state = await installer.captureHooksState();
+      await installer.restoreHooksState(state);
+      expect(readFileSync(fixture.path, 'utf8')).toBe(fixture.bytes);
+      const changed = fixture.bytes.replace('"unchanged"', '"tampered"');
+      writeFileSync(fixture.path, changed);
+      await expect(installer.restoreHooksState(state)).rejects.toMatchObject({
+        code: 'CLAUDE_CODE_HOOK_INSTALL_FAILED',
+        message: expect.stringContaining('foreign hook entries changed before restoration'),
+      });
+      expect(readFileSync(fixture.path, 'utf8')).toBe(changed);
+    },
+  );
+
+  it.runIf(process.platform === 'win32')('repairs and restores owned hook state beside a deeply nested foreign entry', async () => {
+    const fixture = deepForeignSettings(10_000);
+    const previous = fixture.bytes.replace('"timeout":10', '"timeout":20');
+    expect(previous).not.toBe(fixture.bytes);
+    writeFileSync(fixture.path, previous);
+    const installer = new ClaudeCodeHookInstaller(fixture.claudeDir, expectation);
+    const before = await installer.captureHooksState();
+    await installer.applyHooks();
+    await expect(installer.queryHooks()).resolves.toBe('EXACT');
+    await installer.restoreHooksState(before);
+    expect(await installer.captureHooksState()).toBe(before);
+    const restored = readFileSync(fixture.path, 'utf8');
+    expect(restored).toContain('foreign-hook');
+    expect(restored).toContain('unchanged');
+  });
+
   it.runIf(process.platform === 'win32')('retains unrelated null entries during Windows hook install, restore, and removal', async () => {
     const claudeDir = directory();
     const settingsPath = join(claudeDir, 'settings.json');
