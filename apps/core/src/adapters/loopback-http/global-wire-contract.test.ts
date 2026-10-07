@@ -90,7 +90,7 @@ const retrievalTrace = {
 } as const;
 
 describe('Project-free multi-Agent connector wire', () => {
-  it.skipIf(process.platform !== 'win32').each([
+  it.each([
     [{ kind: 'STANDING' }, true],
     [{ kind: 'EFFECTIVE_FROM', effectiveFromMs: 10 }, true],
     [{ kind: 'EXPIRES_AT', expiresAtMs: 20 }, true],

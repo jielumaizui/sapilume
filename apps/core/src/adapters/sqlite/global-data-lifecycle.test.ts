@@ -802,55 +802,52 @@ describe('global DataLifecycle owner', () => {
     ).toBe(0);
   });
 
-  it.skipIf(process.platform !== 'win32').each([false, true])(
-    'rolls back both claim failure writes when the operation update fails (terminal: %s)',
-    async (terminal) => {
-      const { database, sourceEvidence, dataLifecycleRepository: repository } = harness();
-      const imported = await commitFileFixture(sourceEvidence, {
-        importRequestId: 'atomic-failure-import',
-        fileOriginId: 'atomic-failure-origin',
-        userId: 'user-1',
-        mode: 'IMPORT_ONLY',
-        displayName: 'atomic-failure.md',
-        permissionGeneration: 1,
-        originalBytes: Buffer.from('atomic claim fixture'),
-        target: null,
-        receivedAtMs: 1,
-      });
-      repository.createSourceDeletion({
-        operationId: 'atomic-failure',
-        operationKind: 'DELETE_SOURCE_KEEP_COGNITION',
-        sourceId: imported.sourceId,
-        sourceGeneration: 1,
-        deletionGeneration: 1,
-        participantNames: ['source'],
-        nowMs: 1,
-      });
-      const claim = repository.claimDue(1, 1, 1_000)[0]!;
-      expect(claim).toBeDefined();
-      const participantBefore = database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId);
-      const operationBefore = database.get('SELECT * FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId);
-      database.exec(`CREATE TEMP TRIGGER reject_operation_failure BEFORE UPDATE ON dl_lifecycle_operations
+  it.each([false, true])('rolls back both claim failure writes when the operation update fails (terminal: %s)', async (terminal) => {
+    const { database, sourceEvidence, dataLifecycleRepository: repository } = harness();
+    const imported = await commitFileFixture(sourceEvidence, {
+      importRequestId: 'atomic-failure-import',
+      fileOriginId: 'atomic-failure-origin',
+      userId: 'user-1',
+      mode: 'IMPORT_ONLY',
+      displayName: 'atomic-failure.md',
+      permissionGeneration: 1,
+      originalBytes: Buffer.from('atomic claim fixture'),
+      target: null,
+      receivedAtMs: 1,
+    });
+    repository.createSourceDeletion({
+      operationId: 'atomic-failure',
+      operationKind: 'DELETE_SOURCE_KEEP_COGNITION',
+      sourceId: imported.sourceId,
+      sourceGeneration: 1,
+      deletionGeneration: 1,
+      participantNames: ['source'],
+      nowMs: 1,
+    });
+    const claim = repository.claimDue(1, 1, 1_000)[0]!;
+    expect(claim).toBeDefined();
+    const participantBefore = database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId);
+    const operationBefore = database.get('SELECT * FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId);
+    database.exec(`CREATE TEMP TRIGGER reject_operation_failure BEFORE UPDATE ON dl_lifecycle_operations
       WHEN NEW.operation_id = 'atomic-failure' BEGIN SELECT RAISE(ABORT, 'synthetic second write failure'); END`);
-      const input = { errorCode: 'SYNTHETIC_FAILURE', nextRetryAtMs: terminal ? null : 10, terminal, failedAtMs: 2 };
-      expect(() => repository.failClaim(claim.claimToken, input)).toThrow('synthetic second write failure');
-      expect(database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual(participantBefore);
-      expect(database.get('SELECT * FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId)).toEqual(operationBefore);
-      database.exec('DROP TRIGGER reject_operation_failure');
-      repository.failClaim(claim.claimToken, input);
-      expect(database.get('SELECT status, attempts, claim_token FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual({
-        status: terminal ? 'failed' : 'pending',
-        attempts: 1,
-        claim_token: null,
-      });
-      expect(database.get('SELECT status FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId)).toEqual({
-        status: terminal ? 'FAILED' : 'PARTIAL',
-      });
-      const settled = database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId);
-      repository.failClaim(claim.claimToken, input);
-      expect(database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual(settled);
-    },
-  );
+    const input = { errorCode: 'SYNTHETIC_FAILURE', nextRetryAtMs: terminal ? null : 10, terminal, failedAtMs: 2 };
+    expect(() => repository.failClaim(claim.claimToken, input)).toThrow('synthetic second write failure');
+    expect(database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual(participantBefore);
+    expect(database.get('SELECT * FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId)).toEqual(operationBefore);
+    database.exec('DROP TRIGGER reject_operation_failure');
+    repository.failClaim(claim.claimToken, input);
+    expect(database.get('SELECT status, attempts, claim_token FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual({
+      status: terminal ? 'failed' : 'pending',
+      attempts: 1,
+      claim_token: null,
+    });
+    expect(database.get('SELECT status FROM dl_lifecycle_operations WHERE operation_id = ?', claim.operationId)).toEqual({
+      status: terminal ? 'FAILED' : 'PARTIAL',
+    });
+    const settled = database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId);
+    repository.failClaim(claim.claimToken, input);
+    expect(database.get('SELECT * FROM dl_lifecycle_participant_results WHERE operation_id = ?', claim.operationId)).toEqual(settled);
+  });
 
   it('resumes durable physical Source cleanup after an owner restart', async () => {
     const { database, sourceEvidence, coordinator, cleanupAttempts } = harness({ failFirstSourceCleanup: true });

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
-import { SqliteSourceEvidencePortableExportRepository } from './source-evidence-portable-export-repository.js';
 import { SourceEvidenceStateCorrupt } from '../../modules/source-evidence/source-evidence-values.js';
 import { canonicalJsonScj1 } from '../../support/canonical-json.js';
+import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
+import { SqliteSourceEvidencePortableExportRepository } from './source-evidence-portable-export-repository.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
@@ -14,7 +14,7 @@ function sha256(value: Buffer): string {
 }
 
 describe('SourceEvidence portable export snapshot port', () => {
-  it.skipIf(process.platform !== 'win32')('orders source records by JSON tuples while retaining raw origin-fact order', () => {
+  it('orders source records by JSON tuples while retaining raw origin-fact order', () => {
     const database = databaseAt(join(temporaryDirectory(), 'portable-source-key-order.db'));
     runMigrations(database, defaultMigrationsDir);
     database.run("INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1)");

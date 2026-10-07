@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 import { acquireCoreInstanceLock } from './core-instance-lock.js';
 import {
   acquireBaselineLegacyLockPair,
@@ -10,7 +11,6 @@ import {
   runBaselineDatabaseScope,
 } from './installation-lifecycle-baseline-support.js';
 import { acquireInstallerOperationLock } from './installer-operation-lock.js';
-import { productionResourceCleanupPolicy } from '../support/resource-cleanup.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe('baseline resource scope', () => {
-  it.skipIf(process.platform !== 'win32')('checks all resources after isHeld fails and preserves primary and cleanup error order', () => {
+  it('checks all resources after isHeld fails and preserves primary and cleanup error order', () => {
     const primary = new Error('baseline work failed');
     const identity = new Error('first lock identity rejected');
     const release = new Error('second lock release failed');

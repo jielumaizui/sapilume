@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { CognitionModelPort } from '../modules/cognition/cognition-model-port.js';
-import { freezeModelDestination, type CognitionModelProfile } from '../modules/user-control/user-control-contract.js';
-import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
+import { type CognitionModelProfile, freezeModelDestination } from '../modules/user-control/user-control-contract.js';
+import { modelDestinationFingerprint } from '../support/model-destination-fingerprint.js';
 import { createCognitionModelPreviewResolver, createCognitionModelResolver } from './cognition-model-resolver.js';
 
 const destinationA = freezeModelDestination('https://a.example/v1/chat/completions')!;
@@ -76,13 +76,11 @@ describe('Cognition exact model resolver', () => {
     expect((await production(null))?.profileId).toBe('a');
   });
 
-  it
-    .skipIf(process.platform !== 'win32')
-    .each(
-      (['initial', 'frozen'] as const).flatMap((entry) =>
-        (['unchanged', 'retired', 'generation', 'credential', 'destination', 'missing', 'failure'] as const).map((change) => [entry, change] as const),
-      ),
-    )('rechecks the selected profile after credential settlement (%s, %s)', async (entry, change) => {
+  it.each(
+    (['initial', 'frozen'] as const).flatMap((entry) =>
+      (['unchanged', 'retired', 'generation', 'credential', 'destination', 'missing', 'failure'] as const).map((change) => [entry, change] as const),
+    ),
+  )('rechecks the selected profile after credential settlement (%s, %s)', async (entry, change) => {
     const a = profile({ id: 'a', destination: destinationA, state: 'active' });
     let current = a;
     const credential = deferred<string | null>();

@@ -1,21 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { freezePortableExportOrigins } from '../../composition/portable-export-origins.js';
+import { createPortableOwnerCodecs } from '../../composition/portable-owner-records.js';
+import { collectPortableOriginFacts } from '../../composition/portable-owner-registry.js';
 import { CognitionStateCorrupt } from '../../modules/cognition/cognition-contract.js';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { createGlobalCognitionTestHarness, insertFinalRevision } from '../../test-support/global-cognition-test-support.js';
 import { SqliteCognitionPortableExportRepository } from './cognition-portable-export-repository.js';
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
-import { createPortableOwnerCodecs } from '../../composition/portable-owner-records.js';
-import { freezePortableExportOrigins } from '../../composition/portable-export-origins.js';
-import { collectPortableOriginFacts } from '../../composition/portable-owner-registry.js';
-import { SqliteUserControlPortableExportRepository } from './user-control-portable-export-repository.js';
 import { SqliteDataLifecyclePortableExportRepository } from './data-lifecycle-portable-export-repository.js';
 import { SqliteSourceEvidencePortableExportRepository } from './source-evidence-portable-export-repository.js';
+import { SqliteUserControlPortableExportRepository } from './user-control-portable-export-repository.js';
 
 const harness = createGlobalCognitionTestHarness();
 const { setup } = harness;
 afterEach(harness.cleanup);
 
 describe('Cognition portable export snapshot port', () => {
-  it.skipIf(process.platform !== 'win32')('orders numeric and escaped text keys by the complete canonical JSON tuple', () => {
+  it('orders numeric and escaped text keys by the complete canonical JSON tuple', () => {
     const { database, repository } = setup();
     const sequences = [1, 2, 9, 10, 11, 99, 100, 1000, 9001];
     database.transaction(() => {

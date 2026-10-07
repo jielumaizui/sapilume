@@ -231,7 +231,7 @@ describe('ClaudeCodeNativeHistorySource', () => {
     ).rejects.toThrow('CLAUDE_CODE_HISTORY_DISCOVERY_STACK_LIMIT');
   }, 120_000);
 
-  it.skipIf(process.platform !== 'win32')('preserves all 20000 turns in one transcript in their original order', async () => {
+  it('preserves all 20000 turns in one transcript in their original order', async () => {
     const files = fixture();
     const entries = Array.from({ length: 20_000 }, (_, index) => ({
       type: index % 2 === 0 ? 'user' : 'assistant',
@@ -257,28 +257,25 @@ describe('ClaudeCodeNativeHistorySource', () => {
     );
   });
 
-  it.skipIf(process.platform !== 'win32').each([0, 10_000, 19_999])(
-    'rejects a repeated turn from position %i at the end of one large transcript',
-    async (position) => {
-      const files = fixture();
-      const entries = Array.from({ length: 20_000 }, (_, index) => ({
-        type: 'user',
-        sessionId: 'large-session',
-        uuid: `entry-${index}`,
-        promptId: `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`,
-        message: { content: `prompt-${index}` },
-      }));
-      files.write('duplicate.jsonl', [...entries, entries[position]!]);
-      await expect(
-        new ClaudeCodeNativeHistorySource(files.projectsDir).listSessions({
-          signal: new AbortController().signal,
-          deadlineAtMs: Date.now() + 10_000,
-        }),
-      ).rejects.toThrow('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
-    },
-  );
+  it.each([0, 10_000, 19_999])('rejects a repeated turn from position %i at the end of one large transcript', async (position) => {
+    const files = fixture();
+    const entries = Array.from({ length: 20_000 }, (_, index) => ({
+      type: 'user',
+      sessionId: 'large-session',
+      uuid: `entry-${index}`,
+      promptId: `00000000-0000-4000-8000-${index.toString(16).padStart(12, '0')}`,
+      message: { content: `prompt-${index}` },
+    }));
+    files.write('duplicate.jsonl', [...entries, entries[position]!]);
+    await expect(
+      new ClaudeCodeNativeHistorySource(files.projectsDir).listSessions({
+        signal: new AbortController().signal,
+        deadlineAtMs: Date.now() + 10_000,
+      }),
+    ).rejects.toThrow('CLAUDE_CODE_TRANSCRIPT_DUPLICATE_ENTRY_ID');
+  });
 
-  it.skipIf(process.platform !== 'win32').each([false, true])('keeps turn identity scoped to its session (same-session duplicate: %s)', async (duplicate) => {
+  it.each([false, true])('keeps turn identity scoped to its session (same-session duplicate: %s)', async (duplicate) => {
     const files = fixture();
     const entry = { type: 'user', sessionId: 'one', uuid: 'shared-id', promptId: '8cc57ffe-1847-450d-93cc-480e2424b40c', message: { content: 'prompt' } };
     files.write('mixed.jsonl', [entry, { ...entry, sessionId: 'two' }, ...(duplicate ? [entry] : [])]);

@@ -1163,3 +1163,11 @@ Windows 开发关联验证：R7 检查器/变异 runner/构建合同/总门计�
 原始 RED 保留：Claude coverage R1 的 42 项用例通过，但 reporter 在 Vitest 写 summary 之前读取文件而失败；改为从实际 coverage 对象计算摘要后 R2/R3 通过。组合小门 R5 为 36 PASS / 1 FAIL，存活变异测试未得到预期两条结果；构建结束后的单项 R6 及完整关联小门 R7 均通过，不据此断言原失败的具体原因。另保留 source-quality 首次长行失败及 stable-runtime 首次归档参数前置拒绝。没有修改正式失败历史或拼接成完整候选验收。
 
 证据仍位于本任务 outputs：f06-focused-tests-r7.log、f06-cross-platform-coverage-r8.log、f06-claude-coverage-r3.log、f06-claude-execution.json、f06-claude-summary.json、f06-e2e-reporter-r1.log、f06-e2e-execution.json、f06-real-evidence-r3.json、f06-target-match.json、f06-platform-selector.log、f06-typecheck.log、f06-source-quality-r2.log、f06-biome-final.log 及对应原始失败日志。报告带提交前 HEAD 和当时源码摘要，是开发关联证据；全部问题修复后才冻结最终产品/蓝图并执行完整 coverage、E2E、变异与其他全量门。Mac 原生未执行，F06 不据此宣称全量或跨平台验收完成。
+
+## 2026-10-07 全仓审核 F07：共享反例的平台适用性
+
+按桌面审核清单调整 14 个测试文件，移除覆盖 66 个展开场景的 19 处 Windows 条件。discovery 时间反例与 conversation order migration 夹具接入现役生产数据库选择器及 SourceEvidence persistence 选择器；后者按实际 process.platform 选择策略，Windows 仍走原 Windows persistence，其他平台不再冒用硬编码 win32。两个明确验证 Windows foreground group admission 的既有用例增加 Windows 条件，它们不属于 66 个共享场景。其余原生条件、Windows Claude history 独立调度组、deadline 和 20,000 条语料均保留，无生产行为变更。
+
+Windows 关联验证完整执行上述 14 个文件：180 PASS / 0 FAIL / 0 SKIP，包含精确匹配的 66/66 共享场景。TypeScript 测试配置、14 文件 Biome、现役 source-quality 检查通过。AST 核验全部 116 个测试声明的标题、主体、超时参数与参数矩阵保持不变；首两次 scratch 核验脚本存在普通 it 识别和 SourceFile 全文本比较误报，修正后 R3 无差异，未据此改动产品断言。结构化身份表保存每个实际用例名称、状态及文件摘要，提交前 HEAD 为 1c28d934b4f03d8653d7ab2b84d34e3f37939d4c。
+
+本任务 outputs 证据：f07-full-files-r1.log/json、f07-identities.json、f07-preservation-r3.json、f07-typecheck.log、f07-source-quality.json、f07-biome.log。F07 代码已修复、Windows 关联验证通过；Mac 无执行器，明确 NOT_RUN，双平台验收及最终全量仍待完成，不把条件移除或 Windows PASS 当作 Mac PASS。

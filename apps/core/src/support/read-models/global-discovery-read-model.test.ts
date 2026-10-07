@@ -6,17 +6,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { GlobalSearchResponseSchema } from '../../adapters/loopback-http/contracts/discovery.js';
 import { SqliteCognitionRepository } from '../../adapters/sqlite/cognition-repository.js';
 import type { SqliteDatabase } from '../../adapters/sqlite/database.js';
-import { openMigratedFixtureDatabase } from '../../test-support/migrated-database-fixture.js';
-import { SqliteSourceEvidenceRepository } from '../../adapters/sqlite/source-evidence-repository.js';
+import { openDatabase } from '../../composition/database-platform-policy.js';
+import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
 import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
 import type { EvidenceAnswerStage } from '../../modules/context/evidence-answer-stage.js';
 import { canonicalDataUseScopeJson, exactDataUseScope } from '../../modules/data-lifecycle/data-lifecycle-contract.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
+import { openMigratedFixtureDatabase } from '../../test-support/migrated-database-fixture.js';
+import { productionResourceCleanupPolicy } from '../resource-cleanup.js';
 import { GardenSummaryReadModel } from './garden-summary-read-model.js';
 import { GlobalDiscoveryReadModel, type GlobalRetrievalSelectorPort } from './global-discovery-read-model.js';
 import { ReadModelStore } from './read-model-store.js';
-import { productionResourceCleanupPolicy } from '../resource-cleanup.js';
 
 const directories: string[] = [];
 const databases: SqliteDatabase[] = [];
@@ -45,7 +46,7 @@ function setup(
 } {
   const directory = mkdtempSync(join(tmpdir(), 'sapilume-discovery-'));
   directories.push(directory);
-  const db = openMigratedFixtureDatabase(join(directory, 'sapilume.db'), 1_000);
+  const db = openMigratedFixtureDatabase(join(directory, 'sapilume.db'), 1_000, openDatabase);
   databases.push(db);
   db.exec(`
     INSERT INTO uc_users VALUES ('user-1', 'en', 'done', 1, 1);
@@ -195,7 +196,7 @@ function setup(
     },
   };
   const readModels = new ReadModelStore(db);
-  const sourceEvidence = new SourceEvidence(new SqliteSourceEvidenceRepository(db, readModels), {
+  const sourceEvidence = new SourceEvidence(createSourceEvidencePersistenceComposition(db, readModels, process.platform).repository, {
     deletionBarrierFor: () => null,
   });
   const cognition = new CognitionContextReadFacade({
@@ -217,52 +218,49 @@ function setup(
 }
 
 describe('global discovery read model', () => {
-  it.skipIf(process.platform !== 'win32').each(['selection', 'recheck', 'return', 'valid'] as const)(
-    'rechecks temporal expiry using the current clock at %s',
-    async (mode) => {
-      let now = 30;
-      let answerCalls = 0;
-      const { db, discovery } = setup(
-        () => {
-          now = mode === 'selection' ? 40 : 39;
+  it.each(['selection', 'recheck', 'return', 'valid'] as const)('rechecks temporal expiry using the current clock at %s', async (mode) => {
+    let now = 30;
+    let answerCalls = 0;
+    const { db, discovery } = setup(
+      () => {
+        now = mode === 'selection' ? 40 : 39;
+      },
+      {
+        answer: async (input) => {
+          answerCalls += 1;
+          expect(input.retrievalTrace.evaluatedAtMs).toBe(30);
+          if (mode !== 'valid') now = 40;
+          if (mode === 'recheck') expect(await input.recheck()).toBe(false);
+          return {
+            kind: 'ANSWER',
+            claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
+            qualificationId: 'qualification-1',
+            bindingDigest: 'a'.repeat(64),
+            retrievalMode: 'L1V0N0R0',
+            permissionId: 'permission-1',
+            permissionGeneration: 1,
+          };
         },
-        {
-          answer: async (input) => {
-            answerCalls += 1;
-            expect(input.retrievalTrace.evaluatedAtMs).toBe(30);
-            if (mode !== 'valid') now = 40;
-            if (mode === 'recheck') expect(await input.recheck()).toBe(false);
-            return {
-              kind: 'ANSWER',
-              claims: [{ text: EVIDENCE_TEXT, evidenceSpanIds: ['span-1'] }],
-              qualificationId: 'qualification-1',
-              bindingDigest: 'a'.repeat(64),
-              retrievalMode: 'L1V0N0R0',
-              permissionId: 'permission-1',
-              permissionGeneration: 1,
-            };
-          },
-          isCurrent: () => true,
-        },
-        searchSignal,
-        () => now,
-      );
-      db.run("UPDATE cg_revisions SET temporal_validity = 'EXPIRES_AT', expires_at_ms = 40 WHERE cognitive_revision_id = 'revision-1'");
-      const before = db.get('SELECT * FROM cg_owner_state WHERE owner_id = 1');
-      const result = await discovery.search('architect', 8, searchSignal);
-      expect(db.get('SELECT * FROM cg_owner_state WHERE owner_id = 1')).toEqual(before);
-      expect(answerCalls).toBe(mode === 'selection' ? 0 : 1);
-      if (mode === 'valid') {
-        expect(result.evidenceAnswer.kind).toBe('ANSWER');
-        expect(result.cognitionRetrieval).toMatchObject({ state: 'CURRENT', trace: { evaluatedAtMs: 30 } });
-        expect(result.cognitions).toHaveLength(1);
-      } else {
-        expect(result.evidenceAnswer).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
-        expect(result.cognitionRetrieval.state).toBe('INDEX_STALE');
-        expect(result.cognitions).toEqual([]);
-      }
-    },
-  );
+        isCurrent: () => true,
+      },
+      searchSignal,
+      () => now,
+    );
+    db.run("UPDATE cg_revisions SET temporal_validity = 'EXPIRES_AT', expires_at_ms = 40 WHERE cognitive_revision_id = 'revision-1'");
+    const before = db.get('SELECT * FROM cg_owner_state WHERE owner_id = 1');
+    const result = await discovery.search('architect', 8, searchSignal);
+    expect(db.get('SELECT * FROM cg_owner_state WHERE owner_id = 1')).toEqual(before);
+    expect(answerCalls).toBe(mode === 'selection' ? 0 : 1);
+    if (mode === 'valid') {
+      expect(result.evidenceAnswer.kind).toBe('ANSWER');
+      expect(result.cognitionRetrieval).toMatchObject({ state: 'CURRENT', trace: { evaluatedAtMs: 30 } });
+      expect(result.cognitions).toHaveLength(1);
+    } else {
+      expect(result.evidenceAnswer).toEqual({ kind: 'EVIDENCE_LIST_ONLY', reasonCode: 'OWNER_STALE' });
+      expect(result.cognitionRetrieval.state).toBe('INDEX_STALE');
+      expect(result.cognitions).toEqual([]);
+    }
+  });
 
   it('returns a contract-valid unavailable trace when the query has no searchable term', async () => {
     await expect(setup().discovery.search('!!!', 8, searchSignal)).resolves.toEqual({

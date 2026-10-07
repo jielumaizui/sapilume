@@ -221,7 +221,7 @@ describe('OpenClaw public SDK transcript history reader', () => {
     }
   });
 
-  it.skipIf(process.platform !== 'win32')('rejects expiry during final visible-text work before publishing turns', () => {
+  it('rejects expiry during final visible-text work before publishing turns', () => {
     let clockReads = 0;
     const clock = vi.spyOn(Date, 'now').mockImplementation(() => (++clockReads <= 5 ? 0 : 2));
     const raw = [

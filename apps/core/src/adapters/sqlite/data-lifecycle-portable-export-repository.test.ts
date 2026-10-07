@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteDataLifecyclePortableExportRepository } from './data-lifecycle-portable-export-repository.js';
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
 
 describe('DataLifecycle portable export snapshot port', () => {
-  it.skipIf(process.platform !== 'win32')('orders compound deletion keys by escaped canonical tuple bytes', () => {
+  it('orders compound deletion keys by escaped canonical tuple bytes', () => {
     const database = databaseAt(join(temporaryDirectory(), 'portable-deletion-order.db'));
     runMigrations(database, defaultMigrationsDir);
     const keys = ['a', 'a0', 'a"', 'a\\', 'a\n', 'a\t', 'a😀', 'a𐀀'];

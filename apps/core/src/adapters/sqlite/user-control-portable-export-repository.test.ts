@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 import { createGlobalSchemaTestHarness, defaultMigrationsDir, join, runMigrations } from '../../test-support/global-schema-test-support.js';
 import { SqliteUserControlPortableExportRepository } from './user-control-portable-export-repository.js';
-import { canonicalJsonScj1 } from '../../support/canonical-json.js';
 
 const harness = createGlobalSchemaTestHarness();
 const { databaseAt, temporaryDirectory } = harness;
 afterEach(harness.cleanup);
 
 describe('UserControl portable export snapshot port', () => {
-  it.runIf(process.platform === 'win32')('keeps escaped agent registration keys in raw origin order', () => {
+  it('keeps escaped agent registration keys in raw origin order', () => {
     const database = databaseAt(join(temporaryDirectory(), 'portable-agent-order.db'));
     runMigrations(database, defaultMigrationsDir);
     const keys = ['a', 'a0', 'a"', 'a\\', 'a\n', 'a\t', 'a😀', 'a𐀀'];

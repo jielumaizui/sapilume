@@ -3,16 +3,17 @@ import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { openDatabase } from '../../composition/database-platform-policy.js';
 import { defaultMigrationsDir } from '../../composition/paths.js';
 import { createSourceEvidencePersistenceComposition } from '../../composition/source-evidence-persistence-composition.js';
-import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
-import { stableOriginKey } from '../../modules/source-evidence/source-evidence-values.js';
+import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import type { SourceConnectorAcceptanceInput } from '../../modules/source-evidence/source-evidence-contract.js';
+import { stableOriginKey } from '../../modules/source-evidence/source-evidence-values.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
 import { runAllCleanups } from '../../support/resource-cleanup.js';
-import { openDatabase, type SqliteDatabase } from './database.js';
 import { SqliteCognitionRepository } from './cognition-repository.js';
+import type { SqliteDatabase } from './database.js';
 import { runMigrations } from './migrations.js';
 
 const directories: string[] = [];
@@ -59,7 +60,7 @@ function seedIdentity(database: SqliteDatabase): void {
 }
 
 function owner(database: SqliteDatabase) {
-  const { repository } = createSourceEvidencePersistenceComposition(database, new ReadModelStore(database), 'win32');
+  const { repository } = createSourceEvidencePersistenceComposition(database, new ReadModelStore(database), process.platform);
   return { repository, evidence: new SourceEvidence(repository, { deletionBarrierFor: () => null }) };
 }
 
@@ -86,7 +87,7 @@ function event(kind: SourceConnectorAcceptanceInput['eventKind'], nativeTurnId =
   };
 }
 
-describe.runIf(process.platform === 'win32')('durable conversation acceptance order migration', () => {
+describe('durable conversation acceptance order migration', () => {
   it.each([false, true])('preserves sparse known numbers and the purged highwater (all inbox purged: %s)', (purgeAll) => {
     const database = legacyDatabase();
     const legacy = owner(database).repository;

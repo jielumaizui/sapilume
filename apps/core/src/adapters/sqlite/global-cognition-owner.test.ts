@@ -3,9 +3,9 @@ import { createSourceEvidencePersistenceComposition } from '../../composition/so
 import { CognitionContextReadFacade } from '../../modules/cognition/cognition-context-read-facade.js';
 import { distillationSubjectKey } from '../../modules/cognition/cognition-contract.js';
 import { CognitionRelationTypeSchema, TYPE_ALLOWED_INFLUENCE } from '../../modules/cognition/cognition-domain-contract.js';
+import { CognitionClaimLost } from '../../modules/cognition/cognition-orchestration-internals.js';
 import { CognitionRelationPolicy } from '../../modules/cognition/cognition-relation-policy.js';
 import { CognitionSourceProvenancePolicy } from '../../modules/cognition/cognition-source-provenance-policy.js';
-import { CognitionClaimLost } from '../../modules/cognition/cognition-orchestration-internals.js';
 import { ContextEvidencePackager } from '../../modules/context/context-evidence-packager.js';
 import { SourceEvidence } from '../../modules/source-evidence/source-evidence.js';
 import { ReadModelStore } from '../../support/read-models/read-model-store.js';
@@ -191,7 +191,7 @@ describe('global Cognition owner', () => {
     expect(reclaimed.claimToken).not.toBe(first.claimToken);
   });
 
-  it.skipIf(process.platform !== 'win32')('rolls back prior transaction writes when terminal CAS loses its claim and preserves the new claimant', () => {
+  it('rolls back prior transaction writes when terminal CAS loses its claim and preserves the new claimant', () => {
     const { database, repository } = setup();
     const first = repository.getOperation('operation-1')!;
     if (first.claimToken === null || first.leaseUntilMs === null) throw new Error('fixture operation must start claimed');

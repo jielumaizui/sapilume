@@ -597,48 +597,42 @@ describe('P2-03A Cognition episode owner', () => {
     ).toEqual({ state: 'failed', failureCode: 'POLICY_INVALIDATED' });
   });
 
-  it.skipIf(process.platform !== 'win32').each([false, true])(
-    'reports unknown stream order without fabricating coverage (existing episode: %s)',
-    async (existingEpisode) => {
-      const harness = setup(() => {
-        throw new Error('unknown order must not reach the model');
+  it.each([false, true])('reports unknown stream order without fabricating coverage (existing episode: %s)', async (existingEpisode) => {
+    const harness = setup(() => {
+      throw new Error('unknown order must not reach the model');
+    });
+    const prompt = harness.commit('unknown-order-turn', 'USER_PROMPT_SUBMITTED', 'prompt');
+    harness.commit('unknown-order-turn', 'ASSISTANT_STOP_OBSERVED', 'reply');
+    const state = harness.database.get<{ subject_key: string; processor_version: string }>(
+      'SELECT subject_key, processor_version FROM cg_distillation_states',
+    )!;
+    if (existingEpisode) {
+      harness.database.run('UPDATE cg_distillation_states SET contiguous_covered_through_seq = 100 WHERE subject_key = ?', state.subject_key);
+      harness.repository.createConversationEpisode({
+        episodeId: 'existing-episode',
+        subjectKey: state.subject_key,
+        startSeq: 50,
+        processorVersion: state.processor_version,
+        createdAtMs: 1,
       });
-      const prompt = harness.commit('unknown-order-turn', 'USER_PROMPT_SUBMITTED', 'prompt');
-      harness.commit('unknown-order-turn', 'ASSISTANT_STOP_OBSERVED', 'reply');
-      const state = harness.database.get<{ subject_key: string; processor_version: string }>(
-        'SELECT subject_key, processor_version FROM cg_distillation_states',
-      )!;
-      if (existingEpisode) {
-        harness.database.run('UPDATE cg_distillation_states SET contiguous_covered_through_seq = 100 WHERE subject_key = ?', state.subject_key);
-        harness.repository.createConversationEpisode({
-          episodeId: 'existing-episode',
-          subjectKey: state.subject_key,
-          startSeq: 50,
-          processorVersion: state.processor_version,
-          createdAtMs: 1,
-        });
-      }
-      const episodes = harness.database.all('SELECT * FROM cg_conversation_episodes ORDER BY episode_seq');
-      const coverage = harness.database.all('SELECT * FROM cg_coverage_segments ORDER BY segment_id');
-      const scan = harness.repository.coverageScanProgress(state.subject_key);
-      harness.database.run(
-        `UPDATE se_connector_turns SET acceptance_seq = -1, acceptance_order_known = 0 WHERE source_revision_id = ?`,
-        prompt.sourceRevisionId,
-      );
-      await harness.drain();
-      expect(harness.requests).toEqual([]);
-      expect(harness.database.all('SELECT * FROM cg_conversation_episodes ORDER BY episode_seq')).toEqual(episodes);
-      expect(harness.database.all('SELECT * FROM cg_coverage_segments ORDER BY segment_id')).toEqual(coverage);
-      expect(harness.repository.coverageScanProgress(state.subject_key)).toEqual(scan);
-      const failed = harness.database.get<{ operation_id: string; state: string; due_at_ms: number | null; claim_token: string | null }>(
-        `SELECT operation_id, state, due_at_ms, claim_token FROM cg_operations WHERE failure_code = 'TURN_ACCEPTANCE_ORDER_UNKNOWN'`,
-      );
-      expect(failed).toMatchObject({ state: 'failed', due_at_ms: null, claim_token: null });
-      expect(harness.cognition.inspectOperation(failed!.operation_id)?.operation.terminalReasonCode).toBe('TURN_ACCEPTANCE_ORDER_UNKNOWN');
-    },
-  );
+    }
+    const episodes = harness.database.all('SELECT * FROM cg_conversation_episodes ORDER BY episode_seq');
+    const coverage = harness.database.all('SELECT * FROM cg_coverage_segments ORDER BY segment_id');
+    const scan = harness.repository.coverageScanProgress(state.subject_key);
+    harness.database.run(`UPDATE se_connector_turns SET acceptance_seq = -1, acceptance_order_known = 0 WHERE source_revision_id = ?`, prompt.sourceRevisionId);
+    await harness.drain();
+    expect(harness.requests).toEqual([]);
+    expect(harness.database.all('SELECT * FROM cg_conversation_episodes ORDER BY episode_seq')).toEqual(episodes);
+    expect(harness.database.all('SELECT * FROM cg_coverage_segments ORDER BY segment_id')).toEqual(coverage);
+    expect(harness.repository.coverageScanProgress(state.subject_key)).toEqual(scan);
+    const failed = harness.database.get<{ operation_id: string; state: string; due_at_ms: number | null; claim_token: string | null }>(
+      `SELECT operation_id, state, due_at_ms, claim_token FROM cg_operations WHERE failure_code = 'TURN_ACCEPTANCE_ORDER_UNKNOWN'`,
+    );
+    expect(failed).toMatchObject({ state: 'failed', due_at_ms: null, claim_token: null });
+    expect(harness.cognition.inspectOperation(failed!.operation_id)?.operation.terminalReasonCode).toBe('TURN_ACCEPTANCE_ORDER_UNKNOWN');
+  });
 
-  it.skipIf(process.platform !== 'win32').each([
+  it.each([
     ['pre-egress', 3, 'revoked'],
     ['post-model', 4, 'revoked'],
     ['applying', 5, 'revoked'],
@@ -719,87 +713,84 @@ describe('P2-03A Cognition episode owner', () => {
     }
   });
 
-  it.skipIf(process.platform !== 'win32').each(['NOT_FOUND', 'AMBIGUOUS', 'UNIQUE'] as const)(
-    'preserves the new explicit claimant when the old quote resolver returns %s',
-    async (outcome) => {
-      const harness = setup(() => {
-        throw new Error('quote-only claim recovery must not call a model');
+  it.each(['NOT_FOUND', 'AMBIGUOUS', 'UNIQUE'] as const)('preserves the new explicit claimant when the old quote resolver returns %s', async (outcome) => {
+    const harness = setup(() => {
+      throw new Error('quote-only claim recovery must not call a model');
+    });
+    const quote = 'The isolated orchard has exactly three trees.';
+    harness.commit('turn-quote', 'USER_PROMPT_SUBMITTED', 'Describe the orchard.');
+    harness.commit('turn-quote', 'ASSISTANT_STOP_OBSERVED', quote);
+    const span = harness.sourceEvidence.findLatestRoleSpan('AGENT_GENERATED');
+    if (span === null) throw new Error('quote fixture has no eligible span');
+    const command = harness.cognition.submit({
+      kind: 'REMEMBER',
+      channel: 'BROWSER',
+      commandText: 'Remember the orchard count.',
+      callerIdempotencyKey: 'quote-claim-recovery',
+      agentRegistrationId: null,
+      targetHint: { kind: 'EXACT_QUOTE', quote },
+    });
+    const started = deferred<void>();
+    const settle = deferred<void>();
+    const resolver = vi
+      .spyOn(harness.sourceEvidence, 'resolveExactQuote')
+      .mockResolvedValue({ outcome: 'AMBIGUOUS' })
+      .mockImplementationOnce(async () => {
+        started.resolve();
+        await settle.promise;
+        return outcome === 'UNIQUE' ? { outcome, span } : { outcome };
       });
-      const quote = 'The isolated orchard has exactly three trees.';
-      harness.commit('turn-quote', 'USER_PROMPT_SUBMITTED', 'Describe the orchard.');
-      harness.commit('turn-quote', 'ASSISTANT_STOP_OBSERVED', quote);
-      const span = harness.sourceEvidence.findLatestRoleSpan('AGENT_GENERATED');
-      if (span === null) throw new Error('quote fixture has no eligible span');
-      const command = harness.cognition.submit({
-        kind: 'REMEMBER',
-        channel: 'BROWSER',
-        commandText: 'Remember the orchard count.',
-        callerIdempotencyKey: 'quote-claim-recovery',
-        agentRegistrationId: null,
-        targetHint: { kind: 'EXACT_QUOTE', quote },
+    const first = harness.cognition.claimDue(Date.now(), 1)[0]!;
+    expect(first.workId).toBe(command.operationId);
+    const running = harness.cognition.executeClaim(first, new AbortController().signal);
+    void running.catch(() => undefined);
+    const deadline = setTimeout(() => started.reject(new Error('quote resolution did not start within 5 seconds')), 5_000);
+    try {
+      await Promise.race([
+        started.promise,
+        running.then(() => {
+          throw new Error('claim finished before quote resolution');
+        }),
+      ]);
+      clearTimeout(deadline);
+      const held = harness.repository.getOperation(first.workId)!;
+      expect(harness.cognition.recoverExpiredClaims(held.leaseUntilMs!)).toBe(1);
+      const second = harness.cognition.claimDue(held.leaseUntilMs!, 1)[0]!;
+      expect(second.workId).toBe(command.operationId);
+      expect(second.claimToken).not.toBe(first.claimToken);
+      const tables = harness.database.all<{ name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table' AND name GLOB 'cg_*' ORDER BY name");
+      const snapshot = () =>
+        tables.map(({ name }) => ({
+          name,
+          rows: harness.database
+            .all(`SELECT * FROM "${name.replaceAll('"', '""')}"`)
+            .map((row) => JSON.stringify(row))
+            .sort(),
+        }));
+      const before = snapshot();
+      settle.resolve();
+      await running;
+      expect(snapshot()).toEqual(before);
+      await harness.cognition.executeClaim(second, new AbortController().signal);
+      expect(resolver).toHaveBeenCalledTimes(2);
+      expect(harness.repository.getOperation(command.operationId)).toMatchObject({ state: 'needs_target', claimToken: null });
+      expect(harness.repository.findCommandByOperationId(command.operationId)).toMatchObject({
+        finalResult: 'NEEDS_TARGET',
+        finalDetailCode: 'TARGET_QUOTE_AMBIGUOUS',
       });
-      const started = deferred<void>();
-      const settle = deferred<void>();
-      const resolver = vi
-        .spyOn(harness.sourceEvidence, 'resolveExactQuote')
-        .mockResolvedValue({ outcome: 'AMBIGUOUS' })
-        .mockImplementationOnce(async () => {
-          started.resolve();
-          await settle.promise;
-          return outcome === 'UNIQUE' ? { outcome, span } : { outcome };
-        });
-      const first = harness.cognition.claimDue(Date.now(), 1)[0]!;
-      expect(first.workId).toBe(command.operationId);
-      const running = harness.cognition.executeClaim(first, new AbortController().signal);
-      void running.catch(() => undefined);
-      const deadline = setTimeout(() => started.reject(new Error('quote resolution did not start within 5 seconds')), 5_000);
+      expect(harness.requests).toHaveLength(0);
+    } finally {
+      clearTimeout(deadline);
+      settle.resolve();
       try {
-        await Promise.race([
-          started.promise,
-          running.then(() => {
-            throw new Error('claim finished before quote resolution');
-          }),
-        ]);
-        clearTimeout(deadline);
-        const held = harness.repository.getOperation(first.workId)!;
-        expect(harness.cognition.recoverExpiredClaims(held.leaseUntilMs!)).toBe(1);
-        const second = harness.cognition.claimDue(held.leaseUntilMs!, 1)[0]!;
-        expect(second.workId).toBe(command.operationId);
-        expect(second.claimToken).not.toBe(first.claimToken);
-        const tables = harness.database.all<{ name: string }>("SELECT name FROM sqlite_schema WHERE type = 'table' AND name GLOB 'cg_*' ORDER BY name");
-        const snapshot = () =>
-          tables.map(({ name }) => ({
-            name,
-            rows: harness.database
-              .all(`SELECT * FROM "${name.replaceAll('"', '""')}"`)
-              .map((row) => JSON.stringify(row))
-              .sort(),
-          }));
-        const before = snapshot();
-        settle.resolve();
         await running;
-        expect(snapshot()).toEqual(before);
-        await harness.cognition.executeClaim(second, new AbortController().signal);
-        expect(resolver).toHaveBeenCalledTimes(2);
-        expect(harness.repository.getOperation(command.operationId)).toMatchObject({ state: 'needs_target', claimToken: null });
-        expect(harness.repository.findCommandByOperationId(command.operationId)).toMatchObject({
-          finalResult: 'NEEDS_TARGET',
-          finalDetailCode: 'TARGET_QUOTE_AMBIGUOUS',
-        });
-        expect(harness.requests).toHaveLength(0);
       } finally {
-        clearTimeout(deadline);
-        settle.resolve();
-        try {
-          await running;
-        } finally {
-          resolver.mockRestore();
-        }
+        resolver.mockRestore();
       }
-    },
-  );
+    }
+  });
 
-  it.skipIf(process.platform !== 'win32').each(['success', 'transient', 'permanent', 'aborted'] as const)(
+  it.each(['success', 'transient', 'permanent', 'aborted'] as const)(
     'ignores the old automatic claimant after lease recovery when its model returns %s',
     async (outcome) => {
       const batchFor = (request: CognitionModelRequest) =>
@@ -864,7 +855,7 @@ describe('P2-03A Cognition episode owner', () => {
     },
   );
 
-  it('isolates an invalid Windows group-admission request while durably queuing its valid neighbor', async () => {
+  it.runIf(process.platform === 'win32')('isolates an invalid Windows group-admission request while durably queuing its valid neighbor', async () => {
     const harness = setup(() => closed('UNUSED'));
     const publisher = new WindowsCognitionForegroundPublisher(harness.cognition, harness.database);
     const [invalid, valid] = await Promise.allSettled([
@@ -888,7 +879,7 @@ describe('P2-03A Cognition episode owner', () => {
     });
   });
 
-  it('rolls back the whole Windows admission group when a durable write fails', async () => {
+  it.runIf(process.platform === 'win32')('rolls back the whole Windows admission group when a durable write fails', async () => {
     const harness = setup(() => closed('UNUSED'));
     const publisher = new WindowsCognitionForegroundPublisher(harness.cognition, harness.database);
     const insert = harness.repository.insertExplicitCommand.bind(harness.repository);
