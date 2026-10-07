@@ -45,7 +45,7 @@ function repositoryPaths() {
     .filter(Boolean);
 }
 
-function materialize(destination) {
+function materialize(destination, statistics) {
   const digest = createHash('sha256');
   for (const path of repositoryPaths().sort()) {
     const source = resolve(REPOSITORY_ROOT, path);
@@ -53,10 +53,10 @@ function materialize(destination) {
     const target = resolve(destination, path);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(source, target);
-    digest
-      .update(path)
-      .update('\0')
-      .update(createHash('sha256').update(readFileSync(target)).digest());
+    const bytes = readFileSync(target);
+    statistics.files += 1;
+    statistics.bytes += bytes.length;
+    digest.update(path).update('\0').update(createHash('sha256').update(bytes).digest());
   }
   for (const relative of mutationDependencyLinks()) {
     const target = resolve(destination, relative);
@@ -182,19 +182,22 @@ function baselineSelectionKey(mutation) {
   return JSON.stringify([mutation.package ?? '@sapilume/core', mutation.coverage === true, mutation.suite, mutation.testNamePattern ?? null]);
 }
 
-function validateExecutableBaselines(root, mutations, execution) {
-  const selections = new Map();
-  for (const mutation of mutations) {
-    const key = baselineSelectionKey(mutation);
-    const selection = selections.get(key);
-    if (selection === undefined) selections.set(key, { mutation, names: [mutation.name] });
-    else selection.names.push(mutation.name);
-  }
+function validateExecutableBaselines(root, mutations, execution, measure) {
+  const selections = measure('baseline-selection', { mutations: mutations.length }, () => {
+    const grouped = new Map();
+    for (const mutation of mutations) {
+      const key = baselineSelectionKey(mutation);
+      const selection = grouped.get(key);
+      if (selection === undefined) grouped.set(key, { mutation, names: [mutation.name] });
+      else selection.names.push(mutation.name);
+    }
+    return grouped;
+  });
 
   const failures = [];
   const baselines = new Map();
   for (const { mutation, names } of selections.values()) {
-    const baseline = runSuite(root, mutation);
+    const baseline = measure('baseline-test', { selection: JSON.parse(baselineSelectionKey(mutation)) }, () => runSuite(root, mutation));
     const output = `${baseline.stdout ?? ''}\n${baseline.stderr ?? ''}`;
     console.log(
       JSON.stringify({
@@ -321,42 +324,66 @@ function validateMutationTargets(mutations) {
 }
 
 function runMutationGate(mutations, buildPackages) {
-  validateMutationTargets(mutations);
+  const startedAt = performance.now();
+  const timings = [];
+  const measure = (stage, details, action) => {
+    const started = performance.now();
+    let completed = false;
+    try {
+      const value = action();
+      completed = true;
+      return value;
+    } finally {
+      // Completion describes the stage call, not the test or mutation verdict.
+      timings.push({ stage, ...details, durationMs: performance.now() - started, completed });
+    }
+  };
+  const copyArtifacts = (source, destination, purpose) => {
+    measure('artifact-copy', { purpose }, () => cpSync(source, destination, { recursive: true }));
+  };
+  measure('target-selection', { mutations: mutations.length }, () => validateMutationTargets(mutations));
   const scratch = mkdtempSync(mutationScratchTemplate());
   let primaryFailure;
+  let execution = null;
   try {
-    const execution = {
+    const materialization = { files: 0, bytes: 0 };
+    execution = {
       productCommit: execFileSync('git', ['-C', REPOSITORY_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 10_000 }).trim(),
-      sourceInventorySha256: materialize(scratch),
+      sourceInventorySha256: measure('materialize', materialization, () => materialize(scratch, materialization)),
       platform: process.platform,
       architecture: process.arch,
       nodeVersion: process.version,
     };
     if (buildPackages) {
-      buildPackage(scratch, '@sapilume/agent-connector-bridge');
-      buildPackage(scratch, '@sapilume/core');
-      cpSync(resolve(REPOSITORY_ROOT, 'apps/core/dist/development-executable'), resolve(scratch, 'apps/core/dist/development-executable'), { recursive: true });
+      for (const packageName of ['@sapilume/agent-connector-bridge', '@sapilume/core']) {
+        measure('build', { packageName, mutation: null }, () => buildPackage(scratch, packageName));
+      }
+      copyArtifacts(resolve(REPOSITORY_ROOT, 'apps/core/dist/development-executable'), resolve(scratch, 'apps/core/dist/development-executable'), 'runtime');
     } else {
-      cpSync(resolve(REPOSITORY_ROOT, 'packages/agent-connector-bridge/build'), resolve(scratch, 'packages/agent-connector-bridge/build'), { recursive: true });
-      cpSync(resolve(REPOSITORY_ROOT, 'apps/core/dist'), resolve(scratch, 'apps/core/dist'), { recursive: true });
+      copyArtifacts(resolve(REPOSITORY_ROOT, 'packages/agent-connector-bridge/build'), resolve(scratch, 'packages/agent-connector-bridge/build'), 'native');
+      copyArtifacts(resolve(REPOSITORY_ROOT, 'apps/core/dist'), resolve(scratch, 'apps/core/dist'), 'core');
     }
 
-    const baselines = validateExecutableBaselines(scratch, mutations, execution);
+    const baselines = validateExecutableBaselines(scratch, mutations, execution, measure);
     const baselineCoreDist = resolve(scratch, '.mutation-baseline-core-dist');
     const mutationFailures = [];
-    if (mutations.some((mutation) => mutation.compiled === true)) cpSync(resolve(scratch, 'apps/core/dist'), baselineCoreDist, { recursive: true });
+    if (mutations.some((mutation) => mutation.compiled === true)) copyArtifacts(resolve(scratch, 'apps/core/dist'), baselineCoreDist, 'baseline');
     for (const mutation of mutations) {
       const target = resolve(scratch, mutation.target);
       const original = readFileSync(target, 'utf8');
+      const originalDigest = createHash('sha256').update(original).digest('hex');
       const patched = replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name);
       const patchDigest = createHash('sha256').update(patched).digest('hex');
       let mutated;
       let failure;
+      let restoredDigest;
       let classification = { outcome: 'INCONCLUSIVE', reason: 'mutation did not finish' };
       try {
         writeFileSync(target, patched);
-        if (mutation.compiled === true) buildPackage(scratch, '@sapilume/core');
-        mutated = runSuite(scratch, mutation);
+        if (mutation.compiled === true) {
+          measure('build', { packageName: '@sapilume/core', mutation: mutation.name }, () => buildPackage(scratch, '@sapilume/core'));
+        }
+        mutated = measure('mutation-test', { mutation: mutation.name }, () => runSuite(scratch, mutation));
         const output = normalizeMutationTestOutput(`${mutated.stdout}\n${mutated.stderr}`);
         classification = classifyMutationResult(mutated, baselines.get(baselineSelectionKey(mutation)), mutation);
         if (!['KILLED', 'COVERAGE_REJECTED'].includes(classification.outcome)) {
@@ -365,13 +392,17 @@ function runMutationGate(mutations, buildPackages) {
       } catch (error) {
         failure = new Error(`${mutation.name}: mutation execution failed`, { cause: error });
       } finally {
-        writeFileSync(target, original);
+        measure('target-restore', { mutation: mutation.name, bytes: Buffer.byteLength(original) }, () => {
+          writeFileSync(target, original);
+          const restored = readFileSync(target);
+          if (restored.toString('utf8') !== original) throw new Error(`${mutation.name}: mutation target cleanup failed`);
+          restoredDigest = createHash('sha256').update(restored).digest('hex');
+        });
         if (mutation.compiled === true) {
-          rmSync(resolve(scratch, 'apps/core/dist'), { recursive: true, force: true });
-          cpSync(baselineCoreDist, resolve(scratch, 'apps/core/dist'), { recursive: true });
+          measure('compiled-output-remove', { mutation: mutation.name }, () => rmSync(resolve(scratch, 'apps/core/dist'), { recursive: true, force: true }));
+          copyArtifacts(baselineCoreDist, resolve(scratch, 'apps/core/dist'), `restore:${mutation.name}`);
         }
       }
-      if (readFileSync(target, 'utf8') !== original) throw new Error(`${mutation.name}: mutation target cleanup failed`);
       if (failure !== undefined) mutationFailures.push(failure);
       console.log(
         JSON.stringify({
@@ -379,6 +410,8 @@ function runMutationGate(mutations, buildPackages) {
           mutation: mutation.name,
           target: mutation.target,
           patchSha256: patchDigest,
+          originalSha256: originalDigest,
+          restoredSha256: restoredDigest,
           buildCommand: mutation.compiled === true ? 'pnpm --filter @sapilume/core build' : 'source-only',
           testCommand: [
             'pnpm',
@@ -407,12 +440,14 @@ function runMutationGate(mutations, buildPackages) {
     primaryFailure = error;
   }
   try {
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    measure('scratch-cleanup', {}, () => rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   } catch (cleanupFailure) {
     if (primaryFailure !== undefined) {
       throw new AggregateError([primaryFailure, cleanupFailure], 'P2 mutation execution and scratch cleanup both failed');
     }
     throw cleanupFailure;
+  } finally {
+    console.log(JSON.stringify({ execution, mutationTimings: { durationMs: performance.now() - startedAt, stages: timings } }));
   }
   if (primaryFailure !== undefined) throw primaryFailure;
 

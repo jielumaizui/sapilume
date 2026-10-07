@@ -1231,3 +1231,15 @@ SourcesPage 的 loadToIndex 在一次调用内只复制初始 rows 一次，以�
 原P1R-08 Web性能文件完整4/4 PASS，同一新构建和输入摘要、0 retry；20次冷启动、四路径各3 warmup/30 samples、Hive pan与1000项键盘/axe/DOM分母及阈值均未修改。Sources冷/热P95约968.7/943.4ms；四路径最大长任务0，Hive pan P95约196.3ms。原日志保留所有既有报告字段；未把新增规模用例替代原1k基准。workspace与stable-runtime构建、E2E类型检查R2、3文件Biome/source-quality及diff检查通过。首次E2E类型检查因根包不拥有Core包别名失败，测试type import改为现役相对源码路径后通过。
 
 本任务outputs：f11-associated-r2.log/json、f11-page-before.log、f11-page-before-r2.log、f11-browser-callback-compare.json、f11-browser-benchmark.mjs、f11-baseline-bundle.json、f11-e2e-before.log/json、f11-e2e-after.log/json、f11-e2e-after-execution.json、f11-http-comparison.json、f11-web-performance-r1.log/json、f11-web-performance-r1-execution.json、f11-workspace-build-r1.log、f11-stable-runtime-r1.log、f11-e2e-typecheck-r2.log、f11-biome-r2.log、f11-source-quality.json。F11代码已修复，Windows关联功能及原Web性能通过；Mac和最终同候选全量仍待验。
+
+## 2026-10-08 全仓审核 F12：保留分母并记录现役变异成本
+
+现役 mutation runner 原位记录 target/baseline selection、materialize、build、artifact copy、baseline/mutation test、target restore、compiled output remove 和 scratch cleanup 时长；completed 只代表该调用返回，测试裁决仍由原结构化分类器独立决定。materialize 字节/文件数来自原摘要读取，恢复字节与 original/restored SHA 来自原恢复读取；没有增加文件读取。copy 保留原生 cpSync 原路径/选项；目录字节核算保存在本次独立诊断证据，不在每次恢复时追加全树扫描。没有构建缓存、复用、第二选择去重或调度器；未证明不变输入可复用，保留原编译过程。Windows 四 cell coverage 和 1+7 合同、全部 compiled 标记及执行身份不变。
+
+两个额外统计实验均删除：cpSync filter 计数在同一Core产物、3 warmup/11交替对照中使copy P50约1292→1795ms；独立目录扫描仍为1289→1383ms。各次产物均逐文件重新摘要一致，开销不是减少数据导致。最终只对原生复制计时，最终copy P50为1258.93→1264.82ms（约0.47%差异），但新样本保留一次1563.86ms尖峰，P95高于旧1287.40ms，不能据此宣称尾延迟已无退化；最终copy路径没有额外I/O，原因未归因，最终正式轮继续观察。2772文件/163,201,486字节的每次完整内容摘要相同；详细最终样本见 f12-copy-benchmark-final.json。R2 scratch 曾因提取函数的 readdirSync 注入缺失退出，修正的是仓外测量脚本；原失败日志保留。Biome R2仅两行格式问题已修正，未覆盖旧日志。
+
+最终三组关联测试24 PASS /0 FAIL /0 SKIP；两项SURVIVED的反例仍完整执行、最终失败且原源码恢复，新增计时收据不混入mutation verdict。实际compiled代表用例仍为P5 M02 contested second standard cannot bypass the challenge floor，旧/新均基线1 PASS、目标1 KILLED；baseline和mutation的file/project/name/id/state、旧receipt字段逐一一致，原/恢复目标SHA均223bf14fde78981517339aba17cf929a5fbcfe9805679b4bdf8ce16f965df873。source inventory包含runner变更，因此旧新输入摘要不同，未声称不同源码是同一候选。分类器、runSuite、buildPackage、baselineSelectionKey、目标替换及preflight函数原文不变；Windows合同/本地总门/平台测试分母三个文件原始字节不变。
+
+代表性单次全链墙钟74.24→72.11秒，不宣称统计提速；最终分段为materialize约18.28秒（2329文件/22,953,789字节）、bridge/Core初始build约20.31/12.60秒、mutation build约12.78秒、baseline/mutation test约2.36/2.58秒、baseline/restore copy约1.14/1.16秒、清理约0.60秒。它仅说明此例成本，不沿用历史777变异总耗时，也不外推四个远端coverage cell。
+
+本任务outputs：f12-associated-r2.log、f12-compiled-before.log、f12-compiled-after-r1.log、f12-compiled-after-r2.log、f12-boundary-r2.json/log、f12-copy-benchmark-r1.json/log、f12-copy-benchmark-r2.log、f12-copy-benchmark-r3.json/log、f12-copy-benchmark-final.json/log、f12-biome-r3.log、f12-final-source-quality.json。正式完整变异、Windows远端/原生cell、Mac与最终同候选全量仍待验；这里只完成本项日志核算与Windows关联验证。

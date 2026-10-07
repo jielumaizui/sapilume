@@ -255,6 +255,36 @@ test('collects both surviving mutations before failing and preserves the product
   assert.match(baselines[0].execution.sourceInventorySha256, /^[a-f0-9]{64}$/u);
   assert.equal(baselines[0].execution.platform, process.platform);
   for (const receipt of receipts) assert.deepEqual(receipt.execution, baselines[0].execution);
+  const timing = receipts.find((receipt) => receipt.mutationTimings)?.mutationTimings;
+  assert.ok(timing.durationMs > 0);
+  const stages = timing.stages;
+  for (const stage of stages) {
+    assert.equal(stage.completed, true);
+    assert.ok(Number.isFinite(stage.durationMs) && stage.durationMs >= 0);
+  }
+  assert.deepEqual(
+    stages.map(({ stage }) => stage),
+    [
+      'target-selection',
+      'materialize',
+      'artifact-copy',
+      'artifact-copy',
+      'baseline-selection',
+      'baseline-test',
+      'mutation-test',
+      'target-restore',
+      'mutation-test',
+      'target-restore',
+      'scratch-cleanup',
+    ],
+  );
+  for (const stage of stages.filter(({ stage }) => stage === 'materialize')) {
+    assert.ok(stage.files > 0 && stage.bytes > 0);
+  }
+  for (const receipt of receipts.filter((receipt) => receipt.mutation)) {
+    assert.match(receipt.originalSha256, /^[a-f0-9]{64}$/u);
+    assert.equal(receipt.restoredSha256, receipt.originalSha256);
+  }
   assert.match(result.stderr, /P2 mutation execution failed \(2 of 2\)/u);
   assert.match(result.stderr, /first survivor/u);
   assert.match(result.stderr, /second survivor/u);
