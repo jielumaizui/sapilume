@@ -15,7 +15,7 @@ export function checkP2BuildReliabilityContract(root, fail) {
   const packageSource = read('package.json');
 
   requireText(generation, "join(stagingRoot, 'core', 'stable-launcher.cjs')", 'Windows generation lacks the launcher artifact');
-  requireText(receipt, 'relative(repositoryRoot, real)', 'build receipt containment is not platform-native');
+  requireText(receipt, 'relative(root, real)', 'build receipt containment is not platform-native');
   requireText(
     receipt,
     ["      ...(process.platform === 'win32' ? ['apps/core/dist/modules/source-evidence/worker/office-worker-entry.js'] : []),", '    ],'].join('\n'),

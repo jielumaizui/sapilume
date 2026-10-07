@@ -157,7 +157,7 @@ if (process.platform === 'win32') {
       suite: 'src/core-client.test.ts',
       expectedFailureTestPattern:
         'sends the sensitive body on exactly the health-verified connection|isolates concurrent verified exchanges|' +
-        'does not replace a connection when health explicitly closes it',
+        'does not replace a connection when health explicitly closes it|bounds the sensitive response without retaining excess bytes',
     },
     {
       name: 'Windows exchange accepts the wrong runtime identity',
@@ -166,7 +166,7 @@ if (process.platform === 'win32') {
       replacement: '',
       package: '@sapilume/agent-connector-bridge',
       suite: 'src/core-client.test.ts',
-      expectedFailureTestPattern: 'covers the Windows credential, runtime identity and Core rejection boundaries',
+      expectedFailureTestPattern: 'rejects unverified health before preparing credentials:.*foreign-runtime',
     },
     {
       name: 'Windows connector data root ignores the explicit home directory owner',

@@ -419,3 +419,25 @@ test('kills removal of the explicit blueprint root from the formal denominator',
     /H total gate omits or reorders/u,
   );
 });
+
+test('requires current browser evidence before the coverage consumer without omitting either gate', () => {
+  const baseline = createPlatformReliabilityCheckContext(resolve(import.meta.dirname, '..'), (message) => {
+    throw new Error(message);
+  });
+  checkPlatformDenominatorContract(baseline);
+  const ordered = "  ['test:e2e'],\n  ['test:coverage'],";
+  assert.ok(baseline.read('scripts/p2-06-local-gate.mjs').includes(ordered));
+  for (const replacement of ["  ['test:coverage'],\n  ['test:e2e'],", "  ['test:coverage'],", "  ['test:e2e'],"]) {
+    assert.throws(
+      () =>
+        checkPlatformDenominatorContract({
+          ...baseline,
+          read(path) {
+            const source = baseline.read(path);
+            return path === 'scripts/p2-06-local-gate.mjs' ? source.replace(ordered, replacement) : source;
+          },
+        }),
+      /H total gate omits or reorders/u,
+    );
+  }
+});

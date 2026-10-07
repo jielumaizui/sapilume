@@ -1,18 +1,18 @@
-import { runAllCleanups } from '../support/resource-cleanup.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
 import type { CoreServiceController, CoreServiceDescriptor } from '@sapilume/agent-connector-bridge/core-service';
+import { afterEach, describe, expect, it } from 'vitest';
+import { runAllCleanups } from '../support/resource-cleanup.js';
 import { isolatedPackageUpgradeToken, runIsolatedPackageUpgrade } from '../test-support/isolated-package-upgrade-harness.js';
 import { createPackageUpgradeScenario } from '../test-support/package-upgrade-scenario.js';
+import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
+import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
 import { attestStableCoreActivation } from './lifecycle-activation.js';
 import { replaceOwnedStableLauncherBytes } from './package-upgrade-activation.js';
-import { applyStableLauncherTransition } from './stable-launcher-store.js';
 import { readStableLauncherStoreFile, writeStableLauncherStoreFile } from './stable-launcher-files.js';
-import type { InstallationLifecycleStore } from './installation-lifecycle-store.js';
-import type { InstallationLifecycleLockBaton } from './installation-lifecycle-lock.js';
+import { applyStableLauncherTransition } from './stable-launcher-store.js';
 
 const roots: string[] = [];
 const scenarios: Array<ReturnType<typeof createPackageUpgradeScenario>> = [];
@@ -144,6 +144,7 @@ describe('package upgrade stable launcher replacement crash recovery', () => {
         { path: targetPath, digest: utf8Digest(target) },
       ),
     ).toEqual({ path: launcherPath, digest: utf8Digest(target), contractVersion: 1 });
+    expect(existsSync(launcherPath)).toBe(true);
     expect(readFileSync(launcherPath, 'utf8')).toBe(target);
   });
 });
