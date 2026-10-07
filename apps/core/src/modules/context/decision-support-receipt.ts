@@ -119,8 +119,6 @@ export const DecisionSupportFrameSchema = z
     if (receipt.budgetChars > Math.floor(receipt.outputBudgetChars / 4))
       ctx.addIssue({ code: 'custom', path: ['budgetChars'], message: 'decision budget exceeds total cap' });
   });
-export type DecisionSupportFrame = z.infer<typeof DecisionSupportFrameSchema>;
-
 export const DecisionSupportExplanationSchema = z
   .object({
     frame: DecisionSupportFrameSchema,

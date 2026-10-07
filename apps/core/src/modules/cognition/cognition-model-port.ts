@@ -280,8 +280,6 @@ export const CognitionInterpretationSchema = z
     judgmentStandard: CognitionInterpretationJudgmentStandardSchema.nullable().optional(),
   })
   .strict();
-export type CognitionInterpretation = z.infer<typeof CognitionInterpretationSchema>;
-
 export const CognitionInterpretationBatchSchema = z
   .object({
     interpretations: z.array(CognitionInterpretationSchema).max(COGNITION_MODEL_OUTPUT_MAX_INTERPRETATIONS),

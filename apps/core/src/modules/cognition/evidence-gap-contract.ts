@@ -12,8 +12,6 @@ export const StandardRequirementGapTargetSchema = z
     requirementOrdinal: z.number().int().nonnegative(),
   })
   .strict();
-export type StandardRequirementGapTarget = z.infer<typeof StandardRequirementGapTargetSchema>;
-
 export const ReviewFindingItemGapTargetSchema = z
   .object({
     kind: z.literal('REVIEW_FINDING_ITEM'),
@@ -23,8 +21,6 @@ export const ReviewFindingItemGapTargetSchema = z
     requirementOrdinal: z.number().int().nonnegative(),
   })
   .strict();
-export type ReviewFindingItemGapTarget = z.infer<typeof ReviewFindingItemGapTargetSchema>;
-
 export const UserRequestGapTargetSchema = z
   .object({
     kind: z.literal('USER_REQUEST'),
@@ -37,8 +33,6 @@ export const UserRequestGapTargetSchema = z
       .nullable(),
   })
   .strict();
-export type UserRequestGapTarget = z.infer<typeof UserRequestGapTargetSchema>;
-
 export const EvidenceGapTargetSchema = z.discriminatedUnion('kind', [
   StandardRequirementGapTargetSchema,
   ReviewFindingItemGapTargetSchema,

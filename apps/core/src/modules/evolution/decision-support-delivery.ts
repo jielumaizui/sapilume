@@ -1,5 +1,3 @@
-export type DeliveryPositiveSignal = 'REPORTS_USEFUL' | 'REQUESTS_EARLIER';
-
 export interface DeliveryFeedbackFact {
   readonly attributionId: string;
   readonly sessionKey: string;

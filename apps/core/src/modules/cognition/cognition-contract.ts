@@ -1,15 +1,16 @@
-import { z } from 'zod';
 import {
   COGNITION_COMMAND_IDEMPOTENCY_KEY_MAX_CHARS,
   COGNITION_COMMAND_TARGET_REFS_MAX,
   COGNITION_COMMAND_TEXT_MAX_CHARS,
+  type CognitionCommandKind,
   CognitionCommandKindSchema,
   refineCognitionCommandIntent,
-  type CognitionCommandKind,
 } from '@sapilume/contracts/cognition-command-contract';
-import type { ApplicabilityProfile, AllowedInfluence, CognitionType, ProposedCognitionType, TemporalValidity } from './cognition-domain-contract.js';
-import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
+import { z } from 'zod';
 import type { DataUseScope } from '../data-lifecycle/data-lifecycle-contract.js';
+import type { EvidenceRole } from '../source-evidence/source-evidence-contract.js';
+import type { AllowedInfluence, ApplicabilityProfile, CognitionType, ProposedCognitionType, TemporalValidity } from './cognition-domain-contract.js';
+
 export { TYPE_ALLOWED_INFLUENCE } from './cognition-domain-contract.js';
 
 /**
@@ -23,7 +24,7 @@ export { TYPE_ALLOWED_INFLUENCE } from './cognition-domain-contract.js';
 export const CognitionChannelSchema = z.enum(['BROWSER', 'MCP', 'HOOK']);
 export type CognitionChannel = z.infer<typeof CognitionChannelSchema>;
 
-export { CognitionCommandKindSchema, type CognitionCommandKind };
+export { type CognitionCommandKind, CognitionCommandKindSchema };
 
 /** The global cognition operation state machine. */
 export const CognitionOperationStateSchema = z.enum([
@@ -124,8 +125,6 @@ export const CognitionTriggerKindSchema = z.enum(['EXPLICIT_COMMAND', 'AUTOMATIC
 export type CognitionTriggerKind = z.infer<typeof CognitionTriggerKindSchema>;
 
 export const CognitionAssertionSchema = z.enum(['USER_CONFIRMED', 'AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']);
-export type CognitionAssertion = z.infer<typeof CognitionAssertionSchema>;
-
 /**
  * The type cap of one Evidence role (detailed design §13.1). An explicit
  * user command is the user confirmation that lets USER and AGENT_GENERATED

@@ -69,8 +69,6 @@ export const RunCoordinationRecordSchema = z
 export type RunCoordinationRecord = z.infer<typeof RunCoordinationRecordSchema>;
 
 export const ContextDeliveryOutcomeSchema = z.enum(['PREPARED', 'EMPTY', 'TIMEOUT', 'INDEX_STALE', 'UNAVAILABLE', 'REJECTED']);
-export type ContextDeliveryOutcome = z.infer<typeof ContextDeliveryOutcomeSchema>;
-
 export const CommittedContextDeliveryOutcomeSchema = ContextDeliveryOutcomeSchema;
 export type CommittedContextDeliveryOutcome = z.infer<typeof CommittedContextDeliveryOutcomeSchema>;
 

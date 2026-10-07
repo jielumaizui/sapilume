@@ -107,8 +107,6 @@ export const ClaudeCodeSurfaceProbeSchema = z
     error: z.string().nullable(),
   })
   .strict();
-export type ClaudeCodeSurfaceProbe = z.infer<typeof ClaudeCodeSurfaceProbeSchema>;
-
 export const ClaudeCodeProbeResultSchema = z
   .object({
     cli: ClaudeCodeSurfaceProbeSchema,

@@ -1171,3 +1171,13 @@ Windows 开发关联验证：R7 检查器/变异 runner/构建合同/总门计�
 Windows 关联验证完整执行上述 14 个文件：180 PASS / 0 FAIL / 0 SKIP，包含精确匹配的 66/66 共享场景。TypeScript 测试配置、14 文件 Biome、现役 source-quality 检查通过。AST 核验全部 116 个测试声明的标题、主体、超时参数与参数矩阵保持不变；首两次 scratch 核验脚本存在普通 it 识别和 SourceFile 全文本比较误报，修正后 R3 无差异，未据此改动产品断言。结构化身份表保存每个实际用例名称、状态及文件摘要，提交前 HEAD 为 1c28d934b4f03d8653d7ab2b84d34e3f37939d4c。
 
 本任务 outputs 证据：f07-full-files-r1.log/json、f07-identities.json、f07-preservation-r3.json、f07-typecheck.log、f07-source-quality.json、f07-biome.log。F07 代码已修复、Windows 关联验证通过；Mac 无执行器，明确 NOT_RUN，双平台验收及最终全量仍待完成，不把条件移除或 Windows PASS 当作 Mac PASS。
+
+## 2026-10-07 全仓审核 F09：精确删除无消费者声明
+
+在产品 fd2b6808b629a28017e865998650845ae05206d8 上重新核验审核表内 20 个声明：TypeScript language service 无消费者，Git 跟踪文件精确名称仅定义处命中，43 个包出口模块的符号表均不含这些声明。首轮 scratch 程序未将其他 package 的出口源码加入 TypeScript program，明确报 unresolved；补齐真实源码根后 R2 全部核验通过，再执行删除。只删除 15 文件内的 19 个 type 别名和 defaultOpenClawSessionsDir 函数，未删除任何文件、schema、字段或现役入口，未添加 wrapper。OpenClaw state/config/plugin helper 及其 import 保留。
+
+删除前后全 workspace 生产/测试类型检查、现役清洁构建均通过。源码及生成声明的 20 个旧名称归零；43 个包出口模块的全部导出符号一致，12 项构建产物的运行闭包文件清单一致。14 个纯类型文件的执行结构不变，paths 文件仅少目标 helper。Biome 修正两文件既有 import/export 排序，因此最终 AST 对照忽略注释、空白及 import/export 名称顺序，不声称所有生成文件原始字节相同；有序业务语句、表达式、常量和字段仍逐项比较一致。Cognition contract 中整理顺序的两个运行 import 是 zod 与已直接依赖 zod 的现役 contracts 模块，不增加模块或依赖。除批准的 15 文件外未改动其他产品源码，公共合同及 CLI/worker/config 入口完整保留。
+
+14 个关联测试文件完整执行：224 PASS / 0 FAIL / 4 SKIP。四项均为既有 Windows 条件：OpenClaw 安装包公共 SDK 多页夹具、POSIX path casing，以及 Claude/OpenCode symlink identity；原测试文件和条件未改，SKIP 不计 PASS。15 文件 Biome、source-quality 和 diff 检查通过。
+
+本任务 outputs 证据：f09-before-audit-r2.json、f09-build-before.log、f09-build-after-r2.log、f09-typecheck-before.log、f09-typecheck-after.log、f09-boundary-check-r2.json、f09-build-closure-before.json、f09-build-closure-after.json、f09-tests.log/json、f09-biome-r2.log、f09-source-quality.json。F09 已修复、Windows 关联验证通过；最终全量与 Mac 原生仍待验，不将纯类型清理宣称为运行时性能收益。

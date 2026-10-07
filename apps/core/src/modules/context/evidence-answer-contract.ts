@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { ModelInputPermissionSchema } from '../data-lifecycle/model-input-permission.js';
 import type { ModelAttemptObserver } from '../cognition/cognition-model-port.js';
+import { ModelInputPermissionSchema } from '../data-lifecycle/model-input-permission.js';
 
 export const EVIDENCE_ANSWER_MAX_SPANS = 100;
 export const EVIDENCE_ANSWER_MAX_CLAIMS = 8;
@@ -173,8 +173,6 @@ export const EVIDENCE_ANSWER_REASON_CODES = [
   'MODEL_FAILURE',
 ] as const;
 export const EvidenceAnswerReasonCodeSchema = z.enum(EVIDENCE_ANSWER_REASON_CODES);
-export type EvidenceAnswerReasonCode = z.infer<typeof EvidenceAnswerReasonCodeSchema>;
-
 const EvidenceAnswerReceiptSchema = z.object({
   qualificationId: z.string().min(1),
   bindingDigest: z.string().regex(/^[0-9a-f]{64}$/u),

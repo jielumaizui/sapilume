@@ -14,4 +14,3 @@ export const ReadModelMetaSchema = z
     lastErrorCode: z.string().min(1).nullable(),
   })
   .strict();
-export type ReadModelMeta = z.infer<typeof ReadModelMetaSchema>;

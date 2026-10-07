@@ -88,7 +88,6 @@ function reason(code: keyof typeof reasons): AgentConnectionReason {
 }
 
 export const ClineSurfaceProbeSchema = z.object({ version: z.string().min(1).nullable(), error: z.string().nullable() }).strict();
-export type ClineSurfaceProbe = z.infer<typeof ClineSurfaceProbeSchema>;
 export const ClineProbeResultSchema = z
   .object({
     cli: ClineSurfaceProbeSchema,

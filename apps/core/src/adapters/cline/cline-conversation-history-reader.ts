@@ -73,9 +73,6 @@ export const ClineSessionManifestSchema = z
     ended_at: z.iso.datetime().nullable().optional(),
   })
   .passthrough();
-export type ClineMessages = z.infer<typeof ClineMessagesSchema>;
-export type ClineSessionManifest = z.infer<typeof ClineSessionManifestSchema>;
-
 function visibleText(parts: readonly z.infer<typeof contentPart>[]): {
   readonly text: string | null;
   readonly missingReason: string | null;

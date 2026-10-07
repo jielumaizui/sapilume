@@ -99,8 +99,6 @@ export const HermesSurfaceProbeSchema = z
     error: z.string().nullable(),
   })
   .strict();
-export type HermesSurfaceProbe = z.infer<typeof HermesSurfaceProbeSchema>;
-
 export const HermesProbeResultSchema = z
   .object({
     cli: HermesSurfaceProbeSchema,

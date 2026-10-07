@@ -91,10 +91,7 @@ export function temporalValidityEquals(left: TemporalValidity, right: TemporalVa
 }
 
 export const CognitionAssertionStatusSchema = z.enum(['AUTO_DERIVED', 'SOURCE_ASSERTED_UNVERIFIED']);
-export type CognitionAssertionStatus = z.infer<typeof CognitionAssertionStatusSchema>;
-
 export const CognitionRelationJudgmentKindSchema = z.enum(['SAME', ...CognitionRelationTypeSchema.options]);
-export type CognitionRelationJudgmentKind = z.infer<typeof CognitionRelationJudgmentKindSchema>;
 export const COGNITION_RELATION_JUDGMENT_KINDS = CognitionRelationJudgmentKindSchema.options;
 
 const UTF8_ENCODER = new TextEncoder();
@@ -113,8 +110,6 @@ export const CognitionRelationExplanationSchema = z
       });
     }
   });
-export type CognitionRelationExplanation = z.infer<typeof CognitionRelationExplanationSchema>;
-
 export const CognitionRelationJudgmentSchema = z
   .object({
     revisionId: z.string().min(1),

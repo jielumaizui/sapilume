@@ -14,7 +14,3 @@ export function defaultOpenClawConfigPath(env: NodeJS.ProcessEnv = process.env):
 export function defaultOpenClawPluginRoot(dataDir: string): string {
   return dirname(openClawInstallationIdPathForDataDir(dataDir));
 }
-
-export function defaultOpenClawSessionsDir(env: NodeJS.ProcessEnv = process.env): string {
-  return join(defaultOpenClawStateDir(env), 'agents', 'main', 'sessions');
-}

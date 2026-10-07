@@ -103,8 +103,6 @@ export const OpenCodeSurfaceProbeSchema = z
     error: z.string().nullable(),
   })
   .strict();
-export type OpenCodeSurfaceProbe = z.infer<typeof OpenCodeSurfaceProbeSchema>;
-
 export const OpenCodeProbeResultSchema = z
   .object({
     cli: OpenCodeSurfaceProbeSchema,
