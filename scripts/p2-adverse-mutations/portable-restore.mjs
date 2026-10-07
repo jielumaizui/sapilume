@@ -15,6 +15,7 @@ export const mutations = [
           search: ' || (hadCurrent && !currentMoved)',
           replacement: '',
           suite: 'src/composition/windows-database-switch.test.ts',
+          expectedFailureTestPattern: 'preserves the original database when the first file-set move fails',
         },
         {
           name: 'Windows move publishes its main file after sidecars',
@@ -22,6 +23,8 @@ export const mutations = [
           search: "[...WINDOWS_SQLITE_SIDECAR_SUFFIXES, '']",
           replacement: "['', ...WINDOWS_SQLITE_SIDECAR_SUFFIXES]",
           suite: 'src/composition/windows-database-switch.test.ts',
+          expectedFailureTestPattern:
+            'preserves actual file bytes after a member rename fails|retains split .* files when the internal rollback cannot finish|preserves all uniquely held files on interrupted',
         },
         {
           name: 'Windows online restore preserves staging after unsafe file rollback',
@@ -29,6 +32,7 @@ export const mutations = [
           search: 'if (!windowsDatabaseFileRollbackBlocked(error)) {',
           replacement: 'if (true) {',
           suite: 'src/composition/online-backup-restore.test.ts',
+          expectedFailureTestPattern: 'retains split database files and refuses fallback after unsafe adoption',
         },
         {
           name: 'Windows online restore refuses fallback for split database files',
@@ -36,6 +40,7 @@ export const mutations = [
           search: 'if (windowsDatabaseFileRollbackBlocked(error)) {',
           replacement: 'if (false) {',
           suite: 'src/composition/online-backup-restore.test.ts',
+          expectedFailureTestPattern: 'retains split database files and refuses fallback after unsafe adoption',
         },
       ]
     : []),
@@ -45,6 +50,7 @@ export const mutations = [
     search: '  user_id TEXT NOT NULL REFERENCES uc_users (user_id),\n  source_kind TEXT NOT NULL CHECK (',
     replacement: '  user_id TEXT NOT NULL UNIQUE REFERENCES uc_users (user_id),\n  source_kind TEXT NOT NULL CHECK (',
     suite: 'src/adapters/sqlite/global-schema-portable-restore-migration.test.ts',
+    expectedFailureTestPattern: 'preserves every rebuilt native owner and enables portable provenance without fake operations',
   },
   {
     name: 'portable empty target binds SQLite sequence highwater to live rows',
@@ -52,13 +58,15 @@ export const mutations = [
     search: 'maximum > seq',
     replacement: 'false',
     suite: 'src/composition/portable-restore-empty-target.test.ts',
+    expectedFailureTestPattern: 'rejects canonical SQLite sequence drift',
   },
   {
     name: 'portable restore operation transition time remains monotonic',
     target: 'apps/core/src/adapters/sqlite/portable-restore-operation-repository.ts',
     search: "WHERE operation_id = ? AND state = 'CONFIRMED' AND updated_at_ms <= ?",
-    replacement: "WHERE operation_id = ? AND state = 'CONFIRMED' AND 1 = 1",
+    replacement: "WHERE operation_id = ? AND state = 'CONFIRMED' AND ? >= 0",
     suite: 'src/adapters/sqlite/portable-restore-operation-repository.test.ts',
+    expectedFailureTestPattern: 'owns the exact preview through handed-off transition chain with CAS bindings',
   },
   {
     name: 'portable semantic relation cannot target itself',
@@ -66,6 +74,7 @@ export const mutations = [
     search: '        if (fromRevisionId === toRevisionId) invalid();',
     replacement: '        void fromRevisionId;',
     suite: 'src/composition/portable-staging-restore.test.ts',
+    expectedFailureTestPattern: 'rejects a relation shape that the canonical database owner cannot store',
   },
   {
     name: 'portable restored Cognition remains in the canonical re-export path',
@@ -73,6 +82,8 @@ export const mutations = [
     search: '      FROM cg_cognitions cognition\n      WHERE NOT EXISTS (',
     replacement: '      FROM cg_cognitions cognition\n      WHERE 0 AND NOT EXISTS (',
     suite: 'src/composition/portable-staging-restore.test.ts',
+    expectedFailureTestPattern:
+      'continues canonical Source provenance and re-exports the updated revision chain|restores and re-exports the canonical relation explanation value|restores canonical owners transactionally and rebuilds local owner watermarks|compares the canonical round-trip projection',
   },
   {
     name: 'portable restore cancellation removes the sole durable preview',
@@ -80,6 +91,7 @@ export const mutations = [
     search: "operation.state !== 'PREVIEWED' ||\n      !this.dependencies.operations.remove(operation.operationId, operation.userId, operation.updatedAtMs)",
     replacement: "operation.state !== 'PREVIEWED' ||\n      false",
     suite: 'src/composition/portable-archive-restore.test.ts',
+    expectedFailureTestPattern: 'cancels or replaces one preview without leaving a second durable operation',
   },
   {
     name: 'portable restore completion removes the inactive data generation',
@@ -87,6 +99,8 @@ export const mutations = [
     search: "  if (artifactState === 'INTACT') {\n    const facts = restoreFacts(current);",
     replacement: '  if (false) {\n    const facts = restoreFacts(current);',
     suite: 'src/composition/portable-restore-activation.test.ts',
+    expectedFailureTestPattern:
+      'accepts one exact handoff, activates the target, and treats the terminal receipt as inert|resumes success after manifest-last artifact cleanup',
   },
   {
     name: 'Windows portable restore activation publishes its side-effect-free phase advance once',
@@ -110,6 +124,8 @@ export const mutations = [
     search: "  cleanupEmptyPortableScratchRoot(pair.dataDir, invalid);\n  removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));",
     replacement: "  removeRoot(pair.dataDir, join(layout.generationsRoot, 'data'));",
     suite: 'src/composition/portable-restore-activation.test.ts',
+    expectedFailureTestPattern:
+      'accepts one exact handoff, activates the target, and treats the terminal receipt as inert|rolls back to the previous pair exactly once and removes the inactive target generation|resumes success after manifest-last artifact cleanup|resumes rollback when target cleanup completed',
   },
   {
     name: 'portable archive identity compares the post-read file stat',
@@ -117,6 +133,7 @@ export const mutations = [
     search: '    if (!sameStat(before, after)) invalid();',
     replacement: '    if (false) invalid();',
     suite: 'src/composition/portable-archive-file-identity.test.ts',
+    expectedFailureTestPattern: 'rejects identity drift, partial consumption and terminal symlinks',
   },
   {
     name: 'portable restore schema registry keeps SourceEvidence canonical',
@@ -124,6 +141,8 @@ export const mutations = [
     search: '      "objectName": "se_sources",\n      "type": "table",\n      "category": "RESTORE",',
     replacement: '      "objectName": "se_sources",\n      "type": "table",\n      "category": "REBUILD",',
     suite: 'src/composition/portable-restore-empty-target.test.ts',
+    expectedFailureTestPattern:
+      'rejects a nonempty row in every target-empty RESTORE and BLOCK owner|accepts and counts nonempty rows in every REBUILD and DISCARD owner',
   },
   {
     name: 'portable restore performance gate cannot fall back to PATH Node',
@@ -132,5 +151,6 @@ export const mutations = [
     replacement:
       '"test:performance:p2-restore": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-portable-restore.test.ts",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    expectedFailureTestPattern: 'runs every platform reliability gate through one published Node toolchain owner',
   },
 ];

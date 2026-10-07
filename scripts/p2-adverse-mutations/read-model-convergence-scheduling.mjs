@@ -8,6 +8,7 @@ export const mutations = [
           replacement: 'tileSnapshot?.value ?? null',
           package: '@sapilume/control-center',
           suite: 'src/pages/CognitionHivePage.test.tsx',
+          expectedFailureTestPattern: 'clears canvas drawing and accessible rows before paint when',
         },
         {
           name: 'Hive postpones invalidated canvas clearing until after paint',
@@ -16,6 +17,7 @@ export const mutations = [
           replacement: '  useEffect(() => {',
           package: '@sapilume/control-center',
           suite: 'src/pages/CognitionHivePage.test.tsx',
+          expectedFailureTestPattern: 'clears canvas drawing and accessible rows before paint when',
         },
         {
           name: 'App retains an admitted import across browser session replacement',
@@ -24,6 +26,7 @@ export const mutations = [
           replacement: '<BrowserRouter>',
           package: '@sapilume/control-center',
           suite: 'src/App.session-lifetime.test.tsx',
+          expectedFailureTestPattern: 'discards old import UI on',
         },
         {
           name: 'Sources retains old folder options after a read revision changes',
@@ -32,6 +35,7 @@ export const mutations = [
           replacement: 'folderSnapshot?.value ?? []',
           package: '@sapilume/control-center',
           suite: 'src/pages/SourcesPage.test.tsx',
+          expectedFailureTestPattern: 'removes old Source rows and folder options at commit when',
         },
         {
           name: 'Search renders a previous permission or session snapshot',

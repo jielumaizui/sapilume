@@ -1,20 +1,150 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, win32 } from 'node:path';
+import { join, resolve, win32 } from 'node:path';
 import test from 'node:test';
 import {
-  executableMutationBaselinePassCount,
+  classifyMutationResult,
   mutationDependencyLinks,
   mutationScratchTemplate,
   normalizeMutationTestOutput,
   replaceMutationTargetExactly,
 } from './p2-adverse-mutation-runner.mjs';
-import { isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
-import { mutations as p5DecisionSupport } from './p2-adverse-mutations/p5-decision-support.mjs';
 import { mutations as p5DecisionDelivery } from './p2-adverse-mutations/p5-decision-delivery.mjs';
+import { mutations as p5DecisionSupport } from './p2-adverse-mutations/p5-decision-support.mjs';
 import { mutations as p5JudgmentEvidence } from './p2-adverse-mutations/p5-judgment-evidence.mjs';
+import { isWindowsProcessStartupFailure } from './p2-gate-runtime.mjs';
+
+function resultReport(tests) {
+  return { reason: 'failed', unhandledErrors: [], hookFailures: [], modules: [{ file: 'src/owner.test.ts', errors: [], tests }] };
+}
+
+test('requires a same-selection target assertion instead of any failed test output', () => {
+  const passing = { name: 'target behavior', project: 'core', state: 'passed' };
+  const assertion = { ...passing, state: 'failed', errors: [{ name: 'AssertionError', message: 'expected false to be true' }] };
+  const baseline = resultReport([passing]);
+  const mutation = { suite: 'src/owner.test.ts', testNamePattern: '^target behavior$' };
+  const result = { status: 1, stdout: 'Tests  1 failed', stderr: '', report: resultReport([assertion]) };
+  assert.equal(classifyMutationResult(result, baseline, mutation).outcome, 'KILLED');
+  const cases = [
+    { ...result, report: undefined },
+    { ...result, report: resultReport([]) },
+    { ...result, report: resultReport([{ ...passing, state: 'skipped' }]) },
+    { ...result, report: resultReport([{ ...assertion, errors: [{ name: 'Error', message: 'Test timed out in 50ms.' }] }]) },
+    { ...result, report: resultReport([{ ...assertion, errors: [{ name: 'SyntaxError' }] }]) },
+    { ...result, report: { ...result.report, hookFailures: [{ name: 'beforeEach' }] } },
+    { ...result, report: { ...result.report, unhandledErrors: [{ name: 'Error' }] } },
+    { ...result, report: { ...result.report, reason: 'interrupted' } },
+    { ...result, report: resultReport([{ ...assertion, name: 'unrelated behavior' }]) },
+    { ...result, report: resultReport([passing]) },
+    { ...result, signal: 'SIGTERM', status: null },
+    { ...result, error: new Error('spawn failure') },
+    { ...result, status: 0xc0000142 },
+    { ...result, status: 139 },
+    { ...result, status: 124 },
+  ];
+  for (const invalid of cases) assert.equal(classifyMutationResult(invalid, baseline, mutation).outcome, 'INCONCLUSIVE');
+  assert.equal(classifyMutationResult(result, baseline, { suite: mutation.suite }).outcome, 'INCONCLUSIVE');
+  const expandedBaseline = resultReport([passing, { ...passing, name: 'unrelated behavior' }]);
+  const unrelated = { ...result, report: resultReport([passing, { ...assertion, name: 'unrelated behavior' }]) };
+  assert.equal(classifyMutationResult(unrelated, expandedBaseline, mutation).outcome, 'INCONCLUSIVE');
+  const fullSuiteMutation = { suite: mutation.suite, expectedFailureTestPattern: '^target behavior$' };
+  assert.equal(classifyMutationResult(unrelated, expandedBaseline, fullSuiteMutation).outcome, 'INCONCLUSIVE');
+  assert.equal(
+    classifyMutationResult({ ...result, report: resultReport([assertion, { ...passing, name: 'unrelated behavior' }]) }, expandedBaseline, fullSuiteMutation)
+      .outcome,
+    'KILLED',
+  );
+  const skippedBaseline = resultReport([{ ...passing, state: 'skipped' }]);
+  assert.equal(classifyMutationResult({ ...result, report: skippedBaseline }, skippedBaseline, mutation).outcome, 'INCONCLUSIVE');
+  const moduleFailure = resultReport([assertion]);
+  moduleFailure.modules[0].errors.push({ name: 'SyntaxError' });
+  assert.equal(classifyMutationResult({ ...result, report: moduleFailure }, baseline, mutation).outcome, 'INCONCLUSIVE');
+  const parameterizedBaseline = resultReport([
+    { ...passing, id: 'case-0' },
+    { ...passing, id: 'case-1' },
+  ]);
+  const parameterizedFailure = resultReport([
+    { ...assertion, id: 'case-0' },
+    { ...passing, id: 'case-1' },
+  ]);
+  assert.equal(classifyMutationResult({ ...result, report: parameterizedFailure }, parameterizedBaseline, mutation).outcome, 'KILLED');
+  parameterizedFailure.modules[0].tests[0].id = 'different-case';
+  assert.equal(classifyMutationResult({ ...result, report: parameterizedFailure }, parameterizedBaseline, mutation).outcome, 'INCONCLUSIVE');
+});
+
+test('keeps explicit coverage policy checks distinct from behavior kills', () => {
+  const passing = resultReport([{ name: 'target', project: 'web', state: 'passed' }]);
+  const result = { status: 1, stdout: 'Coverage for statements owner.ts below threshold', report: passing };
+  const mutation = { coverage: true, failurePattern: /Coverage for statements owner.ts below threshold/u };
+  assert.equal(classifyMutationResult(result, passing, mutation).outcome, 'INCONCLUSIVE');
+  assert.equal(classifyMutationResult(result, passing, { ...mutation, expectedFailureKind: 'COVERAGE_THRESHOLD' }).outcome, 'COVERAGE_REJECTED');
+});
+
+test('preserves actual Vitest assertion, timeout and hook failure categories', (context) => {
+  const root = mkdtempSync(join(tmpdir(), 'sapilume-mutation-reporter-'));
+  context.after(() => rmSync(root, { recursive: true, force: true }));
+  const vitestRoot = resolve('apps/core/node_modules/vitest');
+  const reportPath = join(root, 'result.json');
+  writeFileSync(
+    join(root, 'vitest.config.mjs'),
+    `export default {
+    resolve: { alias: { vitest: ${JSON.stringify(join(vitestRoot, 'dist/index.js'))} } },
+    test: { include: ['*.test.js'], maxWorkers: 1, testTimeout: 50 }
+  };`,
+  );
+  writeFileSync(
+    join(root, 'categories.test.js'),
+    `
+    import { test, expect, describe, beforeEach, afterEach } from 'vitest';
+    test('target assertion', () => expect(1).toBe(2));
+    test('timeout', async () => new Promise(() => {}));
+    test('runtime error', () => { throw new TypeError('not an assertion'); });
+    test.each([1, 2])('same named parameter', () => expect(true).toBe(true));
+    test.skip('skipped target', () => expect(1).toBe(2));
+    describe('setup', () => {
+      beforeEach(() => expect(1).toBe(2));
+      test('never reaches body', () => expect(true).toBe(true));
+    });
+    describe('cleanup', () => {
+      afterEach(() => expect(1).toBe(2));
+      test('body passes', () => expect(true).toBe(true));
+    });
+    describe('valid hook', () => {
+      afterEach(() => expect(true).toBe(true));
+      test('body assertion', () => expect(1).toBe(2));
+    });
+  `,
+  );
+  const result = spawnSync(
+    process.execPath,
+    [
+      join(vitestRoot, 'vitest.mjs'),
+      'run',
+      '--root',
+      root,
+      '--config',
+      join(root, 'vitest.config.mjs'),
+      '--reporter=default',
+      `--reporter=${resolve('scripts/p2-mutation-reporter.mjs')}`,
+    ],
+    { cwd: root, env: { ...process.env, SAPILUME_MUTATION_REPORT: reportPath }, encoding: 'utf8', timeout: 30_000, windowsHide: true },
+  );
+  assert.equal(result.error, undefined);
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(normalizeMutationTestOutput(result.stdout + result.stderr), /Tests\s+\d+ failed/u);
+  const report = JSON.parse(readFileSync(reportPath, 'utf8'));
+  const cases = report.modules.flatMap((module) => module.tests);
+  assert.equal(cases.find((item) => item.name === 'target assertion').errors[0].name, 'AssertionError');
+  assert.match(cases.find((item) => item.name === 'timeout').errors[0].message, /timed out/u);
+  assert.equal(cases.find((item) => item.name === 'runtime error').errors[0].name, 'TypeError');
+  assert.equal(cases.find((item) => item.name === 'skipped target').state, 'skipped');
+  assert.deepEqual(report.hookFailures.map((hook) => hook.name).sort(), ['afterEach', 'beforeEach']);
+  const repeated = cases.filter((item) => item.name === 'same named parameter');
+  assert.equal(repeated.length, 2);
+  assert.equal(new Set(repeated.map((item) => item.id)).size, 2);
+});
 
 test('covers all 18 P5 production mutation identities without duplicate single-case identities', () => {
   const counts = new Map();
@@ -80,11 +210,7 @@ test('mutation targets still reject missing and repeated syntax', () => {
   assert.throws(() => replaceMutationTargetExactly('check(owner); check(owner);', 'check(owner);', 'check(false);', 'repeated'), /exactly once/u);
 });
 
-test('mutation baseline evidence requires at least one executable passing test', () => {
-  assert.equal(executableMutationBaselinePassCount('Tests  3 passed | 2 skipped (5)'), 3);
-  assert.equal(executableMutationBaselinePassCount('\u001b[2m Tests \u001b[22m \u001b[1m\u001b[32m 3 passed\u001b[39m\u001b[22m'), 3);
-  assert.equal(executableMutationBaselinePassCount('Tests  7 skipped (7)'), 0);
-  assert.equal(executableMutationBaselinePassCount('Test Files  1 passed (1)'), 0);
+test('normalizes diagnostic output without treating formatted text as execution evidence', () => {
   assert.match(normalizeMutationTestOutput('\u001b[31mTests  1 failed\u001b[39m'), /Tests\s+\d+ failed/u);
 });
 
@@ -117,9 +243,18 @@ test('collects both surviving mutations before failing and preserves the product
     .filter((line) => line.startsWith('{'))
     .map((line) => JSON.parse(line));
   assert.deepEqual(
-    receipts.map(({ mutation, outcome, targetRestored }) => ({ mutation, outcome, targetRestored })),
-    mutations.map(({ name }) => ({ mutation: name, outcome: 'FAILED', targetRestored: true })),
+    receipts.filter((receipt) => receipt.mutation).map(({ mutation, outcome, targetRestored }) => ({ mutation, outcome, targetRestored })),
+    mutations.map(({ name }) => ({ mutation: name, outcome: 'SURVIVED', targetRestored: true })),
   );
+  const baselines = receipts.filter((receipt) => receipt.baselineSelection);
+  assert.equal(baselines.length, 1);
+  assert.equal(baselines[0].actualExitCode, 0);
+  assert.equal(baselines[0].testReport.modules.flatMap((module) => module.tests).filter((test) => test.state === 'passed').length, 1);
+  assert.ok(baselines[0].stdout.length > 0);
+  assert.match(baselines[0].execution.productCommit, /^[a-f0-9]{40}$/u);
+  assert.match(baselines[0].execution.sourceInventorySha256, /^[a-f0-9]{64}$/u);
+  assert.equal(baselines[0].execution.platform, process.platform);
+  for (const receipt of receipts) assert.deepEqual(receipt.execution, baselines[0].execution);
   assert.match(result.stderr, /P2 mutation execution failed \(2 of 2\)/u);
   assert.match(result.stderr, /first survivor/u);
   assert.match(result.stderr, /second survivor/u);

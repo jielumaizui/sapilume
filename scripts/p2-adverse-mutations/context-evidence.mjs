@@ -57,6 +57,8 @@ export const mutations = [
     search: "      'CONTEXT_PACKAGING',",
     replacement: "      'AUTOMATIC_COVERAGE',",
     suite: 'src/modules/context/context-evidence-packager.test.ts',
+    expectedFailureTestPattern:
+      'packages canonical Cognition links through byte-verified SourceEvidence reads|submits one complete frozen evidence cut to the SourceEvidence batch owner',
   },
   {
     name: 'Context packaging readable span eligibility',
@@ -64,6 +66,7 @@ export const mutations = [
     search: 'span?.sourceRevisionId !== link.sourceRevisionId || !span.eligibleForContext',
     replacement: 'span?.sourceRevisionId !== link.sourceRevisionId || false',
     suite: 'src/modules/context/context-evidence-packager.test.ts',
+    expectedFailureTestPattern: 'fails the whole child stage on deleted content',
   },
   {
     name: 'Context packaging exact SourceRevision pairing',
@@ -71,6 +74,7 @@ export const mutations = [
     search: 'span?.sourceRevisionId !== link.sourceRevisionId || !span.eligibleForContext',
     replacement: 'false || !span?.eligibleForContext',
     suite: 'src/modules/context/context-evidence-packager.test.ts',
+    expectedFailureTestPattern: 'fails the whole child stage on source revision drift',
   },
   {
     name: 'Context owner cannot bypass exact evidence packaging',
@@ -78,6 +82,8 @@ export const mutations = [
     search: 'this.dependencies.evidencePackager.package(candidateRefs)',
     replacement: 'this.dependencies.evidencePackager.package([])',
     suite: 'src/modules/context/global-context.test.ts',
+    expectedFailureTestPattern:
+      'filters temporal and influence facts once and freezes content-safe explanations|repackages exact evidence inside the commit transaction and rejects head drift|persists cited answers and downgrades a stale qualification before freezing the pack',
   },
   {
     name: 'global Search cannot bypass exact evidence packaging',
@@ -85,6 +91,8 @@ export const mutations = [
     search: 'this.evidencePackager.package(selection.candidateRefs)',
     replacement: 'this.evidencePackager.package([])',
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+    expectedFailureTestPattern:
+      'feeds exact packaged evidence to the shared answer stage and returns its cited answer|downgrades a cited answer when its final qualification or permission snapshot is stale|delegates cognition selection and reads the real Source and Workshop indexes|drops cognition results when exact SourceEvidence becomes unreadable after selection',
   },
   {
     name: 'historical Context evidence availability honesty',
@@ -92,6 +100,7 @@ export const mutations = [
     search: "DEFAULT 'UNAVAILABLE_HISTORICAL'",
     replacement: "DEFAULT 'PACKAGED'",
     suite: 'src/adapters/sqlite/global-schema-context-evidence-migration.test.ts',
+    expectedFailureTestPattern: 'keeps historical packs explicit and opens one normalized exact-ref receipt',
   },
   {
     name: 'Context wire packaged evidence nonempty',
@@ -99,6 +108,7 @@ export const mutations = [
     search: 'z.array(ContextEvidenceSpanResponseSchema).min(1)',
     replacement: 'z.array(ContextEvidenceSpanResponseSchema)',
     suite: 'src/adapters/loopback-http/global-wire-contract.test.ts',
+    expectedFailureTestPattern: 'freezes context explanation and exact evidence qualification surfaces',
   },
   {
     name: 'Context UI exact Source span navigation',
@@ -107,5 +117,6 @@ export const mutations = [
     replacement: 'evidenceSpanId: undefined',
     package: '@sapilume/control-center',
     suite: 'src/features/cognition-hive/ContextEvidenceLinks.test.tsx',
+    expectedFailureTestPattern: 'navigates a frozen Context citation to the exact SourceEvidence span',
   },
 ];

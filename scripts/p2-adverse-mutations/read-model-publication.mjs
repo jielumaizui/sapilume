@@ -5,6 +5,7 @@ export const mutations = [
     search: 'readModelPublication: windowsReadModelPublication,',
     replacement: 'readModelPublication: baselineReadModelPublication,',
     suite: 'src/composition/read-model-publication.test.ts',
+    expectedFailureTestPattern: 'selects only the proven Windows publication values through the Windows runtime owner',
   },
   {
     name: 'read-model performance child runtime policy injection',
@@ -28,6 +29,7 @@ export const mutations = [
     search: 'const windowsSourceLibrarySelection: SourceLibrarySelection',
     replacement: "const hiddenPlatformOwner = process.platform === 'win32';\nconst windowsSourceLibrarySelection: SourceLibrarySelection",
     suite: 'src/architecture/p2-windows-publication-strategy-boundaries.test.ts',
+    expectedFailureTestPattern: 'keeps one canonical Hive SQL owner and limits Windows publication to data-only strategy values',
   },
   {
     name: 'read-model Windows Sources batch limit',
@@ -43,6 +45,7 @@ export const mutations = [
     search: "cte: (ids) => ({ sql: `VALUES ${ids.map(() => '(?)').join(', ')}`, parameters: ids }),",
     replacement: "cte: (_ids, jsonPayload) => ({ sql: 'SELECT CAST(value AS TEXT) FROM json_each(?)', parameters: [jsonPayload] }),",
     suite: 'src/architecture/p2-windows-publication-strategy-boundaries.test.ts',
+    expectedFailureTestPattern: 'keeps one canonical Hive SQL owner and limits Windows publication to data-only strategy values',
   },
   {
     name: 'read-model Windows Hive responsive values batch',
@@ -50,6 +53,7 @@ export const mutations = [
     search: '  batchSize: 1_500,',
     replacement: '  batchSize: 2_500,',
     suite: 'src/architecture/p2-windows-publication-strategy-boundaries.test.ts',
+    expectedFailureTestPattern: 'keeps one canonical Hive SQL owner and limits Windows publication to data-only strategy values',
   },
   {
     name: 'read-model Hive progressing batch validation',
@@ -65,6 +69,7 @@ export const mutations = [
     search: '  hive: 2_000,',
     replacement: '  hive: 1_000,',
     suite: 'src/architecture/p2-windows-publication-strategy-boundaries.test.ts',
+    expectedFailureTestPattern: 'keeps one canonical Hive SQL owner and limits Windows publication to data-only strategy values',
   },
   {
     name: 'read-model canonical Hive conflict update',

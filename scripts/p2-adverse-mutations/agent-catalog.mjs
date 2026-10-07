@@ -8,6 +8,7 @@ const posixMutations =
           search: "  if (process.platform === 'darwin' || process.platform === 'linux') return process.platform;",
           replacement: '  return process.platform;',
           suite: 'src/adapters/codex/platform/posix-codex-probe.test.ts',
+          expectedFailureTestPattern: 'fails closed instead of treating an unknown operating system as Linux',
         },
       ];
 
@@ -62,6 +63,7 @@ export const mutations = [
           search: '!this.matchesExpectedInstallation(request.connectorInstallationId) ||',
           replacement: 'false ||',
           suite: 'src/adapters/agent-connector/agent-connector-binding.integration.test.ts',
+          expectedFailureTestPattern: 'revalidates binding observation after credential .*: installation',
         },
       ]
     : []),
@@ -71,6 +73,7 @@ export const mutations = [
     search: '    if (byType.has(descriptor.agentType)) {',
     replacement: '    if (false) {',
     suite: 'src/modules/user-control/agent-catalog.test.ts',
+    expectedFailureTestPattern: 'rejects malformed and duplicate descriptors at the one catalog owner',
   },
   {
     name: 'Agent catalog duplicate evidence tuple rejection',
@@ -78,6 +81,7 @@ export const mutations = [
     search: '        if (evidence.has(identity)) {',
     replacement: '        if (false) {',
     suite: 'src/modules/user-control/agent-catalog.test.ts',
+    expectedFailureTestPattern: 'rejects duplicate surfaces and duplicate version-bound evidence tuples',
   },
   {
     name: 'Agent catalog pins the Codex product evidence version',
@@ -85,6 +89,7 @@ export const mutations = [
     search: "      ...exactEvidence('0.147.0', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, [",
     replacement: "      ...exactEvidence('0.147.1', 'IMPLEMENTED_VERIFICATION_PENDING', MACOS, [",
     suite: 'src/modules/user-control/agent-catalog.test.ts',
+    expectedFailureTestPattern: 'pins the current product, surface and version denominator exactly',
   },
   {
     name: 'Agent registry rejects a provider on an undeclared surface',
@@ -92,6 +97,8 @@ export const mutations = [
     search: '      if (supportedSurface === undefined) {',
     replacement: '      if (false) {',
     suite: 'src/modules/user-control/agent-catalog.test.ts',
+    expectedFailureTestPattern:
+      'registers only real providers, rejects unknown/duplicate providers, and accepts a future provider without changing registry code',
   },
   {
     name: 'Agent registry rejects an adapter contract without capability evidence',
@@ -99,6 +106,8 @@ export const mutations = [
     search: '      if (!supportedSurface.evidence.some(({ contractVersion }) => contractVersion === descriptor.contractVersion)) {',
     replacement: '      if (false) {',
     suite: 'src/modules/user-control/agent-catalog.test.ts',
+    expectedFailureTestPattern:
+      'registers only real providers, rejects unknown/duplicate providers, and accepts a future provider without changing registry code',
   },
   {
     name: 'Agent registry propagates its validated catalog',
@@ -106,6 +115,7 @@ export const mutations = [
     search: '    return this.catalog.list();',
     replacement: '    return SUPPORTED_AGENT_CATALOG.list();',
     suite: 'src/adapters/codex/codex-agent-catalog.integration.test.ts',
+    expectedFailureTestPattern: 'composes a future catalog provider through the real UserControl and directory path',
   },
   {
     name: 'Root composition retains every evidenced Agent adapter',
@@ -113,6 +123,7 @@ export const mutations = [
     search: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, clineAdapter, openClawAdapter]',
     replacement: '[codexAdapter, claudeCodeAdapter, openCodeAdapter, hermesAdapter, openClawAdapter]',
     suite: 'src/composition/root-agent-adapter-composition.test.ts',
+    expectedFailureTestPattern: 'composes exactly the six providers with evidenced adapter contracts|registers Cline',
   },
   {
     name: 'Cross-Agent source deletion rejects a late terminal result',
@@ -120,6 +131,7 @@ export const mutations = [
     search: 'if (userEvent === null || facts.deletionGeneration > userEvent.deletionGenerationObserved) {',
     replacement: 'if (userEvent === null || false) {',
     suite: 'src/composition/root-agent-adapter-composition.test.ts',
+    expectedFailureTestPattern: 'keeps two provider ports scoped through Context revocation and Source deletion',
   },
   {
     name: 'UserControl rejects registration outside the active catalog',
@@ -127,6 +139,7 @@ export const mutations = [
     search: '    if (this.agentCatalog.descriptor(agentType) === null) {',
     replacement: '    if (false) {',
     suite: 'src/modules/user-control/agent-registration.integration.test.ts',
+    expectedFailureTestPattern: 'rejects an open identifier that is not in the current build catalog',
   },
   {
     name: 'AgentRuntime RunStop result stays provider-neutral',
@@ -134,6 +147,7 @@ export const mutations = [
     search: 'This Agent connector observes run boundaries but cannot interrupt active work.',
     replacement: 'The Codex connector observes run boundaries but cannot interrupt active work.',
     suite: 'src/adapters/sqlite/global-agent-runtime.test.ts',
+    expectedFailureTestPattern: 'keeps user end, native terminal, stop, and suggestion dismissals as separate controls',
   },
   {
     name: 'Retained uninstall excludes already revoked Agent bindings',
@@ -141,6 +155,7 @@ export const mutations = [
     search: "         WHERE status = 'active'",
     replacement: '',
     suite: 'src/adapters/sqlite/retained-uninstall-repository.test.ts',
+    expectedFailureTestPattern: 'revokes every model and active binding and enqueues each owned credential atomically',
   },
   {
     name: 'Retained uninstall keeps Agent binding cleanup ownership distinct',
@@ -148,6 +163,7 @@ export const mutations = [
     search: "ownerKind: 'AGENT_BINDING' as const,",
     replacement: "ownerKind: 'MODEL_PROFILE' as const,",
     suite: 'src/adapters/sqlite/retained-uninstall-repository.test.ts',
+    expectedFailureTestPattern: 'revokes every model and active binding and enqueues each owned credential atomically',
   },
   {
     name: 'Browser Agent directory excludes adapter-private support identities',
@@ -155,6 +171,7 @@ export const mutations = [
     search: '          adapter: agentAdapterIdentity(adapter),',
     replacement: '          adapter,',
     suite: 'src/adapters/codex/codex-agent-catalog.integration.test.ts',
+    expectedFailureTestPattern: 'composes a future catalog provider through the real UserControl and directory path',
   },
   {
     name: 'Needs Attention complete connector-gap count excludes dismissed issues',
@@ -162,6 +179,7 @@ export const mutations = [
     search: "       WHERE issue.code=? AND issue.state='open' AND issue.active_from_ms <= ?`,",
     replacement: '       WHERE issue.code=? AND issue.active_from_ms <= ?`,',
     suite: 'src/support/needs-attention.test.ts',
+    expectedFailureTestPattern: 'counts selected open issues across the complete projection, not one page',
   },
   ...posixMutations,
   {
@@ -171,6 +189,7 @@ export const mutations = [
     replacement: "      grant.state === 'granted')",
     package: '@sapilume/control-center',
     suite: 'src/features/agents/agent-presentation.test.ts',
+    expectedFailureTestPattern: 'uses DataLifecycle coverage semantics instead of treating every grant as Agent permission',
   },
   {
     name: 'Agent gap display consumes the complete backend projection',
@@ -179,6 +198,7 @@ export const mutations = [
     replacement: '  const gaps = 0;',
     package: '@sapilume/control-center',
     suite: 'src/features/agents/AgentInspectorContent.test.tsx',
+    expectedFailureTestPattern: 'renders disabled, repair, native-surface and granted-permission states truthfully',
   },
   {
     name: 'Agent evidence display never substitutes an adapter claim for catalog evidence',
@@ -187,6 +207,7 @@ export const mutations = [
     replacement: '      const contractVersion = agent.provider?.adapter.contractVersion ?? evidence.contractVersion;',
     package: '@sapilume/control-center',
     suite: 'src/features/agents/agent-presentation.test.ts',
+    expectedFailureTestPattern: 'renders only typed catalog evidence without substituting provider claims',
   },
   {
     name: 'Cline SessionShutdown invalid shape is not a silent success',
@@ -216,6 +237,7 @@ export const mutations = [
     package: '@sapilume/control-center',
     suite: null,
     coverage: true,
+    expectedFailureKind: 'COVERAGE_THRESHOLD',
     failurePattern: /Coverage for statements .*AgentsPage\.tsx.*threshold/u,
   },
   {
@@ -228,6 +250,7 @@ export const mutations = [
     package: '@sapilume/control-center',
     suite: null,
     coverage: true,
+    expectedFailureKind: 'COVERAGE_THRESHOLD',
     failurePattern: /Coverage for statements .*AgentInspectorContent\.tsx.*threshold/u,
   },
 ];

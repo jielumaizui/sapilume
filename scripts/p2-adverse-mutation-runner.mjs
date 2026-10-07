@@ -46,29 +46,43 @@ function repositoryPaths() {
 }
 
 function materialize(destination) {
-  for (const path of repositoryPaths()) {
+  const digest = createHash('sha256');
+  for (const path of repositoryPaths().sort()) {
     const source = resolve(REPOSITORY_ROOT, path);
     if (!existsSync(source) || !lstatSync(source).isFile()) continue;
     const target = resolve(destination, path);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(source, target);
+    digest
+      .update(path)
+      .update('\0')
+      .update(createHash('sha256').update(readFileSync(target)).digest());
   }
   for (const relative of mutationDependencyLinks()) {
     const target = resolve(destination, relative);
     mkdirSync(dirname(target), { recursive: true });
     symlinkSync(resolve(REPOSITORY_ROOT, relative), target, process.platform === 'win32' ? 'junction' : 'dir');
   }
+  return digest.digest('hex');
 }
 
 function runSuite(root, mutation) {
-  const runtime = createP2GateRuntime({ errorCode: 'P2_ADVERSE_MUTATION_GATE_FAILED', repositoryRoot: root });
-  return runtime.pnpmResult(
+  const reportPath = resolve(root, '.mutation-result.json');
+  rmSync(reportPath, { force: true });
+  const runtime = createP2GateRuntime({
+    errorCode: 'P2_ADVERSE_MUTATION_GATE_FAILED',
+    repositoryRoot: root,
+    env: { SAPILUME_MUTATION_REPORT: reportPath },
+  });
+  const result = runtime.pnpmResult(
     [
       '--filter',
       mutation.package ?? '@sapilume/core',
       'exec',
       'vitest',
       'run',
+      '--reporter=default',
+      `--reporter=${resolve(root, 'scripts/p2-mutation-reporter.mjs')}`,
       ...(mutation.coverage === true ? ['--coverage'] : []),
       ...(mutation.suite === null ? [] : [mutation.suite]),
       ...(mutation.testNamePattern === undefined ? [] : ['--testNamePattern', mutation.testNamePattern]),
@@ -79,21 +93,96 @@ function runSuite(root, mutation) {
       stdio: 'pipe',
     },
   );
+  let report;
+  try {
+    report = JSON.parse(readFileSync(reportPath, 'utf8'));
+  } catch {
+    // Missing, partial or invalid output never supplies executable evidence.
+  }
+  return { ...result, report };
+}
+
+function reportTests(report) {
+  return report.modules.flatMap((module) =>
+    module.tests.map((test) => ({
+      ...test,
+      file: module.file,
+      identity: JSON.stringify([module.file, test.project, test.name, test.id ?? null]),
+    })),
+  );
+}
+
+function reportFailure(report) {
+  if (!report || !Array.isArray(report.modules) || !Array.isArray(report.unhandledErrors) || !Array.isArray(report.hookFailures))
+    return 'missing structured result';
+  if (!['passed', 'failed'].includes(report.reason)) return 'interrupted test run';
+  if (report.unhandledErrors.length || report.hookFailures.length) return 'unhandled or hook failure';
+  if (!report.modules.length || report.modules.some((module) => !Array.isArray(module.errors) || module.errors.length || !Array.isArray(module.tests)))
+    return 'collection or module failure';
+  const tests = reportTests(report);
+  if (tests.some((test) => !['passed', 'failed', 'skipped'].includes(test.state))) return 'unfinished test';
+  if (!tests.some((test) => test.state === 'passed' || test.state === 'failed')) return 'no executable tests';
+  if (new Set(tests.map((test) => test.identity)).size !== tests.length) return 'duplicate test identity';
+  return null;
+}
+
+function matchesMutationTarget(test, mutation) {
+  if (mutation.expectedTests) return mutation.expectedTests.includes(test.identity);
+  const pattern = mutation.expectedFailureTestPattern ?? mutation.testNamePattern;
+  return typeof pattern === 'string' && test.file === mutation.suite && new RegExp(pattern).test(test.name.replaceAll(' > ', ' '));
+}
+
+function baselineTargetFailure(report, mutation) {
+  if (mutation.expectedFailureKind === 'COVERAGE_THRESHOLD') return null;
+  const targets = reportTests(report).filter((test) => matchesMutationTarget(test, mutation));
+  return targets.length && targets.every((test) => test.state === 'passed') ? null : 'target tests are missing or not executable in baseline';
+}
+
+export function classifyMutationResult(result, baseline, mutation) {
+  const inconclusive = (reason) => ({ outcome: 'INCONCLUSIVE', reason });
+  if (result.error || result.signal || ![0, 1].includes(result.status) || isWindowsProcessStartupFailure(result))
+    return inconclusive('process or launcher failure');
+  const invalid = reportFailure(result.report) ?? reportFailure(baseline);
+  if (invalid) return inconclusive(invalid);
+  const original = reportTests(baseline);
+  if (original.some((test) => test.state === 'failed')) return inconclusive('baseline is not passing');
+  const invalidTarget = baselineTargetFailure(baseline, mutation);
+  if (invalidTarget) return inconclusive(invalidTarget);
+  const tests = reportTests(result.report);
+  const originalStates = new Map(original.map((test) => [test.identity, test.state]));
+  if (
+    tests.length !== original.length ||
+    tests.some((test) => !originalStates.has(test.identity) || (test.state === 'skipped') !== (originalStates.get(test.identity) === 'skipped'))
+  ) {
+    return inconclusive('test selection or executable denominator changed');
+  }
+  const failed = tests.filter((test) => test.state === 'failed');
+  if (result.status === 0) return failed.length ? inconclusive('inconsistent process result') : { outcome: 'SURVIVED', reason: 'no rejection' };
+  const output = normalizeMutationTestOutput(`${result.stdout ?? ''}\n${result.stderr ?? ''}`);
+  if (mutation.expectedFailureKind === 'COVERAGE_THRESHOLD') {
+    return failed.length === 0 && mutation.coverage === true && mutation.failurePattern?.test(output)
+      ? { outcome: 'COVERAGE_REJECTED', reason: 'explicit coverage policy mutation' }
+      : inconclusive('coverage policy did not produce its expected rejection');
+  }
+  if (!failed.length) return inconclusive('non-assertion process failure');
+  for (const test of failed) {
+    if (!matchesMutationTarget(test, mutation)) return inconclusive(`unrelated test failed: ${test.identity}`);
+    if (!test.errors?.length || test.errors.some((error) => error.name !== 'AssertionError' || /callSuiteHook|callTestHooks|runHook/u.test(error.stack ?? '')))
+      return inconclusive(`non-behavior failure: ${test.identity}`);
+  }
+  if (mutation.failurePattern && !mutation.failurePattern.test(output)) return inconclusive('expected assertion detail missing');
+  return { outcome: 'KILLED', reason: 'target behavior assertion failed', failedTests: failed.map((test) => test.identity) };
 }
 
 export function normalizeMutationTestOutput(output) {
   return stripVTControlCharacters(output);
 }
 
-export function executableMutationBaselinePassCount(output) {
-  return [...normalizeMutationTestOutput(output).matchAll(/\bTests\s+(\d+)\s+passed\b/gu)].reduce((total, match) => total + Number(match[1]), 0);
-}
-
 function baselineSelectionKey(mutation) {
   return JSON.stringify([mutation.package ?? '@sapilume/core', mutation.coverage === true, mutation.suite, mutation.testNamePattern ?? null]);
 }
 
-function validateExecutableBaselines(root, mutations) {
+function validateExecutableBaselines(root, mutations, execution) {
   const selections = new Map();
   for (const mutation of mutations) {
     const key = baselineSelectionKey(mutation);
@@ -103,20 +192,42 @@ function validateExecutableBaselines(root, mutations) {
   }
 
   const failures = [];
+  const baselines = new Map();
   for (const { mutation, names } of selections.values()) {
     const baseline = runSuite(root, mutation);
     const output = `${baseline.stdout ?? ''}\n${baseline.stderr ?? ''}`;
+    console.log(
+      JSON.stringify({
+        execution,
+        baselineSelection: JSON.parse(baselineSelectionKey(mutation)),
+        mutations: names,
+        actualExitCode: baseline.status,
+        testReport: baseline.report ?? null,
+        stdout: baseline.stdout ?? '',
+        stderr: baseline.stderr ?? '',
+      }),
+    );
     if (baseline.error !== undefined) {
       failures.push(`${names.join(', ')}: baseline launcher failed: ${baseline.error.message}`);
     } else if (isWindowsProcessStartupFailure(baseline)) {
       failures.push(`${names.join(', ')}: baseline process failed to initialize with Windows status 0xC0000142`);
     } else if (baseline.status !== 0) {
       failures.push(`${names.join(', ')}: isolated baseline failed\n${output}`);
-    } else if (executableMutationBaselinePassCount(output) === 0) {
-      failures.push(`${names.join(', ')}: baseline selected no executable tests\n${output}`);
+    } else if (reportFailure(baseline.report) || reportTests(baseline.report).some((test) => test.state === 'failed')) {
+      failures.push(`${names.join(', ')}: invalid executable baseline: ${reportFailure(baseline.report)}\n${output}`);
+    } else {
+      baselines.set(baselineSelectionKey(mutation), baseline.report);
+    }
+  }
+  for (const mutation of mutations) {
+    const report = baselines.get(baselineSelectionKey(mutation));
+    if (report) {
+      const invalid = baselineTargetFailure(report, mutation);
+      if (invalid) failures.push(`${mutation.name}: ${invalid}`);
     }
   }
   if (failures.length > 0) throw new Error(`P2 mutation baseline preflight failed:\n${failures.join('\n')}`);
+  return baselines;
 }
 
 function buildPackage(root, packageName) {
@@ -214,7 +325,13 @@ function runMutationGate(mutations, buildPackages) {
   const scratch = mkdtempSync(mutationScratchTemplate());
   let primaryFailure;
   try {
-    materialize(scratch);
+    const execution = {
+      productCommit: execFileSync('git', ['-C', REPOSITORY_ROOT, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: 10_000 }).trim(),
+      sourceInventorySha256: materialize(scratch),
+      platform: process.platform,
+      architecture: process.arch,
+      nodeVersion: process.version,
+    };
     if (buildPackages) {
       buildPackage(scratch, '@sapilume/agent-connector-bridge');
       buildPackage(scratch, '@sapilume/core');
@@ -224,7 +341,7 @@ function runMutationGate(mutations, buildPackages) {
       cpSync(resolve(REPOSITORY_ROOT, 'apps/core/dist'), resolve(scratch, 'apps/core/dist'), { recursive: true });
     }
 
-    validateExecutableBaselines(scratch, mutations);
+    const baselines = validateExecutableBaselines(scratch, mutations, execution);
     const baselineCoreDist = resolve(scratch, '.mutation-baseline-core-dist');
     const mutationFailures = [];
     if (mutations.some((mutation) => mutation.compiled === true)) cpSync(resolve(scratch, 'apps/core/dist'), baselineCoreDist, { recursive: true });
@@ -233,24 +350,17 @@ function runMutationGate(mutations, buildPackages) {
       const original = readFileSync(target, 'utf8');
       const patched = replaceMutationTargetExactly(original, mutation.search, mutation.replacement, mutation.name);
       const patchDigest = createHash('sha256').update(patched).digest('hex');
-      const failurePattern = mutation.failurePattern ?? /Tests\s+\d+ failed/u;
       let mutated;
       let failure;
+      let classification = { outcome: 'INCONCLUSIVE', reason: 'mutation did not finish' };
       try {
         writeFileSync(target, patched);
         if (mutation.compiled === true) buildPackage(scratch, '@sapilume/core');
         mutated = runSuite(scratch, mutation);
         const output = normalizeMutationTestOutput(`${mutated.stdout}\n${mutated.stderr}`);
-        if (mutated.error !== undefined) {
-          failure = new Error(`${mutation.name}: mutation launcher failed: ${mutated.error.message}`);
-        } else if (isWindowsProcessStartupFailure(mutated)) {
-          failure = new Error(`${mutation.name}: mutation test process failed to initialize with Windows status 0xC0000142`);
-        } else if (mutated.status === 0) {
-          failure = new Error(`${mutation.name}: mutation survived without an executable test failure\n${output}`);
-        } else if (!Number.isInteger(mutated.status) || mutated.status < 0) {
-          failure = new Error(`${mutation.name}: mutation test did not exit normally\n${output}`);
-        } else if (!failurePattern.test(output)) {
-          failure = new Error(`${mutation.name}: mutation test exited ${mutated.status} without expected failure evidence\n${output}`);
+        classification = classifyMutationResult(mutated, baselines.get(baselineSelectionKey(mutation)), mutation);
+        if (!['KILLED', 'COVERAGE_REJECTED'].includes(classification.outcome)) {
+          failure = new Error(`${mutation.name}: ${classification.outcome}: ${classification.reason}\n${output}`);
         }
       } catch (error) {
         failure = new Error(`${mutation.name}: mutation execution failed`, { cause: error });
@@ -265,6 +375,7 @@ function runMutationGate(mutations, buildPackages) {
       if (failure !== undefined) mutationFailures.push(failure);
       console.log(
         JSON.stringify({
+          execution,
           mutation: mutation.name,
           target: mutation.target,
           patchSha256: patchDigest,
@@ -279,9 +390,13 @@ function runMutationGate(mutations, buildPackages) {
             mutation.suite,
             ...(mutation.testNamePattern === undefined ? [] : ['--testNamePattern', mutation.testNamePattern]),
           ].filter(Boolean),
-          expectedFailure: String(failurePattern),
+          expectedFailure: mutation.expectedFailureKind ?? 'TARGET_ASSERTION',
+          expectedFailureTestPattern: mutation.expectedFailureTestPattern ?? mutation.testNamePattern ?? null,
           actualExitCode: mutated?.status ?? null,
-          outcome: failure === undefined ? 'KILLED' : 'FAILED',
+          ...classification,
+          testReport: mutated?.report ?? null,
+          stdout: mutated?.stdout ?? '',
+          stderr: mutated?.stderr ?? '',
           targetRestored: true,
         }),
       );
@@ -301,7 +416,9 @@ function runMutationGate(mutations, buildPackages) {
   }
   if (primaryFailure !== undefined) throw primaryFailure;
 
-  console.log(`P2 adverse mutation gate: PASS (${mutations.length} mutations killed)`);
+  console.log(
+    `P2 adverse mutation gate: PASS (${mutations.filter((mutation) => mutation.expectedFailureKind !== 'COVERAGE_THRESHOLD').length} behavior mutations killed, ${mutations.filter((mutation) => mutation.expectedFailureKind === 'COVERAGE_THRESHOLD').length} coverage policies rejected)`,
+  );
 }
 
 export function runP2AdverseMutationGate(mutations) {

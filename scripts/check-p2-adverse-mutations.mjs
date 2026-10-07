@@ -38,6 +38,7 @@ const inlineMutations = [
     search: 'const { page, bytes: pageBytes } = validateHistoryEventPage(reported, cursor, maxBytes);',
     replacement: 'const { page, bytes: pageBytes } = { page: reported, bytes: 0 };',
     suite: 'src/modules/source-evidence/source-conversation-history.test.ts',
+    expectedFailureTestPattern: 'rejects invalid event .* before importing that page',
   },
   {
     name: 'model send-time destination binding',
@@ -45,6 +46,7 @@ const inlineMutations = [
     search: '  assertRemoteModelTransportConfig(config);',
     replacement: '  void config;',
     suite: 'src/adapters/cognition-model/cognition-json-adapter.test.ts',
+    expectedFailureTestPattern: 'rechecks the frozen destination at send time and emits no request after config drift',
   },
   {
     name: 'model purpose grant matching',
@@ -52,6 +54,7 @@ const inlineMutations = [
     search: 'dimensionCovers(grantScope.modelPurpose, requestScope.modelPurpose) &&',
     replacement: 'true &&',
     suite: 'src/adapters/sqlite/global-data-lifecycle.test.ts',
+    expectedFailureTestPattern: 'matches Project-free grants and revokes them through one permission epoch',
   },
   {
     name: 'model response identity',
@@ -59,6 +62,7 @@ const inlineMutations = [
     search: 'if (model !== request.model)',
     replacement: 'if (false)',
     suite: 'src/adapters/remote-model/llm-json-client.test.ts',
+    expectedFailureTestPattern: 'rejects a response from a different model',
   },
   {
     name: 'embedding response identity',
@@ -66,6 +70,7 @@ const inlineMutations = [
     search: 'if (envelope.data.model !== this.config.modelId) {',
     replacement: 'if (false) {',
     suite: 'src/adapters/remote-model/openai-compatible-embedding-adapter.test.ts',
+    expectedFailureTestPattern: 'rejects malformed model/dimension/vector/index envelopes without a fallback',
   },
   {
     name: 'embedding role limits',
@@ -73,6 +78,7 @@ const inlineMutations = [
     search: "      model_role = 'EMBEDDING'\n      AND json_extract(limits_json, '$.kind') = 'EMBEDDING'",
     replacement: "      model_role = 'LLM'\n      AND json_extract(limits_json, '$.kind') = 'EMBEDDING'",
     suite: 'src/application/model-profiles.test.ts',
+    expectedFailureTestPattern: 'keeps Embedding and Reranker profiles independently verified, active and granted',
   },
   {
     name: 'embedding historical credential owner',
@@ -80,6 +86,7 @@ const inlineMutations = [
     search: "  'com.sapilume.cognition-model.llm',",
     replacement: "  'com.sapilume.cognition-model.embedding',",
     suite: 'src/adapters/sqlite/global-schema-embedding-migration.test.ts',
+    expectedFailureTestPattern: 'keeps LLM limits and revokes unexecutable pre-0016 Embedding state',
   },
   {
     name: 'embedding role purpose binding',
@@ -87,6 +94,7 @@ const inlineMutations = [
     search: "EMBEDDING_QUERY: { owner: 'CT', roles: ['EMBEDDING'] },",
     replacement: "EMBEDDING_QUERY: { owner: 'CT', roles: [] },",
     suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
+    expectedFailureTestPattern: 'accepts only each live role consumer purpose',
   },
   {
     name: 'reranker role purpose binding',
@@ -94,6 +102,7 @@ const inlineMutations = [
     search: "RERANK: { owner: 'CT', roles: ['RERANKER'] },",
     replacement: "RERANK: { owner: 'CT', roles: [] },",
     suite: 'src/adapters/loopback-http/data-lifecycle-model-purpose.test.ts',
+    expectedFailureTestPattern: 'accepts only each live role consumer purpose',
   },
   {
     name: 'exact model grant ambiguity rejection',
@@ -101,6 +110,7 @@ const inlineMutations = [
     search: 'eligibility.eligible && eligibility.matchedGrants.length === 1',
     replacement: 'eligibility.eligible && eligibility.matchedGrants.length > 0',
     suite: 'src/modules/cognition/cognition-model-permission.test.ts',
+    expectedFailureTestPattern: 'rejects overlapping grants and cannot use a Source grant for an unspecified cut',
   },
   {
     name: 'exact model grant creation generation',
@@ -108,6 +118,7 @@ const inlineMutations = [
     search: '? (eligibility.matchedGrants[0] ?? null)',
     replacement: '? ({ ...eligibility.matchedGrants[0]!, generation: eligibility.generation })',
     suite: 'src/modules/context/embedding-query-stage.test.ts',
+    expectedFailureTestPattern: 'returns a generation-bound vector only while profile and QUERY grant remain exact',
   },
   {
     name: 'vector head watermark fence',
@@ -115,13 +126,15 @@ const inlineMutations = [
     search: '      heads.watermark !== generation.cognitionWatermark ||',
     replacement: '      false ||',
     suite: 'src/modules/context/cognition-vector-generation.test.ts',
+    expectedFailureTestPattern: 'keeps the old active generation when a new build drifts before egress',
   },
   {
     name: 'vector exact eligible set',
     target: 'apps/core/src/adapters/sqlite/cognition-vector-store.ts',
     search: 'AND item.revision_id IN (SELECT CAST(value AS TEXT) FROM json_each(?))',
-    replacement: 'AND 1 = 1',
+    replacement: 'AND json_valid(?)',
     suite: 'src/modules/context/cognition-vector-generation.test.ts',
+    expectedFailureTestPattern: 'scores only the exact revision relation supplied by the Context owner',
   },
   {
     name: 'vector restore discard',
@@ -129,6 +142,7 @@ const inlineMutations = [
     search: "  db.run('DELETE FROM app_cognition_vector_generations');",
     replacement: "  db.run('DELETE FROM app_cognition_vector_generations WHERE 0');",
     suite: 'src/composition/backup-restore.test.ts',
+    expectedFailureTestPattern: 'keeps current authorization, unions tombstones, discards archive work, and switches atomically',
   },
   {
     name: 'vector terminal generation cleanup',
@@ -136,6 +150,8 @@ const inlineMutations = [
     search: "`DELETE FROM app_cognition_vector_generations WHERE status IN ('FAILED', 'RETIRED')`",
     replacement: '`DELETE FROM app_cognition_vector_generations WHERE 0`',
     suite: 'src/modules/context/cognition-vector-generation.test.ts',
+    expectedFailureTestPattern:
+      'bounds terminal generations to the latest failure and clears it on success|replaces the old active only after a second complete generation validates',
   },
   {
     name: 'retained uninstall model credential ownership',
@@ -143,6 +159,7 @@ const inlineMutations = [
     search: '.filter((row): row is ModelCredentialRow & { credential_ref: string } => row.credential_ref !== null)',
     replacement: '.filter((_row): _row is ModelCredentialRow & { credential_ref: string } => false)',
     suite: 'src/adapters/sqlite/retained-uninstall-repository.test.ts',
+    expectedFailureTestPattern: 'revokes every model and active binding and enqueues each owned credential atomically',
   },
   {
     name: 'retrieval influence eligibility',
@@ -152,6 +169,8 @@ const inlineMutations = [
     ) THEN 'INFLUENCE_NOT_RETRIEVAL'`,
     replacement: "WHEN 0 THEN 'INFLUENCE_NOT_RETRIEVAL'",
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+    expectedFailureTestPattern:
+      'keeps standing directives while filtering DENY, influence and TemporalValidity|applies hard eligibility before the candidate limit',
   },
   {
     name: 'retrieval snapshot digest membership',
@@ -159,6 +178,7 @@ const inlineMutations = [
     search: '    .update(eligibleRelationJson)\n',
     replacement: "    .update('')\n",
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+    expectedFailureTestPattern: 'freezes one eligibility digest and expands only through accepted eligible relations',
   },
   {
     name: 'retrieval relation final eligible identity',
@@ -166,6 +186,7 @@ const inlineMutations = [
     search: '     FROM bounded JOIN eligible USING (revision_id)\n',
     replacement: '     FROM bounded JOIN eligible ON 1 = 1\n',
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+    expectedFailureTestPattern: 'freezes one eligibility digest and expands only through accepted eligible relations',
   },
   {
     name: 'retrieval accepted relation lifecycle',
@@ -173,6 +194,7 @@ const inlineMutations = [
     search: "         ON relation.from_revision_id = seeds.revision_id AND relation.lifecycle_state = 'ACTIVE'\n",
     replacement: '         ON relation.from_revision_id = seeds.revision_id\n',
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+    expectedFailureTestPattern: 'freezes one eligibility digest and expands only through accepted eligible relations',
   },
   {
     name: 'retrieval deletion generation final fence',
@@ -180,6 +202,7 @@ const inlineMutations = [
     search: "    if (deletionGeneration !== prepared.retrievalTrace.deletionGeneration) return 'INDEX_STALE';",
     replacement: "    if (false) return 'INDEX_STALE';",
     suite: 'src/modules/context/global-context.test.ts',
+    expectedFailureTestPattern: 'binds the eligibility snapshot global deletion watermark through commit',
   },
   {
     name: 'context grant-set generation is not a grant creation generation',
@@ -192,6 +215,7 @@ const inlineMutations = [
       prepared.request.contextPermissionGeneration,
     );`,
     suite: 'src/modules/context/global-context.test.ts',
+    expectedFailureTestPattern: 'keeps an exact Agent grant valid across unrelated grant-set generations',
   },
   {
     name: 'global search context watermark final fence',
@@ -199,6 +223,7 @@ const inlineMutations = [
     search: 'owner.context_watermark !== selection.contextWatermark',
     replacement: 'false',
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+    expectedFailureTestPattern: 'drops relation-ranked cognition results when the Context owner watermark drifts',
   },
   {
     name: 'global search deletion watermark final fence',
@@ -206,6 +231,7 @@ const inlineMutations = [
     search: 'deletionGeneration !== selection.retrievalTrace.deletionGeneration',
     replacement: 'false',
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+    expectedFailureTestPattern: 'drops cognition results when the global deletion watermark drifts',
   },
   {
     name: 'vector eligible-set capacity classification',
@@ -213,6 +239,7 @@ const inlineMutations = [
     search: "throw new CognitionVectorQueryCapacityExceeded('eligible revision set exceeds its byte bound');",
     replacement: "throw new CognitionVectorStoreCorrupt('eligible revision set exceeds its byte bound');",
     suite: 'src/modules/context/cognition-vector-generation.test.ts',
+    expectedFailureTestPattern: 'reports the exact eligible-set byte bound as capacity, not owner corruption',
   },
   {
     name: 'live search retrieval trace cannot claim historical snapshot',
@@ -222,6 +249,7 @@ const inlineMutations = [
     replacement: `export const LiveRetrievalTraceResponseSchema = RetrievalTraceResponseSchema.extend({
   eligibilityDigest: z.string().regex(/^[0-9a-f]{64}$/).nullable(),`,
     suite: 'src/adapters/loopback-http/global-wire-contract.test.ts',
+    expectedFailureTestPattern: 'freezes global search and qualified evidence answer surfaces',
   },
   {
     name: 'embedding query post-egress grant fence',
@@ -237,6 +265,7 @@ const inlineMutations = [
       return {
         state: 'USED',`,
     suite: 'src/modules/context/embedding-query-stage.test.ts',
+    expectedFailureTestPattern: 'discards a remote result when the exact QUERY grant drifts in flight',
   },
   {
     name: 'reranker pre-egress owner eligibility fence',
@@ -246,6 +275,8 @@ const inlineMutations = [
     replacement: `    const preEgress = 'CURRENT' as const;
     void input.recheckEligibility;`,
     suite: 'src/modules/context/reranker-stage.test.ts',
+    expectedFailureTestPattern:
+      'reorders only the exact local candidate cut under an exact RERANK grant|recomputes the deadline after the pre-egress fence|sends zero candidate bytes when the .* pre-egress recheck|sends zero candidate bytes when the owner eligibility cut drifts before egress',
   },
   {
     name: 'reranker post-egress owner eligibility fence',
@@ -256,6 +287,8 @@ const inlineMutations = [
       }`,
     replacement: `      const postEgress = 'CURRENT' as const;`,
     suite: 'src/modules/context/reranker-stage.test.ts',
+    expectedFailureTestPattern:
+      'reorders only the exact local candidate cut under an exact RERANK grant|discards the remote order when owner eligibility drifts in flight',
   },
   {
     name: 'reranker score is the order owner',
@@ -263,6 +296,7 @@ const inlineMutations = [
     search: 'right.relevance_score - left.relevance_score ||',
     replacement: '0 ||',
     suite: 'src/adapters/remote-model/openai-compatible-reranker-adapter.test.ts',
+    expectedFailureTestPattern: 'derives one deterministic order from scores, not provider array order',
   },
   {
     name: 'reranker exact response alias set',
@@ -270,6 +304,7 @@ const inlineMutations = [
     search: '      returnedAliases.some((alias) => !aliases.has(alias))',
     replacement: '      false',
     suite: 'src/adapters/remote-model/openai-compatible-reranker-adapter.test.ts',
+    expectedFailureTestPattern: 'rejects missing, duplicate and foreign response aliases as one invalid result',
   },
   {
     name: 'reranker canonical receipt owner',
@@ -277,6 +312,7 @@ const inlineMutations = [
     search: '  return canonicalJson(value);',
     replacement: '  return JSON.stringify(value);',
     suite: 'src/modules/context/retrieval-rerank-receipt.test.ts',
+    expectedFailureTestPattern: 'uses the shared code-unit canonical key order and round-trips one strict receipt',
   },
   {
     name: 'model capability canonical JSON owner',
@@ -284,6 +320,7 @@ const inlineMutations = [
     search: '.update(canonicalJson({',
     replacement: '.update(JSON.stringify({',
     suite: 'src/application/model-profiles.test.ts',
+    expectedFailureTestPattern: 'walks candidate → verified → active: smoke writes a same-generation receipt, activation CASes exactly one',
   },
   {
     name: 'Codex plugin definition canonical JSON owner',
@@ -291,6 +328,7 @@ const inlineMutations = [
     search: ".update(canonicalJson(definition), 'utf8')",
     replacement: ".update(JSON.stringify(definition), 'utf8')",
     suite: 'src/adapters/codex/codex-plugin-probe.test.ts',
+    expectedFailureTestPattern: 'keeps the definition digest stable across semantically irrelevant JSON key order',
   },
   {
     name: 'reranker current candidate eligibility',
@@ -298,6 +336,8 @@ const inlineMutations = [
     search: '      !exactCandidateRefsEligible(db, request, request.recheckedAtMs)',
     replacement: '      false',
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+    expectedFailureTestPattern:
+      'rejects the frozen candidate cut when delivery eligibility drifts before remote egress|keeps an exact evaluation cut across unrelated owner writes but rejects a changed selected ref',
   },
   {
     name: 'Reranker degradation remains visible in Search UI',
@@ -305,6 +345,8 @@ const inlineMutations = [
     search: 'RERANK_MESSAGES[trace.rerankState]',
     replacement: 'undefined',
     suite: 'src/app/retrieval-degradation.test.ts',
+    expectedFailureTestPattern:
+      'explains a disabled Reranker even when vector retrieval succeeded|combines independent vector and Reranker degradation without hiding either cause',
     package: '@sapilume/control-center',
   },
   {
@@ -313,6 +355,7 @@ const inlineMutations = [
     search: 'matching[0]!.generation === generation;',
     replacement: '    true;',
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+    expectedFailureTestPattern: 'rejects a vector query whose exact Query grant generation does not match its proof',
   },
   {
     name: 'vector exact grant ambiguity rejection',
@@ -320,6 +363,7 @@ const inlineMutations = [
     search: '  return matching.length === 1 &&',
     replacement: '  return matching.length > 0 &&',
     suite: 'src/modules/context/worker/context-worker-selection.test.ts',
+    expectedFailureTestPattern: 'rejects a vector query when its exact Query grant becomes ambiguous before selection',
   },
   {
     name: 'reranker migration keeps revoked vector proof stale',
@@ -327,6 +371,7 @@ const inlineMutations = [
     search: "      AND grant.use_kind = 'MODEL_PROCESSING' AND grant.state = 'granted'\n  );",
     replacement: "      AND grant.use_kind = 'MODEL_PROCESSING'\n  );",
     suite: 'src/adapters/sqlite/global-schema-reranker-migration.test.ts',
+    expectedFailureTestPattern: 'preserves executable profiles, marks historical traces honestly and opens strict Reranker limits',
   },
   {
     name: 'global search final eligibility recheck',
@@ -334,6 +379,7 @@ const inlineMutations = [
     search: 'if (current === null) throw new ContextIndexStale();',
     replacement: 'if (false) throw new ContextIndexStale();',
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+    expectedFailureTestPattern: 'drops a cognition result when canonical eligibility drifts after child selection',
   },
   {
     name: 'historical retrieval trace honesty',
@@ -341,6 +387,7 @@ const inlineMutations = [
     search: "       'UNAVAILABLE_HISTORICAL'\nFROM ct_context_packs;",
     replacement: "       'DISABLED_INDEX'\nFROM ct_context_packs;",
     suite: 'src/adapters/sqlite/global-schema-hybrid-retrieval-migration.test.ts',
+    expectedFailureTestPattern: 'marks existing frozen packs honestly and requires one content-free trace per new pack',
   },
   {
     name: 'live retrieval trace cannot claim historical unavailability',
@@ -353,6 +400,7 @@ const inlineMutations = [
   OR NEW.relation_state = 'UNAVAILABLE_HISTORICAL'`,
     replacement: 'WHEN 0',
     suite: 'src/adapters/sqlite/global-schema-retrieval-snapshot-migration.test.ts',
+    expectedFailureTestPattern: 'marks historical traces unavailable and constrains every new snapshot fact',
   },
   {
     name: 'historical rerank trace honesty',
@@ -360,6 +408,7 @@ const inlineMutations = [
     search: "       relation_candidate_count, relation_state, 0, 'UNAVAILABLE_HISTORICAL', NULL",
     replacement: "       relation_candidate_count, relation_state, 0, 'DISABLED_PROFILE', NULL",
     suite: 'src/adapters/sqlite/global-schema-reranker-migration.test.ts',
+    expectedFailureTestPattern: 'preserves executable profiles, marks historical traces honestly and opens strict Reranker limits',
   },
   {
     name: 'consolidation post-egress grant generation fence',
@@ -367,6 +416,8 @@ const inlineMutations = [
     search: 'grant.generation === permission.permissionGeneration',
     replacement: 'true',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern:
+      'commits zero business facts when the frozen .*grant drifts after model I/O|does not retry model egress after the frozen grant changes',
   },
   {
     name: 'consolidation final current-head fence',
@@ -374,6 +425,8 @@ const inlineMutations = [
     search: "heads.every((head) => head.isCurrentHead && head.lifecycle === 'ACTIVE' && !head.deleted)",
     replacement: "heads.every((head) => true && head.lifecycle === 'ACTIVE' && !head.deleted)",
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern:
+      'commits zero business facts when the frozen head cut drifts after model I/O|stales a prepared cut whose head moves before any model request leaves Core',
   },
   {
     name: 'consolidation final evidence eligibility fence',
@@ -381,6 +434,7 @@ const inlineMutations = [
     search: '    return spans.length === refs.length && spans.every((span) => span.eligibleForCognition);',
     replacement: '    return spans.length === refs.length;',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'commits zero business facts when the frozen evidence cut drifts after model I/O',
   },
   {
     name: 'consolidation final deletion-generation fence',
@@ -388,6 +442,7 @@ const inlineMutations = [
     search: '    if (this.provenance.barrierTripped(refs, generation)) {',
     replacement: '    if (false) {',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'commits zero business facts when the frozen deletion barrier drifts after model I/O',
   },
   {
     name: 'consolidation allowed-influence cut',
@@ -395,6 +450,7 @@ const inlineMutations = [
     search: '        cut === null ? values : values.filter((value) => cut.allowedInfluence.includes(value)),',
     replacement: '        values,',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'routes PROPOSE through Proposal/Admission and preserves influence intersection plus DENY union',
   },
   {
     name: 'consolidation dynamic deny union',
@@ -402,6 +458,8 @@ const inlineMutations = [
     search: '...this.dependencies.repository.currentConsolidationDeniedAgentIds(cut.inputRevisionIds)',
     replacement: '...[]',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern:
+      'routes PROPOSE through Proposal/Admission and preserves influence intersection plus DENY union|stales the whole cut when the post-model DENY union grows beyond its bound',
   },
   {
     name: 'consolidation persisted deny bound',
@@ -409,6 +467,7 @@ const inlineMutations = [
     search: '    AND json_array_length(denied_agent_ids_json) <= 64',
     replacement: '    AND json_array_length(denied_agent_ids_json) <= 640',
     suite: 'src/adapters/sqlite/global-schema-consolidation-migration.test.ts',
+    expectedFailureTestPattern: 'backfills the active call-purpose names and enforces an immutable bounded cut',
   },
   {
     name: 'consolidation immutable cut',
@@ -416,6 +475,7 @@ const inlineMutations = [
     search: 'BEFORE UPDATE ON cg_consolidation_cuts',
     replacement: 'BEFORE UPDATE OF cut_id ON cg_consolidation_cuts',
     suite: 'src/adapters/sqlite/global-schema-consolidation-migration.test.ts',
+    expectedFailureTestPattern: 'backfills the active call-purpose names and enforces an immutable bounded cut',
   },
   {
     name: 'consolidation Source revision boundary',
@@ -426,6 +486,7 @@ const inlineMutations = [
       ...request.candidateRevisions.map((candidate) => candidate.revisionId),
     ]);`,
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'rejects a Cognition revision disguised as a Source revision at the owner boundary',
   },
   {
     name: 'consolidation provider strict judgment schema',
@@ -433,6 +494,7 @@ const inlineMutations = [
     search: "    required.push('consolidationJudgment');",
     replacement: '    void required;',
     suite: 'src/adapters/cognition-model/model-output-schema.test.ts',
+    expectedFailureTestPattern: 'requires only the strict judgment for a consolidation request',
   },
   {
     name: 'semantic relation mixed SAME boundary',
@@ -440,6 +502,7 @@ const inlineMutations = [
     search: '(sameCount > 0 && sameCount !== interpretation.relations.length) ||',
     replacement: 'false ||',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'rejects mixed SAME and non-SAME judgments at the owner boundary with zero interpretation writes',
   },
   {
     name: 'multi-head merge consolidation-only boundary',
@@ -447,6 +510,7 @@ const inlineMutations = [
     search: '(sameCount > 1 && !consolidating)',
     replacement: 'false',
     suite: 'src/adapters/sqlite/global-cognition-owner.test.ts',
+    expectedFailureTestPattern: 'rejects a multi-head SAME set outside the consolidation operation kind',
   },
   {
     name: 'overlapping multi-head merge groups',
@@ -454,6 +518,7 @@ const inlineMutations = [
     search: '(relation) => claimedMergeParents.has(relation.revisionId)',
     replacement: '() => false',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'rejects overlapping merge groups before any interpretation or lineage write',
   },
   {
     name: 'semantic relation judgment duplicate identity',
@@ -461,6 +526,7 @@ const inlineMutations = [
     search: "GROUP BY json_extract(value, '$.revisionId') HAVING COUNT(*) > 1",
     replacement: "GROUP BY json_extract(value, '$.revisionId') HAVING COUNT(*) > 8",
     suite: 'src/adapters/sqlite/global-schema-semantic-merge-migration.test.ts',
+    expectedFailureTestPattern: 'rejects malformed and duplicate active judgment references at the database boundary',
   },
   {
     name: 'semantic relation judgment required kind',
@@ -468,6 +534,7 @@ const inlineMutations = [
     search: "COALESCE(json_extract(judgment.value, '$.kind'), '') NOT IN (",
     replacement: "json_extract(judgment.value, '$.kind') NOT IN (",
     suite: 'src/adapters/sqlite/global-schema-semantic-merge-migration.test.ts',
+    expectedFailureTestPattern: 'rejects malformed and duplicate active judgment references at the database boundary',
   },
   {
     name: 'retired singular relation insert path',
@@ -475,6 +542,7 @@ const inlineMutations = [
     search: "THEN RAISE(ABORT, 'historical relation metadata is read-only') END;",
     replacement: 'THEN NULL END;',
     suite: 'src/adapters/sqlite/global-schema-semantic-merge-migration.test.ts',
+    expectedFailureTestPattern: 'rejects malformed and duplicate active judgment references at the database boundary',
   },
   {
     name: 'historical singular relation immutability',
@@ -483,6 +551,7 @@ const inlineMutations = [
   historical_relation_confidence, historical_relation_explanation ON cg_interpretations`,
     replacement: 'BEFORE UPDATE OF historical_relation_kind ON cg_interpretations',
     suite: 'src/adapters/sqlite/global-schema-semantic-merge-migration.test.ts',
+    expectedFailureTestPattern: 'preserves valid singular judgments while replacing the one-candidate interpretation owner',
   },
   {
     name: 'multiple relation candidates per interpretation',
@@ -490,6 +559,7 @@ const inlineMutations = [
     search: 'UNIQUE (interpretation_id, to_revision_id, relation_type)',
     replacement: 'UNIQUE (interpretation_id)',
     suite: 'src/adapters/sqlite/global-schema-semantic-merge-migration.test.ts',
+    expectedFailureTestPattern: 'preserves valid singular judgments while replacing the one-candidate interpretation owner',
   },
   {
     name: 'multi-head lineage includes every parent',
@@ -497,6 +567,7 @@ const inlineMutations = [
     search: "SELECT ?, json_extract(value, '$.revisionId'), 'MERGES', ? FROM json_each(?)",
     replacement: "SELECT ?, json_extract(value, '$.revisionId'), 'REVISES', ? FROM json_each(?)",
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'atomically merges every named current head through existing lineage and admission owners',
   },
   {
     name: 'multi-head active count convergence',
@@ -504,6 +575,7 @@ const inlineMutations = [
     search: '    this.advanceActiveHeadCount(-(parents.length - 1));',
     replacement: '    void parents;',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'atomically merges every named current head through existing lineage and admission owners',
   },
   {
     name: 'multiple admitted semantic relation writes',
@@ -511,6 +583,7 @@ const inlineMutations = [
     search: 'for (const candidate of decision.relationCandidates.filter((entry) => entry.admitted)) {',
     replacement: 'for (const candidate of decision.relationCandidates.slice(0, 1).filter((entry) => entry.admitted)) {',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'admits multiple non-SAME semantic relations from one interpretation without a second owner',
   },
   {
     name: 'quality finding resolution from owner truth',
@@ -518,6 +591,8 @@ const inlineMutations = [
     search: "WHERE finding.status = 'OPEN' AND finding.finding_key > ? AND NOT EXISTS (",
     replacement: 'WHERE 0 AND finding.finding_key > ? AND NOT EXISTS (',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+    expectedFailureTestPattern:
+      'versions every typed finding, schedules future attention, and rebuilds consumers|resolves a coverage gap only with a same-channel covering segment at the exact boundary|opens and resolves a consolidation failure after only real operation transitions change',
   },
   {
     name: 'future quality attention visibility',
@@ -525,6 +600,8 @@ const inlineMutations = [
     search: "WHERE issue.state = 'open' AND issue.active_from_ms <= ? AND issue.updated_at_ms <= ?",
     replacement: "WHERE issue.state = 'open' AND issue.active_from_ms >= ? AND issue.updated_at_ms <= ?",
     suite: 'src/support/needs-attention.test.ts',
+    expectedFailureTestPattern:
+      'preserves a dismissal until authoritative detail changes, then resolves on recovery|returns a stable bounded keyset page with an exact visible total',
   },
   {
     name: 'NeedsAttention default page bound',
@@ -532,6 +609,7 @@ const inlineMutations = [
     search: 'const limit = input.limit ?? NEEDS_ATTENTION_PAGE_LIMIT;',
     replacement: 'const limit = input.limit ?? 45;',
     suite: 'src/support/needs-attention.test.ts',
+    expectedFailureTestPattern: 'returns a stable bounded keyset page with an exact visible total',
   },
   {
     name: 'NeedsAttention detail response bound',
@@ -539,6 +617,7 @@ const inlineMutations = [
     search: 'const NEEDS_ATTENTION_DETAIL_MAX_BYTES = 1_536;',
     replacement: 'const NEEDS_ATTENTION_DETAIL_MAX_BYTES = 15_360;',
     suite: 'src/support/needs-attention.test.ts',
+    expectedFailureTestPattern: 'bounds user-facing summaries without hiding authoritative changes',
   },
   {
     name: 'NeedsAttention HTTP cursor propagation',
@@ -546,6 +625,7 @@ const inlineMutations = [
     search: 'parsed.data.cursor === undefined ? {} : { cursor: parsed.data.cursor }',
     replacement: '{}',
     suite: 'src/adapters/loopback-http/server-security.test.ts',
+    expectedFailureTestPattern: 'requires exact Origin, session and CSRF and rejects legacy Project fields at the HTTP seam',
   },
   {
     name: 'NeedsAttention visible keyset index',
@@ -553,6 +633,7 @@ const inlineMutations = [
     search: 'ON app_needs_attention (state, updated_at_ms DESC, issue_id DESC);',
     replacement: 'ON app_needs_attention (state, active_from_ms, updated_at_ms DESC, issue_id DESC);',
     suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+    expectedFailureTestPattern: 'installs stable keyset identities and indexed node-local MOC reads',
   },
   {
     name: 'quality conflict sparse-scan index',
@@ -560,6 +641,7 @@ const inlineMutations = [
     search: "WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'CONTRADICTS';",
     replacement: "WHERE lifecycle_state = 'ACTIVE' AND relation_type = 'SUPPORTS';",
     suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+    expectedFailureTestPattern: 'installs stable keyset identities and indexed node-local MOC reads',
   },
   {
     name: 'unchanged quality sweep watermark shortcut',
@@ -567,6 +649,7 @@ const inlineMutations = [
     search: 'state.last_cognition_watermark === watermarks.cognition',
     replacement: 'false',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+    expectedFailureTestPattern: 'versions every typed finding, schedules future attention, and rebuilds consumers',
   },
   {
     name: 'scheduled Hive receipt promotion',
@@ -574,6 +657,7 @@ const inlineMutations = [
     search: "for (const space of ['hive', 'garden'] as const)",
     replacement: "for (const space of ['garden'] as const)",
     suite: 'src/support/read-models/global-read-models.test.ts',
+    expectedFailureTestPattern: 'promotes a due Hive freshness receipt without making future work current early',
   },
   {
     name: 'Hive quality summary consumer',
@@ -581,13 +665,15 @@ const inlineMutations = [
     search: 'ON quality.cognition_id = cognition.cognition_id',
     replacement: 'ON 1 = 0',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+    expectedFailureTestPattern: 'versions every typed finding, schedules future attention, and rebuilds consumers',
   },
   {
     name: 'future Hive receipt does not suppress current quality refresh',
     target: 'apps/core/src/adapters/sqlite/cognition-quality-store.ts',
     search: "WHERE receipt.status IN ('pending', 'scheduled') AND receipt.due_at_ms <= ?`",
-    replacement: "WHERE receipt.status IN ('pending', 'scheduled')`",
+    replacement: "WHERE receipt.status IN ('pending', 'scheduled') AND ? >= 0`",
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+    expectedFailureTestPattern: 'versions every typed finding, schedules future attention, and rebuilds consumers',
   },
   {
     name: 'quality current head advance',
@@ -595,6 +681,8 @@ const inlineMutations = [
     search: 'ON CONFLICT(finding_key) DO UPDATE SET finding_version=excluded.finding_version',
     replacement: 'ON CONFLICT(finding_key) DO NOTHING',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+    expectedFailureTestPattern:
+      'versions every typed finding, schedules future attention, and rebuilds consumers|opens and resolves a consolidation failure after only real operation transitions change|resolves a coverage gap only with a same-channel covering segment at the exact boundary',
   },
   {
     name: 'quality current membership immutable fact match',
@@ -602,6 +690,7 @@ const inlineMutations = [
     search: 'AND finding.status = NEW.status',
     replacement: 'AND 1 = 1',
     suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+    expectedFailureTestPattern: 'backfills organization as content-free work and installs immutable quality facts',
   },
   {
     name: 'quality cognition summary membership match',
@@ -609,6 +698,7 @@ const inlineMutations = [
     search: 'expected.open_finding_count=NEW.open_finding_count',
     replacement: '1 = 1',
     suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+    expectedFailureTestPattern: 'backfills organization as content-free work and installs immutable quality facts',
   },
   {
     name: 'MOC topic projection receipt',
@@ -616,6 +706,7 @@ const inlineMutations = [
     search: "ownerKind: 'MOC_TOPIC',",
     replacement: "ownerKind: 'COGNITION',",
     suite: 'src/adapters/sqlite/global-cognition-organization.test.ts',
+    expectedFailureTestPattern: 'projects Topic and Collection changes incrementally into a deletable MOC',
   },
   {
     name: 'quality finding immutability',
@@ -623,6 +714,7 @@ const inlineMutations = [
     search: 'BEFORE UPDATE ON cg_quality_finding_versions',
     replacement: 'BEFORE DELETE ON cg_quality_finding_versions',
     suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+    expectedFailureTestPattern: 'backfills organization as content-free work and installs immutable quality facts',
   },
   {
     name: 'Hive active quality freshness',
@@ -630,6 +722,7 @@ const inlineMutations = [
     search: 'summary.firstActiveFromMs <= evaluatedAtMs',
     replacement: 'summary.firstActiveFromMs < evaluatedAtMs',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+    expectedFailureTestPattern: 'versions every typed finding, schedules future attention, and rebuilds consumers',
   },
   {
     name: 'MOC late detail invalidation',
@@ -639,6 +732,7 @@ const inlineMutations = [
     replacement: `  const loadDetail = async (node: MocNode, nextMembershipCursor: string | null, nextRelationCursor: string | null) => {`,
     package: '@sapilume/control-center',
     suite: 'src/features/cognition-hive/CognitionMocPanel.test.tsx',
+    expectedFailureTestPattern: 'lets one request owner reject late details after selection and revision changes',
   },
   {
     name: 'MOC active membership count refresh',
@@ -650,6 +744,8 @@ const inlineMutations = [
     const ids = [...new Set(cognitionIds)];
     return;`,
     suite: 'src/adapters/sqlite/global-cognition-organization.test.ts',
+    expectedFailureTestPattern:
+      'keeps MOC membership pages snapshot-bounded, cursor-bound and current-only|projects Topic and Collection changes incrementally into a deletable MOC',
   },
   {
     name: 'quality immutable cognition membership binding',
@@ -657,6 +753,7 @@ const inlineMutations = [
     search: 'AND membership.cognition_id = NEW.cognition_id',
     replacement: 'AND 1 = 1',
     suite: 'src/adapters/sqlite/global-schema-quality-moc-migration.test.ts',
+    expectedFailureTestPattern: 'backfills organization as content-free work and installs immutable quality facts',
   },
   {
     name: 'NeedsAttention exact projected quality version',
@@ -664,6 +761,7 @@ const inlineMutations = [
     search: 'AND finding.finding_version=issue.quality_finding_version',
     replacement: 'AND finding.finding_version=(SELECT finding_version FROM cg_quality_finding_heads WHERE finding_key=issue.object_key)',
     suite: 'src/support/needs-attention.test.ts',
+    expectedFailureTestPattern: 'returns a typed quality target instead of exposing its projection fingerprint',
   },
   {
     name: 'model receipt operation round uniqueness',
@@ -671,6 +769,7 @@ const inlineMutations = [
     search: 'CREATE UNIQUE INDEX cg_model_calls_operation_round',
     replacement: 'CREATE INDEX cg_model_calls_operation_round',
     suite: 'src/adapters/sqlite/global-schema-model-receipt-binding-migration.test.ts',
+    expectedFailureTestPattern: 'binds every new model receipt and interpretation to one exact operation round',
   },
   {
     name: 'interpretation exact model receipt binding',
@@ -678,6 +777,7 @@ const inlineMutations = [
     search: '      AND call.operation_id = NEW.operation_id\n      AND call.round_no = NEW.round_no',
     replacement: '      AND 1 = 1\n      AND call.round_no = NEW.round_no',
     suite: 'src/adapters/sqlite/global-schema-model-receipt-binding-migration.test.ts',
+    expectedFailureTestPattern: 'binds every new model receipt and interpretation to one exact operation round',
   },
   {
     name: 'successful model output exact call selection',
@@ -685,6 +785,7 @@ const inlineMutations = [
     search: '           WHERE operation_id = ? AND model_call_id = ?',
     replacement: '           WHERE operation_id = ? OR model_call_id = ?',
     suite: 'src/adapters/sqlite/global-schema-model-receipt-binding-migration.test.ts',
+    expectedFailureTestPattern: 'binds every new model receipt and interpretation to one exact operation round',
   },
   {
     name: 'apply crash reuses successful model receipt',
@@ -692,6 +793,7 @@ const inlineMutations = [
     search: '  if (repository.successfulModelOutput(operationId) === null) return false;',
     replacement: '  return false;',
     suite: 'src/adapters/sqlite/global-cognition-consolidation-owner.test.ts',
+    expectedFailureTestPattern: 'reuses the exact successful model receipt after an apply crash and restart',
   },
   {
     name: 'durable runner foreign owner rejection',
@@ -699,6 +801,7 @@ const inlineMutations = [
     search: '        claim.ownerId !== participant.participantId ||',
     replacement: "        typeof claim.ownerId !== 'string' ||",
     suite: 'src/support/durable-work/durable-work-runner.test.ts',
+    expectedFailureTestPattern: 'rejects a claim whose declared owner is foreign before executing it',
   },
   {
     name: 'read model foreign owner rejection',
@@ -706,6 +809,7 @@ const inlineMutations = [
     search: '      claim.ownerId !== this.participantId ||',
     replacement: '      false ||',
     suite: 'src/support/read-models/global-read-models.test.ts',
+    expectedFailureTestPattern: 'rejects a foreign-owner claim at the ReadModel maintenance boundary',
   },
   {
     name: 'session command invalidates older refresh',
@@ -717,6 +821,7 @@ const inlineMutations = [
     if (committedIdentity.current !== identity) return;`,
     package: '@sapilume/control-center',
     suite: 'src/session/SessionProvider.test.tsx',
+    expectedFailureTestPattern: 'does not let a refresh started before a command overwrite the command result',
   },
   {
     name: 'session load-more deduplication is scoped to the current epoch',
@@ -753,6 +858,7 @@ const inlineMutations = [
     replacement: '      setCheckReceipt(null);',
     package: '@sapilume/control-center',
     suite: 'src/pages/SystemPage.test.tsx',
+    expectedFailureTestPattern: 'retains the last Core-confirmed receipt when a later recheck fails',
   },
   {
     name: 'canonical JSON code-unit key order',
@@ -760,6 +866,7 @@ const inlineMutations = [
     search: '      .sort()',
     replacement: '      .sort((left, right) => left.localeCompare(right))',
     suite: 'src/adapters/sqlite/global-cognition-quality.test.ts',
+    expectedFailureTestPattern: 'uses UTF-16 code-unit canonical JSON and rejects unsupported values',
   },
 ];
 

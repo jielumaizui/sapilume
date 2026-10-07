@@ -19,6 +19,7 @@ export const mutations = [
     replacement:
       "import { config } from '../config.js';\nimport { FileCodexPluginProbe } from '../adapters/codex/codex-plugin-probe.js';\nvoid FileCodexPluginProbe;",
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic registry duplicate id',
@@ -26,6 +27,7 @@ export const mutations = [
     search: "      if (ids.has(check.checkId)) throw new Error('DIAGNOSTIC_REGISTRY_DUPLICATE_CHECK_ID');",
     replacement: '      void ids.has(check.checkId);',
     suite: 'src/support/diagnostic-registry.test.ts',
+    expectedFailureTestPattern: 'rejects duplicate ids, unbounded budgets, runtime extension and auto-fix callbacks',
   },
   {
     name: 'diagnostic registry bounded deadline',
@@ -33,6 +35,7 @@ export const mutations = [
     search: "      boundedInteger(check.budget.deadlineMs, 1, 300_000, 'DEADLINE');",
     replacement: "      boundedInteger(check.budget.deadlineMs, 0, 300_000, 'DEADLINE');",
     suite: 'src/support/diagnostic-registry.test.ts',
+    expectedFailureTestPattern: 'rejects duplicate ids, unbounded budgets, runtime extension and auto-fix callbacks',
   },
   {
     name: 'diagnostic result exact allowlist',
@@ -40,6 +43,7 @@ export const mutations = [
     search: '    facts,\n  }).strict();',
     replacement: '    facts,\n  }).passthrough();',
     suite: 'src/support/diagnostic-registry.test.ts',
+    expectedFailureTestPattern: 'validates each allowlisted result and its serialized byte budget',
   },
   {
     name: 'diagnostic child fixed database leaf',
@@ -47,6 +51,7 @@ export const mutations = [
     search: "  databaseRelative: z.literal('sapilume.db'),",
     replacement: '  databaseRelative: z.string(),',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern: 'rejects SQL text, alternate database paths and unknown checks at the exact protocol boundary',
   },
   {
     name: 'diagnostic child fixed check enum',
@@ -54,6 +59,7 @@ export const mutations = [
     search: "export const DiagnosticSqliteCheckIdSchema = z.enum(['QUICK_CHECK', 'FOREIGN_KEY_CHECK', 'OWNER_INVARIANTS']);",
     replacement: 'export const DiagnosticSqliteCheckIdSchema = z.string();',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern: 'rejects SQL text, alternate database paths and unknown checks at the exact protocol boundary',
   },
   {
     name: 'diagnostic active-pair binding',
@@ -61,6 +67,7 @@ export const mutations = [
     search: '  if (installation.length !== 1 || installation[0]?.active_pair_binding_id !== request.activePairBindingId) {',
     replacement: '  if (installation.length !== 1 || false) {',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern: 'runs only the fixed check enum against the exact root/binding/watermark',
   },
   {
     name: 'diagnostic owner watermark binding',
@@ -68,6 +75,7 @@ export const mutations = [
     search: "  if (watermark !== request.ownerWatermark) throw new Error('DIAGNOSTIC_OWNER_WATERMARK_DRIFT');",
     replacement: '  void request.ownerWatermark;',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern: 'runs only the fixed check enum against the exact root/binding/watermark',
   },
   {
     name: 'diagnostic native addon permission',
@@ -75,6 +83,7 @@ export const mutations = [
     search: "      '--permission', '--allow-addons', '--disable-warning=ExperimentalWarning',",
     replacement: "      '--permission', '--disable-warning=ExperimentalWarning',",
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic child stdout bound',
@@ -82,6 +91,7 @@ export const mutations = [
     search: '    stdoutLimitBytes: 256 * 1024,',
     replacement: '    stdoutLimitBytes: 512 * 1024,',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic permission roots are canonical',
@@ -89,6 +99,7 @@ export const mutations = [
     search: 'dataRoot: realpathSync.native(active.dataDir),',
     replacement: 'dataRoot: active.dataDir,',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'support bundle content-free activity',
@@ -96,6 +107,7 @@ export const mutations = [
     search: '        kind: event.kind, createdAtMs: event.createdAtMs,',
     replacement: '        kind: event.summary, createdAtMs: event.createdAtMs,',
     suite: 'src/composition/support-bundle.test.ts',
+    expectedFailureTestPattern: 'previews then independently scans and atomically publishes one bounded SCJ1 file',
   },
   {
     name: 'support bundle stable identifier scanner',
@@ -103,6 +115,7 @@ export const mutations = [
     search: "    if (STABLE_IDENTIFIER.test(value)) throw new SupportBundleRedactionRejected('stable identifier');",
     replacement: '    void STABLE_IDENTIFIER.test(value);',
     suite: 'src/composition/support-bundle.test.ts',
+    expectedFailureTestPattern: 'rejects bodies, secrets, stable ids, paths, URL queries and content digests',
   },
   {
     name: 'support bundle hard byte limit',
@@ -112,6 +125,7 @@ export const mutations = [
     replacement:
       "  if (bytes.length > 8 * 1024 * 1024) throw new SupportBundleRedactionRejected('size limit');\n  const parsed = parseCanonicalJsonScj1(bytes, (detail) => new SupportBundleRedactionRejected(detail), {\n    maximumBytes: 8 * 1024 * 1024,",
     suite: 'src/composition/support-bundle.test.ts',
+    expectedFailureTestPattern: 'rejects bodies, secrets, stable ids, paths, URL queries and content digests',
   },
   {
     name: 'offline doctor lifecycle owner facts',
@@ -119,6 +133,7 @@ export const mutations = [
     search: '      const stored = new InstallationLifecycleStore(options.lifecycle.storePath).read();',
     replacement: '      const stored = null;',
     suite: 'src/composition/doctor.test.ts',
+    expectedFailureTestPattern: 'reads only lifecycle, active-pair and native-service facts from the offline installation owner',
   },
   {
     name: 'online summary consumes the one build-time registry',
@@ -126,6 +141,7 @@ export const mutations = [
     search: "    checkId: 'ONLINE_SUMMARY', area: 'RUNTIME', mode: 'ONLINE', cost: 'SUMMARY',",
     replacement: "    checkId: 'ONLINE_SUMMARY', area: 'RUNTIME', mode: 'OFFLINE', cost: 'SUMMARY',",
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'offline doctor consumes the one build-time registry',
@@ -133,6 +149,8 @@ export const mutations = [
     search: "    checkId: 'OFFLINE_STATE', area: 'INSTALLATION', mode: 'OFFLINE', cost: 'SUMMARY',",
     replacement: "    checkId: 'OFFLINE_STATE', area: 'INSTALLATION', mode: 'ONLINE', cost: 'SUMMARY',",
     suite: 'src/composition/doctor.test.ts',
+    expectedFailureTestPattern:
+      'reports a stopped core and no gaps on a fresh data dir|reads only lifecycle, active-pair and native-service facts from the offline installation owner|emits the same bounded offline report as SCJ1 JSON and labels deep without opening SQLite',
   },
   {
     name: 'diagnostic child post-check cut attestation',
@@ -140,6 +158,7 @@ export const mutations = [
     search: "    else if (owner.read_model_lag !== 0) { status = 'WARN'; reasonCode = 'READ_MODEL_LAGGING'; }\n    const after = assertBoundCut(db, request);",
     replacement: "    else if (owner.read_model_lag !== 0) { status = 'WARN'; reasonCode = 'READ_MODEL_LAGGING'; }\n    const after = before;",
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic facts bind to exact check id',
@@ -147,6 +166,8 @@ export const mutations = [
     search: "z.object({ ...responseBase, checkId: z.literal('QUICK_CHECK'), facts: DiagnosticQuickFactsSchema }).strict(),",
     replacement: "z.object({ ...responseBase, checkId: z.literal('QUICK_CHECK'), facts: DiagnosticOwnerFactsSchema }).strict(),",
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern:
+      'binds facts to the exact check and fails a missing canonical projection row|runs only the fixed check enum against the exact root/binding/watermark',
   },
   {
     name: 'stale online cut has a stable retry finding',
@@ -154,6 +175,7 @@ export const mutations = [
     search: "        reasonCode: 'STALE_RETRY_REQUIRED', recoveryAction: 'RETRY' as const,",
     replacement: "        reasonCode: 'OK', recoveryAction: 'NONE' as const,",
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'support create consumes the exact preview snapshot',
@@ -161,6 +183,7 @@ export const mutations = [
     search: '    const { bytes, preview } = prepared;',
     replacement: '    await this.diagnostics.fullRecheck();\n    const { bytes, preview } = prepared;',
     suite: 'src/composition/support-bundle.test.ts',
+    expectedFailureTestPattern: 'previews then independently scans and atomically publishes one bounded SCJ1 file',
   },
   {
     name: 'support bundle exact envelope allowlist',
@@ -168,6 +191,7 @@ export const mutations = [
     search: '  const exact = SupportBundleEnvelopeSchema.safeParse(parsed);',
     replacement: '  const exact = z.any().safeParse(parsed);',
     suite: 'src/composition/support-bundle.test.ts',
+    expectedFailureTestPattern: 'rejects bodies, secrets, stable ids, paths, URL queries and content digests',
   },
   {
     name: 'owner invariant includes portable archive state',
@@ -175,6 +199,8 @@ export const mutations = [
     search: '(SELECT COUNT(*) FROM dl_portable_archive_operations WHERE',
     replacement: '(SELECT COUNT(*) FROM dl_portable_restore_operations WHERE',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern:
+      'runs only the fixed check enum against the exact root/binding/watermark|fails pins that outlive their operation-owned readable cut',
   },
   {
     name: 'owner invariant names every canonical projection',
@@ -182,6 +208,7 @@ export const mutations = [
     search: "+ (NOT EXISTS (SELECT 1 FROM app_projection_watermarks WHERE projection_kind = 'GARDEN')))",
     replacement: '+ 0)',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern: 'binds facts to the exact check and fails a missing canonical projection row',
   },
   {
     name: 'owner invariant reports rebuildable read-model lag',
@@ -189,6 +216,7 @@ export const mutations = [
     search: "    else if (owner.read_model_lag !== 0) { status = 'WARN'; reasonCode = 'READ_MODEL_LAGGING'; }",
     replacement: '    void owner.read_model_lag;',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern: 'reports rebuildable read-model lag without treating the projection as authority corruption',
   },
   {
     name: 'owner invariant binds portable pins to operation state',
@@ -196,6 +224,7 @@ export const mutations = [
     search: '+ owner.portable_pin_inconsistent + owner.portable_restore_inconsistent;',
     replacement: '+ owner.portable_restore_inconsistent;',
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern: 'fails pins that outlive their operation-owned readable cut',
   },
   {
     name: 'support event kind remains content-free',
@@ -203,6 +232,7 @@ export const mutations = [
     search: 'events: z.array(z.object({ kind: z.string().regex(/^[A-Z][A-Z0-9_]{0,127}$/u),',
     replacement: 'events: z.array(z.object({ kind: z.string().min(1).max(128),',
     suite: 'src/composition/support-bundle.test.ts',
+    expectedFailureTestPattern: 'rejects bodies, secrets, stable ids, paths, URL queries and content digests',
   },
   {
     name: 'offline doctor renderable timestamp upper bound',
@@ -210,6 +240,7 @@ export const mutations = [
     search: 'z.number().int().nonnegative().max(MAXIMUM_RENDERABLE_UTC_EPOCH_MS)',
     replacement: 'z.number().int().nonnegative()',
     suite: 'src/composition/doctor.test.ts',
+    expectedFailureTestPattern: 'normalizes an unrenderable gap timestamp before either text or JSON output',
   },
   {
     name: 'offline doctor raw marker uses the renderable timestamp schema',
@@ -217,6 +248,7 @@ export const mutations = [
     search: '      const atMs = RenderableUtcEpochMillisecondsSchema.safeParse(parsed.atMs);',
     replacement: '      const atMs = { success: true as const, data: parsed.atMs as number };',
     suite: 'src/composition/doctor.test.ts',
+    expectedFailureTestPattern: 'normalizes an unrenderable gap timestamp before either text or JSON output',
   },
   {
     name: 'diagnostic foreign-key query SQL row cap',
@@ -224,6 +256,7 @@ export const mutations = [
     search: "return driver.prepare('SELECT * FROM pragma_foreign_key_check LIMIT ?').all(maximumRows + 1)",
     replacement: "return driver.prepare('PRAGMA foreign_key_check').all()",
     suite: 'src/support/diagnostic-sqlite-child.test.ts',
+    expectedFailureTestPattern: 'materializes at most maximumRows plus one foreign-key violation sentinel',
   },
   {
     name: 'diagnostic foreign-key child bounded adapter owner',
@@ -231,6 +264,7 @@ export const mutations = [
     search: '      const rows = db.foreignKeyViolationRows(request.maxRows);',
     replacement: "      const rows = db.all<Record<string, unknown>>('PRAGMA foreign_key_check');",
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic full-run server deadline remains below the browser deadline',
@@ -238,6 +272,7 @@ export const mutations = [
     search: 'export const DIAGNOSTIC_FULL_RUN_DEADLINE_MS = 50_000;',
     replacement: 'export const DIAGNOSTIC_FULL_RUN_DEADLINE_MS = 65_000;',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic full-run single-flight owner',
@@ -245,6 +280,7 @@ export const mutations = [
     search: '    const active = this.activeFullRecheck ?? this.startFullRecheck(lifecycle);',
     replacement: '    const active = this.startFullRecheck(lifecycle);',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic full-run all-caller cancellation',
@@ -252,6 +288,7 @@ export const mutations = [
     search: '      if (active.callers.size === 0 && this.activeFullRecheck === active && !active.controller.signal.aborted) {',
     replacement: '      if (false) {',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic route propagates request cancellation',
@@ -259,6 +296,7 @@ export const mutations = [
     search: 'await options.diagnosticsReadModel.fullRecheck(requestSignal(request))',
     replacement: 'await options.diagnosticsReadModel.fullRecheck()',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'support preview propagates request cancellation',
@@ -266,6 +304,7 @@ export const mutations = [
     search: '    const receipt = await this.diagnostics.fullRecheck(signal);',
     replacement: '    const receipt = await this.diagnostics.fullRecheck();',
     suite: 'src/composition/support-bundle.test.ts',
+    expectedFailureTestPattern: 'previews then independently scans and atomically publishes one bounded SCJ1 file',
   },
   {
     name: 'diagnostic catalog propagates cancellation to SQLite checks',
@@ -273,6 +312,7 @@ export const mutations = [
     search: '    run: (context, signal) => online(context).runSqlite(checkId, budget, signal),',
     replacement: '    run: (context) => online(context).runSqlite(checkId, budget, new AbortController().signal),',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic SQLite child consumes caller cancellation',
@@ -280,6 +320,7 @@ export const mutations = [
     search: '    signal: input.signal,',
     replacement: '    signal: undefined,',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
   {
     name: 'diagnostic summary excludes completed operation history',
@@ -318,5 +359,6 @@ WHERE state IN (
     search: '      insertCompletedHistory(database, 10_001, 1_000_000);',
     replacement: '      insertCompletedHistory(database, 10_001, 100_000);',
     suite: 'src/architecture/p2-diagnostics-boundaries.test.ts',
+    expectedFailureTestPattern: 'has no auto-fix, arbitrary SQL input, Agent-profile fallback or second process supervisor',
   },
 ];

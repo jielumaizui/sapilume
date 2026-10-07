@@ -121,6 +121,7 @@ if (process.platform === 'win32') {
       search: "      (process.platform === 'win32' && value.pid! > 4294967295) ||\n",
       replacement: '',
       suite: 'src/composition/windows-process-identity.test.ts',
+      expectedFailureTestPattern: 'maps a non-DWORD pid in the .* lock owner record',
     },
     {
       name: 'package upgrade keeps the retired stable launcher',
@@ -128,6 +129,8 @@ if (process.platform === 'win32') {
       search: '      ? replaceStableLauncherForActivatedTarget(active, current.launcherControl.stableLauncher)\n',
       replacement: '      ? current.launcherControl.stableLauncher\n',
       suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+      expectedFailureTestPattern:
+        'replaces the installation stable launcher with the activated generation artifact on success|fails closed on a drifted stable launcher',
     },
     {
       name: 'stable launcher foreign drift is overwritten',
@@ -135,6 +138,7 @@ if (process.platform === 'win32') {
       search: "  if (currentDigest !== stored.digest) throw invalid('stable launcher drifted from the lifecycle owner before replacement');\n",
       replacement: '',
       suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+      expectedFailureTestPattern: 'fails closed on a drifted stable launcher',
     },
     {
       name: 'stable launcher replacement is not projected to the lifecycle store',
@@ -142,6 +146,7 @@ if (process.platform === 'win32') {
       search: '        stableLauncher: replacedStableLauncher,\n',
       replacement: '',
       suite: 'src/composition/package-upgrade-launcher-swap.test.ts',
+      expectedFailureTestPattern: 'replaces the installation stable launcher with the activated generation artifact on success',
     },
     {
       name: 'Windows verified exchange creates a replacement connection',
@@ -150,6 +155,8 @@ if (process.platform === 'win32') {
       replacement: 'return windowsLoopbackJson({ ...prepared, port: input.port });',
       package: '@sapilume/agent-connector-bridge',
       suite: 'src/core-client.test.ts',
+      expectedFailureTestPattern:
+        'sends the sensitive body on exactly the health-verified connection|isolates concurrent verified exchanges|does not replace a connection when health explicitly closes it',
     },
     {
       name: 'Windows exchange accepts the wrong runtime identity',
@@ -158,6 +165,7 @@ if (process.platform === 'win32') {
       replacement: '',
       package: '@sapilume/agent-connector-bridge',
       suite: 'src/core-client.test.ts',
+      expectedFailureTestPattern: 'covers the Windows credential, runtime identity and Core rejection boundaries',
     },
     {
       name: 'Windows connector data root ignores the explicit home directory owner',
@@ -166,6 +174,7 @@ if (process.platform === 'win32') {
       replacement: "options.localAppData ?? process.env['LOCALAPPDATA'] ??",
       package: '@sapilume/agent-connector-bridge',
       suite: 'src/core-client.windows-credential.test.ts',
+      expectedFailureTestPattern: 'uses the native platform data root instead of a macOS path on Windows',
     },
   ]);
 }

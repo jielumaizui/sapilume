@@ -65,6 +65,7 @@ export const mutations = [
     search: "      if (entryHash.digest('hex') !== expected.sha256) throw invalid(`entry digest differs for ${expected.path}`);",
     replacement: "      void entryHash.digest('hex');",
     suite: 'src/composition/package-format.test.ts',
+    expectedFailureTestPattern: 'rejects a wrong signer, content mutation and every byte after the authenticated EOF',
   },
   {
     name: 'package u64 length safe-integer guard',
@@ -72,6 +73,7 @@ export const mutations = [
     search: "      if (declared > BigInt(Number.MAX_SAFE_INTEGER)) throw invalid('entry length is not a safe integer');",
     replacement: '      void declared;',
     suite: 'src/composition/package-format.test.ts',
+    expectedFailureTestPattern: 'rejects oversized physical, manifest and u64 entry lengths before allocation',
   },
   {
     name: 'external policy signer binding',
@@ -79,6 +81,7 @@ export const mutations = [
     search: "  if (input.verifiedPackage.signerPublicKey !== key.publicKey) throw rejected('package was not verified by the policy signer');",
     replacement: '  void key.publicKey;',
     suite: 'src/composition/package-trust-policy.test.ts',
+    expectedFailureTestPattern: 'rejects a package verified by a key that only borrows an allowed signerKeyId',
   },
   {
     name: 'package channel highwater',
@@ -86,6 +89,7 @@ export const mutations = [
     search: "    if (packageHighwater.buildSequence < currentPackage.buildSequence) throw rejected('package build is below channel highwater');",
     replacement: "    if (false) throw rejected('package build is below channel highwater');",
     suite: 'src/composition/package-trust-policy.test.ts',
+    expectedFailureTestPattern: 'rejects policy and package equivocation at equal highwaters',
   },
   {
     name: 'candidate environment secret isolation',
@@ -93,6 +97,7 @@ export const mutations = [
     search: "      PATH: dirname(input.stableRuntimeNodePath), LANG: 'C', LC_ALL: 'C', TZ: 'UTC', NODE_PATH: '', NODE_OPTIONS: '',",
     replacement: "      ...process.env, PATH: dirname(input.stableRuntimeNodePath), LANG: 'C', LC_ALL: 'C', TZ: 'UTC', NODE_PATH: '', NODE_OPTIONS: '',",
     suite: 'src/architecture/p2-package-upgrade-boundaries.test.ts',
+    expectedFailureTestPattern: 'keeps candidate child source free of network, remote-model, FFI, signal and process-spawn APIs',
   },
   {
     name: 'trust policy epoch highwater',
@@ -100,6 +105,7 @@ export const mutations = [
     search: "    if (trustIdentity.policyEpoch < current.policyEpoch) throw rejected('policy epoch is below trust highwater');",
     replacement: "    if (false) throw rejected('policy epoch is below trust highwater');",
     suite: 'src/composition/package-trust-policy.test.ts',
+    expectedFailureTestPattern: 'rejects a policy epoch below the durable trust highwater',
   },
   {
     name: 'manifest original-byte canonical order',
@@ -108,6 +114,7 @@ export const mutations = [
       "  if (!entries.every((entry, index) => index === 0 || compareUtf8(entries[index - 1]!.path, entry.path) < 0)) {\n    throw invalid('manifest entries are not strictly sorted by original UTF-8 path bytes');\n  }",
     replacement: '  void entries;',
     suite: 'src/composition/package-format.test.ts',
+    expectedFailureTestPattern: 'rejects signed manifest entry reordering and duplicate original paths',
   },
   {
     name: 'artifact path collision denominator',
@@ -118,6 +125,7 @@ export const mutations = [
   );`,
     replacement: '  void validateArtifactPathSetV1;',
     suite: 'src/composition/package-format.test.ts',
+    expectedFailureTestPattern: 'rejects case-folded prefix collisions before materialization',
   },
   {
     name: 'trusted publisher source network boundary',
@@ -125,6 +133,7 @@ export const mutations = [
     search: "import { createHash } from 'node:crypto';",
     replacement: "import { createHash } from 'node:crypto';\nimport 'node:net';",
     suite: 'src/architecture/p2-package-upgrade-boundaries.test.ts',
+    expectedFailureTestPattern: 'keeps candidate child source free of network, remote-model, FFI, signal and process-spawn APIs',
   },
   {
     name: 'candidate ATTEST uses SQLite immutable read-only URI',
@@ -132,6 +141,7 @@ export const mutations = [
     search: "    immutableDatabaseUrl.searchParams.set('immutable', '1');",
     replacement: '    void immutableDatabaseUrl;',
     suite: 'src/architecture/p2-package-upgrade-boundaries.test.ts',
+    expectedFailureTestPattern: 'keeps candidate child source free of network, remote-model, FFI, signal and process-spawn APIs',
   },
   {
     name: 'stable native service definition identity',
@@ -139,6 +149,7 @@ export const mutations = [
     search: "  if (installed !== expected || !owned) throw invalid('native service binding is not exact');",
     replacement: "  if (!owned) throw invalid('native service binding is not exact');",
     suite: 'src/composition/stable-core-bootstrap.test.ts',
+    expectedFailureTestPattern: 'rejects native service definition drift before acknowledging a rollback',
   },
   {
     name: 'previous build stays on opaque rollback bootstrap',
@@ -146,6 +157,7 @@ export const mutations = [
     search: '        if (rollbackAttempt) {',
     replacement: '        if (false) {',
     suite: 'src/architecture/p2-package-upgrade-boundaries.test.ts',
+    expectedFailureTestPattern: 'keeps previous-build rollback bootstrap version-opaque',
   },
   {
     name: 'target finalization manifest-last recovery',
@@ -153,6 +165,7 @@ export const mutations = [
     search: "  if (artifactState === 'INTACT') {\n    const exactFacts = facts(current, value);\n    const previousInventory = readLifecycleOperationEntry({",
     replacement: '  if (true) {\n    const exactFacts = facts(current, value);\n    const previousInventory = readLifecycleOperationEntry({',
     suite: 'src/composition/package-upgrade-crash.test.ts',
+    expectedFailureTestPattern: 'performs manifest-last cleanup once',
   },
   {
     name: 'package upgrade uses the sole SAPBK02 creation owner',
@@ -160,6 +173,7 @@ export const mutations = [
     search: "import { createAuthenticatedRollbackBackup } from './backup-restore.js';",
     replacement: "import { createAuthenticatedRollbackBackup } from './backup-archive.js';",
     suite: 'src/architecture/p2-package-upgrade-boundaries.test.ts',
+    expectedFailureTestPattern: 'does not revive online DB swap, automatic download/update, a package trust root or a second operation store',
   },
   {
     name: 'activation receipt binds the native service definition',
@@ -167,6 +181,7 @@ export const mutations = [
     search: '    || receipt.serviceDefinitionDigest !== service.definitionDigest',
     replacement: '    || false',
     suite: 'src/composition/package-upgrade-activation-adverse.test.ts',
+    expectedFailureTestPattern: 'rejects a forged activation receipt before package state or artifacts change',
   },
   {
     name: 'rollback binds the exact previous pair',
@@ -174,6 +189,7 @@ export const mutations = [
     search: 'digest(active) !== value.phasePayload.previousPairRef.pairSha256',
     replacement: 'false',
     suite: 'src/composition/package-upgrade-activation-adverse.test.ts',
+    expectedFailureTestPattern: 'rejects rollback unless the active pair is the exact previous pair',
   },
   {
     name: 'terminal activation retires the previous data generation',
@@ -181,6 +197,7 @@ export const mutations = [
     search: '    removeLifecycleDataGeneration(exactFacts.previousPair, { generationsRoot: input.generationsRoot });',
     replacement: '    void exactFacts.previousPair;',
     suite: 'src/composition/package-upgrade.test.ts',
+    expectedFailureTestPattern: 'migrates the sole store to v3, authenticates SAPKG01, verifies SAPBK02 and hands PREPARED to the stable launcher',
   },
   {
     name: 'terminal activation retires the previous executable generation',
@@ -188,5 +205,6 @@ export const mutations = [
     search: '    removeLifecycleExecutable(exactFacts.previousPair, previousInventory, { generationsRoot: input.generationsRoot });',
     replacement: '    void previousInventory;',
     suite: 'src/composition/package-upgrade.test.ts',
+    expectedFailureTestPattern: 'migrates the sole store to v3, authenticates SAPKG01, verifies SAPBK02 and hands PREPARED to the stable launcher',
   },
 ];

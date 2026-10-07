@@ -116,6 +116,7 @@ export const mutations = [
         replacement: '      if (readRequest.current === controller) readRequest.current = null;',
         package: '@sapilume/control-center',
         suite: `src/pages/${page}.test.tsx`,
+        expectedFailureTestPattern: page === 'SourcesPage' ? 'cancels the entire End pagination chain' : 'does not request another page after',
       }))
     : []),
   ...(process.platform === 'win32'

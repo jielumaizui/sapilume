@@ -150,6 +150,7 @@ export const mutations = [
     search: '      if (!recheck.granted || recheck.generation !== permission.generation) {',
     replacement: '      if (!recheck.granted) {',
     suite: 'src/modules/source-evidence/source-conversation-history.test.ts',
+    expectedFailureTestPattern: 'commits no discovery facts when the exact grant generation changes in flight',
   },
   {
     name: 'History import keeps the operation authorization generation frozen',
@@ -157,6 +158,8 @@ export const mutations = [
     search: '      return check.granted && check.generation === operation.authorizationGeneration;',
     replacement: '      return check.granted && check.generation !== null;',
     suite: 'src/modules/source-evidence/source-conversation-history.test.ts',
+    expectedFailureTestPattern:
+      'revokes before reading when the operation grant generation no longer matches|ends REVOKED when the operation grant moves mid-import',
   },
   {
     name: 'History import rejects same-size content drift',
@@ -164,6 +167,7 @@ export const mutations = [
     search: '        contentCut.contentSha256 !== range.contentSha256 ||',
     replacement: '        false ||',
     suite: 'src/modules/source-evidence/source-conversation-history.test.ts',
+    expectedFailureTestPattern: 'imports nothing when any selected range drifts from the admitted content cut',
   },
   {
     name: 'Codex thread listing remains state-database-only',
@@ -171,6 +175,7 @@ export const mutations = [
     search: '            useStateDbOnly: true,',
     replacement: '            useStateDbOnly: false,',
     suite: 'src/adapters/codex/codex-app-server-thread-client.test.ts',
+    expectedFailureTestPattern: 'pages active and archived CLI threads in one initialized child',
   },
   {
     name: 'Codex native session listing unions official rollout roots',
@@ -178,6 +183,8 @@ export const mutations = [
     search: '      rolloutSessions = await this.rollout.listSessions(input);',
     replacement: '      rolloutSessions = [];',
     suite: 'src/adapters/codex/codex-native-history-source.test.ts',
+    expectedFailureTestPattern:
+      'unions app-server state rows with official rollout roots and prefers app metadata|uses rollout enumeration when app-server listing is explicitly unavailable',
   },
   {
     name: 'Codex rollout inventory keeps its parent directory identity',
@@ -185,6 +192,7 @@ export const mutations = [
     search: '    if (!settled.isDirectory() || !sameFile(before, settled)) {',
     replacement: '    if (false) {',
     suite: 'src/adapters/codex/codex-rollout-history-source.test.ts',
+    expectedFailureTestPattern: 'rejects a rollout root replaced while its enumerated entries are being pinned',
   },
   {
     name: 'History permission UI stays descriptor-driven',
@@ -193,6 +201,7 @@ export const mutations = [
     replacement: "                    agents.filter((agent) => agent.agentType === 'codex').map((agent) => {",
     package: '@sapilume/control-center',
     suite: 'src/features/agents/agent-neutral-history-boundary.test.ts',
+    expectedFailureTestPattern: 'offers history permission and discovery from provider descriptors without an Agent literal',
   },
   {
     name: 'History discovery UI stays descriptor-driven',
@@ -201,6 +210,7 @@ export const mutations = [
     replacement: "          .filter(hasAgentProvider)\n          .filter((agent) => agent.agentType === 'codex')\n          .map((agent) => ({",
     package: '@sapilume/control-center',
     suite: 'src/features/agents/agent-neutral-history-boundary.test.ts',
+    expectedFailureTestPattern: 'offers history permission and discovery from provider descriptors without an Agent literal',
   },
   {
     name: 'History range UI static contract retains a bounded viewport',
@@ -209,5 +219,6 @@ export const mutations = [
     replacement: '              viewportHeight={144 * selectedStream.ranges.length}',
     package: '@sapilume/control-center',
     suite: 'src/features/agents/agent-neutral-history-boundary.test.ts',
+    expectedFailureTestPattern: 'loads only the selected session and virtualizes its range denominator',
   },
 ];

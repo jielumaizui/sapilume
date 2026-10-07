@@ -1131,3 +1131,13 @@ R10固定产品 `4e8ab75b59a14bd3a24397ad91fb2df8a6454844`、蓝图 `3f515a7d35f
 清理审核：只有上述学习测试、E2E worker及本执行记录修改；原不等待发送的launcher语句被原位替换，send辅助函数仍服务现役Core/seed消息，不能误删。临时计时与故障注入均按原字节恢复，产品中无诊断残留。语法树比较确认学习测试除Windows时限外的结构及全部功能断言未变；worker仅改变上述发送完成顺序，另有格式工具要求的导入排序与排版。没有整文件删除、第二业务owner、兼容双轨或测试分母缩减。
 
 这些结果只允许新候选进入完整验证，不能把诊断或局部PASS拼接为Windows闭合。共享IPC语义适用于Windows和macOS，非Windows学习期限未变；未在Mac实测。下一轮固定新产品与蓝图，串行完成平台1+7与本地17阶段，期间不编辑、不并行诊断、不重试或改门槛。未执行远程CI、真实用户内容、付费模型、push、cutover、release或reset。
+
+## 2026-10-07 全仓审核 F05：变异失败分类与目标绑定
+
+按桌面《Sapilume全仓审核与修复优化方案》先修复测试证据判定。现役 adverse runner 使用 Vitest reporter 的用例 ID、文件、项目、完整标题、错误类型和 hook 生命周期，将目标行为断言、显式 coverage policy 拒绝、存活及无法判定分开。基线与变异必须保持同一可执行用例分母；缺失报告、空目标、skip 变化、hook/加载/超时/异常退出和无关失败不能计为行为检出。265 个原先缺少目标约束的声明补入独立失败目标字段，原 suite 选择不变；三个 coverage policy 检查保持独立分类。
+
+既有结果日志保存基线和变异的原始 stdout/stderr、结构化结果、产品 HEAD、复制源码摘要、平台/架构/Node 与目标还原事实。没有新证明账本、业务 owner 或 durable 状态。删除了以文本失败数量认定可执行基线的旧 helper 和默认 failed-count 检出判据，原有消费者已全部迁移。三处 SQL 变异保留参数占位符，避免参数绑定错误冒充行为检出；不修改对应生产 SQL。
+
+Windows 关联验证：runner R6 11 PASS / 0 FAIL / 0 SKIP；真实 Vitest 超时、hook 失败、同名参数化用例与存活变异还原均覆盖。102 文件的用例收集成功，265 个新增运行时绑定全部匹配，但收集不等同执行。权限用途、证据可读性、lifecycle 摘要三项代表变异 3/3 KILLED；合法 SQL 三项 R2 3/3 KILLED。SQL R1 为 2 KILLED / 1 SURVIVED，原因是 staging 时间变异错误绑定到确认时钟用例，已改绑现存完整状态链用例，不新增重复测试；原失败日志保留。runner R2 日志消费测试失败也保留，后续修正了基线/变异记录筛选。17 个变动脚本 Biome 和 diff 检查通过。
+
+证据位于本机任务 `C:/Users/41480/Documents/Codex/2026-10-07/ge/outputs/`：`f05-runner-r6.log`、`f05-representative-r1.log`、`f05-sql-r1.log`、`f05-sql-r2.log`、`f05-target-match-r2.json`、三份 `f05-collected-*.json`、`f05-biome.log`。这些是 F05 关联证据；完整变异分母与根全量门留到全部审核项修复后运行。macOS 未实测，旧候选变异 PASS 不替代本候选验证，其他 F01—F15 事项未据此闭合。

@@ -10,6 +10,7 @@ export const mutations = [
           replacement: '<InspectorPanel key={inspectorDescriptorIdentity(descriptor)} />',
           package: '@sapilume/control-center',
           suite: 'src/app/inspector/InspectorOutlet.test.tsx',
+          expectedFailureTestPattern: 'removes actual Source quotes at commit on a Source revision change without remounting for a Hive update',
         },
       ]
     : []),

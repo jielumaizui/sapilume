@@ -25,6 +25,7 @@ export const mutations = [
     search: "estimateModelInputTokens(Buffer.byteLength(serializedBody, 'utf8')) > inputBudgetTokens",
     replacement: 'false',
     suite: 'src/adapters/remote-model/evidence-answer-json-adapter.test.ts',
+    expectedFailureTestPattern: 'rejects an over-budget serialized request before transport',
   },
   {
     name: 'Cognition adapter uses the active profile input budget',
@@ -38,6 +39,7 @@ export const mutations = [
     );
     return envelope.content;`,
     suite: 'src/adapters/remote-model/openai-compatible-input-budget.test.ts',
+    expectedFailureTestPattern: 'binds the Cognition role budget to the shared pre-transport admission gate',
   },
   {
     name: 'shared model input estimate keeps its canonical four-byte boundary',
@@ -45,6 +47,7 @@ export const mutations = [
     search: 'const MODEL_INPUT_APPROX_BYTES_PER_TOKEN = 4;',
     replacement: 'const MODEL_INPUT_APPROX_BYTES_PER_TOKEN = 8;',
     suite: 'src/adapters/remote-model/openai-compatible-input-budget.test.ts',
+    expectedFailureTestPattern: 'keeps one canonical four-byte local sizing boundary',
   },
   {
     name: 'connector Context route keeps the HTTP request cancellation identity',
@@ -52,6 +55,7 @@ export const mutations = [
     search: 'await connector.deliverContext(parsed.data, bindingSecret(request), requestSignal(request))',
     replacement: 'await connector.deliverContext(parsed.data, bindingSecret(request), new AbortController().signal)',
     suite: 'src/adapters/loopback-http/agent-connector-routes.test.ts',
+    expectedFailureTestPattern: 'passes the HTTP request cancellation identity through the shared Context port',
   },
   {
     name: 'AgentRuntime keeps the caller cancellation identity',
@@ -67,6 +71,7 @@ export const mutations = [
       deadlineMs,
       signal: new AbortController().signal,`,
     suite: 'src/adapters/sqlite/global-agent-runtime.test.ts',
+    expectedFailureTestPattern: 'keeps every accepted timeout and worker failure as Run-first history without a Context Pack',
   },
   {
     name: 'Context selector keeps the caller cancellation identity',
@@ -78,6 +83,7 @@ export const mutations = [
       deadlineMs: request.deadlineMs,
       signal: new AbortController().signal,`,
     suite: 'src/modules/context/global-context.test.ts',
+    expectedFailureTestPattern: 'keeps one request cancellation identity through selection and Evidence Answer',
   },
   {
     name: 'Context Evidence Answer keeps the caller cancellation identity',
@@ -95,6 +101,7 @@ export const mutations = [
       ...(request.policyPayloadDigest === undefined ? {} : { policyPayloadDigest: request.policyPayloadDigest }),
       recheck:`,
     suite: 'src/modules/context/global-context.test.ts',
+    expectedFailureTestPattern: 'keeps one request cancellation identity through selection and Evidence Answer',
   },
   {
     name: 'hybrid Embedding keeps caller cancellation identity',
@@ -104,6 +111,7 @@ export const mutations = [
     replacement: `      deadlineMs: this.dependencies.wallNowMs() + remainingMs - QUERY_CHILD_RESERVE_MS,
       signal: new AbortController().signal,`,
     suite: 'src/modules/context/hybrid-retrieval-selector.test.ts',
+    expectedFailureTestPattern: 'passes one caller cancellation identity through both remote child stages',
   },
   {
     name: 'hybrid Reranker keeps caller cancellation identity',
@@ -113,6 +121,7 @@ export const mutations = [
     replacement: `      deadlineMs: workerInput.deadlineMs,
       signal: new AbortController().signal,`,
     suite: 'src/modules/context/hybrid-retrieval-selector.test.ts',
+    expectedFailureTestPattern: 'passes one caller cancellation identity through both remote child stages',
   },
   {
     name: 'Embedding stage keeps caller cancellation identity',
@@ -120,6 +129,7 @@ export const mutations = [
     search: '        signal: input.signal,',
     replacement: '        signal: new AbortController().signal,',
     suite: 'src/modules/context/embedding-query-stage.test.ts',
+    expectedFailureTestPattern: 'returns a generation-bound vector only while profile and QUERY grant remain exact',
   },
   {
     name: 'Reranker stage keeps caller cancellation identity',
@@ -127,6 +137,7 @@ export const mutations = [
     search: '        signal: input.signal,',
     replacement: '        signal: new AbortController().signal,',
     suite: 'src/modules/context/reranker-stage.test.ts',
+    expectedFailureTestPattern: 'reorders only the exact local candidate cut under an exact RERANK grant',
   },
   {
     name: 'Evidence Answer qualification keeps caller cancellation identity',
@@ -136,6 +147,7 @@ export const mutations = [
     replacement: `          signal: new AbortController().signal,
           deadlineMs,`,
     suite: 'src/modules/context/evidence-answer-stage.test.ts',
+    expectedFailureTestPattern: 'uses one caller cancellation identity for the full qualification matrix and live answer',
   },
   {
     name: 'Evidence Answer HTTP qualification uses the request cancellation scope',
@@ -143,6 +155,7 @@ export const mutations = [
     search: '        signal: requestSignal(request),',
     replacement: '        signal: new AbortController().signal,',
     suite: 'src/adapters/loopback-http/context-routes.test.ts',
+    expectedFailureTestPattern: 'propagates a disconnected HTTP request into the active qualification model call',
   },
   {
     name: 'HTTP cancellation observes disconnect after the request body completes',
@@ -150,6 +163,7 @@ export const mutations = [
     search: "    reply.raw.once('close', onResponseClose);",
     replacement: '    void onResponseClose;',
     suite: 'src/adapters/loopback-http/context-routes.test.ts',
+    expectedFailureTestPattern: 'propagates a disconnected HTTP request into the active qualification model call',
   },
   {
     name: 'Evidence Answer qualification uses one overall deadline',
@@ -159,6 +173,7 @@ export const mutations = [
     replacement: `          signal: input.signal,
           deadlineMs: Date.now() + binding.llm.limits.timeoutMs,`,
     suite: 'src/modules/context/evidence-answer-stage.test.ts',
+    expectedFailureTestPattern: 'uses one caller cancellation identity for the full qualification matrix and live answer',
   },
   {
     name: 'Evidence Answer live call keeps caller cancellation identity',
@@ -168,6 +183,7 @@ export const mutations = [
     replacement: `        signal: new AbortController().signal,
         deadlineMs: Date.now() + Math.min(`,
     suite: 'src/modules/context/evidence-answer-stage.test.ts',
+    expectedFailureTestPattern: 'uses one caller cancellation identity for the full qualification matrix and live answer',
   },
   {
     name: 'global Search selector keeps request cancellation identity',
@@ -179,6 +195,7 @@ export const mutations = [
         signal: new AbortController().signal,
       });`,
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+    expectedFailureTestPattern: 'feeds exact packaged evidence to the shared answer stage and returns its cited answer',
   },
   {
     name: 'global Search answer keeps request cancellation identity',
@@ -190,6 +207,7 @@ export const mutations = [
         signal: new AbortController().signal,
         recheck:`,
     suite: 'src/support/read-models/global-discovery-read-model.test.ts',
+    expectedFailureTestPattern: 'feeds exact packaged evidence to the shared answer stage and returns its cited answer',
   },
   {
     name: 'Evidence Answer rechecks owners after credential resolution',
@@ -204,6 +222,8 @@ export const mutations = [
     replacement: `      if (false) return listOnly('OWNER_STALE');
       const adapter = this.adapter(binding.llm, credential.secret);`,
     suite: 'src/modules/context/evidence-answer-stage.test.ts',
+    expectedFailureTestPattern:
+      'rechecks exact permission after asynchronous credential resolution and before egress|rechecks the executed retrieval binding after credential resolution and before egress',
   },
   {
     name: 'Evidence Answer drops a stale result after remote egress',
@@ -218,6 +238,7 @@ export const mutations = [
     replacement: `      if (false) return listOnly('OWNER_STALE');
       const receipt = {`,
     suite: 'src/modules/context/evidence-answer-stage.test.ts',
+    expectedFailureTestPattern: 'drops a late model result when the owner recheck is stale|drops a late result after exact permission revocation',
   },
   {
     name: 'Evidence Answer rejects duplicate provider citations',
@@ -225,6 +246,7 @@ export const mutations = [
     search: 'new Set(claim.citations).size !== claim.citations.length ||',
     replacement: 'false ||',
     suite: 'src/adapters/remote-model/evidence-answer-json-adapter.test.ts',
+    expectedFailureTestPattern: 'rejects unsupported, duplicate, empty or non-canonical claim structures',
   },
   {
     name: 'Evidence Answer rejects foreign provider citations',
@@ -232,6 +254,7 @@ export const mutations = [
     search: 'claim.citations.some((citation) => !aliases.has(citation))',
     replacement: 'false',
     suite: 'src/adapters/remote-model/evidence-answer-json-adapter.test.ts',
+    expectedFailureTestPattern: 'rejects unsupported, duplicate, empty or non-canonical claim structures',
   },
   {
     name: 'global Search wire citations stay inside returned exact evidence',
@@ -239,6 +262,7 @@ export const mutations = [
     search: '        if (!evidence.has(evidenceSpanId)) {',
     replacement: '        if (false) {',
     suite: 'src/adapters/loopback-http/global-wire-contract.test.ts',
+    expectedFailureTestPattern: 'freezes global search and qualified evidence answer surfaces',
   },
   {
     name: 'Evidence Answer UI opens the canonical Source identity',
@@ -247,6 +271,7 @@ export const mutations = [
     replacement: "      sourceId: 'wrong-source',",
     package: '@sapilume/control-center',
     suite: 'src/app/EvidenceAnswerResults.test.tsx',
+    expectedFailureTestPattern: 'opens each cited exact span through the canonical Source inspector target',
   },
   {
     name: 'Evidence Answer UI preserves structured abstain',
@@ -255,6 +280,7 @@ export const mutations = [
     replacement: ') : false ? (',
     package: '@sapilume/control-center',
     suite: 'src/app/EvidenceAnswerResults.test.tsx',
+    expectedFailureTestPattern: 'does not invent an answer when the model abstains',
   },
   {
     name: 'Evidence Answer per-owner coverage threshold is active',
@@ -266,6 +292,7 @@ export const mutations = [
     package: '@sapilume/control-center',
     suite: null,
     coverage: true,
+    expectedFailureKind: 'COVERAGE_THRESHOLD',
     failurePattern: /Coverage for statements .*EvidenceAnswerResults\.tsx.*threshold/u,
   },
 ];

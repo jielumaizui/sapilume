@@ -442,6 +442,7 @@ export const mutations = [
     search: "  if (sha256(payloadBytes) !== parsed.data.payloadSha256) throw invalid('payload digest does not match exact SCJ1 bytes');",
     replacement: "  if (false) throw invalid('payload digest does not match exact SCJ1 bytes');",
     suite: 'src/composition/installation-lifecycle-store.test.ts',
+    expectedFailureTestPattern: 'rejects unknown fields, digest drift, noncanonical bytes and skipped revisions',
   },
   {
     name: 'lifecycle store rejects a stale CAS revision',
@@ -463,6 +464,7 @@ export const mutations = [
     const current = this.read();
     if (current === null || false) {`,
     suite: 'src/composition/installation-lifecycle-store.test.ts',
+    expectedFailureTestPattern: 'publishes one exact SCJ1 envelope and performs revision CAS through the same owner',
   },
   {
     name: 'lifecycle store advances a CAS exactly once',
@@ -470,6 +472,7 @@ export const mutations = [
     search: "    if (next.launcherControl.storeRevision !== expectedRevision + 1) throw invalid('CAS must advance store revision exactly once');",
     replacement: "    if (next.launcherControl.storeRevision < expectedRevision) throw invalid('CAS must advance store revision exactly once');",
     suite: 'src/composition/installation-lifecycle-store.test.ts',
+    expectedFailureTestPattern: 'rejects unknown fields, digest drift, noncanonical bytes and skipped revisions',
   },
   {
     name: 'stable launcher cannot bypass a closed application barrier',
@@ -477,6 +480,7 @@ export const mutations = [
     search: "      : { action: 'BARRIER_CLOSED_NO_ACTIVATION' };",
     replacement: "      : { action: 'START_ACTIVE', pair: state.activePair };",
     suite: 'src/composition/stable-launcher-store.test.ts',
+    expectedFailureTestPattern: 'does not start retained data or a closed normal pair',
   },
   {
     name: 'public CLI cannot restore the legacy unmanaged serve entrypoint',
@@ -484,6 +488,7 @@ export const mutations = [
     search: "  const commands = ['open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset'] as const;",
     replacement: "  const commands = ['serve', 'open', 'doctor', 'restore', 'install', 'repair', 'uninstall', 'reset'] as const;",
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    expectedFailureTestPattern: 'routes production startup and every bridge through the lifecycle control root',
   },
   {
     name: 'managed Agent bridges discover runtime only from lifecycle control',
@@ -491,6 +496,7 @@ export const mutations = [
     search: "dataDir: join(layout.controlRoot, 'runtime')",
     replacement: 'dataDir: layout.dataDir',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    expectedFailureTestPattern: 'routes production startup and every bridge through the lifecycle control root',
   },
   {
     name: 'Windows bridge default runtime root is lifecycle-owned',
@@ -498,6 +504,7 @@ export const mutations = [
     search: "    return win32.join(base, 'Sapilume', 'control', 'runtime');",
     replacement: "    return win32.join(base, 'Sapilume');",
     suite: 'src/core-client.windows-credential.test.ts',
+    expectedFailureTestPattern: 'uses the native platform data root instead of a macOS path on Windows',
     package: '@sapilume/agent-connector-bridge',
   },
   {
@@ -506,6 +513,7 @@ export const mutations = [
     search: "import { acquireInstallationLifecycleLock } from './installation-lifecycle-lock.js';",
     replacement: "import { acquireInstallationLifecycleLock as acquireCoreInstanceLock } from './installation-lifecycle-lock.js';",
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    expectedFailureTestPattern: 'routes production startup and every bridge through the lifecycle control root',
   },
   {
     name: 'Codex binding account follows stable installation identity',
@@ -513,6 +521,7 @@ export const mutations = [
     search: 'readConnectorRuntimeDescriptor(dataDir).installationId',
     replacement: 'dataDir',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    expectedFailureTestPattern: 'routes production startup and every bridge through the lifecycle control root',
   },
   {
     name: 'application admission lease survives the complete onSend chain',
@@ -521,6 +530,7 @@ export const mutations = [
     replacement:
       "  input.app.addHook('onSend', async (request, _reply, payload) => {\n    release(request);\n    return payload;\n  });\n  input.app.addHook('onResponse', async (request) => {",
     suite: 'src/adapters/loopback-http/application-admission.test.ts',
+    expectedFailureTestPattern: 'holds the request lease through every onSend hook and releases it after the response',
   },
   {
     name: 'INSTALL source state has one action-plan owner',
@@ -528,6 +538,7 @@ export const mutations = [
     search: '      installMode: input.installMode,\n      targetPair: input.prepared.pair,',
     replacement: '      installMode: input.installMode,\n      sourceStateRef: input.sourceStateRef,\n      targetPair: input.prepared.pair,',
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
+    expectedFailureTestPattern: 'runs fresh install through one artifact, target attestation and terminal CAS',
   },
   {
     name: 'UNINSTALL retained state has one action-plan owner',
@@ -536,6 +547,7 @@ export const mutations = [
     replacement:
       "      schema: 'UNINSTALL_FACTS_V1', operationId: operation.operationId, uninstallMode: 'RETAIN_DATA',\n      retainedSnapshot: retainedState,\n      deletionPlanRef:",
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
+    expectedFailureTestPattern: 'retains only the bound data generation after transactional revocation and exact cleanup',
   },
   {
     name: 'INSTALL recovery does not reapply a completed native effect',
@@ -551,6 +563,7 @@ export const mutations = [
     search: '    else if (await this.dependencies.launcher.isLoaded()) await this.dependencies.launcher.kickstart();',
     replacement: '    else if (true) await this.dependencies.launcher.kickstart();',
     suite: 'src/composition/installation-lifecycle-coordinator.test.ts',
+    expectedFailureTestPattern: 'reinstalls an exact service definition when registration vanished after bootstrap failed',
   },
   {
     name: 'install artifact preserves pre-existing external effects',
@@ -558,6 +571,7 @@ export const mutations = [
     search: '    const effectApplyPlan = await this.dependencies.externalEffects.prepareApply(plannedEffects, context);',
     replacement: "    const effectApplyPlan = plannedEffects.map((effect) => ({ effect, disposition: 'REGISTER' as const }));",
     suite: 'src/composition/installation-lifecycle-external-effect-rollback.test.ts',
+    expectedFailureTestPattern: 'persists REGISTER/PRESERVE ownership and never removes the preserved effect',
   },
   {
     name: 'external effect apply failure reverse-cleans its acquired prefix',
@@ -568,6 +582,7 @@ export const mutations = [
         ];`,
     replacement: '        const cleanupFailures: readonly unknown[] = [];',
     suite: 'src/composition/lifecycle-external-effects.test.ts',
+    expectedFailureTestPattern: 'reports and reverse-cleans the exact acquired prefix for ordinal',
   },
   {
     name: 'external effect registry retains an unresolved native CLI settlement',
@@ -595,6 +610,8 @@ export const mutations = [
         throw error;
       }`,
           suite: 'src/composition/lifecycle-external-effects.test.ts',
+          expectedFailureTestPattern:
+            'reports and reverse-cleans the exact acquired prefix for ordinal|preserves pre-existing exact effects while continuing cleanup after a later foreign mismatch',
         },
       ]
     : []),
@@ -604,6 +621,7 @@ export const mutations = [
     search: '      await this.dependencies.externalEffects.rollbackPreparedPlan(decodeInstallExternalEffectApplyPlan(actions), context);',
     replacement: '      await this.dependencies.externalEffects.remove(decodeInstallExternalEffectApplyPlan(actions).map(({ effect }) => effect), context);',
     suite: 'src/composition/installation-lifecycle-external-effect-rollback.test.ts',
+    expectedFailureTestPattern: 'persists REGISTER/PRESERVE ownership and never removes the preserved effect',
   },
   {
     name: 'lifecycle focused gate cannot fall back to PATH Node',
@@ -611,6 +629,7 @@ export const mutations = [
     search: '"test:p2-lifecycle": "node scripts/p2-lifecycle-gate.mjs test",',
     replacement: '"test:p2-lifecycle": "pnpm --filter @sapilume/core exec vitest run",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    expectedFailureTestPattern: 'runs every platform reliability gate through one published Node toolchain owner',
   },
   {
     name: 'lifecycle performance gate cannot fall back to PATH Node',
@@ -619,6 +638,7 @@ export const mutations = [
     replacement:
       '"test:performance:p2-lifecycle": "pnpm --filter @sapilume/core exec vitest run --config vitest.performance.config.ts performance/p2-installation-lifecycle.test.ts",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    expectedFailureTestPattern: 'runs every platform reliability gate through one published Node toolchain owner',
   },
   {
     name: 'portable restore focused gate cannot fall back to PATH Node',
@@ -626,5 +646,6 @@ export const mutations = [
     search: '"test:p2-restore": "node scripts/p2-restore-gate.mjs test",',
     replacement: '"test:p2-restore": "pnpm --filter @sapilume/core exec vitest run",',
     suite: 'src/architecture/p2-platform-owner-boundaries.test.ts',
+    expectedFailureTestPattern: 'runs every platform reliability gate through one published Node toolchain owner',
   },
 ];
