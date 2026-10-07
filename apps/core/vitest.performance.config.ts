@@ -9,6 +9,8 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Keep successful measurement receipts visible in agent and terminal runs.
+    reporters: ['default'],
     include: ['performance/**/*.test.ts'],
     setupFiles: ['./performance/loopback-localhost-lookup.ts'],
     fileParallelism: false,
