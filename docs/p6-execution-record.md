@@ -1219,3 +1219,15 @@ global-source-evidence.test.ts 增加 24 个自环/二节点环/长环/悬挂父
 失败原样保留：focused R1中删除夹具在删除后重读仍返回旧parentId，改为模拟真实Core结果后原断言通过；build R1使用超出ES2022的测试数组方法，改为标准复制反转；E2E R1焦点失败及混合axe总时限超时，R2归档路径拼写前置失败，R3遗漏stable-runtime构建导致全部启动失败，R6为刷新重挂焦点与Back错误清空预期。各轮均完成可执行小范围分母后修正，未将这些失败当作PASS或拼接为完整轮。
 
 当前workspace清洁构建R5、stable-runtime R5、E2E类型检查R3、Biome与source-quality通过；边界核验确认loadToIndex正文与前提交一致，F11留给下一独立修复。证据为本任务outputs下f03-page-before.log、f03-associated-r3.log/json、f03-e2e-r7.log/json、f03-e2e-r7-execution.json、f03-browser-final-measurements.json、f03-browser-measurements.json、f03-browser-memo-measurements.json、f03-calculation-benchmark.json/mjs、f03-boundary.json、f03-workspace-build-r5.log、f03-e2e-typecheck-r3.log、f03-final2-source-quality.json。F03代码已修复，Windows关联验证通过；全量、正式性能与Mac均待最终统一验收。
+
+## 2026-10-08 全仓审核 F11：深分页局部累计与一次发布
+
+SourcesPage 的 loadToIndex 在一次调用内只复制初始 rows 一次，以局部数组逐行追加后续页，全部成功后一次发布新的 state。删除每页展开全部历史 rows 的旧语句；未改变已有 state/响应数组、cursor/seenCursors、abort、resetKey、generation、错误投影和 VirtualWindow 接口。没有分页块框架、第二缓存或数据回收裁剪；仍可导航全部已加载数据。使用逐行 push，避免将大页展开成函数参数。
+
+最终 SourcesPage + VirtualWindow 关联 R2 为46 PASS / 0 FAIL / 0 SKIP。新增30k/300k真实React虚拟导航，冻结初始和各页响应并核对完整请求数、末行焦点、Home及有界DOM；请求失败/循环cursor保留原1行state，中途取消/筛选/卸载不发布已累计页、不继续下一请求。旧实现规模和失败语义对照R2为4 PASS；R1两项失败源于测试错误地要求错误状态仍展示旧行，已改为核对实际旧state数量，产品错误展示合同未改。该缺陷是冗余复制成本，不把旧功能对照PASS伪称性能已达标。
+
+真实Chrome回调对照用同一100行分页seam、3 warmup和11测量交替样本，300k累计P50/P95约1547.5/1580ms降至13.6/14.2ms；校验行序、总数、原数组不变和一次发布。这不含HTTP/React/Core成本。原F03构建经输出摘要及实际文件核验保持一致后，执行旧页面基线；新构建的同语料真实页面HTTP测试2/2通过、0 retry，执行绑定inputDigest c644076902f480189743b815a6a0351b9547fb6def4cc351c6fbfbb95731c767且candidateUnchanged=true。30k/300k请求恰300/3000次，字节恰11,887,669/119,482,669，前后完全一致；均挂载10行，End/Home/PageDown正确，所测阶段无长任务。单样本End约1346.7/9946.1ms变为827.9/7894.8ms，300k调用后堆约129.9MB变为82.5MB；堆为快照而非峰值，30k Home新样本约40ms的抖动原样保留，不据此声称正式双平台P95/P99无退化。HTTP规模通过受控Source summaries响应实现，不冒充300k SQLite写入性能。
+
+原P1R-08 Web性能文件完整4/4 PASS，同一新构建和输入摘要、0 retry；20次冷启动、四路径各3 warmup/30 samples、Hive pan与1000项键盘/axe/DOM分母及阈值均未修改。Sources冷/热P95约968.7/943.4ms；四路径最大长任务0，Hive pan P95约196.3ms。原日志保留所有既有报告字段；未把新增规模用例替代原1k基准。workspace与stable-runtime构建、E2E类型检查R2、3文件Biome/source-quality及diff检查通过。首次E2E类型检查因根包不拥有Core包别名失败，测试type import改为现役相对源码路径后通过。
+
+本任务outputs：f11-associated-r2.log/json、f11-page-before.log、f11-page-before-r2.log、f11-browser-callback-compare.json、f11-browser-benchmark.mjs、f11-baseline-bundle.json、f11-e2e-before.log/json、f11-e2e-after.log/json、f11-e2e-after-execution.json、f11-http-comparison.json、f11-web-performance-r1.log/json、f11-web-performance-r1-execution.json、f11-workspace-build-r1.log、f11-stable-runtime-r1.log、f11-e2e-typecheck-r2.log、f11-biome-r2.log、f11-source-quality.json。F11代码已修复，Windows关联功能及原Web性能通过；Mac和最终同候选全量仍待验。

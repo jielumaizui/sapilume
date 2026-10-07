@@ -125,18 +125,18 @@ export default function SourcesPage({ eyebrow, title, displayTitle }: PageEntryP
     let current = data;
     const seenCursors = new Set<string>();
     try {
-      while (targetIndex >= current.rows.length && current.nextCursor !== null) {
+      const rows = [...data.rows];
+      while (targetIndex >= rows.length && current.nextCursor !== null) {
         if (signal.aborted) return { outcome: 'CANCELLED' };
         if (seenCursors.has(current.nextCursor)) throw new Error('SOURCE_CURSOR_LOOP');
         seenCursors.add(current.nextCursor);
         const next = await sourcesClient.sources(sourceQuery(current.nextCursor), signal);
         if (signal.aborted) return { outcome: 'CANCELLED' };
-        current = { ...next, rows: [...current.rows, ...next.rows] };
+        for (const row of next.rows) rows.push(row);
+        current = next;
       }
-      setData({ revision: resetKey, value: current });
-      return targetIndex < current.rows.length
-        ? { outcome: 'REACHED' }
-        : { outcome: 'END', lastIndex: current.rows.length === 0 ? null : current.rows.length - 1 };
+      setData({ revision: resetKey, value: { ...current, rows } });
+      return targetIndex < rows.length ? { outcome: 'REACHED' } : { outcome: 'END', lastIndex: rows.length === 0 ? null : rows.length - 1 };
     } catch (failure) {
       if (signal.aborted) return { outcome: 'CANCELLED' };
       setQueryError({ revision: resetKey, value: failure });

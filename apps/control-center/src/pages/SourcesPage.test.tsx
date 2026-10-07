@@ -465,6 +465,69 @@ describe('SourcesPage read revision', () => {
     expect(mocks.refresh).toHaveBeenCalledTimes(2);
   });
 
+  it.each([30_000, 300_000])(
+    'reaches End and returns Home across %i rows without changing any response page',
+    async (count) => {
+      const responses: SourceLibraryResponse[] = [];
+      const template = sourcePage(0, null, count);
+      mocks.sourceFolders.mockResolvedValue({ folders: [] });
+      mocks.sources.mockImplementation((input: { cursor?: string }) => {
+        const offset = Number(input.cursor ?? 0);
+        const page = {
+          ...template,
+          rows: Array.from({ length: 100 }, (_, index) => ({
+            ...template.rows[0]!,
+            sourceId: `source-${offset + index}`,
+            displayName: `Record ${String(offset + index).padStart(6, '0')}`,
+            folderId: null,
+          })),
+          nextCursor: offset + 100 < count ? String(offset + 100) : null,
+        };
+        Object.freeze(page.rows);
+        Object.freeze(page);
+        responses.push(page);
+        return Promise.resolve(page);
+      });
+      await act(async () => renderPage());
+      await act(async () => requestEnd());
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(document.activeElement?.getAttribute('data-virtual-index')).toBe(String(count - 1));
+      expect(container.textContent).toContain(`Record ${String(count - 1).padStart(6, '0')}`);
+      expect(container.querySelectorAll('[role="listitem"]').length).toBeLessThan(20);
+      expect(mocks.sources).toHaveBeenCalledTimes(count / 100);
+      expect(responses.every((page, index) => page.rows.length === 100 && page.rows[0]?.sourceId === `source-${index * 100}`)).toBe(true);
+      await act(async () => container.querySelector('[role="list"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true })));
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+      });
+      expect(document.activeElement?.getAttribute('data-virtual-index')).toBe('0');
+      expect(container.textContent).toContain('Record 000000');
+      expect(mocks.sources).toHaveBeenCalledTimes(count / 100);
+    },
+    20_000,
+  );
+
+  it.each(['request-error', 'cursor-loop'] as const)('keeps the prior rows after a partially accumulated pagination %s', async (failure) => {
+    const initial = sourcePage(1, 'second', 4);
+    Object.freeze(initial.rows);
+    mocks.sourceFolders.mockResolvedValue({ folders: [] });
+    mocks.sources.mockImplementation((input: { cursor?: string }) => {
+      if (input.cursor === undefined) return Promise.resolve(initial);
+      if (input.cursor === 'second') return Promise.resolve(sourcePage(2, 'third', 4));
+      if (failure === 'request-error') return Promise.reject(new Error('third page failed'));
+      return Promise.resolve({ ...sourcePage(3, 'third', 4), rows: [] });
+    });
+    await act(async () => renderPage());
+    await act(async () => requestEnd());
+    expect(mocks.sources).toHaveBeenCalledTimes(3);
+    expect(container.querySelector('[role="alert"]')).not.toBeNull();
+    expect(container.textContent).toContain('1 records in the current window');
+    expect(container.textContent).not.toContain('Page 2');
+    expect(initial.rows).toHaveLength(1);
+  });
+
   it.each(['unmount', 'filter'] as const)('cancels the entire End pagination chain on %s', async (change) => {
     const second = deferred<SourceLibraryResponse>();
     mocks.sourceFolders.mockResolvedValue({ folders: [] });
@@ -497,6 +560,35 @@ describe('SourcesPage read revision', () => {
     });
     expect(mocks.sources.mock.calls.filter(([input]) => input.cursor !== undefined)).toHaveLength(1);
     expect(container.textContent).not.toContain('Page 2');
+  });
+
+  it.each(['unmount', 'filter'] as const)('discards locally accumulated pages when %s cancels a later request', async (change) => {
+    const third = deferred<SourceLibraryResponse>();
+    const initial = sourcePage(1, 'second', 4);
+    Object.freeze(initial.rows);
+    mocks.sourceFolders.mockResolvedValue({ folders: [] });
+    mocks.sources.mockImplementation((input: { cursor?: string; sourceKind?: string }) => {
+      if (input.sourceKind === 'FILE') return Promise.resolve({ ...sourcePage(0, null), rows: [], totalCount: 0 });
+      if (input.cursor === undefined) return Promise.resolve(initial);
+      if (input.cursor === 'second') return Promise.resolve(sourcePage(2, 'third', 4));
+      if (input.cursor === 'third') return third.promise;
+      throw new Error('cancelled chain requested a fourth page');
+    });
+    await act(async () => renderPage());
+    await act(async () => requestEnd());
+    expect(container.textContent).toContain('1 records in the current window');
+    expect(container.textContent).not.toContain('Page 2');
+    const signal = mocks.sources.mock.calls.find(([input]) => input.cursor === 'third')![1] as AbortSignal;
+    await act(async () => {
+      if (change === 'unmount') root.render(null);
+      else changeField('Sources', 'FILE');
+    });
+    expect(signal.aborted).toBe(true);
+    await act(async () => third.resolve(sourcePage(3, 'fourth', 4)));
+    expect(mocks.sources.mock.calls.filter(([input]) => input.cursor !== undefined)).toHaveLength(2);
+    expect(container.textContent).not.toContain('Page 2');
+    expect(container.textContent).not.toContain('Page 3');
+    expect(initial.rows).toHaveLength(1);
   });
 
   it('loads End through the final page after a failed attempt and a filter refresh', async () => {
