@@ -1,11 +1,42 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 
 const scripts = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts;
 const coreScripts = JSON.parse(readFileSync(new URL('../apps/core/package.json', import.meta.url), 'utf8')).scripts;
 const coreVitestConfig = readFileSync(new URL('../apps/core/vitest.config.ts', import.meta.url), 'utf8');
 const webPerformanceConfig = readFileSync(new URL('../playwright.performance.config.ts', import.meta.url), 'utf8');
+
+test('Core production input excludes test code while the test project retains its platform and renewal coverage', () => {
+  const root = fileURLToPath(new URL('../', import.meta.url)).replaceAll('\\', '/');
+  const config = (name) => {
+    const path = `${root}apps/core/${name}`;
+    const parsed = ts.getParsedCommandLineOfConfigFile(path, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: assert.fail });
+    assert.deepEqual(parsed.errors, []);
+    return parsed;
+  };
+  const production = config('tsconfig.json');
+  const tests = config('tsconfig.test.json');
+  const fixture = `${root}apps/core/src/test-support/evolution-mixed-renewal-fixture.ts`;
+  const macos = `${root}apps/core/src/platform/macos-real.integration.ts`;
+  for (const path of [fixture, macos]) {
+    assert.equal(production.fileNames.includes(path), false, path);
+    assert.equal(tests.fileNames.includes(path), true, path);
+  }
+  const program = ts.createProgram(production.fileNames, production.options);
+  for (const source of program.getSourceFiles()) {
+    if (!source.fileName.startsWith(root) || source.fileName.includes('/node_modules/')) continue;
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+      const specifier = statement.moduleSpecifier;
+      if (specifier && ts.isStringLiteral(specifier)) {
+        assert.doesNotMatch(specifier.text, /^(?:vitest(?:\/|$)|@vitest\/)/u, source.fileName);
+      }
+    }
+  }
+});
 
 test('installed browser gates publish the verified stable runtime after the clean build', () => {
   assert.equal(scripts['test:e2e'], 'pnpm build && pnpm build:stable-runtime && playwright test');

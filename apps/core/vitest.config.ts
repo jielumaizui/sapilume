@@ -28,7 +28,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts', 'dist/**/*.js'],
-      exclude: ['src/**/*.test.ts', 'src/test-support/**', 'src/test-fixtures/**', 'dist/development-executable/**'],
+      exclude: ['src/**/*.test.ts', 'src/test-support/**', 'src/test-fixtures/**', 'src/platform/macos-real.integration.ts', 'dist/development-executable/**'],
       excludeAfterRemap: true,
       reporter: ['text', 'json-summary'],
       reportsDirectory: '../../coverage/core',

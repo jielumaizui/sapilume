@@ -1,8 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
-import { openControlCenter } from './control-center-launcher.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
-import { loopbackHttp } from '../test-support/core-start-fixture.js';
 import {
   CLAUDE_CODE_AGENT_TYPE,
   CLINE_AGENT_TYPE,
@@ -10,15 +8,17 @@ import {
   OPENCLAW_AGENT_TYPE,
   OPENCODE_AGENT_TYPE,
 } from '../modules/user-control/agent-catalog.js';
-import { verifyMixedContextRetryRenewal } from './evolution-mixed-renewal-fixture.js';
+import { loopbackHttp } from '../test-support/core-start-fixture.js';
 import {
+  captureControlledContextSource,
   cleanupRemoteContextCores,
   deleteSharedRouteTrainingSource,
   recordNativeContextUnit,
-  verifyRemoteShadowDeletionRace,
-  captureControlledContextSource,
   startRemoteContextCore,
+  verifyRemoteShadowDeletionRace,
 } from '../test-support/evolution-context-remote-fixture.js';
+import { verifyMixedContextRetryRenewal } from '../test-support/evolution-mixed-renewal-fixture.js';
+import { openControlCenter } from './control-center-launcher.js';
 
 afterEach(cleanupRemoteContextCores);
 

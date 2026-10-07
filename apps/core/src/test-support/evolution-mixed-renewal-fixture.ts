@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { setImmediate as waitForImmediate } from 'node:timers/promises';
 import { expect, vi } from 'vitest';
+import type { RunningCore } from '../composition/root.js';
 import { exactDataUseScope } from '../modules/data-lifecycle/data-lifecycle-contract.js';
 import { CODEX_AGENT_TYPE } from '../modules/user-control/agent-catalog.js';
-import type { RunningCore } from './root.js';
 
 export async function verifyMixedContextRetryRenewal(
   core: RunningCore,

@@ -364,19 +364,6 @@
       }
     ]
   },
-  "apps/core/src/platform/macos-real.integration.ts": {
-    "sourceSha256": "6aa29759e4d5da87523372c3c635ba5dd24dd8557d60069eef233e680262adf2",
-    "evidence": [
-      {
-        "path": "apps/core/src/platform/macos-real.integration.ts",
-        "assertionMarkers": [
-          "await expect(store.read(service, 'acceptance')).resolves.toBe(secret);",
-          "await expect(coreOnly.inspect(CONNECTOR_BOOTSTRAP_CREDENTIAL_SERVICE, connectorAccount)).resolves.toEqual({",
-          "await expect(coreOnly.inspect('com.sapilume.model.test', modelAccount)).resolves.toEqual({"
-        ]
-      }
-    ]
-  },
   "apps/core/src/adapters/capability-runtime/quickjs-bootstrap.ts": {
     "sourceSha256": "4f1ecd513b984a7fabcff5a6039affc15aafe6355622c3e819a72aaa5247ed42",
     "evidence": [

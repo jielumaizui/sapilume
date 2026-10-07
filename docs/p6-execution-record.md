@@ -1141,3 +1141,11 @@ R10固定产品 `4e8ab75b59a14bd3a24397ad91fb2df8a6454844`、蓝图 `3f515a7d35f
 Windows 关联验证：runner R6 11 PASS / 0 FAIL / 0 SKIP；真实 Vitest 超时、hook 失败、同名参数化用例与存活变异还原均覆盖。102 文件的用例收集成功，265 个新增运行时绑定全部匹配，但收集不等同执行。权限用途、证据可读性、lifecycle 摘要三项代表变异 3/3 KILLED；合法 SQL 三项 R2 3/3 KILLED。SQL R1 为 2 KILLED / 1 SURVIVED，原因是 staging 时间变异错误绑定到确认时钟用例，已改绑现存完整状态链用例，不新增重复测试；原失败日志保留。runner R2 日志消费测试失败也保留，后续修正了基线/变异记录筛选。17 个变动脚本 Biome 和 diff 检查通过。
 
 证据位于本机任务 `C:/Users/41480/Documents/Codex/2026-10-07/ge/outputs/`：`f05-runner-r6.log`、`f05-representative-r1.log`、`f05-sql-r1.log`、`f05-sql-r2.log`、`f05-target-match-r2.json`、三份 `f05-collected-*.json`、`f05-biome.log`。这些是 F05 关联证据；完整变异分母与根全量门留到全部审核项修复后运行。macOS 未实测，旧候选变异 PASS 不替代本候选验证，其他 F01—F15 事项未据此闭合。
+
+## 2026-10-07 全仓审核 F08：生产编译与测试边界
+
+核验 renewal fixture 的唯一现役消费者为 evolution-context-remote.integration.test.ts 后，将其完整迁至现有 test-support；只调整相对 import 并按 Biome 排序，函数正文与测试断言不变。旧 composition 源码路径删除，不留转发文件。生产 tsconfig 与 coverage 仅精确排除 platform/macos-real.integration.ts，同时移除该测试文件的生产 coverage alternate owner；测试 tsconfig、Mac 配置、Mac 入口、平台九单元 orchestrator 与计划均保持原样。
+
+Windows 关联验证：现役 Core clean build 通过，旧 fixture、Mac 测试的 JS/声明输出均不存在；生产、stable-launcher、测试、性能四个 TypeScript 配置检查通过。真实 fixture 消费测试 6/6 PASS，构建边界与 Mac 计划合同 10/10 PASS。生产 TypeScript 依赖图无 Vitest import；现役 outputClosureManifest 收集 Core 835 个输出闭包文件，无测试框架 import。新增构建合同检查防止排除文件通过其他生产 import 再进入编译图。迁移前后正文、Mac 入口/配置/执行计划的源码身份一致。格式首轮发现 import 排序，按工具修正后检查通过。
+
+证据：本任务 outputs/f08-core-build-r2.log、f08-core-typecheck.log、f08-renewal-test.log、f08-build-mac-contract.log、f08-boundary-check.json、f08-biome-r2.log。首次构建因未传锁定工具链归档被前置拒绝，补齐现役验证参数后成功，原日志保留。Mac Vitest list 被原授权保护拒绝，未绕过；此处仅静态核验 Mac 分母保持，不声称 Mac 执行通过。F08 标为已修复、关联验证通过、全量待验；全部审核项修复后再跑完整门。
